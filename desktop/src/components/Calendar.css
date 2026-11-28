@@ -72,7 +72,7 @@ section.calendar-page .cal-row:focus-visible {
 }
 section.calendar-page .cal-row.active {
   background: var(--color-selected);
-  color: var(--color-accent);
+  color: var(--accent-on-selected);
   font-weight: 600;
 }
 section.calendar-page .cal-dot {
@@ -229,7 +229,7 @@ section.calendar-page .all-day-chip {
   padding: 2px 7px;
   border-radius: var(--radius-sm);
   background: var(--color-selected);
-  color: var(--color-accent);
+  color: var(--accent-on-selected);
   font-size: var(--text-2xs);
   font-weight: 600;
   text-align: left;

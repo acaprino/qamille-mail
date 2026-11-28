@@ -21,7 +21,11 @@ dirette su nessuna libreria che Sigrid porta (`desktop/tests/only-sigrid.mjs`, A
 - `src/ui/parts.css` — gli aiuti per ciò che sta dentro un dialogo o un pannello.
 - `src/theme/compatto.ts` — il look di Qamille come parametri di Sigrid (`COMPATTO_PICK`, `COMPATTO_TONE`, `QAMILLE_DENSITY`).
   `compatto.css` è generato da `npm run theme:css` e `tests/tokens-compatto.mjs` lo tiene uguale all'uscita del motore.
-- `src/theme/qamille-tokens.css` — i soli token di Qamille (priorità, etichette, avatar, scrim, livelli `--z-*`).
+- `src/theme/look.ts`, `apply-look.ts` — l'aspetto scelto dalla persona (accento, barra laterale, tono, densità): solo parametri
+  di Sigrid (`colorTheme`, i tre toni, le densità), applicati con `applyTheme` e `applyDensity`. I pochi colori che ha solo
+  Qamille (`--hover`, `--summary-bg`, `--priority-*`…) sono miscele dei token del motore (`qamilleColors`), mai esadecimali.
+- `src/ui/LookSettings.tsx` — Impostazioni → Aspetto, con le scelte a schede di Sigrid (`ChoiceCards`, `Swatches`, `DensityChoice`).
+- `src/theme/qamille-tokens.css` — i soli token di Qamille che nessun aspetto cambia (livelli `--z-*`, qualche misura, la carta di una stampa).
   Non ridefinisce nulla di ciò che Sigrid possiede: colori, raggi, scala del testo, densità.
 - `src/theme/base.css`, `tailwind.css`, `forced-colors.css` — la base degli elementi, l'ingresso di Tailwind con il tema di
   Sigrid, e le regole dei temi a contrasto di Windows (importate per ultime).

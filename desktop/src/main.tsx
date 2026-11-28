@@ -6,10 +6,12 @@ import './theme/forced-colors.css';
 import { appearancePreference, resolvedAppearance, systemPrefersDark } from './lib/appearance';
 import { call, desktop } from './lib/api';
 import { installBrowserGuards } from './lib/browser-guards';
+import { applyLook, savedLook } from './theme/apply-look';
 import { startMotion } from './ui/motion';
 import { SigridRoot } from './ui/SigridRoot';
 
-document.documentElement.dataset.scheme = resolvedAppearance(appearancePreference(), systemPrefersDark());
+// The person's look (accent, sidebar, tone, density) in the scheme, before React renders: Sigrid's engine computes it.
+applyLook(document.documentElement, savedLook(), resolvedAppearance(appearancePreference(), systemPrefersDark()));
 installBrowserGuards();
 
 // With no error boundary, an error while rendering or in an effect makes React remove the whole

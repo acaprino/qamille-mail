@@ -90,6 +90,23 @@
   --elevation-md: 0 1px 2px color-mix(in srgb, var(--color-drop) 6%, transparent), 0 4px 8px color-mix(in srgb, var(--color-drop) 6%, transparent), 0 12px 24px color-mix(in srgb, var(--color-drop) 8%, transparent), 0 0 1px color-mix(in srgb, var(--color-drop) 12%, transparent);
   --elevation-lg: 0 2px 4px color-mix(in srgb, var(--color-drop) 6%, transparent), 0 8px 16px color-mix(in srgb, var(--color-drop) 7%, transparent), 0 20px 40px color-mix(in srgb, var(--color-drop) 10%, transparent), 0 0 1px color-mix(in srgb, var(--color-drop) 12%, transparent);
   --elevation-float: 0 2px 4px color-mix(in srgb, var(--color-drop) 6%, transparent), 0 8px 16px color-mix(in srgb, var(--color-drop) 8%, transparent), 0 24px 48px color-mix(in srgb, var(--color-drop) 14%, transparent), 0 0 1px color-mix(in srgb, var(--color-drop) 12%, transparent);
+  --hover: #f6f6f6;
+  --summary-bg: #f4f4fd;
+  --summary-border: #dcdafa;
+  --accent-on-selected: #4f46e5;
+  --badge: #dfe4ff;
+  --label-bg: #ececec;
+  --label-text: #424242;
+  --priority-text: #855000;
+  --priority-mark: #9a6500;
+  --priority-bg: #fdf4e3;
+  --priority-wash: #fefaf3;
+  --danger-border: #ecc5c1;
+  --label-1: #147aac;
+  --label-2: #7b57c9;
+  --label-3: #2e8455;
+  --label-4: #9a6500;
+  --label-5: #b5446b;
 }
 
 :root[data-scheme='dark'] {
@@ -171,4 +188,21 @@
   --elevation-md: 0 6px 16px color-mix(in srgb, var(--color-drop) 47%, transparent), inset 0 0 1px color-mix(in srgb, var(--color-ink) 33%, transparent);
   --elevation-lg: 0 12px 32px color-mix(in srgb, var(--color-drop) 47%, transparent), inset 0 0 1px color-mix(in srgb, var(--color-ink) 33%, transparent);
   --elevation-float: 0 24px 48px color-mix(in srgb, var(--color-drop) 55%, transparent), inset 0 0 1px color-mix(in srgb, var(--color-ink) 33%, transparent);
+  --hover: #2e2e2e;
+  --summary-bg: #2e2f37;
+  --summary-border: #383955;
+  --accent-on-selected: #adb8ff;
+  --badge: #25283d;
+  --label-bg: #303030;
+  --label-text: #bebebe;
+  --priority-text: #f0b85a;
+  --priority-mark: #d38e19;
+  --priority-bg: #3a2c12;
+  --priority-wash: #312b20;
+  --danger-border: #683e38;
+  --label-1: #4fa8dd;
+  --label-2: #a785fc;
+  --label-3: #60b381;
+  --label-4: #d38e19;
+  --label-5: #e87298;
 }

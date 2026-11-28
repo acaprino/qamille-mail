@@ -47,6 +47,8 @@ import { call, desktop, errorText, shortDate } from './lib/api';
 import { syncGoogleCalendars } from './lib/calendar';
 import { readPreference, savePreference } from './lib/preferences';
 import { appearancePreference, resolvedAppearance, saveAppearance, systemPrefersDark, type Appearance } from './lib/appearance';
+import { applyLook, saveLook, savedLook } from './theme/apply-look';
+import type { Look } from './theme/look';
 import { configureRegional, configureRegionalWording, regionalLocale, regionalTimeZone } from './lib/regional';
 import { backendText, folderLabel, isItalian, setLanguageLocale, tr, useLanguage } from './lib/i18n';
 import { personIndex, type PersonIndex } from './lib/people';
@@ -101,6 +103,8 @@ interface SearchUndo {
 interface AppState {
   workspace: Workspace | null;
   appearance: Appearance;
+  /** The look the person chose (accent, sidebar, tone, density): theme/look.ts. */
+  look: Look;
   systemDark: boolean;
   view: Folder;
   accountId: number | null;
@@ -194,6 +198,7 @@ export default function App() {
   const s = useLiveState<AppState>(() => ({
     workspace: null,
     appearance: appearancePreference(),
+    look: savedLook(),
     systemDark: systemPrefersDark(),
     view: 'Inbox',
     accountId: null,
@@ -1524,11 +1529,11 @@ export default function App() {
   const darkNow = dark();
   const italianNow = isItalian();
   useLayoutEffect(() => {
-    document.documentElement.dataset.scheme = darkNow;
+    applyLook(document.documentElement, s.look, darkNow);
     saveAppearance(s.appearance);
     void paintWindowBackground();
     void windowAppearance(s.appearance, italianNow);
-  }, [darkNow, s.appearance, italianNow]);
+  }, [darkNow, s.appearance, s.look, italianNow]);
 
   // Sorting/grouping in MailList supplies the actual visible row order.
   const mailView = isMailView();
@@ -1997,6 +2002,12 @@ export default function App() {
                   appearance={s.appearance}
                   appearanceChanged={(value) => {
                     s.appearance = value;
+                  }}
+                  scheme={darkNow}
+                  look={s.look}
+                  lookChanged={(look) => {
+                    s.look = look;
+                    saveLook(look);
                   }}
                   notify={notify}
                 />

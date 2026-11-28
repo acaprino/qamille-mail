@@ -47,7 +47,7 @@
 }
 .mail-display button.active {
   background: var(--color-selected);
-  color: var(--color-accent);
+  color: var(--accent-on-selected);
   font-weight: 600;
 }
 .brand {
@@ -495,7 +495,7 @@
 }
 .selected .thread-count {
   background: var(--badge);
-  color: var(--color-accent);
+  color: var(--accent-on-selected);
 }
 .unread .mail-subject,
 .mail-row[data-section='priority'] .mail-subject {
@@ -1210,7 +1210,7 @@
   color: var(--color-ink-mute);
 }
 .settings-nav button.active {
-  color: var(--color-accent);
+  color: var(--accent-on-selected);
   background: var(--color-selected);
   font-weight: 600;
 }
@@ -1333,7 +1333,7 @@
 .signature-list button.chosen {
   border-color: var(--color-primary);
   background: var(--color-selected);
-  color: var(--color-accent);
+  color: var(--accent-on-selected);
 }
 .switch-list {
   display: flex;
@@ -1379,7 +1379,7 @@
   font-size: var(--text-2xs);
 }
 .draft-icon {
-  color: var(--color-accent);
+  color: var(--accent-on-selected);
   background: var(--color-selected);
   padding: 9px;
   border-radius: var(--radius-md);
@@ -1573,7 +1573,7 @@
 /* Schedule send while its row is open, as the format buttons show a format that is on. */
 .send-group .icon-button.active {
   background: var(--color-selected);
-  color: var(--color-accent);
+  color: var(--accent-on-selected);
 }
 .composer-panel > footer .signature-select {
   max-width: 170px;
@@ -1633,7 +1633,7 @@
 .composer-tab.active {
   border-color: var(--color-primary);
   background: var(--color-selected);
-  color: var(--color-accent);
+  color: var(--accent-on-selected);
 }
 .composer-tab.save-error {
   border-color: var(--color-destructive);
@@ -1907,7 +1907,7 @@
   padding: 3px 7px;
   text-align: left;
   background: var(--color-selected);
-  color: var(--color-accent);
+  color: var(--accent-on-selected);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-primary) 22%, transparent);
   border-radius: var(--radius-sm);
   transition: background-color 120ms ease-out;

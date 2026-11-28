@@ -23,8 +23,17 @@ const PAIRS = [
   ['color-accent', 'color-raised'],
   ['color-accent', 'color-raised'],
   ['color-accent', 'color-selected'],
-  ['color-accent', 'badge'], // the count chip; dark --badge is picked to keep this at 4.5:1
-  ['color-accent', 'avatar'],
+  ['accent-on-selected', 'badge'], // the count chip: --badge is Sigrid's selection
+  ['accent-on-selected', 'color-selected'],
+  // Qamille's mixes of the engine's colours (theme/look.ts)
+  ['color-ink', 'hover'],
+  ['color-ink-mute', 'hover'],
+  ['color-ink', 'summary-bg'],
+  ['color-accent', 'summary-bg'],
+  ['label-text', 'label-bg'],
+  ['priority-text', 'priority-bg'],
+  ['priority-text', 'priority-wash'],
+  ['priority-text', 'color-raised'],
   // Content on the filled accent
   ['color-primary-foreground', 'color-primary'],
   ['color-primary-foreground', 'color-accent'],

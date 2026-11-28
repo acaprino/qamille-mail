@@ -9,6 +9,8 @@ import Switch from '../ui/Switch';
 import { call, desktop, errorText } from '../lib/api';
 import { needsReconsent, providerItems as serverProviderItems, reconsentText, type LlmStatus } from '../lib/assistant-server';
 import type { Appearance } from '../lib/appearance';
+import type { Look } from '../theme/look';
+import LookSettings from '../ui/LookSettings';
 import { cancelGoogle, connectGoogle } from '../lib/google-sign-in';
 import { languageChoice, setLanguageChoice, tr, type LanguageChoice } from '../lib/i18n';
 import { timeZoneChoices } from '../lib/regional';
@@ -44,6 +46,10 @@ export type SettingsProps = {
   notify: (message: string, error?: boolean) => void;
   appearance: Appearance;
   appearanceChanged: (value: Appearance) => void;
+  /** The scheme on the page now, and the person's look: every choice of the «Look» section applies at once. */
+  scheme: 'light' | 'dark';
+  look: Look;
+  lookChanged: (look: Look) => void;
   /** Whether the form holds unsaved edits: the component reports it through `onDirtyChange`. */
   dirty?: boolean;
   onDirtyChange?: (value: boolean) => void;
@@ -56,6 +62,7 @@ const emptySignature = (): Signature => ({ id: 0, name: '', body: '', html: fals
 
 const SECTION_NAMES: Record<string, [string, string]> = {
   General: ['Generali', 'General'],
+  Look: ['Aspetto', 'Look'],
   Accounts: ['Account', 'Accounts'],
   'Local storage': ['Archivio locale', 'Local storage'],
   Assistant: ['Assistente', 'Assistant'],
@@ -89,6 +96,9 @@ export default function Settings({
   notify,
   appearance,
   appearanceChanged,
+  scheme,
+  look,
+  lookChanged,
   onDirtyChange,
   ref,
 }: SettingsProps) {
@@ -314,7 +324,7 @@ export default function Settings({
             <h1>{tr('Impostazioni', 'Settings')}</h1>
             <p>{tr('Rendi Qamille davvero tuo.', 'Make Qamille feel like yours.')}</p>
           </div>
-          {section !== 'Local storage' && section !== 'Contacts' && (
+          {section !== 'Local storage' && section !== 'Contacts' && section !== 'Look' && (
             <div className="settings-actions">
               {unsaved && (
                 <>
@@ -465,6 +475,17 @@ export default function Settings({
                   </p>
                 </div>
                 {desktop && <DesktopSettings />}
+              </>
+            ) : section === 'Look' ? (
+              <>
+                <h2>{tr('L’aspetto di Qamille', 'The look of Qamille')}</h2>
+                <p className="muted">
+                  {tr(
+                    'Ogni scelta si applica subito, su questo computer. Chiaro, scuro o automatico si sceglie in Generali.',
+                    'Every choice applies right away, on this computer. Light, dark or automatic is chosen in General.',
+                  )}
+                </p>
+                <LookSettings look={look} scheme={scheme} onChange={lookChanged} />
               </>
             ) : section === 'Accounts' ? (
               <>

@@ -6,10 +6,11 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { OUTPUT, RETIRED_NAMES, compattoCss, loadParameters, loadSigrid } from '../scripts/theme-css.mjs';
+import { OUTPUT, RETIRED_NAMES, compattoCss, loadLook, loadParameters, loadSigrid } from '../scripts/theme-css.mjs';
 
 const sigrid = await loadSigrid();
 const parameters = await loadParameters();
+const look = await loadLook();
 const { COMPATTO_PICK, COMPATTO_TONE, QAMILLE_DENSITY } = parameters;
 const COMPATTO = sigrid.colorTheme(COMPATTO_PICK);
 
@@ -47,7 +48,7 @@ test('the density is Sigrid’s compact as it is: 32, 28 and 24 px controls, und
 
 test('compatto.css is what scripts/theme-css.mjs writes now', () => {
   const committed = readFileSync(OUTPUT, 'utf8');
-  assert.equal(committed, compattoCss(sigrid, parameters), 'compatto.css is out of date: run `npm run theme:css` and read the diff');
+  assert.equal(committed, compattoCss(sigrid, parameters, look), 'compatto.css is out of date: run `npm run theme:css` and read the diff');
 });
 
 test('compatto.css writes the colours for both schemes, the density and the corners, the same in both', () => {

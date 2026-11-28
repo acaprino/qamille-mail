@@ -55,14 +55,15 @@ const block = (selector, variables) =>
     .map(([name, value]) => `  ${name}: ${value};`)
     .join('\n')}\n}\n`;
 
-/** The text of compatto.css for the Sigrid exports `sigrid` (its dist/index.js) and Qamille's parameters. */
-export function compattoCss(sigrid, { COMPATTO_PICK, COMPATTO_TONE, QAMILLE_DENSITY }) {
-  const COMPATTO = sigrid.colorTheme(COMPATTO_PICK);
+/**
+ * The text of compatto.css for the Sigrid exports `sigrid` (its dist/index.js), Qamille's parameters (compatto.ts) and
+ * the look module (look.ts): the default look, as the page paints it before any script runs.
+ */
+export function compattoCss(sigrid, { COMPATTO_PICK, COMPATTO_TONE, QAMILLE_DENSITY }, look) {
   const density = sigrid.densityWith('compact', QAMILLE_DENSITY);
-  const pick = (scheme) => ({ theme: COMPATTO, scheme, tone: COMPATTO_TONE });
-  // Everything the engine owns comes with themeVariables: the colours, the shape (`--radius-*`) and
-  // the elevations.
-  const colours = (scheme) => sigrid.themeVariables(pick(scheme));
+  const parts = { colorTheme: sigrid.colorTheme, pick: COMPATTO_PICK, tone: COMPATTO_TONE };
+  // Everything the engine owns (the colours, the shape, the elevations) and Qamille's few mixes of its colours.
+  const colours = (scheme) => look.lookVariables(look.lookPick(look.DEFAULT_LOOK, scheme, parts), sigrid);
   return [
     GENERATED,
     block(':root', sigrid.densityVariables(density)),
@@ -75,12 +76,16 @@ export async function loadParameters() {
   return import(pathToFileURL(path.join(desktop, 'src', 'theme', 'compatto.ts')).href);
 }
 
+export async function loadLook() {
+  return import(pathToFileURL(path.join(desktop, 'src', 'theme', 'look.ts')).href);
+}
+
 export async function loadSigrid() {
   return import(pathToFileURL(path.join(desktop, 'vendor', 'sigrid', 'dist', 'index.js')).href);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename)) {
-  const css = compattoCss(await loadSigrid(), await loadParameters());
+  const css = compattoCss(await loadSigrid(), await loadParameters(), await loadLook());
   writeFileSync(OUTPUT, css);
   console.log(`theme: ${path.relative(desktop, OUTPUT)} written (${css.split('\n').length} lines)`);
 }

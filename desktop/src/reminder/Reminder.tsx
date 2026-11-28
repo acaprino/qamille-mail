@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import { call, errorText } from '../lib/api';
 import { setLanguageLocale, tr, useLanguage } from '../lib/i18n';
 import { appearancePreference, resolvedAppearance, systemPrefersDark, type Appearance } from '../lib/appearance';
+import { applyLook, savedLook } from '../theme/apply-look';
 import { useReactive } from '../lib/store';
 // Not Reminder.css: on Windows that name is the same file as the page's reminder.css.
 import './Reminder.chips.css';
@@ -105,13 +106,15 @@ export default function Reminder() {
     const colorScheme = window.matchMedia('(prefers-color-scheme: dark)');
     const paint = () => {
       s.systemDark = colorScheme.matches;
-      document.documentElement.dataset.scheme = resolvedAppearance(s.appearance, s.systemDark);
+      applyLook(document.documentElement, savedLook(), resolvedAppearance(s.appearance, s.systemDark));
     };
     const appearanceChanged = (event: StorageEvent) => {
       if (event.key === 'qamille:appearance') {
         s.appearance = appearancePreference();
         paint();
       }
+      // The look chosen in the main window (Settings) reaches this one too.
+      if (event.key === 'qamille:look') paint();
     };
     paint();
     colorScheme.addEventListener('change', paint);

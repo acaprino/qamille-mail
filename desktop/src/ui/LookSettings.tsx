@@ -22,7 +22,7 @@ export default function LookSettings({ look, scheme, onChange }: LookSettingsPro
   const toneId = useId();
   const tones: Record<LookTone, { name: string; note: string }> = {
     calm: { name: tr('Tenue', 'Calm'), note: tr('Colori più spenti.', 'Quieter colours.') },
-    balanced: { name: tr('Equilibrato', 'Balanced'), note: tr('Come Qamille è disegnato.', 'As Qamille is designed.') },
+    balanced: { name: tr('Equilibrato', 'Balanced'), note: tr('Il predefinito.', 'The default.') },
     vivid: { name: tr('Vivace', 'Vivid'), note: tr('Colori più accesi.', 'Livelier colours.') },
   };
   return (
@@ -61,7 +61,7 @@ export default function LookSettings({ look, scheme, onChange }: LookSettingsPro
           label: tr('Densità', 'Density'),
           hint: tr('Quanto sono alti i controlli e le righe.', 'How tall the controls and the rows are.'),
           densities: {
-            [QAMILLE_DENSITIES[0]!.id]: { name: tr('Compatta', 'Compact'), note: tr('Come Qamille è disegnato.', 'As Qamille is designed.') },
+            [QAMILLE_DENSITIES[0]!.id]: { name: tr('Compatta', 'Compact'), note: tr('Il predefinito.', 'The default.') },
             normal: { name: tr('Normale', 'Normal'), note: tr('Un po’ più d’aria.', 'A little more room.') },
             large: { name: tr('Ampia', 'Large'), note: tr('Controlli e righe più alti.', 'Taller controls and rows.') },
           },

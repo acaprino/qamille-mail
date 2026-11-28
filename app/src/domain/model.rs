@@ -191,7 +191,7 @@ impl Email {
     pub fn is_task(&self) -> bool {
         !self.done
             && self.folder != "Trash"
-            && (self.pinned || self.due.is_some() || self.reminder_at.is_some() || self.set_aside)
+            && (self.due.is_some() || self.reminder_at.is_some() || self.set_aside)
     }
     pub fn inbox_date(&self) -> i64 {
         self.returned_at.unwrap_or(self.date)

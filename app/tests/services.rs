@@ -482,7 +482,7 @@ fn a_partly_local_search_is_filtered_on_this_computer() {
     let account_id = store.accounts[0].id;
     store.emails.clear();
     let mut task = remote_mail(account_id, 1);
-    task.pinned = true;
+    task.set_aside = true;
     store.emails.push(Email { id: 500, ..task.clone() });
     store.next_id = 1000;
     *gateway.batch.lock().unwrap() = vec![task, remote_mail(account_id, 2)];

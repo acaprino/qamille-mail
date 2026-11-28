@@ -105,7 +105,7 @@ try {
   console.log(`PASS The Inbox headline in Email mode: "${await headline()}", from the unread and priority messages, not a total`);
 
   // ---- 4. Quiet groups start closed and keep a trace of their unread mail ----
-  for (const name of ['Notifications', 'Newsletters', 'Seen']) {
+  for (const name of ['Notifications', 'Newsletters']) {
     await expect(page.locator('.group-heading', { hasText: name })).toHaveAttribute('aria-expanded', 'false');
   }
   const notifications = page.locator('.group-heading', { hasText: 'Notifications' });

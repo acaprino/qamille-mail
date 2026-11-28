@@ -20,7 +20,7 @@ const row = (overrides = {}) => ({
   pinned: false,
   done: false,
   category: 'Personal',
-  section: 'Seen',
+  section: 'New',
   labels: [],
   attachment_count: 0,
   due: null,

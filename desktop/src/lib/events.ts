@@ -221,7 +221,7 @@ export function rowMatches(row: MailRow, filter: ListFilter, now: number): boole
     return (
       !row.done &&
       !hidden &&
-      (row.pinned || row.due != null || row.reminder_at != null || !!row.set_aside)
+      (row.due != null || row.reminder_at != null || !!row.set_aside)
     );
   if (wanted === 'Snoozed') return snoozed(row, now) && !hidden;
   if (wanted.startsWith('label:')) return row.labels.includes(wanted.slice(6)) && !hidden;

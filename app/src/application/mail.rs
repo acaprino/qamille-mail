@@ -581,12 +581,33 @@ impl MailService {
         let end = q.offset.saturating_add(limit);
         let inbox_counts = search_ranks.is_none() && matches!(q.folder.as_str(), "" | "Inbox");
         let unread_total = inbox_counts.then(|| mails.iter().filter(|e| !e.read).count());
+        // A pin holds the whole conversation at the top: every message of a conversation with a pinned one
+        // is in Pins, also a reply that arrived after the pin.
+        let conversations = crate::domain::mail_export::conversation_ids(&store.emails);
+        let pinned_conversations: std::collections::HashSet<u64> = store
+            .emails
+            .iter()
+            .filter(|e| e.pinned && !matches!(e.folder.as_str(), "Trash" | "Spam"))
+            .map(|e| conversations[&e.id])
+            .collect();
+        let pinned_with_its_conversation = |mut summary: EmailSummary| {
+            if pinned_conversations.contains(&conversations[&summary.id]) {
+                summary.pinned = true;
+                summary.section = rules::Section::Pins.label().into();
+            }
+            summary
+        };
         if !q.threads {
             let total = mails.len();
             let priority_total = inbox_counts.then(|| {
                 mails
                     .iter()
-                    .filter(|e| rules::section_of(e) == rules::Section::Priority)
+                    .filter(|e| {
+                        // The headline counts what still asks to be read: a read priority mail stays in its card.
+                        !e.read
+                            && rules::section_of(e) == rules::Section::Priority
+                            && !pinned_conversations.contains(&conversations[&e.id])
+                    })
                     .count()
             });
             return Ok(MailPage {
@@ -595,6 +616,7 @@ impl MailService {
                     .skip(q.offset)
                     .take(limit)
                     .map(summarize)
+                    .map(pinned_with_its_conversation)
                     .collect(),
                 total,
                 next_offset: (end < total).then_some(end),
@@ -603,7 +625,6 @@ impl MailService {
                 priority_total,
             });
         }
-        let conversations = crate::domain::mail_export::conversation_ids(&store.emails);
         let mut summaries: Vec<EmailSummary> = Vec::new();
         if q.threads {
             let mut positions = std::collections::HashMap::new();
@@ -622,20 +643,15 @@ impl MailService {
                         }
                     }
                     let section = rules::section_of(email).label();
-                    let rank = |s: &str| match s {
-                        "Pins" => 0,
-                        "Priority" => 1,
-                        "New" => 2,
-                        "Notifications" => 3,
-                        "Newsletters" => 4,
-                        _ => 5,
+                    let rank = |s: &str| {
+                        rules::Section::ORDER.iter().position(|section| section.label() == s).unwrap_or(usize::MAX)
                     };
                     if rank(section) < rank(&summary.section) {
                         summary.section = section.into();
                     }
                 } else {
                     positions.insert(group, summaries.len());
-                    summaries.push(summarize(email));
+                    summaries.push(pinned_with_its_conversation(summarize(email)));
                 }
             }
         }
@@ -643,7 +659,7 @@ impl MailService {
         let priority_total = inbox_counts.then(|| {
             summaries
                 .iter()
-                .filter(|s| s.section == rules::Section::Priority.label())
+                .filter(|s| !s.read && s.section == rules::Section::Priority.label())
                 .count()
         });
         let mut items: Vec<EmailSummary> =
@@ -1463,7 +1479,33 @@ impl MailService {
             .text_from_bytes(&document.name, &document.bytes)
     }
     pub fn act(&self, id: u64, action: &str, value: Option<&str>) -> AppResult<()> {
-        self.apply_actions(id, &[(action, value)], &[])
+        self.apply_actions(id, &[(action, value)], &[])?;
+        if action == "unpin" {
+            self.unpin_the_rest_of_the_conversation(id)?;
+        }
+        Ok(())
+    }
+    /// A pin holds its whole conversation at the top of the inbox (`list`): taking the pin off one message
+    /// takes it off every other pinned message of the conversation, each as an action of its own, so the
+    /// provider's flag of each follows too. Pinning stays on the one message: that is enough to hold them all.
+    fn unpin_the_rest_of_the_conversation(&self, id: u64) -> AppResult<()> {
+        let others: Vec<u64> = {
+            let store = self.context.read_shared()?;
+            let conversations = crate::domain::mail_export::conversation_ids(&store.emails);
+            let Some(conversation) = conversations.get(&id).copied() else {
+                return Ok(());
+            };
+            store
+                .emails
+                .iter()
+                .filter(|e| e.id != id && e.pinned && conversations[&e.id] == conversation)
+                .map(|e| e.id)
+                .collect()
+        };
+        for other in others {
+            self.apply_actions(other, &[("unpin", None)], &[])?;
+        }
+        Ok(())
     }
     pub fn act_queued(&self, pending: &[crate::domain::undo::UndoAction]) -> AppResult<()> {
         use crate::domain::undo::UndoOperation;
@@ -1481,7 +1523,11 @@ impl MailService {
             })
             .collect();
         let ids: Vec<_> = pending.iter().map(|a| a.id).collect();
-        self.apply_actions(*email_id, &actions, &ids)
+        self.apply_actions(*email_id, &actions, &ids)?;
+        if actions.iter().any(|(action, _)| *action == "unpin") {
+            self.unpin_the_rest_of_the_conversation(*email_id)?;
+        }
+        Ok(())
     }
     /// A user action in three phases (ADR-0007 INV-001): `plan_actions` reads the
     /// store and validates under the account lock, the provider calls run with no

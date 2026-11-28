@@ -151,7 +151,7 @@ try {
   await state('inbox-narrow', narrow, async () => {});
   await state('inbox-dark', dark, async () => {});
   await state('groups-open', {}, async (page) => {
-    for (const name of ['Notifications', 'Newsletters', 'Seen']) await page.locator('.group-heading', { hasText: name }).click();
+    for (const name of ['Notifications', 'Newsletters']) await page.locator('.group-heading', { hasText: name }).click();
   });
   await state('selection-bar', {}, async (page) => {
     await page.locator('.mail-row').nth(1).locator('.mail-open').hover();

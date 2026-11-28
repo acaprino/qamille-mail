@@ -134,45 +134,43 @@ pub const MAX_VISIBLE_ITEMS: usize = 10; // RSMSmartInboxCardConfiguration.maxVi
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Section {
+    Pins,
     Priority,
     New,
     Notifications,
     Newsletters,
-    Pins,
-    Seen,
 }
 
 impl Section {
-    pub const ORDER: [Section; 6] =
-        [Section::Priority, Section::New, Section::Notifications, Section::Newsletters, Section::Pins, Section::Seen];
+    /// The order of the inbox: what the person pinned first, then what the classifier found, the quiet kinds last.
+    /// There is no card for read mail: a message stays in its card until the person decides what to do with it.
+    pub const ORDER: [Section; 5] =
+        [Section::Pins, Section::Priority, Section::New, Section::Notifications, Section::Newsletters];
     pub fn label(self) -> &'static str {
         match self {
+            Section::Pins => "Pins",
             Section::Priority => "Priority",
             Section::New => "New",
             Section::Notifications => "Notifications",
             Section::Newsletters => "Newsletters",
-            Section::Pins => "Pins",
-            Section::Seen => "Seen",
         }
     }
-    /// How many a card shows before "show more". Seen has no limit.
+    /// How many a card shows before "show more".
     pub fn limit(self) -> Option<usize> {
         match self {
             Section::New => Some(CARD_LIMIT_NEW),
-            Section::Seen => None,
             _ => Some(CARD_LIMIT),
         }
     }
 }
 
-/// Unread mail goes to its category's card, read mail to Seen (index
-/// conversation_index_smart_inbox_new on inInbox, unseen, category; 0x181cdf630).
+/// A pinned mail goes to Pins, every other one to its category's card, read or not: reading is not
+/// deciding, so a read mail stays where it was until it is done, archived, snoozed or set aside.
+/// A mail pinned through another message of its conversation is put in Pins by the list
+/// (`application::mail`), which knows the conversations.
 pub fn section_of(e: &Email) -> Section {
     if e.pinned {
         return Section::Pins;
-    }
-    if e.read {
-        return Section::Seen;
     }
     match e.category {
         Category::Priority => Section::Priority,
@@ -182,13 +180,10 @@ pub fn section_of(e: &Email) -> Section {
     }
 }
 
-/// A mail you just opened keeps its card until you move on, so the list doesn't jump while you read
-/// (lockedMessageQueryFlagsToIgnore 0x180687f10; locked flags sub_180532090).
-pub fn section_with_lock(e: &Email, locked: Option<(u64, Section)>) -> Section {
-    match locked {
-        Some((id, section)) if id == e.id && !e.pinned => section,
-        _ => section_of(e),
-    }
+/// Kept for the callers that held a mail in its card while it was being read: with no card for read
+/// mail nothing moves on opening, so this is `section_of`.
+pub fn section_with_lock(e: &Email, _locked: Option<(u64, Section)>) -> Section {
+    section_of(e)
 }
 
 // ---- Filters ----
@@ -364,25 +359,24 @@ mod tests {
     }
 
     #[test]
-    fn cards_sort_read_mail_into_seen() {
+    fn a_read_mail_stays_in_its_card_and_pins_come_first() {
         let mut e = Email { category: Category::Newsletter, ..Default::default() };
         assert_eq!(section_of(&e), Section::Newsletters);
         e.read = true;
-        assert_eq!(section_of(&e), Section::Seen);
+        assert_eq!(section_of(&e), Section::Newsletters, "reading is not deciding");
         e.pinned = true;
         assert_eq!(section_of(&e), Section::Pins);
-        assert_eq!(Section::ORDER[0], Section::Priority);
-        assert_eq!(Section::ORDER[5], Section::Seen);
+        assert_eq!(Section::ORDER[0], Section::Pins);
+        assert_eq!(Section::ORDER.len(), 5);
     }
 
     #[test]
-    fn opened_mail_stays_in_its_card_until_you_move_on() {
+    fn opening_a_mail_moves_it_nowhere() {
         let mut e = Email { id: 7, category: Category::Personal, ..Default::default() };
         let locked = Some((7, section_of(&e)));
         e.read = true;
         assert_eq!(section_with_lock(&e, locked), Section::New);
-        assert_eq!(section_with_lock(&e, Some((8, Section::New))), Section::Seen);
-        assert_eq!(section_with_lock(&e, None), Section::Seen);
+        assert_eq!(section_with_lock(&e, None), Section::New);
         e.pinned = true;
         assert_eq!(section_with_lock(&e, locked), Section::Pins, "pinning always moves it");
     }

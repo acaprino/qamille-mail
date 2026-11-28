@@ -59,7 +59,8 @@ export type MailListProps = {
   rowMenu?: (id: number, at: { x: number; y: number }, rows: number[]) => void;
 };
 
-const order = ['Priority', 'New', 'Notifications', 'Newsletters', 'Pins', 'Seen'];
+// The inbox in the order it is cleared: what the person pinned, then what the classifier found, the quiet kinds last.
+const order = ['Pins', 'Priority', 'New', 'Notifications', 'Newsletters'];
 const noAccounts: Account[] = [];
 const noPeople: PersonIndex = new Map();
 // The time at the right of the first line. It is always the short form (the full one is its title):

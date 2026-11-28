@@ -503,7 +503,7 @@ test(
       const notices = page.getByRole('region', { name: 'Recent email actions' });
       const message = page.locator('.mail-open', { hasText: subject });
       await page.getByRole('button', { name: /^Inbox\s*\d*$/ }).click();
-      // The message opened at startup is read, so it sits in the closed "Seen" group.
+      // Open every group, so the message is on screen whichever one it is in.
       await openAllGroups(page);
       await message.click();
       await quiet(page);

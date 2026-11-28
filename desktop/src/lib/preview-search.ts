@@ -376,7 +376,7 @@ function evaluate(
           task:
             !email.done &&
             email.folder !== 'Trash' &&
-            !!(email.pinned || email.due || email.reminder_at || email.set_aside),
+            !!(email.due || email.reminder_at || email.set_aside),
         } as Record<string, boolean>
       )[needle];
       break;

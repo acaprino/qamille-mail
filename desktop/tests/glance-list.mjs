@@ -81,15 +81,15 @@ try {
   const page = await open();
 
   // Minor groups start closed, and a closed group never hides that it holds something unread.
-  for (const name of ['Notifications', 'Newsletters', 'Seen']) {
+  for (const name of ['Notifications', 'Newsletters']) {
     await expect(heading(page, name)).toHaveAttribute('aria-expanded', 'false');
   }
   await expect(heading(page, 'Priority')).toHaveAttribute('aria-expanded', 'true');
   await expect(heading(page, 'Notifications')).toHaveClass(/has-unread/);
-  await expect(heading(page, 'Seen')).not.toHaveClass(/has-unread/);
+  // There is no group for read mail: a message stays in its group until the reader decides what to do with it.
+  await expect(heading(page, 'Seen')).toHaveCount(0);
   const blue = await token(page, '--color-accent');
   assert.equal(await heading(page, 'Notifications').locator('.group-count').evaluate((el) => getComputedStyle(el).color), blue, 'the number of a closed group with unread mail is blue');
-  assert.notEqual(await heading(page, 'Seen').locator('.group-count').evaluate((el) => getComputedStyle(el).color), blue);
   console.log('PASS Minor groups start closed and keep a trace');
 
   // What the reader opened stays open when they leave the mail and come back.
@@ -132,12 +132,6 @@ try {
   assert.ok((await row.evaluate((el) => getComputedStyle(el).boxShadow)).includes(await token(page, '--priority-mark')), 'and the amber edge');
   console.log('PASS Two weights and an amber priority row');
 
-  // Rows already read do not repeat their text.
-  await heading(page, 'Seen').click();
-  await expect(page.locator('.mail-row[data-section="seen"]').first()).toBeVisible();
-  assert.equal(await page.locator('.mail-row[data-section="seen"] .mail-preview').first().evaluate((el) => getComputedStyle(el).display), 'none');
-  await heading(page, 'Seen').click();
-  console.log('PASS Already-read rows show no preview line');
 
   // Checkboxes take the gutter of the unread dot on hover, and the select bar waits for the first tick.
   const first = page.locator('.mail-row').first();

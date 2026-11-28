@@ -146,14 +146,13 @@ store.settings.meeting_microphone ??= '';
 store.settings.meeting_system_audio ??= '';
 initializePreviewStorage(store);
 const now = () => Math.floor(Date.now() / 1000);
+// Like the backend (rules.rs, `section_of`): a pin first, then the category, read or not. Reading is not deciding.
 const section = (e: Email) =>
   e.pinned
     ? 'Pins'
-    : e.read
-      ? 'Seen'
-      : { Priority: 'Priority', Notification: 'Notifications', Newsletter: 'Newsletters' }[
-          e.category
-        ] || 'New';
+    : { Priority: 'Priority', Notification: 'Notifications', Newsletter: 'Newsletters' }[
+        e.category
+      ] || 'New';
 const summary = (e: Email) => ({
   ...e,
   message_ids: [e.id],
@@ -213,9 +212,13 @@ function applyMail(target: Store, id: number, action: string, value?: string | n
     case 'pin':
       e.pinned = true;
       break;
-    case 'unpin':
-      e.pinned = false;
+    case 'unpin': {
+      // Like the backend: taking the pin off one message takes it off its whole conversation.
+      const ofConversation = conversationIds(target.emails);
+      const conversation = ofConversation.get(e.id) ?? e.id;
+      for (const other of target.emails) if ((ofConversation.get(other.id) ?? other.id) === conversation) other.pinned = false;
       break;
+    }
     case 'markAsSeen':
       e.read = true;
       break;
@@ -468,7 +471,7 @@ export async function previewCommand(
         credentials_set_aside: window.__previewVault?.notice ?? null,
         counts: {
           Inbox: view.emails.filter((e) => inbox(e) && !e.read).length,
-          Tasks: view.emails.filter((e) => (e.pinned || e.due || e.set_aside) && !e.done).length,
+          Tasks: view.emails.filter((e) => (e.due || e.set_aside) && !e.done).length,
           Snoozed: view.emails.filter((e) => e.snoozed_until && e.snoozed_until > now()).length,
           Drafts: view.drafts.length,
           Archive: view.emails.filter((e) => e.folder === 'Archive').length,
@@ -498,7 +501,7 @@ export async function previewCommand(
       } else
         emails = emails.filter((e) =>
           q.folder === 'Tasks'
-            ? (e.pinned || e.due || e.set_aside) && !e.done
+            ? (e.due || e.set_aside) && !e.done
             : q.folder === 'Snoozed'
               ? e.snoozed_until && e.snoozed_until > now()
               : q.folder.startsWith('label:')
@@ -509,7 +512,14 @@ export async function previewCommand(
         );
       if (!searching)
         emails.sort((a, b) => (b.returned_at ?? b.date) - (a.returned_at ?? a.date) || b.id - a.id);
-      const summaries = emails.map((email) => listRow(email, searching, terms));
+      // Like the backend (mail.rs): a pin holds its whole conversation in Pins, also a reply that came after it.
+      const ofConversation = conversationIds(view.emails);
+      const pinnedConversations = new Set(
+        view.emails.filter((e) => e.pinned && e.folder !== 'Trash' && e.folder !== 'Spam').map((e) => ofConversation.get(e.id) ?? e.id),
+      );
+      const summaries = emails
+        .map((email) => listRow(email, searching, terms))
+        .map((row) => (pinnedConversations.has(ofConversation.get(row.id) ?? row.id) ? { ...row, pinned: true, section: 'Pins' } : row));
       const items = q.threads ? groupConversations(summaries, view.emails) : summaries;
       // Like the Rust backend (mail.rs): 0 means 60, anything else is clamped to 1..=100.
       const end = q.offset + (q.limit ? Math.min(Math.max(q.limit, 1), 100) : 60);
@@ -535,7 +545,7 @@ export async function previewCommand(
         total: items.length,
         next_offset: end < items.length ? end : null,
         unread_total: counted ? emails.filter((e) => !e.read).length : null,
-        priority_total: counted ? items.filter((item) => item.section === 'Priority').length : null,
+        priority_total: counted ? items.filter((item) => !item.read && item.section === 'Priority').length : null,
         search: searching
           ? {
               timezone: regionalTimeZone(),

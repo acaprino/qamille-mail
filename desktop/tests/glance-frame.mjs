@@ -152,9 +152,11 @@ try {
     return { ground: token('--color-paper'), sidebar: token('--color-sidebar-paper'), surface: token('--color-raised'), wash: token('--priority-wash'), paint: getComputedStyle(document.querySelector('.app-shell')).backgroundColor };
   });
   // The sidebar's own paper is Sigrid's (a dark column of its own): it is a colour, not a number this test owns.
-  const { sidebar, ...rest } = tokens;
+  // So is the wash of a priority row: a mix of Sigrid's warning and its sheet (theme/look.ts), not a hex of Qamille's.
+  const { sidebar, wash, ...rest } = tokens;
   assert.match(sidebar, /^#[0-9a-f]{6}$/);
-  assert.deepEqual(rest, { ground: '#1e1e1e', surface: '#2a2a2a', wash: '#221d18', paint: 'rgb(30, 30, 30)' });
+  assert.match(wash, /^#[0-9a-f]{6}$/);
+  assert.deepEqual(rest, { ground: '#1e1e1e', surface: '#2a2a2a', paint: 'rgb(30, 30, 30)' });
   console.log('PASS Dark ground, sheet and priority wash');
   await dark.close();
 

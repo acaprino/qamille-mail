@@ -4,7 +4,7 @@ import { useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MotionProvider, WordsProvider } from '@acaprino/sigrid';
 import { Avatar, Badge, Button, Cluster, Column, Count, Heading, Icon, Kbd, Text } from '@acaprino/sigrid/primitives';
-import { ItemList, ItemRow } from '@acaprino/sigrid/components';
+import { ItemList, ItemRow, SearchField } from '@acaprino/sigrid/components';
 import { AppShell, ContentSplit, NavItem, Sidebar, SidebarGroup, SidebarRow, TitleBar, Toolbar, ToolbarBrand, ToolbarButton, ToolbarSearch, ToolbarSpacer, ToolbarTab, ToolbarTabs } from '@acaprino/sigrid/layout';
 import { KeyHints } from '@acaprino/sigrid/assemblies';
 import { applyLook, savedLook } from '../src/theme/apply-look';
@@ -31,7 +31,9 @@ function Trial() {
   const [tab, setTab] = useState('smart');
   const [search, setSearch] = useState('');
   const sheet = variant !== 'a';
-  const placesOnTop = variant === 'c' || variant === 'd';
+  const placesOnTop = variant === 'c' || variant === 'd' || variant === 'e';
+  // e: C with the search as a real field at the far end of the bar, after the other tools.
+  const searchLast = variant === 'e';
   const unified = variant === 'd';
 
   const list = (
@@ -86,7 +88,15 @@ function Trial() {
       ))}
     </ToolbarTabs>
   );
-  const tools: ReactNode = (
+  const tools: ReactNode = searchLast ? (
+    <>
+      <ToolbarButton label="Nuovo messaggio" icon={<Icon name="plus" />} shortcut="N" variant="outline">Nuovo messaggio</ToolbarButton>
+      <ToolbarButton label="Impostazioni" icon={<Icon name="settings" />} />
+      <div className="w-80">
+        <SearchField aria-label="Cerca nella posta" value={search} onValueChange={setSearch} placeholder="Cerca una persona, una parola o una data" variant="outline" />
+      </div>
+    </>
+  ) : (
     <>
       <ToolbarSearch label="Cerca nella posta" value={search} onValueChange={setSearch} closed="field" shortcut="Ctrl K" placeholder="Cerca una persona, una parola o una data" />
       <ToolbarButton label="Nuovo messaggio" icon={<Icon name="plus" />} shortcut="N" variant="outline">Nuovo messaggio</ToolbarButton>

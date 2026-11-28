@@ -62,7 +62,7 @@ const emptySignature = (): Signature => ({ id: 0, name: '', body: '', html: fals
 
 const SECTION_NAMES: Record<string, [string, string]> = {
   General: ['Generali', 'General'],
-  Look: ['Aspetto', 'Look'],
+  Look: ['Colori e densità', 'Colours and density'],
   Accounts: ['Account', 'Accounts'],
   'Local storage': ['Archivio locale', 'Local storage'],
   Assistant: ['Assistente', 'Assistant'],
@@ -320,9 +320,7 @@ export default function Settings({
       <section className="settings-page">
         <div className="page-heading">
           <div>
-            <span className="page-kicker">{tr('Il tuo spazio di lavoro', 'Your workspace')}</span>
             <h1>{tr('Impostazioni', 'Settings')}</h1>
-            <p>{tr('Rendi Qamille davvero tuo.', 'Make Qamille feel like yours.')}</p>
           </div>
           {section !== 'Local storage' && section !== 'Contacts' && section !== 'Look' && (
             <div className="settings-actions">
@@ -478,11 +476,11 @@ export default function Settings({
               </>
             ) : section === 'Look' ? (
               <>
-                <h2>{tr('L’aspetto di Qamille', 'The look of Qamille')}</h2>
+                <h2>{tr('Il colore e la densità di Qamille', 'Qamille’s colour and density')}</h2>
                 <p className="muted">
                   {tr(
-                    'Ogni scelta si applica subito, su questo computer. Chiaro, scuro o automatico si sceglie in Generali.',
-                    'Every choice applies right away, on this computer. Light, dark or automatic is chosen in General.',
+                    'Ogni scelta si applica subito, su questo computer. Chiaro, scuro o automatico si sceglie in Generali, alla voce Aspetto.',
+                    'Every choice applies right away, on this computer. Light, dark or automatic is chosen in General, under Appearance.',
                   )}
                 </p>
                 <LookSettings look={look} scheme={scheme} onChange={lookChanged} />

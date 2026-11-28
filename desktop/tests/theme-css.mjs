@@ -11,7 +11,7 @@ import { OUTPUT, RETIRED_NAMES, compattoCss, loadLook, loadParameters, loadSigri
 const sigrid = await loadSigrid();
 const parameters = await loadParameters();
 const look = await loadLook();
-const { COMPATTO_PICK, COMPATTO_TONE, QAMILLE_DENSITY } = parameters;
+const { COMPATTO_PICK, COMPATTO_SHELL, COMPATTO_TONE, QAMILLE_DENSITY } = parameters;
 const COMPATTO = sigrid.colorTheme(COMPATTO_PICK);
 
 test('Qamille picks only the accent: the grays, the sidebar and the surfaces are Sigrid’s', () => {
@@ -76,7 +76,8 @@ test('none of the token names Qamille used before Sigrid is written any more', (
 });
 
 test('the two windows carry the theme and density ids and the shape attributes the engine states', () => {
-  const tokens = sigrid.themeTokens(COMPATTO, 'light', null, COMPATTO_TONE);
+  // With what Qamille asks besides the colour (the corners, the key caps and the tabs of COMPATTO_SHELL).
+  const tokens = sigrid.themeTokens({ ...COMPATTO, ...COMPATTO_SHELL }, 'light', null, COMPATTO_TONE);
   const expected = { 'data-theme': COMPATTO.id, 'data-density': sigrid.densityWith('compact', QAMILLE_DENSITY).id, ...tokens.attributes };
   for (const file of ['../index.html', '../reminder.html']) {
     const html = readFileSync(new URL(file, import.meta.url), 'utf8');

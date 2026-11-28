@@ -9,7 +9,7 @@ try {
 }
 const dark = saved === 'dark' || (saved !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
 document.documentElement.dataset.scheme = dark ? 'dark' : 'light';
-// A look the person changed (Settings → Look) is kept as plain variables for each scheme (src/theme/apply-look.ts),
+// A look the person changed (Settings → Colours and density) is kept as plain variables for each scheme (src/theme/apply-look.ts),
 // so the first paint is already theirs. The default look keeps nothing: the stylesheet is that.
 try {
   const paint = JSON.parse(localStorage.getItem('qamille:look-paint') || 'null');

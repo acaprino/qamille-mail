@@ -121,7 +121,7 @@ try {
     });
 
     await step(`${colorScheme}: a switch shows its track and whether it is on`, async () => {
-      await page.getByRole('list', { name: /^(Workspace|Spazio di lavoro)$/ }).getByRole('button', { name: /^(Settings|Impostazioni)/ }).click();
+      await page.getByRole('navigation', { name: /^(Sidebar|Barra laterale)$/ }).getByRole('button', { name: /^(Settings|Impostazioni)$/ }).click();
       await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
       const switches = page.getByRole('switch');
       for (const name of [null, 'Mail', 'Notifications', 'Meetings', 'Search', 'Accounts']) {

@@ -103,7 +103,7 @@ interface SearchUndo {
 interface AppState {
   workspace: Workspace | null;
   appearance: Appearance;
-  /** The look the person chose (accent, sidebar, tone, density): theme/look.ts. */
+  /** The look the person chose (accent, tone, density): theme/look.ts. */
   look: Look;
   systemDark: boolean;
   view: Folder;

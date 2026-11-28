@@ -10,7 +10,7 @@ import { applyLook, savedLook } from './theme/apply-look';
 import { startMotion } from './ui/motion';
 import { SigridRoot } from './ui/SigridRoot';
 
-// The person's look (accent, sidebar, tone, density) in the scheme, before React renders: Sigrid's engine computes it.
+// The person's look (accent, tone, density) in the scheme, before React renders: Sigrid's engine computes it.
 applyLook(document.documentElement, savedLook(), resolvedAppearance(appearancePreference(), systemPrefersDark()));
 installBrowserGuards();
 

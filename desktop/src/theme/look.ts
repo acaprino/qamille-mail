@@ -1,16 +1,12 @@
 // The look of Qamille, as the person chose it. Qamille picks one colour, the accent (compatto.ts), and Sigrid's
-// `colorTheme` and theme engine give all the rest; a look is that pick with the person's own accent, a light or a dark
-// sidebar, one of the engine's three tones and one of its densities. Qamille writes no colour: the few colours only
+// `colorTheme` and theme engine give all the rest; a look is that pick with the person's own accent, one of the engine's three
+// tones and one of its densities. Qamille writes no colour: the few colours only
 // Qamille has (a priority, the summary box, the hover of a row…) are mixes of the engine's tokens (`qamilleColors`), so
 // they follow every choice, in both schemes.
 //
 // Only `import type`: the module loads under plain Node (scripts/theme-css.mjs, the tests), and what needs Sigrid at
 // run time (`colorTheme`, `over`, `contrast`, `themeVariables`) is given by the caller.
 import type { ColorThemePick, ThemeDef, ThemePick, ThemeScheme, ThemeTone } from '@acaprino/sigrid';
-
-/** The sidebar: the light lane of Sigrid's colour theme (Qamille's own), or the engine's dark column. */
-export const LOOK_SIDEBARS = ['light', 'dark'] as const;
-export type LookSidebar = (typeof LOOK_SIDEBARS)[number];
 
 /** Sigrid's three tones; `balanced` is Qamille as designed. */
 export const LOOK_TONES = ['calm', 'balanced', 'vivid'] as const;
@@ -23,13 +19,12 @@ export type LookDensity = (typeof LOOK_DENSITIES)[number];
 export interface Look {
   /** The accent as `#rrggbb`, or null: Qamille's indigo. */
   readonly accent: string | null;
-  readonly sidebar: LookSidebar;
   readonly tone: LookTone;
   readonly density: LookDensity;
 }
 
 /** Qamille as it is designed. */
-export const DEFAULT_LOOK: Look = { accent: null, sidebar: 'light', tone: 'balanced', density: 'compact' };
+export const DEFAULT_LOOK: Look = { accent: null, tone: 'balanced', density: 'compact' };
 
 const isColor = (value: unknown): value is string => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
 const among = <T extends string>(value: unknown, allowed: readonly T[], otherwise: T): T => ((allowed as readonly unknown[]).includes(value) ? (value as T) : otherwise);
@@ -48,13 +43,12 @@ export function readLook(saved: unknown): Look {
   const v = value as Record<string, unknown>;
   return {
     accent: isColor(v['accent']) ? v['accent'].toLowerCase() : null,
-    sidebar: among(v['sidebar'], LOOK_SIDEBARS, DEFAULT_LOOK.sidebar),
     tone: among(v['tone'], LOOK_TONES, DEFAULT_LOOK.tone),
     density: among(v['density'], LOOK_DENSITIES, DEFAULT_LOOK.density),
   };
 }
 
-export const sameLook = (a: Look, b: Look) => a.accent === b.accent && a.sidebar === b.sidebar && a.tone === b.tone && a.density === b.density;
+export const sameLook = (a: Look, b: Look) => a.accent === b.accent && a.tone === b.tone && a.density === b.density;
 
 /** The tone a preset saves, as Sigrid's `presetTone` does; `balanced` is Qamille's own tone. */
 export function lookTone(tone: LookTone, compattoTone: ThemeTone): ThemeTone | null {
@@ -66,16 +60,18 @@ export interface LookParts {
   readonly colorTheme: (pick: ColorThemePick) => ThemeDef;
   readonly pick: ColorThemePick;
   readonly tone: ThemeTone;
+  /** What Qamille asks of the engine besides the colour (corners, key caps, tabs): compatto.ts, `COMPATTO_SHELL`. */
+  readonly shell: Partial<ThemeDef>;
 }
 
 /**
- * What the engine is asked for: Sigrid's colour theme of the accent (the person's, or Qamille's own), with the dark
- * column in place of its light lane when the person chose it. Nothing else is a choice: the grays, the surfaces and
- * the corners are Sigrid's.
+ * What the engine is asked for: Sigrid's colour theme of the accent (the person's, or Qamille's own). Nothing else is a
+ * choice: the grays, the sidebar's light lane, the surfaces and the corners are Sigrid's. (A dark column was tried and
+ * left out: the parts Sigrid draws inside a sidebar, an avatar, a ghost button, a select, read the page's colours.)
  */
 export function lookPick(look: Look, scheme: ThemeScheme, parts: LookParts): ThemePick {
   const theme = parts.colorTheme(look.accent === null ? parts.pick : { ...parts.pick, color: look.accent });
-  return { theme: look.sidebar === 'dark' ? { ...theme, sidebar: 'scura' } : theme, scheme, tone: lookTone(look.tone, parts.tone) };
+  return { theme: { ...theme, ...parts.shell }, scheme, tone: lookTone(look.tone, parts.tone) };
 }
 
 /** `fg` at `alpha` over `bg`, both `#rrggbb`: Sigrid's `over`. */

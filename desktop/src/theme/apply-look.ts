@@ -4,7 +4,7 @@
 // public/theme-boot.js, so the next start paints it at once.
 import { applyDensity, applyTheme, colorTheme, contrast, densityVariables, densityWith, over, themeVariables, type DensityDef, type ThemeScheme } from '@acaprino/sigrid';
 import { readPreference, savePreference } from '../lib/preferences';
-import { COMPATTO_PICK, COMPATTO_TONE, QAMILLE_DENSITY } from './compatto';
+import { COMPATTO_PICK, COMPATTO_SHELL, COMPATTO_TONE, QAMILLE_DENSITY } from './compatto';
 import { DEFAULT_LOOK, lookPick, lookVariables, qamilleColors, readLook, sameLook, type Look, type LookDensity, type LookParts } from './look';
 
 /** The key of the look in the preferences, and of the variables the first paint reads (public/theme-boot.js). */
@@ -12,7 +12,7 @@ export const LOOK_KEY = 'look';
 export const LOOK_PAINT_KEY = 'look-paint';
 
 const sigrid = { themeVariables, over, contrast };
-const parts: LookParts = { colorTheme, pick: COMPATTO_PICK, tone: COMPATTO_TONE };
+const parts: LookParts = { colorTheme, pick: COMPATTO_PICK, tone: COMPATTO_TONE, shell: COMPATTO_SHELL };
 
 /** Qamille's own density: Sigrid's `compact` as it is, under the app's id (compatto.ts). */
 export const COMPATTO_DENSITY: DensityDef = densityWith('compact', QAMILLE_DENSITY);

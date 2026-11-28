@@ -59,9 +59,9 @@ const block = (selector, variables) =>
  * The text of compatto.css for the Sigrid exports `sigrid` (its dist/index.js), Qamille's parameters (compatto.ts) and
  * the look module (look.ts): the default look, as the page paints it before any script runs.
  */
-export function compattoCss(sigrid, { COMPATTO_PICK, COMPATTO_TONE, QAMILLE_DENSITY }, look) {
+export function compattoCss(sigrid, { COMPATTO_PICK, COMPATTO_SHELL, COMPATTO_TONE, QAMILLE_DENSITY }, look) {
   const density = sigrid.densityWith('compact', QAMILLE_DENSITY);
-  const parts = { colorTheme: sigrid.colorTheme, pick: COMPATTO_PICK, tone: COMPATTO_TONE };
+  const parts = { colorTheme: sigrid.colorTheme, pick: COMPATTO_PICK, tone: COMPATTO_TONE, shell: COMPATTO_SHELL };
   // Everything the engine owns (the colours, the shape, the elevations) and Qamille's few mixes of its colours.
   const colours = (scheme) => look.lookVariables(look.lookPick(look.DEFAULT_LOOK, scheme, parts), sigrid);
   return [

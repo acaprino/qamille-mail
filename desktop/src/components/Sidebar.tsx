@@ -182,6 +182,9 @@ export default function Sidebar({
             {folderLabel(id)}
           </NavItem>
         ))}
+      </SidebarGroup>
+      {/* The app's own rows, apart from the places of the work: what happened, and how Qamille is set up. */}
+      <SidebarGroup>
         {/* A count on the history means an error or a failed action the user has not seen yet. */}
         <NavItem
           className="activity-toggle"

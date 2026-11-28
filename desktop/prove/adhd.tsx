@@ -1,21 +1,18 @@
 // A shell for a mail client made for ADHD, as a clickable prototype (a throwaway page: /prove/adhd.html). Every part is
 // Sigrid's; the mail is the preview's sample. Nothing is sent: «Invia» waits 900 ms and says so.
 //
-// SCREENS AND WHERE EACH ACTION GOES
-//   Posta (the start)       the inbox with the first message open beside it · a row → that message · Rispondi → the reply
-//                           in place · Archivia → the next message, with Undo · «Smista» → Smista
-//   Smista (one at a time)  Rispondi → the reply form in place · Archivia / Più tardi / Salta → the next message, with Undo
-//                           after the last one → Fatto
-//   Risposta (in place)     Invia: empty → an error on the field · else 900 ms of «Invio…» → a notice, the next message
-//                           Annulla → back to the message, the draft kept
-//   Fatto                   «Torna alla posta» → Posta
+// WHAT IS ON THE SCREEN AND WHERE EACH ACTION GOES
+//   Posta (the only screen)  the inbox with the first message open beside it · a row → that message
+//                            Rispondi → the reply opens under the message, the list stays
+//                            Archivia / Più tardi → the next message, one notice with Undo
+//   Risposta (under the message)  Invia: empty → an error on the field · else 900 ms of «Invio…» → a notice, the next
+//                            message · Annulla → the form closes, the draft kept
 //   Calendario, Rubrica, Meeting, Assistente: an empty place that says it is not part of this prototype
-// STATE (kept across a reload in localStorage, key qamille:prove-adhd)
-//   place, screen, at (the message being cleared), done (what was decided for each), draft, rail, open (the inspector)
+// STATE (kept across a reload in localStorage): place, at (the open message), done, replying, draft, rail
 import { useEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MotionProvider, WordsProvider } from '@acaprino/sigrid';
-import { Avatar, Badge, Button, Card, Cluster, Column, Count, Heading, Icon, Progress, Text, Textarea } from '@acaprino/sigrid/primitives';
+import { Avatar, Badge, Button, Cluster, Column, Count, Heading, Icon, Text, Textarea } from '@acaprino/sigrid/primitives';
 import { Empty, FormField, ItemList, ItemRow, SearchField, Toasts, type ToastItem } from '@acaprino/sigrid/components';
 import { AppShell, ContentSplit, NavItem, Sidebar, SidebarGroup, SidebarRow, TitleBar, Toolbar, ToolbarBrand, ToolbarButton, ToolbarSpacer, ToolbarTab, ToolbarTabs } from '@acaprino/sigrid/layout';
 import { KeyHints } from '@acaprino/sigrid/assemblies';
@@ -35,12 +32,10 @@ const MAIL: Mail[] = [
 ];
 const FOLDERS = [['inbox', 'Posta in arrivo', 6], ['tasks', 'Da fare', 2], ['clock', 'Posticipati', 0], ['rename', 'Bozze', 1], ['send', 'Inviati', 0], ['archive', 'Archivio', 0]] as const;
 const PLACES = [['mail', 'Posta'], ['date', 'Calendario'], ['contacts', 'Rubrica'], ['mic', 'Meeting'], ['ai', 'Assistente']] as const;
-type Verdict = 'replied' | 'archived' | 'later' | 'skipped';
-type Screen = 'triage' | 'reply' | 'done' | 'list';
-type State = { place: string; screen: Screen; from: 'list' | 'triage'; at: number; done: Record<number, Verdict>; draft: string; rail: boolean };
-const count = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
-const KEY = 'qamille:prove-adhd-2';
-const START: State = { place: 'mail', screen: 'list', from: 'list', at: 0, done: {}, draft: '', rail: false };
+type Verdict = 'replied' | 'archived' | 'later';
+type State = { place: string; at: number; done: Record<number, Verdict>; replying: boolean; draft: string; rail: boolean };
+const KEY = 'qamille:prove-posta';
+const START: State = { place: 'mail', at: 0, done: {}, replying: false, draft: '', rail: false };
 function kept(): State {
   try {
     return { ...START, ...(JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<State>) };
@@ -73,9 +68,8 @@ function Prototype() {
     const before = s;
     const done = { ...s.done, [s.at]: verdict };
     const left = MAIL.map((_, i) => i).filter((i) => !done[i]);
-    const at = left.find((i) => i > s.at) ?? left[0];
-    // From the list the next message opens beside it; in Smista the next one takes the card, and the last leads to the result.
-    setS({ ...s, done, at: at ?? s.at, screen: s.from === 'list' ? 'list' : at === undefined ? 'done' : 'triage', draft: '' });
+    // The next message that still waits opens beside the list.
+    setS({ ...s, done, at: left.find((i) => i > s.at) ?? left[0] ?? s.at, replying: false, draft: '' });
     say(word, () => setS(before));
   };
   const send = () => {
@@ -110,90 +104,49 @@ function Prototype() {
   );
 
   const waiting = MAIL.length - cleared;
-  const tally = (verdict: Verdict) => Object.values(s.done).filter((d) => d === verdict).length;
-  const screens: Record<Screen, ReactNode> = {
-    triage: (
-      <Column gap="lg" pad="lg" width="prose">
-        <Column gap="sm">
-          <Cluster gap="sm">
-            <Heading size="small">Da smistare</Heading>
-            <Text variant="note">{s.at + 1} di {MAIL.length}</Text>
+  const posta = (
+    <ContentSplit
+      asideLabel="Messaggi"
+      width="lg"
+      aside={
+        <Column gap="sm" pad="sm">
+          <Cluster gap="sm" wrap={false}>
+            <Heading size="small">Posta in arrivo</Heading>
+            <Text variant="note">{waiting} da leggere</Text>
           </Cluster>
-          <Progress value={cleared} max={MAIL.length} aria-label="Messaggi smistati" />
+          <ItemList aria-label="Messaggi">
+            {MAIL.map((m, i) => (
+              <ItemRow key={m.from} title={m.from} description={m.subject} meta={m.when} unread={!s.done[i]} current={s.at === i} onClick={() => { setError(''); set({ at: i, replying: false }); }} />
+            ))}
+          </ItemList>
         </Column>
-        <Card>{message(mail)}</Card>
+      }
+    >
+      <Column gap="lg" pad="lg">
         <Cluster gap="sm">
-          <Button onClick={() => set({ screen: 'reply', from: 'triage' })}><Icon name="reply" />Rispondi</Button>
+          <Button disabled={s.replying} onClick={() => set({ replying: true })}><Icon name="reply" />Rispondi</Button>
           <Button variant="outline" onClick={() => next('archived', 'Archiviato')}><Icon name="archive" />Archivia</Button>
           <Button variant="outline" onClick={() => next('later', 'Rimandato a domani')}><Icon name="clock" />Più tardi</Button>
-          <Button variant="ghost" onClick={() => next('skipped', 'Saltato')}>Salta</Button>
         </Cluster>
-      </Column>
-    ),
-    reply: (
-      <Column gap="lg" pad="lg" width="prose">
-        <Card>{message(mail)}</Card>
-        <FormField label={`Rispondi a ${mail.from}`} error={error || undefined} required>
-          <Textarea value={s.draft} onChange={(event) => { set({ draft: event.target.value }); if (error) setError(''); }} maxRows={10} disabled={sending} />
-        </FormField>
-        <Cluster gap="sm">
-          <Button onClick={send} loading={sending} loadingText="Invio…"><Icon name="send" />Invia</Button>
-          <Button variant="ghost" disabled={sending} onClick={() => { setError(''); set({ screen: s.from }); }}>Annulla</Button>
-          <Text variant="note">La bozza si salva da sola.</Text>
-        </Cluster>
-      </Column>
-    ),
-    done: (
-      <Column gap="lg" pad="lg" width="prose">
-        <Empty
-          icon={<Icon name="check" />}
-          title="Posta smistata"
-          description={[
-            count(tally('replied'), 'risposta inviata', 'risposte inviate'),
-            count(tally('archived'), 'archiviato', 'archiviati'),
-            count(tally('later'), 'rimandato', 'rimandati'),
-            count(tally('skipped'), 'saltato', 'saltati'),
-          ].join(', ') + '.'}
-          action={
-            <Button onClick={() => set({ screen: 'list', from: 'list' })}>Torna alla posta</Button>
-          }
-        />
-      </Column>
-    ),
-    list: (
-      <ContentSplit
-        asideLabel="Messaggi"
-        width="lg"
-        aside={
-          <Column gap="sm" pad="sm">
-            <Cluster gap="sm" wrap={false}>
-              <Heading size="small">Posta in arrivo</Heading>
-              <Text variant="note">{waiting} da leggere</Text>
-              <ToolbarSpacer />
-              {waiting > 1 ? <Button variant="outline" size="sm" onClick={() => set({ screen: 'triage', from: 'triage', at: Math.min(...MAIL.map((_, i) => i).filter((i) => !s.done[i])) })}><Icon name="play" />Smista</Button> : null}
+        {message(mail)}
+        {s.replying ? (
+          <Column gap="sm">
+            <FormField label={`Rispondi a ${mail.from}`} error={error || undefined} required>
+              <Textarea autoFocus value={s.draft} onChange={(event) => { set({ draft: event.target.value }); if (error) setError(''); }} maxRows={10} disabled={sending} />
+            </FormField>
+            <Cluster gap="sm">
+              <Button onClick={send} loading={sending} loadingText="Invio…"><Icon name="send" />Invia</Button>
+              <Button variant="ghost" disabled={sending} onClick={() => { setError(''); set({ replying: false }); }}>Annulla</Button>
+              <Text variant="note">La bozza si salva da sola.</Text>
             </Cluster>
-            <ItemList aria-label="Messaggi">
-              {MAIL.map((m, i) => (
-                <ItemRow key={m.from} title={m.from} description={m.subject} meta={m.when} unread={!s.done[i]} current={s.at === i} onClick={() => set({ at: i })} />
-              ))}
-            </ItemList>
           </Column>
-        }
-      >
-        <Column gap="lg" pad="lg">
-          <Cluster gap="sm">
-            <Button onClick={() => set({ screen: 'reply', from: 'list' })}><Icon name="reply" />Rispondi</Button>
-            <Button variant="outline" onClick={() => next('archived', 'Archiviato')}><Icon name="archive" />Archivia</Button>
-            <Button variant="outline" onClick={() => next('later', 'Rimandato a domani')}><Icon name="clock" />Più tardi</Button>
-          </Cluster>
-          {message(mail)}
-        </Column>
-      </ContentSplit>
-    ),
-  };
+        ) : null}
+      </Column>
+    </ContentSplit>
+  );
 
   const inMail = s.place === 'mail';
-  const content = inMail ? screens[s.screen] : (
+  const content = inMail ? posta : (
     <Column pad="lg" width="prose">
       <Empty icon={<Icon name="info" />} title={PLACES.find(([id]) => id === s.place)?.[1]} description="Questo luogo non fa parte del prototipo: ha la stessa cornice e gli stessi comandi allo stesso posto." />
     </Column>
@@ -221,7 +174,7 @@ function Prototype() {
             <Sidebar aria-label="Barra laterale" collapsed={s.rail} onCollapsedChange={(rail) => set({ rail })} footer={<SidebarRow leading={<Avatar name="Alex" size="xs" decorative />}>Alex</SidebarRow>}>
               <SidebarGroup label="Cartelle">
                 {FOLDERS.map(([icon, label, count], i) => (
-                  <NavItem key={label} current={i === 0} icon={<Icon name={icon} />} end={count ? <Count value={i === 0 ? waiting : count} /> : undefined} onClick={() => set({ screen: 'list', from: 'list' })}>{label}</NavItem>
+                  <NavItem key={label} current={i === 0} icon={<Icon name={icon} />} end={count ? <Count value={i === 0 ? waiting : count} /> : undefined} >{label}</NavItem>
                 ))}
               </SidebarGroup>
             </Sidebar>
@@ -230,7 +183,6 @@ function Prototype() {
         footer={
           <>
             <Text>Sincronizzato</Text>
-            <Text>{cleared} di {MAIL.length} smistati</Text>
             <ToolbarSpacer />
             <KeyHints ids={[{ keys: 'R', label: 'rispondi' }]} />
             <KeyHints ids={[{ keys: 'E', label: 'archivia' }]} />

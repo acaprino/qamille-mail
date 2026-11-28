@@ -8,7 +8,8 @@
 // objects are constants, one per language, so `WordsProvider` always gets the same object for a language.
 import type { Words, WordsOverride } from '@acaprino/sigrid';
 
-const plural = (count: number, one: string, many: string) => (count === 1 ? `1 ${one}` : `${count} ${many}`);
+const plural = (count: number, one: string, many: string) =>
+  count === 1 ? `1 ${one}` : `${count} ${many}`;
 
 /** Sigrid's own English words, with Qamille's where Qamille says something else (none yet). */
 const ENGLISH: Words = {
@@ -60,12 +61,17 @@ const ENGLISH: Words = {
     calendar: 'Calendar',
     previous: (span) => `Previous ${span}`,
     next: (span) => `Next ${span}`,
+    lastDays: (days) => `Last ${days} days`,
+    thisMonth: 'This month',
+    lastMonth: 'Last month',
+    thisYear: 'This year',
   },
   duration: {
     hours: 'hours',
     minutes: 'minutes',
     none: 'None',
-    short: (hours, minutes) => (hours > 0 && minutes > 0 ? `${hours}h ${minutes}m` : hours > 0 ? `${hours}h` : `${minutes}m`),
+    short: (hours, minutes) =>
+      hours > 0 && minutes > 0 ? `${hours}h ${minutes}m` : hours > 0 ? `${hours}h` : `${minutes}m`,
   },
   sidebar: {
     collapse: 'Collapse the sidebar',
@@ -168,7 +174,8 @@ const ENGLISH: Words = {
     toolOutput: 'Output',
   },
   deck: {
-    left: (count) => (count === 0 ? 'No cards left' : count === 1 ? '1 card left' : `${count} cards left`),
+    left: (count) =>
+      count === 0 ? 'No cards left' : count === 1 ? '1 card left' : `${count} cards left`,
     empty: 'Nothing left',
   },
   mail: {
@@ -219,6 +226,7 @@ const ENGLISH: Words = {
   },
   shell: {
     skip: 'Skip to the content',
+    views: 'Views',
   },
   window: {
     minimize: 'Minimize',
@@ -278,7 +286,12 @@ const ENGLISH: Words = {
     notUploaded: 'Not uploaded yet from the other device',
     overLimit: (limit) => `Over the limit of ${limit}`,
     fileOverLimit: (name, limit) => `“${name}” is over the limit of ${limit}: it was not added.`,
-    filesOverLimit: (count, limit) => `${count} files are over the limit of ${limit}: they were not added.`,
+    filesOverLimit: (count, limit) =>
+      `${count} files are over the limit of ${limit}: they were not added.`,
+    uploading: 'Uploading',
+    failed: 'Upload failed',
+    retry: 'Try again',
+    retryNamed: (title) => `Try again: ${title}`,
   },
   viewer: {
     zoom: 'Zoom',
@@ -296,9 +309,11 @@ const ENGLISH: Words = {
     fold: 'Close',
     sortBy: (column) => `Sort by ${column}`,
     empty: 'Nothing to show',
+    region: 'Table',
   },
   graph: {
-    lineName: (from, to, both, label) => `${from} ${both ? 'with' : 'to'} ${to}${label ? `, ${label}` : ''}`,
+    lineName: (from, to, both, label) =>
+      `${from} ${both ? 'with' : 'to'} ${to}${label ? `, ${label}` : ''}`,
     view: 'View',
     holds: (item, count) => `${item}, open, holds ${count}`,
     inGroup: (group) => `in ${group}`,
@@ -323,13 +338,15 @@ const ENGLISH: Words = {
     comesFrom: (items) => `comes from ${items.join(', ')}`,
     newNode: 'New',
     roleDescription: 'graph',
-    onPath: (item, steps) => `${item}, ${steps.length === 1 ? `step ${steps[0]}` : `steps ${steps.slice(0, -1).join(', ')} and ${steps[steps.length - 1]}`}`,
+    onPath: (item, steps) =>
+      `${item}, ${steps.length === 1 ? `step ${steps[0]}` : `steps ${steps.slice(0, -1).join(', ')} and ${steps[steps.length - 1]}`}`,
     line: (item, way, label) => `${label ? `${label}, ` : ''}${way} ${item}`,
   },
   reorder: {
     handle: (item) => `Move ${item}`,
     role: 'handle to move',
-    instructions: 'Press Space to take it, the arrows to move it, Space to put it down, Escape to put it back.',
+    instructions:
+      'Press Space to take it, the arrows to move it, Space to put it down, Escape to put it back.',
     taken: (item, position, total) => `${item} taken, at ${position} of ${total}`,
     moved: (item, position, total) => `${item} at ${position} of ${total}`,
     put: (item, position, total) => `${item} put down at ${position} of ${total}`,
@@ -356,6 +373,47 @@ const ENGLISH: Words = {
     redo: 'Redo',
   },
   checklist: { done: 'Done: ', todo: 'To do: ' },
+  onThisPage: {
+    label: 'On this page',
+  },
+  filters: {
+    label: 'Filters',
+    add: 'Add filter',
+    apply: 'Apply',
+    clearAll: 'Clear filters',
+    remove: 'Remove filter',
+    field: 'Field',
+    operator: 'Condition',
+    value: 'Value',
+    from: 'From',
+    to: 'To',
+    rule: (position) => `Filter ${position}`,
+    empty: 'No filters added yet.',
+    opIs: 'is',
+    opIsNot: 'is not',
+    opContains: 'contains',
+    opGt: 'greater than',
+    opLt: 'less than',
+    opBetween: 'between',
+  },
+  metric: {
+    up: 'Up',
+    down: 'Down',
+    flat: 'No change',
+    trend: (label) => `${label} trend`,
+  },
+  chart: {
+    empty: 'No data to display',
+    seriesSummary: (series, points) =>
+      `${plural(series, 'series', 'series')}, ${plural(points, 'point', 'points')}`,
+  },
+  documentTabs: {
+    tabs: 'Open tabs',
+    newTab: 'New tab',
+    close: (title) => `Close ${title}`,
+    scrollNext: 'Scroll tabs forward',
+    scrollPrev: 'Scroll tabs backward',
+  },
 };
 
 // The calendar's arrows follow lib/calendar-words.ts: the month view moves by months, the year view by years, the
@@ -407,14 +465,29 @@ const ITALIAN: Words = {
     timeOfDay: 'Ora del giorno',
     done: 'Fatto',
     calendar: 'Calendario',
-    previous: (span) => (span === 'month' ? 'Mese precedente' : span === 'year' ? 'Anno precedente' : 'Pagina precedente'),
-    next: (span) => (span === 'month' ? 'Mese successivo' : span === 'year' ? 'Anno successivo' : 'Pagina successiva'),
+    previous: (span) =>
+      span === 'month'
+        ? 'Mese precedente'
+        : span === 'year'
+          ? 'Anno precedente'
+          : 'Pagina precedente',
+    next: (span) =>
+      span === 'month'
+        ? 'Mese successivo'
+        : span === 'year'
+          ? 'Anno successivo'
+          : 'Pagina successiva',
+    lastDays: (days) => `Ultimi ${days} giorni`,
+    thisMonth: 'Questo mese',
+    lastMonth: 'Mese scorso',
+    thisYear: "Quest'anno",
   },
   duration: {
     hours: 'ore',
     minutes: 'minuti',
     none: 'Nessuna',
-    short: (hours, minutes) => (hours > 0 && minutes > 0 ? `${hours}h ${minutes}m` : hours > 0 ? `${hours}h` : `${minutes}m`),
+    short: (hours, minutes) =>
+      hours > 0 && minutes > 0 ? `${hours}h ${minutes}m` : hours > 0 ? `${hours}h` : `${minutes}m`,
   },
   sidebar: {
     collapse: 'Comprimi la barra laterale',
@@ -517,7 +590,12 @@ const ITALIAN: Words = {
     toolOutput: 'Risultato',
   },
   deck: {
-    left: (count) => (count === 0 ? 'Nessuna scheda rimasta' : count === 1 ? '1 scheda rimasta' : `${count} schede rimaste`),
+    left: (count) =>
+      count === 0
+        ? 'Nessuna scheda rimasta'
+        : count === 1
+          ? '1 scheda rimasta'
+          : `${count} schede rimaste`,
     empty: 'Non resta nulla',
   },
   mail: {
@@ -568,6 +646,7 @@ const ITALIAN: Words = {
   },
   shell: {
     skip: 'Vai al contenuto',
+    views: 'Viste',
   },
   window: {
     minimize: 'Riduci a icona',
@@ -617,7 +696,8 @@ const ITALIAN: Words = {
     add: 'Aggiungi un file o un link',
     addFile: 'Aggiungi un file',
     dropHere: 'Rilascia qui: diventa un allegato',
-    hint: (limit) => `Trascina qui un file o un link, o premi per sceglierne uno · al massimo ${limit}`,
+    hint: (limit) =>
+      `Trascina qui un file o un link, o premi per sceglierne uno · al massimo ${limit}`,
     link: 'Link',
     pasteLink: 'Incolla un link',
     addLink: 'Aggiungi il link',
@@ -627,7 +707,12 @@ const ITALIAN: Words = {
     notUploaded: 'Non ancora caricato dall’altro dispositivo',
     overLimit: (limit) => `Oltre il limite di ${limit}`,
     fileOverLimit: (name, limit) => `“${name}” supera il limite di ${limit}: non è stato aggiunto.`,
-    filesOverLimit: (count, limit) => `${count} file superano il limite di ${limit}: non sono stati aggiunti.`,
+    filesOverLimit: (count, limit) =>
+      `${count} file superano il limite di ${limit}: non sono stati aggiunti.`,
+    uploading: 'Caricamento in corso',
+    failed: 'Caricamento non riuscito',
+    retry: 'Riprova',
+    retryNamed: (title) => `Riprova: ${title}`,
   },
   viewer: {
     zoom: 'Zoom',
@@ -645,9 +730,11 @@ const ITALIAN: Words = {
     fold: 'Chiudi',
     sortBy: (column) => `Ordina per ${column}`,
     empty: 'Niente da mostrare',
+    region: 'Tabella',
   },
   graph: {
-    lineName: (from, to, both, label) => `${from} ${both ? 'con' : 'verso'} ${to}${label ? `, ${label}` : ''}`,
+    lineName: (from, to, both, label) =>
+      `${from} ${both ? 'con' : 'verso'} ${to}${label ? `, ${label}` : ''}`,
     view: 'Vista',
     holds: (item, count) => `${item}, aperto, contiene ${count}`,
     inGroup: (group) => `nel gruppo ${group}`,
@@ -672,13 +759,16 @@ const ITALIAN: Words = {
     comesFrom: (items) => `viene da ${items.join(', ')}`,
     newNode: 'Nuovo',
     roleDescription: 'grafo',
-    onPath: (item, steps) => `${item}, ${steps.length === 1 ? `passo ${steps[0]}` : `passi ${steps.slice(0, -1).join(', ')} e ${steps[steps.length - 1]}`}`,
-    line: (item, way, label) => `${label ? `${label}, ` : ''}${way === 'to' ? 'verso' : way === 'from' ? 'da' : 'con'} ${item}`,
+    onPath: (item, steps) =>
+      `${item}, ${steps.length === 1 ? `passo ${steps[0]}` : `passi ${steps.slice(0, -1).join(', ')} e ${steps[steps.length - 1]}`}`,
+    line: (item, way, label) =>
+      `${label ? `${label}, ` : ''}${way === 'to' ? 'verso' : way === 'from' ? 'da' : 'con'} ${item}`,
   },
   reorder: {
     handle: (item) => `Sposta ${item}`,
     role: 'maniglia per spostare',
-    instructions: 'Premi Spazio per prenderlo, le frecce per spostarlo, Spazio per posarlo, Esc per rimetterlo.',
+    instructions:
+      'Premi Spazio per prenderlo, le frecce per spostarlo, Spazio per posarlo, Esc per rimetterlo.',
     taken: (item, position, total) => `${item} preso, al posto ${position} di ${total}`,
     moved: (item, position, total) => `${item} al posto ${position} di ${total}`,
     put: (item, position, total) => `${item} posato al posto ${position} di ${total}`,
@@ -705,6 +795,47 @@ const ITALIAN: Words = {
     redo: 'Ripeti',
   },
   checklist: { done: 'Fatto: ', todo: 'Da fare: ' },
+  onThisPage: {
+    label: 'In questa pagina',
+  },
+  filters: {
+    label: 'Filtri',
+    add: 'Aggiungi filtro',
+    apply: 'Applica',
+    clearAll: 'Togli i filtri',
+    remove: 'Togli il filtro',
+    field: 'Campo',
+    operator: 'Condizione',
+    value: 'Valore',
+    from: 'Da',
+    to: 'A',
+    rule: (position) => `Filtro ${position}`,
+    empty: 'Nessun filtro aggiunto.',
+    opIs: 'è',
+    opIsNot: 'non è',
+    opContains: 'contiene',
+    opGt: 'maggiore di',
+    opLt: 'minore di',
+    opBetween: 'tra',
+  },
+  metric: {
+    up: 'In salita',
+    down: 'In discesa',
+    flat: 'Invariato',
+    trend: (label) => `Andamento di ${label}`,
+  },
+  chart: {
+    empty: 'Nessun dato da mostrare',
+    seriesSummary: (series, points) =>
+      `${plural(series, 'serie', 'serie')}, ${plural(points, 'punto', 'punti')}`,
+  },
+  documentTabs: {
+    tabs: 'Schede aperte',
+    newTab: 'Nuova scheda',
+    close: (title) => `Chiudi ${title}`,
+    scrollNext: 'Scorri le schede in avanti',
+    scrollPrev: 'Scorri le schede indietro',
+  },
 };
 
 /** The words Sigrid says, in the interface language: always the same object for a language. */

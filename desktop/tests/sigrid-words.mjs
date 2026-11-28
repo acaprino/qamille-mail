@@ -78,6 +78,12 @@ const SAMPLES = {
   'reorder.moved': [['Posta in arrivo', 3, 5]],
   'reorder.put': [['Posta in arrivo', 3, 5]],
   'reorder.back': [['Posta in arrivo']],
+  'date.lastDays': [[7]],
+  'attachments.retryNamed': [['preventivo.pdf']],
+  'filters.rule': [[2]],
+  'metric.trend': [['Posta']],
+  'chart.seriesSummary': [[1, 1], [2, 12]],
+  'documentTabs.close': [['Bozza']],
 };
 
 // Words that are the same in both languages, by path. A word is listed here on purpose, with the reason.

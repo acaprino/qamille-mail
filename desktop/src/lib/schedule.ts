@@ -3,7 +3,6 @@
 // preset's English label (`snooze`, `setDue`, `changeReminder` read it back), so this file only names and shows them.
 import { tr } from './i18n';
 import { dateKey, formatDateTime } from './regional';
-import { followUpDate } from './waiting';
 
 /** One preset as `schedule_presets` answers it. */
 export type SchedulePreset = { label: string; at: number; someday: boolean };
@@ -61,7 +60,12 @@ export function waitingName(days: number): string {
 }
 
 /** The value `changeReminder` takes for a wait of `days`. */
-export const waitingValue = (days: number, from = new Date()) => followUpDate(days, from);
+/** The value `changeReminder` takes for a wait of `days`: that day in the person's zone (the engine reads it at 9:00). */
+export const waitingValue = (days: number, from = Date.now() / 1000) => dateKey(from + days * 86_400);
+
+/** That day as the menu shows it («gio 3 dic»): the day only, the hour is the engine's. */
+export const waitingWhen = (days: number, from = Date.now() / 1000) =>
+  formatDateTime(from + days * 86_400, { weekday: 'short', day: 'numeric', month: 'short' });
 
 // ---- The browser preview plays the engine: the same presets, in the browser's own zone. ----
 
@@ -95,9 +99,12 @@ export function presetTime(label: string, now = new Date()): number | null {
   let t: number;
   switch (label) {
     case 'Later Today': {
+      // Three hours ahead, never past midnight, on the nearest half hour of the local clock, always in the future.
       const midnight = at(plus(1), 0);
       const half = 1800;
-      const rounded = Math.min(Math.round(Math.min(ts + 3 * 3600, midnight) / half) * half, midnight);
+      const target = Math.min(ts + 3 * 3600, midnight);
+      const offset = -new Date(target * 1000).getTimezoneOffset() * 60;
+      const rounded = Math.min(Math.round((target + offset) / half) * half - offset, midnight);
       t = rounded <= ts ? Math.min(rounded + half, midnight) : rounded;
       break;
     }
@@ -119,9 +126,12 @@ export function presetTime(label: string, now = new Date()): number | null {
     case 'Later This Week':
       t = at(plus(Math.min(1, (7 - now.getDay()) % 7)), 0);
       break;
-    case 'In a Month':
-      t = at(new Date(now.getFullYear(), now.getMonth() + 1, now.getDate()), MORNING);
+    case 'In a Month': {
+      // Like chrono's `checked_add_months`: the 31st of a month of 30 days is its last day, not the 1st after it.
+      const last = new Date(now.getFullYear(), now.getMonth() + 2, 0).getDate();
+      t = at(new Date(now.getFullYear(), now.getMonth() + 1, Math.min(now.getDate(), last)), MORNING);
       break;
+    }
     case 'Someday':
       t = ts + 3_153_600_000;
       break;
@@ -139,6 +149,13 @@ export function previewPresets(kind: ScheduleKind, now = new Date()): SchedulePr
     const at = presetTime(label, now);
     return at === null ? [] : [{ label, at, someday: at >= ts + 315_360_000 }];
   });
+}
+
+/** A moment as the value of a date action that the preview reads back as the same moment (local `YYYY-MM-DDTHH:mm`). */
+export function previewStamp(at: number): string {
+  const d = new Date(at * 1000);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}T${two(d.getHours())}:${two(d.getMinutes())}`;
 }
 
 /** A date action's value as the engine reads it: a preset's label, a day (9:00) or a day and a time, in the browser's zone. */

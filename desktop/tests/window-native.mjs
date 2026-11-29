@@ -78,7 +78,7 @@ try {
   await controls.getByRole('button', { name: 'Restore window', exact: true }).click();
   await expect.poll(() => windowCall('is_maximized')).toBe(false);
   // Tauri's native drag-region handler also owns double-click maximize/restore.
-  await page.locator('.topbar').dispatchEvent('mousedown', { button: 0, buttons: 1, detail: 2 });
+  await page.locator('[data-slot="title-bar"]').first().dispatchEvent('mousedown', { button: 0, buttons: 1, detail: 2 });
   await expect.poll(() => windowCall('is_maximized')).toBe(true);
   await controls.getByRole('button', { name: 'Restore window', exact: true }).click();
   await expect.poll(() => windowCall('is_maximized')).toBe(false);

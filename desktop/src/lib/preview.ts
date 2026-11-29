@@ -6,7 +6,7 @@ import { REPLY_CAP, conversationIds, groupConversations, replyRows } from './con
 import { sampleSearch, sampleSnippet } from './preview-search';
 import { previewContacts } from './preview-contacts';
 import { meetingEngine } from './meeting-engine';
-import { previewPresets, previewWhen, type ScheduleKind } from './schedule';
+import { previewPresets, previewStamp, previewWhen, type ScheduleKind } from './schedule';
 import { applyPreviewStorage, initializePreviewStorage, previewStorageStatus } from './preview-storage';
 import {
   configureRegional,
@@ -687,13 +687,18 @@ export async function previewCommand(
       }
       return structuredClone(emails);
     }
-    case 'queue_mail_action':
-      return queue({
-        kind: 'mail',
-        email_id: Number(args.id),
-        action: String(args.action),
-        value: args.value ? String(args.value) : null,
-      });
+    case 'queue_mail_action': {
+      const action = String(args.action);
+      let value = args.value ? String(args.value) : null;
+      // Like the backend (undo.rs): a date is fixed when the action is queued, so that every projection of the
+      // pending action reads the same moment ("This evening" chosen at 19:59 is still that evening at 20:01).
+      if (value && ['snooze', 'setDue', 'changeReminder'].includes(action)) {
+        const at = previewWhen(value);
+        if (at === null) throw new Error('Choose a valid date or preset');
+        value = previewStamp(at);
+      }
+      return queue({ kind: 'mail', email_id: Number(args.id), action, value });
+    }
     case 'show_row_menu': {
       // No native menu here: keep what was asked and answer the entry the test prepared
       // (`__previewRowMenu`, declared in lib/row-menu.ts). Without one, the menu closes unchosen.

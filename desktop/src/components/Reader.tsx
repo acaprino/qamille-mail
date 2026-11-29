@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
-import { FOLLOW_UP_DAYS, followUpDate } from '../lib/waiting';
-import { WAITING_DAYS, offered, presetName, presetWhen, waitingName, waitingValue, type SchedulePreset } from '../lib/schedule';
+import { FOLLOW_UP_DAYS } from '../lib/waiting';
+import { WAITING_DAYS, offered, presetName, presetWhen, waitingName, waitingValue, waitingWhen, type SchedulePreset } from '../lib/schedule';
 import Kbd from '../ui/Kbd';
 import ConnectMailbox from './ConnectMailbox';
 import Button from '../ui/Button';
@@ -246,15 +246,13 @@ export default function Reader({
       value: 'wait-for',
       label: tr('Aspetto una risposta…', 'Waiting for a reply…'),
       icon: 'waiting',
-      items: WAITING_DAYS.map((days) => {
-        const value = waitingValue(days);
-        return {
-          value: `wait:${days}`,
-          label: waitingName(days),
-          hint: presetWhen(Math.floor(new Date(`${value}T09:00`).getTime() / 1000)),
-          onSelect: () => action(shown.id, 'changeReminder', value),
-        };
-      }),
+      items: WAITING_DAYS.map((days) => ({
+        value: `wait:${days}`,
+        label: waitingName(days),
+        // The day in the person's zone; the engine sets the hour (9:00).
+        hint: waitingWhen(days),
+        onSelect: () => action(shown.id, 'changeReminder', waitingValue(days)),
+      })),
     });
     commands.push({
       ...state,
@@ -385,7 +383,7 @@ export default function Reader({
                 aria-label={email.reminder_at != null ? tr('Non aspetto più una risposta', 'No longer waiting for a reply') : tr('Aspetto una risposta', 'Waiting for a reply')}
                 aria-pressed={email.reminder_at != null}
                 disabled={locked}
-                onClick={() => (email.reminder_at != null ? action(email.id, 'clearReminder') : action(email.id, 'changeReminder', followUpDate()))}
+                onClick={() => (email.reminder_at != null ? action(email.id, 'clearReminder') : action(email.id, 'changeReminder', waitingValue(FOLLOW_UP_DAYS)))}
               >
                 <Icon name="waiting" size={18} />
               </Button>

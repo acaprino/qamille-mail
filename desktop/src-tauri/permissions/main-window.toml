@@ -126,6 +126,7 @@ permissions = [
   "allow-export-mail",
   "allow-print-mail",
   "allow-mail-action",
+  "allow-schedule-presets",
   "allow-queue-mail-action",
   "allow-show-row-menu",
   "allow-queue-draft-action",

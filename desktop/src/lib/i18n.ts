@@ -92,6 +92,9 @@ const SECTIONS: Record<string, [string, string]> = {
   Notifications: ['Notifiche', 'Notifications'],
   Newsletters: ['Newsletter', 'Newsletters'],
   Pins: ['Fissati', 'Pins'],
+  // The two groups of «Da fare».
+  Dated: ['Con una data', 'With a date'],
+  Someday: ['Un giorno', 'Someday'],
 };
 const CATEGORIES: Record<string, [string, string]> = {
   Priority: ['Priorità', 'Priority'],

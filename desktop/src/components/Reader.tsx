@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import { FOLLOW_UP_DAYS, followUpDate } from '../lib/waiting';
+import { WAITING_DAYS, offered, presetName, presetWhen, waitingName, waitingValue, type SchedulePreset } from '../lib/schedule';
 import Kbd from '../ui/Kbd';
 import ConnectMailbox from './ConnectMailbox';
 import Button from '../ui/Button';
@@ -131,6 +132,22 @@ export default function Reader({
   const [summarizing, setSummarizing] = useState(false);
   const [previewAttachment, setPreviewAttachment] = useState<Attachment | null>(null);
   const [menu, setMenu] = useState(false);
+  // The dates of the menu's submenus, asked of the engine each time the menu opens: they follow the clock.
+  const [presets, setPresets] = useState<{ snooze: SchedulePreset[]; reminder: SchedulePreset[] }>({ snooze: [], reminder: [] });
+  useEffect(() => {
+    if (!menu) return;
+    let live = true;
+    void Promise.all([
+      call<SchedulePreset[]>('schedule_presets', { kind: 'snooze' }),
+      call<SchedulePreset[]>('schedule_presets', { kind: 'reminder' }),
+    ])
+      .then(([snooze, reminder]) => live && setPresets({ snooze, reminder }))
+      // Without them the menu offers what it always did: the buttons of the bar and Set aside.
+      .catch(() => live && setPresets({ snooze: [], reminder: [] }));
+    return () => {
+      live = false;
+    };
+  }, [menu]);
   // The reading area outlives the message it shows: the next one starts at the top.
   const scroller = useRef<HTMLDivElement>(null);
   // Another message drops what belonged to the last one before anything is drawn for it.
@@ -189,6 +206,56 @@ export default function Reader({
         label: tr('Annulla posticipo', 'Remove snooze'),
         onSelect: () => action(shown.id, 'unsnooze'),
       });
+    // The dates the engine offers (rules.rs, `Preset`): a snooze, a due date that puts the message in «Da fare» with a date,
+    // a wait for an answer of so many days. Set aside is the to-do of «Un giorno», without a date.
+    const snoozes = offered(presets.snooze);
+    if (snoozes.length)
+      commands.push({
+        ...state,
+        value: 'snooze-at',
+        label: tr('Posticipa a…', 'Snooze until…'),
+        icon: 'clock',
+        items: snoozes.map((preset) => ({
+          value: `snooze:${preset.label}`,
+          label: presetName(preset.label),
+          hint: presetWhen(preset.at),
+          onSelect: () => action(shown.id, 'snooze', preset.label),
+        })),
+      });
+    const dues = offered(presets.reminder, ['Later Today']);
+    if (dues.length)
+      commands.push({
+        ...state,
+        value: 'due-at',
+        label: tr('Da fare entro…', 'To do by…'),
+        icon: 'task',
+        items: [
+          ...dues.map((preset) => ({
+            value: `due:${preset.label}`,
+            label: presetName(preset.label),
+            hint: presetWhen(preset.at),
+            onSelect: () => action(shown.id, 'setDue', preset.label),
+          })),
+          ...(shown.due != null
+            ? [{ value: 'due:clear', group: 'clear', label: tr('Togli la scadenza', 'Remove the due date'), onSelect: () => action(shown.id, 'clearDue') }]
+            : []),
+        ],
+      });
+    commands.push({
+      ...state,
+      value: 'wait-for',
+      label: tr('Aspetto una risposta…', 'Waiting for a reply…'),
+      icon: 'waiting',
+      items: WAITING_DAYS.map((days) => {
+        const value = waitingValue(days);
+        return {
+          value: `wait:${days}`,
+          label: waitingName(days),
+          hint: presetWhen(Math.floor(new Date(`${value}T09:00`).getTime() / 1000)),
+          onSelect: () => action(shown.id, 'changeReminder', value),
+        };
+      }),
+    });
     commands.push({
       ...state,
       value: 'set-aside',

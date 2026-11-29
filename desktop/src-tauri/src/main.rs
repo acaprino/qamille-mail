@@ -232,6 +232,7 @@ fn main() {
             export_mail,
             print_mail,
             mail_action,
+            schedule_presets,
             queue_mail_action,
             row_menu::show_row_menu,
             queue_draft_action,

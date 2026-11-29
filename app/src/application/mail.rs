@@ -152,6 +152,14 @@ pub struct MailPage {
     /// mode, messages in the Email mode; `None` where `unread_total` is.
     pub priority_total: Option<usize>,
 }
+/// One preset of a schedule menu (rules.rs, `Preset`): its label, which the date actions take as their value, and when
+/// it lands. `someday` is the far date of Someday, which the menu names instead of showing it.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct SchedulePreset {
+    pub label: String,
+    pub at: i64,
+    pub someday: bool,
+}
 /// One row as `read_rows` answers it (controller contract for the merged UI of
 /// Task 2.3): the summary `list_mail` returns plus the three flags that decide
 /// Inbox, Tasks and Snoozed membership. They serialize as `null` / `false`
@@ -1480,6 +1488,24 @@ impl MailService {
         self.context
             .attachments
             .text_from_bytes(&document.name, &document.bytes)
+    }
+    /// The presets of a schedule menu (`snooze`, `reminder`, `sendLater`), first those the menu shows, each with its
+    /// label (the value `snooze`, `changeReminder` and `setDue` take) and the moment it lands at in the person's zone.
+    pub fn schedule_presets(&self, kind: &str) -> AppResult<Vec<SchedulePreset>> {
+        let kind = match kind {
+            "snooze" => rules::ScheduleKind::Snooze,
+            "reminder" => rules::ScheduleKind::Reminder,
+            "sendLater" => rules::ScheduleKind::SendLater,
+            _ => return Err(AppError::validation(format!("Unknown schedule menu: {kind}"))),
+        };
+        let store = self.context.read_shared()?;
+        let now = self.context.clock.now();
+        let regional = self.context.clock.regional(&store.settings);
+        let presets = crate::domain::regional::presets(kind, now, &regional.time_zone).map_err(AppError::validation)?;
+        Ok(presets
+            .into_iter()
+            .map(|(preset, at)| SchedulePreset { label: preset.label().into(), at, someday: rules::is_someday(at, now) })
+            .collect())
     }
     pub fn act(&self, id: u64, action: &str, value: Option<&str>) -> AppResult<()> {
         self.apply_actions(id, &[(action, value)], &[])?;

@@ -8,6 +8,7 @@ import Tabs from '../ui/Tabs';
 import ThreadReplies from './ThreadReplies';
 import { call, fullDate, shortDate } from '../lib/api';
 import { markedParts } from '../lib/search';
+import { presetWhen } from '../lib/schedule';
 import { startMailDrag } from '../lib/mail-drag';
 import {
   conversationOf,
@@ -61,6 +62,11 @@ export type MailListProps = {
 
 // The inbox in the order it is cleared: what the person pinned, then what the classifier found, the quiet kinds last.
 const order = ['Pins', 'Priority', 'New', 'Notifications', 'Newsletters'];
+// «Da fare» in two groups: what has a date, the nearest first, then «Un giorno», what was set aside without one.
+const taskGroups = (items: EmailSummary[]) => [
+  { title: 'Dated', items: items.filter((e) => e.due != null).sort((a, b) => (a.due ?? 0) - (b.due ?? 0) || b.date - a.date) },
+  { title: 'Someday', items: items.filter((e) => e.due == null) },
+];
 const noAccounts: Account[] = [];
 const noPeople: PersonIndex = new Map();
 // The time at the right of the first line. It is always the short form (the full one is its title):
@@ -189,7 +195,9 @@ function MailRow({
     if (active instanceof HTMLElement && element.current?.contains(active)) active.blur();
   }, [present]);
 
-  const when = whenText(email);
+  // In «Da fare» a row with a date shows its date, the day it is due, not the day the message came.
+  const due = view === 'Tasks' && email.due != null ? email.due : null;
+  const when = due !== null ? presetWhen(due) : whenText(email);
   const isSelected = present && selected === email.id;
   const threadOpen = threads && isThreadOpen(email);
   const pinLabel = email.pinned
@@ -271,7 +279,15 @@ function MailRow({
                 {email.attachment_count > 1 && email.attachment_count}
               </span>
             )}
-            <time title={email.date_missing ? t('Data non disponibile', 'Date unavailable') : fullDate(email.date)}>
+            <time
+              title={
+                due !== null
+                  ? t(`Da fare entro ${fullDate(due)}`, `To do by ${fullDate(due)}`)
+                  : email.date_missing
+                    ? t('Data non disponibile', 'Date unavailable')
+                    : fullDate(email.date)
+              }
+            >
               {when}
             </time>
           </span>
@@ -440,10 +456,13 @@ export default function MailList({
     const at = fromKeyboard ? { x: box.left + 16, y: box.bottom } : { x: event.clientX, y: event.clientY };
     rowMenu(item.id, at, checkedItems.includes(item.id) ? [...checkedItems] : [item.id]);
   }
-  const grouped = view === 'Inbox' && mode === 'Smart' && !search;
-  const groups = grouped
-    ? order.map((title) => ({ title, items: items.filter((e) => e.section === title) })).filter((g) => g.items.length)
-    : [{ title: search ? 'Search results' : 'Messages', items }];
+  const tasks = view === 'Tasks' && !search;
+  const grouped = (view === 'Inbox' && mode === 'Smart' && !search) || tasks;
+  const groups = tasks
+    ? taskGroups(items).filter((g) => g.items.length)
+    : grouped
+      ? order.map((title) => ({ title, items: items.filter((e) => e.section === title) })).filter((g) => g.items.length)
+      : [{ title: search ? 'Search results' : 'Messages', items }];
   const shownItems = groups.flatMap((g) => (groupState.collapsed.includes(g.title) ? [] : g.items));
   // What the reader needs, not how much mail there is. Only the Inbox carries the counts.
   const headline =

@@ -6,6 +6,7 @@ import { REPLY_CAP, conversationIds, groupConversations, replyRows } from './con
 import { sampleSearch, sampleSnippet } from './preview-search';
 import { previewContacts } from './preview-contacts';
 import { meetingEngine } from './meeting-engine';
+import { previewPresets, previewWhen, type ScheduleKind } from './schedule';
 import { applyPreviewStorage, initializePreviewStorage, previewStorageStatus } from './preview-storage';
 import {
   configureRegional,
@@ -249,14 +250,24 @@ function applyMail(target: Store, id: number, action: string, value?: string | n
       e.set_aside = !e.set_aside;
       break;
     case 'snooze':
-      e.snoozed_until = now() + 86400;
+      // Like the backend: a preset of the menu, or a day.
+      e.snoozed_until = (value && previewWhen(value)) || now() + 86400;
+      break;
+    case 'setDue': {
+      const due = value ? previewWhen(value) : null;
+      if (due === null) throw new Error('Choose a valid date or preset');
+      e.due = due;
+      break;
+    }
+    case 'clearDue':
+      e.due = null;
       break;
     case 'unsnooze':
       e.snoozed_until = null;
       break;
     case 'changeReminder':
       // Like the backend: a date as YYYY-MM-DD is 9:00 of that day.
-      e.reminder_at = value ? Math.floor(new Date(`${value}T09:00`).getTime() / 1000) : now() + 3 * 86400;
+      e.reminder_at = (value && previewWhen(value)) || now() + 3 * 86400;
       break;
     case 'clearReminder':
       e.reminder_at = null;
@@ -735,6 +746,8 @@ export async function previewCommand(
         (a) => a.id !== args.id || a.status !== 'failed',
       );
       return;
+    case 'schedule_presets':
+      return previewPresets(String(args.kind) as ScheduleKind);
     case 'mail_action': {
       applyMail(
         store,

@@ -20,8 +20,6 @@
 }
 @media (max-width: 1200px) {
   .mail-list { min-width: 260px; }
-  /* The toolbar has to keep Done inside the pane at the smallest window (1000px). */
-  .toolbar-divider { margin: 0 3px; }
 }
 .mail-display {
   display: inline-flex;
@@ -58,10 +56,6 @@
   justify-content: center;
   color: var(--color-primary-foreground);
   box-shadow: var(--shadow-sm);
-}
-/* The N is shown on the sidebar's button (the mockup); the other buttons leave it to the list's footer. */
-.reader-reply kbd {
-  display: none;
 }
 /* The dot of a label sits in the 16px icon slot of a sidebar row: it keeps its 8px round shape (no margin that would squeeze it). */
 .label-dot {
@@ -719,38 +713,14 @@
   /* The side padding of the toolbar and of the scroll area (headers, summary, remote-images bar). */
   --reader-pad: clamp(20px, 2vw, 32px);
 }
+/* The frame of Sigrid's toolbar in the reader: its padding and the line under it. */
 .reader-toolbar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 4px 0;
   min-height: 40px;
   padding: 4px var(--reader-pad);
   border-bottom: 1px solid var(--color-line);
   flex-shrink: 0;
-}
-.toolbar-cluster {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.toolbar-divider {
-  width: 1px;
-  height: 17px;
-  background: var(--color-line);
-  display: inline-block;
-  margin: 0 7px;
-}
-/* Where this message stands in the list, and the arrows to the one before and after. */
-.reader-steps {
-  margin-left: auto;
-}
-.reader-position {
-  padding: 0 6px;
-  font-size: var(--text-xs);
-  color: var(--color-ink-mute);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
 }
 .chevron-up,
 .chevron-down {
@@ -990,10 +960,6 @@
   flex: none;
   font-size: var(--text-2xs);
   color: var(--color-ink-mute);
-}
-.more-actions {
-  position: relative;
-  margin-left: auto;
 }
 .reader-footer {
   padding: 6px 20px;
@@ -2012,11 +1978,6 @@
   .reader-toolbar {
     padding: 8px var(--reader-pad);
   }
-  /* Icon buttons are 32px (--control-md); 2px less between them keeps the pitch of the old 30px + 4px,
-     so the toolbar and Done still fit the narrow pane. */
-  .toolbar-cluster {
-    gap: 2px;
-  }
   .message-title {
     font-size: var(--text-xl);
   }
@@ -2049,9 +2010,6 @@
   }
   .reader-toolbar {
     padding: 8px var(--reader-pad);
-  }
-  .toolbar-cluster {
-    gap: 0;
   }
   .message-title {
     font-size: var(--text-xl);
@@ -2187,20 +2145,6 @@
   outline: 2px solid var(--color-primary);
   outline-offset: 3px;
 }
-.reader-toolbar .toolbar-cluster {
-  flex-shrink: 0;
-}
-.reply-cluster {
-  gap: 6px;
-}
-.reader-reply,
-.reader-reply-all,
-.reader-forward {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 10px;
-}
 .output-status {
   margin: 0 0 12px;
   color: var(--color-ink-mute);
@@ -2220,34 +2164,6 @@
   margin: 0 0 18px;
   color: var(--color-ink-soft);
 }
-/* The labels of «Reply all» and «Forward» go by the reader's own width (the list and the sidebar change it),
-   so the counter and its arrows stay on the toolbar's one row; the buttons keep their names and tooltips. The bar
-   with its words needs about 800px in English and 865px in Italian («Rispondi a tutti»): under 900px they go.
-   (Debt of the «only Sigrid» rule: this bar becomes Sigrid's Toolbar, whose words give way when they do not fit.) */
-.reader {
-  container: reader / inline-size;
-}
-@container reader (max-width: 900px) {
-  .reader-forward > span:not([data-icon]),
-  .reader-reply-all > span:not([data-icon]) {
-    display: none;
-  }
-}
-/* Too narrow for one row (the smallest window): two rows on purpose, the replies and the counter above, the
-   actions on the message below; the divider between them would end the first row on nothing. */
-@container reader (max-width: 599px) {
-  .reader-toolbar > .toolbar-divider {
-    display: none;
-  }
-  .reader-toolbar > .reader-steps {
-    order: 1;
-  }
-  .reader-toolbar > .toolbar-cluster:not(.reply-cluster, .reader-steps) {
-    order: 2;
-    flex-basis: 100%;
-  }
-}
-
 .week-head,
 .week-body {
   display: grid;

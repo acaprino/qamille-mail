@@ -61,7 +61,6 @@ try {
         groundPaint: style('.app-shell').backgroundColor,
         sidebarEdge: style('[data-slot="sidebar"]').borderRightWidth,
         shadows: [...document.querySelectorAll('.primary, .compose-main, .brand-mark')].map(el => getComputedStyle(el).boxShadow),
-        shortcutHints: hidden('.reader-reply kbd'),
         composeHint: hidden('.compose-main kbd'),
         scrollWidth: document.documentElement.scrollWidth,
         innerWidth: window.innerWidth,
@@ -79,7 +78,7 @@ try {
     assert.equal(frame.groundPaint, 'rgb(251, 251, 251)', `${at}: the shell is painted with the ground`);
     assert.equal(frame.sidebarEdge, '1px', `${at}: the sidebar has its line against the work`);
     assert.ok(frame.shadows.length > 0 && frame.shadows.every(s => s === 'none'), `${at}: no resting shadow on blue buttons: ${frame.shadows}`);
-    assert.ok(frame.shortcutHints.every(d => d === 'none'), `${at}: no shortcut hint inside the reader buttons`);
+    // Reply shows its key beside its word, as every button with a word of Sigrid's toolbar does.
     assert.ok(width < 1000 || frame.composeHint.every(d => d !== 'none'), `${at}: New message shows its N (Compatto sidebar)`);
     assert.ok(frame.scrollWidth <= frame.innerWidth, `${at}: the page does not scroll sideways (${frame.scrollWidth} > ${frame.innerWidth})`);
     console.log(`PASS Frame, type and tokens at ${at}`);
@@ -107,8 +106,8 @@ try {
         labelBackground: style('.message-label').backgroundColor,
         labelLeft: box('.message-label').left,
         pathLeft: path.getBoundingClientRect().left,
-        doneBackground: style('.done-button').backgroundColor,
-        doneRight: box('.done-button').right,
+        doneBackground: style('.reader-toolbar button[aria-label="Done"]').backgroundColor,
+        doneRight: box('.reader-toolbar button[aria-label="Done"]').right,
         readerRight: box('.reader').right,
         addOpacity: style('.add-sender').opacity,
         addVisibility: style('.add-sender').visibility,

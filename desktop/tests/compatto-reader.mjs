@@ -47,64 +47,62 @@ const token = (page, name) =>
 
 try {
   const page = await open();
-  const toolbar = page.locator('.reader-toolbar');
+  const toolbar = page.getByRole('toolbar', { name: 'Message actions' });
   const named = (name) => toolbar.getByRole('button', { name, exact: true });
 
-  // (a) Reply carries its word, and so do Reply all and Forward on a reader wider than 900px (narrower, they are icons
-  // that keep their names and tips, so the bar stays one row); the four quick actions are icons with a tip.
-  const roomy = (await box(page.locator('.reader'))).width > 900;
-  for (const name of ['Reply', 'Reply all', 'Forward']) {
-    await expect(named(name)).toBeVisible();
-    const worded = name === 'Reply' || roomy;
-    assert.equal((await named(name).innerText()).trim(), worded ? name : '', `${name} ${worded ? 'shows its text' : 'is an icon here'}`);
-  }
+  // (a) The bar is Sigrid's toolbar. Reply, Reply all and Forward carry their words where there is room (Sigrid takes
+  // them away while the tools do not fit, the buttons keeping their names); the quick actions are icons with a hint.
+  await expect(page.locator('.reader-toolbar [data-slot="toolbar"]')).toHaveCount(1);
   const wide = await open({ width: 1920, height: 1080 });
-  for (const name of ['Reply all', 'Forward'])
-    assert.equal((await wide.locator('.reader-toolbar').getByRole('button', { name, exact: true }).innerText()).trim(), name, `${name} shows its text on a wide reader`);
+  const wideBar = wide.getByRole('toolbar', { name: 'Message actions' });
+  await expect(wideBar).not.toHaveAttribute('data-tight', /.*/);
+  for (const name of ['Reply', 'Reply all', 'Forward'])
+    assert.match((await wideBar.getByRole('button', { name, exact: true }).innerText()).trim(), new RegExp(`^${name}`), `${name} shows its word on a wide reader`);
+  // Reply shows its key beside its word, as Sigrid's toolbar does with a key.
+  await expect(wideBar.getByRole('button', { name: 'Reply', exact: true }).locator('[data-slot="toolbar-button-shortcut"]')).toHaveText('R');
   await wide.context().close();
   for (const name of ['Archive message', 'Move message to trash', 'Snooze until tomorrow', 'Done']) {
     assert.equal((await named(name).innerText()).trim(), '', `${name} is icon only`);
     await expect(named(name).locator('svg')).toBeVisible();
   }
   assert.equal(await toolbar.locator('button[title]').count(), 0, 'no toolbar button uses a title attribute');
-  console.log('PASS Text on Reply (and on Reply all and Forward when there is room); icon only on the quick actions; no title');
+  console.log('PASS Sigrid toolbar: words on the replies where there is room, icon only on the quick actions, no title');
 
-  // (b) Tips: only the real shortcuts. Archive E, Reply R; the others have none.
-  const tip = page.locator('[data-slot="tooltip-content"]').last();
-  // The card of the button before it may still be fading when this one opens: wait for the one that says `label`.
-  const tipOf = async (name, label) => {
+  // (b) Hints: an icon alone has its name as its hint, with its key when it has one (Archive E); the others have none.
+  const tip = page.locator('[data-slot="tooltip-content"][data-state="open"]');
+  const tipOf = async (name) => {
     await named(name).focus();
     await page.keyboard.press('Shift+Tab');
     await page.keyboard.press('Tab');
     await expect(named(name)).toBeFocused();
     await expect(tip).toBeVisible();
-    await expect(tip).toContainText(label);
+    await expect(tip).toContainText(name);
     // The label and the shortcut are two parts side by side: read together, with a space between.
     const text = (await tip.evaluate((el) => [...el.childNodes].map((node) => node.textContent.trim()).filter(Boolean).join(' '))).trim();
     const keys = await tip.locator('[data-slot="tooltip-shortcut"]').count();
-    console.log(`MOTION tip of ${name}: ${JSON.stringify({ text, keys, html: (await tip.innerHTML()).slice(0, 400) })}`);
+    console.log(`MOTION tip of ${name}: ${JSON.stringify({ text, keys })}`);
     await page.keyboard.press('Escape');
     await expect(tip).toHaveCount(0);
     return { text, keys };
   };
-  assert.deepEqual(await tipOf('Archive message', 'Archive'), { text: 'Archive E', keys: 1 });
-  assert.deepEqual(await tipOf('Reply', 'Reply'), { text: 'Reply R', keys: 1 });
-  for (const [name, text] of [['Move message to trash', 'Move to trash'], ['Snooze until tomorrow', 'Snooze until tomorrow'], ['Done', 'Done']]) {
-    assert.deepEqual(await tipOf(name, text), { text, keys: 0 }, `${name} has a tip and no shortcut`);
+  assert.deepEqual(await tipOf('Archive message'), { text: 'Archive message E', keys: 1 });
+  for (const name of ['Move message to trash', 'Snooze until tomorrow', 'Done']) {
+    assert.deepEqual(await tipOf(name), { text: name, keys: 0 }, `${name} has a hint and no key`);
   }
-  console.log('PASS Tips show E on Archive and R on Reply, nothing on the others');
+  console.log('PASS Hints name the icons, with E on Archive and nothing on the others');
 
-  // (c) Every button of the bar is 32px high; icon buttons are square.
+  // (c) Every button of the bar is as high as the control of Sigrid's toolbar; icon buttons are square.
+  const control = Math.round(parseFloat(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--control-sm'))));
   const heights = await toolbar
     .locator('button')
-    .evaluateAll((nodes) => nodes.map((n) => [n.getAttribute('aria-label') || n.textContent.trim(), n.getBoundingClientRect().height]));
-  for (const [name, height] of heights) assert.equal(height, 32, `${name} is 32px high`);
-  assert.equal((await box(named('Archive message'))).width, 32);
-  console.log('PASS Every toolbar button is 32px high');
+    .evaluateAll((nodes) => nodes.map((n) => [n.getAttribute('aria-label') || n.textContent.trim(), Math.round(n.getBoundingClientRect().height)]));
+  for (const [name, height] of heights) assert.equal(height, control, `${name} is ${control}px high`);
+  assert.equal(Math.round((await box(named('Archive message'))).width), control);
+  console.log(`PASS Every toolbar button is ${control}px high`);
 
-  // (d) "p of N" and the arrows. The app opens the first message that asks to be read, which need not be the first
-  // row (a read pinned message comes before it): the position starts where that message is.
-  const position = toolbar.locator('.reader-position');
+  // (d) "p of N" and the arrows (Sigrid's pager). The app opens the first message that asks to be read, which need
+  // not be the first row (a read pinned message comes before it): the position starts where that message is.
+  const position = toolbar.locator('[data-slot="toolbar-pager-count"]');
   await expect(position).toHaveText(/^\d+ of \d+$/);
   const [at, total] = (await position.innerText()).split(' of ').map(Number);
   assert.ok(at >= 1 && total > at, `a message after the open one (${at} of ${total})`);
@@ -205,8 +203,10 @@ try {
   if (shots) await fs.mkdir(shots, { recursive: true });
   for (const [width, height, language] of [1920, 1440, 1366, 1280, 1100, 1000].flatMap((w) => ['en', 'it'].map((l) => [w, Math.round(w * 0.6), l]))) {
     const sized = await open({ width, height, language });
+    // Sigrid measures the bar when it is drawn and again when a tool changes size (a font that comes late).
+    await sized.waitForTimeout(150);
     const rows = await sized.evaluate(() => {
-      const bar = document.querySelector('.reader-toolbar');
+      const bar = document.querySelector('.reader-toolbar [data-slot="toolbar"]');
       const tops = [...bar.children]
         .filter((child) => child.getBoundingClientRect().width > 1)
         .map((child) => {

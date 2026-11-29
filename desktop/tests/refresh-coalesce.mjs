@@ -204,7 +204,7 @@ try {
   await step('An action is not held up by a stream of refresh events', async () => {
     await ready();
     const reader = page.locator('.reader');
-    const done = reader.locator('.done-button');
+    const done = reader.getByRole('button', { name: 'Done', exact: true });
     await expect(done).toBeEnabled();
     // An action that waited for the refresh chain would stay busy until the end of the stream.
     // It must be over as soon as the backend has accepted it (INV-006).
@@ -225,7 +225,7 @@ try {
   await step('Undo finishes while refresh events keep arriving', async () => {
     await ready();
     await expect(heading(subject)).toBeVisible();
-    await page.locator('.reader .done-button').click();
+    await page.locator('.reader').getByRole('button', { name: 'Done', exact: true }).click();
     const notices = page.getByRole('region', { name: 'Recent email actions' });
     const undo = notices.getByRole('button', { name: /^Undo:/ });
     await expect(undo).toBeVisible();
@@ -244,7 +244,7 @@ try {
     await expect(heading(subject)).toBeVisible();
     await stream(5000);
     await page.waitForTimeout(150);
-    await page.locator('.reader .done-button').click();
+    await page.locator('.reader').getByRole('button', { name: 'Done', exact: true }).click();
     // Focus is restored once the reload and the opening of the next message are over, and both
     // wait for refresh(): neither may wait for the stream to end.
     const next = page.locator('.mail-row', { hasText: 'Design review moved to 3 pm' });
@@ -518,7 +518,7 @@ try {
   await step('Committing an action announces what changed and reloads nothing', async () => {
     await ready();
     await expect(heading(subject)).toBeVisible();
-    await page.locator('.reader .done-button').click();
+    await page.locator('.reader').getByRole('button', { name: 'Done', exact: true }).click();
     const notices = page.getByRole('region', { name: 'Recent email actions' });
     await expect(notices.getByRole('button', { name: /^Undo:/ })).toBeVisible();
     // The reload after the click, and the opening of the next message, are over.

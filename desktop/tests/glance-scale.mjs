@@ -30,7 +30,7 @@ function geometry() {
   const box = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, height: r.height }; };
   const list = document.querySelector('.mail-list');
   const reader = document.querySelector('.reader');
-  const done = document.querySelector('.done-button');
+  const done = document.querySelector('.reader-toolbar button[aria-label="Done"]');
   const replies = [...document.querySelectorAll('.reply-row')];
   const mainRow = [...document.querySelectorAll('.mail-row')].find((r) => r.querySelector('.thread-toggle'));
   const overflow = (el) => el.scrollWidth - el.clientWidth;

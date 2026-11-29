@@ -344,7 +344,7 @@ try {
 
     // From the keyboard: Enter on the trigger opens on the first item. Down on the trigger opens the menu
     // too, and does not step to the next message (on a menu button the arrows are the menu's).
-    const position = page.locator('.reader-position');
+    const position = page.locator('.reader-toolbar [data-slot="toolbar-pager-count"]');
     const where = await position.textContent();
     // Ark moves the focus into the menu on the next frame: a key pressed before then goes to the trigger,
     // so each step waits for it.

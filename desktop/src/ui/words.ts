@@ -219,6 +219,11 @@ const ENGLISH: Words = {
     next: 'Next picture',
     count: (position, total) => `${position} of ${total}`,
   },
+  toolbar: {
+    previous: 'Previous',
+    next: 'Next',
+    count: (position, total) => `${position} of ${total}`,
+  },
   wizard: {
     back: 'Back',
     next: 'Continue',
@@ -637,6 +642,11 @@ const ITALIAN: Words = {
   lightbox: {
     previous: 'Immagine precedente',
     next: 'Immagine successiva',
+    count: (position, total) => `${position} di ${total}`,
+  },
+  toolbar: {
+    previous: 'Precedente',
+    next: 'Successivo',
     count: (position, total) => `${position} di ${total}`,
   },
   wizard: {

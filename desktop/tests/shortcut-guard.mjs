@@ -176,7 +176,7 @@ test('App keyboard(): arrows only from the page, the list or the reader; AltGr i
     // Down from a top-bar button, the sidebar or the reader's own toolbar: only the reader and the list move.
     const first = await openFirst();
     assert.ok(first, 'the first message is open');
-    assert.equal(await page.locator('.reader-reply').getAttribute('aria-keyshortcuts'), 'R');
+    assert.equal(await page.getByRole('toolbar', { name: 'Message actions' }).getByRole('button', { name: 'Reply', exact: true }).getAttribute('aria-keyshortcuts'), 'R');
     assert.equal(await page.getByRole('button', { name: 'Archive message' }).getAttribute('aria-keyshortcuts'), 'E');
     for (const [where, locator] of [
       ['top-bar sync button', page.getByRole('button', { name: 'Sync mail', exact: true })],
@@ -194,16 +194,16 @@ test('App keyboard(): arrows only from the page, the list or the reader; AltGr i
     await page.waitForFunction((id) => document.querySelector('.mail-row.selected .mail-open')?.getAttribute('aria-describedby') !== id, first);
     const second = await selected();
     assert.notEqual(second, first, 'ArrowDown in the list opens the next message');
-    await page.locator('.reader-reply').focus();
+    await page.getByRole('toolbar', { name: 'Message actions' }).getByRole('button', { name: 'Reply', exact: true }).focus();
     await page.keyboard.press('ArrowUp');
     await page.waitForFunction((id) => document.querySelector('.mail-row.selected .mail-open')?.getAttribute('aria-describedby') !== id, second);
     assert.equal(await selected(), first, 'ArrowUp in the reader opens the previous message');
 
     // Ctrl+K focuses the search; AltGr (Ctrl+Alt) with the same letter is a character and does not.
-    await page.locator('.reader-reply').focus();
+    await page.getByRole('toolbar', { name: 'Message actions' }).getByRole('button', { name: 'Reply', exact: true }).focus();
     await page.keyboard.press('Control+Alt+k');
     await page.waitForTimeout(150);
-    assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('reader-reply')), true, 'Ctrl+Alt+K must leave the focus where it was');
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label') === 'Reply'), true, 'Ctrl+Alt+K must leave the focus where it was');
     await page.keyboard.press('Control+k');
     await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Search mail');
 

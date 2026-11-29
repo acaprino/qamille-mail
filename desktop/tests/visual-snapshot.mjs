@@ -130,7 +130,7 @@ try {
   // The controls under the pointer and under the keyboard, in both themes
   const controls = {
     primary: (page) => page.getByRole('button', { name: /^Reply/ }).first(),
-    secondary: (page) => page.locator('.reader-forward'),
+    secondary: (page) => page.getByRole('toolbar', { name: 'Message actions' }).getByRole('button', { name: 'Forward', exact: true }),
     icon: (page) => page.getByRole('button', { name: 'Archive message', exact: true }),
     text: (page) => page.locator('.add-sender'),
   };

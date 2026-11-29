@@ -7,6 +7,7 @@ import Button from '../ui/Button';
 import CopyButton from '../ui/CopyButton';
 import Icon from '../ui/Icon';
 import Menu, { type MenuItem } from '../ui/Menu';
+import { Toolbar, ToolbarButton, ToolbarGroup, ToolbarPager, ToolbarSeparator, ToolbarSpacer } from '../ui/Toolbar';
 import MessageHtml from './MessageHtml';
 import AttachmentPanel from './AttachmentPanel';
 import AddFromMail from './contacts/AddFromMail';
@@ -288,7 +289,6 @@ export default function Reader({
     attachmentOpener.current = null;
   }
 
-  const lockTip = (text: string) => (whyLocked ? undefined : text);
 
   return (
     <section
@@ -307,168 +307,111 @@ export default function Reader({
         </div>
       ) : email ? (
         <>
+          {/* Sigrid's toolbar: one Tab stop, the arrows move among the tools; short of room the words of Reply all and
+              Forward give way, and on a narrow reader the row goes on to a second one (`wrap`). The frame around it
+              (its padding and line) is the reader's. */}
           <div className="reader-toolbar">
-            <div className="toolbar-cluster reply-cluster">
-              <Button
-                variant="primary"
-                className="reader-reply"
-                tip={tr('Rispondi', 'Reply')}
-                shortcut="R"
-                aria-keyshortcuts="R"
-                onClick={() => reply(email.id)}
-              >
-                <Icon name="reply" size={16} />
-                {tr('Rispondi', 'Reply')}
-              </Button>
-              <Button
-                variant="secondary"
-                className="reader-reply-all"
-                aria-label={tr('Rispondi a tutti', 'Reply all')}
-                tip={tr('Rispondi a tutti', 'Reply all')}
-                onClick={() => replyAll(email.id)}
-              >
-                <Icon name="replyAll" size={16} />
-                <span>{tr('Rispondi a tutti', 'Reply all')}</span>
-              </Button>
-              <Button
-                variant="secondary"
-                className="reader-forward"
-                aria-label={tr('Inoltra', 'Forward')}
-                tip={tr('Inoltra', 'Forward')}
-                onClick={() => reply(email.id, true)}
-              >
-                <Icon name="arrow" size={16} />
-                <span>{tr('Inoltra', 'Forward')}</span>
-              </Button>
-            </div>{' '}
-            <span className="toolbar-divider"></span>{' '}
-            <div className="toolbar-cluster">
-              <Button
-                variant="icon"
-                tip={lockTip(tr('Archivia', 'Archive'))}
-                shortcut="E"
-                aria-keyshortcuts="E"
-                title={whyLocked || undefined}
-                aria-label={tr('Archivia messaggio', 'Archive message')}
-                disabled={locked}
-                onClick={() => action(email.id, 'archive')}
-              >
-                <Icon name="archive" size={18} />
-              </Button>
-              <Button
-                variant="icon"
-                tip={lockTip(tr('Sposta nel cestino', 'Move to trash'))}
-                title={whyLocked || undefined}
-                aria-label={tr('Sposta il messaggio nel cestino', 'Move message to trash')}
-                disabled={locked}
-                onClick={() => action(email.id, 'moveToTrash')}
-              >
-                <Icon name="trash" size={18} />
-              </Button>
-              <Button
-                variant="icon"
-                tip={lockTip(tr('Posticipa a domani', 'Snooze until tomorrow'))}
-                title={whyLocked || undefined}
-                aria-label={tr('Posticipa a domani', 'Snooze until tomorrow')}
-                disabled={locked}
-                onClick={() => action(email.id, 'snooze', 'Tomorrow')}
-              >
-                <Icon name="clock" size={18} />
-              </Button>
-              <Button
-                variant="icon"
-                className={cn(email.reminder_at != null && 'accent')}
-                tip={lockTip(email.reminder_at != null ? tr('Non aspetto più una risposta', 'No longer waiting for a reply') : tr(`Aspetto una risposta (torna tra ${FOLLOW_UP_DAYS} giorni se non arriva)`, `Waiting for a reply (back in ${FOLLOW_UP_DAYS} days if none comes)`))}
-                title={whyLocked || undefined}
-                aria-label={email.reminder_at != null ? tr('Non aspetto più una risposta', 'No longer waiting for a reply') : tr('Aspetto una risposta', 'Waiting for a reply')}
-                aria-pressed={email.reminder_at != null}
-                disabled={locked}
-                onClick={() => (email.reminder_at != null ? action(email.id, 'clearReminder') : action(email.id, 'changeReminder', waitingValue(FOLLOW_UP_DAYS)))}
-              >
-                <Icon name="waiting" size={18} />
-              </Button>
-              <Button
-                variant="icon"
-                className="done-button"
-                tip={lockTip(tr('Fatto', 'Done'))}
-                title={whyLocked || undefined}
-                aria-label={tr('Fatto', 'Done')}
-                disabled={locked}
-                onClick={() => action(email.id, 'markAsDone')}
-              >
-                <Icon name="check" size={18} />
-              </Button>
-              <span className="toolbar-divider"></span>
-              <Button
-                variant="icon"
-                className={cn(pinned && 'accent')}
-                tip={lockTip(pinned ? tr('Rimuovi fissaggio', 'Unpin') : tr('Fissa', 'Pin'))}
-                title={whyLocked || undefined}
-                aria-label={pinned ? tr('Rimuovi fissaggio dal messaggio', 'Unpin message') : tr('Fissa messaggio', 'Pin message')}
-                disabled={locked}
-                // Unpinning one message unpins its whole conversation (mail.rs), the pinned message among them.
-                onClick={() => action(email.id, pinned ? 'unpin' : 'pin')}
-              >
-                <Icon name="pin" size={18} />
-              </Button>
-              <Button
-                variant="icon"
-                tip={lockTip(tr('Segna come non letto', 'Mark unread'))}
-                title={whyLocked || undefined}
-                aria-label={tr('Segna il messaggio come non letto', 'Mark message unread')}
-                disabled={locked}
-                onClick={() => action(email.id, 'markAsUnseen')}
-              >
-                <Icon name="mail" size={18} />
-              </Button>{' '}
-              <div className="more-actions">
+            <Toolbar aria-label={tr('Azioni sul messaggio', 'Message actions')} wrap>
+              <ToolbarGroup aria-label={tr('Risposte', 'Replies')}>
+                <ToolbarButton
+                  label={tr('Rispondi', 'Reply')}
+                  icon={<Icon name="reply" size={16} />}
+                  shortcut="R"
+                  aria-keyshortcuts="R"
+                  variant="default"
+                  onClick={() => reply(email.id)}
+                >
+                  {tr('Rispondi', 'Reply')}
+                </ToolbarButton>
+                <ToolbarButton label={tr('Rispondi a tutti', 'Reply all')} icon={<Icon name="replyAll" size={16} />} variant="outline" onClick={() => replyAll(email.id)}>
+                  {tr('Rispondi a tutti', 'Reply all')}
+                </ToolbarButton>
+                <ToolbarButton label={tr('Inoltra', 'Forward')} icon={<Icon name="arrow" size={16} />} variant="outline" onClick={() => reply(email.id, true)}>
+                  {tr('Inoltra', 'Forward')}
+                </ToolbarButton>
+              </ToolbarGroup>
+              <ToolbarSeparator />
+              <ToolbarGroup aria-label={tr('Sul messaggio', 'On the message')}>
+                <ToolbarButton
+                  label={tr('Archivia messaggio', 'Archive message')}
+                  icon={<Icon name="archive" size={16} />}
+                  shortcut="E"
+                  aria-keyshortcuts="E"
+                  title={whyLocked || undefined}
+                  disabled={locked}
+                  onClick={() => action(email.id, 'archive')}
+                />
+                <ToolbarButton
+                  label={tr('Sposta il messaggio nel cestino', 'Move message to trash')}
+                  icon={<Icon name="trash" size={16} />}
+                  title={whyLocked || undefined}
+                  disabled={locked}
+                  onClick={() => action(email.id, 'moveToTrash')}
+                />
+                <ToolbarButton
+                  label={tr('Posticipa a domani', 'Snooze until tomorrow')}
+                  icon={<Icon name="clock" size={16} />}
+                  title={whyLocked || undefined}
+                  disabled={locked}
+                  onClick={() => action(email.id, 'snooze', 'Tomorrow')}
+                />
+                <ToolbarButton
+                  label={email.reminder_at != null ? tr('Non aspetto più una risposta', 'No longer waiting for a reply') : tr('Aspetto una risposta', 'Waiting for a reply')}
+                  icon={<Icon name="waiting" size={16} />}
+                  pressed={email.reminder_at != null}
+                  title={whyLocked || undefined}
+                  disabled={locked}
+                  onClick={() => (email.reminder_at != null ? action(email.id, 'clearReminder') : action(email.id, 'changeReminder', waitingValue(FOLLOW_UP_DAYS)))}
+                />
+                <ToolbarButton
+                  label={tr('Fatto', 'Done')}
+                  icon={<Icon name="check" size={16} />}
+                  title={whyLocked || undefined}
+                  disabled={locked}
+                  onClick={() => action(email.id, 'markAsDone')}
+                />
+              </ToolbarGroup>
+              <ToolbarSeparator />
+              <ToolbarGroup aria-label={tr('Altro', 'More')}>
+                <ToolbarButton
+                  label={pinned ? tr('Rimuovi fissaggio dal messaggio', 'Unpin message') : tr('Fissa messaggio', 'Pin message')}
+                  icon={<Icon name="pin" size={16} />}
+                  title={whyLocked || undefined}
+                  disabled={locked}
+                  // Unpinning one message unpins its whole conversation (mail.rs), the pinned message among them.
+                  onClick={() => action(email.id, pinned ? 'unpin' : 'pin')}
+                />
+                <ToolbarButton
+                  label={tr('Segna il messaggio come non letto', 'Mark message unread')}
+                  icon={<Icon name="mail" size={16} />}
+                  title={whyLocked || undefined}
+                  disabled={locked}
+                  onClick={() => action(email.id, 'markAsUnseen')}
+                />
                 <Menu
                   open={menu}
                   onOpenChange={setMenu}
                   label={tr('Azioni sul messaggio', 'Message actions')}
-                  tip={tr('Altre azioni', 'More actions')}
-                  trigger={
-                    <Button variant="icon" aria-label={tr('Altre azioni sul messaggio', 'More message actions')}>
-                      <Icon name="more" size={18} />
-                    </Button>
-                  }
+                  trigger={<ToolbarButton label={tr('Altre azioni sul messaggio', 'More message actions')} icon={<Icon name="more" size={16} />} />}
                   items={messageCommands(email)}
                 />
-              </div>
-            </div>{' '}
-            {total > 0 && position > 0 && (
-              <div className="toolbar-cluster reader-steps">
-                <span className="reader-position" aria-live="polite">
-                  {tr(`${position} di ${total}`, `${position} of ${total}`)}
-                </span>{' '}
-                <Button
-                  variant="icon"
-                  tip={tr('Messaggio precedente', 'Previous message')}
-                  shortcut="↑"
-                  aria-keyshortcuts="ArrowUp"
-                  aria-label={tr('Messaggio precedente', 'Previous message')}
-                  disabled={position <= 1}
-                  onClick={() => step(-1)}
-                >
-                  <span className="chevron-up">
-                    <Icon name="chevron" size={16} />
-                  </span>
-                </Button>
-                <Button
-                  variant="icon"
-                  tip={tr('Messaggio successivo', 'Next message')}
-                  shortcut="↓"
-                  aria-keyshortcuts="ArrowDown"
-                  aria-label={tr('Messaggio successivo', 'Next message')}
-                  disabled={position >= total}
-                  onClick={() => step(1)}
-                >
-                  <span className="chevron-down">
-                    <Icon name="chevron" size={16} />
-                  </span>
-                </Button>
-              </div>
-            )}
+              </ToolbarGroup>
+              {total > 0 && position > 0 && (
+                <>
+                  <ToolbarSpacer />
+                  <ToolbarPager
+                    position={position}
+                    total={total}
+                    onPrevious={() => step(-1)}
+                    onNext={() => step(1)}
+                    previousLabel={tr('Messaggio precedente', 'Previous message')}
+                    nextLabel={tr('Messaggio successivo', 'Next message')}
+                    previousShortcut="↑"
+                    nextShortcut="↓"
+                  />
+                </>
+              )}
+            </Toolbar>
           </div>
           <div className="reader-scroll" ref={scroller}>
             {outputBusy && (

@@ -66,7 +66,7 @@ try {
         ground: style('.app-shell').backgroundColor, sidebarEdge: style('.sidebar').borderRightWidth,
         sheetShadow: style('.workspace-content').boxShadow,
         scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth,
-        done: document.querySelector('.done-button').getBoundingClientRect().right,
+        done: document.querySelector('.reader-toolbar button[aria-label="Done"], .reader-toolbar button[aria-label="Fatto"]').getBoundingClientRect().right,
         reader: document.querySelector('.reader').getBoundingClientRect().right,
       };
     });

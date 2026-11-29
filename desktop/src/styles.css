@@ -2221,11 +2221,13 @@
   color: var(--color-ink-soft);
 }
 /* The labels of «Reply all» and «Forward» go by the reader's own width (the list and the sidebar change it),
-   so the counter and its arrows stay on the toolbar's one row; the buttons keep their names and tooltips. */
+   so the counter and its arrows stay on the toolbar's one row; the buttons keep their names and tooltips. The bar
+   with its words needs about 800px in English and 865px in Italian («Rispondi a tutti»): under 900px they go.
+   (Debt of the «only Sigrid» rule: this bar becomes Sigrid's Toolbar, whose words give way when they do not fit.) */
 .reader {
   container: reader / inline-size;
 }
-@container reader (max-width: 800px) {
+@container reader (max-width: 900px) {
   .reader-forward > span:not([data-icon]),
   .reader-reply-all > span:not([data-icon]) {
     display: none;

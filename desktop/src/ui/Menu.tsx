@@ -20,7 +20,6 @@ import {
   DropdownMenuTrigger,
 } from '@acaprino/sigrid/primitives';
 import Icon from '../ui/Icon';
-import Tooltip from './Tooltip';
 
 export type MenuItem = {
   value: string;
@@ -57,8 +56,8 @@ export type MenuProps = {
 
 export default function Menu({ trigger, label, items, tip, open, onOpenChange }: MenuProps) {
   const [own, setOwn] = useState(false);
-  // The trigger keeps the id Ark gives it: Ark finds it by that id to place the menu and to give the focus back on Esc.
-  // The menu reaches it by a ref, kept beside the caller's own.
+  // The trigger keeps the id Sigrid gives it: Ark finds it by that id to place the menu and to give the focus back on
+  // Esc. The menu reaches it by a ref, kept beside the caller's own.
   const button = useRef<HTMLElement | null>(null);
   const callerRef = trigger.props.ref;
   const setButton = useCallback(
@@ -80,7 +79,13 @@ export default function Menu({ trigger, label, items, tip, open, onOpenChange }:
     button.current?.focus({ preventScroll: true });
     item.onSelect?.();
   }
-  const anchored = <DropdownMenuTrigger asChild>{cloneElement(trigger, { ref: setButton })}</DropdownMenuTrigger>;
+  // The hint is the trigger's own (`hint`): Sigrid gives the tooltip and the menu one id on the button. A Tooltip
+  // around the trigger would write its id over the menu's, and the menu would lose its button (the focus on Esc).
+  const anchored = (
+    <DropdownMenuTrigger asChild hint={tip}>
+      {cloneElement(trigger, { ref: setButton })}
+    </DropdownMenuTrigger>
+  );
   return (
     <DropdownMenu
       open={own}
@@ -89,7 +94,7 @@ export default function Menu({ trigger, label, items, tip, open, onOpenChange }:
         onOpenChange?.(next);
       }}
     >
-      {tip ? <Tooltip text={tip}>{anchored}</Tooltip> : anchored}
+      {anchored}
       <DropdownMenuContent aria-label={label} align="end" side="bottom" sideOffset={4}>
         <Entries items={items} choose={choose} />
       </DropdownMenuContent>

@@ -19,8 +19,10 @@ first.cc = Array.from({ length: 6 }, (_, i) => `copy${i + 1}@example.test`);
 const browser = await chromium.launch({ channel: 'msedge', headless: true, args: ['--force-prefers-reduced-motion'] });
 const errors = [];
 
-async function open({ width = 1440, height = 900, theme = 'light' } = {}) {
+async function open({ width = 1440, height = 900, theme = 'light', language } = {}) {
   const context = await browser.newContext({ locale: 'en-US', viewport: { width, height }, colorScheme: theme });
+  // The interface language chosen on this device (Settings), when a check wants it: the words keep the regional format.
+  if (language) await context.addInitScript((value) => localStorage.setItem('qamille:ui-language', value), language);
   const page = await context.newPage();
   page.on('pageerror', (error) => errors.push(error.message));
   await page.route(/\/src\/lib\/sample\.json/, (route) =>
@@ -48,17 +50,24 @@ try {
   const toolbar = page.locator('.reader-toolbar');
   const named = (name) => toolbar.getByRole('button', { name, exact: true });
 
-  // (a) Reply, Reply all and Forward carry their words; the four quick actions are icons with a tip.
+  // (a) Reply carries its word, and so do Reply all and Forward on a reader wider than 900px (narrower, they are icons
+  // that keep their names and tips, so the bar stays one row); the four quick actions are icons with a tip.
+  const roomy = (await box(page.locator('.reader'))).width > 900;
   for (const name of ['Reply', 'Reply all', 'Forward']) {
     await expect(named(name)).toBeVisible();
-    assert.equal((await named(name).innerText()).trim(), name, `${name} shows its text`);
+    const worded = name === 'Reply' || roomy;
+    assert.equal((await named(name).innerText()).trim(), worded ? name : '', `${name} ${worded ? 'shows its text' : 'is an icon here'}`);
   }
+  const wide = await open({ width: 1920, height: 1080 });
+  for (const name of ['Reply all', 'Forward'])
+    assert.equal((await wide.locator('.reader-toolbar').getByRole('button', { name, exact: true }).innerText()).trim(), name, `${name} shows its text on a wide reader`);
+  await wide.context().close();
   for (const name of ['Archive message', 'Move message to trash', 'Snooze until tomorrow', 'Done']) {
     assert.equal((await named(name).innerText()).trim(), '', `${name} is icon only`);
     await expect(named(name).locator('svg')).toBeVisible();
   }
   assert.equal(await toolbar.locator('button[title]').count(), 0, 'no toolbar button uses a title attribute');
-  console.log('PASS Text on Reply, Reply all, Forward; icon only on the quick actions; no title');
+  console.log('PASS Text on Reply (and on Reply all and Forward when there is room); icon only on the quick actions; no title');
 
   // (b) Tips: only the real shortcuts. Archive E, Reply R; the others have none.
   const tip = page.locator('[data-slot="tooltip-content"]').last();
@@ -190,11 +199,12 @@ try {
   console.log('PASS The toolbar fits down to 850px');
 
   // (j2) From 600px of reader up, the toolbar is one row: the counter and its arrows never drop under the actions
-  // (the defect seen at 1440px). Each width leaves a picture of the bar in QAMILLE_SHOTS_DIR (CI's «screens»).
+  // (the defect seen at 1440px, in Italian: «Rispondi a tutti» is the longest word of the bar). Each width and language
+  // leaves a picture of the bar in QAMILLE_SHOTS_DIR (CI's «screens»).
   const shots = process.env.QAMILLE_SHOTS_DIR;
   if (shots) await fs.mkdir(shots, { recursive: true });
-  for (const [width, height] of [[1920, 1080], [1440, 900], [1280, 800], [1100, 700], [1000, 640]]) {
-    const sized = await open({ width, height });
+  for (const [width, height, language] of [1920, 1440, 1366, 1280, 1100, 1000].flatMap((w) => ['en', 'it'].map((l) => [w, Math.round(w * 0.6), l]))) {
+    const sized = await open({ width, height, language });
     const rows = await sized.evaluate(() => {
       const bar = document.querySelector('.reader-toolbar');
       const tops = [...bar.children]
@@ -210,9 +220,9 @@ try {
         spread: Math.max(...tops) - Math.min(...tops),
       };
     });
-    if (shots) await sized.locator('.reader-toolbar').screenshot({ path: path.join(shots, `reader-toolbar-${width}x${height}.png`) });
-    console.log(`MEASURE reader toolbar at ${width}: ${JSON.stringify(rows)}`);
-    if (rows.reader >= 600) assert.ok(rows.spread <= 2, `${width}: the toolbar is one row (${JSON.stringify(rows)})`);
+    if (shots) await sized.locator('.reader-toolbar').screenshot({ path: path.join(shots, `reader-toolbar-${width}-${language}.png`) });
+    console.log(`MEASURE reader toolbar at ${width} (${language}): ${JSON.stringify(rows)}`);
+    if (rows.reader >= 600) assert.ok(rows.spread <= 2, `${width} (${language}): the toolbar is one row (${JSON.stringify(rows)})`);
     await sized.context().close();
   }
   console.log('PASS The toolbar is one row from 600px of reader up');

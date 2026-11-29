@@ -142,7 +142,8 @@ async function choosing(surface, field) {
   if (field === 'datetime') {
     // The reminder's card stays open after a day: its «Time» box and «Done» are clicks inside it too.
     await expect(inner).toBeVisible();
-    await inner.getByRole('checkbox', { name: 'Time', exact: true }).click();
+    // Ark's checkbox: the box drawn over the hidden input takes the press, as it does for a person.
+    await inner.getByRole('checkbox', { name: 'Time', exact: true }).locator('xpath=..').locator('[data-slot="checkbox-control"]').click();
     await expect(inner).toBeVisible();
     await inner.getByRole('button', { name: 'Done', exact: true }).click();
   }

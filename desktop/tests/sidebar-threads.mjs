@@ -133,7 +133,9 @@ try {
   await expect(page.locator('[data-slot="sidebar"]')).not.toHaveAttribute('data-collapsed');
   // (Under about 620 px Sigrid's sidebar is a drawer, not a rail: the narrow layout is tested by Sigrid itself.)
   await page.getByRole('button', { name: 'Collapse the sidebar', exact: true }).click();
-  assert.ok((await page.locator('[data-slot="sidebar"]').boundingBox()).width <= 76);
+  await expect
+    .poll(async () => (await page.locator('[data-slot="sidebar"]').boundingBox()).width, { message: 'a rail again' })
+    .toBeLessThan(column / 2);
   const folders = page.getByRole('list', { name: 'Folders' });
   await folders.getByRole('button', { name: 'Sent', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Sent', exact: true })).toBeVisible();

@@ -141,7 +141,9 @@ try {
     await expect(panel).toBeVisible();
     console.log('PASS SidePanel: not modal, the page stays reachable with Tab, onopen places the focus');
 
-    // A click on the scrim calls onscrim only; Esc calls onclose.
+    // A click on the scrim calls onscrim only; Esc calls onclose. Ark starts listening for a press outside a moment
+    // after the layer opens (Sigrid's own tests wait for it too): a press before that is not one.
+    await page.waitForTimeout(150);
     await page.mouse.click(100, 250);
     assert.equal(await count(page, 'Scrim count'), '1', 'the scrim click calls onscrim');
     assert.equal(await count(page, 'Close count'), '0', 'the scrim click does not call onclose');
@@ -201,8 +203,8 @@ try {
     await trigger.click();
     await expect(menu).toBeVisible();
     await ready(menu);
-    // On something of the page, outside the card (the framed box under the row): below the section there is only the
-    // bare document, which an app's window never shows and which Ark does not count as a press outside.
+    // On something of the page, outside the card (the framed box under the row), once Ark listens for it (above).
+    await page.waitForTimeout(150);
     await page.mouse.click(900, 300);
     await expect(menu).toHaveCount(0);
     console.log('PASS Popover: an item closes it, a press outside closes it');

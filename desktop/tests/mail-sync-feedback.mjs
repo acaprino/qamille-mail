@@ -172,7 +172,7 @@ try {
   await page.goto(`${base}/?running`);
   await expect(line).toBeVisible({ timeout: 1500 });
   await expect(line).toContainText(/Syncing|Sincronizzazione/);
-  await expect(page.locator('.topbar-actions .spinning')).toHaveCount(0);
+  await expect(page.locator('[data-slot="title-bar"] .spinning')).toHaveCount(0);
   await page.evaluate(() => window.setSyncPhase('complete'));
   await expect(indicator).toHaveCount(0, { timeout: 1500 });
   console.log('PASS opening the UI during an existing background sync restores it in the indicator');

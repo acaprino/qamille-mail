@@ -549,7 +549,7 @@ test(
         timeout: 1500,
       });
       assert.equal(
-        await page.locator('.topbar-actions .spinning').count(),
+        await page.locator('[data-slot="title-bar"] .spinning').count(),
         0,
         'the sync button carries no spinner while a sync runs',
       );
@@ -569,7 +569,7 @@ test(
       // The closing event: everything is quiet again (the indicator hides after 1 s).
       await announce(page, syncDone(2));
       await pw(indicator(page)).toHaveCount(0, { timeout: 1500 });
-      assert.equal(await page.locator('.topbar-actions .spinning').count(), 0);
+      assert.equal(await page.locator('[data-slot="title-bar"] .spinning').count(), 0);
       assert.notEqual(await list.getAttribute('aria-busy'), 'true');
       await absent(page, 'after the closing event nothing is left on screen');
     }),

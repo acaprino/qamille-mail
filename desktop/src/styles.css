@@ -48,16 +48,6 @@
   color: var(--accent-on-selected);
   font-weight: 600;
 }
-.brand {
-  font-family: var(--font-sans);
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 0 8px 16px;
-  font-size: var(--text-lg);
-  font-weight: 600;
-  letter-spacing: -0.7px;
-}
 .brand-mark {
   width: 28px;
   height: 30px;
@@ -90,48 +80,8 @@
   /* The whole of the sheet AppShell gives the content. */
   height: 100%;
 }
-/* Three columns: the name on the left, the search centred in the pane, the actions on the right.
-   The side columns share what the search leaves, and never shrink under their own content. */
-.topbar {
-  height: 48px;
-  display: grid;
-  grid-template-columns: minmax(auto, 1fr) minmax(240px, 560px) minmax(auto, 1fr);
-  align-items: center;
-  padding: 0 12px 0 6px;
-  gap: 10px;
-  flex-shrink: 0;
-}
-.topbar > .workspace-name {
-  grid-column: 1;
-}
-.topbar > .global-search {
-  grid-column: 2;
-}
-.topbar > .topbar-end {
-  grid-column: 3;
-  justify-self: end;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.workspace-name {
-  font-size: var(--text-xs);
-  color: var(--color-ink-mute);
-  white-space: nowrap;
-}
-/* "Mail / account" repeats what the sidebar shows; other views keep their name here. */
-.workspace-name.path {
-  display: none;
-}
-.topbar.desktop {
-  padding-right: 0;
-  gap: 12px;
-}
 [data-tauri-drag-region] {
   user-select: none;
-}
-.brand[data-tauri-drag-region] * {
-  pointer-events: none;
 }
 .startup-window-bar {
   position: fixed;
@@ -143,13 +93,6 @@
   color: var(--color-ink-mute);
   background: var(--color-raised);
   font-size: var(--text-xs);
-}
-.workspace-name > span:last-child {
-  color: var(--color-ink);
-}
-.workspace-divider {
-  margin: 0 12px;
-  color: var(--color-input);
 }
 .global-search {
   display: flex;
@@ -194,11 +137,6 @@
   box-shadow: var(--elevation-lg);
 }
 .sync-failed { color: var(--color-destructive); }
-.topbar-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
 .preview-badge {
   font-size: var(--text-2xs);
   color: var(--color-ink-mute);
@@ -2065,12 +2003,6 @@
   }
 }
 @media (max-width: 1200px) {
-  .workspace-name {
-    display: none;
-  }
-  .topbar {
-    padding: 0 16px;
-  }
   .reader {
     --reader-pad: 18px;
   }
@@ -2106,11 +2038,6 @@
   }
 }
 @media (max-width: 850px) {
-  .brand {
-    font-size: var(--text-lg);
-    padding-left: 7px;
-  }
-  
   .mail-list {
     min-width: 250px;
   }
@@ -2139,9 +2066,6 @@
   .settings-nav {
     flex-direction: row;
     flex-wrap: wrap;
-  }
-  .topbar {
-    gap: 8px;
   }
   .preview-badge {
     display: none;
@@ -2357,10 +2281,6 @@
   margin-left: auto;
   color: var(--color-ink-mute);
   font-size: var(--text-2xs);
-}
-
-.accounts-nav {
-  margin-bottom: 14px;
 }
 .calendar-event {
   display: flex;

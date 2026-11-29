@@ -321,6 +321,8 @@ export default function Reader({
                   shortcut="R"
                   aria-keyshortcuts="R"
                   variant="default"
+                  // The one solid action keeps its word: short of room the words of the others go first.
+                  keepWord
                   onClick={() => reply(email.id)}
                 >
                   {tr('Rispondi', 'Reply')}

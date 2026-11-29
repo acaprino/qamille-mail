@@ -45,6 +45,7 @@ const primary: [Folder, string][] = [
   ['Inbox', 'inbox'],
   ['Tasks', 'task'],
   ['Snoozed', 'clock'],
+  ['Waiting', 'waiting'],
   ['Drafts', 'edit'],
   ['Sent', 'send'],
   ['Archive', 'archive'],

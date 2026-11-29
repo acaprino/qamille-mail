@@ -2,6 +2,7 @@ export type Folder =
   | 'Inbox'
   | 'Tasks'
   | 'Snoozed'
+  | 'Waiting'
   | 'Drafts'
   | 'Sent'
   | 'Archive'

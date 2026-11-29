@@ -255,7 +255,12 @@ test('rowMatches follows the same rules as the backend list', () => {
   // A pin holds a conversation at the top of the inbox; it is not a task (rules.rs, model.rs `is_task`).
   assert.equal(at('Tasks', { pinned: true }), false);
   assert.equal(at('Tasks', { due: 5 }), true);
-  assert.equal(at('Tasks', { reminder_at: 5 }), true);
+  // A follow-up reminder is a wait, not a task: the message is under «In attesa» and out of the inbox until it is due.
+  assert.equal(at('Tasks', { reminder_at: 5 }), false);
+  assert.equal(at('Waiting', { reminder_at: 5 }), true);
+  assert.equal(at('Waiting', { reminder_at: 5, done: true }), false);
+  assert.equal(at('Waiting', { reminder_at: 5, folder: 'Trash' }), false);
+  assert.equal(at('Waiting', {}), false);
   assert.equal(at('Tasks', { set_aside: true }), true);
   assert.equal(at('Tasks', {}), false);
   assert.equal(at('Tasks', { set_aside: true, done: true }), false);

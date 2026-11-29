@@ -553,7 +553,10 @@ impl MailService {
                     return ranks.contains_key(&e.id);
                 }
                 match q.folder.as_str() {
-                    "" | "Inbox" => e.folder == "Inbox" && !e.done && !e.is_snoozed(now),
+                    "" | "Inbox" => {
+                        e.folder == "Inbox" && !e.done && !e.is_snoozed(now) && !e.waits_until_after(now)
+                    }
+                    "Waiting" => e.is_waiting(),
                     "Tasks" => {
                         e.is_task() && !e.done && !matches!(e.folder.as_str(), "Trash" | "Spam")
                     }

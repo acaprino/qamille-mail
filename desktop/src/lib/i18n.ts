@@ -73,6 +73,7 @@ const FOLDERS: Record<string, [string, string]> = {
   Inbox: ['Posta in arrivo', 'Inbox'],
   Tasks: ['Da fare', 'To do'],
   Snoozed: ['Posticipati', 'Snoozed'],
+  Waiting: ['In attesa', 'Waiting'],
   Drafts: ['Bozze', 'Drafts'],
   Sent: ['Inviati', 'Sent'],
   Archive: ['Archivio', 'Archive'],

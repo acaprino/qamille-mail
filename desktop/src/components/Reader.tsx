@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
+import { FOLLOW_UP_DAYS, followUpDate } from '../lib/waiting';
 import Kbd from '../ui/Kbd';
 import ConnectMailbox from './ConnectMailbox';
 import Button from '../ui/Button';
@@ -304,6 +305,18 @@ export default function Reader({
                 onClick={() => action(email.id, 'snooze', 'Tomorrow')}
               >
                 <Icon name="clock" size={18} />
+              </Button>
+              <Button
+                variant="icon"
+                className={cn(email.reminder_at != null && 'accent')}
+                tip={lockTip(email.reminder_at != null ? tr('Non aspetto più una risposta', 'No longer waiting for a reply') : tr(`Aspetto una risposta (torna tra ${FOLLOW_UP_DAYS} giorni se non arriva)`, `Waiting for a reply (back in ${FOLLOW_UP_DAYS} days if none comes)`))}
+                title={whyLocked || undefined}
+                aria-label={email.reminder_at != null ? tr('Non aspetto più una risposta', 'No longer waiting for a reply') : tr('Aspetto una risposta', 'Waiting for a reply')}
+                aria-pressed={email.reminder_at != null}
+                disabled={locked}
+                onClick={() => (email.reminder_at != null ? action(email.id, 'clearReminder') : action(email.id, 'changeReminder', followUpDate()))}
+              >
+                <Icon name="waiting" size={18} />
               </Button>
               <Button
                 variant="icon"

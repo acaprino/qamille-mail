@@ -202,7 +202,7 @@ const readRow = (e: Email): MailRow => {
   return row as unknown as MailRow;
 };
 const inbox = (e: Email) =>
-  e.folder === 'Inbox' && !e.done && !(e.snoozed_until && e.snoozed_until > now());
+  e.folder === 'Inbox' && !e.done && !(e.snoozed_until && e.snoozed_until > now()) && !(e.reminder_at != null && e.reminder_at > now());
 const labels = () => [...new Set(store.emails.flatMap((e) => e.labels))].sort();
 
 function applyMail(target: Store, id: number, action: string, value?: string | null) {
@@ -253,6 +253,13 @@ function applyMail(target: Store, id: number, action: string, value?: string | n
       break;
     case 'unsnooze':
       e.snoozed_until = null;
+      break;
+    case 'changeReminder':
+      // Like the backend: a date as YYYY-MM-DD is 9:00 of that day.
+      e.reminder_at = value ? Math.floor(new Date(`${value}T09:00`).getTime() / 1000) : now() + 3 * 86400;
+      break;
+    case 'clearReminder':
+      e.reminder_at = null;
       break;
     case 'attachLabel':
       if (value && !e.labels.includes(value)) e.labels.push(value);
@@ -473,6 +480,7 @@ export async function previewCommand(
           Inbox: view.emails.filter((e) => inbox(e) && !e.read).length,
           Tasks: view.emails.filter((e) => (e.due || e.set_aside) && !e.done).length,
           Snoozed: view.emails.filter((e) => e.snoozed_until && e.snoozed_until > now()).length,
+          Waiting: view.emails.filter((e) => e.reminder_at != null && !e.done && e.folder !== 'Trash' && e.folder !== 'Spam').length,
           Drafts: view.drafts.length,
           Archive: view.emails.filter((e) => e.folder === 'Archive').length,
           Trash: view.emails.filter((e) => e.folder === 'Trash').length,
@@ -504,6 +512,8 @@ export async function previewCommand(
             ? (e.due || e.set_aside) && !e.done
             : q.folder === 'Snoozed'
               ? e.snoozed_until && e.snoozed_until > now()
+              : q.folder === 'Waiting'
+                ? e.reminder_at != null && !e.done && e.folder !== 'Trash' && e.folder !== 'Spam'
               : q.folder.startsWith('label:')
                 ? e.labels.includes(q.folder.slice(6))
                 : q.folder === 'Inbox'

@@ -34,7 +34,7 @@ pub struct SettingsUpdate {
 /// A message the Inbox counter counts: in the Inbox, unread, not done and not snoozed now. The one rule
 /// of the sidebar's counter and of the taskbar's (`snapshot`, `inbox_unread`).
 fn counts_as_inbox_unread(e: &crate::domain::model::Email, now: i64) -> bool {
-    e.folder == "Inbox" && !e.read && !e.done && !e.is_snoozed(now)
+    e.folder == "Inbox" && !e.read && !e.done && !e.is_snoozed(now) && !e.waits_until_after(now)
 }
 
 #[derive(Clone)]
@@ -49,7 +49,7 @@ impl WorkspaceService {
         let store = crate::domain::undo::project_shared(self.context.read_shared()?);
         let now = self.context.clock.now();
         // One pass over the mail for every folder count.
-        let mut counts: BTreeMap<String, usize> = ["Inbox", "Tasks", "Snoozed", "Sent", "Archive", "Trash"]
+        let mut counts: BTreeMap<String, usize> = ["Inbox", "Tasks", "Snoozed", "Waiting", "Sent", "Archive", "Trash"]
             .into_iter()
             .map(|folder| (folder.to_string(), 0))
             .collect();
@@ -68,6 +68,9 @@ impl WorkspaceService {
             }
             if e.is_snoozed(now) && !hidden {
                 add("Snoozed");
+            }
+            if e.is_waiting() {
+                add("Waiting");
             }
         }
         counts.insert("Drafts".into(), store.drafts.len());

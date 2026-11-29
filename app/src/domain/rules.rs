@@ -186,6 +186,31 @@ pub fn section_with_lock(e: &Email, _locked: Option<(u64, Section)>) -> Section 
     section_of(e)
 }
 
+/// The messages with a follow-up reminder whose wait is over because an answer came: a later message of
+/// the same conversation written by someone else. The answer itself is ordinary new mail.
+pub fn answered_while_waiting(emails: &[Email]) -> std::collections::HashSet<u64> {
+    let mut answered = std::collections::HashSet::new();
+    if emails.iter().all(|e| e.reminder_at.is_none()) {
+        return answered;
+    }
+    let conversations = super::mail_export::conversation_ids(emails);
+    for waiting in emails.iter().filter(|e| e.reminder_at.is_some()) {
+        let conversation = conversations[&waiting.id];
+        let came = emails.iter().any(|other| {
+            other.id != waiting.id
+                && conversations[&other.id] == conversation
+                && other.date > waiting.date
+                && !other.local_sent
+                && !other.from_addr.eq_ignore_ascii_case(&waiting.from_addr)
+                && !matches!(other.folder.as_str(), "Trash" | "Spam" | "Sent" | "Drafts")
+        });
+        if came {
+            answered.insert(waiting.id);
+        }
+    }
+    answered
+}
+
 // ---- Filters ----
 /// Splits a query into tokens, keeping "quoted phrases" together.
 pub fn tokens(q: &str) -> Vec<String> {
@@ -368,6 +393,18 @@ mod tests {
         assert_eq!(section_of(&e), Section::Pins);
         assert_eq!(Section::ORDER[0], Section::Pins);
         assert_eq!(Section::ORDER.len(), 5);
+    }
+
+    #[test]
+    fn an_answer_ends_the_wait_and_a_message_of_mine_does_not() {
+        let waiting = Email { id: 1, thread_id: "t".into(), from_addr: "me@x.it".into(), date: 100, reminder_at: Some(900), local_sent: true, folder: "Sent".into(), ..Default::default() };
+        let mine = Email { id: 2, thread_id: "t".into(), from_addr: "me@x.it".into(), date: 200, local_sent: true, folder: "Sent".into(), ..Default::default() };
+        let other = Email { id: 3, thread_id: "other".into(), from_addr: "anna@y.it".into(), date: 300, folder: "Inbox".into(), ..Default::default() };
+        assert!(answered_while_waiting(&[waiting.clone(), mine.clone(), other.clone()]).is_empty());
+        let answer = Email { id: 4, thread_id: "t".into(), from_addr: "anna@y.it".into(), date: 300, folder: "Inbox".into(), ..Default::default() };
+        assert_eq!(answered_while_waiting(&[waiting.clone(), mine, answer.clone()]).into_iter().collect::<Vec<_>>(), [1]);
+        let earlier = Email { date: 50, ..answer };
+        assert!(answered_while_waiting(&[waiting, earlier]).is_empty(), "a message from before the wait is no answer");
     }
 
     #[test]

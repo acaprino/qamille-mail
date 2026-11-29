@@ -189,9 +189,17 @@ impl Email {
         }
     }
     pub fn is_task(&self) -> bool {
-        !self.done
-            && self.folder != "Trash"
-            && (self.due.is_some() || self.reminder_at.is_some() || self.set_aside)
+        !self.done && self.folder != "Trash" && (self.due.is_some() || self.set_aside)
+    }
+    /// The person is waiting for an answer to this message: it carries a follow-up reminder. It is out of
+    /// the inbox and of the tasks until the reminder is due or an answer comes (`scheduler`), and is listed
+    /// under «In attesa».
+    pub fn is_waiting(&self) -> bool {
+        !self.done && self.reminder_at.is_some() && !matches!(self.folder.as_str(), "Trash" | "Spam")
+    }
+    /// Waiting, and the reminder is still ahead: the message stays out of the inbox.
+    pub fn waits_until_after(&self, now: i64) -> bool {
+        self.is_waiting() && self.reminder_at.is_some_and(|at| at > now)
     }
     pub fn inbox_date(&self) -> i64 {
         self.returned_at.unwrap_or(self.date)

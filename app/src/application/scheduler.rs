@@ -155,8 +155,16 @@ impl SchedulerService {
                 touched.entry(email.account_id).or_default().push(email.id);
             }
             store.wake_snoozed(now);
+            // A follow-up reminder waits for an answer. An answer that came ends the wait at once and quietly;
+            // a reminder that is due with no answer brings the message back to the top of the inbox.
+            let answered = crate::domain::rules::answered_while_waiting(&store.emails);
             for email in &mut store.emails {
-                if email.reminder_at.is_some_and(|t| t <= now) {
+                if email.reminder_at.is_none() {
+                    continue;
+                }
+                if answered.contains(&email.id) {
+                    email.reminder_at = None;
+                } else if email.reminder_at.is_some_and(|t| t <= now) {
                     email.reminder_at = None;
                     if !email.replied {
                         email.read = false;

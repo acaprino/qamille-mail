@@ -87,6 +87,9 @@ try {
     console.log(`PASS Frame, type and tokens at ${at}`);
 
     // The reading pane (§4.5): one title, an amber priority tag before the path, one blue action.
+    // Pins are the first group of the inbox, so the message open at the start is the pinned one: this reads the
+    // priority one, which the amber tag and the summary are about.
+    await page.locator(".mail-row[data-section='priority'] .mail-open").first().click();
     const color = (name) => page.evaluate((value) => {
       const probe = document.createElement('i');
       probe.style.color = `var(${value})`;

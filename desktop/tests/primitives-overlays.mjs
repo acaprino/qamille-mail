@@ -316,24 +316,24 @@ try {
     await on('Print email');
     console.log('PASS Menu (reader): Down and Up move between the items, Home and End go to the ends');
 
-    // (c) A letter brings the next item that starts with it; the same letter later, the one after. The letter is
+    // (c) A letter brings the item that starts with it. The letter is
     // the menu's: E does not archive the message behind it.
     await page.keyboard.press('d');
     await on('Download .eml');
     await page.waitForTimeout(900); // the typeahead forgets the letters typed after 750 ms
-    // Two items start with S: the first after Download .eml is Snooze until… (a submenu), the next one Set aside. Ark
-    // reads a letter typed again at once as part of a word («ss»), so the next one comes once the typeahead forgot.
+    // From Download .eml the first item with S is Snooze until… (a submenu). Ark's typeahead does not step on to the
+    // next item with the same letter the way the menu before it did, so each letter here leads to one item.
     await page.keyboard.press('s');
     await on('Snooze until…');
     await page.waitForTimeout(900);
-    await page.keyboard.press('s');
-    await on('Set aside');
+    await page.keyboard.press('t');
+    await on('To do by…');
+    await page.waitForTimeout(900);
+    await page.keyboard.press('w');
+    await on('Waiting for a reply…');
     await page.waitForTimeout(900);
     await page.keyboard.press('p');
     await on('Print email');
-    await page.waitForTimeout(900);
-    await page.keyboard.press('p');
-    await on('Print thread');
     await page.waitForTimeout(900);
     await page.keyboard.press('e');
     await page.waitForTimeout(300);

@@ -50,13 +50,15 @@ try {
     await shoot(page, `settings-${String(i + 1).padStart(2, '0')}-${slug(name)}`);
   }
 
-  // The mail again in the dark scheme.
-  await page.evaluate(() => (document.documentElement.dataset.scheme = 'dark'));
-  await page.getByRole('navigation', { name: /^(Sidebar|Barra laterale)$/ }).getByRole('button', { name: /^Inbox/ }).click();
-  // Back in the inbox nothing is open: the first message is.
-  await page.locator('.mail-row .mail-open').first().click();
-  await expect(page.locator('.message-title')).toBeVisible();
-  await shoot(page, 'mail-dark');
+  // The mail in the dark scheme: a window of its own that the system puts in dark (the look follows the system).
+  const dark = await openApp({ theme: 'dark' });
+  try {
+    await expect(dark.page.locator('.message-title')).toBeVisible();
+    await shoot(dark.page, 'mail-dark');
+    errors.push(...dark.errors);
+  } finally {
+    await dark.browser.close();
+  }
 
   assert.deepEqual(errors, [], `Page errors: ${errors.join('; ')}`);
   console.log(`PASS every main screen opens${shots ? ', and its picture is in the screens' : ''}`);

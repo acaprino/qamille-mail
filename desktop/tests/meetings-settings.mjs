@@ -65,6 +65,8 @@ const options = async (name) => {
   const popup = page.getByRole('listbox', { name, exact: true });
   await popup.getByRole('option').first().waitFor();
   const listed = await popup.getByRole('option').allTextContents();
+  // Ark moves the focus into the list a frame after it opens: Escape goes to the list once it is there.
+  await expect.poll(() => popup.evaluate((el) => el.contains(document.activeElement))).toBe(true);
   await page.keyboard.press('Escape');
   await expect(combo(name)).toHaveAttribute('aria-expanded', 'false');
   return listed.map((text) => text.trim());

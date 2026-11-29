@@ -132,7 +132,8 @@ try {
   assert.equal(await css(closeButton, 'background-color'), await token(bar, '--window-close', 'background-color'), 'close turns red');
   await bar.keyboard.press('Tab');
   await bar.keyboard.press('Tab');
-  await expect(bar.locator('[data-slot="tooltip-content"]')).toBeVisible();
+  // The hint of the button reached last: the one before may still be in the page, closing.
+  await expect(bar.locator('[data-slot="tooltip-content"][data-state="open"]')).toBeVisible();
   await bar.close();
   console.log('PASS window controls: 46px buttons, tokens, hint through Tooltip, no title');
 

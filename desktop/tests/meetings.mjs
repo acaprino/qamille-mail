@@ -756,7 +756,7 @@ try {
     await openRow('Vecchio nome');
     const pane = detailPane();
     const more = pane.getByRole('button', { name: 'Altre azioni', exact: true });
-    const menu = () => page.getByRole('menu', { name: 'Azioni sulla riunione' });
+    const menu = () => page.getByRole('menu', { name: 'Altre azioni' });
 
     // The menu has exactly the two actions, the destructive one last.
     await more.click();

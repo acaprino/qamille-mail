@@ -54,7 +54,9 @@ try {
   await expect(listbox).toBeVisible();
   console.log('PASS Enter and Space open the list, arrows move, Enter chooses and updates the value');
 
-  // (c) Escape closes it and the focus is back on the button.
+  // (c) Escape closes it and the focus is back on the button. Ark moves the focus into the list a frame after it opens:
+  // the key goes to the list once it is there.
+  await expect.poll(() => listbox.evaluate((el) => el.contains(document.activeElement))).toBe(true);
   await page.keyboard.press('Escape');
   await expect(listbox).toBeHidden();
   await expect(select).toBeFocused();

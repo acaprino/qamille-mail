@@ -142,7 +142,7 @@ try {
   await step('Menu and dialogs are Ark: a menu, a labelled modal with a 32px field, Esc gives the focus back', async () => {
     const more = pane.getByRole('button', { name: 'More actions', exact: true });
     await more.click();
-    const menu = page.getByRole('menu', { name: 'Meeting actions' });
+    const menu = page.getByRole('menu', { name: 'More actions' });
     await expect(menu).toBeVisible();
     assert.equal(await menu.evaluate((node) => node.dataset.slot), 'dropdown-menu-content', 'the menu is Sigrid\u2019s');
     await expect(menu.getByRole('menuitem')).toHaveText(['Rename', 'Delete']);
@@ -172,7 +172,7 @@ try {
 
     // Delete asks in a small Ark dialog; Cancel leaves the meeting where it was.
     await more.click();
-    await page.getByRole('menu', { name: 'Meeting actions' }).getByRole('menuitem', { name: 'Delete' }).click();
+    await page.getByRole('menu', { name: 'More actions' }).getByRole('menuitem', { name: 'Delete' }).click();
     const confirm = page.getByRole('dialog', { name: 'Delete meeting' });
     await expect(confirm).toContainText('Delete “Compact check”? The recording and the text are removed. This cannot be undone.');
     await confirm.getByRole('button', { name: 'Cancel', exact: true }).click();

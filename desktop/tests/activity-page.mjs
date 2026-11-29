@@ -38,8 +38,8 @@ test('preview: the panel leads to the page, which closes the panel and clears th
     await openPage(page);
     await expect(page.locator('.activity-panel')).toHaveCount(0);
     await expect(page.locator('.activity-toggle')).not.toHaveAccessibleName(/errors to see/);
-    // The topbar names the page like any other.
-    await expect(page.locator('.workspace-name')).toContainText('Activity');
+    // The page names itself: the title bar is Sigrid's and names the places, not the page on show.
+    await expect(page.getByRole('heading', { level: 1, name: 'Activity' })).toBeVisible();
   }));
 
 test('preview: rows are grouped by day, newest first, with the time of each', skip, async () =>

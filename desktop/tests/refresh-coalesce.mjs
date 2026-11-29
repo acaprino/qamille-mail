@@ -152,15 +152,15 @@ try {
   });
   await step('A background refresh still picks up changes', async () => {
     // The headline no longer shows the total (it says what needs the reader), so the proof that
-    // the refresh saw the change is the new message at the top of the group it lands in.
-    const topOfSeen = () =>
+    // the refresh saw the change is the new message on the list: it has the highest id of all, and
+    // lands in the group of its category (there is no group for read mail any more).
+    const newestOnList = () =>
       page
-        .locator('.mail-row[data-section="seen"] .visually-hidden[id^="mail-row-"]')
-        .first()
-        .evaluate((node) => Number(node.id.slice('mail-row-'.length)));
-    const topBefore = await topOfSeen();
+        .locator('.mail-row .visually-hidden[id^="mail-row-"]')
+        .evaluateAll((nodes) => Math.max(...nodes.map((node) => Number(node.id.slice('mail-row-'.length)))));
+    const newestBefore = await newestOnList();
     await page.evaluate(() => window.__previewSeed(1));
-    await expect.poll(topOfSeen).toBeGreaterThan(topBefore);
+    await expect.poll(newestOnList).toBeGreaterThan(newestBefore);
     await expect(rows).toHaveCount(loaded);
     // The new row lands above the viewport, so the browser may anchor the scroll by one row.
     assert.ok(Math.abs((await scrollTop()) - scrolled) < 200, 'The list does not jump');

@@ -721,7 +721,10 @@ export default function App() {
       await loadMail();
       void loadPeople();
       await tick();
-      const first = s.visibleOrder[0] ?? s.page.items[0]?.id;
+      // What opens at the start is the first message that still asks to be read, in the order of the list; a pinned
+      // conversation that was read stays at the top without taking the reader's place.
+      const unread = new Set(s.page.items.filter((item) => !item.read).map((item) => item.id));
+      const first = s.visibleOrder.find((id) => unread.has(id)) ?? s.visibleOrder[0] ?? s.page.items[0]?.id;
       if (first !== undefined) await open(first);
     } catch (e) {
       if (request === v.startupRequest) {

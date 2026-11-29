@@ -484,7 +484,8 @@ mod tests {
         let found = find_duplicates(&sources, &cx(&[], &[], &[]));
         let certain = found.iter().filter(|g| g.level == Level::Certain).count();
         assert_eq!(certain, 50);
-        // Debug build: ~2.6 s measured. The quadratic version took 90 s.
-        assert!(started.elapsed().as_secs_f64() < 10.0, "took {:?}", started.elapsed());
+        // Debug build: ~2.6 s measured alone, 18 s on a busy CI runner beside the other tests. The quadratic version
+        // took 90 s: 30 s still tells one from the other.
+        assert!(started.elapsed().as_secs_f64() < 30.0, "took {:?}", started.elapsed());
     }
 }

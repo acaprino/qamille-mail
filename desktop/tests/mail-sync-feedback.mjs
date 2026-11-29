@@ -51,6 +51,8 @@ await page.addInitScript(({ settings, account }) => {
       }
       if (command === 'plugin:event|unlisten') return null;
       if (command === 'plugin:window|is_maximized') return false;
+      // The startup asks the edition first (App.tsx, init): the self-hosted one goes straight to the workspace.
+      if (command === 'app_edition') return { kind: 'self-hosted', default_device_name: 'Test PC' };
       if (command === 'workspace_snapshot') return structuredClone(workspace);
       if (command === 'mail_sync_status') {
         const snapshot = structuredClone(syncStatus);

@@ -22,6 +22,28 @@ export async function mountGallery(page, which, props = {}) {
       body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/src/styles.css"></head><body><main id="gallery"></main><script type="application/json" id="gallery-config">${config}</script><script type="module" src="/tests/support/gallery-entry.js"></script></body></html>`,
     }),
   );
-  await page.goto(`${base}/__gallery`);
-  await page.waitForFunction(() => window.__galleryReady === true);
+  // What the page says while it mounts: on a failure the error names it, instead of a bare timeout.
+  const said = [];
+  const onError = (error) => said.push(`page error: ${error.message}`);
+  const onConsole = (message) => message.type() === 'error' && said.push(`console: ${message.text()}`);
+  const onFailed = (request) => said.push(`request failed: ${request.url()} (${request.failure()?.errorText})`);
+  const onResponse = (response) => response.status() >= 400 && said.push(`HTTP ${response.status()}: ${response.url()}`);
+  page.on('pageerror', onError);
+  page.on('console', onConsole);
+  page.on('requestfailed', onFailed);
+  page.on('response', onResponse);
+  try {
+    await page.goto(`${base}/__gallery`);
+    await page.waitForFunction(() => window.__galleryReady === true || typeof window.__galleryError === 'string');
+    const error = await page.evaluate(() => window.__galleryError);
+    if (error) throw new Error(`the gallery did not mount (${which}): ${error}`);
+  } catch (error) {
+    if (said.length) error.message += `\n${said.join('\n')}`;
+    throw error;
+  } finally {
+    page.off('pageerror', onError);
+    page.off('console', onConsole);
+    page.off('requestfailed', onFailed);
+    page.off('response', onResponse);
+  }
 }

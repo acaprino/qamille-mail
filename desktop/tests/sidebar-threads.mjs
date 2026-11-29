@@ -106,7 +106,8 @@ try {
   await page.screenshot({
     path: native ? '../checks/sidebar-threads-native.png' : '../checks/sidebar-threads.png',
   });
-  await threadRow.getByRole('checkbox').check();
+  // The box drawn on top of Ark's hidden input takes the pointer: the box is what a person presses.
+  await threadRow.locator('.mail-checkbox').check();
   await page.getByRole('button', { name: 'Print selected', exact: true }).click();
   await expect(page.locator('.print-message')).toHaveCount(2);
   await page.getByRole('button', { name: 'Close print preview' }).click();

@@ -91,17 +91,19 @@ try {
   assert.equal((await box(named('Archive message'))).width, 32);
   console.log('PASS Every toolbar button is 32px high');
 
-  // (d) "1 of N" and the arrows.
+  // (d) "p of N" and the arrows. The app opens the first message that asks to be read, which need not be the first
+  // row (a read pinned message comes before it): the position starts where that message is.
   const position = toolbar.locator('.reader-position');
-  await expect(position).toHaveText(/^1 of \d+$/);
-  const total = Number((await position.innerText()).split(' of ')[1]);
-  assert.ok(total > 1);
-  await expect(named('Previous message')).toBeDisabled();
+  await expect(position).toHaveText(/^\d+ of \d+$/);
+  const [at, total] = (await position.innerText()).split(' of ').map(Number);
+  assert.ok(at >= 1 && total > at, `a message after the open one (${at} of ${total})`);
+  if (at === 1) await expect(named('Previous message')).toBeDisabled();
+  else await expect(named('Previous message')).toBeEnabled();
   await named('Next message').click();
-  await expect(position).toHaveText(`2 of ${total}`);
+  await expect(position).toHaveText(`${at + 1} of ${total}`);
   await expect(page.locator('.message-title')).not.toHaveText(first.subject);
   await named('Previous message').click();
-  await expect(position).toHaveText(`1 of ${total}`);
+  await expect(position).toHaveText(`${at} of ${total}`);
   await expect(page.locator('.message-title')).toHaveText(first.subject);
   console.log('PASS Position and arrows');
 

@@ -52,34 +52,38 @@ try {
   await expect(page.locator('.message-body')).toBeVisible();
   const rows = page.locator('.mail-row');
   const ids = await page.evaluate(async () => (await (await import('/src/lib/api.ts')).call('list_mail', { query: { folder: 'Inbox', search: '', offset: 0, limit: 60, threads: true } })).items.map(item => item.id));
-  assert.ok(ids.length >= 3);
+  assert.ok(ids.length >= 4);
   const idAt = async index => {
     const text = await rows.nth(index).locator('.mail-subject').innerText();
     return page.evaluate(async subject => (await (await import('/src/lib/api.ts')).call('list_mail', { query: { folder: 'Inbox', search: '', offset: 0, limit: 60, threads: true } })).items.find(item => item.subject === subject.trim()).id, text);
   };
-  const first = await idAt(1);
-  const second = await idAt(2);
+  // Two rows that are not the message open at the start (the first one that asks to be read, which need not be row 0):
+  // opening them has to wait for a read.
+  const open = await rows.evaluateAll((nodes) => nodes.findIndex((node) => node.classList.contains('selected')));
+  const [one, two] = [0, 1, 2, 3].filter((index) => index !== open);
+  const first = await idAt(one);
+  const second = await idAt(two);
   await expect.poll(() => page.evaluate(id => window.mailPrefetches.some(ids => ids.includes(id)), first), { timeout: 1500 }).toBe(true);
-  await rows.nth(2).locator('.mail-open').hover();
+  await rows.nth(two).locator('.mail-open').hover();
   await expect.poll(() => page.evaluate(() => window.mailPrefetches.at(-1)?.[0]), { timeout: 1500 }).toBe(second);
   console.log('PASS Visible messages prefetch automatically; hovered message takes priority');
   await page.evaluate(() => { window.delayMail = true; });
-  await rows.nth(1).locator('.mail-open').click();
-  await expect(rows.nth(1)).toHaveClass(/selected/, { timeout: 1000 });
+  await rows.nth(one).locator('.mail-open').click();
+  await expect(rows.nth(one)).toHaveClass(/selected/, { timeout: 1000 });
   const reader = page.getByRole('region', { name: 'Reading pane' });
   await expect(reader).toHaveAttribute('aria-busy', 'true');
   // A message is already open: it stays on screen, with a discreet mark instead of a blank page.
   await expect(reader.getByRole('status', { name: 'Opening message…' })).toBeVisible();
   await expect(page.locator('.message-body')).toBeVisible();
   await expect(page.locator('.reader-empty')).toHaveCount(0);
-  await rows.nth(1).locator('.mail-open').click();
+  await rows.nth(one).locator('.mail-open').click();
   assert.equal(await page.evaluate(id => window.mailReads.filter(([command, value]) => command === 'read_mail' && value === id).length, first), 1, 'Repeated clicks share the pending read');
   await page.evaluate(id => window.mailGates.get('read_mail:' + id).resolve(), first);
   await expect(page.locator('.message-body')).toBeVisible({ timeout: 1000 });
   await expect(reader).toHaveAttribute('aria-busy', 'false');
   console.log('PASS Immediate selection and feedback; message appears without waiting for thread details');
 
-  await rows.nth(2).locator('.mail-open').click();
+  await rows.nth(two).locator('.mail-open').click();
   await page.getByRole('list', { name: 'Folders' }).getByRole('button', { name: /^Sent\s*\d*$/ }).click();
   await page.evaluate(ids => { for (const id of ids) for (const command of ['read_mail', 'read_mail_thread']) window.mailGates.get(command + ':' + id)?.resolve(); }, [first, second]);
   await expect(page.locator('.message-body')).toHaveCount(0);

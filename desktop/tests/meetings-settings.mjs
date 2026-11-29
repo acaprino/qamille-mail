@@ -60,8 +60,9 @@ const combo = (name) => content.getByRole('combobox', { name, exact: true });
 const options = async (name) => {
   await expect(page.getByRole('listbox')).toHaveCount(0);
   await combo(name).click();
-  // A list that was closed may stay in the page, hidden: the one looked at is the one that shows.
-  const popup = page.locator('[data-slot="select-content"]:visible');
+  await expect(combo(name)).toHaveAttribute('aria-expanded', 'true');
+  // The list carries the name of its select: the list of the select before, still fading, is never the one read.
+  const popup = page.getByRole('listbox', { name, exact: true });
   await popup.getByRole('option').first().waitFor();
   const listed = await popup.getByRole('option').allTextContents();
   await page.keyboard.press('Escape');

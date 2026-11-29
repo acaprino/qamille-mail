@@ -470,15 +470,15 @@ test('preview: the history button opens a panel with three recent rows and a way
     await quiet(page);
     const toggle = page.locator('.activity-toggle');
     await pw(toggle).toBeVisible();
-    // The preview history holds a failed send nobody has seen: the dot is on.
-    await pw(toggle).toHaveClass(/has-unseen/);
+    // The preview history holds a failed send nobody has seen: the row counts it and its name says so.
+    await pw(toggle).toHaveAccessibleName(/errors to see/);
     await toggle.click();
     const panel = page.locator('.activity-panel');
     await pw(panel).toBeVisible();
     await pw(panel.locator('.activity-recent')).toHaveCount(3);
     await pw(panel.getByRole('button', { name: 'See all activity' })).toBeVisible();
-    // Opening is the "seen": the dot goes out and stays out.
-    await pw(toggle).not.toHaveClass(/has-unseen/);
+    // Opening is the "seen": the count goes and stays gone.
+    await pw(toggle).not.toHaveAccessibleName(/errors to see/);
     await pw(toggle).toHaveAttribute('aria-expanded', 'true');
     // The newest row first.
     await pw(panel.locator('.activity-recent').first()).toContainText('Marked as done');

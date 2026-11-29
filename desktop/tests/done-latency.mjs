@@ -160,9 +160,10 @@ try {
   });
   await step('Done twice at the end of the list does not step back onto a message just sent away', async () => {
     await ready();
-    const last = 'Your flight to Berlin is confirmed';
-    const beforeLast = 'Photos from the trip';
-    const third = 'Invoice #2291 for October';
+    // The last three rows in the order the list shows them (its groups decide it, not the date alone).
+    const shown = (await page.locator('.mail-row:visible .mail-subject-text').allInnerTexts()).map((text) => text.trim());
+    assert.ok(shown.length >= 3, `three rows at least (${shown.length})`);
+    const [third, beforeLast, last] = shown.slice(-3);
     await row(last).locator('.mail-open').click();
     await expect(heading(last)).toBeVisible();
     // The reload is slow, so the row that was just sent away is still listed when the second

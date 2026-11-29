@@ -107,16 +107,18 @@ try {
   console.log('PASS A row has two lines, no avatar, a 6px accent dot and an accent time when unread');
 
   // ---- the checkbox is Sigrid's, per row, and so is the selection bar's ----
+  // Sigrid's Checkbox is Ark's: a hidden <input type="checkbox"> (the role) and the box drawn on top of it (the class).
   const check = page.locator('.mail-row').nth(1).locator('.mail-checkbox');
-  assert.equal(await check.getAttribute('role'), 'checkbox', 'the row checkbox is Sigrid\u2019s');
+  assert.equal(await check.getAttribute('data-slot'), 'checkbox-control', 'the row checkbox is Sigrid\u2019s');
+  assert.equal(await page.locator('.mail-row').nth(1).getByRole('checkbox').count(), 1, 'one checkbox in the row');
   await page.locator('.mail-row').nth(1).hover();
   await check.check();
   const toolbar = page.locator('.selection-toolbar');
   await expect(toolbar).toBeVisible();
-  assert.equal(await toolbar.locator('[role="checkbox"]').count(), 1, 'one checkbox in the bar: Sigrid\u2019s');
+  assert.equal(await toolbar.getByRole('checkbox').count(), 1, 'one checkbox in the bar: Sigrid\u2019s');
   const all = page.getByRole('checkbox', { name: 'Select loaded messages' });
   await expect(all).not.toBeChecked();
-  assert.equal(await toolbar.locator('[role="checkbox"]').getAttribute('data-state'), 'indeterminate', 'some, not all: mixed');
+  assert.equal(await all.getAttribute('aria-checked'), 'mixed', 'some, not all: mixed');
   await all.check({ force: true });
   assert.equal(await page.locator('.mail-checkbox[data-state="checked"]').count(), await page.locator('.mail-checkbox').count(), 'ticking the bar ticks every row');
   await page.getByRole('button', { name: 'Clear', exact: true }).click();

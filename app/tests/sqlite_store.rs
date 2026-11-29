@@ -1332,7 +1332,9 @@ fn killing_the_process_mid_write_leaves_the_last_committed_state() {
             Ok(())
         })
         .unwrap();
-        assert!(begun.elapsed() < Duration::from_secs(3), "write after a crash waited {:?}", begun.elapsed());
+        // A slot the dead process kept would make this write wait at least the busy timeout (5 s); a busy Windows
+        // runner needs up to 3.5 s for the write alone, after the recovery of the log.
+        assert!(begun.elapsed() < Duration::from_millis(4_500), "write after a crash waited {:?}", begun.elapsed());
         floor = generation + 1;
         assert_eq!(generation_of(&repo.read().unwrap()), floor);
     }

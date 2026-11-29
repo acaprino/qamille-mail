@@ -312,6 +312,8 @@ export default function Reader({
               (its padding and line) is the reader's. */}
           <div className="reader-toolbar">
             <Toolbar aria-label={tr('Azioni sul messaggio', 'Message actions')} wrap>
+              {/* One solid action, Reply; every other one is bare with the hover tint, as the quick actions are (a filled
+                  or framed tile on Reply all and Forward dressed them heavier than actions of the same rank). */}
               <ToolbarGroup aria-label={tr('Risposte', 'Replies')}>
                 <ToolbarButton
                   label={tr('Rispondi', 'Reply')}
@@ -323,10 +325,10 @@ export default function Reader({
                 >
                   {tr('Rispondi', 'Reply')}
                 </ToolbarButton>
-                <ToolbarButton label={tr('Rispondi a tutti', 'Reply all')} icon={<Icon name="replyAll" size={16} />} variant="outline" onClick={() => replyAll(email.id)}>
+                <ToolbarButton label={tr('Rispondi a tutti', 'Reply all')} icon={<Icon name="replyAll" size={16} />} onClick={() => replyAll(email.id)}>
                   {tr('Rispondi a tutti', 'Reply all')}
                 </ToolbarButton>
-                <ToolbarButton label={tr('Inoltra', 'Forward')} icon={<Icon name="arrow" size={16} />} variant="outline" onClick={() => reply(email.id, true)}>
+                <ToolbarButton label={tr('Inoltra', 'Forward')} icon={<Icon name="arrow" size={16} />} onClick={() => reply(email.id, true)}>
                   {tr('Inoltra', 'Forward')}
                 </ToolbarButton>
               </ToolbarGroup>

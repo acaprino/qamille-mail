@@ -289,7 +289,7 @@ try {
   }
   const preview = await browser.newPage({ locale: 'en-US', viewport: { width: 1280, height: 840 } });
   await preview.goto(base);
-  await preview.getByRole('list', { name: 'Workspace' }).getByRole('button', { name: 'Calendar', exact: true }).click();
+  await preview.locator('[data-slot="toolbar-tabs"]').getByRole('button', { name: 'Calendar', exact: true }).click();
   await preview.getByRole('button', { name: 'New event', exact: true }).click();
   const newPreviewEvent = preview.getByRole('dialog', { name: 'New event' });
   await newPreviewEvent.getByLabel('Title').fill('Preview notes fixture');

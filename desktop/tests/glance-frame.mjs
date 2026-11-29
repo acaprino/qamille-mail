@@ -80,7 +80,8 @@ try {
     assert.equal(frame.groundPaint, 'rgb(251, 251, 251)', `${at}: the shell is painted with the ground`);
     assert.equal(frame.sidebarEdge, '1px', `${at}: the sidebar has its line against the work`);
     assert.ok(frame.shadows.length > 0 && frame.shadows.every(s => s === 'none'), `${at}: no resting shadow on blue buttons: ${frame.shadows}`);
-    assert.ok(frame.path.length > 0 && frame.path.every(d => d === 'none'), `${at}: the path in the top bar is hidden`);
+    // The title bar is Sigrid's (AppShell): it names the places, and there is no «Posta / account» path in it.
+    assert.equal(frame.path.length, 0, `${at}: no path in the title bar`);
     assert.ok(frame.shortcutHints.every(d => d === 'none'), `${at}: no shortcut hint inside the reader buttons`);
     assert.ok(width < 1000 || frame.composeHint.every(d => d !== 'none'), `${at}: New message shows its N (Compatto sidebar)`);
     assert.ok(frame.scrollWidth <= frame.innerWidth, `${at}: the page does not scroll sideways (${frame.scrollWidth} > ${frame.innerWidth})`);

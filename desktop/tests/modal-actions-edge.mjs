@@ -8,7 +8,7 @@ try {
   for (const reducedMotion of ['no-preference', 'reduce']) {
     const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1280, height: 720 }, reducedMotion });
     await page.goto(base);
-    await page.getByRole('list', { name: 'Workspace' }).getByRole('button', { name: 'Contacts' }).click();
+    await page.locator('[data-slot="toolbar-tabs"]').getByRole('button', { name: 'Contacts' }).click();
     const open = page.getByRole('button', { name: 'New contact', exact: true }).first();
     await open.click();
     const dialog = page.getByRole('dialog', { name: 'New contact' });

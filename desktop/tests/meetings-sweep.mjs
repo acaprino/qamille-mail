@@ -24,7 +24,7 @@ const step = async (name, work) => {
 };
 
 const { browser, page, errors } = await openApp();
-const workspace = page.getByRole('list', { name: 'Workspace' });
+const workspace = page.locator('[data-slot="toolbar-tabs"]');
 const root = page.locator('.meetings-page');
 const pane = page.locator('.meetings-page .detail-pane');
 const api = (command, args = {}) =>

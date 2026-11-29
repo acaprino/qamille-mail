@@ -95,7 +95,7 @@ try {
   // What the reader opened stays open when they leave the mail and come back.
   await heading(page, 'Notifications').click();
   await expect(heading(page, 'Notifications')).toHaveAttribute('aria-expanded', 'true');
-  await page.locator('[data-slot="sidebar"] button', { hasText: 'Calendar' }).click();
+  await page.locator('[data-slot="toolbar-tabs"] button', { hasText: 'Calendar' }).click();
   await expect(page.locator('.mail-list')).toHaveCount(0);
   await page.locator('[data-slot="sidebar"] button', { hasText: 'Inbox' }).click();
   await expect(heading(page, 'Notifications')).toHaveAttribute('aria-expanded', 'true');

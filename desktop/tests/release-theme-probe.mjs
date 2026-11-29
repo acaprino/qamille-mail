@@ -188,7 +188,7 @@ try {
   console.log('PASS Select opens its list');
 
   // Modal: the new-contact dialog.
-  await page.locator('[data-slot="sidebar"] button').filter({ hasText: either('Contacts', 'Rubrica') }).first().click();
+  await page.locator('[data-slot="toolbar-tabs"] button').filter({ hasText: either('Contacts', 'Rubrica') }).first().click();
   await page.locator('.contacts-page button').filter({ hasText: either('New contact', 'Nuovo contatto') }).first().click();
   await shown(page.locator('[data-slot="dialog-content"], dialog[open]'), 'The Modal');
   await page.keyboard.press('Escape');

@@ -20,12 +20,20 @@ export type SidePanelProps = HTMLAttributes<HTMLDivElement> & {
 export default function SidePanel({ narrow = false, className, style, ref, 'aria-label': ariaLabel, onScrim, onOpen, onClose, children, ...rest }: SidePanelProps) {
   const content = useRef<HTMLDivElement | null>(null);
   useReturnFocus(content);
+  const opened = useRef(false);
+  const latestOpen = useRef(onOpen);
+  latestOpen.current = onOpen;
   // The panel keeps its own handle on the node and hands the same one to the caller's `ref`.
   const setContent = useCallback(
     (node: HTMLDivElement | null) => {
       content.current = node;
-      if (typeof ref === 'function') return ref(node);
-      if (ref) ref.current = node;
+      if (typeof ref === 'function') ref(node);
+      else if (ref) ref.current = node;
+      // Once the panel is in the page, and once only: the caller puts the focus where it wants it.
+      if (node && !opened.current) {
+        opened.current = true;
+        latestOpen.current?.();
+      }
     },
     [ref],
   );
@@ -40,15 +48,8 @@ export default function SidePanel({ narrow = false, className, style, ref, 'aria
         data-narrow={narrow ? '' : undefined}
         className={className}
         style={width}
-        initialFocus={
-          onOpen
-            ? () => {
-                // Once the panel is showing: the caller's choice stays.
-                onOpen();
-                return document.activeElement instanceof HTMLElement ? document.activeElement : true;
-              }
-            : undefined
-        }
+        // With `onOpen` the caller chooses the focus (above), so Sigrid moves none; without it, Sigrid's first control.
+        initialFocus={onOpen ? false : undefined}
         {...rest}
       >
         {children}

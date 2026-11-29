@@ -158,7 +158,7 @@ try {
     // The calendar list: a shown calendar is a filled dot and a hidden one an empty dot, both only
     // backgrounds and a tinted border, which the theme flattens into the same ring.
     await step(`${colorScheme}: the calendar list tells a shown calendar from a hidden one`, async () => {
-      await page.locator('[data-slot="sidebar"]').getByRole('button', { name: /Calendar/ }).click();
+      await page.locator('[data-slot="toolbar-tabs"]').getByRole('button', { name: /Calendar/ }).click();
       const row = page.locator('.cal-row').first();
       await row.waitFor();
       const dot = row.locator('.cal-dot');

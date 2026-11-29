@@ -6,6 +6,8 @@ import Button from './ui/Button';
 import Toaster, { notify as showNotice, type NoticeAction } from './ui/Toaster';
 import { listen } from '@tauri-apps/api/event';
 import Sidebar from './components/Sidebar';
+import { AppShell, TitleBar, ToolbarBrand, ToolbarTab, ToolbarTabs } from './ui/AppShell';
+import { Toolbar, ToolbarSpacer } from './ui/Toolbar';
 import WindowControls from './components/WindowControls';
 import MailList from './components/MailList';
 import { imeComposing } from './lib/ime';
@@ -185,6 +187,13 @@ function useLiveState<T extends object>(init: () => T): T {
 
 const emptyPage = (): MailPage => ({ items: [], total: 0, next_offset: null });
 const special = new Set(['Settings', 'Calendar', 'Contacts', 'Meetings', 'Assistant', 'Drafts', 'Activity']);
+/** The places of the app beside the mail, in the order of the title bar, each with its icon. */
+const PLACES: [Folder, string][] = [
+  ['Calendar', 'calendar'],
+  ['Contacts', 'contacts'],
+  ['Meetings', 'mic'],
+  ['Assistant', 'spark'],
+];
 // The backend answers at most 100 rows per list_mail call (INV-007, mail.rs clamps the limit).
 const mailCallMax = 100;
 const leavesList = ['archive', 'moveToTrash', 'markAsDone', 'snooze'];
@@ -1777,37 +1786,69 @@ export default function App() {
           className={cn('app-shell', s.sidebarCollapsed && 'sidebar-collapsed', s.composers.length > 0 && 'has-composers')}
           inert={s.closingWindow}
         >
-          <Sidebar
-            workspace={workspace}
-            view={view}
-            accountId={s.accountId}
-            navigate={navigate}
-            selectAccount={selectAccount}
-            compose={() => void compose()}
-            collapsed={s.sidebarCollapsed}
-            toggleCollapsed={toggleSidebar}
-            activities={s.backendActivities}
-            undoActions={workspace.undo_actions}
-            openActivity={openActivity}
-            showAllActivity={() => navigate('Activity')}
-          />
-          <main className="main-shell">
-            <header className={cn('topbar', desktop && 'desktop')} data-tauri-drag-region={drag}>
-              <div className={cn('workspace-name', mailView && 'path')} data-tauri-drag-region={drag}>
-                {mailView ? (
-                  <>
-                    {tr('Posta', 'Mail')}
-                    <span className="workspace-divider" data-tauri-drag-region={drag}>
-                      /
+          <AppShell
+            frame="sheet"
+            desktop={desktop}
+            contentLabel={folderLabel(view)}
+            titleBar={
+              <TitleBar
+                dragProps={desktop ? { 'data-tauri-drag-region': '' } : undefined}
+                windowControls={desktop ? <WindowControls onerror={(message) => notify(message, true)} /> : undefined}
+              >
+                <Toolbar aria-label="Qamille">
+                  <ToolbarBrand
+                    name="Qamille"
+                    mark={
+                      <svg width="11" height="14" viewBox="0 0 21 25" fill="none" aria-hidden="true">
+                        <path d="M12 1 2 14h8l-1 10 10-14h-8l1-9Z" fill="currentColor" />
+                      </svg>
+                    }
+                  />
+                  {/* The places of the app. The mail is one of them: its folders are in the sidebar. */}
+                  <ToolbarTabs
+                    aria-label={tr('Luoghi', 'Places')}
+                    value={mailView || view === 'Drafts' ? 'Mail' : view}
+                    onValueChange={(place) => navigate(place === 'Mail' ? 'Inbox' : (place as Folder))}
+                  >
+                    <ToolbarTab value="Mail" icon={<Icon name="mail" size={16} />}>
+                      {tr('Posta', 'Mail')}
+                    </ToolbarTab>
+                    {PLACES.map(([place, icon]) => (
+                      <ToolbarTab key={place} value={place} icon={<Icon name={icon} size={16} />}>
+                        {folderLabel(place)}
+                      </ToolbarTab>
+                    ))}
+                  </ToolbarTabs>
+                  <ToolbarSpacer />
+                  {!desktop && (
+                    <span
+                      className="preview-badge"
+                      title={tr('Solo dati di esempio. L’invio è disattivato.', 'Sample data only. Sending is disabled.')}
+                    >
+                      {tr('Anteprima', 'Preview')}
                     </span>
-                    <span data-tauri-drag-region={drag}>
-                      {workspace.accounts.find((a) => a.id === s.accountId)?.name || tr('Tutti gli account', 'All accounts')}
-                    </span>
-                  </>
-                ) : (
-                  <span data-tauri-drag-region={drag}>{folderLabel(view)}</span>
-                )}
-              </div>
+                  )}
+                  <Button
+                    variant="icon"
+                    className={cn(!syncingNow && errors.length > 0 && 'sync-failed')}
+                    aria-label={tr('Sincronizza posta', 'Sync mail')}
+                    title={
+                      errors.length
+                        ? `${tr('Premi per riprovare la sincronizzazione', 'Click to retry sync')}\n${backendText(syncErrorText)}`
+                        : tr('Sincronizza posta', 'Sync mail')
+                    }
+                    onClick={() => void sync()}
+                  >
+                    <Icon name="refresh" size={18} />
+                  </Button>
+                  <Button
+                    variant="icon"
+                    aria-label={tr('Attiva o disattiva l’aspetto scuro', 'Toggle dark appearance')}
+                    title={tr('Cambia aspetto', 'Toggle appearance')}
+                    onClick={theme}
+                  >
+                    <Icon name={darkNow === 'dark' ? 'sun' : 'moon'} size={18} />
+                  </Button>
               {mailView && (
                 <div className="global-search">
                   <Icon name="search" size={18} />
@@ -1851,41 +1892,27 @@ export default function App() {
                   <Kbd>Ctrl K</Kbd>
                 </div>
               )}
-              <div className="topbar-end">
-                <div className="topbar-actions">
-                  {!desktop && (
-                    <span
-                      className="preview-badge"
-                      title={tr('Solo dati di esempio. L’invio è disattivato.', 'Sample data only. Sending is disabled.')}
-                    >
-                      {tr('Anteprima', 'Preview')}
-                    </span>
-                  )}
-                  <Button
-                    variant="icon"
-                    className={cn(!syncingNow && errors.length > 0 && 'sync-failed')}
-                    aria-label={tr('Sincronizza posta', 'Sync mail')}
-                    title={
-                      errors.length
-                        ? `${tr('Premi per riprovare la sincronizzazione', 'Click to retry sync')}\n${backendText(syncErrorText)}`
-                        : tr('Sincronizza posta', 'Sync mail')
-                    }
-                    onClick={() => void sync()}
-                  >
-                    <Icon name="refresh" size={18} />
-                  </Button>
-                  <Button
-                    variant="icon"
-                    aria-label={tr('Attiva o disattiva l’aspetto scuro', 'Toggle dark appearance')}
-                    title={tr('Cambia aspetto', 'Toggle appearance')}
-                    onClick={theme}
-                  >
-                    <Icon name={darkNow === 'dark' ? 'sun' : 'moon'} size={18} />
-                  </Button>
-                </div>
-                {desktop && <WindowControls onerror={(message) => notify(message, true)} />}
-              </div>
-            </header>
+                </Toolbar>
+              </TitleBar>
+            }
+            sidebar={
+              <Sidebar
+                workspace={workspace}
+                view={view}
+                accountId={s.accountId}
+                navigate={navigate}
+                selectAccount={selectAccount}
+                compose={() => void compose()}
+                collapsed={s.sidebarCollapsed}
+                toggleCollapsed={toggleSidebar}
+                activities={s.backendActivities}
+                undoActions={workspace.undo_actions}
+                openActivity={openActivity}
+                showAllActivity={() => navigate('Activity')}
+              />
+            }
+          >
+          <div className="main-shell">
             {/* Under the title bar: above it, it would push the window buttons down and take the drag strip. */}
             <LegacyLocalNotice onerror={(message) => notify(message, true)} />
             {mailView && (
@@ -2122,7 +2149,8 @@ export default function App() {
                 />
               </Suspense>
             )}
-          </main>
+          </div>
+          </AppShell>
         </div>
       ) : (
         <main className="startup-state" role="status">

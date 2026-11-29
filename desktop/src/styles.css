@@ -11,12 +11,10 @@
   color: var(--color-ink-mute);
   font-size: var(--text-2xs);
 }
+/* The window: Sigrid's AppShell fills it (ui/AppShell.tsx). This element only carries `inert` while the window closes
+   and the classes other parts read (`has-composers`). */
 .app-shell {
   height: 100vh;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  /* One row as tall as the window: the sidebar scrolls inside it instead of stretching the row. */
-  grid-template-rows: minmax(0, 1fr);
   overflow: hidden;
   background: var(--color-paper);
 }
@@ -89,7 +87,8 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background: var(--color-paper);
+  /* The whole of the sheet AppShell gives the content. */
+  height: 100%;
 }
 /* Three columns: the name on the left, the search centred in the pane, the actions on the right.
    The side columns share what the search leaves, and never shrink under their own content. */
@@ -157,6 +156,8 @@
   align-items: center;
   gap: 10px;
   min-width: 0;
+  /* At the far end of the title bar. */
+  width: min(360px, 32vw);
   background: var(--color-raised);
   border: 1px solid var(--color-input);
   border-radius: var(--radius-md);
@@ -181,8 +182,8 @@
 .search-filter-popover {
   position: absolute;
   top: 0;
-  left: 50%;
-  transform: translateX(-50%);
+  /* Under the search field, which is at the far end of the title bar. */
+  right: 8px;
   width: min(560px, calc(100% - 24px));
   max-height: min(520px, 80vh);
   overflow-y: auto;
@@ -192,7 +193,7 @@
   border-radius: var(--radius-lg);
   box-shadow: var(--elevation-lg);
 }
-.topbar-actions .sync-failed { color: var(--color-destructive); }
+.sync-failed { color: var(--color-destructive); }
 .topbar-actions {
   display: flex;
   align-items: center;

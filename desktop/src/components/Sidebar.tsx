@@ -51,12 +51,6 @@ const primary: [Folder, string][] = [
   ['Archive', 'archive'],
   ['Trash', 'trash'],
 ];
-const tools: [Folder, string][] = [
-  ['Calendar', 'calendar'],
-  ['Contacts', 'contacts'],
-  ['Meetings', 'mic'],
-  ['Assistant', 'spark'],
-];
 const iconSize = 16;
 const iconStroke = 1.8;
 
@@ -84,16 +78,9 @@ export default function Sidebar({
     { value: 'history', label: tr('Cronologia delle attività', 'Activity history'), icon: 'history', onSelect: toggleActivityPanel },
   ];
   const icon = (name: string) => <Icon name={name} size={iconSize} stroke={iconStroke} />;
+  // The account chooser is the head of the sidebar: the brand and the places are in the title bar.
   const header = (
     <div className="flex flex-col gap-3">
-      <div className="brand" data-tauri-drag-region={desktop ? '' : undefined}>
-        <span className="brand-mark">
-          <svg width="11" height="14" viewBox="0 0 21 25" fill="none" aria-hidden="true">
-            <path d="M12 1 2 14h8l-1 10 10-14h-8l1-9Z" fill="currentColor" />
-          </svg>
-        </span>
-        <span>Qamille</span>
-      </div>
       <Select
         aria-label={tr('Account', 'Account')}
         value={accountId === null ? 'all' : String(accountId)}
@@ -177,14 +164,7 @@ export default function Sidebar({
           </NavItem>
         ))}
       </SidebarGroup>
-      <SidebarGroup label={tr('Spazio di lavoro', 'Workspace')}>
-        {tools.map(([id, name]) => (
-          <NavItem key={id} active={view === id} onClick={() => navigate(id)} icon={icon(name)} end={id === 'Assistant' ? <Count value="AI" /> : undefined}>
-            {folderLabel(id)}
-          </NavItem>
-        ))}
-      </SidebarGroup>
-      {/* The app's own rows, apart from the places of the work: what happened, and how Qamille is set up. */}
+      {/* The app's own rows: what happened, and how Qamille is set up. The places (calendar, contacts…) are in the title bar. */}
       <SidebarGroup>
         {/* A count on the history means an error or a failed action the user has not seen yet. */}
         <NavItem

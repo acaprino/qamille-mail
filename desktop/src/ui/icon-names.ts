@@ -39,9 +39,11 @@ export const ICON_MAP = {
   clip: 'attach',
   refresh: 'refresh',
   reply: 'reply',
-  // Waiting for an answer: the wait is a pause.
-  waiting: 'pause',
+  // Waiting for an answer: Sigrid's hourglass (pause read as a media control).
+  waiting: 'waiting',
   replyAll: 'replyAll',
+  // A message sent on: Sigrid's reply arrow turned the other way (the plain right arrow read as «next»).
+  forward: 'forward',
   arrow: 'moveRight',
   back: 'back',
   close: 'close',

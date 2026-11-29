@@ -328,7 +328,7 @@ export default function Reader({
                 <ToolbarButton label={tr('Rispondi a tutti', 'Reply all')} icon={<Icon name="replyAll" size={16} />} onClick={() => replyAll(email.id)}>
                   {tr('Rispondi a tutti', 'Reply all')}
                 </ToolbarButton>
-                <ToolbarButton label={tr('Inoltra', 'Forward')} icon={<Icon name="arrow" size={16} />} onClick={() => reply(email.id, true)}>
+                <ToolbarButton label={tr('Inoltra', 'Forward')} icon={<Icon name="forward" size={16} />} onClick={() => reply(email.id, true)}>
                   {tr('Inoltra', 'Forward')}
                 </ToolbarButton>
               </ToolbarGroup>

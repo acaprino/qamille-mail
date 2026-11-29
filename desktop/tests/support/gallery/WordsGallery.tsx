@@ -1,6 +1,6 @@
 // The words Sigrid says by itself, under Qamille's root (src/ui/SigridRoot.tsx): a notice column with an error and
 // a button that switches the interface language, to see the region's name follow it.
-import { Toasts } from '@acaprino/sigrid';
+import { Toasts } from '@acaprino/sigrid/components';
 import { setLanguageChoice } from '../../../src/lib/i18n';
 import { SigridRoot } from '../../../src/ui/SigridRoot';
 

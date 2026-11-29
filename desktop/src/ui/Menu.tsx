@@ -95,7 +95,8 @@ export default function Menu({ trigger, label, items, tip, open, onOpenChange }:
       }}
     >
       {anchored}
-      <DropdownMenuContent aria-label={label} align="end" side="bottom" sideOffset={4}>
+      {/* After a choice made with the pointer too, the focus goes back to the menu's button (`finalFocus`), as after Enter. */}
+      <DropdownMenuContent aria-label={label} align="end" side="bottom" sideOffset={4} finalFocus={button}>
         <Entries items={items} choose={choose} />
       </DropdownMenuContent>
     </DropdownMenu>

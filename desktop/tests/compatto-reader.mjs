@@ -187,6 +187,34 @@ try {
   }
   console.log('PASS The toolbar fits down to 850px');
 
+  // (j2) From 600px of reader up, the toolbar is one row: the counter and its arrows never drop under the actions
+  // (the defect seen at 1440px). Each width leaves a picture of the bar in QAMILLE_SHOTS_DIR (CI's «screens»).
+  const shots = process.env.QAMILLE_SHOTS_DIR;
+  if (shots) await fs.mkdir(shots, { recursive: true });
+  for (const [width, height] of [[1920, 1080], [1440, 900], [1280, 800], [1100, 700], [1000, 640]]) {
+    const sized = await open({ width, height });
+    const rows = await sized.evaluate(() => {
+      const bar = document.querySelector('.reader-toolbar');
+      const tops = [...bar.children]
+        .filter((child) => child.getBoundingClientRect().width > 1)
+        .map((child) => {
+          const r = child.getBoundingClientRect();
+          return Math.round(r.top + r.height / 2);
+        });
+      return {
+        reader: Math.round(document.querySelector('.reader').getBoundingClientRect().width),
+        bar: Math.round(bar.getBoundingClientRect().height),
+        rows: [...new Set(tops)].length,
+        spread: Math.max(...tops) - Math.min(...tops),
+      };
+    });
+    if (shots) await sized.locator('.reader-toolbar').screenshot({ path: path.join(shots, `reader-toolbar-${width}x${height}.png`) });
+    console.log(`MEASURE reader toolbar at ${width}: ${JSON.stringify(rows)}`);
+    if (rows.reader >= 600) assert.ok(rows.spread <= 2, `${width}: the toolbar is one row (${JSON.stringify(rows)})`);
+    await sized.context().close();
+  }
+  console.log('PASS The toolbar is one row from 600px of reader up');
+
   // (k) Dark theme: the box is not the light grey.
   const dark = await open({ theme: 'dark' });
   assert.notEqual(await css(dark.locator('.message-sender'), 'background-color'), 'rgb(246, 247, 249)');

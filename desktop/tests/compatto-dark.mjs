@@ -237,7 +237,15 @@ async function section(name, run) {
     // The tip (a dark chip) is on the page while the icon button has the focus.
     await tipped.focus();
     await page.keyboard.press('Shift');
-    await audit(page, 'button', ['.primary', '.secondary']);
+    await audit(page, 'button', ['.primary']);
+    // The secondary button is Sigrid's outline: no fill, a 1px line that shows on the dark ground.
+    const ring = await cancel.evaluate((el) => {
+      const s = getComputedStyle(el);
+      return { width: s.borderTopWidth, style: s.borderTopStyle, color: s.borderTopColor, fill: s.backgroundColor };
+    });
+    assert.equal(ring.width, '1px', 'the secondary button has a 1px line');
+    assert.equal(ring.style, 'solid');
+    assert.notEqual(ring.color, 'rgba(0, 0, 0, 0)', 'and the line shows');
   });
 
   await section('select', async () => {

@@ -227,7 +227,8 @@ try {
     await reader.getByRole('button', { name: 'Pin message', exact: true }).click();
     await expect(undos).toHaveCount(1);
     await expect(page.locator('[role="alert"], [data-scope="toast"][data-part="root"]').filter({ hasText: 'Synthetic read failure' }).first()).toBeVisible();
-    await expect(reader.getByRole('button', { name: 'Pin message', exact: true })).toBeEnabled();
+    // The pin was taken: the reloaded list holds it, so the reader offers Unpin, its buttons free again.
+    await expect(reader.getByRole('button', { name: 'Unpin message', exact: true })).toBeEnabled();
     // One reload for the action itself and one more for the failure.
     await expect.poll(passes).toBeGreaterThanOrEqual(passesBefore + 2);
     await page.evaluate(() => (window.__previewCommandFail = {}));

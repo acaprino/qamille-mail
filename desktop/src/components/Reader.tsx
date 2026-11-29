@@ -46,6 +46,8 @@ export type ReaderProps = {
    * in Sent, under an Inbox conversation) can be read and answered, not managed from here.
    */
   inView?: boolean;
+  /** The conversation is pinned: the list says so for every message of it, also a reply that came after the pin. */
+  pinned?: boolean;
 };
 
 const nothing = () => {};
@@ -70,6 +72,7 @@ export default function Reader({
   dark,
   people = noPeople,
   inView = true,
+  pinned: conversationPinned = false,
   connectMailbox,
 }: ReaderProps) {
   // The reader's own addresses: on a message they are one person, named "you".
@@ -83,6 +86,7 @@ export default function Reader({
   // The actions that change a message wait for the backend, and are not offered at all on a message
   // the open view does not hold (INV-002): they would act on mail in another folder.
   const locked = busy || !inView;
+  const pinned = !!email && (email.pinned || conversationPinned);
   const whyLocked = inView
     ? ''
     : email?.folder === 'Sent'
@@ -332,14 +336,13 @@ export default function Reader({
               <span className="toolbar-divider"></span>
               <Button
                 variant="icon"
-                className={cn(email.pinned && 'accent')}
-                tip={lockTip(email.pinned ? tr('Rimuovi fissaggio', 'Unpin') : tr('Fissa', 'Pin'))}
+                className={cn(pinned && 'accent')}
+                tip={lockTip(pinned ? tr('Rimuovi fissaggio', 'Unpin') : tr('Fissa', 'Pin'))}
                 title={whyLocked || undefined}
-                aria-label={
-                  email.pinned ? tr('Rimuovi fissaggio dal messaggio', 'Unpin message') : tr('Fissa messaggio', 'Pin message')
-                }
+                aria-label={pinned ? tr('Rimuovi fissaggio dal messaggio', 'Unpin message') : tr('Fissa messaggio', 'Pin message')}
                 disabled={locked}
-                onClick={() => action(email.id, email.pinned ? 'unpin' : 'pin')}
+                // Unpinning one message unpins its whole conversation (mail.rs), the pinned message among them.
+                onClick={() => action(email.id, pinned ? 'unpin' : 'pin')}
               >
                 <Icon name="pin" size={18} />
               </Button>

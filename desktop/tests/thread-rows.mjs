@@ -451,6 +451,26 @@ try {
   console.log('PASS Reply all from the menu of a row that is not open writes to everyone');
   await page.close();
 
+  // A pin holds its whole conversation: a reply that came after the pinned message is pinned in the reader too, and
+  // Unpin there takes the pin off the conversation, the pinned message among them.
+  {
+    const pinnedRoot = withConversation(sample);
+    pinnedRoot.emails.find((email) => email.id === IDS.root).pinned = true;
+    page = await open(pinnedRoot);
+    await page.getByRole('button', { name: 'Emails', exact: true }).click();
+    const latest = page.locator(`.mail-row[data-row-id="${IDS.main}"]`);
+    await expect(latest.locator('.row-pin')).toHaveClass(/pinned/);
+    await latest.locator('.mail-open').click();
+    const readerTools = page.locator('.reader-toolbar');
+    await expect(page.locator('.message-body').first()).toContainText('I will send the schedule on Monday');
+    await readerTools.getByRole('button', { name: 'Unpin message', exact: true }).click();
+    await expect(readerTools.getByRole('button', { name: 'Pin message', exact: true })).toBeVisible();
+    await expect(page.locator(`.mail-row[data-row-id="${IDS.root}"] .row-pin`)).not.toHaveClass(/pinned/);
+    await expect(latest.locator('.row-pin')).not.toHaveClass(/pinned/);
+    console.log('PASS A reply of a pinned conversation offers Unpin in the reader, and Unpin there unpins the conversation');
+    await page.close();
+  }
+
   assert.deepEqual(errors, []);
 } finally {
   await browser?.close();

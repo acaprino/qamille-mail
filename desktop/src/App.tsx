@@ -1145,6 +1145,12 @@ export default function App() {
     );
   }
   const selectedInView = () => !s.selected || !shownOnly(s.selected.id);
+  // A pin holds the whole conversation (mail.rs, `list_mail`): the row of the list says so for a reply that came after
+  // the pinned message, the message itself does not.
+  const selectedPinned = () => {
+    const id = s.selected?.id;
+    return id !== undefined && s.page.items.some((item) => item.pinned && (item.id === id || item.message_ids.includes(id)));
+  };
   async function action(id: number, a: string, value?: string, ids: number[] = [id]) {
     if (ids.some((messageId) => s.busyIds.has(messageId) || shownOnly(messageId))) return;
     // The reader keeps a message that was just sent away until the next one arrives, with its
@@ -1999,6 +2005,7 @@ export default function App() {
                     conversation={s.threads ? s.threadEmails : []}
                     people={s.people}
                     inView={selectedInView()}
+                    pinned={selectedPinned()}
                     accounts={workspace.accounts}
                     busyIds={s.busyIds}
                     action={(id, a, value) => void action(id, a, value)}

@@ -321,6 +321,9 @@ try {
     await page.keyboard.press('d');
     await on('Download .eml');
     await page.waitForTimeout(900); // the typeahead forgets the letters typed after 750 ms
+    // Two items start with S: the first after Download .eml is Snooze until… (a submenu), the next one Set aside.
+    await page.keyboard.press('s');
+    await on('Snooze until…');
     await page.keyboard.press('s');
     await on('Set aside');
     await page.waitForTimeout(900);

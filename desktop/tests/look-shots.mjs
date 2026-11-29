@@ -53,6 +53,8 @@ try {
   // The mail again in the dark scheme.
   await page.evaluate(() => (document.documentElement.dataset.scheme = 'dark'));
   await page.getByRole('navigation', { name: /^(Sidebar|Barra laterale)$/ }).getByRole('button', { name: /^Inbox/ }).click();
+  // Back in the inbox nothing is open: the first message is.
+  await page.locator('.mail-row .mail-open').first().click();
   await expect(page.locator('.message-title')).toBeVisible();
   await shoot(page, 'mail-dark');
 

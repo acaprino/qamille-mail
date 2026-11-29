@@ -122,12 +122,11 @@ try {
     // The shortcut on the message being acted on queues nothing.
     await page.evaluate(() => document.activeElement?.blur());
     await page.keyboard.press('e');
-    // Neither does a click that gets past the disabled attribute (a stale DOM): action() itself
-    // refuses a message that already has an action waiting for the backend.
-    await done.evaluate((button) => (button.disabled = false));
-    await done.click();
-    await archive.evaluate((button) => (button.disabled = false));
-    await archive.click();
+    // Neither does a click that gets past the disabled state (dispatched straight to the button, as a stale DOM
+    // would): Sigrid's toolbar button ignores it, and action() itself refuses a message that already has an action
+    // waiting for the backend. (A plain click would wait for the button to come back, then act.)
+    await done.dispatchEvent('click');
+    await archive.dispatchEvent('click');
     await page.waitForTimeout(300);
     assert.equal(
       count(await calls(), 'queue_mail_action') - before,

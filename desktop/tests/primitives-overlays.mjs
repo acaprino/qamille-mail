@@ -276,14 +276,15 @@ try {
     const subject = await page.locator('.message-title').textContent();
     const trigger = page.getByRole('button', { name: 'More message actions', exact: true });
     const menu = page.getByRole('menu', { name: 'Message actions' });
-    // The item the keys are on: the only one marked. Sigrid's menu is Ark's: the focus stays on the menu, which points
+    // The item the keys are on. Sigrid's menu is Ark's: the focus stays on the menu, which points
     // at that item (aria-activedescendant), so a screen reader follows the keys.
     const on = async (name) => {
-      const marked = menu.locator('[data-highlighted]');
-      await expect(marked).toHaveCount(1);
-      await expect(marked).toHaveAccessibleName(name);
       await expect(menu).toBeFocused();
-      await expect(menu).toHaveAttribute('aria-activedescendant', (await marked.getAttribute('id')) ?? '');
+      // The item the menu points at (what a screen reader reads), by its text: a submenu's trigger can stay marked
+      // beside it, so the marks are not counted.
+      await expect
+        .poll(() => menu.evaluate((el) => document.getElementById(el.getAttribute('aria-activedescendant') ?? '')?.textContent.trim() ?? null))
+        .toMatch(new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
     };
 
     // (a) role menu, items role menuitem; the trigger says it opens a menu.
@@ -392,11 +393,12 @@ try {
     const items = menu.locator('[role^="menuitem"]');
     // As above: the focus stays on Ark's menu, which points at the marked item.
     const on = async (name) => {
-      const marked = menu.locator('[data-highlighted]');
-      await expect(marked).toHaveCount(1);
-      await expect(marked).toHaveAccessibleName(name);
       await expect(menu).toBeFocused();
-      await expect(menu).toHaveAttribute('aria-activedescendant', (await marked.getAttribute('id')) ?? '');
+      // The item the menu points at (what a screen reader reads), by its text: a submenu's trigger can stay marked
+      // beside it, so the marks are not counted.
+      await expect
+        .poll(() => menu.evaluate((el) => document.getElementById(el.getAttribute('aria-activedescendant') ?? '')?.textContent.trim() ?? null))
+        .toMatch(new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
     };
     const open = async () => {
       await trigger.click();

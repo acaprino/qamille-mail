@@ -295,7 +295,10 @@ try {
   const scanFrom = scanOrder.findIndex((item) => item.selected);
   const scanned = scanOrder.slice(scanFrom + 1, scanFrom + 4);
   assert.equal(scanned.length, 3);
-  assert.ok(scanned.every((item) => item.unread), `Three unread rows follow the open one: ${JSON.stringify(scanned)}`);
+  // The two rows passed over have to be unread (they must stay so); the third, the one opened, may already be read:
+  // the list's groups decide what follows the open message.
+  assert.ok(scanned[0].unread && scanned[1].unread, `Two unread rows follow the open one: ${JSON.stringify(scanned)}`);
+  const openedUnread = scanned[2].unread;
   const scanBefore = await inboxCount();
   await page.evaluate(() => (window.__previewCommandDelay = { read_mail: [1500, 1500, 0] }));
   await page.locator('body').click({ position: { x: 700, y: 45 } });
@@ -325,7 +328,7 @@ try {
       item.unread.includes(passedA) && item.unread.includes(passedB),
       `Rows passed over looked read at sample ${index}: ${JSON.stringify(item)}`,
     );
-  assert.equal((await inboxCount()), scanBefore - 1, 'Only the opened message counts as read');
+  assert.equal((await inboxCount()), scanBefore - (openedUnread ? 1 : 0), 'Only the opened message counts as read');
   assert.equal(await isUnread(opened), false);
   assert.equal(await isUnread(passedA), true);
   assert.equal(await isUnread(passedB), true);

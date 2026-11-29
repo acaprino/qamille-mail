@@ -6,7 +6,7 @@
 // `onOpenChange` tells the caller when it opens and closes, and `open={false}` closes it. An item with `items` opens them
 // as a submenu (Sigrid's DropdownMenuSub: the right arrow or the pointer opens it, the left arrow closes it). A filter, a
 // picker or a small form is not a menu: that stays a Popover.
-import { Fragment, cloneElement, useEffect, useId, useState, type ReactElement } from 'react';
+import { Fragment, cloneElement, useCallback, useEffect, useRef, useState, type ReactElement, type Ref } from 'react';
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -47,7 +47,7 @@ export type MenuItem = {
 };
 
 export type MenuProps = {
-  trigger: ReactElement<{ id?: string }>;
+  trigger: ReactElement<{ ref?: Ref<HTMLElement> }>;
   label: string;
   items: MenuItem[];
   tip?: string;
@@ -57,8 +57,18 @@ export type MenuProps = {
 
 export default function Menu({ trigger, label, items, tip, open, onOpenChange }: MenuProps) {
   const [own, setOwn] = useState(false);
-  const generated = useId();
-  const triggerId = trigger.props.id ?? `menu-trigger-${generated}`;
+  // The trigger keeps the id Ark gives it: Ark finds it by that id to place the menu and to give the focus back on Esc.
+  // The menu reaches it by a ref, kept beside the caller's own.
+  const button = useRef<HTMLElement | null>(null);
+  const callerRef = trigger.props.ref;
+  const setButton = useCallback(
+    (node: HTMLElement | null) => {
+      button.current = node;
+      if (typeof callerRef === 'function') callerRef(node);
+      else if (callerRef) callerRef.current = node;
+    },
+    [callerRef],
+  );
   // The caller closes it (the reader, when the message changes): only a change of `open` is an order; the menu's own
   // state answers in onOpenChange.
   useEffect(() => {
@@ -67,10 +77,10 @@ export default function Menu({ trigger, label, items, tip, open, onOpenChange }:
   function choose(item: MenuItem) {
     // The focus is back on the trigger before the command runs: a Modal or a SidePanel the command opens remembers the
     // trigger, and gives the focus back to it when it closes.
-    document.getElementById(triggerId)?.focus({ preventScroll: true });
+    button.current?.focus({ preventScroll: true });
     item.onSelect?.();
   }
-  const anchored = <DropdownMenuTrigger asChild>{cloneElement(trigger, { id: triggerId })}</DropdownMenuTrigger>;
+  const anchored = <DropdownMenuTrigger asChild>{cloneElement(trigger, { ref: setButton })}</DropdownMenuTrigger>;
   return (
     <DropdownMenu
       open={own}

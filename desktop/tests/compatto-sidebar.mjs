@@ -84,9 +84,11 @@ try {
   //     is the user's avatar at the bottom.
   const collapse = column.getByRole('button', { name: 'Collapse the sidebar' });
   await expect(collapse).toBeVisible();
+  // The rail is as wide as Sigrid makes it in the frame: well under the column, whatever its own measure.
+  const wide = (await box(column)).width;
   await collapse.click();
   await expect(column).toHaveAttribute('data-collapsed');
-  assert.ok((await box(column)).width <= 76, 'the rail is narrow');
+  await expect.poll(async () => (await box(column)).width, { message: `the rail is narrow (the column is ${wide}px)` }).toBeLessThan(wide / 2);
   await expect(column.getByRole('combobox', { name: 'Account' })).toHaveCount(0);
   await expect(column.locator('[data-slot="sidebar-row"]')).toHaveCount(0);
   await expect(column.getByRole('button', { name: 'User menu' })).toHaveCount(1);

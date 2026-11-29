@@ -131,7 +131,9 @@ try {
   assert.deepEqual(nested.at(-1).args, { emailId: 42, attachmentId: 5, path: [1] });
   console.log('PASS an email nested inside the attached email opens one level deeper');
 
-  // Focus lost to the page itself must not keep the panel from closing.
+  // Focus lost to the page itself must not keep the panel from closing. The panel moves the focus into the message
+  // it just opened (on a frame of its own): wait for that, so the blur below is not undone by it.
+  await expect.poll(focusInPanel).toBe(true);
   await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
   assert.equal(await focusInPanel(), false);
   await page.keyboard.press('Escape');

@@ -31,6 +31,8 @@ async function open({ width = 1440, height = 900, theme = 'light' } = {}) {
   if (theme === 'dark') await page.evaluate(() => (document.documentElement.dataset.scheme = 'dark'));
   return page;
 }
+// A length of the engine (the corners are its parameters: 4, 6 and 10px), as the root declares it.
+const length = (page, name) => page.evaluate((value) => getComputedStyle(document.documentElement).getPropertyValue(value).trim(), name);
 const token = (page, name) =>
   page.evaluate((value) => {
     const probe = document.createElement('i');
@@ -119,7 +121,7 @@ try {
   assert.equal(await css(header, 'background-color'), await token(page, '--color-paper'));
   assert.equal(await css(header, 'border-top-color'), await token(page, '--color-paper-2'));
   assert.equal(await css(header, 'border-top-width'), '1px');
-  assert.equal(await css(header, 'border-top-left-radius'), '4px');
+  assert.equal(await css(header, 'border-top-left-radius'), await length(page, '--radius-md'), 'the box has the md corner');
   const text = (await header.innerText()).replace(/\s+/g, ' ');
   assert.match(text, /From .*Maria/, 'the From row');
   assert.match(text, /To you, person01@example.test, person02@example.test, and 37 more/, 'three names and the rest counted');
@@ -136,7 +138,7 @@ try {
   // (h) Attachments are 32px chips and still open the panel.
   const chip = page.locator('.attachments .attachment').first();
   assert.equal((await box(chip)).height, 32);
-  assert.equal(await css(chip, 'border-top-left-radius'), '4px');
+  assert.equal(await css(chip, 'border-top-left-radius'), await length(page, '--radius-md'), 'the chip has the md corner');
   await chip.click();
   await expect(page.locator('.attachment-panel')).toBeVisible();
   await page.locator('.attachment-panel').getByRole('button', { name: 'Close attachment' }).click();

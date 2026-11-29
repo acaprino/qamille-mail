@@ -32,8 +32,8 @@ try {
     await expect(dialog).toBeVisible();
     await ready(dialog);
     assert.equal(await dialog.getAttribute('aria-modal'), 'true');
-    // Sigrid's Dialog renders its layer (a portal) on <body> itself.
-    assert.equal(await page.locator('body > [data-slot="dialog-portal"]').count(), 1, 'an open Modal is one layer in <body>');
+    // Sigrid's Dialog renders its layer (Ark's portal: the positioner that holds the dialog) on <body> itself.
+    assert.equal(await page.locator('body > [data-slot="dialog-positioner"]').count(), 1, 'an open Modal is one layer in <body>');
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
     await page.waitForTimeout(200);
@@ -201,7 +201,9 @@ try {
     await trigger.click();
     await expect(menu).toBeVisible();
     await ready(menu);
-    await page.mouse.click(900, 600);
+    // On something of the page, outside the card (the framed box under the row): below the section there is only the
+    // bare document, which an app's window never shows and which Ark does not count as a press outside.
+    await page.mouse.click(900, 300);
     await expect(menu).toHaveCount(0);
     console.log('PASS Popover: an item closes it, a press outside closes it');
 

@@ -1,18 +1,15 @@
 // P2 of the Sigrid plan (tests/sigrid-coexistence.mjs): Sigrid's fields that rest on Ark UI (DateField,
-// DateTimeField, Combobox, ChipsInput with suggestions) inside Sigrid's surfaces on Base UI (Dialog, Sheet,
-// Popover), and Sigrid's notices beside an open surface. Sigrid's primitives only, from the synced copy: nothing of
-// Qamille's src/ds. The relative path reaches the copy without the alias of the Sigrid plan's Task 1; the page
-// is the clean room (tests/support/clean-room.html), so only Sigrid's CSS applies.
+// DateTimeField, Combobox, ChipsInput with suggestions) inside Sigrid's surfaces (Dialog, Sheet, Popover), and
+// Sigrid's notices beside an open surface. Sigrid's parts only, from the synced copy: nothing of Qamille's src/ui.
+// The page is the clean room (tests/support/clean-room.html), so only Sigrid's CSS applies.
 //
 // props: `surface` 'dialog' | 'sheet' | 'popover', or 'none' for the field alone in the page; `field` 'date' | 'datetime' | 'combobox' | 'chips' | 'none';
 // `toasts` true for a notice (with «Undo», one action and its «×») in the page, outside the surface.
 import { useState } from 'react';
+// Sigrid 6 has an entry per level: the controls and overlays are in /primitives, the fields and the notices in
+// /components (its main entry draws nothing). The copy is reached through the app's alias, as src/ui does.
 import {
   Button,
-  ChipsInput,
-  Combobox,
-  DateField,
-  DateTimeField,
   DialogContent,
   DialogDescription,
   DialogRoot,
@@ -24,8 +21,8 @@ import {
   SheetContent,
   SheetDescription,
   SheetTitle,
-  Toasts,
-} from '../../../vendor/sigrid/dist/index.js';
+} from '@acaprino/sigrid/primitives';
+import { ChipsInput, Combobox, DateField, DateTimeField, Toasts } from '@acaprino/sigrid/components';
 
 type Surface = 'dialog' | 'sheet' | 'popover' | 'none';
 type Field = 'date' | 'datetime' | 'combobox' | 'chips' | 'none';

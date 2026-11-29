@@ -97,8 +97,9 @@ async function open(vault, locale, server) {
     if (server) window.__previewServer = server;
   }, { vault, server });
   await page.goto(process.env.QAMILLE_PREVIEW_URL || 'http://127.0.0.1:1420');
-  // The Professional opens on its server sign-in, not on the mail.
-  if (!server) await page.getByRole('button', { name: /^(New message|Nuovo messaggio)/ }).waitFor();
+  // The Professional opens on its server sign-in, not on the mail. The window is up when its sidebar is: read by its
+  // slot, since a vault dialog open at the start hides the rest from the accessibility tree (Ark's modal), roles included.
+  if (!server) await page.locator('[data-slot="sidebar"]').waitFor();
   return { page, context };
 }
 const vault = (page) => page.evaluate(() => window.__previewVault);

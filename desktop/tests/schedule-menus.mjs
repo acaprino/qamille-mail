@@ -77,7 +77,8 @@ try {
   // To do by… gives a date; Set aside is «Someday». The To do list shows both groups, the dated first.
   await folder('Inbox').click();
   await openMessage(subjects.due);
-  await choose('To do by…', /^Next week/);
+  // In a month is always offered: Next week is left out on a Sunday, when it lands with Tomorrow (Monday, 9:00).
+  await choose('To do by…', /^In a month/);
   await openMessage(subjects.aside);
   await reader.getByRole('button', { name: 'More message actions', exact: true }).click();
   await page.getByRole('menuitemcheckbox', { name: 'Set aside' }).click();
@@ -87,7 +88,7 @@ try {
   const at = (text) => order.findIndex((entry) => entry.includes(text));
   assert.equal(order[0], '# With a date', `the dated group comes first: ${order}`);
   assert.ok(at('# Someday') > at(subjects.due), `Someday comes after the dated rows: ${order}`);
-  assert.ok(at(subjects.dated) < at(subjects.due), 'the nearest date first (the sample one is earlier than next week)');
+  assert.ok(at(subjects.dated) < at(subjects.due), 'the nearest date first (the sample one is earlier than a month from now)');
   assert.ok(at(subjects.aside) > at('# Someday'), 'a message set aside is in Someday');
   await expect(row(subjects.due).locator('time')).toHaveAttribute('title', /^To do by /);
   await expect(row(subjects.aside).locator('time')).not.toHaveAttribute('title', /^To do by /);

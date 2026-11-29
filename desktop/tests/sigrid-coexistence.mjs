@@ -38,8 +38,10 @@ const INNER = {
 const LABEL = { date: 'Due date', datetime: 'Reminder', combobox: 'Owner', chips: 'To' };
 
 expect.configure({ timeout: 4000 });
+// An action that cannot happen fails in 5 s, not in Playwright's 30: the whole file has 300 s for its checks.
 const browser = await chromium.launch({ channel: 'msedge', headless: true, args: ['--force-prefers-reduced-motion'] });
 const context = await browser.newContext({ locale: 'en-US', viewport: { width: 1280, height: 900 } });
+context.setDefaultTimeout(5000);
 const failures = [];
 const defects = [];
 const notes = [];
@@ -109,7 +111,9 @@ async function check(name, work, { own = false } = {}) {
       .map((line) => line.trim())
       .filter(Boolean);
     const end = lines.findIndex((line) => line.startsWith('Call log'));
-    const reason = (end === -1 ? lines : lines.slice(0, end)).slice(0, 5).join(' / ') || 'failed';
+    // A timeout says nothing by itself: the first line of the call log names what it waited for.
+    const waited = end === -1 ? undefined : lines.slice(end + 1).find((line) => line.startsWith('- waiting for'));
+    const reason = [...(end === -1 ? lines : lines.slice(0, end)).slice(0, 5), ...(waited ? [waited] : [])].join(' / ') || 'failed';
     (own ? defects : failures).push({ name, reason });
     console.log(`${own ? 'DEFECT' : 'FAIL'} ${name}\n     ${reason}`);
   } finally {

@@ -111,9 +111,14 @@ try {
   await page.getByRole('button', { name: 'Print selected', exact: true }).click();
   await expect(page.locator('.print-message')).toHaveCount(2);
   await page.getByRole('button', { name: 'Close print preview' }).click();
+  // The rail is as wide as Sigrid makes it in the frame (a row and the start of the title bar): the test reads that it
+  // shrinks to well under the column, not a width of its own.
+  const column = (await page.locator('[data-slot="sidebar"]').boundingBox()).width;
   await page.getByRole('button', { name: 'Collapse the sidebar', exact: true }).click();
   await expect(page.locator('[data-slot="sidebar"]')).toHaveAttribute('data-collapsed');
-  assert.ok((await page.locator('[data-slot="sidebar"]').boundingBox()).width <= 76);
+  await expect
+    .poll(async () => (await page.locator('[data-slot="sidebar"]').boundingBox()).width, { message: `the rail is under half the column (${column}px)` })
+    .toBeLessThan(column / 2);
   // The rail is Sigrid's: it has no account switcher (the header goes), the Select is in the column.
   await page.reload();
   await expect(page.locator('[data-slot="sidebar"]')).toHaveAttribute('data-collapsed');

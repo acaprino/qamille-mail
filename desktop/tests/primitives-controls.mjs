@@ -49,10 +49,10 @@ try {
       exact: true,
     });
     const input = page.getByRole(kind, { name, exact: true });
-    // The drawn part: the checkbox is the box itself, the switch's is its control (the track).
+    // The drawn part: the checkbox's is the box Ark draws over its hidden input, the switch's is its control (the track).
     const visible =
       kind === 'checkbox'
-        ? input
+        ? input.locator('xpath=..').locator('[data-slot="checkbox-control"]')
         : page.locator('[data-scope="switch"][data-part="root"]', { hasText: name }).locator('[data-slot="switch-control"]');
 
     // Keyboard: Tab reaches it (the switch after the checkboxes), Space toggles it.

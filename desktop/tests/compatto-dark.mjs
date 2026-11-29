@@ -256,7 +256,8 @@ async function section(name, run) {
     const input = page.getByRole('checkbox', { name: 'Notify me' });
     await input.focus();
     await page.keyboard.press('Shift');
-    const control = page.locator('[data-slot="checkbox"]').first();
+    // Sigrid's Checkbox is Ark's: the ring is drawn by the box over the hidden input (its control), not by the root.
+    const control = input.locator('xpath=..').locator('[data-slot="checkbox-control"]');
     await assertRing(page, control, 'checkbox', accent);
     console.log('ok   focus ring of checkbox');
     await input.press('Space');

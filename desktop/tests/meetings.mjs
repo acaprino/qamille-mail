@@ -883,7 +883,7 @@ try {
     await openMeetings();
     await openRow('Chiamata fornitore imballaggi');
     const pane = detailPane();
-    const state = pane.locator('.state');
+    const state = pane.locator('[data-slot="empty"]');
     await expect(state.getByRole('heading')).toHaveText('La registrazione si è interrotta');
     await expect(state).toContainText("L'audio salvato fino a quel momento si può recuperare.");
     await expect(pane.locator('.detail-meta')).toContainText('Da recuperare');
@@ -904,9 +904,9 @@ try {
     await openMeetings();
     await openRow('Riunione con il commercialista');
     const pane = detailPane();
-    const state = pane.locator('.state');
+    const state = pane.locator('[data-slot="empty"]');
     await expect(state.getByRole('heading')).toHaveText('Questa riunione non ha ancora una trascrizione');
-    await expect(state.locator('.notice')).toContainText(NO_ENGINE);
+    await expect(state.locator('[data-slot="note"]')).toContainText(NO_ENGINE);
     await expect(state.getByRole('button')).toHaveText(['Trascrivi', 'Apri Impostazioni › Riunioni']);
     await expect(pane.getByRole('tablist')).toHaveCount(0);
 
@@ -925,7 +925,7 @@ try {
     await workspaceNav().getByRole('button', { name: 'Meeting', exact: true }).click();
     await expect(page.locator('.meetings-page [data-list-ready]')).toBeAttached();
     await openRow('Riunione con il commercialista');
-    await expect(pane.locator('.notice')).toHaveCount(0);
+    await expect(pane.locator('[data-slot="note"]')).toHaveCount(0);
     await pane.getByRole('button', { name: 'Trascrivi', exact: true }).click();
     await expect(pane.getByRole('heading', { name: 'Sto trascrivendo la riunione' })).toBeVisible();
     assert.equal((await readMeeting(id)).jobs.at(-1).kind, 'transcribe');
@@ -1149,7 +1149,7 @@ try {
     await openMeetings();
     await openRow('Silenziosa');
     const pane = detailPane();
-    const state = pane.locator('.state');
+    const state = pane.locator('[data-slot="empty"]');
     const WHY = "Trascrizione vuota: l'audio è conservato. Controlla i dispositivi in Impostazioni.";
     await expect(state).toContainText(WHY);
     await expect(state.getByRole('button')).toHaveText(['Elimina audio', 'Trascrivi di nuovo']);

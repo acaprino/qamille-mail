@@ -1244,6 +1244,7 @@ check('29. Sigrid draws no web cursor of its own: the pointer stays the arrow (r
     'components/file-drop.tsx',
     'components/input-group.tsx',
     'lib/field.ts',
+    'primitives/button.tsx',
     'primitives/checkbox.tsx',
     'primitives/radio-group.tsx',
     'primitives/switch.tsx',
@@ -1258,6 +1259,12 @@ check('29. Sigrid draws no web cursor of its own: the pointer stays the arrow (r
       // Both movable pane dividers use the system's resize arrows.
       const divider = /<div\b(?=[^<]*\brole=["']separator["'])(?=[^<]*\bdata-slot=["'](?:workspace-sash|split-pane-divider)["'])[^<]*/g;
       source = source.replace(divider, (element) => element.replace(/\bcursor-(?:col|row)-resize\b/g, ''));
+    }
+    if (name === 'internal/resize-handle.tsx') {
+      // The handle that resizes the sidebar and the inspector is a separator one drags: like the pane dividers, it uses
+      // the system's resize arrows.
+      assert.match(source, /role="separator"/, `${name} is no longer a separator: read this exemption again`);
+      source = source.replace(/\bcursor-col-resize\b/g, '');
     }
     const cursors = [...source.matchAll(/cursor-([a-z-]+)/g)].map((match) => match[1]);
     if (!cursors.length) continue;

@@ -1,12 +1,21 @@
+// The assistant's page, all of it Sigrid's parts: a `Page` that is one screen (the title at its head, the field at its foot), the
+// `Conversation` between them with a welcome and the ready-made requests while it is empty, a `Message` for each turn and a
+// `Note` for a failure. The answer's sources are buttons under its text, each opening the mail or the meeting it came from.
 import { Fragment, useState } from 'react';
 import Button from '../ui/Button';
+import Conversation from '../ui/Conversation';
+import Empty from '../ui/Empty';
 import Icon from '../ui/Icon';
+import { Cluster, Column, Heading, Page, Text } from '../ui/Layout';
+import Message from '../ui/Message';
+import Note from '../ui/Note';
+import PromptInput from '../ui/PromptInput';
+import Suggestions from '../ui/Suggestions';
 import { call, errorText } from '../lib/api';
 import { backendText, tr } from '../lib/i18n';
 import type { Answer } from '../lib/types';
 import type { MeetingHit } from '../lib/meetings';
 import { clockTime } from '../lib/meetings';
-import { Input } from '../ui/Input';
 
 export type AssistantProps = {
   openMail: (id: number) => void;
@@ -18,7 +27,7 @@ export default function Assistant({ openMail, openMeeting }: AssistantProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [messages, setMessages] = useState<{ question: string; answer: Answer }[]>([]);
-  async function ask(q = question) {
+  async function ask(q: string) {
     if (!q.trim() || busy) return;
     setQuestion('');
     setBusy(true);
@@ -34,135 +43,94 @@ export default function Assistant({ openMail, openMeeting }: AssistantProps) {
     }
   }
   const suggestions = [
-    tr('Che cosa richiede la mia attenzione?', 'What needs my attention?'),
-    tr('Riassumi la proposta del Q4', 'Summarize the Q4 proposal'),
-    tr('Quali meeting ho in programma?', 'What meetings are coming up?'),
+    { id: 'attention', label: tr('Che cosa richiede la mia attenzione?', 'What needs my attention?') },
+    { id: 'q4', label: tr('Riassumi la proposta del Q4', 'Summarize the Q4 proposal') },
+    { id: 'meetings', label: tr('Quali meeting ho in programma?', 'What meetings are coming up?') },
   ];
 
   return (
-    <section className="assistant-page">
-      <div className="page-heading">
-        <div>
-          <span className="page-kicker">
-            {tr('Un piccolo aiuto, quando serve', 'A little help, when you need it')}
-          </span>
-          <h1>{tr('Il tuo assistente', 'Your assistant')}</h1>
-          <p>
+    <Page
+      fit
+      header={
+        <Column gap="xs">
+          <Text variant="kicker">{tr('Un piccolo aiuto, quando serve', 'A little help, when you need it')}</Text>
+          <Heading level={1} size="page">
+            {tr('Il tuo assistente', 'Your assistant')}
+          </Heading>
+          <Text as="p" variant="soft">
             {tr(
               'Trova un dettaglio. Riprendi una conversazione. Pianifica il prossimo passo.',
               'Find a detail. Catch up on a conversation. Plan your next step.',
             )}
-          </p>
-        </div>
-        <span className="assistant-symbol">
-          <Icon name="spark" size={28} />
-        </span>
-      </div>
-      <div className="assistant-conversation">
-        {!messages.length && (
-          <div className="assistant-welcome">
-            <Icon name="spark" size={36} />
-            <h2>{tr('Che cosa vuoi trovare?', 'What would you like to find?')}</h2>
-            <p>
-              {tr(
-                'Chiedi dei tuoi messaggi, dei prossimi eventi o degli appunti dei meeting.',
-                'Ask about your messages, upcoming events or meeting notes.',
-              )}
-            </p>
-            <div>
-              {suggestions.map((suggestion) => (
-                <Button
-                  key={suggestion}
-                  variant="secondary"
-                  className="suggestion"
-                  onClick={() => void ask(suggestion)}
-                  disabled={busy}
-                >
-                  {suggestion}
-                  <Icon name="arrow" size={16} />
-                </Button>
-              ))}
-            </div>
-          </div>
-        )}
+          </Text>
+        </Column>
+      }
+      footer={
+        <PromptInput
+          label={tr('Chiedi al tuo assistente', 'Ask your assistant')}
+          placeholder={tr('Chiedi qualcosa sulla tua posta…', 'Ask about your mail…')}
+          value={question}
+          onValueChange={setQuestion}
+          onSubmit={(text) => void ask(text)}
+          busy={busy}
+        />
+      }
+    >
+      <Conversation
+        label={tr('Conversazione con l’assistente', 'Conversation with the assistant')}
+        busy={busy}
+        empty={
+          <Empty
+            fill
+            icon={<Icon name="spark" size={36} />}
+            title={tr('Che cosa vuoi trovare?', 'What would you like to find?')}
+            description={tr(
+              'Chiedi dei tuoi messaggi, dei prossimi eventi o degli appunti dei meeting.',
+              'Ask about your messages, upcoming events or meeting notes.',
+            )}
+            action={<Suggestions items={suggestions} disabled={busy} onSelect={(item) => void ask(item.label)} />}
+          />
+        }
+      >
         {messages.map((message, i) => (
           <Fragment key={i}>
-            <div className="chat-question">{message.question}</div>
-            <article className="chat-answer">
-              <Icon name="spark" size={20} />
-              <div>
-                <p>{backendText(message.answer.text)}</p>
+            <Message from="user">{message.question}</Message>
+            <Message from="assistant">
+              <Column gap="sm">
+                <Text as="p">{backendText(message.answer.text)}</Text>
                 {message.answer.sources.length > 0 && (
-                  <div className="answer-sources">
+                  <Cluster gap="sm">
                     {message.answer.sources.map((source, j) => (
-                      <Button
-                        key={j}
-                        variant="secondary"
-                        className="source-chip"
-                        onClick={() => openMail(source.email_id)}
-                      >
+                      <Button key={j} variant="secondary" onClick={() => openMail(source.email_id)}>
                         <Icon name="mail" size={14} />
                         {source.passage.slice(0, 65)}…
                       </Button>
                     ))}
-                  </div>
+                  </Cluster>
                 )}
                 {!!message.answer.meeting_sources?.length && (
-                  <div className="answer-sources">
+                  <Cluster gap="sm">
                     {message.answer.meeting_sources.map((source, j) => (
-                      <Button
-                        key={j}
-                        variant="secondary"
-                        className="source-chip"
-                        onClick={() => openMeeting?.(source)}
-                      >
+                      <Button key={j} variant="secondary" onClick={() => openMeeting?.(source)}>
                         <Icon name="mic" size={14} />
                         {source.title}
-                        {source.at_ms !== null ? ` · ${clockTime(source.at_ms)}` : ''}:{' '}
-                        {source.text.slice(0, 65)}…
+                        {source.at_ms !== null ? ` · ${clockTime(source.at_ms)}` : ''}: {source.text.slice(0, 65)}…
                       </Button>
                     ))}
-                  </div>
+                  </Cluster>
                 )}
-              </div>
-            </article>
+              </Column>
+            </Message>
           </Fragment>
         ))}
         {busy && (
-          <p className="muted">
+          <Text as="p" variant="muted">
             {tr('Sto leggendo i messaggi pertinenti…', 'Reading the relevant messages…')}
-          </p>
+          </Text>
         )}
-        {error && (
-          <p className="inline-error" role="alert">
-            {error}
-          </p>
-        )}
-      </div>
-      <form
-        className="ask-form"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void ask();
-        }}
-      >
-        <Icon name="spark" size={20} />
-        <Input
-          aria-label={tr('Chiedi al tuo assistente', 'Ask your assistant')}
-          value={question}
-          onChange={(e) => setQuestion(e.currentTarget.value)}
-          placeholder={tr('Chiedi qualcosa sulla tua posta…', 'Ask about your mail…')}
-        />
-        <Button
-          variant="primary"
-          type="submit"
-          className="ask-send"
-          disabled={busy || !question.trim()}
-          aria-label={tr('Chiedi all’assistente', 'Ask assistant')}
-        >
-          <Icon name="arrow" size={18} />
-        </Button>
-      </form>
-    </section>
+        {/* A ternary, not `error &&`: an empty string is a child, and the welcome shows only while there is none. */}
+        {error ? <Note tone="error" title={error} /> : null}
+      </Conversation>
+    </Page>
   );
 }

@@ -1,6 +1,6 @@
 // The assistant, MCP and Google dialogs of the Compatto restyle (spec 2026-11-08 ark-compatto §7.2, Task 16
 // part B): McpSettings (Select for the profile permission, Switch for every on/off option), the two
-// switches of AssistantInstallers, the Assistant page (32px controls, 6px radius, borders and no shadows)
+// switches of AssistantInstallers, the Assistant page (Sigrid's Page, Conversation, Message and PromptInput)
 // and the two Google dialogs (Modal sm / md). Every component is mounted alone with synthetic IPC; no
 // real account, client file or network is touched.
 import { chromium, expect } from '@playwright/test';
@@ -59,6 +59,17 @@ const resolved = (page, property, token) =>
     probe.remove();
     return out;
   }, [property, token]);
+
+// The same, for an expression of Sigrid's tokens (a corner worked out from two of them).
+const resolvedExpression = (page, property, expression) =>
+  page.evaluate(([name, value]) => {
+    const probe = document.createElement('div');
+    probe.style.setProperty(name, value);
+    document.body.append(probe);
+    const out = getComputedStyle(probe).getPropertyValue(name);
+    probe.remove();
+    return out;
+  }, [property, expression]);
 
 // A click on the visible track of the switch whose label is `name` (the hidden input is under it).
 const flip = (page, name) =>
@@ -178,49 +189,45 @@ try {
 
   // ---------- Assistant ----------
   const assistantBody = stub(`window.__answer = ${JSON.stringify(answer)};` + mountScript('Assistant', '{ openMail: (id) => window.calls.push({ command: "open-mail", id }), openMeeting: () => {} }'));
-  await step('Assistant: 32px controls, 6px radius, borders and no shadow', async () => {
+  await step('Assistant: a page of Sigrid parts, three ready-made requests and the field at the foot, no class of Qamille', async () => {
     const page = await open('__c16b-assistant', assistantBody, { init: assistantInit, size: { width: 1200, height: 800 } });
-    const suggestions = page.locator('.assistant-welcome button');
+    await expect(page.getByRole('heading', { name: 'Your assistant', exact: true, level: 1 })).toBeVisible();
+    await expect(page.locator('[data-slot="page"][data-fit]')).toHaveCount(1);
+    const suggestions = page.locator('[data-slot="suggestions"] button');
     await expect(suggestions).toHaveCount(3);
-    for (let i = 0; i < 3; i++) {
-      const one = suggestions.nth(i);
-      assert.equal((await size(one)).height, 32, 'suggestion is a 32px control');
-      assert.equal(await css(one, 'border-radius'), '6px');
-    }
-    assert.equal(await css(page.locator('.assistant-symbol'), 'border-radius'), '6px');
-    const form = page.locator('.ask-form');
-    assert.equal(await css(form, 'border-radius'), '6px');
-    assert.equal(await css(form, 'box-shadow'), 'none');
-    assert.equal(await css(form, 'border-top-width'), '1px');
-    const send = page.getByRole('button', { name: 'Ask assistant', exact: true });
-    assert.deepEqual(await size(send), { width: 32, height: 32 });
-    assert.equal(await css(page.getByRole('textbox', { name: 'Ask your assistant', exact: true }), 'background-color'), 'rgba(0, 0, 0, 0)');
-    assert.equal(await css(page.getByRole('heading', { name: 'Your assistant', exact: true }), 'font-size'), await resolved(page, 'font-size', '--text-base'));
-    assert.equal(await css(page.getByRole('heading', { name: 'Your assistant', exact: true }), 'font-weight'), '600');
+    const field = page.getByRole('textbox', { name: 'Ask your assistant', exact: true });
+    await expect(field).toBeVisible();
+    const foot = await page.locator('[data-slot="page-footer"]').boundingBox();
+    const form = await page.locator('[data-slot="prompt-input"]').boundingBox();
+    assert.ok(foot && form && form.y >= foot.y - 1 && form.y + form.height <= foot.y + foot.height + 1, 'the field sits in the foot of the page');
+    assert.equal(await page.locator('.assistant-page, .assistant-welcome, .assistant-symbol, .ask-form, .chat-question, .chat-answer, .source-chip').count(), 0, 'none of the old classes');
+    await suggestions.first().click();
+    await expect(page.getByText('Synthetic answer about the Q4 proposal.')).toBeVisible();
+    const asked = await page.evaluate(() => window.calls.filter((call) => call.command === 'ask_assistant').map((call) => call.args.question));
+    assert.deepEqual(asked, ['What needs my attention?']);
     await page.context().close();
   });
 
-  await step('Assistant: asking shows the answer, the source chips (4px radius) and still opens the mail', async () => {
+  await step('Assistant: asking shows the question and the answer, the sources are buttons and still open the mail', async () => {
     const page = await open('__c16b-assistant', assistantBody, { init: assistantInit, size: { width: 1200, height: 800 } });
     await page.getByRole('textbox', { name: 'Ask your assistant', exact: true }).fill('What about Q4?');
     await page.keyboard.press('Enter');
     await expect(page.getByText('Synthetic answer about the Q4 proposal.')).toBeVisible();
-    assert.equal(await css(page.locator('.chat-question'), 'border-radius'), '6px');
-    const chip = page.locator('.answer-sources button').first();
+    await expect(page.locator('[data-slot="message"][data-from="user"]')).toContainText('What about Q4?');
+    await expect(page.getByRole('textbox', { name: 'Ask your assistant', exact: true })).toHaveValue('');
+    const chip = page.locator('[data-slot="message"][data-from="assistant"]').getByRole('button').first();
     await expect(chip).toBeVisible();
-    assert.equal(await css(chip, 'border-radius'), '4px');
-    assert.ok((await size(chip)).height <= 28, 'the source chip is lower than a control');
     await chip.click();
     assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), { command: 'open-mail', id: 1 });
     await page.context().close();
   });
 
-  await step('Assistant in the dark theme: the question bubble and the field edge read against the ground', async () => {
+  await step('Assistant in the dark theme: the question and the field stay visible against the ground', async () => {
     const page = await open('__c16b-assistant', assistantBody, { init: assistantInit, theme: 'dark', size: { width: 1200, height: 800 } });
     await page.getByRole('textbox', { name: 'Ask your assistant', exact: true }).fill('What about Q4?');
     await page.keyboard.press('Enter');
-    await expect(page.locator('.chat-question')).toBeVisible();
-    assert.notEqual(await css(page.locator('.ask-form'), 'border-top-color'), await css(page.locator('.ask-form'), 'background-color'));
+    await expect(page.locator('[data-slot="message"][data-from="user"]')).toBeVisible();
+    await expect(page.locator('[data-slot="prompt-input"]')).toBeVisible();
     await page.context().close();
   });
 
@@ -231,7 +238,8 @@ try {
     const dialog = page.getByRole('dialog', { name: 'Sign in with Google', exact: true });
     await expect(dialog).toBeVisible();
     assert.equal(await css(dialog, 'width'), '420px');
-    assert.equal(await css(dialog, 'border-radius'), await resolved(page, 'border-radius', '--radius-lg'));
+    // A window is a padded surface: Sigrid works its corner out from the content's (`--radius-md` plus its 1.5rem of padding), never over twice `--radius-lg`.
+    assert.equal(await css(dialog, 'border-radius'), await resolvedExpression(page, 'border-radius', 'min(calc(var(--radius-md) + 1.5rem), calc(var(--radius-lg) * 2))'));
     assert.equal(await css(dialog.getByRole('heading'), 'font-size'), await resolved(page, 'font-size', '--text-xl'));
     for (const name of ['Cancel sign-in', 'Hide']) assert.equal((await size(dialog.getByRole('button', { name, exact: true }))).height, 32);
     await dialog.getByRole('button', { name: 'Hide', exact: true }).click();

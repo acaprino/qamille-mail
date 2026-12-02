@@ -4,12 +4,12 @@
 // public: plain HTTPS, no sign-in (GH_TOKEN or GITHUB_TOKEN, when set, only lifts GitHub's rate limit).
 // A release is a manifest.json ({ packages: [{ file, sha256, ... }] }) and the package files it lists. Every
 // package is checked against the manifest's SHA-256 before it is unpacked; one release is kept in the cache,
-// earlier ones are removed.
+// earlier ones are removed, and a release made again under the same tag is downloaded again (see `marker`).
 // Resolves to { tag, dir }, or null (no network, not on main, not downloaded): the caller then falls back to the
 // copy it already has.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
@@ -38,6 +38,11 @@ export function untar(file, into) {
   execFileSync(TAR, ['-xzf', file, '-C', into, '--strip-components=1'], { stdio: 'ignore' });
 }
 
+// The .complete marker of a cache entry: the tag and a stamp of the release's assets (their API URLs carry GitHub's asset
+// ids). A release made again under the same tag (deleted and published again, or its assets uploaded again) has new
+// asset ids, so the copy cached from the earlier one no longer matches its marker and is downloaded again.
+const marker = (tag, assets) => `${tag}\n${sha256(assets.map((asset) => asset.url).sort().join('\n'))}\n`;
+
 // repo: "owner/name". cache: the folder that holds one folder per release tag. label: what the log lines call the
 // repository. unpack(file, part, pkg): unpacks one downloaded package (file, inside the staging folder `part`; pkg is
 // its manifest entry); it is awaited, and its error makes the whole release unusable. The file is removed after it.
@@ -64,7 +69,9 @@ export async function latestMainRelease({ repo, cache, label, unpack, select = (
     return null;
   }
   const dir = join(cache, tag);
-  if (!existsSync(join(dir, '.complete'))) {
+  const mark = marker(tag, release.assets ?? []);
+  const complete = join(dir, '.complete');
+  if (!existsSync(complete) || readFileSync(complete, 'utf8') !== mark) {
     const part = `${dir}.part`;
     rmSync(part, { recursive: true, force: true });
     mkdirSync(part, { recursive: true });
@@ -85,7 +92,7 @@ export async function latestMainRelease({ repo, cache, label, unpack, select = (
         await unpack(file, part, pkg);
         rmSync(file);
       }
-      writeFileSync(join(part, '.complete'), `${tag}\n`);
+      writeFileSync(join(part, '.complete'), mark);
       rmSync(dir, { recursive: true, force: true });
       renameSync(part, dir);
       log(`${label}: ${tag} downloaded from ${repo}`);

@@ -46,7 +46,9 @@ lo stesso bisogno. Di Qamille sono solo il layout, che segue le sue funzioni, l'
   suo tag è in `main`; senza rete resta la copia già presente. Non fissare versioni o commit di Sigrid in Qamille.
 - Una release il cui tag non è `v<versione di provenance.json>`, o con file che non corrispondono a `provenance.json`,
   è rifiutata; se veniva dalla cache (`desktop/.cache/sigrid`), la sua cartella viene rimossa e il lancio
-  successivo la scarica di nuovo.
+  successivo la scarica di nuovo. Una release rifatta con lo stesso tag (Sigrid lo fa a ogni merge in `main`) ha id
+  degli asset nuovi: l'impronta degli asset sta in `.complete`, e la copia in cache che non coincide è riscaricata
+  (vale anche per ArtCraft, il codice è in comune).
 - `sigrid:sync` parte da sé con `predev` e `prebuild`, dopo `artcraft:sync`, e nella CI; la release ci passa con
   `npm run build`. Senza la copia, `vite.config.ts` ferma dev e build («Sigrid manca»). Il sync copia anche `LICENSE`,
   `THIRD_PARTY.md` e `provenance.json` in `desktop/public/sigrid-licenses/` (generata), che va nell'exe.

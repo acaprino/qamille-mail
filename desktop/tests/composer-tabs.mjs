@@ -38,6 +38,11 @@ const titleA = 'Q4 review — draft A';
 const titleB = 'Design notes — draft B';
 const tab = (title) => tabs.getByRole('tab', { name: title, exact: true });
 const activate = async (title) => {
+  // TEMPORARY DIAGNOSTIC: what the tabs are called when the one asked for is not found.
+  await tab(title).waitFor({ timeout: 8000 }).catch(async () => {
+    console.log('DIAG tabs', JSON.stringify(await tabs.getByRole('tab').evaluateAll((els) => els.map((e) => ({ name: e.getAttribute('aria-label'), text: e.textContent, title: e.getAttribute('title'), html: e.outerHTML.slice(0, 400) })))));
+    console.log('DIAG tablist', await tabs.count());
+  });
   if ((await tab(title).getAttribute('aria-selected')) !== 'true') await tab(title).click();
   await expect(subject()).toHaveValue(title);
 };

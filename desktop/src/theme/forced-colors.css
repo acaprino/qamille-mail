@@ -15,10 +15,9 @@
     outline-offset: 2px;
   }
   /* Fields whose page style draws the focus on their container with a tint or a shadow (the
-     search, the assistant's question) or hides the outline (the calendar title): the theme drops
+     search) or hides the outline (the calendar title): the theme drops
      both, so these get the ring too. */
   .global-search:focus-within,
-  .ask-form:focus-within,
   section.calendar-page .title-input:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 2px;

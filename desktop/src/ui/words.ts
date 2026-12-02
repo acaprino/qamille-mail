@@ -380,6 +380,7 @@ const ENGLISH: Words = {
     redo: 'Redo',
   },
   navPages: { back: (to) => `Back to ${to}`, trail: 'You are in' },
+  board: { columns: 'Columns', empty: 'Nothing here yet' },
   pager: { previous: 'Previous page', next: 'Next page', page: (position, total) => `Page ${position} of ${total}` },
   checklist: { done: 'Done: ', todo: 'To do: ' },
   onThisPage: {
@@ -811,6 +812,7 @@ const ITALIAN: Words = {
     redo: 'Ripeti',
   },
   navPages: { back: (to) => `Torna a ${to}`, trail: 'Sei in' },
+  board: { columns: 'Colonne', empty: 'Ancora niente qui' },
   pager: { previous: 'Pagina precedente', next: 'Pagina successiva', page: (position, total) => `Pagina ${position} di ${total}` },
   checklist: { done: 'Fatto: ', todo: 'Da fare: ' },
   onThisPage: {

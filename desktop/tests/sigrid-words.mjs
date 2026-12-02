@@ -32,6 +32,8 @@ const SAMPLES = {
   'auth.sentText': [['alex@example.test']],
   'lightbox.count': [[2, 5]],
   'toolbar.count': [[2, 6]],
+  'navPages.back': [['Impostazioni']],
+  'pager.page': [[2, 6]],
   'chat.thought': [[undefined], [12]],
   'deck.left': [[0], [1], [4]],
   'graph.holds': [['Ordini', 3]],

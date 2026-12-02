@@ -79,6 +79,7 @@ const ENGLISH: Words = {
     search: 'Search the menu',
     empty: 'No results',
     open: 'Open the menu',
+    resize: 'Resize the sidebar',
   },
   contextMenu: {
     label: 'Actions',
@@ -232,6 +233,7 @@ const ENGLISH: Words = {
   shell: {
     skip: 'Skip to the content',
     views: 'Views',
+    resizeInspector: 'Resize the panel',
   },
   window: {
     minimize: 'Minimize',
@@ -377,6 +379,8 @@ const ENGLISH: Words = {
     undo: 'Undo',
     redo: 'Redo',
   },
+  navPages: { back: (to) => `Back to ${to}`, trail: 'You are in' },
+  pager: { previous: 'Previous page', next: 'Next page', page: (position, total) => `Page ${position} of ${total}` },
   checklist: { done: 'Done: ', todo: 'To do: ' },
   onThisPage: {
     label: 'On this page',
@@ -500,6 +504,7 @@ const ITALIAN: Words = {
     search: 'Cerca nel menu',
     empty: 'Nessun risultato',
     open: 'Apri il menu',
+    resize: 'Ridimensiona la barra laterale',
   },
   contextMenu: {
     label: 'Azioni',
@@ -657,6 +662,7 @@ const ITALIAN: Words = {
   shell: {
     skip: 'Vai al contenuto',
     views: 'Viste',
+    resizeInspector: 'Ridimensiona il pannello',
   },
   window: {
     minimize: 'Riduci a icona',
@@ -804,6 +810,8 @@ const ITALIAN: Words = {
     undo: 'Annulla',
     redo: 'Ripeti',
   },
+  navPages: { back: (to) => `Torna a ${to}`, trail: 'Sei in' },
+  pager: { previous: 'Pagina precedente', next: 'Pagina successiva', page: (position, total) => `Pagina ${position} di ${total}` },
   checklist: { done: 'Fatto: ', todo: 'Da fare: ' },
   onThisPage: {
     label: 'In questa pagina',

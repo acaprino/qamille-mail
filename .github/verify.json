@@ -17,7 +17,7 @@
         "cargo test --manifest-path server/Cargo.toml --jobs 2 --locked --no-fail-fast",
         "QAMILLE_ADMIN_KEY=ci-only-fake-key-0123456789-abcdefghij docker compose -f server/compose.local.yaml config -q",
         "cargo test --manifest-path compute/Cargo.toml --jobs 2 --locked",
-        "cargo test --manifest-path app/Cargo.toml --no-default-features --features test-support --jobs 2 --locked --no-fail-fast",
+        "cargo test --manifest-path app/Cargo.toml --no-default-features --features test-support --test '*' --jobs 2 --locked --no-fail-fast",
         "cd desktop && npm run check",
         "cd desktop && node --test tests/only-sigrid.mjs",
         "cd desktop && npm run test:ui",

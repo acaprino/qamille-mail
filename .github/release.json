@@ -35,6 +35,7 @@
   "build": [
     "build-release.bat --no-install",
     "cargo test --manifest-path desktop/src-tauri/Cargo.toml --target-dir app/target --locked --jobs 2 --release --features custom-protocol",
+    "cargo test --manifest-path app/Cargo.toml --target-dir app/target --locked --jobs 2 --release --no-default-features --features test-support --lib",
     "pwsh -NoProfile -File .github/scripts/webview2.ps1",
     "cd desktop && npm run test:startup:native"
   ]

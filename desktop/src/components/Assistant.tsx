@@ -151,7 +151,7 @@ function AssistantChat({ openSource, openMeeting }: {
   ];
 
   return (
-    <Column fill pad="sm">
+    <Column fill width="page" pad="sm">
       <Chat
         label={tr('Conversazione con l’assistente', 'Conversation with the assistant')}
         messages={messages}

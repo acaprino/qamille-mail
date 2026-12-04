@@ -214,6 +214,8 @@ try {
     await expect(suggestions).toHaveCount(3);
     const field = page.getByRole('textbox', { name: 'Message', exact: true });
     await expect(field).toBeVisible();
+    assert.equal(await css(field, 'border-top-width'), '0px', 'only Sigrid’s prompt wrapper draws a border');
+    assert.equal(await css(field, 'resize'), 'none', 'Sigrid sizes the prompt as text is entered');
     const conversation = await page.locator('[data-slot="conversation"]').boundingBox();
     const form = await page.locator('[data-slot="prompt-input"]').boundingBox();
     assert.ok(conversation && form && form.y >= conversation.y + conversation.height - 1, 'the field sits below the conversation');

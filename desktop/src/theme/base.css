@@ -116,7 +116,7 @@ a {
 @layer base {
   button:focus-visible,
   input:focus-visible,
-  textarea:focus-visible,
+  textarea:where(:not([data-slot])):focus-visible,
   select:focus-visible,
   summary:focus-visible {
     outline: 2px solid var(--color-primary);
@@ -127,7 +127,7 @@ a {
    classes on its fields win over them (the Sigrid plan, Task 9). */
 @layer base {
   input,
-  textarea,
+  textarea:where(:not([data-slot])),
   select {
     color: inherit;
     background: var(--color-raised);
@@ -165,7 +165,7 @@ input[type='checkbox'] {
   width: 17px;
   height: 17px;
 }
-textarea {
+textarea:where(:not([data-slot])) {
   resize: vertical;
   line-height: 1.65;
 }

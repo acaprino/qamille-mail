@@ -2,10 +2,13 @@
 // their behalf, newest first and grouped by day, with the live work on top. The sidebar panel is
 // the glance, this is the record: filters, a "load more" that never moves what is on screen, and
 // the same words, tones and icons as the panel (`lib/activity-log.ts`).
-import { Fragment, useEffect, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import Button from '../ui/Button';
+import Empty from '../ui/Empty';
 import Icon from '../ui/Icon';
-import Tabs from '../ui/Tabs';
+import { ItemGroup, ItemList, ItemRow } from '../ui/ItemList';
+import { Cluster, Column, Heading, Loading, Page, Skeleton, ToggleGroup, ToggleGroupItem } from '../ui/Layout';
+import Note from '../ui/Note';
 import { call } from '../lib/api';
 import { displayableActivities, activitySeconds, isStale, type Activity } from '../lib/activity';
 import { activityCenter } from '../lib/activity-center';
@@ -24,7 +27,6 @@ import { regionalLocale, regionalTimeZone } from '../lib/regional';
 import { useReactive, useStore } from '../lib/store';
 import { cn } from '../lib/utils';
 import type { Account, ActivityEntry, ActivityFilter } from '../lib/types';
-import './ActivityPage.css';
 
 export type ActivityPageProps = { activities: Activity[]; accounts: Account[] };
 
@@ -64,7 +66,7 @@ export default function ActivityPage({ activities, accounts }: ActivityPageProps
     accounts.find((account) => account.id === id)?.name ?? null;
   const timeOf = (atMs: number) => formatEntryTime(atMs, atMs, zone());
 
-  const filters = [
+  const filters: { value: ActivityFilter; label: string }[] = [
     { value: 'all', label: tr('Tutto', 'All') },
     { value: 'action', label: tr('Azioni', 'Actions') },
     { value: 'event', label: tr('Eventi', 'Events') },
@@ -152,87 +154,69 @@ export default function ActivityPage({ activities, accounts }: ActivityPageProps
 
   return (
     <section className="activity-page" aria-label={folderLabel('Activity')}>
-      <div className="page-heading">
-        <div>
-          <span className="page-kicker">
-            {tr('Cosa è successo e cosa sta succedendo', 'What happened and what is going on')}
-          </span>
-          <h1>{folderLabel('Activity')}</h1>
-        </div>
-      </div>
-      <div className="feed-filters">
-        <Tabs
-          value={state.filter}
-          onChange={(value) => (state.filter = value as ActivityFilter)}
-          items={filters}
-          aria-label={tr('Filtra l’attività', 'Filter activity')}
-        />
-      </div>
+    <Page
+      fit
+      header={
+        <Cluster justify="between" gap="md">
+          <Heading level={1} size="page">{folderLabel('Activity')}</Heading>
+          <ToggleGroup
+            value={state.filter}
+            onValueChange={(value) => (state.filter = value)}
+            aria-label={tr('Filtra l’attività', 'Filter activity')}
+          >
+            {filters.map(({ value, label }) => <ToggleGroupItem key={value} value={value}>{label}</ToggleGroupItem>)}
+          </ToggleGroup>
+        </Cluster>
+      }
+    >
       <div className="feed">
+      <Column gap="lg" width="page">
         {live.length > 0 && (
-          <>
-            <h2 className="feed-day">{tr('In corso', 'In progress')}</h2>
-            <ul className="feed-list">
+          <ItemGroup title={tr('In corso', 'In progress')}>
+            <ItemList aria-label={tr('In corso', 'In progress')}>
               {live.map((activity) => (
-                <li
+                <ItemRow
                   key={activity.id}
                   className={cn('feed-row tone-event', isStale(activity, state.now) && 'quiet')}
                   data-activity-id={activity.id}
-                >
-                  <span className="feed-chip">
-                    <Icon name={liveIcons[activity.kind]} size={15} />
-                  </span>
-                  <span className="feed-text">
-                    <strong>{liveLabel(activity, words)}</strong>
-                    <small>
-                      {activity.accountId === null
-                        ? tr('Tutti gli account', 'All accounts')
-                        : (accountName(activity.accountId) ?? `#${activity.accountId}`)}
-                    </small>
-                  </span>
-                  <span className="feed-time">{durationOf(activity)}</span>
-                </li>
+                  plain
+                  title={liveLabel(activity, words)}
+                  description={activity.accountId === null
+                    ? tr('Tutti gli account', 'All accounts')
+                    : accountName(activity.accountId) ?? `#${activity.accountId}`}
+                  leading={<Icon name={liveIcons[activity.kind]} size={16} />}
+                  meta={<span className="feed-time">{durationOf(activity)}</span>}
+                />
               ))}
-            </ul>
-          </>
+            </ItemList>
+          </ItemGroup>
         )}
         {state.failed ? (
-          <p className="feed-empty">
-            {tr(
-              'La cronologia non è disponibile in questo momento.',
-              'History is unavailable right now.',
-            )}
-          </p>
+          <Note tone="error" title={tr('La cronologia non è disponibile in questo momento.', 'History is unavailable right now.')} />
         ) : !center.available ? (
-          <p className="feed-empty">
-            {tr(
-              'La cronologia non è disponibile in questa modalità.',
-              'History is not available in this mode.',
-            )}
-          </p>
+          <Note title={tr('La cronologia non è disponibile in questa modalità.', 'History is not available in this mode.')} />
         ) : (
           <>
             {groups.map((group) => (
-              <Fragment key={group.label}>
-                <h2 className="feed-day">{group.label}</h2>
-                <ul className="feed-list">
+              <ItemGroup key={group.label} title={group.label}>
+                <ItemList aria-label={group.label}>
                   {group.entries.map((entry) => {
                     const subtitle = entrySubtitle(entry, words, accountName);
                     return (
-                      <li
+                      <ItemRow
                         key={entry.seq}
                         className={cn(
                           'feed-row',
                           `tone-${entryTone(entry)}`,
                           entry.outcome === 'undone' && 'undone',
                         )}
-                        data-activity-seq={entry.seq}
-                      >
-                        <span className="feed-chip">
-                          <Icon name={entryIcon(entry)} size={15} />
-                        </span>
-                        <span className="feed-text">
-                          <strong>
+                        data-activity-seq={String(entry.seq)}
+                        plain
+                        done={entry.outcome === 'undone'}
+                        leading={<Icon name={entryIcon(entry)} size={16} />}
+                        description={subtitle}
+                        title={
+                          <>
                             {entryTitle(entry, words)}
                             {entry.source === 'assistant' && (
                               <span
@@ -244,20 +228,17 @@ export default function ActivityPage({ activities, accounts }: ActivityPageProps
                                 <Icon name="spark" size={12} />
                               </span>
                             )}
-                          </strong>
-                          {subtitle && <small>{subtitle}</small>}
-                        </span>
-                        <time className="feed-time" dateTime={new Date(entry.at_ms).toISOString()}>
-                          {timeOf(entry.at_ms)}
-                        </time>
-                      </li>
+                          </>
+                        }
+                        meta={<time className="feed-time" dateTime={new Date(entry.at_ms).toISOString()}>{timeOf(entry.at_ms)}</time>}
+                      />
                     );
                   })}
-                </ul>
-              </Fragment>
+                </ItemList>
+              </ItemGroup>
             ))}
             {state.more && (
-              <div className="feed-more">
+              <Cluster justify="center">
                 <Button
                   variant="secondary"
                   onClick={() => void loadMore()}
@@ -265,21 +246,20 @@ export default function ActivityPage({ activities, accounts }: ActivityPageProps
                 >
                   {tr('Carica altri', 'Load more')}
                 </Button>
-              </div>
+              </Cluster>
             )}
+            {!state.loaded && <Loading label={tr('Caricamento attività', 'Loading activity')}><Skeleton line /></Loading>}
             {state.loaded && !state.entries.length && !live.length && (
-              <p className="feed-empty">
-                {state.filter === 'all'
-                  ? tr(
-                      'Qui vedrai quello che l’app fa per te: messaggi archiviati, inviati, sincronizzazioni, errori.',
-                      'Here you will see what the app does for you: archived and sent messages, syncs, errors.',
-                    )
-                  : tr('Niente in questa categoria.', 'Nothing in this category.')}
-              </p>
+              <Empty
+                title={state.filter === 'all' ? tr('Nessuna attività', 'No activity') : tr('Niente in questa categoria.', 'Nothing in this category.')}
+                description={state.filter === 'all' ? tr('Qui compaiono le azioni sulla posta, le sincronizzazioni e gli errori.', 'Mail actions, syncs and errors appear here.') : undefined}
+              />
             )}
           </>
         )}
+      </Column>
       </div>
+    </Page>
     </section>
   );
 }

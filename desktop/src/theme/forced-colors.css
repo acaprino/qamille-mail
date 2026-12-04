@@ -27,10 +27,10 @@
   .mail-row.selected,
   .reply-row.selected,
   [data-slot='sidebar'] [aria-current='page'],
-  .settings-nav button.active,
+  .settings-nav [aria-current='page'],
   .composer-tab.active,
   .attachment.active,
-  .mail-display button.active {
+  [data-slot='toggle-group-item'][aria-pressed='true'] {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }

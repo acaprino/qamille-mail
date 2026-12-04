@@ -144,7 +144,7 @@ async function stop(session) {
   if (session.child.exitCode === null) {
     if (session.page && !session.page.isClosed()) {
       await session.page.getByRole('group', { name: 'Window controls' })
-        .getByRole('button', { name: 'Close window', exact: true }).click({ timeout: 3000 }).catch(() => {});
+        .locator('[data-window-control="close"]').click({ timeout: 3000 }).catch(() => {});
     }
     for (let attempt = 0; attempt < 40 && session.child.exitCode === null; attempt++) await delay(100);
     if (session.child.exitCode === null) session.child.kill();

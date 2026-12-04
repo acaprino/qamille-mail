@@ -116,11 +116,11 @@ try {
   await page.getByRole('tab', { name: 'Unread', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Download .mbox' })).toHaveCount(0);
   await checkboxes.first().check();
-  await page.getByRole('textbox', { name: 'Search mail' }).fill('Dinner');
+  await page.getByRole('searchbox', { name: 'Search mail' }).fill('Dinner');
   await expect(page.getByRole('button', { name: 'Download .mbox' })).toHaveCount(0);
   console.log('PASS MBOX download, batch print, select loaded, selection reset on filter/search');
 
-  await page.getByRole('textbox', { name: 'Search mail' }).fill('');
+  await page.getByRole('searchbox', { name: 'Search mail' }).fill('');
   await page.getByRole('tab', { name: 'All', exact: true }).click();
   await expect(checkboxes.first()).toBeVisible();
   await checkboxes.first().check();

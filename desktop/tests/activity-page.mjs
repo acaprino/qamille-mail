@@ -46,8 +46,8 @@ test('preview: rows are grouped by day, newest first, with the time of each', sk
   withPage(async (page) => {
     await openPage(page);
     const feed = page.locator('.activity-page .feed');
-    await expect(feed.locator('.feed-day').first()).toHaveText('Today');
-    await expect(feed.locator('.feed-day').nth(1)).toHaveText('Yesterday');
+    await expect(feed.getByRole('heading', { level: 2 }).first()).toHaveText('Today');
+    await expect(feed.getByRole('heading', { level: 2 }).nth(1)).toHaveText('Yesterday');
     await expect(feed.locator('.feed-row')).toHaveCount(8);
     // Newest first: the last thing done is on top of today.
     await expect(feed.locator('.feed-row').first()).toContainText('Marked as done');
@@ -59,16 +59,16 @@ test('preview: the Errors filter leaves only the failure', skip, async () =>
     await openPage(page);
     const rows = page.locator('.activity-page .feed-row');
     await expect(rows).toHaveCount(8);
-    await page.getByRole('tab', { name: 'Errors' }).click();
+    await page.getByRole('button', { name: 'Errors' }).click();
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText('Sending failed');
     await expect(rows.first()).toContainText('Server unreachable');
     await expect(rows.first()).toHaveClass(/tone-error/);
-    await page.getByRole('tab', { name: 'Events' }).click();
+    await page.getByRole('button', { name: 'Events' }).click();
     await expect(rows).toHaveCount(2);
-    await page.getByRole('tab', { name: 'Actions' }).click();
+    await page.getByRole('button', { name: 'Actions' }).click();
     await expect(rows).toHaveCount(6);
-    await page.getByRole('tab', { name: 'All' }).click();
+    await page.getByRole('button', { name: 'All' }).click();
     await expect(rows).toHaveCount(8);
   }));
 
@@ -79,7 +79,7 @@ test('preview: an undone row is struck through and an assistant row carries the 
     await expect(undone).toHaveCount(1);
     await expect(undone).toContainText('Snoozed');
     const decoration = await undone
-      .locator('strong')
+      .locator('[data-slot="item-row-title"]')
       .evaluate((element) => getComputedStyle(element).textDecorationLine);
     assert.match(decoration, /line-through/, 'an undone action keeps its row, struck through');
     const assistant = page.locator('.activity-page .assistant-mark');
@@ -135,7 +135,7 @@ test('preview: a history that cannot be read says so, in the panel and on the pa
     await page.evaluate(() => {
       window.__previewCommandFail = {};
     });
-    await page.getByRole('tab', { name: 'Errors' }).click();
+    await page.getByRole('button', { name: 'Errors' }).click();
     await expect(feed).not.toContainText('History is unavailable right now');
     await expect(page.locator('.activity-page .feed-row')).toHaveCount(1);
   }));

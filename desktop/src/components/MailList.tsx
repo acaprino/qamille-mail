@@ -3,7 +3,10 @@ import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type Keyb
 import Button from '../ui/Button';
 import Checkbox from '../ui/Checkbox';
 import Count from '../ui/Count';
+import Empty from '../ui/Empty';
 import Icon from '../ui/Icon';
+import { Column, Loading, Skeleton, ToggleGroup, ToggleGroupItem } from '../ui/Layout';
+import Note from '../ui/Note';
 import Tabs from '../ui/Tabs';
 import ThreadReplies from './ThreadReplies';
 import { call, fullDate, shortDate } from '../lib/api';
@@ -598,28 +601,20 @@ export default function MailList({
             )}
           </span>
         </div>{' '}
-        <div className="mail-display" role="group" aria-label={t('Visualizzazione della posta', 'Mail display')}>
-          <Button
-            variant="icon"
-            className={cn(!threads && 'active')}
-            aria-label={t('Email', 'Emails')}
-            title={t('Mostra le singole email', 'Show individual emails')}
-            aria-pressed={!threads}
-            onClick={() => setThreads(false)}
-          >
-            <Icon name="mail" size={17} />
-          </Button>
-          <Button
-            variant="icon"
-            className={cn(threads && 'active')}
-            aria-label={t('Conversazioni', 'Threads')}
-            title={t('Raggruppa le email in conversazioni', 'Group emails into threads')}
-            aria-pressed={threads}
-            onClick={() => setThreads(true)}
-          >
-            <Icon name="threads" size={17} />
-          </Button>
-        </div>
+        <ToggleGroup
+          value={threads ? 'threads' : 'emails'}
+          onValueChange={(value) => setThreads(value === 'threads')}
+          aria-label={t('Visualizzazione della posta', 'Mail display')}
+        >
+          <ToggleGroupItem value="emails">
+            <Icon name="mail" size={16} />
+            <span className="sr-only">{t('Email', 'Emails')}</span>
+          </ToggleGroupItem>
+          <ToggleGroupItem value="threads">
+            <Icon name="threads" size={16} />
+            <span className="sr-only">{t('Conversazioni', 'Threads')}</span>
+          </ToggleGroupItem>
+        </ToggleGroup>
       </div>{' '}
       {fetchingFolder && !search && (
         <p className="list-fetching" role="status">
@@ -678,41 +673,39 @@ export default function MailList({
       {/* Positioned, so that a row on its way out stays in place inside the scrolled list. */}
       <div className="mail-scroll">
         {loading && !page.items.length && (
-          <div className="loading-lines">
-            <span></span>
-            <span></span>
-            <span></span>
-          </div>
+          <Loading label={t('Caricamento dei messaggi', 'Loading messages')}>
+            <Column gap="md" pad="md">
+              <Skeleton width="84%" line />
+              <Skeleton width="62%" line />
+              <Skeleton width="75%" line />
+            </Column>
+          </Loading>
         )}
         {/* A change of view, account, mode or display is a new list: it starts over, without motion. */}
         <Presence key={`${selectionScope}:${mode}`}>{rows}</Presence>
         {!loading && !items.length && (
-          <div className="empty-list">
-            <Icon name={search ? 'search' : caughtUp ? 'check' : 'mail'} size={30} />
-            <h3>
-              {searchError
-                ? t('Ricerca da correggere', 'Search needs correction')
-                : search
+          searchError ? (
+            <Note tone="error" title={t('Ricerca da correggere', 'Search needs correction')}>
+              {t('Correggi il filtro indicato sopra.', 'Correct the filter shown above.')}
+            </Note>
+          ) : (
+            <Empty
+              icon={<Icon name={search ? 'search' : caughtUp ? 'check' : 'mail'} size={30} />}
+              title={
+                search
                   ? page.search?.coverage !== 'complete'
                     ? t('Nessun risultato nella posta disponibile', 'No results in available mail')
                     : t('Nessuna email corrisponde ai filtri', 'No email matches these filters')
-                  : caughtUp
-                    ? t('Sei in pari', 'You’re all caught up')
-                    : t('Nessun messaggio', 'No messages')}
-            </h3>
-            <p>
-              {search
-                ? searchError
-                  ? t('Correggi il filtro indicato sopra.', 'Correct the filter shown above.')
-                  : t('Premi “Non la trovo” per provare una modifica.', 'Choose “I can’t find it” to try one change.')
-                : t('Qui compariranno i messaggi di questa vista.', 'Messages for this view will appear here.')}
-            </p>
-          </div>
+                  : caughtUp ? t('Sei in pari', 'You’re all caught up') : t('Nessun messaggio', 'No messages')
+              }
+              description={search ? t('Premi “Non la trovo” per provare una modifica.', 'Choose “I can’t find it” to try one change.') : undefined}
+            />
+          )
         )}
         {page.next_offset !== null && (
-          <button className="load-more" onClick={loadMore} disabled={loading}>
+          <Button variant="text" className="load-more" onClick={loadMore} disabled={loading}>
             {t('Mostra altri messaggi', 'Load more messages')}
-          </button>
+          </Button>
         )}
       </div>
     </section>

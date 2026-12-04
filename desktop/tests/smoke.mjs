@@ -91,10 +91,10 @@ try {
   });
   await step('Search narrows messages', async () => {
     await page.getByRole('button', { name: /^Inbox\s*\d*$/ }).click();
-    await page.getByRole('textbox', { name: 'Search mail' }).fill('Dinner');
+    await page.getByRole('searchbox', { name: 'Search mail' }).fill('Dinner');
     await page.locator('.mail-open', { hasText: 'Dinner on Saturday?' }).waitFor();
     await page.waitForFunction(() => document.querySelectorAll('.mail-open').length === 1);
-    await page.getByRole('textbox', { name: 'Search mail' }).fill('');
+    await page.getByRole('searchbox', { name: 'Search mail' }).fill('');
   });
   await step('Settings and dark appearance', async () => {
     await page.getByRole('button', { name: /^Settings/ }).click();

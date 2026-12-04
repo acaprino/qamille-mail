@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
-import Kbd from './ui/Kbd';
+import Empty from './ui/Empty';
 import { rememberSearch } from './lib/search';
 import { useLand } from './ui/motion';
 import Button from './ui/Button';
@@ -7,7 +7,9 @@ import Toaster, { notify as showNotice, type NoticeAction } from './ui/Toaster';
 import { listen } from '@tauri-apps/api/event';
 import Sidebar from './components/Sidebar';
 import { AppShell, TitleBar, ToolbarBrand, ToolbarTab, ToolbarTabs } from './ui/AppShell';
-import { Toolbar, ToolbarSpacer } from './ui/Toolbar';
+import { Toolbar, ToolbarButton, ToolbarSpacer } from './ui/Toolbar';
+import { ItemList, ItemRow } from './ui/ItemList';
+import { Cluster, Column, Heading, Page, Text } from './ui/Layout';
 import WindowControls from './components/WindowControls';
 import MailList from './components/MailList';
 import { imeComposing } from './lib/ime';
@@ -83,7 +85,7 @@ import type {
   Workspace,
   UndoAction,
 } from './lib/types';
-import { Input } from './ui/Input';
+import SearchField from './ui/SearchField';
 
 // The composer dock is only needed once a draft is open: it is loaded on demand.
 const ComposerDock = lazy(() => import('./components/ComposerDock'));
@@ -1769,10 +1771,13 @@ export default function App() {
   return (
     <>
       {desktop && s.startup.phase === 'checking' && (
-        <header className="startup-window-bar" data-tauri-drag-region="">
-          <span data-tauri-drag-region="">Qamille</span>
-          <WindowControls onerror={(message) => notify(message, true)} />
-        </header>
+        <TitleBar
+          className="startup-window-bar"
+          dragProps={{ 'data-tauri-drag-region': '' }}
+          windowControls={<WindowControls onerror={(message) => notify(message, true)} />}
+        >
+          <ToolbarBrand name="Qamille" />
+        </TitleBar>
       )}
       {s.fatal ? (
         <main className="startup-state">
@@ -1837,36 +1842,34 @@ export default function App() {
                       {tr('Anteprima', 'Preview')}
                     </span>
                   )}
-                  <Button
-                    variant="icon"
+                  <ToolbarButton
+                    label={tr('Sincronizza posta', 'Sync mail')}
+                    icon={<Icon name="refresh" size={18} />}
                     className={cn(!syncingNow && errors.length > 0 && 'sync-failed')}
-                    aria-label={tr('Sincronizza posta', 'Sync mail')}
                     title={
                       errors.length
                         ? `${tr('Premi per riprovare la sincronizzazione', 'Click to retry sync')}\n${backendText(syncErrorText)}`
                         : tr('Sincronizza posta', 'Sync mail')
                     }
                     onClick={() => void sync()}
-                  >
-                    <Icon name="refresh" size={18} />
-                  </Button>
-                  <Button
-                    variant="icon"
-                    aria-label={tr('Attiva o disattiva l’aspetto scuro', 'Toggle dark appearance')}
-                    title={tr('Cambia aspetto', 'Toggle appearance')}
+                  />
+                  <ToolbarButton
+                    label={tr('Attiva o disattiva l’aspetto scuro', 'Toggle dark appearance')}
+                    icon={<Icon name={darkNow === 'dark' ? 'sun' : 'moon'} size={18} />}
                     onClick={theme}
-                  >
-                    <Icon name={darkNow === 'dark' ? 'sun' : 'moon'} size={18} />
-                  </Button>
-              {mailView && (
-                <div className="global-search">
-                  <Icon name="search" size={18} />
-                  <Input
+                  />
+                  {mailView && (
+                  <SearchField
+                    className="global-search"
+                    variant="quiet"
                     ref={searchElement}
                     value={s.searchInput}
-                    onChange={(event) => {
-                      s.searchInput = event.target.value;
-                      find();
+                    onValueChange={(value) => {
+                      if (value === '') applySearch('');
+                      else {
+                        s.searchInput = value;
+                        find();
+                      }
                     }}
                     onClick={() => (s.filtersOpen = true)}
                     onKeyDown={(event) => {
@@ -1896,11 +1899,10 @@ export default function App() {
                     aria-keyshortcuts="Control+K"
                     aria-controls="search-filters-popover"
                     aria-expanded={s.filtersOpen}
-                    placeholder={tr('Cerca una persona, una parola o una data', 'Search a person, a word or a date')}
+                    placeholder={tr('Cerca nella posta', 'Search mail')}
+                    title={tr('Cerca nella posta', 'Search mail') + ' (Ctrl+K)'}
                   />
-                  <Kbd>Ctrl K</Kbd>
-                </div>
-              )}
+                  )}
                 </Toolbar>
               </TitleBar>
             }
@@ -2082,53 +2084,41 @@ export default function App() {
                 <ActivityPage activities={s.backendActivities} accounts={workspace.accounts} />
               ) : view === 'Drafts' ? (
                 <section className="drafts-page">
-                  <div className="page-heading">
-                    <div>
-                      <span className="page-kicker">{tr('Riprendi da dove avevi lasciato', 'Pick up where you left off')}</span>
-                      <h1 tabIndex={-1}>{folderLabel('Drafts')}</h1>
-                      <p>
-                        {workspace.drafts.length}{' '}
-                        {workspace.drafts.length === 1
-                          ? tr('messaggio salvato', 'saved message')
-                          : tr('messaggi salvati', 'saved messages')}
-                      </p>
-                    </div>
-                    {/* The sidebar's New message is the window's one primary action. */}
-                    <Button variant="secondary" onClick={() => void compose()}>
-                      <Icon name="plus" size={17} />
-                      {tr('Nuovo messaggio', 'New message')}
-                    </Button>
-                  </div>
-                  <div className="drafts-list">
-                    {workspace.drafts.map((draft) => (
-                      <button key={draft.id} onClick={() => openComposer(draft)}>
-                        <span className="draft-icon">
-                          <Icon name="edit" />
-                        </span>
-                        <span>
-                          <strong>{draft.subject || tr('Messaggio senza oggetto', 'Untitled message')}</strong>
-                          <small>
-                            {draft.to || tr('Ancora nessun destinatario', 'No recipient yet')}
-                            {draft.send_at ? tr(' · Programmata', ' · Scheduled') : ''}
-                          </small>
-                        </span>
-                        <time>{shortDate(draft.updated)}</time>
-                        <Icon name="chevron" size={18} />
-                      </button>
-                    ))}
-                    {!workspace.drafts.length && (
-                      <div className="empty-list">
-                        <Icon name="edit" size={32} />
-                        <h3>{tr('Ancora nessuna bozza', 'No drafts yet')}</h3>
-                        <p>
-                          {tr(
-                            'Inizia un messaggio. Le modifiche vengono salvate automaticamente.',
-                            'Start a message. Your changes are saved automatically.',
-                          )}
-                        </p>
-                      </div>
-                    )}
-                  </div>
+                <Page
+                  fit
+                  header={
+                    <Cluster gap="md">
+                      <Heading level={1} size="page" tabIndex={-1}>{folderLabel('Drafts')}</Heading>
+                      <Text variant="muted">{workspace.drafts.length}</Text>
+                    </Cluster>
+                  }
+                >
+                  {workspace.drafts.length > 0 ? (
+                    <Column width="prose">
+                      <ItemList aria-label={folderLabel('Drafts')}>
+                        {workspace.drafts.map((draft) => (
+                          <ItemRow
+                            key={draft.id}
+                            title={draft.subject || tr('Messaggio senza oggetto', 'Untitled message')}
+                            description={draft.to || tr('Ancora nessun destinatario', 'No recipient yet')}
+                            leading={<Icon name="edit" size={16} />}
+                            meta={<time>{shortDate(draft.updated)}</time>}
+                            facts={draft.send_at ? [{ text: tr('Programmata', 'Scheduled') }] : undefined}
+                            onClick={() => openComposer(draft)}
+                          />
+                        ))}
+                      </ItemList>
+                    </Column>
+                  ) : (
+                    <Empty
+                      fill
+                      icon={<Icon name="edit" size={32} />}
+                      title={tr('Ancora nessuna bozza', 'No drafts yet')}
+                      description={tr('Le modifiche ai messaggi vengono salvate automaticamente.', 'Message edits are saved automatically.')}
+                      action={<Button variant="primary" onClick={() => void compose()}>{tr('Nuovo messaggio', 'New message')}</Button>}
+                    />
+                  )}
+                </Page>
                 </section>
               ) : null}
             </div>

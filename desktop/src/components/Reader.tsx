@@ -6,6 +6,8 @@ import ConnectMailbox from './ConnectMailbox';
 import Button from '../ui/Button';
 import CopyButton from '../ui/CopyButton';
 import Icon from '../ui/Icon';
+import Empty from '../ui/Empty';
+import { Column, Loading, Skeleton } from '../ui/Layout';
 import Menu, { type MenuItem } from '../ui/Menu';
 import { Toolbar, ToolbarButton, ToolbarGroup, ToolbarPager, ToolbarSeparator, ToolbarSpacer } from '../ui/Toolbar';
 import MessageHtml from './MessageHtml';
@@ -298,20 +300,24 @@ export default function Reader({
     >
       {opening && !email ? (
         // Nothing to keep on screen yet: the first message of a view.
-        <div className="reader-empty" role="status">
-          <div className="empty-art">
-            <Icon name="mail" size={36} />
-          </div>
-          <h2>{tr('Apertura del messaggio…', 'Opening message…')}</h2>
-          <p>{tr('Caricamento del contenuto dell’email.', 'Loading the email contents.')}</p>
-        </div>
+        <Loading label={tr('Apertura del messaggio…', 'Opening message…')}>
+          <Column gap="lg" pad="lg">
+            <Skeleton width="58%" line />
+            <Skeleton width="35%" line />
+            <Column gap="sm">
+              <Skeleton width="87%" line />
+              <Skeleton width="81%" line />
+              <Skeleton width="64%" line />
+            </Column>
+          </Column>
+        </Loading>
       ) : email ? (
         <>
           {/* Sigrid's toolbar: one Tab stop, the arrows move among the tools; short of room the words of Reply all and
               Forward give way, and on a narrow reader the row goes on to a second one (`wrap`). The frame around it
               (its padding and line) is the reader's. */}
           <div className="reader-toolbar">
-            <Toolbar aria-label={tr('Azioni sul messaggio', 'Message actions')} wrap>
+            <Toolbar aria-label={tr('Azioni sul messaggio', 'Message actions')} size="sm" wrap>
               {/* One solid action, Reply; every other one is bare with the hover tint, as the quick actions are (a filled
                   or framed tile on Reply all and Forward dressed them heavier than actions of the same rank). */}
               <ToolbarGroup aria-label={tr('Risposte', 'Replies')}>
@@ -556,30 +562,18 @@ export default function Reader({
           </div>
         </>
       ) : connectMailbox && !accounts.length ? (
-        <div className="reader-empty">
-          <div className="empty-art">
-            <Icon name="mail" size={36} />
-          </div>
+        <Column className="reader-empty" fill align="center" pad="lg">
           <ConnectMailbox connected={connectMailbox.connected} otherWays={connectMailbox.otherWays} />
-        </div>
-      ) : (
-        <div className="reader-empty">
-          <div className="empty-art">
-            <Icon name="mail" size={36} />
-          </div>
-          {/* An empty list has its own note beside: no message to select, no keys to move between them. */}
-          {total > 0 && (
-            <>
-              <h2>{tr('Un po’ più di concentrazione.', 'A little more focus.')}</h2>
-              <p>{tr('Seleziona un messaggio per leggerlo qui.', 'Select a message to read it here.')}</p>
-              <span>
-                <Kbd>↑</Kbd>
-                <Kbd>↓</Kbd> {tr('Spostati tra i messaggi', 'Move between messages')}
-              </span>
-            </>
-          )}
-        </div>
-      )}
+        </Column>
+      ) : total > 0 ? (
+        <Empty
+          fill
+          className="reader-empty"
+          icon={<Icon name="mail" size={32} />}
+          title={tr('Seleziona un messaggio', 'Select a message')}
+          description={<><Kbd>↑</Kbd> <Kbd>↓</Kbd> {tr('Spostati tra i messaggi', 'Move between messages')}</>}
+        />
+      ) : null}
     </section>
   );
 }

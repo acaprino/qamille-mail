@@ -8,7 +8,7 @@ import Count from '../ui/Count';
 import CopyButton from '../ui/CopyButton';
 import Empty from '../ui/Empty';
 import Icon from '../ui/Icon';
-import { ItemList, ItemRow } from '../ui/ItemList';
+import { DescriptionList, ItemList, ItemRow } from '../ui/ItemList';
 import { Column } from '../ui/Layout';
 import Menu from '../ui/Menu';
 import Modal, { ModalFooter } from '../ui/Modal';
@@ -609,45 +609,23 @@ export default function Contacts({ notify }: ContactsProps) {
                   </Button>
                 )}
               </div>
-              <dl className="contact-facts">
-                {(selected.fields.org || selected.fields.title) && (
-                  <>
-                    <dt>{tr('Azienda', 'Company')}</dt>
-                    <dd>
-                      {[selected.fields.title, selected.fields.org].filter(Boolean).join(' · ')}
-                    </dd>
-                  </>
-                )}
-                {selected.fields.emails.map((e, index) => (
-                  <Fact key={`e${index}`} term={e.label || 'Email'} value={e.value} />
-                ))}
-                {selected.fields.phones.map((p, index) => (
-                  <Fact
-                    key={`p${index}`}
-                    term={p.label || tr('Telefono', 'Phone')}
-                    value={p.value}
-                  />
-                ))}
-                {selected.fields.addresses.map((a, index) => (
-                  <Fact
-                    key={`a${index}`}
-                    term={a.label || tr('Indirizzo', 'Address')}
-                    value={a.value}
-                  />
-                ))}
-                {selected.fields.birthday && (
-                  <>
-                    <dt>{tr('Compleanno', 'Birthday')}</dt>
-                    <dd>{selected.fields.birthday}</dd>
-                  </>
-                )}
-                {selected.fields.notes && (
-                  <>
-                    <dt>{tr('Note', 'Notes')}</dt>
-                    <dd className="contact-notes">{selected.fields.notes}</dd>
-                  </>
-                )}
-              </dl>
+              <DescriptionList
+                aria-label={tr('Recapiti e dettagli', 'Contact details')}
+                items={[
+                  selected.fields.org || selected.fields.title ? {
+                    name: tr('Azienda', 'Company'),
+                    value: [selected.fields.title, selected.fields.org].filter(Boolean).join(' · '),
+                  } : null,
+                  ...selected.fields.emails.map((entry) => contactFact(entry.label || 'Email', entry.value)),
+                  ...selected.fields.phones.map((entry) => contactFact(entry.label || tr('Telefono', 'Phone'), entry.value)),
+                  ...selected.fields.addresses.map((entry) => contactFact(entry.label || tr('Indirizzo', 'Address'), entry.value)),
+                  selected.fields.birthday ? { name: tr('Compleanno', 'Birthday'), value: selected.fields.birthday } : null,
+                  selected.fields.notes ? {
+                    name: tr('Note', 'Notes'),
+                    value: <span className="whitespace-pre-wrap">{selected.fields.notes}</span>,
+                  } : null,
+                ]}
+              />
               <h3>{tr('Origini', 'Sources')}</h3>
               <ul className="contact-sources" aria-label={tr('Origini', 'Sources')}>
                 {selected.origins.map((origin) => (
@@ -762,14 +740,14 @@ export default function Contacts({ notify }: ContactsProps) {
   );
 }
 
-function Fact({ term, value }: { term: string; value: string }) {
-  return (
-    <>
-      <dt>{term}</dt>
-      <dd>
+function contactFact(name: string, value: string) {
+  return {
+    name,
+    value: (
+      <>
         <span>{value}</span>
         <CopyButton className="ms-1" value={value} label={`${tr('Copia', 'Copy')} ${value}`} size="icon-sm" />
-      </dd>
-    </>
-  );
+      </>
+    ),
+  };
 }

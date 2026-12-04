@@ -252,7 +252,8 @@ export default function ComposerDock(props: ComposerDockProps) {
               const draft = find(item.value);
               const state = draft ? states[draft.id] : undefined;
               return (
-                <button
+                <Button
+                  variant="icon"
                   className="tab-close"
                   aria-label={`${tr('Salva e chiudi', 'Save and close')} ${item.label}`}
                   title={tr('Salva e chiudi', 'Save and close')}
@@ -260,7 +261,7 @@ export default function ComposerDock(props: ComposerDockProps) {
                   onClick={() => draft && void handles.get(draft.id)?.close()}
                 >
                   <Icon name="close" size={13} />
-                </button>
+                </Button>
               );
             }}
           />

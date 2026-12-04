@@ -30,7 +30,7 @@ export default function DraftTabs({ value, items, 'aria-label': ariaLabel, ids, 
   return (
     <div ref={root} style={{ display: 'contents' }}>
       <SigridTabs value={value} activation="manual" onValueChange={(next) => onPick?.(next)} {...(ids ? { ids } : {})}>
-        <TabsList aria-label={ariaLabel}>
+        <TabsList aria-label={ariaLabel} overflow="buttons">
           {items.map((item) => {
             const { onClick, onKeyDown, ...own } = (item.props ?? {}) as OwnProps;
             const chosen = item.value === value;

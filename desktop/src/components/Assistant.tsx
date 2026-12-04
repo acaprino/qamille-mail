@@ -52,18 +52,7 @@ export default function Assistant({ openMail, openMeeting }: AssistantProps) {
     <Page
       fit
       header={
-        <Column gap="xs">
-          <Text variant="kicker">{tr('Un piccolo aiuto, quando serve', 'A little help, when you need it')}</Text>
-          <Heading level={1} size="page">
-            {tr('Il tuo assistente', 'Your assistant')}
-          </Heading>
-          <Text as="p" variant="soft">
-            {tr(
-              'Trova un dettaglio. Riprendi una conversazione. Pianifica il prossimo passo.',
-              'Find a detail. Catch up on a conversation. Plan your next step.',
-            )}
-          </Text>
-        </Column>
+        <Heading level={1} size="page">{tr('Assistente', 'Assistant')}</Heading>
       }
       footer={
         <PromptInput

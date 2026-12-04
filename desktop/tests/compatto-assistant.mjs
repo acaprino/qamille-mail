@@ -191,7 +191,7 @@ try {
   const assistantBody = stub(`window.__answer = ${JSON.stringify(answer)};` + mountScript('Assistant', '{ openMail: (id) => window.calls.push({ command: "open-mail", id }), openMeeting: () => {} }'));
   await step('Assistant: a page of Sigrid parts, three ready-made requests and the field at the foot, no class of Qamille', async () => {
     const page = await open('__c16b-assistant', assistantBody, { init: assistantInit, size: { width: 1200, height: 800 } });
-    await expect(page.getByRole('heading', { name: 'Your assistant', exact: true, level: 1 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Assistant', exact: true, level: 1 })).toBeVisible();
     await expect(page.locator('[data-slot="page"][data-fit]')).toHaveCount(1);
     const suggestions = page.locator('[data-slot="suggestions"] button');
     await expect(suggestions).toHaveCount(3);

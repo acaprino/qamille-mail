@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPoi
 import { calendarWords as dateWords } from '../lib/calendar-words';
 import SidePanel from '../ui/SidePanel';
 import Button from '../ui/Button';
+import { ToggleGroup, ToggleGroupItem } from '../ui/Layout';
 import Select from '../ui/Select';
 import Checkbox from '../ui/Checkbox';
 import DateField from '../ui/DateField';
@@ -1079,18 +1080,17 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
               </h2>
             </div>
             <div className="toolbar-actions">
-              <div className="view-switch" role="group" aria-label={tr('Vista del calendario', 'Calendar view')}>
+              <ToggleGroup
+                value={s.view}
+                onValueChange={setView}
+                aria-label={tr('Vista del calendario', 'Calendar view')}
+              >
                 {VIEWS.map(([id, it, en]) => (
-                  <button
-                    key={id}
-                    className={s.view === id ? 'active' : undefined}
-                    aria-pressed={s.view === id}
-                    onClick={() => setView(id)}
-                  >
+                  <ToggleGroupItem key={id} value={id}>
                     {tr(it, en)}
-                  </button>
+                  </ToggleGroupItem>
                 ))}
-              </div>
+              </ToggleGroup>
               <span className="sync-note">
                 {regionalTimeZone()}
                 {hasGoogle && s.syncedAt

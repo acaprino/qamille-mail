@@ -1,8 +1,10 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import Button from '../ui/Button';
 import Checkbox from '../ui/Checkbox';
-import Field from '../ui/Field';
+import Field, { Disclosure, FieldGroup, FieldRow, FormField, SettingRow } from '../ui/Field';
 import Icon from '../ui/Icon';
+import { Column, Heading } from '../ui/Layout';
+import { NavItem, NavList } from '../ui/NavList';
 import SearchField from '../ui/SearchField';
 import Select from '../ui/Select';
 import Switch from '../ui/Switch';
@@ -320,7 +322,7 @@ export default function Settings({
       <section className="settings-page">
         <div className="page-heading">
           <div>
-            <h1>{tr('Impostazioni', 'Settings')}</h1>
+            <Heading level={1} size="page">{tr('Impostazioni', 'Settings')}</Heading>
           </div>
           {section !== 'Local storage' && section !== 'Contacts' && section !== 'Look' && (
             <div className="settings-actions">
@@ -345,46 +347,42 @@ export default function Settings({
           )}
         </div>
         <div className="settings-layout">
-          <nav
+          <NavList
             className="settings-nav"
             aria-label={tr('Sezioni delle impostazioni', 'Settings sections')}
           >
             {SECTIONS.map((label) => (
-              <button
+              <NavItem
                 key={label}
-                className={section === label ? 'active' : undefined}
-                aria-current={section === label ? 'page' : undefined}
+                active={section === label}
                 onClick={() => (form.section = label)}
               >
                 {sectionName(label)}
-              </button>
+              </NavItem>
             ))}
-          </nav>
+          </NavList>
           <div className="settings-content">
             {section === 'General' ? (
               <>
-                <h2>{tr('Uno spazio tutto tuo', 'A workspace of your own')}</h2>
-                <p className="muted">
-                  {tr(
-                    'Il tuo nome compare nei messaggi in uscita.',
-                    'Your name appears on outgoing messages.',
-                  )}
-                </p>
-                <Field>
-                  {tr('Il tuo nome', 'Your name')}
+                <Heading level={2}>{sectionName('General')}</Heading>
+                <FieldGroup label={tr('Identità e lingua', 'Identity and language')} variant="quiet">
+                <FieldRow
+                  label={tr('Il tuo nome', 'Your name')}
+                  help={tr('Compare nei messaggi in uscita.', 'Appears on outgoing messages.')}
+                  layout="stack"
+                >
                   <Input
                     value={settings.user_name}
                     onChange={(e) => (form.settings.user_name = e.currentTarget.value)}
                   />
-                </Field>
-                <Field>
-                  {tr('Cerca una località per il fuso orario', 'Find a city for the time zone')}
+                </FieldRow>
+                <FieldRow label={tr('Cerca una località per il fuso orario', 'Find a city for the time zone')} layout="stack" variant="outline">
                   <SearchField
                     value={form.zoneSearch}
                     onValueChange={(value) => (form.zoneSearch = value)}
                     placeholder={tr('Roma, Londra, Havana…', 'Rome, London, Havana…')}
                   />
-                </Field>
+                </FieldRow>
                 <Select
                   className="settings-select"
                   label={tr('Fuso orario', 'Time zone')}
@@ -418,6 +416,8 @@ export default function Settings({
                   items={localeItems}
                   onChange={(value) => (form.settings.locale = value === AUTO ? '' : value)}
                 />
+                </FieldGroup>
+                <FieldGroup label={tr('Posta e interfaccia', 'Mail and interface')} variant="quiet">
                 <Select
                   className="settings-select"
                   label={tr('Tempo per annullare', 'Undo time')}
@@ -444,34 +444,25 @@ export default function Settings({
                     'Automatic follows the system theme and immediately updates HTML email content too.',
                   )}
                 </p>
-                <div className="setting-row">
-                  <Switch
+                <SettingRow
+                  label={tr('Organizza la posta in arrivo', 'Organize incoming mail')}
+                  description={tr('Smista i messaggi nelle categorie della Smart Inbox.', 'Sort messages into Smart Inbox categories.')}
+                  control={<Switch
+                    aria-label={tr('Organizza la posta in arrivo', 'Organize incoming mail')}
                     checked={settings.auto_classify}
                     onChange={(on) => (form.settings.auto_classify = on)}
-                  >
-                    <strong>{tr('Organizza la posta in arrivo', 'Organize incoming mail')}</strong>
-                  </Switch>
-                  <p>
-                    {tr(
-                      'Smista i messaggi nelle categorie della Smart Inbox.',
-                      'Sort messages into Smart Inbox categories.',
-                    )}
-                  </p>
-                </div>
-                <div className="setting-row">
-                  <Switch
+                  />}
+                />
+                <SettingRow
+                  label={tr('Suggerisci etichette', 'Suggest labels')}
+                  description={tr('Etichetta i messaggi in base al contenuto.', 'Label messages based on their content.')}
+                  control={<Switch
+                    aria-label={tr('Suggerisci etichette', 'Suggest labels')}
                     checked={settings.auto_tag}
                     onChange={(on) => (form.settings.auto_tag = on)}
-                  >
-                    <strong>{tr('Suggerisci etichette', 'Suggest labels')}</strong>
-                  </Switch>
-                  <p>
-                    {tr(
-                      'Etichetta i messaggi in base al contenuto.',
-                      'Label messages based on their content.',
-                    )}
-                  </p>
-                </div>
+                  />}
+                />
+                </FieldGroup>
                 {desktop && <DesktopSettings />}
               </>
             ) : section === 'Look' ? (
@@ -549,21 +540,20 @@ export default function Settings({
                     {tr("Come attivare l'accesso Google", 'How to set up Google sign-in')}
                   </Button>
                 </div>
-                <details
+                {!professional && <Disclosure
                   className="settings-details"
-                  hidden={professional}
+                  label={tr('Opzioni sviluppatore', 'Developer settings')}
                   open={form.developerSettings}
-                  onToggle={(e) => (form.developerSettings = e.currentTarget.open)}
+                  onOpenChange={(open) => (form.developerSettings = open)}
                 >
-                  <summary>{tr('Opzioni sviluppatore', 'Developer settings')}</summary>
+                  <Column gap="md">
                   <p className="field-help">
                     {tr(
                       'Per usare un tuo progetto Google, inserisci ID e secret seguendo la guida. Puoi lasciarli vuoti solo se questa versione include già una configurazione Google.',
                       'To use your own Google project, enter its ID and secret following the guide. Leave them blank only if this version already includes a Google configuration.',
                     )}
                   </p>
-                  <Field>
-                    {tr('ID client desktop di Google', 'Google desktop client ID')}
+                  <FormField label={tr('ID client desktop di Google', 'Google desktop client ID')}>
                     <Input
                       ref={googleClientInput}
                       value={settings.google_client_id}
@@ -571,9 +561,8 @@ export default function Settings({
                       placeholder={tr('Il tuo ID client OAuth', 'Your OAuth client ID')}
                       disabled={form.googlePending}
                     />
-                  </Field>
-                  <Field>
-                    {tr('Client secret di Google', 'Google client secret')}
+                  </FormField>
+                  <FormField label={tr('Client secret di Google', 'Google client secret')}>
                     <Input
                       type="password"
                       value={form.googleSecret}
@@ -589,7 +578,7 @@ export default function Settings({
                       autoComplete="off"
                       disabled={form.googlePending}
                     />
-                  </Field>
+                  </FormField>
                   <Button
                     variant="secondary"
                     disabled={form.busy || form.googlePending}
@@ -603,11 +592,10 @@ export default function Settings({
                       'After saving, select Sign in with Google.',
                     )}
                   </p>
-                </details>
-                <details className="settings-details">
-                  <summary>
-                    {tr('Usa una password per le app di Google', 'Use a Google app password')}
-                  </summary>
+                  </Column>
+                </Disclosure>}
+                <Disclosure className="settings-details" label={tr('Usa una password per le app di Google', 'Use a Google app password')}>
+                  <Column gap="md">
                   <Field>
                     {tr("Nome dell'account", 'Account name')}
                     <Input
@@ -651,7 +639,8 @@ export default function Settings({
                   >
                     {tr('Collega account', 'Connect account')}
                   </Button>
-                </details>
+                  </Column>
+                </Disclosure>
                 <VaultSettings notify={notify} changed={changed} />
               </>
             ) : section === 'Local storage' ? (

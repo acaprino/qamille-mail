@@ -68,7 +68,7 @@ try {
 
   await step('The inline detail takes rows of --control-md with --color-paper-2 hairlines', async () => {
     await row('Ada Lovelace').click();
-    const facts = page.locator('.contact-facts');
+    const facts = page.locator('dl[aria-label="Contact details"]');
     const first = facts.locator('dt').first();
     assert.ok((await height(first)) >= controlHeight);
     assert.equal(await css(first, 'border-top-color'), soft);

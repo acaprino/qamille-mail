@@ -276,7 +276,7 @@ try {
   await page.evaluate(() => (window.__previewCommandDelay = { read_mail: [4000] }));
   await row(subjects.b).locator('.mail-open').click();
   await expect(reader.getByRole('status', { name: 'Opening message…' })).toBeVisible({ timeout: 1000 });
-  await page.getByRole('textbox', { name: 'Search mail' }).fill('Dinner');
+  await page.getByRole('searchbox', { name: 'Search mail' }).fill('Dinner');
   await expect(heading(subjects.a)).toHaveCount(0, { timeout: 1500 });
   await expect(page.locator('.reader-empty', { hasText: 'Opening message' })).toHaveCount(0, { timeout: 1500 });
   await expect(reader).toHaveAttribute('aria-busy', 'false');

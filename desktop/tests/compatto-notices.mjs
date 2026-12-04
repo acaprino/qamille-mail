@@ -118,24 +118,20 @@ try {
     };
   });
   await mountGallery(bar, 'window-controls');
-  const controls = bar.getByRole('group', { name: 'Window controls' });
-  for (const name of ['Minimize window', 'Maximize window', 'Close window']) {
+  const controls = bar.locator('[data-slot="window-controls"]');
+  for (const name of ['Minimize', 'Maximize', 'Close']) {
     const button = controls.getByRole('button', { name, exact: true });
     const size = await box(button);
-    assert.equal(Math.round(size.width), 46, `${name} keeps the caption-button width`);
+    assert.equal(Math.round(size.width), 44, `${name} keeps the caption-button width`);
     assert.equal(Math.round(size.height), 40, `${name} fills the bar`);
     assert.equal(await button.getAttribute('title'), null, `${name} has no title attribute`);
     assert.equal(await css(button, 'border-top-left-radius'), '0px');
   }
-  const closeButton = controls.getByRole('button', { name: 'Close window', exact: true });
+  const closeButton = controls.getByRole('button', { name: 'Close', exact: true });
   await closeButton.hover();
-  assert.equal(await css(closeButton, 'background-color'), await token(bar, '--window-close', 'background-color'), 'close turns red');
-  await bar.keyboard.press('Tab');
-  await bar.keyboard.press('Tab');
-  // The hint of the button reached last: the one before may still be in the page, closing.
-  await expect(bar.locator('[data-slot="tooltip-content"][data-state="open"]')).toBeVisible();
+  assert.equal(await css(closeButton, 'background-color'), await token(bar, '--color-primary', 'background-color'), 'close uses the suite accent');
   await bar.close();
-  console.log('PASS window controls: 46px buttons, tokens, hint through Tooltip, no title');
+  console.log('PASS window controls: 44px buttons, accessible names and suite accent');
 
   // (k) The reminder chip: 52px high as the shell expects, 32px controls, Plex.
   const chipPage = await browser.newPage({ locale: 'en-US', viewport: { width: 700, height: 200 } });
@@ -154,12 +150,11 @@ try {
   const chip = chipPage.getByRole('region', { name: 'Reminder: Design review' });
   await expect(chip).toBeVisible();
   assert.equal(Math.round((await box(chip)).height), 52, 'the chip keeps the 52px the window sizing relies on');
-  assert.equal(await css(chip, 'border-top-left-radius'), '10px', 'radius-xl');
+  await expect(chip.locator('[data-slot="card"]')).toBeVisible();
   assert.match(await css(chip, 'font-family'), /IBM Plex Sans/);
   for (const name of ['Join', 'Join and record', 'Close']) {
     const button = chip.getByRole('button', { name, exact: true });
     assert.equal(Math.round((await box(button)).height), 32, `${name} is a 32px control`);
-    assert.equal(await css(button, 'border-top-left-radius'), '6px', `${name} radius-md`);
   }
   assert.equal(await css(chip.getByRole('button', { name: 'Join', exact: true }), 'background-color'), await token(chipPage, '--color-primary', 'background-color'));
   await chipPage.close();

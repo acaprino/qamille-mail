@@ -285,33 +285,6 @@ section.calendar-page .all-day-chip.editing {
   color: var(--color-primary-foreground);
 }
 
-/* View switch */
-section.calendar-page .view-switch {
-  box-sizing: border-box;
-  display: inline-flex;
-  height: var(--control-md);
-  padding: 2px;
-  border-radius: var(--radius-md);
-  background: var(--label-bg);
-}
-section.calendar-page .view-switch button {
-  padding: 0 12px;
-  border: 1px solid transparent;
-  border-radius: calc(var(--radius-md) - 2px);
-  font-size: var(--text-xs);
-  font-weight: 500;
-  color: var(--color-ink-mute);
-}
-section.calendar-page .view-switch button:hover {
-  color: var(--color-ink);
-}
-section.calendar-page .view-switch button.active {
-  background: var(--color-raised);
-  border-color: var(--color-line);
-  color: var(--color-ink);
-  font-weight: 600;
-}
-
 /* Current time */
 section.calendar-page .now-line {
   position: absolute;

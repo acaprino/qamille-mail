@@ -189,7 +189,7 @@ try {
 
   // ---- SearchBar: no native select, checkbox or date input; Select and DateField instead ----
   page = await open();
-  const search = page.getByRole('textbox', { name: 'Search mail', exact: true });
+  const search = page.getByRole('searchbox', { name: 'Search mail', exact: true });
   await search.fill('Dinner');
   await search.press('Enter');
   await expect(page.locator('.search-progress')).toBeHidden();
@@ -272,7 +272,7 @@ try {
   // ---- Italian labels in the calendar (R14) ----
   await page.context().close();
   page = await open({ locale: 'it-IT' });
-  const cerca = page.getByRole('textbox', { name: 'Cerca email', exact: true });
+  const cerca = page.getByRole('searchbox', { name: 'Cerca email', exact: true });
   await cerca.fill('Dinner');
   await cerca.press('Enter');
   await cerca.click();

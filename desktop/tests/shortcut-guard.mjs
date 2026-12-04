@@ -168,7 +168,7 @@ test('App keyboard(): arrows only from the page, the list or the reader; AltGr i
       await page.locator('.reader .reader-toolbar').waitFor();
       return selected();
     };
-    const search = page.getByRole('textbox', { name: 'Search mail', exact: true });
+    const search = page.getByRole('searchbox', { name: 'Search mail', exact: true });
 
     // The controls that show a shortcut say so to assistive technology.
     assert.equal(await search.getAttribute('aria-keyshortcuts'), 'Control+K');

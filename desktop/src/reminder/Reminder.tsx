@@ -1,5 +1,8 @@
 import { useEffect } from 'react';
 import { listen } from '@tauri-apps/api/event';
+import Button from '../ui/Button';
+import Icon from '../ui/Icon';
+import { Card, Cluster, Dot, Text } from '../ui/Layout';
 import { call, errorText } from '../lib/api';
 import { setLanguageLocale, tr, useLanguage } from '../lib/i18n';
 import { appearancePreference, resolvedAppearance, systemPrefersDark, type Appearance } from '../lib/appearance';
@@ -146,7 +149,7 @@ export default function Reminder() {
 
   return (
     <>
-      <p className="announce" role="alert">
+      <p className="sr-only" role="alert">
         {s.announcement}
       </p>
       {s.view.chips.map((chip) => (
@@ -156,55 +159,46 @@ export default function Reminder() {
           data-chip={chip.key}
           aria-label={tr(`Promemoria: ${name(chip)}`, `Reminder: ${name(chip)}`)}
         >
-          <span className="live" aria-hidden="true"></span>
+          <Card pad="xs">
+          <div className="chip-content">
+          <Dot tone="accent" />
           <div className="text">
-            <strong className="title" title={name(chip)}>
-              {name(chip)}
-            </strong>
-            <span className="time">
+            <Text variant="strong" truncate>{name(chip)}</Text>
+            <Text variant="note" truncate>
               {clock(chip.start)}–{clock(chip.end)} · {when(chip.relative)}
-            </span>
+            </Text>
           </div>
           {s.errors[chip.key] ? (
             <p className="error" role="alert">
               {s.errors[chip.key]}
             </p>
           ) : (
-            <div className="actions">
-              <button className="join" disabled={s.busy === chip.key} onClick={() => join(chip, false)}>
+            <Cluster wrap={false} gap="xs">
+              <Button variant="primary" disabled={s.busy === chip.key} onClick={() => join(chip, false)}>
                 {tr('Entra', 'Join')}
-              </button>
-              <button
-                className="record"
+              </Button>
+              <Button
+                variant="secondary"
                 disabled={s.busy === chip.key || s.view.recording}
                 title={s.view.recording ? tr('Registrazione già in corso', 'A recording is already in progress') : undefined}
                 onClick={() => join(chip, true)}
               >
-                <span className="dot" aria-hidden="true"></span>
+                <Icon name="mic" size={16} />
                 {tr('Entra e registra', 'Join and record')}
-              </button>
-              <button
-                className="close"
+              </Button>
+              <Button
+                variant="icon"
                 aria-label={tr('Chiudi', 'Close')}
                 title={tr('Chiudi', 'Close')}
                 disabled={s.busy === chip.key}
                 onClick={() => close(chip, true)}
               >
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  aria-hidden="true"
-                >
-                  <path d="m6 6 12 12M6 18 18 6" />
-                </svg>
-              </button>
-            </div>
+                <Icon name="close" size={16} />
+              </Button>
+            </Cluster>
           )}
+          </div>
+          </Card>
         </section>
       ))}
     </>

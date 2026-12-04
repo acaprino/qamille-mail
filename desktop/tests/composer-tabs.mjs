@@ -130,10 +130,11 @@ try {
     await expect(stops).toHaveCount(1);
     await body().focus();
   });
-  await step('Collapsed tabs survive navigation and reopen without losing edits', async () => {
-    await panel.getByRole('button', { name: 'Minimize draft' }).click();
+  await step('Clicking the active tab hides the popup and preserves the draft', async () => {
+    await tab(titleB).click();
     await expect(panel).toHaveCount(0);
     await expect(tabs.getByRole('tab')).toHaveCount(2);
+    await expect(page.locator('.composer-tab-join')).toHaveCount(0);
     await page.getByRole('button', { name: 'Calendar', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Calendar', exact: true })).toBeVisible();
     await activate(titleB);

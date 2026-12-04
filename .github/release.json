@@ -41,7 +41,7 @@
     "pwsh -NoProfile -File .github/scripts/webview2.ps1",
     "cd desktop && npm run test:startup:native"
   ],
-  "cargo": ["desktop/src-tauri -> app/target"],
+  "cargo": ["desktop/src-tauri -> ../../app/target"],
   "imageBuild": [
     "docker build --platform linux/amd64 --file server/Dockerfile --build-arg QAMILLE_VERSION=$VERSION --build-arg QAMILLE_SOURCE=https://github.com/acaprino/qamille-mail --tag qamille-server ."
   ],

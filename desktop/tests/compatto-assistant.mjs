@@ -240,7 +240,10 @@ try {
     assert.equal(await css(dialog, 'width'), '420px');
     // A window is a padded surface: Sigrid works its corner out from the content's (`--radius-md` plus its 1.5rem of padding), never over twice `--radius-lg`.
     assert.equal(await css(dialog, 'border-radius'), await resolvedExpression(page, 'border-radius', 'min(calc(var(--radius-md) + 1.5rem), calc(var(--radius-lg) * 2))'));
-    assert.equal(await css(dialog.getByRole('heading'), 'font-size'), await resolved(page, 'font-size', '--text-xl'));
+    const headings = await dialog.getByRole('heading').evaluateAll((nodes) =>
+      nodes.map((n) => `${n.tagName}#${n.id}.${n.className} ${getComputedStyle(n).fontSize} ${getComputedStyle(n).fontWeight} "${n.textContent.trim().slice(0, 30)}"`),
+    );
+    assert.equal(await css(dialog.getByRole('heading'), 'font-size'), await resolved(page, 'font-size', '--text-xl'), `DIAG headings: ${JSON.stringify(headings)}`);
     for (const name of ['Cancel sign-in', 'Hide']) assert.equal((await size(dialog.getByRole('button', { name, exact: true }))).height, 32);
     await dialog.getByRole('button', { name: 'Hide', exact: true }).click();
     assert.deepEqual(await page.evaluate(() => window.calls), ['hide']);

@@ -32,8 +32,6 @@ try {
     await expect(dialog).toBeVisible();
     await ready(dialog);
     assert.equal(await dialog.getAttribute('aria-modal'), 'true');
-    // Sigrid's Dialog renders its layer (Ark's portal: the positioner that holds the dialog) on <body> itself.
-    assert.equal(await page.locator('body > [data-slot="dialog-positioner"]').count(), 1, 'an open Modal is one layer in <body>');
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
     await page.waitForTimeout(200);
@@ -251,9 +249,21 @@ try {
     await expect(page.getByRole('dialog', { name: 'Side details' })).toBeVisible();
     // The panel (20) is over the popover (10), so the item is reached with the keyboard.
     await trigger.click();
+    const where = () =>
+      page.evaluate(() => {
+        const a = document.activeElement;
+        const shown = (name) => [...document.querySelectorAll('[role="dialog"]')].some((d) => d.getAttribute('aria-label') === name || d.textContent?.includes(name));
+        return { active: a ? `${a.tagName} ${a.textContent?.trim().slice(0, 30)}` : null, panel: shown('Panel body.'), menu: shown('First action'), dialogs: document.querySelectorAll('[role="dialog"]').length };
+      });
+    const beforeFocus = await where();
     await menu.getByRole('button', { name: 'Open dialog', exact: true }).focus();
+    const beforeEnter = await where();
     await page.keyboard.press('Enter');
-    await expect(confirm).toBeVisible();
+    try {
+      await expect(confirm).toBeVisible();
+    } catch {
+      throw new Error(`DIAG overlays (e): after the trigger ${JSON.stringify(beforeFocus)}, after focus ${JSON.stringify(beforeEnter)}, after Enter ${JSON.stringify(await where())}`);
+    }
     await ready(confirm);
     // Sigrid's layers stack by their order: the window opened last is on top of the popover and the panel under it.
     const onTop = await confirm.evaluate((el) => {

@@ -1,8 +1,9 @@
-// Every browser test of the preview in one command, one at a time, against one Vite server of its
-// own on a free port. Tests that start their own server keep doing so. Synthetic data only.
+// The tests of tests/, against one Vite server of the preview on a free port. Synthetic data only.
 //
-//   npm run test:browser                run them all
-//   npm run test:browser -- smoke undo  run those
+//   npm run test:browser                    every browser test, one at a time
+//   npm run test:browser -- --group mail    the browser tests of one group (CI runs the groups side by side)
+//   npm run test:browser -- smoke undo      those
+//   npm run test:unit                       the tests that drive no browser, without Vite
 //
 // The *-native tests need the built app and are not part of this: see their own npm scripts.
 import { spawn, spawnSync } from 'node:child_process';
@@ -13,34 +14,72 @@ import path from 'node:path';
 const desktop = path.resolve(import.meta.dirname, '..');
 const tests = path.join(desktop, 'tests');
 
-// These are written for node --test (activity also drives the preview); the rest are plain scripts.
+// The browser tests, by the part of Qamille a person uses: each one a flow of the app on the preview.
+const GROUPS = {
+  mail: [
+    'attachment-panel', 'attachment-preview', 'done-latency', 'mail-export', 'mail-html', 'mail-opening', 'recipients',
+    'refresh-coalesce', 'schedule-menus', 'shortcut-guard', 'smoke', 'thread-rows', 'undo',
+  ],
+  compose: [
+    'attachment-import-leases', 'calendar-flow', 'composer-tabs', 'contacts', 'mail-drag-attach', 'meetings', 'remote-search',
+    'search',
+  ],
+  settings: [
+    'account-storage', 'assistant-server-ui', 'compute-settings', 'google-sign-in', 'mailbox-sync-ui', 'mcp-settings',
+    'onboarding-professional', 'password-reset', 'server-connect', 'signup-professional', 'subscription-professional',
+    'vault-key',
+  ],
+};
+// These are written for node --test; the rest are plain scripts.
 const NODE_TEST = new Set([
   'activity', 'assistant-server', 'backend-text', 'calendar-gate', 'close-guards', 'calendar-series', 'conversation-rows', 'events', 'github-release',
-  'meetings-follow', 'meetings-highlight', 'meetings-preview', 'meetings-view', 'people', 'preview-search', 'regional', 'reply-all', 'shortcut-guard', 'thread-tree',
+  'meetings-follow', 'meetings-highlight', 'meetings-view', 'people', 'preview-search', 'regional', 'reply-all', 'shortcut-guard', 'thread-tree',
   'sigrid-sync', 'sigrid-wiring', 'sigrid-words', 'theme-css', 'undo-notices', 'undo-close', 'mailto', 'row-menu', 'notification-open',
 ]);
-// Tools and checks that are not browser tests of the preview, or take arguments.
-// glance-scale also drives the built executable;
-// build-check and first-paint make a production build of their own (node tests/build-check.mjs, node tests/first-paint.mjs).
-// They are run by themselves, not here.
+// Tools, and checks run by a job of their own (.github/verify.json) or by themselves, or that take arguments.
+// glance-scale also drives the built executable; build-check and first-paint make a production build of their own;
+// native-feel runs in the native job, only-sigrid and the checks of test:ui in the desktop job.
 const OTHERS = new Set([
   'capture', 'style-tokens', 'ui-usage', 'visual-snapshot', 'visual-compare', 'release-theme-probe',
-  'glance-scale', 'tokens-compatto', 'contrast', 'build-check', 'first-paint',
+  'glance-scale', 'tokens-compatto', 'contrast', 'build-check', 'first-paint', 'native-feel', 'only-sigrid',
 ]);
 
-const all = fs
+const files = fs
   .readdirSync(tests)
   .filter((name) => name.endsWith('.mjs') && !name.startsWith('_tmp_'))
   .map((name) => name.slice(0, -'.mjs'.length))
   .filter((name) => !name.endsWith('-native') && !OTHERS.has(name))
   .sort();
-const wanted = process.argv.slice(2);
-const unknown = wanted.filter((name) => !all.includes(name));
-if (unknown.length) {
-  console.error(`Unknown test: ${unknown.join(', ')}\nAvailable: ${all.join(', ')}`);
+const browser = Object.values(GROUPS).flat();
+const missing = browser.filter((name) => !files.includes(name));
+if (missing.length) {
+  console.error(`A group names a test that is not in tests/: ${missing.join(', ')}`);
   process.exit(2);
 }
-const names = wanted.length ? wanted : all;
+// Every other test drives no browser: a new browser test goes into a group, or it fails here without its preview.
+const unit = files.filter((name) => !browser.includes(name));
+
+const args = process.argv.slice(2);
+let names;
+if (args[0] === '--unit') {
+  names = unit;
+} else if (args[0] === '--group') {
+  names = GROUPS[args[1]];
+  if (!names) {
+    console.error(`Unknown group: ${args[1]}\nGroups: ${Object.keys(GROUPS).join(', ')}`);
+    process.exit(2);
+  }
+} else if (args.length) {
+  const unknown = args.filter((name) => !files.includes(name));
+  if (unknown.length) {
+    console.error(`Unknown test: ${unknown.join(', ')}\nAvailable: ${files.join(', ')}`);
+    process.exit(2);
+  }
+  names = args;
+} else {
+  names = browser.toSorted();
+}
+const needsPreview = names.some((name) => browser.includes(name));
 
 const freePort = () =>
   new Promise((resolve, reject) => {
@@ -52,20 +91,23 @@ const freePort = () =>
     });
   });
 
-const port = await freePort();
+const port = needsPreview ? await freePort() : 0;
 const url = `http://127.0.0.1:${port}`;
-const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], {
-  cwd: desktop,
-  windowsHide: true,
-  stdio: 'pipe',
-});
+// The unit tests need no preview: no server, and no QAMILLE_PREVIEW_URL.
+const server = needsPreview
+  ? spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], {
+      cwd: desktop,
+      windowsHide: true,
+      stdio: 'pipe',
+    })
+  : null;
 let serverOutput = '';
-server.stdout.on('data', (data) => (serverOutput += data));
-server.stderr.on('data', (data) => (serverOutput += data));
+server?.stdout.on('data', (data) => (serverOutput += data));
+server?.stderr.on('data', (data) => (serverOutput += data));
 
 const failures = [];
 try {
-  for (let attempt = 0; ; attempt++) {
+  for (let attempt = 0; server; attempt++) {
     if (server.exitCode !== null) throw new Error(`Vite stopped: ${serverOutput}`);
     try {
       if ((await fetch(url)).ok) break;
@@ -83,7 +125,7 @@ try {
       encoding: 'utf8',
       timeout: 300_000,
       maxBuffer: 64 * 1024 * 1024,
-      env: { ...process.env, QAMILLE_PREVIEW_URL: url },
+      env: server ? { ...process.env, QAMILLE_PREVIEW_URL: url } : process.env,
     });
     const text = `${run.stdout ?? ''}${run.stderr ?? ''}`;
     const seconds = Math.round((Date.now() - started) / 1000);
@@ -104,7 +146,7 @@ try {
     }
   }
 } finally {
-  server.kill();
+  server?.kill();
 }
 console.log(`\n${names.length - failures.length}/${names.length} passed${failures.length ? `; failed: ${failures.join(', ')}` : ''}`);
 process.exit(failures.length ? 1 : 0);

@@ -24,23 +24,39 @@
       ]
     },
     "desktop": {
+      "env": { "QAMILLE_SHOTS_DIR": "screens" },
       "prepare": ["cd desktop && npm ci", "cd desktop && npm run artcraft:sync", "cd desktop && npm run sigrid:sync"],
       "checks": [
         "cd desktop && npm run check",
         "cd desktop && node --test tests/only-sigrid.mjs",
-        "cd desktop && npm run test:ui"
-      ]
+        "cd desktop && npm run test:ui",
+        "cd desktop && npm run test:unit"
+      ],
+      "artifact": { "name": "compatto-css", "path": "desktop/screens" }
     },
     "sigrid-check": {
       "runner": "ubuntu-latest",
       "prepare": ["cd desktop && npm ci", "cd desktop && npm run sigrid:sync"],
       "checks": ["cd desktop && node vendor/sigrid/bin/sigrid-check.mjs src"]
     },
-    "browser": {
+    "browser-mail": {
       "env": { "QAMILLE_SHOTS_DIR": "screens" },
       "prepare": ["cd desktop && npm ci", "cd desktop && npm run artcraft:sync", "cd desktop && npm run sigrid:sync"],
-      "checks": ["cd desktop && npm run test:browser"],
-      "artifact": { "name": "screens", "path": "desktop/screens" }
+      "checks": ["cd desktop && npm run test:browser -- --group mail"],
+      "artifact": { "name": "screens-mail", "path": "desktop/screens" }
+    },
+    "browser-compose": {
+      "env": { "QAMILLE_SHOTS_DIR": "screens" },
+      "prepare": ["cd desktop && npm ci", "cd desktop && npm run artcraft:sync", "cd desktop && npm run sigrid:sync"],
+      "checks": ["cd desktop && npm run test:browser -- --group compose"],
+      "artifact": { "name": "screens-compose", "path": "desktop/screens" }
+    },
+    "browser-settings": {
+      "runner": "ubuntu-latest",
+      "env": { "QAMILLE_SHOTS_DIR": "screens" },
+      "prepare": ["cd desktop && npm ci", "cd desktop && npm run artcraft:sync", "cd desktop && npm run sigrid:sync"],
+      "checks": ["cd desktop && npm run test:browser -- --group settings"],
+      "artifact": { "name": "screens-settings", "path": "desktop/screens" }
     },
     "native": {
       "runner": "windows-2022",

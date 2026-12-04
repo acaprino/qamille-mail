@@ -152,11 +152,11 @@ try {
     await expect(undos).toHaveCount(2);
     await expect(row(subjects.a)).toHaveCount(0);
     await expect(row(subjects.b)).toHaveCount(0);
-    await expect(row(subjects.c)).toHaveClass(/selected/);
+    await expect(row(subjects.c)).toHaveClass(/(^|\s)selected(\s|$)/);
     // The first action's follow-up ends later: it must not reopen or skip anything.
     await page.waitForTimeout(2000);
     await expect(heading(subjects.c)).toBeVisible();
-    await expect(row(subjects.d)).not.toHaveClass(/selected/);
+    await expect(row(subjects.d)).not.toHaveClass(/(^|\s)selected(\s|$)/);
     assert.equal(count(await calls(), 'queue_mail_action') - before, 2);
   });
   await step('Done twice at the end of the list does not step back onto a message just sent away', async () => {
@@ -312,7 +312,7 @@ try {
     await tp.getByRole('button', { name: /^New message/ }).waitFor();
     await expect(tThread).toHaveCount(1);
     await tThread.locator('[data-slot=item-row-button]').click();
-    await expect(tThread).toHaveClass(/selected/);
+    await expect(tThread).toHaveClass(/(^|\s)selected(\s|$)/);
     await expect(tReaderPin).toBeEnabled();
   };
   await step('A conversation is locked as a whole until all its messages are accepted', async () => {

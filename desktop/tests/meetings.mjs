@@ -918,7 +918,7 @@ try {
     // The link goes to Settings, on the Meetings section.
     await state.getByRole('button', { name: 'Apri Impostazioni › Riunioni' }).click();
     await expect(page.locator('section.settings-page')).toBeVisible();
-    await expect(page.locator('.settings-page button.active')).toHaveText('Riunioni');
+    await expect(page.locator('.settings-page [aria-current="page"]')).toHaveText('Riunioni');
 
     // Back with the engine installed: the same button starts the transcription.
     await previewApi('meeting_preview_readiness', { transcription_blocker: null });
@@ -978,7 +978,7 @@ try {
     await expect(waiting.locator('.item-tag')).toHaveText('Da trascrivere');
     await waiting.getByRole('button', { name: /^Apri Impostazioni › Riunioni/ }).click();
     await expect(page.locator('section.settings-page')).toBeVisible();
-    await expect(page.locator('.settings-page button.active')).toHaveText('Riunioni');
+    await expect(page.locator('.settings-page [aria-current="page"]')).toHaveText('Riunioni');
     // Back with the engine installed: the page asks the engine again, the row is the usual one.
     await previewApi('meeting_preview_readiness', { transcription_blocker: null });
     await workspaceNav().getByRole('button', { name: 'Meeting', exact: true }).click();

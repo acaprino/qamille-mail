@@ -140,7 +140,7 @@ try {
   await toggle.click();
   await expect(replies).toHaveCount(4);
   assert.deepEqual(await replies.evaluateAll((nodes) => nodes.map((n) => Number(n.dataset.replyId))), [IDS.root, IDS.a, IDS.sent, IDS.many]);
-  // Compatto has no avatars (compatto-list.mjs): the sender's name is the edge, the same as the row's.
+  // Compatto has no avatars: the sender's name is the edge, the same as the row's.
   assert.equal(await replies.locator('.reply-avatar').count(), 0, 'no avatar on a reply');
   const lefts = await replies.locator('.reply-head strong').evaluateAll((nodes) => nodes.map((n) => Math.round(n.getBoundingClientRect().left)));
   const mainLeft = Math.round((await row.locator('.mail-sender-name').boundingBox()).x);

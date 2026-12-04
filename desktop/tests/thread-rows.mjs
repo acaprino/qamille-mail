@@ -136,9 +136,9 @@ try {
   await reply(page, IDS.many).locator('.reply-open').click();
   await expect(page.locator('.message-body').first()).toContainText('Adding the rest of the team');
   await expect(page.locator('.message-sender strong')).toHaveText('Maria Rossi');
-  await expect(reply(page, IDS.many)).toHaveClass(/selected/);
+  await expect(reply(page, IDS.many)).toHaveClass(/(^|\s)selected(\s|$)/);
   await expect(reply(page, IDS.many)).not.toHaveClass(/unread/);
-  await expect(row(page)).not.toHaveClass(/selected/);
+  await expect(row(page)).not.toHaveClass(/(^|\s)selected(\s|$)/);
   await expect(row(page).locator('.unread-dot, [data-slot=item-row-button] .unread-dot')).toHaveCount(0);
   assert.equal(await replies(page).locator('.unread-dot').count(), 0, 'nothing unread is left in the conversation');
   await toggle(page).click();
@@ -148,7 +148,7 @@ try {
   await expect(replies(page)).toHaveCount(4);
   await row(page).locator('[data-slot=item-row-button]').click();
   await expect(page.locator('.message-body').first()).toContainText('I will send the schedule on Monday');
-  await expect(row(page)).toHaveClass(/selected/);
+  await expect(row(page)).toHaveClass(/(^|\s)selected(\s|$)/);
   await expect(replies(page).locator(':scope.selected')).toHaveCount(0);
   console.log('PASS Opening a reply reads it, and the main row takes the reader back');
 
@@ -168,13 +168,13 @@ try {
   // ---- arrow keys ----
   await row(page).locator('[data-slot=item-row-button]').focus();
   await page.keyboard.press('ArrowDown');
-  await expect(reply(page, IDS.root)).toHaveClass(/selected/);
+  await expect(reply(page, IDS.root)).toHaveClass(/(^|\s)selected(\s|$)/);
   await expect(page.locator('.message-body').first()).toContainText('We need to decide who owns the launch plan');
   await expect(reply(page, IDS.root).locator('.reply-open')).toBeFocused();
   await page.keyboard.press('ArrowDown');
-  await expect(reply(page, IDS.a)).toHaveClass(/selected/);
+  await expect(reply(page, IDS.a)).toHaveClass(/(^|\s)selected(\s|$)/);
   await page.keyboard.press('ArrowUp');
-  await expect(reply(page, IDS.root)).toHaveClass(/selected/);
+  await expect(reply(page, IDS.root)).toHaveClass(/(^|\s)selected(\s|$)/);
   await row(page).locator('[data-slot=item-row-button]').click();
   await row(page).locator('[data-slot=item-row-button]').focus();
   await page.keyboard.press('ArrowLeft');
@@ -321,7 +321,7 @@ try {
   await page.keyboard.press('e');
   await expect(messageBody()).toContainText('Adding the rest of the team', { timeout: 5000 });
   await expect(page.locator('.message-title')).toHaveText(SUBJECT);
-  await expect(reply(page, IDS.many)).toHaveClass(/selected/);
+  await expect(reply(page, IDS.many)).toHaveClass(/(^|\s)selected(\s|$)/);
   await expect(page.locator('.reader-empty')).toHaveCount(0);
   // B is the last line of the conversation: the next one down the list is the next row.
   await reply(page, IDS.many).locator('.reply-open').focus();

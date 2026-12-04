@@ -507,7 +507,8 @@ try {
       window.dispatchEvent(
         new CustomEvent('app-event', { detail: { kind: 'email-changed', account_id: 1, ids: [id] } }),
       );
-      document.querySelector('button[aria-label="Threads"]').click();
+      // The toggle's item is named by its hidden word, the same name getByRole reads.
+      [...document.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Threads').click();
     }, target);
     await expect(page.getByRole('button', { name: 'Threads', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await quiet();

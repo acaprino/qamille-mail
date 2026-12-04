@@ -31,14 +31,14 @@ test('the tone is «as designed» and the density is Sigrid’s compact under th
 test('compatto.css is what scripts/theme-css.mjs writes now', () => {
   const committed = readFileSync(OUTPUT, 'utf8');
   const fresh = compattoCss(sigrid, parameters, look);
-  // When it is out of date the file the script writes now is left in QAMILLE_SHOTS_DIR (CI's «screens» artifact), so it
+  // When it is out of date the file the script writes now is left in QAMILLE_SHOTS_DIR (the «compatto-css» artifact of CI's desktop job), so it
   // is taken from the run and committed: the check stays red until then, and nothing is generated on the owner's computer.
   const shots = process.env.QAMILLE_SHOTS_DIR;
   if (committed !== fresh && shots) {
     mkdirSync(shots, { recursive: true });
     writeFileSync(path.join(shots, 'compatto.css'), fresh);
   }
-  assert.equal(committed, fresh, 'compatto.css is out of date: take compatto.css from the «screens» artifact (or run `npm run theme:css`) and read the diff');
+  assert.equal(committed, fresh, 'compatto.css is out of date: take compatto.css from the «compatto-css» artifact (or run `npm run theme:css`) and read the diff');
 });
 
 test('compatto.css writes the colours for both schemes, the density and the corners, the same in both', () => {

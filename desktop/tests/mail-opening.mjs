@@ -54,7 +54,7 @@ try {
   const ids = await page.evaluate(async () => (await (await import('/src/lib/api.ts')).call('list_mail', { query: { folder: 'Inbox', search: '', offset: 0, limit: 60, threads: true } })).items.map(item => item.id));
   assert.ok(ids.length >= 4);
   const idAt = async index => {
-    const text = await rows.nth(index).locator('.mail-subject').innerText();
+    const text = await rows.nth(index).locator('.mail-subject-text').innerText();
     return page.evaluate(async subject => (await (await import('/src/lib/api.ts')).call('list_mail', { query: { folder: 'Inbox', search: '', offset: 0, limit: 60, threads: true } })).items.find(item => item.subject === subject.trim()).id, text);
   };
   // Two rows that are not the message open at the start (the first one that asks to be read, which need not be row 0):
@@ -69,7 +69,7 @@ try {
   console.log('PASS Visible messages prefetch automatically; hovered message takes priority');
   await page.evaluate(() => { window.delayMail = true; });
   await rows.nth(one).locator('[data-slot=item-row-button]').click();
-  await expect(rows.nth(one)).toHaveClass(/selected/, { timeout: 1000 });
+  await expect(rows.nth(one)).toHaveClass(/(^|\s)selected(\s|$)/, { timeout: 1000 });
   const reader = page.getByRole('region', { name: 'Reading pane' });
   await expect(reader).toHaveAttribute('aria-busy', 'true');
   // A message is already open: it stays on screen, with a discreet mark instead of a blank page.
@@ -225,11 +225,11 @@ try {
   await row(subjects.b).locator('[data-slot=item-row-button]').click();
   await row(subjects.c).locator('[data-slot=item-row-button]').click();
   await expect(heading(subjects.c)).toBeVisible({ timeout: 1000 });
-  await expect(row(subjects.c)).toHaveClass(/selected/);
+  await expect(row(subjects.c)).toHaveClass(/(^|\s)selected(\s|$)/);
   await page.waitForTimeout(1800);
   await expect(heading(subjects.c)).toBeVisible();
   await expect(heading(subjects.b)).toHaveCount(0);
-  await expect(row(subjects.b)).not.toHaveClass(/selected/);
+  await expect(row(subjects.b)).not.toHaveClass(/(^|\s)selected(\s|$)/);
   // The older message was never read: it is unread again, and only the newer one was marked.
   await expect(row(subjects.b)).toHaveClass(/unread/);
   await expect(row(subjects.c)).not.toHaveClass(/unread/);
@@ -287,7 +287,7 @@ try {
   await ready();
   const scanOrder = await page.locator('.mail-row').evaluateAll((nodes) =>
     nodes.map((node) => ({
-      subject: node.querySelector('.mail-subject')?.textContent?.trim(),
+      subject: node.querySelector('.mail-subject-text')?.textContent?.trim(),
       unread: node.classList.contains('unread'),
       selected: node.classList.contains('selected'),
     })),
@@ -307,7 +307,7 @@ try {
     samples.push({
       counter: await inboxCount(),
       unread: await page.locator('.mail-row.unread').evaluateAll((nodes) =>
-        nodes.map((node) => node.querySelector('.mail-subject')?.textContent?.trim()),
+        nodes.map((node) => node.querySelector('.mail-subject-text')?.textContent?.trim()),
       ),
     });
   for (let i = 0; i < 3; i++) {
@@ -365,7 +365,7 @@ try {
   await expect(tThread).toHaveCount(1);
   await tThread.locator('.thread-toggle').click();
   await tThread.locator('[data-slot=item-row-button]').click();
-  await expect(tThread).toHaveClass(/selected/);
+  await expect(tThread).toHaveClass(/(^|\s)selected(\s|$)/);
   await expect(tp.locator('.reply-row')).toHaveCount(1);
   // Opening the row shows the newer, read message: the older one keeps the conversation unread.
   await expect(tThread).toHaveClass(/unread/);

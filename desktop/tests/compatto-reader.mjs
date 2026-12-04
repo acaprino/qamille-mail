@@ -130,7 +130,7 @@ try {
   // Recipients are chips (RecipientsInput): read the whole entry from each chip's title.
   const chipsOf = (label) =>
     page
-      .locator('.field-row')
+      .locator('[data-slot="field-row"]')
       .filter({ has: page.getByRole('combobox', { name: label, exact: true }) })
       .locator('[data-scope="tags-input"][data-part="item-preview"]');
   await expect(page.getByRole('combobox', { name: 'To', exact: true })).toBeVisible();

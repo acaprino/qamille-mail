@@ -439,7 +439,7 @@ try {
   const toField = page.getByRole('combobox', { name: 'To', exact: true });
   await expect(toField).toBeVisible();
   const toChips = await page
-    .locator('.field-row')
+    .locator('[data-slot="field-row"]')
     .filter({ has: toField })
     .locator('[data-scope="tags-input"][data-part="item-preview"]')
     .evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-value')));

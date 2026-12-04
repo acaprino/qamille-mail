@@ -13,6 +13,7 @@ import Select from '../ui/Select';
 import Checkbox from '../ui/Checkbox';
 import DateField from '../ui/DateField';
 import Icon from '../ui/Icon';
+import { COLORS } from '../ui/colors';
 import { call, desktop, errorText } from '../lib/api';
 import {
   calendarArgs,
@@ -60,7 +61,9 @@ type AccountState = 'loading' | 'ready' | 'connecting' | 'consent' | 'signin' | 
 type View = 'day' | 'week' | 'month';
 type Drag = { day: string; anchor: number; from: number; until: number; moved: boolean };
 
-const PALETTE = ['#416adb', '#d9534f', '#2f9e6e', '#b7791f', '#8e5bd1', '#0e8fa8', '#d6568f', '#6b7280'];
+// The eight colours a calendar can be given, from Sigrid's palette of the colours the user's things take (an 8px dot,
+// R10): blue, red, emerald, orange, orchid, turquoise, pink and slate, in the order the saved indices already name.
+const PALETTE = [10, 0, 7, 2, 14, 9, 16, 11].map((index) => COLORS[index]);
 const HOUR_HEIGHT = 44;
 const DAY_MINUTES = 24 * 60;
 const DAY_MS = 86_400_000;
@@ -1483,10 +1486,7 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
             </div>
             <footer className="sheet-foot">
               {s.sheetError && (
-                <p className="sheet-error" role="alert">
-                  <Icon name="info" size={15} />
-                  {s.sheetError}
-                </p>
+                <Note tone="error" title={s.sheetError} />
               )}
               {isRecurring && !readOnly && (
                 <div className="scope">

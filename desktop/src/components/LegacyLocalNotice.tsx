@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Button from '../ui/Button';
 import Modal, { ModalFooter } from '../ui/Modal';
+import Note from '../ui/Note';
 import { call, errorText } from '../lib/api';
 import { tr } from '../lib/i18n';
 import { SERVER_GUIDE_URL } from '../lib/types';
@@ -48,27 +49,31 @@ export default function LegacyLocalNotice({ onerror }: { onerror: (message: stri
   const guide = status.guide_url || SERVER_GUIDE_URL;
   return (
     <>
+      {/* A polite status, as it was: it appears once, after the app asks whether to show it. */}
       <div className="legacy-local-notice" role="status">
-        <strong>{tr('Il calcolo sul tuo PC è cambiato', 'The compute on your PC has changed')}</strong>
-        <p>
+        <Note
+          title={tr('Il calcolo sul tuo PC è cambiato', 'The compute on your PC has changed')}
+          actions={
+            <>
+              <Button variant="secondary" onClick={() => void call('open_link', { url: guide }).catch((e) => onerror(errorText(e)))}>
+                {tr('Apri la guida', 'Open the guide')}
+              </Button>
+              {status.models_bytes > 0 && (
+                <Button variant="secondary" disabled={busy} onClick={() => setConfirming(true)}>
+                  {tr(`Libera spazio (${gigabytes(status.models_bytes)})`, `Free space (${gigabytes(status.models_bytes)})`)}
+                </Button>
+              )}
+              <Button variant="primary" disabled={busy} onClick={() => void run(() => call('legacy_local_dismiss'))}>
+                {tr('Ho capito', 'I understand')}
+              </Button>
+            </>
+          }
+        >
           {tr(
             'Ricerca per significato e trascrizione ora richiedono un server. Puoi avviarlo sul tuo PC con Docker.',
             'Semantic search and transcription now require a server. You can start it on your PC with Docker.',
           )}
-        </p>
-        <div className="button-row">
-          <Button variant="secondary" onClick={() => void call('open_link', { url: guide }).catch((e) => onerror(errorText(e)))}>
-            {tr('Apri la guida', 'Open the guide')}
-          </Button>
-          {status.models_bytes > 0 && (
-            <Button variant="secondary" disabled={busy} onClick={() => setConfirming(true)}>
-              {tr(`Libera spazio (${gigabytes(status.models_bytes)})`, `Free space (${gigabytes(status.models_bytes)})`)}
-            </Button>
-          )}
-          <Button variant="primary" disabled={busy} onClick={() => void run(() => call('legacy_local_dismiss'))}>
-            {tr('Ho capito', 'I understand')}
-          </Button>
-        </div>
+        </Note>
       </div>
       {confirming && (
         <Modal size="sm" aria-labelledby="legacy-free-title" onClose={() => setConfirming(false)} initialFocus={() => keepModels.current}>

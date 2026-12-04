@@ -51,8 +51,8 @@ async function expectAttached(title) {
     panel.boundingBox(), tab(title).boundingBox(), page.locator('.composer-dock').boundingBox(),
   ]);
   assert.ok(anchor.x + anchor.width / 2 >= editor.x && anchor.x + anchor.width / 2 <= editor.x + editor.width);
-  if (anchor.x >= dock.x + 14 && anchor.x + editor.width <= dock.x + dock.width - 14) {
-    assert.ok(Math.abs(editor.x - anchor.x) < 1, 'the popup starts at its tab when there is room');
+  if (anchor.x - 4 >= dock.x + 14 && anchor.x - 4 + editor.width <= dock.x + dock.width - 14) {
+    assert.ok(Math.abs(editor.x - (anchor.x - 4)) < 1, 'the popup aligns with the outside edge of its tab');
   }
 }
 async function create(title, text) {

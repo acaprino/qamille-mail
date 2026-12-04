@@ -4,10 +4,11 @@ import Checkbox from '../ui/Checkbox';
 import ContentSplit from '../ui/ContentSplit';
 import Field, { Disclosure, FieldGroup, FieldRow, FormField, SettingRow } from '../ui/Field';
 import Icon from '../ui/Icon';
-import { Column, Heading } from '../ui/Layout';
+import { Column, Dot, Heading } from '../ui/Layout';
 import { NavItem, NavList } from '../ui/NavList';
 import Select, { SearchableSelect } from '../ui/Select';
 import Switch from '../ui/Switch';
+import { accountHex } from '../lib/account-color';
 import { call, desktop, errorText } from '../lib/api';
 import { needsReconsent, providerItems as serverProviderItems, reconsentText, type LlmStatus } from '../lib/assistant-server';
 import type { Appearance } from '../lib/appearance';
@@ -492,10 +493,7 @@ export default function Settings({
                 </p>
                 {workspace.accounts.map((account) => (
                   <div key={account.id} className="connected-account">
-                    <span
-                      className="account-color"
-                      style={{ background: `rgb(${account.color.join(',')})` }}
-                    />
+                    <Dot color={accountHex(account.color)} />
                     <div>
                       <strong>{account.name}</strong>
                       <p>{account.email}</p>

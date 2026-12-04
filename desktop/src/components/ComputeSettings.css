@@ -10,7 +10,7 @@
 }
 .server-devices {
   display: grid;
-  gap: 6px;
+  gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -20,7 +20,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 6px 10px;
+  padding: 8px 10px;
   border: 1px solid var(--color-line);
   border-radius: var(--radius-sm);
 }
@@ -56,13 +56,13 @@ button.danger:not(.primary) {
   border-radius: var(--radius-sm);
 }
 .compute-alert p {
-  margin: 0 0 6px;
+  margin: 0 0 8px;
 }
 .server-browser-sign-in {
   display: grid;
-  gap: 14px;
+  gap: 12px;
   justify-items: start;
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 /* «or» between Google and the password form: a rule on each side of the word. */
 .or-divider {
@@ -97,7 +97,7 @@ button.danger:not(.primary) {
 }
 .device-name-line,
 .sign-in-switch {
-  margin: 0 0 14px;
+  margin: 0 0 16px;
   color: var(--color-ink-mute);
   font-size: var(--text-xs);
 }
@@ -135,7 +135,7 @@ button.danger:not(.primary) {
   margin: 0;
 }
 .compute-test-mode {
-  padding: 6px 10px;
+  padding: 8px 10px;
   border: 1px solid var(--summary-border);
   border-radius: var(--radius-sm);
   background: var(--summary-bg);
@@ -143,11 +143,11 @@ button.danger:not(.primary) {
 }
 .compute-usage {
   display: grid;
-  gap: 6px;
+  gap: 8px;
 }
 .compute-usage ul {
   display: grid;
-  gap: 6px;
+  gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -171,7 +171,7 @@ button.danger:not(.primary) {
 }
 .compute-plans {
   display: grid;
-  gap: 6px;
+  gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -200,5 +200,5 @@ button.danger:not(.primary) {
 }
 .mailbox-sync-row {
   display: grid;
-  gap: 6px;
+  gap: 8px;
 }

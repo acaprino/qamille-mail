@@ -1,6 +1,6 @@
 /* The Professional sign-in screen: one card in the middle of the window, the same width at every step (the
-   choice, the consent, the form), so nothing jumps sideways. The fixed window bar is 48px: the same padding at
-   the foot keeps the card in the middle of the whole window. */
+   choice, the consent, the form), so nothing jumps sideways. Above it is the window bar (--titlebar-height):
+   the same padding at the foot keeps the card in the middle of the whole window. */
 .onboarding {
   display: flex;
   flex-direction: column;
@@ -15,7 +15,7 @@
   flex: 1;
   display: grid;
   place-items: center;
-  padding: 48px 16px;
+  padding: var(--titlebar-height) 16px;
 }
 .onboarding-card {
   width: min(440px, 100%);
@@ -39,7 +39,7 @@
 }
 .onboarding-card .server-browser-sign-in {
   justify-items: stretch;
-  margin-bottom: 18px;
+  margin-bottom: 16px;
 }
 .onboarding-card .google-button,
 .onboarding-card .step-actions > .primary,
@@ -49,8 +49,8 @@
 }
 .onboarding-card .step-actions {
   display: grid;
-  gap: 6px;
-  margin-top: 6px;
+  gap: 8px;
+  margin-top: 8px;
 }
 .onboarding-card .step-actions > .text-button {
   justify-self: center;

@@ -11,6 +11,7 @@ import Menu from '../ui/Menu';
 import { NavItem } from '../ui/NavList';
 import Select from '../ui/Select';
 import { Sidebar as ShellSidebar, SidebarGroup, SidebarRow } from '../ui/Sidebar';
+import { accountHex } from '../lib/account-color';
 import { desktop } from '../lib/api';
 import { activityCenter, toggleActivityPanel } from '../lib/activity-center';
 import type { Activity } from '../lib/activity';
@@ -18,9 +19,6 @@ import { folderLabel, tr } from '../lib/i18n';
 import { useStore } from '../lib/store';
 import type { Folder, UndoAction, Workspace } from '../lib/types';
 import ActivityCenter from './ActivityCenter';
-
-/** An account's colour, [r, g, b, …] in 0..255, as #rrggbb. */
-const hexOf = (rgb: number[]) => `#${rgb.slice(0, 3).map((n) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0')).join('')}`;
 
 export type SidebarProps = {
   workspace: Workspace;
@@ -89,7 +87,7 @@ export default function Sidebar({
       onChange={(value) => selectAccount(value === 'all' ? null : Number(value))}
       items={[
         { value: 'all', label: tr('Tutti gli account', 'All accounts') },
-        ...workspace.accounts.map((account) => ({ value: String(account.id), label: account.name, mark: dot(hexOf(account.color)) })),
+        ...workspace.accounts.map((account) => ({ value: String(account.id), label: account.name, mark: dot(accountHex(account.color)) })),
       ]}
     />
   );

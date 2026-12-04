@@ -70,14 +70,6 @@ export function useLand(ref: RefObject<HTMLElement | null>, key: unknown, when =
   }, [key]);
 }
 
-/** Opens a floating surface using the Sigrid movement from its trigger. */
-export function usePopupEntrance(): (panel: HTMLElement, trigger: HTMLElement) => void {
-  const motion = useMotion();
-  const latest = useRef(motion);
-  latest.current = motion;
-  return useCallback((panel, trigger) => latest.current?.enterPopup(panel, trigger), []);
-}
-
 /** True while Sigrid's motion is on: the app animates, the system allows motion and the chunk with Motion is loaded. */
 export function useAnimated(): boolean {
   return useMotion() !== null;

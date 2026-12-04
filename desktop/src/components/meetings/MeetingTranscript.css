@@ -21,7 +21,7 @@
     white-space: pre-line;
   }
   & .seg time {
-    padding-top: 3px;
+    padding-top: 4px;
     font-size: var(--text-xs);
     font-variant-numeric: tabular-nums;
     color: var(--color-ink-mute);

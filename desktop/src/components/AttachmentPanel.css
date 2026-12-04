@@ -20,6 +20,6 @@
     transform: rotate(180deg);
   }
   & .attachment-panel-scroll {
-    padding: 18px var(--panel-pad-x, 20px) 28px;
+    padding: 16px var(--panel-pad-x, var(--pad-md)) 28px;
   }
 }

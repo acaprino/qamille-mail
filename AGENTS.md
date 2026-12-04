@@ -9,8 +9,9 @@
   niente push, squash o rebase (il ruleset su `main`).
 - Un push in `develop` non costruisce nessun programma. Avviato a mano su `develop` (`gh workflow run release.yml
   --ref develop`, o «Run workflow» su GitHub), `.github/workflows/release.yml` (con accanto `release-plan.yml`,
-  `release-desktop.yml` e `release-publish.yml`) lo costruisce con la build di release (`build-release.bat` su
-  Windows: uno zip portabile con tutto `release\` in una cartella e, dove c'è, l'installer di `release\installer\`;
+  `release-desktop.yml` e `release-publish.yml`) lo costruisce con la build di release della suite
+  (`.github/scripts/build.mjs`, da ciò che dice `.github/release.json`, con la parte propria di Qamille in
+  `desktop/scripts/release-build.cmd`, su Windows: uno zip portabile con tutto `release\` in una cartella e, dove c'è, l'installer di `release\installer\`;
   nessun programma sciolto), con la versione che i file contengono e un profilo veloce (`lto = false`,
   `codegen-units = 16`: si compilano e si collegano solo i crate di Qamille), e lo pubblica come pre-release
   `dev-<commit>`; restano le dieci più recenti. È un programma da provare, non quello ottimizzato.
@@ -99,9 +100,9 @@ lo stesso bisogno. Di Qamille sono solo il layout, che segue le sue funzioni, l'
 
 ## Build Release dell'app desktop
 
-- Per produrre `release/Qamille.exe` e installarla in `D:\Software\Qamille` usa `build-release.bat`
-  (`--no-install` si ferma a `release\`; con `QAMILLE_SERVER` impostata costruisce l'edizione
-  Professional).
+- Per produrre `release/Qamille.exe` e installarla in `D:\Software\Qamille` usa `build-release.bat`, che esegue la
+  build della release (`.github/scripts/build.mjs`) e poi installa (`--no-install` si ferma a `release\`; con
+  `QAMILLE_SERVER` impostata costruisce l'edizione Professional e la installa in `D:\Software\Qamille-Professional`).
 - Se Qamille gira dalla cartella d'installazione, `build-release.bat` aspetta che esca: chiudilo con
   «Esci» dal menu dell'icona nella barra (la X nasconde soltanto la finestra), e l'installazione va
   avanti da sola.

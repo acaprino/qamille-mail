@@ -572,15 +572,16 @@ export default function MailList({
       {/* The bar waits for the first tick, so a list nobody is selecting from stays quiet. */}
       {!!checkedItems.length && (
         <div className="selection-toolbar">
+          {/* The box is named by what it does; the count beside it is not its name (a label would be: Ark names the input
+              by its label before its aria-label). */}
           <Checkbox
             aria-label={t('Seleziona i messaggi caricati', 'Select loaded messages')}
             checked={allChecked}
             indeterminate={checkedItems.length > 0 && !allChecked}
             disabled={loading || !items.length || outputBusy}
             onChange={() => setChecked(allChecked ? [] : items.map((e) => e.id))}
-          >
-            {`${checkedItems.length} ${checkedItems.length === 1 ? t('selezionato', 'selected') : t('selezionati', 'selected')}${threads ? ` · ${checkedMessageIds.length} ${checkedMessageIds.length === 1 ? 'email' : t('email', 'emails')}` : ''}`}
-          </Checkbox>{' '}
+          />{' '}
+          {`${checkedItems.length} ${checkedItems.length === 1 ? t('selezionato', 'selected') : t('selezionati', 'selected')}${threads ? ` · ${checkedMessageIds.length} ${checkedMessageIds.length === 1 ? 'email' : t('email', 'emails')}` : ''}`}{' '}
           <Button variant="text" disabled={outputBusy} onClick={() => setChecked([])}>
             {t('Cancella', 'Clear')}
           </Button>{' '}

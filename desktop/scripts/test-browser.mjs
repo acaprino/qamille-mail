@@ -1,7 +1,7 @@
 // The tests of tests/, against one Vite server of the preview on a free port. Synthetic data only.
 //
 //   npm run test:browser                    every browser test, one at a time
-//   npm run test:browser -- --group mail    the browser tests of one group (CI runs the groups side by side)
+//   npm run test:browser -- --group mail    the browser tests of one group (the release runs the groups before its build)
 //   npm run test:browser -- smoke undo      those
 //   npm run test:unit                       the tests that drive no browser, without Vite
 //
@@ -36,9 +36,9 @@ const NODE_TEST = new Set([
   'meetings-follow', 'meetings-highlight', 'meetings-view', 'people', 'preview-search', 'regional', 'reply-all', 'shortcut-guard', 'thread-tree',
   'sigrid-sync', 'sigrid-wiring', 'sigrid-words', 'theme-css', 'undo-notices', 'undo-close', 'mailto', 'row-menu', 'notification-open',
 ]);
-// Tools, and checks run by a job of their own (.github/verify.json) or by themselves, or that take arguments.
+// Tools, and checks run by Verify (.github/verify.json) or by themselves, or that take arguments.
 // glance-scale also drives the built executable; build-check and first-paint make a production build of their own;
-// native-feel runs in the native job, only-sigrid and the checks of test:ui in the desktop job.
+// native-feel, only-sigrid and the checks of test:ui run in Verify's linux job.
 const OTHERS = new Set([
   'capture', 'style-tokens', 'ui-usage', 'visual-snapshot', 'visual-compare', 'release-theme-probe',
   'glance-scale', 'tokens-compatto', 'contrast', 'build-check', 'first-paint', 'native-feel', 'only-sigrid',

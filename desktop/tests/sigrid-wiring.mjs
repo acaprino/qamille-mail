@@ -106,7 +106,7 @@ function jobSteps(workflow, job) {
   return steps;
 }
 
-test('Verify syncs Sigrid before the type check, the browser tests and the only-Sigrid rule', () => {
+test('Verify syncs Sigrid before the type check and the only-Sigrid rule, the release before the browser tests', () => {
   // .github/verify.json: the jobs of Verify, each its prepare commands and then its checks, run from the repository's root.
   const { jobs } = readJson(path.join(repo, '.github', 'verify.json'));
   const inDesktop = (command) => `cd desktop && ${command}`;
@@ -123,15 +123,13 @@ test('Verify syncs Sigrid before the type check, the browser tests and the only-
     const synced = steps.indexOf(inDesktop('npm run sigrid:sync'));
     assert.ok(synced >= 0 && synced < steps.indexOf(inDesktop(command)), `Sigrid is synced before ${command}`);
   }
-  // The browser tests run in several jobs, one group each: every one of them syncs Sigrid first.
-  const browser = Object.values(jobs).filter((job) => (job.checks ?? []).some((check) => check.startsWith(inDesktop('npm run test:browser'))));
-  assert.ok(browser.length, 'a job of verify.json runs the browser tests');
-  for (const job of browser) {
-    const steps = [...(job.prepare ?? []), ...job.checks];
-    const synced = steps.indexOf(inDesktop('npm run sigrid:sync'));
-    const run = steps.findIndex((step) => step.startsWith(inDesktop('npm run test:browser')));
-    assert.ok(synced >= 0 && synced < run, `Sigrid is synced before ${steps[run]}`);
-  }
+  // The browser tests run in the release, before its build (.github/release.json, prepare), one group at a time: Sigrid is
+  // synced before the first of them.
+  const { prepare = [] } = readJson(path.join(repo, '.github', 'release.json'));
+  const synced = prepare.indexOf(inDesktop('npm run sigrid:sync'));
+  const browser = prepare.flatMap((step, index) => (step.startsWith(inDesktop('npm run test:browser')) ? [index] : []));
+  assert.ok(browser.length, 'the release runs the browser tests');
+  for (const run of browser) assert.ok(synced >= 0 && synced < run, `Sigrid is synced before ${prepare[run]}`);
   // GitHub's API answers an anonymous runner with a low rate limit: the job's token lifts it.
   assert.match(read(path.join(repo, '.github', 'workflows', 'verify.yml')), /^ {6}GH_TOKEN: \$\{\{ github\.token \}\}$/m, 'Verify gives its jobs GH_TOKEN');
 });

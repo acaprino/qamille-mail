@@ -1,5 +1,5 @@
 # The packaged app needs the WebView2 Evergreen runtime: the runner's, or the one Microsoft's signed bootstrapper installs.
-# Run by Verify (.github/verify.json, job native) before the packaged app is opened.
+# Run by the release (.github/release.json, build) before the packaged app is opened.
 $ErrorActionPreference = 'Stop'
 $session = (Get-Process -Id $PID).SessionId
 Write-Host "Image $env:ImageOS $env:ImageVersion; session $session; interactive: $([Environment]::UserInteractive)"

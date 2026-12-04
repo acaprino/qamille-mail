@@ -22,7 +22,20 @@
     "qamille-compute",
     "qamille"
   ],
+  "runner": "windows-2022",
   "prepare": [
-    "cargo fetch --manifest-path desktop/src-tauri/Cargo.toml"
+    "cargo fetch --manifest-path desktop/src-tauri/Cargo.toml",
+    "cd desktop && npm ci",
+    "cd desktop && npm run artcraft:sync",
+    "cd desktop && npm run sigrid:sync",
+    "cd desktop && npm run test:browser -- --group mail",
+    "cd desktop && npm run test:browser -- --group compose",
+    "cd desktop && npm run test:browser -- --group settings"
+  ],
+  "build": [
+    "build-release.bat --no-install",
+    "cargo test --manifest-path desktop/src-tauri/Cargo.toml --target-dir app/target --locked --jobs 2 --release --features custom-protocol",
+    "pwsh -NoProfile -File .github/scripts/webview2.ps1",
+    "cd desktop && npm run test:startup:native"
   ]
 }

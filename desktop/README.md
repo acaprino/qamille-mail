@@ -160,7 +160,8 @@ windows have separate single-instance identities, so opening the normal app does
 not focus an already-open preview. Existing saved workspaces are preserved,
 including demo data saved by older versions; rebuilding does not reset local data.
 After a Release build, `npm run test:startup:native` checks empty startup, restart,
-account settings and the separate demo window with disposable workspaces. Close
+account settings and the separate demo window with disposable workspaces. The
+release runs it on the program it publishes (`.github/release.json`). Close
 existing Qamille windows before running it.
 
 Development:

@@ -1,79 +1,43 @@
 {
   "jobs": {
-    "server": {
+    "linux": {
       "runner": "ubuntu-latest",
-      "cargo-workspace": "server",
-      "prepare": ["cargo fetch --manifest-path server/Cargo.toml"],
+      "cargo-workspace": "app",
+      "env": { "CARGO_TARGET_DIR": "app/target", "QAMILLE_SHOTS_DIR": "screens" },
+      "prepare": [
+        "sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libasound2-dev",
+        "cargo fetch --manifest-path server/Cargo.toml",
+        "cargo fetch --manifest-path compute/Cargo.toml",
+        "cargo fetch --manifest-path app/Cargo.toml",
+        "cd desktop && npm ci",
+        "cd desktop && npm run artcraft:sync",
+        "cd desktop && npm run sigrid:sync"
+      ],
       "checks": [
         "cargo test --manifest-path server/Cargo.toml --jobs 2 --locked --no-fail-fast",
-        "QAMILLE_ADMIN_KEY=ci-only-fake-key-0123456789-abcdefghij docker compose -f server/compose.local.yaml config -q"
-      ]
-    },
-    "compute": {
-      "runner": "ubuntu-latest",
-      "cargo-workspace": "compute",
-      "prepare": ["cargo fetch --manifest-path compute/Cargo.toml"],
-      "checks": ["cargo test --manifest-path compute/Cargo.toml --jobs 2 --locked"]
-    },
-    "app": {
-      "cargo-workspace": "app",
-      "prepare": ["cargo fetch --manifest-path app/Cargo.toml"],
-      "checks": [
+        "QAMILLE_ADMIN_KEY=ci-only-fake-key-0123456789-abcdefghij docker compose -f server/compose.local.yaml config -q",
+        "cargo test --manifest-path compute/Cargo.toml --jobs 2 --locked",
         "cargo test --manifest-path app/Cargo.toml --no-default-features --features test-support --jobs 2 --locked --no-fail-fast",
-        "cargo check --manifest-path app/Cargo.toml --locked --features native-ui --jobs 2"
-      ]
-    },
-    "desktop": {
-      "env": { "QAMILLE_SHOTS_DIR": "screens" },
-      "prepare": ["cd desktop && npm ci", "cd desktop && npm run artcraft:sync", "cd desktop && npm run sigrid:sync"],
-      "checks": [
         "cd desktop && npm run check",
         "cd desktop && node --test tests/only-sigrid.mjs",
         "cd desktop && npm run test:ui",
-        "cd desktop && npm run test:unit"
+        "cd desktop && npm run test:unit",
+        "cd desktop && npm run test:native-feel",
+        "cd desktop && node vendor/sigrid/bin/sigrid-check.mjs src"
       ],
       "artifact": { "name": "compatto-css", "path": "desktop/screens" }
     },
-    "sigrid-check": {
-      "runner": "ubuntu-latest",
-      "prepare": ["cd desktop && npm ci", "cd desktop && npm run sigrid:sync"],
-      "checks": ["cd desktop && node vendor/sigrid/bin/sigrid-check.mjs src"]
-    },
-    "browser-mail": {
-      "env": { "QAMILLE_SHOTS_DIR": "screens" },
-      "prepare": ["cd desktop && npm ci", "cd desktop && npm run artcraft:sync", "cd desktop && npm run sigrid:sync"],
-      "checks": ["cd desktop && npm run test:browser -- --group mail"],
-      "artifact": { "name": "screens-mail", "path": "desktop/screens" }
-    },
-    "browser-compose": {
-      "env": { "QAMILLE_SHOTS_DIR": "screens" },
-      "prepare": ["cd desktop && npm ci", "cd desktop && npm run artcraft:sync", "cd desktop && npm run sigrid:sync"],
-      "checks": ["cd desktop && npm run test:browser -- --group compose"],
-      "artifact": { "name": "screens-compose", "path": "desktop/screens" }
-    },
-    "browser-settings": {
-      "runner": "ubuntu-latest",
-      "env": { "QAMILLE_SHOTS_DIR": "screens" },
-      "prepare": ["cd desktop && npm ci", "cd desktop && npm run artcraft:sync", "cd desktop && npm run sigrid:sync"],
-      "checks": ["cd desktop && npm run test:browser -- --group settings"],
-      "artifact": { "name": "screens-settings", "path": "desktop/screens" }
-    },
-    "native": {
-      "runner": "windows-2022",
+    "windows": {
       "cargo-workspace": "desktop/src-tauri",
-      "env": { "QAMILLE_STARTUP_EXE": "src-tauri/target/release/qamille-desktop.exe" },
-      "prepare": ["cd desktop && npm ci", "cd desktop && npm run build", "pwsh -NoProfile -File .github/scripts/webview2.ps1"],
-      "checks": [
-        "cd desktop && npm run test:native-feel",
-        "cargo test --manifest-path desktop/src-tauri/Cargo.toml --locked --jobs 2 --release --features custom-protocol",
-        "cargo build --manifest-path desktop/src-tauri/Cargo.toml --locked --jobs 2 --release --features custom-protocol",
-        "dir desktop\\src-tauri\\target\\release\\qamille-desktop.exe",
-        "cd desktop && npm run test:startup:native"
+      "env": { "CARGO_TARGET_DIR": "desktop/src-tauri/target" },
+      "prepare": [
+        "cargo fetch --manifest-path desktop/src-tauri/Cargo.toml",
+        "cargo fetch --manifest-path app/Cargo.toml"
       ],
-      "artifact": {
-        "name": "windows-packaged-app",
-        "path": ["desktop/src-tauri/target/release/qamille-desktop.exe", "desktop/src-tauri/target/release/*.dll"]
-      }
+      "checks": [
+        "cargo clippy --manifest-path desktop/src-tauri/Cargo.toml --locked --all-targets --jobs 2",
+        "cargo clippy --manifest-path app/Cargo.toml --locked --all-targets --features native-ui --jobs 2"
+      ]
     }
   }
 }

@@ -1291,7 +1291,7 @@ export default function App() {
       const next = [...listed.slice(from + 1), ...listed.slice(0, Math.max(from, 0)).reverse()].find(
         (entry) => !rowIds.includes(entry),
       );
-      (next === undefined ? document.querySelector<HTMLElement>('.mail-list h1') : rowButton(next))?.focus();
+      (next === undefined ? document.querySelector<HTMLElement>('.mail-list h1') : mailRowButton(next))?.focus();
     }
     await action(id, command.action, command.value, messages);
   }

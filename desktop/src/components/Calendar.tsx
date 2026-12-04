@@ -1067,7 +1067,7 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
       </h1>
       <Column fill gap="sm">
         <header>
-          <Toolbar aria-label={tr('Controlli del calendario', 'Calendar controls')}>
+          <Toolbar size="md" aria-label={tr('Controlli del calendario', 'Calendar controls')}>
             <ToolbarButton label={tr('Oggi', 'Today')} onClick={() => (s.offset = 0)}>
               {tr('Oggi', 'Today')}
             </ToolbarButton>

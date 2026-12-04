@@ -1,18 +1,5 @@
 /* MeetingTranscript: the Trascrizione tab. Each top-level element carries .meeting-transcript. */
 .meeting-transcript {
-  &.toolbar {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 10px;
-    margin-bottom: 14px;
-    font-size: var(--text-xs);
-    color: var(--color-ink-mute);
-  }
-  /* Without the caption the button stays where it was: on the right. */
-  &.toolbar.bare {
-    justify-content: flex-end;
-  }
   &.lines {
     display: grid;
     gap: 2px;

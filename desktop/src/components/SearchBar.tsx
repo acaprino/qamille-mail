@@ -6,6 +6,7 @@ import Button from '../ui/Button';
 import Tooltip from '../ui/Tooltip';
 import Icon from '../ui/Icon';
 import { AnchoredPopover, PopoverContent } from '../ui/Popover';
+import Note from '../ui/Note';
 import { backendText, isItalian, tr } from '../lib/i18n';
 import { regionalLocale, regionalTimeZone } from '../lib/regional';
 import { imeComposing } from '../lib/ime';
@@ -102,6 +103,27 @@ export default function SearchBar({
   useEffect(() => {
     if (!filtersOpen) s.advancedFirst = false;
   }, [filtersOpen]);
+  useEffect(() => {
+    if (!filtersOpen) return;
+    function escape(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.key !== 'Escape' || !(event.target instanceof Element)) return;
+      const field = event.target === anchor.current;
+      const panel = event.target.closest('#search-filters-popover');
+      if (!field && !panel) return;
+      // The popover handles Escape in document capture. Leave the key's default action to the IME.
+      if (imeComposing(event)) {
+        event.stopPropagation();
+        return;
+      }
+      if (panel?.querySelector('[aria-haspopup][aria-expanded="true"]')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onclosefilters();
+      focusSearch();
+    }
+    window.addEventListener('keydown', escape, true);
+    return () => window.removeEventListener('keydown', escape, true);
+  }, [anchor, filtersOpen, focusSearch, onclosefilters]);
 
   function editChip(index: number) {
     const chip = chips[index];
@@ -132,17 +154,14 @@ export default function SearchBar({
         if (!open) onclosefilters();
       }} restoreFocus={false}>
         <PopoverContent
-          id="search-filters-popover"
           width="lg"
           side="bottom"
           align="end"
           initialFocus={false}
           aria-label={t('Filtri di ricerca', 'Search filters')}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape' && !imeComposing(event.nativeEvent) && !event.defaultPrevented) focusSearch();
-          }}
         >
-          <SearchPanel
+          <div id="search-filters-popover"><SearchPanel
+            key={String(s.advancedFirst)}
             query={query}
             locale={locale}
             zone={zone}
@@ -160,7 +179,7 @@ export default function SearchBar({
               focusSearch();
             }}
             onsort={onsort}
-          />
+          /></div>
         </PopoverContent>
       </AnchoredPopover>
 
@@ -213,17 +232,22 @@ export default function SearchBar({
       )}
 
       {error && (
-        <div className="search-error" role="alert">
-          <strong>{t('Correggi la ricerca', 'Check your search')}</strong>
+        <Note
+          className="search-error"
+          tone="error"
+          title={t('Correggi la ricerca', 'Check your search')}
+          actions={
+            <Button variant="secondary" onClick={() => onquery(quoteSearch(query))}>
+              {t('Cerca come testo', 'Search as text')}
+            </Button>
+          }
+        >
           <span>{searchErrorMessage(wordingLocale, error)}</span>
           <small>
             {t('Sono ancora visibili i risultati dell’ultima ricerca valida', 'Showing the last valid search results')}:{' '}
             {displayedQuery || t('elenco precedente', 'previous message list')}
           </small>
-          <Button variant="secondary" onClick={() => onquery(quoteSearch(query))}>
-            {t('Cerca come testo', 'Search as text')}
-          </Button>
-        </div>
+        </Note>
       )}
       {loading && !!query && (
         <p className="search-progress" role="status">

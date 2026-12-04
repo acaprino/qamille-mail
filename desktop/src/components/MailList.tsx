@@ -1,12 +1,11 @@
 import { Item, Presence, useIsPresent } from '../ui/motion';
-import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import Button from '../ui/Button';
 import Checkbox from '../ui/Checkbox';
 import Count from '../ui/Count';
 import Empty from '../ui/Empty';
 import Icon from '../ui/Icon';
 import { Column, Loading, Skeleton, ToggleGroup, ToggleGroupItem } from '../ui/Layout';
-import Note from '../ui/Note';
 import Tabs from '../ui/Tabs';
 import ThreadReplies from './ThreadReplies';
 import { call, fullDate, shortDate } from '../lib/api';
@@ -52,6 +51,7 @@ export type MailListProps = {
   busyIds: Set<number>;
   searchError?: string;
   accounts?: Account[];
+  emptyAction?: ReactNode;
   /** The name known for each address, for the "to ..." beside a reply's sender. */
   people?: PersonIndex;
   /** Spam or Trash is being fetched from the server for this view (W3.1). */
@@ -401,6 +401,7 @@ export default function MailList({
   busyIds,
   searchError = '',
   accounts = noAccounts,
+  emptyAction,
   people = noPeople,
   fetchingFolder = false,
   rowMenu,
@@ -683,12 +684,7 @@ export default function MailList({
         )}
         {/* A change of view, account, mode or display is a new list: it starts over, without motion. */}
         <Presence key={`${selectionScope}:${mode}`}>{rows}</Presence>
-        {!loading && !items.length && (
-          searchError ? (
-            <Note tone="error" title={t('Ricerca da correggere', 'Search needs correction')}>
-              {t('Correggi il filtro indicato sopra.', 'Correct the filter shown above.')}
-            </Note>
-          ) : (
+        {!loading && !items.length && !searchError && (
             <Empty
               icon={<Icon name={search ? 'search' : caughtUp ? 'check' : 'mail'} size={30} />}
               title={
@@ -699,8 +695,8 @@ export default function MailList({
                   : caughtUp ? t('Sei in pari', 'You’re all caught up') : t('Nessun messaggio', 'No messages')
               }
               description={search ? t('Premi “Non la trovo” per provare una modifica.', 'Choose “I can’t find it” to try one change.') : undefined}
+              action={emptyAction}
             />
-          )
         )}
         {page.next_offset !== null && (
           <Button variant="text" className="load-more" onClick={loadMore} disabled={loading}>

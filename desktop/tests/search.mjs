@@ -91,6 +91,14 @@ try {
     'Search UI tests must use the isolated browser preview',
   );
 
+  const search = page.getByRole('searchbox', { name: 'Search mail', exact: true });
+  await search.click();
+  await panel.getByRole('button', { name: 'With attachment', exact: true }).click();
+  await panel.getByRole('button', { name: 'Advanced filters', exact: true }).click();
+  await panel.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect(search).toHaveValue(/has:attachment/);
+  await query('');
+
   await openForm();
   await panel.getByRole('combobox', { name: 'When' }).click();
   await page.getByRole('option', { name: 'Around a date', exact: true }).click();

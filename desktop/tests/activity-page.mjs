@@ -100,7 +100,7 @@ test('preview: the live work is on top of the page while it runs', skip, async (
     );
     await expect(live).toHaveCount(1, { timeout: 2000 });
     await expect(live).toContainText('Indexing 40%');
-    await expect(page.locator('.activity-page .feed-day').first()).toHaveText('In progress');
+    await expect(page.locator('.activity-page').getByRole('heading', { level: 2 }).first()).toHaveText('In progress');
     await page.evaluate(() =>
       window.__previewAnnounce({ kind: 'index-progress', account_id: 2, percent: 100 }),
     );

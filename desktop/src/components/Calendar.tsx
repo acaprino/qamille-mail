@@ -3,7 +3,9 @@ import { calendarWords as dateWords } from '../lib/calendar-words';
 import SidePanel from '../ui/SidePanel';
 import Button from '../ui/Button';
 import Badge from '../ui/Badge';
-import { ToggleGroup, ToggleGroupItem } from '../ui/Layout';
+import { FieldGroup, FieldRow, FormField } from '../ui/Field';
+import { Cluster, Column, Heading, Text, ToggleGroup, ToggleGroupItem } from '../ui/Layout';
+import Note from '../ui/Note';
 import { ScheduleEventItem, ScheduleSpanBar, ScheduleTimeBlock } from '../ui/Schedule';
 import Select from '../ui/Select';
 import Checkbox from '../ui/Checkbox';
@@ -1286,55 +1288,44 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
             }}
           >
             <header className="side-panel-bar">
-              <h2 id="event-editor-title" className="panel-title">
+              <Heading level={2} size="card" id="event-editor-title">
                 {selected ? tr('Modifica evento', 'Edit event') : tr('Nuovo evento', 'New event')}
-              </h2>
+              </Heading>
               <Button type="button" variant="icon" className="panel-close" aria-label={tr('Chiudi', 'Close')} tip={tr('Chiudi', 'Close')} onClick={closeEditor}>
                 <Icon name="close" size={18} />
               </Button>
             </header>
             <div className="side-panel-body sheet-body">
               <fieldset disabled={readOnly}>
+              <Column gap="lg">
+                <FormField label={tr('Titolo', 'Title')} required>
                 <Input
                   ref={titleInput}
-                  className="title-input"
                   value={s.title}
                   onChange={(e) => (s.title = e.target.value)}
                   required
-                  aria-label={tr('Titolo', 'Title')}
                   placeholder={tr('Aggiungi un titolo', 'Add a title')}
                 />
+                </FormField>
                 {readOnly && (
-                  <p className="sheet-note">
-                    <Icon name="info" size={15} />
-                    {tr('Questo calendario è in sola lettura.', 'This calendar is read-only.')}
-                  </p>
+                  <Note announce={false} title={tr('Questo calendario è in sola lettura.', 'This calendar is read-only.')} />
                 )}
 
-                <div className="sheet-grid">
+                <FieldGroup label={tr('Data e ora', 'Date and time')} variant="quiet">
                   {!selected && writableCalendars.length > 1 ? (
-                    <>
-                      <span className="k" aria-hidden="true">
-                        {tr('Calendario', 'Calendar')}
-                      </span>
+                    <FieldRow label={tr('Calendario', 'Calendar')}>
                       <Select
                         value={s.targetKey}
                         onChange={(value) => (s.targetKey = value)}
                         items={calendarItems}
                         aria-label={tr('Calendario', 'Calendar')}
                       />
-                    </>
+                    </FieldRow>
                   ) : (
-                    <>
-                      <span className="k">{tr('Calendario', 'Calendar')}</span>
-                      <span className="v">{formCalendar.name}</span>
-                    </>
+                    <Text variant="note">{tr('Calendario', 'Calendar')} · {formCalendar.name}</Text>
                   )}
 
-                  <span className="k" aria-hidden="true">
-                    {tr('Inizio', 'Start')}
-                  </span>
-                  <div className={cn('dt', s.allDay && 'date-only')}>
+                  <FieldRow label={tr('Data di inizio', 'Start date')}>
                     <DateField
                       value={startDate()}
                       onChange={setStartDate}
@@ -1342,7 +1333,9 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
                       locale={dateLocale}
                       translations={calendarWords}
                     />
+                  </FieldRow>
                     {!s.allDay && (
+                      <FieldRow label={tr('Ora di inizio', 'Start time')}>
                       <Input
                         type="time"
                         aria-label={tr('Ora di inizio', 'Start time')}
@@ -1350,12 +1343,9 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
                         value={startTime()}
                         onChange={(e) => setStartTime(e.target.value)}
                       />
+                      </FieldRow>
                     )}
-                  </div>
-                  <span className="k" aria-hidden="true">
-                    {tr('Fine', 'End')}
-                  </span>
-                  <div className={cn('dt', s.allDay && 'date-only')}>
+                  <FieldRow label={tr('Data di fine', 'End date')}>
                     <DateField
                       value={endDate()}
                       onChange={setEndDate}
@@ -1363,7 +1353,9 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
                       locale={dateLocale}
                       translations={calendarWords}
                     />
+                  </FieldRow>
                     {!s.allDay && (
+                      <FieldRow label={tr('Ora di fine', 'End time')}>
                       <Input
                         type="time"
                         aria-label={tr('Ora di fine', 'End time')}
@@ -1371,92 +1363,65 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
                         value={endTime()}
                         onChange={(e) => setEndTime(e.target.value)}
                       />
+                      </FieldRow>
                     )}
-                  </div>
-                  <span></span>
-                  <div className="when-meta">
+                  <Cluster justify="between" gap="sm">
                     {desktop && (
-                      <span className="check">
                         <Checkbox checked={s.allDay} onChange={setAllDay}>
                           {tr('Tutto il giorno', 'All day')}
                         </Checkbox>
-                      </span>
                     )}
                     {timeError ? (
-                      <span className="field-error" role="alert">
-                        {tr('La fine deve essere dopo l’inizio', 'End must be after start')}
-                      </span>
+                      <Note tone="error" title={tr('La fine deve essere dopo l’inizio', 'End must be after start')} />
                     ) : (
                       <span className="muted">{durationLabel}</span>
                     )}
-                  </div>
+                  </Cluster>
 
                   {!formLocal && !isInstance && (
-                    <>
-                      <span className="k" aria-hidden="true">
-                        {tr('Ripeti', 'Repeat')}
-                      </span>
+                    <FieldRow label={tr('Ripeti', 'Repeat')}>
                       <Select
                         value={s.recurrence || NO_REPEAT}
                         onChange={(value) => (s.recurrence = value === NO_REPEAT ? '' : value)}
                         items={recurrenceItems}
                         aria-label={tr('Ripeti', 'Repeat')}
                       />
-                    </>
+                    </FieldRow>
                   )}
+                </FieldGroup>
 
-                  <span className="rule"></span>
-
-                  <label className="k" htmlFor="event-location">
-                    {tr('Luogo', 'Location')}
-                  </label>
+                <FieldGroup label={tr('Dettagli', 'Details')} variant="quiet">
+                  <FieldRow label={tr('Luogo', 'Location')}>
                   <Input
-                    id="event-location"
                     value={s.location}
                     onChange={(e) => (s.location = e.target.value)}
                     placeholder={tr('Aggiungi un luogo', 'Add a location')}
                   />
-
-                  <label className="k" htmlFor="event-guests">
-                    {tr('Invitati', 'Guests')}
-                  </label>
+                  </FieldRow>
+                  <FieldRow label={tr('Invitati', 'Guests')} help={tr('Separa gli indirizzi con una virgola.', 'Separate addresses with a comma.')} layout="stack">
                   <Input
-                    id="event-guests"
                     value={s.attendees}
                     onChange={(e) => (s.attendees = e.target.value)}
                     placeholder={tr('nome@esempio.it, …', 'name@example.com, …')}
-                    aria-describedby="event-guests-help"
                   />
-                  <span className="hint" id="event-guests-help">
-                    {tr('Separa gli indirizzi con una virgola.', 'Separate addresses with a comma.')}
-                  </span>
+                  </FieldRow>
 
                   {formLocal ? (
-                    <>
-                      <label className="k" htmlFor="event-link">
-                        {tr('Meeting', 'Meeting')}
-                      </label>
+                    <FieldRow label={tr('Meeting', 'Meeting')}>
                       <Input
-                        id="event-link"
                         value={s.link}
                         onChange={(e) => (s.link = e.target.value)}
                         type="url"
                         placeholder="https://…"
                       />
-                    </>
+                    </FieldRow>
                   ) : !selected?.meeting_link ? (
-                    <>
-                      <span></span>
-                      <span className="check">
                         <Checkbox checked={s.online} onChange={(value) => (s.online = value)}>
                           {tr('Aggiungi videochiamata Google Meet', 'Add Google Meet video call')}
                         </Checkbox>
-                      </span>
-                    </>
                   ) : null}
                   {selected?.meeting_link && (
-                    <>
-                      <span className="k">{tr('Meeting', 'Meeting')}</span>
+                    <Cluster gap="sm">
                       <Button
                         type="button"
                         variant="secondary"
@@ -1467,8 +1432,6 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
                         {tr('Partecipa', 'Join')}
                       </Button>
                       {desktop && (
-                        <>
-                          <span></span>
                           <Button
                             type="button"
                             variant="secondary"
@@ -1491,36 +1454,31 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
                             <Icon name="link" size={14} />
                             {tr('Partecipa e registra', 'Join and record')}
                           </Button>
-                        </>
                       )}
-                    </>
+                    </Cluster>
                   )}
 
                   {!formLocal && (guestCount || selected?.attendees.length) ? (
-                    <>
-                      <span className="k" aria-hidden="true">
-                        {tr('Avvisa', 'Notify')}
-                      </span>
+                    <FieldRow label={tr('Avvisa', 'Notify')}>
                       <Select
                         value={s.sendUpdates}
                         onChange={(value) => (s.sendUpdates = value)}
                         items={updateItems}
                         aria-label={tr('Avvisa', 'Notify')}
                       />
-                    </>
+                    </FieldRow>
                   ) : null}
 
-                  <label className="k top" htmlFor="event-notes">
-                    {tr('Note', 'Notes')}
-                  </label>
+                  <FieldRow label={tr('Note', 'Notes')} layout="stack">
                   <Textarea
-                    id="event-notes"
                     rows={4}
                     value={s.description}
                     onChange={(e) => (s.description = e.target.value)}
                     placeholder={tr('Aggiungi una descrizione', 'Add a description')}
                   ></Textarea>
-                </div>
+                  </FieldRow>
+                </FieldGroup>
+              </Column>
               </fieldset>
             </div>
             <footer className="sheet-foot">

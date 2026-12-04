@@ -6,6 +6,7 @@
 import { useRef, useState } from 'react';
 import Button from '../../ui/Button';
 import Icon from '../../ui/Icon';
+import Note from '../../ui/Note';
 import Modal, { ModalFooter } from '../../ui/Modal';
 import Tabs from '../../ui/Tabs';
 import { errorText } from '../../lib/api';
@@ -183,15 +184,15 @@ export default function MeetingDetailView({
     body = (
       <>
         {current.audio && (
-          <div className="audio-note">
-            <Icon name="info" size={15} />
-            <span>{audioNote[current.audio]}</span>
-            {current.audio !== 'removed' && (
+          <Note
+            className="audio-note"
+            title={audioNote[current.audio]}
+            actions={current.audio !== 'removed' && (
               <Button variant="secondary" onClick={() => setDiscarding(true)}>
                 {tr('Elimina audio', 'Delete audio')}
               </Button>
             )}
-          </div>
+          />
         )}
         <div className="detail-tabs">
           <Tabs

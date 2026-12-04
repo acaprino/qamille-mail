@@ -8,24 +8,7 @@
   background: var(--color-raised);
 
   & .audio-note {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin: 12px 28px 0;
-    padding: 8px 12px;
-    font-size: var(--text-sm);
-    color: var(--color-ink);
-    background: var(--summary-bg);
-    border: 1px solid var(--summary-border);
-    border-radius: var(--radius-lg);
-
-    & span {
-      flex: 1;
-      min-width: 0;
-    }
-    & svg {
-      flex: none;
-    }
+    margin: var(--pad-sm) var(--pad-lg) 0;
   }
   & .detail-tabs {
     margin-top: 10px;

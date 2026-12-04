@@ -59,7 +59,7 @@ try {
   await expect(alert).toContainText('Sync incomplete');
   await expect(alert).toContainText('Reconnect this mail account in Settings');
   await expect(page.locator('.sync-feedback')).toHaveCount(0);
-  await expect(page.locator('.empty-list')).toContainText('You’re all caught up');
+  await expect(page.locator('.mail-list [data-slot="empty"]')).toContainText('You’re all caught up');
   const before = (await status()).revision;
   await page.getByRole('button', { name: 'Sync mail', exact: true }).click();
   await expect.poll(async () => (await status()).revision).toBeGreaterThan(before);

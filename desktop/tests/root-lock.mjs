@@ -60,6 +60,23 @@ try {
     await page.setViewportSize(ZOOMED);
     await assertRootFixed(page, 'mail, 1000x640 at 200 %');
     console.log('PASS the root of the mail screen stays put at 1000x640, 200 %');
+    const list = page.locator('.mail-list');
+    const firstMessage = list.locator('.mail-open').first();
+    await firstMessage.focus();
+    await firstMessage.press('ArrowDown');
+    const selected = list.locator('.mail-row.selected .mail-open').first();
+    await expect(selected).toBeFocused();
+    await selected.press('Enter');
+    const back = page.getByRole('button', { name: 'Back to messages' });
+    await expect(back).toBeVisible();
+    await expect(list).toBeHidden();
+    await back.click();
+    await expect(list).toBeVisible();
+    await expect(selected).toBeFocused();
+
+    await page.getByRole('button', { name: 'Open the menu', exact: true }).click();
+    await page.getByRole('button', { name: /^Activity history/ }).click();
+    await expect(page.getByRole('heading', { name: 'Activity', level: 1 })).toBeVisible();
 
     await page.setViewportSize(roomy);
     await page.getByRole('navigation', { name: /^(Sidebar|Barra laterale)$/ }).getByRole('button', { name: /^(Settings|Impostazioni)$/ }).click();

@@ -14,11 +14,8 @@
     outline: 2px solid Highlight;
     outline-offset: 2px;
   }
-  /* Fields whose page style draws the focus on their container with a tint or a shadow (the
-     search) or hides the outline (the calendar title): the theme drops
-     both, so these get the ring too. */
-  .global-search:focus-within,
-  section.calendar-page .title-input:focus-visible {
+  /* Keep the toolbar search field visible when the Windows theme flattens shadows. */
+  .global-search:focus-within {
     outline: 2px solid Highlight;
     outline-offset: 2px;
   }
@@ -29,7 +26,6 @@
   [data-slot='sidebar'] [aria-current='page'],
   .settings-nav [aria-current='page'],
   .composer-tabs [role='tab'][aria-selected='true'],
-  .attachment.active,
   [data-slot='toggle-group-item'][aria-pressed='true'] {
     outline: 2px solid Highlight;
     outline-offset: -2px;

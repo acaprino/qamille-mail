@@ -232,7 +232,7 @@ try {
     await readable('the sub-row of the open row', open.locator('.item-sub'));
     await readable('the sub-row of another row', root.locator('[data-row-key]').filter({ hasNotText: 'Weekly sync' }).locator('.item-sub'));
     // The header, the tabs, the summary.
-    await readable('the title', pane.locator('.detail-title'));
+    await readable('the title', pane.getByRole('heading', { level: 2 }).first());
     await readable('the date, length and guests', pane.locator('.detail-meta'));
     await readable('the chosen tab', tab('Summary'));
     await readable('the other tab', tab('Transcript'));

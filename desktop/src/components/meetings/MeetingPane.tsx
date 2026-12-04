@@ -7,12 +7,14 @@
 // The shell holds it with `ref` and hands in a meeting it read itself through `accept`.
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import Button from '../../ui/Button';
+import Empty from '../../ui/Empty';
+import { Column, Loading, Skeleton } from '../../ui/Layout';
+import Note from '../../ui/Note';
 import { errorText } from '../../lib/api';
 import { tr } from '../../lib/i18n';
 import { meetingCall, type CaptureSnapshot, type MeetingDetail, type MeetingReadiness } from '../../lib/meetings';
 import type { CalendarEvent } from '../../lib/types';
 import MeetingDetailView from './MeetingDetailView';
-import './MeetingPane.css';
 
 export type MeetingPaneHandle = {
   /**
@@ -138,18 +140,19 @@ export default function MeetingPane({
     );
   if (meetingId !== null && status === 'failed')
     return (
-      <div className="pane-note">
-        <p>{tr('Non riesco a leggere questa riunione.', 'This meeting could not be read.')}</p>
-        <Button
+      <Note tone="error" title={tr('Non riesco a leggere questa riunione.', 'This meeting could not be read.')} actions={<Button
           variant="secondary"
           onClick={() => {
             if (meetingId !== null) void load(meetingId);
           }}
         >
           {tr('Riprova', 'Try again')}
-        </Button>
-      </div>
+        </Button>} />
     );
-  if (meetingId !== null) return <p className="pane-note">{tr('Carico la riunione…', 'Loading the meeting…')}</p>;
-  return <p className="pane-note">{tr('Seleziona una riunione', 'Select a meeting')}</p>;
+  if (meetingId !== null) return (
+    <Loading label={tr('Carico la riunione…', 'Loading the meeting…')}>
+      <Column gap="md" pad="lg"><Skeleton width="58%" line /><Skeleton width="35%" line /></Column>
+    </Loading>
+  );
+  return <Empty fill title={tr('Seleziona una riunione', 'Select a meeting')} />;
 }

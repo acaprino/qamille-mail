@@ -142,15 +142,14 @@ try {
   assert.equal(await css(body, 'max-width'), '760px');
   console.log('PASS Body 14px, line 1.6, 760px');
 
-  // (h) Attachments are 32px chips and still open the panel.
-  const chip = page.locator('.attachments .attachment').first();
-  assert.equal((await box(chip)).height, 32);
-  assert.equal(await css(chip, 'border-top-left-radius'), await length(page, '--radius-md'), 'the chip has the md corner');
+  // Attachments open the panel through a named row.
+  const chip = page.getByRole('list', { name: 'Attachments', exact: true }).getByRole('button').first();
+  await expect(chip).toBeVisible();
   await chip.click();
   await expect(page.locator('.attachment-panel')).toBeVisible();
   await page.locator('.attachment-panel').getByRole('button', { name: 'Close attachment' }).click();
   await expect(page.locator('.attachment-panel')).toHaveCount(0);
-  console.log('PASS Attachment chips');
+  console.log('PASS Attachment rows');
 
   // (i) Reply all opens the composer with the people of the message.
   await named('Reply all').click();

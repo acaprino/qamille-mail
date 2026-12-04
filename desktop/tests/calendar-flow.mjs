@@ -188,7 +188,7 @@ try {
   let reached = false;
   for (let i = 0; i < 80 && !reached; i++) {
     await page.keyboard.press('Tab');
-    reached = await page.evaluate(() => document.activeElement?.closest('.calendar-event') !== null);
+    reached = await page.evaluate(() => Boolean(document.activeElement?.closest('.calendar-event')));
   }
   assert.ok(reached, 'Tab reaches an event');
   await page.evaluate(() => (window.openedEvent = document.activeElement));
@@ -212,7 +212,7 @@ try {
     const day = new Date().toISOString().slice(0, 10);
     window.fakeEvents.push({ id: 'disposable', summary: 'Disposable', revision: '1', start: { dateTime: `${day}T11:00:00+01:00` }, end: { dateTime: `${day}T11:30:00+01:00` } });
   });
-  const disposable = page.locator('.calendar-event', { hasText: 'Disposable' }).first();
+  const disposable = page.locator('.calendar-event', { hasText: 'Disposable' }).first().getByRole('button');
   // A second event opened with the keyboard while the sheet shows the first is a new opening: Esc goes
   // back to the second event, not to the one that opened the sheet.
   const doomed = page.getByRole('dialog', { name: 'Edit event' });

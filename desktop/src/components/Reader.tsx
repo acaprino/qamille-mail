@@ -8,6 +8,7 @@ import CopyButton from '../ui/CopyButton';
 import Icon from '../ui/Icon';
 import Empty from '../ui/Empty';
 import { Column, Loading, Skeleton } from '../ui/Layout';
+import { ItemGroup, ItemList, ItemRow } from '../ui/ItemList';
 import Menu, { type MenuItem } from '../ui/Menu';
 import { Toolbar, ToolbarButton, ToolbarGroup, ToolbarPager, ToolbarSeparator, ToolbarSpacer } from '../ui/Toolbar';
 import MessageHtml from './MessageHtml';
@@ -524,32 +525,21 @@ export default function Reader({
               <article className="message-body">{email.body}</article>
             )}
             {!!email.attachments.length && (
-              <div className="attachments">
-                <h3>
-                  {email.attachments.length}{' '}
-                  {email.attachments.length === 1 ? tr('allegato', 'attachment') : tr('allegati', 'attachments')}
-                </h3>
-                <div>
+              <ItemGroup title={tr('Allegati', 'Attachments')} count={email.attachments.length}>
+                <ItemList aria-label={tr('Allegati', 'Attachments')}>
                   {email.attachments.map((file) => (
-                    <button
+                    <ItemRow
                       key={file.id}
-                      className={cn('attachment', previewAttachment?.id === file.id && 'active')}
-                      aria-expanded={previewAttachment?.id === file.id}
+                      title={file.name}
+                      leading={<Icon name={isMessageAttachment(file.name, file.mime) ? 'mail' : 'clip'} size={16} />}
+                      description={isMessageAttachment(file.name, file.mime) ? tr('Apri messaggio', 'Open message') : tr('Anteprima', 'Preview')}
+                      meta={humanSize(file.size)}
+                      current={previewAttachment?.id === file.id}
                       onClick={(event) => toggleAttachment(file, event)}
-                    >
-                      <Icon name={isMessageAttachment(file.name, file.mime) ? 'mail' : 'clip'} size={16} />
-                      <strong>{file.name}</strong>
-                      <small>{humanSize(file.size)}</small>
-                      <span className="visually-hidden">
-                        {' · '}
-                        {isMessageAttachment(file.name, file.mime)
-                          ? tr('Apri messaggio', 'Open message')
-                          : tr('Anteprima', 'Preview')}
-                      </span>
-                    </button>
+                    />
                   ))}
-                </div>
-              </div>
+                </ItemList>
+              </ItemGroup>
             )}
           </div>
           {previewAttachment && (

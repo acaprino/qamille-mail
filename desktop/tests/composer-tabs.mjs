@@ -129,7 +129,7 @@ try {
   await step('Opening the same draft from Drafts reuses its existing tab', async () => {
     await page.getByRole('button', { name: /^Drafts\s*\d*$/ }).click();
     await page
-      .locator('.drafts-list')
+      .getByRole('list', { name: 'Drafts' })
       .getByRole('button', { name: new RegExp(titleA) })
       .click();
     await expect(subject()).toHaveValue(titleA);
@@ -155,7 +155,7 @@ try {
       await expect(composeMain).toBeFocused();
       await page.getByRole('button', { name: /^Drafts\s*\d*$/ }).click();
       await page
-        .locator('.drafts-list')
+        .getByRole('list', { name: 'Drafts' })
         .getByRole('button', { name: new RegExp(titleA) })
         .click();
       await expect(body()).toHaveText('Latest A edit before closing its inactive tab.');
@@ -209,7 +209,7 @@ try {
     await create('Keyboard send', 'Some text.');
     await panel.getByRole('button', { name: 'Minimize draft' }).click();
     await page.getByRole('button', { name: /^Drafts\s*\d*$/ }).click();
-    await page.locator('.drafts-list').getByRole('button', { name: /Keyboard send/ }).focus();
+    await page.getByRole('list', { name: 'Drafts' }).getByRole('button', { name: /Keyboard send/ }).focus();
     await page.keyboard.press('Enter');
     await expect(subject()).toHaveValue('Keyboard send');
     await panel.getByRole('button', { name: 'Send', exact: true }).focus();

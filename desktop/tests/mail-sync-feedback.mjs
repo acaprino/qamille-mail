@@ -105,7 +105,7 @@ try {
   await expect(sync).toBeEnabled();
   await expect(sync.locator('.spinning')).toHaveCount(0);
   await expect(page.locator('.sync-feedback')).toHaveCount(0);
-  await expect(page.locator('.empty-list')).not.toContainText('Sync in progress');
+  await expect(page.locator('.mail-list [data-slot="empty"]')).not.toContainText('Sync in progress');
   await expect(toast).toHaveCount(0);
   await page.evaluate(() => window.setSyncPhase('complete'));
   await expect(indicator).toHaveCount(0, { timeout: 1500 });
@@ -134,7 +134,7 @@ try {
   await expect(sync).toBeEnabled();
   await expect(sync).toHaveAttribute('title', /Connection interrupted/);
   await expect(sync).toHaveClass(/sync-failed/);
-  await expect(page.locator('.empty-list')).not.toContainText('Mail is not up to date yet');
+  await expect(page.locator('.mail-list [data-slot="empty"]')).not.toContainText('Mail is not up to date yet');
   console.log('PASS a failed sync raises one separate alert and marks the toolbar button');
 
   // Retry from the button: the request starts one sync; the indicator follows the events.
@@ -149,7 +149,7 @@ try {
   await expect(indicator).toHaveCount(0, { timeout: 1500 });
   await expect(sync).toHaveAttribute('title', 'Sync mail');
   await expect(sync).not.toHaveClass(/sync-failed/);
-  await expect(page.locator('.empty-list')).toContainText('all caught up');
+  await expect(page.locator('.mail-list [data-slot="empty"]')).toContainText('all caught up');
   console.log('PASS a manual retry follows the typed events and clears the error mark');
 
   // A manual request that fails outright is an alert too.

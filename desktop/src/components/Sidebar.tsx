@@ -5,6 +5,7 @@
 // A row is a NavItem with a plain name, so the rail shows it as an icon with its name
 // as a hint.
 import type { CSSProperties } from 'react';
+import { useAppShell } from '../ui/AppShell';
 import Avatar from '../ui/Avatar';
 import Button from '../ui/Button';
 import Count from '../ui/Count';
@@ -76,10 +77,12 @@ export default function Sidebar({
   showAllActivity,
 }: SidebarProps) {
   const center = useStore(activityCenter);
+  const drawer = useAppShell().sidebar === 'drawer';
+  const openHistory = drawer ? showAllActivity : toggleActivityPanel;
   const userName = workspace.settings.user_name || tr('Utente', 'User');
   const userMenu = [
     { value: 'settings', label: folderLabel('Settings'), icon: 'settings', onSelect: () => navigate('Settings') },
-    { value: 'history', label: tr('Cronologia delle attività', 'Activity history'), icon: 'history', onSelect: toggleActivityPanel },
+    { value: 'history', label: tr('Cronologia delle attività', 'Activity history'), icon: 'history', onSelect: openHistory },
   ];
   const icon = (name: string) => <Icon name={name} size={iconSize} stroke={iconStroke} />;
   // The account chooser is the head of the sidebar: the brand and the places are in the title bar.
@@ -128,7 +131,7 @@ export default function Sidebar({
                   }
                   items={userMenu}
                 />
-                <Button
+                {!drawer && <Button
                   variant="icon"
                   aria-label={tr('Comprimi la barra laterale', 'Collapse the sidebar')}
                   tip={tr('Comprimi la barra laterale', 'Collapse the sidebar')}
@@ -136,7 +139,7 @@ export default function Sidebar({
                   onClick={() => toggleCollapsed()}
                 >
                   <Icon name="sidebar-close" size={16} />
-                </Button>
+                </Button>}
               </>
             }
           >
@@ -176,9 +179,9 @@ export default function Sidebar({
         <NavItem
           className="activity-toggle"
           icon={icon('history')}
-          onClick={toggleActivityPanel}
-          aria-expanded={center.open}
-          aria-controls="activity-panel"
+          onClick={openHistory}
+          aria-expanded={drawer ? undefined : center.open}
+          aria-controls={drawer ? undefined : 'activity-panel'}
           aria-label={
             center.unseen > 0
               ? tr('Cronologia delle attività: ci sono errori da vedere', 'Activity history: there are errors to see')

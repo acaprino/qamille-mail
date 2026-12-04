@@ -84,23 +84,6 @@
   flex: 1;
   min-width: 0;
 }
-.print-controls strong,
-.print-controls span {
-  display: block;
-}
-.print-controls span {
-  font-size: var(--text-xs);
-  color: var(--color-ink-mute);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  margin-top: 4px;
-}
-.print-error {
-  color: var(--color-destructive);
-  font-size: var(--text-xs);
-  margin-top: 6px;
-}
 .print-pages {
   padding: 24px;
 }

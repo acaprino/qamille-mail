@@ -63,7 +63,7 @@ try {
   await page.evaluate(() => localStorage.setItem('qamille:ui-language', 'en'));
   await page.reload();
   await page.locator('.compose-main').waitFor();
-  const controls = page.getByRole('group', { name: 'Window controls' });
+  const controls = page.locator('[data-slot="window-controls"]');
   await expect(controls.getByRole('button')).toHaveCount(3);
   // The page may ask the window plugin only for is_maximized (capabilities/main.json, rule 20). The page's
   // own bar replaces Windows' title bar (the three buttons above); that the window still resizes is its

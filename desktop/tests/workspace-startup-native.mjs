@@ -123,7 +123,7 @@ async function assertEmpty(session) {
   const mail = await session.invoke('list_mail', { query: { search: 'in:anywhere', offset: 0, limit: 100, threads: false } });
   assert.deepEqual(mail.items, [], `${session.name}: normal startup created mail`);
   await expect(session.page.locator('.mail-open')).toHaveCount(0);
-  await expect(session.page.locator('.empty-list').getByRole('heading', { name: 'You’re all caught up' })).toBeVisible();
+  await expect(session.page.locator('.mail-list').getByText('You’re all caught up', { exact: true })).toBeVisible();
   await assertNoErrors(session);
 }
 
@@ -143,7 +143,7 @@ async function stop(session) {
   session.stopped = true;
   if (session.child.exitCode === null) {
     if (session.page && !session.page.isClosed()) {
-      await session.page.getByRole('group', { name: 'Window controls' })
+      await session.page.locator('[data-slot="window-controls"]')
         .locator('[data-window-control="close"]').click({ timeout: 3000 }).catch(() => {});
     }
     for (let attempt = 0; attempt < 40 && session.child.exitCode === null; attempt++) await delay(100);

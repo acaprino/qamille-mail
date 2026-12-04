@@ -27,7 +27,7 @@ try {
   // (a) General: the old selects are Ark Selects (role combobox, 32px, 6px radius, field border), none native.
   assert.equal(await content.locator('select').count(), 0, 'General has no native <select>');
   assert.equal(await content.locator('input[type="checkbox"]:not([data-scope] input)').count(), 0, 'General has no plain checkbox');
-  for (const name of ['Time zone', 'Language', 'Regional format', 'Undo time', 'Appearance']) {
+  for (const name of ['Language', 'Regional format', 'Undo time', 'Appearance']) {
     const trigger = content.getByRole('combobox', { name, exact: true });
     await expect(trigger).toBeVisible();
     assert.equal(Math.round((await box(trigger)).height), 32, `${name}: 32px high`);
@@ -37,7 +37,7 @@ try {
   // The text fields beside the Selects are 32px too.
   assert.equal(Math.round((await box(content.getByRole('textbox', { name: 'Your name' }))).height), 32, 'Your name: 32px high');
   // The automatic choice shows its words, not an empty button.
-  await expect(content.getByRole('combobox', { name: 'Time zone', exact: true })).toContainText('Automatic');
+  await expect(content.getByRole('button', { name: 'Time zone', exact: true })).toContainText('Automatic');
   await expect(content.getByRole('combobox', { name: 'Regional format', exact: true })).toContainText('Automatic');
   console.log('PASS General selects are Ark Selects with the Compatto measures');
 
@@ -61,7 +61,7 @@ try {
     assert.ok(size.width > size.height, `${name}: the track is wider than it is high`);
   }
   // The switch sits at the right end of its row, the name and the help text at the left.
-  const row = content.locator('.setting-row').first();
+  const row = content.locator('[data-slot="setting-row"]').first();
   const rowBox = await box(row);
   const trackBox = await box(row.locator('[data-scope="switch"][data-part="control"]'));
   assert.ok(rowBox.x + rowBox.width - (trackBox.x + trackBox.width) < 4, 'the track is at the right end of the row');

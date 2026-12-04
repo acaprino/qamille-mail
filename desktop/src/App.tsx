@@ -826,8 +826,8 @@ export default function App() {
     // So is one that "Show more" loaded after the list was read: it is a copy kept beside the page.
     patchExtraRead(id, read);
   }
-  async function open(id: number) {
-    setShowReader(true);
+  async function open(id: number, reveal = true) {
+    if (reveal) setShowReader(true);
     if (s.openingId === id) return;
     if (shownOnly(id) && !s.openedShownOnly.has(id)) s.openedShownOnly = new Set([...s.openedShownOnly, id]);
     const request = supersedeReads();
@@ -1293,6 +1293,7 @@ export default function App() {
     await action(id, command.action, command.value, messages);
   }
   async function restoreListFocus() {
+    if (mailPanes === 1) setShowReader(false);
     await tick();
     const active = document.activeElement;
     // A button of the reader belonged to the message that was sent away.
@@ -1542,7 +1543,7 @@ export default function App() {
       const at = listed === null ? -1 : s.visibleOrder.indexOf(listed);
       const next = Math.max(0, Math.min(s.visibleOrder.length - 1, at + (e.key === 'ArrowDown' ? 1 : -1)));
       const inList = !!(e.target instanceof HTMLElement && e.target.closest('.mail-list'));
-      void open(s.visibleOrder[next]).then(async () => {
+      void open(s.visibleOrder[next], !inList).then(async () => {
         await tick();
         if (inList)
           document
@@ -1875,7 +1876,7 @@ export default function App() {
                         rememberSearch(s.searchInput);
                         s.filtersOpen = false;
                         find(true);
-                      } else if (event.key === 'ArrowDown' && !imeComposing(event.nativeEvent)) {
+                      } else if ((event.key === 'ArrowDown' || (event.key === 'Tab' && !event.shiftKey && s.filtersOpen)) && !imeComposing(event.nativeEvent)) {
                         event.preventDefault();
                         s.filtersOpen = true;
                         void tick().then(() => document.getElementById('search-filters-popover')?.querySelector('button')?.focus());
@@ -1893,6 +1894,7 @@ export default function App() {
                     }}
                     aria-label={tr('Cerca email', 'Search mail')}
                     aria-keyshortcuts="Control+K"
+                    aria-haspopup="dialog"
                     aria-controls="search-filters-popover"
                     aria-expanded={s.filtersOpen}
                     placeholder={tr('Cerca nella posta', 'Search mail')}
@@ -1903,6 +1905,7 @@ export default function App() {
               </TitleBar>
             }
             tabs={
+              <Toolbar aria-label={tr('Navigazione principale', 'Main navigation')}>
               <ToolbarTabs
                 className="workspace-navigation"
                 aria-label={tr('Luoghi', 'Places')}
@@ -1918,6 +1921,7 @@ export default function App() {
                   </ToolbarTab>
                 ))}
               </ToolbarTabs>
+              </Toolbar>
             }
             sidebar={
               <Sidebar
@@ -2002,6 +2006,13 @@ export default function App() {
                     loading={s.loading}
                     searchError={s.searchError}
                     accounts={workspace.accounts}
+                    emptyAction={mailPanes === 1 && workspace.accounts.length === 0 && (
+                      <Button variant="primary" onClick={() => navigate('Settings', undefined, () => {
+                        void tick().then(() => settingsPanel.current?.showSection('Accounts'));
+                      })}>
+                        {tr('Collega un account', 'Connect an account')}
+                      </Button>
+                    )}
                     people={s.people}
                     fetchingFolder={s.fetchingFolder.length > 0}
                     selected={listedId}

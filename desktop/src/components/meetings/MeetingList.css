@@ -65,6 +65,16 @@
     background: var(--color-highlight);
     border-radius: var(--radius-sm);
   }
+  & .hit-fragment {
+    display: -webkit-box;
+    overflow: hidden;
+    white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    color: var(--color-ink-soft);
+    font-size: var(--text-xs);
+  }
   & .list-note {
     margin: 0;
     padding: 18px 14px;

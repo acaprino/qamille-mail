@@ -1,7 +1,10 @@
 import { useEffect, useRef } from 'react';
 import Button from '../ui/Button';
 import Icon from '../ui/Icon';
+import { Column, Loading, Skeleton, Text, ToggleGroup, ToggleGroupItem } from '../ui/Layout';
+import Note from '../ui/Note';
 import Select from '../ui/Select';
+import { Toolbar, ToolbarButton } from '../ui/Toolbar';
 import { CommandError, call, errorText } from '../lib/api';
 import { decodeSourceFrame } from '../lib/embedded-preview/source-frame';
 import { EmbeddedPreviewSession } from '../lib/embedded-preview/session';
@@ -248,15 +251,15 @@ export default function AttachmentPreview({
     >
       <div className="preview-header">
         <div className={cn('preview-title', embedded && 'visually-hidden')}>
-          <strong title={attachment.name}>{attachment.name}</strong>{' '}
-          <small>
+          <Text variant="strong" truncate>{attachment.name}</Text>
+          <Text variant="note">
             {humanSize(attachment.size)} ·{' '}
             {status === 'text'
               ? tr('Testo estratto', 'Extracted text')
               : status === 'visual'
                 ? tr('Anteprima documento', 'Document preview')
                 : tr('Anteprima', 'Preview')}
-          </small>
+          </Text>
         </div>{' '}
         <div className="preview-actions">
           <Button
@@ -269,24 +272,18 @@ export default function AttachmentPreview({
             <Icon name="download" size={16} />
           </Button>{' '}
           {session && (
-            <>
-              <Button
-                variant="text"
-                aria-pressed={status === 'visual'}
-                disabled={status === 'loading'}
-                onClick={showVisual}
-              >
+            <ToggleGroup
+              aria-label={tr('Contenuto dell’anteprima', 'Preview content')}
+              value={status === 'text' ? 'text' : 'visual'}
+              onValueChange={(value) => value === 'text' ? void loadText() : showVisual()}
+            >
+              <ToggleGroupItem value="visual" disabled={status === 'loading'}>
                 {tr('Pagine', 'Pages')}
-              </Button>{' '}
-              <Button
-                variant="text"
-                aria-pressed={status === 'text'}
-                disabled={textLoading || status === 'loading'}
-                onClick={() => void loadText()}
-              >
+              </ToggleGroupItem>
+              <ToggleGroupItem value="text" disabled={textLoading || status === 'loading'}>
                 {tr('Testo', 'Text')}
-              </Button>{' '}
-            </>
+              </ToggleGroupItem>
+            </ToggleGroup>
           )}
           {!embedded && (
             <Button
@@ -302,53 +299,42 @@ export default function AttachmentPreview({
       </div>
 
       {s.errorMessage && (
-        <div className="preview-alert" role="alert">
-          <p>{s.errorMessage}</p>
-          {!session && (
+        <Note
+          tone="error"
+          title={s.errorMessage}
+          actions={!session && (
             <Button variant="text" disabled={textLoading} onClick={() => void loadText()}>
               {tr('Mostra il testo estratto', 'Show extracted text')}
             </Button>
           )}
-        </div>
+        />
       )}
       {!!s.warnings.length && (
-        <div className="preview-note" role="status">
-          {s.warnings.map((warning) => (
-            <p key={warning}>{fixedBackendText(warning)}</p>
-          ))}
-        </div>
+        <Note title={tr('Note sull’anteprima', 'Preview notes')} items={s.warnings.map(fixedBackendText)} />
       )}
 
       {status === 'loading' ? (
-        <p className="preview-status" role="status">
-          {textLoading ? tr('Estrazione del testo…', 'Extracting text…') : tr('Preparazione dell’anteprima…', 'Preparing preview…')}
-        </p>
+        <Loading label={textLoading ? tr('Estrazione del testo…', 'Extracting text…') : tr('Preparazione dell’anteprima…', 'Preparing preview…')}>
+          <Column gap="md" pad="sm"><Skeleton width="84%" line /><Skeleton width="62%" line /></Column>
+        </Loading>
       ) : status === 'visual' ? (
         <>
-          <div className="preview-toolbar">
-            <Button
-              variant="icon"
-              aria-label={tr('Pagina precedente', 'Previous page')}
-              tip={tr('Pagina precedente', 'Previous page')}
+          <Toolbar aria-label={tr('Azioni sulla pagina', 'Page actions')} className="preview-toolbar" wrap>
+            <ToolbarButton
+              label={tr('Pagina precedente', 'Previous page')}
+              icon={<Icon name="back" size={16} />}
               disabled={page <= 1 || pageLoading}
               onClick={() => changePage(-1)}
-            >
-              <span className="chevron-left">
-                <Icon name="chevron" size={16} />
-              </span>
-            </Button>{' '}
+            />
             <span className="preview-position" aria-live="polite">
               {tr(`Pagina ${page} di ${pageCount}`, `Page ${page} of ${pageCount}`)}
             </span>{' '}
-            <Button
-              variant="icon"
-              aria-label={tr('Pagina successiva', 'Next page')}
-              tip={tr('Pagina successiva', 'Next page')}
+            <ToolbarButton
+              label={tr('Pagina successiva', 'Next page')}
+              icon={<Icon name="arrow" size={16} />}
               disabled={page >= pageCount || pageLoading}
               onClick={() => changePage(1)}
-            >
-              <Icon name="chevron" size={16} />
-            </Button>{' '}
+            />
             <Select
               aria-label={tr('Zoom', 'Zoom')}
               value={String(zoomIndex)}
@@ -359,16 +345,13 @@ export default function AttachmentPreview({
                 changeZoom();
               }}
             />{' '}
-            <Button
-              variant="icon"
-              tip={tr('Ricarica la pagina', 'Reload page')}
-              aria-label={tr('Ricarica la pagina', 'Reload page')}
+            <ToolbarButton
+              label={tr('Ricarica la pagina', 'Reload page')}
+              icon={<Icon name="refresh" size={16} />}
               disabled={pageLoading}
               onClick={() => void loadPage()}
-            >
-              <Icon name="refresh" size={16} />
-            </Button>
-          </div>
+            />
+          </Toolbar>
           <div className="preview-canvas" aria-busy={pageLoading}>
             {pageLoading && (
               <p className="preview-status floating" role="status">

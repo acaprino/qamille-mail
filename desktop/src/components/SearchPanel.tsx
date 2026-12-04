@@ -32,6 +32,7 @@ export type SearchPanelProps = {
 };
 
 export default function SearchPanel({ query, locale, zone, accountId, accounts, labels, sort, closest, advanced, onapply, onsort }: SearchPanelProps) {
+  const [more, setMore] = useState(advanced);
   const [people, setPeople] = useState<Person[]>([]);
   const t = tr;
   const recent = recentSearches();
@@ -131,8 +132,8 @@ export default function SearchPanel({ query, locale, zone, accountId, accounts, 
           </Cluster>
         </Section>
       )}
-      <Disclosure key={String(advanced)} defaultOpen={advanced} label={t('Filtri avanzati', 'Advanced filters')}>
-        <SearchFilters query={query} locale={locale} zone={zone} people={people} accounts={accounts} labels={labels} sort={sort} closest={closest} onapply={onapply} onsort={onsort} />
+      <Disclosure open={more} onOpenChange={setMore} label={t('Filtri avanzati', 'Advanced filters')}>
+        {more && <SearchFilters query={query} locale={locale} zone={zone} people={people} accounts={accounts} labels={labels} sort={sort} closest={closest} onapply={onapply} onsort={onsort} />}
       </Disclosure>
     </Column>
   );

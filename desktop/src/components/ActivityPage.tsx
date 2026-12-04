@@ -177,7 +177,7 @@ export default function ActivityPage({ activities, accounts }: ActivityPageProps
               {live.map((activity) => (
                 <ItemRow
                   key={activity.id}
-                  className={cn('feed-row tone-event', isStale(activity, state.now) && 'quiet')}
+                  className="feed-row tone-event"
                   data-activity-id={activity.id}
                   plain
                   title={liveLabel(activity, words)}
@@ -185,6 +185,7 @@ export default function ActivityPage({ activities, accounts }: ActivityPageProps
                     ? tr('Tutti gli account', 'All accounts')
                     : accountName(activity.accountId) ?? `#${activity.accountId}`}
                   leading={<Icon name={liveIcons[activity.kind]} size={16} />}
+                  facts={isStale(activity, state.now) ? [{ text: tr('Nessun aggiornamento da alcuni minuti', 'No update for several minutes') }] : undefined}
                   meta={<span className="feed-time">{durationOf(activity)}</span>}
                 />
               ))}

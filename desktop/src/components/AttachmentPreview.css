@@ -28,16 +28,6 @@
   & .preview-title {
     min-width: 0;
   }
-  & .preview-title strong {
-    display: block;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  & .preview-title small {
-    color: var(--color-ink-mute);
-    font-size: var(--text-xs);
-  }
   & .preview-actions {
     display: flex;
     align-items: center;
@@ -81,26 +71,6 @@
   }
   & .preview-status,
   & .preview-alert,
-  & .preview-note {
-    margin-top: 12px;
-    padding: 8px 10px;
-    border-radius: var(--radius-md);
-    font-size: var(--text-xs);
-  }
-  & .preview-status {
-    color: var(--color-ink-mute);
-    background: var(--color-paper);
-  }
-  & .preview-alert {
-    color: var(--color-destructive);
-    background: var(--color-destructive-soft);
-    border: 1px solid var(--danger-border);
-  }
-  & .preview-note {
-    color: var(--color-ink-mute);
-    background: var(--summary-bg);
-    border: 1px solid var(--summary-border);
-  }
   & .floating {
     position: absolute;
     top: 12px;
@@ -118,8 +88,5 @@
     font-size: var(--text-xs);
     line-height: 1.7;
   }
-  & .chevron-left {
-    display: block;
-    transform: rotate(180deg);
-  }
+
 }

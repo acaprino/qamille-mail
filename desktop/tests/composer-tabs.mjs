@@ -131,10 +131,13 @@ try {
     await body().focus();
   });
   await step('Clicking the active tab hides the popup and preserves the draft', async () => {
+    const separator = page.locator('.main-shell > [data-slot="separator"]');
+    const open = await separator.boundingBox();
     await tab(titleB).click();
     await expect(panel).toHaveCount(0);
     await expect(tabs.getByRole('tab')).toHaveCount(2);
     await expect(page.locator('.composer-tab-join')).toHaveCount(0);
+    assert.deepEqual(await separator.boundingBox(), open, 'opening the popup does not move or remove the dock divider');
     await page.getByRole('button', { name: 'Calendar', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Calendar', exact: true })).toBeVisible();
     await activate(titleB);

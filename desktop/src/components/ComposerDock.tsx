@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Button from '../ui/Button';
 import Icon from '../ui/Icon';
-import { Card, Dot } from '../ui/Layout';
+import { Card, Dot, Separator } from '../ui/Layout';
 import { reportBottomRoom } from '../lib/bottom-room';
 import DraftTabs from '../ui/DraftTabs';
 import type { TabItem } from '../ui/Tabs';
@@ -248,6 +248,7 @@ export default function ComposerDock(props: ComposerDockProps) {
 
   return (
     <>
+      <Separator decorative />
       <>
         {drafts.map((draft) => {
           const generation = generationOf(draft.id);

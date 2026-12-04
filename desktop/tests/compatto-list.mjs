@@ -147,8 +147,17 @@ try {
         overflow: scroll.scrollWidth - scroll.clientWidth,
         rows: [...document.querySelectorAll('.mail-row, .reply-row')].map((row) => {
           const box = row.getBoundingClientRect();
-          const parts = [...row.querySelectorAll('strong, time, .reply-to, .thread-toggle, .reply-fold, .mail-subject, .mail-snippet, .reply-snippet')];
-          const right = Math.max(...parts.map((part) => part.getBoundingClientRect().right));
+          const parts = [...row.querySelectorAll('strong, time, .reply-to, .thread-toggle, .reply-fold, .mail-subject-text, .mail-snippet, .reply-snippet')];
+          // What is drawn: a text inside a line that cuts it (overflow hidden, an ellipsis) is measured up to that line's
+          // edge, not by its whole inline width, which getBoundingClientRect reports past the cut.
+          const drawnRight = (part) => {
+            let right = part.getBoundingClientRect().right;
+            for (let at = part.parentElement; at && at !== row.parentElement; at = at.parentElement) {
+              if (getComputedStyle(at).overflowX !== 'visible') right = Math.min(right, at.getBoundingClientRect().right);
+            }
+            return right;
+          };
+          const right = Math.max(...parts.map(drawnRight));
           return { height: box.height, outside: right - box.right, right: box.right, bounds: bounds.right, text: row.innerText.replace(/\s+/g, ' ').slice(0, 40) };
         }),
       };

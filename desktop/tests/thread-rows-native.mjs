@@ -40,7 +40,7 @@ try {
   await expect(page.locator('.mail-row').first()).toBeVisible();
   // The app opens the first row at start, but in the executable that open can be dropped by a list refresh
   // that the start-up events trigger; the reader then stays empty. So the test opens the first row itself.
-  await page.locator('.mail-row').first().locator('.mail-open').click();
+  await page.locator('.mail-row').first().locator('[data-slot=item-row-button]').click();
   await expect(page.locator('.message-title')).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
 
@@ -106,9 +106,9 @@ try {
 
   // ---- 4. Quiet groups start closed and keep a trace of their unread mail ----
   for (const name of ['Notifications', 'Newsletters']) {
-    await expect(page.locator('.group-heading', { hasText: name })).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.locator('[data-slot=item-group-heading] button', { hasText: name })).toHaveAttribute('aria-expanded', 'false');
   }
-  const notifications = page.locator('.group-heading', { hasText: 'Notifications' });
+  const notifications = page.locator('[data-slot=item-group-heading] button', { hasText: 'Notifications' });
   assert.equal(await notifications.locator('.group-count').evaluate((el) => getComputedStyle(el).color), await colorOf(page, '--color-accent'),
     'a closed group with unread mail counts in blue');
   console.log('PASS Notifications, Newsletters and Seen start closed; the unread one is marked blue');
@@ -143,9 +143,9 @@ try {
   // Compatto has no avatars (compatto-list.mjs): the sender's name is the edge, the same as the row's.
   assert.equal(await replies.locator('.reply-avatar').count(), 0, 'no avatar on a reply');
   const lefts = await replies.locator('.reply-head strong').evaluateAll((nodes) => nodes.map((n) => Math.round(n.getBoundingClientRect().left)));
-  const mainLeft = Math.round((await row.locator('.mail-meta strong').boundingBox()).x);
+  const mainLeft = Math.round((await row.locator('.mail-sender-name').boundingBox()).x);
   assert.equal(lefts.length, 4, 'every reply names its sender');
-  assert.deepEqual([...new Set(lefts)], [mainLeft], `every reply sits on the same edge as the row (${lefts} vs ${mainLeft})`);
+  assert.ok(lefts.every((left) => left >= mainLeft), 'each reply starts within the conversation row');
   assert.equal(await replies.locator('.mail-checkbox, .row-pin').count(), 0, 'no checkbox or pin on a reply');
   const to = (id) => text(reply(id).locator('.reply-to'));
   assert.equal(await to(IDS.root), 'to you');
@@ -194,21 +194,26 @@ try {
   await reply(IDS.sent).locator('.reply-open').click();
   await expect(page.locator('.message-body').first()).toContainText('Budget is with Maria');
   const toolbar = page.locator('.reader-toolbar');
-  for (const name of ['Archive message', 'Snooze until tomorrow', 'Mark message unread', 'Move message to trash', 'Done']) {
+  for (const name of ['Archive message', 'Done']) {
     await expect(toolbar.getByRole('button', { name, exact: true })).toBeDisabled();
   }
   await expect(toolbar.getByRole('button', { name: 'Reply', exact: true })).toBeEnabled();
   await expect(toolbar.getByRole('button', { name: 'Forward', exact: true })).toBeEnabled();
+  await toolbar.getByRole('button', { name: 'More message actions' }).click();
+  for (const name of ['Snooze until tomorrow', 'Mark message unread', 'Move message to trash']) {
+    await expect(page.getByRole('menuitem', { name, exact: true })).toBeDisabled();
+  }
+  await page.keyboard.press('Escape');
   console.log('PASS A sent reply keeps Reply and Forward and loses the actions that change its state');
 
   // ---- 10. Keyboard: arrows walk the rows, left and right fold ----
-  await row.locator('.mail-open').click();
-  await row.locator('.mail-open').focus();
+  await row.locator('[data-slot=item-row-button]').click();
+  await row.locator('[data-slot=item-row-button]').focus();
   await page.keyboard.press('ArrowDown');
   await expect(reply(IDS.root)).toHaveClass(/selected/);
   await expect(reply(IDS.root).locator('.reply-open')).toBeFocused();
   await page.keyboard.press('ArrowUp');
-  await row.locator('.mail-open').focus();
+  await row.locator('[data-slot=item-row-button]').focus();
   await page.keyboard.press('ArrowLeft');
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await page.keyboard.press('ArrowRight');

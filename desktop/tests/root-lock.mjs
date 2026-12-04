@@ -61,10 +61,10 @@ try {
     await assertRootFixed(page, 'mail, 1000x640 at 200 %');
     console.log('PASS the root of the mail screen stays put at 1000x640, 200 %');
     const list = page.locator('.mail-list');
-    const firstMessage = list.locator('.mail-open').first();
+    const firstMessage = list.locator('[data-slot=item-row-button]').first();
     await firstMessage.focus();
     await firstMessage.press('ArrowDown');
-    const selected = list.locator('.mail-row.selected .mail-open').first();
+    const selected = list.locator('.mail-row.selected [data-slot=item-row-button]').first();
     await expect(selected).toBeFocused();
     await selected.press('Enter');
     const back = page.getByRole('button', { name: 'Back to messages' });
@@ -162,7 +162,7 @@ try {
     await page.locator('.mail-row').first().waitFor();
     const lines = Array.from({ length: 60 }, (_, i) => `<p>Line ${i + 1} of a long issue, with enough words to fill the width of the reading pane.</p>`).join('');
     await page.evaluate(([id, html]) => window.__previewEdit(id, { body_html: html }), [newsletter.id, `<html><body><h1>A long issue</h1>${lines}</body></html>`]);
-    const closed = page.locator('.group-heading[aria-expanded="false"]');
+    const closed = page.locator('[data-slot=item-group-heading] button[aria-expanded="false"]');
     while (await closed.count()) await closed.first().click();
     await page.getByText('This week: 5 tools for focused work').first().click();
     const frame = page.locator('.html-body iframe');

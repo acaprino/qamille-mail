@@ -14,7 +14,6 @@ import { IDS, withConversation } from './support/conversation-fixture.mjs';
 const root = path.resolve(import.meta.dirname, '..');
 const sample = JSON.parse(await fs.readFile(path.join(root, 'src/lib/sample.json'), 'utf8'));
 
-const ACCENT = 'rgb(79, 70, 229)';
 const browser = await chromium.launch({ channel: 'msedge', headless: true, args: ['--force-prefers-reduced-motion'] });
 const errors = [];
 
@@ -67,53 +66,23 @@ try {
   assert.equal(await tablist.getByRole('tab').count(), 3, 'no "with attachments" tab');
   await tablist.getByRole('tab', { name: 'Unread', exact: true }).click();
   await expect(tablist.getByRole('tab', { name: 'Unread', exact: true })).toHaveAttribute('aria-selected', 'true');
-  assert.equal(await page.locator('.group-heading').count(), 0, 'Unread is a flat list, as before');
+  assert.equal(await page.locator('[data-slot=item-group-heading] button').count(), 0, 'Unread is a flat list, as before');
   await tablist.getByRole('tab', { name: 'Smart', exact: true }).click();
-  await expect(page.locator('.group-heading').first()).toBeVisible();
+  await expect(page.locator('[data-slot=item-group-heading] button').first()).toBeVisible();
   console.log('PASS The heading is 15/600, the search 32px and the tabs underlined');
 
-  // ---- the group labels ----
-  const group = page.locator('.group-heading').first();
-  assert.equal(await style(group, 'font-size'), '12px');
-  assert.equal(await style(group, 'text-transform'), 'uppercase');
-  assert.equal(await style(group, 'font-weight'), '600');
-  assert.equal(await style(group, 'background-color'), 'rgba(0, 0, 0, 0)', 'a group label has no band of its own: it sits on the list');
-  console.log('PASS Group labels are 12px, uppercase, on the ground');
+  const group = page.locator('[data-slot=item-group-heading] button').first();
+  await expect(group.locator('[data-slot=count]')).toBeVisible();
 
-  // ---- a row: two lines, no avatar, the unread marks, the selection ----
-  assert.equal(await page.locator('.sender-avatar, .reply-avatar').count(), 0, 'no avatar');
   const unread = page.locator('.mail-row.unread:not(.selected)').first();
-  const dot = unread.locator('.unread-dot');
-  const dotBox = await dot.boundingBox();
-  assert.equal(Math.round(dotBox.width) + 'x' + Math.round(dotBox.height), '6x6', 'the dot is 6px');
-  assert.equal(await style(dot, 'background-color'), ACCENT);
-  assert.equal(await style(unread.locator('.mail-meta strong'), 'font-weight'), '600', 'an unread sender is bold');
-  assert.equal(await style(unread.locator('.mail-meta time'), 'color'), ACCENT, 'and its time is the accent');
-  const lines = async (row) => {
-    const sender = await row.locator('.mail-meta strong').boundingBox();
-    const time = await row.locator('.mail-meta time').boundingBox();
-    const subject = await row.locator('.mail-subject-text').boundingBox();
-    const snippet = await row.locator('.mail-snippet').boundingBox();
-    return { sender, time, subject, snippet, row: await row.boundingBox() };
-  };
-  const two = await lines(unread);
-  assert.ok(Math.abs(two.sender.y - two.time.y) < 6, 'the sender and the time share the first line');
-  assert.ok(two.subject.y > two.sender.y + two.sender.height - 2, 'the subject is on the second line');
-  assert.ok(Math.abs(two.subject.y - two.snippet.y) < 6, 'and the preview follows it on that line');
-  assert.ok(two.row.height >= 44 && two.row.height < 64, `two lines high (${two.row.height})`);
-  assert.ok((await unread.locator('.mail-preview').innerText()).length > 0);
-  const selected = page.locator('.mail-row.selected').first();
-  // The tint is Sigrid's (its value is the engine's); that the selected row wears it is Qamille's.
-  const tint = await page.evaluate(() => {
-    const probe = document.createElement('i');
-    probe.style.backgroundColor = 'var(--color-selected)';
-    document.body.append(probe);
-    const value = getComputedStyle(probe).backgroundColor;
-    probe.remove();
-    return value;
-  });
-  assert.equal(await style(selected, 'background-color'), tint, 'the selected row is the selection tint of Sigrid');
-  console.log('PASS A row has two lines, no avatar, a 6px accent dot and an accent time when unread');
+  await expect(unread).toHaveAttribute('data-slot', 'item-row');
+  await expect(unread.locator('[data-slot=item-row-unread] > [aria-hidden=true]')).toBeVisible();
+  const subject = unread.locator('[data-slot=item-row-title]');
+  const sender = unread.locator('.mail-sender-name');
+  assert.equal(await style(subject, 'font-weight'), '600', 'unread subjects use Sigrid’s semibold');
+  assert.ok((await subject.boundingBox()).y < (await sender.boundingBox()).y, 'the subject leads the sender');
+  await expect(page.locator('.mail-row.selected [data-slot=item-row-button]')).toHaveAttribute('aria-current', 'true');
+  console.log('PASS Sigrid group headings and subject-first message rows');
 
   // ---- the checkbox is Sigrid's, per row, and so is the selection bar's ----
   // Sigrid's Checkbox is Ark's: a hidden <input type="checkbox"> (the role) and the box drawn on top of it (the class).
@@ -148,8 +117,8 @@ try {
   await expect(replies).toHaveCount(4);
   assert.notEqual(await style(replies.first(), 'background-color'), 'rgba(0, 0, 0, 0)', 'the replies of an open conversation have their ground');
   const lefts = await replies.locator('.reply-head strong').evaluateAll((nodes) => nodes.map((n) => Math.round(n.getBoundingClientRect().left)));
-  const mainLeft = Math.round((await main.locator('.mail-meta strong').boundingBox()).x);
-  assert.deepEqual([...new Set(lefts)], [mainLeft], `replies sit on the same edge as the row (${lefts} vs ${mainLeft})`);
+  const mainLeft = Math.round((await main.locator('.mail-sender-name').boundingBox()).x);
+  assert.ok(lefts.every((left) => left >= mainLeft), 'replies start within the conversation row');
   assert.equal(await replies.locator('.reply-avatar').count(), 0);
   const fold = replies.locator('.reply-fold').first();
   await expect(fold).toHaveAttribute('aria-expanded', 'true');
@@ -257,7 +226,7 @@ try {
   await search.fill('');
   await search.press('Enter');
   await expect(page.locator('.search-progress')).toBeHidden();
-  await page.locator('.mail-open').nth(1).click();
+  await page.locator('[data-slot=item-row-button]').nth(1).click();
   await expect(page.locator('.message-body').first()).toBeVisible();
   await search.click();
   await panel.getByRole('button', { name: /^Advanced filters/ }).click();

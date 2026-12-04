@@ -806,7 +806,8 @@ check('23. the mail rows get a native menu built by an app command (rule 33)', (
   assert.ok(!capability.permissions.some((p) => /menu/.test(p)), 'no core:menu in main.json: the menu is built in Rust');
   // The row stops the event: no WebView2 menu on the rows, and the system menu stays shut.
   const list = read('src/components/MailList.tsx');
-  assert.match(list, /onContextMenu: \(event: MouseEvent<HTMLElement>\) => openRowMenu\(event, email\)/, 'the mail row must handle contextmenu');
+  assert.match(list, /onContextMenu=\{openRowMenu\}/, 'the message list delegates contextmenu');
+  assert.match(rustItem(list, 'function openRowMenu('), /closest<HTMLElement>\('\[data-row-id\]'\)/, 'the menu handler identifies the message row');
   assert.match(rustItem(list, 'function openRowMenu('), /event\.preventDefault\(\)/, 'the row menu handler must call preventDefault');
   assert.match(read('src/lib/window-shell.ts'), /if \(event\.defaultPrevented/, 'installWindowShell must leave a stopped contextmenu alone');
 });

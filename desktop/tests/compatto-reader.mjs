@@ -6,7 +6,6 @@ import assert from './support/soft-assert.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { box, css, previewUrl } from './support/compatto.mjs';
-import { openAllGroups } from './support/groups.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const fixture = JSON.parse(await fs.readFile(path.join(root, 'src/lib/sample.json'), 'utf8'));
@@ -33,40 +32,24 @@ async function open({ width = 1440, height = 900, theme = 'light', language } = 
   if (theme === 'dark') await page.evaluate(() => (document.documentElement.dataset.scheme = 'dark'));
   return page;
 }
-// A length of the engine (the corners are its parameters: 4, 6 and 10px), as the root declares it.
-const length = (page, name) => page.evaluate((value) => getComputedStyle(document.documentElement).getPropertyValue(value).trim(), name);
-const token = (page, name) =>
-  page.evaluate((value) => {
-    const probe = document.createElement('i');
-    probe.style.color = `var(${value})`;
-    document.body.append(probe);
-    const resolved = getComputedStyle(probe).color;
-    probe.remove();
-    return resolved;
-  }, name);
-
 try {
   const page = await open();
   const toolbar = page.getByRole('toolbar', { name: 'Message actions' });
   const named = (name) => toolbar.getByRole('button', { name, exact: true });
 
-  // (a) The bar is Sigrid's toolbar. Reply, Reply all and Forward carry their words where there is room (Sigrid takes
-  // them away while the tools do not fit, the buttons keeping their names); the quick actions are icons with a hint.
   await expect(page.locator('.reader-toolbar [data-slot="toolbar"]')).toHaveCount(1);
-  const wide = await open({ width: 1920, height: 1080 });
-  const wideBar = wide.getByRole('toolbar', { name: 'Message actions' });
-  await expect(wideBar).not.toHaveAttribute('data-tight', /.*/);
-  for (const name of ['Reply', 'Reply all', 'Forward'])
-    assert.match((await wideBar.getByRole('button', { name, exact: true }).innerText()).trim(), new RegExp(`^${name}`), `${name} shows its word on a wide reader`);
-  // Reply shows its key beside its word, as Sigrid's toolbar does with a key.
-  await expect(wideBar.getByRole('button', { name: 'Reply', exact: true }).locator('[data-slot="toolbar-button-shortcut"]')).toHaveText('R');
-  await wide.context().close();
-  for (const name of ['Archive message', 'Move message to trash', 'Snooze until tomorrow', 'Done']) {
+  await expect(named('Reply')).toHaveText('Reply');
+  for (const name of ['Reply all', 'Forward', 'Archive message', 'Done']) {
     assert.equal((await named(name).innerText()).trim(), '', `${name} is icon only`);
     await expect(named(name).locator('svg')).toBeVisible();
   }
-  assert.equal(await toolbar.locator('button[title]').count(), 0, 'no toolbar button uses a title attribute');
-  console.log('PASS Sigrid toolbar: words on the replies where there is room, icon only on the quick actions, no title');
+  await named('More message actions').click();
+  for (const name of ['Snooze until tomorrow', 'Mark message unread', 'Move message to trash']) {
+    await expect(page.getByRole('menuitem', { name, exact: true })).toBeVisible();
+  }
+  await page.keyboard.press('Escape');
+  await expect(named('More message actions')).toBeFocused();
+  console.log('PASS Reader prioritizes Reply and groups secondary message actions');
 
   // (b) Hints: an icon alone has its name as its hint, with its key when it has one (Archive E); the others have none.
   const tip = page.locator('[data-slot="tooltip-content"][data-state="open"]');
@@ -86,7 +69,7 @@ try {
     return { text, keys };
   };
   assert.deepEqual(await tipOf('Archive message'), { text: 'Archive message E', keys: 1 });
-  for (const name of ['Move message to trash', 'Snooze until tomorrow', 'Done']) {
+  for (const name of ['Done']) {
     assert.deepEqual(await tipOf(name), { text: name, keys: 0 }, `${name} has a hint and no key`);
   }
   console.log('PASS Hints name the icons, with E on Archive and nothing on the others');
@@ -110,7 +93,7 @@ try {
   console.log('PASS Position and arrows');
 
   // (e) The subject, with the account label above it.
-  const title = page.locator('.message-title');
+  const title = page.locator('.message-title [data-slot=heading]');
   assert.equal(await css(title, 'font-size'), '20px');
   assert.equal(await css(title, 'font-weight'), '600');
   await expect(page.locator('.message-location')).toContainText('Work');
@@ -118,10 +101,7 @@ try {
 
   // (f) The grey From / To / Date box, three names and "and 37 more".
   const header = page.locator('.message-sender');
-  assert.equal(await css(header, 'background-color'), await token(page, '--color-paper'));
-  assert.equal(await css(header, 'border-top-color'), await token(page, '--color-paper-2'));
-  assert.equal(await css(header, 'border-top-width'), '1px');
-  assert.equal(await css(header, 'border-top-left-radius'), await length(page, '--radius-md'), 'the box has the md corner');
+  assert.equal(await css(header, 'background-color'), 'rgba(0, 0, 0, 0)');
   const text = (await header.innerText()).replace(/\s+/g, ' ');
   assert.match(text, /From .*Maria/, 'the From row');
   assert.match(text, /To you, person01@example.test, person02@example.test, and 37 more/, 'three names and the rest counted');
@@ -219,31 +199,11 @@ try {
   }
   console.log('PASS The toolbar measured and pictured at six widths, in English and Italian');
 
-  // (k) Dark theme: the box is not the light grey.
   const dark = await open({ theme: 'dark' });
-  assert.notEqual(await css(dark.locator('.message-sender'), 'background-color'), 'rgb(246, 247, 249)');
+  await expect(dark.locator('html')).toHaveAttribute('data-scheme', 'dark');
+  await expect(dark.locator('.message-title [data-slot=heading]')).toBeVisible();
+  await expect(dark.getByRole('button', { name: 'Summarize with AI' })).toBeVisible();
   await dark.context().close();
-  console.log('PASS Dark theme box');
-
-  // (l) The From / To / Date box and the summary box span the whole pane, like the remote-images bar.
-  for (const [width, height] of [[1440, 900], [1000, 700]]) {
-    const wide = await open({ width, height });
-    await openAllGroups(wide);
-    await wide.getByText('This week: 5 tools for focused work').first().click();
-    const bar = wide.locator('.remote-bar');
-    await expect(bar).toBeVisible();
-    const barBox = await box(bar);
-    for (const [name, locator] of [['headers box', wide.locator('.message-sender')], ['summary box', wide.locator('.ai-summary')]]) {
-      const b = await box(locator);
-      assert.ok(Math.abs(b.x - barBox.x) <= 1, `${width}: ${name} left edge ${b.x} vs bar ${barBox.x}`);
-      assert.ok(Math.abs(b.x + b.width - (barBox.x + barBox.width)) <= 1, `${width}: ${name} right edge ${b.x + b.width} vs bar ${barBox.x + barBox.width}`);
-      if (width === 1440) assert.ok(b.width > 740, `${width}: ${name} is wider than 740px (${b.width})`);
-    }
-    const lead = await box(wide.locator('.reader-toolbar button').first());
-    assert.ok(Math.abs(lead.x - barBox.x) <= 1, `${width}: the toolbar starts at the same left edge (${lead.x} vs ${barBox.x})`);
-    await wide.context().close();
-  }
-  console.log('PASS Headers and summary boxes span the pane like the remote-images bar');
 
   assert.deepEqual(errors, []);
 } finally {

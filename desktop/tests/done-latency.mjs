@@ -105,13 +105,15 @@ try {
     const acted = [
       done,
       archive,
-      reader.getByRole('button', { name: 'Snooze until tomorrow', exact: true }),
       reader.getByRole('button', { name: /^(Pin|Unpin) message$/ }),
-      reader.getByRole('button', { name: 'Mark message unread', exact: true }),
-      reader.getByRole('button', { name: 'Move message to trash', exact: true }),
       row(subjects.a).locator('.row-pin'),
     ];
     for (const control of acted) await expect(control).toBeDisabled({ timeout: 300 });
+    await reader.getByRole('button', { name: 'More message actions' }).click();
+    for (const name of ['Snooze until tomorrow', 'Mark message unread', 'Move message to trash']) {
+      await expect(page.getByRole('menuitem', { name, exact: true })).toBeDisabled({ timeout: 300 });
+    }
+    await page.keyboard.press('Escape');
     // Another message is untouched: its pin works now and queues its own action.
     const otherPin = row(subjects.c).locator('.row-pin');
     await expect(otherPin).toBeEnabled();
@@ -163,7 +165,7 @@ try {
     const shown = (await page.locator('.mail-row:visible .mail-subject-text').allInnerTexts()).map((text) => text.trim());
     assert.ok(shown.length >= 3, `three rows at least (${shown.length})`);
     const [third, beforeLast, last] = shown.slice(-3);
-    await row(last).locator('.mail-open').click();
+    await row(last).locator('[data-slot=item-row-button]').click();
     await expect(heading(last)).toBeVisible();
     // The reload is slow, so the row that was just sent away is still listed when the second
     // Done picks the message to show next: it comes after the current one in the list.
@@ -240,9 +242,9 @@ try {
     await expect(heading(subjects.b)).toBeVisible();
     // The Done button is gone: focus goes back to the row that is now open, once the list has
     // been rebuilt by the reload, and it stays there.
-    await expect(row(subjects.b).locator('.mail-open')).toBeFocused();
+    await expect(row(subjects.b).locator('[data-slot=item-row-button]')).toBeFocused();
     await page.waitForTimeout(500);
-    await expect(row(subjects.b).locator('.mail-open')).toBeFocused();
+    await expect(row(subjects.b).locator('[data-slot=item-row-button]')).toBeFocused();
   });
   await step('A slow re-read of an older action cannot overwrite a newer one', async () => {
     await ready();
@@ -309,7 +311,7 @@ try {
     await tp.goto(url);
     await tp.getByRole('button', { name: /^New message/ }).waitFor();
     await expect(tThread).toHaveCount(1);
-    await tThread.locator('.mail-open').click();
+    await tThread.locator('[data-slot=item-row-button]').click();
     await expect(tThread).toHaveClass(/selected/);
     await expect(tReaderPin).toBeEnabled();
   };

@@ -15,9 +15,11 @@ const look = await loadLook();
 const { COMPATTO_PICK, COMPATTO_SHELL, COMPATTO_TONE, QAMILLE_DENSITY } = parameters;
 const COMPATTO = sigrid.colorTheme(COMPATTO_PICK);
 
-test('Qamille picks only the accent: the grays, the sidebar and the surfaces are Sigrid’s', () => {
-  assert.deepEqual(Object.keys(COMPATTO_PICK).sort(), ['color', 'id', 'label', 'spot']);
+test('Qamille uses its accent on the suite’s Sigrid surfaces', () => {
+  assert.deepEqual(Object.keys(COMPATTO_PICK).sort(), ['accentAt', 'color', 'ground', 'id', 'label', 'spot']);
   assert.equal(COMPATTO_PICK.color, '#4f46e5');
+  assert.equal(COMPATTO_PICK.accentAt, 'scheme');
+  assert.equal(COMPATTO_PICK.ground, '#1a202c');
   assert.equal(COMPATTO_PICK.spot, null, 'no second loud colour: the accent is the only one');
 });
 

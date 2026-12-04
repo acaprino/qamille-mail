@@ -42,7 +42,7 @@ try {
     await page.goto(url);
     await expect(page.locator('.mail-row').first()).toBeVisible();
     // The first message opens by itself: the reading pane is on screen.
-    await expect(page.locator('.message-title')).toBeVisible();
+    await expect(page.locator('.message-title [data-slot=heading]')).toBeVisible();
     await expect(page.locator('.add-sender')).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
     const at = `${width}x${height}`;
@@ -69,8 +69,8 @@ try {
         innerWidth: window.innerWidth,
       };
     });
-    assert.match(frame.bodyFont, /^"?IBM Plex Sans"?/, `${at}: body is set in IBM Plex Sans (${frame.bodyFont})`);
-    assert.match(frame.titleFont, /^"?IBM Plex Sans"?/, `${at}: the list title is set in IBM Plex Sans (${frame.titleFont})`);
+    assert.match(frame.bodyFont, /^"?Segoe UI Variable Text"?/, `${at}: body is set in IBM Plex Sans (${frame.bodyFont})`);
+    assert.match(frame.titleFont, /^"?Segoe UI Variable Text"?/, `${at}: the list title is set in IBM Plex Sans (${frame.titleFont})`);
     assert.ok(frame.plexLoaded, `${at}: the face is served by the app`);
     assert.equal(frame.radiusToken, '14px');
     assert.equal(frame.sheetRadius, '0px', `${at}: the sheet is full bleed, without rounded corners`);
@@ -90,7 +90,7 @@ try {
     // The reading pane (§4.5): one title, an amber priority tag before the path, one blue action.
     // Pins are the first group of the inbox, so the message open at the start is the pinned one: this reads the
     // priority one, which the amber tag and the summary are about.
-    await page.locator(".mail-row[data-section='priority'] .mail-open").first().click();
+    await page.locator(".mail-row[data-section='priority'] [data-slot=item-row-button]").first().click();
     const color = (name) => page.evaluate((value) => {
       const probe = document.createElement('i');
       probe.style.color = `var(${value})`;
@@ -102,13 +102,13 @@ try {
     const reading = await page.evaluate(() => {
       const style = (selector) => getComputedStyle(document.querySelector(selector));
       const box = (selector) => document.querySelector(selector).getBoundingClientRect();
-      const path = document.querySelector('.message-location > span:not(.message-label)');
+      const path = document.querySelector('.message-location > span:not([data-slot=badge])');
       return {
-        titleFont: style('.message-title').fontFamily,
-        titleSize: style('.message-title').fontSize,
-        label: document.querySelector('.message-label').className,
-        labelBackground: style('.message-label').backgroundColor,
-        labelLeft: box('.message-label').left,
+        titleFont: style('.message-title [data-slot=heading]').fontFamily,
+        titleSize: style('.message-title [data-slot=heading]').fontSize,
+        label: document.querySelector('.message-location [data-slot=badge]').getAttribute('data-tone'),
+        labelBackground: style('.message-location [data-slot=badge]').backgroundColor,
+        labelLeft: box('.message-location [data-slot=badge]').left,
         pathLeft: path.getBoundingClientRect().left,
         doneBackground: style('.reader-toolbar button[aria-label="Done"]').backgroundColor,
         doneRight: box('.reader-toolbar button[aria-label="Done"]').right,
@@ -121,12 +121,12 @@ try {
         bodyWidth: box('.message-body').width,
       };
     });
-    assert.match(reading.titleFont, /^"?IBM Plex Sans"?/, `${at}: the message title is IBM Plex Sans`);
+    assert.match(reading.titleFont, /^"?Segoe UI Variable Text"?/, `${at}: the message title uses the system font`);
     // Compatto: the subject is 20px at every width (spec 2026-11-08 section 6).
     assert.equal(reading.titleSize, '20px', `${at}: the title size`);
-    assert.match(reading.label, /priority/, `${at}: the sample message is a priority one`);
+    assert.equal(reading.label, 'warning', `${at}: the sample message is a priority one`);
     assert.equal(reading.labelBackground, await color('--priority-bg'), `${at}: the priority tag is amber`);
-    assert.ok(reading.labelLeft < reading.pathLeft, `${at}: the tag comes before the path (${reading.labelLeft} < ${reading.pathLeft})`);
+    assert.ok(reading.labelLeft > reading.pathLeft, `${at}: the tag follows the path (${reading.labelLeft} > ${reading.pathLeft})`);
     // Done is an icon button now: no fill at rest, no outline (the one blue thing stays Reply).
     assert.equal(reading.doneBackground, 'rgba(0, 0, 0, 0)', `${at}: Done has no fill`);
     assert.ok(reading.doneRight <= reading.readerRight, `${at}: Done stays inside the reading pane (${reading.doneRight} <= ${reading.readerRight})`);

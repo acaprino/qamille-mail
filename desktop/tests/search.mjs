@@ -145,12 +145,12 @@ try {
 
   await page.setViewportSize({ width: 1440, height: 1000 });
   await query('Dinner');
-  await page.locator('.mail-open', { hasText: 'Dinner on Saturday?' }).waitFor();
-  const before = await page.locator('.mail-open').count();
+  await page.locator('[data-slot=item-row-button]', { hasText: 'Dinner on Saturday?' }).waitFor();
+  const before = await page.locator('[data-slot=item-row-button]').count();
   await query('around:2026-02-31');
   await page.locator('.search-error').waitFor();
   assert.equal(
-    await page.locator('.mail-open').count(),
+    await page.locator('[data-slot=item-row-button]').count(),
     before,
     'Invalid queries keep the last valid results',
   );
@@ -174,9 +174,9 @@ try {
   await panel.getByRole('button', { name: 'Apply', exact: true }).click();
   await settled();
   await page
-    .locator('.mail-open', { hasText: 'Q4 proposal: can you review by Thursday?' })
+    .locator('[data-slot=item-row-button]', { hasText: 'Q4 proposal: can you review by Thursday?' })
     .waitFor();
-  await expect(page.locator('.mail-open')).toHaveCount(1);
+  await expect(page.locator('[data-slot=item-row-button]')).toHaveCount(1);
   await openForm();
   await panel.getByRole('combobox', { name: 'When' }).click();
   await page.getByRole('option', { name: 'Exact day', exact: true }).click();

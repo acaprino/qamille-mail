@@ -45,7 +45,7 @@ if (native) {
   await page.getByRole('button', { name: /^New message/ }).waitFor();
 }
 const subject = 'Q4 proposal: can you review by Thursday?';
-const message = page.locator('.mail-open', { hasText: `${subject}` });
+const message = page.locator('[data-slot=item-row-button]', { hasText: `${subject}` });
 const notices = page.getByRole('region', { name: 'Recent email actions' });
 const undo = () => notices.getByRole('button', { name: /^Undo:/ }).last();
 const advance = (ms) => page.waitForTimeout(ms);
@@ -107,7 +107,11 @@ try {
   ]) {
     await step(`${name} has a working Undo`, async () => {
       await open();
-      await page.getByRole('button', { name, exact: true }).click();
+      if (name === 'Archive message') await page.getByRole('button', { name, exact: true }).click();
+      else {
+        await page.getByRole('button', { name: 'More message actions' }).click();
+        await page.getByRole('menuitem', { name, exact: true }).click();
+      }
       await undo().click();
       await expect(notices).toHaveCount(0);
       await expect(message).toBeVisible();
@@ -257,7 +261,7 @@ try {
       await advance(5500);
       await expect(notices).toHaveCount(0);
       await page.getByRole('button', { name: /^Sent\s*\d*$/ }).click();
-      await expect(page.locator('.mail-open', { hasText: 'Undo send check' })).toBeVisible();
+      await expect(page.locator('[data-slot=item-row-button]', { hasText: 'Undo send check' })).toBeVisible();
     });
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ native: !!native, passed: results.length, errors }));

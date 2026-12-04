@@ -6,7 +6,7 @@ import Button from './ui/Button';
 import Toaster, { notify as showNotice, type NoticeAction } from './ui/Toaster';
 import { listen } from '@tauri-apps/api/event';
 import Sidebar from './components/Sidebar';
-import { AppShell, DrawerButton, TitleBar, ToolbarBrand, ToolbarTab, ToolbarTabs } from './ui/AppShell';
+import { AppShell, DrawerButton, TitleBar, ToolbarBrand, ToolbarTab, ToolbarTabs, useMedia } from './ui/AppShell';
 import { Toolbar, ToolbarButton, ToolbarSpacer } from './ui/Toolbar';
 import { ItemList, ItemRow } from './ui/ItemList';
 import ContentSplit from './ui/ContentSplit';
@@ -1009,9 +1009,9 @@ export default function App() {
     s.page = emptyPage();
     void loadMail();
   }
-  function toggleSidebar() {
-    s.sidebarCollapsed = !s.sidebarCollapsed;
-    savePreference('sidebar-collapsed', String(s.sidebarCollapsed));
+  function setSidebarCollapsed(collapsed: boolean) {
+    s.sidebarCollapsed = collapsed;
+    savePreference('sidebar-collapsed', String(collapsed));
   }
   /** A click on an activity row opens the list or the settings page it belongs to. */
   function openActivity(activity: Activity) {
@@ -1269,7 +1269,7 @@ export default function App() {
     const locked = messagesOf(rows).some((messageId) => s.busyIds.has(messageId) || shownOnly(messageId));
     const choice = await showRowMenu(rowMenuEntries(rows, s.view, locked, tr), at);
     const rowButton = (rowId: number) =>
-      document.querySelector<HTMLElement>(`.mail-row[data-row-id="${rowId}"] .mail-open`);
+      document.querySelector<HTMLElement>(`[data-row-id="${rowId}"] [data-slot=item-row-button]`);
     rowButton(id)?.focus();
     if (!choice) return;
     if (choice === 'reply' || choice === 'reply-all' || choice === 'forward') {
@@ -1309,7 +1309,7 @@ export default function App() {
   // The open button of the row on show in the list, a conversation's main row or one of its replies.
   function selectedRowButton() {
     return (
-      document.querySelector<HTMLElement>('.mail-row.selected .mail-open') ||
+      document.querySelector<HTMLElement>('.mail-row.selected [data-slot=item-row-button]') ||
       document.querySelector<HTMLElement>('.reply-row.selected .reply-open')
     );
   }
@@ -1547,7 +1547,7 @@ export default function App() {
         await tick();
         if (inList)
           document
-            .querySelector<HTMLElement>('.mail-row.selected .mail-open, .reply-row.selected .reply-open')
+            .querySelector<HTMLElement>('.mail-row.selected [data-slot=item-row-button], .reply-row.selected .reply-open')
             ?.focus();
       });
     }
@@ -1777,6 +1777,29 @@ export default function App() {
   const view = s.view;
   const listedId = selectedListId();
   const syncingNow = syncing();
+  const viewsInTitleBar = useMedia('(width >= 860px)');
+  const stackedViews = useMedia('(width < 620px)');
+  const viewsAtFoot = stackedViews && !desktop;
+  const viewLabel = tr('Navigazione principale', 'Main navigation');
+  const places = workspace && (
+    <ToolbarTabs
+      aria-label={viewLabel}
+      edge={viewsAtFoot ? 'top' : 'bottom'}
+      layout={stackedViews ? 'stacked' : 'inline'}
+      value={mailView || view === 'Drafts' ? 'Mail' : view}
+      onValueChange={(place) => navigate(place === 'Mail' ? 'Inbox' : (place as Folder))}
+    >
+      <ToolbarTab value="Mail" icon={stackedViews ? <Icon name="mail" /> : undefined}>
+        {tr('Posta', 'Mail')}
+      </ToolbarTab>
+      {PLACES.map(([place, icon]) => (
+        <ToolbarTab key={place} value={place} icon={stackedViews ? <Icon name={icon} /> : undefined}>
+          {folderLabel(place)}
+        </ToolbarTab>
+      ))}
+    </ToolbarTabs>
+  );
+  const viewBar = workspace && <Toolbar aria-label={viewLabel}>{places}</Toolbar>;
 
   return (
     <>
@@ -1807,7 +1830,7 @@ export default function App() {
         />
       ) : workspace ? (
         <div
-          className={cn('app-shell', s.sidebarCollapsed && 'sidebar-collapsed', s.composers.length > 0 && 'has-composers')}
+          className={cn('app-shell', s.composers.length > 0 && 'has-composers')}
           inert={s.closingWindow}
         >
           <AppShell
@@ -1821,14 +1844,8 @@ export default function App() {
               >
                 <Toolbar aria-label="Qamille">
                   <DrawerButton onOpen={() => setSidebarOpen(true)} />
-                  <ToolbarBrand
-                    name="Qamille"
-                    mark={
-                      <svg width="11" height="14" viewBox="0 0 21 25" fill="none" aria-hidden="true">
-                        <path d="M12 1 2 14h8l-1 10 10-14h-8l1-9Z" fill="currentColor" />
-                      </svg>
-                    }
-                  />
+                  <ToolbarBrand name="Qamille" />
+                  {viewsInTitleBar && places}
                   <ToolbarSpacer />
                   {!desktop && (
                     <span
@@ -1856,7 +1873,7 @@ export default function App() {
                   />
                   {mailView && (
                   <SearchField
-                    className="global-search"
+                    className="global-search w-48 shrink"
                     variant="quiet"
                     ref={searchElement}
                     value={s.searchInput}
@@ -1904,25 +1921,8 @@ export default function App() {
                 </Toolbar>
               </TitleBar>
             }
-            tabs={
-              <Toolbar aria-label={tr('Navigazione principale', 'Main navigation')}>
-              <ToolbarTabs
-                className="workspace-navigation"
-                aria-label={tr('Luoghi', 'Places')}
-                value={mailView || view === 'Drafts' ? 'Mail' : view}
-                onValueChange={(place) => navigate(place === 'Mail' ? 'Inbox' : (place as Folder))}
-              >
-                <ToolbarTab value="Mail" icon={<Icon name="mail" size={16} />}>
-                  {tr('Posta', 'Mail')}
-                </ToolbarTab>
-                {PLACES.map(([place, icon]) => (
-                  <ToolbarTab key={place} value={place} icon={<Icon name={icon} size={16} />}>
-                    {folderLabel(place)}
-                  </ToolbarTab>
-                ))}
-              </ToolbarTabs>
-              </Toolbar>
-            }
+            tabs={viewsInTitleBar || viewsAtFoot ? undefined : viewBar}
+            bottomBar={viewsAtFoot ? viewBar : undefined}
             sidebar={
               <Sidebar
                 workspace={workspace}
@@ -1934,7 +1934,7 @@ export default function App() {
                 selectAccount={selectAccount}
                 compose={() => void compose()}
                 collapsed={s.sidebarCollapsed}
-                toggleCollapsed={toggleSidebar}
+                onCollapsedChange={setSidebarCollapsed}
                 activities={s.backendActivities}
                 undoActions={workspace.undo_actions}
                 openActivity={openActivity}
@@ -1983,7 +1983,7 @@ export default function App() {
                 <div className="mail-workspace">
                 <ContentSplit
                   asideLabel={tr('Posta', 'Mail')}
-                  width="md"
+                  width="lg"
                   show={showReader && (s.selected || s.openingId !== null) ? 'main' : 'aside'}
                   onPanesChange={setMailPanes}
                   aside={<MailList

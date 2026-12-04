@@ -211,7 +211,8 @@ try {
     await stream(3000);
     await page.waitForTimeout(150);
     const callsBefore = (await calls()).length;
-    await reader.getByRole('button', { name: 'Mark message unread', exact: true }).click();
+    await reader.getByRole('button', { name: 'More message actions' }).click();
+    await page.getByRole('menuitem', { name: 'Mark message unread', exact: true }).click();
     await expect(done).toBeEnabled({ timeout: 300 });
     await expect
       .poll(async () => (await calls()).slice(callsBefore).includes('queue_mail_action'))
@@ -248,7 +249,7 @@ try {
     // Focus is restored once the reload and the opening of the next message are over, and both
     // wait for refresh(): neither may wait for the stream to end.
     const next = page.locator('.mail-row', { hasText: 'Design review moved to 3 pm' });
-    await expect(next.locator('.mail-open')).toBeFocused({ timeout: 3000 });
+    await expect(next.locator('[data-slot=item-row-button]')).toBeFocused({ timeout: 3000 });
     assert.ok(await streaming(), 'Focus was restored while events were still arriving');
   });
   let sampleIds = [];

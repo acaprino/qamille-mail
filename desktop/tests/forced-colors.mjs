@@ -48,7 +48,7 @@ try {
     });
 
     await step(`${colorScheme}: the selected message has a highlighted edge, not only a tint`, async () => {
-      await page.locator('.mail-row .mail-open').first().click();
+      await page.locator('.mail-row [data-slot=item-row-button]').first().click();
       const selected = page.locator('.mail-row.selected').first();
       await expect(selected).toHaveCount(1);
       const s = await style(selected, 'outline-style', 'outline-width', 'outline-color');
@@ -65,7 +65,7 @@ try {
     });
 
     await step(`${colorScheme}: keyboard focus draws a ring`, async () => {
-      await page.locator('.mail-row .mail-open').first().focus();
+      await page.locator('.mail-row [data-slot=item-row-button]').first().focus();
       await page.keyboard.press('Tab');
       const s = await page.evaluate(() => {
         const element = document.activeElement;
@@ -76,7 +76,7 @@ try {
     });
 
     await step(`${colorScheme}: the search field shows its focus (Ctrl+K), drawn on its container`, async () => {
-      await page.locator('.mail-row .mail-open').first().focus();
+      await page.locator('.mail-row [data-slot=item-row-button]').first().focus();
       await page.keyboard.press('Control+k');
       await expect(page.locator('.global-search input')).toBeFocused();
       const s = await style(page.locator('.global-search'), 'outline-style', 'outline-width', 'outline-color');

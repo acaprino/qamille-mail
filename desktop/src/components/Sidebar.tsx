@@ -1,9 +1,5 @@
-// The sidebar, drawn by Sigrid's Sidebar: the column when it is wide, the rail of icons when it is shrunk (its own button at the
-// foot shrinks and widens it). Above the groups, the app's name and the account in use (a Select: «All accounts» or one);
-// then the groups of rows: write, the folders, the labels, the places of the workspace with the history and the settings.
-// At the very foot, the user (an avatar and the name, Sigrid's SidebarRow) with the user menu and the button that shrinks the column at its end, and the activity center above it; on the rail, Sigrid's own button widens it again.
-// A row is a NavItem with a plain name, so the rail shows it as an icon with its name
-// as a hint.
+// Sigrid's sidebar puts the account and its collapse toggle in the header.
+// Its navigation groups hold Qamille's folders, labels and workspace shortcuts.
 import type { CSSProperties } from 'react';
 import { useAppShell } from '../ui/AppShell';
 import Avatar from '../ui/Avatar';
@@ -34,7 +30,7 @@ export type SidebarProps = {
   selectAccount: (id: number | null) => void;
   compose: () => void;
   collapsed: boolean;
-  toggleCollapsed: () => void;
+  onCollapsedChange: (collapsed: boolean) => void;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** The live work of the activity center (sync, indexing, model, contacts). */
@@ -68,7 +64,7 @@ export default function Sidebar({
   selectAccount,
   compose,
   collapsed,
-  toggleCollapsed,
+  onCollapsedChange,
   open,
   onOpenChange,
   activities,
@@ -87,26 +83,24 @@ export default function Sidebar({
   const icon = (name: string) => <Icon name={name} size={iconSize} stroke={iconStroke} />;
   // The account chooser is the head of the sidebar: the brand and the places are in the title bar.
   const header = (
-    <div className="flex flex-col gap-3">
-      <Select
-        aria-label={tr('Account', 'Account')}
-        value={accountId === null ? 'all' : String(accountId)}
-        onChange={(value) => selectAccount(value === 'all' ? null : Number(value))}
-        items={[
-          { value: 'all', label: tr('Tutti gli account', 'All accounts') },
-          ...workspace.accounts.map((account) => ({ value: String(account.id), label: account.name, mark: dot(hexOf(account.color)) })),
-        ]}
-      />
-    </div>
+    <Select
+      aria-label={tr('Account', 'Account')}
+      value={accountId === null ? 'all' : String(accountId)}
+      onChange={(value) => selectAccount(value === 'all' ? null : Number(value))}
+      items={[
+        { value: 'all', label: tr('Tutti gli account', 'All accounts') },
+        ...workspace.accounts.map((account) => ({ value: String(account.id), label: account.name, mark: dot(hexOf(account.color)) })),
+      ]}
+    />
   );
   return (
     <ShellSidebar
       aria-label={tr('Barra laterale', 'Sidebar')}
-      className="border-e border-line data-collapsed:w-16"
       collapsed={collapsed}
       open={open}
       onOpenChange={onOpenChange}
-      onCollapsedChange={collapsed ? () => toggleCollapsed() : undefined}
+      onCollapsedChange={onCollapsedChange}
+      toggle="head"
       header={header}
       footer={
         <>
@@ -120,27 +114,16 @@ export default function Sidebar({
           <SidebarRow
             leading={<Avatar name={userName} size="xs" decorative />}
             end={
-              <>
-                <Menu
-                  label={tr('Menu utente', 'User menu')}
-                  tip={tr('Menu utente', 'User menu')}
-                  trigger={
-                    <Button variant="icon" aria-label={tr('Menu utente', 'User menu')}>
-                      <Icon name="more" size={16} />
-                    </Button>
-                  }
-                  items={userMenu}
-                />
-                {!drawer && <Button
-                  variant="icon"
-                  aria-label={tr('Comprimi la barra laterale', 'Collapse the sidebar')}
-                  tip={tr('Comprimi la barra laterale', 'Collapse the sidebar')}
-                  aria-expanded={!collapsed}
-                  onClick={() => toggleCollapsed()}
-                >
-                  <Icon name="sidebar-close" size={16} />
-                </Button>}
-              </>
+              <Menu
+                label={tr('Menu utente', 'User menu')}
+                tip={tr('Menu utente', 'User menu')}
+                trigger={
+                  <Button variant="icon" aria-label={tr('Menu utente', 'User menu')}>
+                    <Icon name="more" size={16} />
+                  </Button>
+                }
+                items={userMenu}
+              />
             }
           >
             {userName}

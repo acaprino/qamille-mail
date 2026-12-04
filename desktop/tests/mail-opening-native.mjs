@@ -48,7 +48,7 @@ try {
     const after = await invoke('read_mail', { id: item.id });
     if (after.read !== before.read) throw new Error('Prefetch must not mark messages read');
   }, subject);
-  await target.locator('.mail-open').click();
+  await target.locator('[data-slot=item-row-button]').click();
   await expect(target).toHaveClass(/selected/, { timeout: 1000 });
   await expect(page.locator('.message-title')).toHaveText(subject, { timeout: 1000 });
   await expect(page.locator('.message-body')).toBeVisible();

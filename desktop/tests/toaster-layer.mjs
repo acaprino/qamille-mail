@@ -41,7 +41,7 @@ try {
   await page.locator('.mail-row').first().waitFor();
   const room = () => page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--bottom-bar-room')) || 0);
   assert.equal(await room(), 0, 'no room kept without a composer');
-  await page.locator('.mail-row .mail-open').first().focus();
+  await page.locator('.mail-row [data-slot=item-row-button]').first().focus();
   await page.keyboard.press('n');
   await expect(page.locator('.app-shell.has-composers')).toHaveCount(1);
   await expect.poll(room).toBeGreaterThan(0);

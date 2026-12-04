@@ -50,7 +50,7 @@ try {
   await expect(editor).toHaveCount(1);
 
   const rows = page.locator('.mail-row');
-  const first = rows.nth(0).locator('.mail-open');
+  const first = rows.nth(0).locator('[data-slot=item-row-button]');
   await first.dragTo(editor);
   await expect(chips).toHaveCount(1);
   await expect(chips.first()).toContainText(/^email-\d+-.+\.eml/);
@@ -62,7 +62,7 @@ try {
 
   await rows.nth(1).locator('.mail-checkbox').check();
   await rows.nth(2).locator('.mail-checkbox').check();
-  await rows.nth(2).locator('.mail-open').dragTo(editor);
+  await rows.nth(2).locator('[data-slot=item-row-button]').dragTo(editor);
   await expect(chips).toHaveCount(3);
   await expect(page.getByText('2 emails attached as .eml')).toBeVisible();
   console.log('PASS dragging a checked row attaches the whole selection');
@@ -73,10 +73,10 @@ try {
 
   // The drag label follows the interface language.
   await rows.nth(1).locator('.mail-checkbox').check();
-  const label = await rows.nth(1).locator('.mail-open').evaluate((row) => {
+  const label = await rows.nth(1).locator('[data-slot=item-row-button]').evaluate((row) => {
     const transfer = new DataTransfer();
     row.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: transfer }));
-    return document.querySelector('.mail-drag-badge')?.textContent ?? null;
+    return [...document.body.children].find((item) => item.getAttribute('aria-hidden') === 'true' && item.textContent === '2 emails')?.textContent ?? null;
   });
   if (label !== '2 emails') throw new Error(`Unexpected drag label: ${label}`);
   console.log('PASS the multi-message drag label is translated');

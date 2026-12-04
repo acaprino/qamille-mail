@@ -33,22 +33,6 @@
   font-size: var(--text-2xs);
   white-space: nowrap;
 }
-.mail-checkbox {
-  position: absolute;
-  z-index: 1;
-  top: 15px;
-  left: 8px;
-  margin: 0;
-}
-.mail-row:has(.mail-checkbox[data-state='checked']) {
-  box-shadow: inset 2px 0 var(--color-primary);
-  /* Lighter than the open message's --color-selected: a ticked row and the open one are told apart by more than
-     the colour of their edge. */
-  background: color-mix(in srgb, var(--color-primary) 5%, var(--color-raised));
-}
-.mail-row.selected:has(.mail-checkbox[data-state='checked']) {
-  background: var(--color-selected);
-}
 .message-output-actions {
   display: flex;
   flex-wrap: wrap;

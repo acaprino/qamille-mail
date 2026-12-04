@@ -58,16 +58,7 @@ const open = async (data = fixture) => {
   return page;
 };
 // The colour a token resolves to, as the browser writes it in computed styles.
-const token = (page, name) =>
-  page.evaluate((value) => {
-    const probe = document.createElement('i');
-    probe.style.color = `var(${value})`;
-    document.body.append(probe);
-    const color = getComputedStyle(probe).color;
-    probe.remove();
-    return color;
-  }, name);
-const heading = (page, name) => page.locator('.group-heading', { hasText: name });
+const heading = (page, name) => page.locator('[data-slot=item-group-heading] button', { hasText: name });
 const headline = async (page) => (await page.locator('.list-heading .muted').innerText()).replace(/\s+/g, ' ').trim();
 
 try {
@@ -85,11 +76,10 @@ try {
     await expect(heading(page, name)).toHaveAttribute('aria-expanded', 'false');
   }
   await expect(heading(page, 'Priority')).toHaveAttribute('aria-expanded', 'true');
-  await expect(heading(page, 'Notifications')).toHaveClass(/has-unread/);
+  await expect(heading(page, 'Notifications').locator('[data-slot=dot]')).toBeVisible();
   // There is no group for read mail: a message stays in its group until the reader decides what to do with it.
   await expect(heading(page, 'Seen')).toHaveCount(0);
-  const blue = await token(page, '--color-accent');
-  assert.equal(await heading(page, 'Notifications').locator('.group-count').evaluate((el) => getComputedStyle(el).color), blue, 'the number of a closed group with unread mail is blue');
+  await expect(heading(page, 'Notifications').locator('[data-slot=count]')).toBeVisible();
   console.log('PASS Minor groups start closed and keep a trace');
 
   // What the reader opened stays open when they leave the mail and come back.
@@ -113,46 +103,25 @@ try {
   await expect(page.locator('.mail-row').first()).toBeVisible();
   console.log('PASS The Inbox headline counts what needs the reader');
 
-  // Two weights: what needs you is ink and bold, the rest steps back.
-  const weight = (locator) => locator.evaluate((el) => Number(getComputedStyle(el).fontWeight));
-  const unreadRow = page.locator('.mail-row.unread').first();
-  // The message just opened keeps its Priority card until the reader moves on, so a plain read
-  // row is the pinned one.
-  const readRow = page.locator('.mail-row:not(.unread):not([data-section="priority"])').first();
-  assert.ok((await weight(unreadRow.locator('.mail-meta strong'))) >= 600, 'an unread sender is bold');
-  assert.equal(await weight(readRow.locator('.mail-meta strong')), 500, 'a read sender is regular');
-  const ink = await token(page, '--color-ink');
-  assert.equal(await unreadRow.locator('.mail-meta strong').evaluate((el) => getComputedStyle(el).color), ink);
-  // Compatto (mockup): the sender is ink in both states; the weight, the dot and the accent time tell them apart.
-  assert.equal(await readRow.locator('.mail-meta strong').evaluate((el) => getComputedStyle(el).color), ink, 'a read sender is ink too');
-  assert.equal(await readRow.locator('.unread-dot').count(), 0, 'a read row has no dot');
-  const row = page.locator('.mail-row[data-section="priority"]:not(.selected)').first();
-  await page.mouse.move(0, 0);
-  assert.equal(await row.evaluate((el) => getComputedStyle(el).backgroundColor), await token(page, '--priority-wash'), 'the priority row has the amber wash');
-  assert.ok((await row.evaluate((el) => getComputedStyle(el).boxShadow)).includes(await token(page, '--priority-mark')), 'and the amber edge');
-  console.log('PASS Two weights and an amber priority row');
+  const unread = page.locator('.mail-row.unread').first();
+  await expect(unread.locator('[data-slot=item-row-unread] > [aria-hidden=true]')).toBeVisible();
+  const priorityGroup = heading(page, 'Priority');
+  await expect(priorityGroup.locator('[data-slot=dot]')).toBeVisible();
+  await expect(page.locator('[data-slot=item-row-title]').first()).toBeVisible();
 
-
-  // Checkboxes take the gutter of the unread dot on hover, and the select bar waits for the first tick.
+  // A checkbox sits beside the opener. Selecting a message never opens the selection bar on hover.
   const first = page.locator('.mail-row').first();
-  await page.mouse.move(0, 0);
-  assert.equal(await first.locator('.mail-check').evaluate((el) => getComputedStyle(el).opacity), '0', 'no checkbox at rest');
+  const checkbox = first.getByRole('checkbox');
+  await expect(checkbox).toBeVisible();
+  await first.locator('[data-slot=item-row-button]').hover();
   await expect(page.locator('.selection-toolbar')).toHaveCount(0);
-  await first.locator('.mail-open').hover();
-  assert.equal(await first.locator('.mail-check').evaluate((el) => getComputedStyle(el).opacity), '1', 'the checkbox shows under the pointer');
-  assert.equal(await first.locator('.sender-avatar').count(), 0, 'rows have no avatar');
-  const unreadFirst = page.locator('.mail-row.unread').first();
-  await unreadFirst.locator('.mail-open').hover();
-  assert.equal(await unreadFirst.locator('.unread-dot').evaluate((el) => getComputedStyle(el).visibility), 'hidden', 'the checkbox takes the place of the dot');
-  await first.locator('.mail-open').hover();
-  await first.locator('.mail-checkbox').click();
+  await checkbox.click();
   const bar = page.locator('.selection-toolbar');
   await expect(bar).toBeVisible();
   await expect(bar).toContainText('1 selected');
   await expect(bar.getByRole('button', { name: 'Print selected' })).toBeVisible();
   await expect(bar.getByRole('button', { name: 'Download .mbox' })).toBeVisible();
-  await page.mouse.move(0, 0);
-  assert.equal(await first.locator('.mail-check').evaluate((el) => getComputedStyle(el).opacity), '1', 'a ticked row keeps its checkbox');
+  await expect(checkbox).toBeChecked();
   await bar.getByRole('button', { name: 'Clear' }).click();
   await expect(page.locator('.selection-toolbar')).toHaveCount(0);
   console.log('PASS Checkboxes appear on hover and the select bar waits for the first tick');

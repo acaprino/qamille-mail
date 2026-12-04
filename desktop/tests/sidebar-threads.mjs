@@ -92,14 +92,14 @@ try {
   );
   // The conversation is in the list (ADR-0010): the reader no longer repeats it, and the other
   // message is a row under the main one that reads in the pane.
-  await threadRow.locator('.mail-open').click();
+  await threadRow.locator('[data-slot=item-row-button]').click();
   await expect(page.getByRole('region', { name: 'Conversation messages' })).toHaveCount(0);
   await threadRow.locator('.thread-toggle').click();
   await expect(page.locator('.reply-row')).toHaveCount(1);
   await page.locator('.reply-row .reply-open').click();
   await expect(page.locator('.message-body')).toHaveText(anchor.body);
   await expect(page.locator('.reply-row.selected')).toHaveCount(1);
-  await threadRow.locator('.mail-open').click();
+  await threadRow.locator('[data-slot=item-row-button]').click();
   await expect(threadRow).toHaveClass(/selected/);
   await threadRow.getByRole('button', { name: 'Unpin thread', exact: true }).click();
   await expect(threadRow.getByRole('button', { name: 'Pin thread', exact: true })).toBeVisible();

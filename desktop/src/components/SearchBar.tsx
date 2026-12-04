@@ -106,20 +106,22 @@ export default function SearchBar({
   useEffect(() => {
     if (!filtersOpen) return;
     function escape(event: KeyboardEvent) {
-      if (event.defaultPrevented || event.key !== 'Escape' || !(event.target instanceof Element)) return;
-      const field = event.target === anchor.current;
-      const panel = event.target.closest('#search-filters-popover');
+      const { target } = event;
+      if (event.defaultPrevented || !(target instanceof Element)) return;
+      const field = target === anchor.current;
+      const panel = target.closest('#search-filters-popover');
       if (!field && !panel) return;
       // The popover handles Escape in document capture. Leave the key's default action to the IME.
-      if (imeComposing(event)) {
+      if (event.key === 'Escape' && imeComposing(event)) {
         event.stopPropagation();
         return;
       }
-      if (panel?.querySelector('[aria-haspopup][aria-expanded="true"]')) return;
-      event.preventDefault();
-      event.stopPropagation();
-      onclosefilters();
-      focusSearch();
+      if (event.key === 'Escape' && !imeComposing(event) && !panel?.querySelector('[aria-haspopup][aria-expanded="true"]')) {
+        event.preventDefault();
+        event.stopPropagation();
+        onclosefilters();
+        focusSearch();
+      }
     }
     window.addEventListener('keydown', escape, true);
     return () => window.removeEventListener('keydown', escape, true);

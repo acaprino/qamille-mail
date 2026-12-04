@@ -122,7 +122,7 @@ async function assertEmpty(session) {
   assert.ok(Object.values(workspace.counts).every(count => count === 0));
   const mail = await session.invoke('list_mail', { query: { search: 'in:anywhere', offset: 0, limit: 100, threads: false } });
   assert.deepEqual(mail.items, [], `${session.name}: normal startup created mail`);
-  await expect(session.page.locator('.mail-open')).toHaveCount(0);
+  await expect(session.page.locator('[data-slot=item-row-button]')).toHaveCount(0);
   await expect(session.page.locator('.mail-list').getByText('You’re all caught up', { exact: true })).toBeVisible();
   await assertNoErrors(session);
 }
@@ -286,7 +286,7 @@ try {
   assert.ok(sample.accounts.every(account => account.kind === 'Sample'));
   const sampleMail = await preview.invoke('list_mail', { query: { search: 'in:anywhere', offset: 0, limit: 100, threads: false } });
   assert.ok(sampleMail.items.length > 0, 'Explicit preview should contain sample mail');
-  await expect(preview.page.locator('.mail-open').first()).toBeVisible();
+  await expect(preview.page.locator('[data-slot=item-row-button]').first()).toBeVisible();
   await assertNoErrors(preview);
   await preview.page.screenshot({ path: path.join(artifacts, 'explicit-preview.png') });
   console.log('PASS QAMILLE_DEMO=1 explicitly starts a separate sample workspace');

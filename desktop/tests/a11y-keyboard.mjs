@@ -111,7 +111,7 @@ try {
   defect('D1', /unread/i.test(unreadSnapshot) && !/unread/i.test(readSnapshot),
     `an unread reply announces "Unread" and a read one does not. Name of the unread one: "...${unreadSnapshot.slice(-60)}"; of a read one: "...${readSnapshot.slice(-40)}"`);
   // The main row does it through a description, so the contrast is real.
-  const mainDescription = await row(page).locator('.mail-open').evaluate((el) => document.getElementById(el.getAttribute('aria-describedby'))?.textContent ?? '');
+  const mainDescription = await row(page).locator('[data-slot=item-row-button]').evaluate((el) => document.getElementById(el.getAttribute('aria-describedby'))?.textContent ?? '');
   assert.ok(/Unread|Pinned|\d{4}/.test(mainDescription), `the main row has a description (${mainDescription})`);
 
   // ---- D5: a fold that hides an unread reply says so. Nothing has been opened yet, so the unread
@@ -153,11 +153,11 @@ try {
   // ---- the list is one Tab stop; the arrow keys reach the conversation row ----
   const entry = await stop(page, 'list entry (one Tab stop)');
   assert.ok(entry.shows, 'the list entry shows its focus');
-  for (let i = 0; i < 12 && !(await row(page).locator('.mail-open').evaluate((el) => el === document.activeElement)); i++) {
+  for (let i = 0; i < 12 && !(await row(page).locator('[data-slot=item-row-button]').evaluate((el) => el === document.activeElement)); i++) {
     await page.keyboard.press('ArrowDown');
     await page.waitForTimeout(120);
   }
-  await expect(row(page).locator('.mail-open')).toBeFocused();
+  await expect(row(page).locator('[data-slot=item-row-button]')).toBeFocused();
   const main = await stop(page, 'conversation row (main message)');
   assert.ok(main.shows, 'the conversation row shows its focus');
   assert.ok(/Open/.test(main.named) && /Luca Bianchi/.test(main.named) && /Launch plan/.test(main.named), `the row names sender and subject (${main.named})`);
@@ -192,7 +192,7 @@ try {
 
   // ---- arrows into the replies ----
   await page.keyboard.press('Shift+Tab'); await page.keyboard.press('Shift+Tab');
-  await expect(row(page).locator('.mail-open')).toBeFocused();
+  await expect(row(page).locator('[data-slot=item-row-button]')).toBeFocused();
   const names = [];
   for (const id of [IDS.root, IDS.a, IDS.sent, IDS.many]) {
     await page.keyboard.press('ArrowDown');
@@ -267,7 +267,7 @@ try {
   await expect(page.locator('.mail-row').first()).toBeVisible();
   await expect(page.locator('.message-title')).toBeVisible();
   await page.mouse.move(0, 0);
-  await row(page).locator('.mail-open').focus();
+  await row(page).locator('[data-slot=item-row-button]').focus();
   await page.keyboard.press('Enter');
   await expect(page.locator('.mail-row.selected')).toHaveCount(1);
   await expect(page.locator('.message-body').first()).toContainText('I will send the schedule on Monday');
@@ -285,7 +285,7 @@ try {
   assert.equal(await ring(), 'solid 2px', 'the text of the message has the focus ring of every field');
   await composer.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(composer).toHaveCount(0);
-  await expect(page.locator('.mail-row.selected .mail-open')).toBeFocused();
+  await expect(page.locator('.mail-row.selected [data-slot=item-row-button]')).toBeFocused();
   console.log('PASS R opens a reply in the text ("ciao" lands there) and Send puts the focus back on the selected row');
 
   // The list's own heading takes the focus when nothing is selected; it shows where it is.

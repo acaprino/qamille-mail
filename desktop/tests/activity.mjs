@@ -501,7 +501,7 @@ test(
     withPage(false, async (page) => {
       const subject = 'Q4 proposal: can you review by Thursday?';
       const notices = page.getByRole('region', { name: 'Recent email actions' });
-      const message = page.locator('.mail-open', { hasText: subject });
+      const message = page.locator('[data-slot=item-row-button]', { hasText: subject });
       await page.getByRole('button', { name: /^Inbox\s*\d*$/ }).click();
       // Open every group, so the message is on screen whichever one it is in.
       await openAllGroups(page);

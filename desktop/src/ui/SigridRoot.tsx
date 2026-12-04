@@ -12,7 +12,7 @@ export function SigridRoot({ children }: { children: ReactNode }) {
   const italian = useLanguage();
   return (
     <WordsProvider words={qamilleWords(italian)}>
-      <MotionProvider animated>{children}</MotionProvider>
+      <MotionProvider animated ease="fluent" pace={0.9} settings={{ preset: 'calm' }}>{children}</MotionProvider>
     </WordsProvider>
   );
 }

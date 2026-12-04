@@ -51,7 +51,7 @@ try {
   await step('Inbox and reading pane load', async () => {
     await page.getByRole('heading', { name: 'Inbox', exact: true }).waitFor();
     await page
-      .locator('.mail-open', { hasText: 'Q4 proposal: can you review by Thursday?' })
+      .locator('[data-slot=item-row-button]', { hasText: 'Q4 proposal: can you review by Thursday?' })
       .click();
     await page.getByRole('heading', { name: 'Q4 proposal: can you review by Thursday?' }).waitFor();
   });
@@ -92,8 +92,8 @@ try {
   await step('Search narrows messages', async () => {
     await page.getByRole('button', { name: /^Inbox\s*\d*$/ }).click();
     await page.getByRole('searchbox', { name: 'Search mail' }).fill('Dinner');
-    await page.locator('.mail-open', { hasText: 'Dinner on Saturday?' }).waitFor();
-    await page.waitForFunction(() => document.querySelectorAll('.mail-open').length === 1);
+    await page.locator('[data-slot=item-row-button]', { hasText: 'Dinner on Saturday?' }).waitFor();
+    await page.waitForFunction(() => document.querySelectorAll('[data-slot=item-row-button]').length === 1);
     await page.getByRole('searchbox', { name: 'Search mail' }).fill('');
   });
   await step('Settings and dark appearance', async () => {
@@ -125,10 +125,10 @@ try {
       await page.getByRole('button', { name: 'Send', exact: true }).click();
       await page.getByRole('tabpanel').waitFor({ state: 'hidden' });
       await page.getByRole('button', { name: /^Sent\s*\d*$/ }).click();
-      await page.locator('.mail-open', { hasText: 'Tauri draft persistence check' }).waitFor();
+      await page.locator('[data-slot=item-row-button]', { hasText: 'Tauri draft persistence check' }).waitFor();
     });
   await page.getByRole('button', { name: /^Inbox\s*\d*$/ }).click();
-  await page.locator('.mail-open', { hasText: 'Q4 proposal: can you review by Thursday?' }).click();
+  await page.locator('[data-slot=item-row-button]', { hasText: 'Q4 proposal: can you review by Thursday?' }).click();
   await page.getByRole('heading', { name: 'Q4 proposal: can you review by Thursday?' }).waitFor();
   await page.screenshot({
     path: native ? '../checks/tauri-native.png' : '../checks/tauri-inbox.png',

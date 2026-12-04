@@ -37,11 +37,6 @@
     border: 1px solid CanvasText;
   }
 
-  /* Borders that mean something: the priority edge is an inset shadow, which the theme drops. */
-  .mail-row[data-section='priority'] {
-    border-left: 3px solid Highlight;
-  }
-
   /* Disabled stays visibly disabled when opacity is all that marks it. */
   button:disabled {
     color: GrayText;

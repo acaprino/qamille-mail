@@ -66,7 +66,7 @@ export function compattoCss(sigrid, { COMPATTO_PICK, COMPATTO_SHELL, COMPATTO_TO
   const colours = (scheme) => look.lookVariables(look.lookPick(look.DEFAULT_LOOK, scheme, parts), sigrid);
   return [
     GENERATED,
-    block(':root', sigrid.densityVariables(density)),
+    block(':root', { ...sigrid.densityVariables(density), '--font-sans': sigrid.SYSTEM_FONT.stack }),
     block(":root:not([data-scheme]),\n:root[data-scheme='light']", colours('light')),
     block(":root[data-scheme='dark']", colours('dark')),
   ].join('\n');

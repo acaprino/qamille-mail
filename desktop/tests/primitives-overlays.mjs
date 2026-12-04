@@ -273,7 +273,7 @@ try {
     await expect(trigger).toHaveAttribute('aria-expanded', 'true');
     await expect(page.getByRole('dialog', { name: 'Message actions' })).toHaveCount(0);
     // The output first, then the dates the engine offers, each a submenu (they come when the menu opens).
-    await expect(menu.getByRole('menuitem')).toHaveText(['Print email', 'Print thread', 'Download .eml', 'Snooze until…', 'To do by…', 'Waiting for a reply…']);
+    await expect(menu.getByRole('menuitem')).toHaveText(['Snooze until tomorrow', 'Waiting for a reply', 'Mark message unread', 'Print email', 'Print thread', 'Download .eml', 'Snooze until…', 'To do by…', 'Waiting for a reply…', 'Move message to trash']);
     // Set aside is a switch: a menu item that says whether it is on.
     await expect(menu.getByRole('menuitemcheckbox', { name: 'Set aside' })).toHaveAttribute('aria-checked', 'false');
     assert.equal(await menu.locator('button').count(), 0, 'no plain button left inside the menu');

@@ -26,7 +26,7 @@ const sidebar = page.getByRole('navigation', { name: 'Sidebar' });
 const folder = (name) => sidebar.getByRole('button', { name: new RegExp(`^${name}`) });
 async function openMessage(subject) {
   await openAllGroups(page);
-  await row(subject).locator('.mail-open').click();
+  await row(subject).locator('[data-slot=item-row-button]').click();
   await expect(reader.getByRole('heading', { name: subject, exact: true })).toBeVisible();
 }
 /** More actions → `submenu` → the item whose name starts with `item` (the name also holds when it lands). */
@@ -46,8 +46,8 @@ async function choose(submenu, item) {
 }
 /** The headings and the rows of the list, in order, by their text. */
 const listOrder = () =>
-  page.locator('.group-heading, .mail-row').evaluateAll((nodes) =>
-    nodes.map((node) => (node.classList.contains('group-heading') ? `# ${node.textContent.replace(/\d+/g, '').trim()}` : node.textContent)),
+  page.locator('[data-slot=item-group-heading] button, .mail-row').evaluateAll((nodes) =>
+    nodes.map((node) => (node.matches('[data-slot=item-group-heading] button') ? `# ${node.textContent.replace(/\d+/g, '').trim()}` : node.textContent)),
   );
 
 try {
@@ -83,7 +83,7 @@ try {
   await reader.getByRole('button', { name: 'More message actions', exact: true }).click();
   await page.getByRole('menuitemcheckbox', { name: 'Set aside' }).click();
   await folder('To do').click();
-  await expect(page.locator('.group-heading', { hasText: 'Someday' })).toBeVisible();
+  await expect(page.locator('[data-slot=item-group-heading] button', { hasText: 'Someday' })).toBeVisible();
   const order = await listOrder();
   const at = (text) => order.findIndex((entry) => entry.includes(text));
   assert.equal(order[0], '# With a date', `the dated group comes first: ${order}`);

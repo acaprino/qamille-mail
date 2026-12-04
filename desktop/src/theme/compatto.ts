@@ -11,7 +11,14 @@ import type { ColorThemePick, DensityOverride, ThemeDef, ThemeTone } from '@acap
  * Qamille's colour: only the accent (an indigo), and no second loud colour (`spot: null`): left absent, the engine works one out from
  * the accent (a lime, which it then has to move in light) and Sigrid's badges, dots and today marks would turn from indigo to it.
  */
-export const COMPATTO_PICK: ColorThemePick = { id: 'compatto', label: 'Compatto', color: '#4f46e5', spot: null };
+export const COMPATTO_PICK: ColorThemePick = {
+  id: 'compatto',
+  label: 'Compatto',
+  color: '#4f46e5',
+  accentAt: 'scheme',
+  ground: '#1a202c',
+  spot: null,
+};
 
 /** As designed: the default tone (Vivid) would move the indigo to a more saturated, darker one. */
 export const COMPATTO_TONE: ThemeTone = { intensity: 'theme', light: 'theme' };
@@ -22,14 +29,12 @@ export const COMPATTO_TONE: ThemeTone = { intensity: 'theme', light: 'theme' };
  */
 export const QAMILLE_DENSITY: DensityOverride = { id: 'compatto', label: 'Compatto' };
 
-/**
- * A little of Imago's shell, the look of the suite's other apps, as parameters Sigrid's engine already has: its corners
- * (4, 6 and 10 px), the keys drawn as caps, and the chosen tab marked by its weight and a line in the accent. Imago's
- * system font, its stronger control borders and its two planes are not taken: Qamille keeps Sigrid's own.
- */
+/** The suite's Sigrid settings, as used by the Imago shell. */
 export const COMPATTO_SHELL = {
   shape: 'soft',
-  radii: { sm: 4, md: 6, lg: 10, xl: 10 },
+  radii: { sm: 4, md: 6, lg: 10, xl: 10, chip: 4 },
   keys: 'boxed',
+  controls: 'strong',
   tabs: 'bold',
+  statusStrip: 'tall',
 } satisfies Partial<ThemeDef>;

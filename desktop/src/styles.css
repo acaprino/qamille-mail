@@ -53,13 +53,6 @@
   position: fixed;
   inset: 0 0 auto;
 }
-.global-search {
-  width: min(28rem, 40vw);
-}
-.workspace-navigation {
-  max-inline-size: 100%;
-  overflow-x: auto;
-}
 .sync-failed { color: var(--color-destructive); }
 .preview-badge {
   font-size: var(--text-2xs);
@@ -75,8 +68,6 @@
   min-height: 0;
   min-width: 0;
   overflow: hidden;
-  background: var(--color-raised);
-  border-top: 1px solid var(--color-line);
 }
 .mail-workspace {
   width: 100%;
@@ -89,7 +80,6 @@
 .mail-list {
   display: flex;
   flex-direction: column;
-  background: var(--color-paper);
 }
 .list-heading {
   display: flex;
@@ -141,233 +131,6 @@
   scrollbar-width: thin;
   scrollbar-color: var(--color-input) transparent;
 }
-.group-heading {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  text-align: left;
-  padding: 5px 14px;
-  color: var(--color-ink-soft);
-  border-bottom: 1px solid var(--color-line);
-  font-size: var(--text-2xs);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-.group-heading > span:first-child {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-.group-heading > span:last-child {
-  margin-left: auto;
-}
-.group-count {
-  color: var(--color-ink-mute);
-  font-size: var(--text-2xs);
-  font-weight: 500;
-  letter-spacing: 0;
-  font-variant-numeric: tabular-nums;
-}
-.priority-label {
-  position: relative;
-  color: var(--priority-text);
-  font-weight: 600;
-}
-/* The dot hangs in the margin, so the label starts on the edge of every other group's. */
-.priority-dot {
-  position: absolute;
-  left: -11px;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--priority-mark);
-}
-.group-heading .collapsed {
-  transform: rotate(-90deg);
-}
-/* A closed group never hides that it holds something unread: the heading stays ink with a dot and a
-   number in the accent. */
-.group-heading.has-unread[aria-expanded='false'] {
-  color: var(--color-ink);
-}
-.group-heading.has-unread[aria-expanded='false'] .group-count {
-  color: var(--color-accent);
-  font-weight: 600;
-}
-.group-heading.has-unread[aria-expanded='false'] > span:first-child::after {
-  content: '';
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--color-primary);
-}
-/* A row of the list is two lines (the mockup): the sender, what the mail is about and the time on the
-   first, the subject, a dash and the preview on the second. No avatar. Rows touch and are told apart by
-   a hairline. --time-ch is the width of the time in characters, written by the row: the arrow of a
-   conversation sits just left of the time without measuring anything. */
-.mail-row {
-  position: relative;
-  --time-w: calc(var(--time-ch, 5) * 8px);
-  border-bottom: 1px solid var(--color-line);
-}
-.mail-row.selected {
-  background: var(--color-selected);
-}
-.mail-row:hover:not(.selected) {
-  background: var(--hover);
-}
-/* What needs the reader sits on an amber edge and a faint amber wash. */
-.mail-row[data-section='priority'] {
-  box-shadow: inset 3px 0 0 var(--priority-mark);
-  background: var(--priority-wash);
-}
-.mail-row[data-section='priority'].selected {
-  background: var(--color-selected);
-}
-.mail-row[data-section='priority']:hover:not(.selected) {
-  background: var(--hover);
-}
-/* Already read: the sender and subject are enough. */
-.mail-row[data-section='seen'] .mail-preview {
-  display: none;
-}
-.mail-open {
-  display: block;
-  text-align: left;
-  width: 100%;
-  padding: 9px 14px 9px 22px;
-  position: relative;
-}
-.mail-row-content {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.mail-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 20px;
-  line-height: 1.45;
-}
-/* Two weights only: what needs the reader is ink and bold, everything else steps back. */
-.mail-meta strong {
-  flex: 1 1 auto;
-  min-width: 0;
-  font-size: var(--text-sm);
-  font-weight: 500;
-  color: var(--color-ink);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.unread .mail-meta strong,
-.mail-row[data-section='priority'] .mail-meta strong {
-  font-weight: 600;
-}
-.mail-meta time {
-  flex: none;
-  min-width: var(--time-w);
-  text-align: right;
-  font-size: var(--text-xs);
-  color: var(--color-ink-soft);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.unread .mail-meta time {
-  color: var(--color-accent);
-  font-weight: 600;
-}
-/* The arrow of a conversation takes the place left of the time. */
-.mail-row.has-thread .mail-meta time {
-  margin-left: 40px;
-}
-.attachment-count {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  color: var(--color-ink-soft);
-  font-size: var(--text-2xs);
-  font-variant-numeric: tabular-nums;
-}
-.mail-line {
-  display: flex;
-  /* The preview needs a few words to be worth showing: with less room it wraps to a second line, which the
-     row's one-line height hides, instead of standing as «— P.». */
-  flex-wrap: wrap;
-  align-items: center;
-  min-width: 0;
-  height: 1.45em;
-  overflow: hidden;
-  padding-right: 22px;
-  font-size: var(--text-sm);
-  line-height: 1.45;
-}
-.mail-subject {
-  flex: 0 1 auto;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--color-ink);
-  font-weight: 500;
-}
-.mail-subject-text {
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.thread-count {
-  display: inline-flex;
-  justify-content: center;
-  align-items: center;
-  min-width: 20px;
-  height: 18px;
-  flex-shrink: 0;
-  padding: 0 5px;
-  border-radius: var(--radius-sm);
-  background: var(--hover);
-  color: var(--color-ink-mute);
-  font-size: var(--text-2xs);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  vertical-align: middle;
-}
-.selected .thread-count {
-  background: var(--badge);
-  color: var(--accent-on-selected);
-}
-.unread .mail-subject,
-.mail-row[data-section='priority'] .mail-subject {
-  color: var(--color-ink);
-  font-weight: 600;
-}
-.mail-preview {
-  flex: 1 1 0;
-  min-width: 6em;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  overflow: hidden;
-  color: var(--color-ink-soft);
-}
-.mail-dash {
-  flex: none;
-  margin-left: 6px;
-}
-.mail-snippet {
-  display: block;
-  flex: 1;
-  min-width: 0;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  overflow: hidden;
-}
 /* The mark of an unread row sits in the gutter at its left edge, the same column in every row. */
 .unread-dot {
   position: absolute;
@@ -378,51 +141,11 @@
   background: var(--color-primary);
   border-radius: 50%;
 }
-.row-labels {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-  max-width: 40%;
-  min-width: 0;
-}
-.row-labels > span {
-  font-size: var(--text-2xs);
-  background: none;
-  color: var(--color-ink-mute);
-  padding: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.row-pin {
-  position: absolute;
-  right: 5px;
-  /* Centred on the subject line beside it. */
-  bottom: 8px;
-  color: var(--color-ink-mute);
-  padding: 5px;
-  opacity: 0;
-  border-radius: var(--radius-sm);
-}
-.row-pin.pinned,
-.mail-row:hover .row-pin,
-.row-pin:focus-visible {
-  opacity: 1;
-}
-/* A busy row disables its pin: the global `button:disabled` opacity must not reveal a hidden one. */
-.mail-row:not(:hover) .row-pin:disabled:not(.pinned) {
-  opacity: 0;
-}
-.row-pin.pinned {
-  color: var(--color-accent);
-}
 /* ---- A conversation in the list (ADR-0010): the other messages as plain rows, all on one edge,
    no indentation and no lines. Only the row under the pointer reacts, never the one above it. ---- */
-.thread-toggle,
 .reply-fold {
   position: absolute;
-  top: 7px;
+  top: 4px;
   right: calc(14px + var(--time-w) + 6px);
   z-index: 2;
   /* WCAG 2.2 AA 2.5.8: a target is at least 24 x 24 px. */
@@ -441,20 +164,14 @@
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
-.reply-fold {
-  top: 4px;
-}
-.thread-toggle:hover,
 .reply-fold:hover {
   background: var(--color-selected);
   color: var(--color-ink);
 }
-.thread-toggle[aria-expanded='false'] svg,
 .reply-fold[aria-expanded='false'] svg {
   transform: rotate(-90deg);
 }
 /* Closed, the arrow turns blue when one of the replies it hides is unread. */
-.thread-toggle.has-unread,
 .reply-fold.has-unread[aria-expanded='false'] {
   color: var(--color-accent);
   font-weight: 600;
@@ -599,7 +316,6 @@
   flex: 1;
   display: flex;
   flex-direction: column;
-  background: var(--color-paper);
   /* Anchors the attachment side panel. */
   position: relative;
   /* The side padding of the toolbar and of the scroll area (headers, summary, remote-images bar). */
@@ -642,28 +358,13 @@
   color: var(--color-ink-mute);
   margin-bottom: 8px;
 }
-/* The tag leads the line, so the first thing read is what kind of message this is. */
-.message-label {
-  order: -1;
-  color: var(--color-ink-soft);
-  background: var(--label-bg);
-  padding: 3px 8px;
-  border-radius: var(--radius-sm);
-  font-size: var(--text-xs);
-}
-.message-title {
-  font-size: var(--text-xl);
-  font-weight: 600;
-  line-height: 1.25;
-  max-width: 760px;
-  margin-bottom: 14px;
-}
 /* The message on screen waits for the next one: a spinner by the title and a dimmed page, both
    after a short delay so that a read that comes back at once shows nothing. */
 .message-heading {
   display: flex;
   align-items: flex-start;
   gap: 10px;
+  margin-bottom: var(--pad-sm);
 }
 .opening-mark {
   display: inline-flex;
@@ -686,15 +387,10 @@
     animation: none;
   }
 }
-/* Who it is from, to whom and when: a grey box of rows, a label of 36px and the value beside it. */
 .message-sender {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 10px 12px;
-  background: var(--color-paper);
-  border: 1px solid var(--color-paper-2);
-  border-radius: var(--radius-md);
   font-size: var(--text-xs);
   color: var(--color-ink-mute);
 }
@@ -757,39 +453,9 @@
   border-radius: var(--radius-md);
   color: var(--color-ink-soft);
 }
-/* The summary sits right under the title: it is what a reader who will not read it all needs. */
 .ai-summary {
-  border: 1px solid var(--summary-border);
-  background: var(--summary-bg);
-  border-radius: var(--radius-lg);
-  margin: 16px 0 20px;
-}
-.ai-summary > button {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  width: 100%;
-  padding: 11px 14px;
-  text-align: left;
-  color: var(--color-ink);
-  font-size: var(--text-sm);
-  font-weight: 600;
-}
-.summary-spark {
-  color: var(--color-primary);
-}
-.summary-hint {
-  color: var(--color-accent);
-  margin-left: auto;
-  font-size: var(--text-xs);
-  font-weight: 500;
-}
-.ai-summary p {
-  padding: 0 15px 15px;
-  white-space: pre-wrap;
-  font-size: var(--text-sm);
-  color: var(--color-ink);
-  line-height: 1.55;
+  margin: var(--pad-md) 0;
+  max-width: 760px;
 }
 /* A line of at most 760px is the measure the eye can follow without losing its place. */
 .message-body {
@@ -799,15 +465,6 @@
   overflow-wrap: anywhere;
   color: var(--color-ink);
   max-width: 760px;
-}
-.reader-footer {
-  padding: 6px 20px;
-  color: var(--color-ink-mute);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  font-size: var(--text-2xs);
 }
 /* Smaller than a message title (--text-2xl): an empty pane must not outweigh the content. */
 .connect-mailbox {
@@ -1404,15 +1061,6 @@
   .reader-toolbar {
     padding: 8px var(--reader-pad);
   }
-  .message-title {
-    font-size: var(--text-xl);
-  }
-  .summary-hint {
-    display: none;
-  }
-  .ai-summary > button > [data-icon]:last-child {
-    margin-left: auto;
-  }
   .settings-page,
   .calendar-page {
     padding: 22px;
@@ -1427,12 +1075,6 @@
   }
   .reader-toolbar {
     padding: 8px var(--reader-pad);
-  }
-  .message-title {
-    font-size: var(--text-xl);
-  }
-  .reader-footer {
-    display: none;
   }
   .preview-badge {
     display: none;
@@ -1483,8 +1125,6 @@
 .search-recovery-options { padding: 10px 0 4px; display: flex; flex-wrap: wrap; gap: 8px; }
 .search-recovery-options p { width: 100%; margin: 0 0 2px; color: var(--color-ink-mute); }
 .search-recovery-options button { padding: 7px 10px; font-size: var(--text-xs); }
-.search-match-context { display: block; margin-top: 4px; font-size: var(--text-2xs); line-height: 1.5; color: var(--color-ink-mute); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.search-match-context small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .mail-list mark { background: var(--color-highlight); color: inherit; border-radius: var(--radius-sm); padding: 0; }
 @media (max-width: 900px) {
   .search-workbench { padding: 7px 10px; }
@@ -1492,54 +1132,6 @@
   .search-applied-filters { max-height: 80px; overflow: auto; }
 }
 
-.message-label.priority {
-  color: var(--priority-text);
-  background: var(--priority-bg);
-  font-weight: 600;
-}
-/* The checkbox of a row is Sigrid's (a button with role checkbox and data-state). It takes the gutter of the unread dot
-   when the pointer or the keyboard is on the row, or when it is ticked. */
-.mail-check {
-  position: absolute;
-  top: 7px;
-  left: 0;
-  z-index: 2;
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  padding: 0;
-  opacity: 0;
-  cursor: default;
-}
-.mail-check .mail-checkbox {
-  position: static;
-  margin: 0;
-}
-.mail-row:has(> .mail-open:hover) .mail-check,
-.mail-check:hover,
-.mail-check:focus-within,
-.mail-check:has([data-state='checked']) {
-  opacity: 1;
-}
-.mail-row:has(> .mail-open:hover) .unread-dot,
-.mail-row:has(.mail-check:hover) .unread-dot,
-.mail-row:has(.mail-check:focus-within) .unread-dot,
-.mail-row:has(.mail-checkbox[data-state='checked']) .unread-dot {
-  visibility: hidden;
-}
-/* While rows are being chosen, every row shows its box on the edge of the selection bar's own box, and the
-   text moves over to make room instead of running into it. */
-.mail-list:has(.mail-checkbox[data-state='checked']) .mail-check {
-  left: 8px;
-  opacity: 1;
-}
-.mail-list:has(.mail-checkbox[data-state='checked']) .mail-open {
-  padding-left: 36px;
-}
-.mail-list:has(.mail-checkbox[data-state='checked']) .unread-dot {
-  visibility: hidden;
-}
 /* The heading that takes the focus when no row is selected (restoreListFocus), or the Drafts page's when the
    draft that was open is gone, shows it like any control; a mouse click on it, which `:focus-visible`
    ignores, shows nothing. */
@@ -1681,18 +1273,6 @@
   font-size: var(--text-sm);
   font-weight: 600;
   pointer-events: none;
-}
-.mail-drag-badge {
-  position: fixed;
-  top: -1000px;
-  left: -1000px;
-  padding: 6px 12px;
-  border-radius: var(--radius-md);
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-  font-size: var(--text-sm);
-  font-weight: 600;
-  white-space: nowrap;
 }
 
 /* A date field and, when the date is optional, the button that takes it away. */

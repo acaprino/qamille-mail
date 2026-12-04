@@ -277,7 +277,8 @@ try {
   page = await open(withConversation(sample, { extraReplies: 31, read: { [IDS.many]: true, [lastBeyond]: false } }));
   await expect(toggle(page)).toHaveAttribute('aria-expanded', 'false');
   await expect(toggle(page)).toHaveClass(/has-unread/);
-  assert.equal(await toggle(page).evaluate((el) => getComputedStyle(el).color), await colorOf(page, '--color-accent'), 'the closed arrow is blue');
+  // The arrow is Sigrid's Button: what Qamille adds for an unread reply below is the spot's Dot, not a colour of its own.
+  await expect(toggle(page).locator('[data-slot="dot"]'), 'the closed arrow carries the unread dot').toHaveCount(1);
   await toggle(page).click();
   await expect(replies(page)).toHaveCount(30);
   await page.locator('.reply-more').click();
@@ -291,7 +292,8 @@ try {
   assert.equal(await reply(page, lastBeyond).locator('.unread-dot').count(), 0, 'its dot is gone');
   await toggle(page).click();
   await expect(toggle(page)).toHaveAttribute('aria-expanded', 'false');
-  assert.ok(!/has-unread/.test(await toggle(page).getAttribute('class')), 'closed again: nothing unread is left, so the arrow is not blue');
+  assert.ok(!/has-unread/.test(await toggle(page).getAttribute('class')), 'closed again: nothing unread is left, so the arrow has no mark');
+  await expect(toggle(page).locator('[data-slot="dot"]'), 'and no dot').toHaveCount(0);
   await toggle(page).click();
   await expect(replies(page)).toHaveCount(35);
   console.log('PASS An unread reply beyond the cap marks the arrow, and a reply read after "Show more" clears it');

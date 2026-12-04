@@ -118,10 +118,19 @@ test('Verify syncs Sigrid before the type check, the browser tests and the only-
   const typeCheck = jobOf('npm run check');
   const order = ['npm ci', 'npm run artcraft:sync', 'npm run sigrid:sync', 'npm run check', 'node --test tests/only-sigrid.mjs'].map((command) => typeCheck.indexOf(inDesktop(command)));
   assert.ok(order.every((index) => index >= 0) && [...order].sort((a, b) => a - b).join() === order.join(), 'npm ci, artcraft:sync, sigrid:sync, check, only-sigrid: in this order');
-  for (const command of ['npm run test:ui', 'npm run test:browser']) {
+  for (const command of ['npm run test:ui', 'npm run test:unit']) {
     const steps = jobOf(command);
     const synced = steps.indexOf(inDesktop('npm run sigrid:sync'));
     assert.ok(synced >= 0 && synced < steps.indexOf(inDesktop(command)), `Sigrid is synced before ${command}`);
+  }
+  // The browser tests run in several jobs, one group each: every one of them syncs Sigrid first.
+  const browser = Object.values(jobs).filter((job) => (job.checks ?? []).some((check) => check.startsWith(inDesktop('npm run test:browser'))));
+  assert.ok(browser.length, 'a job of verify.json runs the browser tests');
+  for (const job of browser) {
+    const steps = [...(job.prepare ?? []), ...job.checks];
+    const synced = steps.indexOf(inDesktop('npm run sigrid:sync'));
+    const run = steps.findIndex((step) => step.startsWith(inDesktop('npm run test:browser')));
+    assert.ok(synced >= 0 && synced < run, `Sigrid is synced before ${steps[run]}`);
   }
   // GitHub's API answers an anonymous runner with a low rate limit: the job's token lifts it.
   assert.match(read(path.join(repo, '.github', 'workflows', 'verify.yml')), /^ {6}GH_TOKEN: \$\{\{ github\.token \}\}$/m, 'Verify gives its jobs GH_TOKEN');

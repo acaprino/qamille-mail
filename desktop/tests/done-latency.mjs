@@ -297,7 +297,8 @@ try {
   );
   const tReader = tp.getByRole('region', { name: 'Reading pane' });
   const tReaderPin = tReader.getByRole('button', { name: /^(Pin|Unpin) message$/ });
-  const tRows = tp.locator('.mail-row');
+  // A pinned conversation moves to the Pinned group: the row it leaves is an inert copy while it goes.
+  const tRows = tp.locator('.mail-row:not([inert] *)');
   // The conversation row says how many messages it holds on its arrow (ADR-0010).
   const tThread = tRows.filter({ has: tp.locator('.thread-toggle', { hasText: '2' }) });
   const tThreadPin = tThread.locator('.row-pin');

@@ -62,7 +62,8 @@ try {
 
   await rows.nth(1).locator('.mail-checkbox').check();
   await rows.nth(2).locator('.mail-checkbox').check();
-  await rows.nth(2).locator('[data-slot=item-row-button]').dragTo(editor);
+  // The open draft lies over the list's middle: the row is taken by its start, which a person can see.
+  await rows.nth(2).locator('[data-slot=item-row-button]').dragTo(editor, { sourcePosition: { x: 12, y: 12 } });
   await expect(chips).toHaveCount(3);
   await expect(page.getByText('2 emails attached as .eml')).toBeVisible();
   console.log('PASS dragging a checked row attaches the whole selection');

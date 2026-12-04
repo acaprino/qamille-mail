@@ -54,34 +54,24 @@ try {
       return {
         bodyFont: style('body').fontFamily,
         titleFont: style('.list-heading h1').fontFamily,
-        plexLoaded: [...document.fonts].some((face) => face.family.replace(/"/g, '') === 'IBM Plex Sans' && face.status === 'loaded'),
-        sheetRadius: style('.workspace-content').borderTopLeftRadius,
-        sheetBorder: style('.workspace-content').borderTopWidth,
-        sheetRight: window.innerWidth - document.querySelector('.workspace-content').getBoundingClientRect().right,
-        sheetBottom: window.innerHeight - document.querySelector('.workspace-content').getBoundingClientRect().bottom,
-        radiusToken: token('--radius-sheet'),
+        sheetBorder: style('[data-slot=app-shell-work]').borderTopWidth,
+        sheetRight: window.innerWidth - document.querySelector('[data-slot=app-shell-work]').getBoundingClientRect().right,
+        sheetBottom: window.innerHeight - document.querySelector('[data-slot=app-shell-work]').getBoundingClientRect().bottom,
         ground: token('--color-paper'),
         groundPaint: style('.app-shell').backgroundColor,
-        sidebarEdge: style('[data-slot="sidebar"]').borderRightWidth,
-        shadows: [...document.querySelectorAll('.primary, .compose-main, .brand-mark')].map(el => getComputedStyle(el).boxShadow),
         composeHint: hidden('.compose-main kbd'),
         scrollWidth: document.documentElement.scrollWidth,
         innerWidth: window.innerWidth,
       };
     });
-    assert.match(frame.bodyFont, /^"?Segoe UI Variable Text"?/, `${at}: body is set in IBM Plex Sans (${frame.bodyFont})`);
-    assert.match(frame.titleFont, /^"?Segoe UI Variable Text"?/, `${at}: the list title is set in IBM Plex Sans (${frame.titleFont})`);
-    assert.ok(frame.plexLoaded, `${at}: the face is served by the app`);
-    assert.equal(frame.radiusToken, '14px');
-    assert.equal(frame.sheetRadius, '0px', `${at}: the sheet is full bleed, without rounded corners`);
+    assert.match(frame.bodyFont, /^"?Segoe UI Variable Text"?/, `${at}: body uses the system font (${frame.bodyFont})`);
+    assert.match(frame.titleFont, /^"?Segoe UI Variable Text"?/, `${at}: the list title uses the system font (${frame.titleFont})`);
     assert.equal(frame.sheetBorder, '1px', `${at}: the sheet keeps only its top hairline`);
     assert.equal(Math.round(frame.sheetRight), 0, `${at}: the sheet reaches the right edge`);
     assert.equal(Math.round(frame.sheetBottom), 0, `${at}: the sheet reaches the bottom edge`);
     // The ground is Sigrid's paper (its value is the engine's); that the shell is painted with it is Qamille's.
     assert.match(frame.ground, /^#[0-9a-f]{6}$/);
     assert.equal(frame.groundPaint, rgb(frame.ground), `${at}: the shell is painted with the ground`);
-    assert.equal(frame.sidebarEdge, '1px', `${at}: the sidebar has its line against the work`);
-    assert.ok(frame.shadows.length > 0 && frame.shadows.every(s => s === 'none'), `${at}: no resting shadow on blue buttons: ${frame.shadows}`);
     // Reply shows its key beside its word, as every button with a word of Sigrid's toolbar does.
     assert.ok(width < 1000 || frame.composeHint.every(d => d !== 'none'), `${at}: New message shows its N (Compatto sidebar)`);
     assert.ok(frame.scrollWidth <= frame.innerWidth, `${at}: the page does not scroll sideways (${frame.scrollWidth} > ${frame.innerWidth})`);

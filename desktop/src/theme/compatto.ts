@@ -14,8 +14,10 @@ import type { ColorThemePick, DensityOverride, ThemeDef, ThemeTone } from '@acap
 export const COMPATTO_PICK: ColorThemePick = {
   id: 'compatto',
   label: 'Compatto',
+  // design-check-ignore-next-line color-value: Qamille's accent is an input to the theme engine.
   color: '#4f46e5',
   accentAt: 'scheme',
+  // design-check-ignore-next-line color-value: the suite's ground hue is an input to the theme engine.
   ground: '#1a202c',
   spot: null,
 };

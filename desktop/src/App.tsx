@@ -310,6 +310,8 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [mailPanes, setMailPanes] = useState<1 | 2>(2);
   const [showReader, setShowReader] = useState(false);
+  const [listCursor, setListCursor] = useState<number | null>(null);
+  useEffect(() => setListCursor(null), [s.view, s.accountId, s.search, s.threads, mailPanes]);
 
   // The page has drawn: without this, src-tauri/src/recovery.rs offers to reload after 15 s. App's
   // first effect, not a frame after render() in main.tsx: a render that throws never commits, so an
@@ -827,7 +829,10 @@ export default function App() {
     patchExtraRead(id, read);
   }
   async function open(id: number, reveal = true) {
-    if (reveal) setShowReader(true);
+    if (reveal) {
+      setShowReader(true);
+      setListCursor(null);
+    }
     if (s.openingId === id) return;
     if (shownOnly(id) && !s.openedShownOnly.has(id)) s.openedShownOnly = new Set([...s.openedShownOnly, id]);
     const request = supersedeReads();
@@ -1268,9 +1273,7 @@ export default function App() {
     if (!rows.length) return;
     const locked = messagesOf(rows).some((messageId) => s.busyIds.has(messageId) || shownOnly(messageId));
     const choice = await showRowMenu(rowMenuEntries(rows, s.view, locked, tr), at);
-    const rowButton = (rowId: number) =>
-      document.querySelector<HTMLElement>(`[data-row-id="${rowId}"] [data-slot=item-row-button]`);
-    rowButton(id)?.focus();
+    mailRowButton(id)?.focus();
     if (!choice) return;
     if (choice === 'reply' || choice === 'reply-all' || choice === 'forward') {
       await compose(id, choice === 'forward', choice === 'reply-all');
@@ -1306,12 +1309,15 @@ export default function App() {
       return;
     (selectedRowButton() || document.querySelector<HTMLElement>('.mail-list h1'))?.focus();
   }
-  // The open button of the row on show in the list, a conversation's main row or one of its replies.
-  function selectedRowButton() {
-    return (
-      document.querySelector<HTMLElement>('.mail-row.selected [data-slot=item-row-button]') ||
-      document.querySelector<HTMLElement>('.reply-row.selected .reply-open')
+  // An exit animation or a single-pane layout can leave a row mounted but unreachable.
+  function mailRowButton(id: number | null) {
+    if (id === null) return null;
+    return document.querySelector<HTMLElement>(
+      `:is([data-row-id="${id}"] [data-slot=item-row-button], [data-reply-id="${id}"] .reply-open):not([hidden] *, [inert] *)`,
     );
+  }
+  function selectedRowButton() {
+    return mailRowButton(selectedListId());
   }
   function queued(pending: UndoAction) {
     ++v.workspaceRequest;
@@ -1431,10 +1437,10 @@ export default function App() {
   function placeFocusAfterComposer(id: number, opener: HTMLElement | undefined) {
     const active = document.activeElement;
     if (active && active !== document.body && !document.getElementById(`compose-panel-${id}`)?.contains(active)) return null;
-    const target =
-      selectedRowButton() ||
-      (opener?.isConnected ? opener : null) ||
-      document.querySelector<HTMLElement>('.mail-list h1, .drafts-page h1');
+    const target = selectedRowButton() ||
+      (opener?.isConnected && !opener.closest('[hidden], [inert]') ? opener : null) ||
+      document.querySelector<HTMLElement>(':is(.mail-list h1, .drafts-page h1):not([hidden] *, [inert] *)') ||
+      document.querySelector<HTMLElement>('[data-slot=app-shell-content]');
     target?.focus();
     return target;
   }
@@ -1539,16 +1545,20 @@ export default function App() {
       s.visibleOrder.length
     ) {
       e.preventDefault();
-      const listed = selectedListId();
+      const inList = e.target instanceof Element && !!e.target.closest('.mail-list');
+      const browseWithoutOpening = mailPanes === 1 && (inList || !showReader);
+      const listed = browseWithoutOpening ? listCursor ?? selectedListId() : selectedListId();
       const at = listed === null ? -1 : s.visibleOrder.indexOf(listed);
       const next = Math.max(0, Math.min(s.visibleOrder.length - 1, at + (e.key === 'ArrowDown' ? 1 : -1)));
-      const inList = !!(e.target instanceof HTMLElement && e.target.closest('.mail-list'));
-      void open(s.visibleOrder[next], !inList).then(async () => {
+      const id = s.visibleOrder[next];
+      if (browseWithoutOpening) {
+        setListCursor(id);
+        mailRowButton(id)?.focus();
+        return;
+      }
+      void open(id, !inList).then(async () => {
         await tick();
-        if (inList)
-          document
-            .querySelector<HTMLElement>('.mail-row.selected [data-slot=item-row-button], .reply-row.selected .reply-open')
-            ?.focus();
+        if (inList) mailRowButton(id)?.focus();
       });
     }
   }
@@ -1780,6 +1790,18 @@ export default function App() {
   const viewsInTitleBar = useMedia('(width >= 860px)');
   const stackedViews = useMedia('(width < 620px)');
   const viewsAtFoot = stackedViews && !desktop;
+  const lastFocused = useRef<EventTarget | null>(null);
+  useEffect(() => {
+    const followFocus = (event: FocusEvent) => { lastFocused.current = event.target; };
+    document.addEventListener('focusin', followFocus);
+    return () => document.removeEventListener('focusin', followFocus);
+  }, []);
+  useLayoutEffect(() => {
+    const previous = lastFocused.current;
+    if (document.activeElement === document.body && previous instanceof HTMLElement && !previous.isConnected && previous.dataset.slot === 'toolbar-tab') {
+      document.querySelector<HTMLElement>('[data-slot=toolbar-tab][aria-current=page]')?.focus({ preventScroll: true });
+    }
+  }, [viewsInTitleBar, viewsAtFoot]);
   const viewLabel = tr('Navigazione principale', 'Main navigation');
   const places = workspace && (
     <ToolbarTabs
@@ -1845,7 +1867,7 @@ export default function App() {
                 <Toolbar aria-label="Qamille">
                   <DrawerButton onOpen={() => setSidebarOpen(true)} />
                   <ToolbarBrand name="Qamille" />
-                  {viewsInTitleBar && places}
+                  {viewsInTitleBar && <nav aria-label={viewLabel} className="flex self-stretch">{places}</nav>}
                   <ToolbarSpacer />
                   {!desktop && (
                     <span
@@ -1855,22 +1877,6 @@ export default function App() {
                       {tr('Anteprima', 'Preview')}
                     </span>
                   )}
-                  <ToolbarButton
-                    label={tr('Sincronizza posta', 'Sync mail')}
-                    icon={<Icon name="refresh" size={18} />}
-                    className={cn(!syncingNow && errors.length > 0 && 'sync-failed')}
-                    title={
-                      errors.length
-                        ? `${tr('Premi per riprovare la sincronizzazione', 'Click to retry sync')}\n${backendText(syncErrorText)}`
-                        : tr('Sincronizza posta', 'Sync mail')
-                    }
-                    onClick={() => void sync()}
-                  />
-                  <ToolbarButton
-                    label={tr('Attiva o disattiva l’aspetto scuro', 'Toggle dark appearance')}
-                    icon={<Icon name={darkNow === 'dark' ? 'sun' : 'moon'} size={18} />}
-                    onClick={theme}
-                  />
                   {mailView && (
                   <SearchField
                     className="global-search w-48 shrink"
@@ -1914,15 +1920,33 @@ export default function App() {
                     aria-haspopup="dialog"
                     aria-controls="search-filters-popover"
                     aria-expanded={s.filtersOpen}
+                    aria-invalid={!!s.searchError}
+                    aria-describedby={s.searchError ? 'mail-search-error' : undefined}
                     placeholder={tr('Cerca nella posta', 'Search mail')}
                     title={tr('Cerca nella posta', 'Search mail') + ' (Ctrl+K)'}
                   />
                   )}
+                  <ToolbarButton
+                    label={tr('Sincronizza posta', 'Sync mail')}
+                    icon={<Icon name="refresh" size={18} />}
+                    className={cn(!syncingNow && errors.length > 0 && 'sync-failed')}
+                    title={
+                      errors.length
+                        ? `${tr('Premi per riprovare la sincronizzazione', 'Click to retry sync')}\n${backendText(syncErrorText)}`
+                        : tr('Sincronizza posta', 'Sync mail')
+                    }
+                    onClick={() => void sync()}
+                  />
+                  <ToolbarButton
+                    label={tr('Attiva o disattiva l’aspetto scuro', 'Toggle dark appearance')}
+                    icon={<Icon name={darkNow === 'dark' ? 'sun' : 'moon'} size={18} />}
+                    onClick={theme}
+                  />
                 </Toolbar>
               </TitleBar>
             }
             tabs={viewsInTitleBar || viewsAtFoot ? undefined : viewBar}
-            bottomBar={viewsAtFoot ? viewBar : undefined}
+            bottomBar={viewsAtFoot ? <nav aria-label={viewLabel} className="flex flex-1">{viewBar}</nav> : undefined}
             sidebar={
               <Sidebar
                 workspace={workspace}
@@ -1984,6 +2008,7 @@ export default function App() {
                 <ContentSplit
                   asideLabel={tr('Posta', 'Mail')}
                   width="lg"
+                  step={viewsInTitleBar ? undefined : Infinity}
                   show={showReader && (s.selected || s.openingId !== null) ? 'main' : 'aside'}
                   onPanesChange={setMailPanes}
                   aside={<MailList
@@ -2016,6 +2041,7 @@ export default function App() {
                     people={s.people}
                     fetchingFolder={s.fetchingFolder.length > 0}
                     selected={listedId}
+                    listCursor={listCursor}
                     open={(id) => void open(id)}
                     prefetch={prefetch}
                     action={(id, a) =>

@@ -137,6 +137,8 @@ export default function Reader({
   }, [email?.from_addr]);
   const [summary, setSummary] = useState('');
   const [summarizing, setSummarizing] = useState(false);
+  const summaryButton = useRef<HTMLButtonElement>(null);
+  const focusSummary = useRef(false);
   const [previewAttachment, setPreviewAttachment] = useState<Attachment | null>(null);
   const [menu, setMenu] = useState(false);
   // The dates of the menu's submenus, asked of the engine each time the menu opens: they follow the clock.
@@ -198,7 +200,7 @@ export default function Reader({
       disabled: outputBusy,
       onSelect: () => exportEmail(shown.id),
     });
-    const state = { group: 'state', disabled: !inView, title: whyLocked || undefined };
+    const state = { group: 'state', disabled: locked, title: whyLocked || undefined };
     if (shown.folder !== 'Inbox')
       commands.push({
         ...state,
@@ -309,7 +311,10 @@ export default function Reader({
     setSummarizing(true);
     try {
       const text = await call<string>('summarize_mail', { id });
-      if (current.current?.id === id) setSummary(text);
+      if (current.current?.id === id) {
+        focusSummary.current = document.activeElement === summaryButton.current;
+        setSummary(text);
+      }
     } catch (e) {
       notify(errorText(e), true);
     } finally {
@@ -363,6 +368,7 @@ export default function Reader({
                 <ToolbarButton
                   label={tr('Rispondi', 'Reply')}
                   icon={<Icon name="reply" size={16} />}
+                  shortcut="R"
                   aria-keyshortcuts="R"
                   variant="default"
                   keepWord
@@ -393,6 +399,7 @@ export default function Reader({
                 <ToolbarButton
                   label={pinned ? tr('Rimuovi fissaggio dal messaggio', 'Unpin message') : tr('Fissa messaggio', 'Pin message')}
                   icon={<Icon name="pin" size={16} />}
+                  pressed={pinned}
                   title={whyLocked || undefined}
                   disabled={locked}
                   // Unpinning one message unpins its whole conversation (mail.rs), the pinned message among them.
@@ -436,6 +443,7 @@ export default function Reader({
               <Badge variant="secondary" tone={email.category === 'Priority' ? 'warning' : undefined}>
                 {categoryLabel(email.category)}
               </Badge>
+              {email.reminder_at != null && <Badge variant="secondary">{folderLabel('Waiting')}</Badge>}
             </div>
             <div className="message-heading">
               <div className="message-title">
@@ -493,13 +501,31 @@ export default function Reader({
             <div className="ai-summary" aria-live="polite">
               {summary ? (
                 <Column gap="xs">
-                  <Heading size="small" level={3}>{tr('Riassunto del messaggio', 'Message summary')}</Heading>
+                  <Heading
+                    size="small"
+                    level={3}
+                    tabIndex={-1}
+                    ref={(heading) => {
+                      if (heading && focusSummary.current) {
+                        focusSummary.current = false;
+                        heading.focus();
+                      }
+                    }}
+                  >
+                    {tr('Riassunto del messaggio', 'Message summary')}
+                  </Heading>
                   <Text as="p" pre>{fixedBackendText(summary)}</Text>
                 </Column>
               ) : (
-                <Button variant="text" onClick={summarize} disabled={summarizing}>
+                <Button
+                  ref={summaryButton}
+                  variant="text"
+                  onClick={summarize}
+                  loading={summarizing}
+                  loadingText={tr('Preparazione del riassunto…', 'Preparing summary…')}
+                >
                   <Icon name="spark" size={16} />
-                  {summarizing ? tr('Preparazione del riassunto…', 'Preparing summary…') : tr('Riassumi con l’AI', 'Summarize with AI')}
+                  {tr('Riassumi con l’AI', 'Summarize with AI')}
                 </Button>
               )}
             </div>
@@ -509,7 +535,7 @@ export default function Reader({
               <article className="message-body">{email.body}</article>
             )}
             {!!email.attachments.length && (
-              <ItemGroup title={tr('Allegati', 'Attachments')} count={email.attachments.length}>
+              <ItemGroup level={3} title={tr('Allegati', 'Attachments')} count={email.attachments.length}>
                 <ItemList aria-label={tr('Allegati', 'Attachments')}>
                   {email.attachments.map((file) => (
                     <ItemRow

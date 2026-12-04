@@ -348,23 +348,27 @@
   scrollbar-gutter: stable;
   scrollbar-width: thin;
   scrollbar-color: var(--color-input) transparent;
-  transition: opacity 0.15s ease-out;
 }
 .message-location {
   display: flex;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
   align-items: center;
   gap: 8px;
   font-size: var(--text-2xs);
   color: var(--color-ink-mute);
   margin-bottom: 8px;
 }
-/* The message on screen waits for the next one: a spinner by the title and a dimmed page, both
-   after a short delay so that a read that comes back at once shows nothing. */
+/* A delayed spinner keeps a fast message open from flashing. */
 .message-heading {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
+  gap: var(--pad-sm);
   margin-bottom: var(--pad-sm);
+}
+.message-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .opening-mark {
   display: inline-flex;
@@ -372,10 +376,6 @@
   margin-top: 0.55em;
   color: var(--color-ink-mute);
   animation: fade-in 0.15s ease-out 0.2s backwards;
-}
-.reader.opening .reader-scroll {
-  opacity: 0.55;
-  transition-delay: 0.2s;
 }
 @keyframes fade-in {
   from {
@@ -1125,7 +1125,6 @@
 .search-recovery-options { padding: 10px 0 4px; display: flex; flex-wrap: wrap; gap: 8px; }
 .search-recovery-options p { width: 100%; margin: 0 0 2px; color: var(--color-ink-mute); }
 .search-recovery-options button { padding: 7px 10px; font-size: var(--text-xs); }
-.mail-list mark { background: var(--color-highlight); color: inherit; border-radius: var(--radius-sm); padding: 0; }
 @media (max-width: 900px) {
   .search-workbench { padding: 7px 10px; }
   .search-scope { font-size: var(--text-2xs); }

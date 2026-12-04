@@ -38,7 +38,8 @@ try {
   const named = (name) => toolbar.getByRole('button', { name, exact: true });
 
   await expect(page.locator('.reader-toolbar [data-slot="toolbar"]')).toHaveCount(1);
-  await expect(named('Reply')).toHaveText('Reply');
+  await expect(named('Reply')).toHaveAttribute('aria-keyshortcuts', 'R');
+  await expect(named('Reply').locator('[data-slot=toolbar-button-shortcut]')).toHaveText('R');
   for (const name of ['Reply all', 'Forward', 'Archive message', 'Done']) {
     assert.equal((await named(name).innerText()).trim(), '', `${name} is icon only`);
     await expect(named(name).locator('svg')).toBeVisible();

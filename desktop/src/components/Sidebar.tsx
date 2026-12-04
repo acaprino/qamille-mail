@@ -73,8 +73,8 @@ export default function Sidebar({
   showAllActivity,
 }: SidebarProps) {
   const center = useStore(activityCenter);
-  const drawer = useAppShell().sidebar === 'drawer';
-  const openHistory = drawer ? showAllActivity : toggleActivityPanel;
+  const historyInSidebar = useAppShell().sidebar === 'full' && !collapsed;
+  const openHistory = historyInSidebar ? toggleActivityPanel : showAllActivity;
   const userName = workspace.settings.user_name || tr('Utente', 'User');
   const userMenu = [
     { value: 'settings', label: folderLabel('Settings'), icon: 'settings', onSelect: () => navigate('Settings') },
@@ -161,10 +161,11 @@ export default function Sidebar({
         {/* A count on the history means an error or a failed action the user has not seen yet. */}
         <NavItem
           className="activity-toggle"
+          active={!historyInSidebar && view === 'Activity'}
           icon={icon('history')}
           onClick={openHistory}
-          aria-expanded={drawer ? undefined : center.open}
-          aria-controls={drawer ? undefined : 'activity-panel'}
+          aria-expanded={historyInSidebar ? center.open : undefined}
+          aria-controls={historyInSidebar ? 'activity-panel' : undefined}
           aria-label={
             center.unseen > 0
               ? tr('Cronologia delle attività: ci sono errori da vedere', 'Activity history: there are errors to see')

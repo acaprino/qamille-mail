@@ -6,7 +6,7 @@ import Empty from '../ui/Empty';
 import Icon from '../ui/Icon';
 import { Column, Dot, Heading, Loading, Skeleton, ToggleGroup, ToggleGroupItem } from '../ui/Layout';
 import Tabs from '../ui/Tabs';
-import { ItemGroup, ItemList, ItemRow } from '../ui/ItemList';
+import { ItemGroup, ItemList, ItemRow, type ItemFact } from '../ui/ItemList';
 import ThreadReplies from './ThreadReplies';
 import { call, fullDate, shortDate } from '../lib/api';
 import { markedParts } from '../lib/search';
@@ -32,6 +32,7 @@ export type MailListProps = {
   page: MailPage;
   view: Folder;
   selected: number | null;
+  listCursor?: number | null;
   sectionLocks: Record<number, string>;
   /** The rows in the order the arrow keys walk them (was `bind:visibleOrder`). */
   visibleOrder?: number[];
@@ -93,7 +94,9 @@ function tabLabel(tab: string) {
   return tab === 'Smart' ? t('Intelligente', 'Smart') : tab === 'All' ? t('Tutti', 'All') : t('Non letti', 'Unread');
 }
 function marked(text: string, terms: string[]) {
-  return markedParts(text, terms).map((part, i) => (part.match ? <mark key={i}>{part.text}</mark> : part.text));
+  return markedParts(text, terms).map((part, i) => (
+    part.match ? <mark key={i} className="bg-highlight text-ink underline">{part.text}</mark> : part.text
+  ));
 }
 
 type RowProps = {
@@ -103,6 +106,7 @@ type RowProps = {
   tabRow: number | null;
   threads: boolean;
   search: string;
+  showPriority: boolean;
   loading: boolean;
   outputBusy: boolean;
   busyIds: Set<number>;
@@ -123,6 +127,7 @@ function MailRow({
   tabRow,
   threads,
   search,
+  showPriority,
   loading,
   outputBusy,
   busyIds,
@@ -178,6 +183,16 @@ function MailRow({
   const unreadReplies = threads && replies > 0 && !threadOpen && hasUnreadReplies(email);
   const threadHint = `${threadTotal} ${t('messaggi nella conversazione', 'messages in this thread')}${unreadReplies ? t(', con messaggi non letti', ', with unread messages') : ''}`;
   const ids = dragIds(email);
+  const facts: ItemFact[] = [];
+  if (showPriority && email.category === 'Priority') facts.push({ text: sectionLabel('Priority'), tone: 'strong' });
+  if (search) {
+    const address = accounts.find((account) => account.id === email.account_id)?.email;
+    if (address) facts.push({ text: address });
+    if (email.folder) facts.push({ text: folderLabel(email.folder) });
+    if (email.match_reason) facts.push({ text: backendText(email.match_reason) });
+  } else {
+    for (const label of email.labels.slice(0, 2)) facts.push({ text: label });
+  }
 
   return (
     <ItemRow
@@ -200,11 +215,7 @@ function MailRow({
           {email.section !== 'Seen' && <> · <span className="mail-snippet">{snippet}</span></>}
         </>
       }
-      facts={search ? [
-        { text: accounts.find((account) => account.id === email.account_id)?.email || '' },
-        ...(email.folder ? [{ text: folderLabel(email.folder) }] : []),
-        ...(email.match_reason ? [{ text: backendText(email.match_reason) }] : []),
-      ].filter((fact) => fact.text) : email.labels.slice(0, 2).map((text) => ({ text }))}
+      facts={facts}
       meta={
         <time title={due === null ? rowDescription(email) : t(`Da fare entro ${fullDate(due)}`, `To do by ${fullDate(due)}`)}>
           {when}
@@ -212,7 +223,12 @@ function MailRow({
       }
       end={
         <>
-          {!!email.attachment_count && <span title={attachments}><Icon name="clip" size={14} /></span>}
+          {!!email.attachment_count && (
+            <span className="inline-flex items-center gap-1" title={attachments}>
+              <Icon name="clip" size={14} />
+              {email.attachment_count > 1 && <Count value={email.attachment_count} />}
+            </span>
+          )}
           {!!matchedCount && <Count value={matchedCount} />}
         </>
       }
@@ -263,16 +279,20 @@ function MailRow({
           )}
         </>
       }
-      below={threadOpen ? (
-        <ThreadReplies
-          row={email}
-          index={people}
-          self={self}
-          selectedId={selected}
-          tabId={tabRow}
-          open={open}
-          more={readReplies}
-        />
+      below={threads && replies > 0 ? (
+        <>
+          {threadOpen && (
+            <ThreadReplies
+              row={email}
+              index={people}
+              self={self}
+              selectedId={selected}
+              tabId={tabRow}
+              open={open}
+              more={readReplies}
+            />
+          )}
+        </>
       ) : undefined}
     />
   );
@@ -283,6 +303,7 @@ export default function MailList({
   view,
   selected,
   sectionLocks,
+  listCursor,
   onVisibleOrderChange,
   setThreads,
   search,
@@ -383,10 +404,11 @@ export default function MailList({
   }, [rowOrderKey]);
   // The list is one Tab stop: only the current row's controls join the tab order, and the
   // arrow keys move between rows.
-  const tabRow = selected !== null && rowOrder.includes(selected) ? selected : (rowOrder[0] ?? null);
+  const preferred = listCursor ?? selected;
+  const tabRow = preferred !== null && rowOrder.includes(preferred) ? preferred : (rowOrder[0] ?? null);
   useEffect(() => {
     if (selected === null) return;
-    const row = document.querySelector('.mail-row.selected, .reply-row.selected');
+    const row = document.querySelector(':is(.mail-row, .reply-row).selected:not([inert] *)');
     if (!row) return;
     // Only a row out of sight is scrolled to: Chromium also moves the Tab starting point to the
     // element scrolled into view, which must not happen for a row that is already on screen.
@@ -410,6 +432,7 @@ export default function MailList({
     tabRow,
     threads,
     search,
+    showPriority: !grouped,
     loading,
     outputBusy,
     busyIds,
@@ -448,17 +471,19 @@ export default function MailList({
     );
     if (!grouped) return <Column key={group.title}>{list}</Column>;
     const collapsed = groupState.collapsed.includes(group.title);
+    const unread = collapsed && group.items.some((email) => !email.read);
     return (
       <ItemGroup
         key={group.title}
         title={title}
         count={group.items.length}
-        icon={group.title === 'Priority' ? <Dot tone="warning" /> : collapsed && group.items.some((email) => !email.read) ? <Dot tone="spot" /> : undefined}
+        icon={unread ? <Dot tone="spot" /> : group.title === 'Priority' ? <Dot tone="warning" /> : undefined}
+        aria-description={unread ? t('Contiene messaggi non letti', 'Contains unread messages') : undefined}
         collapsible
         open={!collapsed}
         onOpenChange={() => toggle(group.title)}
       >
-        {list}
+        {!collapsed && list}
       </ItemGroup>
     );
   });

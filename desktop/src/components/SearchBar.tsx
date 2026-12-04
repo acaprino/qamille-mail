@@ -244,7 +244,7 @@ export default function SearchBar({
             </Button>
           }
         >
-          <span>{searchErrorMessage(wordingLocale, error)}</span>
+          <span id="mail-search-error">{searchErrorMessage(wordingLocale, error)}</span>
           <small>
             {t('Sono ancora visibili i risultati dell’ultima ricerca valida', 'Showing the last valid search results')}:{' '}
             {displayedQuery || t('elenco precedente', 'previous message list')}

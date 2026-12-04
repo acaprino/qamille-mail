@@ -8,10 +8,13 @@ import { useId, type ReactNode } from 'react';
 import { Select as SigridSelect } from '@acaprino/sigrid/primitives';
 import { cn } from './cn';
 
+export { SearchableSelect } from '@acaprino/sigrid/components';
+
 /** `mark` is drawn before the item's name in the open list (a coloured shape, for example). */
 export type SelectItem = { value: string; label: string; mark?: ReactNode };
 
 export type SelectProps = {
+  id?: string;
   value: string;
   onChange?: (value: string) => void;
   items: SelectItem[];
@@ -25,8 +28,9 @@ export type SelectProps = {
   className?: string;
 };
 
-export default function Select({ value, onChange, items, label, placeholder, 'aria-label': ariaLabel, 'aria-invalid': ariaInvalid, disabled = false, className }: SelectProps) {
-  const id = useId();
+export default function Select({ id: controlId, value, onChange, items, label, placeholder, 'aria-label': ariaLabel, 'aria-invalid': ariaInvalid, disabled = false, className }: SelectProps) {
+  const generatedId = useId();
+  const id = controlId ?? generatedId;
   const select = (
     <SigridSelect
       id={id}

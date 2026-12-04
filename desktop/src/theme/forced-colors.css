@@ -28,23 +28,11 @@
   .reply-row.selected,
   [data-slot='sidebar'] [aria-current='page'],
   .settings-nav [aria-current='page'],
-  .composer-tab.active,
+  .composer-tabs [role='tab'][aria-selected='true'],
   .attachment.active,
   [data-slot='toggle-group-item'][aria-pressed='true'] {
     outline: 2px solid Highlight;
     outline-offset: -2px;
-  }
-
-  /* The calendar list: shown or hidden is only the dot's fill, a background in the calendar's own
-     colour, and the theme flattens it into the same ring. A shown calendar's dot is filled with
-     Highlight (as a checked box is), a hidden one stays an empty ring. */
-  section.calendar-page .cal-row .cal-dot {
-    border-color: ButtonText;
-  }
-  section.calendar-page .cal-row.active .cal-dot {
-    forced-color-adjust: none;
-    background: Highlight;
-    border-color: Highlight;
   }
 
   /* Chips, tags and counts are tinted pills: a border keeps their shape. */

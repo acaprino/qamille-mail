@@ -1,12 +1,12 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import Button from '../ui/Button';
 import Checkbox from '../ui/Checkbox';
+import ContentSplit from '../ui/ContentSplit';
 import Field, { Disclosure, FieldGroup, FieldRow, FormField, SettingRow } from '../ui/Field';
 import Icon from '../ui/Icon';
 import { Column, Heading } from '../ui/Layout';
 import { NavItem, NavList } from '../ui/NavList';
-import SearchField from '../ui/SearchField';
-import Select from '../ui/Select';
+import Select, { SearchableSelect } from '../ui/Select';
 import Switch from '../ui/Switch';
 import { call, desktop, errorText } from '../lib/api';
 import { needsReconsent, providerItems as serverProviderItems, reconsentText, type LlmStatus } from '../lib/assistant-server';
@@ -106,6 +106,8 @@ export default function Settings({
 }: SettingsProps) {
   // Read after an await and from the handle: always the current props.
   const props = useRef({ workspace, changed, notify, onDirtyChange });
+  const [panes, setPanes] = useState<1 | 2>(2);
+  const [showSectionContent, setShowSectionContent] = useState(false);
   props.current = { workspace, changed, notify, onDirtyChange };
   const baseline = useRef<WorkspaceSettings>(copy(workspace.settings));
   const form = useReactive(() => ({
@@ -123,7 +125,6 @@ export default function Settings({
     name: '',
     password: '',
     signature: emptySignature(),
-    zoneSearch: '',
   }));
   const { settings, signature } = form;
   const googleCancelled = useRef(false);
@@ -174,14 +175,9 @@ export default function Settings({
       live = false;
     };
   }, []);
-  const shownZones = zones.filter(
-    (zone) =>
-      zone.value === settings.time_zone ||
-      zone.label.toLowerCase().includes(form.zoneSearch.toLowerCase()),
-  );
   const zoneItems = [
     { value: AUTO, label: tr('Automatico · fuso del sistema', 'Automatic · system time zone') },
-    ...shownZones.map((zone) => ({
+    ...zones.map((zone) => ({
       value: zone.value,
       label: `${zone.label} · ${zoneOffset(zone.value)}`,
     })),
@@ -280,13 +276,15 @@ export default function Settings({
   }
   async function configureGoogle() {
     form.googleGuide = false;
-    form.section = 'Accounts';
+    showSection('Accounts');
     form.developerSettings = true;
     await tick();
     googleClientInput.current?.focus();
   }
   function showSection(name: string) {
-    if (name in SECTION_NAMES) form.section = name;
+    if (!Object.hasOwn(SECTION_NAMES, name)) return;
+    form.section = name;
+    setShowSectionContent(true);
   }
   function discard() {
     form.settings = copy(props.current.workspace.settings);
@@ -324,7 +322,7 @@ export default function Settings({
           <div>
             <Heading level={1} size="page">{tr('Impostazioni', 'Settings')}</Heading>
           </div>
-          {section !== 'Local storage' && section !== 'Contacts' && section !== 'Look' && (
+          {(panes === 2 || showSectionContent) && section !== 'Local storage' && section !== 'Contacts' && section !== 'Look' && (
             <div className="settings-actions">
               {unsaved && (
                 <>
@@ -347,7 +345,14 @@ export default function Settings({
           )}
         </div>
         <div className="settings-layout">
+        <ContentSplit
+          asideLabel={tr('Sezioni', 'Sections')}
+          width="sm"
+          show={showSectionContent ? 'main' : 'aside'}
+          onPanesChange={setPanes}
+          aside={
           <NavList
+            tone="page"
             className="settings-nav"
             aria-label={tr('Sezioni delle impostazioni', 'Settings sections')}
           >
@@ -355,13 +360,21 @@ export default function Settings({
               <NavItem
                 key={label}
                 active={section === label}
-                onClick={() => (form.section = label)}
+                onClick={() => showSection(label)}
               >
                 {sectionName(label)}
               </NavItem>
             ))}
           </NavList>
+          }
+        >
           <div className="settings-content">
+            {panes === 1 && (
+              <Button variant="text" onClick={() => setShowSectionContent(false)}>
+                <Icon name="back" size={16} />
+                {tr('Torna alle sezioni', 'Back to sections')}
+              </Button>
+            )}
             {section === 'General' ? (
               <>
                 <Heading level={2}>{sectionName('General')}</Heading>
@@ -376,26 +389,18 @@ export default function Settings({
                     onChange={(e) => (form.settings.user_name = e.currentTarget.value)}
                   />
                 </FieldRow>
-                <FieldRow label={tr('Cerca una località per il fuso orario', 'Find a city for the time zone')} layout="stack" variant="outline">
-                  <SearchField
-                    value={form.zoneSearch}
-                    onValueChange={(value) => (form.zoneSearch = value)}
-                    placeholder={tr('Roma, Londra, Havana…', 'Rome, London, Havana…')}
+                <FieldRow
+                  label={tr('Fuso orario', 'Time zone')}
+                  help={tr('Date, ricerca e calendario usano questo fuso. La località viene cercata sul computer.', 'Dates, search and calendar use this time zone. City lookup stays on this computer.')}
+                  layout="stack"
+                >
+                  <SearchableSelect
+                    value={settings.time_zone || AUTO}
+                    options={zoneItems}
+                    searchLabel={tr('Cerca una città o un fuso', 'Search for a city or time zone')}
+                    onValueChange={(value) => (form.settings.time_zone = value === AUTO ? '' : value)}
                   />
                 </FieldRow>
-                <Select
-                  className="settings-select"
-                  label={tr('Fuso orario', 'Time zone')}
-                  value={settings.time_zone || AUTO}
-                  items={zoneItems}
-                  onChange={(value) => (form.settings.time_zone = value === AUTO ? '' : value)}
-                />
-                <p className="field-help">
-                  {tr(
-                    'Date, ricerca e calendario usano questo fuso. La località viene cercata sul computer.',
-                    'Dates, search and calendar use this time zone. City lookup stays on this computer.',
-                  )}
-                </p>
                 <Select
                   className="settings-select"
                   label={tr('Lingua', 'Language')}
@@ -844,6 +849,7 @@ export default function Settings({
               </>
             )}
           </div>
+        </ContentSplit>
         </div>
       </section>
 

@@ -25,6 +25,7 @@ import type { Account, Attachment, Email } from '../lib/types';
 export type ReaderProps = {
   email: Email | null;
   opening: boolean;
+  back?: () => void;
   accounts: Account[];
   busyIds: Set<number>;
   action: (id: number, a: string, value?: string) => void;
@@ -60,6 +61,7 @@ const noPeople: PersonIndex = new Map();
 export default function Reader({
   email,
   opening,
+  back,
   accounts,
   busyIds,
   action,
@@ -298,6 +300,13 @@ export default function Reader({
       aria-label={tr('Pannello di lettura', 'Reading pane')}
       aria-busy={busy || opening}
     >
+      {back && (
+        <Toolbar aria-label={tr('Navigazione dei messaggi', 'Message navigation')}>
+          <ToolbarButton label={tr('Torna ai messaggi', 'Back to messages')} onClick={back}>
+            {tr('Torna ai messaggi', 'Back to messages')}
+          </ToolbarButton>
+        </Toolbar>
+      )}
       {opening && !email ? (
         // Nothing to keep on screen yet: the first message of a view.
         <Loading label={tr('Apertura del messaggio…', 'Opening message…')}>
@@ -562,7 +571,7 @@ export default function Reader({
           </div>
         </>
       ) : connectMailbox && !accounts.length ? (
-        <Column className="reader-empty" fill align="center" pad="lg">
+        <Column fill align="center" pad="lg">
           <ConnectMailbox connected={connectMailbox.connected} otherWays={connectMailbox.otherWays} />
         </Column>
       ) : total > 0 ? (

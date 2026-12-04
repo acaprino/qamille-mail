@@ -1,3 +1,3 @@
 // The frame of the window, drawn by Sigrid's AppShell in its sheet form (the ground carries the title bar and the
 // sidebar, the work is one sheet on it), and the parts of its title bar. The app imports them from here.
-export { AppShell, TitleBar, ToolbarBrand, ToolbarTab, ToolbarTabs, WindowControls as CaptionButtons } from '@acaprino/sigrid/layout';
+export { AppShell, DrawerButton, TitleBar, ToolbarBrand, ToolbarTab, ToolbarTabs, WindowControls as CaptionButtons } from '@acaprino/sigrid/layout';

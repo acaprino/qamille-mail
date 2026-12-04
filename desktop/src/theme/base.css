@@ -206,18 +206,6 @@ span svg {
 .accent {
   color: var(--color-accent) !important;
 }
-/* A checkbox with its label: the box and the text on one line, and a click anywhere on it toggles (ui/Checkbox.tsx). */
-.checkbox-row {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--color-ink);
-  font-size: var(--text-sm);
-}
-.checkbox-row[data-disabled] {
-  opacity: 0.5;
-}
-
 /* Task 9: field (the Sigrid plan: only Task 9 touches this section, which ends at the next blank line) */
 /* The look of a field is Sigrid's (ui/Field.tsx, ui/Input.tsx); what is left is the space under it and the weight of what
    is typed (the label is medium). */

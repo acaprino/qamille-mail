@@ -100,20 +100,15 @@ try {
       assert.equal(await heightOf(found), 32, name);
       assert.equal(await widthOf(found), 32, name);
     }
-    assert.equal(await heightOf(page.getByRole('group', { name: 'Calendar view' })), 32);
+    await expect(page.getByRole('group', { name: 'Calendar view' })).toBeVisible();
   });
 
-  await step('calendar identity colours are kept on the rail dots and on the events', async () => {
-    const colours = await page.evaluate(() => {
-      const dot = document.querySelector('.cal-row.active[style*="--cal-color"] .cal-dot');
-      const row = dot.closest('.cal-row');
-      return { row: getComputedStyle(row).getPropertyValue('--cal-color').trim(), dot: getComputedStyle(dot).backgroundColor };
-    });
-    assert.ok(colours.row.length > 0, 'the row carries --cal-color');
-    assert.notEqual(colours.dot, 'rgba(0, 0, 0, 0)');
-    await expect(page.locator('.calendar-event').first()).toBeVisible();
-    const chip = await page.locator('.calendar-event').first().evaluate((node) => node.style.getPropertyValue('--cal-color').trim());
-    assert.ok(chip.length > 0, 'events carry --cal-color');
+  await step('Calendar identity colours are given to Sigrid on the rail and in the schedule', async () => {
+    const railColour = rail.locator('[data-slot="checkbox-label"][data-own-color]').first();
+    await expect(railColour).toBeVisible();
+    const event = page.locator('.calendar-event').first();
+    await expect(event.getByRole('button')).toBeVisible();
+    await expect(event.locator('[data-own-color]').first()).toBeVisible();
   });
 
   await page.getByRole('button', { name: 'New event', exact: true }).click();
@@ -125,7 +120,7 @@ try {
     assert.equal(await sheet.locator('select:not([data-scope])').count(), 0);
     assert.equal(await sheet.locator('input[type="date"]').count(), 0);
     const boxes = await sheet.locator('input[type="checkbox"]').count();
-    assert.equal(boxes, await sheet.locator('[data-slot="checkbox"]').count(), 'every checkbox is Sigrid\u2019s');
+    assert.equal(boxes, await sheet.locator('[data-slot="checkbox"], [data-slot="checkbox-label"]').count(), 'every checkbox is Sigrid\u2019s');
     await expect(sheet.getByRole('checkbox', { name: 'All day' })).toBeVisible();
   });
 

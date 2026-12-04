@@ -48,57 +48,12 @@ section.calendar-page .rail-group h3 {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-section.calendar-page .cal-row {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  width: 100%;
-  min-height: 32px;
-  padding: 5px 8px;
-  border-radius: var(--radius-md);
-  color: var(--color-ink-soft);
-  font-weight: 500;
-  text-align: left;
-  transition:
-    background-color 120ms ease-out,
-    color 120ms ease-out;
-}
-section.calendar-page .cal-row:hover {
-  background: var(--hover);
-  color: var(--color-ink);
-}
-section.calendar-page .cal-row:focus-visible {
-  outline-offset: -2px;
-}
-section.calendar-page .cal-row.active {
-  background: var(--color-selected);
-  color: var(--accent-on-selected);
-  font-weight: 600;
-}
-section.calendar-page .cal-dot {
-  flex-shrink: 0;
-  width: 11px;
-  height: 11px;
-  border-radius: var(--radius-sm);
-  border: 1.5px solid currentColor;
-  transition: background-color 120ms ease-out;
-}
-section.calendar-page .cal-row.active .cal-dot {
-  background: var(--cal-color, var(--color-primary));
-  border-color: var(--cal-color, var(--color-primary));
-}
 section.calendar-page .cal-name {
   flex: 1;
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-section.calendar-page .cal-tag {
-  flex-shrink: 0;
-  font-size: var(--text-2xs);
-  font-weight: 400;
-  color: var(--color-ink-mute);
 }
 section.calendar-page .rail-callout {
   display: grid;
@@ -225,21 +180,6 @@ section.calendar-page .all-day-row > div {
   padding: 3px 2px;
   border-left: 1px solid var(--color-line);
 }
-section.calendar-page .all-day-chip {
-  padding: 2px 7px;
-  border-radius: var(--radius-sm);
-  background: var(--color-selected);
-  color: var(--accent-on-selected);
-  font-size: var(--text-2xs);
-  font-weight: 600;
-  text-align: left;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-section.calendar-page .all-day-chip:hover {
-  background: color-mix(in srgb, var(--color-primary) 18%, var(--color-raised));
-}
 section.calendar-page .day-slot {
   position: absolute;
   inset: 0;
@@ -267,24 +207,6 @@ section.calendar-page .slot-hint {
   font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
-section.calendar-page .calendar-event,
-section.calendar-page .month-chip {
-  --tone: var(--cal-color, var(--color-primary));
-  background: color-mix(in srgb, var(--tone) 15%, var(--color-raised));
-  color: color-mix(in srgb, var(--tone) 65%, var(--color-ink));
-  box-shadow: inset 3px 0 0 var(--tone);
-}
-section.calendar-page .calendar-event:hover,
-section.calendar-page .month-chip:hover {
-  background: color-mix(in srgb, var(--tone) 26%, var(--color-raised));
-}
-section.calendar-page .calendar-event.editing,
-section.calendar-page .month-chip.editing,
-section.calendar-page .all-day-chip.editing {
-  background: var(--color-primary);
-  color: var(--color-primary-foreground);
-}
-
 /* Current time */
 section.calendar-page .now-line {
   position: absolute;
@@ -376,25 +298,6 @@ section.calendar-page .month-cell.today .month-daynum {
   background: var(--color-primary);
   color: var(--color-primary-foreground);
 }
-section.calendar-page .month-chip {
-  position: relative;
-  display: block;
-  width: 100%;
-  padding: 1px 6px;
-  border-radius: var(--radius-sm);
-  font-size: var(--text-2xs);
-  font-weight: 600;
-  text-align: left;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-section.calendar-page .month-chip em {
-  margin-right: 5px;
-  font-style: normal;
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
-}
 section.calendar-page .month-more {
   position: relative;
   align-self: flex-start;
@@ -420,15 +323,6 @@ section.calendar-page .draft-event {
   box-shadow: var(--shadow-sm);
   pointer-events: none;
 }
-/* A tall block shows the whole title, on the lines it has room for, instead of one cut line over empty space. */
-section.calendar-page .calendar-event:not(.compact) strong {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: var(--title-lines, 1);
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-section.calendar-page .calendar-event.compact,
 section.calendar-page .draft-event.compact {
   flex-direction: row;
   align-items: center;
@@ -632,12 +526,6 @@ section.calendar-page .confirm-text {
   font-weight: 600;
   color: var(--color-destructive);
 }
-@media (prefers-reduced-motion: reduce) {
-  section.calendar-page .cal-row,
-  section.calendar-page .cal-dot {
-    transition: none;
-  }
-}
 @media (max-width: 1000px) {
   section.calendar-page .cal-layout {
     grid-template-columns: minmax(0, 1fr);
@@ -664,9 +552,6 @@ section.calendar-page .confirm-text {
   }
   section.calendar-page .rail-group h3 {
     margin: 0;
-  }
-  section.calendar-page .rail-group .cal-row {
-    width: auto;
   }
   section.calendar-page .sync-note {
     display: none;

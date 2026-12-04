@@ -31,6 +31,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { call, errorText } from '../lib/api';
 import { tr } from '../lib/i18n';
+import ContentSplit from '../ui/ContentSplit';
+import { Toolbar, ToolbarButton } from '../ui/Toolbar';
 import {
   lastCapture,
   meetingCall,
@@ -89,6 +91,8 @@ const unixNow = () => Math.floor(Date.now() / 1000);
 
 export default function Meetings(props: MeetingsProps) {
   const { notify, settings } = props;
+  const [panes, setPanes] = useState<1 | 2>(2);
+  const [showDetail, setShowDetail] = useState(false);
   // The callbacks below outlive the render that made them (timers, listeners, the follower): they
   // read the props through this ref.
   const latest = useRef(props);
@@ -310,6 +314,7 @@ export default function Meetings(props: MeetingsProps) {
 
   /** Shows a meeting on the right: on the summary, or where a result or a link pointed at. */
   function show(meetingId: number, hit: MeetingHit | null = null) {
+    setShowDetail(true);
     const key = `m:${meetingId}`;
     if (s.selectedKey !== key) s.opened = null;
     s.selectedKey = key;
@@ -496,7 +501,12 @@ export default function Meetings(props: MeetingsProps) {
 
   return (
     <section className="meetings-page">
-      <MeetingList
+      <ContentSplit
+        asideLabel={tr('Riunioni', 'Meetings')}
+        width="md"
+        show={showDetail && s.selectedKey !== null ? 'main' : 'aside'}
+        onPanesChange={setPanes}
+        aside={<MeetingList
         groups={groups}
         selectedKey={s.selectedKey}
         query={s.query}
@@ -523,7 +533,8 @@ export default function Meetings(props: MeetingsProps) {
           void load();
         }}
         actions={<RecordNow settings={settings} live={s.live} notify={notify} onstarted={(detail) => void started(detail)} />}
-      />
+        />}
+      >
       {/* The data attributes say what the page holds for the detail (and what a search result asked of it). */}
       <section
         className="detail-pane"
@@ -533,6 +544,13 @@ export default function Meetings(props: MeetingsProps) {
         data-tab={s.target?.tab ?? ''}
         data-segment={s.target?.segmentId ?? ''}
       >
+        {panes === 1 && (
+          <Toolbar aria-label={tr('Navigazione delle riunioni', 'Meeting navigation')}>
+            <ToolbarButton label={tr('Torna alle riunioni', 'Back to meetings')} onClick={() => setShowDetail(false)}>
+              {tr('Torna alle riunioni', 'Back to meetings')}
+            </ToolbarButton>
+          </Toolbar>
+        )}
         <MeetingPane
           ref={pane}
           meetingId={selectedId}
@@ -550,6 +568,7 @@ export default function Meetings(props: MeetingsProps) {
           onsettings={(section) => latest.current.openSettings?.(section)}
         />
       </section>
+      </ContentSplit>
     </section>
   );
 }

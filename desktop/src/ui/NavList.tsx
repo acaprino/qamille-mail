@@ -7,10 +7,10 @@ import type { ButtonHTMLAttributes, ReactNode } from 'react';
 import { NavItem as SigridNavItem, NavList as SigridNavList } from '@acaprino/sigrid/layout';
 import Tooltip from './Tooltip';
 
-export function NavList({ className, children, ...rest }: { 'aria-label': string; className?: string; children?: ReactNode; group?: string }) {
+export function NavList({ className, children, tone = 'sidebar', ...rest }: { 'aria-label': string; className?: string; children?: ReactNode; group?: string; tone?: 'sidebar' | 'page' }) {
   const { group: _group, ...own } = rest;
   return (
-    <SigridNavList tone="sidebar" className={className} {...own}>
+    <SigridNavList tone={tone} className={className} {...own}>
       {children}
     </SigridNavList>
   );

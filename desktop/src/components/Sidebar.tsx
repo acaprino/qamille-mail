@@ -34,6 +34,8 @@ export type SidebarProps = {
   compose: () => void;
   collapsed: boolean;
   toggleCollapsed: () => void;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   /** The live work of the activity center (sync, indexing, model, contacts). */
   activities: Activity[];
   undoActions: UndoAction[];
@@ -66,6 +68,8 @@ export default function Sidebar({
   compose,
   collapsed,
   toggleCollapsed,
+  open,
+  onOpenChange,
   activities,
   undoActions,
   openActivity,
@@ -97,6 +101,8 @@ export default function Sidebar({
       aria-label={tr('Barra laterale', 'Sidebar')}
       className="border-e border-line data-collapsed:w-16"
       collapsed={collapsed}
+      open={open}
+      onOpenChange={onOpenChange}
       onCollapsedChange={collapsed ? () => toggleCollapsed() : undefined}
       header={header}
       footer={

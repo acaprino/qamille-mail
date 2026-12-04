@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPoi
 import { calendarWords as dateWords } from '../lib/calendar-words';
 import SidePanel from '../ui/SidePanel';
 import Button from '../ui/Button';
+import Badge from '../ui/Badge';
 import { ToggleGroup, ToggleGroupItem } from '../ui/Layout';
+import { ScheduleEventItem, ScheduleSpanBar, ScheduleTimeBlock } from '../ui/Schedule';
 import Select from '../ui/Select';
 import Checkbox from '../ui/Checkbox';
 import DateField from '../ui/DateField';
@@ -124,21 +126,17 @@ function eventStyle(item: { from: number; until: number; column: number; columns
   const top = (item.from / 60) * HOUR_HEIGHT;
   const height = Math.max(((item.until - item.from) / 60) * HOUR_HEIGHT - 2, 22);
   const width = 100 / item.columns;
-  // The title takes the lines the block has room for (16px each), above the 14px time line and the padding.
-  const titleLines = Math.max(1, Math.floor((height - 20) / 16));
   return {
     top: `${top}px`,
     height: `${height}px`,
-    left: `calc(${item.column * width}% + 2px)`,
+    insetInlineStart: `calc(${item.column * width}% + 2px)`,
     width: `calc(${width}% - 4px)`,
-    '--title-lines': titleLines,
-  } as React.CSSProperties;
+  };
 }
 const blockStyle = (from: number, until: number) => ({
   top: `${(from / 60) * HOUR_HEIGHT}px`,
   height: `${Math.max(((until - from) / 60) * HOUR_HEIGHT - 2, 22)}px`,
 });
-const calColor = (color: string) => ({ '--cal-color': color }) as React.CSSProperties;
 
 export default function Calendar({ notify, openSettings }: CalendarProps) {
   // Timers and async continuations read the newest callback, as Svelte's live props did.
@@ -441,7 +439,7 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
   }
   const hasAllDay = days.some((day) => allDayEvents(day).length);
   // How many event lines fit in a month cell: day number (24px) plus 21px per line.
-  const monthChips = Math.max(1, Math.floor((s.monthHeight / 6 - 33) / 21));
+  const monthChips = Math.max(1, Math.floor((s.monthHeight / 6 - 33) / 26));
   // Month cells list all-day events first, then the timed ones by start.
   function monthEvents(day: string) {
     return s.events
@@ -932,20 +930,17 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
   const calendarRow = (choice: CalendarChoice) => {
     const active = !s.hidden.includes(calendarKey(choice));
     return (
-      <button
+      <Checkbox
         key={calendarKey(choice)}
-        className={cn('cal-row', active && 'active')}
-        role="checkbox"
-        aria-checked={active}
-        style={calColor(colorOf(choice))}
-        onClick={() => toggleCalendar(choice)}
+        checked={active}
+        color={colorOf(choice)}
+        onChange={() => toggleCalendar(choice)}
       >
-        <span className="cal-dot" aria-hidden="true"></span>
         <span className="cal-name" title={choice.name}>
           {rowName(choice)}
         </span>
-        {!choice.writable && <span className="cal-tag">{tr('Sola lettura', 'Read-only')}</span>}
-      </button>
+        {!choice.writable && <Badge variant="outline">{tr('Sola lettura', 'Read-only')}</Badge>}
+      </Checkbox>
     );
   };
 
@@ -963,15 +958,14 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
           </h2>
           {desktop && (
             <div className="rail-group">
-              <button
-                className={cn('cal-row', allShown && 'active')}
-                role="checkbox"
-                aria-checked={allShown ? 'true' : shown.length ? 'mixed' : 'false'}
-                onClick={toggleAllCalendars}
+              <Checkbox
+                checked={allShown}
+                indeterminate={!allShown && shown.length > 0}
+                aria-label={tr('Tutti i calendari', 'All calendars')}
+                onChange={toggleAllCalendars}
               >
-                <span className="cal-dot" aria-hidden="true"></span>
-                <span className="cal-name">{tr('Tutti i calendari', 'All calendars')}</span>
-              </button>
+                {tr('Tutti i calendari', 'All calendars')}
+              </Checkbox>
             </div>
           )}
           <div className="rail-group">
@@ -1150,16 +1144,15 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
                         {Number(day.slice(-2))}
                       </button>
                       {lines.map((event) => (
-                        <button
+                        <ScheduleEventItem
                           key={eventKey(event)}
-                          className={cn('month-chip', editing(event) && 'editing')}
-                          style={calColor(colorOf(event.calendar))}
-                          title={event.title}
+                          className="month-chip"
+                          title={event.title || tr('(Senza titolo)', '(No title)')}
+                          time={isAllDay(event) ? undefined : formatDateTime(event.start, { hour: 'numeric', minute: '2-digit' })}
+                          color={colorOf(event.calendar)}
+                          selected={!!editing(event)}
                           onClick={() => requestEvent(event)}
-                        >
-                          {!isAllDay(event) && <em>{formatDateTime(event.start, { hour: 'numeric', minute: '2-digit' })}</em>}
-                          {event.title || tr('(Senza titolo)', '(No title)')}
-                        </button>
+                        />
                       ))}
                       {list.length > lines.length && (
                         <button className="month-more" onClick={() => openDay(day)}>
@@ -1188,15 +1181,13 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
                   {days.map((day) => (
                     <div key={day}>
                       {allDayEvents(day).map((event) => (
-                        <button
+                        <ScheduleSpanBar
                           key={eventKey(event)}
-                          className={cn('all-day-chip', editing(event) && 'editing')}
-                          style={calColor(colorOf(event.calendar))}
-                          title={event.title}
+                          title={event.title || tr('(Senza titolo)', '(No title)')}
+                          color={colorOf(event.calendar)}
+                          selected={!!editing(event)}
                           onClick={() => requestEvent(event)}
-                        >
-                          {event.title || tr('(Senza titolo)', '(No title)')}
-                        </button>
+                        />
                       ))}
                     </div>
                   ))}
@@ -1235,22 +1226,22 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
                         </div>
                       )}
                       {placedEvents(day).map((item) => (
-                        <button
+                        <div
                           key={eventKey(item.event)}
-                          className={cn(
-                            'calendar-event',
-                            item.until - item.from < 45 && 'compact',
-                            editing(item.event) && 'editing',
-                          )}
-                          style={{ ...eventStyle(item), ...calColor(colorOf(item.event.calendar)) }}
-                          onClick={() => requestEvent(item.event)}
+                          className="calendar-event"
+                          style={eventStyle(item)}
                         >
-                          <strong>{item.event.title || tr('(Senza titolo)', '(No title)')}</strong>
-                          <span>
-                            {formatDateTime(item.event.start, { hour: 'numeric', minute: '2-digit' })}
-                            {item.event.location ? ` · ${item.event.location}` : ''}
-                          </span>
-                        </button>
+                          <ScheduleTimeBlock
+                            title={item.event.title || tr('(Senza titolo)', '(No title)')}
+                            startTime={clockLabel(item.from)}
+                            timeRange={`${clockLabel(item.from)} – ${clockLabel(item.until)}`}
+                            color={colorOf(item.event.calendar)}
+                            meta={item.event.location}
+                            selected={!!editing(item.event)}
+                            compact={item.until - item.from < 45}
+                            onClick={() => requestEvent(item.event)}
+                          />
+                        </div>
                       ))}
                       {draft?.day === day && (
                         <div

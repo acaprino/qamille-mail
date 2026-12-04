@@ -6,6 +6,8 @@
 import { useState, type ReactElement, type ReactNode } from 'react';
 import { Popover as SigridPopover, PopoverContent, PopoverTrigger } from '@acaprino/sigrid/primitives';
 
+export { SigridPopover as AnchoredPopover, PopoverContent };
+
 export type PopoverProps = {
   open?: boolean;
   onOpenChange?: (open: boolean) => void;

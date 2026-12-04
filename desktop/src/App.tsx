@@ -6,9 +6,10 @@ import Button from './ui/Button';
 import Toaster, { notify as showNotice, type NoticeAction } from './ui/Toaster';
 import { listen } from '@tauri-apps/api/event';
 import Sidebar from './components/Sidebar';
-import { AppShell, TitleBar, ToolbarBrand, ToolbarTab, ToolbarTabs } from './ui/AppShell';
+import { AppShell, DrawerButton, TitleBar, ToolbarBrand, ToolbarTab, ToolbarTabs } from './ui/AppShell';
 import { Toolbar, ToolbarButton, ToolbarSpacer } from './ui/Toolbar';
 import { ItemList, ItemRow } from './ui/ItemList';
+import ContentSplit from './ui/ContentSplit';
 import { Cluster, Column, Heading, Page, Text } from './ui/Layout';
 import WindowControls from './components/WindowControls';
 import MailList from './components/MailList';
@@ -306,6 +307,9 @@ export default function App() {
   const settingsPanel = useRef<SettingsHandle>(null);
   const searchElement = useRef<HTMLInputElement>(null);
   const content = useRef<HTMLDivElement>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [mailPanes, setMailPanes] = useState<1 | 2>(2);
+  const [showReader, setShowReader] = useState(false);
 
   // The page has drawn: without this, src-tauri/src/recovery.rs offers to reload after 15 s. App's
   // first effect, not a frame after render() in main.tsx: a render that throws never commits, so an
@@ -823,6 +827,7 @@ export default function App() {
     patchExtraRead(id, read);
   }
   async function open(id: number) {
+    setShowReader(true);
     if (s.openingId === id) return;
     if (shownOnly(id) && !s.openedShownOnly.has(id)) s.openedShownOnly = new Set([...s.openedShownOnly, id]);
     const request = supersedeReads();
@@ -935,6 +940,9 @@ export default function App() {
     }
   }
   function goTo(next: Folder) {
+    setSidebarOpen(false);
+    setShowReader(false);
+    s.filtersOpen = false;
     clearTimeout(v.searchTimer);
     s.view = next;
     s.search = '';
@@ -1025,6 +1033,7 @@ export default function App() {
     }
   }
   function find(immediate = false) {
+    setShowReader(false);
     clearTimeout(v.searchTimer);
     ++v.listRequest;
     const run = () => {
@@ -1483,6 +1492,7 @@ export default function App() {
     }
     if (chord && e.key.toLowerCase() === 'k') {
       e.preventDefault();
+      setShowReader(false);
       if (!isMailView()) navigate('Inbox');
       void tick().then(() => {
         searchElement.current?.focus();
@@ -1764,7 +1774,6 @@ export default function App() {
 
   const workspace = workspaceReady ? s.workspace : null;
   const view = s.view;
-  const drag = desktop ? '' : undefined;
   const listedId = selectedListId();
   const syncingNow = syncing();
 
@@ -1810,6 +1819,7 @@ export default function App() {
                 windowControls={desktop ? <WindowControls onerror={(message) => notify(message, true)} /> : undefined}
               >
                 <Toolbar aria-label="Qamille">
+                  <DrawerButton onOpen={() => setSidebarOpen(true)} />
                   <ToolbarBrand
                     name="Qamille"
                     mark={
@@ -1818,21 +1828,6 @@ export default function App() {
                       </svg>
                     }
                   />
-                  {/* The places of the app. The mail is one of them: its folders are in the sidebar. */}
-                  <ToolbarTabs
-                    aria-label={tr('Luoghi', 'Places')}
-                    value={mailView || view === 'Drafts' ? 'Mail' : view}
-                    onValueChange={(place) => navigate(place === 'Mail' ? 'Inbox' : (place as Folder))}
-                  >
-                    <ToolbarTab value="Mail" icon={<Icon name="mail" size={16} />}>
-                      {tr('Posta', 'Mail')}
-                    </ToolbarTab>
-                    {PLACES.map(([place, icon]) => (
-                      <ToolbarTab key={place} value={place} icon={<Icon name={icon} size={16} />}>
-                        {folderLabel(place)}
-                      </ToolbarTab>
-                    ))}
-                  </ToolbarTabs>
                   <ToolbarSpacer />
                   {!desktop && (
                     <span
@@ -1880,9 +1875,10 @@ export default function App() {
                         rememberSearch(s.searchInput);
                         s.filtersOpen = false;
                         find(true);
-                      } else if (event.key === 'ArrowDown' && !s.filtersOpen) {
+                      } else if (event.key === 'ArrowDown' && !imeComposing(event.nativeEvent)) {
                         event.preventDefault();
                         s.filtersOpen = true;
+                        void tick().then(() => document.getElementById('search-filters-popover')?.querySelector('button')?.focus());
                       } else if (event.key === 'Escape' && !imeComposing(event.nativeEvent)) {
                         // The first Esc closes the panel under the field; the next empties a field that has text, and
                         // the list goes back to the whole view; on an empty field it does what it did before: nothing.
@@ -1906,11 +1902,30 @@ export default function App() {
                 </Toolbar>
               </TitleBar>
             }
+            tabs={
+              <ToolbarTabs
+                className="workspace-navigation"
+                aria-label={tr('Luoghi', 'Places')}
+                value={mailView || view === 'Drafts' ? 'Mail' : view}
+                onValueChange={(place) => navigate(place === 'Mail' ? 'Inbox' : (place as Folder))}
+              >
+                <ToolbarTab value="Mail" icon={<Icon name="mail" size={16} />}>
+                  {tr('Posta', 'Mail')}
+                </ToolbarTab>
+                {PLACES.map(([place, icon]) => (
+                  <ToolbarTab key={place} value={place} icon={<Icon name={icon} size={16} />}>
+                    {folderLabel(place)}
+                  </ToolbarTab>
+                ))}
+              </ToolbarTabs>
+            }
             sidebar={
               <Sidebar
                 workspace={workspace}
                 view={view}
                 accountId={s.accountId}
+                open={sidebarOpen}
+                onOpenChange={setSidebarOpen}
                 navigate={navigate}
                 selectAccount={selectAccount}
                 compose={() => void compose()}
@@ -1928,6 +1943,7 @@ export default function App() {
             <LegacyLocalNotice onerror={(message) => notify(message, true)} />
             {mailView && (
               <SearchBar
+                anchor={searchElement}
                 filtersOpen={s.filtersOpen}
                 onclosefilters={() => (s.filtersOpen = false)}
                 onopenfilters={() => (s.filtersOpen = true)}
@@ -1960,8 +1976,13 @@ export default function App() {
             )}
             <div className="workspace-content" ref={content}>
               {mailView ? (
-                <>
-                  <MailList
+                <div className="mail-workspace">
+                <ContentSplit
+                  asideLabel={tr('Posta', 'Mail')}
+                  width="md"
+                  show={showReader && (s.selected || s.openingId !== null) ? 'main' : 'aside'}
+                  onPanesChange={setMailPanes}
+                  aside={<MailList
                     selectionScope={`${view}:${s.accountId}:${s.search}:${s.threads}`}
                     threads={s.threads}
                     busyIds={s.busyIds}
@@ -1996,8 +2017,10 @@ export default function App() {
                     }
                     loadMore={() => void loadMail(true)}
                     rowMenu={(id, at, rows) => void openRowMenu(id, at, rows)}
-                  />
+                  />}
+                >
                   <Reader
+                    back={mailPanes === 1 ? () => setShowReader(false) : undefined}
                     dark={darkNow === 'dark'}
                     opening={openingOther()}
                     outputBusy={s.outputBusy}
@@ -2028,7 +2051,8 @@ export default function App() {
                       },
                     }}
                   />
-                </>
+                </ContentSplit>
+                </div>
               ) : view === 'Settings' ? (
                 <Settings
                   ref={settingsPanel}

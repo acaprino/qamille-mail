@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Button from '../ui/Button';
 import Icon from '../ui/Icon';
+import { Dot } from '../ui/Layout';
 import { reportBottomRoom } from '../lib/bottom-room';
 import DraftTabs from '../ui/DraftTabs';
 import type { TabItem } from '../ui/Tabs';
@@ -10,7 +11,6 @@ import { tr } from '../lib/i18n';
 import { useReactive } from '../lib/store';
 import { tick } from '../lib/tick';
 import type { Draft, UndoAction, Workspace } from '../lib/types';
-import { cn } from '../lib/utils';
 import { registerCloseGuard } from '../lib/window-close';
 import Composer, { saveStatusLabel } from './Composer';
 
@@ -131,11 +131,6 @@ export default function ComposerDock(props: ComposerDockProps) {
     return {
       value: String(draft.id),
       label: tabTitle(draft),
-      className: cn(
-        'composer-tab',
-        activeId === draft.id && 'active',
-        state?.status === 'Could not save' && 'save-error',
-      ),
       props: {
         'aria-label': tabTitle(draft),
         'aria-expanded': activeId === draft.id,
@@ -241,10 +236,8 @@ export default function ComposerDock(props: ComposerDockProps) {
               return (
                 <>
                   <Icon name={activeId === draft?.id ? 'edit' : 'mail'} size={14} />
-                  <span title={item.label}>{item.label}</span>
-                  {state?.dirty && (
-                    <span className="draft-dirty" aria-label={saveStatusLabel(state.status)}></span>
-                  )}
+                  <span className="draft-tab-title">{item.label}</span>
+                  {state?.dirty && <Dot tone={state.status === 'Could not save' ? 'danger' : 'accent'} />}
                 </>
               );
             }}

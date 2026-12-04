@@ -88,7 +88,7 @@ try {
   assert.equal(await page.evaluate(() => window.notices.at(-1).message), 'settings');
   await rail.getByRole('button', { name: 'Connect Google Calendar' }).click();
   await expect(rail.getByRole('checkbox', { name: 'Primary calendar' })).toBeChecked();
-  await expect(rail.getByRole('checkbox', { name: /Holidays/ })).toContainText('Read-only');
+  await expect(rail.getByRole('checkbox', { name: /Holidays/ })).toHaveAccessibleName(/Read-only/);
   await expect(rail.getByRole('checkbox', { name: 'All calendars' })).toBeChecked();
   console.log('PASS connecting an account lists its calendars, all shown together');
 
@@ -188,7 +188,7 @@ try {
   let reached = false;
   for (let i = 0; i < 80 && !reached; i++) {
     await page.keyboard.press('Tab');
-    reached = await page.evaluate(() => document.activeElement?.classList.contains('calendar-event'));
+    reached = await page.evaluate(() => document.activeElement?.closest('.calendar-event') !== null);
   }
   assert.ok(reached, 'Tab reaches an event');
   await page.evaluate(() => (window.openedEvent = document.activeElement));
@@ -218,7 +218,7 @@ try {
   const doomed = page.getByRole('dialog', { name: 'Edit event' });
   // The calendar reads again by itself every 2 seconds, but not while a sheet is open.
   await expect(disposable).toBeVisible();
-  await page.locator('.calendar-event', { hasText: 'Standup' }).first().focus();
+  await page.locator('.calendar-event', { hasText: 'Standup' }).first().getByRole('button').focus();
   await page.keyboard.press('Enter');
   await expect(doomed.getByLabel('Title')).toHaveValue('Standup');
   await disposable.focus();

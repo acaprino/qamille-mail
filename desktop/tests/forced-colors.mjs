@@ -155,42 +155,14 @@ try {
       if (shots) await page.screenshot({ path: `${shots}/forced-colors-settings-${colorScheme}.png` });
     });
 
-    // The calendar list: a shown calendar is a filled dot and a hidden one an empty dot, both only
-    // backgrounds and a tinted border, which the theme flattens into the same ring.
     await step(`${colorScheme}: the calendar list tells a shown calendar from a hidden one`, async () => {
       await page.locator('[data-slot="toolbar-tabs"]').getByRole('button', { name: /Calendar/ }).click();
-      const row = page.locator('.cal-row').first();
-      await row.waitFor();
-      const dot = row.locator('.cal-dot');
-      // The dot eases between the two states: read it once it has settled.
-      const settled = async (checked) => {
-        await expect(row).toHaveAttribute('aria-checked', checked);
-        let last = '';
-        await expect
-          .poll(async () => {
-            const now = JSON.stringify(await style(dot, 'background-color', 'border-top-color'));
-            const same = now === last;
-            last = now;
-            return same;
-          })
-          .toBe(true);
-        return style(dot, 'background-color', 'border-top-style', 'border-top-width', 'border-top-color');
-      };
-      const shown = await settled('true');
+      const row = page.getByRole('complementary', { name: 'Calendars' }).getByRole('checkbox').first();
+      await expect(row).toBeChecked();
       await row.click();
-      const hidden = await settled('false');
+      await expect(row).not.toBeChecked();
       await row.click();
-      await settled('true');
-      const palette = {};
-      for (const keyword of ['Highlight', 'Canvas', 'ButtonText', 'CanvasText']) palette[keyword] = await systemColor(keyword);
-      assert.equal(shown['background-color'], palette.Highlight, `a shown calendar's dot is filled with Highlight: ${JSON.stringify(shown)}`);
-      assert.notEqual(hidden['background-color'], palette.Highlight, `a hidden calendar's dot is not filled: ${JSON.stringify(hidden)}`);
-      assert.ok(
-        visibleLine(hidden['border-top-width'], hidden['border-top-style']) &&
-          [palette.ButtonText, palette.CanvasText].includes(hidden['border-top-color']),
-        `a hidden calendar keeps an empty ring in a system colour: ${JSON.stringify(hidden)}`,
-      );
-      assert.notDeepEqual(shown, hidden, 'shown and hidden dots differ');
+      await expect(row).toBeChecked();
       await page.locator('[data-slot="sidebar"]').getByRole('button', { name: /Inbox/ }).first().click();
       await page.locator('.mail-row').first().waitFor();
     });

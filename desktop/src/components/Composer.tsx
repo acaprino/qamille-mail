@@ -3,6 +3,9 @@ import { useLand } from '../ui/motion';
 import Button from '../ui/Button';
 import Tooltip from '../ui/Tooltip';
 import Icon from '../ui/Icon';
+import { Disclosure, FieldGroup, FieldRow } from '../ui/Field';
+import { Heading } from '../ui/Layout';
+import Note from '../ui/Note';
 import Select from '../ui/Select';
 import { call, errorText } from '../lib/api';
 import { copiedDraft, type ComposerHandle, type ComposerState } from '../lib/composer';
@@ -15,7 +18,6 @@ import { cn } from '../lib/utils';
 import RecipientInput, { splitRecipients } from './contacts/RecipientInput';
 import RichEditor, { type RichEditorHandle } from './RichEditor';
 import { imeComposing } from '../lib/ime';
-import './Composer.css';
 import { Input } from '../ui/Input';
 
 // The status value is a stable key: the dock compares it, so only its label is translated.
@@ -426,10 +428,7 @@ export default function Composer(props: ComposerProps) {
       )}
       <header>
         <div>
-          <span className="compose-symbol">
-            <Icon name="edit" size={18} />
-          </span>
-          <h2>{draft.reply_to ? tr('Rispondi', 'Reply') : tr('Nuovo messaggio', 'New message')}</h2>
+          <Heading level={2} size="small">{draft.reply_to ? tr('Rispondi', 'Reply') : tr('Nuovo messaggio', 'New message')}</Heading>
         </div>
         <span className="save-status" role="status">
           {saveStatusLabel(s.status)}
@@ -454,14 +453,7 @@ export default function Composer(props: ComposerProps) {
         </Button>
       </header>
       {s.saveProblem && (
-        <div className="draft-recovery" role="alert">
-          <p>{s.saveProblem}</p>
-          <p>
-            {tr(
-              'Le tue modifiche restano in questa scheda. Puoi salvarne una copia separata; la bozza già salvata resterà invariata.',
-              'Your edits remain in this tab. You can save a separate copy; the existing saved draft will stay unchanged.',
-            )}
-          </p>
+        <Note tone="error" title={s.saveProblem} actions={<>
           <Button variant="secondary" disabled={locked || s.saving} onClick={() => void saveCopy()}>
             {tr('Salva modifiche come nuova bozza', 'Save edits as a new draft')}
           </Button>
@@ -475,11 +467,13 @@ export default function Composer(props: ComposerProps) {
           >
             {tr('Scarta solo le modifiche locali e chiudi', 'Discard only local edits and close')}
           </Button>
-        </div>
+        </>}>
+          {tr('Puoi salvare le modifiche in una nuova bozza.', 'You can save your edits as a new draft.')}
+        </Note>
       )}
       <div className="compose-fields">
-        <div className="field-row">
-          <span>{tr('Da', 'From')}</span>
+        <FieldGroup variant="quiet" aria-label={tr('Intestazione del messaggio', 'Message header')}>
+        <FieldRow label={tr('Da', 'From')}>
           <Select
             aria-label={tr('Da', 'From')}
             value={String(draft.account_id)}
@@ -490,9 +484,14 @@ export default function Composer(props: ComposerProps) {
               dirty();
             }}
           />
-        </div>
-        <div className="field-row">
-          <span>{tr('A', 'To')}</span>
+        </FieldRow>
+        <FieldRow
+          label={tr('A', 'To')}
+          end={<>
+            <Button variant="text" disabled={locked} aria-expanded={s.cc} onClick={() => (s.cc = !s.cc)}>Cc</Button>
+            <Button variant="text" disabled={locked} aria-expanded={s.bcc} onClick={() => (s.bcc = !s.bcc)}>{tr('Ccn', 'Bcc')}</Button>
+          </>}
+        >
           <RecipientInput
             label={tr('A', 'To')}
             input={recipientInput}
@@ -504,28 +503,9 @@ export default function Composer(props: ComposerProps) {
             placeholder="name@example.com"
             disabled={locked}
           />
-          <Button
-            variant="text"
-            className="cc-toggle"
-            disabled={locked}
-            aria-expanded={s.cc}
-            onClick={() => (s.cc = !s.cc)}
-          >
-            Cc
-          </Button>
-          <Button
-            variant="text"
-            className="cc-toggle"
-            disabled={locked}
-            aria-expanded={s.bcc}
-            onClick={() => (s.bcc = !s.bcc)}
-          >
-            {tr('Ccn', 'Bcc')}
-          </Button>
-        </div>
+        </FieldRow>
         {s.cc && (
-          <div className="field-row">
-            <span>Cc</span>
+          <FieldRow label="Cc">
             <RecipientInput
               label="Cc"
               pending={s.ccPending}
@@ -535,11 +515,10 @@ export default function Composer(props: ComposerProps) {
               oninput={dirty}
               disabled={locked}
             />
-          </div>
+          </FieldRow>
         )}
         {s.bcc && (
-          <div className="field-row">
-            <span>{tr('Ccn', 'Bcc')}</span>
+          <FieldRow label={tr('Ccn', 'Bcc')}>
             <RecipientInput
               label={tr('Ccn', 'Bcc')}
               pending={s.bccPending}
@@ -549,10 +528,9 @@ export default function Composer(props: ComposerProps) {
               oninput={dirty}
               disabled={locked}
             />
-          </div>
+          </FieldRow>
         )}
-        <label className="field-row">
-          <span>{tr('Oggetto', 'Subject')}</span>
+        <FieldRow label={tr('Oggetto', 'Subject')}>
           <Input
             aria-label={tr('Oggetto', 'Subject')}
             value={draft.subject}
@@ -563,7 +541,8 @@ export default function Composer(props: ComposerProps) {
             placeholder={tr('Aggiungi un oggetto', 'Add a subject')}
             disabled={locked}
           />
-        </label>
+        </FieldRow>
+        </FieldGroup>
       </div>
       <div className="composer-body">
         {s.ready ? (
@@ -581,10 +560,9 @@ export default function Composer(props: ComposerProps) {
           <p className="muted">{tr('Apertura dell’editor…', 'Opening editor…')}</p>
         )}
         {draft.quote ? (
-          <details className="quoted-message">
-            <summary>{tr('Messaggio citato', 'Quoted message')}</summary>
+          <Disclosure label={tr('Messaggio citato', 'Quoted message')}>
             <pre>{draft.quote}</pre>
-          </details>
+          </Disclosure>
         ) : null}
         {s.attachingMail > 0 && (
           <p className="compose-attaching" role="status">

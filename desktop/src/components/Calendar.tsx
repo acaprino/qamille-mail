@@ -1218,6 +1218,9 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
                 </div>
                 {days.map((day) => (
                   <div key={day} className={cn('calendar-day', day === todayKey && 'today')}>
+                    {hours.map((hour) => (
+                      <span key={hour} className="hour-line" aria-hidden="true" style={{ top: `${(hour + 1) * HOUR_HEIGHT - 1}px` }} />
+                    ))}
                     <button
                       className="day-slot"
                       tabIndex={-1}

@@ -897,13 +897,14 @@
 .calendar-day {
   position: relative;
   border-left: 1px solid var(--color-line);
-  background: repeating-linear-gradient(
-    to bottom,
-    transparent 0,
-    transparent calc(var(--hour) - 1px),
-    var(--color-paper-2) calc(var(--hour) - 1px),
-    var(--color-paper-2) var(--hour)
-  );
+}
+/* The line at the foot of each hour is a hairline of its own (Calendar.tsx draws one per hour): no gradient. */
+.calendar-day .hour-line {
+  position: absolute;
+  inset-inline: 0;
+  height: 1px;
+  background: var(--color-paper-2);
+  pointer-events: none;
 }
 .week-day-head {
   display: flex;

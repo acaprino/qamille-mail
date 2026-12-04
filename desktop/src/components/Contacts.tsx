@@ -616,9 +616,9 @@ export default function Contacts({ notify }: ContactsProps) {
                     name: tr('Azienda', 'Company'),
                     value: [selected.fields.title, selected.fields.org].filter(Boolean).join(' · '),
                   } : null,
-                  ...selected.fields.emails.map((entry) => contactFact(entry.label || 'Email', entry.value)),
-                  ...selected.fields.phones.map((entry) => contactFact(entry.label || tr('Telefono', 'Phone'), entry.value)),
-                  ...selected.fields.addresses.map((entry) => contactFact(entry.label || tr('Indirizzo', 'Address'), entry.value)),
+                  ...selected.fields.emails.map((entry) => contactFact(fieldLabel(entry.label, 'Email'), entry.value)),
+                  ...selected.fields.phones.map((entry) => contactFact(fieldLabel(entry.label, tr('Telefono', 'Phone')), entry.value)),
+                  ...selected.fields.addresses.map((entry) => contactFact(fieldLabel(entry.label, tr('Indirizzo', 'Address')), entry.value)),
                   selected.fields.birthday ? { name: tr('Compleanno', 'Birthday'), value: selected.fields.birthday } : null,
                   selected.fields.notes ? {
                     name: tr('Note', 'Notes'),
@@ -738,6 +738,24 @@ export default function Contacts({ notify }: ContactsProps) {
       )}
     </section>
   );
+}
+
+// The kind of an address or a number as a source gives it ("work", "home", "mobile"…) is a code, not a word: the known
+// ones are said in the app's language, and a label the person wrote stays as written, with a capital.
+function fieldLabel(label: string, fallback: string): string {
+  const known: Record<string, string> = {
+    work: tr('Lavoro', 'Work'),
+    home: tr('Casa', 'Home'),
+    other: tr('Altro', 'Other'),
+    mobile: tr('Cellulare', 'Mobile'),
+    main: tr('Principale', 'Main'),
+    homefax: tr('Fax di casa', 'Home fax'),
+    workfax: tr('Fax di lavoro', 'Work fax'),
+    pager: tr('Cercapersone', 'Pager'),
+  };
+  const text = label.trim();
+  if (!text) return fallback;
+  return known[text.toLowerCase().replace(/[\s_-]/g, '')] ?? text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 function contactFact(name: string, value: string) {

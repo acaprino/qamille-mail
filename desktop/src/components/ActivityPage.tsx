@@ -3,6 +3,7 @@
 // the glance, this is the record: filters, a "load more" that never moves what is on screen, and
 // the same words, tones and icons as the panel (`lib/activity-log.ts`).
 import { useEffect, useRef } from 'react';
+import Badge from '../ui/Badge';
 import Button from '../ui/Button';
 import Empty from '../ui/Empty';
 import Icon from '../ui/Icon';
@@ -18,6 +19,7 @@ import {
   entrySubtitle,
   entryTitle,
   entryTone,
+  isFailure,
   formatEntryTime,
   groupByDay,
   liveLabel,
@@ -213,21 +215,26 @@ export default function ActivityPage({ activities, accounts }: ActivityPageProps
                         )}
                         data-activity-seq={String(entry.seq)}
                         plain
-                        done={entry.outcome === 'undone'}
                         leading={<Icon name={entryIcon(entry)} size={16} />}
                         description={subtitle}
                         title={
                           <>
                             {entryTitle(entry, words)}
+                            {isFailure(entry) && (
+                              <Badge className="ms-2" tone="danger">
+                                {tr('Errore', 'Error')}
+                              </Badge>
+                            )}
+                            {entry.outcome === 'undone' && (
+                              <Badge className="ms-2" variant="outline">
+                                {tr('Annullato', 'Undone')}
+                              </Badge>
+                            )}
                             {entry.source === 'assistant' && (
-                              <span
-                                className="assistant-mark"
-                                title={tr('Fatto dall’assistente', 'Done by the assistant')}
-                                role="img"
-                                aria-label={tr('Fatto dall’assistente', 'Done by the assistant')}
-                              >
+                              <Badge className="ms-2" variant="secondary">
                                 <Icon name="spark" size={12} />
-                              </span>
+                                {tr('Assistente', 'Assistant')}
+                              </Badge>
                             )}
                           </>
                         }

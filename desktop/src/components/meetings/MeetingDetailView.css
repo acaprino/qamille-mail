@@ -8,7 +8,7 @@
   background: var(--color-raised);
 
   & .audio-note {
-    margin: var(--pad-sm) var(--pad-lg) 0;
+    margin: var(--pad-sm) 28px 0;
   }
   & .detail-tabs {
     margin-top: 10px;

@@ -2120,7 +2120,11 @@ export default function App() {
                   }}
                 />
               ) : view === 'Contacts' ? (
-                <Contacts notify={notify} />
+                <Contacts
+                  notify={notify}
+                  // A message to a contact is a new message with its address in «A»: the path of a mailto: link.
+                  writeTo={(address) => void composeMailto({ to: [address], cc: [], bcc: [], subject: '', body: '' })}
+                />
               ) : view === 'Meetings' ? (
                 <Meetings
                   notify={notify}

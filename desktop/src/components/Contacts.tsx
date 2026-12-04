@@ -37,7 +37,11 @@ import MergeDialog from './contacts/MergeDialog';
 
 const CONTACT_PAGE_SIZE = 500;
 
-export type ContactsProps = { notify: (message: string, error?: boolean) => void };
+export type ContactsProps = {
+  notify: (message: string, error?: boolean) => void;
+  /** Opens a new message to this address. */
+  writeTo: (address: string) => void;
+};
 
 type FormState = {
   mode: 'create' | 'edit';
@@ -50,7 +54,7 @@ type FormState = {
 // A plain copy (store values are proxies, which structuredClone refuses).
 const copy = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
-export default function Contacts({ notify }: ContactsProps) {
+export default function Contacts({ notify, writeTo }: ContactsProps) {
   // Read after awaits, in the listener and in timers: a deep store, always current.
   const s = useReactive(() => ({
     books: [] as BookView[],
@@ -599,48 +603,38 @@ export default function Contacts({ notify }: ContactsProps) {
                 <Avatar name={displayName(selected)} size="md" decorative />
                 <h2>{displayName(selected)}</h2>
               </header>
+              {/* What one comes here to do is to write to the person: the solid action, last. The rarer ones are in the menu. */}
               <div className="contact-detail-actions">
                 {writableOrigins(selected).length ? (
-                  <>
-                    <Button
-                      variant="secondary"
-                      disabled={s.busy}
-                      onClick={() => void editContact(selected)}
-                    >
-                      {tr('Modifica', 'Edit')}
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      disabled={s.busy}
-                      onClick={() => askDelete(selected)}
-                    >
-                      {tr('Elimina…', 'Delete…')}
-                    </Button>
-                  </>
+                  <Button variant="secondary" disabled={s.busy} onClick={() => void editContact(selected)}>
+                    {tr('Modifica', 'Edit')}
+                  </Button>
                 ) : (
-                  <Button
-                    variant="primary"
-                    disabled={s.busy}
-                    onClick={() => void addToContacts(selected)}
-                  >
+                  <Button variant="secondary" disabled={s.busy} onClick={() => void addToContacts(selected)}>
                     {tr('Aggiungi ai contatti', 'Add to contacts')}
                   </Button>
                 )}
-                {selected.hidden ? (
-                  <Button
-                    variant="secondary"
-                    disabled={s.busy}
-                    onClick={() => void setHidden(selected, false)}
-                  >
-                    {tr('Mostra di nuovo', 'Show again')}
-                  </Button>
-                ) : (
-                  <Button
-                    variant="secondary"
-                    disabled={s.busy}
-                    onClick={() => void setHidden(selected, true)}
-                  >
-                    {tr('Nascondi', 'Hide')}
+                <Menu
+                  label={tr('Altre azioni sul contatto', 'More contact actions')}
+                  tip={tr('Altre azioni', 'More actions')}
+                  trigger={
+                    <Button variant="icon" aria-label={tr('Altre azioni sul contatto', 'More contact actions')}>
+                      <Icon name="more" size={18} />
+                    </Button>
+                  }
+                  items={[
+                    selected.hidden
+                      ? { value: 'show', label: tr('Mostra di nuovo', 'Show again'), disabled: s.busy, onSelect: () => void setHidden(selected, false) }
+                      : { value: 'hide', label: tr('Nascondi', 'Hide'), disabled: s.busy, onSelect: () => void setHidden(selected, true) },
+                    ...(writableOrigins(selected).length
+                      ? [{ value: 'delete', label: tr('Elimina…', 'Delete…'), icon: 'trash', disabled: s.busy, group: 'danger', onSelect: () => askDelete(selected) }]
+                      : []),
+                  ]}
+                />
+                {selected.fields.emails[0] && (
+                  <Button variant="primary" onClick={() => writeTo(selected.fields.emails[0].value)}>
+                    <Icon name="edit" size={15} />
+                    {tr('Scrivi', 'Write')}
                   </Button>
                 )}
               </div>

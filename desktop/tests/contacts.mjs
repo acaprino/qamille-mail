@@ -26,6 +26,18 @@ async function showHidden(on) {
   await expect(trigger).toHaveAttribute('aria-expanded', 'false');
   await expect(page.getByRole('menu', { name: 'Address book actions' })).toBeHidden();
 }
+// The rarer actions on the open contact (hide, show again, delete) are in its «More» menu.
+const contactMenu = () => page.getByRole('button', { name: 'More contact actions' });
+const contactAction = async (name) => {
+  await contactMenu().click();
+  await page.getByRole('menuitem', { name }).click();
+};
+const hasContactAction = async (name) => {
+  await contactMenu().click();
+  const count = await page.getByRole('menuitem', { name }).count();
+  await page.keyboard.press('Escape');
+  return count > 0;
+};
 const duplicatesButton = () => page.getByRole('button', { name: /^Duplicates/ });
 const results = [];
 async function step(name, work) {
@@ -159,14 +171,14 @@ try {
 
   await step('Delete asks per book and Hide removes a mail-only contact from the list', async () => {
     await row('Bea Verdi').click();
-    await page.getByRole('button', { name: 'Delete…' }).click();
+    await contactAction('Delete…');
     const dialog = page.getByRole('dialog', { name: 'Delete contact' });
     await tick(dialog, 'Local').click();
     await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
     await expect(row('Bea Verdi')).toHaveCount(0);
     await row('Sofia').click();
-    await expect(page.getByRole('button', { name: 'Delete…' })).toHaveCount(0);
-    await page.getByRole('button', { name: 'Hide' }).click();
+    assert.equal(await hasContactAction('Delete…'), false);
+    await contactAction('Hide');
     await expect(row('Sofia')).toHaveCount(0);
   });
 
@@ -174,8 +186,8 @@ try {
     await showHidden(true);
     await expect(row('Sofia')).toHaveCount(1);
     await row('Sofia').click();
-    await expect(page.getByRole('button', { name: 'Hide' })).toHaveCount(0);
-    await page.getByRole('button', { name: 'Show again' }).click();
+    assert.equal(await hasContactAction('Hide'), false);
+    await contactAction('Show again');
     await showHidden(false);
     await expect(row('Sofia')).toHaveCount(1);
   });

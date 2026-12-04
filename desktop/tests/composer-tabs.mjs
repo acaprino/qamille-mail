@@ -44,8 +44,8 @@ const activate = async (title) => {
 async function expectAttached(title) {
   await expect(tab(title)).toHaveAttribute('aria-controls', await panel.getAttribute('id'));
   await expect.poll(async () => {
-    const [editor, anchor] = await Promise.all([panel.boundingBox(), tab(title).boundingBox()]);
-    return Math.abs(editor.y + editor.height - anchor.y);
+    const [editor, dock] = await Promise.all([panel.boundingBox(), page.locator('.composer-dock').boundingBox()]);
+    return Math.abs(editor.y + editor.height - dock.y);
   }).toBeLessThan(1);
   const [editor, anchor, dock] = await Promise.all([
     panel.boundingBox(), tab(title).boundingBox(), page.locator('.composer-dock').boundingBox(),

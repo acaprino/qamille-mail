@@ -101,7 +101,7 @@ export default function ComposerDock(props: ComposerDockProps) {
       const preferredLeft = visibleStart - bounds.left + (rtl ? inset - width : -inset);
       const left = Math.max(gutter, Math.min(bounds.width - width - gutter, preferredLeft));
       panel.style.setProperty('--composer-left', `${left}px`);
-      panel.style.setProperty('--composer-bottom', `${bounds.bottom - anchor.top}px`);
+      panel.style.setProperty('--composer-bottom', `${bounds.bottom - stripBox.top}px`);
       panel.style.setProperty('--composer-joined-corner', Math.abs(left - preferredLeft) < 1 ? '0px' : '');
 
       const visibleLeft = Math.max(anchor.left, track.left);
@@ -111,9 +111,9 @@ export default function ComposerDock(props: ComposerDockProps) {
       join.hidden = visibleRight <= visibleLeft || joinRight <= joinLeft;
       if (join.hidden) return;
       join.style.left = `${joinLeft - stripBox.left - strip.clientLeft}px`;
-      join.style.top = `${anchor.top - stripBox.top - strip.clientTop - 2}px`;
+      join.style.top = `${-strip.clientTop - 2}px`;
       join.style.width = `${joinRight - joinLeft}px`;
-      join.style.height = `${anchor.height + inset + 2}px`;
+      join.style.height = `${anchor.bottom - stripBox.top + inset + 2}px`;
     };
     position();
     const watch = new ResizeObserver(position);

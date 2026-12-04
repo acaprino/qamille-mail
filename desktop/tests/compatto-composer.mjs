@@ -238,13 +238,13 @@ try {
   await step('The popup stays above its draft tab without taking space from the workspace', async () => {
     await open();
     const tab = page.getByRole('tab', { name: 'New message', exact: true });
+    const dock = page.locator('.composer-dock');
     await expect(tab).toHaveAttribute('aria-controls', await panel.getAttribute('id'));
     await expect.poll(async () => {
-      const [editor, anchor] = await Promise.all([box(panel), box(tab)]);
+      const [editor, anchor] = await Promise.all([box(panel), box(dock)]);
       return Math.abs(editor.y + editor.height - anchor.y);
     }).toBeLessThan(1);
     assert.equal(await css(panel, 'position'), 'absolute');
-    const dock = page.locator('.composer-dock');
     assert.equal(await css(panel, 'z-index'), await css(dock, 'z-index'));
     const join = dock.locator('.composer-tab-join [data-slot="card"]');
     await expect(join).toBeVisible();

@@ -3,8 +3,7 @@ import Button from '../ui/Button';
 import Tooltip from '../ui/Tooltip';
 import Icon from '../ui/Icon';
 import { Disclosure, FieldGroup, FieldRow } from '../ui/Field';
-import { Cluster, Column, Separator, Text } from '../ui/Layout';
-import Panel from '../ui/Panel';
+import { Heading } from '../ui/Layout';
 import Note from '../ui/Note';
 import Select from '../ui/Select';
 import { call, errorText } from '../lib/api';
@@ -31,7 +30,6 @@ export function saveStatusLabel(status: string): string {
 
 export type ComposerProps = {
   initial: Draft;
-  title: string;
   workspace: Workspace;
   close: () => void;
   changed: () => void;
@@ -60,7 +58,7 @@ const OPEN_LAYER =
 const openLayer = () => [...document.querySelectorAll(OPEN_LAYER)].some((layer) => layer.checkVisibility?.() ?? true);
 
 export default function Composer(props: ComposerProps) {
-  const { initial, title, workspace, active, windowClosing, minimize } = props;
+  const { initial, workspace, active, windowClosing, minimize } = props;
   // The callbacks and flags as they are now, for timers, awaits and the handle given to the dock.
   const p = useRef(props);
   p.current = props;
@@ -424,53 +422,191 @@ export default function Composer(props: ComposerProps) {
           {tr('Rilascia per allegare come .eml', 'Drop to attach as .eml')}
         </div>
       )}
-      <Separator decorative />
-      <Panel
-        title={title}
-        subtitle={<span role="status">{saveStatusLabel(s.status)}</span>}
-        actions={<>
-          <Button
-            variant="icon"
-            aria-label={tr('Riduci la bozza', 'Minimize draft')}
-            tip={tr('Riduci nelle schede delle bozze', 'Minimize to draft tabs')}
-            disabled={locked}
-            onClick={minimize}
-          >
-            <Icon name="minimize" size={18} />
+      <header>
+        <div>
+          <Heading level={2} size="small">{draft.reply_to ? tr('Rispondi', 'Reply') : tr('Nuovo messaggio', 'New message')}</Heading>
+        </div>
+        <span className="save-status" role="status">
+          {saveStatusLabel(s.status)}
+        </span>
+        <Button
+          variant="icon"
+          aria-label={tr('Riduci la bozza', 'Minimize draft')}
+          tip={tr('Riduci nelle schede delle bozze', 'Minimize to draft tabs')}
+          disabled={locked}
+          onClick={minimize}
+        >
+          <Icon name="minimize" size={18} />
+        </Button>
+        <Button
+          variant="icon"
+          aria-label={tr('Salva e chiudi la bozza', 'Save and close draft')}
+          tip={tr('Salva e chiudi', 'Save and close')}
+          disabled={locked}
+          onClick={() => void leave()}
+        >
+          <Icon name="close" />
+        </Button>
+      </header>
+      {s.saveProblem && (
+        <Note tone="error" title={s.saveProblem} actions={<>
+          <Button variant="secondary" disabled={locked || s.saving} onClick={() => void saveCopy()}>
+            {tr('Salva modifiche come nuova bozza', 'Save edits as a new draft')}
           </Button>
           <Button
-            variant="icon"
-            aria-label={tr('Salva e chiudi la bozza', 'Save and close draft')}
-            tip={tr('Salva e chiudi', 'Save and close')}
-            disabled={locked}
-            onClick={() => void leave()}
-          >
-            <Icon name="close" />
-          </Button>
-        </>}
-        footer={<>
-          <Cluster gap="xs">
-            <Text variant="note" aria-hidden="true">{tr('Firma', 'Signature')}</Text>
-            <Select
-              aria-label={tr('Firma', 'Signature')}
-              value={draft.signature_id === null ? 'none' : String(draft.signature_id)}
-              items={signatureItems}
-              disabled={locked}
-              onChange={(next) => {
-                s.draft.signature_id = next === 'none' ? null : Number(next);
-                dirty();
-              }}
-            />
-          </Cluster>
-          <Button
-            variant="icon"
-            aria-label={tr('Elimina bozza', 'Discard draft')}
-            tip={tr('Elimina bozza', 'Discard draft')}
+            variant="secondary"
             disabled={locked || s.saving}
-            onClick={() => void discard()}
+            onClick={() => {
+              clearTimeout(m.timer);
+              p.current.close();
+            }}
           >
-            <Icon name="trash" size={18} />
+            {tr('Scarta solo le modifiche locali e chiudi', 'Discard only local edits and close')}
           </Button>
+        </>}>
+          {tr('Puoi salvare le modifiche in una nuova bozza.', 'You can save your edits as a new draft.')}
+        </Note>
+      )}
+      <div className="compose-fields">
+        <FieldGroup variant="quiet" aria-label={tr('Intestazione del messaggio', 'Message header')}>
+        <FieldRow label={tr('Da', 'From')}>
+          <Select
+            aria-label={tr('Da', 'From')}
+            value={String(draft.account_id)}
+            items={accountItems}
+            disabled={locked}
+            onChange={(next) => {
+              s.draft.account_id = Number(next);
+              dirty();
+            }}
+          />
+        </FieldRow>
+        <FieldRow
+          label={tr('A', 'To')}
+          end={<>
+            <Button variant="text" disabled={locked} aria-expanded={s.cc} onClick={() => (s.cc = !s.cc)}>Cc</Button>
+            <Button variant="text" disabled={locked} aria-expanded={s.bcc} onClick={() => (s.bcc = !s.bcc)}>{tr('Ccn', 'Bcc')}</Button>
+          </>}
+        >
+          <RecipientInput
+            label={tr('A', 'To')}
+            input={recipientInput}
+            pending={s.toPending}
+            onPendingChange={(text) => (s.toPending = text)}
+            value={draft.to}
+            onValueChange={(next) => (s.draft.to = next)}
+            oninput={dirty}
+            placeholder="name@example.com"
+            disabled={locked}
+          />
+        </FieldRow>
+        {s.cc && (
+          <FieldRow label="Cc">
+            <RecipientInput
+              label="Cc"
+              pending={s.ccPending}
+              onPendingChange={(text) => (s.ccPending = text)}
+              value={draft.cc}
+              onValueChange={(next) => (s.draft.cc = next)}
+              oninput={dirty}
+              disabled={locked}
+            />
+          </FieldRow>
+        )}
+        {s.bcc && (
+          <FieldRow label={tr('Ccn', 'Bcc')}>
+            <RecipientInput
+              label={tr('Ccn', 'Bcc')}
+              pending={s.bccPending}
+              onPendingChange={(text) => (s.bccPending = text)}
+              value={draft.bcc}
+              onValueChange={(next) => (s.draft.bcc = next)}
+              oninput={dirty}
+              disabled={locked}
+            />
+          </FieldRow>
+        )}
+        <FieldRow label={tr('Oggetto', 'Subject')}>
+          <Input
+            aria-label={tr('Oggetto', 'Subject')}
+            value={draft.subject}
+            onChange={(event) => {
+              s.draft.subject = event.currentTarget.value;
+              dirty();
+            }}
+            placeholder={tr('Aggiungi un oggetto', 'Add a subject')}
+            disabled={locked}
+          />
+        </FieldRow>
+        </FieldGroup>
+      </div>
+      <div className="composer-body">
+        {s.ready ? (
+          <RichEditor
+            ref={editor}
+            html={s.editorHtml}
+            disabled={locked}
+            onchange={(html) => {
+              s.draft.body = html;
+              s.draft.format = 'Html';
+              dirty();
+            }}
+          />
+        ) : (
+          <p className="muted">{tr('Apertura dell’editor…', 'Opening editor…')}</p>
+        )}
+        {draft.quote ? (
+          <Disclosure label={tr('Messaggio citato', 'Quoted message')}>
+            <pre>{draft.quote}</pre>
+          </Disclosure>
+        ) : null}
+        {s.attachingMail > 0 && (
+          <p className="compose-attaching" role="status">
+            {s.attachingMail === 1
+              ? tr(
+                  'Preparazione dell’email come allegato…',
+                  'Preparing the email as an attachment…',
+                )
+              : tr(
+                  `Preparazione di ${s.attachingMail} email come allegati…`,
+                  `Preparing ${s.attachingMail} emails as attachments…`,
+                )}
+          </p>
+        )}
+        {draft.attachments.length > 0 && (
+          <div className="compose-attachments">
+            {draft.attachments.map((path) => (
+              <span key={path}>
+                <Icon name="clip" size={14} />
+                {fileName(path)}
+                <Tooltip text={`${tr('Rimuovi', 'Remove')} ${fileName(path)}`}>
+                  <button
+                    aria-label={`${tr('Rimuovi', 'Remove')} ${fileName(path)}`}
+                    disabled={locked}
+                    onClick={() => {
+                      s.draft.attachments = s.draft.attachments.filter((item) => item !== path);
+                      dirty();
+                    }}
+                  >
+                    ×
+                  </button>
+                </Tooltip>
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+      <footer>
+        <div className="send-group">
+          <Button
+            variant="primary"
+            disabled={locked || !fullTo.trim() || !s.ready}
+            onClick={() => void send()}
+          >
+            <Icon name="send" size={16} />
+            {s.sending ? tr('Invio…', 'Sending…') : tr('Invia', 'Send')}
+          </Button>
+          {/* Beside Send, the tools look alike and weigh less than it. */}
           <Button
             variant="icon"
             aria-label={tr('Allega file', 'Attach files')}
@@ -480,165 +616,31 @@ export default function Composer(props: ComposerProps) {
           >
             <Icon name="clip" size={18} />
           </Button>
-          <Button
-            variant="primary"
-            disabled={locked || !fullTo.trim() || !s.ready}
-            onClick={() => void send()}
-          >
-            <Icon name="send" size={16} />
-            {s.sending ? tr('Invio…', 'Sending…') : tr('Invia', 'Send')}
-          </Button>
-        </>}
-      >
-        <Column pad="md">
-          {s.saveProblem && (
-            <Note tone="error" title={s.saveProblem} actions={<>
-              <Button variant="secondary" disabled={locked || s.saving} onClick={() => void saveCopy()}>
-                {tr('Salva modifiche come nuova bozza', 'Save edits as a new draft')}
-              </Button>
-              <Button
-                variant="secondary"
-                disabled={locked || s.saving}
-                onClick={() => {
-                  clearTimeout(m.timer);
-                  p.current.close();
-                }}
-              >
-                {tr('Scarta solo le modifiche locali e chiudi', 'Discard only local edits and close')}
-              </Button>
-            </>}>
-              {tr('Puoi salvare le modifiche in una nuova bozza.', 'You can save your edits as a new draft.')}
-            </Note>
-          )}
-          <FieldGroup variant="quiet" aria-label={tr('Intestazione del messaggio', 'Message header')}>
-            <FieldRow label={tr('Da', 'From')}>
-              <Select
-                aria-label={tr('Da', 'From')}
-                value={String(draft.account_id)}
-                items={accountItems}
-                disabled={locked}
-                onChange={(next) => {
-                  s.draft.account_id = Number(next);
-                  dirty();
-                }}
-              />
-            </FieldRow>
-            <FieldRow
-              label={tr('A', 'To')}
-              end={<>
-                <Button variant="text" disabled={locked} aria-expanded={s.cc} onClick={() => (s.cc = !s.cc)}>Cc</Button>
-                <Button variant="text" disabled={locked} aria-expanded={s.bcc} onClick={() => (s.bcc = !s.bcc)}>{tr('Ccn', 'Bcc')}</Button>
-              </>}
-            >
-              <RecipientInput
-                label={tr('A', 'To')}
-                input={recipientInput}
-                pending={s.toPending}
-                onPendingChange={(text) => (s.toPending = text)}
-                value={draft.to}
-                onValueChange={(next) => (s.draft.to = next)}
-                oninput={dirty}
-                placeholder="name@example.com"
-                disabled={locked}
-              />
-            </FieldRow>
-            {s.cc && (
-              <FieldRow label="Cc">
-                <RecipientInput
-                  label="Cc"
-                  pending={s.ccPending}
-                  onPendingChange={(text) => (s.ccPending = text)}
-                  value={draft.cc}
-                  onValueChange={(next) => (s.draft.cc = next)}
-                  oninput={dirty}
-                  disabled={locked}
-                />
-              </FieldRow>
-            )}
-            {s.bcc && (
-              <FieldRow label={tr('Ccn', 'Bcc')}>
-                <RecipientInput
-                  label={tr('Ccn', 'Bcc')}
-                  pending={s.bccPending}
-                  onPendingChange={(text) => (s.bccPending = text)}
-                  value={draft.bcc}
-                  onValueChange={(next) => (s.draft.bcc = next)}
-                  oninput={dirty}
-                  disabled={locked}
-                />
-              </FieldRow>
-            )}
-            <FieldRow label={tr('Oggetto', 'Subject')}>
-              <Input
-                aria-label={tr('Oggetto', 'Subject')}
-                value={draft.subject}
-                onChange={(event) => {
-                  s.draft.subject = event.currentTarget.value;
-                  dirty();
-                }}
-                placeholder={tr('Aggiungi un oggetto', 'Add a subject')}
-                disabled={locked}
-              />
-            </FieldRow>
-          </FieldGroup>
-          <div className="composer-body">
-            {s.ready ? (
-              <RichEditor
-                ref={editor}
-                html={s.editorHtml}
-                disabled={locked}
-                onchange={(html) => {
-                  s.draft.body = html;
-                  s.draft.format = 'Html';
-                  dirty();
-                }}
-              />
-            ) : (
-              <p className="muted">{tr('Apertura dell’editor…', 'Opening editor…')}</p>
-            )}
-            {draft.quote ? (
-              <Disclosure label={tr('Messaggio citato', 'Quoted message')}>
-                <pre>{draft.quote}</pre>
-              </Disclosure>
-            ) : null}
-            {s.attachingMail > 0 && (
-              <p className="compose-attaching" role="status">
-                {s.attachingMail === 1
-                  ? tr(
-                      'Preparazione dell’email come allegato…',
-                      'Preparing the email as an attachment…',
-                    )
-                  : tr(
-                      `Preparazione di ${s.attachingMail} email come allegati…`,
-                      `Preparing ${s.attachingMail} emails as attachments…`,
-                    )}
-              </p>
-            )}
-            {draft.attachments.length > 0 && (
-              <div className="compose-attachments">
-                {draft.attachments.map((path) => (
-                  <span key={path}>
-                    <Icon name="clip" size={14} />
-                    {fileName(path)}
-                    <Tooltip text={`${tr('Rimuovi', 'Remove')} ${fileName(path)}`}>
-                      <button
-                        aria-label={`${tr('Rimuovi', 'Remove')} ${fileName(path)}`}
-                        disabled={locked}
-                        onClick={() => {
-                          s.draft.attachments = s.draft.attachments.filter((item) => item !== path);
-                          dirty();
-                        }}
-                      >
-                        ×
-                      </button>
-                    </Tooltip>
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-        </Column>
-      </Panel>
+        </div>
+        <span className="signature-caption" aria-hidden="true">
+          {tr('Firma', 'Signature')}
+        </span>
+        <Select
+          className="signature-select"
+          aria-label={tr('Firma', 'Signature')}
+          value={draft.signature_id === null ? 'none' : String(draft.signature_id)}
+          items={signatureItems}
+          disabled={locked}
+          onChange={(next) => {
+            s.draft.signature_id = next === 'none' ? null : Number(next);
+            dirty();
+          }}
+        />
+        <Button
+          variant="icon"
+          aria-label={tr('Elimina bozza', 'Discard draft')}
+          tip={tr('Elimina bozza', 'Discard draft')}
+          disabled={locked || s.saving}
+          onClick={() => void discard()}
+        >
+          <Icon name="trash" size={18} />
+        </Button>
+      </footer>
     </div>
   );
 }

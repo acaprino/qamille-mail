@@ -43,11 +43,17 @@ const activate = async (title) => {
 };
 async function expectAttached(title) {
   await expect(tab(title)).toHaveAttribute('aria-controls', await panel.getAttribute('id'));
-  await expect(panel.getByRole('heading', { name: title, exact: true })).toBeVisible();
-  const [editor, strip] = await Promise.all([panel.boundingBox(), page.locator('.composer-dock').boundingBox()]);
-  assert.ok(Math.abs(editor.y + editor.height - strip.y) < 1, 'editor and draft strip share an edge');
-  assert.equal(editor.x, strip.x);
-  assert.equal(editor.width, strip.width);
+  await expect.poll(async () => {
+    const [editor, anchor] = await Promise.all([panel.boundingBox(), tab(title).boundingBox()]);
+    return Math.abs(editor.y + editor.height - anchor.y);
+  }).toBeLessThan(1);
+  const [editor, anchor, dock] = await Promise.all([
+    panel.boundingBox(), tab(title).boundingBox(), page.locator('.composer-dock').boundingBox(),
+  ]);
+  assert.ok(anchor.x + anchor.width / 2 >= editor.x && anchor.x + anchor.width / 2 <= editor.x + editor.width);
+  if (anchor.x >= dock.x + 14 && anchor.x + editor.width <= dock.x + dock.width - 14) {
+    assert.ok(Math.abs(editor.x - anchor.x) < 1, 'the popup starts at its tab when there is room');
+  }
 }
 async function create(title, text) {
   const previousPanel = (await panel.count()) ? await panel.getAttribute('id') : null;

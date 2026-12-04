@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Button from '../ui/Button';
 import Icon from '../ui/Icon';
-import { Cluster, Dot, Separator } from '../ui/Layout';
+import { Dot } from '../ui/Layout';
+import { usePopupEntrance } from '../ui/motion';
 import { reportBottomRoom } from '../lib/bottom-room';
 import DraftTabs from '../ui/DraftTabs';
 import type { TabItem } from '../ui/Tabs';
@@ -62,6 +63,7 @@ export default function ComposerDock(props: ComposerDockProps) {
   const handles = useRef(new Map<number, ComposerHandle>()).current;
   // Sigrid's notices lift themselves above the strip of drafts by the room it reports (lib/bottom-room.ts).
   const dock = useRef<HTMLElement>(null);
+  const enterPopup = usePopupEntrance();
   useEffect(() => {
     const element = dock.current;
     if (!element) return;
@@ -74,6 +76,43 @@ export default function ComposerDock(props: ComposerDockProps) {
       reportBottomRoom('dock', 0);
     };
   }, []);
+  useLayoutEffect(() => {
+    if (activeId === null) return;
+    const tab = document.getElementById(`compose-tab-${activeId}`);
+    const list = tab?.closest('[role="tablist"]');
+    const panel = document.getElementById(`compose-panel-${activeId}`);
+    const container = panel?.offsetParent;
+    if (!tab || !list || !panel || !(container instanceof HTMLElement)) return;
+    const gutter = Number.parseFloat(getComputedStyle(panel).getPropertyValue('--composer-gutter'));
+    const rtl = getComputedStyle(list).direction === 'rtl';
+
+    // Follow the selected tab as the strip scrolls, keeping the editor inside the workspace.
+    const position = () => {
+      const bounds = container.getBoundingClientRect();
+      const track = list.getBoundingClientRect();
+      const anchor = tab.getBoundingClientRect();
+      const width = panel.offsetWidth;
+      const tabStart = rtl ? anchor.right : anchor.left;
+      const visibleStart = Math.max(track.left, Math.min(track.right, tabStart));
+      const preferredLeft = visibleStart - bounds.left - (rtl ? width : 0);
+      const left = Math.max(gutter, Math.min(bounds.width - width - gutter, preferredLeft));
+      panel.style.setProperty('--composer-left', `${left}px`);
+      panel.style.setProperty('--composer-bottom', `${bounds.bottom - anchor.top}px`);
+    };
+    position();
+    enterPopup(panel, tab);
+    const watch = new ResizeObserver(position);
+    watch.observe(container);
+    watch.observe(list);
+    for (const item of list.children) watch.observe(item);
+    list.addEventListener('scroll', position, { passive: true });
+    return () => {
+      watch.disconnect();
+      list.removeEventListener('scroll', position);
+      panel.style.removeProperty('--composer-left');
+      panel.style.removeProperty('--composer-bottom');
+    };
+  }, [activeId, enterPopup]);
   const states = useReactive(() => ({}) as Record<number, ComposerState>);
   // A closed composer fades out for a moment. A draft that comes back meanwhile (Undo) must get a new
   // composer, not that one: each time a draft id appears it gets a new generation, part of the key.
@@ -200,7 +239,6 @@ export default function ComposerDock(props: ComposerDockProps) {
             <Composer
               key={`${draft.id}:${generation}`}
               initial={draft}
-              title={tabTitle(draft)}
               workspace={workspace}
               active={activeId === draft.id}
               windowClosing={windowClosing}
@@ -218,55 +256,59 @@ export default function ComposerDock(props: ComposerDockProps) {
       </>
 
       <footer ref={dock} className="composer-dock" aria-label={tr('Bozze aperte', 'Open drafts')}>
-        <Separator decorative />
-        <Cluster pad="sm" wrap={false} justify="between">
-          <div className="composer-tabs">
-            <DraftTabs
-              value={activeId === null ? '' : String(activeId)}
-              items={tabItems}
-              aria-label={tr('Schede delle bozze', 'Draft tabs')}
-              ids={{ trigger: (id) => `compose-tab-${id}`, content: (id) => `compose-panel-${id}` }}
-              onPick={pick}
-              tab={(item) => {
-                const draft = find(item.value);
-                const state = draft ? states[draft.id] : undefined;
-                return (
-                  <>
-                    <Icon name={activeId === draft?.id ? 'edit' : 'mail'} size={14} />
-                    <span className="draft-tab-title">{item.label}</span>
-                    {state?.dirty && <Dot tone={state.status === 'Could not save' ? 'danger' : 'accent'} />}
-                  </>
-                );
-              }}
-              after={(item) => {
-                const draft = find(item.value);
-                const state = draft ? states[draft.id] : undefined;
-                return (
-                  <Button
-                    variant="icon"
-                    className="tab-close"
-                    aria-label={`${tr('Salva e chiudi', 'Save and close')} ${item.label}`}
-                    title={tr('Salva e chiudi', 'Save and close')}
-                    disabled={!state || state.busy || windowClosing}
-                    onClick={() => draft && void handles.get(draft.id)?.close()}
-                  >
-                    <Icon name="close" size={13} />
-                  </Button>
-                );
-              }}
-            />
-          </div>
-          <Button
-            variant="icon"
-            aria-label={tr('Nuova scheda bozza', 'New draft tab')}
-            tip={tr('Nuovo messaggio', 'New message')}
-            shortcut="N"
-            aria-keyshortcuts="N"
-            onClick={compose}
-          >
-            <Icon name="plus" size={17} />
-          </Button>
-        </Cluster>
+        {/* The drafts open here, not all the saved ones the sidebar counts: the two numbers say different things. */}
+        <span className="dock-label">
+          <Icon name="edit" size={15} />
+          <span>{tr('Bozze aperte', 'Open drafts')}</span>
+          <strong>{drafts.length}</strong>
+        </span>
+        <div className="composer-tabs">
+          <DraftTabs
+            value={activeId === null ? '' : String(activeId)}
+            items={tabItems}
+            aria-label={tr('Schede delle bozze', 'Draft tabs')}
+            ids={{ trigger: (id) => `compose-tab-${id}`, content: (id) => `compose-panel-${id}` }}
+            onPick={pick}
+            tab={(item) => {
+              const draft = find(item.value);
+              const state = draft ? states[draft.id] : undefined;
+              return (
+                <>
+                  <Icon name={activeId === draft?.id ? 'edit' : 'mail'} size={14} />
+                  <span className="draft-tab-title">{item.label}</span>
+                  {state?.dirty && <Dot tone={state.status === 'Could not save' ? 'danger' : 'accent'} />}
+                </>
+              );
+            }}
+            after={(item) => {
+              const draft = find(item.value);
+              const state = draft ? states[draft.id] : undefined;
+              return (
+                <Button
+                  variant="icon"
+                  className="tab-close"
+                  aria-label={`${tr('Salva e chiudi', 'Save and close')} ${item.label}`}
+                  title={tr('Salva e chiudi', 'Save and close')}
+                  disabled={!state || state.busy || windowClosing}
+                  onClick={() => draft && void handles.get(draft.id)?.close()}
+                >
+                  <Icon name="close" size={13} />
+                </Button>
+              );
+            }}
+          />
+        </div>
+        <Button
+          variant="icon"
+          className="dock-new"
+          aria-label={tr('Nuova scheda bozza', 'New draft tab')}
+          tip={tr('Nuovo messaggio', 'New message')}
+          shortcut="N"
+          aria-keyshortcuts="N"
+          onClick={compose}
+        >
+          <Icon name="plus" size={17} />
+        </Button>
       </footer>
     </>
   );

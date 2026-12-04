@@ -235,14 +235,15 @@ try {
   };
   const to = () => panel.getByRole('combobox', { name: 'To', exact: true });
 
-  await step('The editor is a Sigrid panel in the workspace above the draft tabs', async () => {
+  await step('The popup stays above its draft tab without taking space from the workspace', async () => {
     await open();
-    await expect(panel.locator('[data-slot="panel"]')).toBeVisible();
-    const editor = await box(panel);
-    const dock = await box(page.locator('.composer-dock'));
-    assert.ok(Math.abs(editor.y + editor.height - dock.y) < 1);
-    assert.equal(editor.x, dock.x);
-    assert.equal(await css(panel, 'box-shadow'), 'none');
+    const tab = page.getByRole('tab', { name: 'New message', exact: true });
+    await expect(tab).toHaveAttribute('aria-controls', await panel.getAttribute('id'));
+    await expect.poll(async () => {
+      const [editor, anchor] = await Promise.all([box(panel), box(tab)]);
+      return Math.abs(editor.y + editor.height - anchor.y);
+    }).toBeLessThan(1);
+    assert.equal(await css(panel, 'position'), 'absolute');
   });
 
   await step('The controls are 32px high', async () => {

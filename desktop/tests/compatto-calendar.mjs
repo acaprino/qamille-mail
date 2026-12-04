@@ -116,11 +116,12 @@ try {
   });
 
   await step('calendar navigation, view and actions share one Sigrid toolbar', async () => {
-    for (const name of ['Today', 'New event']) assert.equal(await heightOf(page.getByRole('button', { name, exact: true })), 32, name);
+    const height = await heightOf(page.getByRole('button', { name: 'Today', exact: true }));
+    assert.equal(await heightOf(page.getByRole('button', { name: 'New event', exact: true })), height);
     for (const name of ['Previous week', 'Next week']) {
       const found = page.getByRole('button', { name });
-      assert.equal(await heightOf(found), 32, name);
-      assert.equal(await widthOf(found), 32, name);
+      assert.equal(await heightOf(found), height, name);
+      assert.equal(await widthOf(found), height, name);
     }
     const toolbar = page.getByRole('toolbar', { name: 'Calendar controls' });
     const view = toolbar.getByRole('combobox', { name: 'Calendar view' });
@@ -129,7 +130,8 @@ try {
     const [pickerBox, viewBox, todayBox] = await Promise.all([
       picker.boundingBox(), view.boundingBox(), toolbar.getByRole('button', { name: 'Today' }).boundingBox(),
     ]);
-    assert.ok(Math.abs(pickerBox.y - todayBox.y) < 1 && Math.abs(viewBox.y - todayBox.y) < 1);
+    const center = (box) => box.y + box.height / 2;
+    assert.ok(Math.abs(center(pickerBox) - center(todayBox)) < 1 && Math.abs(center(viewBox) - center(todayBox)) < 1);
     await page.setViewportSize({ width: 1180, height: 820 });
   });
 

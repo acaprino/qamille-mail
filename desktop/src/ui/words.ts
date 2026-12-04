@@ -6,7 +6,19 @@
 // The `import type` leaves no trace at run time, so this module loads under plain Node (the test) and never pulls
 // Sigrid's bundle in by itself. Never call `tr()` inside: it reads the language when it is called, and the two
 // objects are constants, one per language, so `WordsProvider` always gets the same object for a language.
-import type { Words, WordsOverride } from '@acaprino/sigrid';
+import type { COLORS, Words, WordsOverride } from '@acaprino/sigrid';
+
+/**
+ * Sigrid's eighteen colours (`COLORS`, from red to pink): Sigrid finds the name of a swatch by its colour, so the names
+ * below are keyed by them. Lookup keys, never drawn. Typed as Sigrid's own list, so `tsc` fails here the day Sigrid
+ * changes one; the `import type` keeps Sigrid's bundle out of this module.
+ */
+// prettier-ignore
+const PALETTE: typeof COLORS = ['#e34432', '#ee6449', '#e8772e', '#a0714a', '#f5a623', '#9bb53a', '#78a271', '#2f9e6e', '#6b9fa0', '#1fa3b4', '#297abc', '#6b7a8f', '#4452c4', '#7b68ee', '#a35fd0', '#c64fb5', '#e5659a', '#b83a58']; // design-check-ignore color-value: Sigrid's COLORS, the keys of its swatch names, never drawn
+
+/** The names of Sigrid's colours in one language, in the order of `COLORS`, keyed as Sigrid looks them up. */
+const paletteNames = (names: { readonly [K in keyof typeof COLORS]: string }): Record<string, string> =>
+  Object.fromEntries(PALETTE.map((color, index) => [color, names[index]]));
 
 const plural = (count: number, one: string, many: string) =>
   count === 1 ? `1 ${one}` : `${count} ${many}`;
@@ -26,26 +38,10 @@ const ENGLISH: Words = {
   },
   colors: {
     group: 'Color',
-    names: {
-      '#e34432': 'Red',
-      '#ee6449': 'Coral',
-      '#e8772e': 'Orange',
-      '#a0714a': 'Brown',
-      '#f5a623': 'Amber',
-      '#9bb53a': 'Lime',
-      '#78a271': 'Green',
-      '#2f9e6e': 'Emerald',
-      '#6b9fa0': 'Teal',
-      '#1fa3b4': 'Turquoise',
-      '#297abc': 'Blue',
-      '#6b7a8f': 'Slate',
-      '#4452c4': 'Indigo',
-      '#7b68ee': 'Violet',
-      '#a35fd0': 'Orchid',
-      '#c64fb5': 'Magenta',
-      '#e5659a': 'Pink',
-      '#b83a58': 'Burgundy',
-    },
+    names: paletteNames([
+      'Red', 'Coral', 'Orange', 'Brown', 'Amber', 'Lime', 'Green', 'Emerald', 'Teal', 'Turquoise', 'Blue',
+      'Slate', 'Indigo', 'Violet', 'Orchid', 'Magenta', 'Pink', 'Burgundy',
+    ]),
     numbered: (position) => `Color ${position}`,
   },
   date: {
@@ -529,26 +525,10 @@ const ITALIAN: Words = {
   },
   colors: {
     group: 'Colore',
-    names: {
-      '#e34432': 'Rosso',
-      '#ee6449': 'Corallo',
-      '#e8772e': 'Arancione',
-      '#a0714a': 'Marrone',
-      '#f5a623': 'Ambra',
-      '#9bb53a': 'Lime',
-      '#78a271': 'Verde',
-      '#2f9e6e': 'Smeraldo',
-      '#6b9fa0': 'Verde acqua',
-      '#1fa3b4': 'Turchese',
-      '#297abc': 'Blu',
-      '#6b7a8f': 'Ardesia',
-      '#4452c4': 'Indaco',
-      '#7b68ee': 'Viola',
-      '#a35fd0': 'Orchidea',
-      '#c64fb5': 'Magenta',
-      '#e5659a': 'Rosa',
-      '#b83a58': 'Bordeaux',
-    },
+    names: paletteNames([
+      'Rosso', 'Corallo', 'Arancione', 'Marrone', 'Ambra', 'Lime', 'Verde', 'Smeraldo', 'Verde acqua',
+      'Turchese', 'Blu', 'Ardesia', 'Indaco', 'Viola', 'Orchidea', 'Magenta', 'Rosa', 'Bordeaux',
+    ]),
     numbered: (position) => `Colore ${position}`,
   },
   date: {

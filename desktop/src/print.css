@@ -11,7 +11,7 @@
 .selection-toolbar label {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   flex: 1;
   cursor: default;
 }
@@ -24,29 +24,14 @@
 }
 .selection-actions {
   display: flex;
-  gap: 6px;
+  gap: 8px;
   width: 100%;
 }
 .selection-actions .secondary {
   flex: 1;
-  padding: 6px 7px;
+  padding: 4px 8px;
   font-size: var(--text-2xs);
   white-space: nowrap;
-}
-.message-output-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 20px;
-}
-.message-output-actions .secondary {
-  font-size: var(--text-2xs);
-  padding: 6px 9px;
-}
-.message-output-actions > span {
-  color: var(--color-ink-mute);
-  font-size: var(--text-2xs);
 }
 .mail-print-preview {
   height: calc(100vh - 48px);
@@ -60,7 +45,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 16px 20px;
+  padding: 16px 24px;
   background: var(--color-raised);
   border-bottom: 1px solid var(--color-line);
 }
@@ -86,7 +71,7 @@
   font:
     bold 20pt/1.25 Arial,
     sans-serif;
-  margin: 0 0 22px;
+  margin: 0 0 24px;
 }
 .print-counter {
   color: var(--paper-muted);
@@ -97,7 +82,7 @@
   display: grid;
   grid-template-columns: 55px minmax(0, 1fr);
   gap: 4px 12px;
-  padding-bottom: 18px;
+  padding-bottom: 16px;
   border-bottom: 1px solid var(--paper-rule);
   margin-bottom: 24px;
   font-size: 10pt;
@@ -118,7 +103,7 @@
   font-size: 10pt;
 }
 .print-attachments ul {
-  padding-left: 20px;
+  padding-left: 24px;
 }
 @media print {
   @page {

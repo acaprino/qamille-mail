@@ -133,7 +133,7 @@ a {
     background: var(--color-raised);
     border: 1px solid var(--color-input);
     border-radius: var(--radius-md);
-    padding: 7px 9px;
+    padding: 8px 10px;
   }
 }
 /* The browser's own marks inside a field are not Sigrid's: the arrow that opens the list of a field with suggestions, and the spin
@@ -187,13 +187,13 @@ span svg {
     font-family: var(--font-sans);
     font-size: var(--text-2xl);
     font-weight: 600;
-    letter-spacing: -1px;
+    letter-spacing: var(--text-2xl--letter-spacing);
   }
   h2 {
     font-family: var(--font-sans);
     font-size: var(--text-xl);
     font-weight: 600;
-    letter-spacing: -0.4px;
+    letter-spacing: normal;
   }
   h3 {
     font-size: var(--text-sm);
@@ -210,7 +210,7 @@ span svg {
 /* The look of a field is Sigrid's (ui/Field.tsx, ui/Input.tsx); what is left is the space under it and the weight of what
    is typed (the label is medium). */
 .field {
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 .field input,
 .field textarea {
@@ -240,7 +240,7 @@ progress::-webkit-progress-value {
 summary {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   list-style: none;
 }
 summary::-webkit-details-marker {
@@ -270,8 +270,8 @@ details[open] > summary::before {
   font-size: var(--text-2xs);
   color: var(--color-ink-mute);
   line-height: 1.65;
-  margin-top: -7px;
-  margin-bottom: 14px;
+  margin-top: -4px;
+  margin-bottom: 12px;
 }
 /* Under a heading it describes the section: the pull toward a field above would lay it over the heading. */
 :is(h2, h3, h4) + .field-help {

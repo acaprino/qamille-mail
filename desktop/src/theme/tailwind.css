@@ -10,7 +10,7 @@
 
 @custom-variant dark (&:where([data-scheme='dark'], [data-scheme='dark'] *));
 
-/* Only the app's palette: Tailwind's own colours (bg-red-500…) are switched off before Sigrid names its own. */
+/* Only the app's palette: Tailwind's own colours (its red, gray, blue… classes) are switched off before Sigrid names its own. */
 @theme {
   --color-*: initial;
 }

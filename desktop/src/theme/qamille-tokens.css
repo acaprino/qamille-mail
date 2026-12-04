@@ -1,7 +1,7 @@
-/* The tokens only Qamille has, and that no look changes: the levels, a few sizes, the paper of a printed page and the
-   red of the window's close button (Windows' own). Every colour of the interface is Sigrid's: the engine's tokens
-   (compatto.css, then the person's look at run time) and Qamille's few mixes of them (theme/look.ts, `qamilleColors`:
-   --hover, --summary-*, --badge, --label-*, --priority-*, --danger-border, --accent-on-selected). */
+/* The tokens only Qamille has, and that no look changes: the levels, a few sizes and the paper of a printed page. Every
+   colour of the interface is Sigrid's: the engine's tokens (compatto.css, then the person's look at run time) and
+   Qamille's few mixes of them (theme/look.ts, `qamilleColors`: --hover, --summary-*, --badge, --label-*, --priority-*,
+   --danger-border, --accent-on-selected). */
 :root {
   --radius-full: 999px;
   --radius-sheet: 14px;
@@ -24,11 +24,13 @@
   --z-window: 100;
   --motion-panel: 180ms;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
-  /* A printed page is white paper in every scheme. */
+  /* A printed page is white paper in every scheme: its ink is the printer's, not the screen's look, so the theme engine
+     (which follows the person's light or dark) does not give it. print.css and the preview of an attachment read them. */
   --paper: #fff;
+  /* design-check-ignore-next-line color-value: the ink of a printed page, the same in every scheme (not the screen's look) */
   --paper-text: #171717;
+  /* design-check-ignore-next-line color-value: the muted ink of a printed page, the same in every scheme */
   --paper-muted: #666;
+  /* design-check-ignore-next-line color-value: the rule of a printed page, the same in every scheme */
   --paper-rule: #ccc;
-  --window-close: #c42b1c;
-  --on-window-close: #fff;
 }

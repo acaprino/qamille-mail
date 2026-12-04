@@ -157,12 +157,14 @@ try {
 
     await step(`${colorScheme}: the calendar list tells a shown calendar from a hidden one`, async () => {
       await page.locator('[data-slot="toolbar-tabs"]').getByRole('button', { name: /Calendar/ }).click();
-      const row = page.getByRole('complementary', { name: 'Calendars' }).getByRole('checkbox').first();
+      await page.getByRole('button', { name: 'Calendars', exact: true }).click();
+      const row = page.getByRole('dialog', { name: 'Calendars' }).getByRole('checkbox').first();
       await expect(row).toBeChecked();
-      await row.click();
+      await row.press('Space');
       await expect(row).not.toBeChecked();
-      await row.click();
+      await row.press('Space');
       await expect(row).toBeChecked();
+      await page.keyboard.press('Escape');
       await page.locator('[data-slot="sidebar"]').getByRole('button', { name: /Inbox/ }).first().click();
       await page.locator('.mail-row').first().waitFor();
     });

@@ -4,9 +4,10 @@ import SidePanel from '../ui/SidePanel';
 import Button from '../ui/Button';
 import Badge from '../ui/Badge';
 import { FieldGroup, FieldRow, FormField } from '../ui/Field';
-import { Cluster, Column, Heading, Text, ToggleGroup, ToggleGroupItem } from '../ui/Layout';
+import { Cluster, Column, Heading, Separator, Text } from '../ui/Layout';
 import Note from '../ui/Note';
 import Popover from '../ui/Popover';
+import { Toolbar, ToolbarButton, ToolbarSpacer, ToolbarTitle } from '../ui/Toolbar';
 import { ScheduleEventItem, ScheduleSpanBar, ScheduleTimeBlock } from '../ui/Schedule';
 import Select from '../ui/Select';
 import Checkbox from '../ui/Checkbox';
@@ -952,10 +953,9 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
     <Popover
       label={calendarsLabel}
       trigger={
-        <Button variant="secondary">
-          <Icon name="calendar" size={16} />
+        <ToolbarButton label={calendarsLabel} icon={<Icon name="calendar" size={16} />} keepWord>
           {calendarsLabel}
-        </Button>
+        </ToolbarButton>
       }
     >
       <Column gap="md">
@@ -1048,6 +1048,13 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
         {looseErrors.length > 0 && (
           <Note tone="error" title={tr('Impossibile caricare i calendari.', 'Couldn’t load calendars.')} items={looseErrors.map((error) => errorText(error.message))} />
         )}
+        <Separator />
+        <Text variant="caption">
+          {regionalTimeZone()}
+          {hasGoogle && s.syncedAt
+            ? ` · ${tr('aggiornato alle', 'updated at')} ${formatDateTime(s.syncedAt, { hour: '2-digit', minute: '2-digit' })}`
+            : null}
+        </Text>
       </Column>
     </Popover>
   );
@@ -1058,61 +1065,53 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
       <h1 id="calendar-page-title" className="sr-only">
         {folderLabel('Calendar')}
       </h1>
-      <Column fill gap="md">
-        <Cluster justify="between" gap="md" role="group" aria-label={tr('Controlli del calendario', 'Calendar controls')}>
-          <Cluster gap="xs">
-            <Button variant="secondary" onClick={() => (s.offset = 0)}>
+      <Column fill gap="sm">
+        <header>
+          <Toolbar aria-label={tr('Controlli del calendario', 'Calendar controls')}>
+            <ToolbarButton label={tr('Oggi', 'Today')} onClick={() => (s.offset = 0)}>
               {tr('Oggi', 'Today')}
-            </Button>
-            <Button variant="icon" aria-label={stepLabel(false)} tip={stepLabel(false)} onClick={() => s.offset--}>
-              <span className="rotate">
-                <Icon name="chevron" size={18} />
-              </span>
-            </Button>
-            <Button variant="icon" aria-label={stepLabel(true)} tip={stepLabel(true)} onClick={() => s.offset++}>
-              <Icon name="chevron" size={18} />
-            </Button>
-            <Heading size="card" level={2} aria-live="polite">
-              {weekTitle.charAt(0).toLocaleUpperCase(dateLocale) + weekTitle.slice(1)}
-            </Heading>
-          </Cluster>
-          <Cluster>
-            <ToggleGroup
+            </ToolbarButton>
+            <ToolbarButton
+              label={stepLabel(false)}
+              icon={
+                <span className="rotate">
+                  <Icon name="chevron" size={18} />
+                </span>
+              }
+              onClick={() => s.offset--}
+            />
+            <ToolbarButton label={stepLabel(true)} icon={<Icon name="chevron" size={18} />} onClick={() => s.offset++} />
+            <ToolbarTitle>
+              <span aria-live="polite">{weekTitle.charAt(0).toLocaleUpperCase(dateLocale) + weekTitle.slice(1)}</span>
+            </ToolbarTitle>
+            <ToolbarSpacer />
+            <Select
               value={s.view}
-              onValueChange={setView}
+              onChange={(value) => setView(value as View)}
               aria-label={tr('Vista del calendario', 'Calendar view')}
-            >
-              {VIEWS.map(([id, it, en]) => (
-                <ToggleGroupItem key={id} value={id}>
-                  {tr(it, en)}
-                </ToggleGroupItem>
-              ))}
-            </ToggleGroup>
+              items={VIEWS.map(([value, it, en]) => ({ value, label: tr(it, en) }))}
+            />
             {calendarPicker}
-            <Text variant="caption">
-              {regionalTimeZone()}
-              {hasGoogle && s.syncedAt
-                ? ` · ${tr('aggiornato alle', 'updated at')} ${formatDateTime(s.syncedAt, { hour: '2-digit', minute: '2-digit' })}`
-                : null}
-            </Text>
             {hasGoogle && (
-              <Button
-                variant="icon"
+              <ToolbarButton
+                label={tr('Sincronizza i calendari visibili', 'Sync visible calendars')}
                 className={s.syncing ? 'spinning' : undefined}
                 disabled={s.syncing}
-                aria-label={tr('Sincronizza i calendari visibili', 'Sync visible calendars')}
-                title={tr('Sincronizza con Google', 'Sync with Google')}
+                icon={<Icon name="refresh" size={17} />}
                 onClick={() => void sync()}
-              >
-                <Icon name="refresh" size={17} />
-              </Button>
+              />
             )}
-            <Button variant="primary" ref={newEventButton} onClick={newEvent}>
-              <Icon name="plus" size={17} />
+            <ToolbarButton
+              variant="default"
+              label={tr('Nuovo evento', 'New event')}
+              icon={<Icon name="plus" size={17} />}
+              ref={newEventButton}
+              onClick={newEvent}
+            >
               {tr('Nuovo evento', 'New event')}
-            </Button>
-          </Cluster>
-        </Cluster>
+            </ToolbarButton>
+          </Toolbar>
+        </header>
 
         {s.view === 'month' ? (
           <div className="week-grid month-grid">

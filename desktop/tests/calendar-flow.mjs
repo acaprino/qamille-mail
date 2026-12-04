@@ -130,7 +130,7 @@ try {
   await sheet.getByLabel('Start time').fill('16:00');
   await expect(sheet.getByLabel('End time')).toHaveValue('17:30');
   await sheet.getByLabel('End time').fill('15:00');
-  await expect(sheet.getByRole('alert')).toHaveText('End must be after start');
+  await expect(sheet.getByRole('alert')).toContainText('End must be after start');
   await expect(sheet.getByRole('button', { name: 'Save' })).toBeDisabled();
   await sheet.getByLabel('End time').fill('17:00');
   console.log('PASS changing the start keeps the duration and invalid ranges are named');
@@ -252,12 +252,16 @@ try {
   console.log('PASS the current time line sits on the current hour');
 
   // Day, week and month views; the choice survives a reload.
-  const views = page.getByRole('group', { name: 'Calendar view' });
-  await views.getByRole('button', { name: 'Day', exact: true }).click();
+  const views = page.getByRole('combobox', { name: 'Calendar view' });
+  const chooseView = async (name) => {
+    await views.click();
+    await page.getByRole('option', { name, exact: true }).click();
+  };
+  await chooseView('Day');
   await expect(page.locator('.calendar-day')).toHaveCount(1);
   await expect(page.locator('.now-line')).toHaveCount(1);
   await expect(page.getByRole('button', { name: 'Next day' })).toBeVisible();
-  await views.getByRole('button', { name: 'Month', exact: true }).click();
+  await chooseView('Month');
   await expect(page.locator('.month-cell')).toHaveCount(42);
   // Three calendars each return Standup and Offsite; the cell shows what fits and counts the rest.
   await expect(page.locator('.month-cell.today')).toContainText('Offsite');
@@ -265,12 +269,12 @@ try {
   await page.locator('.month-cell.today .month-more').click();
   await expect(page.locator('.calendar-day')).toHaveCount(1);
   await expect(page.locator('.calendar-event').first()).toContainText('Standup');
-  await views.getByRole('button', { name: 'Week', exact: true }).click();
+  await chooseView('Week');
   await expect(page.locator('.calendar-day')).toHaveCount(7);
-  await views.getByRole('button', { name: 'Month', exact: true }).click();
+  await chooseView('Month');
   await page.reload();
   await expect(page.locator('.month-cell')).toHaveCount(42);
-  await views.getByRole('button', { name: 'Week', exact: true }).click();
+  await chooseView('Week');
   await expect(page.locator('.calendar-day')).toHaveCount(7);
   console.log('PASS day, week and month views switch and are remembered');
 

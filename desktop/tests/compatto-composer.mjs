@@ -235,13 +235,14 @@ try {
   };
   const to = () => panel.getByRole('combobox', { name: 'To', exact: true });
 
-  await step('The window has --radius-xl, a --color-line border and the --elevation-lg shadow', async () => {
+  await step('The editor is a Sigrid panel in the workspace above the draft tabs', async () => {
     await open();
-    assert.equal(await css(panel, 'border-top-left-radius'), await resolved(page, 'border-top-left-radius', '--radius-xl'));
-    assert.equal(await css(panel, 'border-bottom-left-radius'), await resolved(page, 'border-bottom-left-radius', '--radius-xl'));
-    assert.equal(await css(panel, 'border-top-color'), await resolved(page, 'border-top-color', '--color-line'));
-    assert.equal(await css(panel, 'border-top-width'), '1px');
-    assert.equal(await css(panel, 'box-shadow'), await resolved(page, 'box-shadow', '--elevation-lg'));
+    await expect(panel.locator('[data-slot="panel"]')).toBeVisible();
+    const editor = await box(panel);
+    const dock = await box(page.locator('.composer-dock'));
+    assert.ok(Math.abs(editor.y + editor.height - dock.y) < 1);
+    assert.equal(editor.x, dock.x);
+    assert.equal(await css(panel, 'box-shadow'), 'none');
   });
 
   await step('The controls are 32px high', async () => {

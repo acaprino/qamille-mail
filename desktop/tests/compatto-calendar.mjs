@@ -115,14 +115,22 @@ try {
     await page.setViewportSize({ width: 1180, height: 820 });
   });
 
-  await step('toolbar controls are 32px high; the view switch is one 32px segment row', async () => {
+  await step('calendar navigation, view and actions share one Sigrid toolbar', async () => {
     for (const name of ['Today', 'New event']) assert.equal(await heightOf(page.getByRole('button', { name, exact: true })), 32, name);
     for (const name of ['Previous week', 'Next week']) {
       const found = page.getByRole('button', { name });
       assert.equal(await heightOf(found), 32, name);
       assert.equal(await widthOf(found), 32, name);
     }
-    await expect(page.getByRole('group', { name: 'Calendar view' })).toBeVisible();
+    const toolbar = page.getByRole('toolbar', { name: 'Calendar controls' });
+    const view = toolbar.getByRole('combobox', { name: 'Calendar view' });
+    await expect(view).toBeVisible();
+    await page.setViewportSize({ width: 1000, height: 640 });
+    const [pickerBox, viewBox, todayBox] = await Promise.all([
+      picker.boundingBox(), view.boundingBox(), toolbar.getByRole('button', { name: 'Today' }).boundingBox(),
+    ]);
+    assert.ok(Math.abs(pickerBox.y - todayBox.y) < 1 && Math.abs(viewBox.y - todayBox.y) < 1);
+    await page.setViewportSize({ width: 1180, height: 820 });
   });
 
   await step('Calendar identity colours are given to Sigrid in the filter and in the schedule', async () => {
@@ -131,7 +139,7 @@ try {
     await page.keyboard.press('Escape');
     const event = page.locator('.calendar-event').first();
     await expect(event.getByRole('button')).toBeVisible();
-    await expect(event.locator('[data-own-color]').first()).toBeVisible();
+    await expect(event.locator('[data-slot="dot"]:is([data-mark-hue], [style*="--mark-dot"])')).toBeVisible();
   });
 
   await page.getByRole('button', { name: 'New event', exact: true }).click();
@@ -222,10 +230,12 @@ try {
   });
 
   await step('month and week grids keep their structure', async () => {
-    const views = page.getByRole('group', { name: 'Calendar view' });
-    await views.getByRole('button', { name: 'Month', exact: true }).click();
+    const views = page.getByRole('combobox', { name: 'Calendar view' });
+    await views.click();
+    await page.getByRole('option', { name: 'Month', exact: true }).click();
     await expect(page.locator('.month-cell')).toHaveCount(42);
-    await views.getByRole('button', { name: 'Week', exact: true }).click();
+    await views.click();
+    await page.getByRole('option', { name: 'Week', exact: true }).click();
     await expect(page.locator('.calendar-day')).toHaveCount(7);
   });
 

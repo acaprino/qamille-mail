@@ -43,12 +43,11 @@ const activate = async (title) => {
 };
 async function expectAttached(title) {
   await expect(tab(title)).toHaveAttribute('aria-controls', await panel.getAttribute('id'));
-  await expect.poll(async () => {
-    const [editor, anchor] = await Promise.all([panel.boundingBox(), tab(title).boundingBox()]);
-    return Math.abs(editor.y + editor.height - anchor.y);
-  }).toBeLessThan(1);
-  const [editor, anchor] = await Promise.all([panel.boundingBox(), tab(title).boundingBox()]);
-  assert.ok(anchor.x + anchor.width / 2 >= editor.x && anchor.x + anchor.width / 2 <= editor.x + editor.width);
+  await expect(panel.getByRole('heading', { name: title, exact: true })).toBeVisible();
+  const [editor, strip] = await Promise.all([panel.boundingBox(), page.locator('.composer-dock').boundingBox()]);
+  assert.ok(Math.abs(editor.y + editor.height - strip.y) < 1, 'editor and draft strip share an edge');
+  assert.equal(editor.x, strip.x);
+  assert.equal(editor.width, strip.width);
 }
 async function create(title, text) {
   const previousPanel = (await panel.count()) ? await panel.getAttribute('id') : null;
@@ -239,7 +238,6 @@ try {
     if (!native) await page.setViewportSize({ width: 1000, height: 640 });
     for (let i = 1; i <= 4; i++) await create(`Extra draft ${i}`, `Independent message ${i}.`);
     await expectAttached('Extra draft 4');
-    const lastBounds = await panel.boundingBox();
     await panel.getByRole('button', { name: 'Minimize draft' }).click();
     await tab('Extra draft 4').press('Home');
     const firstTitle = await tabs.getByRole('tab').first().getAttribute('aria-label');
@@ -255,7 +253,6 @@ try {
         bounds.x + bounds.width <= viewport.width &&
         bounds.y + bounds.height < viewport.height,
     );
-    assert.ok(bounds.x < lastBounds.x, 'the panel moves from the last visible tab to the first');
     await page.screenshot({ path: '../checks/composer-tabs-small.png' });
     for (let i = 1; i <= 4; i++)
       await page

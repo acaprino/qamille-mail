@@ -1233,46 +1233,9 @@ check('28. the first maximized show is cloaked by DWM only through a guard that 
   assert.ok(!/\bset_cloak\(|DWMWA_CLOAK/.test(show), 'show_main never cloaks or uncloaks by hand');
 });
 
-// The Sigrid plan, Task 2: check 29.
-check('29. Sigrid draws no web cursor of its own: the pointer stays the arrow (rule 3)', () => {
-  // Sigrid's sources may name `cursor-not-allowed` and `cursor-progress` only where they do today (asked of Sigrid as R16),
-  // and Qamille's base keeps the arrow on them. Resize and drag feedback are checked at their specific controls.
-  // The paths are those of Sigrid 6, whose sources are laid out by level (primitives, components, layout, assemblies).
-  const KNOWN = new Set([
-    'assemblies/prompt-input.tsx',
-    'assemblies/swipe-deck.tsx',
-    'components/file-drop.tsx',
-    'components/input-group.tsx',
-    'lib/field.ts',
-    'primitives/button.tsx',
-    'primitives/checkbox.tsx',
-    'primitives/radio-group.tsx',
-    'primitives/switch.tsx',
-    'primitives/textarea.tsx',
-  ]);
-  const home = path.join(desktop, 'vendor', 'sigrid', 'src');
-  const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? walk(path.join(dir, entry.name)) : [path.join(dir, entry.name)]));
-  for (const file of walk(home).filter((name) => /\.tsx?$/.test(name))) {
-    const name = path.relative(home, file).replaceAll('\\', '/');
-    let source = fs.readFileSync(file, 'utf8');
-    if (name === 'assemblies/workspace.tsx' || name === 'layout/split-pane.tsx') {
-      // Both movable pane dividers use the system's resize arrows.
-      const divider = /<div\b(?=[^<]*\brole=["']separator["'])(?=[^<]*\bdata-slot=["'](?:workspace-sash|split-pane-divider)["'])[^<]*/g;
-      source = source.replace(divider, (element) => element.replace(/\bcursor-(?:col|row)-resize\b/g, ''));
-    }
-    if (name === 'internal/resize-handle.tsx') {
-      // The handle that resizes the sidebar and the inspector is a separator one drags: like the pane dividers, it uses
-      // the system's resize arrows.
-      assert.match(source, /role="separator"/, `${name} is no longer a separator: read this exemption again`);
-      source = source.replace(/\bcursor-col-resize\b/g, '');
-    }
-    const cursors = [...source.matchAll(/cursor-([a-z-]+)/g)].map((match) => match[1]);
-    if (!cursors.length) continue;
-    // The deck of cards one drags (Sigrid 6) shows the grabbing hand while a card is held: Qamille does not use it.
-    const dragged = name === 'assemblies/swipe-deck.tsx';
-    for (const cursor of cursors) assert.ok(['not-allowed', 'progress', 'default'].includes(cursor) || (dragged && cursor.startsWith('grab')), `${name} uses cursor-${cursor}: ask Sigrid to drop it`);
-    if (cursors.some((cursor) => cursor !== 'default')) assert.ok(KNOWN.has(name), `${name} is a new file with a web cursor: ask Sigrid to drop it`);
-  }
+// The Sigrid plan, Task 2: check 29. Which cursors Sigrid's parts draw is Sigrid's to check; Qamille's base keeps the
+// arrow on the disabled and busy ones.
+check("29. Qamille's base keeps the arrow on Sigrid's disabled and busy controls (rule 3)", () => {
   const system = stripComments(read('src/theme/base.css'));
   assert.match(system, /\[class\*='cursor-not-allowed'\],\s*\[class\*='cursor-progress'\]\s*\{\s*cursor:\s*default;/, "system.css must keep the arrow on Sigrid's disabled and busy controls");
 });

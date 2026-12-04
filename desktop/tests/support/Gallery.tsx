@@ -1,6 +1,6 @@
 // One section per primitive, chosen by `which` (see mount.mjs). Test code, so it lives under
 // tests/ and not in the ds module. A task that adds a primitive appends its section here.
-import { lazy, Suspense, useState } from 'react';
+import { useState } from 'react';
 import Button from '../../src/ui/Button';
 import Icon from '../../src/ui/Icon';
 import SelectSection from './gallery/Select';
@@ -48,9 +48,6 @@ import WordsGallery from './gallery/WordsGallery';
 // Task 17: nav list
 
 // Task 19: icons
-
-// P2 of the Sigrid plan, loaded only by its own section: the other sections do not load the synced Sigrid.
-const SigridCoexistence = lazy(() => import('./gallery/SigridCoexistence'));
 
 export type GalleryProps = { which: string; props?: Record<string, any> };
 
@@ -120,13 +117,6 @@ export default function Gallery({ which, props = {} }: GalleryProps) {
       return <MenuSection />;
     case 'recipients':
       return <RecipientsGallery props={props} />;
-    // P2 of the Sigrid plan: Sigrid's own fields inside Sigrid's own surfaces (tests/sigrid-coexistence.mjs).
-    case 'sigrid-coexistence':
-      return (
-        <Suspense fallback={null}>
-          <SigridCoexistence props={props} />
-        </Suspense>
-      );
 
     // The Sigrid plan's insertion points for the cases (see above, under the imports).
 

@@ -2,7 +2,7 @@
 // the interface. Sigrid ships English placeholders and asks the app for the rest (`WordsProvider`).
 //
 // Each language is a complete `Words` literal, never a partial override or a spread of Sigrid's words: a key that a
-// Sigrid release adds then fails `tsc` here, and tests/sigrid-words.mjs, until it is written in both languages.
+// Sigrid release adds then fails `tsc` here until it is written in both languages (tests/sigrid-words.mjs checks the words).
 // The `import type` leaves no trace at run time, so this module loads under plain Node (the test) and never pulls
 // Sigrid's bundle in by itself. Never call `tr()` inside: it reads the language when it is called, and the two
 // objects are constants, one per language, so `WordsProvider` always gets the same object for a language.

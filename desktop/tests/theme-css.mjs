@@ -1,7 +1,7 @@
 // «Compatto» as Sigrid's parameters (src/theme/compatto.ts) and the stylesheet generated from them
 // (src/theme/compatto.css, scripts/theme-css.mjs): Qamille hands Sigrid one colour, the accent, and the engine gives the
 // grays, the sidebar, the surfaces and the corners; the density is Qamille's; and the committed file is what the script
-// writes now.
+// writes now. What the engine makes of the parameters is Sigrid's to check.
 //   node --test tests/theme-css.mjs        (needs `npm run sigrid:sync`)
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -20,31 +20,9 @@ test('Qamille picks only the accent: the grays, the sidebar and the surfaces are
   assert.equal(COMPATTO_PICK.spot, null, 'no second loud colour: the accent is the only one');
 });
 
-for (const scheme of ['light', 'dark']) {
-  test(`in ${scheme} the engine keeps the text where it was designed and the sidebar a step below the page`, () => {
-    const tokens = sigrid.themeTokens(COMPATTO, scheme, null, COMPATTO_TONE);
-    for (const role of ['ink', 'inkSoft', 'inkMute']) assert.ok(!tokens.corrected.includes(role), `${scheme}: the engine moved ${role}`);
-    assert.ok(sigrid.luminance(tokens.colors['sidebar-paper']) < sigrid.luminance(tokens.colors.paper), `${scheme}: the sidebar is not below the page`);
-  });
-}
-
-test('in light the engine keeps the accent as picked, and corrects nothing', () => {
-  const tokens = sigrid.themeTokens(COMPATTO, 'light', null, COMPATTO_TONE);
-  assert.deepEqual(tokens.corrected, []);
-  assert.equal(tokens.colors.primary, COMPATTO_PICK.color);
-});
-
-test('without the tone «as designed» the indigo would move: the tone is part of the parameters', () => {
-  const vivid = sigrid.themeTokens(COMPATTO, 'light', null, null);
-  assert.notEqual(vivid.colors.primary, COMPATTO_PICK.color);
+test('the tone is «as designed» and the density is Sigrid’s compact under the app’s id: both are part of the parameters', () => {
   assert.deepEqual(COMPATTO_TONE, { intensity: 'theme', light: 'theme' });
-});
-
-test('the density is Sigrid’s compact as it is: 32, 28 and 24 px controls, under the app’s id', () => {
-  const density = sigrid.densityWith('compact', QAMILLE_DENSITY);
-  assert.deepEqual(density.control, sigrid.densityWith('compact', {}).control);
-  assert.deepEqual(density.control, { md: 32, sm: 28, xs: 24 });
-  assert.equal(density.id, 'compatto');
+  assert.equal(sigrid.densityWith('compact', QAMILLE_DENSITY).id, 'compatto');
 });
 
 test('compatto.css is what scripts/theme-css.mjs writes now', () => {

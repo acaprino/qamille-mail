@@ -18,7 +18,7 @@
   versione successiva in ogni file che `.github/release.json` elenca (l'app, `server/`, `compute/`, `app/` e le loro
   voci nei `Cargo.lock`: una sola versione), e `CHANGELOG.md` riceve la sezione `## <versione>`: che cosa cambia per
   chi usa l'app. La pull request ha un testo. Il controllo «version and changelog» la rifiuta senza; si unisce quando
-  quel controllo e i controlli di `ci.yml` sono verdi.
+  quel controllo e Verify (`.github/workflows/verify.yml`, che esegue i controlli di `.github/verify.json`) sono verdi.
 - Il merge costruisce il programma con il profilo release di `Cargo.toml` e pubblica il tag `v<versione>` e la sua
   GitHub Release, con la sezione di `CHANGELOG.md` come note; dopo, `docker-image.yml` pubblica l'immagine del server
   `ghcr.io/acaprino/qamille-server:<versione>` e `latest` e la nomina nelle note. In `main` non si committa nulla. Una

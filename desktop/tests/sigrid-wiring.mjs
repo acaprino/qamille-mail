@@ -106,20 +106,25 @@ function jobSteps(workflow, job) {
   return steps;
 }
 
-test('CI syncs Sigrid before the type check and checks the only-Sigrid rule', () => {
-  const steps = jobSteps(read(path.join(repo, '.github', 'workflows', 'ci.yml')), 'desktop');
-  const at = (command) => {
-    const index = steps.findIndex((step) => new RegExp(`^run: ${command.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'm').test(step));
-    assert.ok(index >= 0, `the desktop job does not run ${command}`);
-    return index;
+test('Verify syncs Sigrid before the type check, the browser tests and the only-Sigrid rule', () => {
+  // .github/verify.json: the jobs of Verify, each its prepare commands and then its checks, run from the repository's root.
+  const { jobs } = readJson(path.join(repo, '.github', 'verify.json'));
+  const inDesktop = (command) => `cd desktop && ${command}`;
+  const jobOf = (command) => {
+    const found = Object.values(jobs).find((job) => (job.checks ?? []).includes(inDesktop(command)));
+    assert.ok(found, `no job of verify.json runs ${inDesktop(command)}`);
+    return [...(found.prepare ?? []), ...found.checks];
   };
-  const order = ['npm ci', 'npm run artcraft:sync', 'npm run sigrid:sync', 'npm run check', 'node --test tests/only-sigrid.mjs'].map(at);
-  assert.deepEqual([...order].sort((a, b) => a - b), order, 'npm ci, artcraft:sync, sigrid:sync, check, only-sigrid: in this order');
-  const browser = steps.findIndex((step) => /^\s*npm run test:browser\b/m.test(step));
-  assert.ok(browser >= 0, 'the desktop job does not run the browser tests');
-  assert.ok(order[2] < at('npm run test:ui') && order[2] < browser, 'Sigrid is synced before every check that builds or serves the app');
+  const typeCheck = jobOf('npm run check');
+  const order = ['npm ci', 'npm run artcraft:sync', 'npm run sigrid:sync', 'npm run check', 'node --test tests/only-sigrid.mjs'].map((command) => typeCheck.indexOf(inDesktop(command)));
+  assert.ok(order.every((index) => index >= 0) && [...order].sort((a, b) => a - b).join() === order.join(), 'npm ci, artcraft:sync, sigrid:sync, check, only-sigrid: in this order');
+  for (const command of ['npm run test:ui', 'npm run test:browser']) {
+    const steps = jobOf(command);
+    const synced = steps.indexOf(inDesktop('npm run sigrid:sync'));
+    assert.ok(synced >= 0 && synced < steps.indexOf(inDesktop(command)), `Sigrid is synced before ${command}`);
+  }
   // GitHub's API answers an anonymous runner with a low rate limit: the job's token lifts it.
-  assert.match(steps[order[2]], /^env:\n {2}GH_TOKEN: \$\{\{ github\.token \}\}$/m, 'the sigrid:sync step needs GH_TOKEN');
+  assert.match(read(path.join(repo, '.github', 'workflows', 'verify.yml')), /^ {6}GH_TOKEN: \$\{\{ github\.token \}\}$/m, 'Verify gives its jobs GH_TOKEN');
 });
 
 test('the release build goes through npm run build, so it syncs Sigrid or stops', () => {

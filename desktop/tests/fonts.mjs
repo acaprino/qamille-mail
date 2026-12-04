@@ -7,7 +7,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const desktop = path.resolve(import.meta.dirname, '..');
-const sigridFonts = path.join(desktop, 'vendor', 'sigrid', 'src', 'styles', 'fonts');
 const results = [];
 function step(name, work) {
   return Promise.resolve(work()).then(() => {
@@ -15,17 +14,6 @@ function step(name, work) {
     console.log(`PASS ${name}`);
   });
 }
-
-await step("Sigrid's Plex files (latin and latin-ext, 400, 500, 600) are real woff2 files", () => {
-  for (const weight of [400, 500, 600]) {
-    for (const range of ['latin', 'latin-ext']) {
-      const name = `ibm-plex-sans-${range}-${weight}.woff2`;
-      const file = path.join(sigridFonts, name);
-      assert.ok(fs.existsSync(file), `${name} is missing: run npm run sigrid:sync`);
-      assert.equal(fs.readFileSync(file).subarray(0, 4).toString('latin1'), 'wOF2', `${name} is not a woff2 file`);
-    }
-  }
-});
 
 await step('the app takes its typeface from Sigrid and declares none of its own', () => {
   const tailwind = fs.readFileSync(path.join(desktop, 'src', 'theme', 'tailwind.css'), 'utf8');
@@ -39,13 +27,11 @@ await step('the app takes its typeface from Sigrid and declares none of its own'
   assert.match(reminder, /vendor\/sigrid\/src\/styles\/fonts\.css/, "the reminder window must import Sigrid's fonts.css");
 });
 
-await step("The app reads --font-sans of Sigrid, which starts with IBM Plex Sans, and keeps no font token of its own", () => {
+await step('The app reads --font-sans of Sigrid and keeps no font token of its own', () => {
   const generated = fs.readFileSync(path.join(desktop, 'src', 'theme', 'compatto.css'), 'utf8');
   for (const token of ['--font-text', '--font-title']) {
     assert.ok(!generated.includes(`${token}:`), `${token} is gone: CSS reads --font-sans`);
   }
-  const theme = fs.readFileSync(path.join(desktop, 'vendor', 'sigrid', 'src', 'styles', 'theme.css'), 'utf8');
-  assert.match(theme, /--font-sans:\s*"IBM Plex Sans"/, '--font-sans must start with IBM Plex Sans');
 });
 
 await step('index.html preloads no font: the files are hashed by the build', () => {

@@ -252,10 +252,10 @@ try {
   console.log('PASS the current time line sits on the current hour');
 
   // Day, week and month views; the choice survives a reload.
-  const views = page.getByRole('combobox', { name: 'Calendar view' });
+  // The three views are in sight, as a group of switches.
+  const views = page.getByRole('group', { name: 'Calendar view' }).or(page.getByRole('radiogroup', { name: 'Calendar view' }));
   const chooseView = async (name) => {
-    await views.click();
-    await page.getByRole('option', { name, exact: true }).click();
+    await views.getByText(name, { exact: true }).click();
   };
   await chooseView('Day');
   await expect(page.locator('.calendar-day')).toHaveCount(1);

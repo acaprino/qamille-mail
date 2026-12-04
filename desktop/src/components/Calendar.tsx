@@ -4,7 +4,7 @@ import SidePanel from '../ui/SidePanel';
 import Button from '../ui/Button';
 import Badge from '../ui/Badge';
 import { FieldGroup, FieldRow, FormField } from '../ui/Field';
-import { Cluster, Column, Heading, Separator, Text } from '../ui/Layout';
+import { Cluster, Column, Heading, Separator, Text, ToggleGroup, ToggleGroupItem } from '../ui/Layout';
 import Note from '../ui/Note';
 import Popover from '../ui/Popover';
 import { Toolbar, ToolbarButton, ToolbarSpacer, ToolbarTitle } from '../ui/Toolbar';
@@ -1088,12 +1088,18 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
               <span aria-live="polite">{weekTitle.charAt(0).toLocaleUpperCase(dateLocale) + weekTitle.slice(1)}</span>
             </ToolbarTitle>
             <ToolbarSpacer />
-            <Select
+            {/* Three views of the same days: all in sight, never a closed menu. */}
+            <ToggleGroup
               value={s.view}
-              onChange={(value) => setView(value as View)}
+              onValueChange={(value) => value && setView(value as View)}
               aria-label={tr('Vista del calendario', 'Calendar view')}
-              items={VIEWS.map(([value, it, en]) => ({ value, label: tr(it, en) }))}
-            />
+            >
+              {VIEWS.map(([value, it, en]) => (
+                <ToggleGroupItem key={value} value={value}>
+                  {tr(it, en)}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
             {calendarPicker}
             {hasGoogle && (
               <ToolbarButton

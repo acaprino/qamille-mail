@@ -38,12 +38,12 @@
   - `windows`: solo `cargo clippy` dell'app desktop (`desktop/src-tauri`) e di `app/` con `native-ui`, il codice che su
     Linux non si controlla. Niente test, build o installer.
 - I controlli pesanti non girano su develop. Stanno nella release (`.github/release.json`, sul runner `windows-2022`
-  della release, dove l'automazione di WebView2 funziona): prima della build i test nel browser (`npm run test:browser
-  -- --group mail`, `compose`, `settings`); dopo la build i test di `desktop/src-tauri`, tutti i test di `app/`
+  della release, dove l'automazione di WebView2 funziona): dopo la build i test di `desktop/src-tauri`, tutti i test di `app/`
   (quelli unitari presuppongono Windows: DPAPI) e `npm run test:startup:native` sul `Qamille.exe` che si pubblica. Se uno fallisce non
   si pubblica nulla.
 - Un controllo nuovo entra in Verify solo se è veloce ed economico su Linux; un test end-to-end, nativo o che
-  costruisce l'app va nella release, o non entra.
+  costruisce l'app va nella release, o non entra. I test nel browser (`npm run test:browser`) non girano né in Verify
+  né nella release (il proprietario, 2026-12-04): si lanciano a mano.
 
 ## Motori ArtCraft
 

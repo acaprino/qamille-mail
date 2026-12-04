@@ -27,10 +27,7 @@
     "cargo fetch --manifest-path desktop/src-tauri/Cargo.toml",
     "cd desktop && npm ci",
     "cd desktop && npm run artcraft:sync",
-    "cd desktop && npm run sigrid:sync",
-    "cd desktop && npm run test:browser -- --group mail",
-    "cd desktop && npm run test:browser -- --group compose",
-    "cd desktop && npm run test:browser -- --group settings"
+    "cd desktop && npm run sigrid:sync"
   ],
   "build": [
     "build-release.bat --no-install",

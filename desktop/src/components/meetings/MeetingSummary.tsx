@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from 'react';
 import Button from '../../ui/Button';
 import Checkbox from '../../ui/Checkbox';
 import Icon from '../../ui/Icon';
+import Note from '../../ui/Note';
 import { backendText, tr } from '../../lib/i18n';
 import type { MeetingAction, MeetingDetail, MeetingJob } from '../../lib/meetings';
 import type { SummaryView } from '../../lib/meetings-view';
@@ -153,10 +154,7 @@ export default function MeetingSummary({
   if (view.kind === 'failed')
     return (
       <div className="problem meeting-summary">
-        <div className="notice danger" role="alert">
-          <Icon name="alert" size={16} />
-          <span>{failure}</span>
-        </div>
+        <Note tone="error" title={failure} />
         <Button variant="secondary" aria-busy={ariaBusy} onClick={() => onretry(view.jobId)}>
           <Icon name="refresh" size={15} />
           {tr('Riprova', 'Try again')}

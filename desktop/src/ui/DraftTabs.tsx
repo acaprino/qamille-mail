@@ -41,15 +41,21 @@ export default function DraftTabs({ value, items, 'aria-label': ariaLabel, ids, 
                 itemClassName={item.className}
                 end={after(item)}
                 {...own}
-                // Another tab is picked through the value (a click, Enter or Space); the chosen one is picked here.
-                onClick={(event) => {
+                onClick={onClick}
+                onKeyDown={onKeyDown}
+                // Reselecting toggles the popup. Intercept it before Ark also handles the click as a selection.
+                onClickCapture={(event) => {
+                  if (!chosen) return;
+                  event.preventDefault();
+                  event.stopPropagation();
                   onClick?.(event);
-                  if (chosen) onPick?.(item.value);
+                  onPick?.(item.value);
                 }}
-                onKeyDown={(event) => {
-                  onKeyDown?.(event);
+                onKeyDownCapture={(event) => {
                   if (chosen && (event.key === 'Enter' || event.key === ' ') && !imeComposing(event.nativeEvent)) {
                     event.preventDefault();
+                    event.stopPropagation();
+                    onKeyDown?.(event);
                     onPick?.(item.value);
                   }
                 }}

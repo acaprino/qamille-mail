@@ -18,7 +18,7 @@
   & .detail-body {
     flex: 1;
     min-height: 0;
-    padding: 20px 28px 28px;
+    padding: 24px 28px 28px;
     overflow-y: auto;
   }
 }

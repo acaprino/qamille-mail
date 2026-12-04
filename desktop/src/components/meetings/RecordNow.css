@@ -2,7 +2,7 @@
    drawn in a portal, so its rules hang on its own class, not on the page. */
 .record-popover {
   width: 300px;
-  padding: 14px;
+  padding: 12px;
 
   & .record-form {
     display: grid;
@@ -14,7 +14,7 @@
   & .record-sources {
     display: flex;
     align-items: flex-start;
-    gap: 6px;
+    gap: 8px;
     margin: 0;
     font-size: var(--text-xs);
     line-height: 1.4;

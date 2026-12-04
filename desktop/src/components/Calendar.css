@@ -6,7 +6,7 @@ section.calendar-page {
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
-  padding: 20px 24px;
+  padding: 16px 24px;
 }
 
 /* The class is on the button: only its icon turns, not the button with its hover square and ring. */
@@ -52,7 +52,7 @@ section.calendar-page .all-day-row > div {
   gap: 2px;
   min-width: 0;
   min-height: 28px;
-  padding: 3px 2px;
+  padding: 4px 2px;
   border-left: 1px solid var(--color-line);
 }
 section.calendar-page .day-slot {
@@ -74,7 +74,7 @@ section.calendar-page .slot-hint {
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 0 7px;
+  padding: 0 8px;
   border-radius: var(--radius-sm);
   background: var(--hover);
   color: var(--color-ink-mute);
@@ -132,7 +132,7 @@ section.calendar-page .month-cell {
   gap: 2px;
   min-width: 0;
   min-height: 0;
-  padding: 3px 3px 2px;
+  padding: 4px 4px 2px;
   overflow: hidden;
   border-left: 1px solid var(--color-line);
   border-top: 1px solid var(--color-paper-2);
@@ -179,7 +179,7 @@ section.calendar-page .month-cell.today .month-daynum {
 section.calendar-page .month-more {
   position: relative;
   align-self: flex-start;
-  padding: 0 6px;
+  padding: 0 4px;
   font-size: var(--text-2xs);
   color: var(--color-ink-mute);
 }
@@ -194,7 +194,7 @@ section.calendar-page .draft-event {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding: 3px 7px;
+  padding: 2px 8px;
   border-radius: var(--radius-sm);
   background: var(--color-primary);
   color: var(--color-primary-foreground);
@@ -204,7 +204,7 @@ section.calendar-page .draft-event {
 section.calendar-page .draft-event.compact {
   flex-direction: row;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   padding-block: 0;
 }
 section.calendar-page .compact strong {
@@ -239,7 +239,7 @@ section.calendar-page .event-sheet form {
   flex-direction: column;
 }
 section.calendar-page .sheet-body {
-  padding: 14px var(--panel-pad-x, 20px) 18px;
+  padding: 12px var(--panel-pad-x) 16px;
 }
 section.calendar-page fieldset {
   min-width: 0;
@@ -250,25 +250,8 @@ section.calendar-page fieldset {
 section.calendar-page .sheet-foot {
   display: grid;
   gap: 10px;
-  padding: 12px var(--panel-pad-x, 20px) 14px;
+  padding: 12px var(--panel-pad-x);
   border-top: 1px solid var(--color-line);
-}
-section.calendar-page .sheet-error {
-  display: flex;
-  align-items: flex-start;
-  gap: 7px;
-  margin: 0;
-  padding: 9px 11px;
-  border: 1px solid var(--danger-border);
-  border-radius: var(--radius-md);
-  background: var(--color-destructive-soft);
-  color: var(--color-destructive);
-  font-size: var(--text-xs);
-  line-height: 1.5;
-}
-section.calendar-page .sheet-error svg {
-  flex-shrink: 0;
-  margin-top: 2px;
 }
 section.calendar-page .scope {
   display: grid;

@@ -2,7 +2,7 @@
 .meeting-menu-dialog {
   & .menu-form {
     display: grid;
-    gap: 14px;
+    gap: 12px;
   }
   & .menu-form .field {
     margin-bottom: 0;

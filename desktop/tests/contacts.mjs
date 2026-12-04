@@ -60,12 +60,11 @@ try {
     await expect(row('Bea Verdi')).toHaveCount(1);
     await expect(row('Ada Lovelace')).toHaveCount(0);
     await page.getByRole('searchbox', { name: 'Search contacts' }).fill('');
-    await page.getByRole('combobox', { name: 'Filter by address book' }).click();
-    await page.getByRole('option', { name: 'Google · alex.home@example.org', exact: true }).click();
+    // The address books are rows of the sidebar while the contacts are in sight.
+    await page.locator('.contact-books').getByRole('button', { name: 'Google · alex.home@example.org', exact: true }).click();
     await expect(row('Mario Rossi')).toHaveCount(1);
     await expect(row('Bea Verdi')).toHaveCount(0);
-    await page.getByRole('combobox', { name: 'Filter by address book' }).click();
-    await page.getByRole('option', { name: 'All address books' }).click();
+    await page.locator('.contact-books').getByRole('button', { name: 'All address books', exact: true }).click();
   });
 
   await step('A new contact cannot be saved without choosing an address book', async () => {
@@ -223,7 +222,7 @@ try {
     await page.goto(base);
     await page.locator('.compose-main').waitFor();
     await page.getByRole('button', { name: /^Settings/ }).click();
-    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Contacts' }).click();
+    await page.locator('.settings-nav').getByRole('button', { name: 'Contacts', exact: true }).click();
     await expect(page.getByRole('heading', { level: 2, name: 'Contacts' })).toBeVisible();
     const order = page.getByRole('list', { name: 'Order of address books' });
     await expect(order.getByRole('listitem').first()).toContainText('Local');

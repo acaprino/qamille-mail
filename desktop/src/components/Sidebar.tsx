@@ -17,6 +17,7 @@ import { activityCenter, toggleActivityPanel } from '../lib/activity-center';
 import type { Activity } from '../lib/activity';
 import { folderLabel, tr } from '../lib/i18n';
 import { useStore } from '../lib/store';
+import { viewSidebar } from '../lib/view-sidebar';
 import type { Folder, UndoAction, Workspace } from '../lib/types';
 import ActivityCenter from './ActivityCenter';
 
@@ -71,6 +72,10 @@ export default function Sidebar({
   showAllActivity,
 }: SidebarProps) {
   const center = useStore(activityCenter);
+  const extra = useStore(viewSidebar);
+  // The folders and the labels are the mail's: a place that has rows of its own (the address books, the sections
+  // of the settings) shows those in their place.
+  const mail = extra.sections.length === 0;
   const historyInSidebar = useAppShell().sidebar === 'full' && !collapsed;
   const openHistory = historyInSidebar ? toggleActivityPanel : showAllActivity;
   const userName = workspace.settings.user_name || tr('Utente', 'User');
@@ -134,51 +139,82 @@ export default function Sidebar({
           {tr('Nuovo messaggio', 'New message')}
         </NavItem>
       </SidebarGroup>
-      <SidebarGroup label={tr('Cartelle', 'Folders')}>
-        {primary.map(([id, name]) => (
+      {mail && (
+        <>
+        <SidebarGroup label={tr('Cartelle', 'Folders')}>
+          {primary.map(([id, name]) => (
+            <NavItem
+              key={id}
+              active={view === id}
+              onClick={() => navigate(id)}
+              icon={icon(name)}
+              end={workspace.counts[id] ? <Count value={workspace.counts[id]} /> : undefined}
+            >
+              {folderLabel(id)}
+            </NavItem>
+          ))}
+        </SidebarGroup>
+        <SidebarGroup label={tr('Etichette', 'Labels')} collapsible defaultOpen={false}>
+          {workspace.labels.map((label, i) => (
+            <NavItem key={label} active={view === `label:${label}`} onClick={() => navigate(`label:${label}`)} icon={dot(`var(--label-${(i % 5) + 1})`)}>
+              {label}
+            </NavItem>
+          ))}
+        </SidebarGroup>
+        </>
+      )}
+      {!mail &&
+        extra.sections.map((section) => (
+          <SidebarGroup key={section.id} label={section.label} className={section.className}>
+            {section.entries.map((entry) => (
+              <NavItem
+                key={entry.id}
+                active={entry.active}
+                aria-pressed={entry.pressed}
+                icon={entry.dot ? dot(entry.dot) : entry.icon ? icon(entry.icon) : undefined}
+                description={entry.description}
+                end={
+                  entry.count ? (
+                    <Count value={entry.count} />
+                  ) : entry.pressed ? (
+                    <Icon name="check" size={14} />
+                  ) : undefined
+                }
+                onClick={entry.onSelect}
+              >
+                {entry.label}
+              </NavItem>
+            ))}
+          </SidebarGroup>
+        ))}
+      <div className="mt-auto">
+        {/* The app's own rows: what happened, and how Qamille is set up. They are the last of the sidebar in every
+            place, so they stay where they are when the rows above change with the view (R14). */}
+        <SidebarGroup>
+          {/* A count on the history means an error or a failed action the user has not seen yet. */}
           <NavItem
-            key={id}
-            active={view === id}
-            onClick={() => navigate(id)}
-            icon={icon(name)}
-            end={workspace.counts[id] ? <Count value={workspace.counts[id]} /> : undefined}
+            className="activity-toggle"
+            active={!historyInSidebar && view === 'Activity'}
+            icon={icon('history')}
+            onClick={openHistory}
+            aria-expanded={historyInSidebar ? center.open : undefined}
+            aria-controls={historyInSidebar ? 'activity-panel' : undefined}
+            aria-label={
+              center.unseen > 0
+                ? tr('Cronologia delle attività: ci sono errori da vedere', 'Activity history: there are errors to see')
+                : tr('Cronologia delle attività', 'Activity history')
+            }
+            end={center.unseen > 0 ? <Count value={center.unseen} /> : undefined}
           >
-            {folderLabel(id)}
+            {tr('Cronologia delle attività', 'Activity history')}
           </NavItem>
-        ))}
-      </SidebarGroup>
-      <SidebarGroup label={tr('Etichette', 'Labels')} collapsible defaultOpen={false}>
-        {workspace.labels.map((label, i) => (
-          <NavItem key={label} active={view === `label:${label}`} onClick={() => navigate(`label:${label}`)} icon={dot(`var(--label-${(i % 5) + 1})`)}>
-            {label}
+          <NavItem active={view === 'Settings'} icon={icon('settings')} onClick={() => navigate('Settings')}>
+            {folderLabel('Settings')}
           </NavItem>
-        ))}
-      </SidebarGroup>
-      {/* The app's own rows: what happened, and how Qamille is set up. The places (calendar, contacts…) are in the title bar. */}
-      <SidebarGroup>
-        {/* A count on the history means an error or a failed action the user has not seen yet. */}
-        <NavItem
-          className="activity-toggle"
-          active={!historyInSidebar && view === 'Activity'}
-          icon={icon('history')}
-          onClick={openHistory}
-          aria-expanded={historyInSidebar ? center.open : undefined}
-          aria-controls={historyInSidebar ? 'activity-panel' : undefined}
-          aria-label={
-            center.unseen > 0
-              ? tr('Cronologia delle attività: ci sono errori da vedere', 'Activity history: there are errors to see')
-              : tr('Cronologia delle attività', 'Activity history')
-          }
-          end={center.unseen > 0 ? <Count value={center.unseen} /> : undefined}
-        >
-          {tr('Cronologia delle attività', 'Activity history')}
-        </NavItem>
-        <NavItem active={view === 'Settings'} icon={icon('settings')} onClick={() => navigate('Settings')}>
-          {folderLabel('Settings')}
-        </NavItem>
-      </SidebarGroup>
+        </SidebarGroup>
+      </div>
       {collapsed && (
-        <div className="mt-auto flex justify-center">
+        <div className="flex justify-center">
           <Menu
             label={tr('Menu utente', 'User menu')}
             tip={userName}

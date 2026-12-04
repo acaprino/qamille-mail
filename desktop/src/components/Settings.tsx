@@ -1,11 +1,9 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import Button from '../ui/Button';
 import Checkbox from '../ui/Checkbox';
-import ContentSplit from '../ui/ContentSplit';
 import Field, { Disclosure, FieldGroup, FieldRow, FormField, SettingRow } from '../ui/Field';
 import Icon from '../ui/Icon';
 import { Column, Dot, Heading } from '../ui/Layout';
-import { NavItem, NavList } from '../ui/NavList';
 import Select, { SearchableSelect } from '../ui/Select';
 import Switch from '../ui/Switch';
 import { accountHex } from '../lib/account-color';
@@ -17,6 +15,7 @@ import LookSettings from '../ui/LookSettings';
 import { cancelGoogle, connectGoogle } from '../lib/google-sign-in';
 import { languageChoice, setLanguageChoice, tr, type LanguageChoice } from '../lib/i18n';
 import { timeZoneChoices } from '../lib/regional';
+import { useViewSidebar } from '../lib/view-sidebar';
 import { useReactive } from '../lib/store';
 import { tick } from '../lib/tick';
 import type { Settings as WorkspaceSettings, Signature, Workspace } from '../lib/types';
@@ -76,7 +75,13 @@ const SECTION_NAMES: Record<string, [string, string]> = {
   Meetings: ['Riunioni', 'Meetings'],
   'Agent access': ['Accesso agenti', 'Agent access'],
 };
-const SECTIONS = Object.keys(SECTION_NAMES);
+// The sections as the sidebar shows them while the settings are in sight: four groups, each row with its icon.
+const SECTION_GROUPS: { id: string; label: [string, string]; sections: [string, string][] }[] = [
+  { id: 'general', label: ['Generale', 'General'], sections: [['General', 'settings'], ['Look', 'sun']] },
+  { id: 'mail', label: ['Posta', 'Mail'], sections: [['Accounts', 'mail'], ['Signatures', 'edit'], ['Local storage', 'archive'], ['Search', 'search']] },
+  { id: 'ai', label: ['Intelligenza', 'Intelligence'], sections: [['Assistant', 'spark'], ['Compute', 'play'], ['Agent access', 'link']] },
+  { id: 'modules', label: ['Moduli', 'Modules'], sections: [['Contacts', 'contacts'], ['Meetings', 'mic']] },
+];
 const sectionName = (key: string) => tr(SECTION_NAMES[key][0], SECTION_NAMES[key][1]);
 // Select reads '' as "nothing chosen", so the automatic choice of the time zone and the regional format has a value of its own.
 const AUTO = 'auto';
@@ -107,8 +112,6 @@ export default function Settings({
 }: SettingsProps) {
   // Read after an await and from the handle: always the current props.
   const props = useRef({ workspace, changed, notify, onDirtyChange });
-  const [panes, setPanes] = useState<1 | 2>(2);
-  const [showSectionContent, setShowSectionContent] = useState(false);
   props.current = { workspace, changed, notify, onDirtyChange };
   const baseline = useRef<WorkspaceSettings>(copy(workspace.settings));
   const form = useReactive(() => ({
@@ -285,7 +288,6 @@ export default function Settings({
   function showSection(name: string) {
     if (!Object.hasOwn(SECTION_NAMES, name)) return;
     form.section = name;
-    setShowSectionContent(true);
   }
   function discard() {
     form.settings = copy(props.current.workspace.settings);
@@ -315,6 +317,21 @@ export default function Settings({
   useImperativeHandle(ref, () => ({ showSection, discard, save }));
 
   const section = form.section;
+  // The sections are the sidebar's rows while the settings are in sight (lib/view-sidebar.ts).
+  useViewSidebar(
+    SECTION_GROUPS.map((group) => ({
+      id: group.id,
+      label: tr(group.label[0], group.label[1]),
+      className: 'settings-nav',
+      entries: group.sections.map(([name, icon]) => ({
+        id: name,
+        label: sectionName(name),
+        icon,
+        active: section === name,
+        onSelect: () => showSection(name),
+      })),
+    })),
+  );
   const hasGmail = workspace.accounts.some((account) => account.kind === 'Gmail');
   return (
     <>
@@ -323,7 +340,7 @@ export default function Settings({
           <div>
             <Heading level={1} size="page">{tr('Impostazioni', 'Settings')}</Heading>
           </div>
-          {(panes === 2 || showSectionContent) && section !== 'Local storage' && section !== 'Contacts' && section !== 'Look' && (
+          {section !== 'Local storage' && section !== 'Contacts' && section !== 'Look' && (
             <div className="settings-actions">
               {unsaved && (
                 <>
@@ -346,36 +363,7 @@ export default function Settings({
           )}
         </div>
         <div className="settings-layout">
-        <ContentSplit
-          asideLabel={tr('Sezioni', 'Sections')}
-          width="sm"
-          show={showSectionContent ? 'main' : 'aside'}
-          onPanesChange={setPanes}
-          aside={
-          <NavList
-            tone="page"
-            className="settings-nav"
-            aria-label={tr('Sezioni delle impostazioni', 'Settings sections')}
-          >
-            {SECTIONS.map((label) => (
-              <NavItem
-                key={label}
-                active={section === label}
-                onClick={() => showSection(label)}
-              >
-                {sectionName(label)}
-              </NavItem>
-            ))}
-          </NavList>
-          }
-        >
           <div className="settings-content">
-            {panes === 1 && (
-              <Button variant="text" onClick={() => setShowSectionContent(false)}>
-                <Icon name="back" size={16} />
-                {tr('Torna alle sezioni', 'Back to sections')}
-              </Button>
-            )}
             {section === 'General' ? (
               <>
                 <Heading level={2}>{sectionName('General')}</Heading>
@@ -847,7 +835,6 @@ export default function Settings({
               </>
             )}
           </div>
-        </ContentSplit>
         </div>
       </section>
 

@@ -4,7 +4,6 @@ import Avatar from '../ui/Avatar';
 import Badge from '../ui/Badge';
 import Checkbox from '../ui/Checkbox';
 import ContentSplit from '../ui/ContentSplit';
-import Count from '../ui/Count';
 import CopyButton from '../ui/CopyButton';
 import Empty from '../ui/Empty';
 import Icon from '../ui/Icon';
@@ -15,9 +14,9 @@ import Modal, { ModalFooter } from '../ui/Modal';
 import Note from '../ui/Note';
 import Panel from '../ui/Panel';
 import SearchField from '../ui/SearchField';
-import Select from '../ui/Select';
 import { call, desktop, errorText, initials } from '../lib/api';
 import { bookLabel, folderLabel, isItalian, tr } from '../lib/i18n';
+import { useViewSidebar } from '../lib/view-sidebar';
 import { useReactive } from '../lib/store';
 import { cn } from '../lib/utils';
 import {
@@ -285,6 +284,42 @@ export default function Contacts({ notify }: ContactsProps) {
     });
   }
   const bookName = (id: string) => s.books.find((b) => b.id === id)?.label ?? id;
+  // The address books and the duplicates to sort out are the sidebar's rows while this view is in sight.
+  useViewSidebar([
+    {
+      id: 'books',
+      label: tr('Rubriche', 'Address books'),
+      className: 'contact-books',
+      entries: [
+        { id: 'all', label: tr('Tutte le rubriche', 'All address books'), icon: 'contacts', active: s.bookFilter === 'all', onSelect: () => (s.bookFilter = 'all') },
+        ...s.books.map((b) => ({
+          id: b.id,
+          label: bookLabel(b.label),
+          icon: 'contacts',
+          active: s.bookFilter === b.id,
+          onSelect: () => (s.bookFilter = b.id),
+        })),
+      ],
+    },
+    ...(s.duplicates.length > 0
+      ? [
+          {
+            id: 'order',
+            label: tr('Ordine', 'Tidy up'),
+            entries: [
+              {
+                id: 'duplicates',
+                label: tr('Duplicati', 'Duplicates'),
+                icon: 'copy',
+                active: s.panel,
+                count: s.duplicates.length,
+                onSelect: () => (s.panel = !s.panel),
+              },
+            ],
+          },
+        ]
+      : []),
+  ]);
   async function allowRead(book: string) {
     await run(async () => {
       await call('contacts_authorize', { book, write: false });
@@ -381,15 +416,10 @@ export default function Contacts({ notify }: ContactsProps) {
         onPanesChange={(panes) => (s.panes = panes)}
         aside={
           <Panel
-            title={tr('Contatti', 'Contacts')}
+            title={s.bookFilter === 'all' ? tr('Contatti', 'Contacts') : bookLabel(bookName(s.bookFilter))}
             subtitle={`${s.total} ${tr('contatti', 'contacts')}`}
             actions={
               <>
-                {s.duplicates.length > 0 && (
-                  <Button variant="secondary" aria-expanded={s.panel} onClick={() => (s.panel = !s.panel)}>
-                    {tr('Duplicati', 'Duplicates')} <Count value={s.duplicates.length} />
-                  </Button>
-                )}
                 <Button
                   variant="icon"
                   aria-label={tr('Nuovo contatto', 'New contact')}
@@ -447,15 +477,6 @@ export default function Contacts({ notify }: ContactsProps) {
                   placeholder={tr('Cerca nome, email, telefono…', 'Search name, email, phone…')}
                   value={s.text}
                   onValueChange={(value) => (s.text = value)}
-                />
-                <Select
-                  aria-label={tr('Filtra per rubrica', 'Filter by address book')}
-                  value={s.bookFilter}
-                  onChange={(value) => (s.bookFilter = value)}
-                  items={[
-                    { value: 'all', label: tr('Tutte le rubriche', 'All address books') },
-                    ...s.books.map((b) => ({ value: b.id, label: bookLabel(b.label) })),
-                  ]}
                 />
               </>
             }

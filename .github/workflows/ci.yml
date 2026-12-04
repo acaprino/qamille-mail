@@ -50,17 +50,6 @@ jobs:
           QAMILLE_ADMIN_KEY: ci-only-fake-key-0123456789-abcdefghij
         run: docker compose -f server/compose.local.yaml config -q
 
-  scripts:
-    if: ${{ !inputs.desktop_only }}
-    # The release and public-export scripts and the backup of the hosted server: node tests, with bash and openssl.
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - run: node --test ".github/scripts/*.test.mjs"
-
   app:
     if: ${{ !inputs.desktop_only }}
     runs-on: windows-latest

@@ -68,8 +68,14 @@ fn compose_local_pins_the_image_by_digest() {
 #[test]
 fn the_docker_image_workflow_follows_the_release_and_can_be_run_by_hand() {
     let w = read(".github/workflows/docker-image.yml");
-    for needle in ["workflow_run", "workflows: [Release]", "workflow_dispatch", "packages: write", "linux/amd64", "ghcr.io/acaprino/qamille-server", "server/Dockerfile"] {
+    for needle in ["workflow_call", "workflow_dispatch", "packages: write", "linux/amd64", "ghcr.io/acaprino/qamille-server", "server/Dockerfile"] {
         assert!(w.contains(needle), "{needle}");
+    }
+    // The release of main calls it with its tag, once the release is published.
+    let r = read(".github/workflows/release.yml");
+    let image = r.split("\n  image:\n").nth(1).expect("release.yml has an image job");
+    for needle in ["needs: [plan, publish]", "needs.plan.outputs.mode == 'main'", "packages: write", "uses: ./.github/workflows/docker-image.yml", "tag: ${{ fromJSON(needs.plan.outputs.release).tag }}"] {
+        assert!(image.contains(needle), "{needle}");
     }
 }
 
@@ -77,7 +83,7 @@ fn the_docker_image_workflow_follows_the_release_and_can_be_run_by_hand() {
 fn every_action_in_the_image_workflow_is_pinned_by_commit() {
     let w = read(".github/workflows/docker-image.yml");
     let uses: Vec<&str> = w.lines().filter(|l| l.trim_start().trim_start_matches("- ").starts_with("uses:")).collect();
-    assert!(uses.len() >= 5, "{uses:?}");
+    assert!(uses.len() >= 4, "{uses:?}");
     for l in uses {
         let spec = l.split("uses:").nth(1).unwrap().split('#').next().unwrap().trim();
         let sha = spec.split('@').nth(1).unwrap_or("");

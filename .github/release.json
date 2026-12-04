@@ -1,16 +1,11 @@
 {
   "app": "Qamille",
   "tagPrefix": "v",
-  "extraTags": [
-    "core-v"
-  ],
   "files": [
     "desktop/package.json",
     "desktop/package-lock.json",
     "desktop/src-tauri/Cargo.toml",
-    "desktop/src-tauri/tauri.conf.json"
-  ],
-  "adopt": [
+    "desktop/src-tauri/tauri.conf.json",
     "server/Cargo.toml",
     "compute/Cargo.toml",
     "app/Cargo.toml"
@@ -22,9 +17,7 @@
     "app/Cargo.lock"
   ],
   "crates": [
-    "qamille-desktop"
-  ],
-  "adoptCrates": [
+    "qamille-desktop",
     "qamille-server",
     "qamille-compute",
     "qamille"

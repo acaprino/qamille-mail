@@ -123,7 +123,7 @@ test('CI syncs Sigrid before the type check and checks the only-Sigrid rule', ()
 });
 
 test('the release build goes through npm run build, so it syncs Sigrid or stops', () => {
-  // The command release.yml runs ("Prepare and build"), as release.mjs reads it from .github/release.json.
+  // The command release-desktop.yml runs ("Prepare and build"), as release.mjs reads it from .github/release.json.
   const run = spawnSync(process.execPath, ['.github/scripts/release.mjs', 'config', 'build'], { cwd: repo, encoding: 'utf8' });
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout.trim(), /^build-release\.bat\b/, 'the release builds with build-release.bat');
@@ -131,9 +131,10 @@ test('the release build goes through npm run build, so it syncs Sigrid or stops'
   assert.match(bat, /^set "NPM_DIR=desktop"$/m);
   const build = bat.slice(bat.indexOf('\n:build\n'));
   assert.match(build, /pushd "desktop" \|\| goto :sub_fail\ncall npm run build\nset "RC=%ERRORLEVEL%"\npopd\nif not "%RC%"=="0" goto :sub_fail\n/, 'build-release.bat stops when npm run build (and so its prebuild) fails');
-  // The release job carries a token for GitHub's API, which the sync uses.
-  assert.match(jobSteps(read(path.join(repo, '.github', 'workflows', 'release.yml')), 'release').join('\n'), /node \.github\/scripts\/release\.mjs config build/);
-  assert.match(read(path.join(repo, '.github', 'workflows', 'release.yml')), /\n {2}release:\n(?: {4}.*\n)*? {4}env:\n {6}GH_TOKEN: /, 'the release job needs GH_TOKEN');
+  // The build job of release-desktop.yml carries a token for GitHub's API, which the sync uses.
+  const desktopBuild = read(path.join(repo, '.github', 'workflows', 'release-desktop.yml'));
+  assert.match(jobSteps(desktopBuild, 'build').join('\n'), /node \.github\/scripts\/release\.mjs config build/);
+  assert.match(desktopBuild, /\n {2}build:\n(?: {4}.*\n)*? {4}env:\n {6}GH_TOKEN: /, 'the build job needs GH_TOKEN');
 });
 
 test('the build stops with a message when the copy is missing', () => {

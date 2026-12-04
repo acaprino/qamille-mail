@@ -1,203 +1,66 @@
 name: Release
 
-# A release at every merge of develop into main;
-# what is project-specific is in .github/release.json, the version logic in
-# .github/scripts/release.mjs.
-#   1. the merged pull request's label chooses the step: release:major, release:minor, otherwise patch;
-#   2. the next version is written in every version file (and the project's Cargo.lock entries); the first release,
-#      when the repository has no release tag yet, is the version the files already have (1.0.0);
-#   3. the build runs on the project's runner: build-release.bat --no-install on Windows unless release.json
-#      says otherwise;
-#   4. the version commit and the tag <prefix><version> go on main (plus the "extraTags" of release.json, such as
-#      core-v<version>, the server library the enterprise repository depends on), the GitHub Release gets one
-#      file, the desktop client: release\ zipped, installer folder left out (or release/'s files as they are, for
-#      "assets": "files"); the server image follows from docker-image.yml, which adds its pull line to the notes;
-#   5. main is merged back into develop, so develop carries the new version.
-# Nothing is published when the build fails. Run by hand (Actions, Run workflow) it only builds, unless "publish"
-# is ticked. RELEASE_TOKEN (a token that reads the owner's other private repositories) is needed where the build
-# downloads from them; without it the workflow's own token is used.
+# The suite's release flow: plan says what this run is, the builds below run side by side, and publish makes one
+# release with the files of them all; nothing is published when one of them fails. This file lists this app's
+# builds; release-plan.yml, release-desktop.yml and release-publish.yml, beside it, are the same in every app.
+#   the pull request into main   plan is the check "version and changelog"; nothing is built
+#   the merge into main          the release <tagPrefix><version>, built with the release profile of Cargo.toml
+#   started by hand on develop   the pre-release dev-<commit>, built with a quick profile (gh workflow run
+#                                release.yml --ref develop, or "Run workflow" on GitHub); a push to develop builds
+#                                nothing
+# A build of this app's own (Android, a web page, a server) is one more job like desktop: it needs plan, has the same
+# if, hands its files over as an artifact named release-<what it built>, and is added to the needs of publish.
+# What is this app's own is in .github/release.json; how a version is raised and noted in CHANGELOG.md is in AGENTS.md.
 
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
+    types: [opened, edited, reopened, synchronize]
   workflow_dispatch:
-    inputs:
-      step:
-        description: Version step
-        type: choice
-        options: [patch, minor, major]
-        default: patch
-      publish:
-        description: Retry publication of the merged develop PR on main (otherwise build only)
-        type: boolean
-        default: false
 
 permissions:
-  contents: write
-  pull-requests: read
+  contents: read
 
 concurrency:
-  group: release
-  cancel-in-progress: false
+  group: release-${{ github.ref }}
+  # A build of develop started again replaces the one before; a release on main always finishes.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   plan:
-    # The release commit itself ("release v1.2.3") is pushed by this workflow and must not start another one.
-    if: ${{ !startsWith(github.event.head_commit.message, 'release ') }}
-    runs-on: ubuntu-latest
-    outputs:
-      runner: ${{ steps.plan.outputs.runner }}
-      step: ${{ steps.plan.outputs.step }}
-      publish: ${{ steps.plan.outputs.publish }}
-      build: ${{ steps.plan.outputs.build }}
-    env:
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: plan
-        env:
-          REQUESTED_PUBLISH: ${{ inputs.publish || false }}
-          REQUESTED_STEP: ${{ inputs.step || 'patch' }}
-        shell: pwsh
-        run: |
-          $config = Get-Content .github/release.json -Raw | ConvertFrom-Json
-          $runner = if ($config.runner) { $config.runner } else { 'windows-latest' }
-          $step = $env:REQUESTED_STEP
-          $publish = $false
-          $push = $env:GITHUB_EVENT_NAME -eq 'push'
-          if ($env:GITHUB_REF -eq 'refs/heads/main' -and ($push -or $env:REQUESTED_PUBLISH -eq 'true')) {
-            $json = gh api "repos/$env:GITHUB_REPOSITORY/commits/$env:GITHUB_SHA/pulls"
-            if ($LASTEXITCODE -ne 0) { throw 'Cannot verify the merged release pull request' }
-            $associated = ConvertFrom-Json -InputObject ($json -join "`n")
-            $pr = @($associated | Where-Object {
-              $_.merged_at -and $_.merge_commit_sha -eq $env:GITHUB_SHA -and
-              $_.base.ref -eq 'main' -and $_.head.ref -eq 'develop' -and
-              $_.head.repo.full_name -eq $env:GITHUB_REPOSITORY
-            } | Select-Object -First 1)
-            if ($pr.Count -gt 0) {
-              $details = gh api "repos/$env:GITHUB_REPOSITORY/pulls/$($pr[0].number)" | ConvertFrom-Json
-              if ($LASTEXITCODE -ne 0) { throw 'Cannot verify the release owner' }
-              $publish = $details.user.login -eq $env:GITHUB_REPOSITORY_OWNER -and $details.merged_by.login -eq $env:GITHUB_REPOSITORY_OWNER
-              if ($push) {
-                $labels = @($details.labels.name)
-                $step = if ($labels -contains 'release:major') { 'major' } elseif ($labels -contains 'release:minor') { 'minor' } else { 'patch' }
-              }
-            }
-          }
-          "publish=$($publish.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
-          "build=$(((!$push) -or $publish).ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
-          "runner=$runner" >> $env:GITHUB_OUTPUT
-          "step=$step" >> $env:GITHUB_OUTPUT
-          Write-Host "Runner $runner, version step $step"
+    uses: ./.github/workflows/release-plan.yml
 
-  release:
+  desktop:
     needs: plan
-    if: needs.plan.outputs.build == 'true'
-    runs-on: ${{ needs.plan.outputs.runner }}
-    timeout-minutes: 360
-    env:
-      GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
-      PUBLISH: ${{ needs.plan.outputs.publish }}
-    defaults:
-      run:
-        shell: pwsh
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+    if: needs.plan.outputs.mode != 'pull-request'
+    uses: ./.github/workflows/release-desktop.yml
+    with:
+      runner: ${{ needs.plan.outputs.runner }}
+      cargo-workspace: desktop/src-tauri
+    secrets: inherit
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
+  publish:
+    needs: [plan, desktop]
+    # Also when a build of this app that some runs skip was skipped; never when one failed.
+    if: ${{ !failure() && !cancelled() && needs.plan.outputs.mode != 'pull-request' }}
+    # The only job that writes.
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release-publish.yml
+    with:
+      release: ${{ needs.plan.outputs.release }}
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
-
-      - name: Next version
-        id: version
-        run: |
-          $current = node .github/scripts/release.mjs current
-          git fetch --tags --quiet
-          # The first release has nothing to step from: it is the version already in the files.
-          if (git tag --list "$(node .github/scripts/release.mjs config tagPrefix)*") {
-            $version = node .github/scripts/release.mjs bump '${{ needs.plan.outputs.step }}'
-          } else {
-            $version = $current
-          }
-          if ($LASTEXITCODE -or -not $version) { exit 1 }
-          # The first tag is the release's own (v1.2.3); the others (core-v1.2.3) go on the same commit.
-          $tags = @(node .github/scripts/release.mjs tags $version)
-          if ($LASTEXITCODE -or -not $tags) { exit 1 }
-          $tag = $tags[0]
-          foreach ($t in $tags) { if (git tag --list $t) { Write-Error "$t already exists"; exit 1 } }
-          "version=$version" >> $env:GITHUB_OUTPUT
-          "tag=$tag" >> $env:GITHUB_OUTPUT
-          "tags=$($tags -join ' ')" >> $env:GITHUB_OUTPUT
-          "app=$(node .github/scripts/release.mjs config app)" >> $env:GITHUB_OUTPUT
-          Write-Host "$current -> $version ($tag)"
-
-      - name: Prepare and build
-        run: |
-          $commands = @(node .github/scripts/release.mjs config prepare) + @(node .github/scripts/release.mjs config build)
-          foreach ($command in $commands) {
-            if (-not $command) { continue }
-            Write-Host "> $command"
-            if ($IsWindows) { cmd /c $command } else { bash -c $command }
-            if ($LASTEXITCODE) { exit 1 }
-          }
-
-      - name: Package
-        run: |
-          if ((node .github/scripts/release.mjs config assets) -eq 'files') {
-            $assets = @(Get-ChildItem release -File | ForEach-Object FullName)
-          } else {
-            $zip = "${{ steps.version.outputs.app }}-${{ steps.version.outputs.version }}-windows-x64.zip"
-            Compress-Archive -Path (Get-ChildItem release -Exclude installer).FullName -DestinationPath $zip
-            # Only the zip: the owner wants the desktop client as one zip, no loose exe and no installer.
-            $assets = @((Resolve-Path $zip).Path)
-          }
-          if (-not $assets) { Write-Error 'release/ is empty'; exit 1 }
-          $assets | ForEach-Object { Write-Host $_ }
-          ($assets -join "`n") | Set-Content -Path "$env:RUNNER_TEMP/assets.txt"
-
-      - name: Commit, tag and publish
-        if: env.PUBLISH == 'true'
-        run: |
-          $tag = '${{ steps.version.outputs.tag }}'
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add -- @(node .github/scripts/release.mjs paths)
-          # Empty for the first release, whose version is already in the files.
-          git commit --allow-empty -m "release $tag"
-          $tags = '${{ steps.version.outputs.tags }}' -split ' '
-          foreach ($t in $tags) { git tag -a $t -m "${{ steps.version.outputs.app }} ${{ steps.version.outputs.version }}" }
-          git push origin "HEAD:refs/heads/main" @($tags | ForEach-Object { "refs/tags/$_" })
-          if ($LASTEXITCODE) { exit 1 }
-          $assets = @(Get-Content "$env:RUNNER_TEMP/assets.txt")
-          gh release create $tag --repo '${{ github.repository }}' --verify-tag --title "${{ steps.version.outputs.app }} ${{ steps.version.outputs.version }}" --generate-notes @assets
-          if ($LASTEXITCODE) { exit 1 }
-
-      - name: Record the published tag for the server image
-        if: env.PUBLISH == 'true'
-        run: |
-          $commit = git rev-parse HEAD
-          if ($LASTEXITCODE) { throw 'Cannot identify the published commit' }
-          @{ tag = '${{ steps.version.outputs.tag }}'; commit = $commit } |
-            ConvertTo-Json -Compress | Set-Content -Encoding utf8 "$env:RUNNER_TEMP/publication.json"
-      - uses: actions/upload-artifact@v4
-        if: env.PUBLISH == 'true'
-        with:
-          name: published-release-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/publication.json
-          if-no-files-found: error
-
-      - name: develop follows main
-        if: env.PUBLISH == 'true'
-        run: |
-          $tag = '${{ steps.version.outputs.tag }}'
-          git fetch origin develop
-          git switch -C develop origin/develop
-          git merge --no-edit -m "Merge $tag into develop" $tag
-          if ($LASTEXITCODE) { Write-Error "main could not be merged into develop: merge $tag into develop by hand"; exit 1 }
-          git push origin develop
+  # Qamille's own, after the release of main: the server image of that version, ghcr.io/acaprino/qamille-server:<version>
+  # and latest, named in the release's notes. A pre-release of develop has no image (docker-image.yml builds develop's).
+  image:
+    needs: [plan, publish]
+    if: needs.plan.outputs.mode == 'main'
+    # It writes the image and the release's notes.
+    permissions:
+      contents: write
+      packages: write
+    uses: ./.github/workflows/docker-image.yml
+    with:
+      tag: ${{ fromJSON(needs.plan.outputs.release).tag }}

@@ -56,7 +56,8 @@ jobs:
   # of main, :dev-<commit> after a pre-release of develop.
   image:
     needs: [plan, publish]
-    if: needs.plan.outputs.mode != 'pull-request'
+    # Once the release is published, also when a build some runs skip was skipped.
+    if: ${{ !failure() && !cancelled() && needs.plan.outputs.mode != 'pull-request' }}
     # It writes the image and the release's notes.
     permissions:
       contents: write

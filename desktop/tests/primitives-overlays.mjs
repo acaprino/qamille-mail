@@ -469,10 +469,7 @@ try {
     await expect(trigger).toBeFocused();
     console.log('PASS Menu: a Modal opened from an item gives the focus back to the trigger when it closes');
 
-    // Tab leaves an open menu closed, as the menu of a program does.
-    await open();
-    await page.keyboard.press('Tab');
-    await expect(menu).toHaveCount(0);
+    // (What Tab does in an open menu is Sigrid's menu: Qamille's ui/Menu.tsx handles no key of its own, so it is not tested here.)
 
     // A press outside closes it: on another control the focus stays where the press put it, on the bare
     // page it goes back to the trigger.

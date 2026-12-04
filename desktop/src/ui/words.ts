@@ -443,6 +443,7 @@ const ENGLISH: Words = {
     count: (position, total) => `${position} of ${total}`,
     empty: 'Nothing to show',
   },
+  article: { notes: 'Notes', back: (number) => `Back to the text, note ${number}`, mark: (number) => `Note ${number}`, turn: 'More pages', previous: 'Previous', next: 'Next' },
   checklist: { done: 'Done: ', todo: 'To do: ' },
   onThisPage: {
     label: 'On this page',
@@ -946,6 +947,7 @@ const ITALIAN: Words = {
     count: (position, total) => `${position} di ${total}`,
     empty: 'Niente da mostrare',
   },
+  article: { notes: 'Note', back: (number) => `Torna al testo, nota ${number}`, mark: (number) => `Nota ${number}`, turn: 'Altre pagine', previous: 'Precedente', next: 'Successiva' },
   checklist: { done: 'Fatto: ', todo: 'Da fare: ' },
   onThisPage: {
     label: 'In questa pagina',

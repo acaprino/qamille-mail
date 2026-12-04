@@ -14,8 +14,9 @@ dirette su nessuna libreria che Sigrid porta (`desktop/tests/only-sigrid.mjs`, A
 - `src/ui/words.ts` — le parole che i componenti di Sigrid dicono da soli, nelle due lingue dell'interfaccia. Ogni lingua è
   un letterale completo di `Words`: una chiave che Sigrid aggiunge fa fallire `tsc` finché non è scritta in tutte e due.
 - `src/ui/icon-names.ts` — i nomi delle icone di Qamille sui significati di Sigrid (`ICON_MAP`). Il disegno è di Sigrid.
-- `src/ui/DraftTabs.tsx` — le schede delle bozze del compositore: un tablist suo, perché Sigrid non ha schede con un pulsante
-  accanto (richiesta R17 a Sigrid).
+- `src/ui/DraftTabs.tsx` — le schede delle bozze aperte, sotto il compositore: `DocumentTabs` di Sigrid, unita al riquadro
+  che le sta sopra (`edge="top"`, `surface="raised"`). La scheda della bozza aperta pende dal compositore come un pezzo
+  solo; premuta di nuovo lo riduce (`onReselect`).
 - `src/ui/motion.tsx` — **provvisorio**: finché ogni posto non usa `ListItem`, `Presence` e `Leaving` di Sigrid, le
   animazioni di Qamille sono disegnate ferme.
 - `src/ui/parts.css` — gli aiuti per ciò che sta dentro un dialogo o un pannello.

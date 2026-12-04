@@ -97,6 +97,8 @@ const SAMPLES = {
   'schedule.resize': [['Riunione']],
   'schedule.addAt': [['3 dicembre, 10:00']],
   'documentTabs.close': [['Bozza']],
+  'article.back': [[2]],
+  'article.mark': [[2]],
 };
 
 // Words that are the same in both languages, by path. A word is listed here on purpose, with the reason.

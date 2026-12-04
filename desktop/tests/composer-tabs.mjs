@@ -47,12 +47,20 @@ async function expectAttached(title) {
     const [editor, dock] = await Promise.all([panel.boundingBox(), page.locator('.composer-dock').boundingBox()]);
     return Math.abs(editor.y + editor.height - dock.y);
   }).toBeLessThan(1);
+  // The tab of the open draft hangs from the composer as one piece: it starts where the composer does wherever the
+  // workspace leaves the room, and lies over the composer's bottom line.
+  const item = tab(title).locator('xpath=ancestor::*[@data-slot="document-tab"]');
+  await expect(item).toHaveAttribute('data-selected', '');
   const [editor, anchor, dock] = await Promise.all([
-    panel.boundingBox(), tab(title).boundingBox(), page.locator('.composer-dock').boundingBox(),
+    panel.boundingBox(), item.boundingBox(), page.locator('.composer-dock').boundingBox(),
   ]);
-  assert.ok(anchor.x + anchor.width / 2 >= editor.x && anchor.x + anchor.width / 2 <= editor.x + editor.width);
-  if (anchor.x - 4 >= dock.x + 14 && anchor.x - 4 + editor.width <= dock.x + dock.width - 14) {
-    assert.ok(Math.abs(editor.x - (anchor.x - 4)) < 1, 'the popup aligns with the outside edge of its tab');
+  assert.ok(anchor.x >= editor.x - 1 && anchor.x + anchor.width <= editor.x + editor.width + 1, 'the tab hangs inside the width of its composer');
+  assert.ok(Math.abs(anchor.y - (editor.y + editor.height - 1)) < 1, 'the tab covers the bottom line of its composer');
+  if (anchor.x >= dock.x + 14 && anchor.x + editor.width <= dock.x + dock.width - 14) {
+    assert.ok(Math.abs(editor.x - anchor.x) < 1, 'the composer starts where its tab does');
+    await expect(item.locator('[data-slot="document-tab-fillet"]')).toHaveCount(1);
+  } else {
+    await expect(item.locator('[data-slot="document-tab-fillet"]')).toHaveCount(2);
   }
 }
 async function create(title, text) {
@@ -136,7 +144,7 @@ try {
     await tab(titleB).click();
     await expect(panel).toHaveCount(0);
     await expect(tabs.getByRole('tab')).toHaveCount(2);
-    await expect(page.locator('.composer-tab-join')).toHaveCount(0);
+    await expect(page.locator('.composer-dock [data-slot="document-tab"][data-selected]')).toHaveCount(0);
     assert.deepEqual(await separator.boundingBox(), open, 'opening the popup does not move or remove the dock divider');
     await page.getByRole('button', { name: 'Calendar', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Calendar', exact: true })).toBeVisible();

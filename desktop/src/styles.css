@@ -818,10 +818,12 @@
   background: none;
   font-size: var(--text-2xs);
 }
+/* The strip of open drafts. Its tabs hang from its top edge, where the composer stands (`DraftTabs`): the label before
+   them keeps the height of a tab, so its words lie on the tabs' line. */
 .composer-dock {
   position: relative;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
   height: 48px;
   padding: 0 12px;
@@ -829,20 +831,13 @@
   min-width: 0;
   z-index: var(--z-composer);
 }
-.composer-tab-join {
-  position: absolute;
-  overflow: hidden;
-  pointer-events: none;
-}
-.composer-tab-join > div {
-  position: absolute;
-  inset: -16px 0 0;
-  display: grid;
-}
 .dock-label {
   display: flex;
   align-items: center;
   gap: 8px;
+  block-size: var(--control-md);
+  /* A tab lies 1px over the composer's bottom line. */
+  margin-block-start: -1px;
   color: var(--color-ink-mute);
   font-size: var(--text-2xs);
   flex-shrink: 0;
@@ -853,16 +848,9 @@
   color: var(--color-accent);
 }
 .composer-tabs {
+  display: flex;
+  flex: 1;
   min-width: 0;
-}
-.draft-tab-title {
-  max-inline-size: 11rem;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  overflow: hidden;
-}
-.dock-new {
-  margin-left: auto;
 }
 .calendar-event {
   position: absolute;

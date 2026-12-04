@@ -65,7 +65,7 @@ async function stop(page, label) {
   const named = await first(active);
   const description = await active.evaluate((el) => {
     const ids = (el.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean);
-    return [...ids.map((id) => document.getElementById(id)?.textContent ?? ''), el.getAttribute('title') ?? ''].join(' | ').trim();
+    return [...ids.map((id) => document.getElementById(id)?.textContent ?? ''), el.getAttribute('aria-description') ?? el.getAttribute('title') ?? ''].join(' | ').trim();
   });
   const shows = await focusShows(page);
   const size = await active.evaluate((el) => { const r = el.getBoundingClientRect(); return `${Math.round(r.width)}x${Math.round(r.height)}`; });

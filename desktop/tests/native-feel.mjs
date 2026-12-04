@@ -1159,12 +1159,12 @@ check('27. the updater runs only in an installed Professional built with its key
   assert.match(sweep, /QamilleSigning\(\\d\+\)/, 'only QamilleSigning<pid> stores are swept');
   assert.match(sweep, /Get-Process -Id \$owner -ErrorAction SilentlyContinue/, 'a store whose signature is still running stays');
   assert.match(sweep, /-DeleteKey[\s\S]*?Remove-Item -LiteralPath \$stale\.PSPath -Recurse/, 'a stale store goes with its certificates and their keys');
-  // build-release.bat: without TAURI_SIGNING_PRIVATE_KEY and QAMILLE_SIGNING_PFX the installer's command is
-  // the one of before, byte for byte.
-  const bat = read('../build-release.bat');
+  // The release build (scripts/release-build.cmd): without TAURI_SIGNING_PRIVATE_KEY and QAMILLE_SIGNING_PFX the
+  // installer's command is the one of before, byte for byte.
+  const bat = read('scripts/release-build.cmd');
   const build = bat.slice(bat.indexOf('\n:build\n'), bat.indexOf('\n:assemble\n'));
   const commands = build.split('\n').filter((line) => line.includes('npm run tauri build'));
-  assert.equal(commands.length, 1, 'build-release.bat builds the installer with one command');
+  assert.equal(commands.length, 1, 'release-build.cmd builds the installer with one command');
   const [line] = commands;
   const before = build.slice(0, build.indexOf(line));
   const assignments = (name) => [...before.matchAll(new RegExp(`^(?:if defined (\\w+) )?set "${name}=([^"]*)"$`, 'gm'))];
@@ -1199,7 +1199,7 @@ check('27. the updater runs only in an installed Professional built with its key
   );
   // Tauri restores the program it built unsigned: the portable copy is signed where it is assembled, with
   // the same script and only with the certificate.
-  const assemble = bat.slice(bat.indexOf('\n:assemble\n'), bat.indexOf('\n:clean_project\n'));
+  const assemble = bat.slice(bat.indexOf('\n:assemble\n'));
   const copied = assemble.indexOf('"%RELEASE%\\Qamille.exe" >nul || goto :sub_fail');
   const signed = assemble.indexOf(
     'if defined QAMILLE_SIGNING_PFX powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "desktop\\src-tauri\\windows\\sign.ps1" "%RELEASE%\\Qamille.exe" || goto :sub_fail',

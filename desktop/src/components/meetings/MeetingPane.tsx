@@ -8,6 +8,7 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import Button from '../../ui/Button';
 import Empty from '../../ui/Empty';
+import Icon from '../../ui/Icon';
 import { Column, Loading, Skeleton } from '../../ui/Layout';
 import Note from '../../ui/Note';
 import { errorText } from '../../lib/api';
@@ -154,5 +155,12 @@ export default function MeetingPane({
       <Column gap="md" pad="lg"><Skeleton width="58%" line /><Skeleton width="35%" line /></Column>
     </Loading>
   );
-  return <Empty fill title={tr('Seleziona una riunione', 'Select a meeting')} />;
+  return (
+    <Empty
+      fill
+      icon={<Icon name="mic" size={32} />}
+      title={tr('Seleziona una riunione', 'Select a meeting')}
+      description={tr('Qui vedrai la sintesi e la trascrizione.', 'Its summary and transcript show here.')}
+    />
+  );
 }

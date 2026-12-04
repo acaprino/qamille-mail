@@ -189,7 +189,7 @@ async function record(title, { eventId = null, stop = true } = {}) {
 // ─── The page ─────────────────────────────────────────────────────────────────────────────────
 const workspaceNav = () => page.locator('[data-slot="toolbar-tabs"]');
 const openMeetings = async () => {
-  await workspaceNav().getByRole('button', { name: 'Meeting', exact: true }).click();
+  await workspaceNav().getByRole('button', { name: 'Riunioni', exact: true }).click();
   await expect(page.locator('section.meetings-page')).toBeVisible();
   await expect(page.locator('.meetings-page [data-list-ready]')).toBeAttached();
 };
@@ -216,7 +216,7 @@ const searchBox = () => page.getByRole('searchbox', { name: 'Cerca nelle trascri
 async function fresh() {
   await page.clock.setFixedTime(at(0));
   await page.goto(previewUrl);
-  await workspaceNav().getByRole('button', { name: 'Meeting', exact: true }).waitFor();
+  await workspaceNav().getByRole('button', { name: 'Riunioni', exact: true }).waitFor();
   await page.clock.setFixedTime(at(0));
   for (const event of await appCall('list_events')) await appCall('delete_event', { id: event.id });
 }
@@ -273,7 +273,7 @@ const sourceHit = (over) => ({
   segment_id: null,
   ...over,
 });
-const toMeetings = () => workspaceNav().getByRole('button', { name: 'Meeting', exact: true }).click();
+const toMeetings = () => workspaceNav().getByRole('button', { name: 'Riunioni', exact: true }).click();
 async function startRecording(title) {
   return previewApi('meeting_start', {
     request: {
@@ -289,7 +289,7 @@ async function startRecording(title) {
 try {
   await page.clock.setFixedTime(at(0));
   await page.goto(previewUrl);
-  await workspaceNav().getByRole('button', { name: 'Meeting', exact: true }).waitFor();
+  await workspaceNav().getByRole('button', { name: 'Riunioni', exact: true }).waitFor();
   // The sample calendar has a few events of its own, dated when the sample was made: start clean.
   for (const event of await appCall('list_events')) await appCall('delete_event', { id: event.id });
 
@@ -922,7 +922,7 @@ try {
 
     // Back with the engine installed: the same button starts the transcription.
     await previewApi('meeting_preview_readiness', { transcription_blocker: null });
-    await workspaceNav().getByRole('button', { name: 'Meeting', exact: true }).click();
+    await workspaceNav().getByRole('button', { name: 'Riunioni', exact: true }).click();
     await expect(page.locator('.meetings-page [data-list-ready]')).toBeAttached();
     await openRow('Riunione con il commercialista');
     await expect(pane.locator('[data-slot="note"]')).toHaveCount(0);
@@ -981,7 +981,7 @@ try {
     await expect(page.locator('.settings-page [aria-current="page"]')).toHaveText('Riunioni');
     // Back with the engine installed: the page asks the engine again, the row is the usual one.
     await previewApi('meeting_preview_readiness', { transcription_blocker: null });
-    await workspaceNav().getByRole('button', { name: 'Meeting', exact: true }).click();
+    await workspaceNav().getByRole('button', { name: 'Riunioni', exact: true }).click();
     await expect(page.locator('.meetings-page [data-list-ready]')).toBeAttached();
     await expect(waiting.locator('.item-sub')).toContainText('audio da trascrivere');
     await expect(waiting.locator('.item-sub')).not.toContainText(NO_ENGINE);

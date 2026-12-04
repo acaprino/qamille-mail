@@ -81,7 +81,7 @@ const FOLDERS: Record<string, [string, string]> = {
   Spam: ['Spam', 'Spam'],
   Calendar: ['Calendario', 'Calendar'],
   Contacts: ['Rubrica', 'Contacts'],
-  Meetings: ['Meeting', 'Meetings'],
+  Meetings: ['Riunioni', 'Meetings'],
   Assistant: ['Assistente', 'Assistant'],
   Activity: ['Attività', 'Activity'],
   Settings: ['Impostazioni', 'Settings'],

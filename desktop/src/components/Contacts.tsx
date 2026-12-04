@@ -568,8 +568,22 @@ export default function Contacts({ notify }: ContactsProps) {
           </Panel>
         }
       >
+        {/* With no contact chosen the region is the empty state alone, at its centre, as in the mail and the meetings. */}
+        {!selected ? (
+          <Empty
+            fill
+            icon={<Icon name="contacts" size={32} />}
+            title={tr('Seleziona un contatto', 'Select a contact')}
+            description={tr('Qui vedrai i suoi dettagli.', 'Its details show here.')}
+            action={
+              <Button variant="secondary" onClick={() => newContact()}>
+                <Icon name="plus" size={15} />
+                {tr('Aggiungi un contatto', 'Add a contact')}
+              </Button>
+            }
+          />
+        ) : (
         <article className="contact-detail" aria-live="polite">
-          {selected ? (
             <>
               <header>
                 {s.panes === 1 && (
@@ -669,20 +683,8 @@ export default function Contacts({ notify }: ContactsProps) {
                 ))}
               </ul>
             </>
-          ) : (
-            <Empty
-              fill
-              title={tr('Scegli un contatto', 'Choose a contact')}
-              description={tr('Qui vedrai i suoi dettagli.', 'Its details show here.')}
-              action={
-                <Button variant="primary" onClick={() => newContact()}>
-                  <Icon name="plus" size={15} />
-                  {tr('Aggiungi un contatto', 'Add a contact')}
-                </Button>
-              }
-            />
-          )}
         </article>
+        )}
       </ContentSplit>
 
       {form && (

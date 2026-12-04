@@ -86,6 +86,23 @@ const SAMPLES = {
   'filters.rule': [[2]],
   'metric.trend': [['Posta']],
   'chart.seriesSummary': [[1, 1], [2, 12]],
+  'chart.share': [['Posta', '12', '40']],
+  'chart.heatmapDay': [['3 dicembre', '4']],
+  'chart.heatmapSummary': [[1, 1], [12, 30]],
+  'graph.nextIn': [['Non riuscito', 2]],
+  'board.moveCard': [['Bozza']],
+  'steering.nowOf': [['Più breve']],
+  'steering.remove': [['Più breve']],
+  'steering.hint': [['Ctrl + Invio']],
+  'steering.taken': [[3]],
+  'nav.open': [['Posta']],
+  'nav.close': [['Posta']],
+  'carousel.card': [[2, 5, 'Bozza']],
+  'carousel.count': [[2, 5]],
+  'schedule.more': [[3]],
+  'schedule.dayOf': [[2, 7]],
+  'schedule.resize': [['Riunione']],
+  'schedule.addAt': [['3 dicembre, 10:00']],
   'documentTabs.close': [['Bozza']],
 };
 
@@ -97,6 +114,8 @@ const SAME = new Set([
   'graph.moreSteps', // a sign and a number: «+2»
   'common.keysTogether', // «Ctrl + K»: a key combination reads the same
   'progress.value', // «45%»: a percentage reads the same
+  'chart.share', // «Posta: 12, 40%»: a name, a value and a percentage
+  'chart.heatmapDay', // «3 dicembre: 4»: a date and a value
   'duration.short', // «1h 30m»: the same abbreviations
   'kinds.file', // «file» is the Italian word too
   'kinds.email',

@@ -20,6 +20,7 @@ const ENGLISH: Words = {
     notices: 'Notices',
     closeNotice: (text) => `Close the notice: ${text}`,
     error: 'Error',
+    required: 'Required',
     keysTogether: (keys) => keys.join(' + '),
     keysInSequence: (keys) => keys.join(' then '),
   },
@@ -118,6 +119,9 @@ const ENGLISH: Words = {
     copied: 'Copied',
     failed: 'Could not copy',
   },
+  loading: {
+    label: 'Loading',
+  },
   tree: {
     loading: 'Loading',
     failed: 'Not loaded',
@@ -133,6 +137,8 @@ const ENGLISH: Words = {
     empty: 'No command found',
     command: 'Commands',
     keys: 'Keys',
+    checked: 'Checked',
+    unchecked: 'Unchecked',
   },
   scheme: {
     group: 'Look',
@@ -140,6 +146,14 @@ const ENGLISH: Words = {
     dark: 'Dark theme',
     system: 'System theme',
     keywords: 'look theme scheme mode appearance',
+  },
+  motion: {
+    group: 'Motion',
+    off: 'No motion',
+    premium: 'Premium motion',
+    calm: 'Calm motion',
+    quiet: 'Quiet motion',
+    keywords: 'motion animation animations movement transitions reduce',
   },
   keys: {
     ctrl: 'Ctrl',
@@ -173,6 +187,35 @@ const ENGLISH: Words = {
     toolError: 'failed',
     toolInput: 'Input',
     toolOutput: 'Output',
+  },
+  permission: {
+    allow: 'Allow',
+    deny: 'Deny',
+    change: 'Change',
+    scope: 'How long the answer holds',
+    asks: 'What it asks',
+  },
+  steering: {
+    plan: 'Plan',
+    queue: 'Waiting for the next step',
+    field: 'Steer the agent',
+    placeholder: 'Steer the agent…',
+    send: 'Queue for the next step',
+    now: 'Now',
+    nowOf: (note) => `Apply now: ${note}`,
+    remove: (note) => `Remove: ${note}`,
+    pause: 'Pause',
+    resume: 'Resume',
+    ended: 'The run has ended',
+    running: 'running',
+    paused: 'paused',
+    done: 'done',
+    hint: (key) => `Enter queues for the next step, ${key} applies now`,
+    note: 'Note',
+    queued: 'Queued for the next step',
+    applied: 'Applied to the step under way',
+    removed: 'Removed from the queue',
+    taken: (step) => `A note was taken by the step ${step}`,
   },
   deck: {
     left: (count) =>
@@ -249,6 +292,7 @@ const ENGLISH: Words = {
     upcoming: 'not started',
     error: 'failed',
     summary: (position, total) => `Step ${position} of ${total}`,
+    retry: 'Retry from here',
   },
   progress: {
     value: (value, max) => `${Math.round((value / max) * 100)}%`,
@@ -259,8 +303,16 @@ const ENGLISH: Words = {
   combobox: {
     empty: 'No results',
     trigger: 'Show the options',
+    loading: 'Loading results',
+    error: 'Could not load results',
+  },
+  searchableSelect: {
+    choose: 'Choose an option',
+    search: 'Search options',
+    required: 'Required',
   },
   labels: {
+    required: 'Add at least one label.',
     remove: (label) => `Remove label ${label}`,
     added: (label) => `Label ${label} added`,
     pasted: (count) => `${plural(count, 'label', 'labels')} added`,
@@ -348,6 +400,8 @@ const ENGLISH: Words = {
     onPath: (item, steps) =>
       `${item}, ${steps.length === 1 ? `step ${steps[0]}` : `steps ${steps.slice(0, -1).join(', ')} and ${steps[steps.length - 1]}`}`,
     line: (item, way, label) => `${label ? `${label}, ` : ''}${way} ${item}`,
+    state: { running: 'Running', waiting: 'Needs you', failed: 'Failed', done: 'Done' },
+    nextIn: (state, count) => `${state}, ${count}: go to the next`,
   },
   reorder: {
     handle: (item) => `Move ${item}`,
@@ -379,12 +433,21 @@ const ENGLISH: Words = {
     undo: 'Undo',
     redo: 'Redo',
   },
+  nav: { open: (name) => `Open ${name}`, close: (name) => `Close ${name}` },
   navPages: { back: (to) => `Back to ${to}`, trail: 'You are in' },
-  board: { columns: 'Columns', empty: 'Nothing here yet' },
+  board: { columns: 'Columns', empty: 'Nothing here yet', move: 'Move card', moveCard: (card) => `Move ${card}`, moveUp: 'Move up', moveDown: 'Move down' },
   pager: { previous: 'Previous page', next: 'Next page', page: (position, total) => `Page ${position} of ${total}` },
+  carousel: {
+    previous: 'Previous card',
+    next: 'Next card',
+    card: (position, total, label) => `${position} of ${total}: ${label}`,
+    count: (position, total) => `${position} of ${total}`,
+    empty: 'Nothing to show',
+  },
   checklist: { done: 'Done: ', todo: 'To do: ' },
   onThisPage: {
     label: 'On this page',
+    progress: 'Reading progress',
   },
   filters: {
     label: 'Filters',
@@ -416,6 +479,14 @@ const ENGLISH: Words = {
     empty: 'No data to display',
     seriesSummary: (series, points) =>
       `${plural(series, 'series', 'series')}, ${plural(points, 'point', 'points')}`,
+    other: 'Other',
+    share: (name, value, percent) => `${name}: ${value}, ${percent}%`,
+    less: 'Less',
+    more: 'More',
+    noActivity: 'No activity',
+    heatmapDay: (date, value) => `${date}: ${value}`,
+    heatmapSummary: (activeDays, totalDays) =>
+      `${plural(activeDays, 'active day', 'active days')} of ${plural(totalDays, 'day', 'days')}`,
   },
   documentTabs: {
     tabs: 'Open tabs',
@@ -423,6 +494,22 @@ const ENGLISH: Words = {
     close: (title) => `Close ${title}`,
     scrollNext: 'Scroll tabs forward',
     scrollPrev: 'Scroll tabs backward',
+  },
+  schedule: {
+    today: 'Today',
+    previous: 'Previous period',
+    next: 'Next period',
+    views: 'Calendar view',
+    month: 'Month',
+    week: 'Week',
+    day: 'Day',
+    agenda: 'Agenda',
+    allDay: 'All day',
+    more: (count) => `+${count} more`,
+    dayOf: (position, total) => `Day ${position} of ${total}`,
+    empty: 'No events scheduled',
+    resize: (title) => `Change duration of ${title}`,
+    addAt: (when) => `Add event for ${when}`,
   },
 };
 
@@ -436,6 +523,7 @@ const ITALIAN: Words = {
     notices: 'Notifiche',
     closeNotice: (text) => `Chiudi la notifica: ${text}`,
     error: 'Errore',
+    required: 'Obbligatorio',
     keysTogether: (keys) => keys.join(' + '),
     keysInSequence: (keys) => keys.join(' poi '),
   },
@@ -544,6 +632,9 @@ const ITALIAN: Words = {
     copied: 'Copiato',
     failed: 'Copia non riuscita',
   },
+  loading: {
+    label: 'Caricamento',
+  },
   tree: {
     loading: 'Caricamento',
     failed: 'Non caricato',
@@ -559,6 +650,8 @@ const ITALIAN: Words = {
     empty: 'Nessun comando trovato',
     command: 'Comandi',
     keys: 'Tasti',
+    checked: 'Selezionato',
+    unchecked: 'Non selezionato',
   },
   scheme: {
     group: 'Aspetto',
@@ -566,6 +659,14 @@ const ITALIAN: Words = {
     dark: 'Tema scuro',
     system: 'Tema di sistema',
     keywords: 'aspetto tema schema modalità chiaro scuro',
+  },
+  motion: {
+    group: 'Movimento',
+    off: 'Nessun movimento',
+    premium: 'Movimento pieno',
+    calm: 'Movimento calmo',
+    quiet: 'Movimento discreto',
+    keywords: 'movimento animazione animazioni transizioni ridurre',
   },
   keys: {
     ctrl: 'Ctrl',
@@ -599,6 +700,35 @@ const ITALIAN: Words = {
     toolError: 'non riuscito',
     toolInput: 'Dati inviati',
     toolOutput: 'Risultato',
+  },
+  permission: {
+    allow: 'Consenti',
+    deny: 'Rifiuta',
+    change: 'Cambia',
+    scope: 'Per quanto vale la risposta',
+    asks: 'Che cosa chiede',
+  },
+  steering: {
+    plan: 'Piano',
+    queue: 'In attesa del prossimo passo',
+    field: 'Guida l’agente',
+    placeholder: 'Guida l’agente…',
+    send: 'Metti in coda per il prossimo passo',
+    now: 'Ora',
+    nowOf: (note) => `Applica ora: ${note}`,
+    remove: (note) => `Togli: ${note}`,
+    pause: 'Pausa',
+    resume: 'Riprendi',
+    ended: 'L’esecuzione è finita',
+    running: 'in corso',
+    paused: 'in pausa',
+    done: 'finito',
+    hint: (key) => `Invio mette in coda per il prossimo passo, ${key} applica subito`,
+    note: 'Nota',
+    queued: 'In coda per il prossimo passo',
+    applied: 'Applicata al passo in corso',
+    removed: 'Tolta dalla coda',
+    taken: (step) => `Una nota è stata presa dal passo ${step}`,
   },
   deck: {
     left: (count) =>
@@ -679,6 +809,7 @@ const ITALIAN: Words = {
     upcoming: 'non iniziato',
     error: 'non riuscito',
     summary: (position, total) => `Passaggio ${position} di ${total}`,
+    retry: 'Riprova da qui',
   },
   progress: {
     value: (value, max) => `${Math.round((value / max) * 100)}%`,
@@ -689,8 +820,16 @@ const ITALIAN: Words = {
   combobox: {
     empty: 'Nessun risultato',
     trigger: 'Mostra le opzioni',
+    loading: 'Caricamento dei risultati',
+    error: 'Impossibile caricare i risultati',
+  },
+  searchableSelect: {
+    choose: 'Scegli un’opzione',
+    search: 'Cerca tra le opzioni',
+    required: 'Obbligatorio',
   },
   labels: {
+    required: 'Aggiungi almeno un’etichetta.',
     remove: (label) => `Togli l’etichetta ${label}`,
     added: (label) => `Etichetta ${label} aggiunta`,
     pasted: (count) => (count === 1 ? '1 etichetta aggiunta' : `${count} etichette aggiunte`),
@@ -780,6 +919,8 @@ const ITALIAN: Words = {
       `${item}, ${steps.length === 1 ? `passo ${steps[0]}` : `passi ${steps.slice(0, -1).join(', ')} e ${steps[steps.length - 1]}`}`,
     line: (item, way, label) =>
       `${label ? `${label}, ` : ''}${way === 'to' ? 'verso' : way === 'from' ? 'da' : 'con'} ${item}`,
+    state: { running: 'In corso', waiting: 'Serve te', failed: 'Non riuscito', done: 'Fatto' },
+    nextIn: (state, count) => `${state}, ${count}: vai al successivo`,
   },
   reorder: {
     handle: (item) => `Sposta ${item}`,
@@ -811,12 +952,21 @@ const ITALIAN: Words = {
     undo: 'Annulla',
     redo: 'Ripeti',
   },
+  nav: { open: (name) => `Apri ${name}`, close: (name) => `Chiudi ${name}` },
   navPages: { back: (to) => `Torna a ${to}`, trail: 'Sei in' },
-  board: { columns: 'Colonne', empty: 'Ancora niente qui' },
+  board: { columns: 'Colonne', empty: 'Ancora niente qui', move: 'Sposta la scheda', moveCard: (card) => `Sposta ${card}`, moveUp: 'Sposta su', moveDown: 'Sposta giù' },
   pager: { previous: 'Pagina precedente', next: 'Pagina successiva', page: (position, total) => `Pagina ${position} di ${total}` },
+  carousel: {
+    previous: 'Scheda precedente',
+    next: 'Scheda successiva',
+    card: (position, total, label) => `${position} di ${total}: ${label}`,
+    count: (position, total) => `${position} di ${total}`,
+    empty: 'Niente da mostrare',
+  },
   checklist: { done: 'Fatto: ', todo: 'Da fare: ' },
   onThisPage: {
     label: 'In questa pagina',
+    progress: 'Avanzamento della lettura',
   },
   filters: {
     label: 'Filtri',
@@ -848,6 +998,14 @@ const ITALIAN: Words = {
     empty: 'Nessun dato da mostrare',
     seriesSummary: (series, points) =>
       `${plural(series, 'serie', 'serie')}, ${plural(points, 'punto', 'punti')}`,
+    other: 'Altro',
+    share: (name, value, percent) => `${name}: ${value}, ${percent}%`,
+    less: 'Meno',
+    more: 'Più',
+    noActivity: 'Nessuna attività',
+    heatmapDay: (date, value) => `${date}: ${value}`,
+    heatmapSummary: (activeDays, totalDays) =>
+      `${plural(activeDays, 'giorno attivo', 'giorni attivi')} su ${plural(totalDays, 'giorno', 'giorni')}`,
   },
   documentTabs: {
     tabs: 'Schede aperte',
@@ -855,6 +1013,22 @@ const ITALIAN: Words = {
     close: (title) => `Chiudi ${title}`,
     scrollNext: 'Scorri le schede in avanti',
     scrollPrev: 'Scorri le schede indietro',
+  },
+  schedule: {
+    today: 'Oggi',
+    previous: 'Periodo precedente',
+    next: 'Periodo successivo',
+    views: 'Vista del calendario',
+    month: 'Mese',
+    week: 'Settimana',
+    day: 'Giorno',
+    agenda: 'Elenco',
+    allDay: 'Tutto il giorno',
+    more: (count) => `+${count} altri`,
+    dayOf: (position, total) => `Giorno ${position} di ${total}`,
+    empty: 'Nessun evento in programma',
+    resize: (title) => `Cambia la durata di ${title}`,
+    addAt: (when) => `Aggiungi un evento per ${when}`,
   },
 };
 

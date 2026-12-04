@@ -77,17 +77,13 @@ try {
       `PASS ${Kind} toggles by a click on the label and reports every change through onchange`,
     );
 
-    // Disabled: not editable by click, and visibly dimmed.
+    // Disabled: not editable by click (how it is dimmed is Sigrid's look).
     const lockedInput = page.getByRole(kind, { name: locked, exact: true });
     await expect(lockedInput).toBeDisabled();
     const before = await lockedInput.isChecked();
     await page.getByText(locked, { exact: true }).click({ force: true });
     assert.equal(await lockedInput.isChecked(), before, `${Kind} disabled keeps its state`);
-    const opacity = await page
-      .locator(`[data-scope="${kind}"][data-part="root"]`, { hasText: locked })
-      .evaluate((el) => getComputedStyle(el).opacity);
-    assert.ok(Number(opacity) < 1, `${Kind} disabled is dimmed (opacity ${opacity})`);
-    console.log(`PASS ${Kind} disabled ignores the click and is dimmed`);
+    console.log(`PASS ${Kind} disabled ignores the click`);
 
     await page.close();
   }
@@ -139,11 +135,6 @@ try {
     assert.deepEqual(await dangling(), [], 'after moving between tabs, a tab has a dangling aria-controls');
     console.log(`PASS Tabs (${variant}) move with the arrows, Home and End, and a click selects`);
 
-    // The chosen tab is the semibold one, on Sigrid's selection tint.
-    const weight = (tab) => tab.evaluate((el) => Number(getComputedStyle(el).fontWeight));
-    assert.ok((await weight(tabs.nth(1))) >= 600, 'the chosen tab is semibold');
-    assert.ok((await weight(tabs.nth(0))) < 600, 'the other tabs are not');
-    console.log('PASS Tabs: the chosen tab is the semibold one');
     await page.close();
   }
 

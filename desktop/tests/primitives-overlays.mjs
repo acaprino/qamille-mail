@@ -279,19 +279,19 @@ try {
     assert.equal(await menu.locator('button').count(), 0, 'no plain button left inside the menu');
     console.log('PASS Menu (reader): role menu with menu items, and the trigger has aria-haspopup="menu"');
 
-    // (b) Down moves from item to item, Up back; Home and End go to the first and the last.
+    // (b) Down moves from item to item, Up back; Home and End go to the first and the last (the quick actions come first).
     await page.keyboard.press('ArrowDown');
-    await on('Print email');
+    await on('Snooze until tomorrow');
     await page.keyboard.press('ArrowDown');
-    await on('Print thread');
+    await on('Waiting for a reply');
     await page.keyboard.press('ArrowDown');
-    await on('Download .eml');
+    await on('Mark message unread');
     await page.keyboard.press('ArrowUp');
-    await on('Print thread');
+    await on('Waiting for a reply');
     await page.keyboard.press('End');
     await on('Set aside');
     await page.keyboard.press('Home');
-    await on('Print email');
+    await on('Snooze until tomorrow');
     console.log('PASS Menu (reader): Down and Up move between the items, Home and End go to the ends');
 
     // (c) A letter brings the item that starts with it. The letter is
@@ -336,13 +336,13 @@ try {
     await page.keyboard.press('Enter');
     await expect(menu).toBeVisible();
     await ready(menu);
-    await on('Print email');
+    await on('Snooze until tomorrow');
     await page.keyboard.press('Escape');
     await expect(trigger).toBeFocused();
     await page.keyboard.press('ArrowDown');
     await expect(menu).toBeVisible();
     await ready(menu);
-    await on('Print email');
+    await on('Snooze until tomorrow');
     await page.waitForTimeout(300);
     await expect(position).toHaveText(where);
     await expect(page.locator('.message-title')).toHaveText(subject);

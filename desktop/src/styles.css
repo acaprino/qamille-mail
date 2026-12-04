@@ -85,8 +85,10 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 12px 12px 8px;
+  gap: 8px;
+  /* The measures of Sigrid's Panel header, the one the contacts and the meetings lists have. */
+  min-height: var(--row-height);
+  padding: 8px 16px 0;
 }
 /* The title and what needs the reader share one line, as in the mockup. */
 .list-title {
@@ -97,14 +99,14 @@
   min-width: 0;
 }
 .list-heading h1 {
-  font-size: var(--text-base);
+  font-size: var(--text-sm);
   letter-spacing: normal;
-  font-weight: 600;
+  font-weight: var(--font-heading-weight, 500);
   line-height: 1.3;
 }
 .list-heading .muted {
   font-size: var(--text-xs);
-  color: var(--color-ink-soft);
+  color: var(--color-ink-mute);
 }
 /* "What needs me" replaces the total: the numbers are ink, the priority one is amber. */
 .list-heading .muted b {
@@ -122,7 +124,7 @@
 }
 /* The tabs keep room under them: the chosen one does not sit on the line, nor the first group on the tabs. */
 .mail-tabs {
-  padding: 0 12px 8px;
+  padding: 8px 16px 8px;
   border-bottom: 1px solid var(--color-line);
 }
 .mail-scroll {

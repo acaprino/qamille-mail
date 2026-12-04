@@ -159,16 +159,19 @@ export default function ActivityPage({ activities, accounts }: ActivityPageProps
     <Page
       fit
       header={
-        <Cluster justify="between" gap="md">
-          <Heading level={1} size="page">{folderLabel('Activity')}</Heading>
-          <ToggleGroup
-            value={state.filter}
-            onValueChange={(value) => (state.filter = value)}
-            aria-label={tr('Filtra l’attività', 'Filter activity')}
-          >
-            {filters.map(({ value, label }) => <ToggleGroupItem key={value} value={value}>{label}</ToggleGroupItem>)}
-          </ToggleGroup>
-        </Cluster>
+        // The head sits on the column of the feed under it: one edge for the title, the rows and the filter.
+        <Column width="page">
+          <Cluster justify="between" gap="md">
+            <Heading level={1} size="page">{folderLabel('Activity')}</Heading>
+            <ToggleGroup
+              value={state.filter}
+              onValueChange={(value) => (state.filter = value)}
+              aria-label={tr('Filtra l’attività', 'Filter activity')}
+            >
+              {filters.map(({ value, label }) => <ToggleGroupItem key={value} value={value}>{label}</ToggleGroupItem>)}
+            </ToggleGroup>
+          </Cluster>
+        </Column>
       }
     >
       <div className="feed">

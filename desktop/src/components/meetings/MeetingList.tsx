@@ -10,8 +10,9 @@ import Button from '../../ui/Button';
 import Icon from '../../ui/Icon';
 import Empty from '../../ui/Empty';
 import { ItemList, ItemRow } from '../../ui/ItemList';
-import { Column, Heading, Loading, Skeleton } from '../../ui/Layout';
+import { Column, Loading, Skeleton } from '../../ui/Layout';
 import Note from '../../ui/Note';
+import Panel from '../../ui/Panel';
 import SearchField from '../../ui/SearchField';
 import { desktop } from '../../lib/api';
 import { tr } from '../../lib/i18n';
@@ -225,11 +226,11 @@ export default function MeetingList({
       aria-label={tr('Elenco riunioni', 'Meetings list')}
       data-list-ready={status === 'ready' ? '' : undefined}
     >
-      <header className="list-top">
-        <div className="list-top-row">
-          <Heading level={1} size="card">{tr('Riunioni', 'Meetings')}</Heading>
-          {actions}
-        </div>
+      <h1 className="sr-only">{tr('Riunioni', 'Meetings')}</h1>
+      <Panel
+        title={tr('Riunioni', 'Meetings')}
+        actions={actions}
+        tools={
           <SearchField
             value={query}
             onValueChange={onquery}
@@ -237,9 +238,10 @@ export default function MeetingList({
             placeholder={tr('Cerca nelle trascrizioni', 'Search transcripts')}
             autoComplete="off"
           />
-      </header>
-
-      <div className="list-scroll">{content}</div>
+        }
+      >
+        {content}
+      </Panel>
     </section>
   );
 }

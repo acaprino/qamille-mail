@@ -2146,10 +2146,13 @@ export default function App() {
                 <Page
                   fit
                   header={
-                    <Cluster gap="md">
-                      <Heading level={1} size="page" tabIndex={-1}>{folderLabel('Drafts')}</Heading>
-                      <Text variant="muted">{workspace.drafts.length}</Text>
-                    </Cluster>
+                    // The head sits on the column of the list under it: one edge for the title and the rows.
+                    <Column width="prose">
+                      <Cluster gap="md">
+                        <Heading level={1} size="page" tabIndex={-1}>{folderLabel('Drafts')}</Heading>
+                        <Text variant="muted">{workspace.drafts.length}</Text>
+                      </Cluster>
+                    </Column>
                   }
                 >
                   {workspace.drafts.length > 0 ? (

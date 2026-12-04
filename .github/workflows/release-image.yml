@@ -1,29 +1,22 @@
 name: Release image
 
-# The server images of this app, in the GitHub Container Registry. .github/release.json says how they are made:
+# The server images of this app, in the GitHub Container Registry, built by the release once it is published. What they
+# are is in .github/release.json:
 #   imageBuild  the commands that build the images on Ubuntu and try them, from the repository's root, with VERSION (the
 #               version the files hold) and IMAGE_NOTES (a file: what a command writes there goes into the release's
 #               notes, under a heading of its own)
 #   images      "<image the commands built> -> ghcr.io/<owner>/<name>:{tag}<suffix>", one line for each image pushed
-# What {tag} is:
-#   called by release.yml after the release of main   the version, then latest; the release's notes get the name and
-#                                                      the digest of each image (## Images)
-#   started by hand, or called with no tag             sha-<commit>: the images of a branch to try (gh workflow run
-#                                                      release-image.yml --ref develop); no release is touched
-# A push to develop builds no image. This file is the same in every app of the suite that has a server image.
+# {tag} is the release's: the version, then latest, after the release of main; dev-<commit> for the pre-release of a
+# build started by hand on develop. The release's notes get the name and the digest of each image (## Images). A push to
+# develop builds no image. This file is the same in every app of the suite that has a server image.
 
 on:
   workflow_call:
     inputs:
       tag:
-        description: The tag of the release just published (<tagPrefix><version>); none for images to try
+        description: The tag of the release just published (<tagPrefix><version>, or dev-<commit>)
         type: string
-        default: ''
-    outputs:
-      tag:
-        description: The tag the images were pushed with (the version, or sha-<commit>)
-        value: ${{ jobs.image.outputs.tag }}
-  workflow_dispatch:
+        required: true
 
 permissions:
   contents: read
@@ -36,32 +29,24 @@ jobs:
     permissions:
       contents: write # the release's notes
       packages: write
-    outputs:
-      tag: ${{ steps.version.outputs.tag }}
     env:
       RELEASE_TAG: ${{ inputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag || github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       # release.mjs needs no particular Node: the runner's own is used.
       - name: Version
-        id: version
         run: |
           version=$(node .github/scripts/release.mjs current)
-          if [ -n "$RELEASE_TAG" ]; then
-            if [ "$RELEASE_TAG" != "$(node .github/scripts/release.mjs config tagPrefix)$version" ]; then
-              echo "::error::the release is $RELEASE_TAG and the files hold $version"
-              exit 1
-            fi
-            tags="$version latest"
-          else
-            tags="sha-$(git rev-parse --short HEAD)"
-          fi
+          case "$RELEASE_TAG" in
+            dev-*) tags="$RELEASE_TAG" ;;
+            "$(node .github/scripts/release.mjs config tagPrefix)$version") tags="$version latest" ;;
+            *) echo "::error::the release is $RELEASE_TAG and the files hold $version"; exit 1 ;;
+          esac
           { echo "VERSION=$version"; echo "TAGS=$tags"; echo "IMAGE_NOTES=$RUNNER_TEMP/image-notes.md"; } >> "$GITHUB_ENV"
-          echo "tag=${tags%% *}" >> "$GITHUB_OUTPUT"
 
       - name: Build and try
         env:
@@ -117,7 +102,6 @@ jobs:
       # Each heading written here replaces a section of the same heading in the notes, or is added at their end: a run
       # again leaves the notes as one run does.
       - name: The release's notes
-        if: env.RELEASE_TAG != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

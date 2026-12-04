@@ -51,12 +51,12 @@ jobs:
     with:
       release: ${{ needs.plan.outputs.release }}
 
-  # After the release of main: the server image of that version, ghcr.io/acaprino/qamille-server:<version> and latest,
-  # named in the release's notes (release-image.yml, with imageBuild and images of release.json). A pre-release of develop
-  # has no image; the image of a branch to try is started by hand (gh workflow run release-image.yml --ref develop).
+  # Once the release is published, the server image of its commit (release-image.yml, with imageBuild and images of
+  # release.json), named in the release's notes: ghcr.io/acaprino/qamille-server:<version> and latest after the release
+  # of main, :dev-<commit> after a pre-release of develop.
   image:
     needs: [plan, publish]
-    if: needs.plan.outputs.mode == 'main'
+    if: needs.plan.outputs.mode != 'pull-request'
     # It writes the image and the release's notes.
     permissions:
       contents: write

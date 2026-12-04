@@ -22,7 +22,7 @@
 //   imageBuild the commands that build the app's server images on Ubuntu and try them (release-image.yml), with
 //              VERSION and IMAGE_NOTES (a file whose Markdown goes into the release's notes) in the environment
 //   images     where they go: "<image built> -> ghcr.io/<owner>/<name>:{tag}<suffix>" ({tag}: the version and latest
-//              after a release of main, sha-<commit> by hand)
+//              after a release of main, dev-<commit> after a pre-release of develop)
 // Usage:
 //   node .github/scripts/release.mjs current                   the current version
 //   node .github/scripts/release.mjs next <patch|minor|major>  the version after it

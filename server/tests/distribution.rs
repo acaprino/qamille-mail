@@ -66,9 +66,9 @@ fn compose_local_pins_the_image_by_digest() {
 }
 
 #[test]
-fn the_image_workflow_follows_the_release_and_can_be_run_by_hand() {
+fn the_image_workflow_follows_the_release() {
     let w = read(".github/workflows/release-image.yml");
-    for needle in ["workflow_call", "workflow_dispatch", "packages: write"] {
+    for needle in ["workflow_call", "packages: write"] {
         assert!(w.contains(needle), "{needle}");
     }
     // What the image is: release.json, read by release-image.yml.
@@ -76,10 +76,10 @@ fn the_image_workflow_follows_the_release_and_can_be_run_by_hand() {
     for needle in ["linux/amd64", "server/Dockerfile", "ghcr.io/acaprino/qamille-server:{tag}"] {
         assert!(r.contains(needle), "{needle}");
     }
-    // The release of main calls it with its tag, once the release is published.
+    // The release calls it with its tag, once the release is published.
     let r = read(".github/workflows/release.yml");
     let image = r.split("\n  image:\n").nth(1).expect("release.yml has an image job");
-    for needle in ["needs: [plan, publish]", "needs.plan.outputs.mode == 'main'", "packages: write", "uses: ./.github/workflows/release-image.yml", "tag: ${{ fromJSON(needs.plan.outputs.release).tag }}"] {
+    for needle in ["needs: [plan, publish]", "needs.plan.outputs.mode != 'pull-request'", "packages: write", "uses: ./.github/workflows/release-image.yml", "tag: ${{ fromJSON(needs.plan.outputs.release).tag }}"] {
         assert!(image.contains(needle), "{needle}");
     }
 }

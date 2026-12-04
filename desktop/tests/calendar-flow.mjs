@@ -77,19 +77,22 @@ await page.route('**/__calendar-test', (route) =>
 const shot = async (name) => shots && (await page.screenshot({ path: `${shots}/${name}.png` }));
 try {
   await page.goto(`${base}/__calendar-test`);
-  const rail = page.getByRole('complementary', { name: 'Calendars' });
+  const picker = page.getByRole('button', { name: 'Calendars', exact: true });
+  const calendars = page.getByRole('dialog', { name: 'Calendars' });
+  await picker.click();
 
   // Each account says what it needs, in words, with the one action that fixes it.
-  await expect(rail).toContainText('Google Calendar isn’t connected to this account yet.');
-  await expect(rail).toContainText('This account needs Google sign-in for its calendar.');
-  await expect(rail).not.toContainText('authorize_calendar');
-  await shot('1-rail-states');
-  await rail.getByRole('button', { name: 'Open account settings' }).click();
+  await expect(calendars).toContainText('Google Calendar isn’t connected to this account yet.');
+  await expect(calendars).toContainText('This account needs Google sign-in for its calendar.');
+  await expect(calendars).not.toContainText('authorize_calendar');
+  await shot('1-calendar-picker');
+  await calendars.getByRole('button', { name: 'Open account settings' }).click();
   assert.equal(await page.evaluate(() => window.notices.at(-1).message), 'settings');
-  await rail.getByRole('button', { name: 'Connect Google Calendar' }).click();
-  await expect(rail.getByRole('checkbox', { name: 'Primary calendar' })).toBeChecked();
-  await expect(rail.getByRole('checkbox', { name: /Holidays/ })).toHaveAccessibleName(/Read-only/);
-  await expect(rail.getByRole('checkbox', { name: 'All calendars' })).toBeChecked();
+  await calendars.getByRole('button', { name: 'Connect Google Calendar' }).click();
+  await expect(calendars.getByRole('checkbox', { name: 'Primary calendar' })).toBeChecked();
+  await expect(calendars.getByRole('checkbox', { name: /Holidays/ })).toHaveAccessibleName(/Read-only/);
+  await expect(calendars.getByRole('checkbox', { name: 'All calendars' })).toBeChecked();
+  await page.keyboard.press('Escape');
   console.log('PASS connecting an account lists its calendars, all shown together');
 
   await page.evaluate(() => {
@@ -272,12 +275,14 @@ try {
   console.log('PASS day, week and month views switch and are remembered');
 
   // Calendars can be hidden one by one or all at once.
-  const everything = rail.getByRole('checkbox', { name: 'All calendars' });
+  await picker.click();
+  const everything = calendars.getByRole('checkbox', { name: 'All calendars' });
   await expect(page.locator('.calendar-event').first()).toBeVisible();
-  await everything.click();
+  await everything.press('Space');
   await expect(page.locator('.calendar-event')).toHaveCount(0);
-  await everything.click();
+  await everything.press('Space');
   await expect(page.locator('.calendar-event').first()).toBeVisible();
+  await page.keyboard.press('Escape');
   console.log('PASS all calendars can be hidden and shown together');
 
   if (shots) {

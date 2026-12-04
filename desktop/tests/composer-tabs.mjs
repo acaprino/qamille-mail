@@ -41,6 +41,15 @@ const activate = async (title) => {
   if ((await tab(title).getAttribute('aria-selected')) !== 'true') await tab(title).click();
   await expect(subject()).toHaveValue(title);
 };
+async function expectAttached(title) {
+  await expect(tab(title)).toHaveAttribute('aria-controls', await panel.getAttribute('id'));
+  await expect.poll(async () => {
+    const [editor, anchor] = await Promise.all([panel.boundingBox(), tab(title).boundingBox()]);
+    return Math.abs(editor.y + editor.height - anchor.y);
+  }).toBeLessThan(1);
+  const [editor, anchor] = await Promise.all([panel.boundingBox(), tab(title).boundingBox()]);
+  assert.ok(anchor.x + anchor.width / 2 >= editor.x && anchor.x + anchor.width / 2 <= editor.x + editor.width);
+}
 async function create(title, text) {
   const previousPanel = (await panel.count()) ? await panel.getAttribute('id') : null;
   await page.locator('.compose-main').click();
@@ -79,8 +88,10 @@ try {
     await expect(tabs.getByRole('tab')).toHaveCount(2);
     await expect(panel).toHaveCount(1);
     await activate(titleA);
+    await expectAttached(titleA);
     assert.match(await body().innerHTML(), /<strong>First draft content\.<\/strong>/);
     await activate(titleB);
+    await expectAttached(titleB);
     await expect(body()).toHaveText('Second draft content.');
     await expect
       .poll(async () => (await snapshot()).drafts.find((draft) => draft.subject === titleA)?.body)
@@ -227,20 +238,24 @@ try {
   await step('Keyboard tab navigation and overflow work at the minimum window size', async () => {
     if (!native) await page.setViewportSize({ width: 1000, height: 640 });
     for (let i = 1; i <= 4; i++) await create(`Extra draft ${i}`, `Independent message ${i}.`);
+    await expectAttached('Extra draft 4');
+    const lastBounds = await panel.boundingBox();
     await panel.getByRole('button', { name: 'Minimize draft' }).click();
     await tab('Extra draft 4').press('Home');
     const firstTitle = await tabs.getByRole('tab').first().getAttribute('aria-label');
     await expect(tabs.getByRole('tab').first()).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(subject()).toHaveValue(firstTitle);
+    await expectAttached(firstTitle);
     const bounds = await panel.boundingBox();
     const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
     assert.ok(
       bounds.x >= 0 &&
         bounds.y >= 48 &&
         bounds.x + bounds.width <= viewport.width &&
-        bounds.y + bounds.height <= viewport.height - 46,
+        bounds.y + bounds.height < viewport.height,
     );
+    assert.ok(bounds.x < lastBounds.x, 'the panel moves from the last visible tab to the first');
     await page.screenshot({ path: '../checks/composer-tabs-small.png' });
     for (let i = 1; i <= 4; i++)
       await page

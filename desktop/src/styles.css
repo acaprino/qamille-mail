@@ -678,9 +678,11 @@
   gap: 15px;
 }
 .composer-panel {
+  --composer-gutter: 14px;
+  --composer-max-width: 660px;
   position: absolute;
-  right: 14px;
-  bottom: 48px;
+  left: var(--composer-left, max(var(--composer-gutter), calc(100% - var(--composer-max-width) - var(--composer-gutter))));
+  bottom: var(--composer-bottom, 48px);
   z-index: var(--z-composer);
   display: flex;
   flex-direction: column;
@@ -689,7 +691,7 @@
   border-radius: var(--radius-xl);
   background: var(--color-raised);
   color: var(--color-ink);
-  width: min(660px, calc(100% - 28px));
+  width: min(var(--composer-max-width), calc(100% - 2 * var(--composer-gutter)));
   height: min(540px, calc(100% - 110px));
   box-shadow: var(--elevation-lg);
   overflow: hidden;
@@ -869,20 +871,6 @@
   padding: 15px;
   background: var(--color-destructive-soft);
   border-radius: var(--radius-md);
-}
-.calendar-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 14px;
-}
-.calendar-toolbar > div {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
-.calendar-toolbar h2 {
-  font-size: var(--text-lg);
 }
 .rotate {
   display: block;

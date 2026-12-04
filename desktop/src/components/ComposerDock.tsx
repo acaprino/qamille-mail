@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Button from '../ui/Button';
 import Icon from '../ui/Icon';
 import { Dot } from '../ui/Layout';
@@ -74,6 +74,39 @@ export default function ComposerDock(props: ComposerDockProps) {
       reportBottomRoom('dock', 0);
     };
   }, []);
+  useLayoutEffect(() => {
+    if (activeId === null) return;
+    const tab = document.getElementById(`compose-tab-${activeId}`);
+    const list = tab?.closest('[role="tablist"]');
+    const panel = document.getElementById(`compose-panel-${activeId}`);
+    const container = panel?.offsetParent;
+    if (!tab || !list || !panel || !(container instanceof HTMLElement)) return;
+    const gutter = Number.parseFloat(getComputedStyle(panel).getPropertyValue('--composer-gutter'));
+
+    // Follow the selected tab as the strip scrolls, keeping the editor inside the workspace.
+    const position = () => {
+      const bounds = container.getBoundingClientRect();
+      const track = list.getBoundingClientRect();
+      const anchor = tab.getBoundingClientRect();
+      const center = Math.max(track.left, Math.min(track.right, anchor.left + anchor.width / 2));
+      const width = panel.offsetWidth;
+      const left = Math.max(gutter, Math.min(bounds.width - width - gutter, center - bounds.left - width / 2));
+      panel.style.setProperty('--composer-left', `${left}px`);
+      panel.style.setProperty('--composer-bottom', `${bounds.bottom - anchor.top}px`);
+    };
+    position();
+    const watch = new ResizeObserver(position);
+    watch.observe(container);
+    watch.observe(list);
+    for (const item of list.children) watch.observe(item);
+    list.addEventListener('scroll', position, { passive: true });
+    return () => {
+      watch.disconnect();
+      list.removeEventListener('scroll', position);
+      panel.style.removeProperty('--composer-left');
+      panel.style.removeProperty('--composer-bottom');
+    };
+  }, [activeId]);
   const states = useReactive(() => ({}) as Record<number, ComposerState>);
   // A closed composer fades out for a moment. A draft that comes back meanwhile (Undo) must get a new
   // composer, not that one: each time a draft id appears it gets a new generation, part of the key.

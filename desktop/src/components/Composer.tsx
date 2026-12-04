@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react';
-import { useLand } from '../ui/motion';
 import Button from '../ui/Button';
 import Tooltip from '../ui/Tooltip';
 import Icon from '../ui/Icon';
@@ -386,9 +385,6 @@ export default function Composer(props: ComposerProps) {
     await queue('discard', null, false);
   }
 
-  // Minimized, the panel is hidden at once; opened again it settles into place.
-  const hidden = !active;
-  useLand(panel, active, active);
   const fileName = (path: string) => path.split(/[\\/]/).pop();
 
   return (
@@ -398,7 +394,7 @@ export default function Composer(props: ComposerProps) {
       className={cn('composer-panel', s.dropDepth > 0 && 'mail-drop')}
       role="tabpanel"
       tabIndex={-1}
-      hidden={hidden}
+      hidden={!active}
       aria-labelledby={`compose-tab-${draft.id}`}
       onFocus={(event) => {
         if (

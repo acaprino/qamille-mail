@@ -89,9 +89,31 @@ const widthOf = async (locator) => (await locator.first().boundingBox()).width;
 
 try {
   const page = await openPage('en-US');
-  const rail = page.getByRole('complementary', { name: 'Calendars' });
-  await rail.getByRole('button', { name: 'Connect Google Calendar' }).click();
-  await expect(rail.getByRole('checkbox', { name: 'Primary calendar' })).toBeChecked();
+  const picker = page.getByRole('button', { name: 'Calendars', exact: true });
+  const calendars = page.getByRole('dialog', { name: 'Calendars' });
+  await expect(calendars).toBeHidden();
+  await picker.press('Enter');
+  await calendars.getByRole('button', { name: 'Connect Google Calendar' }).click();
+  await expect(calendars.getByRole('checkbox', { name: 'Primary calendar' })).toBeChecked();
+  await page.keyboard.press('Escape');
+  await expect(calendars).toBeHidden();
+  await expect(picker).toBeFocused();
+
+  await step('the calendar grid fills the page and keeps its width with the filter open', async () => {
+    const grid = page.locator('.week-grid');
+    const layout = page.getByRole('region', { name: 'Calendar', exact: true });
+    for (const width of [1180, 900]) {
+      await page.setViewportSize({ width, height: 820 });
+      const closed = await widthOf(grid);
+      assert.ok(closed > (await widthOf(layout)) - 55, 'the grid uses the whole calendar area');
+      await picker.click();
+      await expect(calendars).toBeVisible();
+      assert.equal(await widthOf(grid), closed);
+      await page.keyboard.press('Escape');
+      await expect(calendars).toBeHidden();
+    }
+    await page.setViewportSize({ width: 1180, height: 820 });
+  });
 
   await step('toolbar controls are 32px high; the view switch is one 32px segment row', async () => {
     for (const name of ['Today', 'New event']) assert.equal(await heightOf(page.getByRole('button', { name, exact: true })), 32, name);
@@ -103,9 +125,10 @@ try {
     await expect(page.getByRole('group', { name: 'Calendar view' })).toBeVisible();
   });
 
-  await step('Calendar identity colours are given to Sigrid on the rail and in the schedule', async () => {
-    const railColour = rail.locator('[data-slot="checkbox-label"][data-own-color]').first();
-    await expect(railColour).toBeVisible();
+  await step('Calendar identity colours are given to Sigrid in the filter and in the schedule', async () => {
+    await picker.click();
+    await expect(calendars.locator('[data-slot="checkbox-label"][data-own-color]').first()).toBeVisible();
+    await page.keyboard.press('Escape');
     const event = page.locator('.calendar-event').first();
     await expect(event.getByRole('button')).toBeVisible();
     await expect(event.locator('[data-own-color]').first()).toBeVisible();
@@ -235,8 +258,11 @@ try {
 
   const italian = await openPage('it-IT');
   await step('Italian: date field, calendar button and selects use the app language', async () => {
-    await italian.getByRole('complementary', { name: 'Calendari' }).getByRole('button', { name: 'Collega Google Calendar' }).click();
-    await expect(italian.getByRole('checkbox', { name: 'Tutti i calendari' })).toBeChecked();
+    await italian.getByRole('button', { name: 'Calendari', exact: true }).click();
+    const calendars = italian.getByRole('dialog', { name: 'Calendari' });
+    await calendars.getByRole('button', { name: 'Collega Google Calendar' }).click();
+    await expect(calendars.getByRole('checkbox', { name: 'Tutti i calendari' })).toBeChecked();
+    await italian.keyboard.press('Escape');
     await italian.getByRole('button', { name: 'Nuovo evento', exact: true }).click();
     const form = italian.getByRole('dialog', { name: 'Nuovo evento' });
     await expect(form).toBeVisible();

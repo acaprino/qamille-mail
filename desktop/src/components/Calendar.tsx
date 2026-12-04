@@ -6,6 +6,7 @@ import Badge from '../ui/Badge';
 import { FieldGroup, FieldRow, FormField } from '../ui/Field';
 import { Cluster, Column, Heading, Text, ToggleGroup, ToggleGroupItem } from '../ui/Layout';
 import Note from '../ui/Note';
+import Popover from '../ui/Popover';
 import { ScheduleEventItem, ScheduleSpanBar, ScheduleTimeBlock } from '../ui/Schedule';
 import Select from '../ui/Select';
 import Checkbox from '../ui/Checkbox';
@@ -938,14 +939,118 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
         color={colorOf(choice)}
         onChange={() => toggleCalendar(choice)}
       >
-        <span className="cal-name" title={choice.name}>
-          {rowName(choice)}
-        </span>
-        {!choice.writable && <Badge variant="outline">{tr('Sola lettura', 'Read-only')}</Badge>}
+        <Cluster gap="xs">
+          <Text truncate title={choice.name}>{rowName(choice)}</Text>
+          {!choice.writable && <Badge variant="outline">{tr('Sola lettura', 'Read-only')}</Badge>}
+        </Cluster>
       </Checkbox>
     );
   };
 
+  const calendarsLabel = tr('Calendari', 'Calendars');
+  const calendarPicker = (
+    <Popover
+      label={calendarsLabel}
+      trigger={
+        <Button variant="secondary">
+          <Icon name="calendar" size={16} />
+          {calendarsLabel}
+        </Button>
+      }
+    >
+      <Column gap="md">
+        {desktop && (
+            <Checkbox
+              checked={allShown}
+              indeterminate={!allShown && shown.length > 0}
+              aria-label={tr('Tutti i calendari', 'All calendars')}
+              onChange={toggleAllCalendars}
+            >
+              {tr('Tutti i calendari', 'All calendars')}
+            </Checkbox>
+        )}
+        <Column gap="xs">
+          <Heading size="label">{tr('Su questo computer', 'On this computer')}</Heading>
+          {localCalendars.map(calendarRow)}
+        </Column>
+        {accountGroups.map((group) => (
+          <Column gap="xs" key={group.id}>
+            <Heading size="label" truncate>{group.email}</Heading>
+            {group.state === 'ready' ? (
+              group.items.map(calendarRow)
+            ) : group.state === 'loading' ? (
+              <Text variant="note" role="status">{tr('Caricamento…', 'Loading…')}</Text>
+            ) : group.state === 'connecting' ? (
+              <Text variant="note" role="status">
+                {tr('Concedi l’accesso nella finestra del browser…', 'Allow access in the browser window…')}
+              </Text>
+            ) : group.state === 'consent' ? (
+              <Column gap="xs" align="start">
+                <Text variant="note">
+                  {tr(
+                    'Google Calendar non è ancora collegato a questo account.',
+                    'Google Calendar isn’t connected to this account yet.',
+                  )}
+                </Text>
+                <Button
+                  variant="secondary"
+                  disabled={s.connectingId !== null}
+                  onClick={() => void connect(group.id)}
+                >
+                  <Icon name="link" size={14} />
+                  {tr('Collega Google Calendar', 'Connect Google Calendar')}
+                </Button>
+              </Column>
+            ) : group.state === 'signin' ? (
+              <Column gap="xs" align="start">
+                <Text variant="note">
+                  {tr(
+                    'Per il calendario serve l’accesso con Google su questo account.',
+                    'This account needs Google sign-in for its calendar.',
+                  )}
+                </Text>
+                {openSettings && (
+                  <Button variant="secondary" onClick={openSettings}>
+                    <Icon name="settings" size={14} />
+                    {tr('Apri impostazioni account', 'Open account settings')}
+                  </Button>
+                )}
+              </Column>
+            ) : (
+              <Column gap="xs" align="start">
+                <Text variant="note" tone="danger">{tr('Impossibile caricare i calendari.', 'Couldn’t load calendars.')}</Text>
+                {group.error && <Text variant="note" pre>{errorText(group.error.message)}</Text>}
+                <Button variant="secondary" onClick={() => void choices()}>
+                  <Icon name="refresh" size={14} />
+                  {tr('Riprova', 'Try again')}
+                </Button>
+              </Column>
+            )}
+          </Column>
+        ))}
+        {desktop && s.calendarsLoaded && !accountGroups.length && (
+          <Column gap="xs" align="start">
+            <Heading size="label">Google Calendar</Heading>
+            <Text variant="note">
+                {tr(
+                  'Aggiungi un account Google per vedere qui i suoi calendari.',
+                  'Add a Google account to see its calendars here.',
+                )}
+            </Text>
+              {openSettings && (
+                <Button variant="secondary" onClick={openSettings}>
+                  <Icon name="plus" size={14} />
+                  {tr('Aggiungi account', 'Add account')}
+                </Button>
+              )}
+          </Column>
+        )}
+        {looseErrors.length > 0 && (
+          <Note tone="error" title={tr('Impossibile caricare i calendari.', 'Couldn’t load calendars.')} items={looseErrors.map((error) => errorText(error.message))} />
+        )}
+      </Column>
+    </Popover>
+  );
   const selected = s.selected;
 
   return (
@@ -953,321 +1058,217 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
       <h1 id="calendar-page-title" className="sr-only">
         {folderLabel('Calendar')}
       </h1>
-      <div className="cal-layout">
-        <aside className="cal-rail" aria-labelledby="cal-rail-title">
-          <h2 id="cal-rail-title" className="rail-title">
-            {tr('Calendari', 'Calendars')}
-          </h2>
-          {desktop && (
-            <div className="rail-group">
-              <Checkbox
-                checked={allShown}
-                indeterminate={!allShown && shown.length > 0}
-                aria-label={tr('Tutti i calendari', 'All calendars')}
-                onChange={toggleAllCalendars}
-              >
-                {tr('Tutti i calendari', 'All calendars')}
-              </Checkbox>
-            </div>
-          )}
-          <div className="rail-group">
-            <h3>{tr('Su questo computer', 'On this computer')}</h3>
-            {localCalendars.map(calendarRow)}
-          </div>
-          {accountGroups.map((group) => (
-            <div className="rail-group" key={group.id}>
-              <h3 title={group.email}>{group.email}</h3>
-              {group.state === 'ready' ? (
-                group.items.map(calendarRow)
-              ) : group.state === 'loading' ? (
-                <p className="rail-note">{tr('Caricamento…', 'Loading…')}</p>
-              ) : group.state === 'connecting' ? (
-                <p className="rail-note" role="status">
-                  <span className="spinner" aria-hidden="true"></span>
-                  {tr('Concedi l’accesso nella finestra del browser…', 'Allow access in the browser window…')}
-                </p>
-              ) : group.state === 'consent' ? (
-                <div className="rail-callout">
-                  <p>
-                    {tr(
-                      'Google Calendar non è ancora collegato a questo account.',
-                      'Google Calendar isn’t connected to this account yet.',
-                    )}
-                  </p>
-                  <Button
-                    variant="secondary"
-                    className="rail-action"
-                    disabled={s.connectingId !== null}
-                    onClick={() => void connect(group.id)}
-                  >
-                    <Icon name="link" size={14} />
-                    {tr('Collega Google Calendar', 'Connect Google Calendar')}
-                  </Button>
-                </div>
-              ) : group.state === 'signin' ? (
-                <div className="rail-callout">
-                  <p>
-                    {tr(
-                      'Per il calendario serve l’accesso con Google su questo account.',
-                      'This account needs Google sign-in for its calendar.',
-                    )}
-                  </p>
-                  {openSettings && (
-                    <Button variant="secondary" className="rail-action" onClick={openSettings}>
-                      <Icon name="settings" size={14} />
-                      {tr('Apri impostazioni account', 'Open account settings')}
-                    </Button>
-                  )}
-                </div>
-              ) : (
-                <div className="rail-callout">
-                  <p>{tr('Impossibile caricare i calendari.', 'Couldn’t load calendars.')}</p>
-                  {group.error && <small>{errorText(group.error.message)}</small>}
-                  <Button variant="secondary" className="rail-action" onClick={() => void choices()}>
-                    <Icon name="refresh" size={14} />
-                    {tr('Riprova', 'Try again')}
-                  </Button>
-                </div>
-              )}
-            </div>
-          ))}
-          {desktop && s.calendarsLoaded && !accountGroups.length && (
-            <div className="rail-group">
-              <h3>Google Calendar</h3>
-              <div className="rail-callout">
-                <p>
-                  {tr(
-                    'Aggiungi un account Google per vedere qui i suoi calendari.',
-                    'Add a Google account to see its calendars here.',
-                  )}
-                </p>
-                {openSettings && (
-                  <Button variant="secondary" className="rail-action" onClick={openSettings}>
-                    <Icon name="plus" size={14} />
-                    {tr('Aggiungi account', 'Add account')}
-                  </Button>
-                )}
-              </div>
-            </div>
-          )}
-          {looseErrors.map((error, i) => (
-            <p key={i} className="rail-note rail-error">
-              {errorText(error.message)}
-            </p>
-          ))}
-        </aside>
-
-        <div className="cal-main">
-          <header className="calendar-toolbar">
-            <div className="toolbar-nav">
-              <Button variant="secondary" onClick={() => (s.offset = 0)}>
-                {tr('Oggi', 'Today')}
-              </Button>
-              <Button variant="icon" aria-label={stepLabel(false)} tip={stepLabel(false)} onClick={() => s.offset--}>
-                <span className="rotate">
-                  <Icon name="chevron" size={18} />
-                </span>
-              </Button>
-              <Button variant="icon" aria-label={stepLabel(true)} tip={stepLabel(true)} onClick={() => s.offset++}>
+      <Column fill gap="md">
+        <Cluster justify="between" gap="md" role="group" aria-label={tr('Controlli del calendario', 'Calendar controls')}>
+          <Cluster gap="xs">
+            <Button variant="secondary" onClick={() => (s.offset = 0)}>
+              {tr('Oggi', 'Today')}
+            </Button>
+            <Button variant="icon" aria-label={stepLabel(false)} tip={stepLabel(false)} onClick={() => s.offset--}>
+              <span className="rotate">
                 <Icon name="chevron" size={18} />
-              </Button>
-              <h2 className="week-title" aria-live="polite">
-                {weekTitle}
-              </h2>
-            </div>
-            <div className="toolbar-actions">
-              <ToggleGroup
-                value={s.view}
-                onValueChange={setView}
-                aria-label={tr('Vista del calendario', 'Calendar view')}
-              >
-                {VIEWS.map(([id, it, en]) => (
-                  <ToggleGroupItem key={id} value={id}>
-                    {tr(it, en)}
-                  </ToggleGroupItem>
-                ))}
-              </ToggleGroup>
-              <span className="sync-note">
-                {regionalTimeZone()}
-                {hasGoogle && s.syncedAt
-                  ? ` · ${tr('aggiornato alle', 'updated at')} ${formatDateTime(s.syncedAt, { hour: '2-digit', minute: '2-digit' })}`
-                  : null}
               </span>
-              {hasGoogle && (
-                <Button
-                  variant="icon"
-                  className={s.syncing ? 'spinning' : undefined}
-                  disabled={s.syncing}
-                  aria-label={tr('Sincronizza i calendari visibili', 'Sync visible calendars')}
-                  title={tr('Sincronizza con Google', 'Sync with Google')}
-                  onClick={() => void sync()}
-                >
-                  <Icon name="refresh" size={17} />
-                </Button>
-              )}
-              <Button variant="primary" ref={newEventButton} onClick={newEvent}>
-                <Icon name="plus" size={17} />
-                {tr('Nuovo evento', 'New event')}
+            </Button>
+            <Button variant="icon" aria-label={stepLabel(true)} tip={stepLabel(true)} onClick={() => s.offset++}>
+              <Icon name="chevron" size={18} />
+            </Button>
+            <Heading size="card" level={2} aria-live="polite">
+              {weekTitle.charAt(0).toLocaleUpperCase(dateLocale) + weekTitle.slice(1)}
+            </Heading>
+          </Cluster>
+          <Cluster>
+            <ToggleGroup
+              value={s.view}
+              onValueChange={setView}
+              aria-label={tr('Vista del calendario', 'Calendar view')}
+            >
+              {VIEWS.map(([id, it, en]) => (
+                <ToggleGroupItem key={id} value={id}>
+                  {tr(it, en)}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+            {calendarPicker}
+            <Text variant="caption">
+              {regionalTimeZone()}
+              {hasGoogle && s.syncedAt
+                ? ` · ${tr('aggiornato alle', 'updated at')} ${formatDateTime(s.syncedAt, { hour: '2-digit', minute: '2-digit' })}`
+                : null}
+            </Text>
+            {hasGoogle && (
+              <Button
+                variant="icon"
+                className={s.syncing ? 'spinning' : undefined}
+                disabled={s.syncing}
+                aria-label={tr('Sincronizza i calendari visibili', 'Sync visible calendars')}
+                title={tr('Sincronizza con Google', 'Sync with Google')}
+                onClick={() => void sync()}
+              >
+                <Icon name="refresh" size={17} />
               </Button>
-            </div>
-          </header>
+            )}
+            <Button variant="primary" ref={newEventButton} onClick={newEvent}>
+              <Icon name="plus" size={17} />
+              {tr('Nuovo evento', 'New event')}
+            </Button>
+          </Cluster>
+        </Cluster>
 
-          {s.view === 'month' ? (
-            <div className="week-grid month-grid">
-              <div className="month-head">
-                {weekdayHeads.map((day) => (
-                  <span key={day}>{calendarDayLabel(day, { weekday: 'short' })}</span>
-                ))}
-              </div>
-              <div className="month-cells" ref={monthCells}>
-                {monthDays.map((day) => {
-                  const list = monthEvents(day);
-                  const lines = list.length <= monthChips ? list : list.slice(0, monthChips - 1);
-                  return (
-                    <div
-                      key={day}
-                      className={cn(
-                        'month-cell',
-                        day.slice(0, 7) !== monthStart.slice(0, 7) && 'outside',
-                        day === todayKey && 'today',
-                      )}
-                    >
-                      <button
-                        className="month-slot"
-                        tabIndex={-1}
-                        aria-label={newEventLabel(day)}
-                        onClick={() => requestSlot(day, 9 * 60, 10 * 60)}
-                      ></button>
-                      <button
-                        className="month-daynum"
-                        aria-label={calendarDayLabel(day, { weekday: 'long', day: 'numeric', month: 'long' })}
-                        onClick={() => openDay(day)}
-                      >
-                        {Number(day.slice(-2))}
-                      </button>
-                      {lines.map((event) => (
-                        <ScheduleEventItem
-                          key={eventKey(event)}
-                          className="month-chip"
-                          title={event.title || tr('(Senza titolo)', '(No title)')}
-                          time={isAllDay(event) ? undefined : formatDateTime(event.start, { hour: 'numeric', minute: '2-digit' })}
-                          color={colorOf(event.calendar)}
-                          selected={!!editing(event)}
-                          onClick={() => requestEvent(event)}
-                        />
-                      ))}
-                      {list.length > lines.length && (
-                        <button className="month-more" onClick={() => openDay(day)}>
-                          {tr(`+${list.length - lines.length} altri`, `+${list.length - lines.length} more`)}
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
+        {s.view === 'month' ? (
+          <div className="week-grid month-grid">
+            <div className="month-head">
+              {weekdayHeads.map((day) => (
+                <span key={day}>{calendarDayLabel(day, { weekday: 'short' })}</span>
+              ))}
             </div>
-          ) : (
-            <div className="week-grid" style={{ '--cols': days.length } as React.CSSProperties}>
-              <div className="week-head">
+            <div className="month-cells" ref={monthCells}>
+              {monthDays.map((day) => {
+                const list = monthEvents(day);
+                const lines = list.length <= monthChips ? list : list.slice(0, monthChips - 1);
+                return (
+                  <div
+                    key={day}
+                    className={cn(
+                      'month-cell',
+                      day.slice(0, 7) !== monthStart.slice(0, 7) && 'outside',
+                      day === todayKey && 'today',
+                    )}
+                  >
+                    <button
+                      className="month-slot"
+                      tabIndex={-1}
+                      aria-label={newEventLabel(day)}
+                      onClick={() => requestSlot(day, 9 * 60, 10 * 60)}
+                    ></button>
+                    <button
+                      className="month-daynum"
+                      aria-label={calendarDayLabel(day, { weekday: 'long', day: 'numeric', month: 'long' })}
+                      onClick={() => openDay(day)}
+                    >
+                      {Number(day.slice(-2))}
+                    </button>
+                    {lines.map((event) => (
+                      <ScheduleEventItem
+                        key={eventKey(event)}
+                        className="month-chip"
+                        title={event.title || tr('(Senza titolo)', '(No title)')}
+                        time={isAllDay(event) ? undefined : formatDateTime(event.start, { hour: 'numeric', minute: '2-digit' })}
+                        color={colorOf(event.calendar)}
+                        selected={!!editing(event)}
+                        onClick={() => requestEvent(event)}
+                      />
+                    ))}
+                    {list.length > lines.length && (
+                      <button className="month-more" onClick={() => openDay(day)}>
+                        {tr(`+${list.length - lines.length} altri`, `+${list.length - lines.length} more`)}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ) : (
+          <div className="week-grid" style={{ '--cols': days.length } as React.CSSProperties}>
+            <div className="week-head">
+              <span className="week-gutter"></span>
+              {days.map((day) => (
+                <div key={day} className={cn('week-day-head', day === todayKey && 'today')}>
+                  <span>{calendarDayLabel(day, { weekday: 'short' })}</span>
+                  <strong>{Number(day.slice(-2))}</strong>
+                </div>
+              ))}
+            </div>
+            {hasAllDay && (
+              <div className="all-day-row">
                 <span className="week-gutter"></span>
                 {days.map((day) => (
-                  <div key={day} className={cn('week-day-head', day === todayKey && 'today')}>
-                    <span>{calendarDayLabel(day, { weekday: 'short' })}</span>
-                    <strong>{Number(day.slice(-2))}</strong>
+                  <div key={day}>
+                    {allDayEvents(day).map((event) => (
+                      <ScheduleSpanBar
+                        key={eventKey(event)}
+                        title={event.title || tr('(Senza titolo)', '(No title)')}
+                        color={colorOf(event.calendar)}
+                        selected={!!editing(event)}
+                        onClick={() => requestEvent(event)}
+                      />
+                    ))}
                   </div>
                 ))}
               </div>
-              {hasAllDay && (
-                <div className="all-day-row">
-                  <span className="week-gutter"></span>
-                  {days.map((day) => (
-                    <div key={day}>
-                      {allDayEvents(day).map((event) => (
-                        <ScheduleSpanBar
-                          key={eventKey(event)}
-                          title={event.title || tr('(Senza titolo)', '(No title)')}
-                          color={colorOf(event.calendar)}
-                          selected={!!editing(event)}
-                          onClick={() => requestEvent(event)}
-                        />
-                      ))}
-                    </div>
-                  ))}
+            )}
+            <div className="week-scroll" ref={scroller}>
+              <div className="week-body" style={{ '--hour': `${HOUR_HEIGHT}px` } as React.CSSProperties}>
+                <div className="week-hours" aria-hidden="true">
+                  {hours.map((hour) =>
+                    hour > 0 ? (
+                      <span key={hour} style={{ top: `${hour * HOUR_HEIGHT}px` }}>
+                        {hourLabel(hour)}
+                      </span>
+                    ) : null,
+                  )}
                 </div>
-              )}
-              <div className="week-scroll" ref={scroller}>
-                <div className="week-body" style={{ '--hour': `${HOUR_HEIGHT}px` } as React.CSSProperties}>
-                  <div className="week-hours" aria-hidden="true">
-                    {hours.map((hour) =>
-                      hour > 0 ? (
-                        <span key={hour} style={{ top: `${hour * HOUR_HEIGHT}px` }}>
-                          {hourLabel(hour)}
+                {days.map((day) => (
+                  <div key={day} className={cn('calendar-day', day === todayKey && 'today')}>
+                    <button
+                      className="day-slot"
+                      tabIndex={-1}
+                      aria-label={newEventLabel(day)}
+                      onPointerDown={(e) => slotDown(day, e)}
+                      onPointerMove={(e) => slotMove(day, e)}
+                      onPointerUp={slotUp}
+                      onPointerCancel={() => (s.drag = null)}
+                      onPointerLeave={() => (s.hover = null)}
+                      onClick={(e) => {
+                        if (e.detail === 0) requestSlot(day, 9 * 60, 10 * 60);
+                      }}
+                    ></button>
+                    {s.hover?.day === day && !s.drag && (
+                      <div className="slot-hint" style={blockStyle(s.hover.minute, s.hover.minute + 30)} aria-hidden="true">
+                        <Icon name="plus" size={12} />
+                        {clockLabel(s.hover.minute)}
+                      </div>
+                    )}
+                    {placedEvents(day).map((item) => (
+                      <div
+                        key={eventKey(item.event)}
+                        className="calendar-event"
+                        style={eventStyle(item)}
+                      >
+                        <ScheduleTimeBlock
+                          title={item.event.title || tr('(Senza titolo)', '(No title)')}
+                          startTime={clockLabel(item.from)}
+                          timeRange={`${clockLabel(item.from)} – ${clockLabel(item.until)}`}
+                          color={colorOf(item.event.calendar)}
+                          meta={item.event.location}
+                          selected={!!editing(item.event)}
+                          compact={item.until - item.from < 45}
+                          onClick={() => requestEvent(item.event)}
+                        />
+                      </div>
+                    ))}
+                    {draft?.day === day && (
+                      <div
+                        className={cn('draft-event', draft.until - draft.from < 45 && 'compact')}
+                        style={blockStyle(draft.from, draft.until)}
+                        aria-hidden="true"
+                      >
+                        <strong>{s.form && s.title.trim() ? s.title : tr('Nuovo evento', 'New event')}</strong>
+                        <span>
+                          {clockLabel(draft.from)} – {clockLabel(draft.until)}
                         </span>
-                      ) : null,
+                      </div>
+                    )}
+                    {day === todayKey && (
+                      <div className="now-line" style={{ top: `${(nowMinute / 60) * HOUR_HEIGHT}px` }} aria-hidden="true"></div>
                     )}
                   </div>
-                  {days.map((day) => (
-                    <div key={day} className={cn('calendar-day', day === todayKey && 'today')}>
-                      <button
-                        className="day-slot"
-                        tabIndex={-1}
-                        aria-label={newEventLabel(day)}
-                        onPointerDown={(e) => slotDown(day, e)}
-                        onPointerMove={(e) => slotMove(day, e)}
-                        onPointerUp={slotUp}
-                        onPointerCancel={() => (s.drag = null)}
-                        onPointerLeave={() => (s.hover = null)}
-                        onClick={(e) => {
-                          if (e.detail === 0) requestSlot(day, 9 * 60, 10 * 60);
-                        }}
-                      ></button>
-                      {s.hover?.day === day && !s.drag && (
-                        <div className="slot-hint" style={blockStyle(s.hover.minute, s.hover.minute + 30)} aria-hidden="true">
-                          <Icon name="plus" size={12} />
-                          {clockLabel(s.hover.minute)}
-                        </div>
-                      )}
-                      {placedEvents(day).map((item) => (
-                        <div
-                          key={eventKey(item.event)}
-                          className="calendar-event"
-                          style={eventStyle(item)}
-                        >
-                          <ScheduleTimeBlock
-                            title={item.event.title || tr('(Senza titolo)', '(No title)')}
-                            startTime={clockLabel(item.from)}
-                            timeRange={`${clockLabel(item.from)} – ${clockLabel(item.until)}`}
-                            color={colorOf(item.event.calendar)}
-                            meta={item.event.location}
-                            selected={!!editing(item.event)}
-                            compact={item.until - item.from < 45}
-                            onClick={() => requestEvent(item.event)}
-                          />
-                        </div>
-                      ))}
-                      {draft?.day === day && (
-                        <div
-                          className={cn('draft-event', draft.until - draft.from < 45 && 'compact')}
-                          style={blockStyle(draft.from, draft.until)}
-                          aria-hidden="true"
-                        >
-                          <strong>{s.form && s.title.trim() ? s.title : tr('Nuovo evento', 'New event')}</strong>
-                          <span>
-                            {clockLabel(draft.from)} – {clockLabel(draft.until)}
-                          </span>
-                        </div>
-                      )}
-                      {day === todayKey && (
-                        <div className="now-line" style={{ top: `${(nowMinute / 60) * HOUR_HEIGHT}px` }} aria-hidden="true"></div>
-                      )}
-                    </div>
-                  ))}
-                </div>
+                ))}
               </div>
             </div>
-          )}
-        </div>
-      </div>
+          </div>
+        )}
+      </Column>
 
       {s.form && (
         <SidePanel

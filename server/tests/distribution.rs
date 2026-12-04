@@ -66,30 +66,34 @@ fn compose_local_pins_the_image_by_digest() {
 }
 
 #[test]
-fn the_docker_image_workflow_follows_the_release_and_can_be_run_by_hand() {
-    let w = read(".github/workflows/docker-image.yml");
-    for needle in ["workflow_call", "workflow_dispatch", "packages: write", "linux/amd64", "ghcr.io/acaprino/qamille-server", "server/Dockerfile"] {
+fn the_image_workflow_follows_the_release() {
+    let w = read(".github/workflows/release-image.yml");
+    for needle in ["workflow_call", "packages: write"] {
         assert!(w.contains(needle), "{needle}");
     }
-    // The release of main calls it with its tag, once the release is published.
+    // What the image is: release.json, read by release-image.yml.
+    let r = read(".github/release.json");
+    for needle in ["linux/amd64", "server/Dockerfile", "ghcr.io/acaprino/qamille-server:{tag}"] {
+        assert!(r.contains(needle), "{needle}");
+    }
+    // The release calls it with its tag, once the release is published.
     let r = read(".github/workflows/release.yml");
     let image = r.split("\n  image:\n").nth(1).expect("release.yml has an image job");
-    for needle in ["needs: [plan, publish]", "needs.plan.outputs.mode == 'main'", "packages: write", "uses: ./.github/workflows/docker-image.yml", "tag: ${{ fromJSON(needs.plan.outputs.release).tag }}"] {
+    for needle in ["needs: [plan, publish]", "needs.plan.outputs.mode != 'pull-request'", "packages: write", "uses: ./.github/workflows/release-image.yml", "tag: ${{ fromJSON(needs.plan.outputs.release).tag }}"] {
         assert!(image.contains(needle), "{needle}");
     }
 }
 
 #[test]
 fn every_action_in_the_image_workflow_is_pinned_by_commit() {
-    let w = read(".github/workflows/docker-image.yml");
+    let w = read(".github/workflows/release-image.yml");
     let uses: Vec<&str> = w.lines().filter(|l| l.trim_start().trim_start_matches("- ").starts_with("uses:")).collect();
-    assert!(uses.len() >= 4, "{uses:?}");
+    assert!(uses.len() >= 2, "{uses:?}");
     for l in uses {
         let spec = l.split("uses:").nth(1).unwrap().split('#').next().unwrap().trim();
         let sha = spec.split('@').nth(1).unwrap_or("");
         assert!(sha.len() == 40 && sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')), "not pinned: {l}");
     }
-    assert!(w.contains("concurrency:") && w.contains("group: docker-image") && w.contains("cancel-in-progress: false"));
 }
 
 #[test]

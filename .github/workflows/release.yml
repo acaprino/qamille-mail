@@ -51,15 +51,16 @@ jobs:
     with:
       release: ${{ needs.plan.outputs.release }}
 
-  # Qamille's own, after the release of main: the server image of that version, ghcr.io/acaprino/qamille-server:<version>
-  # and latest, named in the release's notes. A pre-release of develop has no image (docker-image.yml builds develop's).
+  # Once the release is published, the server image of its commit (release-image.yml, with imageBuild and images of
+  # release.json), named in the release's notes: ghcr.io/acaprino/qamille-server:<version> and latest after the release
+  # of main, :dev-<commit> after a pre-release of develop.
   image:
     needs: [plan, publish]
-    if: needs.plan.outputs.mode == 'main'
+    if: needs.plan.outputs.mode != 'pull-request'
     # It writes the image and the release's notes.
     permissions:
       contents: write
       packages: write
-    uses: ./.github/workflows/docker-image.yml
+    uses: ./.github/workflows/release-image.yml
     with:
       tag: ${{ fromJSON(needs.plan.outputs.release).tag }}

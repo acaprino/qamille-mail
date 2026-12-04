@@ -21,8 +21,10 @@
   chi usa l'app. La pull request ha un testo. Il controllo «version and changelog» la rifiuta senza; si unisce quando
   quel controllo e Verify (`.github/workflows/verify.yml`, che esegue i controlli di `.github/verify.json`) sono verdi.
 - Il merge costruisce il programma con il profilo release di `Cargo.toml` e pubblica il tag `v<versione>` e la sua
-  GitHub Release, con la sezione di `CHANGELOG.md` come note; dopo, `docker-image.yml` pubblica l'immagine del server
-  `ghcr.io/acaprino/qamille-server:<versione>` e `latest` e la nomina nelle note. In `main` non si committa nulla. Una
+  GitHub Release, con la sezione di `CHANGELOG.md` come note; dopo, `release-image.yml` (lo stesso file nelle app con
+  un'immagine; `imageBuild` e `images` di `.github/release.json`) pubblica l'immagine del server
+  `ghcr.io/acaprino/qamille-server:<versione>` e `latest` e la nomina nelle note; la pre-release di `develop` ha la sua,
+  `:dev-<commit>`. Un push in `develop` non costruisce l'immagine. In `main` non si committa nulla. Una
   versione pubblicata non si sostituisce e il suo tag non si sposta; se la build fallisce non si pubblica nulla.
 - Mai creare un tag o una release a mano, e mai cambiare una versione se non con `release.mjs bump` su `develop`.
 

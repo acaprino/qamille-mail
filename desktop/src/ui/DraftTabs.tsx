@@ -1,4 +1,4 @@
-// The strip of open drafts under the composer: a tab for each draft (an icon, the title, a dot while it has changes not
+// The strip of open drafts under the composer: a tab for each draft (the title, a dot while it has changes not
 // saved or a save that failed) with the cross that closes it, then the arrows of a row too long, a hairline and the `+`.
 // Drawn by Sigrid's `DocumentTabs`, joined to the panel above it (`edge="top"`, `surface="raised"`): the tab of the
 // open draft hangs from the composer as one piece with it, and the others are quiet text on the ground. `flush` says
@@ -6,13 +6,12 @@
 // manual: the arrows, Home and End move the focus, Enter or Space picks. `onPick` hears a pick of another tab,
 // `onReselect` a press on the open one, which the composer uses to minimize it. A tab closes with its cross, a middle
 // press or Delete.
-import type { ComponentPropsWithoutRef, ReactNode } from 'react';
+import type { ComponentPropsWithoutRef } from 'react';
 import { DocumentTab, DocumentTabs } from '@acaprino/sigrid/layout';
 
 export type DraftTab = {
   value: string;
   label: string;
-  icon: ReactNode;
   /** Changes not saved yet (`accent`) or a save that failed (`danger`). */
   tone?: 'accent' | 'danger' | undefined;
   closeLabel: string;
@@ -58,7 +57,6 @@ export default function DraftTabs({ value, items, 'aria-label': ariaLabel, ids, 
         <DocumentTab
           key={item.value}
           value={item.value}
-          icon={item.icon}
           tone={item.tone}
           closeLabel={item.closeLabel}
           closeDisabled={item.closeDisabled}

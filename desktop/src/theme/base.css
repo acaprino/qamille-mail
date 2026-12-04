@@ -115,7 +115,7 @@ a {
 }
 @layer base {
   button:focus-visible,
-  input:focus-visible,
+  input:where(:not([data-slot='chips-control'] *)):focus-visible,
   textarea:where(:not([data-slot])):focus-visible,
   select:focus-visible,
   summary:focus-visible {
@@ -125,8 +125,9 @@ a {
 }
 /* The bare fields (the ones that are not Sigrid's Input) and the base of the page: in the base layer, so Sigrid's own
    classes on its fields win over them (the Sigrid plan, Task 9). */
+/* The text box inside Sigrid's ChipsInput (the recipients) is part of that field: the field has the surface and the ring. */
 @layer base {
-  input,
+  input:where(:not([data-slot='chips-control'] *)),
   textarea:where(:not([data-slot])),
   select {
     color: inherit;

@@ -88,7 +88,7 @@ export default function ComposerDock(props: ComposerDockProps) {
 
     // The composer stands on the strip and follows its tab as the strip scrolls, inside the workspace. Where it can
     // start at the tab's own start it does, and the two share that side; pushed away by the workspace's edge, it keeps
-    // the room of its own corner and of the tab's corner into it between the two.
+    // the room of the tab's corner into its bottom line between the two.
     const position = () => {
       const bounds = container.getBoundingClientRect();
       const track = list.getBoundingClientRect();
@@ -102,13 +102,12 @@ export default function ComposerDock(props: ComposerDockProps) {
       // The distance from the composer's start to the tab's start, along the line.
       const apart = rtl ? left - preferred : preferred - left;
       const joined = Math.abs(apart) < 1;
-      if (!joined && apart > 0 && apart < 2 * corner) {
-        const moved = left + (rtl ? 1 : -1) * (2 * corner - apart);
+      if (!joined && apart > 0 && apart < corner) {
+        const moved = left + (rtl ? 1 : -1) * (corner - apart);
         if (moved >= gutter && moved <= most) left = moved;
       }
       panel.style.setProperty('--composer-left', `${left}px`);
       panel.style.setProperty('--composer-bottom', `${bounds.bottom - strip.getBoundingClientRect().top}px`);
-      panel.style.setProperty('--composer-joined-corner', joined ? '0px' : '');
       setFlush(joined);
     };
     position();
@@ -122,7 +121,6 @@ export default function ComposerDock(props: ComposerDockProps) {
       list.removeEventListener('scroll', position);
       panel.style.removeProperty('--composer-left');
       panel.style.removeProperty('--composer-bottom');
-      panel.style.removeProperty('--composer-joined-corner');
     };
   }, [activeId]);
   const states = useReactive(() => ({}) as Record<number, ComposerState>);
@@ -171,7 +169,6 @@ export default function ComposerDock(props: ComposerDockProps) {
     return {
       value: String(draft.id),
       label: tabTitle(draft),
-      icon: <Icon name={activeId === draft.id ? 'edit' : 'mail'} size={14} />,
       tone: state?.status === 'Could not save' ? 'danger' : state?.dirty ? 'accent' : undefined,
       closeLabel: `${tr('Salva e chiudi', 'Save and close')} ${tabTitle(draft)}`,
       closeDisabled: !state || state.busy || windowClosing,
@@ -261,7 +258,7 @@ export default function ComposerDock(props: ComposerDockProps) {
       <footer ref={dock} className="composer-dock" aria-label={tr('Bozze aperte', 'Open drafts')}>
         {/* The drafts open here, not all the saved ones the sidebar counts: the two numbers say different things. */}
         <span className="dock-label">
-          <Icon name="edit" size={15} />
+          <Icon name="edit" size={16} />
           <span>{tr('Bozze aperte', 'Open drafts')}</span>
           <strong>{drafts.length}</strong>
         </span>

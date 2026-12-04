@@ -684,8 +684,10 @@
   flex-direction: column;
   padding: 0;
   border: 1px solid var(--color-line);
-  border-radius: var(--radius-lg);
-  border-end-start-radius: var(--composer-joined-corner, var(--radius-lg));
+  /* The composer rises from the strip of open drafts: it stands on the strip's top line, square at its foot, and its
+     shadow stops at that line, so it never falls on the tabs. */
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  clip-path: inset(-48px -48px 0 -48px);
   background: var(--color-raised);
   color: var(--color-ink);
   width: min(var(--composer-max-width), calc(100% - 2 * var(--composer-gutter)));
@@ -709,6 +711,17 @@
   display: flex;
   align-items: center;
   gap: 12px;
+  min-width: 0;
+}
+/* The composer's name is its subject: a long one is cut, as on its tab. */
+.composer-panel > header h2 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer-panel > header .save-status {
+  flex-shrink: 0;
 }
 .save-status {
   margin-left: auto;
@@ -732,9 +745,11 @@
   padding: 4px 0;
   border-bottom: 1px solid var(--color-line);
 }
+/* The text keeps its column; the room at its sides is for the ring of the focus, which never touches the words. */
 .rich-content {
   min-height: 160px;
-  padding: 12px 0;
+  padding: 12px 10px;
+  margin-inline: -10px;
   font-size: var(--text-sm);
   line-height: 1.65;
   overflow-wrap: anywhere;
@@ -824,8 +839,8 @@
   position: relative;
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  height: 48px;
+  gap: 12px;
+  height: calc(var(--control-md) + 8px);
   padding: 0 12px;
   flex-shrink: 0;
   min-width: 0;
@@ -836,15 +851,17 @@
   align-items: center;
   gap: 8px;
   block-size: var(--control-md);
-  /* A tab lies 1px over the composer's bottom line. */
-  margin-block-start: -1px;
+  /* A tab lies 1px over the composer's bottom line, and its title a hair above its middle: the words share one line. */
+  margin-block-start: -2px;
+  /* The words of the strip are the size and weight of its tabs' titles: one line of text. */
   color: var(--color-ink-mute);
-  font-size: var(--text-2xs);
+  font-size: var(--text-sm);
+  font-weight: 500;
   flex-shrink: 0;
 }
 .dock-label strong {
-  font-size: var(--text-2xs);
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
   color: var(--color-accent);
 }
 .composer-tabs {

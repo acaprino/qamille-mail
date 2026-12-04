@@ -424,7 +424,8 @@ export default function Composer(props: ComposerProps) {
       )}
       <header>
         <div>
-          <Heading level={2} size="small">{draft.reply_to ? tr('Rispondi', 'Reply') : tr('Nuovo messaggio', 'New message')}</Heading>
+          {/* The composer is named as its tab is: the subject, once there is one. */}
+          <Heading level={2} size="small">{draft.subject.trim() || (draft.reply_to ? tr('Rispondi', 'Reply') : tr('Nuovo messaggio', 'New message'))}</Heading>
         </div>
         <span className="save-status" role="status">
           {saveStatusLabel(s.status)}
@@ -469,7 +470,7 @@ export default function Composer(props: ComposerProps) {
       )}
       <div className="compose-fields">
         <FieldGroup variant="quiet" aria-label={tr('Intestazione del messaggio', 'Message header')}>
-        <FieldRow label={tr('Da', 'From')}>
+        <FieldRow layout="fill" label={tr('Da', 'From')}>
           <Select
             aria-label={tr('Da', 'From')}
             value={String(draft.account_id)}
@@ -482,6 +483,7 @@ export default function Composer(props: ComposerProps) {
           />
         </FieldRow>
         <FieldRow
+          layout="fill"
           label={tr('A', 'To')}
           end={<>
             <Button variant="text" disabled={locked} aria-expanded={s.cc} onClick={() => (s.cc = !s.cc)}>Cc</Button>
@@ -501,7 +503,7 @@ export default function Composer(props: ComposerProps) {
           />
         </FieldRow>
         {s.cc && (
-          <FieldRow label="Cc">
+          <FieldRow layout="fill" label="Cc">
             <RecipientInput
               label="Cc"
               pending={s.ccPending}
@@ -514,7 +516,7 @@ export default function Composer(props: ComposerProps) {
           </FieldRow>
         )}
         {s.bcc && (
-          <FieldRow label={tr('Ccn', 'Bcc')}>
+          <FieldRow layout="fill" label={tr('Ccn', 'Bcc')}>
             <RecipientInput
               label={tr('Ccn', 'Bcc')}
               pending={s.bccPending}
@@ -526,7 +528,7 @@ export default function Composer(props: ComposerProps) {
             />
           </FieldRow>
         )}
-        <FieldRow label={tr('Oggetto', 'Subject')}>
+        <FieldRow layout="fill" label={tr('Oggetto', 'Subject')}>
           <Input
             aria-label={tr('Oggetto', 'Subject')}
             value={draft.subject}

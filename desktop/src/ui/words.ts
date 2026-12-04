@@ -513,6 +513,28 @@ const ENGLISH: Words = {
     resize: (title) => `Change duration of ${title}`,
     addAt: (when) => `Add event for ${when}`,
   },
+  audio: {
+    play: 'Play',
+    pause: 'Pause',
+    position: 'Position',
+    timeOf: (now, total) => `${now} of ${total}`,
+    speed: (rate) => `Speed ${rate}×`,
+  },
+  dictation: {
+    label: 'Dictation',
+    start: 'Dictate',
+    stop: 'Stop',
+    listening: 'Listening',
+    level: 'Microphone level',
+    text: 'Dictated text',
+    denied: 'The microphone is not allowed',
+    noMicrophone: 'No microphone was found',
+    failed: 'The microphone stopped',
+  },
+  transcript: {
+    jump: (time, speaker) => (speaker === undefined ? `Go to ${time}` : `Go to ${time}, ${speaker}`),
+    speaker: (position) => `Speaker ${position}`,
+  },
 };
 
 // The calendar's arrows follow lib/calendar-words.ts: the month view moves by months, the year view by years, the
@@ -1018,6 +1040,28 @@ const ITALIAN: Words = {
     empty: 'Nessun evento in programma',
     resize: (title) => `Cambia la durata di ${title}`,
     addAt: (when) => `Aggiungi un evento per ${when}`,
+  },
+  audio: {
+    play: 'Riproduci',
+    pause: 'Pausa',
+    position: 'Posizione',
+    timeOf: (now, total) => `${now} di ${total}`,
+    speed: (rate) => `Velocità ${rate}×`,
+  },
+  dictation: {
+    label: 'Dettatura',
+    start: 'Detta',
+    stop: 'Ferma',
+    listening: 'In ascolto',
+    level: 'Livello del microfono',
+    text: 'Testo dettato',
+    denied: 'Il microfono non è consentito',
+    noMicrophone: 'Nessun microfono trovato',
+    failed: 'Il microfono si è fermato',
+  },
+  transcript: {
+    jump: (time, speaker) => (speaker === undefined ? `Vai a ${time}` : `Vai a ${time}, ${speaker}`),
+    speaker: (position) => `Persona ${position}`,
   },
 };
 

@@ -33,9 +33,9 @@
     "cd desktop && npm run test:browser -- --group settings"
   ],
   "build": [
-    "build-release.bat --no-install --jobs 4",
-    "cargo test --manifest-path desktop/src-tauri/Cargo.toml --target-dir app/target --locked --jobs 4 --release --features custom-protocol",
-    "cargo test --manifest-path app/Cargo.toml --target-dir app/target --locked --jobs 4 --release --no-default-features --features test-support --no-fail-fast",
+    "build-release.bat --no-install",
+    "cargo test --manifest-path desktop/src-tauri/Cargo.toml --target-dir app/target --locked --release --features custom-protocol",
+    "cargo test --manifest-path app/Cargo.toml --target-dir app/target --locked --release --no-default-features --features test-support --no-fail-fast",
     "pwsh -NoProfile -File .github/scripts/webview2.ps1",
     "cd desktop && npm run test:startup:native"
   ]

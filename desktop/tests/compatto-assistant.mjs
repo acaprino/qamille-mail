@@ -1,6 +1,6 @@
 // The assistant, MCP and Google dialogs of the Compatto restyle (spec 2026-11-08 ark-compatto §7.2, Task 16
 // part B): McpSettings (Select for the profile permission, Switch for every on/off option), the two
-// switches of AssistantInstallers, the Assistant page (Sigrid's Page, Conversation, Message and PromptInput)
+// switches of AssistantInstallers, the Assistant page (Sigrid's Chat in a Workspace)
 // and the two Google dialogs (Modal sm / md). Every component is mounted alone with synthetic IPC; no
 // real account, client file or network is touched.
 import { chromium, expect } from '@playwright/test';
@@ -205,19 +205,24 @@ try {
 
   // ---------- Assistant ----------
   const assistantBody = stub(`window.__answer = ${JSON.stringify(answer)};` + mountScript('Assistant', '{ dark: false, notify: (message, error) => window.notices.push({ message, error }) }'));
-  await step('Assistant: a page of Sigrid parts, three ready-made requests and the field at the foot, no class of Qamille', async () => {
+  await step('Assistant: Sigrid Chat fills its prompt from a suggestion and sends on confirmation', async () => {
     const page = await open('__c16b-assistant', assistantBody, { init: assistantInit, size: { width: 1200, height: 800 } });
     await expect(page.getByRole('heading', { name: 'Assistant', exact: true, level: 1 })).toBeVisible();
     await expect(page.locator('[data-slot="page"][data-fit]')).toHaveCount(1);
+    await expect(page.locator('[data-slot="chat"]')).toHaveCount(1);
     const suggestions = page.locator('[data-slot="suggestions"] button');
     await expect(suggestions).toHaveCount(3);
-    const field = page.getByRole('textbox', { name: 'Ask your assistant', exact: true });
+    const field = page.getByRole('textbox', { name: 'Message', exact: true });
     await expect(field).toBeVisible();
     const conversation = await page.locator('[data-slot="conversation"]').boundingBox();
     const form = await page.locator('[data-slot="prompt-input"]').boundingBox();
     assert.ok(conversation && form && form.y >= conversation.y + conversation.height - 1, 'the field sits below the conversation');
     assert.equal(await page.locator('.assistant-page, .assistant-welcome, .assistant-symbol, .ask-form, .chat-question, .chat-answer, .source-chip').count(), 0, 'none of the old classes');
     await suggestions.first().click();
+    await expect(field).toHaveValue('What needs my attention?');
+    await expect(field).toBeFocused();
+    assert.deepEqual(await page.evaluate(() => window.calls), []);
+    await field.press('Enter');
     await expect(page.getByText('Synthetic answer about the Q4 proposal.')).toBeVisible();
     const asked = await page.evaluate(() => window.calls.filter((call) => call.command === 'ask_assistant').map((call) => call.args.question));
     assert.deepEqual(asked, ['What needs my attention?']);
@@ -226,7 +231,7 @@ try {
 
   await step('Assistant: email and attachment tabs keep the answer and unsent prompt in the chat', async () => {
     const page = await open('__c16b-assistant', assistantBody, { init: assistantInit, size: { width: 1200, height: 800 } });
-    const prompt = page.getByRole('textbox', { name: 'Ask your assistant', exact: true });
+    const prompt = page.getByRole('textbox', { name: 'Message', exact: true });
     await prompt.fill('What about Q4?');
     await page.keyboard.press('Enter');
     await expect(page.getByText('Synthetic answer about the Q4 proposal.')).toBeVisible();
@@ -236,13 +241,16 @@ try {
     const chat = page.getByRole('tab', { name: 'Chat', exact: true });
     const mail = page.getByRole('tab', { name: 'Q4 proposal', exact: true });
     const attachment = page.getByRole('tab', { name: 'budget.txt', exact: true });
-    await page.getByRole('button', { name: 'Q4 proposal', exact: true }).click();
+    const sources = page.getByRole('button', { name: 'Answer sources', exact: true });
+    await sources.click();
+    await page.getByRole('menuitem', { name: 'Q4 proposal', exact: true }).click();
     await expect(mail).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByRole('tabpanel', { name: 'Q4 proposal' })).toContainText('Synthetic proposal body.');
     await expect(prompt).toBeHidden();
 
     await chat.click();
-    await page.getByRole('button', { name: 'budget.txt', exact: true }).click();
+    await sources.click();
+    await page.getByRole('menuitem', { name: 'budget.txt', exact: true }).click();
     await expect(attachment).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByRole('tabpanel', { name: 'budget.txt' })).toContainText('Synthetic budget from the attachment.');
     await page.getByRole('button', { name: 'Source email' }).click();
@@ -262,7 +270,7 @@ try {
 
   await step('Assistant in the dark theme: the question and the field stay visible against the ground', async () => {
     const page = await open('__c16b-assistant', assistantBody, { init: assistantInit, theme: 'dark', size: { width: 1200, height: 800 } });
-    await page.getByRole('textbox', { name: 'Ask your assistant', exact: true }).fill('What about Q4?');
+    await page.getByRole('textbox', { name: 'Message', exact: true }).fill('What about Q4?');
     await page.keyboard.press('Enter');
     await expect(page.locator('[data-slot="message"][data-from="user"]')).toBeVisible();
     await expect(page.locator('[data-slot="prompt-input"]')).toBeVisible();

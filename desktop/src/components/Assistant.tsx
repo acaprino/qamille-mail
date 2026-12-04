@@ -1,13 +1,10 @@
-import { Fragment, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import Button from '../ui/Button';
-import Conversation from '../ui/Conversation';
+import Chat, { type ChatMessage } from '../ui/Chat';
 import Empty from '../ui/Empty';
 import Icon from '../ui/Icon';
-import { Cluster, Column, Heading, Page, Text } from '../ui/Layout';
-import Message from '../ui/Message';
-import Note from '../ui/Note';
-import PromptInput from '../ui/PromptInput';
-import Suggestions from '../ui/Suggestions';
+import { Column, Heading, Page } from '../ui/Layout';
+import Menu, { type MenuItem } from '../ui/Menu';
 import { Workspace, activateWorkspaceTab, addWorkspaceTab, closeWorkspaceTab, emptyWorkspace, findWorkspaceTab, type WorkspaceNode } from '../ui/Workspace';
 import { call, errorText } from '../lib/api';
 import { backendText, tr } from '../lib/i18n';
@@ -91,25 +88,62 @@ function AssistantChat({ openSource, openMeeting }: {
   openSource: (source: SearchHit) => void;
   openMeeting?: AssistantProps['openMeeting'];
 }) {
-  const [question, setQuestion] = useState('');
+  type Turn = { id: string; question: string; answer?: Answer; error?: string };
+  const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [messages, setMessages] = useState<{ question: string; answer: Answer }[]>([]);
-  async function ask(q: string) {
-    if (!q.trim() || busy) return;
-    setQuestion('');
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const nextId = useRef(0);
+  const requesting = useRef(false);
+
+  async function ask(question: string, retryId?: string) {
+    if (!question.trim() || requesting.current) return;
+    requesting.current = true;
+    const turn = { id: retryId ?? String(++nextId.current), question };
     setBusy(true);
-    setError('');
+    setTurns((current) => retryId ? [...current.slice(0, -1), turn] : [...current, turn]);
+    let result: Turn;
     try {
-      const answer = await call<Answer>('ask_assistant', { question: q });
-      setMessages((list) => [...list, { question: q, answer }]);
-    } catch (e) {
-      setError(errorText(e));
-      setQuestion(q);
-    } finally {
-      setBusy(false);
+      result = { ...turn, answer: await call<Answer>('ask_assistant', { question }) };
+    } catch (error) {
+      result = { ...turn, error: errorText(error) };
     }
+    setTurns((current) => current.map((item) => item.id === turn.id ? result : item));
+    requesting.current = false;
+    setBusy(false);
   }
+
+  const messages = turns.flatMap<ChatMessage>((turn) => [
+    { id: turn.id, from: 'user', text: turn.question },
+    {
+      id: `answer-${turn.id}`,
+      from: 'assistant',
+      text: turn.answer
+        ? backendText(turn.answer.text)
+        : turn.error === undefined ? tr('Sto leggendo i messaggi pertinenti…', 'Reading the relevant messages…') : '',
+      error: turn.error,
+    },
+  ]);
+  const sources = turns.flatMap((turn) => {
+    const items: MenuItem[] = turn.answer?.sources.map((source, index) => ({
+      value: `source-${index}`,
+      label: source.attachment?.name || source.subject || excerpt(source.passage) || tr('Apri email', 'Open email'),
+      icon: source.attachment ? 'clip' : 'mail',
+      onSelect: () => openSource(source),
+    })) ?? [];
+    if (openMeeting) {
+      for (const [index, source] of (turn.answer?.meeting_sources ?? []).entries()) {
+        items.push({
+          value: `meeting-${index}`,
+          group: 'meetings',
+          label: source.at_ms == null ? source.title : `${source.title} · ${clockTime(source.at_ms)}`,
+          icon: 'mic',
+          onSelect: () => openMeeting(source),
+        });
+      }
+    }
+    return items.length ? [{ value: turn.id, label: excerpt(turn.question), items }] : [];
+  });
+  const sourceLabel = tr('Fonti delle risposte', 'Answer sources');
   const suggestions = [
     { id: 'attention', label: tr('Che cosa richiede la mia attenzione?', 'What needs my attention?') },
     { id: 'q4', label: tr('Riassumi la proposta del Q4', 'Summarize the Q4 proposal') },
@@ -117,10 +151,32 @@ function AssistantChat({ openSource, openMeeting }: {
   ];
 
   return (
-    <Column fill gap="md" pad="sm">
-      <Conversation
+    <Column fill pad="sm">
+      <Chat
         label={tr('Conversazione con l’assistente', 'Conversation with the assistant')}
+        messages={messages}
+        onSend={(text) => void ask(text)}
+        onRetry={(message) => {
+          const turn = turns.find(({ id }) => message.id === `answer-${id}`);
+          if (turn) void ask(turn.question, turn === turns.at(-1) ? turn.id : undefined);
+        }}
         busy={busy}
+        draft={draft}
+        onDraftChange={setDraft}
+        placeholder={tr('Chiedi qualcosa sulla tua posta…', 'Ask about your mail…')}
+        suggestions={turns.length === 0 ? suggestions : undefined}
+        tools={sources.length > 0 && (
+          <Menu
+            label={sourceLabel}
+            trigger={
+              <Button variant="text" aria-label={sourceLabel}>
+                <Icon name="clip" size={16} />
+                {tr('Fonti', 'Sources')}
+              </Button>
+            }
+            items={sources.length === 1 ? sources[0].items : sources}
+          />
+        )}
         empty={
           <Empty
             fill
@@ -130,57 +186,13 @@ function AssistantChat({ openSource, openMeeting }: {
               'Chiedi dei tuoi messaggi, dei prossimi eventi o degli appunti dei meeting.',
               'Ask about your messages, upcoming events or meeting notes.',
             )}
-            action={<Suggestions items={suggestions} disabled={busy} onSelect={(item) => void ask(item.label)} />}
           />
         }
-      >
-        {messages.map((message, i) => (
-          <Fragment key={i}>
-            <Message from="user">{message.question}</Message>
-            <Message from="assistant">
-              <Column gap="sm">
-                <Text as="p">{backendText(message.answer.text)}</Text>
-                {message.answer.sources.length > 0 && (
-                  <Cluster gap="sm">
-                    {message.answer.sources.map((source, j) => (
-                      <Button key={`${source.email_id}:${source.attachment?.id ?? 'mail'}:${j}`} variant="secondary" onClick={() => openSource(source)}>
-                        <Icon name={source.attachment ? 'clip' : 'mail'} size={14} />
-                        {source.attachment?.name || source.subject || (source.passage.length > 65 ? `${source.passage.slice(0, 65)}…` : source.passage) || tr('Apri email', 'Open email')}
-                      </Button>
-                    ))}
-                  </Cluster>
-                )}
-                {!!message.answer.meeting_sources?.length && (
-                  <Cluster gap="sm">
-                    {message.answer.meeting_sources.map((source, j) => (
-                      <Button key={j} variant="secondary" onClick={() => openMeeting?.(source)}>
-                        <Icon name="mic" size={14} />
-                        {source.title}
-                        {source.at_ms !== null ? ` · ${clockTime(source.at_ms)}` : ''}: {source.text.slice(0, 65)}…
-                      </Button>
-                    ))}
-                  </Cluster>
-                )}
-              </Column>
-            </Message>
-          </Fragment>
-        ))}
-        {busy && (
-          <Text as="p" variant="muted">
-            {tr('Sto leggendo i messaggi pertinenti…', 'Reading the relevant messages…')}
-          </Text>
-        )}
-        {/* A ternary, not `error &&`: an empty string is a child, and the welcome shows only while there is none. */}
-        {error ? <Note tone="error" title={error} /> : null}
-      </Conversation>
-      <PromptInput
-        label={tr('Chiedi al tuo assistente', 'Ask your assistant')}
-        placeholder={tr('Chiedi qualcosa sulla tua posta…', 'Ask about your mail…')}
-        value={question}
-        onValueChange={setQuestion}
-        onSubmit={(text) => void ask(text)}
-        busy={busy}
       />
     </Column>
   );
+}
+
+function excerpt(text: string) {
+  return text.length > 65 ? `${text.slice(0, 65)}…` : text;
 }

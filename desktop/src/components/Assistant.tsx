@@ -1,7 +1,4 @@
-// The assistant's page, all of it Sigrid's parts: a `Page` that is one screen (the title at its head, the field at its foot), the
-// `Conversation` between them with a welcome and the ready-made requests while it is empty, a `Message` for each turn and a
-// `Note` for a failure. The answer's sources are buttons under its text, each opening the mail or the meeting it came from.
-import { Fragment, useState } from 'react';
+import { Fragment, useRef, useState } from 'react';
 import Button from '../ui/Button';
 import Conversation from '../ui/Conversation';
 import Empty from '../ui/Empty';
@@ -11,18 +8,89 @@ import Message from '../ui/Message';
 import Note from '../ui/Note';
 import PromptInput from '../ui/PromptInput';
 import Suggestions from '../ui/Suggestions';
+import { Workspace, activateWorkspaceTab, addWorkspaceTab, closeWorkspaceTab, emptyWorkspace, findWorkspaceTab, type WorkspaceNode } from '../ui/Workspace';
 import { call, errorText } from '../lib/api';
 import { backendText, tr } from '../lib/i18n';
-import type { Answer } from '../lib/types';
+import { tick } from '../lib/tick';
+import type { Answer, SearchHit } from '../lib/types';
 import type { MeetingHit } from '../lib/meetings';
 import { clockTime } from '../lib/meetings';
+import AssistantResult, { type AssistantResultTab } from './AssistantResult';
 
 export type AssistantProps = {
-  openMail: (id: number) => void;
+  dark: boolean;
+  notify: (message: string, error?: boolean) => void;
   openMeeting?: (source: MeetingHit) => void;
 };
 
-export default function Assistant({ openMail, openMeeting }: AssistantProps) {
+const chat = { id: 'chat', title: 'Chat', kind: 'chat', icon: 'ai', closable: false } as const;
+type AssistantTab = typeof chat | AssistantResultTab;
+
+function mailTab(emailId: number, subject?: string): AssistantResultTab {
+  return {
+    kind: 'mail', id: `mail-${emailId}`, emailId, icon: 'mail',
+    title: subject?.trim() || tr('(Senza oggetto)', '(No subject)'),
+  };
+}
+
+function attachmentTab(emailId: number, file: { id: number; name: string }): AssistantResultTab {
+  return { kind: 'attachment', id: `attachment-${emailId}-${file.id}`, attachmentId: file.id, emailId, title: file.name, icon: 'attach' };
+}
+
+export default function Assistant({ dark, notify, openMeeting }: AssistantProps) {
+  const [tree, setTree] = useState<WorkspaceNode<AssistantTab>>(
+    () => addWorkspaceTab(emptyWorkspace<AssistantTab>(), 'main', chat),
+  );
+  const root = useRef<HTMLDivElement>(null);
+  const focusRequested = useRef<string | null>(null);
+
+  function openTab(tab: AssistantResultTab, groupId: string) {
+    setTree((current) => findWorkspaceTab(current, tab.id)
+      ? activateWorkspaceTab(current, tab.id)
+      : addWorkspaceTab(current, groupId, tab));
+    focusRequested.current = tab.id;
+    void tick().then(() => {
+      if (focusRequested.current !== tab.id) return;
+      focusRequested.current = null;
+      root.current?.querySelector<HTMLButtonElement>(`[role=tab][data-tab-id="${tab.id}"]`)?.focus();
+    });
+  }
+
+  return (
+    <Page fit header={<Heading level={1} size="page">{tr('Assistente', 'Assistant')}</Heading>}>
+      <div ref={root} className="min-h-0 flex-1">
+        <Workspace
+          label={tr('Schede dell’assistente', 'Assistant tabs')}
+          tree={tree}
+          onChange={setTree}
+          renderTab={(tab, { groupId }) => tab.kind === 'chat' ? (
+            <AssistantChat
+              openMeeting={openMeeting}
+              openSource={(source) => openTab(
+                source.attachment ? attachmentTab(source.email_id, source.attachment) : mailTab(source.email_id, source.subject),
+                groupId,
+              )}
+            />
+          ) : (
+            <AssistantResult
+              tab={tab}
+              dark={dark}
+              notify={notify}
+              openMail={(email) => openTab(mailTab(email.id, email.subject), groupId)}
+              openAttachment={(emailId, file) => openTab(attachmentTab(emailId, file), groupId)}
+              close={() => setTree((current) => closeWorkspaceTab(current, tab.id))}
+            />
+          )}
+        />
+      </div>
+    </Page>
+  );
+}
+
+function AssistantChat({ openSource, openMeeting }: {
+  openSource: (source: SearchHit) => void;
+  openMeeting?: AssistantProps['openMeeting'];
+}) {
   const [question, setQuestion] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -49,22 +117,7 @@ export default function Assistant({ openMail, openMeeting }: AssistantProps) {
   ];
 
   return (
-    <Page
-      fit
-      header={
-        <Heading level={1} size="page">{tr('Assistente', 'Assistant')}</Heading>
-      }
-      footer={
-        <PromptInput
-          label={tr('Chiedi al tuo assistente', 'Ask your assistant')}
-          placeholder={tr('Chiedi qualcosa sulla tua posta…', 'Ask about your mail…')}
-          value={question}
-          onValueChange={setQuestion}
-          onSubmit={(text) => void ask(text)}
-          busy={busy}
-        />
-      }
-    >
+    <Column fill gap="md" pad="sm">
       <Conversation
         label={tr('Conversazione con l’assistente', 'Conversation with the assistant')}
         busy={busy}
@@ -90,9 +143,9 @@ export default function Assistant({ openMail, openMeeting }: AssistantProps) {
                 {message.answer.sources.length > 0 && (
                   <Cluster gap="sm">
                     {message.answer.sources.map((source, j) => (
-                      <Button key={j} variant="secondary" onClick={() => openMail(source.email_id)}>
-                        <Icon name="mail" size={14} />
-                        {source.passage.slice(0, 65)}…
+                      <Button key={`${source.email_id}:${source.attachment?.id ?? 'mail'}:${j}`} variant="secondary" onClick={() => openSource(source)}>
+                        <Icon name={source.attachment ? 'clip' : 'mail'} size={14} />
+                        {source.attachment?.name || source.subject || (source.passage.length > 65 ? `${source.passage.slice(0, 65)}…` : source.passage) || tr('Apri email', 'Open email')}
                       </Button>
                     ))}
                   </Cluster>
@@ -120,6 +173,14 @@ export default function Assistant({ openMail, openMeeting }: AssistantProps) {
         {/* A ternary, not `error &&`: an empty string is a child, and the welcome shows only while there is none. */}
         {error ? <Note tone="error" title={error} /> : null}
       </Conversation>
-    </Page>
+      <PromptInput
+        label={tr('Chiedi al tuo assistente', 'Ask your assistant')}
+        placeholder={tr('Chiedi qualcosa sulla tua posta…', 'Ask about your mail…')}
+        value={question}
+        onValueChange={setQuestion}
+        onSubmit={(text) => void ask(text)}
+        busy={busy}
+      />
+    </Column>
   );
 }

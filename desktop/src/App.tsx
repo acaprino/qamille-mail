@@ -2132,13 +2132,11 @@ export default function App() {
                 />
               ) : view === 'Assistant' ? (
                 <Assistant
+                  dark={darkNow === 'dark'}
+                  notify={notify}
                   openMeeting={(source) => {
                     requestMeetingOpen(source);
                     navigate('Meetings');
-                  }}
-                  openMail={(id) => {
-                    navigate('Inbox');
-                    void open(id);
                   }}
                 />
               ) : view === 'Activity' ? (

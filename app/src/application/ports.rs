@@ -442,10 +442,20 @@ pub trait MailGateway: Send + Sync {
 }
 
 #[derive(Clone, serde::Serialize)]
+pub struct SearchAttachment {
+    pub id: u64,
+    pub name: String,
+}
+
+#[derive(Clone, serde::Serialize)]
 pub struct SearchHit {
     pub email_id: u64,
     pub score: f32,
     pub passage: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attachment: Option<SearchAttachment>,
 }
 pub trait SearchGateway: Send + Sync {
     fn lexical_search(&self, _store:&Store, _query:&str, _account:Option<u32>, _now:i64, _sort:&str)->AppResult<Option<Vec<u64>>> {Ok(None)}

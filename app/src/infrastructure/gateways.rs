@@ -311,10 +311,22 @@ impl LocalSearch {
         let (hits, unavailable) = rag::search_disk_reported(store, query, limit, &*compute).map_err(AppError::external)?;
         let hits = hits
             .into_iter()
-            .map(|h| SearchHit {
-                email_id: h.email_id,
-                score: h.score,
-                passage: h.passage,
+            .map(|hit| {
+                let email = store.email(hit.email_id);
+                let attachment = email
+                    .filter(|_| hit.attachment_id != 0)
+                    .and_then(|email| email.attachments.iter().find(|file| file.id == hit.attachment_id))
+                    .map(|file| SearchAttachment {
+                        id: file.id,
+                        name: file.name.clone(),
+                    });
+                SearchHit {
+                    email_id: hit.email_id,
+                    score: hit.score,
+                    passage: hit.passage,
+                    subject: email.map(|email| email.subject.clone()),
+                    attachment,
+                }
             })
             .collect();
         Ok((hits, unavailable))

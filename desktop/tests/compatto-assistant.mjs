@@ -82,12 +82,39 @@ const mcpProps = `{ workspace: { settings: { mcp_access: "Send" }, accounts: [{ 
 const savedProfile = (page) =>
   page.evaluate(() => window.calls.filter((call) => call.command === 'save_mcp_configuration').at(-1)?.args.config.profiles.default);
 
-const answer = { text: 'Synthetic answer about the Q4 proposal.', sources: [{ email_id: 1, passage: 'A synthetic passage long enough to be cut by the source chip of the assistant page' }], meeting_sources: [] };
+const answer = {
+  text: 'Synthetic answer about the Q4 proposal.',
+  sources: [
+    { email_id: 1, subject: 'Q4 proposal', passage: 'Read the proposal' },
+    { email_id: 1, subject: 'Q4 proposal', passage: 'Read the budget', attachment: { id: 8, name: 'budget.txt' } },
+  ],
+  meeting_sources: [],
+};
 const assistantInit = () => {
   window.__TAURI_INTERNALS__ = {
     async invoke(command, args = {}) {
       window.calls.push({ command, args: structuredClone(args) });
       if (command === 'ask_assistant') return structuredClone(window.__answer);
+      if (command === 'read_mail' && args.id === 1) {
+        return {
+          id: 1,
+          subject: 'Q4 proposal',
+          from_name: 'Synthetic sender',
+          from_addr: 'sender@example.test',
+          to: ['reader@example.test'],
+          cc: [],
+          date: 1796392800,
+          body: 'Synthetic proposal body.',
+          body_html: '',
+          attachments: [{ id: 8, name: 'budget.txt', size: 36, mime: 'text/plain', path: null, inline_text: null }],
+        };
+      }
+      if (command === 'attachment_preview_source' && args.emailId === 1 && args.attachmentId === 8) {
+        throw { message: 'No visual preview is available for this file type.', code: 'preview_unsupported' };
+      }
+      if (command === 'read_attachment' && args.emailId === 1 && args.attachmentId === 8) {
+        return 'Synthetic budget from the attachment.';
+      }
       throw new Error(`Unexpected command: ${command}`);
     },
   };
@@ -177,7 +204,7 @@ try {
   });
 
   // ---------- Assistant ----------
-  const assistantBody = stub(`window.__answer = ${JSON.stringify(answer)};` + mountScript('Assistant', '{ openMail: (id) => window.calls.push({ command: "open-mail", id }), openMeeting: () => {} }'));
+  const assistantBody = stub(`window.__answer = ${JSON.stringify(answer)};` + mountScript('Assistant', '{ dark: false, notify: (message, error) => window.notices.push({ message, error }) }'));
   await step('Assistant: a page of Sigrid parts, three ready-made requests and the field at the foot, no class of Qamille', async () => {
     const page = await open('__c16b-assistant', assistantBody, { init: assistantInit, size: { width: 1200, height: 800 } });
     await expect(page.getByRole('heading', { name: 'Assistant', exact: true, level: 1 })).toBeVisible();
@@ -186,9 +213,9 @@ try {
     await expect(suggestions).toHaveCount(3);
     const field = page.getByRole('textbox', { name: 'Ask your assistant', exact: true });
     await expect(field).toBeVisible();
-    const foot = await page.locator('[data-slot="page-footer"]').boundingBox();
+    const conversation = await page.locator('[data-slot="conversation"]').boundingBox();
     const form = await page.locator('[data-slot="prompt-input"]').boundingBox();
-    assert.ok(foot && form && form.y >= foot.y - 1 && form.y + form.height <= foot.y + foot.height + 1, 'the field sits in the foot of the page');
+    assert.ok(conversation && form && form.y >= conversation.y + conversation.height - 1, 'the field sits below the conversation');
     assert.equal(await page.locator('.assistant-page, .assistant-welcome, .assistant-symbol, .ask-form, .chat-question, .chat-answer, .source-chip').count(), 0, 'none of the old classes');
     await suggestions.first().click();
     await expect(page.getByText('Synthetic answer about the Q4 proposal.')).toBeVisible();
@@ -197,17 +224,39 @@ try {
     await page.context().close();
   });
 
-  await step('Assistant: asking shows the question and the answer, the sources are buttons and still open the mail', async () => {
+  await step('Assistant: email and attachment tabs keep the answer and unsent prompt in the chat', async () => {
     const page = await open('__c16b-assistant', assistantBody, { init: assistantInit, size: { width: 1200, height: 800 } });
-    await page.getByRole('textbox', { name: 'Ask your assistant', exact: true }).fill('What about Q4?');
+    const prompt = page.getByRole('textbox', { name: 'Ask your assistant', exact: true });
+    await prompt.fill('What about Q4?');
     await page.keyboard.press('Enter');
     await expect(page.getByText('Synthetic answer about the Q4 proposal.')).toBeVisible();
     await expect(page.locator('[data-slot="message"][data-from="user"]')).toContainText('What about Q4?');
-    await expect(page.getByRole('textbox', { name: 'Ask your assistant', exact: true })).toHaveValue('');
-    const chip = page.locator('[data-slot="message"][data-from="assistant"]').getByRole('button').first();
-    await expect(chip).toBeVisible();
-    await chip.click();
-    assert.deepEqual(await page.evaluate(() => window.calls.at(-1)), { command: 'open-mail', id: 1 });
+    await expect(prompt).toHaveValue('');
+    await prompt.fill('Draft follow-up');
+    const chat = page.getByRole('tab', { name: 'Chat', exact: true });
+    const mail = page.getByRole('tab', { name: 'Q4 proposal', exact: true });
+    const attachment = page.getByRole('tab', { name: 'budget.txt', exact: true });
+    await page.getByRole('button', { name: 'Q4 proposal', exact: true }).click();
+    await expect(mail).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('tabpanel', { name: 'Q4 proposal' })).toContainText('Synthetic proposal body.');
+    await expect(prompt).toBeHidden();
+
+    await chat.click();
+    await page.getByRole('button', { name: 'budget.txt', exact: true }).click();
+    await expect(attachment).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('tabpanel', { name: 'budget.txt' })).toContainText('Synthetic budget from the attachment.');
+    await page.getByRole('button', { name: 'Source email' }).click();
+    await expect(mail).toHaveCount(1);
+    await expect(mail).toHaveAttribute('aria-selected', 'true');
+
+    await page.getByRole('tabpanel', { name: 'Q4 proposal' }).getByRole('button', { name: /budget\.txt/ }).click();
+    await expect(attachment).toHaveCount(1);
+    await expect(attachment).toHaveAttribute('aria-selected', 'true');
+    await page.getByRole('button', { name: 'Close budget.txt', exact: true }).click();
+    await page.getByRole('button', { name: 'Close Q4 proposal', exact: true }).click();
+    await expect(chat).toHaveAttribute('aria-selected', 'true');
+    await expect(prompt).toHaveValue('Draft follow-up');
+    await expect(page.getByText('Synthetic answer about the Q4 proposal.')).toBeVisible();
     await page.context().close();
   });
 

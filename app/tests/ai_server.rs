@@ -307,7 +307,13 @@ fn mail_question_sends_only_its_mail_context_to_the_configured_provider() {
     struct MailHit;
     impl SearchGateway for MailHit {
         fn search(&self, _: &Store, _: &str, _: usize) -> AppResult<Vec<SearchHit>> {
-            Ok(vec![SearchHit { email_id: 7, passage: "The invoice was paid".into(), score: 1.0 }])
+            Ok(vec![SearchHit {
+                email_id: 7,
+                passage: "The invoice was paid".into(),
+                score: 1.0,
+                subject: None,
+                attachment: None,
+            }])
         }
         fn index(&self, _: &Store) -> AppResult<String> { unreachable!() }
         fn installed(&self) -> bool { true }

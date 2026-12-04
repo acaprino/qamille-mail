@@ -9,17 +9,14 @@ import CopyButton from '../ui/CopyButton';
 import Icon from '../ui/Icon';
 import Empty from '../ui/Empty';
 import { Column, Heading, Loading, Skeleton, Text } from '../ui/Layout';
-import { ItemGroup, ItemList, ItemRow } from '../ui/ItemList';
 import Menu, { type MenuItem } from '../ui/Menu';
 import { Toolbar, ToolbarButton, ToolbarGroup, ToolbarPager, ToolbarSpacer } from '../ui/Toolbar';
-import MessageHtml from './MessageHtml';
+import { MessageAttachments, MessageBody } from './MessageContent';
 import AttachmentPanel from './AttachmentPanel';
 import AddFromMail from './contacts/AddFromMail';
 import RecipientLine from './RecipientLine';
 import type { PersonIndex } from '../lib/people';
 import { call, errorText, fullDate } from '../lib/api';
-import { isMessageAttachment } from '../lib/attached-message';
-import { humanSize } from '../lib/file-size';
 import { categoryLabel, fixedBackendText, folderLabel, tr } from '../lib/i18n';
 import { cn } from '../lib/utils';
 import type { Account, Attachment, Email } from '../lib/types';
@@ -529,28 +526,8 @@ export default function Reader({
                 </Button>
               )}
             </div>
-            {email.body_html ? (
-              <MessageHtml html={email.body_html} notify={notify} dark={dark} />
-            ) : (
-              <article className="message-body">{email.body}</article>
-            )}
-            {!!email.attachments.length && (
-              <ItemGroup level={3} title={tr('Allegati', 'Attachments')} count={email.attachments.length}>
-                <ItemList aria-label={tr('Allegati', 'Attachments')}>
-                  {email.attachments.map((file) => (
-                    <ItemRow
-                      key={file.id}
-                      title={file.name}
-                      leading={<Icon name={isMessageAttachment(file.name, file.mime) ? 'mail' : 'clip'} size={16} />}
-                      description={isMessageAttachment(file.name, file.mime) ? tr('Apri messaggio', 'Open message') : tr('Anteprima', 'Preview')}
-                      meta={humanSize(file.size)}
-                      current={previewAttachment?.id === file.id}
-                      onClick={(event) => toggleAttachment(file, event)}
-                    />
-                  ))}
-                </ItemList>
-              </ItemGroup>
-            )}
+            <MessageBody email={email} dark={dark} notify={notify} />
+            <MessageAttachments files={email.attachments} currentId={previewAttachment?.id} onOpen={toggleAttachment} />
           </div>
           {previewAttachment && (
             <AttachmentPanel

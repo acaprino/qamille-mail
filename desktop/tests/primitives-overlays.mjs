@@ -288,8 +288,9 @@ try {
     await on('Mark message unread');
     await page.keyboard.press('ArrowUp');
     await on('Waiting for a reply');
+    // The last item is the destructive one: Sigrid's menu moves it to the end.
     await page.keyboard.press('End');
-    await on('Set aside');
+    await on('Move message to trash');
     await page.keyboard.press('Home');
     await on('Snooze until tomorrow');
     console.log('PASS Menu (reader): Down and Up move between the items, Home and End go to the ends');
@@ -348,8 +349,15 @@ try {
     await expect(page.locator('.message-title')).toHaveText(subject);
     console.log('PASS Menu (reader): Enter or Down on the trigger opens it on the first item, and Down stays on the message');
 
-    // A choice runs the action and gives the focus back to the trigger: Set aside, then back.
+    // A choice runs the action and gives the focus back to the trigger: Set aside, then back. Up from the end, past the
+    // destructive item, to it.
     await page.keyboard.press('End');
+    await on('Move message to trash');
+    for (let step = 0; step < 12; step++) {
+      const at = await menu.evaluate((el) => document.getElementById(el.getAttribute('aria-activedescendant') ?? '')?.textContent.trim() ?? '');
+      if (at.startsWith('Set aside')) break;
+      await page.keyboard.press('ArrowUp');
+    }
     await on('Set aside');
     await page.keyboard.press('Enter');
     await expect(menu).toHaveCount(0);

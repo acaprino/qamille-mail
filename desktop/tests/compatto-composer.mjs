@@ -361,7 +361,9 @@ try {
     const sidePanel = side.page.locator('[data-slot="sheet-content"]');
     await side.page.locator('.compose-main').click();
     await expect(side.page.locator('.composer-panel')).toBeVisible();
-    await side.page.getByRole('button', { name: /Preview/ }).first().click();
+    // The attachment's preview opens from the keyboard: the composer dock may lie over the reader's attachments.
+    await side.page.getByRole('button', { name: /Preview/ }).first().focus();
+    await side.page.keyboard.press('Enter');
     await expect(sidePanel).toHaveCount(1);
     // The panel is drawn over the composer: put the focus in it the way the keyboard would.
     await side.page.getByRole('textbox', { name: 'Subject' }).focus();

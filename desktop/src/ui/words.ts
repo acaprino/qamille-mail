@@ -16,8 +16,11 @@ import type { COLORS, Words, WordsOverride } from '@acaprino/sigrid';
 // prettier-ignore
 const PALETTE: typeof COLORS = ['#e34432', '#ee6449', '#e8772e', '#a0714a', '#f5a623', '#9bb53a', '#78a271', '#2f9e6e', '#6b9fa0', '#1fa3b4', '#297abc', '#6b7a8f', '#4452c4', '#7b68ee', '#a35fd0', '#c64fb5', '#e5659a', '#b83a58']; // design-check-ignore color-value: Sigrid's COLORS, the keys of its swatch names, never drawn
 
+/** One name for each of Sigrid's colours, in the order of `COLORS` (a tuple as long as Sigrid's list). */
+type PaletteNames<T extends readonly string[]> = { readonly [K in keyof T]: string };
+
 /** The names of Sigrid's colours in one language, in the order of `COLORS`, keyed as Sigrid looks them up. */
-const paletteNames = (names: { readonly [K in keyof typeof COLORS]: string }): Record<string, string> =>
+const paletteNames = (names: PaletteNames<typeof COLORS>): Record<string, string> =>
   Object.fromEntries(PALETTE.map((color, index) => [color, names[index]]));
 
 const plural = (count: number, one: string, many: string) =>

@@ -103,7 +103,16 @@ try {
   assert.ok(two.row.height >= 44 && two.row.height < 64, `two lines high (${two.row.height})`);
   assert.ok((await unread.locator('.mail-preview').innerText()).length > 0);
   const selected = page.locator('.mail-row.selected').first();
-  assert.equal(await style(selected, 'background-color'), 'rgb(223, 228, 255)', 'the selected row is the selection tint of Sigrid');
+  // The tint is Sigrid's (its value is the engine's); that the selected row wears it is Qamille's.
+  const tint = await page.evaluate(() => {
+    const probe = document.createElement('i');
+    probe.style.backgroundColor = 'var(--color-selected)';
+    document.body.append(probe);
+    const value = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return value;
+  });
+  assert.equal(await style(selected, 'background-color'), tint, 'the selected row is the selection tint of Sigrid');
   console.log('PASS A row has two lines, no avatar, a 6px accent dot and an accent time when unread');
 
   // ---- the checkbox is Sigrid's, per row, and so is the selection bar's ----

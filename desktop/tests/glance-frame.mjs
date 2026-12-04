@@ -3,18 +3,21 @@
 import { chromium, expect } from '@playwright/test';
 import assert from './support/soft-assert.mjs';
 import { spawn } from 'node:child_process';
-import fs from 'node:fs';
 import path from 'node:path';
 
 const port = 28171;
 const url = `http://127.0.0.1:${port}`;
 const root = path.resolve(import.meta.dirname, '..');
+// `#rrggbb` as getComputedStyle writes the colour, and its relative luminance.
+const channels = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+const rgb = (hex) => `rgb(${channels(hex).join(', ')})`;
+const luminance = (hex) => {
+  const [r, g, b] = channels(hex).map((c) => c / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
 
-// The window colour shows before the page paints: it is the theme's --color-paper, the colour the page paints
-// first (docs/aspetto-nativo.md rule 6, kept in step by tests/native-feel.mjs).
-const tauri = JSON.parse(fs.readFileSync(path.join(root, 'src-tauri/tauri.conf.json'), 'utf8'));
-assert.equal(tauri.app.windows[0].backgroundColor.toLowerCase(), '#fbfbfb', 'window backgroundColor follows --color-paper');
-console.log('PASS The window background follows --color-paper');
+// The window colour before the page paints is the theme's --color-paper (docs/aspetto-nativo.md rule 6): tests/native-feel.mjs
+// keeps tauri.conf.json and DARK_GROUND equal to compatto.css. The value itself is Sigrid's engine's.
 
 const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], {
   cwd: root, windowsHide: true, stdio: 'pipe',
@@ -74,8 +77,9 @@ try {
     assert.equal(frame.sheetBorder, '1px', `${at}: the sheet keeps only its top hairline`);
     assert.equal(Math.round(frame.sheetRight), 0, `${at}: the sheet reaches the right edge`);
     assert.equal(Math.round(frame.sheetBottom), 0, `${at}: the sheet reaches the bottom edge`);
-    assert.equal(frame.ground, '#fbfbfb');
-    assert.equal(frame.groundPaint, 'rgb(251, 251, 251)', `${at}: the shell is painted with the ground`);
+    // The ground is Sigrid's paper (its value is the engine's); that the shell is painted with it is Qamille's.
+    assert.match(frame.ground, /^#[0-9a-f]{6}$/);
+    assert.equal(frame.groundPaint, rgb(frame.ground), `${at}: the shell is painted with the ground`);
     assert.equal(frame.sidebarEdge, '1px', `${at}: the sidebar has its line against the work`);
     assert.ok(frame.shadows.length > 0 && frame.shadows.every(s => s === 'none'), `${at}: no resting shadow on blue buttons: ${frame.shadows}`);
     // Reply shows its key beside its word, as every button with a word of Sigrid's toolbar does.
@@ -156,7 +160,11 @@ try {
   const { sidebar, wash, ...rest } = tokens;
   assert.match(sidebar, /^#[0-9a-f]{6}$/);
   assert.match(wash, /^#[0-9a-f]{6}$/);
-  assert.deepEqual(rest, { ground: '#1e1e1e', surface: '#2a2a2a', paint: 'rgb(30, 30, 30)' });
+  // So are the ground and the sheet: Qamille paints the shell with the ground, and both are dark.
+  assert.match(rest.ground, /^#[0-9a-f]{6}$/);
+  assert.match(rest.surface, /^#[0-9a-f]{6}$/);
+  assert.equal(rest.paint, rgb(rest.ground), 'the dark shell is painted with the dark ground');
+  assert.ok(luminance(rest.ground) < 0.1 && luminance(rest.surface) < 0.1, `the ground and the sheet are dark (${rest.ground}, ${rest.surface})`);
   console.log('PASS Dark ground, sheet and priority wash');
   await dark.close();
 

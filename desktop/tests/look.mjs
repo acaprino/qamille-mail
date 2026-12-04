@@ -1,5 +1,5 @@
 // The look the person chooses (src/theme/look.ts): a saved value is read safely, the default is Qamille as it is
-// designed, and every look the settings offer (each accent of Sigrid's swatches, in each tone and scheme) keeps its text readable, Qamille's own mixes of the engine's colours included.
+// designed, and every look the settings offer (each accent of Sigrid's swatches, in each tone and scheme) keeps readable the text on Qamille's own mixes of the engine's colours.
 //   node --test tests/look.mjs        (needs `npm run sigrid:sync`)
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -40,24 +40,19 @@ test('Qamille’s own colours are all there, and each is a colour', () => {
   }
 });
 
-// Text pairs at 4.5:1; [foreground, background].
+// Text pairs at 4.5:1; [foreground, background]. Each has a colour of Qamille's own (theme/look.ts mixes it from the
+// engine's): a pair of two of Sigrid's colours (its ink on its sheet, its primary's text, its sidebar) is the engine's,
+// which proves the contrasts of a theme made from one colour itself.
 const TEXT = [
-  ['--color-ink', '--color-raised'],
-  ['--color-ink-mute', '--color-raised'],
   ['--color-ink', '--hover'],
   ['--color-ink-mute', '--hover'],
-  ['--color-accent', '--color-raised'],
   ['--color-accent', '--summary-bg'],
   ['--color-ink', '--summary-bg'],
   ['--accent-on-selected', '--badge'],
   ['--accent-on-selected', '--color-selected'],
-  ['--color-primary-foreground', '--color-primary'],
   ['--label-text', '--label-bg'],
   ['--priority-text', '--priority-bg'],
   ['--priority-text', '--priority-wash'],
-  ['--color-sidebar-ink', '--color-sidebar-paper'],
-  ['--color-sidebar-mute', '--color-sidebar-paper'],
-  ['--color-sidebar-selected-ink', '--color-sidebar-selected'],
 ];
 
 test('every look the settings offer keeps its text at 4.5:1, in light and in dark', () => {

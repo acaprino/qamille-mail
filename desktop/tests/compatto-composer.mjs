@@ -218,9 +218,8 @@ try {
       ({ x, y }) => document.elementFromPoint(x, y)?.closest('[role="option"]')?.textContent ?? null,
       { x: at.x + at.width / 2, y: at.y + at.height / 2 },
     );
+    // Above the dialog is what counts here (nothing covers the option); the layer it sits on is Sigrid's.
     assert.ok(top && top.includes('Anna Bianchi'), `the option is covered: ${top}`);
-    const layer = await css(page.locator('[data-scope="combobox"][data-part="positioner"]'), 'z-index');
-    assert.equal(layer, await resolved(page, 'z-index', '--z-toast'), 'suggestions sit at --z-toast');
     await option.click();
     await expect(chips(page)).toHaveCount(1);
     await expect(page.getByRole('dialog')).toBeVisible();

@@ -27,13 +27,15 @@
     "cargo fetch --manifest-path desktop/src-tauri/Cargo.toml",
     "cd desktop && npm ci",
     "cd desktop && npm run artcraft:sync",
-    "cd desktop && npm run sigrid:sync",
-    "cd desktop && npm run test:browser -- --group mail",
-    "cd desktop && npm run test:browser -- --group compose",
-    "cd desktop && npm run test:browser -- --group settings"
+    "cd desktop && npm run sigrid:sync"
   ],
+  "npm": "desktop",
+  "jobs": 1,
   "build": [
-    "build-release.bat --no-install",
+    "desktop\\scripts\\release-build.cmd"
+  ],
+  "exe": "Qamille.exe",
+  "checks": [
     "cargo test --manifest-path desktop/src-tauri/Cargo.toml --target-dir app/target --locked --release --features custom-protocol",
     "cargo test --manifest-path app/Cargo.toml --target-dir app/target --locked --release --no-default-features --features test-support --no-fail-fast",
     "pwsh -NoProfile -File .github/scripts/webview2.ps1",

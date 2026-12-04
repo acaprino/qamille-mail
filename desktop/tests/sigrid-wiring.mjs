@@ -135,17 +135,21 @@ test('Verify syncs Sigrid before the type check and the only-Sigrid rule, the re
 });
 
 test('the release build goes through npm run build, so it syncs Sigrid or stops', () => {
-  // The command release-desktop.yml runs ("Prepare and build"), as release.mjs reads it from .github/release.json.
-  const run = spawnSync(process.execPath, ['.github/scripts/release.mjs', 'config', 'build'], { cwd: repo, encoding: 'utf8' });
-  assert.equal(run.status, 0, run.stderr);
-  assert.match(run.stdout.trim(), /^build-release\.bat\b/, 'the release builds with build-release.bat');
-  const bat = read(path.join(repo, 'build-release.bat'));
-  assert.match(bat, /^set "NPM_DIR=desktop"$/m);
+  // The build release-desktop.yml runs ("Prepare and build": .github/scripts/build.mjs), as release.mjs reads it from
+  // .github/release.json: npm ci in desktop/, then Qamille's own script.
+  const config = (key) => {
+    const run = spawnSync(process.execPath, ['.github/scripts/release.mjs', 'config', key], { cwd: repo, encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
+    return run.stdout.trim();
+  };
+  assert.equal(config('npm'), 'desktop');
+  assert.equal(config('build'), 'desktop\\scripts\\release-build.cmd', 'the release builds with desktop/scripts/release-build.cmd');
+  const bat = read(path.join(desktop, 'scripts', 'release-build.cmd'));
   const build = bat.slice(bat.indexOf('\n:build\n'));
-  assert.match(build, /pushd "desktop" \|\| goto :sub_fail\ncall npm run build\nset "RC=%ERRORLEVEL%"\npopd\nif not "%RC%"=="0" goto :sub_fail\n/, 'build-release.bat stops when npm run build (and so its prebuild) fails');
+  assert.match(build, /pushd "desktop" \|\| goto :sub_fail\ncall npm run build\nset "RC=%ERRORLEVEL%"\npopd\nif not "%RC%"=="0" goto :sub_fail\n/, 'release-build.cmd stops when npm run build (and so its prebuild) fails');
   // The build job of release-desktop.yml carries a token for GitHub's API, which the sync uses.
   const desktopBuild = read(path.join(repo, '.github', 'workflows', 'release-desktop.yml'));
-  assert.match(jobSteps(desktopBuild, 'build').join('\n'), /node \.github\/scripts\/release\.mjs config build/);
+  assert.match(jobSteps(desktopBuild, 'build').join('\n'), /node \.github\/scripts\/build\.mjs --ci/);
   assert.match(desktopBuild, /\n {2}build:\n(?: {4}.*\n)*? {4}env:\n {6}GH_TOKEN: /, 'the build job needs GH_TOKEN');
 });
 

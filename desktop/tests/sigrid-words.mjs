@@ -13,6 +13,10 @@ const ITALIAN = qamilleWords(true);
 // fails «every function word has a sample», so nobody forgets to look at it.
 const SAMPLES = {
   'workspace.pane': [[2]],
+  'audio.timeOf': [['0:12', '1:30']],
+  'audio.speed': [[1.5]],
+  'transcript.jump': [['0:12'], ['0:12', 'Persona 1']],
+  'transcript.speaker': [[1]],
   'workspace.close': [['Messaggi']],
   'workspace.moved': [['Messaggi', 2]],
   'workspace.reordered': [['Messaggi', 2, 4]],

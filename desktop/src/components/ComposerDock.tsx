@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Button from '../ui/Button';
 import Icon from '../ui/Icon';
-import { Dot } from '../ui/Layout';
+import { Card, Dot } from '../ui/Layout';
 import { reportBottomRoom } from '../lib/bottom-room';
 import DraftTabs from '../ui/DraftTabs';
 import type { TabItem } from '../ui/Tabs';
@@ -62,6 +62,7 @@ export default function ComposerDock(props: ComposerDockProps) {
   const handles = useRef(new Map<number, ComposerHandle>()).current;
   // Sigrid's notices lift themselves above the strip of drafts by the room it reports (lib/bottom-room.ts).
   const dock = useRef<HTMLElement>(null);
+  const tabJoin = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const element = dock.current;
     if (!element) return;
@@ -77,27 +78,42 @@ export default function ComposerDock(props: ComposerDockProps) {
   useLayoutEffect(() => {
     if (activeId === null) return;
     const tab = document.getElementById(`compose-tab-${activeId}`);
+    const tabItem = tab?.closest('[data-slot="tabs-item"]');
     const list = tab?.closest('[role="tablist"]');
     const panel = document.getElementById(`compose-panel-${activeId}`);
     const container = panel?.offsetParent;
-    if (!tab || !list || !panel || !(container instanceof HTMLElement)) return;
+    const strip = dock.current;
+    const join = tabJoin.current;
+    if (!tabItem || !list || !panel || !strip || !join || !(container instanceof HTMLElement)) return;
     const gutter = Number.parseFloat(getComputedStyle(panel).getPropertyValue('--composer-gutter'));
     const rtl = getComputedStyle(list).direction === 'rtl';
+    const inset = 4;
 
     // Follow the selected tab as the strip scrolls, keeping the editor inside the workspace.
     const position = () => {
       const bounds = container.getBoundingClientRect();
       const track = list.getBoundingClientRect();
-      const anchor = tab.getBoundingClientRect();
+      const anchor = tabItem.getBoundingClientRect();
+      const stripBox = strip.getBoundingClientRect();
       const width = panel.offsetWidth;
       const tabStart = rtl ? anchor.right : anchor.left;
       const visibleStart = Math.max(track.left, Math.min(track.right, tabStart));
-      const preferredLeft = visibleStart - bounds.left - (rtl ? width : 0);
+      const preferredLeft = visibleStart - bounds.left + (rtl ? inset - width : -inset);
       const left = Math.max(gutter, Math.min(bounds.width - width - gutter, preferredLeft));
       panel.style.setProperty('--composer-left', `${left}px`);
       panel.style.setProperty('--composer-bottom', `${bounds.bottom - anchor.top}px`);
-      const panelStart = bounds.left + left + (rtl ? width : 0);
-      panel.style.setProperty('--composer-joined-corner', Math.abs(panelStart - tabStart) < 1 ? '0px' : '');
+      panel.style.setProperty('--composer-joined-corner', Math.abs(left - preferredLeft) < 1 ? '0px' : '');
+
+      const visibleLeft = Math.max(anchor.left, track.left);
+      const visibleRight = Math.min(anchor.right, track.right);
+      const joinLeft = Math.max(bounds.left + left, visibleLeft - inset);
+      const joinRight = Math.min(bounds.left + left + width, visibleRight + inset);
+      join.hidden = visibleRight <= visibleLeft || joinRight <= joinLeft;
+      if (join.hidden) return;
+      join.style.left = `${joinLeft - stripBox.left - strip.clientLeft}px`;
+      join.style.top = `${anchor.top - stripBox.top - strip.clientTop - 2}px`;
+      join.style.width = `${joinRight - joinLeft}px`;
+      join.style.height = `${anchor.height + inset + 2}px`;
     };
     position();
     const watch = new ResizeObserver(position);
@@ -232,7 +248,35 @@ export default function ComposerDock(props: ComposerDockProps) {
 
   return (
     <>
+      <>
+        {drafts.map((draft) => {
+          const generation = generationOf(draft.id);
+          return (
+            <Composer
+              key={`${draft.id}:${generation}`}
+              initial={draft}
+              workspace={workspace}
+              active={activeId === draft.id}
+              windowClosing={windowClosing}
+              close={() => close(draft.id)}
+              minimize={() => void minimize(draft.id)}
+              register={(handle) => register(draft.id, handle)}
+              stateChanged={(state) => stateChanged(draft.id, generation, state)}
+              changed={changed}
+              notify={notify}
+              queued={queued}
+              copied={(saved) => copied(draft.id, saved)}
+            />
+          );
+        })}
+      </>
+
       <footer ref={dock} className="composer-dock" aria-label={tr('Bozze aperte', 'Open drafts')}>
+        {activeId !== null && (
+          <div ref={tabJoin} className="composer-tab-join" aria-hidden="true">
+            <div><Card pad="xs" /></div>
+          </div>
+        )}
         {/* The drafts open here, not all the saved ones the sidebar counts: the two numbers say different things. */}
         <span className="dock-label">
           <Icon name="edit" size={15} />
@@ -287,29 +331,6 @@ export default function ComposerDock(props: ComposerDockProps) {
           <Icon name="plus" size={17} />
         </Button>
       </footer>
-
-      <>
-        {drafts.map((draft) => {
-          const generation = generationOf(draft.id);
-          return (
-            <Composer
-              key={`${draft.id}:${generation}`}
-              initial={draft}
-              workspace={workspace}
-              active={activeId === draft.id}
-              windowClosing={windowClosing}
-              close={() => close(draft.id)}
-              minimize={() => void minimize(draft.id)}
-              register={(handle) => register(draft.id, handle)}
-              stateChanged={(state) => stateChanged(draft.id, generation, state)}
-              changed={changed}
-              notify={notify}
-              queued={queued}
-              copied={(saved) => copied(draft.id, saved)}
-            />
-          );
-        })}
-      </>
     </>
   );
 }

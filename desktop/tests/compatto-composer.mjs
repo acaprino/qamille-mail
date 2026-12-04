@@ -244,7 +244,13 @@ try {
       return Math.abs(editor.y + editor.height - anchor.y);
     }).toBeLessThan(1);
     assert.equal(await css(panel, 'position'), 'absolute');
-    assert.equal(await css(panel, 'z-index'), await css(page.locator('.composer-dock'), 'z-index'));
+    const dock = page.locator('.composer-dock');
+    assert.equal(await css(panel, 'z-index'), await css(dock, 'z-index'));
+    const join = dock.locator('.composer-tab-join [data-slot="card"]');
+    await expect(join).toBeVisible();
+    assert.equal(await css(join, 'background-color'), await css(panel, 'background-color'));
+    const [editor, seam, selected] = await Promise.all([box(panel), box(dock.locator('.composer-tab-join')), box(tab)]);
+    assert.ok(seam.y < editor.y + editor.height && seam.y + seam.height > selected.y + selected.height);
   });
 
   await step('The controls are 32px high', async () => {

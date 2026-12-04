@@ -29,7 +29,7 @@
 
 - «In develop i test devono essere minimi, sia in termini di tempo che di risorse che di soldi, di costo.» Verify
   (`.github/verify.json`) ha due job:
-  - `linux` (Ubuntu): i test di `server/`, `compute/` e `app/` (`cargo test`, `app` senza `native-ui`), la
+  - `linux` (Ubuntu): i test di `server/`, `compute/` e `app/` (`cargo test`, `app` senza `native-ui`; `libasound2-dev` e `libwayland-dev` da apt), la
     configurazione del compose, e in `desktop/` il typecheck, `only-sigrid`, `test:ui`, `test:unit`, `native-feel` e
     `sigrid-check`;
   - `windows`: solo `cargo clippy` dell'app desktop (`desktop/src-tauri`) e di `app/` con `native-ui`, il codice che su

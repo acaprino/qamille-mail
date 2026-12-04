@@ -5,7 +5,7 @@
       "cargo-workspace": "app",
       "env": { "CARGO_TARGET_DIR": "app/target", "QAMILLE_SHOTS_DIR": "screens" },
       "prepare": [
-        "sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libasound2-dev",
+        "sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libasound2-dev libwayland-dev",
         "cargo fetch --manifest-path server/Cargo.toml",
         "cargo fetch --manifest-path compute/Cargo.toml",
         "cargo fetch --manifest-path app/Cargo.toml",

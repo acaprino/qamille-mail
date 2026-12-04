@@ -11,11 +11,19 @@ export interface MessageDocument {
 const REMOTE =
   /\b(?:src|srcset|background|poster)\s*=\s*["']?\s*(?:https?:)?\/\/|url\(\s*["']?\s*(?:https?:)?\/\//i;
 
-const BASE_STYLE = `html{background:#fff;color:#1f2328;overflow-y:hidden;color-scheme:light}
+// The sheet a received message is drawn on, which is the message's content and not Qamille's interface: mail is
+// written for a white page with dark text and blue links, and the dark scheme inverts that whole sheet (below) rather
+// than recolouring it. The frame is sandboxed and cannot read the app's tokens either.
+// design-check-ignore-next-line color-value: the default ink of received mail, which is content inverted as a whole in the dark scheme
+const MAIL_INK = '#1f2328';
+// design-check-ignore-next-line color-value: the default link colour of received mail, which is content inverted as a whole in the dark scheme
+const MAIL_LINK = '#2563eb';
+
+const BASE_STYLE = `html{background:#fff;color:${MAIL_INK};overflow-y:hidden;color-scheme:light}
 body{margin:0;padding:16px;font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-wrap:anywhere;overflow-x:auto}
 img{max-width:100%;height:auto}
 pre{white-space:pre-wrap}
-a{color:#2563eb}
+a{color:${MAIL_LINK}}
 html[data-scheme="dark"]{color-scheme:dark;filter:invert(1) hue-rotate(180deg)}
 html[data-scheme="dark"] img,html[data-scheme="dark"] video,html[data-scheme="dark"] svg{filter:invert(1) hue-rotate(180deg)}`;
 

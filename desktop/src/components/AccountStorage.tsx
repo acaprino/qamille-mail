@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import Button from '../ui/Button';
 import Field from '../ui/Field';
 import Icon from '../ui/Icon';
+import Note from '../ui/Note';
 import Select from '../ui/Select';
 import Switch from '../ui/Switch';
 import { call, CommandError, errorText } from '../lib/api';
@@ -380,39 +381,41 @@ export default function AccountStorage({ accounts, changed, notify }: AccountSto
               </div>
 
               {state.confirmation && (
-                <div className="storage-confirmation" role="alert">
-                  <p>{state.confirmation}</p>
-                  <p>
-                    {tr(
-                      'Verranno cancellate solo le copie locali rimovibili di questo account. I messaggi sul server e le bozze non sincronizzate restano al sicuro.',
-                      'Only removable local copies in this account will be cleared. Server messages and unsynced drafts stay safe.',
-                    )}
-                  </p>
-                  <div className="button-row">
-                    <Button
-                      variant="primary"
-                      disabled={state.saving}
-                      onClick={() => void save(true)}
-                    >
-                      {state.saving
-                        ? tr('Applicazione…', 'Applying…')
-                        : tr(
-                            'Applica il limite e cancella le copie locali',
-                            'Apply limit and clear local copies',
-                          )}
-                    </Button>
-                    <Button
-                      variant="secondary"
-                      disabled={state.saving}
-                      onClick={() => {
-                        state.confirmation = '';
-                        state.pendingPolicy = null;
-                      }}
-                    >
-                      {tr('Annulla', 'Cancel')}
-                    </Button>
-                  </div>
-                </div>
+                <Note
+                  tone="warning"
+                  title={state.confirmation}
+                  actions={
+                    <>
+                      <Button
+                        variant="primary"
+                        disabled={state.saving}
+                        onClick={() => void save(true)}
+                      >
+                        {state.saving
+                          ? tr('Applicazione…', 'Applying…')
+                          : tr(
+                              'Applica il limite e cancella le copie locali',
+                              'Apply limit and clear local copies',
+                            )}
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        disabled={state.saving}
+                        onClick={() => {
+                          state.confirmation = '';
+                          state.pendingPolicy = null;
+                        }}
+                      >
+                        {tr('Annulla', 'Cancel')}
+                      </Button>
+                    </>
+                  }
+                >
+                  {tr(
+                    'Verranno cancellate solo le copie locali rimovibili di questo account. I messaggi sul server e le bozze non sincronizzate restano al sicuro.',
+                    'Only removable local copies in this account will be cleared. Server messages and unsynced drafts stay safe.',
+                  )}
+                </Note>
               )}
             </>
           ) : null}

@@ -59,8 +59,7 @@ export default function GoogleSetupGuide({ close, configure }: GoogleSetupGuideP
             rel="noopener noreferrer"
             onClick={(event) => void openLink(event)}
           >
-            {tr('Crea progetto su Google Cloud', 'Create a Google Cloud project')}{' '}
-            <span aria-hidden="true">↗</span>
+            {tr('Crea progetto su Google Cloud', 'Create a Google Cloud project')}
           </a>
         </li>
         <li>
@@ -78,7 +77,7 @@ export default function GoogleSetupGuide({ close, configure }: GoogleSetupGuideP
               rel="noopener noreferrer"
               onClick={(event) => void openLink(event)}
             >
-              Gmail API <span aria-hidden="true">↗</span>
+              Gmail API
             </a>
             <a
               href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com"
@@ -86,7 +85,7 @@ export default function GoogleSetupGuide({ close, configure }: GoogleSetupGuideP
               rel="noopener noreferrer"
               onClick={(event) => void openLink(event)}
             >
-              Google Calendar API <span aria-hidden="true">↗</span>
+              Google Calendar API
             </a>
             <a
               href="https://console.cloud.google.com/apis/library/people.googleapis.com"
@@ -94,7 +93,7 @@ export default function GoogleSetupGuide({ close, configure }: GoogleSetupGuideP
               rel="noopener noreferrer"
               onClick={(event) => void openLink(event)}
             >
-              People API <span aria-hidden="true">↗</span>
+              People API
             </a>
           </div>
         </li>
@@ -113,7 +112,7 @@ export default function GoogleSetupGuide({ close, configure }: GoogleSetupGuideP
               rel="noopener noreferrer"
               onClick={(event) => void openLink(event)}
             >
-              Branding <span aria-hidden="true">↗</span>
+              Branding
             </a>
             <a
               href="https://console.cloud.google.com/auth/audience"
@@ -121,8 +120,7 @@ export default function GoogleSetupGuide({ close, configure }: GoogleSetupGuideP
               rel="noopener noreferrer"
               onClick={(event) => void openLink(event)}
             >
-              {tr('Pubblico e utenti di test', 'Audience and test users')}{' '}
-              <span aria-hidden="true">↗</span>
+              {tr('Pubblico e utenti di test', 'Audience and test users')}
             </a>
           </div>
         </li>
@@ -150,7 +148,7 @@ export default function GoogleSetupGuide({ close, configure }: GoogleSetupGuideP
               rel="noopener noreferrer"
               onClick={(event) => void openLink(event)}
             >
-              {tr('Accesso ai dati', 'Data Access')} <span aria-hidden="true">↗</span>
+              {tr('Accesso ai dati', 'Data Access')}
             </a>
             <a
               href="https://console.cloud.google.com/auth/clients"
@@ -158,7 +156,7 @@ export default function GoogleSetupGuide({ close, configure }: GoogleSetupGuideP
               rel="noopener noreferrer"
               onClick={(event) => void openLink(event)}
             >
-              {tr('Crea client OAuth', 'Create OAuth client')} <span aria-hidden="true">↗</span>
+              {tr('Crea client OAuth', 'Create OAuth client')}
             </a>
           </div>
         </li>
@@ -184,8 +182,7 @@ export default function GoogleSetupGuide({ close, configure }: GoogleSetupGuideP
         rel="noopener noreferrer"
         onClick={(event) => void openLink(event)}
       >
-        {tr('Leggi la guida ufficiale Google', 'Read Google’s official guide')}{' '}
-        <span aria-hidden="true">↗</span>
+        {tr('Leggi la guida ufficiale Google', 'Read Google’s official guide')}
       </a>
       {linkError && (
         <Note tone="error" title={linkError} />

@@ -244,6 +244,7 @@ try {
       return Math.abs(editor.y + editor.height - anchor.y);
     }).toBeLessThan(1);
     assert.equal(await css(panel, 'position'), 'absolute');
+    assert.equal(await css(panel, 'z-index'), await css(page.locator('.composer-dock'), 'z-index'));
   });
 
   await step('The controls are 32px high', async () => {

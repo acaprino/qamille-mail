@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Button from '../ui/Button';
 import Icon from '../ui/Icon';
 import { Dot } from '../ui/Layout';
-import { usePopupEntrance } from '../ui/motion';
 import { reportBottomRoom } from '../lib/bottom-room';
 import DraftTabs from '../ui/DraftTabs';
 import type { TabItem } from '../ui/Tabs';
@@ -63,7 +62,6 @@ export default function ComposerDock(props: ComposerDockProps) {
   const handles = useRef(new Map<number, ComposerHandle>()).current;
   // Sigrid's notices lift themselves above the strip of drafts by the room it reports (lib/bottom-room.ts).
   const dock = useRef<HTMLElement>(null);
-  const enterPopup = usePopupEntrance();
   useEffect(() => {
     const element = dock.current;
     if (!element) return;
@@ -98,9 +96,10 @@ export default function ComposerDock(props: ComposerDockProps) {
       const left = Math.max(gutter, Math.min(bounds.width - width - gutter, preferredLeft));
       panel.style.setProperty('--composer-left', `${left}px`);
       panel.style.setProperty('--composer-bottom', `${bounds.bottom - anchor.top}px`);
+      const panelStart = bounds.left + left + (rtl ? width : 0);
+      panel.style.setProperty('--composer-joined-corner', Math.abs(panelStart - tabStart) < 1 ? '0px' : '');
     };
     position();
-    enterPopup(panel, tab);
     const watch = new ResizeObserver(position);
     watch.observe(container);
     watch.observe(list);
@@ -111,8 +110,9 @@ export default function ComposerDock(props: ComposerDockProps) {
       list.removeEventListener('scroll', position);
       panel.style.removeProperty('--composer-left');
       panel.style.removeProperty('--composer-bottom');
+      panel.style.removeProperty('--composer-joined-corner');
     };
-  }, [activeId, enterPopup]);
+  }, [activeId]);
   const states = useReactive(() => ({}) as Record<number, ComposerState>);
   // A closed composer fades out for a moment. A draft that comes back meanwhile (Undo) must get a new
   // composer, not that one: each time a draft id appears it gets a new generation, part of the key.
@@ -232,29 +232,6 @@ export default function ComposerDock(props: ComposerDockProps) {
 
   return (
     <>
-      <>
-        {drafts.map((draft) => {
-          const generation = generationOf(draft.id);
-          return (
-            <Composer
-              key={`${draft.id}:${generation}`}
-              initial={draft}
-              workspace={workspace}
-              active={activeId === draft.id}
-              windowClosing={windowClosing}
-              close={() => close(draft.id)}
-              minimize={() => void minimize(draft.id)}
-              register={(handle) => register(draft.id, handle)}
-              stateChanged={(state) => stateChanged(draft.id, generation, state)}
-              changed={changed}
-              notify={notify}
-              queued={queued}
-              copied={(saved) => copied(draft.id, saved)}
-            />
-          );
-        })}
-      </>
-
       <footer ref={dock} className="composer-dock" aria-label={tr('Bozze aperte', 'Open drafts')}>
         {/* The drafts open here, not all the saved ones the sidebar counts: the two numbers say different things. */}
         <span className="dock-label">
@@ -310,6 +287,29 @@ export default function ComposerDock(props: ComposerDockProps) {
           <Icon name="plus" size={17} />
         </Button>
       </footer>
+
+      <>
+        {drafts.map((draft) => {
+          const generation = generationOf(draft.id);
+          return (
+            <Composer
+              key={`${draft.id}:${generation}`}
+              initial={draft}
+              workspace={workspace}
+              active={activeId === draft.id}
+              windowClosing={windowClosing}
+              close={() => close(draft.id)}
+              minimize={() => void minimize(draft.id)}
+              register={(handle) => register(draft.id, handle)}
+              stateChanged={(state) => stateChanged(draft.id, generation, state)}
+              changed={changed}
+              notify={notify}
+              queued={queued}
+              copied={(saved) => copied(draft.id, saved)}
+            />
+          );
+        })}
+      </>
     </>
   );
 }

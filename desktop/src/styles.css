@@ -689,11 +689,12 @@
   padding: 0;
   border: 1px solid var(--color-line);
   border-radius: var(--radius-xl);
+  border-end-start-radius: var(--composer-joined-corner, var(--radius-xl));
   background: var(--color-raised);
   color: var(--color-ink);
   width: min(var(--composer-max-width), calc(100% - 2 * var(--composer-gutter)));
   height: min(540px, calc(100% - 110px));
-  box-shadow: var(--elevation-lg);
+  box-shadow: var(--shadow-xs);
   overflow: hidden;
 }
 .composer-panel[hidden] {
@@ -831,7 +832,7 @@
   min-width: 0;
   border-top: 1px solid var(--color-input);
   background: var(--color-paper);
-  z-index: var(--z-dock);
+  z-index: var(--z-composer);
 }
 .dock-label {
   display: flex;

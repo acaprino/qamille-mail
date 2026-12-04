@@ -38,7 +38,6 @@ jobs:
     uses: ./.github/workflows/release-desktop.yml
     with:
       runner: ${{ needs.plan.outputs.runner }}
-      cargo-workspace: desktop/src-tauri
     secrets: inherit
 
   publish:

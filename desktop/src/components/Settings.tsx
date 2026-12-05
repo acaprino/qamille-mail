@@ -1,10 +1,11 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
+import Badge from '../ui/Badge';
 import Button from '../ui/Button';
 import Checkbox from '../ui/Checkbox';
-import Field, { Disclosure, FieldGroup, FieldRow, FormField } from '../ui/Field';
+import { Disclosure, FieldGroup, FieldRow, FormField } from '../ui/Field';
 import Icon from '../ui/Icon';
 import { ItemList, ItemRow } from '../ui/ItemList';
-import { Cluster, Column, Dot, Heading, Text } from '../ui/Layout';
+import { Cluster, Column, Dot, Heading, Section, Text } from '../ui/Layout';
 import Note from '../ui/Note';
 import Select, { SearchableSelect } from '../ui/Select';
 import Switch from '../ui/Switch';
@@ -32,7 +33,6 @@ import ContactsSettings from './contacts/ContactsSettings';
 import ComputeSettings from './ComputeSettings';
 import DesktopSettings from './DesktopSettings';
 import VaultSettings from './VaultSettings';
-import './Settings.css';
 import { Input, Textarea } from '../ui/Input';
 
 export type SettingsHandle = {
@@ -464,167 +464,161 @@ export default function Settings({
               </>
             ) : section === 'Accounts' ? (
               <>
-                <h2>{tr('I tuoi account email', 'Your email accounts')}</h2>
-                <p className="muted">
-                  {tr(
-                    'Sono supportati gli account Gmail e Google Workspace.',
-                    'Gmail and Google Workspace accounts are supported.',
+                <Heading level={2}>{tr('I tuoi account email', 'Your email accounts')}</Heading>
+                <Column gap="xl">
+                  <Text as="p" variant="muted">
+                    {tr('Sono supportati gli account Gmail e Google Workspace.', 'Gmail and Google Workspace accounts are supported.')}
+                  </Text>
+                  {workspace.accounts.length > 0 && (
+                    <ItemList aria-label={tr('Account collegati', 'Connected accounts')}>
+                      {workspace.accounts.map((account) => (
+                        <ItemRow
+                          key={account.id}
+                          plain
+                          title={account.name}
+                          description={account.email}
+                          leading={<Dot color={accountHex(account.color)} />}
+                          end={
+                            <Badge variant="secondary">
+                              {account.kind === 'Sample' ? tr('Esempio', 'Sample') : tr('Collegato', 'Connected')}
+                            </Badge>
+                          }
+                        />
+                      ))}
+                    </ItemList>
                   )}
-                </p>
-                {workspace.accounts.map((account) => (
-                  <div key={account.id} className="connected-account">
-                    <Dot color={accountHex(account.color)} />
-                    <div>
-                      <strong>{account.name}</strong>
-                      <p>{account.email}</p>
-                    </div>
-                    <span className="tag">
-                      {account.kind === 'Sample'
-                        ? tr('Esempio', 'Sample')
-                        : tr('Collegato', 'Connected')}
-                    </span>
-                  </div>
-                ))}
-                <MailboxSync accounts={workspace.accounts} changed={changed} notify={notify} />
-                {/* With a Gmail mailbox already here, Google is for adding another one, not for signing in again. */}
-                <h3>{hasGmail ? tr('Aggiungi un account Google', 'Add a Google account') : tr('Accedi con Google', 'Sign in with Google')}</h3>
-                <p className="muted">
-                  {hasGmail
-                    ? tr(
-                        'Collega un altro indirizzo Gmail o Google Workspace: la pagina di Google si apre nel browser.',
-                        'Connect another Gmail or Google Workspace address: Google’s page opens in your browser.',
-                      )
-                    : tr(
-                        'Scegli il tuo account o inserisci email e password nella pagina di Google che si apre nel browser.',
-                        'Choose your account or enter your email and password on Google’s page in your browser.',
+                  <MailboxSync accounts={workspace.accounts} changed={changed} notify={notify} />
+                  {/* With a Gmail mailbox already here, Google is for adding another one, not for signing in again. */}
+                  <Section
+                    level={3}
+                    icon={<Icon name="account" size={16} />}
+                    title={hasGmail ? tr('Aggiungi un account Google', 'Add a Google account') : tr('Accedi con Google', 'Sign in with Google')}
+                  >
+                    <Text as="p" variant="muted">
+                      {hasGmail
+                        ? tr(
+                            'Collega un altro indirizzo Gmail o Google Workspace: la pagina di Google si apre nel browser.',
+                            'Connect another Gmail or Google Workspace address: Google’s page opens in your browser.',
+                          )
+                        : tr(
+                            'Scegli il tuo account o inserisci email e password nella pagina di Google che si apre nel browser.',
+                            'Choose your account or enter your email and password on Google’s page in your browser.',
+                          )}
+                    </Text>
+                    <Cluster>
+                      {/* Google's own look for its sign-in button: neutral, with its «G». */}
+                      <Button variant="secondary" disabled={form.busy} onClick={() => void signInWithGoogle()}>
+                        <img src="/brand/google.svg" alt="" width={18} height={18} />
+                        {form.googlePending
+                          ? tr('Mostra avanzamento accesso', 'Show sign-in progress')
+                          : hasGmail
+                            ? tr('Aggiungi un account Google', 'Add a Google account')
+                            : tr('Accedi con Google', 'Sign in with Google')}
+                      </Button>
+                    </Cluster>
+                    {!hasGmail && !professional && (
+                      <Cluster gap="xs">
+                        <Text variant="muted">{tr('Prima configurazione di Qamille?', 'Setting up Qamille for the first time?')}</Text>
+                        <Button variant="text" onClick={showGoogleGuide}>
+                          {tr("Come attivare l'accesso Google", 'How to set up Google sign-in')}
+                        </Button>
+                      </Cluster>
+                    )}
+                    {/* An open form and the next row: twice the form's own gap between them, so the row is not read as part of it. */}
+                    <Column gap="xl">
+                      {!professional && (
+                        <Disclosure
+                          label={tr('Opzioni sviluppatore', 'Developer settings')}
+                          open={form.developerSettings}
+                          onOpenChange={(open) => (form.developerSettings = open)}
+                        >
+                          <Column gap="md">
+                            <Text as="p" variant="muted">
+                              {tr(
+                                'Per usare un tuo progetto Google, inserisci ID e secret seguendo la guida. Puoi lasciarli vuoti solo se questa versione include già una configurazione Google.',
+                                'To use your own Google project, enter its ID and secret following the guide. Leave them blank only if this version already includes a Google configuration.',
+                              )}
+                            </Text>
+                            <FormField label={tr('ID client desktop di Google', 'Google desktop client ID')}>
+                              <Input
+                                ref={googleClientInput}
+                                value={settings.google_client_id}
+                                onChange={(e) => (form.settings.google_client_id = e.currentTarget.value)}
+                                placeholder={tr('Il tuo ID client OAuth', 'Your OAuth client ID')}
+                                disabled={form.googlePending}
+                              />
+                            </FormField>
+                            {/* What is saved is said under the field, where it stays while one types (not a placeholder). */}
+                            <FormField
+                              label={tr('Client secret di Google', 'Google client secret')}
+                              help={
+                                workspace.has_google_secret
+                                  ? tr('Salvato in modo sicuro: lascia vuoto per mantenerlo.', 'Saved securely: leave it blank to keep it.')
+                                  : undefined
+                              }
+                            >
+                              <Input
+                                type="password"
+                                value={form.googleSecret}
+                                onChange={(e) => (form.googleSecret = e.currentTarget.value)}
+                                autoComplete="off"
+                                disabled={form.googlePending}
+                              />
+                            </FormField>
+                            <Cluster>
+                              <Button variant="secondary" disabled={form.busy || form.googlePending} onClick={() => void save()}>
+                                {tr('Salva configurazione Google', 'Save Google configuration')}
+                              </Button>
+                            </Cluster>
+                            <Text as="p" variant="muted">
+                              {tr('Dopo il salvataggio, premi Accedi con Google.', 'After saving, select Sign in with Google.')}
+                            </Text>
+                          </Column>
+                        </Disclosure>
                       )}
-                </p>
-                {/* Google's own look for its sign-in button: neutral, with its «G». */}
-                <Button
-                  variant="secondary"
-                  disabled={form.busy}
-                  onClick={() => void signInWithGoogle()}
-                >
-                  <img src="/brand/google.svg" alt="" width={18} height={18} />
-                  {form.googlePending
-                    ? tr('Mostra avanzamento accesso', 'Show sign-in progress')
-                    : hasGmail
-                      ? tr('Aggiungi un account Google', 'Add a Google account')
-                      : tr('Accedi con Google', 'Sign in with Google')}
-                </Button>
-                <div className="google-setup-help" hidden={hasGmail || professional}>
-                  <p>
-                    {tr(
-                      'Prima configurazione di Qamille?',
-                      'Setting up Qamille for the first time?',
-                    )}
-                  </p>
-                  <Button variant="text" onClick={showGoogleGuide}>
-                    {tr("Come attivare l'accesso Google", 'How to set up Google sign-in')}
-                  </Button>
-                </div>
-                {!professional && <Disclosure
-                  className="settings-details"
-                  label={tr('Opzioni sviluppatore', 'Developer settings')}
-                  open={form.developerSettings}
-                  onOpenChange={(open) => (form.developerSettings = open)}
-                >
-                  <Column gap="md">
-                  <p className="field-help">
-                    {tr(
-                      'Per usare un tuo progetto Google, inserisci ID e secret seguendo la guida. Puoi lasciarli vuoti solo se questa versione include già una configurazione Google.',
-                      'To use your own Google project, enter its ID and secret following the guide. Leave them blank only if this version already includes a Google configuration.',
-                    )}
-                  </p>
-                  <FormField label={tr('ID client desktop di Google', 'Google desktop client ID')}>
-                    <Input
-                      ref={googleClientInput}
-                      value={settings.google_client_id}
-                      onChange={(e) => (form.settings.google_client_id = e.currentTarget.value)}
-                      placeholder={tr('Il tuo ID client OAuth', 'Your OAuth client ID')}
-                      disabled={form.googlePending}
-                    />
-                  </FormField>
-                  <FormField label={tr('Client secret di Google', 'Google client secret')}>
-                    <Input
-                      type="password"
-                      value={form.googleSecret}
-                      onChange={(e) => (form.googleSecret = e.currentTarget.value)}
-                      placeholder={
-                        workspace.has_google_secret
-                          ? tr(
-                              'Salvato in modo sicuro: lascia vuoto per mantenerlo',
-                              'Saved securely — leave blank to keep',
-                            )
-                          : 'Client secret'
-                      }
-                      autoComplete="off"
-                      disabled={form.googlePending}
-                    />
-                  </FormField>
-                  <Button
-                    variant="secondary"
-                    disabled={form.busy || form.googlePending}
-                    onClick={() => void save()}
-                  >
-                    {tr('Salva configurazione Google', 'Save Google configuration')}
-                  </Button>
-                  <p className="google-config-help">
-                    {tr(
-                      'Dopo il salvataggio, premi Accedi con Google.',
-                      'After saving, select Sign in with Google.',
-                    )}
-                  </p>
-                  </Column>
-                </Disclosure>}
-                <Disclosure className="settings-details" label={tr('Usa una password per le app di Google', 'Use a Google app password')}>
-                  <Column gap="md">
-                  <Field>
-                    {tr("Nome dell'account", 'Account name')}
-                    <Input
-                      value={form.name}
-                      onChange={(e) => (form.name = e.currentTarget.value)}
-                    />
-                  </Field>
-                  <Field>
-                    Email
-                    <Input
-                      type="email"
-                      value={form.email}
-                      onChange={(e) => (form.email = e.currentTarget.value)}
-                    />
-                  </Field>
-                  <Field>
-                    {tr('Password per le app', 'App password')}
-                    <Input
-                      type="password"
-                      value={form.password}
-                      onChange={(e) => (form.password = e.currentTarget.value)}
-                      autoComplete="off"
-                    />
-                  </Field>
-                  <Button
-                    variant="secondary"
-                    disabled={form.busy || form.googlePending || !form.email || !form.password}
-                    onClick={() =>
-                      void run(
-                        async () => {
-                          await call('connect_password', {
-                            name: form.name,
-                            email: form.email,
-                            password: form.password,
-                          });
-                          form.password = '';
-                        },
-                        tr('Account collegato', 'Account connected'),
-                      )
-                    }
-                  >
-                    {tr('Collega account', 'Connect account')}
-                  </Button>
-                  </Column>
-                </Disclosure>
-                <VaultSettings notify={notify} changed={changed} />
+                      <Disclosure label={tr('Usa una password per le app di Google', 'Use a Google app password')}>
+                        <Column gap="md">
+                          <FormField label={tr("Nome dell'account", 'Account name')}>
+                            <Input value={form.name} onChange={(e) => (form.name = e.currentTarget.value)} />
+                          </FormField>
+                          <FormField label="Email">
+                            <Input type="email" value={form.email} onChange={(e) => (form.email = e.currentTarget.value)} />
+                          </FormField>
+                          <FormField label={tr('Password per le app', 'App password')}>
+                            <Input
+                              type="password"
+                              value={form.password}
+                              onChange={(e) => (form.password = e.currentTarget.value)}
+                              autoComplete="off"
+                            />
+                          </FormField>
+                          <Cluster>
+                            <Button
+                              variant="secondary"
+                              disabled={form.busy || form.googlePending || !form.email || !form.password}
+                              onClick={() =>
+                                void run(
+                                  async () => {
+                                    await call('connect_password', {
+                                      name: form.name,
+                                      email: form.email,
+                                      password: form.password,
+                                    });
+                                    form.password = '';
+                                  },
+                                  tr('Account collegato', 'Account connected'),
+                                )
+                              }
+                            >
+                              {tr('Collega account', 'Connect account')}
+                            </Button>
+                          </Cluster>
+                        </Column>
+                      </Disclosure>
+                    </Column>
+                  </Section>
+                  <VaultSettings notify={notify} changed={changed} />
+                </Column>
               </>
             ) : section === 'Local storage' ? (
               <AccountStorage accounts={workspace.accounts} changed={changed} notify={notify} />

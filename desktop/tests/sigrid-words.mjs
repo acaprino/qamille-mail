@@ -62,6 +62,7 @@ const SAMPLES = {
   'progress.value': [[45, 100]],
   'list.more': [[2]],
   'table.sortBy': [['Dimensione']],
+  'table.resizeColumn': [['Dimensione']],
   'graph.open': [['Lavoro']],
   'graph.close': [['Lavoro']],
   'graph.closed': [['Lavoro', 3]],
@@ -100,6 +101,8 @@ const SAMPLES = {
   'schedule.dayOf': [[2, 7]],
   'schedule.resize': [['Riunione']],
   'schedule.addAt': [['3 dicembre, 10:00']],
+  'schedule.complete': [['Riunione']],
+  'schedule.titleWithMeta': [['Riunione', 'Sala Figma']],
   'documentTabs.close': [['Bozza']],
   'article.back': [[2]],
   'article.mark': [[2]],
@@ -115,6 +118,7 @@ const SAME = new Set([
   'progress.value', // «45%»: a percentage reads the same
   'chart.share', // «Posta: 12, 40%»: a name, a value and a percentage
   'chart.heatmapDay', // «3 dicembre: 4»: a date and a value
+  'schedule.titleWithMeta', // «Riunione, Sala Figma»: a title and its detail, joined by a comma
   'duration.short', // «1h 30m»: the same abbreviations
   'kinds.file', // «file» is the Italian word too
   'kinds.email',

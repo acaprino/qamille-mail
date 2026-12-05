@@ -368,6 +368,8 @@ const ENGLISH: Words = {
     sortBy: (column) => `Sort by ${column}`,
     empty: 'Nothing to show',
     region: 'Table',
+    resizeColumn: (column) => `Resize ${column}`,
+    columns: 'Columns',
   },
   graph: {
     lineName: (from, to, both, label) =>
@@ -512,6 +514,9 @@ const ENGLISH: Words = {
     empty: 'No events scheduled',
     resize: (title) => `Change duration of ${title}`,
     addAt: (when) => `Add event for ${when}`,
+    unscheduled: 'No date',
+    complete: (title) => `Complete ${title}`,
+    titleWithMeta: (title, meta) => `${title}, ${meta}`,
   },
   audio: {
     play: 'Play',
@@ -895,6 +900,8 @@ const ITALIAN: Words = {
     sortBy: (column) => `Ordina per ${column}`,
     empty: 'Niente da mostrare',
     region: 'Tabella',
+    resizeColumn: (column) => `Cambia la larghezza di ${column}`,
+    columns: 'Colonne',
   },
   graph: {
     lineName: (from, to, both, label) =>
@@ -1040,6 +1047,9 @@ const ITALIAN: Words = {
     empty: 'Nessun evento in programma',
     resize: (title) => `Cambia la durata di ${title}`,
     addAt: (when) => `Aggiungi un evento per ${when}`,
+    unscheduled: 'Senza data',
+    complete: (title) => `Segna come fatto: ${title}`,
+    titleWithMeta: (title, meta) => `${title}, ${meta}`,
   },
   audio: {
     play: 'Riproduci',

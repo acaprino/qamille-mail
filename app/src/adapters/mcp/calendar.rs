@@ -1674,8 +1674,9 @@ fn following_replacement(
     remaining_count: Option<usize>,
 ) -> AppResult<(Value, Vec<(&'static str, String)>)> {
     let mut body = operation.master.clone();
-    body["start"] = operation.instance["start"].clone();
-    body["end"] = operation.instance["end"].clone();
+    let (start, end) = following_times(context, args, operation)?;
+    body["start"] = start;
+    body["end"] = end;
     let mut rules: Vec<_> = operation.master["recurrence"][0]
         .as_str()
         .and_then(|r| r.strip_prefix("RRULE:"))
@@ -1704,6 +1705,51 @@ fn following_replacement(
         ("conferenceDataVersion", "1".into()),
     ];
     Ok((body, params))
+}
+/// Where the following series starts. A time in the request is the person's; with none, an
+/// occurrence moved on its own starts it at its slot in the series, with the series' length:
+/// its move would otherwise become the time of every later occurrence.
+fn following_times(
+    context: &ServiceContext,
+    args: &Value,
+    operation: &SeriesOperation,
+) -> AppResult<(Value, Value)> {
+    let (master, instance) = (&operation.master, &operation.instance);
+    let shown = (instance["start"].clone(), instance["end"].clone());
+    let slot = &instance["originalStartTime"];
+    let all_day = slot["date"].is_string();
+    if ["start", "end", "all_day"].iter().any(|key| args.get(*key).is_some())
+        || !slot.is_object()
+        || all_day != instance["start"]["date"].is_string()
+        || all_day != master["start"]["date"].is_string()
+    {
+        return Ok(shown);
+    }
+    let z = zone(context)?;
+    let from = dates::google_timestamp(slot, &z)?;
+    if from == dates::google_timestamp(&instance["start"], &z)? {
+        return Ok(shown);
+    }
+    let end = if all_day {
+        let day = |value: &Value| {
+            chrono::NaiveDate::parse_from_str(value["date"].as_str().unwrap_or_default(), "%Y-%m-%d")
+                .map_err(|_| AppError::validation("Calendar event has no valid date"))
+        };
+        let length = day(&master["end"])?.signed_duration_since(day(&master["start"])?);
+        let last = day(slot)?
+            .checked_add_signed(length)
+            .ok_or_else(|| AppError::validation("Series boundary out of range"))?;
+        json!({"date": last.format("%Y-%m-%d").to_string()})
+    } else {
+        let length = dates::google_timestamp(&master["end"], &z)?
+            - dates::google_timestamp(&master["start"], &z)?;
+        let time_zone = master["end"]["timeZone"]
+            .as_str()
+            .or_else(|| slot["timeZone"].as_str())
+            .unwrap_or(z.as_str());
+        json!({"dateTime": dates::rfc3339(from + length)?, "timeZone": time_zone})
+    };
+    Ok((slot.clone(), end))
 }
 fn save_series_operation(id: &str, operation: &SeriesOperation) -> AppResult<()> {
     let mut state = StateFile::open()?;
@@ -2377,6 +2423,41 @@ mod tests {
         assert!(body.get("etag").is_none());
         assert!(params.iter().any(|(key, value)| *key == "sendUpdates" && value == "none"));
         assert_eq!(operation.master["recurrence"], json!(["RRULE:FREQ=DAILY;COUNT=5"]));
+    }
+
+    #[test]
+    fn the_following_series_of_a_moved_occurrence_keeps_the_series_time() {
+        let context = calendar_context();
+        let operation = SeriesOperation {
+            account_id: 1,
+            calendar_id: "synthetic".into(),
+            master: json!({"id":"master","etag":"revision","summary":"Recurring",
+                "start":{"dateTime":"2026-11-03T09:00:00Z","timeZone":"UTC"},
+                "end":{"dateTime":"2026-11-03T10:00:00Z","timeZone":"UTC"},
+                "recurrence":["RRULE:FREQ=DAILY;COUNT=5"]}),
+            // The 5 November occurrence, moved on its own from 09:00 to 14:00.
+            instance: json!({"originalStartTime":{"dateTime":"2026-11-05T09:00:00Z","timeZone":"UTC"},
+                "start":{"dateTime":"2026-11-05T14:00:00Z","timeZone":"UTC"},
+                "end":{"dateTime":"2026-11-05T15:00:00Z","timeZone":"UTC"}}),
+            status: "prepared".into(),
+            new_event_id: "replacement".into(),
+            result: Value::Null,
+        };
+        let at = |value: &Value| dates::google_timestamp(value, "UTC").unwrap();
+        // A new name only: the later occurrences stay at 09:00, not at the move's 14:00.
+        let (renamed, _) =
+            following_replacement(&context, &json!({"title":"Renamed"}), &operation, Some(3)).unwrap();
+        assert_eq!(renamed["start"], operation.instance["originalStartTime"]);
+        assert_eq!(at(&renamed["end"]), at(&json!({"dateTime":"2026-11-05T10:00:00Z"})));
+        assert_eq!(renamed["summary"], "Renamed");
+        // A time the person chose is the following series' time, whatever the move.
+        let times = json!({"start":"2026-11-05T16:00:00Z","end":"2026-11-05T17:00:00Z"});
+        let (chosen, _) = following_replacement(&context, &times, &operation, Some(3)).unwrap();
+        assert_eq!(at(&chosen["start"]), at(&json!({"dateTime":"2026-11-05T16:00:00Z"})));
+        // A new end alone keeps the start the occurrence shows.
+        let end = json!({"end":"2026-11-05T16:00:00Z"});
+        let (longer, _) = following_replacement(&context, &end, &operation, Some(3)).unwrap();
+        assert_eq!(longer["start"], operation.instance["start"]);
     }
     #[test]
     fn ics_round_trip_preserves_dates_and_escaped_notes() {

@@ -167,6 +167,8 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
       calendars: [localCalendar] as CalendarChoice[],
       calendarErrors: [] as CalendarListError[],
       calendarsLoaded: !desktop,
+      // The list itself could not be read: an account without calendars may well be connected.
+      calendarsFailed: false,
       hidden: (Array.isArray(saved.hidden) ? saved.hidden.filter((k: unknown) => typeof k === 'string') : []) as string[],
       colorIndex: withColors(colors, [localCalendar]) ?? colors,
       accounts: [] as Account[],
@@ -414,7 +416,7 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
             ? 'ready'
             : error?.code === 'sign_in_required'
               ? 'signin'
-              : error && error.code !== 'calendar_consent_required'
+              : (error && error.code !== 'calendar_consent_required') || s.calendarsFailed
                 ? 'error'
                 : s.calendarsLoaded
                   ? 'consent'
@@ -693,7 +695,9 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
       assignColors(result.items);
       s.calendars = result.items;
       s.calendarErrors = result.errors;
+      s.calendarsFailed = false;
     } catch (e) {
+      s.calendarsFailed = true;
       say(errorText(e), true);
     } finally {
       s.calendarsLoaded = true;

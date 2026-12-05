@@ -83,15 +83,32 @@ export default function SubscriptionPanel({ url, account, computeMode, onChanged
   useEffect(() => {
     if (!waiting) return;
     let stopped = false;
+    // A look that failed is said under the panel until a later one gets an answer.
+    let lookFailed = false;
     const timer = setInterval(() => {
       void call<CheckoutStatus>('server_checkout_status', { id: waiting.id })
         .then(async (status) => {
-          if (stopped || !live.current || status.status === 'open') return;
+          if (stopped || !live.current) return;
+          if (lookFailed) {
+            lookFailed = false;
+            setError('');
+          }
+          if (status.status === 'open') return;
           stopped = true;
           setWaiting(null);
           if (status.status === 'completed') {
-            notify(tr('Abbonamento attivo: il calcolo passa al server.', 'Subscription active: compute moves to the server.'));
-            if (computeMode === 'off') await call('compute_set_mode', { mode: 'server' }).catch(() => {});
+            try {
+              if (computeMode === 'off') await call('compute_set_mode', { mode: 'server' });
+              notify(tr('Abbonamento attivo: il calcolo passa al server.', 'Subscription active: compute moves to the server.'));
+            } catch (e) {
+              // Paid all the same: only the switch failed, and the Compute choice above makes it.
+              setError(
+                tr(
+                  `Abbonamento attivo, ma il calcolo non è passato al server (scegli «Un server Qamille» in Calcolo, qui sopra): ${errorText(e)}`,
+                  `Subscription active, but compute did not move to the server (choose «A Qamille server» in Compute, above): ${errorText(e)}`,
+                ),
+              );
+            }
           } else {
             setError(
               status.status === 'failed'
@@ -101,7 +118,17 @@ export default function SubscriptionPanel({ url, account, computeMode, onChanged
           }
           await onChanged();
         })
-        .catch(() => {});
+        // No answer (no connection, the server down): said, and the next look tries again.
+        .catch((e) => {
+          if (stopped || !live.current) return;
+          lookFailed = true;
+          setError(
+            tr(
+              `Qamille non riesce a sapere com’è andato il pagamento: ${errorText(e)}`,
+              `Qamille cannot learn how the payment went: ${errorText(e)}`,
+            ),
+          );
+        });
     }, POLL_MS);
     return () => {
       stopped = true;

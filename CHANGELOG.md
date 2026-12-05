@@ -3,6 +3,17 @@
 One section per release, newest first: `## <version>` and what changed for whoever uses the app. The section of the
 version the files hold is the release's notes on GitHub; the pull request into main is refused without it.
 
+## 0.0.2
+
+- Settings → General: the page has the look of the rest of the app: every choice is a row, its name at the start and
+  its control at the end, and the Windows choices, which apply at once without «Save changes», are under their own
+  heading.
+- Settings → Assistant: the page has the look of the rest of the app; the server's request to confirm its new
+  provider comes in a note above the list of providers, and a saved key is said under the key field, where it stays
+  while you type.
+- Settings → Signatures: the page has the look of the rest of the app; the signatures are a list, the one open
+  below is marked in it, and the name field says it is required, since a signature is saved only with a name.
+
 ## 0.0.1
 
 - The numbering starts again from 0.0.1: the earlier releases (1.x) were withdrawn and their downloads are gone.
@@ -42,11 +53,3 @@ version the files hold is the release's notes on GitHub; the pull request into m
   squeezed lines beside the buttons.
 - Settings → Agent access: the page has the look of the rest of the app; each assistant shows its state as a label
   beside «Review installation», and the files an installation will write, its result and an error each come in a note.
-- Settings → General: the page has the look of the rest of the app: every choice is a row, its name at the start and
-  its control at the end, and the Windows choices, which apply at once without «Save changes», are under their own
-  heading.
-- Settings → Assistant: the page has the look of the rest of the app; the server's request to confirm its new
-  provider comes in a note above the list of providers, and a saved key is said under the key field, where it stays
-  while you type.
-- Settings → Signatures: the page has the look of the rest of the app; the signatures are a list, the one open
-  below is marked in it, and the name field says it is required, since a signature is saved only with a name.

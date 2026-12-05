@@ -37,21 +37,27 @@ export function calendarFormChanges(before: CalendarForm, after: CalendarForm, l
 }
 
 /**
- * Where an occurrence moved on its own sits in its series: its original start and the series' length after it. Nothing
- * when it was not moved, or when its slot and the series are not the same kind of time (all-day or timed).
+ * What a timed occurrence moved on its own is measured from: its own day at its slot's time in the series, and the
+ * series' length after it. An edit then gives the series the times the form shows and leaves it on its own days, also
+ * when the occurrence was moved to another day. Nothing when its time was not moved, or for an all-day occurrence,
+ * whose dates shift the series by the edit alone.
  */
-function movedSlot(occurrence: EventSchedule, master: EventSchedule): EventSchedule | undefined {
-  const slot = occurrence.originalStartTime;
-  if (!slot) return undefined;
-  if (slot.date !== undefined) {
-    if (slot.date === occurrence.start.date || !master.start.date || !master.end.date || occurrence.start.date === undefined) return undefined;
-    const end = wallMillis(slot.date) + wallMillis(master.end.date) - wallMillis(master.start.date);
-    return { start: slot, end: { date: new Date(end).toISOString().slice(0, 10) } };
+function movedSlot(occurrence: EventSchedule, master: EventSchedule, zone: string): EventSchedule | undefined {
+  const slot = occurrence.originalStartTime?.dateTime;
+  const shown = occurrence.start.dateTime;
+  if (!slot || !shown || !master.start.dateTime || !master.end.dateTime) return undefined;
+  const day = dateInput(Date.parse(shown) / 1000, zone).slice(0, 10);
+  const time = dateInput(Date.parse(slot) / 1000, zone).slice(10);
+  let start: number;
+  try {
+    start = parseLocalDateTime(`${day}${time}`, zone) * 1000;
+  } catch {
+    // The slot's time does not exist on that day (a clock change): measured from where the occurrence is, as before.
+    return undefined;
   }
-  if (!slot.dateTime || !occurrence.start.dateTime || !master.start.dateTime || !master.end.dateTime) return undefined;
-  if (Date.parse(slot.dateTime) === Date.parse(occurrence.start.dateTime)) return undefined;
-  const end = Date.parse(slot.dateTime) + Date.parse(master.end.dateTime) - Date.parse(master.start.dateTime);
-  return { start: slot, end: { dateTime: new Date(end).toISOString(), timeZone: slot.timeZone } };
+  if (start === Date.parse(shown)) return undefined;
+  const end = start + Date.parse(master.end.dateTime) - Date.parse(master.start.dateTime);
+  return { start: { dateTime: new Date(start).toISOString(), timeZone: zone }, end: { dateTime: new Date(end).toISOString(), timeZone: zone } };
 }
 
 export function calendarTimeChanges(
@@ -65,9 +71,9 @@ export function calendarTimeChanges(
   const changes: Record<string, unknown> = {};
   const typeChanged = before.allDay !== after.allDay;
   const seriesZone = master?.start.timeZone || master?.end.timeZone || calendarZone;
-  // An occurrence moved on its own is measured from its slot in the series, not from where it was moved, and a time
-  // edit sends both its times: the series takes the times the form shows, not the move plus the edit.
-  const slot = master ? movedSlot(occurrence, master) : undefined;
+  // An occurrence moved on its own is measured from its slot's time on its own day, not from where it was moved, and a
+  // time edit sends both its times: the series takes the times the form shows, not the move plus the edit.
+  const slot = master ? movedSlot(occurrence, master, seriesZone) : undefined;
   const timesEdited = typeChanged || before.start !== after.start || before.end !== after.end;
   for (const boundary of ['start', 'end'] as const) {
     if (!typeChanged && before[boundary] === after[boundary] && !(slot && timesEdited)) continue;

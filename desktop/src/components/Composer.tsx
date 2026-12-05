@@ -97,6 +97,8 @@ export default function Composer(props: ComposerProps) {
   }).current;
   const panel = useRef<HTMLDivElement>(null);
   const recipientInput = useRef<HTMLInputElement>(null);
+  const ccInput = useRef<HTMLInputElement>(null);
+  const bccInput = useRef<HTMLInputElement>(null);
   const editor = useRef<RichEditorHandle>(null);
 
   const draft = s.draft;
@@ -486,8 +488,9 @@ export default function Composer(props: ComposerProps) {
           layout="fill"
           label={tr('A', 'To')}
           end={<>
-            <Button variant="text" disabled={locked} aria-expanded={s.cc} onClick={() => (s.cc = !s.cc)}>Cc</Button>
-            <Button variant="text" disabled={locked} aria-expanded={s.bcc} onClick={() => (s.bcc = !s.bcc)}>{tr('Ccn', 'Bcc')}</Button>
+            {/* A row that holds an address stays open: hidden, it would still send to it. Its button goes there. */}
+            <Button variant="text" disabled={locked} aria-expanded={s.cc} onClick={() => (s.draft.cc?.trim() ? ccInput.current?.focus() : (s.cc = !s.cc))}>Cc</Button>
+            <Button variant="text" disabled={locked} aria-expanded={s.bcc} onClick={() => (s.draft.bcc?.trim() ? bccInput.current?.focus() : (s.bcc = !s.bcc))}>{tr('Ccn', 'Bcc')}</Button>
           </>}
         >
           <RecipientInput
@@ -506,6 +509,7 @@ export default function Composer(props: ComposerProps) {
           <FieldRow layout="fill" label="Cc">
             <RecipientInput
               label="Cc"
+              input={ccInput}
               pending={s.ccPending}
               onPendingChange={(text) => (s.ccPending = text)}
               value={draft.cc}
@@ -519,6 +523,7 @@ export default function Composer(props: ComposerProps) {
           <FieldRow layout="fill" label={tr('Ccn', 'Bcc')}>
             <RecipientInput
               label={tr('Ccn', 'Bcc')}
+              input={bccInput}
               pending={s.bccPending}
               onPendingChange={(text) => (s.bccPending = text)}
               value={draft.bcc}

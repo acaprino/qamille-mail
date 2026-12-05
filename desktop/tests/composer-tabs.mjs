@@ -110,6 +110,25 @@ try {
       .poll(async () => (await snapshot()).drafts.find((draft) => draft.subject === titleA)?.body)
       .toContain('First draft content.');
   });
+  await step('A Cc or Bcc row that holds an address stays: hidden, it would still send to it', async () => {
+    await activate(titleB);
+    for (const name of ['Cc', 'Bcc']) {
+      const toggle = panel.getByRole('button', { name, exact: true });
+      const field = panel.getByRole('combobox', { name, exact: true });
+      await toggle.click();
+      await expect(field).toBeVisible();
+      await toggle.click();
+      await expect(field).toHaveCount(0);
+      await toggle.click();
+      await field.fill(`copy-${name.toLowerCase()}@example.com`);
+      await field.press(',');
+      await expect(field).toHaveValue('');
+      // The button of a row with an address goes there instead of hiding it.
+      await toggle.click();
+      await expect(field).toBeFocused();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    }
+  });
   await step('The editor toolbar is one Tab stop and moves with the arrows, Home and End', async () => {
     const toolbar = panel.getByRole('toolbar', { name: 'Text formatting' });
     const stops = toolbar.locator('button[tabindex="0"]');

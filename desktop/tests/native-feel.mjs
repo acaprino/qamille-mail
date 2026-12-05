@@ -610,6 +610,17 @@ check('19. the close button hides, and one restore path brings the window back (
   // The recording question during «Esci» from the tray: the window comes back with it.
   const confirm = rustItem(read('src-tauri/src/commands/meetings.rs'), 'pub async fn meeting_confirm_close(');
   assert.ok(/background::restore\(/.test(confirm) && confirm.indexOf('background::restore(') < confirm.indexOf('MessageDialog'), 'meeting_confirm_close restores the window before asking');
+  // The unsaved-settings question too, and the close waits for its answer: a close the page started again
+  // after «Esci» ended (close_settled) would only put the window in the tray, and drop «Riavvia e aggiorna».
+  const app = read('src/App.tsx');
+  assert.match(
+    app,
+    /registerCloseGuard\(\s*'settings',\s*async \(\) => \{[\s\S]*?await call\('restore_main_window'\);\s*return new Promise<boolean>\(\(resolve\) => \{\s*v\.closeAnswer = resolve;/,
+    'the settings guard brings the window into view, then holds the close until its question is answered',
+  );
+  assert.match(app, /if \(target === 'close'\) answerClose\(true\);/, '«Salva» and «Annulla modifiche» let the waiting close go on');
+  assert.match(app, /stay=\{\(\) => \{[^}]*answerClose\(false\);\s*\}\}/, '«Continua a modificare» ends the waiting close');
+  assert.doesNotMatch(app, /getCurrentWindow\(\)\.close\(\)/, 'the page never closes the window again by itself');
   // Session end: every step first (the recording stops without waiting for the queue), then the queue
   // gets the rest of the time, then Windows may go on.
   assert.match(
@@ -931,6 +942,14 @@ check("26. a mailto link opens Qamille's composer, and the installer registers e
   assert.equal((html.match(/openExternal\(/g) ?? []).length, 1, 'MessageHtml calls openExternal in one place only');
   assert.ok(isMailto(externalAddress('MAILTO:a@b.it')) && !isMailto(externalAddress('https://example.com/mailto:a@b.it')), 'isMailto reads the scheme');
   assert.deepEqual(parseMailto(externalAddress('mailto:a@b.it?subject=x%0D%0ABcc:c@d.it')).bcc, [], 'a line break adds no recipient');
+  // A Bcc of the link is seen in the composer, as every address the message goes to: a Cc or Bcc row that
+  // holds one never hides (hidden, it would still send to it); its button moves the focus there instead.
+  const composer = read('src/components/Composer.tsx');
+  for (const field of ['cc', 'bcc'])
+    assert.ok(
+      composer.includes(`s.draft.${field}?.trim() ? ${field}Input.current?.focus() : (s.${field} = !s.${field})`),
+      `Composer: the ${field} button never hides a row that holds an address`,
+    );
   // The navigation hooks of the main window send a mail link to the page as compose-mailto, a web link
   // to the browser; the reminder chip (open_outside false) opens neither. A mail address that is not a
   // whole link (over 8 KB) is dropped there, never handed to the browser.

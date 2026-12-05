@@ -262,6 +262,8 @@ export default function App() {
       leaveAccount: null as { id: number | null } | null,
       // What runs once that view is there (`navigate`'s `then`): dropped if the user stays.
       afterLeave: null as (() => void) | null,
+      // The window close waiting for the unsaved-settings question (the `settings` close guard).
+      closeAnswer: null as ((leave: boolean) => void) | null,
       reportedSyncError: '',
       // Accounts whose typed `sync-progress` the UI has seen: a snapshot pulled at startup never
       // overrides them (see seedSyncActivities).
@@ -913,6 +915,8 @@ export default function App() {
    *  unsaved-settings question let the user leave; never if they stay. */
   function navigate(next: Folder, account?: { id: number | null }, then?: () => void) {
     if (s.view === 'Settings' && next !== 'Settings' && s.settingsDirty) {
+      // A close waiting for the question is over: the question is about this view now.
+      answerClose(false);
       s.leaveTarget = next;
       v.leaveAccount = account ?? null;
       v.afterLeave = then ?? null;
@@ -930,19 +934,27 @@ export default function App() {
     v.afterLeave = null;
     if (save && !(await settingsPanel.current?.save())) {
       s.leaveTarget = null;
+      // The save failed and says why: the window stays.
+      answerClose(false);
       return;
     }
     if (!save) settingsPanel.current?.discard();
     s.leaveTarget = null;
     s.settingsDirty = false;
-    if (target === 'close') {
-      const { getCurrentWindow } = await import('@tauri-apps/api/window');
-      await getCurrentWindow().close();
-    } else if (target) {
+    if (target === 'close') answerClose(true);
+    else if (target) {
       if (account) s.accountId = account.id;
       goTo(target);
       after?.();
     }
+  }
+  /** Answers the window close waiting for the unsaved-settings question: `true` lets it go on through the
+   *  other guards. It never closes the window again by itself: «Esci» and «Riavvia e aggiorna» stay what
+   *  they were, instead of ending with the window in the tray. */
+  function answerClose(leave: boolean) {
+    const answer = v.closeAnswer;
+    v.closeAnswer = null;
+    answer?.(leave);
   }
   function goTo(next: Folder) {
     setSidebarOpen(false);
@@ -1515,18 +1527,21 @@ export default function App() {
     )
       return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key.toLowerCase() === 'n') {
+    // N, R and E act once per press: a held key repeats, and would archive message after message.
+    const once = !e.repeat;
+    if (once && e.key.toLowerCase() === 'n') {
       e.preventDefault();
       void compose();
     }
     // While another message is being read the shortcuts wait for it, as they did when the reader
     // went blank: the target would be the one on screen, not the one just picked.
     const selected = s.selected;
-    if (selected && !openingOther() && e.key.toLowerCase() === 'r') {
+    if (once && selected && !openingOther() && e.key.toLowerCase() === 'r') {
       e.preventDefault();
       void compose(selected.id);
     }
     if (
+      once &&
       selected &&
       !openingOther() &&
       e.key.toLowerCase() === 'e' &&
@@ -1670,9 +1685,14 @@ export default function App() {
         'settings',
         async () => {
           if (s.view !== 'Settings' || !s.settingsDirty) return true;
-          s.leaveTarget = 'close';
-          v.leaveAccount = null;
-          return false;
+          // In view before the question («Esci» from the tray), and the close waits for the answer, as
+          // the other guards' questions do: after «Salva» it goes on, still the «Esci» or the update it was.
+          await call('restore_main_window');
+          return new Promise<boolean>((resolve) => {
+            v.closeAnswer = resolve;
+            s.leaveTarget = 'close';
+            v.leaveAccount = null;
+          });
         },
         // Session end: nobody can answer "Vuoi salvare?", so the changes are saved. Nothing to save
         // counts as saved; a save that fails answers false.
@@ -2240,6 +2260,7 @@ export default function App() {
           stay={() => {
             s.leaveTarget = null;
             v.afterLeave = null;
+            answerClose(false);
           }}
         />
       )}

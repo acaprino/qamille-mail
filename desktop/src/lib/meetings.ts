@@ -267,88 +267,19 @@ export async function meetingCall<T>(
   }
 }
 
-// Keeps edits available across navigation; flushing never discards a conflicting draft.
-interface NoteDraft {
-  text: string;
-  revision: number;
-  generation: number;
-}
-const noteDrafts = new Map<number, NoteDraft>();
-const saves = new Map<number, Promise<MeetingDetail>>();
+// A second press while a meeting is being deleted joins the deletion on its way.
 const deletions = new Map<number, Promise<void>>();
-export const cachedMeetingDraft = (id: number) => noteDrafts.get(id);
-export function cacheMeetingDraft(id: number, text: string, revision: number) {
-  const old = noteDrafts.get(id);
-  noteDrafts.set(id, {
-    text,
-    revision: old?.revision ?? revision,
-    generation: (old?.generation ?? 0) + 1,
-  });
-}
-export function resetMeetingDraft(id: number) {
-  noteDrafts.delete(id);
-}
-export async function saveMeetingDraft(id: number): Promise<MeetingDetail | null> {
-  const deleting = deletions.get(id);
-  if (deleting) {
-    await deleting;
-    return null;
-  }
-  const inFlight = saves.get(id);
-  if (inFlight) {
-    await inFlight;
-    return saveMeetingDraft(id);
-  }
-  const draft = noteDrafts.get(id);
-  if (!draft) return null;
-  const save = meetingCall<MeetingDetail>('meeting_save_notes', {
-    id,
-    text: draft.text,
-    expectedRevision: draft.revision,
-  });
-  saves.set(id, save);
-  try {
-    const result = await save;
-    const latest = noteDrafts.get(id);
-    if (latest?.generation === draft.generation) noteDrafts.delete(id);
-    else if (latest) latest.revision = result.revision;
-    return result;
-  } finally {
-    saves.delete(id);
-  }
-}
-// Deletion waits for a save already sent to the backend. Later flushes join the
-// deletion instead of writing notes after it; failed deletion keeps the draft.
 export function deleteMeeting(id: number): Promise<void> {
   const existing = deletions.get(id);
   if (existing) return existing;
-  const pendingSave = saves.get(id);
-  const deletion = (async () => {
-    if (pendingSave) {
-      try { await pendingSave; } catch { /* An unsaved draft does not prevent explicit deletion. */ }
-    }
-    await meetingCall('meeting_delete', { id });
-    resetMeetingDraft(id);
-  })();
+  const deletion = meetingCall<void>('meeting_delete', { id });
   deletions.set(id, deletion);
   void deletion.finally(() => deletions.delete(id)).catch(() => {});
   return deletion;
 }
-export function rebaseMeetingDraft(id: number, revision: number) {
-  const draft = noteDrafts.get(id);
-  if (draft) draft.revision = revision;
-}
-export async function flushMeetingDrafts(): Promise<boolean> {
-  try {
-    await Promise.all([...deletions.values()]);
-    for (const id of [...noteDrafts.keys()]) {
-      await saveMeetingDraft(id);
-      if (noteDrafts.has(id)) await saveMeetingDraft(id);
-    }
-    return noteDrafts.size === 0;
-  } catch {
-    return false;
-  }
+/** Waits for the deletions on their way, so closing does not cut one short. A failed one was said where it was asked. */
+export async function settleMeetingDeletions(): Promise<void> {
+  await Promise.allSettled([...deletions.values()]);
 }
 
 // Browser preview: synthetic data only. No microphone, filesystem or cloud access.

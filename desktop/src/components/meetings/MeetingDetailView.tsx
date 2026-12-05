@@ -93,13 +93,22 @@ export default function MeetingDetailView({
       else await reread();
       return true;
     } catch (error) {
-      if (error instanceof MeetingError && error.code === 'revision_conflict')
-        latest.current.notify(tr('La riunione è cambiata: l’ho riletta.', 'The meeting changed, so I read it again.'));
-      else latest.current.notify(errorText(error), true);
+      const conflict = error instanceof MeetingError && error.code === 'revision_conflict';
+      if (!conflict) latest.current.notify(errorText(error), true);
+      // «Read again» only once it was; a failed read after a conflict is said. After another refusal, already
+      // shown, the page keeps what it had.
       try {
         await reread();
-      } catch {
-        /* The page keeps what it had. */
+        if (conflict) latest.current.notify(tr('La riunione è cambiata: l’ho riletta.', 'The meeting changed, so I read it again.'));
+      } catch (failed) {
+        if (conflict)
+          latest.current.notify(
+            tr(
+              `La riunione è cambiata, ma non sono riuscito a rileggerla: ${errorText(failed)}`,
+              `The meeting changed, but I could not read it again: ${errorText(failed)}`,
+            ),
+            true,
+          );
       }
       return false;
     } finally {

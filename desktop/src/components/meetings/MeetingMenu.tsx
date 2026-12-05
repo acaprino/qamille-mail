@@ -71,11 +71,18 @@ export default function MeetingMenu({ detail, title, notify, onchange, ondeleted
       await close();
     } catch (error) {
       if (error instanceof MeetingError && error.code === 'revision_conflict') {
-        latest.current.notify(tr('La riunione è cambiata: l’ho riletta.', 'The meeting changed, so I read it again.'));
+        // «Read again» only once it was: a failed read leaves the page as it was, and says so.
         try {
           latest.current.onchange(await meetingCall<MeetingDetail>('meeting_read', { id: read.meeting.id }));
-        } catch {
-          /* The page keeps what it had. */
+          latest.current.notify(tr('La riunione è cambiata: l’ho riletta.', 'The meeting changed, so I read it again.'));
+        } catch (reread) {
+          latest.current.notify(
+            tr(
+              `La riunione è cambiata, ma non sono riuscito a rileggerla: ${errorText(reread)}`,
+              `The meeting changed, but I could not read it again: ${errorText(reread)}`,
+            ),
+            true,
+          );
         }
         await close();
       } else latest.current.notify(errorText(error), true);

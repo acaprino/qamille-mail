@@ -713,6 +713,17 @@ impl MeetingService {
             d.meeting.title = title.trim().chars().take(300).collect();
             d.meeting.event_id = event_id;
             d.included_in_search = included;
+            // A name, a link or the search flag is not what a job works on: a transcript or a
+            // summary being written for the meeting as it was still answers it, so the job moves
+            // on with the revision instead of failing as stale when it ends (job_recovery).
+            let current = d.revision;
+            for job in &mut d.jobs {
+                if job.input_revision == current
+                    && !matches!(job.state.as_str(), "completed" | "failed" | "cancelled")
+                {
+                    job.input_revision = current + 1;
+                }
+            }
             Ok(())
         })
     }

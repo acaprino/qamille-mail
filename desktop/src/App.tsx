@@ -38,7 +38,7 @@ import Calendar from './components/Calendar';
 import Contacts from './components/Contacts';
 import Meetings from './components/Meetings';
 import MeetingRecordingIndicator from './components/meetings/MeetingRecordingIndicator';
-import { captureActive, flushMeetingDrafts, meetingCall, requestMeetingOpen, type CaptureSnapshot } from './lib/meetings';
+import { captureActive, meetingCall, requestMeetingOpen, settleMeetingDeletions, type CaptureSnapshot } from './lib/meetings';
 import { installWindowCloseHandler, registerCloseGuard } from './lib/window-close';
 import { paintWindowBackground } from './lib/native-window';
 import { installWindowShell, windowAppearance, zoomWindow } from './lib/window-shell';
@@ -1647,31 +1647,21 @@ export default function App() {
           const capture = await meetingCall<CaptureSnapshot>('meeting_capture_status');
           if (captureActive(capture) && !(await call<boolean>('meeting_confirm_close', { italian: isItalian() })))
             return false;
-          if (!(await flushMeetingDrafts())) {
-            notify(
-              tr(
-                'Gli appunti non sono ancora salvati. Apri Meeting per risolvere il conflitto.',
-                'Your notes aren’t saved yet. Open Meetings to resolve the conflict.',
-              ),
-              true,
-            );
-            navigate('Meetings');
-            return false;
-          }
+          await settleMeetingDeletions();
           if (captureActive(capture)) await meetingCall('meeting_stop');
           await call('meeting_cancel_all_jobs');
           return true;
         },
         {
           last: true,
-          // Session end: the notes first; the recording only once the session really ends. Unsaved
-          // notes answer false; a stop or cancel that fails throws, and endSession counts that too.
+          // Session end: the recording only once the session really ends. A stop or cancel that
+          // fails throws, and endSession counts that.
           sessionEnd: async (last) => {
-            const saved = await flushMeetingDrafts();
-            if (!last) return saved;
+            await settleMeetingDeletions();
+            if (!last) return true;
             if (captureActive(await meetingCall<CaptureSnapshot>('meeting_capture_status'))) await meetingCall('meeting_stop');
             await call('meeting_cancel_all_jobs');
-            return saved;
+            return true;
           },
         },
       ),

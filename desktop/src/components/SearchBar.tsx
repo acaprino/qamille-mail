@@ -7,6 +7,7 @@ import Tooltip from '../ui/Tooltip';
 import Icon from '../ui/Icon';
 import { AnchoredPopover, PopoverContent } from '../ui/Popover';
 import Note from '../ui/Note';
+import { notify } from '../ui/Toaster';
 import { backendText, isItalian, tr } from '../lib/i18n';
 import { regionalLocale, regionalTimeZone } from '../lib/regional';
 import { imeComposing } from '../lib/ime';
@@ -145,6 +146,7 @@ export default function SearchBar({
       s.copied = true;
       setTimeout(() => (s.copied = false), 1800);
     } catch {
+      notify(t('Non sono riuscito a copiare.', 'Could not copy.'), true);
       focusSearch();
     }
   }

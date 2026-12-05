@@ -111,9 +111,14 @@ export function hasBooleanGroup(query: string): boolean {
   return queryParts(query).some((part) => part === 'OR' || part === 'AND' || part.startsWith('('));
 }
 
+/** The parts are joined by OR or AND at the top: a filter added goes beside the whole query, in parentheses. */
+function joined(parts: string[]): boolean {
+  return parts.some((part) => part === 'OR' || part === 'AND');
+}
+
 export function withSearchFilter(query: string, operator: string, value: string): string {
   const token = value.trim() ? `${operator}:${quoteSearch(value.trim())}` : '';
-  if (queryParts(query).some((part) => part === 'OR' || part === 'AND'))
+  if (joined(queryParts(query)))
     return token ? `(${query.trim()}) ${token}` : query.trim();
   const parts = queryParts(query).filter((part) => !part.toLowerCase().startsWith(`${operator}:`));
   if (token) parts.push(token);
@@ -147,14 +152,24 @@ export function filterValues(query: string, operator: string): string[] {
 
 /**
  * The query with the people of an operator set to `values`: none takes the operator out, one is a filter, several are one
- * OR group («from:a OR from:b»), as the form of the filters writes them.
+ * OR group («from:a OR from:b»), as the form of the filters writes them. The people the query had go first, their OR group
+ * included, so they are replaced, not added to: «(from:a OR from:b)» set to c is «from:c», never both.
  */
 export function withPeople(query: string, operator: string, values: string[]): string {
   const list = values.map((value) => value.trim()).filter(Boolean);
-  if (list.length <= 1) return withSearchFilter(query, operator, list[0] ?? '');
-  const rest = withSearchFilter(query, operator, '');
+  const own = (parts: string[]) => parts.every((part) => part === 'OR' || part.toLowerCase().startsWith(`${operator}:`));
+  const parts = queryParts(query);
+  // A query of OR terms that mixes in other filters is kept whole, as withSearchFilter keeps it.
+  const others = own(parts)
+    ? ''
+    : joined(parts)
+      ? query
+      : parts.filter((part) => !(part.startsWith('(') && part.endsWith(')') && own(queryParts(part.slice(1, -1))))).join(' ');
+  if (list.length <= 1) return withSearchFilter(others, operator, list[0] ?? '');
+  const rest = withSearchFilter(others, operator, '');
   const group = `(${list.map((value) => `${operator}:${quoteSearch(value)}`).join(' OR ')})`;
-  return `${hasBooleanGroup(rest) ? `(${rest})` : rest} ${group}`.trim();
+  // The groups of other operators stay at the top, where a later change of their people finds them.
+  return `${joined(queryParts(rest)) ? `(${rest})` : rest} ${group}`.trim();
 }
 
 export function removeSearchChip(query: string, index: number): string {

@@ -33,7 +33,7 @@ const GROUPS = {
 // These are written for node --test; the rest are plain scripts.
 const NODE_TEST = new Set([
   'activity', 'assistant-server', 'backend-text', 'calendar-gate', 'close-guards', 'calendar-series', 'conversation-rows', 'events', 'github-release',
-  'meetings-follow', 'meetings-highlight', 'meetings-view', 'people', 'preview-search', 'regional', 'reply-all', 'shortcut-guard', 'thread-tree',
+  'meetings-follow', 'meetings-highlight', 'meetings-view', 'people', 'preview-search', 'regional', 'reply-all', 'search-query', 'shortcut-guard', 'thread-tree',
   'sigrid-sync', 'sigrid-wiring', 'sigrid-words', 'theme-css', 'undo-notices', 'undo-close', 'mailto', 'row-menu', 'notification-open',
 ]);
 // Tools, and checks run by Verify (.github/verify.json) or by themselves, or that take arguments.

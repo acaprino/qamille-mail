@@ -24,11 +24,7 @@ assert.equal(
   search.withSearchFilter('from:a OR from:b', 'subject', 'contract'),
   '(from:a OR from:b) subject:contract',
 );
-assert.deepEqual(search.filterValues('(from:a OR from:"b c") has:attachment', 'from'), ['a', 'b c']);
-assert.deepEqual(search.filterValues('from:a to:b', 'to'), ['b']);
-assert.equal(search.withPeople('has:attachment', 'from', ['a', ' b ']), 'has:attachment (from:a OR from:b)');
-assert.equal(search.withPeople('from:a has:attachment', 'from', []), 'has:attachment');
-assert.equal(search.withPeople('has:attachment', 'from', ['x']), 'has:attachment from:x');
+// The people of the filters (filterValues, withPeople) are tests/search-query.mjs, which Verify runs.
 assert.equal(search.removeSearchChip('(from:a OR from:b) subject:contract', 0), '');
 assert.deepEqual(search.aroundRange('around:2026-10-15'), {
   day: '2026-10-15',

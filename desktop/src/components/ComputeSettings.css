@@ -198,7 +198,3 @@ button.danger:not(.primary) {
 .server-disable p {
   margin: 0;
 }
-.mailbox-sync-row {
-  display: grid;
-  gap: 8px;
-}

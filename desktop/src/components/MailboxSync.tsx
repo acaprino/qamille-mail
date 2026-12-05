@@ -1,5 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import Button from '../ui/Button';
+import { SettingRow } from '../ui/Field';
+import Icon from '../ui/Icon';
+import { Cluster, Column, Section, Text } from '../ui/Layout';
+import Note from '../ui/Note';
 import Switch from '../ui/Switch';
 import { call, errorText } from '../lib/api';
 import { openExternal } from '../lib/external-link';
@@ -16,7 +20,6 @@ import {
   type SyncStatus,
 } from '../lib/mailbox-sync';
 import type { Account } from '../lib/types';
-import './ComputeSettings.css';
 
 export type MailboxSyncProps = {
   accounts: Account[];
@@ -67,108 +70,128 @@ export default function MailboxSync({ accounts, changed, notify }: MailboxSyncPr
   const switches = new Map((status?.mailboxes ?? []).map((box) => [box.account_id, box]));
   const active = !!status && status.mode !== 'no_server' && status.mode !== 'unavailable';
 
+  const everywhere = tr('Sincronizza le caselle tra i miei computer', 'Sync my mailboxes between my computers');
   return (
-    <section className="mailbox-sync" aria-label={tr('Sincronizzazione delle caselle', 'Mailbox synchronization')}>
-      <h3>{tr('Sincronizzazione delle caselle', 'Mailbox synchronization')}</h3>
-      <p className="muted" role="status">
+    <Section level={3} icon={<Icon name="refresh" size={16} />} title={tr('Sincronizzazione delle caselle', 'Mailbox synchronization')}>
+      <Text as="p" variant="muted" role="status">
         {tr(text.it, text.en)}
-      </p>
-      {active && (
-        <div className="setting-row">
-          <Switch
-            checked={!!status?.enabled && status.consented}
-            disabled={busy || (!status?.enabled && !canTurnOn(status))}
-            onChange={(on) => void run(() => call('sync_set_enabled', { enabled: on }))}
-          >
-            <strong>{tr('Sincronizza le caselle tra i miei computer', 'Sync my mailboxes between my computers')}</strong>
-          </Switch>
-          <p>
-            {tr(
+      </Text>
+      <Column gap="xs">
+        {active && (
+          <SettingRow
+            label={everywhere}
+            description={tr(
               'Le caselle, con le loro credenziali, stanno sul server per ritrovarle sugli altri tuoi computer.',
               'Your mailboxes, with their credentials, are kept on the server so you find them on your other computers.',
             )}
-          </p>
-        </div>
-      )}
-      {(status?.removals ?? []).map((notice) => {
-        const line = removalText(notice);
-        return (
-          <div key={notice.item_id} className="mailbox-sync-notice" role="alert">
-            <p>{tr(line.it, line.en)}</p>
-            <div className="button-row">
-              <Button
-                variant="secondary"
-                disabled={busy}
-                onClick={() =>
-                  void run(async () => {
-                    await call('sync_resolve_removal', { itemId: notice.item_id, removeHere: true });
-                    props.current.changed();
-                  })
-                }
-              >
-                {tr('Rimuovi anche qui', 'Remove here too')}
-              </Button>
-              <Button
-                variant="text"
-                disabled={busy}
-                onClick={() => void run(() => call('sync_resolve_removal', { itemId: notice.item_id, removeHere: false }))}
-              >
-                {tr('Tienila solo qui', 'Keep it only here')}
-              </Button>
-            </div>
-          </div>
-        );
-      })}
-      {active &&
-        real.map((account) => {
-          const box = switches.get(account.id);
-          return (
-            <div key={account.id} className="setting-row mailbox-sync-row">
+            control={
               <Switch
-                checked={box?.enabled ?? true}
-                disabled={busy || !status?.enabled}
-                onChange={(on) => void run(() => call('sync_set_mailbox', { accountId: account.id, enabled: on }))}
-              >
-                <strong>{tr('Sincronizza questa casella', 'Sync this mailbox')}</strong> · {account.email}
-              </Switch>
-              {box?.needs_reconnect && (
-                <p className="muted">
-                  {tr('Accesso revocato: ricollega la casella con Google.', 'Access revoked: connect the mailbox again with Google.')}
-                </p>
-              )}
-              {box?.problem && <p className="muted">{backendText(box.problem)}</p>}
-              {removing === account.id ? (
-                <div className="button-row">
-                  <span>{tr(
-                    'Rimuovere la casella e la posta scaricata da questo computer? Se la casella è sincronizzata, la configurazione viene rimossa anche dal server Qamille. Sugli altri computer potrai scegliere se tenerla. I messaggi presso il fornitore restano disponibili.',
-                    'Remove the mailbox and its downloaded mail from this computer? If this mailbox is synchronized, its configuration is also removed from the Qamille server. On your other computers you can choose to keep it. Messages at your mail provider remain available.',
-                  )}</span>
+                aria-label={everywhere}
+                checked={!!status?.enabled && status.consented}
+                disabled={busy || (!status?.enabled && !canTurnOn(status))}
+                onChange={(on) => void run(() => call('sync_set_enabled', { enabled: on }))}
+              />
+            }
+          />
+        )}
+        {(status?.removals ?? []).map((notice) => {
+          const line = removalText(notice);
+          return (
+            <Note
+              key={notice.item_id}
+              tone="warning"
+              title={tr(line.it, line.en)}
+              actions={
+                <>
                   <Button
                     variant="secondary"
                     disabled={busy}
                     onClick={() =>
                       void run(async () => {
-                        await call('account_remove', { accountId: account.id });
-                        setRemoving(null);
+                        await call('sync_resolve_removal', { itemId: notice.item_id, removeHere: true });
                         props.current.changed();
                       })
                     }
                   >
-                    {tr('Rimuovi', 'Remove')}
+                    {tr('Rimuovi anche qui', 'Remove here too')}
                   </Button>
-                  <Button variant="text" onClick={() => setRemoving(null)}>
-                    {tr('Annulla', 'Cancel')}
+                  <Button
+                    variant="text"
+                    disabled={busy}
+                    onClick={() => void run(() => call('sync_resolve_removal', { itemId: notice.item_id, removeHere: false }))}
+                  >
+                    {tr('Tienila solo qui', 'Keep it only here')}
                   </Button>
-                </div>
-              ) : (
-                <Button variant="text" disabled={busy} onClick={() => setRemoving(account.id)}>
-                  {tr('Rimuovi la casella', 'Remove the mailbox')}
-                </Button>
-              )}
-            </div>
+                </>
+              }
+            />
           );
         })}
-    </section>
+        {active &&
+          real.map((account) => {
+            const box = switches.get(account.id);
+            const said = [
+              box?.needs_reconnect &&
+                tr('Accesso revocato: ricollega la casella con Google.', 'Access revoked: connect the mailbox again with Google.'),
+              box?.problem && backendText(box.problem),
+            ].filter(Boolean);
+            return (
+              <Fragment key={account.id}>
+                {/* The mailbox is the row's name; its switch at the end, as the one above it. */}
+                <SettingRow
+                  label={account.email}
+                  description={said.length ? said.join(' ') : undefined}
+                  control={
+                    <Cluster wrap={false}>
+                      <Button variant="text" disabled={busy || removing === account.id} onClick={() => setRemoving(account.id)}>
+                        {tr('Rimuovi la casella', 'Remove the mailbox')}
+                      </Button>
+                      <Switch
+                        aria-label={tr(`Sincronizza ${account.email}`, `Sync ${account.email}`)}
+                        checked={box?.enabled ?? true}
+                        disabled={busy || !status?.enabled}
+                        onChange={(on) => void run(() => call('sync_set_mailbox', { accountId: account.id, enabled: on }))}
+                      />
+                    </Cluster>
+                  }
+                />
+                {removing === account.id && (
+                  <Note
+                    tone="warning"
+                    title={tr('Rimuovere la casella e la posta scaricata da questo computer?', 'Remove the mailbox and its downloaded mail from this computer?')}
+                    actions={
+                      <>
+                        <Button
+                          variant="secondary"
+                          disabled={busy}
+                          onClick={() =>
+                            void run(async () => {
+                              await call('account_remove', { accountId: account.id });
+                              setRemoving(null);
+                              props.current.changed();
+                            })
+                          }
+                        >
+                          {tr('Rimuovi', 'Remove')}
+                        </Button>
+                        {/* The question starts on Cancel, so a stray Enter removes nothing. */}
+                        <Button variant="text" autoFocus onClick={() => setRemoving(null)}>
+                          {tr('Annulla', 'Cancel')}
+                        </Button>
+                      </>
+                    }
+                  >
+                    {tr(
+                      'Se la casella è sincronizzata, la configurazione viene rimossa anche dal server Qamille. Sugli altri computer potrai scegliere se tenerla. I messaggi presso il fornitore restano disponibili.',
+                      'If this mailbox is synchronized, its configuration is also removed from the Qamille server. On your other computers you can choose to keep it. Messages at your mail provider remain available.',
+                    )}
+                  </Note>
+                )}
+              </Fragment>
+            );
+          })}
+      </Column>
+    </Section>
   );
 }
 

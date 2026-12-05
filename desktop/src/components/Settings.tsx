@@ -659,7 +659,7 @@ export default function Settings({
                       }
                     />
                   )}
-                  <FieldGroup variant="quiet">
+                  <FieldGroup variant="quiet" aria-label={tr('Provider e modello', 'Provider and model')}>
                     <FieldRow
                       label="Provider"
                       help={
@@ -740,7 +740,7 @@ export default function Settings({
                     />
                   </ItemList>
                   <Column gap="md">
-                    <FieldGroup variant="quiet">
+                    <FieldGroup variant="quiet" aria-label={tr('Firma', 'Signature')}>
                       {/* «Save signature» waits for a name: Sigrid marks the field and says it is required. */}
                       <FieldRow label={tr('Nome', 'Name')} layout="stack" required>
                         <Input value={signature.name} onChange={(e) => (form.signature.name = e.currentTarget.value)} />
@@ -801,7 +801,7 @@ export default function Settings({
                       'Control what external assistants can do through the MCP connection.',
                     )}
                   </Text>
-                  <FieldGroup variant="quiet">
+                  <FieldGroup variant="quiet" aria-label={tr('Connessione MCP', 'MCP connection')}>
                     <FieldRow
                       label={tr('Livello di accesso', 'Access level')}
                       help={

@@ -3,7 +3,8 @@ import Button from '../ui/Button';
 import Checkbox from '../ui/Checkbox';
 import Field, { Disclosure, FieldGroup, FieldRow, FormField } from '../ui/Field';
 import Icon from '../ui/Icon';
-import { Column, Dot, Heading, Text } from '../ui/Layout';
+import { ItemList, ItemRow } from '../ui/ItemList';
+import { Cluster, Column, Dot, Heading, Text } from '../ui/Layout';
 import Note from '../ui/Note';
 import Select, { SearchableSelect } from '../ui/Select';
 import Switch from '../ui/Switch';
@@ -721,74 +722,60 @@ export default function Settings({
               </>
             ) : section === 'Signatures' ? (
               <>
-                <h2>{tr('Firma a modo tuo', 'Sign off your way')}</h2>
-                <p className="muted">
-                  {tr(
-                    'Scegli una firma quando scrivi un messaggio.',
-                    'Choose a signature when composing a message.',
-                  )}
-                </p>
-                <div className="signature-list">
-                  {workspace.signatures.map((s) => (
-                    <button
-                      key={s.id}
-                      className={signature.id === s.id ? 'chosen' : undefined}
-                      aria-pressed={signature.id === s.id}
-                      onClick={() => (form.signature = copy(s))}
-                    >
-                      {s.name}
-                      <Icon name="chevron" size={16} />
-                    </button>
-                  ))}
-                  {/* A new signature being written is the chosen one, as a saved one is when open. */}
-                  <button
-                    className={workspace.signatures.some((x) => x.id === signature.id) ? undefined : 'chosen'}
-                    aria-pressed={!workspace.signatures.some((x) => x.id === signature.id)}
-                    onClick={() => (form.signature = emptySignature())}
-                  >
-                    <Icon name="plus" size={16} />
-                    {tr('Nuova firma', 'New signature')}
-                  </button>
-                </div>
-                <Field>
-                  {tr('Nome', 'Name')}
-                  <Input
-                    value={signature.name}
-                    onChange={(e) => (form.signature.name = e.currentTarget.value)}
-                  />
-                </Field>
-                <Field>
-                  {tr('Testo della firma', 'Signature text')}
-                  <Textarea
-                    rows={7}
-                    value={signature.body}
-                    onChange={(e) => (form.signature.body = e.currentTarget.value)}
-                  />
-                </Field>
-                <div className="settings-check">
-                  <Checkbox
-                    checked={signature.html}
-                    onChange={(checked) => (form.signature.html = checked)}
-                  >
-                    {tr('Questa firma contiene HTML', 'This signature contains HTML')}
-                  </Checkbox>
-                </div>
-                <Button
-                  variant="secondary"
-                  disabled={form.busy || !signature.name.trim()}
-                  onClick={() =>
-                    void run(
-                      async () => {
-                        form.signature = await call<Signature>('save_signature', {
-                          signature: copy(form.signature),
-                        });
-                      },
-                      tr('Firma salvata', 'Signature saved'),
-                    )
-                  }
-                >
-                  {tr('Salva firma', 'Save signature')}
-                </Button>
+                <Heading level={2}>{tr('Firma a modo tuo', 'Sign off your way')}</Heading>
+                <Column gap="xl">
+                  <Text as="p" variant="muted">
+                    {tr('Scegli una firma quando scrivi un messaggio.', 'Choose a signature when composing a message.')}
+                  </Text>
+                  {/* The current row is the signature open below; a new one being written is «New signature». */}
+                  <ItemList aria-label={tr('Firme', 'Signatures')}>
+                    {workspace.signatures.map((s) => (
+                      <ItemRow key={s.id} title={s.name} current={signature.id === s.id} onClick={() => (form.signature = copy(s))} />
+                    ))}
+                    <ItemRow
+                      title={tr('Nuova firma', 'New signature')}
+                      leading={<Icon name="plus" size={16} />}
+                      current={!workspace.signatures.some((x) => x.id === signature.id)}
+                      onClick={() => (form.signature = emptySignature())}
+                    />
+                  </ItemList>
+                  <Column gap="md">
+                    <FieldGroup variant="quiet">
+                      {/* «Save signature» waits for a name: Sigrid marks the field and says it is required. */}
+                      <FieldRow label={tr('Nome', 'Name')} layout="stack" required>
+                        <Input value={signature.name} onChange={(e) => (form.signature.name = e.currentTarget.value)} />
+                      </FieldRow>
+                      <FieldRow label={tr('Testo della firma', 'Signature text')} layout="stack">
+                        <Textarea
+                          rows={7}
+                          value={signature.body}
+                          onChange={(e) => (form.signature.body = e.currentTarget.value)}
+                        />
+                      </FieldRow>
+                    </FieldGroup>
+                    <Checkbox checked={signature.html} onChange={(checked) => (form.signature.html = checked)}>
+                      {tr('Questa firma contiene HTML', 'This signature contains HTML')}
+                    </Checkbox>
+                    <Cluster>
+                      <Button
+                        variant="secondary"
+                        disabled={form.busy || !signature.name.trim()}
+                        onClick={() =>
+                          void run(
+                            async () => {
+                              form.signature = await call<Signature>('save_signature', {
+                                signature: copy(form.signature),
+                              });
+                            },
+                            tr('Firma salvata', 'Signature saved'),
+                          )
+                        }
+                      >
+                        {tr('Salva firma', 'Save signature')}
+                      </Button>
+                    </Cluster>
+                  </Column>
+                </Column>
               </>
             ) : section === 'Compute' ? (
               <ComputeSettings />

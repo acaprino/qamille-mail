@@ -48,3 +48,5 @@ version the files hold is the release's notes on GitHub; the pull request into m
 - Settings → Assistant: the page has the look of the rest of the app; the server's request to confirm its new
   provider comes in a note above the list of providers, and a saved key is said under the key field, where it stays
   while you type.
+- Settings → Signatures: the page has the look of the rest of the app; the signatures are a list, the one open
+  below is marked in it, and the name field says it is required, since a signature is saved only with a name.

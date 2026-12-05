@@ -575,8 +575,7 @@
   width: 100%;
   gap: 16px;
 }
-.settings-select,
-.settings-check {
+.settings-select {
   margin-bottom: 12px;
 }
 /* Text fields of the settings pages share the 32px of the Selects beside them. */
@@ -640,26 +639,6 @@
 }
 .settings-note svg {
   flex-shrink: 0;
-}
-.signature-list {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-bottom: 16px;
-}
-.signature-list button {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-sm);
-  padding: 8px 12px;
-  font-size: var(--text-2xs);
-}
-.signature-list button.chosen {
-  border-color: var(--color-primary);
-  background: var(--color-selected);
-  color: var(--accent-on-selected);
 }
 .switch-list {
   display: flex;

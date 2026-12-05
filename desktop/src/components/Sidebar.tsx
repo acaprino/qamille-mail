@@ -1,21 +1,25 @@
-import type { ButtonHTMLAttributes, ReactNode } from 'react';
+// Sigrid's sidebar puts the account and its collapse toggle in the header.
+// Its navigation groups hold Qamille's folders, labels and workspace shortcuts.
+import type { CSSProperties } from 'react';
+import { useAppShell } from '../ui/AppShell';
 import Avatar from '../ui/Avatar';
-import Kbd from '../ui/Kbd';
 import Button from '../ui/Button';
 import Count from '../ui/Count';
 import Icon from '../ui/Icon';
-import { NavItem, NavList } from '../ui/NavList';
-import Tooltip from '../ui/Tooltip';
-import { desktop, initials } from '../lib/api';
+import Kbd from '../ui/Kbd';
+import Menu from '../ui/Menu';
+import { NavItem } from '../ui/NavList';
+import Select from '../ui/Select';
+import { Sidebar as ShellSidebar, SidebarGroup, SidebarRow } from '../ui/Sidebar';
+import { accountHex } from '../lib/account-color';
+import { desktop } from '../lib/api';
 import { activityCenter, toggleActivityPanel } from '../lib/activity-center';
 import type { Activity } from '../lib/activity';
 import { folderLabel, tr } from '../lib/i18n';
 import { useStore } from '../lib/store';
+import { viewSidebar } from '../lib/view-sidebar';
 import type { Folder, UndoAction, Workspace } from '../lib/types';
 import ActivityCenter from './ActivityCenter';
-
-/** An account's colour, [r, g, b, …] in 0..255, as #rrggbb. */
-const hexOf = (rgb: number[]) => `#${rgb.slice(0, 3).map((n) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, '0')).join('')}`;
 
 export type SidebarProps = {
   workspace: Workspace;
@@ -25,7 +29,9 @@ export type SidebarProps = {
   selectAccount: (id: number | null) => void;
   compose: () => void;
   collapsed: boolean;
-  toggleCollapsed: () => void;
+  onCollapsedChange: (collapsed: boolean) => void;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   /** The live work of the activity center (sync, indexing, model, contacts). */
   activities: Activity[];
   undoActions: UndoAction[];
@@ -37,19 +43,17 @@ const primary: [Folder, string][] = [
   ['Inbox', 'inbox'],
   ['Tasks', 'task'],
   ['Snoozed', 'clock'],
+  ['Waiting', 'waiting'],
   ['Drafts', 'edit'],
   ['Sent', 'send'],
   ['Archive', 'archive'],
   ['Trash', 'trash'],
 ];
-const tools: [Folder, string][] = [
-  ['Calendar', 'calendar'],
-  ['Contacts', 'contacts'],
-  ['Meetings', 'mic'],
-  ['Assistant', 'spark'],
-];
 const iconSize = 16;
 const iconStroke = 1.8;
+
+/** A coloured dot: the colour of a label or of an account. */
+const dot = (color: string) => <span className="label-dot" style={{ '--dot': color } as CSSProperties} />;
 
 export default function Sidebar({
   workspace,
@@ -59,193 +63,170 @@ export default function Sidebar({
   selectAccount,
   compose,
   collapsed,
-  toggleCollapsed,
+  onCollapsedChange,
+  open,
+  onOpenChange,
   activities,
   undoActions,
   openActivity,
   showAllActivity,
 }: SidebarProps) {
   const center = useStore(activityCenter);
-  // Collapsed, a row is only an icon: it keeps its aria-label and gets a hint instead of a title
-  // attribute. Expanded, the row says its own name and stays a plain <button>.
-  const hint = (text: string) => (collapsed ? text : undefined);
-  const row = (text: string, own: ButtonHTMLAttributes<HTMLButtonElement>, content: ReactNode) =>
-    collapsed ? (
-      <Tooltip text={text}>
-        <button {...own}>{content}</button>
-      </Tooltip>
-    ) : (
-      <button {...own}>{content}</button>
-    );
-  const toggleLabel = collapsed
-    ? tr('Espandi la barra laterale', 'Expand sidebar')
-    : tr('Comprimi la barra laterale', 'Collapse sidebar');
-
+  const extra = useStore(viewSidebar);
+  // The folders and the labels are the mail's: a place that has rows of its own (the address books, the sections
+  // of the settings) shows those in their place.
+  const mail = extra.sections.length === 0;
+  const historyInSidebar = useAppShell().sidebar === 'full' && !collapsed;
+  const openHistory = historyInSidebar ? toggleActivityPanel : showAllActivity;
+  const userName = workspace.settings.user_name || tr('Utente', 'User');
+  const userMenu = [
+    { value: 'settings', label: folderLabel('Settings'), icon: 'settings', onSelect: () => navigate('Settings') },
+    { value: 'history', label: tr('Cronologia delle attività', 'Activity history'), icon: 'history', onSelect: openHistory },
+  ];
+  const icon = (name: string) => <Icon name={name} size={iconSize} stroke={iconStroke} />;
+  // The account chooser is the head of the sidebar: the brand and the places are in the title bar.
+  const header = (
+    <Select
+      aria-label={tr('Account', 'Account')}
+      value={accountId === null ? 'all' : String(accountId)}
+      onChange={(value) => selectAccount(value === 'all' ? null : Number(value))}
+      items={[
+        { value: 'all', label: tr('Tutti gli account', 'All accounts') },
+        ...workspace.accounts.map((account) => ({ value: String(account.id), label: account.name, mark: dot(accountHex(account.color)) })),
+      ]}
+    />
+  );
   return (
-    <aside className={collapsed ? 'sidebar collapsed' : 'sidebar'} aria-label={tr('Barra laterale', 'Sidebar')}>
-      <div className="sidebar-heading" data-tauri-drag-region={desktop ? '' : undefined}>
-        <div className="brand" data-tauri-drag-region={desktop ? '' : undefined}>
-          <span className="brand-mark">
-            <svg width="11" height="14" viewBox="0 0 21 25" fill="none" aria-hidden="true">
-              <path d="M12 1 2 14h8l-1 10 10-14h-8l1-9Z" fill="currentColor" />
-            </svg>
-          </span>
-          <span className="sidebar-text">Qamille</span>
-        </div>
-        <Button
-          variant="icon"
-          className="sidebar-toggle"
-          onClick={toggleCollapsed}
-          aria-label={toggleLabel}
-          tip={toggleLabel}
-          aria-expanded={!collapsed}
-          aria-controls="sidebar-navigation"
-        >
-          <Icon name={collapsed ? 'sidebar-open' : 'sidebar-close'} size={iconSize} stroke={iconStroke} />
-        </Button>
-      </div>
-      <Button
-        variant="primary"
-        className="compose-main"
-        onClick={compose}
-        tip={collapsed ? tr('Nuovo messaggio', 'New message') : undefined}
-        shortcut={collapsed ? 'N' : undefined}
-        aria-keyshortcuts="N"
-        aria-label={collapsed ? tr('Nuovo messaggio', 'New message') : undefined}
-      >
-        <Icon name="edit" size={iconSize} stroke={iconStroke} />
-        <span className="sidebar-text">{tr('Nuovo messaggio', 'New message')}</span>
-        <Kbd>N</Kbd>
-      </Button>
-      <div className="sidebar-body" id="sidebar-navigation">
-        <div className="sidebar-label sidebar-text">{tr('Account', 'Accounts')}</div>
-        <NavList className="accounts-nav" aria-label={tr('Account', 'Accounts')} group="accounts">
-          <NavItem
-            hint={hint(tr('Tutti gli account', 'All accounts'))}
-            active={accountId === null}
-            onClick={() => selectAccount(null)}
-            aria-label={tr('Tutti gli account', 'All accounts')}
-            aria-pressed={accountId === null}
-            icon={
-              <Avatar name={tr('Tutti gli account', 'All accounts')} size="xs" decorative className="bg-sidebar-selected text-sidebar-accent">
-                <Icon name="inbox" size={12} stroke={iconStroke} />
-              </Avatar>
+    <ShellSidebar
+      aria-label={tr('Barra laterale', 'Sidebar')}
+      collapsed={collapsed}
+      open={open}
+      onOpenChange={onOpenChange}
+      onCollapsedChange={onCollapsedChange}
+      toggle="head"
+      header={header}
+      footer={
+        <>
+          <ActivityCenter
+            activities={activities}
+            undoActions={undoActions}
+            accounts={workspace.accounts}
+            openActivity={openActivity}
+            showAll={showAllActivity}
+          />
+          <SidebarRow
+            leading={<Avatar name={userName} size="xs" decorative />}
+            end={
+              <Menu
+                label={tr('Menu utente', 'User menu')}
+                tip={tr('Menu utente', 'User menu')}
+                trigger={
+                  <Button variant="icon" aria-label={tr('Menu utente', 'User menu')}>
+                    <Icon name="more" size={16} />
+                  </Button>
+                }
+                items={userMenu}
+              />
             }
           >
-            <span className="sidebar-text">{tr('Tutti gli account', 'All accounts')}</span>
-          </NavItem>
-          {workspace.accounts.map((account) => (
-            <NavItem
-              key={account.id}
-              hint={hint(account.name)}
-              active={accountId === account.id}
-              onClick={() => selectAccount(account.id)}
-              aria-label={collapsed ? tr(`Passa a ${account.name}`, `Switch to ${account.name}`) : undefined}
-              title={collapsed ? undefined : `${account.name} · ${account.email}`}
-              aria-pressed={accountId === account.id}
-              icon={<Avatar name={account.name} color={hexOf(account.color)} size="xs" decorative />}
-            >
-              <span className="account-details sidebar-text">
-                <strong>{account.name}</strong>
-                <small>{account.email}</small>
-              </span>
-            </NavItem>
-          ))}
-        </NavList>
-        <NavList aria-label={tr('Cartelle della posta', 'Mail folders')} group="views">
-          {primary.map(([id, icon]) => (
+            {userName}
+          </SidebarRow>
+        </>
+      }
+    >
+      <SidebarGroup>
+        <NavItem className="compose-main" icon={icon('edit')} end={<Kbd>N</Kbd>} aria-keyshortcuts="N" onClick={compose}>
+          {tr('Nuovo messaggio', 'New message')}
+        </NavItem>
+      </SidebarGroup>
+      {mail && (
+        <>
+        <SidebarGroup label={tr('Cartelle', 'Folders')}>
+          {primary.map(([id, name]) => (
             <NavItem
               key={id}
-              hint={hint(`${folderLabel(id)}${workspace.counts[id] ? ` · ${workspace.counts[id]}` : ''}`)}
               active={view === id}
               onClick={() => navigate(id)}
-              aria-label={collapsed ? folderLabel(id) : undefined}
-              icon={<Icon name={icon} size={iconSize} stroke={iconStroke} />}
-              end={!!workspace.counts[id] && <Count value={workspace.counts[id]} className="nav-count" />}
+              icon={icon(name)}
+              end={workspace.counts[id] ? <Count value={workspace.counts[id]} /> : undefined}
             >
-              <span className="sidebar-text">{folderLabel(id)}</span>
+              {folderLabel(id)}
             </NavItem>
           ))}
-        </NavList>
-        <div className="sidebar-label sidebar-text">
-          {tr('Etichette', 'Labels')} <span>{workspace.labels.length}</span>
-        </div>
-        <NavList aria-label={tr('Etichette', 'Labels')} className="labels-nav" group="views">
+        </SidebarGroup>
+        <SidebarGroup label={tr('Etichette', 'Labels')} collapsible defaultOpen={false}>
           {workspace.labels.map((label, i) => (
-            <NavItem
-              key={label}
-              hint={hint(label)}
-              active={view === `label:${label}`}
-              onClick={() => navigate(`label:${label}`)}
-              aria-label={label}
-              icon={<span className="label-dot" style={{ '--dot': `var(--label-${(i % 5) + 1})` } as React.CSSProperties} />}
-            >
-              <span className="sidebar-text">{label}</span>
+            <NavItem key={label} active={view === `label:${label}`} onClick={() => navigate(`label:${label}`)} icon={dot(`var(--label-${(i % 5) + 1})`)}>
+              {label}
             </NavItem>
           ))}
-        </NavList>
+        </SidebarGroup>
+        </>
+      )}
+      {!mail &&
+        extra.sections.map((section) => (
+          <SidebarGroup key={section.id} label={section.label} className={section.className}>
+            {section.entries.map((entry) => (
+              <NavItem
+                key={entry.id}
+                active={entry.active}
+                aria-pressed={entry.pressed}
+                icon={entry.dot ? dot(entry.dot) : entry.icon ? icon(entry.icon) : undefined}
+                description={entry.description}
+                end={
+                  entry.count ? (
+                    <Count value={entry.count} />
+                  ) : entry.pressed ? (
+                    <Icon name="check" size={14} />
+                  ) : undefined
+                }
+                onClick={entry.onSelect}
+              >
+                {entry.label}
+              </NavItem>
+            ))}
+          </SidebarGroup>
+        ))}
+      <div className="mt-auto">
+        {/* The app's own rows: what happened, and how Qamille is set up. They are the last of the sidebar in every
+            place, so they stay where they are when the rows above change with the view (R14). */}
+        <SidebarGroup>
+          {/* A count on the history means an error or a failed action the user has not seen yet. */}
+          <NavItem
+            className="activity-toggle"
+            active={!historyInSidebar && view === 'Activity'}
+            icon={icon('history')}
+            onClick={openHistory}
+            aria-expanded={historyInSidebar ? center.open : undefined}
+            aria-controls={historyInSidebar ? 'activity-panel' : undefined}
+            aria-label={
+              center.unseen > 0
+                ? tr('Cronologia delle attività: ci sono errori da vedere', 'Activity history: there are errors to see')
+                : tr('Cronologia delle attività', 'Activity history')
+            }
+            end={center.unseen > 0 ? <Count value={center.unseen} /> : undefined}
+          >
+            {tr('Cronologia delle attività', 'Activity history')}
+          </NavItem>
+          <NavItem active={view === 'Settings'} icon={icon('settings')} onClick={() => navigate('Settings')}>
+            {folderLabel('Settings')}
+          </NavItem>
+        </SidebarGroup>
       </div>
-      <div className="sidebar-bottom">
-        <NavList className="tools-nav" aria-label={tr('Spazio di lavoro', 'Workspace')} group="views">
-          {tools.map(([id, icon]) => (
-            <NavItem
-              key={id}
-              hint={hint(folderLabel(id))}
-              active={view === id}
-              onClick={() => navigate(id)}
-              aria-label={collapsed ? folderLabel(id) : undefined}
-              icon={<Icon name={icon} size={iconSize} stroke={iconStroke} />}
-              end={id === 'Assistant' ? <span className="ai-badge">AI</span> : undefined}
-            >
-              <span className="sidebar-text">{folderLabel(id)}</span>
-            </NavItem>
-          ))}
-        </NavList>
-        <ActivityCenter
-          activities={activities}
-          undoActions={undoActions}
-          accounts={workspace.accounts}
-          openActivity={openActivity}
-          showAll={showAllActivity}
-        />
-        <div className="profile-row">
-          {row(
-            folderLabel('Settings'),
-            {
-              className: view === 'Settings' ? 'active profile' : 'profile',
-              onClick: () => navigate('Settings'),
-              'aria-label': collapsed ? folderLabel('Settings') : undefined,
-              'aria-current': view === 'Settings' ? 'page' : undefined,
-            },
-            <>
-              <Avatar name={workspace.settings.user_name} size="xs" decorative className="bg-sidebar-selected text-sidebar-selected-ink" />
-              <span className="sidebar-text">
-                <strong>{workspace.settings.user_name}</strong>
-                <small>{tr('Spazio personale', 'Personal workspace')}</small>
-              </span>
-              {/* The gear is decorative: the name of the button has to say where it leads. */}
-              <span className="visually-hidden">{folderLabel('Settings')}</span>
-              <Icon name="settings" size={iconSize} stroke={iconStroke} />
-            </>,
-          )}
-          {/* The history button is a sibling of the profile button, not inside it: buttons do not nest.
-              A dot on it means an error or a failed action the user has not seen yet. */}
-          {row(
-            tr('Cronologia delle attività', 'Activity history'),
-            {
-              className: `activity-toggle${center.open ? ' on' : ''}${center.unseen > 0 ? ' has-unseen' : ''}`,
-              onClick: toggleActivityPanel,
-              'aria-label':
-                center.unseen > 0
-                  ? tr('Cronologia delle attività: ci sono errori da vedere', 'Activity history: there are errors to see')
-                  : tr('Cronologia delle attività', 'Activity history'),
-              'aria-expanded': center.open,
-              'aria-controls': 'activity-panel',
-            },
-            <Icon name="history" size={iconSize} stroke={iconStroke} />,
-          )}
+      {collapsed && (
+        <div className="flex justify-center">
+          <Menu
+            label={tr('Menu utente', 'User menu')}
+            tip={userName}
+            trigger={
+              <Button variant="icon" aria-label={tr('Menu utente', 'User menu')}>
+                <Avatar name={userName} size="xs" decorative />
+              </Button>
+            }
+            items={userMenu}
+          />
         </div>
-      </div>
-    </aside>
+      )}
+    </ShellSidebar>
   );
 }

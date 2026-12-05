@@ -1,10 +1,14 @@
 import { useEffect, useRef } from 'react';
+import Badge from '../ui/Badge';
 import Button from '../ui/Button';
+import { Disclosure, FieldGroup, FieldRow, SettingRow } from '../ui/Field';
+import Icon from '../ui/Icon';
+import { Cell, Cluster, Column, Section, Text } from '../ui/Layout';
+import Note from '../ui/Note';
 import Switch from '../ui/Switch';
 import { call, desktop, errorText } from '../lib/api';
 import { backendText, tr } from '../lib/i18n';
 import { useReactive } from '../lib/store';
-import './AssistantInstallers.css';
 
 type TargetId = 'codex' | 'claude_code' | 'claude_desktop' | 'chatgpt' | 'claude_cowork';
 type Target = {
@@ -322,188 +326,200 @@ export default function AssistantInstallers({ profile, notify }: AssistantInstal
   }, []);
 
   const { selected, result } = state;
+  // The state of an assistant on this PC as a label: done in its colour, the rest neutral.
+  const tone = (target: Target) =>
+    desktop && target.installed ? 'success' : desktop && target.prepared ? 'info' : undefined;
+  const paths = (list: string[]) => (
+    <Column as="ul" gap="xs">
+      {list.map((path, i) => (
+        <Cell as="li" key={i}>
+          <Text mono>{path}</Text>
+        </Cell>
+      ))}
+    </Column>
+  );
   return (
-    <section className="assistant-installers" aria-labelledby="assistant-installers-heading">
-      <h3 id="assistant-installers-heading">
-        {tr('Installa negli assistenti', 'Install in your assistants')}
-      </h3>
-      <p className="installer-help">
+    <Section
+      level={3}
+      icon={<Icon name="download" size={16} />}
+      title={tr('Installa negli assistenti', 'Install in your assistants')}
+      gap="md"
+    >
+      <Text as="p" variant="muted">
         {tr(
           'Scegli cosa aggiungere e controlla i file prima di installare.',
           'Choose what to add and review the files before installing.',
         )}
-      </p>
-      <p className="installer-help">
+      </Text>
+      <Text as="p" variant="muted">
         {tr('Profilo MCP', 'MCP profile')}:{' '}
-        <strong>{profile || tr('da scegliere', 'choose a profile')}</strong>
-      </p>
-      <fieldset disabled={busy || state.loading} className="installer-options">
-        <legend>{tr('Cosa installare', 'What to install')}</legend>
-        <div className="switch-list">
+        <Text variant="strong">{profile || tr('da scegliere', 'choose a profile')}</Text>
+      </Text>
+      <FieldGroup variant="quiet" label={tr('Cosa installare', 'What to install')}>
+        <FieldRow label={tr('Collegamento MCP', 'MCP connection')}>
           <Switch
             checked={state.installMcp}
             onChange={(on) => (state.installMcp = on)}
             disabled={busy || state.loading}
-          >
-            {tr('Collegamento MCP', 'MCP connection')}
-          </Switch>
+          />
+        </FieldRow>
+        <FieldRow label={tr('Skill Qamille', 'Qamille skill')}>
           <Switch
             checked={state.installSkill}
             onChange={(on) => (state.installSkill = on)}
             disabled={busy || state.loading}
-          >
-            {tr('Skill Qamille', 'Qamille skill')}
-          </Switch>
-        </div>
-      </fieldset>
+          />
+        </FieldRow>
+      </FieldGroup>
+      {!state.installMcp && !state.installSkill && (
+        <Text as="p" variant="muted">
+          {tr('Seleziona almeno una voce da installare.', 'Select at least one item to install.')}
+        </Text>
+      )}
       {!desktop && (
-        <p className="installer-help">
+        <Text as="p" variant="muted">
           {tr(
             'L’installazione sul PC è disponibile nell’app desktop.',
             'Installation on this PC is available in the desktop app.',
           )}
-        </p>
+        </Text>
       )}
       {state.loading && (
-        <p className="installer-help" role="status">
+        <Text as="p" variant="muted" role="status">
           {tr('Controllo degli assistenti sul PC…', 'Checking assistants on this PC…')}
-        </p>
+        </Text>
       )}
-      {state.targets.map((target) => (
-        <section key={target.id} className="installer-target" aria-label={target.name}>
-          <div className="installer-target-heading">
-            <strong>{target.name}</strong>
-            <span className="installer-status">{status(target)}</span>
-          </div>
-          <p className="installer-help">{description(target)}</p>
-          {(target.notes ?? []).map((note, i) => (
-            <p key={i} className="installer-help">
-              {backendText(note)}
-            </p>
-          ))}
-          <Button
-            variant="secondary"
-            disabled={!desktop || busy || state.loading || !profile.trim() || !hasSelection(target)}
-            onClick={() => void preview(target)}
-            aria-label={`${tr('Anteprima installazione', 'Preview installation')} ${target.name}`}
-          >
-            {state.pendingTarget === target.id && state.pendingAction === 'preview'
-              ? tr('Preparazione…', 'Preparing…')
-              : tr('Controlla installazione', 'Review installation')}
-          </Button>
-          {selected?.plan.target === target.id && selected.selection === selection && (
-            <div
-              className="installer-review"
-              role="region"
-              aria-label={`${tr('Anteprima', 'Preview')} ${target.name}`}
-            >
-              <h4>{tr('File previsti', 'Planned files')}</h4>
-              {selected.plan.files.length ? (
-                <ul className="installer-files">
-                  {selected.plan.files.map((file, i) => (
-                    <li key={i}>
-                      <span>{actionLabel(file.action)}</span>
-                      <code>{file.path}</code>
-                    </li>
+      <Column as="ul" gap="xs" aria-label={tr('Assistenti', 'Assistants')}>
+        {state.targets.map((target) => {
+          const review = selected?.plan.target === target.id && selected.selection === selection ? selected : null;
+          // What the review says besides its list: nothing to change, the plan's notes, the import to finish.
+          const said = review
+            ? [
+                ...(review.plan.files.length ? [] : [tr('Nessun file da modificare.', 'No files to change.')]),
+                ...review.plan.notes.map((note) => backendText(note)),
+                ...(review.plan.requires_import
+                  ? [
+                      tr(
+                        'Dopo la creazione, completa l’importazione nell’assistente.',
+                        'After creating the package, finish importing it in the assistant.',
+                      ),
+                    ]
+                  : []),
+              ]
+            : [];
+          return (
+            <Column as="li" key={target.id} gap="sm">
+              <SettingRow
+                label={target.name}
+                description={[description(target), ...(target.notes ?? []).map((note) => backendText(note))].join(' ')}
+                control={
+                  <Cluster wrap={false}>
+                    <Badge variant="secondary" tone={tone(target)}>
+                      {status(target)}
+                    </Badge>
+                    <Button
+                      variant="secondary"
+                      disabled={!desktop || busy || state.loading || !profile.trim() || !hasSelection(target)}
+                      onClick={() => void preview(target)}
+                      // The words on the button, then whose it is (WCAG 2.5.3: the name holds what is seen).
+                      aria-label={`${tr('Controlla installazione', 'Review installation')} ${target.name}`}
+                    >
+                      {state.pendingTarget === target.id && state.pendingAction === 'preview'
+                        ? tr('Preparazione…', 'Preparing…')
+                        : tr('Controlla installazione', 'Review installation')}
+                    </Button>
+                  </Cluster>
+                }
+              />
+              {review && (
+                // A note holds no solid button (Sigrid R3): installing is its outline action, cancelling its quiet one.
+                <Note
+                  title={tr('File previsti', 'Planned files')}
+                  items={review.plan.files.map((file, i) => (
+                    <Column key={i} gap="xs">
+                      <Text variant="note">{actionLabel(file.action)}</Text>
+                      <Text mono>{file.path}</Text>
+                    </Column>
                   ))}
-                </ul>
-              ) : (
-                <p className="installer-help">
-                  {tr('Nessun file da modificare.', 'No files to change.')}
-                </p>
+                  actions={
+                    <>
+                      <Button variant="secondary" disabled={busy} onClick={() => void apply()}>
+                        {state.pendingAction === 'apply'
+                          ? tr('Installazione…', 'Installing…')
+                          : review.plan.requires_import
+                            ? prepareLabel(target)
+                            : tr('Installa', 'Install')}
+                      </Button>
+                      <Button variant="text" disabled={busy} onClick={() => (state.selected = null)}>
+                        {tr('Annulla', 'Cancel')}
+                      </Button>
+                    </>
+                  }
+                >
+                  {said.length
+                    ? said.map((line, i) => (
+                        <Text as="p" key={i}>
+                          {line}
+                        </Text>
+                      ))
+                    : null}
+                </Note>
               )}
-              {selected.plan.notes.map((note, i) => (
-                <p key={i} className="installer-help">
-                  {backendText(note)}
-                </p>
-              ))}
-              {selected.plan.requires_import && (
-                <p className="installer-help">
-                  {tr(
-                    'Dopo la creazione, completa l’importazione nell’assistente.',
-                    'After creating the package, finish importing it in the assistant.',
-                  )}
-                </p>
-              )}
-              <div className="settings-actions">
-                <Button variant="primary" disabled={busy} onClick={() => void apply()}>
-                  {state.pendingAction === 'apply'
-                    ? tr('Installazione…', 'Installing…')
-                    : selected.plan.requires_import
-                      ? prepareLabel(target)
-                      : tr('Installa', 'Install')}
-                </Button>
-                <Button variant="secondary" disabled={busy} onClick={() => (state.selected = null)}>
-                  {tr('Annulla', 'Cancel')}
-                </Button>
-              </div>
-            </div>
-          )}
-          {result?.target === target.id && (
-            <div className="installer-result" role="status">
-              <strong>
-                {result.requiresImport
-                  ? tr('Pronto da importare', 'Ready to import')
-                  : tr('Configurazione completata', 'Configuration complete')}
-              </strong>
-              {result.notes.map((note, i) => (
-                <p key={i} className="installer-help">
-                  {backendText(note)}
-                </p>
-              ))}
-              {result.package_path && <p className="installer-path">{result.package_path}</p>}
-              {result.changed_paths.length > 0 && (
-                <details>
-                  <summary>{tr('File salvati', 'Saved files')}</summary>
-                  <ul className="installer-files">
-                    {result.changed_paths.map((path, i) => (
-                      <li key={i}>
-                        <code>{path}</code>
-                      </li>
+              {result?.target === target.id && (
+                <Note
+                  tone="success"
+                  title={
+                    result.requiresImport
+                      ? tr('Pronto da importare', 'Ready to import')
+                      : tr('Configurazione completata', 'Configuration complete')
+                  }
+                  actions={
+                    result.package_path || result.open_url ? (
+                      <Button variant="secondary" disabled={busy} onClick={() => void open(target.id)}>
+                        {tr('Apri per completare', 'Open to finish')}
+                      </Button>
+                    ) : null
+                  }
+                >
+                  <Column gap="sm">
+                    {result.notes.map((note, i) => (
+                      <Text as="p" key={i}>
+                        {backendText(note)}
+                      </Text>
                     ))}
-                  </ul>
-                </details>
+                    {result.package_path && (
+                      <Text as="p" mono>
+                        {result.package_path}
+                      </Text>
+                    )}
+                    {result.changed_paths.length > 0 && (
+                      <Disclosure label={tr('File salvati', 'Saved files')}>{paths(result.changed_paths)}</Disclosure>
+                    )}
+                    {result.backup_paths.length > 0 && (
+                      <Disclosure label={tr('Copie di sicurezza', 'Backups')}>{paths(result.backup_paths)}</Disclosure>
+                    )}
+                  </Column>
+                </Note>
               )}
-              {result.backup_paths.length > 0 && (
-                <details>
-                  <summary>{tr('Copie di sicurezza', 'Backups')}</summary>
-                  <ul className="installer-files">
-                    {result.backup_paths.map((path, i) => (
-                      <li key={i}>
-                        <code>{path}</code>
-                      </li>
-                    ))}
-                  </ul>
-                </details>
-              )}
-              {(result.package_path || result.open_url) && (
-                <Button variant="secondary" disabled={busy} onClick={() => void open(target.id)}>
-                  {tr('Apri per completare', 'Open to finish')}
-                </Button>
-              )}
-            </div>
-          )}
-        </section>
-      ))}
-      {!state.installMcp && !state.installSkill && (
-        <p className="installer-help">
-          {tr('Seleziona almeno una voce da installare.', 'Select at least one item to install.')}
-        </p>
-      )}
+            </Column>
+          );
+        })}
+      </Column>
       {state.error && (
-        <>
-          <p className="installer-error" role="alert">
-            {state.error}
-          </p>
-          <Button
-            variant="secondary"
-            disabled={busy || state.loading || !desktop}
-            onClick={() => void refresh()}
-          >
-            {tr('Riprova il controllo', 'Check again')}
-          </Button>
-        </>
+        <Note
+          tone="error"
+          title={state.error}
+          actions={
+            <Button
+              variant="secondary"
+              disabled={busy || state.loading || !desktop}
+              onClick={() => void refresh()}
+            >
+              {tr('Riprova il controllo', 'Check again')}
+            </Button>
+          }
+        />
       )}
-    </section>
+    </Section>
   );
 }

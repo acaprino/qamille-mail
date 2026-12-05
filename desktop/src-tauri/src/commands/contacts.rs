@@ -3,10 +3,10 @@ use qamille::{
     application::{
         AppResult,
         contact_merge::{DuplicateView, MergeOutcome, MergePreview},
-        contact_sync::{BookSync, Keep, SyncReport},
+        contact_sync::{Keep, SyncReport},
         contacts::{BookView, ContactPage, ContactQuery, ContactView, ImportReport, Suggestion},
     },
-    domain::contacts::{BookOutcome, ContactFields, ContactSettings},
+    domain::contacts::{ContactFields, ContactSettings},
 };
 use tauri::{AppHandle, Emitter, State};
 
@@ -23,11 +23,6 @@ fn flush_in_background(state: &DesktopState, app: &AppHandle) {
 pub async fn contacts_list(state: State<'_, DesktopState>, query: ContactQuery) -> AppResult<ContactPage> {
     let s = state.contacts.clone();
     blocking(move || s.list(query)).await
-}
-#[tauri::command]
-pub async fn contacts_get(state: State<'_, DesktopState>, id: String) -> AppResult<ContactView> {
-    let s = state.contacts.clone();
-    blocking(move || s.get(&id)).await
 }
 #[tauri::command]
 pub async fn contacts_books(state: State<'_, DesktopState>) -> AppResult<Vec<BookView>> {
@@ -89,11 +84,6 @@ pub async fn contacts_duplicates(state: State<'_, DesktopState>, include_possibl
 pub async fn contacts_same_person(state: State<'_, DesktopState>, keys: Vec<String>) -> AppResult<()> {
     let s = state.contacts.clone();
     blocking(move || s.same_person(keys)).await
-}
-#[tauri::command]
-pub async fn contacts_unlink(state: State<'_, DesktopState>, keys: Vec<String>) -> AppResult<()> {
-    let s = state.contacts.clone();
-    blocking(move || s.unlink(keys)).await
 }
 #[tauri::command]
 pub async fn contacts_different_people(state: State<'_, DesktopState>, keys: Vec<String>) -> AppResult<()> {
@@ -179,13 +169,6 @@ pub async fn contacts_sync(state: State<'_, DesktopState>, app: AppHandle) -> Ap
     Ok(report)
 }
 #[tauri::command]
-pub async fn contacts_sync_book(state: State<'_, DesktopState>, app: AppHandle, book: String) -> AppResult<BookSync> {
-    let s = state.contacts.clone();
-    let report = blocking(move || s.sync_book(&book)).await?;
-    let _ = app.emit("contacts-changed", ());
-    Ok(report)
-}
-#[tauri::command]
 pub async fn contacts_set_sync(state: State<'_, DesktopState>, book: String, enabled: bool) -> AppResult<()> {
     let s = state.contacts.clone();
     blocking(move || s.set_sync(&book, enabled)).await
@@ -201,16 +184,6 @@ pub async fn contacts_resolve_conflict(state: State<'_, DesktopState>, app: AppH
     blocking(move || s.resolve_conflict(&key, keep)).await?;
     flush_in_background(&state, &app);
     Ok(())
-}
-#[tauri::command]
-pub async fn contacts_promote_other(state: State<'_, DesktopState>, id: String) -> AppResult<ContactView> {
-    let s = state.contacts.clone();
-    blocking(move || s.promote_other(&id)).await
-}
-#[tauri::command]
-pub async fn contacts_flush(state: State<'_, DesktopState>) -> AppResult<Vec<BookOutcome>> {
-    let s = state.contacts.clone();
-    blocking(move || s.flush_queue()).await
 }
 #[tauri::command]
 pub async fn contacts_settings(state: State<'_, DesktopState>) -> AppResult<ContactSettings> {

@@ -3,15 +3,15 @@
   &.toolbar {
     display: flex;
     justify-content: flex-end;
-    margin-bottom: 14px;
+    margin-bottom: 12px;
   }
   &.prose {
     display: grid;
-    gap: 18px;
+    gap: 16px;
     max-width: 70ch;
 
     & h4 {
-      margin: 0 0 6px;
+      margin: 0 0 8px;
       font-size: var(--text-xs);
       font-weight: 600;
       letter-spacing: 0.06em;
@@ -26,9 +26,9 @@
     }
     & ul {
       display: grid;
-      gap: 6px;
+      gap: 8px;
       margin: 0;
-      padding-left: 18px;
+      padding-left: 24px;
       font-size: var(--text-base);
       line-height: 1.5;
       color: var(--color-ink);
@@ -44,7 +44,7 @@
     justify-content: space-between;
     gap: 10px;
     margin: 0 -10px;
-    padding: 7px 10px;
+    padding: 8px 10px;
     font-size: var(--text-base);
     border-radius: var(--radius-md);
   }
@@ -89,11 +89,6 @@
       flex: none;
       margin-top: 1px;
     }
-  }
-  & .notice.danger {
-    color: var(--color-destructive);
-    background: var(--color-destructive-soft);
-    border-color: var(--danger-border);
   }
   & .link {
     padding: 0;

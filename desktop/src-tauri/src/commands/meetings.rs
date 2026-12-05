@@ -19,6 +19,10 @@ pub async fn meeting_start(request: StartMeeting, state: State<'_, DesktopState>
     let s = state.meetings.clone(); blocking(move || s.start(request)).await
 }
 #[tauri::command]
+pub fn meeting_interrupted_capture(state: State<'_, DesktopState>) -> Option<CaptureSnapshot> {
+    state.meetings.interrupted_capture()
+}
+#[tauri::command]
 pub async fn meeting_capture_status(state: State<'_, DesktopState>) -> AppResult<CaptureSnapshot> { let s = state.meetings.clone(); blocking(move || { let mut snapshot = s.capture_status()?; snapshot.chunks.clear(); snapshot.gaps.clear(); snapshot.unverified_chunks.clear(); Ok(snapshot) }).await }
 #[tauri::command]
 pub async fn meeting_pause(state: State<'_, DesktopState>) -> AppResult<CaptureSnapshot> { let s = state.meetings.clone(); blocking(move || s.pause()).await }
@@ -30,8 +34,6 @@ pub async fn meeting_stop(state: State<'_, DesktopState>) -> AppResult<CaptureSn
 pub async fn meeting_recover(id: u64, state: State<'_, DesktopState>) -> AppResult<MeetingDetail> { let s = state.meetings.clone(); blocking(move || s.recover(id)).await }
 #[tauri::command]
 pub async fn meeting_save_notes(id: u64, text: String, expected_revision: u64, state: State<'_, DesktopState>) -> AppResult<MeetingDetail> { let s = state.meetings.clone(); blocking(move || s.save_notes(id, text, expected_revision)).await }
-#[tauri::command]
-pub async fn meeting_add_note(id: u64, text: String, at_ms: Option<u64>, expected_revision: u64, state: State<'_, DesktopState>) -> AppResult<MeetingDetail> { let s = state.meetings.clone(); blocking(move || s.add_note(id, text, at_ms, expected_revision)).await }
 #[tauri::command]
 pub async fn meeting_update(id: u64, title: String, event_id: Option<u64>, included_in_search: bool, expected_revision: u64, state: State<'_, DesktopState>) -> AppResult<MeetingDetail> { let s = state.meetings.clone(); blocking(move || s.update(id, title, event_id, included_in_search, expected_revision)).await }
 #[tauri::command]
@@ -72,33 +74,11 @@ pub async fn meeting_cancel_job(id: u64, job_id: String, state: State<'_, Deskto
 #[tauri::command]
 pub async fn meeting_retry_job(id: u64, job_id: String, state: State<'_, DesktopState>) -> AppResult<MeetingDetail> { let s = state.meetings.clone(); blocking(move || s.retry_job(id, &job_id)).await }
 #[tauri::command]
-pub async fn meeting_correct_segment(id: u64, version_id: String, segment_id: String, text: String, expected_revision: u64, state: State<'_, DesktopState>) -> AppResult<MeetingDetail> { let s = state.meetings.clone(); blocking(move || s.correct_segment(id, &version_id, &segment_id, text, expected_revision)).await }
-#[tauri::command]
 pub async fn meeting_toggle_action(id: u64, action_id: String, done: bool, expected_revision: u64, state: State<'_, DesktopState>) -> AppResult<MeetingDetail> { let s = state.meetings.clone(); blocking(move || s.toggle_action(id, &action_id, done, expected_revision)).await }
 #[tauri::command]
 pub async fn meeting_search(query: String, state: State<'_, DesktopState>) -> AppResult<Vec<MeetingHit>> { let s = state.meetings.clone(); blocking(move || s.search(&query)).await }
 #[tauri::command]
 pub async fn meeting_audio_range(id: u64, start_ms: u64, duration_ms: u64, state: State<'_, DesktopState>) -> AppResult<Vec<u8>> { let s = state.meetings.clone(); blocking(move || s.audio_range(id, start_ms, duration_ms)).await }
-#[tauri::command]
-pub async fn meeting_export(id: u64, format: String, transcript_version: Option<String>, summary_version: Option<String>, sections: Option<Vec<String>>, window: tauri::WebviewWindow, state: State<'_, DesktopState>) -> AppResult<Option<String>> {
-    let s = state.meetings.clone();
-    blocking(move || {
-        let extension = match format.as_str() { "markdown" => "md", "text" => "txt", "json" => "json", _ => return Err(AppError::validation("Formato non supportato.")) };
-        let content = s.export_selected(id, &format, transcript_version.as_deref(), summary_version.as_deref(), sections.as_deref())?;
-        let it = crate::window_shell::italian();
-        let kind = match extension { "md" => "Markdown", "txt" => if it { "Testo" } else { "Text" }, _ => "JSON" };
-        let dialog = rfd::FileDialog::new()
-            .set_parent(&window)
-            .set_title(if it { "Esporta la riunione" } else { "Export the meeting" })
-            .add_filter(kind, &[extension])
-            .set_file_name(format!("meeting-{id}.{extension}"));
-        if let Some(path) = dialog.save_file() {
-            std::fs::write(&path, content)?;
-            return Ok(Some(path.display().to_string()));
-        }
-        Ok(None)
-    }).await
-}
 #[tauri::command]
 pub async fn meeting_models(state: State<'_, DesktopState>) -> AppResult<Vec<SpeechModel>> { let s = state.meetings.clone(); blocking(move || s.models()).await }
 

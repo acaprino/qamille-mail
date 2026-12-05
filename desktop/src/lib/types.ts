@@ -2,6 +2,7 @@ export type Folder =
   | 'Inbox'
   | 'Tasks'
   | 'Snoozed'
+  | 'Waiting'
   | 'Drafts'
   | 'Sent'
   | 'Archive'
@@ -279,6 +280,8 @@ export interface SearchHit {
   email_id: number;
   score: number;
   passage: string;
+  subject?: string;
+  attachment?: { id: number; name: string };
 }
 export interface Answer {
   text: string;

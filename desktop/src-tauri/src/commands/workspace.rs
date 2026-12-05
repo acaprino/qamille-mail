@@ -4,7 +4,7 @@ use qamille::{
         AppError, AppResult,
         workspace::{SettingsUpdate, WorkspaceSnapshot},
     },
-    model::{Event, Meeting, Signature},
+    model::{Event, Signature},
 };
 use tauri::State;
 
@@ -69,20 +69,6 @@ pub async fn delete_event(state: State<'_, DesktopState>, id: u64) -> AppResult<
     }).await
 }
 #[tauri::command]
-pub async fn list_meetings(state: State<'_, DesktopState>) -> AppResult<Vec<Meeting>> {
-    let s = state.meetings.clone();
-    blocking(move || s.list().map(|items| items.into_iter().map(|d| d.meeting).collect())).await
-}
-#[tauri::command]
-pub async fn save_meeting_notes(
-    state: State<'_, DesktopState>,
-    id: u64,
-    notes: String,
-) -> AppResult<()> {
-    let s = state.meetings.clone();
-    blocking(move || { let revision = s.read(id)?.revision; s.save_notes(id, notes, revision).map(|_| ()) }).await
-}
-#[tauri::command]
 pub async fn save_signature(
     state: State<'_, DesktopState>,
     signature: Signature,
@@ -92,11 +78,6 @@ pub async fn save_signature(
     // The text of the signature of a mailbox travels with it.
     state.sync.nudge();
     saved
-}
-#[tauri::command]
-pub async fn delete_signature(state: State<'_, DesktopState>, id: u64) -> AppResult<()> {
-    let s = state.workspace.clone();
-    blocking(move || s.delete_signature(id)).await
 }
 #[tauri::command]
 pub async fn open_link(url: String, window: tauri::Window) -> AppResult<()> {

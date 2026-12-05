@@ -2,6 +2,8 @@
 // linked calendar event), with the "more" menu on the right. A meeting being recorded or
 // processed has no menu (there is nothing to rename or delete yet), and one to recover says so.
 import Icon from '../../ui/Icon';
+import Badge from '../../ui/Badge';
+import { Cluster, Column, Heading, Text } from '../../ui/Layout';
 import { tr } from '../../lib/i18n';
 import type { MeetingDetail } from '../../lib/meetings';
 import { formatDateTime } from '../../lib/regional';
@@ -64,29 +66,31 @@ export default function MeetingHeader({
 
   return (
     <header className="detail-head">
-      <div className="detail-top">
-        <h2 className="detail-title">{title}</h2>
+      <Column gap="xs">
+      <Cluster justify="between" align="start">
+        <Heading level={2}>{title}</Heading>
         {menu && <MeetingMenu detail={detail} title={title} notify={notify} onchange={onchange} ondeleted={ondeleted} />}
-      </div>
-      <div className="detail-meta">
-        <span>
+      </Cluster>
+      <div className="detail-meta"><Cluster gap="md">
+        <Cluster gap="xs" wrap={false}>
           <Icon name="calendar" size={15} />
-          {when}
-        </span>
+          <Text variant="note">{when}</Text>
+        </Cluster>
         {length && (
-          <span>
+          <Cluster gap="xs" wrap={false}>
             <Icon name="clock" size={15} />
-            {length}
-          </span>
+            <Text variant="note">{length}</Text>
+          </Cluster>
         )}
         {guests && (
-          <span>
+          <Cluster gap="xs" wrap={false}>
             <Icon name="contacts" size={15} />
-            {guests}
-          </span>
+            <Text variant="note">{guests}</Text>
+          </Cluster>
         )}
-        {toRecover && <span className="tag">{tr('Da recuperare', 'To recover')}</span>}
-      </div>
+        {toRecover && <Badge tone="warning">{tr('Da recuperare', 'To recover')}</Badge>}
+      </Cluster></div>
+      </Column>
     </header>
   );
 }

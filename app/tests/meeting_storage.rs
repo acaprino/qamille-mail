@@ -15,6 +15,10 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
+        // Tests run in parallel in one process, and the clock of a Windows runner can give the same nanosecond twice:
+        // a counter keeps every folder's name its own.
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -23,7 +27,7 @@ impl Fixture {
             .map(PathBuf::from)
             .unwrap_or_else(std::env::temp_dir);
         let root = base.join(format!(
-            "qamille-meeting-storage-{}-{nonce}",
+            "qamille-meeting-storage-{}-{nonce}-{n}",
             std::process::id()
         ));
         fs::create_dir_all(&root).unwrap();

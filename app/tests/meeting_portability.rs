@@ -10,13 +10,17 @@ struct Workspace(PathBuf);
 
 impl Workspace {
     fn new() -> Self {
+        // Tests run in parallel in one process, and the clock of a Windows runner can give the same nanosecond twice:
+        // a counter keeps every folder's name its own.
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../checks/meeting-portability");
         fs::create_dir_all(&base).unwrap();
         let base = base.canonicalize().unwrap();
         let root = base.join(format!(
-            "qamille-meeting-portability-{}-{stamp}", std::process::id()
+            "qamille-meeting-portability-{}-{stamp}-{n}", std::process::id()
         ));
         fs::create_dir(&root).unwrap();
         Self(root)

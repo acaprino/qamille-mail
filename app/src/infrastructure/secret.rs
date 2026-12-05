@@ -1118,12 +1118,16 @@ mod tests {
 
     impl Workspace {
         fn new() -> Self {
+            // Tests run in parallel in one process, and the clock of a Windows runner can give the same nanosecond twice:
+            // a counter keeps every folder's name its own.
+            static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let stamp = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_nanos();
             let root = std::env::temp_dir().join(format!(
-                "qamille-portable-credentials-{}-{stamp}",
+                "qamille-portable-credentials-{}-{stamp}-{n}",
                 std::process::id()
             ));
             fs::create_dir(&root).unwrap();

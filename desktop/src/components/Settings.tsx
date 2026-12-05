@@ -1,16 +1,21 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import Button from '../ui/Button';
 import Checkbox from '../ui/Checkbox';
-import Field from '../ui/Field';
+import Field, { Disclosure, FieldGroup, FieldRow, FormField, SettingRow } from '../ui/Field';
 import Icon from '../ui/Icon';
-import Select from '../ui/Select';
+import { Column, Dot, Heading, Text } from '../ui/Layout';
+import Select, { SearchableSelect } from '../ui/Select';
 import Switch from '../ui/Switch';
+import { accountHex } from '../lib/account-color';
 import { call, desktop, errorText } from '../lib/api';
 import { needsReconsent, providerItems as serverProviderItems, reconsentText, type LlmStatus } from '../lib/assistant-server';
 import type { Appearance } from '../lib/appearance';
+import type { Look } from '../theme/look';
+import LookSettings from '../ui/LookSettings';
 import { cancelGoogle, connectGoogle } from '../lib/google-sign-in';
 import { languageChoice, setLanguageChoice, tr, type LanguageChoice } from '../lib/i18n';
 import { timeZoneChoices } from '../lib/regional';
+import { useViewSidebar } from '../lib/view-sidebar';
 import { useReactive } from '../lib/store';
 import { tick } from '../lib/tick';
 import type { Settings as WorkspaceSettings, Signature, Workspace } from '../lib/types';
@@ -43,6 +48,10 @@ export type SettingsProps = {
   notify: (message: string, error?: boolean) => void;
   appearance: Appearance;
   appearanceChanged: (value: Appearance) => void;
+  /** The scheme on the page now, and the person's look: every choice of the «Look» section applies at once. */
+  scheme: 'light' | 'dark';
+  look: Look;
+  lookChanged: (look: Look) => void;
   /** Whether the form holds unsaved edits: the component reports it through `onDirtyChange`. */
   dirty?: boolean;
   onDirtyChange?: (value: boolean) => void;
@@ -55,6 +64,7 @@ const emptySignature = (): Signature => ({ id: 0, name: '', body: '', html: fals
 
 const SECTION_NAMES: Record<string, [string, string]> = {
   General: ['Generali', 'General'],
+  Look: ['Colori e densità', 'Colours and density'],
   Accounts: ['Account', 'Accounts'],
   'Local storage': ['Archivio locale', 'Local storage'],
   Assistant: ['Assistente', 'Assistant'],
@@ -65,7 +75,13 @@ const SECTION_NAMES: Record<string, [string, string]> = {
   Meetings: ['Riunioni', 'Meetings'],
   'Agent access': ['Accesso agenti', 'Agent access'],
 };
-const SECTIONS = Object.keys(SECTION_NAMES);
+// The sections as the sidebar shows them while the settings are in sight: four groups, each row with its icon.
+const SECTION_GROUPS: { id: string; label: [string, string]; sections: [string, string][] }[] = [
+  { id: 'general', label: ['Generale', 'General'], sections: [['General', 'settings'], ['Look', 'sun']] },
+  { id: 'mail', label: ['Posta', 'Mail'], sections: [['Accounts', 'mail'], ['Signatures', 'edit'], ['Local storage', 'archive'], ['Search', 'search']] },
+  { id: 'ai', label: ['Intelligenza', 'Intelligence'], sections: [['Assistant', 'spark'], ['Compute', 'play'], ['Agent access', 'link']] },
+  { id: 'modules', label: ['Moduli', 'Modules'], sections: [['Contacts', 'contacts'], ['Meetings', 'mic']] },
+];
 const sectionName = (key: string) => tr(SECTION_NAMES[key][0], SECTION_NAMES[key][1]);
 // Select reads '' as "nothing chosen", so the automatic choice of the time zone and the regional format has a value of its own.
 const AUTO = 'auto';
@@ -88,6 +104,9 @@ export default function Settings({
   notify,
   appearance,
   appearanceChanged,
+  scheme,
+  look,
+  lookChanged,
   onDirtyChange,
   ref,
 }: SettingsProps) {
@@ -110,7 +129,6 @@ export default function Settings({
     name: '',
     password: '',
     signature: emptySignature(),
-    zoneSearch: '',
   }));
   const { settings, signature } = form;
   const googleCancelled = useRef(false);
@@ -161,14 +179,9 @@ export default function Settings({
       live = false;
     };
   }, []);
-  const shownZones = zones.filter(
-    (zone) =>
-      zone.value === settings.time_zone ||
-      zone.label.toLowerCase().includes(form.zoneSearch.toLowerCase()),
-  );
   const zoneItems = [
     { value: AUTO, label: tr('Automatico · fuso del sistema', 'Automatic · system time zone') },
-    ...shownZones.map((zone) => ({
+    ...zones.map((zone) => ({
       value: zone.value,
       label: `${zone.label} · ${zoneOffset(zone.value)}`,
     })),
@@ -267,13 +280,14 @@ export default function Settings({
   }
   async function configureGoogle() {
     form.googleGuide = false;
-    form.section = 'Accounts';
+    showSection('Accounts');
     form.developerSettings = true;
     await tick();
     googleClientInput.current?.focus();
   }
   function showSection(name: string) {
-    if (name in SECTION_NAMES) form.section = name;
+    if (!Object.hasOwn(SECTION_NAMES, name)) return;
+    form.section = name;
   }
   function discard() {
     form.settings = copy(props.current.workspace.settings);
@@ -303,17 +317,30 @@ export default function Settings({
   useImperativeHandle(ref, () => ({ showSection, discard, save }));
 
   const section = form.section;
+  // The sections are the sidebar's rows while the settings are in sight (lib/view-sidebar.ts).
+  useViewSidebar(
+    SECTION_GROUPS.map((group) => ({
+      id: group.id,
+      label: tr(group.label[0], group.label[1]),
+      className: 'settings-nav',
+      entries: group.sections.map(([name, icon]) => ({
+        id: name,
+        label: sectionName(name),
+        icon,
+        active: section === name,
+        onSelect: () => showSection(name),
+      })),
+    })),
+  );
   const hasGmail = workspace.accounts.some((account) => account.kind === 'Gmail');
   return (
     <>
       <section className="settings-page">
         <div className="page-heading">
           <div>
-            <span className="page-kicker">{tr('Il tuo spazio di lavoro', 'Your workspace')}</span>
-            <h1>{tr('Impostazioni', 'Settings')}</h1>
-            <p>{tr('Rendi Qamille davvero tuo.', 'Make Qamille feel like yours.')}</p>
+            <Heading level={1} size="page">{tr('Impostazioni', 'Settings')}</Heading>
           </div>
-          {section !== 'Local storage' && section !== 'Contacts' && (
+          {section !== 'Local storage' && section !== 'Contacts' && section !== 'Look' && (
             <div className="settings-actions">
               {unsaved && (
                 <>
@@ -336,60 +363,33 @@ export default function Settings({
           )}
         </div>
         <div className="settings-layout">
-          <nav
-            className="settings-nav"
-            aria-label={tr('Sezioni delle impostazioni', 'Settings sections')}
-          >
-            {SECTIONS.map((label) => (
-              <button
-                key={label}
-                className={section === label ? 'active' : undefined}
-                aria-current={section === label ? 'page' : undefined}
-                onClick={() => (form.section = label)}
-              >
-                {sectionName(label)}
-              </button>
-            ))}
-          </nav>
           <div className="settings-content">
             {section === 'General' ? (
               <>
-                <h2>{tr('Uno spazio tutto tuo', 'A workspace of your own')}</h2>
-                <p className="muted">
-                  {tr(
-                    'Il tuo nome compare nei messaggi in uscita.',
-                    'Your name appears on outgoing messages.',
-                  )}
-                </p>
-                <Field>
-                  {tr('Il tuo nome', 'Your name')}
+                <Heading level={2}>{sectionName('General')}</Heading>
+                <FieldGroup label={tr('Identità e lingua', 'Identity and language')} variant="quiet">
+                <FieldRow
+                  label={tr('Il tuo nome', 'Your name')}
+                  help={tr('Compare nei messaggi in uscita.', 'Appears on outgoing messages.')}
+                  layout="stack"
+                >
                   <Input
                     value={settings.user_name}
                     onChange={(e) => (form.settings.user_name = e.currentTarget.value)}
                   />
-                </Field>
-                <Field>
-                  {tr('Cerca una località per il fuso orario', 'Find a city for the time zone')}
-                  <Input
-                    value={form.zoneSearch}
-                    onChange={(e) => (form.zoneSearch = e.currentTarget.value)}
-                    placeholder={tr('Roma, Londra, Havana…', 'Rome, London, Havana…')}
-                    type="search"
-                  />
-                </Field>
-                <Select
-                  className="settings-select"
+                </FieldRow>
+                <FieldRow
                   label={tr('Fuso orario', 'Time zone')}
-                  value={settings.time_zone || AUTO}
-                  items={zoneItems}
-                  onChange={(value) => (form.settings.time_zone = value === AUTO ? '' : value)}
-                />
-                <p className="field-help">
-                  {tr(
-                    'Date, ricerca e calendario usano questo fuso. La località viene cercata sul computer.',
-                    'Dates, search and calendar use this time zone. City lookup stays on this computer.',
-                  )}
-                </p>
+                  help={tr('Date, ricerca e calendario usano questo fuso. La località viene cercata sul computer.', 'Dates, search and calendar use this time zone. City lookup stays on this computer.')}
+                  layout="stack"
+                >
+                  <SearchableSelect
+                    value={settings.time_zone || AUTO}
+                    options={zoneItems}
+                    searchLabel={tr('Cerca una città o un fuso', 'Search for a city or time zone')}
+                    onValueChange={(value) => (form.settings.time_zone = value === AUTO ? '' : value)}
+                  />
+                </FieldRow>
                 <Select
                   className="settings-select"
                   label={tr('Lingua', 'Language')}
@@ -410,6 +410,8 @@ export default function Settings({
                   items={localeItems}
                   onChange={(value) => (form.settings.locale = value === AUTO ? '' : value)}
                 />
+                </FieldGroup>
+                <FieldGroup label={tr('Posta e interfaccia', 'Mail and interface')} variant="quiet">
                 <Select
                   className="settings-select"
                   label={tr('Tempo per annullare', 'Undo time')}
@@ -436,35 +438,37 @@ export default function Settings({
                     'Automatic follows the system theme and immediately updates HTML email content too.',
                   )}
                 </p>
-                <div className="setting-row">
-                  <Switch
+                <SettingRow
+                  label={tr('Organizza la posta in arrivo', 'Organize incoming mail')}
+                  description={tr('Smista i messaggi nelle categorie della Smart Inbox.', 'Sort messages into Smart Inbox categories.')}
+                  control={<Switch
+                    aria-label={tr('Organizza la posta in arrivo', 'Organize incoming mail')}
                     checked={settings.auto_classify}
                     onChange={(on) => (form.settings.auto_classify = on)}
-                  >
-                    <strong>{tr('Organizza la posta in arrivo', 'Organize incoming mail')}</strong>
-                  </Switch>
-                  <p>
-                    {tr(
-                      'Smista i messaggi nelle categorie della Smart Inbox.',
-                      'Sort messages into Smart Inbox categories.',
-                    )}
-                  </p>
-                </div>
-                <div className="setting-row">
-                  <Switch
+                  />}
+                />
+                <SettingRow
+                  label={tr('Suggerisci etichette', 'Suggest labels')}
+                  description={tr('Etichetta i messaggi in base al contenuto.', 'Label messages based on their content.')}
+                  control={<Switch
+                    aria-label={tr('Suggerisci etichette', 'Suggest labels')}
                     checked={settings.auto_tag}
                     onChange={(on) => (form.settings.auto_tag = on)}
-                  >
-                    <strong>{tr('Suggerisci etichette', 'Suggest labels')}</strong>
-                  </Switch>
-                  <p>
-                    {tr(
-                      'Etichetta i messaggi in base al contenuto.',
-                      'Label messages based on their content.',
-                    )}
-                  </p>
-                </div>
+                  />}
+                />
+                </FieldGroup>
                 {desktop && <DesktopSettings />}
+              </>
+            ) : section === 'Look' ? (
+              <>
+                <h2>{tr('Il colore e la densità di Qamille', 'Qamille’s colour and density')}</h2>
+                <p className="muted">
+                  {tr(
+                    'Ogni scelta si applica subito, su questo computer. Chiaro, scuro o automatico si sceglie in Generali, alla voce Aspetto.',
+                    'Every choice applies right away, on this computer. Light, dark or automatic is chosen in General, under Appearance.',
+                  )}
+                </p>
+                <LookSettings look={look} scheme={scheme} onChange={lookChanged} />
               </>
             ) : section === 'Accounts' ? (
               <>
@@ -477,10 +481,7 @@ export default function Settings({
                 </p>
                 {workspace.accounts.map((account) => (
                   <div key={account.id} className="connected-account">
-                    <span
-                      className="account-color"
-                      style={{ background: `rgb(${account.color.join(',')})` }}
-                    />
+                    <Dot color={accountHex(account.color)} />
                     <div>
                       <strong>{account.name}</strong>
                       <p>{account.email}</p>
@@ -530,21 +531,20 @@ export default function Settings({
                     {tr("Come attivare l'accesso Google", 'How to set up Google sign-in')}
                   </Button>
                 </div>
-                <details
+                {!professional && <Disclosure
                   className="settings-details"
-                  hidden={professional}
+                  label={tr('Opzioni sviluppatore', 'Developer settings')}
                   open={form.developerSettings}
-                  onToggle={(e) => (form.developerSettings = e.currentTarget.open)}
+                  onOpenChange={(open) => (form.developerSettings = open)}
                 >
-                  <summary>{tr('Opzioni sviluppatore', 'Developer settings')}</summary>
+                  <Column gap="md">
                   <p className="field-help">
                     {tr(
                       'Per usare un tuo progetto Google, inserisci ID e secret seguendo la guida. Puoi lasciarli vuoti solo se questa versione include già una configurazione Google.',
                       'To use your own Google project, enter its ID and secret following the guide. Leave them blank only if this version already includes a Google configuration.',
                     )}
                   </p>
-                  <Field>
-                    {tr('ID client desktop di Google', 'Google desktop client ID')}
+                  <FormField label={tr('ID client desktop di Google', 'Google desktop client ID')}>
                     <Input
                       ref={googleClientInput}
                       value={settings.google_client_id}
@@ -552,9 +552,8 @@ export default function Settings({
                       placeholder={tr('Il tuo ID client OAuth', 'Your OAuth client ID')}
                       disabled={form.googlePending}
                     />
-                  </Field>
-                  <Field>
-                    {tr('Client secret di Google', 'Google client secret')}
+                  </FormField>
+                  <FormField label={tr('Client secret di Google', 'Google client secret')}>
                     <Input
                       type="password"
                       value={form.googleSecret}
@@ -570,7 +569,7 @@ export default function Settings({
                       autoComplete="off"
                       disabled={form.googlePending}
                     />
-                  </Field>
+                  </FormField>
                   <Button
                     variant="secondary"
                     disabled={form.busy || form.googlePending}
@@ -584,11 +583,10 @@ export default function Settings({
                       'After saving, select Sign in with Google.',
                     )}
                   </p>
-                </details>
-                <details className="settings-details">
-                  <summary>
-                    {tr('Usa una password per le app di Google', 'Use a Google app password')}
-                  </summary>
+                  </Column>
+                </Disclosure>}
+                <Disclosure className="settings-details" label={tr('Usa una password per le app di Google', 'Use a Google app password')}>
+                  <Column gap="md">
                   <Field>
                     {tr("Nome dell'account", 'Account name')}
                     <Input
@@ -632,7 +630,8 @@ export default function Settings({
                   >
                     {tr('Collega account', 'Connect account')}
                   </Button>
-                </details>
+                  </Column>
+                </Disclosure>
                 <VaultSettings notify={notify} changed={changed} />
               </>
             ) : section === 'Local storage' ? (
@@ -811,28 +810,36 @@ export default function Settings({
               />
             ) : (
               <>
-                <h2>{tr('Accesso agenti', 'Agent access')}</h2>
-                <p className="muted">
-                  {tr(
-                    'Decidi cosa possono fare gli assistenti esterni tramite la connessione MCP.',
-                    'Control what external assistants can do through the MCP connection.',
-                  )}
-                </p>
-                <Select
-                  className="settings-select"
-                  label={tr('Livello di accesso', 'Access level')}
-                  value={settings.mcp_access}
-                  onChange={(value) =>
-                    (form.settings.mcp_access = value as WorkspaceSettings['mcp_access'])
-                  }
-                  items={accessItems}
-                />
-                <p className="field-help">
-                  {tr("Avvia l'eseguibile desktop con", 'Start the desktop executable with')}{' '}
-                  <code>--mcp</code>{' '}
-                  {tr('per collegare un assistente.', 'to connect an assistant.')}
-                </p>
-                <McpSettings workspace={workspace} notify={notify} />
+                <Heading level={2}>{sectionName('Agent access')}</Heading>
+                <Column gap="xl">
+                  <Text as="p" variant="muted">
+                    {tr(
+                      'Decidi cosa possono fare gli assistenti esterni tramite la connessione MCP.',
+                      'Control what external assistants can do through the MCP connection.',
+                    )}
+                  </Text>
+                  <FieldGroup variant="quiet">
+                    <FieldRow
+                      label={tr('Livello di accesso', 'Access level')}
+                      help={
+                        <>
+                          {tr("Avvia l'eseguibile desktop con", 'Start the desktop executable with')}{' '}
+                          <Text mono>--mcp</Text>{' '}
+                          {tr('per collegare un assistente.', 'to connect an assistant.')}
+                        </>
+                      }
+                    >
+                      <Select
+                        value={settings.mcp_access}
+                        onChange={(value) =>
+                          (form.settings.mcp_access = value as WorkspaceSettings['mcp_access'])
+                        }
+                        items={accessItems}
+                      />
+                    </FieldRow>
+                  </FieldGroup>
+                  <McpSettings workspace={workspace} notify={notify} />
+                </Column>
               </>
             )}
           </div>

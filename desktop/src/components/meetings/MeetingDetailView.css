@@ -8,24 +8,7 @@
   background: var(--color-raised);
 
   & .audio-note {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin: 12px 28px 0;
-    padding: 8px 12px;
-    font-size: var(--text-sm);
-    color: var(--color-ink);
-    background: var(--summary-bg);
-    border: 1px solid var(--summary-border);
-    border-radius: var(--radius-lg);
-
-    & span {
-      flex: 1;
-      min-width: 0;
-    }
-    & svg {
-      flex: none;
-    }
+    margin: var(--pad-sm) 28px 0;
   }
   & .detail-tabs {
     margin-top: 10px;
@@ -35,7 +18,7 @@
   & .detail-body {
     flex: 1;
     min-height: 0;
-    padding: 20px 28px 28px;
+    padding: 24px 28px 28px;
     overflow-y: auto;
   }
 }

@@ -111,13 +111,13 @@ try {
   defect('D3', !!group, 'the opened replies are exposed as a named group or list (ThreadReplies.tsx is a plain div)');
 
   // ---- the reading pane controls ----
-  for (const name of ['Reply', 'Forward', 'Archive message', 'Snooze until tomorrow', 'Done']) {
+  for (const name of ['Reply', 'Forward', 'Archive message', 'More message actions', 'Done']) {
     const found = all.find((e) => e.type === 'Button' && e.name.startsWith(name));
     assert.ok(found, `the reading pane has a "${name}" button`);
   }
   const heading = all.find((e) => e.type === 'Text' && /heading|intestazione/i.test(e.localized) && e.name === 'Launch plan: who owns what?');
   assert.ok(heading, 'the message title is a heading');
-  console.log('PASS The reading pane: Reply, Forward, Archive, Snooze and Done are named buttons; the title is a heading');
+  console.log('PASS The reading pane: Reply, Forward, Archive, More actions and Done are named buttons; the title is a heading');
 
   // ---- every control a keyboard user can reach has a name ----
   const unnamed = all.filter((e) => e.focusable && /^(Button|CheckBox|RadioButton|Hyperlink|ComboBox|Edit|TabItem|MenuItem)$/.test(e.type) && !e.name.trim());

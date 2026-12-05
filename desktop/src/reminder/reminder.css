@@ -1,8 +1,7 @@
 @import url('../theme/qamille-tokens.css');
 /* The window is its own page and does not load base.css: it takes the tokens, Sigrid's typeface and the font and
    control size that Sigrid's theme would give it. */
-@import url('../theme/compatto.css');
-@import url('../../vendor/sigrid/src/styles/fonts.css');
+@import url('../theme/tailwind.css');
 :root {
   --font-sans: 'IBM Plex Sans', 'Inter', system-ui, sans-serif;
   --control-md: var(--density-control-md);
@@ -28,17 +27,4 @@ body {
   -webkit-font-smoothing: antialiased;
   user-select: none;
   cursor: default;
-}
-button {
-  font: inherit;
-  border: 0;
-  cursor: default;
-}
-button:disabled {
-  cursor: default;
-  opacity: 0.5;
-}
-button:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 3px;
 }

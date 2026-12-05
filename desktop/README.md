@@ -120,7 +120,7 @@ Two builds of the same app (`app/src/edition.rs`):
 - **Self-hosted**: `build-release.bat` → `release\`, installed into `D:\Software\Qamille`; the server address is written by hand.
 - **Professional**: `set QAMILLE_SERVER=https://…` then `build-release.bat` → `release\`, installed into `D:\Software\Qamille-Professional`, plus the per-user NSIS installer in `release\installer\` (`src-tauri/tauri.professional.conf.json`). `QAMILLE_PRESET_SERVER` is validated by `app/build.rs`: an invalid value fails the build. The first start shows «Sign in to Qamille» with «Continue without an account», which opens the app as a mail client.
 
-Preview scenarios: set `window.__previewServer = { edition: 'professional' | 'self-hosted', probe: 'found' | 'unreachable' | 'not_qamille' | 'incompatible', login: 'ok' | 'wrong' | 'temporary' | 'limit', offline: true, unlinked: true, mismatch: true }` before the app loads (`unlinked`: the server answers `401` after the sign-in until «Sign in again»; `mismatch`: it serves another model than the index until «Reindex», compute wave 3). Tests: `node --test tests/server-connect-logic.mjs`, and against the preview `tests/server-connect.mjs`, `tests/compute-settings.mjs`, `tests/compute-remote.mjs`, `tests/onboarding-professional.mjs`.
+Preview scenarios: set `window.__previewServer = { edition: 'professional' | 'self-hosted', probe: 'found' | 'unreachable' | 'not_qamille' | 'incompatible', login: 'ok' | 'wrong' | 'temporary' | 'limit', offline: true, unlinked: true, mismatch: true }` before the app loads (`unlinked`: the server answers `401` after the sign-in until «Sign in again»; `mismatch`: it serves another model than the index until «Reindex», compute wave 3). Tests: `node --test tests/server-connect-logic.mjs`, and against the preview `tests/server-connect.mjs`, `tests/compute-settings.mjs`, `tests/onboarding-professional.mjs`.
 
 ## Run
 
@@ -160,7 +160,8 @@ windows have separate single-instance identities, so opening the normal app does
 not focus an already-open preview. Existing saved workspaces are preserved,
 including demo data saved by older versions; rebuilding does not reset local data.
 After a Release build, `npm run test:startup:native` checks empty startup, restart,
-account settings and the separate demo window with disposable workspaces. Close
+account settings and the separate demo window with disposable workspaces. The
+release runs it on the program it publishes (`.github/release.json`). Close
 existing Qamille windows before running it.
 
 Development:

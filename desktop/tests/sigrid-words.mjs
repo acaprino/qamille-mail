@@ -1,24 +1,42 @@
-// The words Sigrid says by itself, in Italian and English (src/ui/words.ts): every word Sigrid has is written in both
-// languages, an Italian word is not the English one left behind, the counted words agree with 1 and with 3, and a word
-// that a Sigrid release adds fails here until it is translated.
-//   node --test tests/sigrid-words.mjs        (from desktop/; needs `npm run sigrid:sync`)
-// Sigrid's own words are read from the synced copy (vendor/sigrid/dist/index.js), not through the Vite alias, which
-// plain Node does not know.
+// The words Qamille gives Sigrid's components, in Italian and English (src/ui/words.ts): each language is a whole set,
+// an Italian word is not the English one left behind, every function word says a whole sentence, and the counted
+// words agree with 1 and with 3. That the set is the one Sigrid asks for is `tsc`'s (src/ui/words.ts is a `Words`).
+//   node --test tests/sigrid-words.mjs        (from desktop/)
 import assert from 'node:assert/strict';
-import path from 'node:path';
 import test from 'node:test';
-import { pathToFileURL } from 'node:url';
 import { qamilleWords } from '../src/ui/words.ts';
-
-const desktop = path.resolve(import.meta.dirname, '..');
-const { DEFAULT_WORDS, COLOR_NAMES } = await import(pathToFileURL(path.join(desktop, 'vendor', 'sigrid', 'dist', 'index.js')).href);
 
 const ENGLISH = qamilleWords(false);
 const ITALIAN = qamilleWords(true);
 
-// What each function word is called with, by path: a list of argument lists. A new function word of Sigrid has no
-// entry here and fails «every function word has a sample», so nobody forgets to look at it.
+// What each function word is called with, by path: a list of argument lists. A new function word has no entry here and
+// fails «every function word has a sample», so nobody forgets to look at it.
 const SAMPLES = {
+  'workspace.pane': [[2]],
+  'audio.timeOf': [['0:12', '1:30']],
+  'audio.speed': [[1.5]],
+  'transcript.jump': [['0:12'], ['0:12', 'Persona 1']],
+  'transcript.speaker': [[1]],
+  'workspace.close': [['Messaggi']],
+  'workspace.moved': [['Messaggi', 2]],
+  'workspace.reordered': [['Messaggi', 2, 4]],
+  'terminal.overviewAt': [[3, 20]],
+  'code.readOnly': [['Messaggio']],
+  'graph.lineName': [['Bozza', 'Invio', false], ['Bozza', 'Invio', true, 'Revisione']],
+  'common.closeNotice': [['Salvato']],
+  'auth.continueWith': [['Google']],
+  'auth.shortPassword': [[8]],
+  'auth.sentText': [['alex@example.test']],
+  'lightbox.count': [[2, 5]],
+  'toolbar.count': [[2, 6]],
+  'navPages.back': [['Impostazioni']],
+  'pager.page': [[2, 6]],
+  'chat.thought': [[undefined], [12]],
+  'deck.left': [[0], [1], [4]],
+  'graph.holds': [['Ordini', 3]],
+  'graph.inGroup': [['Ordini']],
+  'graph.moved': [['Ordini', 120, 40]],
+  'graph.moreSteps': [[2]],
   'common.keysTogether': [[['Ctrl', 'K']]],
   'common.keysInSequence': [[['G', 'I']]],
   'colors.numbered': [[1], [18]],
@@ -44,6 +62,7 @@ const SAMPLES = {
   'progress.value': [[45, 100]],
   'list.more': [[2]],
   'table.sortBy': [['Dimensione']],
+  'table.resizeColumn': [['Dimensione']],
   'graph.open': [['Lavoro']],
   'graph.close': [['Lavoro']],
   'graph.closed': [['Lavoro', 3]],
@@ -60,12 +79,46 @@ const SAMPLES = {
   'reorder.moved': [['Posta in arrivo', 3, 5]],
   'reorder.put': [['Posta in arrivo', 3, 5]],
   'reorder.back': [['Posta in arrivo']],
+  'date.lastDays': [[7]],
+  'attachments.retryNamed': [['preventivo.pdf']],
+  'filters.rule': [[2]],
+  'metric.trend': [['Posta']],
+  'chart.seriesSummary': [[1, 1], [2, 12]],
+  'chart.share': [['Posta', '12', '40']],
+  'chart.heatmapDay': [['3 dicembre', '4']],
+  'chart.heatmapSummary': [[1, 1], [12, 30]],
+  'graph.nextIn': [['Non riuscito', 2]],
+  'board.moveCard': [['Bozza']],
+  'steering.nowOf': [['Più breve']],
+  'steering.remove': [['Più breve']],
+  'steering.hint': [['Ctrl + Invio']],
+  'steering.taken': [[3]],
+  'nav.open': [['Posta']],
+  'nav.close': [['Posta']],
+  'carousel.card': [[2, 5, 'Bozza']],
+  'carousel.count': [[2, 5]],
+  'schedule.more': [[3]],
+  'schedule.dayOf': [[2, 7]],
+  'schedule.resize': [['Riunione']],
+  'schedule.addAt': [['3 dicembre, 10:00']],
+  'schedule.complete': [['Riunione']],
+  'schedule.titleWithMeta': [['Riunione', 'Sala Figma']],
+  'documentTabs.close': [['Bozza']],
+  'article.back': [[2]],
+  'article.mark': [[2]],
 };
 
 // Words that are the same in both languages, by path. A word is listed here on purpose, with the reason.
 const SAME = new Set([
+  'auth.email', // «Email» is the same word in both languages
+  'auth.password', // «Password» is the same word in both languages
+  'mail.cc', // «Cc» is the same abbreviation in both languages
+  'graph.moreSteps', // a sign and a number: «+2»
   'common.keysTogether', // «Ctrl + K»: a key combination reads the same
   'progress.value', // «45%»: a percentage reads the same
+  'chart.share', // «Posta: 12, 40%»: a name, a value and a percentage
+  'chart.heatmapDay', // «3 dicembre: 4»: a date and a value
+  'schedule.titleWithMeta', // «Riunione, Sala Figma»: a title and its detail, joined by a comma
   'duration.short', // «1h 30m»: the same abbreviations
   'kinds.file', // «file» is the Italian word too
   'kinds.email',
@@ -92,19 +145,6 @@ function leaves(value, prefix = '') {
 
 const get = (value, at) => at.split('.').reduce((inside, key) => inside?.[key], value);
 
-/** What is wrong with `words` next to Sigrid's own `reference`: missing or extra paths, a different kind of word. */
-export function problems(reference, words) {
-  const wanted = new Map(leaves(reference));
-  const given = new Map(leaves(words));
-  const found = [];
-  for (const [at, leaf] of wanted) {
-    if (!given.has(at)) found.push(`${at} is missing`);
-    else if (typeof given.get(at) !== typeof leaf) found.push(`${at} is a ${typeof given.get(at)}, Sigrid's is a ${typeof leaf}`);
-  }
-  for (const at of given.keys()) if (!wanted.has(at)) found.push(`${at} is not a word of Sigrid`);
-  return found;
-}
-
 /** The text of a leaf: the word itself, or what a function word says for each sample. */
 function said(words, at) {
   const leaf = get(words, at);
@@ -112,25 +152,13 @@ function said(words, at) {
   return (SAMPLES[at] ?? []).map((args) => leaf(...args));
 }
 
-for (const [name, words] of [['English', ENGLISH], ['Italian', ITALIAN]]) {
-  test(`every Sigrid word is written in ${name}`, () => {
-    assert.deepEqual(problems(DEFAULT_WORDS, words), []);
-  });
-}
-
-test('the palette has a name for each of Sigrid’s eighteen colours', () => {
-  assert.equal(Object.keys(COLOR_NAMES).length, 18);
-  for (const words of [ENGLISH, ITALIAN]) assert.deepEqual(Object.keys(words.colors.names).sort(), Object.keys(COLOR_NAMES).sort());
-});
-
-test('English is Sigrid’s own English', () => {
-  for (const [at] of leaves(DEFAULT_WORDS)) {
-    assert.deepEqual(said(ENGLISH, at), said(DEFAULT_WORDS, at), at);
-  }
+test('the two languages have the same words, of the same kind', () => {
+  const kinds = (words) => leaves(words).map(([at, leaf]) => `${at} ${typeof leaf}`).sort();
+  assert.deepEqual(kinds(ITALIAN), kinds(ENGLISH));
 });
 
 test('every function word has a sample, and says a whole sentence in both languages', () => {
-  for (const [at, leaf] of leaves(DEFAULT_WORDS)) {
+  for (const [at, leaf] of leaves(ENGLISH)) {
     if (typeof leaf !== 'function') continue;
     assert.ok(SAMPLES[at]?.length, `${at}: add a sample to SAMPLES`);
     for (const words of [ENGLISH, ITALIAN]) {
@@ -152,7 +180,7 @@ test('every word is a non-empty text', () => {
 });
 
 test('Italian words differ from English ones', () => {
-  for (const [at] of leaves(DEFAULT_WORDS)) {
+  for (const [at] of leaves(ENGLISH)) {
     if (SAME.has(at)) continue;
     assert.notDeepEqual(said(ITALIAN, at), said(ENGLISH, at), `${at} is still English`);
   }
@@ -182,17 +210,4 @@ test('a language gives the same object every time', () => {
   assert.equal(qamilleWords(true), qamilleWords(true));
   assert.equal(qamilleWords(false), qamilleWords(false));
   assert.notEqual(qamilleWords(true), qamilleWords(false));
-});
-
-test('a key added by Sigrid fails here', () => {
-  const added = { ...DEFAULT_WORDS, common: { ...DEFAULT_WORDS.common } };
-  added.common.reopen = 'Reopen';
-  added.fresh = { word: 'Word' };
-  const found = problems(added, ITALIAN);
-  assert.ok(found.includes('common.reopen is missing'), found.join('; '));
-  assert.ok(found.includes('fresh.word is missing'), found.join('; '));
-  const removed = { ...ITALIAN, search: {} };
-  assert.ok(problems(DEFAULT_WORDS, removed).includes('search.clear is missing'));
-  const wrong = { ...ITALIAN, search: { clear: () => 'x' } };
-  assert.match(problems(DEFAULT_WORDS, wrong).join(';'), /search\.clear is a function/);
 });

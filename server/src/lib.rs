@@ -230,6 +230,12 @@ impl Server {
         self
     }
 
+    /// Chi verifica e cambia le password al posto dell'hash locale; senza, decide il core.
+    pub fn with_password_authority(self, authority: Arc<dyn ext::PasswordAuthority>) -> Self {
+        self.state.accounts.set_password_authority(authority);
+        self
+    }
+
     /// Chi può fermare la cancellazione di un utente (da lui stesso o dall'amministratore).
     pub fn with_deletion_guard(self, guard: ext::DeletionGuard) -> Self {
         self.state.accounts.set_deletion_guard(guard);

@@ -100,7 +100,7 @@ try {
   await expect(pdf.getByRole('button', { name: 'Close attachment preview' })).toHaveCount(0);
   const open = (await page.evaluate(() => window.panelCalls)).find((call) => call.command === 'attachment_preview_source');
   assert.deepEqual(open.args, { emailId: 42, attachmentId: 5, path: [0] });
-  const focusInPanel = () => page.evaluate(() => !!document.activeElement?.closest('.attachment-panel'));
+  const focusInPanel = () => page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]'));
   await expect.poll(focusInPanel).toBe(true);
   console.log('PASS a document inside the attached email opens in the same panel, focus stays in it');
 
@@ -131,7 +131,9 @@ try {
   assert.deepEqual(nested.at(-1).args, { emailId: 42, attachmentId: 5, path: [1] });
   console.log('PASS an email nested inside the attached email opens one level deeper');
 
-  // Focus lost to the page itself must not keep the panel from closing.
+  // Focus lost to the page itself must not keep the panel from closing. The panel moves the focus into the message
+  // it just opened (on a frame of its own): wait for that, so the blur below is not undone by it.
+  await expect.poll(focusInPanel).toBe(true);
   await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
   assert.equal(await focusInPanel(), false);
   await page.keyboard.press('Escape');

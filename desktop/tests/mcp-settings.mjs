@@ -37,10 +37,13 @@ await page.route('**/__mcp-settings-test*', route => route.fulfill({
   body: '<!doctype html><html><head><link rel="stylesheet" href="/src/styles.css"></head><body><main id="fixture"></main><script type="module">const { mount } = await import("/tests/support/react-mount.js"); const { default: Component } = await import("/src/components/McpSettings.tsx"); mount(Component, { target: document.querySelector("#fixture"), props: { workspace: {settings:{mcp_access:"Send"},accounts:[{id:1,email:"synthetic@example.test"}]}, notify: (message,error)=>window.settingsNotices.push({message,error}) } });</script></body></html>',
 }));
 
-// The Ark Select and Switch hide their native input: read the state by role, click the visible track.
+// The Ark Select and Switch hide their native input: read the state by role, click the visible track of the row Sigrid's
+// FieldRow lays out with the name.
 const permission = () => page.getByRole('combobox', { name: 'Profile permission', exact: true });
 const option = name => page.getByRole('switch', { name, exact: true });
-const flip = name => page.locator('[data-scope="switch"][data-part="root"]', { hasText: name }).locator('[data-part="control"]').click();
+const flip = name => page.locator('[data-slot="field-row"]', { has: page.getByText(name, { exact: true }) }).locator('[data-scope="switch"][data-part="control"]').click();
+// An assistant's row in the list of the installers, and the label of its state.
+const assistant = name => page.getByRole('listitem').filter({ has: page.getByText(name, { exact: true }) });
 const save = () => page.getByRole('button', { name: 'Save assistant permissions', exact: true });
 const savedProfile = name => page.evaluate(profileName => window.settingsCalls.filter(call => call.command === 'save_mcp_configuration').at(-1)?.args.config.profiles[profileName], name);
 try {
@@ -62,7 +65,7 @@ try {
   assert.deepEqual(await savedProfile('limited'), { access: 'ReadOnly', account_ids: [], calendar_ids: [], ai_execute: true, permanent_delete: false });
   console.log('PASS switching from Send/all to a limited profile cannot retain the previous grants');
 
-  const allowedCalendars = page.getByRole('textbox', { name: 'Allowed calendars (one per line; empty = none)', exact: true });
+  const allowedCalendars = page.getByRole('textbox', { name: 'Allowed calendars', exact: true });
   await allowedCalendars.fill('local\nprimary');
   await save().click();
   assert.deepEqual((await savedProfile('limited')).calendar_ids, ['local', 'primary']);
@@ -77,8 +80,8 @@ try {
   assert.deepEqual((await savedProfile('limited')).calendar_ids, []);
   console.log('PASS calendar scopes distinguish selected calendars, all calendars, and no calendars');
 
-  await expect(page.getByRole('region', { name: 'Codex', exact: true }).locator('.installer-status')).toHaveText('Configured');
-  await expect(page.getByRole('region', { name: 'ChatGPT Work', exact: true }).locator('.installer-status')).toHaveText('Ready to import');
+  await expect(assistant('Codex').locator('[data-slot="badge"]')).toHaveText('Configured');
+  await expect(assistant('ChatGPT Work').locator('[data-slot="badge"]')).toHaveText('Ready to import');
   console.log('PASS direct installation and packages awaiting import have distinct status labels');
 
   await page.goto(`${base}/__mcp-settings-test?case=failure`);

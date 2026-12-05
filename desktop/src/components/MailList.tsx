@@ -1,14 +1,17 @@
-import { Item, Presence, useIsPresent } from '../ui/motion';
-import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import Button from '../ui/Button';
 import Checkbox from '../ui/Checkbox';
 import Count from '../ui/Count';
+import Empty from '../ui/Empty';
 import Icon from '../ui/Icon';
+import { Column, Dot, Heading, Loading, Skeleton, ToggleGroup, ToggleGroupItem } from '../ui/Layout';
 import Tabs from '../ui/Tabs';
+import { ItemGroup, ItemList, ItemRow, type ItemFact } from '../ui/ItemList';
 import ThreadReplies from './ThreadReplies';
 import { call, fullDate, shortDate } from '../lib/api';
 import { markedParts } from '../lib/search';
-import { startMailDrag } from '../lib/mail-drag';
+import { presetWhen } from '../lib/schedule';
+import { MAIL_DRAG_TYPE } from '../lib/mail-drag';
 import {
   conversationOf,
   groupState,
@@ -29,6 +32,7 @@ export type MailListProps = {
   page: MailPage;
   view: Folder;
   selected: number | null;
+  listCursor?: number | null;
   sectionLocks: Record<number, string>;
   /** The rows in the order the arrow keys walk them (was `bind:visibleOrder`). */
   visibleOrder?: number[];
@@ -48,6 +52,7 @@ export type MailListProps = {
   busyIds: Set<number>;
   searchError?: string;
   accounts?: Account[];
+  emptyAction?: ReactNode;
   /** The name known for each address, for the "to ..." beside a reply's sender. */
   people?: PersonIndex;
   /** Spam or Trash is being fetched from the server for this view (W3.1). */
@@ -59,12 +64,15 @@ export type MailListProps = {
   rowMenu?: (id: number, at: { x: number; y: number }, rows: number[]) => void;
 };
 
-const order = ['Priority', 'New', 'Notifications', 'Newsletters', 'Pins', 'Seen'];
+// The inbox in the order it is cleared: what the person pinned, then what the classifier found, the quiet kinds last.
+const order = ['Pins', 'Priority', 'New', 'Notifications', 'Newsletters'];
+// «Da fare» in two groups: what has a date, the nearest first, then «Un giorno», what was set aside without one.
+const taskGroups = (items: EmailSummary[]) => [
+  { title: 'Dated', items: items.filter((e) => e.due != null).sort((a, b) => (a.due ?? 0) - (b.due ?? 0) || b.date - a.date) },
+  { title: 'Someday', items: items.filter((e) => e.due == null) },
+];
 const noAccounts: Account[] = [];
 const noPeople: PersonIndex = new Map();
-// The time at the right of the first line. It is always the short form (the full one is its title):
-// the arrow of a conversation sits just left of it, and the row knows how wide the time is in
-// characters (--time-ch) so the arrow can find its place without measuring.
 function whenText(email: EmailSummary) {
   return email.date_missing ? t('Data non disponibile', 'Date unavailable') : shortDate(email.date);
 }
@@ -86,49 +94,9 @@ function tabLabel(tab: string) {
   return tab === 'Smart' ? t('Intelligente', 'Smart') : tab === 'All' ? t('Tutti', 'All') : t('Non letti', 'Unread');
 }
 function marked(text: string, terms: string[]) {
-  return markedParts(text, terms).map((part, i) => (part.match ? <mark key={i}>{part.text}</mark> : part.text));
-}
-
-// The heading of an Inbox group. It comes and goes with the rows: when its last row leaves, it
-// closes the same way instead of jumping away after them.
-function GroupHeading({
-  title,
-  count,
-  unread,
-  collapsed,
-  toggle,
-}: {
-  title: string;
-  count: number;
-  unread: boolean;
-  collapsed: boolean;
-  toggle: (title: string) => void;
-}) {
-  const present = useIsPresent();
-  const own = {
-    className: cn('group-heading', unread && 'has-unread'),
-    onClick: () => toggle(title),
-    'aria-expanded': !collapsed,
-    'aria-hidden': present ? undefined : true,
-    inert: !present,
-  };
-  const content = (
-    <>
-      <span className={cn(title === 'Priority' && 'priority-label')}>
-        {title === 'Priority' && <span className="priority-dot"></span>}
-        {sectionLabel(title)}
-      </span>
-      <Count value={count} className="group-count" />
-      <span className={cn(collapsed && 'collapsed')}>
-        <Icon name="down" size={14} />
-      </span>
-    </>
-  );
-  return (
-    <Item as="button" closes {...own}>
-      {content}
-    </Item>
-  );
+  return markedParts(text, terms).map((part, i) => (
+    part.match ? <mark key={i} className="bg-highlight text-ink underline">{part.text}</mark> : part.text
+  ));
 }
 
 type RowProps = {
@@ -138,6 +106,7 @@ type RowProps = {
   tabRow: number | null;
   threads: boolean;
   search: string;
+  showPriority: boolean;
   loading: boolean;
   outputBusy: boolean;
   busyIds: Set<number>;
@@ -146,16 +115,11 @@ type RowProps = {
   self: Set<string>;
   view: Folder;
   check: (id: number) => void;
-  dragRow: (event: DragEvent, item: EmailSummary) => void;
+  dragIds: (item: EmailSummary) => number[];
   open: (id: number) => void;
-  prefetch: (id: number) => void;
   action: (id: number, action: string) => void;
-  openRowMenu: (event: MouseEvent<HTMLElement>, item: EmailSummary) => void;
 };
 
-// One row of the list and, when its conversation is open, the replies under it. It stays plain
-// markup (no Ark). While it animates out it is no longer selected, hidden from assistive
-// technology and inert, so nothing finds or reaches a message that has left.
 function MailRow({
   email,
   selected,
@@ -163,6 +127,7 @@ function MailRow({
   tabRow,
   threads,
   search,
+  showPriority,
   loading,
   outputBusy,
   busyIds,
@@ -171,25 +136,15 @@ function MailRow({
   self,
   view,
   check,
-  dragRow,
+  dragIds,
   open,
-  prefetch,
   action,
-  openRowMenu,
 }: RowProps) {
   useStore(threadState);
-  const present = useIsPresent();
-  const element = useRef<HTMLDivElement>(null);
-  // A focused control in a row that is going away would keep the focus out of reach: let it go,
-  // so the app puts it back on the list.
-  useLayoutEffect(() => {
-    if (present) return;
-    const active = document.activeElement;
-    if (active instanceof HTMLElement && element.current?.contains(active)) active.blur();
-  }, [present]);
-
-  const when = whenText(email);
-  const isSelected = present && selected === email.id;
+  // In «Da fare» a row with a date shows its date, the day it is due, not the day the message came.
+  const due = view === 'Tasks' && email.due != null ? email.due : null;
+  const when = due !== null ? presetWhen(due) : whenText(email);
+  const isSelected = selected === email.id;
   const threadOpen = threads && isThreadOpen(email);
   const pinLabel = email.pinned
     ? threads
@@ -202,161 +157,144 @@ function MailRow({
   const attachments = `${email.attachment_count} ${email.attachment_count === 1 ? t('allegato', 'attachment') : t('allegati', 'attachments')}`;
   const tab = tabRow === email.id ? 0 : -1;
 
-  // Right opens the conversation of the row under the focus, Left closes it.
   function toggleThread() {
     const key = conversationOf(email);
     threadState.open[key] = !threadState.open[key];
-  }
-  function threadKey(event: KeyboardEvent) {
-    if (!threads || !email.replies?.length) return;
-    if (event.key === 'ArrowRight' && !isThreadOpen(email)) toggleThread();
-    else if (event.key === 'ArrowLeft' && isThreadOpen(email)) toggleThread();
-    else return;
-    event.preventDefault();
   }
   // The view is part of the question: the Trash and Spam views hold their own members.
   const readReplies = (offset: number): Promise<ConversationReply[]> =>
     call<ConversationReply[]>('read_replies', { mainId: email.id, folder: view, offset, limit: 30 });
 
-  const rowProps = {
-    ref: element,
-    className: cn(
-      'mail-row',
-      isSelected && 'selected',
-      !email.read && 'unread',
-      threads && !!email.replies?.length && 'has-thread',
-    ),
-    style: { '--time-ch': when.length } as React.CSSProperties,
-    'data-section': email.section.toLowerCase(),
-    'data-row-id': email.id,
-    'aria-hidden': present ? undefined : true,
-    inert: !present,
-    onContextMenu: (event: MouseEvent<HTMLElement>) => openRowMenu(event, email),
-  };
-  const content = (
-    <>
-      <label className="mail-check">
+  const descriptionId = `mail-row-${email.id}`;
+  // ItemRow owns its opening button. Only the current message is in the list's Tab sequence.
+  const describeOpeningButton = useCallback((details: HTMLSpanElement | null) => {
+    const opener = details?.closest<HTMLButtonElement>('[data-slot=item-row-button]');
+    if (!opener) return;
+    opener.tabIndex = tab;
+    opener.setAttribute('aria-describedby', descriptionId);
+  }, [tab, descriptionId]);
+
+  const subject = email.subject || t('(Senza oggetto)', '(No subject)');
+  const sender = email.from_name || email.from_addr;
+  const snippet = marked(fixedBackendText(email.snippet), terms);
+  const matchedCount = threads && email.message_ids.length > 1 && !email.replies?.length ? email.message_ids.length : 0;
+  const replies = email.replies?.length ?? 0;
+  const threadTotal = 1 + replies + (email.replies_more ?? 0);
+  const unreadReplies = threads && replies > 0 && !threadOpen && hasUnreadReplies(email);
+  const threadHint = `${threadTotal} ${t('messaggi nella conversazione', 'messages in this thread')}${unreadReplies ? t(', con messaggi non letti', ', with unread messages') : ''}`;
+  const ids = dragIds(email);
+  const facts: ItemFact[] = [];
+  if (showPriority && email.category === 'Priority') facts.push({ text: sectionLabel('Priority'), tone: 'strong' });
+  if (search) {
+    const address = accounts.find((account) => account.id === email.account_id)?.email;
+    if (address) facts.push({ text: address });
+    if (email.folder) facts.push({ text: folderLabel(email.folder) });
+    if (email.match_reason) facts.push({ text: backendText(email.match_reason) });
+  } else {
+    for (const label of email.labels.slice(0, 2)) facts.push({ text: label });
+  }
+
+  return (
+    <ItemRow
+      className={cn('mail-row', isSelected && 'selected', !email.read && 'unread')}
+      data-section={email.section.toLowerCase()}
+      data-row-id={String(email.id)}
+      current={isSelected}
+      unread={!email.read}
+      onClick={() => open(email.id)}
+      title={
+        <>
+          <span ref={describeOpeningButton} hidden className="visually-hidden" id={descriptionId}>{rowDescription(email)}</span>
+          <span className="visually-hidden">{t('Apri', 'Open')}</span>{' '}
+          <span className="mail-subject-text" title={subject}>{marked(subject, terms)}</span>
+        </>
+      }
+      description={
+        <>
+          <span className="mail-sender-name">{sender}</span>
+          {email.section !== 'Seen' && <> · <span className="mail-snippet">{snippet}</span></>}
+        </>
+      }
+      facts={facts}
+      meta={
+        <time title={due === null ? rowDescription(email) : t(`Da fare entro ${fullDate(due)}`, `To do by ${fullDate(due)}`)}>
+          {when}
+        </time>
+      }
+      end={
+        <>
+          {!!email.attachment_count && (
+            <span className="inline-flex items-center gap-1" title={attachments}>
+              <Icon name="clip" size={14} />
+              {email.attachment_count > 1 && <Count value={email.attachment_count} />}
+            </span>
+          )}
+          {!!matchedCount && <Count value={matchedCount} />}
+        </>
+      }
+      control={
         <Checkbox
           className="mail-checkbox"
           tabIndex={tab}
-          aria-label={`${t('Seleziona', 'Select')} ${email.subject || t('(Senza oggetto)', '(No subject)')}`}
+          aria-label={`${t('Seleziona', 'Select')} ${subject}`}
           checked={checked}
           disabled={outputBusy || loading}
           onChange={() => check(email.id)}
         />
-      </label>{' '}
-      <span className="visually-hidden" id={`mail-row-${email.id}`}>
-        {rowDescription(email)}
-      </span>{' '}
-      <button
-        className="mail-open"
-        tabIndex={tab}
-        draggable={!outputBusy && !loading}
-        onDragStart={(event) => dragRow(event, email)}
-        onClick={() => open(email.id)}
-        onPointerEnter={() => prefetch(email.id)}
-        onFocus={() => prefetch(email.id)}
-        onKeyDown={threadKey}
-        aria-describedby={`mail-row-${email.id}`}
-        aria-pressed={selected === email.id}
-      >
-        <span className="visually-hidden">{t('Apri', 'Open')}</span>{' '}
-        <span className="mail-row-content">
-          <span className="mail-meta">
-            <strong>{email.from_name || email.from_addr}</strong>
-            {!!email.attachment_count && (
-              <span className="attachment-count" title={attachments}>
-                <Icon name="clip" size={14} />
-                {email.attachment_count > 1 && email.attachment_count}
-              </span>
-            )}
-            <time title={email.date_missing ? t('Data non disponibile', 'Date unavailable') : fullDate(email.date)}>
-              {when}
-            </time>
-          </span>
-          <span className="mail-line">
-            <span className="mail-subject">
-              <span className="mail-subject-text">{marked(email.subject || t('(Senza oggetto)', '(No subject)'), terms)}</span>
-              {threads && email.message_ids.length > 1 && !email.replies?.length && (
-                <span
-                  className="thread-count"
-                  title={`${email.message_ids.length} ${t('messaggi corrispondenti nella conversazione', 'matching messages in this thread')}`}
-                >
-                  {email.message_ids.length}
-                </span>
-              )}
-            </span>
-            <span className="mail-preview">
-              <span className="mail-dash" aria-hidden="true">
-                —
-              </span>
-              <span className="mail-snippet">{marked(fixedBackendText(email.snippet), terms)}</span>
-              {!!email.labels.length && (
-                <span className="row-labels">
-                  {email.labels.slice(0, 2).map((label) => (
-                    <span key={label} title={label}>
-                      {label}
-                    </span>
-                  ))}
-                </span>
-              )}
-            </span>
-          </span>
-          {!!search && (
-            <span className="search-match-context">
-              {accounts.find((account) => account.id === email.account_id)?.email || ''}
-              {email.folder ? ` · ${folderLabel(email.folder)}` : ''}
-              {email.match_reason && <small>{backendText(email.match_reason)}</small>}
-            </span>
+      }
+      drag={!outputBusy && !loading && ids.length ? {
+        data: { [MAIL_DRAG_TYPE]: JSON.stringify(ids) },
+        effect: 'copy',
+        label: ids.length > 1 ? t(`${ids.length} email`, `${ids.length} emails`) : undefined,
+      } : undefined}
+      actions={
+        <>
+          <Button
+            variant="icon"
+            className={cn('row-pin', email.pinned && 'pinned')}
+            tabIndex={tab}
+            tip={pinLabel}
+            aria-label={pinLabel}
+            aria-pressed={email.pinned}
+            disabled={email.message_ids.some((id) => busyIds.has(id))}
+            onClick={() => action(email.id, email.pinned ? 'unpin' : 'pin')}
+          >
+            <Icon name="pin" size={14} />
+          </Button>
+          {threads && replies > 0 && (
+            <Button
+              variant="text"
+              className={cn('thread-toggle', unreadReplies && 'has-unread')}
+              tabIndex={tab}
+              aria-expanded={threadOpen}
+              aria-label={t('Conversazione', 'Conversation')}
+              aria-description={threadHint}
+              tip={threadHint}
+              onClick={toggleThread}
+            >
+              <Icon name={threadOpen ? 'down' : 'chevron'} size={14} />
+              <Count value={threadTotal} />
+              {unreadReplies && <Dot tone="spot" />}
+            </Button>
           )}
-        </span>{' '}
-        {!email.read && <span className="unread-dot" aria-hidden="true"></span>}
-      </button>{' '}
-      <button
-        className={cn('row-pin', email.pinned && 'pinned')}
-        tabIndex={tab}
-        title={pinLabel}
-        aria-label={pinLabel}
-        disabled={email.message_ids.some((id) => busyIds.has(id))}
-        onClick={() => action(email.id, email.pinned ? 'unpin' : 'pin')}
-      >
-        <Icon name="pin" size={14} />
-      </button>{' '}
-      {threads && !!email.replies?.length && (
-        // The total of messages in the conversation. Closed, it turns blue when one of the
-        // replies it hides is unread.
-        <button
-          className={cn('thread-toggle', !isThreadOpen(email) && hasUnreadReplies(email) && 'has-unread')}
-          tabIndex={tab}
-          aria-expanded={isThreadOpen(email)}
-          aria-label={t('Conversazione', 'Conversation')}
-          title={`${1 + email.replies.length + (email.replies_more ?? 0)} ${t('messaggi nella conversazione', 'messages in this thread')}${!isThreadOpen(email) && hasUnreadReplies(email) ? t(', con messaggi non letti', ', with unread messages') : ''}`}
-          onClick={toggleThread}
-        >
-          <Icon name="down" size={14} />
-          <span className="thread-total">{1 + email.replies.length + (email.replies_more ?? 0)}</span>
-        </button>
-      )}
-    </>
-  );
-
-  return (
-    <>
-      <Item closes {...rowProps}>
-        {content}
-      </Item>
-      {present && threadOpen && (
-        <ThreadReplies
-          row={email}
-          index={people}
-          self={self}
-          selectedId={selected}
-          tabId={tabRow}
-          open={open}
-          more={readReplies}
-        />
-      )}
-    </>
+        </>
+      }
+      below={threads && replies > 0 ? (
+        <>
+          {threadOpen && (
+            <ThreadReplies
+              row={email}
+              index={people}
+              self={self}
+              selectedId={selected}
+              tabId={tabRow}
+              open={open}
+              more={readReplies}
+            />
+          )}
+        </>
+      ) : undefined}
+    />
   );
 }
 
@@ -365,6 +303,7 @@ export default function MailList({
   view,
   selected,
   sectionLocks,
+  listCursor,
   onVisibleOrderChange,
   setThreads,
   search,
@@ -381,6 +320,7 @@ export default function MailList({
   busyIds,
   searchError = '',
   accounts = noAccounts,
+  emptyAction,
   people = noPeople,
   fetchingFolder = false,
   rowMenu,
@@ -404,14 +344,8 @@ export default function MailList({
   const checkedItems = checked.filter((id) => items.some((e) => e.id === id));
   const allChecked = items.length > 0 && checkedItems.length === items.length;
   const checkedMessageIds = items.filter((item) => checkedItems.includes(item.id)).flatMap((item) => item.message_ids);
-  function dragRow(event: DragEvent, item: EmailSummary) {
-    // Dragging a checked row carries the whole selection, like the selection actions.
-    const ids = checkedItems.includes(item.id) ? [...checkedMessageIds] : [...item.message_ids];
-    startMailDrag(
-      event.nativeEvent,
-      ids,
-      ids.length === 1 ? t('1 email', '1 email') : t(`${ids.length} email`, `${ids.length} emails`),
-    );
+  function dragIds(item: EmailSummary) {
+    return checkedItems.includes(item.id) ? checkedMessageIds : item.message_ids;
   }
   // Drop the ticks of rows that left the list. An updater, so that it works on the latest list: the
   // reset above (a new scope or tab) runs in the same commit, and a stale `checkedItems` written after
@@ -430,19 +364,25 @@ export default function MailList({
   // WebView2's menu nor the system menu opens on it. Shift+F10 and the Menu key send the same event
   // without a button: Chromium says `pointerType` 'mouse' and `button` -1 (the specification, an
   // empty `pointerType`). The menu then opens below the row, 16 px in, not at the pointer.
-  function openRowMenu(event: MouseEvent<HTMLElement>, item: EmailSummary) {
-    if (!rowMenu) return;
+  function openRowMenu(event: MouseEvent<HTMLElement>) {
+    if (!rowMenu || !(event.target instanceof Element) || event.target.closest('.reply-row')) return;
+    const row = event.target.closest<HTMLElement>('[data-row-id]');
+    const item = row && items.find((entry) => entry.id === Number(row.dataset.rowId));
+    if (!row || !item) return;
     event.preventDefault();
     const pointer = event.nativeEvent as PointerEvent;
     const fromKeyboard = !pointer.pointerType || pointer.button < 0;
-    const box = event.currentTarget.getBoundingClientRect();
+    const box = row.getBoundingClientRect();
     const at = fromKeyboard ? { x: box.left + 16, y: box.bottom } : { x: event.clientX, y: event.clientY };
     rowMenu(item.id, at, checkedItems.includes(item.id) ? [...checkedItems] : [item.id]);
   }
-  const grouped = view === 'Inbox' && mode === 'Smart' && !search;
-  const groups = grouped
-    ? order.map((title) => ({ title, items: items.filter((e) => e.section === title) })).filter((g) => g.items.length)
-    : [{ title: search ? 'Search results' : 'Messages', items }];
+  const tasks = view === 'Tasks' && !search;
+  const grouped = (view === 'Inbox' && mode === 'Smart' && !search) || tasks;
+  const groups = tasks
+    ? taskGroups(items).filter((g) => g.items.length)
+    : grouped
+      ? order.map((title) => ({ title, items: items.filter((e) => e.section === title) })).filter((g) => g.items.length)
+      : [{ title: search ? 'Search results' : 'Messages', items }];
   const shownItems = groups.flatMap((g) => (groupState.collapsed.includes(g.title) ? [] : g.items));
   // What the reader needs, not how much mail there is. Only the Inbox carries the counts.
   const headline =
@@ -464,10 +404,11 @@ export default function MailList({
   }, [rowOrderKey]);
   // The list is one Tab stop: only the current row's controls join the tab order, and the
   // arrow keys move between rows.
-  const tabRow = selected !== null && rowOrder.includes(selected) ? selected : (rowOrder[0] ?? null);
+  const preferred = listCursor ?? selected;
+  const tabRow = preferred !== null && rowOrder.includes(preferred) ? preferred : (rowOrder[0] ?? null);
   useEffect(() => {
     if (selected === null) return;
-    const row = document.querySelector('.mail-row.selected, .reply-row.selected');
+    const row = document.querySelector(':is(.mail-row, .reply-row).selected:not([inert] *)');
     if (!row) return;
     // Only a row out of sight is scrolled to: Chromium also moves the Tab starting point to the
     // element scrolled into view, which must not happen for a row that is already on screen.
@@ -491,6 +432,7 @@ export default function MailList({
     tabRow,
     threads,
     search,
+    showPriority: !grouped,
     loading,
     outputBusy,
     busyIds,
@@ -499,36 +441,52 @@ export default function MailList({
     self,
     view,
     check,
-    dragRow,
+    dragIds,
     open,
-    prefetch,
     action,
-    openRowMenu,
-  };
-  const rows = groups.flatMap((group) => [
-    ...(grouped
-      ? [
-          <GroupHeading
-            key={`group:${group.title}`}
-            title={group.title}
-            count={group.items.length}
-            unread={group.items.some((e) => !e.read)}
-            collapsed={groupState.collapsed.includes(group.title)}
-            toggle={toggle}
-          />,
-        ]
-      : []),
-    ...(groupState.collapsed.includes(group.title)
-      ? []
-      : group.items.map((email) => (
-          <MailRow
-            key={rowKey(email)}
-            email={email}
-            checked={checkedItems.includes(email.id)}
-            {...rowProps}
-          />
-        ))),
-  ]);
+    };
+  function openingRow(target: EventTarget | null) {
+    if (!(target instanceof Element)) return;
+    const button = target.closest('[data-slot=item-row-button]');
+    const row = button?.closest<HTMLElement>('[data-row-id]');
+    if (row) return items.find((entry) => entry.id === Number(row.dataset.rowId));
+  }
+  function threadKey(event: KeyboardEvent) {
+    if (!threads || (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft')) return;
+    const item = openingRow(event.target);
+    if (!item?.replies?.length) return;
+    const shouldOpen = event.key === 'ArrowRight';
+    if (isThreadOpen(item) === shouldOpen) return;
+    threadState.open[conversationOf(item)] = shouldOpen;
+    event.preventDefault();
+  }
+  const rows = groups.map((group) => {
+    const title = sectionLabel(group.title);
+    const list = (
+      <ItemList aria-label={title} animated>
+        {group.items.map((email) => (
+          <MailRow key={rowKey(email)} email={email} checked={checkedItems.includes(email.id)} {...rowProps} />
+        ))}
+      </ItemList>
+    );
+    if (!grouped) return <Column key={group.title}>{list}</Column>;
+    const collapsed = groupState.collapsed.includes(group.title);
+    const unread = collapsed && group.items.some((email) => !email.read);
+    return (
+      <ItemGroup
+        key={group.title}
+        title={title}
+        count={group.items.length}
+        icon={unread ? <Dot tone="spot" /> : group.title === 'Priority' ? <Dot tone="warning" /> : undefined}
+        aria-description={unread ? t('Contiene messaggi non letti', 'Contains unread messages') : undefined}
+        collapsible
+        open={!collapsed}
+        onOpenChange={() => toggle(group.title)}
+      >
+        {!collapsed && list}
+      </ItemGroup>
+    );
+  });
 
   const word = threads
     ? page.total === 1
@@ -555,7 +513,7 @@ export default function MailList({
     >
       <div className="list-heading">
         <div className="list-title">
-          <h1 tabIndex={-1}>{search ? t('Risultati di ricerca', 'Search results') : folderLabel(view)}</h1>{' '}
+          <Heading level={1} size="small" tabIndex={-1}>{search ? t('Risultati di ricerca', 'Search results') : folderLabel(view)}</Heading>{' '}
           <span className="muted" aria-live="polite">
             {headline ? (
               headline.unread === 0 ? (
@@ -578,28 +536,20 @@ export default function MailList({
             )}
           </span>
         </div>{' '}
-        <div className="mail-display" role="group" aria-label={t('Visualizzazione della posta', 'Mail display')}>
-          <Button
-            variant="icon"
-            className={cn(!threads && 'active')}
-            aria-label={t('Email', 'Emails')}
-            title={t('Mostra le singole email', 'Show individual emails')}
-            aria-pressed={!threads}
-            onClick={() => setThreads(false)}
-          >
-            <Icon name="mail" size={17} />
-          </Button>
-          <Button
-            variant="icon"
-            className={cn(threads && 'active')}
-            aria-label={t('Conversazioni', 'Threads')}
-            title={t('Raggruppa le email in conversazioni', 'Group emails into threads')}
-            aria-pressed={threads}
-            onClick={() => setThreads(true)}
-          >
-            <Icon name="threads" size={17} />
-          </Button>
-        </div>
+        <ToggleGroup
+          value={threads ? 'threads' : 'emails'}
+          onValueChange={(value) => setThreads(value === 'threads')}
+          aria-label={t('Visualizzazione della posta', 'Mail display')}
+        >
+          <ToggleGroupItem value="emails">
+            <Icon name="mail" size={16} />
+            <span className="sr-only">{t('Email', 'Emails')}</span>
+          </ToggleGroupItem>
+          <ToggleGroupItem value="threads">
+            <Icon name="threads" size={16} />
+            <span className="sr-only">{t('Conversazioni', 'Threads')}</span>
+          </ToggleGroupItem>
+        </ToggleGroup>
       </div>{' '}
       {fetchingFolder && !search && (
         <p className="list-fetching" role="status">
@@ -622,15 +572,16 @@ export default function MailList({
       {/* The bar waits for the first tick, so a list nobody is selecting from stays quiet. */}
       {!!checkedItems.length && (
         <div className="selection-toolbar">
+          {/* The box is named by what it does; the count beside it is not its name (a label would be: Ark names the input
+              by its label before its aria-label). */}
           <Checkbox
             aria-label={t('Seleziona i messaggi caricati', 'Select loaded messages')}
             checked={allChecked}
             indeterminate={checkedItems.length > 0 && !allChecked}
             disabled={loading || !items.length || outputBusy}
             onChange={() => setChecked(allChecked ? [] : items.map((e) => e.id))}
-          >
-            {`${checkedItems.length} ${checkedItems.length === 1 ? t('selezionato', 'selected') : t('selezionati', 'selected')}${threads ? ` · ${checkedMessageIds.length} ${checkedMessageIds.length === 1 ? 'email' : t('email', 'emails')}` : ''}`}
-          </Checkbox>{' '}
+          />{' '}
+          {`${checkedItems.length} ${checkedItems.length === 1 ? t('selezionato', 'selected') : t('selezionati', 'selected')}${threads ? ` · ${checkedMessageIds.length} ${checkedMessageIds.length === 1 ? 'email' : t('email', 'emails')}` : ''}`}{' '}
           <Button variant="text" disabled={outputBusy} onClick={() => setChecked([])}>
             {t('Cancella', 'Clear')}
           </Button>{' '}
@@ -656,43 +607,48 @@ export default function MailList({
         </div>
       )}
       {/* Positioned, so that a row on its way out stays in place inside the scrolled list. */}
-      <div className="mail-scroll">
+      <div
+        className="mail-scroll"
+        onFocus={(event) => {
+          const item = openingRow(event.target);
+          if (item) prefetch(item.id);
+        }}
+        onPointerOver={(event) => {
+          const item = openingRow(event.target);
+          if (item && openingRow(event.relatedTarget) !== item) prefetch(item.id);
+        }}
+        onKeyDown={threadKey}
+        onContextMenu={openRowMenu}
+      >
         {loading && !page.items.length && (
-          <div className="loading-lines">
-            <span></span>
-            <span></span>
-            <span></span>
-          </div>
+          <Loading label={t('Caricamento dei messaggi', 'Loading messages')}>
+            <Column gap="md" pad="md">
+              <Skeleton width="84%" line />
+              <Skeleton width="62%" line />
+              <Skeleton width="75%" line />
+            </Column>
+          </Loading>
         )}
         {/* A change of view, account, mode or display is a new list: it starts over, without motion. */}
-        <Presence key={`${selectionScope}:${mode}`}>{rows}</Presence>
-        {!loading && !items.length && (
-          <div className="empty-list">
-            <Icon name={search ? 'search' : caughtUp ? 'check' : 'mail'} size={30} />
-            <h3>
-              {searchError
-                ? t('Ricerca da correggere', 'Search needs correction')
-                : search
+        <Column key={`${selectionScope}:${mode}`} gap="xs" pad="xs">{rows}</Column>
+        {!loading && !items.length && !searchError && (
+            <Empty
+              icon={<Icon name={search ? 'search' : caughtUp ? 'check' : 'mail'} size={30} />}
+              title={
+                search
                   ? page.search?.coverage !== 'complete'
                     ? t('Nessun risultato nella posta disponibile', 'No results in available mail')
                     : t('Nessuna email corrisponde ai filtri', 'No email matches these filters')
-                  : caughtUp
-                    ? t('Sei in pari', 'You’re all caught up')
-                    : t('Nessun messaggio', 'No messages')}
-            </h3>
-            <p>
-              {search
-                ? searchError
-                  ? t('Correggi il filtro indicato sopra.', 'Correct the filter shown above.')
-                  : t('Premi “Non la trovo” per provare una modifica.', 'Choose “I can’t find it” to try one change.')
-                : t('Qui compariranno i messaggi di questa vista.', 'Messages for this view will appear here.')}
-            </p>
-          </div>
+                  : caughtUp ? t('Sei in pari', 'You’re all caught up') : t('Nessun messaggio', 'No messages')
+              }
+              description={search ? t('Premi “Non la trovo” per provare una modifica.', 'Choose “I can’t find it” to try one change.') : undefined}
+              action={emptyAction}
+            />
         )}
         {page.next_offset !== null && (
-          <button className="load-more" onClick={loadMore} disabled={loading}>
+          <Button variant="text" className="load-more" onClick={loadMore} disabled={loading}>
             {t('Mostra altri messaggi', 'Load more messages')}
-          </button>
+          </Button>
         )}
       </div>
     </section>

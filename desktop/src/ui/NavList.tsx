@@ -4,13 +4,13 @@
 // a row takes a lighter share of the tint. `hint` turns a row into a Tooltip trigger (the collapsed sidebar, where a row is
 // only an icon). The highlight that followed the pointer and the sliding bar of the old list are gone.
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
-import { NavItem as SigridNavItem, NavList as SigridNavList } from '@acaprino/sigrid';
+import { NavItem as SigridNavItem, NavList as SigridNavList } from '@acaprino/sigrid/layout';
 import Tooltip from './Tooltip';
 
-export function NavList({ className, children, ...rest }: { 'aria-label': string; className?: string; children?: ReactNode; group?: string }) {
+export function NavList({ className, children, tone = 'sidebar', ...rest }: { 'aria-label': string; className?: string; children?: ReactNode; group?: string; tone?: 'sidebar' | 'page' }) {
   const { group: _group, ...own } = rest;
   return (
-    <SigridNavList tone="sidebar" className={className} {...own}>
+    <SigridNavList tone={tone} className={className} {...own}>
       {children}
     </SigridNavList>
   );
@@ -25,11 +25,13 @@ export type NavItemProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'type'>
   icon?: ReactNode;
   /** What follows the name, at the end of the row (a `Count`). */
   end?: ReactNode;
+  /** A second line under the name, in the muted ink (not on the rail). */
+  description?: ReactNode;
 };
 
-export function NavItem({ active = false, hint, icon, end, children, ...rest }: NavItemProps) {
+export function NavItem({ active = false, hint, icon, end, description, children, ...rest }: NavItemProps) {
   const row = (
-    <SigridNavItem current={active} icon={icon} end={end} {...rest}>
+    <SigridNavItem current={active} icon={icon} end={end} description={description} {...rest}>
       {children}
     </SigridNavItem>
   );

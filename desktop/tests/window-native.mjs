@@ -63,7 +63,7 @@ try {
   await page.evaluate(() => localStorage.setItem('qamille:ui-language', 'en'));
   await page.reload();
   await page.locator('.compose-main').waitFor();
-  const controls = page.getByRole('group', { name: 'Window controls' });
+  const controls = page.locator('[data-slot="window-controls"]');
   await expect(controls.getByRole('button')).toHaveCount(3);
   // The page may ask the window plugin only for is_maximized (capabilities/main.json, rule 20). The page's
   // own bar replaces Windows' title bar (the three buttons above); that the window still resizes is its
@@ -72,19 +72,19 @@ try {
   await page.screenshot({ path: path.join(data, 'borderless-light.png') });
   console.log('PASS native window has no decorations and remains resizable');
 
-  await controls.getByRole('button', { name: 'Maximize window', exact: true }).click();
+  await controls.getByRole('button', { name: 'Maximize', exact: true }).click();
   await expect.poll(() => windowCall('is_maximized')).toBe(true);
-  await expect(controls.getByRole('button', { name: 'Restore window', exact: true })).toBeVisible();
-  await controls.getByRole('button', { name: 'Restore window', exact: true }).click();
+  await expect(controls.getByRole('button', { name: 'Restore', exact: true })).toBeVisible();
+  await controls.getByRole('button', { name: 'Restore', exact: true }).click();
   await expect.poll(() => windowCall('is_maximized')).toBe(false);
   // Tauri's native drag-region handler also owns double-click maximize/restore.
-  await page.locator('.topbar').dispatchEvent('mousedown', { button: 0, buttons: 1, detail: 2 });
+  await page.locator('[data-slot="title-bar"]').first().dispatchEvent('mousedown', { button: 0, buttons: 1, detail: 2 });
   await expect.poll(() => windowCall('is_maximized')).toBe(true);
-  await controls.getByRole('button', { name: 'Restore window', exact: true }).click();
+  await controls.getByRole('button', { name: 'Restore', exact: true }).click();
   await expect.poll(() => windowCall('is_maximized')).toBe(false);
   console.log('PASS maximize, restore and header double-click');
 
-  await controls.getByRole('button', { name: 'Minimize window', exact: true }).click();
+  await controls.getByRole('button', { name: 'Minimize', exact: true }).click();
   await expect.poll(async () => (await mainWindowOf(child.pid))?.minimized).toBe(true);
   // The existing single-instance handler restores the test window.
   const second = spawn(executable, [], options);
@@ -97,7 +97,7 @@ try {
 
   await page.locator('aside button.profile').click(); // the profile button opens Settings
   await page.getByRole('textbox', { name: 'Your name', exact: true }).fill('Unsaved window test');
-  await controls.getByRole('button', { name: 'Close window', exact: true }).click();
+  await controls.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Save your changes?' })).toBeVisible();
   await page.getByRole('button', { name: 'Keep editing', exact: true }).click();
   await expect(controls).toBeVisible();
@@ -109,7 +109,7 @@ try {
   await panel.getByRole('textbox', { name: 'Subject', exact: true }).fill('Borderless close preserves draft');
   await panel.getByRole('textbox', { name: 'Message body' }).fill('Saved by the custom window close button.');
   const closed = page.waitForEvent('close');
-  await controls.getByRole('button', { name: 'Close window', exact: true }).click();
+  await controls.getByRole('button', { name: 'Close', exact: true }).click();
   await closed;
   const store = JSON.parse(await fs.readFile(path.join(data, 'store.json'), 'utf8'));
   assert.ok(store.drafts.some(draft => draft.subject === 'Borderless close preserves draft'

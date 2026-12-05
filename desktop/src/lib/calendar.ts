@@ -8,6 +8,8 @@ export interface ProviderEvent {
   start: { dateTime?: string; date?: string; timeZone?: string }; end: { dateTime?: string; date?: string; timeZone?: string };
   location?: string; description?: string; attendees?: { email: string; responseStatus?: string; self?: boolean }[];
   hangoutLink?: string; recurringEventId?: string; recurrence?: string[];
+  /** An occurrence's place in its series: different from `start` when the occurrence was moved on its own. */
+  originalStartTime?: { dateTime?: string; date?: string; timeZone?: string };
 }
 export interface CalendarListError { account_id?: number; code?: string; message: string }
 export interface VisibleCalendarEvent extends Omit<CalendarEvent, 'id'> { id: string; raw?: ProviderEvent; calendar?: CalendarChoice }

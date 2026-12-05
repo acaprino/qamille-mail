@@ -8,15 +8,19 @@ import { Presence } from '../../ui/motion';
 import { Fragment, type ReactNode } from 'react';
 import Button from '../../ui/Button';
 import Icon from '../../ui/Icon';
+import Empty from '../../ui/Empty';
+import { ItemList, ItemRow } from '../../ui/ItemList';
+import { Column, Loading, Skeleton } from '../../ui/Layout';
+import Note from '../../ui/Note';
+import Panel from '../../ui/Panel';
+import SearchField from '../../ui/SearchField';
 import { desktop } from '../../lib/api';
 import { tr } from '../../lib/i18n';
 import type { CaptureSnapshot, MeetingHit } from '../../lib/meetings';
 import { fragmentAround, markedParts, type MarkedPart } from '../../lib/meetings-highlight';
 import { GROUP_ORDER, clockLabel, type MeetingGroup, type MeetingRow } from '../../lib/meetings-view';
-import { cn } from '../../lib/utils';
 import MeetingRowItem from './MeetingRowItem';
 import './MeetingList.css';
-import { Input } from '../../ui/Input';
 
 export type MeetingListProps = {
   groups: Record<MeetingGroup, MeetingRow[]>;
@@ -125,40 +129,40 @@ export default function MeetingList({
           <span role="status">{resultsHeading()}</span>
         </h2>
         {hits && hits.length > 0 && (
-          <ul className="hits">
+          <ItemList aria-label={tr('Risultati della ricerca', 'Search results')}>
             {hits.map((hit) => (
-              <li key={`${hit.meeting_id}:${hit.kind}:${hit.segment_id ?? ''}:${hit.version ?? ''}`}>
-                <button
-                  type="button"
-                  className={cn('hit-item', openedHit === hit && 'selected')}
-                  aria-current={openedHit === hit ? 'true' : undefined}
-                  onClick={() => onopenhit(hit)}
-                >
-                  <span className="hit-head">
-                    <span className="hit-title">{marked(titleParts(hit))}</span>
-                    <span className="hit-where">{where(hit)}</span>
-                  </span>
-                  {hit.kind !== 'title' && <span className="hit-fragment">{marked(fragmentParts(hit))}</span>}
-                </button>
-              </li>
+              <ItemRow
+                key={`${hit.meeting_id}:${hit.kind}:${hit.segment_id ?? ''}:${hit.version ?? ''}`}
+                className="hit-item"
+                current={openedHit === hit}
+                title={<span className="hit-title">{marked(titleParts(hit))}</span>}
+                description={hit.kind === 'title' ? undefined : <span className="hit-fragment">{marked(fragmentParts(hit))}</span>}
+                meta={<span className="hit-where">{where(hit)}</span>}
+                onClick={() => onopenhit(hit)}
+              />
             ))}
-          </ul>
+          </ItemList>
         )}
       </div>
     );
   } else if (status === 'loading') {
-    content = <p className="list-note">{tr('Carico le riunioni…', 'Loading meetings…')}</p>;
+    content = (
+      <Loading label={tr('Carico le riunioni…', 'Loading meetings…')}>
+        <Column pad="md" gap="md"><Skeleton width="84%" line /><Skeleton width="62%" line /></Column>
+      </Loading>
+    );
   } else if (status === 'failed') {
     content = (
-      <div className="list-note">
-        <p>{tr('Non riesco a leggere le riunioni.', 'Meetings could not be read.')}</p>
-        {onretry && (
+      <Note
+        tone="error"
+        title={tr('Non riesco a leggere le riunioni.', 'Meetings could not be read.')}
+        actions={onretry && (
           <Button variant="secondary" onClick={onretry}>
             <Icon name="refresh" size={14} />
             {tr('Riprova', 'Try again')}
           </Button>
         )}
-      </div>
+      />
     );
   } else {
     content = (
@@ -195,12 +199,13 @@ export default function MeetingList({
           ) : null,
         )}
         {empty && (
-          <p className="list-note">
-            {tr(
+          <Empty
+            title={tr('Nessuna riunione', 'No meetings')}
+            description={tr(
               'Qui compaiono le riunioni del calendario e le tue registrazioni. Per una riunione che non è in calendario, premi «Registra ora».',
               'Calendar meetings and your recordings show up here. For a meeting that is not in the calendar, press “Record now”.',
             )}
-          </p>
+          />
         )}
         {onmore && (
           <div className="list-more">
@@ -221,27 +226,22 @@ export default function MeetingList({
       aria-label={tr('Elenco riunioni', 'Meetings list')}
       data-list-ready={status === 'ready' ? '' : undefined}
     >
-      <header className="list-top">
-        <div className="list-top-row">
-          <h1>{tr('Riunioni', 'Meetings')}</h1>
-          {actions}
-        </div>
-        <div className="list-search">
-          <span className="list-search-icon">
-            <Icon name="search" size={15} />
-          </span>
-          <Input
-            type="search"
+      <h1 className="sr-only">{tr('Riunioni', 'Meetings')}</h1>
+      <Panel
+        title={tr('Riunioni', 'Meetings')}
+        actions={actions}
+        tools={
+          <SearchField
             value={query}
-            onChange={(event) => onquery(event.currentTarget.value)}
+            onValueChange={onquery}
             aria-label={tr('Cerca nelle trascrizioni', 'Search transcripts')}
             placeholder={tr('Cerca nelle trascrizioni', 'Search transcripts')}
             autoComplete="off"
           />
-        </div>
-      </header>
-
-      <div className="list-scroll">{content}</div>
+        }
+      >
+        {content}
+      </Panel>
     </section>
   );
 }

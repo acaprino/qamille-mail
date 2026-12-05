@@ -38,13 +38,14 @@ const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 // A GitHub that serves one repository: releases/latest names `tag`, compare answers `status`, and the assets are the
 // manifest.json plus the packages, at API-style asset URLs. `requests` lists what was asked, in order. `rateLimited`
 // names the requests ('latest', 'compare') that GitHub's API answers with its rate-limit 403, as it does an
-// unauthenticated client that is out of its 60 requests an hour.
-async function fakeGitHub({ repo, tag, status = 'behind', packages, manifestPackages, rateLimited = [] }) {
+// unauthenticated client that is out of its 60 requests an hour. `firstAssetId` is the id of the first asset: GitHub
+// gives new ids to the assets of a release that is made again.
+async function fakeGitHub({ repo, tag, status = 'behind', packages, manifestPackages, rateLimited = [], firstAssetId = 1 }) {
   const requests = [];
   const assets = new Map();
   const names = [];
   let api = '';
-  const add = (name, data) => { names.push(name); assets.set(String(assets.size + 1), { name, data }); };
+  const add = (name, data) => { names.push(name); assets.set(String(firstAssetId + assets.size), { name, data }); };
   const entries = manifestPackages ?? packages.map(({ file, data, extra }) => ({ ...extra, file, sha256: extra.sha256 ?? sha256(data) }));
   add('manifest.json', Buffer.from(JSON.stringify({ version: tag.slice(1), packages: entries })));
   for (const { file, data } of packages) add(file, data);
@@ -114,7 +115,7 @@ test('a release on main is downloaded, verified and unpacked', async () => {
     assert.deepEqual(found, { tag: 'v1.2.3', dir });
     assert.equal(readFileSync(join(dir, 'out', 'hello.txt'), 'utf8'), 'hello\n');
     assert.equal(readFileSync(join(dir, 'out', 'sub', 'inner.txt'), 'utf8'), 'inner\n');
-    assert.equal(readFileSync(join(dir, '.complete'), 'utf8'), 'v1.2.3\n');
+    assert.match(readFileSync(join(dir, '.complete'), 'utf8'), /^v1\.2\.3\n[0-9a-f]{64}\n$/);
     // The package file is gone once unpacked; the earlier release and the staging folder are gone.
     assert.deepEqual(readdirSync(dir).sort(), ['.complete', 'out']);
     assert.deepEqual(readdirSync(cache), ['v1.2.3']);
@@ -153,6 +154,28 @@ test('a release already in the cache is not downloaded again', async () => {
   } finally {
     await github.close();
   }
+});
+
+test('a release made again under the same tag is downloaded again', async () => {
+  const cache = fresh('cache');
+  const { calls, unpack } = unpacker();
+  const log = lines();
+  const run = async (github) => {
+    try {
+      return await latestMainRelease({ repo: REPO, cache, label: 'thing', unpack, log: log.log, api: github.api });
+    } finally {
+      await github.close();
+    }
+  };
+  const first = await run(await fakeGitHub({ repo: REPO, tag: 'v1.2.3', packages: [pack('thing-1.2.3.tgz', { 'hello.txt': 'first\n' })] }));
+  assert.equal(readFileSync(join(first.dir, 'out', 'hello.txt'), 'utf8'), 'first\n');
+  // Same tag, same package name, new content and new asset ids: what the release workflow does when it is run again.
+  const second = await run(await fakeGitHub({ repo: REPO, tag: 'v1.2.3', firstAssetId: 100, packages: [pack('thing-1.2.3.tgz', { 'hello.txt': 'second\n' })] }));
+  assert.deepEqual(second, first);
+  assert.equal(readFileSync(join(second.dir, 'out', 'hello.txt'), 'utf8'), 'second\n');
+  assert.equal(calls.length, 2);
+  assert.deepEqual(readdirSync(cache), ['v1.2.3']);
+  assert.deepEqual([...log], [`thing: v1.2.3 downloaded from ${REPO}`, `thing: v1.2.3 downloaded from ${REPO}`]);
 });
 
 test('a tag that is not on main is not used', async () => {
@@ -369,7 +392,7 @@ test('artcraft keeps its messages', async (t) => {
       for (const engine of ARTCRAFT_ENGINES) {
         assert.deepEqual(readdirSync(join(dir, engine)).sort(), ['provenance.json', `${engine}.js`, `${engine}_bg.wasm`].sort());
       }
-      assert.equal(readFileSync(join(dir, '.complete'), 'utf8'), 'v0.4.0\n');
+      assert.match(readFileSync(join(dir, '.complete'), 'utf8'), /^v0\.4\.0\n[0-9a-f]{64}\n$/);
       assert.deepEqual(readdirSync(cache), ['v0.4.0']);
       assert.deepEqual([...log], [ARTCRAFT_LOG('v0.4.0')]);
     } finally {

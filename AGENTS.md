@@ -2,13 +2,49 @@
 
 ## Rami Git
 
-- I rami sono due, e solo due: `main` (ciò che si rilascia) e `develop` (dove si integra).
-- Si lavora sempre su `develop`, o su un ramo breve che parte da `develop`, torna in `develop` e poi si
-  cancella. Mai merge o push in `main`, e nessun altro ramo, né locale né su GitHub.
-- Una release è la pull request `develop` → `main`, aperta e unita dal proprietario: ogni merge in `main` è
-  una release (`.github/workflows/release.yml`).
-- Mai cambiare la versione o creare tag di release a mano: lo fa il workflow (`.github/release.json` elenca i
-  file della versione, `.github/scripts/release.mjs` li scrive).
+- I rami sono due, e solo due: `main` (ciò che si rilascia) e `develop` (dove si integra). Si lavora sempre su
+  `develop`, o su un ramo breve che parte da `develop`, torna in `develop` e poi si cancella. Nessun altro ramo, né
+  locale né su GitHub.
+- `main` cambia solo con la pull request `develop` → `main`, aperta e unita dal proprietario con un merge commit:
+  niente push, squash o rebase (il ruleset su `main`).
+- Un push in `develop` non costruisce nessun programma. Avviato a mano su `develop` (`gh workflow run release.yml
+  --ref develop`, o «Run workflow» su GitHub), `.github/workflows/release.yml` (con accanto `release-plan.yml`,
+  `release-desktop.yml` e `release-publish.yml`) lo costruisce con la build di release della suite
+  (`.github/scripts/build.mjs`, da ciò che dice `.github/release.json`, con la parte propria di Qamille in
+  `desktop/scripts/release-build.cmd`, su Windows: uno zip portabile con tutto `release\` in una cartella e, dove c'è, l'installer di `release\installer\`;
+  nessun programma sciolto), con la versione che i file contengono e un profilo veloce (`lto = false`,
+  `codegen-units = 16`: si compilano e si collegano solo i crate di Qamille), e lo pubblica come pre-release
+  `dev-<commit>`; restano le dieci più recenti. È un programma da provare, non quello ottimizzato.
+- Prima della pull request, su `develop`: `node .github/scripts/release.mjs bump <patch|minor|major>` scrive la
+  versione successiva in ogni file che `.github/release.json` elenca (l'app, `server/`, `compute/`, `app/` e le loro
+  voci nei `Cargo.lock`: una sola versione), e `CHANGELOG.md` riceve la sezione `## <versione>`: che cosa cambia per
+  chi usa l'app. La pull request ha un testo. Il controllo «version and changelog» la rifiuta senza; si unisce quando
+  quel controllo e Verify (`.github/workflows/verify.yml`, che esegue i controlli di `.github/verify.json`) sono verdi.
+- Il merge costruisce il programma con il profilo release di `Cargo.toml` e pubblica il tag `v<versione>` e la sua
+  GitHub Release, con la sezione di `CHANGELOG.md` come note; dopo, `release-image.yml` (lo stesso file nelle app con
+  un'immagine; `imageBuild` e `images` di `.github/release.json`) pubblica l'immagine del server
+  `ghcr.io/acaprino/qamille-server:<versione>` e `latest` e la nomina nelle note; la pre-release di `develop` ha la sua,
+  `:dev-<commit>`. Un push in `develop` non costruisce l'immagine. In `main` non si committa nulla. Una
+  versione pubblicata non si sostituisce e il suo tag non si sposta; se la build fallisce non si pubblica nulla.
+- Mai creare un tag o una release a mano, e mai cambiare una versione se non con `release.mjs bump` su `develop`.
+
+## Verify su develop: test minimi (la regola del proprietario, 2026-12-04)
+
+- «In develop i test devono essere minimi, sia in termini di tempo che di risorse che di soldi, di costo.» Verify
+  (`.github/verify.json`) ha due job:
+  - `linux` (Ubuntu): i test di `server/` e `compute/`, i test d'integrazione di `app/` (senza `native-ui`;
+    `libasound2-dev` e `libwayland-dev` da apt; i tre che presuppongono Windows sono saltati per nome, `--skip`), la
+    configurazione del compose, e in `desktop/` il typecheck,
+    `only-sigrid`, `test:ui`, `test:unit`, `native-feel` e `sigrid-check`;
+  - `windows`: solo `cargo clippy` dell'app desktop (`desktop/src-tauri`) e di `app/` con `native-ui`, il codice che su
+    Linux non si controlla. Niente test, build o installer.
+- I controlli pesanti non girano su develop. Stanno nella release (`.github/release.json`, sul runner `windows-2022`
+  della release, dove l'automazione di WebView2 funziona): dopo la build i test di `desktop/src-tauri`, tutti i test di `app/`
+  (quelli unitari presuppongono Windows: DPAPI) e `npm run test:startup:native` sul `Qamille.exe` che si pubblica. Se uno fallisce non
+  si pubblica nulla.
+- Un controllo nuovo entra in Verify solo se è veloce ed economico su Linux; un test end-to-end, nativo o che
+  costruisce l'app va nella release, o non entra. I test nel browser (`npm run test:browser`) non girano né in Verify
+  né nella release (il proprietario, 2026-12-04): si lanciano a mano.
 
 ## Motori ArtCraft
 
@@ -21,6 +57,22 @@
   già presente; `ARTCRAFT_WEB_DIR` forza un checkout locale (motori non ancora rilasciati). Non fissare versioni o commit di artcraft-web in Qamille.
 - Una nuova versione dei motori arriva con una release di artcraft-web (un merge di `develop` in `main` lì).
 
+## Un solo aspetto per tutta la suite (la regola del proprietario, 2026-11-23)
+
+Ogni app della suite (Daodan, Xiox, Shinatama, Mukade, Muro, Ethel, Qamille e le altre su Sigrid) ha lo stesso aspetto
+e lo stesso comportamento: le stesse superfici, ombre, spaziature, tipografia e movimento, e lo stesso componente per
+lo stesso bisogno. Di Qamille sono solo il layout, che segue le sue funzioni, l'accento e l'icona.
+
+- L'interfaccia usa solo i componenti di Sigrid: nessun componente proprio che disegna (niente fogli di stile, classi,
+  primitive, copie o ritocchi di un pezzo di Sigrid); il codice di Qamille compone i componenti di Sigrid nelle
+  schermate e li collega ai dati.
+- È Qamille ad adeguarsi a Sigrid, mai il contrario. Sigrid cambia solo quando manca davvero un componente o una
+  primitiva che serve a una funzione: allora si aggiunge a Sigrid, generico, per tutte le app. L'aspetto che Qamille
+  aveva prima non è mai un motivo per cambiare Sigrid.
+- Ciò che in `desktop/src/ui/**` disegna da sé (i suoi fogli di stile, un pezzo che ritocca o ripete uno di Sigrid) è
+  debito per questa regola: non si estende; un pezzo generico che serve si aggiunge a Sigrid, il resto diventa
+  composizione dei componenti di Sigrid. L'accento e le icone restano di Qamille.
+
 ## Sigrid
 
 - Qamille usa sempre l'ultima release del `main` di `acaprino/sigrid`, senza pin: `npm run sigrid:sync`
@@ -30,7 +82,9 @@
   suo tag è in `main`; senza rete resta la copia già presente. Non fissare versioni o commit di Sigrid in Qamille.
 - Una release il cui tag non è `v<versione di provenance.json>`, o con file che non corrispondono a `provenance.json`,
   è rifiutata; se veniva dalla cache (`desktop/.cache/sigrid`), la sua cartella viene rimossa e il lancio
-  successivo la scarica di nuovo.
+  successivo la scarica di nuovo. Una release rifatta con lo stesso tag (Sigrid lo fa a ogni merge in `main`) ha id
+  degli asset nuovi: l'impronta degli asset sta in `.complete`, e la copia in cache che non coincide è riscaricata
+  (vale anche per ArtCraft, il codice è in comune).
 - `sigrid:sync` parte da sé con `predev` e `prebuild`, dopo `artcraft:sync`, e nella CI; la release ci passa con
   `npm run build`. Senza la copia, `vite.config.ts` ferma dev e build («Sigrid manca»). Il sync copia anche `LICENSE`,
   `THIRD_PARTY.md` e `provenance.json` in `desktop/public/sigrid-licenses/` (generata), che va nell'exe.
@@ -48,9 +102,9 @@
 
 ## Build Release dell'app desktop
 
-- Per produrre `release/Qamille.exe` e installarla in `D:\Software\Qamille` usa `build-release.bat`
-  (`--no-install` si ferma a `release\`; con `QAMILLE_SERVER` impostata costruisce l'edizione
-  Professional).
+- Per produrre `release/Qamille.exe` e installarla in `D:\Software\Qamille` usa `build-release.bat`, che esegue la
+  build della release (`.github/scripts/build.mjs`) e poi installa (`--no-install` si ferma a `release\`; con
+  `QAMILLE_SERVER` impostata costruisce l'edizione Professional e la installa in `D:\Software\Qamille-Professional`).
 - Se Qamille gira dalla cartella d'installazione, `build-release.bat` aspetta che esca: chiudilo con
   «Esci» dal menu dell'icona nella barra (la X nasconde soltanto la finestra), e l'installazione va
   avanti da sola.
@@ -68,3 +122,17 @@
 - Nuova finestra Tauri: chiama `native_feel::harden_webview` e aggiungi `.general_autofill_enabled(false)`, `.disable_drag_drop_handler()` e `.on_navigation(native_feel::navigation_guard(..))`; nel suo `main.tsx` chiama `installBrowserGuards()`.
 - Dopo modifiche al ripristino di WebView2 (`recovery.rs`, `native_feel.rs`) esegui anche `node tests/webview-recovery-native.mjs` in `desktop/`, con Qamille chiuso con «Esci» dall'icona nella barra. Nuovo `--ground`: aggiorna `tauri.conf.json` e `DARK_GROUND` in `native_feel.rs`.
 - Dopo modifiche a `background.rs`, `recovery.rs` o `window_shell.rs` esegui anche `node tests/background-native.mjs` in `desktop/`, con Qamille chiuso con «Esci» dall'icona nella barra.
+
+## Nothing is compiled on this machine (the owner's absolute rule)
+
+- Never compile, build, lint or run a test that needs a build on this machine: no `cargo`, `tauri`, `tsc`, `vite build`,
+  bundler or compiler; no npm, batch or shell script that calls them (`npm run build`, `npm test` when it builds first,
+  `npm run verify`); and no `npm install` or `npm ci` that runs a dependency's `prepare` script (a dependency taken from
+  git compiles itself). `cargo fmt` stays allowed where a project already allows it.
+- Everything is compiled, linted and tested by GitHub Actions: push to `develop` and read the run (`gh run watch`,
+  `gh run view --log-failed`). A program needed here is taken from a release or a workflow artifact (`gh run download`),
+  never built here.
+- The one exception is an explicit request of the owner, in that very request, to build or test locally. An earlier
+  approval, a plan, a skill or another agent's brief does not count. This holds for every agent and every subagent: a plan
+  or a brief that says to build locally is wrong on that point; write the code and the tests, do not run them, and say they
+  wait for CI.

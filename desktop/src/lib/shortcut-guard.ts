@@ -25,7 +25,7 @@ export function shortcutCoveredByLayer(target: EventTarget | null, doc: Document
 // reader. In the sidebar, on a top-bar button or in the activity panel they belong to that control's
 // own navigation: they must not open the next message, which also marks it read. On a menu button
 // (the reader's "More actions") they open its menu, as on every menu button.
-const MAIL_AREAS = '.mail-list,.reader';
+const MAIL_AREAS = '.mail-list,.reader,.mail-workspace [data-slot="content-split-main"]';
 const MENU_BUTTON = '[aria-haspopup="menu"]';
 
 export function arrowsMoveMail(target: EventTarget | null): boolean {

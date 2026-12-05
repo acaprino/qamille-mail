@@ -13,7 +13,7 @@ async function open(server) {
   await page.addInitScript((value) => (window.__previewServer = value), server);
   await page.goto(process.env.QAMILLE_PREVIEW_URL || 'http://127.0.0.1:1420');
   await page.getByRole('button', { name: /^New message/ }).waitFor();
-  await page.getByRole('complementary', { name: 'Sidebar' }).getByRole('button', { name: 'Alex Personal workspace' }).click();
+  await page.getByRole('navigation', { name: 'Sidebar' }).getByRole('button', { name: /^Settings/ }).click();
   return { page, context };
 }
 async function connect(page) {
@@ -30,6 +30,14 @@ async function signIn(page, form) {
   await form.getByLabel('Password', { exact: true }).fill('una password lunga');
   await form.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByText('User:')).toBeVisible();
+}
+
+async function checkRemovalScope(section) {
+  await section.getByRole('button', { name: 'Remove the mailbox' }).first().click();
+  await expect(section).toContainText('configuration is also removed from the Qamille server');
+  await expect(section).toContainText('other computers you can choose to keep it');
+  await expect(section).toContainText('Messages at your mail provider remain available');
+  await section.getByRole('button', { name: 'Cancel', exact: true }).click();
 }
 
 try {
@@ -56,10 +64,12 @@ try {
     await expect(general).toBeChecked();
     await general.uncheck({ force: true });
     await expect(section.getByRole('status')).toContainText(/Off: your mailboxes stay on this computer only/);
+    await checkRemovalScope(section);
     await general.click({ force: true });
     await expect(general).toBeChecked();
     await expect(section.getByText('alex@studio-example.com')).toBeVisible();
-    console.log('PASS consent line, status, removal notice and the switches');
+    await checkRemovalScope(section);
+    console.log('PASS consent line, status, removal scope and the switches');
     // Disabling another device offers to revoke the access.
     await page.locator('.settings-nav').getByRole('button', { name: 'Compute', exact: true }).click();
     await page.getByRole('listitem').filter({ hasText: 'Portatile di casa' }).getByRole('button', { name: 'Disable' }).click();

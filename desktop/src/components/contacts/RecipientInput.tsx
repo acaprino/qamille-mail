@@ -26,6 +26,7 @@ export function splitRecipients(text: string): string[] {
 }
 
 export type RecipientInputProps = {
+  id?: string;
   value?: string | undefined;
   onValueChange?: (value: string) => void;
   /** The text box, for the caller to focus. */
@@ -40,6 +41,7 @@ export type RecipientInputProps = {
 };
 
 export default function RecipientInput({
+  id,
   value,
   onValueChange,
   input,
@@ -104,6 +106,7 @@ export default function RecipientInput({
 
   return (
     <RecipientsInput
+      id={id}
       value={entries}
       onChange={(next) => {
         onValueChange?.(next.join(', '));

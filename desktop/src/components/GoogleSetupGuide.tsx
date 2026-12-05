@@ -1,7 +1,9 @@
 import { useState, type MouseEvent } from 'react';
 import Button from '../ui/Button';
 import Icon from '../ui/Icon';
-import Modal from '../ui/Modal';
+import { Cluster, Column, Heading, Text } from '../ui/Layout';
+import Modal, { ModalFooter } from '../ui/Modal';
+import Note from '../ui/Note';
 import { openExternal } from '../lib/external-link';
 import { tr } from '../lib/i18n';
 import './GoogleSetupGuide.css';
@@ -18,15 +20,15 @@ export default function GoogleSetupGuide({ close, configure }: GoogleSetupGuideP
 
   return (
     <Modal className="google-setup-guide" aria-labelledby="google-setup-title" onClose={close}>
-      <div className="google-setup-heading">
-        <div>
-          <span className="page-kicker">
+      <Cluster justify="between" align="start" gap="md">
+        <Column gap="xs">
+          <Text variant="note">
             {tr('Configurazione iniziale · circa 15 minuti', 'One-time setup · about 15 minutes')}
-          </span>
-          <h2 id="google-setup-title">
+          </Text>
+          <Heading level={2} id="google-setup-title">
             {tr("Come attivare l'accesso Google", 'How to set up Google sign-in')}
-          </h2>
-        </div>
+          </Heading>
+        </Column>
         <Button
           variant="icon"
           aria-label={tr('Chiudi la guida', 'Close guide')}
@@ -35,13 +37,13 @@ export default function GoogleSetupGuide({ close, configure }: GoogleSetupGuideP
         >
           <Icon name="close" />
         </Button>
-      </div>
-      <p className="google-setup-intro">
+      </Cluster>
+      <Text as="p" variant="soft">
         {tr(
           'Google deve riconoscere Qamille prima di consentire il collegamento. Chi prepara l’app esegue questi passaggi una sola volta; chi la usa accede con il proprio account Google.',
           'Google needs to recognize Qamille before allowing sign-in. The person setting up the app completes these steps once; users then sign in with their own Google account.',
         )}
-      </p>
+      </Text>
       <ol>
         <li>
           <strong>{tr('Crea il progetto Qamille', 'Create the Qamille project')}</strong>
@@ -57,8 +59,7 @@ export default function GoogleSetupGuide({ close, configure }: GoogleSetupGuideP
             rel="noopener noreferrer"
             onClick={(event) => void openLink(event)}
           >
-            {tr('Crea progetto su Google Cloud', 'Create a Google Cloud project')}{' '}
-            <span aria-hidden="true">↗</span>
+            {tr('Crea progetto su Google Cloud', 'Create a Google Cloud project')}
           </a>
         </li>
         <li>
@@ -76,7 +77,7 @@ export default function GoogleSetupGuide({ close, configure }: GoogleSetupGuideP
               rel="noopener noreferrer"
               onClick={(event) => void openLink(event)}
             >
-              Gmail API <span aria-hidden="true">↗</span>
+              Gmail API
             </a>
             <a
               href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com"
@@ -84,7 +85,7 @@ export default function GoogleSetupGuide({ close, configure }: GoogleSetupGuideP
               rel="noopener noreferrer"
               onClick={(event) => void openLink(event)}
             >
-              Google Calendar API <span aria-hidden="true">↗</span>
+              Google Calendar API
             </a>
             <a
               href="https://console.cloud.google.com/apis/library/people.googleapis.com"
@@ -92,7 +93,7 @@ export default function GoogleSetupGuide({ close, configure }: GoogleSetupGuideP
               rel="noopener noreferrer"
               onClick={(event) => void openLink(event)}
             >
-              People API <span aria-hidden="true">↗</span>
+              People API
             </a>
           </div>
         </li>
@@ -111,7 +112,7 @@ export default function GoogleSetupGuide({ close, configure }: GoogleSetupGuideP
               rel="noopener noreferrer"
               onClick={(event) => void openLink(event)}
             >
-              Branding <span aria-hidden="true">↗</span>
+              Branding
             </a>
             <a
               href="https://console.cloud.google.com/auth/audience"
@@ -119,8 +120,7 @@ export default function GoogleSetupGuide({ close, configure }: GoogleSetupGuideP
               rel="noopener noreferrer"
               onClick={(event) => void openLink(event)}
             >
-              {tr('Pubblico e utenti di test', 'Audience and test users')}{' '}
-              <span aria-hidden="true">↗</span>
+              {tr('Pubblico e utenti di test', 'Audience and test users')}
             </a>
           </div>
         </li>
@@ -148,7 +148,7 @@ export default function GoogleSetupGuide({ close, configure }: GoogleSetupGuideP
               rel="noopener noreferrer"
               onClick={(event) => void openLink(event)}
             >
-              {tr('Accesso ai dati', 'Data Access')} <span aria-hidden="true">↗</span>
+              {tr('Accesso ai dati', 'Data Access')}
             </a>
             <a
               href="https://console.cloud.google.com/auth/clients"
@@ -156,7 +156,7 @@ export default function GoogleSetupGuide({ close, configure }: GoogleSetupGuideP
               rel="noopener noreferrer"
               onClick={(event) => void openLink(event)}
             >
-              {tr('Crea client OAuth', 'Create OAuth client')} <span aria-hidden="true">↗</span>
+              {tr('Crea client OAuth', 'Create OAuth client')}
             </a>
           </div>
         </li>
@@ -170,34 +170,31 @@ export default function GoogleSetupGuide({ close, configure }: GoogleSetupGuideP
           </p>
         </li>
       </ol>
-      <p className="google-setup-note">
+      <Note tone="warning" title={tr('Accesso in modalità Testing', 'Access in Testing mode')} announce={false}>
         {tr(
           'In modalità Testing possono accedere solo gli utenti di test e il consenso per la posta scade dopo 7 giorni. Per distribuire l’app al pubblico occorre completare la verifica richiesta da Google.',
           'In Testing mode, only test users can sign in and mail authorization expires after 7 days. Public distribution requires completing Google’s verification process.',
         )}
-      </p>
+      </Note>
       <a
         href="https://developers.google.com/identity/protocols/oauth2/native-app"
         target="_blank"
         rel="noopener noreferrer"
         onClick={(event) => void openLink(event)}
       >
-        {tr('Leggi la guida ufficiale Google', 'Read Google’s official guide')}{' '}
-        <span aria-hidden="true">↗</span>
+        {tr('Leggi la guida ufficiale Google', 'Read Google’s official guide')}
       </a>
       {linkError && (
-        <p className="google-setup-error" role="alert">
-          {linkError}
-        </p>
+        <Note tone="error" title={linkError} />
       )}
-      <div className="google-setup-actions">
+      <ModalFooter>
         <Button variant="secondary" onClick={close}>
           {tr('Chiudi', 'Close')}
         </Button>
         <Button variant="primary" onClick={configure}>
           {tr('Inserisci credenziali', 'Enter credentials')}
         </Button>
-      </div>
+      </ModalFooter>
     </Modal>
   );
 }

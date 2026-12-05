@@ -778,6 +778,36 @@ fn stale_processing_cannot_replace_an_existing_transcript() {
     assert!(result.active_transcript.is_none());
 }
 
+// A new name is not new content: the transcript (or the summary) the job writes still answers
+// the meeting, and is kept, where a note written meanwhile makes it stale (the test above).
+#[test]
+fn a_rename_while_a_job_runs_keeps_its_result() {
+    let f = Fixture::new();
+    let id = f.saved().meeting.id;
+    f.processor.release.store(false, Ordering::SeqCst);
+    f.service
+        .transcribe(id, TranscribeOptions::default())
+        .unwrap();
+    wait(|| f.processor.entered.load(Ordering::SeqCst));
+    let running = f.service.read(id).unwrap();
+    let renamed = f
+        .service
+        .update(
+            id,
+            "Nuovo nome".into(),
+            running.meeting.event_id,
+            running.included_in_search,
+            running.revision,
+        )
+        .unwrap();
+    assert_eq!(renamed.revision, running.revision + 1);
+    f.processor.release.store(true, Ordering::SeqCst);
+    let result = finished(&f, id);
+    assert_eq!(result.jobs.last().unwrap().state, "completed");
+    assert_eq!(result.meeting.title, "Nuovo nome");
+    assert_eq!(result.meeting.transcript, "Decisione: rilascio venerdì");
+}
+
 #[test]
 fn cancellation_and_model_failure_keep_the_previous_result() {
     let f = Fixture::new();
@@ -3770,4 +3800,16 @@ fn restart_does_not_requeue_a_summary_while_ai_is_not_ready() {
     quiet();
     let d = service.read(id).unwrap();
     assert_eq!((kinds(&d), states(&d)), (vec!["summarize"], vec!["interrupted"]));
+}
+
+#[test]
+fn idle_indicator_uses_the_recovery_index_and_drops_deleted_recordings() {
+    let f = Fixture::new();
+    let id = f.start().meeting.id;
+    // An application restart has no live recorder. Recovery finds the old manifest.
+    *f.audio.snapshot.lock().unwrap() = CaptureSnapshot::default();
+    f.service.recover_interrupted().unwrap();
+    assert_eq!(f.service.interrupted_capture().unwrap().meeting_id, Some(id));
+    f.service.delete(id).unwrap();
+    assert!(f.service.interrupted_capture().is_none());
 }

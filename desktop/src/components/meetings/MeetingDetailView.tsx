@@ -6,7 +6,8 @@
 import { useRef, useState } from 'react';
 import Button from '../../ui/Button';
 import Icon from '../../ui/Icon';
-import Modal from '../../ui/Modal';
+import Note from '../../ui/Note';
+import Modal, { ModalFooter } from '../../ui/Modal';
 import Tabs from '../../ui/Tabs';
 import { errorText } from '../../lib/api';
 import { tr } from '../../lib/i18n';
@@ -92,13 +93,22 @@ export default function MeetingDetailView({
       else await reread();
       return true;
     } catch (error) {
-      if (error instanceof MeetingError && error.code === 'revision_conflict')
-        latest.current.notify(tr('La riunione è cambiata: l’ho riletta.', 'The meeting changed, so I read it again.'));
-      else latest.current.notify(errorText(error), true);
+      const conflict = error instanceof MeetingError && error.code === 'revision_conflict';
+      if (!conflict) latest.current.notify(errorText(error), true);
+      // «Read again» only once it was; a failed read after a conflict is said. After another refusal, already
+      // shown, the page keeps what it had.
       try {
         await reread();
-      } catch {
-        /* The page keeps what it had. */
+        if (conflict) latest.current.notify(tr('La riunione è cambiata: l’ho riletta.', 'The meeting changed, so I read it again.'));
+      } catch (failed) {
+        if (conflict)
+          latest.current.notify(
+            tr(
+              `La riunione è cambiata, ma non sono riuscito a rileggerla: ${errorText(failed)}`,
+              `The meeting changed, but I could not read it again: ${errorText(failed)}`,
+            ),
+            true,
+          );
       }
       return false;
     } finally {
@@ -183,15 +193,15 @@ export default function MeetingDetailView({
     body = (
       <>
         {current.audio && (
-          <div className="audio-note">
-            <Icon name="info" size={15} />
-            <span>{audioNote[current.audio]}</span>
-            {current.audio !== 'removed' && (
+          <Note
+            className="audio-note"
+            title={audioNote[current.audio]}
+            actions={current.audio !== 'removed' && (
               <Button variant="secondary" onClick={() => setDiscarding(true)}>
                 {tr('Elimina audio', 'Delete audio')}
               </Button>
             )}
-          </div>
+          />
         )}
         <div className="detail-tabs">
           <Tabs
@@ -258,14 +268,14 @@ export default function MeetingDetailView({
               'The audio of this meeting will be deleted and it can no longer be transcribed again.',
             )}
           </p>
-          <div className="modal-actions">
+          <ModalFooter>
             <Button variant="secondary" onClick={() => setDiscarding(false)}>
               {tr('Annulla', 'Cancel')}
             </Button>
             <Button variant="primary" aria-busy={ariaBusy} onClick={() => void discard()}>
               {tr('Elimina audio', 'Delete audio')}
             </Button>
-          </div>
+          </ModalFooter>
         </Modal>
       )}
     </>

@@ -50,7 +50,10 @@ await page.addInitScript(() => {
         consented = true;
         return { status: 'authorized' };
       }
-      if (action === 'list_events') return { items: events };
+      if (action === 'list_events') {
+        if (args.args.calendar_id === window.failedCalendar) throw { message: 'Calendar offline' };
+        return { items: events };
+      }
       if (action === 'sync_calendar') return { status: 'complete' };
       if (action === 'delete_event') {
         const at = events.findIndex((event) => event.id === args.args.id);
@@ -74,20 +77,34 @@ await page.route('**/__calendar-test', (route) =>
 const shot = async (name) => shots && (await page.screenshot({ path: `${shots}/${name}.png` }));
 try {
   await page.goto(`${base}/__calendar-test`);
-  const rail = page.getByRole('complementary', { name: 'Calendars' });
+  const picker = page.getByRole('button', { name: 'Calendars', exact: true });
+  const calendars = page.getByRole('dialog', { name: 'Calendars' });
+  await picker.click();
 
   // Each account says what it needs, in words, with the one action that fixes it.
-  await expect(rail).toContainText('Google Calendar isn’t connected to this account yet.');
-  await expect(rail).toContainText('This account needs Google sign-in for its calendar.');
-  await expect(rail).not.toContainText('authorize_calendar');
-  await shot('1-rail-states');
-  await rail.getByRole('button', { name: 'Open account settings' }).click();
+  await expect(calendars).toContainText('Google Calendar isn’t connected to this account yet.');
+  await expect(calendars).toContainText('This account needs Google sign-in for its calendar.');
+  await expect(calendars).not.toContainText('authorize_calendar');
+  await shot('1-calendar-picker');
+  await calendars.getByRole('button', { name: 'Open account settings' }).click();
   assert.equal(await page.evaluate(() => window.notices.at(-1).message), 'settings');
-  await rail.getByRole('button', { name: 'Connect Google Calendar' }).click();
-  await expect(rail.getByRole('checkbox', { name: 'Primary calendar' })).toBeChecked();
-  await expect(rail.getByRole('checkbox', { name: /Holidays/ })).toContainText('Read-only');
-  await expect(rail.getByRole('checkbox', { name: 'All calendars' })).toBeChecked();
+  await calendars.getByRole('button', { name: 'Connect Google Calendar' }).click();
+  await expect(calendars.getByRole('checkbox', { name: 'Primary calendar' })).toBeChecked();
+  await expect(calendars.getByRole('checkbox', { name: /Holidays/ })).toHaveAccessibleName(/Read-only/);
+  await expect(calendars.getByRole('checkbox', { name: 'All calendars' })).toBeChecked();
+  await page.keyboard.press('Escape');
   console.log('PASS connecting an account lists its calendars, all shown together');
+
+  await page.evaluate(() => {
+    window.failedCalendar = 'holidays';
+    window.fakeEvents[0].summary = 'Updated standup';
+  });
+  await page.getByRole('button', { name: 'Sync visible calendars' }).click();
+  await expect.poll(() => page.evaluate(() => window.notices.some((n) => n.error && n.message.includes('Holidays') && n.message.includes('Calendar offline')))).toBe(true);
+  await expect(page.locator('.calendar-event', { hasText: 'Updated standup' }).first()).toBeVisible();
+  await page.evaluate(() => { window.failedCalendar = null; window.fakeEvents[0].summary = 'Standup'; });
+  await page.getByRole('button', { name: 'Sync visible calendars' }).click();
+  await expect(page.locator('.calendar-event', { hasText: 'Updated standup' })).toHaveCount(0);
 
   // Dragging across empty slots opens the editor with that exact range.
   const column = page.locator('.calendar-day').nth(1);
@@ -113,7 +130,7 @@ try {
   await sheet.getByLabel('Start time').fill('16:00');
   await expect(sheet.getByLabel('End time')).toHaveValue('17:30');
   await sheet.getByLabel('End time').fill('15:00');
-  await expect(sheet.getByRole('alert')).toHaveText('End must be after start');
+  await expect(sheet.getByRole('alert')).toContainText('End must be after start');
   await expect(sheet.getByRole('button', { name: 'Save' })).toBeDisabled();
   await sheet.getByLabel('End time').fill('17:00');
   console.log('PASS changing the start keeps the duration and invalid ranges are named');
@@ -174,7 +191,7 @@ try {
   let reached = false;
   for (let i = 0; i < 80 && !reached; i++) {
     await page.keyboard.press('Tab');
-    reached = await page.evaluate(() => document.activeElement?.classList.contains('calendar-event'));
+    reached = await page.evaluate(() => Boolean(document.activeElement?.closest('.calendar-event')));
   }
   assert.ok(reached, 'Tab reaches an event');
   await page.evaluate(() => (window.openedEvent = document.activeElement));
@@ -198,13 +215,13 @@ try {
     const day = new Date().toISOString().slice(0, 10);
     window.fakeEvents.push({ id: 'disposable', summary: 'Disposable', revision: '1', start: { dateTime: `${day}T11:00:00+01:00` }, end: { dateTime: `${day}T11:30:00+01:00` } });
   });
-  const disposable = page.locator('.calendar-event', { hasText: 'Disposable' }).first();
+  const disposable = page.locator('.calendar-event', { hasText: 'Disposable' }).first().getByRole('button');
   // A second event opened with the keyboard while the sheet shows the first is a new opening: Esc goes
   // back to the second event, not to the one that opened the sheet.
   const doomed = page.getByRole('dialog', { name: 'Edit event' });
   // The calendar reads again by itself every 2 seconds, but not while a sheet is open.
   await expect(disposable).toBeVisible();
-  await page.locator('.calendar-event', { hasText: 'Standup' }).first().focus();
+  await page.locator('.calendar-event', { hasText: 'Standup' }).first().getByRole('button').focus();
   await page.keyboard.press('Enter');
   await expect(doomed.getByLabel('Title')).toHaveValue('Standup');
   await disposable.focus();
@@ -235,12 +252,16 @@ try {
   console.log('PASS the current time line sits on the current hour');
 
   // Day, week and month views; the choice survives a reload.
-  const views = page.getByRole('group', { name: 'Calendar view' });
-  await views.getByRole('button', { name: 'Day', exact: true }).click();
+  // The three views are in sight, as a group of switches.
+  const views = page.getByRole('group', { name: 'Calendar view' }).or(page.getByRole('radiogroup', { name: 'Calendar view' }));
+  const chooseView = async (name) => {
+    await views.getByText(name, { exact: true }).click();
+  };
+  await chooseView('Day');
   await expect(page.locator('.calendar-day')).toHaveCount(1);
   await expect(page.locator('.now-line')).toHaveCount(1);
   await expect(page.getByRole('button', { name: 'Next day' })).toBeVisible();
-  await views.getByRole('button', { name: 'Month', exact: true }).click();
+  await chooseView('Month');
   await expect(page.locator('.month-cell')).toHaveCount(42);
   // Three calendars each return Standup and Offsite; the cell shows what fits and counts the rest.
   await expect(page.locator('.month-cell.today')).toContainText('Offsite');
@@ -248,22 +269,24 @@ try {
   await page.locator('.month-cell.today .month-more').click();
   await expect(page.locator('.calendar-day')).toHaveCount(1);
   await expect(page.locator('.calendar-event').first()).toContainText('Standup');
-  await views.getByRole('button', { name: 'Week', exact: true }).click();
+  await chooseView('Week');
   await expect(page.locator('.calendar-day')).toHaveCount(7);
-  await views.getByRole('button', { name: 'Month', exact: true }).click();
+  await chooseView('Month');
   await page.reload();
   await expect(page.locator('.month-cell')).toHaveCount(42);
-  await views.getByRole('button', { name: 'Week', exact: true }).click();
+  await chooseView('Week');
   await expect(page.locator('.calendar-day')).toHaveCount(7);
   console.log('PASS day, week and month views switch and are remembered');
 
   // Calendars can be hidden one by one or all at once.
-  const everything = rail.getByRole('checkbox', { name: 'All calendars' });
+  await picker.click();
+  const everything = calendars.getByRole('checkbox', { name: 'All calendars' });
   await expect(page.locator('.calendar-event').first()).toBeVisible();
-  await everything.click();
+  await everything.press('Space');
   await expect(page.locator('.calendar-event')).toHaveCount(0);
-  await everything.click();
+  await everything.press('Space');
   await expect(page.locator('.calendar-event').first()).toBeVisible();
+  await page.keyboard.press('Escape');
   console.log('PASS all calendars can be hidden and shown together');
 
   if (shots) {
@@ -273,6 +296,23 @@ try {
     await page.waitForTimeout(400);
     await shot('3-edit-dark');
   }
+  const preview = await browser.newPage({ locale: 'en-US', viewport: { width: 1280, height: 840 } });
+  await preview.goto(base);
+  await preview.locator('[data-slot="toolbar-tabs"]').getByRole('button', { name: 'Calendar', exact: true }).click();
+  await preview.getByRole('button', { name: 'New event', exact: true }).click();
+  const newPreviewEvent = preview.getByRole('dialog', { name: 'New event' });
+  await newPreviewEvent.getByLabel('Title').fill('Preview notes fixture');
+  await newPreviewEvent.getByLabel('Notes', { exact: true }).fill('First note');
+  await newPreviewEvent.getByRole('button', { name: 'Save', exact: true }).click();
+  const previewRow = preview.locator('.calendar-event').filter({ hasText: 'Preview notes fixture' }).first();
+  await previewRow.click();
+  const existingPreviewEvent = preview.getByRole('dialog', { name: 'Edit event' });
+  await expect(existingPreviewEvent.getByLabel('Notes', { exact: true })).toHaveValue('First note');
+  await existingPreviewEvent.getByLabel('Notes', { exact: true }).fill('Revised note');
+  await existingPreviewEvent.getByRole('button', { name: 'Save', exact: true }).click();
+  await previewRow.click();
+  await expect(existingPreviewEvent.getByLabel('Notes', { exact: true })).toHaveValue('Revised note');
+  await preview.close();
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

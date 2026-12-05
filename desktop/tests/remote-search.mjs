@@ -13,7 +13,7 @@ await page.addInitScript(() => {
   window.__previewRemote = { total: 70 };
 });
 
-const input = () => page.getByRole('textbox', { name: 'Search mail', exact: true });
+const input = () => page.getByRole('searchbox', { name: 'Search mail', exact: true });
 const notice = () => page.locator('.search-coverage');
 const settled = () => page.locator('.search-progress').waitFor({ state: 'hidden' });
 

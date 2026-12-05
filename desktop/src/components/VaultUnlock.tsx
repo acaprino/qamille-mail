@@ -52,15 +52,20 @@ export default function VaultUnlock({ status, done, error, children }: Props) {
   const startOver = () =>
     run(async () => {
       const folder = await call<string>('vault_start_over', { unopenable });
-      const next = await call<VaultStatus>('vault_status');
       setConfirming(false);
-      done(
-        next,
-        tr(
-          `Le credenziali di prima sono in data\\${folder}. Accedi di nuovo agli account.`,
-          `The previous credentials are in data\\${folder}. Sign in to the accounts again.`,
-        ),
+      const moved = tr(
+        `Le credenziali di prima sono in data\\${folder}. Accedi di nuovo agli account.`,
+        `The previous credentials are in data\\${folder}. Sign in to the accounts again.`,
       );
+      let next: VaultStatus;
+      try {
+        next = await call<VaultStatus>('vault_status');
+      } catch (e) {
+        // The files moved all the same: where they went is said with the failure.
+        error(`${moved} ${errorText(e)}`);
+        return;
+      }
+      done(next, moved);
     });
   const retry = () =>
     run(async () => {

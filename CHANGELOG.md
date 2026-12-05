@@ -25,3 +25,13 @@ version the files hold is the release's notes on GitHub; the pull request into m
 - Holding N, R or E acts once: it no longer opens several drafts or archives one message after another.
 - A failure is said instead of passing in silence: compute that did not move to the server after a payment, a payment
   the server cannot report on, the parts of Settings → Compute that cannot be read, «Show more replies».
+- Meetings: renaming a meeting while its transcript or summary is being written no longer throws that work away.
+- Search filters: changing, adding to or emptying the people in «From» or «To» replaces the people already there,
+  instead of adding a filter that finds nothing.
+- Calendar: «All events in the series» from an occurrence moved on its own sets the series to the times you see; «This
+  and following» with only a new title no longer moves the later events to that occurrence's time.
+- Calendar: when the list of calendars cannot be read, the accounts say so with «Try again» instead of offering to
+  connect Google Calendar again.
+- Said instead of silent: the subscription plans the server cannot give (with «Try again»), a meeting that changed
+  and could not be read again, a search that could not be copied, and where the old credentials went when the state
+  after «Sign in to the accounts again» cannot be read.

@@ -56,7 +56,7 @@ export type ServerConnectProps = {
   onCancel: () => void;
 };
 
-function probeText(probe: Probe | null): string {
+export function probeText(probe: Probe | null): string {
   if (!probe) return tr('Sto provando…', 'Trying…');
   switch (probe.kind) {
     case 'found':

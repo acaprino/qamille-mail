@@ -5,11 +5,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { useFocusAfterStep } from '../lib/focus-after-step';
 import Button from '../ui/Button';
+import Note from '../ui/Note';
 import { notify } from '../ui/Toaster';
 import { call, errorText } from '../lib/api';
 import { isItalian, tr } from '../lib/i18n';
 import type { AccountInfo, BillingInfo, PlanInfo, Probe, Subscription } from '../lib/server-connect';
 import { QUOTA_KEYS, biggerPlan, exhaustedKeys, exhausted, percent, quotaName, quotaPauseText, quotaResource, renewalText, usageText } from '../lib/subscription-usage';
+import { probeText } from './server-connect/ServerConnect';
 
 type BillingPage = { id: string; url: string; expires_at: string };
 type CheckoutStatus = { id: string; status: 'open' | 'completed' | 'failed' | 'canceled' | 'expired'; plan_id: string | null };
@@ -73,11 +75,18 @@ export default function SubscriptionPanel({ url, account, computeMode, onChanged
   useFocusAfterStep(section, waiting?.id ?? null);
   const live = useRef(true);
   useEffect(() => () => void (live.current = false), []);
+  // The plans come from the server's description: one that cannot be read is said, with «Riprova».
+  const [plansError, setPlansError] = useState('');
+  const [plansAttempt, setPlansAttempt] = useState(0);
   useEffect(() => {
     void call<Probe>('server_probe', { url })
-      .then((probe) => live.current && probe.kind === 'found' && setBilling(probe.info.billing ?? null))
-      .catch(() => {});
-  }, [url]);
+      .then((probe) => {
+        if (!live.current) return;
+        if (probe.kind === 'found') setBilling(probe.info.billing ?? null);
+        setPlansError(probe.kind === 'found' ? '' : probeText(probe));
+      })
+      .catch((e) => live.current && setPlansError(errorText(e)));
+  }, [url, plansAttempt]);
 
   // A payment open in the browser: the server learns the outcome from the processor.
   useEffect(() => {
@@ -207,6 +216,19 @@ export default function SubscriptionPanel({ url, account, computeMode, onChanged
             'Without a subscription indexing, semantic search and transcription do not run. Mail and the search by words remain.',
           )}
         </p>
+      )}
+      {!paying && plansError && !waiting && (
+        <Note
+          tone="error"
+          title={tr('I piani non si leggono dal server', 'The plans cannot be read from the server')}
+          actions={
+            <Button variant="text" onClick={() => setPlansAttempt((attempt) => attempt + 1)}>
+              {tr('Riprova', 'Try again')}
+            </Button>
+          }
+        >
+          {plansError}
+        </Note>
       )}
       {!paying && plans.length > 0 && !waiting && (
         <ul className="compute-plans" aria-label={tr('Piani', 'Plans')}>

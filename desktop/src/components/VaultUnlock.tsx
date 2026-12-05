@@ -11,6 +11,7 @@ import { FormField } from '../ui/Field';
 import { Input } from '../ui/Input';
 import { Cluster, Column, Text } from '../ui/Layout';
 import { call, errorText } from '../lib/api';
+import { useFocusBack } from '../lib/focus-return';
 import { backendText, tr } from '../lib/i18n';
 import { retryable, type VaultStatus } from '../lib/vault';
 
@@ -32,6 +33,8 @@ export default function VaultUnlock({ status, done, error, solid = false, childr
   const [busy, setBusy] = useState(false);
   // «Try again» did not help: the key may stay unopenable, so the way out is offered.
   const [retried, setRetried] = useState(false);
+  // The question takes the place of the button that asked it: «Cancel» gives the focus back to that button.
+  const focusBack = useFocusBack<HTMLButtonElement>();
   const transfer = status.state === 'locked' && status.transfer;
   // Windows cannot open the key: after a failed «Try again», a confirmed start-over is the way
   // out. Files that cannot be read now (`vault_storage`) only ever get «Try again».
@@ -100,7 +103,16 @@ export default function VaultUnlock({ status, done, error, solid = false, childr
           <Button variant={main} disabled={busy} onClick={() => void startOver()}>
             {busy ? tr('Attendi…', 'Working…') : tr('Accedi di nuovo agli account', 'Sign in to the accounts again')}
           </Button>
-          <Button variant="text" disabled={busy} onClick={() => setConfirming(false)}>
+          {/* The question starts on Cancel, so a stray Enter moves nothing. */}
+          <Button
+            variant="text"
+            autoFocus
+            disabled={busy}
+            onClick={() => {
+              focusBack.back();
+              setConfirming(false);
+            }}
+          >
             {tr('Annulla', 'Cancel')}
           </Button>
         </Cluster>
@@ -165,6 +177,7 @@ export default function VaultUnlock({ status, done, error, solid = false, childr
                 {busy ? tr('Attendi…', 'Working…') : tr('Apri le credenziali', 'Open the credentials')}
               </Button>
               <Button
+                ref={focusBack.ref}
                 variant="secondary"
                 type="button"
                 disabled={busy}
@@ -186,7 +199,7 @@ export default function VaultUnlock({ status, done, error, solid = false, childr
             {busy ? tr('Attendi…', 'Working…') : tr('Riprova', 'Try again')}
           </Button>
           {retried && unopenable && (
-            <Button variant="secondary" disabled={busy} onClick={() => setConfirming(true)}>
+            <Button ref={focusBack.ref} variant="secondary" disabled={busy} onClick={() => setConfirming(true)}>
               {tr('Accedi di nuovo agli account', 'Sign in to the accounts again')}
             </Button>
           )}
@@ -194,7 +207,7 @@ export default function VaultUnlock({ status, done, error, solid = false, childr
         </Cluster>
       ) : (
         <Cluster>
-          <Button variant="secondary" disabled={busy} onClick={() => setConfirming(true)}>
+          <Button ref={focusBack.ref} variant="secondary" disabled={busy} onClick={() => setConfirming(true)}>
             {tr('Accedi di nuovo agli account', 'Sign in to the accounts again')}
           </Button>
           {children}

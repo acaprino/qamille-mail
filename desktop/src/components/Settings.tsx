@@ -581,10 +581,11 @@ export default function Settings({
                           <FormField label={tr("Nome dell'account", 'Account name')}>
                             <Input value={form.name} onChange={(e) => (form.name = e.currentTarget.value)} />
                           </FormField>
-                          <FormField label="Email">
+                          {/* «Connect account» waits for these two: they say so. */}
+                          <FormField label="Email" required>
                             <Input type="email" value={form.email} onChange={(e) => (form.email = e.currentTarget.value)} />
                           </FormField>
-                          <FormField label={tr('Password per le app', 'App password')}>
+                          <FormField label={tr('Password per le app', 'App password')} required>
                             <Input
                               type="password"
                               value={form.password}

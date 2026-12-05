@@ -15,7 +15,9 @@ version the files hold is the release's notes on GitHub; the pull request into m
   below is marked in it, and the name field says it is required, since a signature is saved only with a name.
 - Settings → Accounts: the page has the look of the rest of the app. The connected accounts are a list; each
   mailbox's sync switch is at the end of its row, beside «Remove the mailbox», whose question appears under the row
-  and starts on «Cancel»; when the two transfer passphrases differ, it is said under the second one.
+  and starts on «Cancel»; when the two transfer passphrases differ, it is said under the second one. From the
+  keyboard, the focus no longer falls to the top of the page when the passphrase form or a question closes, and the
+  fields a form needs are marked as required.
 
 ## 0.0.1
 

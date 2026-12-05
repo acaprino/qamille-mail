@@ -37,6 +37,8 @@ export default function MailboxSync({ accounts, changed, notify }: MailboxSyncPr
   const [status, setStatus] = useState<SyncStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState<number | null>(null);
+  // The «Remove the mailbox» button whose question is open: «Cancel» gives the focus back to it.
+  const asker = useRef<HTMLButtonElement | null>(null);
   const props = useRef({ changed, notify });
   props.current = { changed, notify };
 
@@ -103,8 +105,10 @@ export default function MailboxSync({ accounts, changed, notify }: MailboxSyncPr
               title={tr(line.it, line.en)}
               actions={
                 <>
+                  {/* With two notices the buttons would sound alike: each name says its mailbox, after the words it shows. */}
                   <Button
                     variant="secondary"
+                    aria-label={tr(`Rimuovi anche qui: casella ${notice.email}`, `Remove here too: mailbox ${notice.email}`)}
                     disabled={busy}
                     onClick={() =>
                       void run(async () => {
@@ -117,6 +121,7 @@ export default function MailboxSync({ accounts, changed, notify }: MailboxSyncPr
                   </Button>
                   <Button
                     variant="text"
+                    aria-label={tr(`Tienila solo qui: casella ${notice.email}`, `Keep it only here: mailbox ${notice.email}`)}
                     disabled={busy}
                     onClick={() => void run(() => call('sync_resolve_removal', { itemId: notice.item_id, removeHere: false }))}
                   >
@@ -143,7 +148,17 @@ export default function MailboxSync({ accounts, changed, notify }: MailboxSyncPr
                   description={said.length ? said.join(' ') : undefined}
                   control={
                     <Cluster wrap={false}>
-                      <Button variant="text" disabled={busy || removing === account.id} onClick={() => setRemoving(account.id)}>
+                      {/* Its name says which mailbox, after the words it shows. It stays enabled while its question is
+                          open, so «Cancel» can give the focus back to it. */}
+                      <Button
+                        variant="text"
+                        aria-label={tr(`Rimuovi la casella ${account.email}`, `Remove the mailbox ${account.email}`)}
+                        disabled={busy}
+                        onClick={(event) => {
+                          asker.current = event.currentTarget;
+                          setRemoving(account.id);
+                        }}
+                      >
                         {tr('Rimuovi la casella', 'Remove the mailbox')}
                       </Button>
                       <Switch
@@ -175,7 +190,14 @@ export default function MailboxSync({ accounts, changed, notify }: MailboxSyncPr
                           {tr('Rimuovi', 'Remove')}
                         </Button>
                         {/* The question starts on Cancel, so a stray Enter removes nothing. */}
-                        <Button variant="text" autoFocus onClick={() => setRemoving(null)}>
+                        <Button
+                          variant="text"
+                          autoFocus
+                          onClick={() => {
+                            asker.current?.focus();
+                            setRemoving(null);
+                          }}
+                        >
                           {tr('Annulla', 'Cancel')}
                         </Button>
                       </>

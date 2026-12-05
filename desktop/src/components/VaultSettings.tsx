@@ -11,6 +11,7 @@ import { Input } from '../ui/Input';
 import { Cluster, Column, Section, Text } from '../ui/Layout';
 import Note from '../ui/Note';
 import { call, errorText } from '../lib/api';
+import { useFocusBack } from '../lib/focus-return';
 import { tr } from '../lib/i18n';
 import { longEnough, MIN_TRANSFER_PASSPHRASE, type VaultStatus } from '../lib/vault';
 import VaultUnlock from './VaultUnlock';
@@ -29,6 +30,9 @@ export default function VaultSettings({ notify, changed }: Props) {
   const [differ, setDiffer] = useState(false);
   const [problem, setProblem] = useState('');
   const [busy, setBusy] = useState(false);
+  // Closing the form, or removing the passphrase, takes away the button that had the focus: it goes back to the
+  // passphrase button, not to the top of the page.
+  const focusBack = useFocusBack<HTMLButtonElement>();
 
   useEffect(() => {
     let live = true;
@@ -41,6 +45,7 @@ export default function VaultSettings({ notify, changed }: Props) {
   }, []);
 
   function close() {
+    focusBack.back();
     setEditing(false);
     setPassphrase('');
     setRepeat('');
@@ -105,7 +110,12 @@ export default function VaultSettings({ notify, changed }: Props) {
             control={
               editing ? undefined : (
                 <Cluster>
-                  <Button variant="secondary" disabled={busy || !status.protected} onClick={() => setEditing(true)}>
+                  <Button
+                    ref={focusBack.ref}
+                    variant="secondary"
+                    disabled={busy || !status.protected}
+                    onClick={() => setEditing(true)}
+                  >
                     {status.transfer
                       ? tr('Cambia la frase', 'Change the passphrase')
                       : tr('Imposta una frase di trasferimento', 'Set a transfer passphrase')}
@@ -143,13 +153,16 @@ export default function VaultSettings({ notify, changed }: Props) {
               <Column gap="md">
                 <FormField
                   label={tr('Nuova frase di trasferimento', 'New transfer passphrase')}
+                  required
                   help={tr(
                     `Almeno ${MIN_TRANSFER_PASSPHRASE} caratteri. Annotala in un posto sicuro, fuori da questo computer.`,
                     `At least ${MIN_TRANSFER_PASSPHRASE} characters. Write it down somewhere safe, away from this computer.`,
                   )}
                 >
+                  {/* The form takes the place of the button that opened it: the focus goes on in it. */}
                   <Input
                     type="password"
+                    autoFocus
                     value={passphrase}
                     autoComplete="new-password"
                     spellCheck={false}
@@ -161,6 +174,7 @@ export default function VaultSettings({ notify, changed }: Props) {
                 </FormField>
                 <FormField
                   label={tr('Ripeti la frase', 'Repeat the passphrase')}
+                  required
                   error={differ ? tr('Le due frasi non coincidono.', 'The two passphrases differ.') : undefined}
                 >
                   <Input

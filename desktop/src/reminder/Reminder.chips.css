@@ -1,4 +1,6 @@
-/* The window allocates 52px per reminder with a gap between reminders. */
+/* design-check-ignore own-class: the desktop sizes the reminder window at 52px a reminder with an 8px gap between
+   them (src-tauri/src/reminders.rs, CHIP_HEIGHT and GAP). The slot is a contract with the native window, not a look:
+   everything drawn in it is Sigrid's. */
 .chip {
   display: grid;
   align-content: center;
@@ -7,28 +9,4 @@
 
 .chip + .chip {
   margin-block-start: calc(2 * var(--spacing));
-}
-
-.chip-content {
-  display: flex;
-  align-items: center;
-  gap: calc(2 * var(--spacing));
-}
-
-.chip-content .text {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  flex-direction: column;
-}
-
-.chip-content .error {
-  max-width: 55%;
-  color: var(--color-destructive);
-  font-size: var(--text-xs);
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  -webkit-box-orient: vertical;
 }

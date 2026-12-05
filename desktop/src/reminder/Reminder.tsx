@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import Button from '../ui/Button';
 import Icon from '../ui/Icon';
-import { Card, Cluster, Dot, Text } from '../ui/Layout';
+import { Card, Cell, Cluster, Dot, Text } from '../ui/Layout';
 import { call, errorText } from '../lib/api';
 import { setLanguageLocale, tr, useLanguage } from '../lib/i18n';
 import { appearancePreference, resolvedAppearance, systemPrefersDark, type Appearance } from '../lib/appearance';
@@ -149,31 +149,37 @@ export default function Reminder() {
 
   return (
     <>
-      <p className="sr-only" role="alert">
+      <Text srOnly role="alert">
         {s.announcement}
-      </p>
+      </Text>
       {s.view.chips.map((chip) => (
         <section
           key={chip.key}
+          // design-check-ignore-next-line own-class: the 52px slot of the native window (reminders.rs CHIP_HEIGHT)
           className="chip"
           data-chip={chip.key}
           aria-label={tr(`Promemoria: ${name(chip)}`, `Reminder: ${name(chip)}`)}
         >
           <Card pad="xs">
-          <div className="chip-content">
-          <Dot tone="accent" />
-          <div className="text">
+          <Cluster wrap={false}>
+          {/* Attention now, not a status (Sigrid keeps the accent for the action, the selection, today and focus). */}
+          <Dot tone="spot" />
+          <Cell grow>
             <Text variant="strong" truncate>{name(chip)}</Text>
-            <Text variant="note" truncate>
-              {clock(chip.start)}–{clock(chip.end)} · {when(chip.relative)}
-            </Text>
-          </div>
-          {s.errors[chip.key] ? (
-            <p className="error" role="alert">
-              {s.errors[chip.key]}
-            </p>
-          ) : (
-            <Cluster wrap={false} gap="xs">
+            {s.errors[chip.key] ? (
+              // Under the name, in the place of the time, while the commands are gone: the whole row for one line, cut
+              // where it ends, its whole as the hint.
+              <Text variant="note" tone="danger" truncate role="alert">
+                {s.errors[chip.key]}
+              </Text>
+            ) : (
+              <Text variant="note" truncate>
+                {clock(chip.start)}–{clock(chip.end)} · {when(chip.relative)}
+              </Text>
+            )}
+          </Cell>
+          {!s.errors[chip.key] && (
+            <Cluster wrap={false}>
               <Button variant="primary" disabled={s.busy === chip.key} onClick={() => join(chip, false)}>
                 {tr('Entra', 'Join')}
               </Button>
@@ -197,7 +203,7 @@ export default function Reminder() {
               </Button>
             </Cluster>
           )}
-          </div>
+          </Cluster>
           </Card>
         </section>
       ))}

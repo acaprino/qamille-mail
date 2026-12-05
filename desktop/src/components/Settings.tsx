@@ -4,6 +4,7 @@ import Checkbox from '../ui/Checkbox';
 import Field, { Disclosure, FieldGroup, FieldRow, FormField } from '../ui/Field';
 import Icon from '../ui/Icon';
 import { Column, Dot, Heading, Text } from '../ui/Layout';
+import Note from '../ui/Note';
 import Select, { SearchableSelect } from '../ui/Select';
 import Switch from '../ui/Switch';
 import { accountHex } from '../lib/account-color';
@@ -628,90 +629,95 @@ export default function Settings({
               <AccountStorage accounts={workspace.accounts} changed={changed} notify={notify} />
             ) : section === 'Assistant' ? (
               <>
-                <h2>{tr('Scrittura e risposte', 'Writing and answers')}</h2>
-                <p className="muted">
-                  {tr(
-                    'Scegli dove elaborare riassunti e suggerimenti di scrittura.',
-                    'Choose where summaries and writing suggestions are processed.',
+                <Heading level={2}>{tr('Scrittura e risposte', 'Writing and answers')}</Heading>
+                <Column gap="xl">
+                  <Text as="p" variant="muted">
+                    {tr(
+                      'Scegli dove elaborare riassunti e suggerimenti di scrittura.',
+                      'Choose where summaries and writing suggestions are processed.',
+                    )}
+                  </Text>
+                  {/* Above the provider list (lib/assistant-server.ts): the server changed its provider. */}
+                  {reconsent && needsReconsent(llmStatus) && (
+                    <Note
+                      tone="warning"
+                      title={tr(reconsent.it, reconsent.en)}
+                      actions={
+                        <Button
+                          variant="secondary"
+                          onClick={() =>
+                            void run(async () => {
+                              const status = await call<{ url: string | null }>('server_status');
+                              await call('server_record_llm_consent', { url: status.url });
+                              setLlmStatus(await call<LlmStatus>('server_llm_status'));
+                            }, tr('Provider confermato.', 'Provider confirmed.'))
+                          }
+                        >
+                          {tr('Conferma', 'Confirm')}
+                        </Button>
+                      }
+                    />
                   )}
-                </p>
-                <Select
-                  className="settings-select"
-                  label="Provider"
-                  value={settings.ai_provider}
-                  onChange={(value) =>
-                    (form.settings.ai_provider = value as WorkspaceSettings['ai_provider'])
-                  }
-                  items={providerItems}
-                />
-                {reconsent && needsReconsent(llmStatus) && (
-                  <div className="field-help" role="alert">
-                    <p>{tr(reconsent.it, reconsent.en)}</p>
-                    <Button
-                      variant="secondary"
-                      onClick={() =>
-                        void run(async () => {
-                          const status = await call<{ url: string | null }>('server_status');
-                          await call('server_record_llm_consent', { url: status.url });
-                          setLlmStatus(await call<LlmStatus>('server_llm_status'));
-                        }, tr('Provider confermato.', 'Provider confirmed.'))
+                  <FieldGroup variant="quiet">
+                    <FieldRow
+                      label="Provider"
+                      help={
+                        settings.ai_provider === 'QamilleServer'
+                          ? tr(
+                              'Usa il server collegato: non servono chiavi. Il testo da elaborare va a quel server.',
+                              'Uses the connected server: no keys needed. The text to process goes to that server.',
+                            )
+                          : settings.ai_provider !== 'Offline'
+                            ? tr(
+                                'Un provider online riceve il testo che gli chiedi di elaborare.',
+                                'An online provider receives the text you ask it to process.',
+                              )
+                            : undefined
                       }
                     >
-                      {tr('Conferma', 'Confirm')}
-                    </Button>
-                  </div>
-                )}
-                {settings.ai_provider === 'QamilleServer' && (
-                  <p className="field-help">
-                    {tr(
-                      'Usa il server collegato: non servono chiavi. Il testo da elaborare va a quel server.',
-                      'Uses the connected server: no keys needed. The text to process goes to that server.',
+                      <Select
+                        value={settings.ai_provider}
+                        onChange={(value) => (form.settings.ai_provider = value as WorkspaceSettings['ai_provider'])}
+                        items={providerItems}
+                      />
+                    </FieldRow>
+                    {settings.ai_provider !== 'Offline' && settings.ai_provider !== 'QamilleServer' && (
+                      <>
+                        <FieldRow label={tr('Modello', 'Model')} layout="stack">
+                          <Input
+                            value={settings.ai_model}
+                            onChange={(e) => (form.settings.ai_model = e.currentTarget.value)}
+                            placeholder={tr('Nome del modello', 'Model name')}
+                          />
+                        </FieldRow>
+                        <FieldRow label="Endpoint" layout="stack">
+                          <Input
+                            value={settings.ai_base_url}
+                            onChange={(e) => (form.settings.ai_base_url = e.currentTarget.value)}
+                            placeholder="https://…"
+                          />
+                        </FieldRow>
+                        {/* What is saved is said under the field, where it stays while one types (not a placeholder). */}
+                        <FieldRow
+                          label={tr('Chiave API', 'API key')}
+                          layout="stack"
+                          help={
+                            workspace.has_ai_key
+                              ? tr('Salvata in modo sicuro: lascia vuoto per mantenerla.', 'Saved securely: leave it blank to keep it.')
+                              : undefined
+                          }
+                        >
+                          <Input
+                            type="password"
+                            value={form.aiKey}
+                            onChange={(e) => (form.aiKey = e.currentTarget.value)}
+                            autoComplete="off"
+                          />
+                        </FieldRow>
+                      </>
                     )}
-                  </p>
-                )}
-                {settings.ai_provider !== 'Offline' && settings.ai_provider !== 'QamilleServer' && (
-                  <>
-                    <Field>
-                      {tr('Modello', 'Model')}
-                      <Input
-                        value={settings.ai_model}
-                        onChange={(e) => (form.settings.ai_model = e.currentTarget.value)}
-                        placeholder={tr('Nome del modello', 'Model name')}
-                      />
-                    </Field>
-                    <Field>
-                      Endpoint
-                      <Input
-                        value={settings.ai_base_url}
-                        onChange={(e) => (form.settings.ai_base_url = e.currentTarget.value)}
-                        placeholder="https://…"
-                      />
-                    </Field>
-                    <Field>
-                      {tr('Chiave API', 'API key')}
-                      <Input
-                        type="password"
-                        value={form.aiKey}
-                        onChange={(e) => (form.aiKey = e.currentTarget.value)}
-                        placeholder={
-                          workspace.has_ai_key
-                            ? tr(
-                                'Salvata in modo sicuro: lascia vuoto per mantenerla',
-                                'Saved securely — leave blank to keep',
-                              )
-                            : tr('Chiave API', 'API key')
-                        }
-                        autoComplete="off"
-                      />
-                    </Field>
-                    <p className="field-help">
-                      {tr(
-                        'Un provider online riceve il testo che gli chiedi di elaborare.',
-                        'An online provider receives the text you ask it to process.',
-                      )}
-                    </p>
-                  </>
-                )}
+                  </FieldGroup>
+                </Column>
               </>
             ) : section === 'Signatures' ? (
               <>

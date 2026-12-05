@@ -45,3 +45,6 @@ version the files hold is the release's notes on GitHub; the pull request into m
 - Settings → General: the page has the look of the rest of the app: every choice is a row, its name at the start and
   its control at the end, and the Windows choices, which apply at once without «Save changes», are under their own
   heading.
+- Settings → Assistant: the page has the look of the rest of the app; the server's request to confirm its new
+  provider comes in a note above the list of providers, and a saved key is said under the key field, where it stays
+  while you type.

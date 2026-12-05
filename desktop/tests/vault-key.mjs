@@ -256,7 +256,7 @@ try {
       await expect(toast(page, t.saved)).toBeVisible();
       assert.equal((await vault(page)).passphrase, 'a passphrase for the move');
       await expect(page.getByLabel(t.newPassphrase)).toHaveCount(0);
-      await expect(page.locator('.tag').filter({ hasText: new RegExp(`^${t.tag}$`) })).toBeVisible();
+      await expect(page.locator('[data-slot="badge"]').filter({ hasText: new RegExp(`^${t.tag}$`) })).toBeVisible();
       await page.getByRole('button', { name: t.remove }).click();
       await expect(toast(page, t.removed)).toBeVisible();
       await expect(page.getByRole('button', { name: t.set })).toBeVisible();

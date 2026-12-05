@@ -32,6 +32,7 @@ export const ICON_MAP = {
   spark: 'ai',
   settings: 'settings',
   device: 'device',
+  key: 'key',
   search: 'search',
   plus: 'plus',
   chevron: 'chevron',

@@ -38,5 +38,7 @@ version the files hold is the release's notes on GitHub; the pull request into m
   after «Sign in to the accounts again» cannot be read.
 - Attachments: an open attachment has the panel of the rest of the app, its name as the title and the way back to
   the message it came from just under it; a document's pages are counted in its bar («2 of 6»).
-- Meeting reminders: when joining fails, the reason is under the meeting's name across the whole chip, its full text
-  on hover, instead of two squeezed lines beside the buttons.
+- Meeting reminders: when joining fails, the reason is under the meeting's name across the whole chip, instead of two
+  squeezed lines beside the buttons.
+- Settings → Agent access: the page has the look of the rest of the app; each assistant shows its state as a label
+  beside «Review installation», and the files an installation will write, its result and an error each come in a note.

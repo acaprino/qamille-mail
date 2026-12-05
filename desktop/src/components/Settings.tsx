@@ -3,7 +3,7 @@ import Button from '../ui/Button';
 import Checkbox from '../ui/Checkbox';
 import Field, { Disclosure, FieldGroup, FieldRow, FormField, SettingRow } from '../ui/Field';
 import Icon from '../ui/Icon';
-import { Column, Dot, Heading } from '../ui/Layout';
+import { Column, Dot, Heading, Text } from '../ui/Layout';
 import Select, { SearchableSelect } from '../ui/Select';
 import Switch from '../ui/Switch';
 import { accountHex } from '../lib/account-color';
@@ -810,28 +810,36 @@ export default function Settings({
               />
             ) : (
               <>
-                <h2>{tr('Accesso agenti', 'Agent access')}</h2>
-                <p className="muted">
-                  {tr(
-                    'Decidi cosa possono fare gli assistenti esterni tramite la connessione MCP.',
-                    'Control what external assistants can do through the MCP connection.',
-                  )}
-                </p>
-                <Select
-                  className="settings-select"
-                  label={tr('Livello di accesso', 'Access level')}
-                  value={settings.mcp_access}
-                  onChange={(value) =>
-                    (form.settings.mcp_access = value as WorkspaceSettings['mcp_access'])
-                  }
-                  items={accessItems}
-                />
-                <p className="field-help">
-                  {tr("Avvia l'eseguibile desktop con", 'Start the desktop executable with')}{' '}
-                  <code>--mcp</code>{' '}
-                  {tr('per collegare un assistente.', 'to connect an assistant.')}
-                </p>
-                <McpSettings workspace={workspace} notify={notify} />
+                <Heading level={2}>{sectionName('Agent access')}</Heading>
+                <Column gap="xl">
+                  <Text as="p" variant="muted">
+                    {tr(
+                      'Decidi cosa possono fare gli assistenti esterni tramite la connessione MCP.',
+                      'Control what external assistants can do through the MCP connection.',
+                    )}
+                  </Text>
+                  <FieldGroup variant="quiet">
+                    <FieldRow
+                      label={tr('Livello di accesso', 'Access level')}
+                      help={
+                        <>
+                          {tr("Avvia l'eseguibile desktop con", 'Start the desktop executable with')}{' '}
+                          <Text mono>--mcp</Text>{' '}
+                          {tr('per collegare un assistente.', 'to connect an assistant.')}
+                        </>
+                      }
+                    >
+                      <Select
+                        value={settings.mcp_access}
+                        onChange={(value) =>
+                          (form.settings.mcp_access = value as WorkspaceSettings['mcp_access'])
+                        }
+                        items={accessItems}
+                      />
+                    </FieldRow>
+                  </FieldGroup>
+                  <McpSettings workspace={workspace} notify={notify} />
+                </Column>
               </>
             )}
           </div>

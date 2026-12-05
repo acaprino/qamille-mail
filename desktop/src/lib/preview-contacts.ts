@@ -198,11 +198,6 @@ const matches = (f: ContactFields, text: string) => {
   if (!needle) return true;
   return [f.name, f.org, f.title, f.notes, ...f.emails.map((e) => e.value), ...f.phones.map((p) => p.value)].some((v) => v.toLowerCase().includes(needle));
 };
-const find = (views: ContactView[], id: string) => {
-  const found = views.find((c) => c.id === id || c.origins.some((o) => o.key === id));
-  if (!found) throw new Error('Contact not found');
-  return found;
-};
 const strings = (value: unknown) => (Array.isArray(value) ? value.map(String) : []);
 
 function plan(views: ContactView[], keys: string[], keep: string[], accounts: Account[]) {
@@ -244,8 +239,6 @@ export function previewContacts(
       const offset = q.offset || 0;
       return done({ items: rows.slice(offset, offset + limit), total: rows.length, next_offset: offset + limit < rows.length ? offset + limit : null });
     }
-    case 'contacts_get':
-      return done(find(views(), String(args.id)));
     case 'contacts_books':
       return done(books(accounts));
     case 'contacts_similar': {
@@ -340,11 +333,6 @@ export function previewContacts(
       rejected = rejected.filter(([a, b]) => !(keys.includes(a) && keys.includes(b)));
       return done();
     }
-    case 'contacts_unlink': {
-      const keys = strings(args.keys);
-      links = links.map((l) => ({ keys: l.keys.filter((k) => !keys.includes(k)) })).filter((l) => l.keys.length >= 2);
-      return done();
-    }
     case 'contacts_different_people': {
       const keys = strings(args.keys);
       if (keys.length < 2) throw new Error('Select at least two cards');
@@ -411,8 +399,6 @@ export function previewContacts(
         writes: [],
       });
     }
-    case 'contacts_sync_book':
-      return done({ book: String(args.book), added: 0, updated: 0, removed: 0, full: false, skipped: false, error: null, consent_required: false });
     case 'contacts_set_sync': {
       const book = String(args.book);
       syncOff = syncOff.filter((b) => b !== book);
@@ -423,10 +409,7 @@ export function previewContacts(
       if (!args.write) readAllowed = true;
       return done();
     case 'contacts_resolve_conflict':
-    case 'contacts_flush':
-      return done(command === 'contacts_flush' ? [] : undefined);
-    case 'contacts_promote_other':
-      throw new Error('Open the desktop app to copy Google other contacts.');
+      return done();
     case 'contacts_settings':
       return done({ priority, roles, last_book: lastBook, sync_off: syncOff, write_granted: [] });
     case 'contacts_save_settings':

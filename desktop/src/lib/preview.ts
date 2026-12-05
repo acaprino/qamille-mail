@@ -844,13 +844,6 @@ export async function previewCommand(
     case 'delete_event':
       store.events = store.events.filter((e) => e.id !== args.id);
       return;
-    case 'list_meetings':
-      return structuredClone(store.meetings);
-    case 'save_meeting_notes': {
-      const m = store.meetings.find((m) => m.id === args.id)!;
-      m.notes = String(args.notes);
-      return;
-    }
     case 'save_signature': {
       const s = structuredClone(args.signature) as Signature;
       if (!s.id) {
@@ -859,9 +852,6 @@ export async function previewCommand(
       } else store.signatures[store.signatures.findIndex((x) => x.id === s.id)] = s;
       return structuredClone(s);
     }
-    case 'delete_signature':
-      store.signatures = store.signatures.filter((s) => s.id !== args.id);
-      return;
     case 'read_attachment': {
       const a = store.emails
         .find((e) => e.id === args.emailId)
@@ -907,8 +897,6 @@ export async function previewCommand(
           .slice(1, 3)
           .join('\n') || ''
       );
-    case 'search_model_installed':
-      return false;
     case 'legacy_local_status': {
       const legacy = window.__previewLegacy;
       const bytes = legacy?.models_bytes ?? 0;

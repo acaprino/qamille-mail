@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import Button from '../ui/Button';
 import Icon from '../ui/Icon';
-import { Column } from '../ui/Layout';
+import { Column, Text } from '../ui/Layout';
 import Panel from '../ui/Panel';
 import SidePanel from '../ui/SidePanel';
 import AttachedMessageView from './AttachedMessageView';
@@ -115,11 +115,12 @@ export default function AttachmentPanel({ emailId, attachment, notify, dark, clo
       notify={notify}
     />
   );
-  // The way back names where it leads: the level the shown one was opened from.
+  // The way back names where it leads: the level the shown one was opened from. An attached message is often named
+  // by its subject: the name is cut where the row ends, its whole kept as the hint.
   const backTo = parent && (
-    <Button variant="text" aria-label={tr(`Torna a ${parent.name}`, `Back to ${parent.name}`)} onClick={() => void back()}>
+    <Button variant="text" inline aria-label={tr(`Torna a ${parent.name}`, `Back to ${parent.name}`)} onClick={() => void back()}>
       <Icon name="back" size={16} />
-      {parent.name}
+      <Text truncate>{parent.name}</Text>
     </Button>
   );
   if (presentation === 'tab') {

@@ -1,6 +1,6 @@
 /* design-check-ignore own-class: a page of a document shown inside a panel (a frame that scrolls, the page on it with
-   its shadow) is the page view of Sigrid's AttachmentViewer, which Sigrid has only as a modal sheet of its own. Asked of
-   Sigrid; until then this frame stays as it was, and nothing is added to it. */
+   its shadow) is the page view of Sigrid's AttachmentViewer, which Sigrid has only as a modal sheet of its own. To ask
+   of Sigrid (that view inside a panel); until then this frame stays as it was, and nothing is added to it. */
 .preview-canvas {
   display: flex;
   justify-content: center;

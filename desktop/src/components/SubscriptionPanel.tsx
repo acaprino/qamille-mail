@@ -239,7 +239,14 @@ export default function SubscriptionPanel({ url, account, computeMode, onChanged
             )}
           </p>
           <div className="button-row">
-            <Button variant="text" onClick={() => setWaiting(null)}>
+            <Button
+              variant="text"
+              onClick={() => {
+                setWaiting(null);
+                // The wait is over, and so is what its looks could not learn.
+                setError('');
+              }}
+            >
               {tr('Smetti di aspettare', 'Stop waiting')}
             </Button>
           </div>

@@ -92,6 +92,7 @@ export default function ComputeSettings() {
       const [e, s] = await Promise.all([call<AppEdition>('app_edition'), call<Status>('server_status')]);
       setEdition(e);
       setStatus(s);
+      setError('');
       // A part that cannot be read is said, never shown as empty, and the page keeps the rest. A server
       // older than a route (`not_available`) is not a failure: that part is simply not there.
       let failed = '';
@@ -104,7 +105,8 @@ export default function ComputeSettings() {
       if (s.connected) setDevices(await part(call<DeviceInfo[]>('server_devices'), []));
       setAccount(s.connected ? await part(call<AccountInfo | null>('server_account_info'), null) : null);
       setMailboxSync(s.connected ? await part(call<SyncStatus | null>('sync_status'), null) : null);
-      setError(failed);
+      // Only a failure is written: an action's error set while the parts were read stays.
+      if (failed) setError(failed);
     } catch (e) {
       setError(errorText(e));
     }

@@ -106,6 +106,10 @@ const SAMPLES = {
   'documentTabs.close': [['Bozza']],
   'article.back': [[2]],
   'article.mark': [[2]],
+  'avatarPicker.number': [['7']],
+  'avatarPicker.selected': [['Volpe arancione']],
+  'avatarPicker.option': [[2, 'Volpe arancione']],
+  'widgetGrid.size': [['Calendario']],
 };
 
 // Words that are the same in both languages, by path. A word is listed here on purpose, with the reason.

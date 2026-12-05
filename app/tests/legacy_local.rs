@@ -162,13 +162,24 @@ fn server_sleeper(name: &str) -> (Child, PathBuf) {
     let folder = data_dir(name);
     let program = folder.join(if cfg!(windows) { "qamille-server.exe" } else { "qamille-server" });
     std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
-    let child = Command::new(&program)
-        .args(["stand_in_server_process", "--exact", "--ignored"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
+    // On Linux a process another test starts at that moment holds the copy open for writing until
+    // it runs its own program, and starting the copy fails with ETXTBSY: it is tried again.
+    let mut attempts = 0;
+    let child = loop {
+        match Command::new(&program)
+            .args(["stand_in_server_process", "--exact", "--ignored"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy && attempts < 100 => {
+                attempts += 1;
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            started => break started.unwrap(),
+        }
+    };
     (child, folder)
 }
 

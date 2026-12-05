@@ -198,6 +198,11 @@ const matches = (f: ContactFields, text: string) => {
   if (!needle) return true;
   return [f.name, f.org, f.title, f.notes, ...f.emails.map((e) => e.value), ...f.phones.map((p) => p.value)].some((v) => v.toLowerCase().includes(needle));
 };
+const find = (views: ContactView[], id: string) => {
+  const found = views.find((c) => c.id === id || c.origins.some((o) => o.key === id));
+  if (!found) throw new Error('Contact not found');
+  return found;
+};
 const strings = (value: unknown) => (Array.isArray(value) ? value.map(String) : []);
 
 function plan(views: ContactView[], keys: string[], keep: string[], accounts: Account[]) {

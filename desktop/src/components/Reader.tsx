@@ -52,6 +52,8 @@ export type ReaderProps = {
   inView?: boolean;
   /** The conversation is pinned: the list says so for every message of it, also a reply that came after the pin. */
   pinned?: boolean;
+  /** Told when an attachment opens over the message and when it goes: the app's single-key shortcuts wait meanwhile. */
+  attachmentShown?: (open: boolean) => void;
 };
 
 const nothing = () => {};
@@ -79,6 +81,7 @@ export default function Reader({
   inView = true,
   pinned: conversationPinned = false,
   connectMailbox,
+  attachmentShown,
 }: ReaderProps) {
   // The reader's own addresses: on a message they are one person, named "you".
   const self = new Set(accounts.map((account) => account.email.trim().toLowerCase()));
@@ -137,6 +140,12 @@ export default function Reader({
   const summaryButton = useRef<HTMLButtonElement>(null);
   const focusSummary = useRef(false);
   const [previewAttachment, setPreviewAttachment] = useState<Attachment | null>(null);
+  const attachmentOpen = !!previewAttachment;
+  // The cleanup says "gone" before each change and when the reader leaves the page.
+  useEffect(() => {
+    attachmentShown?.(attachmentOpen);
+    return () => attachmentShown?.(false);
+  }, [attachmentOpen]);
   const [menu, setMenu] = useState(false);
   // The dates of the menu's submenus, asked of the engine each time the menu opens: they follow the clock.
   const [presets, setPresets] = useState<{ snooze: SchedulePreset[]; reminder: SchedulePreset[] }>({ snooze: [], reminder: [] });

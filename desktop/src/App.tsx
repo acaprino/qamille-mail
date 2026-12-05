@@ -309,6 +309,8 @@ export default function App() {
   const settingsPanel = useRef<SettingsHandle>(null);
   const searchElement = useRef<HTMLInputElement>(null);
   const content = useRef<HTMLDivElement>(null);
+  // An attachment open over the message the reader shows (Reader says when).
+  const attachmentOpen = useRef(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [mailPanes, setMailPanes] = useState<1 | 2>(2);
   const [showReader, setShowReader] = useState(false);
@@ -1523,7 +1525,7 @@ export default function App() {
       inComposer ||
       editing ||
       // An open attachment covers the message: shortcuts must not act on it.
-      document.querySelector('.attachment-panel')
+      attachmentOpen.current
     )
       return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -2087,6 +2089,9 @@ export default function App() {
                     total={s.visibleOrder.length}
                     step={stepReader}
                     notify={notify}
+                    attachmentShown={(open) => {
+                      attachmentOpen.current = open;
+                    }}
                     connectMailbox={{
                       connected: () => {
                         notify(tr('Account Google collegato', 'Google account connected'));

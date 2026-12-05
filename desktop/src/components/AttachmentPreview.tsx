@@ -1,10 +1,10 @@
 import { useEffect, useRef } from 'react';
 import Button from '../ui/Button';
 import Icon from '../ui/Icon';
-import { Column, Loading, Skeleton, Text, ToggleGroup, ToggleGroupItem } from '../ui/Layout';
+import { Cluster, Column, Loading, Skeleton, Text, ToggleGroup, ToggleGroupItem } from '../ui/Layout';
 import Note from '../ui/Note';
 import Select from '../ui/Select';
-import { Toolbar, ToolbarButton } from '../ui/Toolbar';
+import { Toolbar, ToolbarButton, ToolbarPager } from '../ui/Toolbar';
 import { CommandError, call, errorText } from '../lib/api';
 import { decodeSourceFrame } from '../lib/embedded-preview/source-frame';
 import { EmbeddedPreviewSession } from '../lib/embedded-preview/session';
@@ -12,20 +12,17 @@ import { humanSize } from '../lib/file-size';
 import { fixedBackendText, isItalian, tr } from '../lib/i18n';
 import { savedFileActions } from '../lib/saved-file';
 import { useReactive } from '../lib/store';
-import { cn } from '../lib/utils';
 import type { NoticeAction } from '../ui/Toaster';
 import type { Attachment } from '../lib/types';
 import './AttachmentPreview.css';
 
+/** The preview of an attachment, inside the attachment panel, which shows its name and closes it. */
 export type AttachmentPreviewProps = {
   emailId: number;
   attachment: Attachment;
   /** A document inside an attached message: attachment indexes from `attachment`. */
   path?: number[];
-  /** Rendered inside the attachment panel, which owns the title and close button. */
-  embedded?: boolean;
   notify: (message: string, error?: boolean, actions?: NoticeAction[]) => void;
-  close: () => void;
 };
 
 const zooms = [
@@ -40,14 +37,7 @@ function uniqueWarnings(values: string[]): string[] {
   return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
 }
 
-export default function AttachmentPreview({
-  emailId,
-  attachment,
-  path = noPath,
-  embedded = false,
-  notify,
-  close,
-}: AttachmentPreviewProps) {
+export default function AttachmentPreview({ emailId, attachment, path = noPath, notify }: AttachmentPreviewProps) {
   // Everything here is read again after awaits: it lives in one always-current object.
   const s = useReactive(() => ({
     status: 'loading' as 'loading' | 'visual' | 'text' | 'error',
@@ -66,8 +56,8 @@ export default function AttachmentPreview({
   }));
   const tokens = useRef({ open: 0, page: 0, text: 0 });
   // The latest props, for work that started before they changed.
-  const props = useRef({ emailId, attachment, path, notify, close });
-  props.current = { emailId, attachment, path, notify, close };
+  const props = useRef({ emailId, attachment, path, notify });
+  props.current = { emailId, attachment, path, notify };
   const nested = () => (props.current.path.length ? { path: [...props.current.path] } : {});
 
   function releaseImage() {
@@ -233,70 +223,44 @@ export default function AttachmentPreview({
     if (!s.session) return;
     void loadPage();
   }
-  function handleClose() {
-    tokens.current.open += 1;
-    tokens.current.page += 1;
-    tokens.current.text += 1;
-    releaseDocument();
-    close();
-  }
 
   const { status, session, page, pageCount, zoomIndex, imageUrl, pageLoading, pageError, text, textLoading } = s;
+  const shown =
+    status === 'text'
+      ? tr('Testo estratto', 'Extracted text')
+      : status === 'visual'
+        ? tr('Anteprima documento', 'Document preview')
+        : tr('Anteprima', 'Preview');
 
   return (
-    <div
-      className={cn('attachment-preview', embedded && 'embedded')}
-      role="region"
-      aria-label={tr('Anteprima dell’allegato', 'Attachment preview')}
-    >
-      <div className="preview-header">
-        <div className={cn('preview-title', embedded && 'visually-hidden')}>
-          <Text variant="strong" truncate>{attachment.name}</Text>
-          <Text variant="note">
-            {humanSize(attachment.size)} ·{' '}
-            {status === 'text'
-              ? tr('Testo estratto', 'Extracted text')
-              : status === 'visual'
-                ? tr('Anteprima documento', 'Document preview')
-                : tr('Anteprima', 'Preview')}
-          </Text>
-        </div>{' '}
-        <div className="preview-actions">
-          <Button
-            variant="icon"
-            tip={tr('Scarica l’allegato', 'Download attachment')}
-            aria-label={tr('Scarica l’allegato', 'Download attachment')}
-            disabled={s.saving}
-            onClick={() => void saveAttachment()}
+    <Column as="section" gap="md" aria-label={tr('Anteprima dell’allegato', 'Attachment preview')}>
+      {/* The panel shows the name: a screen reader also hears the size and what is shown. */}
+      <Text srOnly>{`${attachment.name}, ${humanSize(attachment.size)} · ${shown}`}</Text>
+      <Cluster>
+        <Button
+          variant="icon"
+          tip={tr('Scarica l’allegato', 'Download attachment')}
+          aria-label={tr('Scarica l’allegato', 'Download attachment')}
+          disabled={s.saving}
+          onClick={() => void saveAttachment()}
+        >
+          <Icon name="download" size={16} />
+        </Button>
+        {session && (
+          <ToggleGroup
+            aria-label={tr('Contenuto dell’anteprima', 'Preview content')}
+            value={status === 'text' ? 'text' : 'visual'}
+            onValueChange={(value) => value === 'text' ? void loadText() : showVisual()}
           >
-            <Icon name="download" size={16} />
-          </Button>{' '}
-          {session && (
-            <ToggleGroup
-              aria-label={tr('Contenuto dell’anteprima', 'Preview content')}
-              value={status === 'text' ? 'text' : 'visual'}
-              onValueChange={(value) => value === 'text' ? void loadText() : showVisual()}
-            >
-              <ToggleGroupItem value="visual" disabled={status === 'loading'}>
-                {tr('Pagine', 'Pages')}
-              </ToggleGroupItem>
-              <ToggleGroupItem value="text" disabled={textLoading || status === 'loading'}>
-                {tr('Testo', 'Text')}
-              </ToggleGroupItem>
-            </ToggleGroup>
-          )}
-          {!embedded && (
-            <Button
-              variant="icon"
-              aria-label={tr('Chiudi l’anteprima dell’allegato', 'Close attachment preview')}
-              tip={tr('Chiudi l’anteprima', 'Close preview')}
-              onClick={handleClose}
-            >
-              <Icon name="close" size={16} />
-            </Button>
-          )}
-        </div>
-      </div>
+            <ToggleGroupItem value="visual" disabled={status === 'loading'}>
+              {tr('Pagine', 'Pages')}
+            </ToggleGroupItem>
+            <ToggleGroupItem value="text" disabled={textLoading || status === 'loading'}>
+              {tr('Testo', 'Text')}
+            </ToggleGroupItem>
+          </ToggleGroup>
+        )}
+      </Cluster>
 
       {s.errorMessage && (
         <Note
@@ -319,21 +283,15 @@ export default function AttachmentPreview({
         </Loading>
       ) : status === 'visual' ? (
         <>
-          <Toolbar aria-label={tr('Azioni sulla pagina', 'Page actions')} className="preview-toolbar" wrap>
-            <ToolbarButton
-              label={tr('Pagina precedente', 'Previous page')}
-              icon={<Icon name="back" size={16} />}
-              disabled={page <= 1 || pageLoading}
-              onClick={() => changePage(-1)}
-            />
-            <span className="preview-position" aria-live="polite">
-              {tr(`Pagina ${page} di ${pageCount}`, `Page ${page} of ${pageCount}`)}
-            </span>{' '}
-            <ToolbarButton
-              label={tr('Pagina successiva', 'Next page')}
-              icon={<Icon name="arrow" size={16} />}
-              disabled={page >= pageCount || pageLoading}
-              onClick={() => changePage(1)}
+          <Toolbar aria-label={tr('Azioni sulla pagina', 'Page actions')} wrap>
+            <ToolbarPager
+              direction="horizontal"
+              position={page}
+              total={pageCount}
+              previousLabel={tr('Pagina precedente', 'Previous page')}
+              nextLabel={tr('Pagina successiva', 'Next page')}
+              onPrevious={() => changePage(-1)}
+              onNext={() => changePage(1)}
             />
             <Select
               aria-label={tr('Zoom', 'Zoom')}
@@ -344,25 +302,20 @@ export default function AttachmentPreview({
                 s.zoomIndex = Number(next);
                 changeZoom();
               }}
-            />{' '}
+            />
             <ToolbarButton
               label={tr('Ricarica la pagina', 'Reload page')}
               icon={<Icon name="refresh" size={16} />}
               disabled={pageLoading}
               onClick={() => void loadPage()}
             />
+            {/* In the row of the tools, so the page under it does not move while it is said. */}
+            <Text variant="note" role="status">
+              {pageLoading ? tr('Caricamento della pagina…', 'Loading page…') : ''}
+            </Text>
           </Toolbar>
+          {pageError && <Note tone="error" title={pageError} />}
           <div className="preview-canvas" aria-busy={pageLoading}>
-            {pageLoading && (
-              <p className="preview-status floating" role="status">
-                {tr('Caricamento della pagina…', 'Loading page…')}
-              </p>
-            )}
-            {pageError && (
-              <p className="preview-alert floating" role="alert">
-                {pageError}
-              </p>
-            )}
             {imageUrl && (
               <img
                 src={imageUrl}
@@ -375,8 +328,11 @@ export default function AttachmentPreview({
           </div>
         </>
       ) : status === 'text' ? (
-        <pre>{fixedBackendText(text)}</pre>
+        // The text as it came out of the file, selectable to copy (Sigrid's `mono` text is).
+        <Text as="div" pre mono>
+          {fixedBackendText(text)}
+        </Text>
       ) : null}
-    </div>
+    </Column>
   );
 }

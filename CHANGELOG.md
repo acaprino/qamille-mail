@@ -36,3 +36,5 @@ version the files hold is the release's notes on GitHub; the pull request into m
 - Said instead of silent: the subscription plans the server cannot give (with «Try again»), a meeting that changed
   and could not be read again, a search that could not be copied, and where the old credentials went when the state
   after «Sign in to the accounts again» cannot be read.
+- Attachments: an open attachment has the panel of the rest of the app, its name as the title and the way back to
+  the message it came from just under it; a document's pages are counted in its bar («2 of 6»).

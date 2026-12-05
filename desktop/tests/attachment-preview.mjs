@@ -38,7 +38,6 @@ try {
       window.isTauri = true;
       window.previewCalls = [];
       window.previewNotices = [];
-      window.previewParentClosed = 0;
       window.resolveSlowSource = null;
       window.workers = { created: 0, terminated: 0 };
       const NativeWorker = window.Worker;
@@ -117,7 +116,7 @@ try {
   const visual = await openFixture('visual', pdf);
   const image = visual.locator('.preview-canvas img');
   await expect(image).toBeVisible();
-  await expect(visual.getByText('Page 1 of 1')).toBeVisible();
+  await expect(visual.getByText('1 of 1', { exact: true })).toBeVisible();
   const width96 = await image.evaluate((img) => img.naturalWidth);
   await visual.getByRole('combobox', { name: 'Zoom' }).click();
   await visual.getByRole('option', { name: '150%' }).click();
@@ -127,11 +126,11 @@ try {
   await visual.getByRole('button', { name: 'Pages' }).click();
   await expect(image).toBeVisible();
   assert.deepEqual(await commands(visual), ['attachment_preview_source', 'read_attachment']);
-  await visual.getByRole('button', { name: 'Close attachment preview' }).click();
-  await expect.poll(() => visual.evaluate(() => window.previewParentClosed)).toBe(1);
-  assert.deepEqual(await visual.evaluate(() => window.workers), { created: 1, terminated: 1 });
+  // The panel closes the preview by taking it off the page.
+  await visual.evaluate(() => window.unmountPreview());
+  await expect.poll(() => visual.evaluate(() => window.workers)).toEqual({ created: 1, terminated: 1 });
   await visual.close();
-  console.log('PASS page rendering, zoom, text switch and close release the worker');
+  console.log('PASS page rendering, zoom and text switch; taking the preview away releases the worker');
 
   const switched = await openFixture('visual', pdf);
   await expect(switched.locator('.preview-canvas img')).toBeVisible();

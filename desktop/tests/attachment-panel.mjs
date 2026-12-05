@@ -100,7 +100,7 @@ try {
   await expect(pdf.getByRole('button', { name: 'Close attachment preview' })).toHaveCount(0);
   const open = (await page.evaluate(() => window.panelCalls)).find((call) => call.command === 'attachment_preview_source');
   assert.deepEqual(open.args, { emailId: 42, attachmentId: 5, path: [0] });
-  const focusInPanel = () => page.evaluate(() => !!document.activeElement?.closest('.attachment-panel'));
+  const focusInPanel = () => page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]'));
   await expect.poll(focusInPanel).toBe(true);
   console.log('PASS a document inside the attached email opens in the same panel, focus stays in it');
 

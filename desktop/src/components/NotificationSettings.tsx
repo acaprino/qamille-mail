@@ -1,4 +1,6 @@
 import { useEffect } from 'react';
+import { SettingRow } from '../ui/Field';
+import Note from '../ui/Note';
 import Switch from '../ui/Switch';
 import { call, errorText } from '../lib/api';
 import { tr } from '../lib/i18n';
@@ -54,41 +56,35 @@ export default function NotificationSettings() {
     ['scheduled_send', tr('Invii programmati non riusciti', 'Scheduled messages that were not sent')],
     ['sign_in', tr('Accessi da rinnovare (account di posta e server Qamille)', 'Sign-ins to renew (mail accounts and the Qamille server)')],
   ];
+  const name = tr('Notifiche di Windows', 'Windows notifications');
+  const said = [
+    tr(
+      'Quando Qamille non è in primo piano: dicono mittente e oggetto, mai il testo del messaggio. Con «Non disturbare» di Windows restano nel centro notifiche.',
+      'When Qamille is not in front: they show sender and subject, never the text of the message. With Windows’ Do not disturb they wait in the notification center.',
+    ),
+    prefs?.portable &&
+      tr(
+        'Accenderle scrive una voce nel registro di Windows del tuo utente, il nome con cui Windows le mostra; spegnerle la toglie.',
+        'Turning them on writes an entry in your user’s Windows registry, the name Windows shows them under; turning them off removes it.',
+      ),
+  ];
   return (
     <>
-      {state.error && (
-        <p className="field-help" role="alert">
-          {state.error}
-        </p>
-      )}
+      {state.error && <Note tone="error" title={state.error} />}
       {prefs?.supported && (
         <>
-          <div className="setting-row">
-            <Switch checked={prefs.enabled} disabled={state.busy} onChange={(on) => void save({ ...prefs, enabled: on })}>
-              <strong>{tr('Notifiche di Windows', 'Windows notifications')}</strong>
-            </Switch>
-            <p>
-              {tr(
-                'Quando Qamille non è in primo piano: dicono mittente e oggetto, mai il testo del messaggio. Con «Non disturbare» di Windows restano nel centro notifiche.',
-                'When Qamille is not in front: they show sender and subject, never the text of the message. With Windows’ Do not disturb they wait in the notification center.',
-              )}
-            </p>
-            {prefs.portable && (
-              <p>
-                {tr(
-                  'Accenderle scrive una voce nel registro di Windows del tuo utente, il nome con cui Windows le mostra; spegnerle la toglie.',
-                  'Turning them on writes an entry in your user’s Windows registry, the name Windows shows them under; turning them off removes it.',
-                )}
-              </p>
-            )}
-          </div>
+          <SettingRow
+            label={name}
+            description={said.filter(Boolean).join(' ')}
+            control={<Switch aria-label={name} checked={prefs.enabled} disabled={state.busy} onChange={(on) => void save({ ...prefs, enabled: on })} />}
+          />
           {prefs.enabled &&
             kinds.map(([kind, label]) => (
-              <div className="setting-row" key={kind}>
-                <Switch checked={prefs[kind]} disabled={state.busy} onChange={(on) => void save({ ...prefs, [kind]: on })}>
-                  <strong>{label}</strong>
-                </Switch>
-              </div>
+              <SettingRow
+                key={kind}
+                label={label}
+                control={<Switch aria-label={label} checked={prefs[kind]} disabled={state.busy} onChange={(on) => void save({ ...prefs, [kind]: on })} />}
+              />
             ))}
         </>
       )}

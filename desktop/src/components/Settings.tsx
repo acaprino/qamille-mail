@@ -1,7 +1,7 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import Button from '../ui/Button';
 import Checkbox from '../ui/Checkbox';
-import Field, { Disclosure, FieldGroup, FieldRow, FormField, SettingRow } from '../ui/Field';
+import Field, { Disclosure, FieldGroup, FieldRow, FormField } from '../ui/Field';
 import Icon from '../ui/Icon';
 import { Column, Dot, Heading, Text } from '../ui/Layout';
 import Select, { SearchableSelect } from '../ui/Select';
@@ -367,97 +367,87 @@ export default function Settings({
             {section === 'General' ? (
               <>
                 <Heading level={2}>{sectionName('General')}</Heading>
-                <FieldGroup label={tr('Identità e lingua', 'Identity and language')} variant="quiet">
-                <FieldRow
-                  label={tr('Il tuo nome', 'Your name')}
-                  help={tr('Compare nei messaggi in uscita.', 'Appears on outgoing messages.')}
-                  layout="stack"
-                >
-                  <Input
-                    value={settings.user_name}
-                    onChange={(e) => (form.settings.user_name = e.currentTarget.value)}
-                  />
-                </FieldRow>
-                <FieldRow
-                  label={tr('Fuso orario', 'Time zone')}
-                  help={tr('Date, ricerca e calendario usano questo fuso. La località viene cercata sul computer.', 'Dates, search and calendar use this time zone. City lookup stays on this computer.')}
-                  layout="stack"
-                >
-                  <SearchableSelect
-                    value={settings.time_zone || AUTO}
-                    options={zoneItems}
-                    searchLabel={tr('Cerca una città o un fuso', 'Search for a city or time zone')}
-                    onValueChange={(value) => (form.settings.time_zone = value === AUTO ? '' : value)}
-                  />
-                </FieldRow>
-                <Select
-                  className="settings-select"
-                  label={tr('Lingua', 'Language')}
-                  value={languageChoice()}
-                  items={languageItems}
-                  onChange={(value) => setLanguageChoice(value as LanguageChoice)}
-                />
-                <p className="field-help">
-                  {tr(
-                    'Si applica subito su questo computer.',
-                    'Applies right away on this computer.',
-                  )}
-                </p>
-                <Select
-                  className="settings-select"
-                  label={tr('Formato regionale', 'Regional format')}
-                  value={settings.locale || AUTO}
-                  items={localeItems}
-                  onChange={(value) => (form.settings.locale = value === AUTO ? '' : value)}
-                />
-                </FieldGroup>
-                <FieldGroup label={tr('Posta e interfaccia', 'Mail and interface')} variant="quiet">
-                <Select
-                  className="settings-select"
-                  label={tr('Tempo per annullare', 'Undo time')}
-                  value={String(settings.undo_seconds)}
-                  items={undoItems}
-                  onChange={(value) => (form.settings.undo_seconds = Number(value))}
-                />
-                <p className="field-help">
-                  {tr(
-                    "Tempo per annullare le azioni sulla posta, compresi il completamento e l'invio. I messaggi partono al termine del conto alla rovescia. Tieni aperto Qamille per completare le azioni in sospeso.",
-                    'Time to undo email actions, including Done and Send. Messages are sent after this countdown. Keep Qamille open to finish pending actions.',
-                  )}
-                </p>
-                <Select
-                  className="settings-select"
-                  label={tr('Aspetto', 'Appearance')}
-                  value={appearance}
-                  items={appearanceItems}
-                  onChange={(value) => appearanceChanged(value as Appearance)}
-                />
-                <p className="field-help">
-                  {tr(
-                    'Automatico segue il tema di sistema e aggiorna subito anche il contenuto delle email HTML.',
-                    'Automatic follows the system theme and immediately updates HTML email content too.',
-                  )}
-                </p>
-                <SettingRow
-                  label={tr('Organizza la posta in arrivo', 'Organize incoming mail')}
-                  description={tr('Smista i messaggi nelle categorie della Smart Inbox.', 'Sort messages into Smart Inbox categories.')}
-                  control={<Switch
-                    aria-label={tr('Organizza la posta in arrivo', 'Organize incoming mail')}
-                    checked={settings.auto_classify}
-                    onChange={(on) => (form.settings.auto_classify = on)}
-                  />}
-                />
-                <SettingRow
-                  label={tr('Suggerisci etichette', 'Suggest labels')}
-                  description={tr('Etichetta i messaggi in base al contenuto.', 'Label messages based on their content.')}
-                  control={<Switch
-                    aria-label={tr('Suggerisci etichette', 'Suggest labels')}
-                    checked={settings.auto_tag}
-                    onChange={(on) => (form.settings.auto_tag = on)}
-                  />}
-                />
-                </FieldGroup>
-                {desktop && <DesktopSettings />}
+                <Column gap="xl">
+                  <FieldGroup label={tr('Identità e lingua', 'Identity and language')} variant="quiet">
+                    <FieldRow
+                      label={tr('Il tuo nome', 'Your name')}
+                      help={tr('Compare nei messaggi in uscita.', 'Appears on outgoing messages.')}
+                      layout="stack"
+                    >
+                      <Input
+                        value={settings.user_name}
+                        onChange={(e) => (form.settings.user_name = e.currentTarget.value)}
+                      />
+                    </FieldRow>
+                    <FieldRow
+                      label={tr('Fuso orario', 'Time zone')}
+                      help={tr('Date, ricerca e calendario usano questo fuso. La località viene cercata sul computer.', 'Dates, search and calendar use this time zone. City lookup stays on this computer.')}
+                      layout="stack"
+                    >
+                      <SearchableSelect
+                        value={settings.time_zone || AUTO}
+                        options={zoneItems}
+                        searchLabel={tr('Cerca una città o un fuso', 'Search for a city or time zone')}
+                        onValueChange={(value) => (form.settings.time_zone = value === AUTO ? '' : value)}
+                      />
+                    </FieldRow>
+                    <FieldRow
+                      label={tr('Lingua', 'Language')}
+                      help={tr('Si applica subito su questo computer.', 'Applies right away on this computer.')}
+                    >
+                      <Select
+                        value={languageChoice()}
+                        items={languageItems}
+                        onChange={(value) => setLanguageChoice(value as LanguageChoice)}
+                      />
+                    </FieldRow>
+                    <FieldRow label={tr('Formato regionale', 'Regional format')}>
+                      <Select
+                        value={settings.locale || AUTO}
+                        items={localeItems}
+                        onChange={(value) => (form.settings.locale = value === AUTO ? '' : value)}
+                      />
+                    </FieldRow>
+                  </FieldGroup>
+                  <FieldGroup label={tr('Posta e interfaccia', 'Mail and interface')} variant="quiet">
+                    <FieldRow
+                      label={tr('Tempo per annullare', 'Undo time')}
+                      help={tr(
+                        "Tempo per annullare le azioni sulla posta, compresi il completamento e l'invio. I messaggi partono al termine del conto alla rovescia. Tieni aperto Qamille per completare le azioni in sospeso.",
+                        'Time to undo email actions, including Done and Send. Messages are sent after this countdown. Keep Qamille open to finish pending actions.',
+                      )}
+                    >
+                      <Select
+                        value={String(settings.undo_seconds)}
+                        items={undoItems}
+                        onChange={(value) => (form.settings.undo_seconds = Number(value))}
+                      />
+                    </FieldRow>
+                    <FieldRow
+                      label={tr('Aspetto', 'Appearance')}
+                      help={tr(
+                        'Automatico segue il tema di sistema e aggiorna subito anche il contenuto delle email HTML.',
+                        'Automatic follows the system theme and immediately updates HTML email content too.',
+                      )}
+                    >
+                      <Select value={appearance} items={appearanceItems} onChange={(value) => appearanceChanged(value as Appearance)} />
+                    </FieldRow>
+                    {/* Kept with «Save changes», as the rest of the group: FieldRows (a SettingRow applies at once). */}
+                    <FieldRow
+                      label={tr('Organizza la posta in arrivo', 'Organize incoming mail')}
+                      help={tr('Smista i messaggi nelle categorie della Smart Inbox.', 'Sort messages into Smart Inbox categories.')}
+                    >
+                      <Switch checked={settings.auto_classify} onChange={(on) => (form.settings.auto_classify = on)} />
+                    </FieldRow>
+                    <FieldRow
+                      label={tr('Suggerisci etichette', 'Suggest labels')}
+                      help={tr('Etichetta i messaggi in base al contenuto.', 'Label messages based on their content.')}
+                    >
+                      <Switch checked={settings.auto_tag} onChange={(on) => (form.settings.auto_tag = on)} />
+                    </FieldRow>
+                  </FieldGroup>
+                  {desktop && <DesktopSettings />}
+                </Column>
               </>
             ) : section === 'Look' ? (
               <>

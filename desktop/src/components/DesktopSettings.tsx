@@ -1,7 +1,11 @@
 import { useEffect } from 'react';
 import MailtoSettings from './MailtoSettings';
-import Switch from '../ui/Switch';
 import NotificationSettings from './NotificationSettings';
+import { SettingRow } from '../ui/Field';
+import Icon from '../ui/Icon';
+import { Column, Section } from '../ui/Layout';
+import Note from '../ui/Note';
+import Switch from '../ui/Switch';
 import { call, errorText } from '../lib/api';
 import { tr } from '../lib/i18n';
 import { useReactive } from '../lib/store';
@@ -57,40 +61,41 @@ export default function DesktopSettings() {
     }
   }
 
+  const closeLabel = tr('Chiudendo la finestra, Qamille resta nell’area di notifica', 'Closing the window keeps Qamille in the notification area');
+  const autostartLabel = tr('Avvia Qamille all’accesso a Windows, nell’area di notifica', 'Start Qamille at Windows sign-in, in the notification area');
+  // Each choice applies at once (no «Save changes»): Sigrid's SettingRow, its switch named by the row's name.
   return (
-    <>
-      <h3>Windows</h3>
-      {state.error && (
-        <p className="field-help" role="alert">
-          {state.error}
-        </p>
-      )}
-      <div className="setting-row">
-        <Switch checked={state.closeToTray} onChange={(on) => void setCloseToTray(on)}>
-          <strong>{tr('Chiudendo la finestra, Qamille resta nell’area di notifica', 'Closing the window keeps Qamille in the notification area')}</strong>
-        </Switch>
-        <p>
-          {tr(
+    <Section level={3} icon={<Icon name="device" size={16} />} title="Windows">
+      <Column gap="xs">
+        {state.error && <Note tone="error" title={state.error} />}
+        <SettingRow
+          label={closeLabel}
+          description={tr(
             'Così invia i messaggi programmati, mostra i promemoria e riceve la posta anche a finestra chiusa. Per uscire usa Esci dal menu dell’icona o dal menu della finestra (Alt+Spazio).',
             'It keeps sending scheduled messages, showing reminders and receiving mail with the window closed. To quit, use Quit in the icon’s menu or in the window menu (Alt+Space).',
           )}
-        </p>
-      </div>
-      <NotificationSettings />
-      {state.autostart.supported && (
-        <div className="setting-row">
-          <Switch checked={state.autostart.enabled} disabled={state.busy} onChange={(on) => void setAutostart(on)}>
-            <strong>{tr('Avvia Qamille all’accesso a Windows, nell’area di notifica', 'Start Qamille at Windows sign-in, in the notification area')}</strong>
-          </Switch>
-          <p>
-            {tr(
+          control={<Switch aria-label={closeLabel} checked={state.closeToTray} onChange={(on) => void setCloseToTray(on)} />}
+        />
+        <NotificationSettings />
+        {state.autostart.supported && (
+          <SettingRow
+            label={autostartLabel}
+            description={tr(
               'Si può spegnere anche da Gestione attività, scheda App di avvio.',
               'It can also be turned off in Task Manager, Startup apps.',
             )}
-          </p>
-        </div>
-      )}
-      <MailtoSettings />
-    </>
+            control={
+              <Switch
+                aria-label={autostartLabel}
+                checked={state.autostart.enabled}
+                disabled={state.busy}
+                onChange={(on) => void setAutostart(on)}
+              />
+            }
+          />
+        )}
+        <MailtoSettings />
+      </Column>
+    </Section>
   );
 }

@@ -1,9 +1,9 @@
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import Button from '../ui/Button';
 import Chat, { type ChatMessage } from '../ui/Chat';
 import Empty from '../ui/Empty';
 import Icon from '../ui/Icon';
-import { Column, Heading, Page } from '../ui/Layout';
+import { Cell, Column, Heading, Page } from '../ui/Layout';
 import Menu, { type MenuItem } from '../ui/Menu';
 import { Workspace, activateWorkspaceTab, addWorkspaceTab, closeWorkspaceTab, emptyWorkspace, findWorkspaceTab, type WorkspaceNode } from '../ui/Workspace';
 import { call, errorText } from '../lib/api';
@@ -38,7 +38,8 @@ export default function Assistant({ dark, notify, openMeeting }: AssistantProps)
   const [tree, setTree] = useState<WorkspaceNode<AssistantTab>>(
     () => addWorkspaceTab(emptyWorkspace<AssistantTab>(), 'main', chat),
   );
-  const root = useRef<HTMLDivElement>(null);
+  // The tab to focus is looked for inside this page's workspace only, as the ref did.
+  const rootId = useId();
   const focusRequested = useRef<string | null>(null);
 
   function openTab(tab: AssistantResultTab, groupId: string) {
@@ -49,13 +50,13 @@ export default function Assistant({ dark, notify, openMeeting }: AssistantProps)
     void tick().then(() => {
       if (focusRequested.current !== tab.id) return;
       focusRequested.current = null;
-      root.current?.querySelector<HTMLButtonElement>(`[role=tab][data-tab-id="${tab.id}"]`)?.focus();
+      document.getElementById(rootId)?.querySelector<HTMLButtonElement>(`[role=tab][data-tab-id="${tab.id}"]`)?.focus();
     });
   }
 
   return (
     <Page fit header={<Heading level={1} size="page">{tr('Assistente', 'Assistant')}</Heading>}>
-      <div ref={root} className="min-h-0 flex-1">
+      <Cell grow id={rootId}>
         <Workspace
           label={tr('Schede dell’assistente', 'Assistant tabs')}
           tree={tree}
@@ -79,7 +80,7 @@ export default function Assistant({ dark, notify, openMeeting }: AssistantProps)
             />
           )}
         />
-      </div>
+      </Cell>
     </Page>
   );
 }

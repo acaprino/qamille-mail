@@ -1,59 +1,16 @@
 .meetings-column {
   display: flex;
   flex-direction: column;
-  width: var(--list-w, 360px);
-  min-width: 250px;
-  flex-shrink: 0;
+  height: 100%;
   min-height: 0;
   background: var(--color-raised);
-  border-right: 1px solid var(--color-line);
 
-  & .list-top {
-    display: grid;
-    gap: 10px;
-    padding: 14px 14px 10px;
-    border-bottom: 1px solid var(--color-paper-2);
-  }
-  & .list-top-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-  & .list-top h1 {
-    margin: 0;
-    font-size: var(--text-lg);
-    font-weight: 600;
-  }
-  & .list-search {
-    position: relative;
-  }
-  & .list-search input {
-    width: 100%;
-    height: var(--control-md);
-    padding: 0 10px 0 30px;
-  }
-  & .list-search-icon {
-    position: absolute;
-    left: 10px;
-    top: 50%;
-    display: flex;
-    transform: translateY(-50%);
-    color: var(--color-ink-mute);
-    pointer-events: none;
-  }
-  & .list-scroll {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-  }
   & .group-label {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     margin: 0;
-    padding: 12px 14px 4px;
+    padding: 12px 12px 4px;
     font-size: var(--text-2xs);
     font-weight: 600;
     letter-spacing: 0.06em;
@@ -68,8 +25,8 @@
     font-weight: 500;
   }
   & .group-dot {
-    width: 7px;
-    height: 7px;
+    width: 8px;
+    height: 8px;
     border-radius: 50%;
     background: var(--color-destructive);
   }
@@ -79,62 +36,25 @@
     margin: 0;
     padding: 0;
   }
-  & .hit-item {
-    display: grid;
-    gap: 2px;
-    width: 100%;
-    padding: 9px 14px;
-    text-align: left;
-    border-bottom: 1px solid var(--color-paper-2);
-  }
-  & .hit-item:hover {
-    background: var(--hover);
-  }
-  & .hit-item.selected {
-    background: var(--color-selected);
-    box-shadow: inset 3px 0 0 var(--color-primary);
-  }
-  & .hit-item:focus-visible {
-    outline-offset: -2px;
-  }
-  & .hit-head {
-    display: flex;
-    justify-content: space-between;
-    gap: 8px;
-    font-weight: 500;
-  }
-  & .hit-title {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  & .hit-where {
-    flex: none;
-    font-size: var(--text-xs);
-    font-weight: 400;
-    font-variant-numeric: tabular-nums;
-    color: var(--color-ink-mute);
-  }
-  & .hit-fragment {
-    font-size: var(--text-xs);
-    line-height: 1.45;
-    color: var(--color-ink-soft);
-    display: -webkit-box;
-    -webkit-line-clamp: 3;
-    line-clamp: 3;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
   & mark {
     padding: 0 1px;
     color: inherit;
     background: var(--color-highlight);
     border-radius: var(--radius-sm);
   }
+  & .hit-fragment {
+    display: -webkit-box;
+    overflow: hidden;
+    white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    color: var(--color-ink-soft);
+    font-size: var(--text-xs);
+  }
   & .list-note {
     margin: 0;
-    padding: 18px 14px;
+    padding: 16px 12px;
     display: grid;
     gap: 10px;
     justify-items: start;
@@ -146,7 +66,7 @@
     margin: 0;
   }
   & .list-more {
-    padding: 8px 14px 14px;
+    padding: 8px 12px 12px;
   }
   & .list-more button {
     color: var(--color-accent);

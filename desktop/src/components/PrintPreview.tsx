@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import Button from '../ui/Button';
 import Icon from '../ui/Icon';
+import { Cluster, Column, Heading, Text } from '../ui/Layout';
 import Modal from '../ui/Modal';
+import Note from '../ui/Note';
 import '../print.css';
 import { call, desktop, errorText } from '../lib/api';
 import { tr } from '../lib/i18n';
@@ -38,17 +40,15 @@ export default function PrintPreview({ emails, title, close }: PrintPreviewProps
       onClose={close}
     >
       <div className="print-controls">
-        <div>
-          <strong>{tr('Anteprima di stampa', 'Print preview')}</strong>
-          <span>
+        <Cluster justify="between" align="start" gap="md">
+        <Column gap="xs">
+          <Heading level={2} size="card">{tr('Anteprima di stampa', 'Print preview')}</Heading>
+          <Text variant="note">
             {emails.length} {emails.length === 1 ? tr('messaggio', 'message') : tr('messaggi', 'messages')} · {title}
-          </span>
-          {printError && (
-            <p className="print-error" role="alert">
-              {printError}
-            </p>
-          )}
-        </div>{' '}
+          </Text>
+          {printError && <Note tone="error" title={printError} />}
+        </Column>
+        <Cluster gap="sm">
         <Button variant="primary" onClick={print} disabled={printing}>
           <Icon name="print" size={17} />
           {printing ? tr('Apertura della finestra di stampa…', 'Opening print dialog…') : tr('Stampa / Salva PDF', 'Print / Save PDF')}
@@ -61,6 +61,8 @@ export default function PrintPreview({ emails, title, close }: PrintPreviewProps
         >
           <Icon name="close" />
         </Button>
+        </Cluster>
+        </Cluster>
       </div>
       <div className="print-pages">
         {emails.map((email, index) => (

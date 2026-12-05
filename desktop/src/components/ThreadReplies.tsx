@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import Icon from '../ui/Icon';
-import { fullDate, shortDate } from '../lib/api';
+import { notify } from '../ui/Toaster';
+import { errorText, fullDate, shortDate } from '../lib/api';
 import { conversationOf, repliesLeft, repliesOf, threadState } from '../lib/groups';
 import { fixedBackendText, tr } from '../lib/i18n';
 import type { PersonIndex } from '../lib/people';
@@ -51,8 +52,9 @@ export default function ThreadReplies({ row, index, self, selectedId, tabId, ope
     try {
       const next = await more(repliesOf(row).length);
       threadState.more[key] = [...(threadState.more[key] ?? []), ...next];
-    } catch {
-      // Nothing was added: the button stays for another try.
+    } catch (error) {
+      // Nothing was added, and the notice says why: the button stays for another try.
+      notify(`${tr('Le altre risposte non si possono leggere', 'The other replies could not be read')}: ${errorText(error)}`, true);
     } finally {
       setLoading(false);
     }

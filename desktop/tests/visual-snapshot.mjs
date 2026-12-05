@@ -90,9 +90,9 @@ async function shot(page, name, keepPointer = false) {
   fs.writeFileSync(path.join(out, `${name}.json.gz`), zlib.gzipSync(JSON.stringify(rows)));
   reached.push(`${name} (${rows.length})`);
 }
-const nav = (page, name) => page.locator('.sidebar nav button', { hasText: name }).first().click();
+const nav = (page, name) => page.locator('[data-slot="sidebar"] button', { hasText: name }).first().click();
 const settings = async (page, section) => {
-  await page.locator('button.profile').click();
+  await page.getByRole('navigation', { name: /^(Sidebar|Barra laterale)$/ }).getByRole('button', { name: /^(Settings|Impostazioni)$/ }).click();
   await page.locator('.settings-nav').getByRole('button', { name: section, exact: true }).click();
   await page.waitForTimeout(200);
 };
@@ -130,7 +130,7 @@ try {
   // The controls under the pointer and under the keyboard, in both themes
   const controls = {
     primary: (page) => page.getByRole('button', { name: /^Reply/ }).first(),
-    secondary: (page) => page.locator('.reader-forward'),
+    secondary: (page) => page.getByRole('toolbar', { name: 'Message actions' }).getByRole('button', { name: 'Forward', exact: true }),
     icon: (page) => page.getByRole('button', { name: 'Archive message', exact: true }),
     text: (page) => page.locator('.add-sender'),
   };
@@ -151,10 +151,10 @@ try {
   await state('inbox-narrow', narrow, async () => {});
   await state('inbox-dark', dark, async () => {});
   await state('groups-open', {}, async (page) => {
-    for (const name of ['Notifications', 'Newsletters', 'Seen']) await page.locator('.group-heading', { hasText: name }).click();
+    for (const name of ['Notifications', 'Newsletters']) await page.locator('[data-slot=item-group-heading] button', { hasText: name }).click();
   });
   await state('selection-bar', {}, async (page) => {
-    await page.locator('.mail-row').nth(1).locator('.mail-open').hover();
+    await page.locator('.mail-row').nth(1).locator('[data-slot=item-row-button]').hover();
     await page.locator('.mail-row').nth(1).locator('.mail-checkbox').click();
     await page.locator('.selection-toolbar').waitFor();
   });
@@ -179,7 +179,7 @@ try {
     await page.getByText('Budget is with Maria').first().waitFor();
   });
   await state('search-filters', {}, async (page) => {
-    await page.locator('.search-filter-button').first().click();
+    await page.locator('.global-search input').click();
     await page.waitForTimeout(200);
   });
   await state('search-results', {}, async (page) => {
@@ -188,7 +188,7 @@ try {
     await page.getByRole('heading', { name: 'Search results' }).waitFor();
   });
   await state('print-preview', {}, async (page) => {
-    await page.locator('.mail-row').nth(1).locator('.mail-open').hover();
+    await page.locator('.mail-row').nth(1).locator('[data-slot=item-row-button]').hover();
     await page.locator('.mail-row').nth(1).locator('.mail-checkbox').click();
     await page.getByRole('button', { name: 'Print selected', exact: true }).click();
     await page.locator('.mail-print-preview').waitFor();
@@ -254,7 +254,7 @@ try {
   // Settings: every section, then the dialogs that hang from it
   const sections = await (async () => {
     const page = await fresh();
-    await page.locator('button.profile').click();
+    await page.getByRole('navigation', { name: /^(Sidebar|Barra laterale)$/ }).getByRole('button', { name: /^(Settings|Impostazioni)$/ }).click();
     await page.locator('.settings-nav').waitFor();
     const names = await page.locator('.settings-nav button').allInnerTexts();
     await page.context().close();
@@ -276,7 +276,7 @@ try {
     await page.locator('.google-setup-guide').waitFor({ timeout: 2500 });
   });
   await state('unsaved', {}, async (page) => {
-    await page.locator('button.profile').click();
+    await page.getByRole('navigation', { name: /^(Sidebar|Barra laterale)$/ }).getByRole('button', { name: /^(Settings|Impostazioni)$/ }).click();
     await page.locator('.settings-nav').waitFor();
     const field = page.locator('.settings-layout input[type="text"], .settings-layout input:not([type])').first();
     await field.fill('Changed for the snapshot');

@@ -45,7 +45,7 @@ if (native) {
   await page.getByRole('button', { name: /^New message/ }).waitFor();
 }
 const subject = 'Q4 proposal: can you review by Thursday?';
-const message = page.locator('.mail-open', { hasText: `${subject}` });
+const message = page.locator('[data-slot=item-row-button]', { hasText: `${subject}` });
 const notices = page.getByRole('region', { name: 'Recent email actions' });
 const undo = () => notices.getByRole('button', { name: /^Undo:/ }).last();
 const advance = (ms) => page.waitForTimeout(ms);
@@ -75,7 +75,7 @@ try {
     await expect(notices.getByText('Marked as done', { exact: true })).toBeVisible();
     await expect(notices.getByRole('progressbar')).toHaveAttribute('aria-valuemax', '5');
     const bounds = await notices.boundingBox();
-    assert.ok(bounds.x < 30 && bounds.y > 700, 'Undo sits at the bottom left');
+    assert.ok(bounds.y > 700 && bounds.x + bounds.width > page.viewportSize().width - 40, 'Undo sits at the bottom right, clear of the sidebar');
     await page.screenshot({ path: '../checks/undo-light.png' });
     await undo().click();
     await expect(notices).toHaveCount(0);
@@ -107,7 +107,11 @@ try {
   ]) {
     await step(`${name} has a working Undo`, async () => {
       await open();
-      await page.getByRole('button', { name, exact: true }).click();
+      if (name === 'Archive message') await page.getByRole('button', { name, exact: true }).click();
+      else {
+        await page.getByRole('button', { name: 'More message actions' }).click();
+        await page.getByRole('menuitem', { name, exact: true }).click();
+      }
       await undo().click();
       await expect(notices).toHaveCount(0);
       await expect(message).toBeVisible();
@@ -178,7 +182,7 @@ try {
     await expect(message).toBeVisible();
   });
   await step('Configured duration and dark-mode progress', async () => {
-    await page.getByRole('button', { name: /Alex Personal workspace/ }).click();
+    await page.getByRole('button', { name: /^Settings/ }).click();
     await choose(page.getByRole('combobox', { name: /^Undo time/ }), '10 seconds');
     await choose(page.getByRole('combobox', { name: 'Appearance', exact: true }), 'Dark');
     await page.getByRole('button', { name: 'Save changes' }).click();
@@ -192,7 +196,7 @@ try {
     await page.screenshot({ path: '../checks/undo-dark.png' });
     await undo().click();
     await expect(notices).toHaveCount(0);
-    await page.getByRole('button', { name: /Alex Personal workspace/ }).click();
+    await page.getByRole('button', { name: /^Settings/ }).click();
     await expect(page.getByRole('combobox', { name: /^Undo time/ })).toContainText('10 seconds');
     await choose(page.getByRole('combobox', { name: /^Undo time/ }), '5 seconds');
     await choose(page.getByRole('combobox', { name: 'Appearance', exact: true }), 'Light');
@@ -207,7 +211,9 @@ try {
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     await expect(page.locator('.composer-dialog, .composer-panel:not([hidden])')).toHaveCount(0);
     await expect(notices.getByText('Sending message', { exact: true })).toBeVisible();
-    await undo().click();
+    // Notices that stack are Sigrid's: the front one covers the one behind until the pointer spreads the stack, and the undo
+    // countdown is only 5 s here, so the button is pressed by its own click event.
+    await undo().dispatchEvent('click');
     await expect(notices).toHaveCount(0);
     await expect(page.getByRole('textbox', { name: 'Subject', exact: true })).toHaveValue(
       'Undo send check',
@@ -255,7 +261,7 @@ try {
       await advance(5500);
       await expect(notices).toHaveCount(0);
       await page.getByRole('button', { name: /^Sent\s*\d*$/ }).click();
-      await expect(page.locator('.mail-open', { hasText: 'Undo send check' })).toBeVisible();
+      await expect(page.locator('[data-slot=item-row-button]', { hasText: 'Undo send check' })).toBeVisible();
     });
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ native: !!native, passed: results.length, errors }));

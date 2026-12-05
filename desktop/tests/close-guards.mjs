@@ -34,6 +34,38 @@ test('a_close_nobody_vetoes_runs_the_meetings_guard_last', async () => {
   assert.deepEqual(log, ['composers', 'settings', 'meeting_stop', 'meeting_cancel_all_jobs']);
 });
 
+// A guard that asks (the unsaved settings' «Vuoi salvare le modifiche?», App.tsx) holds the close while its
+// question waits: nothing after it runs, the irreversible last guards least of all, and the answer is the close's.
+// So «Esci» and «Riavvia e aggiorna» are still running when the person answers «Salva».
+function asking() {
+  const log = [];
+  const guards = createCloseGuards();
+  let reply = null;
+  guards.register('meetings', async () => (log.push('meeting_stop'), true), { last: true });
+  guards.register('settings', () => new Promise((resolve) => (log.push('asked'), (reply = resolve))));
+  guards.register('composers', async () => (log.push('composers'), true));
+  return { guards, log, answer: (leave) => reply(leave) };
+}
+
+test('a question that waits holds the close, and «Salva» lets it go on', async () => {
+  const { guards, log, answer } = asking();
+  const closing = guards.run();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(log, ['asked'], 'nothing after the question runs while it waits');
+  answer(true);
+  assert.equal(await closing, true);
+  assert.deepEqual(log, ['asked', 'composers', 'meeting_stop']);
+});
+
+test('«Continua a modificare» ends the waiting close with nothing irreversible done', async () => {
+  const { guards, log, answer } = asking();
+  const closing = guards.run();
+  await new Promise((resolve) => setImmediate(resolve));
+  answer(false);
+  assert.equal(await closing, false);
+  assert.deepEqual(log, ['asked']);
+});
+
 test('the_meetings_guard_can_veto_too_and_a_removed_guard_is_not_run', async () => {
   const guards = createCloseGuards();
   const log = [];

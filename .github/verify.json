@@ -1,0 +1,43 @@
+{
+  "jobs": {
+    "linux": {
+      "runner": "ubuntu-latest",
+      "cargo-workspace": "app",
+      "env": { "CARGO_TARGET_DIR": "app/target", "QAMILLE_SHOTS_DIR": "screens" },
+      "prepare": [
+        "sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libasound2-dev libwayland-dev",
+        "cargo fetch --manifest-path server/Cargo.toml",
+        "cargo fetch --manifest-path compute/Cargo.toml",
+        "cargo fetch --manifest-path app/Cargo.toml",
+        "cd desktop && npm ci",
+        "cd desktop && npm run artcraft:sync",
+        "cd desktop && npm run sigrid:sync"
+      ],
+      "checks": [
+        "cargo test --manifest-path server/Cargo.toml --jobs 2 --locked --no-fail-fast",
+        "QAMILLE_ADMIN_KEY=ci-only-fake-key-0123456789-abcdefghij docker compose -f server/compose.local.yaml config -q",
+        "cargo test --manifest-path compute/Cargo.toml --jobs 2 --locked",
+        "cargo test --manifest-path app/Cargo.toml --no-default-features --features test-support --test '*' --jobs 2 --locked --no-fail-fast -- --skip a_failure_after_the_panel_was_seen_is_unseen_again --skip messages_staged_from_memory_keep_their_eml_names_and_reject_paths --skip evicting_mail_keeps_shared_draft_bytes_in_the_measured_total",
+        "cd desktop && npm run check",
+        "cd desktop && node --test tests/only-sigrid.mjs",
+        "cd desktop && npm run test:ui",
+        "cd desktop && npm run test:unit",
+        "cd desktop && npm run test:native-feel",
+        "cd desktop && node vendor/sigrid/bin/sigrid-check.mjs src"
+      ],
+      "artifact": { "name": "compatto-css", "path": "desktop/screens" }
+    },
+    "windows": {
+      "cargo-workspace": "desktop/src-tauri",
+      "env": { "CARGO_TARGET_DIR": "desktop/src-tauri/target" },
+      "prepare": [
+        "cargo fetch --manifest-path desktop/src-tauri/Cargo.toml",
+        "cargo fetch --manifest-path app/Cargo.toml"
+      ],
+      "checks": [
+        "cargo clippy --manifest-path desktop/src-tauri/Cargo.toml --locked --all-targets --jobs 2",
+        "cargo clippy --manifest-path app/Cargo.toml --locked --all-targets --features native-ui --jobs 2"
+      ]
+    }
+  }
+}

@@ -1,28 +1,15 @@
 .google-setup-guide {
-  & .google-setup-heading {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 16px;
-  }
-  & h2 {
-    margin: 5px 0 16px;
-  }
   & p {
     font-size: var(--text-sm);
     line-height: 1.65;
   }
-  & .google-setup-intro,
-  & .google-setup-note {
-    color: var(--color-ink-soft);
-  }
   & ol {
-    margin: 22px 0;
+    margin: 24px 0;
     padding-left: 24px;
   }
   & li {
-    padding-left: 6px;
-    margin-bottom: 22px;
+    padding-left: 4px;
+    margin-bottom: 24px;
   }
   & li::marker {
     color: var(--color-accent);
@@ -32,7 +19,7 @@
     font-size: var(--text-sm);
   }
   & li p {
-    margin: 6px 0 9px;
+    margin: 4px 0 8px;
     color: var(--color-ink-soft);
   }
   & a {
@@ -44,33 +31,16 @@
   & .google-setup-links {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px 18px;
+    gap: 8px 16px;
   }
   & .google-setup-scopes {
     display: grid;
-    gap: 5px;
+    gap: 4px;
     margin: 10px 0;
   }
   & code {
     font-size: var(--text-xs);
     overflow-wrap: anywhere;
   }
-  & .google-setup-note {
-    padding: 12px;
-    margin-bottom: 16px;
-    background: var(--color-paper);
-    border: 1px solid var(--color-line);
-    border-radius: var(--radius-md);
-  }
-  & .google-setup-error {
-    color: var(--color-destructive);
-    margin-top: 12px;
-  }
-  & .google-setup-actions {
-    display: flex;
-    justify-content: flex-end;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-top: 24px;
-  }
+
 }

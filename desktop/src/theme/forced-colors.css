@@ -14,12 +14,8 @@
     outline: 2px solid Highlight;
     outline-offset: 2px;
   }
-  /* Fields whose page style draws the focus on their container with a tint or a shadow (the
-     search, the assistant's question) or hides the outline (the calendar title): the theme drops
-     both, so these get the ring too. */
-  .global-search:focus-within,
-  .ask-form:focus-within,
-  section.calendar-page .title-input:focus-visible {
+  /* Keep the toolbar search field visible when the Windows theme flattens shadows. */
+  .global-search:focus-within {
     outline: 2px solid Highlight;
     outline-offset: 2px;
   }
@@ -27,54 +23,19 @@
   /* The selected row, the active page and the current tab: a highlighted edge. */
   .mail-row.selected,
   .reply-row.selected,
-  .contact-row.active,
-  .sidebar nav [aria-current='page'],
-  .settings-nav button.active,
-  .composer-tab.active,
-  .attachment.active,
-  .profile.active,
-  .mail-display button.active,
-  .format-toolbar button.active,
-  .search-filter-button.active {
+  [data-slot='sidebar'] [aria-current='page'],
+  .settings-nav [aria-current='page'],
+  .composer-tabs [role='tab'][aria-selected='true'],
+  :is(.mail-row, .reader-toolbar) button[aria-pressed='true'],
+  [data-slot='toggle-group-item'][aria-pressed='true'] {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
 
-  /* The calendar list: shown or hidden is only the dot's fill, a background in the calendar's own
-     colour, and the theme flattens it into the same ring. A shown calendar's dot is filled with
-     Highlight (as a checked box is), a hidden one stays an empty ring. */
-  section.calendar-page .cal-row .cal-dot {
-    border-color: ButtonText;
-  }
-  section.calendar-page .cal-row.active .cal-dot {
-    forced-color-adjust: none;
-    background: Highlight;
-    border-color: Highlight;
-  }
-
-  /* The sidebar's own thin scrollbar: its thumb is the muted text colour at a fraction of its
-     strength over nothing, which the theme turns into the column's colour. A solid thumb in the
-     text colour, Highlight under the pointer; the border is the gap the app leaves round it. */
-  .sidebar .sidebar-body::-webkit-scrollbar-thumb,
-  .sidebar:hover .sidebar-body::-webkit-scrollbar-thumb {
-    border-color: Canvas;
-    background: CanvasText padding-box;
-  }
-  .sidebar .sidebar-body::-webkit-scrollbar-thumb:hover,
-  .sidebar .sidebar-body::-webkit-scrollbar-thumb:active {
-    background-color: Highlight;
-  }
-
   /* Chips, tags and counts are tinted pills: a border keeps their shape. */
   .tag,
-  .origin-chip,
   .nav-count {
     border: 1px solid CanvasText;
-  }
-
-  /* Borders that mean something: the priority edge is an inset shadow, which the theme drops. */
-  .mail-row[data-section='priority'] {
-    border-left: 3px solid Highlight;
   }
 
   /* Disabled stays visibly disabled when opacity is all that marks it. */

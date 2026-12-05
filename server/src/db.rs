@@ -41,7 +41,7 @@ const LEGACY_ORDER: [&str; 5] = [
 ];
 
 /// Nomi enterprise che un file può contenere: il core li tollera, così lo stesso file si apre a turno con il core e con l'enterprise.
-const TOLERATED: [&str; 7] = [
+const TOLERATED: [&str; 8] = [
     "ent-001-email-codes",
     "ent-002-code-probe",
     "ent-003-identities-billing",
@@ -49,6 +49,7 @@ const TOLERATED: [&str; 7] = [
     "ent-005-usage-periods",
     "ent-006-terms",
     "ent-007-alert-kinds",
+    "ent-008-identity-providers",
 ];
 
 /// Schema v1 (wave 1). Pubblico per le prove di migrazione.

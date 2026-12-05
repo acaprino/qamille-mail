@@ -5,11 +5,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { useFocusAfterStep } from '../lib/focus-after-step';
 import Button from '../ui/Button';
+import Note from '../ui/Note';
 import { notify } from '../ui/Toaster';
 import { call, errorText } from '../lib/api';
 import { isItalian, tr } from '../lib/i18n';
 import type { AccountInfo, BillingInfo, PlanInfo, Probe, Subscription } from '../lib/server-connect';
 import { QUOTA_KEYS, biggerPlan, exhaustedKeys, exhausted, percent, quotaName, quotaPauseText, quotaResource, renewalText, usageText } from '../lib/subscription-usage';
+import { probeText } from './server-connect/ServerConnect';
 
 type BillingPage = { id: string; url: string; expires_at: string };
 type CheckoutStatus = { id: string; status: 'open' | 'completed' | 'failed' | 'canceled' | 'expired'; plan_id: string | null };
@@ -73,25 +75,49 @@ export default function SubscriptionPanel({ url, account, computeMode, onChanged
   useFocusAfterStep(section, waiting?.id ?? null);
   const live = useRef(true);
   useEffect(() => () => void (live.current = false), []);
+  // The plans come from the server's description: one that cannot be read is said, with «Riprova».
+  const [plansError, setPlansError] = useState('');
+  const [plansAttempt, setPlansAttempt] = useState(0);
   useEffect(() => {
     void call<Probe>('server_probe', { url })
-      .then((probe) => live.current && probe.kind === 'found' && setBilling(probe.info.billing ?? null))
-      .catch(() => {});
-  }, [url]);
+      .then((probe) => {
+        if (!live.current) return;
+        if (probe.kind === 'found') setBilling(probe.info.billing ?? null);
+        setPlansError(probe.kind === 'found' ? '' : probeText(probe));
+      })
+      .catch((e) => live.current && setPlansError(errorText(e)));
+  }, [url, plansAttempt]);
 
   // A payment open in the browser: the server learns the outcome from the processor.
   useEffect(() => {
     if (!waiting) return;
     let stopped = false;
+    // A look that failed is said under the panel until a later one gets an answer.
+    let lookFailed = false;
     const timer = setInterval(() => {
       void call<CheckoutStatus>('server_checkout_status', { id: waiting.id })
         .then(async (status) => {
-          if (stopped || !live.current || status.status === 'open') return;
+          if (stopped || !live.current) return;
+          if (lookFailed) {
+            lookFailed = false;
+            setError('');
+          }
+          if (status.status === 'open') return;
           stopped = true;
           setWaiting(null);
           if (status.status === 'completed') {
-            notify(tr('Abbonamento attivo: il calcolo passa al server.', 'Subscription active: compute moves to the server.'));
-            if (computeMode === 'off') await call('compute_set_mode', { mode: 'server' }).catch(() => {});
+            try {
+              if (computeMode === 'off') await call('compute_set_mode', { mode: 'server' });
+              notify(tr('Abbonamento attivo: il calcolo passa al server.', 'Subscription active: compute moves to the server.'));
+            } catch (e) {
+              // Paid all the same: only the switch failed, and the Compute choice above makes it.
+              setError(
+                tr(
+                  `Abbonamento attivo, ma il calcolo non è passato al server (scegli «Un server Qamille» in Calcolo, qui sopra): ${errorText(e)}`,
+                  `Subscription active, but compute did not move to the server (choose «A Qamille server» in Compute, above): ${errorText(e)}`,
+                ),
+              );
+            }
           } else {
             setError(
               status.status === 'failed'
@@ -101,7 +127,17 @@ export default function SubscriptionPanel({ url, account, computeMode, onChanged
           }
           await onChanged();
         })
-        .catch(() => {});
+        // No answer (no connection, the server down): said, and the next look tries again.
+        .catch((e) => {
+          if (stopped || !live.current) return;
+          lookFailed = true;
+          setError(
+            tr(
+              `Qamille non riesce a sapere com’è andato il pagamento: ${errorText(e)}`,
+              `Qamille cannot learn how the payment went: ${errorText(e)}`,
+            ),
+          );
+        });
     }, POLL_MS);
     return () => {
       stopped = true;
@@ -181,6 +217,19 @@ export default function SubscriptionPanel({ url, account, computeMode, onChanged
           )}
         </p>
       )}
+      {!paying && plansError && !waiting && (
+        <Note
+          tone="error"
+          title={tr('I piani non si leggono dal server', 'The plans cannot be read from the server')}
+          actions={
+            <Button variant="text" onClick={() => setPlansAttempt((attempt) => attempt + 1)}>
+              {tr('Riprova', 'Try again')}
+            </Button>
+          }
+        >
+          {plansError}
+        </Note>
+      )}
       {!paying && plans.length > 0 && !waiting && (
         <ul className="compute-plans" aria-label={tr('Piani', 'Plans')}>
           {plans.map((plan) => (
@@ -212,7 +261,14 @@ export default function SubscriptionPanel({ url, account, computeMode, onChanged
             )}
           </p>
           <div className="button-row">
-            <Button variant="text" onClick={() => setWaiting(null)}>
+            <Button
+              variant="text"
+              onClick={() => {
+                setWaiting(null);
+                // The wait is over, and so is what its looks could not learn.
+                setError('');
+              }}
+            >
               {tr('Smetti di aspettare', 'Stop waiting')}
             </Button>
           </div>

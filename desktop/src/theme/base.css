@@ -46,8 +46,7 @@ textarea,
 .selectable,
 .reader-scroll,
 .attached-message,
-.chat-question,
-.chat-answer,
+[data-slot='message'],
 .contact-detail,
 .inline-error,
 .toast,
@@ -68,6 +67,16 @@ code,
   textarea,
   select {
     font: inherit;
+  }
+}
+/* Tailwind's preflight clears every list. The lists the app writes itself keep the browser's markers and indent, as they had
+   before it; Sigrid's say role="list" and stay clear. */
+@layer base {
+  ul:not([role='list']),
+  ol:not([role='list']) {
+    list-style: revert;
+    margin: revert;
+    padding: revert;
   }
 }
 /* Windows controls keep the arrow: "don't use the pointing hand cursor for links or other
@@ -106,8 +115,8 @@ a {
 }
 @layer base {
   button:focus-visible,
-  input:focus-visible,
-  textarea:focus-visible,
+  input:where(:not([data-slot='chips-control'] *)):focus-visible,
+  textarea:where(:not([data-slot])):focus-visible,
   select:focus-visible,
   summary:focus-visible {
     outline: 2px solid var(--color-primary);
@@ -116,16 +125,30 @@ a {
 }
 /* The bare fields (the ones that are not Sigrid's Input) and the base of the page: in the base layer, so Sigrid's own
    classes on its fields win over them (the Sigrid plan, Task 9). */
+/* The text box inside Sigrid's ChipsInput (the recipients) is part of that field: the field has the surface and the ring. */
 @layer base {
-  input,
-  textarea,
+  input:where(:not([data-slot='chips-control'] *)),
+  textarea:where(:not([data-slot])),
   select {
     color: inherit;
     background: var(--color-raised);
     border: 1px solid var(--color-input);
     border-radius: var(--radius-md);
-    padding: 7px 9px;
+    padding: 8px 10px;
   }
+}
+/* The browser's own marks inside a field are not Sigrid's: the arrow that opens the list of a field with suggestions, and the spin
+   buttons of a number field. The list still opens as the person types; the number is typed or moved with the arrow keys. */
+input[list]::-webkit-calendar-picker-indicator {
+  display: none !important;
+}
+input[type='number']::-webkit-inner-spin-button,
+input[type='number']::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type='number'] {
+  appearance: textfield;
 }
 /* A disabled field looks like every disabled control (ds/README.md, "Stati e movimento"): without this
    rule the colours above replace the browser's own and a locked field looks ready to type in.
@@ -143,7 +166,7 @@ input[type='checkbox'] {
   width: 17px;
   height: 17px;
 }
-textarea {
+textarea:where(:not([data-slot])) {
   resize: vertical;
   line-height: 1.65;
 }
@@ -152,27 +175,31 @@ span svg {
   display: block;
   flex-shrink: 0;
 }
-h1,
-h2,
-h3,
-p {
-  margin: 0;
-}
-h1 {
-  font-family: var(--font-sans);
-  font-size: var(--text-2xl);
-  font-weight: 600;
-  letter-spacing: -1px;
-}
-h2 {
-  font-family: var(--font-sans);
-  font-size: var(--text-xl);
-  font-weight: 600;
-  letter-spacing: -0.4px;
-}
-h3 {
-  font-size: var(--text-sm);
-  font-weight: 600;
+/* The titles and paragraphs of the page: in the base layer, so a heading a Sigrid part draws (a Panel's title, a dialog's) keeps
+   its own size and weight, and the classes of the app still win over these. */
+@layer base {
+  h1,
+  h2,
+  h3,
+  p {
+    margin: 0;
+  }
+  h1 {
+    font-family: var(--font-sans);
+    font-size: var(--text-2xl);
+    font-weight: 600;
+    letter-spacing: var(--text-2xl--letter-spacing);
+  }
+  h2 {
+    font-family: var(--font-sans);
+    font-size: var(--text-xl);
+    font-weight: 600;
+    letter-spacing: normal;
+  }
+  h3 {
+    font-size: var(--text-sm);
+    font-weight: 600;
+  }
 }
 .muted {
   color: var(--color-ink-mute);
@@ -180,23 +207,11 @@ h3 {
 .accent {
   color: var(--color-accent) !important;
 }
-/* A checkbox with its label: the box and the text on one line, and a click anywhere on it toggles (ui/Checkbox.tsx). */
-.checkbox-row {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--color-ink);
-  font-size: var(--text-sm);
-}
-.checkbox-row[data-disabled] {
-  opacity: 0.5;
-}
-
 /* Task 9: field (the Sigrid plan: only Task 9 touches this section, which ends at the next blank line) */
 /* The look of a field is Sigrid's (ui/Field.tsx, ui/Input.tsx); what is left is the space under it and the weight of what
    is typed (the label is medium). */
 .field {
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 .field input,
 .field textarea {
@@ -226,7 +241,7 @@ progress::-webkit-progress-value {
 summary {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   list-style: none;
 }
 summary::-webkit-details-marker {
@@ -256,8 +271,8 @@ details[open] > summary::before {
   font-size: var(--text-2xs);
   color: var(--color-ink-mute);
   line-height: 1.65;
-  margin-top: -7px;
-  margin-bottom: 14px;
+  margin-top: -4px;
+  margin-bottom: 12px;
 }
 /* Under a heading it describes the section: the pull toward a field above would lay it over the heading. */
 :is(h2, h3, h4) + .field-help {

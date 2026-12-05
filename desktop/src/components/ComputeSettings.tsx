@@ -6,9 +6,9 @@ import { useEffect, useRef, useState } from 'react';
 import Button from '../ui/Button';
 import Checkbox from '../ui/Checkbox';
 import Field from '../ui/Field';
-import Modal from '../ui/Modal';
+import Modal, { ModalFooter } from '../ui/Modal';
 import Select from '../ui/Select';
-import { call, errorText } from '../lib/api';
+import { call, CommandError, errorText } from '../lib/api';
 import { backendText, tr } from '../lib/i18n';
 import type { AccountInfo, DeviceInfo } from '../lib/server-connect';
 import { revokeChoice, type MailboxRevoke, type SyncStatus } from '../lib/mailbox-sync';
@@ -93,10 +93,20 @@ export default function ComputeSettings() {
       setEdition(e);
       setStatus(s);
       setError('');
-      setRemote(s.connected && s.compute_mode === 'server' ? await call<RemoteStatus>('compute_status').catch(() => null) : null);
-      if (s.connected) setDevices(await call<DeviceInfo[]>('server_devices').catch(() => []));
-      setAccount(s.connected ? await call<AccountInfo>('server_account_info').catch(() => null) : null);
-      setMailboxSync(s.connected ? await call<SyncStatus>('sync_status').catch(() => null) : null);
+      // A part that cannot be read is said, never shown as empty, and the page keeps the rest. A server
+      // older than a route (`not_available`) is not a failure: that part is simply not there.
+      let failed = '';
+      const part = <T,>(request: Promise<T>, fallback: T) =>
+        request.catch((error: unknown) => {
+          if (!(error instanceof CommandError && error.code === 'not_available')) failed ||= errorText(error);
+          return fallback;
+        });
+      setRemote(s.connected && s.compute_mode === 'server' ? await part(call<RemoteStatus | null>('compute_status'), null) : null);
+      if (s.connected) setDevices(await part(call<DeviceInfo[]>('server_devices'), []));
+      setAccount(s.connected ? await part(call<AccountInfo | null>('server_account_info'), null) : null);
+      setMailboxSync(s.connected ? await part(call<SyncStatus | null>('sync_status'), null) : null);
+      // Only a failure is written: an action's error set while the parts were read stays.
+      if (failed) setError(failed);
     } catch (e) {
       setError(errorText(e));
     }
@@ -479,7 +489,7 @@ export default function ComputeSettings() {
               {error}
             </p>
           )}
-          <div className="button-row">
+          <ModalFooter>
             {passwordless && (
               <Button
                 variant="primary"
@@ -520,7 +530,7 @@ export default function ComputeSettings() {
             <Button ref={keepAccount} variant="secondary" onClick={() => (setDeleting(false), setDeletePassword(''))}>
               {tr('Annulla', 'Cancel')}
             </Button>
-          </div>
+          </ModalFooter>
         </Modal>
       )}
       {error && !deleting && (

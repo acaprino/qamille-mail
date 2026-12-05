@@ -5,6 +5,8 @@
 import type { LabelHTMLAttributes } from 'react';
 import { cn } from './cn';
 
+export { Disclosure, FieldGroup, FieldRow, FormField, SettingRow } from '@acaprino/sigrid/components';
+
 export default function Field({ className, children, ...rest }: LabelHTMLAttributes<HTMLLabelElement>) {
   return (
     <label className={cn('field flex flex-col gap-1.5 text-sm font-medium text-ink', className)} {...rest}>

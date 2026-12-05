@@ -152,15 +152,15 @@ try {
   });
   await step('A background refresh still picks up changes', async () => {
     // The headline no longer shows the total (it says what needs the reader), so the proof that
-    // the refresh saw the change is the new message at the top of the group it lands in.
-    const topOfSeen = () =>
+    // the refresh saw the change is the new message on the list: it has the highest id of all, and
+    // lands in the group of its category (there is no group for read mail any more).
+    const newestOnList = () =>
       page
-        .locator('.mail-row[data-section="seen"] .visually-hidden[id^="mail-row-"]')
-        .first()
-        .evaluate((node) => Number(node.id.slice('mail-row-'.length)));
-    const topBefore = await topOfSeen();
+        .locator('.mail-row .visually-hidden[id^="mail-row-"]')
+        .evaluateAll((nodes) => Math.max(...nodes.map((node) => Number(node.id.slice('mail-row-'.length)))));
+    const newestBefore = await newestOnList();
     await page.evaluate(() => window.__previewSeed(1));
-    await expect.poll(topOfSeen).toBeGreaterThan(topBefore);
+    await expect.poll(newestOnList).toBeGreaterThan(newestBefore);
     await expect(rows).toHaveCount(loaded);
     // The new row lands above the viewport, so the browser may anchor the scroll by one row.
     assert.ok(Math.abs((await scrollTop()) - scrolled) < 200, 'The list does not jump');
@@ -204,14 +204,15 @@ try {
   await step('An action is not held up by a stream of refresh events', async () => {
     await ready();
     const reader = page.locator('.reader');
-    const done = reader.locator('.done-button');
+    const done = reader.getByRole('button', { name: 'Done', exact: true });
     await expect(done).toBeEnabled();
     // An action that waited for the refresh chain would stay busy until the end of the stream.
     // It must be over as soon as the backend has accepted it (INV-006).
     await stream(3000);
     await page.waitForTimeout(150);
     const callsBefore = (await calls()).length;
-    await reader.getByRole('button', { name: 'Mark message unread', exact: true }).click();
+    await reader.getByRole('button', { name: 'More message actions' }).click();
+    await page.getByRole('menuitem', { name: 'Mark message unread', exact: true }).click();
     await expect(done).toBeEnabled({ timeout: 300 });
     await expect
       .poll(async () => (await calls()).slice(callsBefore).includes('queue_mail_action'))
@@ -225,7 +226,7 @@ try {
   await step('Undo finishes while refresh events keep arriving', async () => {
     await ready();
     await expect(heading(subject)).toBeVisible();
-    await page.locator('.reader .done-button').click();
+    await page.locator('.reader').getByRole('button', { name: 'Done', exact: true }).click();
     const notices = page.getByRole('region', { name: 'Recent email actions' });
     const undo = notices.getByRole('button', { name: /^Undo:/ });
     await expect(undo).toBeVisible();
@@ -244,11 +245,11 @@ try {
     await expect(heading(subject)).toBeVisible();
     await stream(5000);
     await page.waitForTimeout(150);
-    await page.locator('.reader .done-button').click();
+    await page.locator('.reader').getByRole('button', { name: 'Done', exact: true }).click();
     // Focus is restored once the reload and the opening of the next message are over, and both
     // wait for refresh(): neither may wait for the stream to end.
     const next = page.locator('.mail-row', { hasText: 'Design review moved to 3 pm' });
-    await expect(next.locator('.mail-open')).toBeFocused({ timeout: 3000 });
+    await expect(next.locator('[data-slot=item-row-button]')).toBeFocused({ timeout: 3000 });
     assert.ok(await streaming(), 'Focus was restored while events were still arriving');
   });
   let sampleIds = [];
@@ -506,7 +507,8 @@ try {
       window.dispatchEvent(
         new CustomEvent('app-event', { detail: { kind: 'email-changed', account_id: 1, ids: [id] } }),
       );
-      document.querySelector('button[aria-label="Threads"]').click();
+      // The toggle's item is named by its hidden word, the same name getByRole reads.
+      [...document.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Threads').click();
     }, target);
     await expect(page.getByRole('button', { name: 'Threads', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await quiet();
@@ -518,7 +520,7 @@ try {
   await step('Committing an action announces what changed and reloads nothing', async () => {
     await ready();
     await expect(heading(subject)).toBeVisible();
-    await page.locator('.reader .done-button').click();
+    await page.locator('.reader').getByRole('button', { name: 'Done', exact: true }).click();
     const notices = page.getByRole('region', { name: 'Recent email actions' });
     await expect(notices.getByRole('button', { name: /^Undo:/ })).toBeVisible();
     // The reload after the click, and the opening of the next message, are over.

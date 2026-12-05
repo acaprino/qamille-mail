@@ -1,16 +1,11 @@
 {
   "app": "Qamille",
   "tagPrefix": "v",
-  "extraTags": [
-    "core-v"
-  ],
   "files": [
     "desktop/package.json",
     "desktop/package-lock.json",
     "desktop/src-tauri/Cargo.toml",
-    "desktop/src-tauri/tauri.conf.json"
-  ],
-  "adopt": [
+    "desktop/src-tauri/tauri.conf.json",
     "server/Cargo.toml",
     "compute/Cargo.toml",
     "app/Cargo.toml"
@@ -22,14 +17,35 @@
     "app/Cargo.lock"
   ],
   "crates": [
-    "qamille-desktop"
-  ],
-  "adoptCrates": [
+    "qamille-desktop",
     "qamille-server",
     "qamille-compute",
     "qamille"
   ],
+  "runner": "windows-2022",
   "prepare": [
-    "cargo fetch --manifest-path desktop/src-tauri/Cargo.toml"
+    "cargo fetch --manifest-path desktop/src-tauri/Cargo.toml",
+    "cd desktop && npm ci",
+    "cd desktop && npm run artcraft:sync",
+    "cd desktop && npm run sigrid:sync"
+  ],
+  "npm": "desktop",
+  "jobs": 1,
+  "build": [
+    "desktop\\scripts\\release-build.cmd"
+  ],
+  "exe": "Qamille.exe",
+  "checks": [
+    "cargo test --manifest-path desktop/src-tauri/Cargo.toml --target-dir app/target --locked --release --features custom-protocol",
+    "cargo test --manifest-path app/Cargo.toml --target-dir app/target --locked --release --no-default-features --features test-support --no-fail-fast",
+    "pwsh -NoProfile -File .github/scripts/webview2.ps1",
+    "cd desktop && npm run test:startup:native"
+  ],
+  "cargo": ["desktop/src-tauri -> ../../app/target"],
+  "imageBuild": [
+    "docker build --platform linux/amd64 --file server/Dockerfile --build-arg QAMILLE_VERSION=$VERSION --build-arg QAMILLE_SOURCE=https://github.com/acaprino/qamille-mail --tag qamille-server ."
+  ],
+  "images": [
+    "qamille-server -> ghcr.io/acaprino/qamille-server:{tag}"
   ]
 }

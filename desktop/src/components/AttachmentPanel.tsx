@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import Button from '../ui/Button';
 import Icon from '../ui/Icon';
+import { Column } from '../ui/Layout';
 import SidePanel from '../ui/SidePanel';
 import AttachedMessageView from './AttachedMessageView';
 import AttachmentPreview from './AttachmentPreview';
@@ -16,6 +17,7 @@ export type AttachmentPanelProps = {
   notify: (message: string, error?: boolean) => void;
   dark: boolean;
   close: () => void;
+  presentation?: 'panel' | 'tab';
 };
 
 /** One opened level: the attachment itself (`path` empty) or a part inside it. */
@@ -31,7 +33,7 @@ interface Level {
 
 const levelKey = (level: Level) => level.path.join('/');
 
-export default function AttachmentPanel({ emailId, attachment, notify, dark, close }: AttachmentPanelProps) {
+export default function AttachmentPanel({ emailId, attachment, notify, dark, close, presentation = 'panel' }: AttachmentPanelProps) {
   // The parent re-creates the panel for every top-level attachment (key).
   const [levels, setLevels] = useState<Level[]>(() => [
     {
@@ -47,6 +49,7 @@ export default function AttachmentPanel({ emailId, attachment, notify, dark, clo
   const parent = levels.length > 1 ? levels[levels.length - 2] : null;
   const panel = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  const scrollArea = () => scroller.current ?? panel.current?.closest<HTMLElement>('[role=tabpanel]');
 
   // Parsed messages by level, so going back does not read and parse the file again.
   const messages = useRef(new Map<string, AttachedMessage>());
@@ -56,15 +59,15 @@ export default function AttachmentPanel({ emailId, attachment, notify, dark, clo
   async function settle(scrollTop: number) {
     await tick();
     panel.current?.focus({ preventScroll: true });
-    const area = scroller.current;
+    const area = scrollArea();
     if (!area) return;
     area.scrollTop = scrollTop;
     requestAnimationFrame(() => {
-      if (scroller.current) scroller.current.scrollTop = scrollTop;
+      if (area.isConnected) area.scrollTop = scrollTop;
     });
   }
   async function openPart(part: AttachedPart) {
-    const here = { ...current, scrollTop: scroller.current?.scrollTop ?? 0 };
+    const here = { ...current, scrollTop: scrollArea()?.scrollTop ?? 0 };
     setLevels([
       ...levels.slice(0, -1),
       here,
@@ -90,6 +93,45 @@ export default function AttachmentPanel({ emailId, attachment, notify, dark, clo
     await settle(0);
   }
 
+  const content = current.message ? (
+    <AttachedMessageView
+      key={levelKey(current)}
+      emailId={emailId}
+      attachmentId={attachment.id}
+      path={current.path}
+      notify={notify}
+      dark={dark}
+      cached={messages.current.get(levelKey(current)) ?? null}
+      loaded={(message) => messages.current.set(levelKey(current), message)}
+      openPart={(part) => void openPart(part)}
+      showAsFile={() => void showAsFile()}
+    />
+  ) : (
+    <AttachmentPreview
+      key={levelKey(current)}
+      emailId={emailId}
+      attachment={{ ...attachment, name: current.name, size: current.size, mime: current.mime }}
+      path={current.path}
+      embedded
+      notify={notify}
+      close={close}
+    />
+  );
+  if (presentation === 'tab') {
+    return (
+      <div ref={panel} tabIndex={-1}>
+        {parent && (
+          <Column gap="sm" align="start">
+            <Button variant="text" onClick={() => void back()}>
+              <Icon name="back" size={16} />
+              {parent.name}
+            </Button>
+          </Column>
+        )}
+        {content}
+      </div>
+    );
+  }
   return (
     <SidePanel
       className="attachment-panel"
@@ -127,30 +169,7 @@ export default function AttachmentPanel({ emailId, attachment, notify, dark, clo
         </Button>
       </div>
       <div className="side-panel-body attachment-panel-scroll" ref={scroller}>
-        {current.message ? (
-          <AttachedMessageView
-            key={levelKey(current)}
-            emailId={emailId}
-            attachmentId={attachment.id}
-            path={current.path}
-            notify={notify}
-            dark={dark}
-            cached={messages.current.get(levelKey(current)) ?? null}
-            loaded={(message) => messages.current.set(levelKey(current), message)}
-            openPart={(part) => void openPart(part)}
-            showAsFile={() => void showAsFile()}
-          />
-        ) : (
-          <AttachmentPreview
-            key={levelKey(current)}
-            emailId={emailId}
-            attachment={{ ...attachment, name: current.name, size: current.size, mime: current.mime }}
-            path={current.path}
-            embedded
-            notify={notify}
-            close={close}
-          />
-        )}
+        {content}
       </div>
     </SidePanel>
   );

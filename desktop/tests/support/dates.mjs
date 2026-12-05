@@ -5,10 +5,13 @@ const PART = (name) => `[data-scope="date-picker"][data-part="${name}"]`;
 
 export async function pickDate(page, field, iso) {
   await field.click();
-  const cell = page.locator(`${PART('table-cell-trigger')}[data-value="${iso}"]`).first();
-  await page.locator(PART('content')).first().waitFor();
-  const next = page.locator(PART('next-trigger')).first();
-  const previous = page.locator(PART('prev-trigger')).first();
+  // The card of this field: the open one. The card of a field just chosen may still be in the page, closing, on the same
+  // month, and a click there would choose nothing.
+  const card = page.locator(`${PART('content')}[data-state="open"]`).last();
+  await card.waitFor();
+  const cell = card.locator(`${PART('table-cell-trigger')}[data-value="${iso}"]`).first();
+  const next = card.locator(PART('next-trigger')).first();
+  const previous = card.locator(PART('prev-trigger')).first();
   for (let step = 0; step < 36 && !(await cell.count()); step += 1) await next.click();
   for (let step = 0; step < 72 && !(await cell.count()); step += 1) await previous.click();
   await cell.click();

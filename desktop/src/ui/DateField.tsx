@@ -4,12 +4,13 @@
 // the field that takes the date away, for a date that is optional. The name for screen readers is the `aria-label`, as a
 // label the field is tied to. The calendar's words are Sigrid's (ui/words.ts): `translations` is kept so the callers
 // need not change, and is not read.
-import { useId } from 'react';
-import { Button, DateField as SigridDateField } from '@acaprino/sigrid';
+import { Button } from '@acaprino/sigrid/primitives';
+import { DateField as SigridDateField } from '@acaprino/sigrid/components';
 import Icon from '../ui/Icon';
 import { tr } from '../lib/i18n';
 
 export type DateFieldProps = {
+  id?: string;
   value: string;
   onChange?: (value: string) => void;
   'aria-label': string;
@@ -23,15 +24,12 @@ export type DateFieldProps = {
   translations?: unknown;
 };
 
-export default function DateField({ value, onChange, 'aria-label': ariaLabel, min, max, locale = 'en-US', disabled = false, clearable = false }: DateFieldProps) {
-  const id = useId();
+export default function DateField({ id, value, onChange, 'aria-label': ariaLabel, min, max, locale = 'en-US', disabled = false, clearable = false }: DateFieldProps) {
+  const field = <SigridDateField id={id} aria-label={ariaLabel} value={value || null} onChange={(next) => onChange?.(next ?? '')} min={min} max={max} locale={locale} disabled={disabled} />;
+  if (!clearable || !value) return field;
   return (
     <span className="date-field-row">
-      <label htmlFor={id} className="visually-hidden">
-        {ariaLabel}
-      </label>
-      <SigridDateField id={id} value={value || null} onChange={(next) => onChange?.(next ?? '')} min={min} max={max} locale={locale} disabled={disabled} />
-      {clearable && value ? (
+      {field}
         <Button
           type="button"
           variant="ghost"
@@ -42,7 +40,6 @@ export default function DateField({ value, onChange, 'aria-label': ariaLabel, mi
         >
           <Icon name="close" size={14} />
         </Button>
-      ) : null}
     </span>
   );
 }

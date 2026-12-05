@@ -1,6 +1,7 @@
 import { listen } from '@tauri-apps/api/event';
 import { useEffect, useRef } from 'react';
 import Button from '../ui/Button';
+import Progress from '../ui/Progress';
 import Switch from '../ui/Switch';
 import { call, desktop, errorText } from '../lib/api';
 import { parseAppEvent } from '../lib/events';
@@ -276,8 +277,7 @@ export default function IndexingSettings() {
                   {row.indexed_present} / {row.total} {tr('email complete', 'complete messages')}
                 </span>
               </div>
-              <progress
-                max="100"
+              <Progress
                 value={row.percent}
                 aria-label={tr('Percentuale di indicizzazione', 'Indexing percentage')}
               />
@@ -287,7 +287,7 @@ export default function IndexingSettings() {
               <p className="field-help">
                 {tr('Calcolo del totale univoco delle email…', 'Counting unique messages…')}
               </p>
-              <progress max="100" aria-label={tr('Censimento email', 'Counting messages')} />
+              <Progress value={null} aria-label={tr('Censimento email', 'Counting messages')} />
             </>
           )}
           <p className="field-help">

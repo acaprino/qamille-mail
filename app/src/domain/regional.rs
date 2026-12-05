@@ -110,6 +110,18 @@ pub fn parse_when(value: &str, now: i64, zone: &str, locale: &str) -> Result<i64
         .ok_or_else(|| "Choose a valid date or preset".into())
 }
 
+/// The presets of a menu (`ScheduleKind`): first those the menu shows, then the others, each with the moment it lands
+/// at in the person's zone. A preset that no longer applies (This Evening after 20:00) is left out.
+pub fn presets(kind: crate::rules::ScheduleKind, now: i64, zone: &str) -> Result<Vec<(crate::rules::Preset, i64)>, String> {
+    let zone: Tz = zone.parse().map_err(|_| format!("Unknown time zone: {zone}"))?;
+    let now = zone.timestamp_opt(now, 0).single().ok_or("Date out of range")?;
+    Ok(crate::rules::Preset::list(kind)
+        .into_iter()
+        .chain(crate::rules::Preset::more(kind))
+        .filter_map(|preset| preset.time(now).map(|at| (preset, at)))
+        .collect())
+}
+
 pub fn set_email_date(
     store: &mut crate::model::Store,
     id: u64,
@@ -158,6 +170,25 @@ mod regional_calendar_tests {
             Some(first)
         );
         assert!(explicit_when("2026-03-29T02:30", "Europe/Rome", "it-IT").is_err());
+    }
+    #[test]
+    fn presets_land_in_the_persons_zone_and_drop_what_no_longer_applies() {
+        use crate::rules::{Preset, ScheduleKind};
+        // Wednesday 2026-11-04, 10:00 in Rome (09:00 UTC).
+        let morning = local_timestamp(local("2026-11-04T10:00"), "Europe/Rome").unwrap();
+        let all = presets(ScheduleKind::Snooze, morning, "Europe/Rome").unwrap();
+        let at = |preset| all.iter().find(|(p, _)| *p == preset).map(|(_, at)| *at);
+        assert_eq!(all.first().map(|(p, _)| *p), Some(Preset::LaterToday), "the menu's own presets come first");
+        assert_eq!(at(Preset::Tomorrow), Some(local_timestamp(local("2026-11-05T09:00"), "Europe/Rome").unwrap()));
+        assert_eq!(at(Preset::ThisEvening), Some(local_timestamp(local("2026-11-04T20:00"), "Europe/Rome").unwrap()));
+        assert_eq!(at(Preset::NextWeek), Some(local_timestamp(local("2026-11-09T09:00"), "Europe/Rome").unwrap()));
+        assert_eq!(all.len(), Preset::list(ScheduleKind::Snooze).len() + Preset::more(ScheduleKind::Snooze).len());
+        // At 21:00 the evening is over: This Evening is not offered, Tomorrow still is.
+        let night = local_timestamp(local("2026-11-04T21:00"), "Europe/Rome").unwrap();
+        let late = presets(ScheduleKind::Snooze, night, "Europe/Rome").unwrap();
+        assert!(late.iter().all(|(p, _)| *p != Preset::ThisEvening));
+        assert!(late.iter().any(|(p, _)| *p == Preset::Tomorrow));
+        assert!(presets(ScheduleKind::Snooze, morning, "Not/AZone").is_err());
     }
 }
 

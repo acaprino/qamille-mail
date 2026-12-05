@@ -41,6 +41,28 @@ const activate = async (title) => {
   if ((await tab(title).getAttribute('aria-selected')) !== 'true') await tab(title).click();
   await expect(subject()).toHaveValue(title);
 };
+async function expectAttached(title) {
+  await expect(tab(title)).toHaveAttribute('aria-controls', await panel.getAttribute('id'));
+  await expect.poll(async () => {
+    const [editor, dock] = await Promise.all([panel.boundingBox(), page.locator('.composer-dock').boundingBox()]);
+    return Math.abs(editor.y + editor.height - dock.y);
+  }).toBeLessThan(1);
+  // The tab of the open draft hangs from the composer as one piece: it starts where the composer does wherever the
+  // workspace leaves the room, and lies over the composer's bottom line.
+  const item = tab(title).locator('xpath=ancestor::*[@data-slot="document-tab"]');
+  await expect(item).toHaveAttribute('data-selected', '');
+  const [editor, anchor, dock] = await Promise.all([
+    panel.boundingBox(), item.boundingBox(), page.locator('.composer-dock').boundingBox(),
+  ]);
+  assert.ok(anchor.x >= editor.x - 1 && anchor.x + anchor.width <= editor.x + editor.width + 1, 'the tab hangs inside the width of its composer');
+  assert.ok(Math.abs(anchor.y - (editor.y + editor.height - 1)) < 1, 'the tab covers the bottom line of its composer');
+  if (anchor.x >= dock.x + 14 && anchor.x + editor.width <= dock.x + dock.width - 14) {
+    assert.ok(Math.abs(editor.x - anchor.x) < 1, 'the composer starts where its tab does');
+    await expect(item.locator('[data-slot="document-tab-fillet"]')).toHaveCount(1);
+  } else {
+    await expect(item.locator('[data-slot="document-tab-fillet"]')).toHaveCount(2);
+  }
+}
 async function create(title, text) {
   const previousPanel = (await panel.count()) ? await panel.getAttribute('id') : null;
   await page.locator('.compose-main').click();
@@ -59,7 +81,7 @@ async function step(name, work) {
 }
 // Where the focus goes when a composer closes: the row on show in the list, else the control that opened
 // the composer, else the heading of the page (the Drafts page's when the draft that opened it is gone).
-const selectedRow = page.locator('.mail-row.selected .mail-open, .reply-row.selected .reply-open');
+const selectedRow = page.locator('.mail-row.selected [data-slot=item-row-button], .reply-row.selected .reply-open');
 const composeMain = page.locator('.compose-main');
 const draftsHeading = page.locator('.drafts-page h1');
 // The preview cannot send, and a send left to run out its undo time fails with a notice that covers the page:
@@ -79,12 +101,33 @@ try {
     await expect(tabs.getByRole('tab')).toHaveCount(2);
     await expect(panel).toHaveCount(1);
     await activate(titleA);
+    await expectAttached(titleA);
     assert.match(await body().innerHTML(), /<strong>First draft content\.<\/strong>/);
     await activate(titleB);
+    await expectAttached(titleB);
     await expect(body()).toHaveText('Second draft content.');
     await expect
       .poll(async () => (await snapshot()).drafts.find((draft) => draft.subject === titleA)?.body)
       .toContain('First draft content.');
+  });
+  await step('A Cc or Bcc row that holds an address stays: hidden, it would still send to it', async () => {
+    await activate(titleB);
+    for (const name of ['Cc', 'Bcc']) {
+      const toggle = panel.getByRole('button', { name, exact: true });
+      const field = panel.getByRole('combobox', { name, exact: true });
+      await toggle.click();
+      await expect(field).toBeVisible();
+      await toggle.click();
+      await expect(field).toHaveCount(0);
+      await toggle.click();
+      await field.fill(`copy-${name.toLowerCase()}@example.com`);
+      await field.press(',');
+      await expect(field).toHaveValue('');
+      // The button of a row with an address goes there instead of hiding it.
+      await toggle.click();
+      await expect(field).toBeFocused();
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    }
   });
   await step('The editor toolbar is one Tab stop and moves with the arrows, Home and End', async () => {
     const toolbar = panel.getByRole('toolbar', { name: 'Text formatting' });
@@ -114,10 +157,14 @@ try {
     await expect(stops).toHaveCount(1);
     await body().focus();
   });
-  await step('Collapsed tabs survive navigation and reopen without losing edits', async () => {
-    await panel.getByRole('button', { name: 'Minimize draft' }).click();
+  await step('Clicking the active tab hides the popup and preserves the draft', async () => {
+    const separator = page.locator('.main-shell > [data-slot="separator"]');
+    const open = await separator.boundingBox();
+    await tab(titleB).click();
     await expect(panel).toHaveCount(0);
     await expect(tabs.getByRole('tab')).toHaveCount(2);
+    await expect(page.locator('.composer-dock [data-slot="document-tab"][data-selected]')).toHaveCount(0);
+    assert.deepEqual(await separator.boundingBox(), open, 'opening the popup does not move or remove the dock divider');
     await page.getByRole('button', { name: 'Calendar', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Calendar', exact: true })).toBeVisible();
     await activate(titleB);
@@ -129,7 +176,7 @@ try {
   await step('Opening the same draft from Drafts reuses its existing tab', async () => {
     await page.getByRole('button', { name: /^Drafts\s*\d*$/ }).click();
     await page
-      .locator('.drafts-list')
+      .getByRole('list', { name: 'Drafts' })
       .getByRole('button', { name: new RegExp(titleA) })
       .click();
     await expect(subject()).toHaveValue(titleA);
@@ -155,7 +202,7 @@ try {
       await expect(composeMain).toBeFocused();
       await page.getByRole('button', { name: /^Drafts\s*\d*$/ }).click();
       await page
-        .locator('.drafts-list')
+        .getByRole('list', { name: 'Drafts' })
         .getByRole('button', { name: new RegExp(titleA) })
         .click();
       await expect(body()).toHaveText('Latest A edit before closing its inactive tab.');
@@ -194,7 +241,7 @@ try {
     }
     // With a message on show in the list, the focus goes to its row.
     await page.getByRole('button', { name: /^Inbox\s*\d*$/ }).click();
-    await page.locator('.mail-open').first().click();
+    await page.locator('[data-slot=item-row-button]').first().click();
     await expect(selectedRow).toHaveCount(1);
     for (const name of ['Send', 'Discard draft']) {
       await create(`Row after ${name}`, 'Some text.');
@@ -209,7 +256,7 @@ try {
     await create('Keyboard send', 'Some text.');
     await panel.getByRole('button', { name: 'Minimize draft' }).click();
     await page.getByRole('button', { name: /^Drafts\s*\d*$/ }).click();
-    await page.locator('.drafts-list').getByRole('button', { name: /Keyboard send/ }).focus();
+    await page.getByRole('list', { name: 'Drafts' }).getByRole('button', { name: /Keyboard send/ }).focus();
     await page.keyboard.press('Enter');
     await expect(subject()).toHaveValue('Keyboard send');
     await panel.getByRole('button', { name: 'Send', exact: true }).focus();
@@ -227,19 +274,21 @@ try {
   await step('Keyboard tab navigation and overflow work at the minimum window size', async () => {
     if (!native) await page.setViewportSize({ width: 1000, height: 640 });
     for (let i = 1; i <= 4; i++) await create(`Extra draft ${i}`, `Independent message ${i}.`);
+    await expectAttached('Extra draft 4');
     await panel.getByRole('button', { name: 'Minimize draft' }).click();
     await tab('Extra draft 4').press('Home');
     const firstTitle = await tabs.getByRole('tab').first().getAttribute('aria-label');
     await expect(tabs.getByRole('tab').first()).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(subject()).toHaveValue(firstTitle);
+    await expectAttached(firstTitle);
     const bounds = await panel.boundingBox();
     const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
     assert.ok(
       bounds.x >= 0 &&
         bounds.y >= 48 &&
         bounds.x + bounds.width <= viewport.width &&
-        bounds.y + bounds.height <= viewport.height - 46,
+        bounds.y + bounds.height < viewport.height,
     );
     await page.screenshot({ path: '../checks/composer-tabs-small.png' });
     for (let i = 1; i <= 4; i++)
@@ -280,7 +329,7 @@ try {
   await panel.getByRole('button', { name: 'Minimize draft' }).click();
   await page.getByRole('button', { name: /^Inbox\s*\d*$/ }).click();
   await openAllGroups(page);
-  await page.locator('.mail-open', { hasText: 'Q4 proposal: can you review by Thursday?' }).click();
+  await page.locator('[data-slot=item-row-button]', { hasText: 'Q4 proposal: can you review by Thursday?' }).click();
   await activate(titleB);
   await page.screenshot({
     path: native ? '../checks/composer-tabs-native.png' : '../checks/composer-tabs.png',

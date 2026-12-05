@@ -5,8 +5,9 @@
 // meeting (the reader may have scrolled away). Both top-level elements carry `meeting-transcript`,
 // the class its rules are scoped under.
 import { useEffect, useRef } from 'react';
-import Button from '../../ui/Button';
 import Icon from '../../ui/Icon';
+import { Text } from '../../ui/Layout';
+import { Toolbar, ToolbarButton, ToolbarSpacer } from '../../ui/Toolbar';
 import { tr } from '../../lib/i18n';
 import type { MeetingDetail } from '../../lib/meetings';
 import { transcriptRows } from '../../lib/meetings-view';
@@ -21,7 +22,6 @@ export type MeetingTranscriptProps = {
 
 export default function MeetingTranscript({ detail, highlight = null, oncopy }: MeetingTranscriptProps) {
   const rows = transcriptRows(detail);
-  // The caption promises the time of every passage: it is only true for lines that have one.
   const timed = rows.some((row) => row.time);
   const list = useRef<HTMLDivElement>(null);
 
@@ -38,13 +38,13 @@ export default function MeetingTranscript({ detail, highlight = null, oncopy }: 
 
   return (
     <>
-      <div className={timed ? 'toolbar meeting-transcript' : 'toolbar bare meeting-transcript'}>
-        {timed && <span>{tr('Testo unico, con l’ora di ogni passaggio', 'One text, with the time of every passage')}</span>}
-        <Button variant="secondary" onClick={oncopy}>
-          <Icon name="copy" size={15} />
+      <Toolbar aria-label={tr('Azioni sulla trascrizione', 'Transcript actions')}>
+        {timed && <Text variant="note">{tr('Testo unico, con l’ora di ogni passaggio', 'One text, with the time of every passage')}</Text>}
+        <ToolbarSpacer />
+        <ToolbarButton label={tr('Copia', 'Copy')} icon={<Icon name="copy" size={16} />} onClick={oncopy}>
           {tr('Copia', 'Copy')}
-        </Button>
-      </div>
+        </ToolbarButton>
+      </Toolbar>
       <div className="lines selectable meeting-transcript" ref={list}>
         {rows.map((row) => (
           <div
@@ -54,7 +54,7 @@ export default function MeetingTranscript({ detail, highlight = null, oncopy }: 
             aria-current={row.id === highlight ? 'true' : undefined}
           >
             {row.time && <time>{row.time}</time>}
-            <span>{row.text}</span>
+            <Text pre>{row.text}</Text>
           </div>
         ))}
       </div>

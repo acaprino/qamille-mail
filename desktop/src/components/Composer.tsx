@@ -1,16 +1,15 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react';
-import { useLand } from '../ui/motion';
 import Button from '../ui/Button';
 import Tooltip from '../ui/Tooltip';
-import DateField from '../ui/DateField';
 import Icon from '../ui/Icon';
+import { Disclosure, FieldGroup, FieldRow } from '../ui/Field';
+import { Heading } from '../ui/Layout';
+import Note from '../ui/Note';
 import Select from '../ui/Select';
 import { call, errorText } from '../lib/api';
-import { calendarWords as dateWords } from '../lib/calendar-words';
 import { copiedDraft, type ComposerHandle, type ComposerState } from '../lib/composer';
 import { isItalian, tr } from '../lib/i18n';
 import { carriesMail, droppedMailIds } from '../lib/mail-drag';
-import { parseLocalDateTime, regionalTimeZone } from '../lib/regional';
 import { useReactive } from '../lib/store';
 import { tick } from '../lib/tick';
 import type { Draft, UndoAction, Workspace } from '../lib/types';
@@ -18,7 +17,6 @@ import { cn } from '../lib/utils';
 import RecipientInput, { splitRecipients } from './contacts/RecipientInput';
 import RichEditor, { type RichEditorHandle } from './RichEditor';
 import { imeComposing } from '../lib/ime';
-import './Composer.css';
 import { Input } from '../ui/Input';
 
 // The status value is a stable key: the dock compares it, so only its label is translated.
@@ -76,9 +74,6 @@ export default function Composer(props: ComposerProps) {
     ready: false,
     cc: !!initial.cc,
     bcc: !!initial.bcc,
-    schedule: false,
-    scheduleDay: '',
-    scheduleTime: '',
     revision: 0,
     savedRevision: 0,
     status: 'Saved to drafts',
@@ -102,6 +97,8 @@ export default function Composer(props: ComposerProps) {
   }).current;
   const panel = useRef<HTMLDivElement>(null);
   const recipientInput = useRef<HTMLInputElement>(null);
+  const ccInput = useRef<HTMLInputElement>(null);
+  const bccInput = useRef<HTMLInputElement>(null);
   const editor = useRef<RichEditorHandle>(null);
 
   const draft = s.draft;
@@ -111,8 +108,6 @@ export default function Composer(props: ComposerProps) {
     bcc: withPending(s.draft.bcc, s.bcc ? s.bccPending : ''),
   });
   const fullTo = withPending(draft.to, s.toPending);
-  // The day (DateField, 'YYYY-MM-DD') and the time (native, 'HH:mm') make the local date-time the backend reads.
-  const scheduleDate = s.scheduleDay && s.scheduleTime ? `${s.scheduleDay}T${s.scheduleTime}` : '';
   const accountItems = workspace.accounts.map((account) => ({
     value: String(account.id),
     label: `${account.name} <${account.email}>`,
@@ -124,9 +119,6 @@ export default function Composer(props: ComposerProps) {
       label: signature.name,
     })),
   ];
-  const dateLocale = isItalian() ? 'it-IT' : 'en-US';
-  // The calendar's own words (Ark writes English); the field's placeholder and month names follow the locale.
-  const calendarWords = dateWords();
   const locked = s.sending || s.closing || s.attaching || windowClosing;
   const isLocked = () => s.sending || s.closing || s.attaching || p.current.windowClosing;
 
@@ -292,7 +284,7 @@ export default function Composer(props: ComposerProps) {
     }
   }
   async function queue(
-    action: 'send' | 'schedule' | 'discard',
+    action: 'send' | 'discard',
     sendAt: number | null,
     commit: boolean,
   ) {
@@ -318,24 +310,6 @@ export default function Composer(props: ComposerProps) {
   async function send() {
     if (isLocked()) return;
     await queue('send', null, true);
-  }
-  async function later() {
-    if (isLocked()) return;
-    let time: number;
-    try {
-      time = parseLocalDateTime(scheduleDate);
-    } catch (error) {
-      p.current.notify(errorText(error), true);
-      return;
-    }
-    if (!Number.isFinite(time) || time <= Date.now() / 1000) {
-      p.current.notify(
-        tr('Scegli una data e un’ora future', 'Choose a future date and time'),
-        true,
-      );
-      return;
-    }
-    await queue('schedule', time, true);
   }
   /** Takes staged files into the draft; a reply after the composer closed only releases them. */
   function adoptImport(imported: Imported): boolean {
@@ -413,9 +387,6 @@ export default function Composer(props: ComposerProps) {
     await queue('discard', null, false);
   }
 
-  // Minimized, the panel is hidden at once; opened again it settles into place.
-  const hidden = !active;
-  useLand(panel, active, active);
   const fileName = (path: string) => path.split(/[\\/]/).pop();
 
   return (
@@ -425,7 +396,7 @@ export default function Composer(props: ComposerProps) {
       className={cn('composer-panel', s.dropDepth > 0 && 'mail-drop')}
       role="tabpanel"
       tabIndex={-1}
-      hidden={hidden}
+      hidden={!active}
       aria-labelledby={`compose-tab-${draft.id}`}
       onFocus={(event) => {
         if (
@@ -455,10 +426,8 @@ export default function Composer(props: ComposerProps) {
       )}
       <header>
         <div>
-          <span className="compose-symbol">
-            <Icon name="edit" size={18} />
-          </span>
-          <h2>{draft.reply_to ? tr('Rispondi', 'Reply') : tr('Nuovo messaggio', 'New message')}</h2>
+          {/* The composer is named as its tab is: the subject, once there is one. */}
+          <Heading level={2} size="small">{draft.subject.trim() || (draft.reply_to ? tr('Rispondi', 'Reply') : tr('Nuovo messaggio', 'New message'))}</Heading>
         </div>
         <span className="save-status" role="status">
           {saveStatusLabel(s.status)}
@@ -483,14 +452,7 @@ export default function Composer(props: ComposerProps) {
         </Button>
       </header>
       {s.saveProblem && (
-        <div className="draft-recovery" role="alert">
-          <p>{s.saveProblem}</p>
-          <p>
-            {tr(
-              'Le tue modifiche restano in questa scheda. Puoi salvarne una copia separata; la bozza già salvata resterà invariata.',
-              'Your edits remain in this tab. You can save a separate copy; the existing saved draft will stay unchanged.',
-            )}
-          </p>
+        <Note tone="error" title={s.saveProblem} actions={<>
           <Button variant="secondary" disabled={locked || s.saving} onClick={() => void saveCopy()}>
             {tr('Salva modifiche come nuova bozza', 'Save edits as a new draft')}
           </Button>
@@ -504,11 +466,13 @@ export default function Composer(props: ComposerProps) {
           >
             {tr('Scarta solo le modifiche locali e chiudi', 'Discard only local edits and close')}
           </Button>
-        </div>
+        </>}>
+          {tr('Puoi salvare le modifiche in una nuova bozza.', 'You can save your edits as a new draft.')}
+        </Note>
       )}
       <div className="compose-fields">
-        <div className="field-row">
-          <span>{tr('Da', 'From')}</span>
+        <FieldGroup variant="quiet" aria-label={tr('Intestazione del messaggio', 'Message header')}>
+        <FieldRow layout="fill" label={tr('Da', 'From')}>
           <Select
             aria-label={tr('Da', 'From')}
             value={String(draft.account_id)}
@@ -519,9 +483,16 @@ export default function Composer(props: ComposerProps) {
               dirty();
             }}
           />
-        </div>
-        <div className="field-row">
-          <span>{tr('A', 'To')}</span>
+        </FieldRow>
+        <FieldRow
+          layout="fill"
+          label={tr('A', 'To')}
+          end={<>
+            {/* A row that holds an address stays open: hidden, it would still send to it. Its button goes there. */}
+            <Button variant="text" disabled={locked} aria-expanded={s.cc} onClick={() => (s.draft.cc?.trim() ? ccInput.current?.focus() : (s.cc = !s.cc))}>Cc</Button>
+            <Button variant="text" disabled={locked} aria-expanded={s.bcc} onClick={() => (s.draft.bcc?.trim() ? bccInput.current?.focus() : (s.bcc = !s.bcc))}>{tr('Ccn', 'Bcc')}</Button>
+          </>}
+        >
           <RecipientInput
             label={tr('A', 'To')}
             input={recipientInput}
@@ -533,30 +504,12 @@ export default function Composer(props: ComposerProps) {
             placeholder="name@example.com"
             disabled={locked}
           />
-          <Button
-            variant="text"
-            className="cc-toggle"
-            disabled={locked}
-            aria-expanded={s.cc}
-            onClick={() => (s.cc = !s.cc)}
-          >
-            Cc
-          </Button>
-          <Button
-            variant="text"
-            className="cc-toggle"
-            disabled={locked}
-            aria-expanded={s.bcc}
-            onClick={() => (s.bcc = !s.bcc)}
-          >
-            {tr('Ccn', 'Bcc')}
-          </Button>
-        </div>
+        </FieldRow>
         {s.cc && (
-          <div className="field-row">
-            <span>Cc</span>
+          <FieldRow layout="fill" label="Cc">
             <RecipientInput
               label="Cc"
+              input={ccInput}
               pending={s.ccPending}
               onPendingChange={(text) => (s.ccPending = text)}
               value={draft.cc}
@@ -564,13 +517,13 @@ export default function Composer(props: ComposerProps) {
               oninput={dirty}
               disabled={locked}
             />
-          </div>
+          </FieldRow>
         )}
         {s.bcc && (
-          <div className="field-row">
-            <span>{tr('Ccn', 'Bcc')}</span>
+          <FieldRow layout="fill" label={tr('Ccn', 'Bcc')}>
             <RecipientInput
               label={tr('Ccn', 'Bcc')}
+              input={bccInput}
               pending={s.bccPending}
               onPendingChange={(text) => (s.bccPending = text)}
               value={draft.bcc}
@@ -578,10 +531,9 @@ export default function Composer(props: ComposerProps) {
               oninput={dirty}
               disabled={locked}
             />
-          </div>
+          </FieldRow>
         )}
-        <label className="field-row">
-          <span>{tr('Oggetto', 'Subject')}</span>
+        <FieldRow layout="fill" label={tr('Oggetto', 'Subject')}>
           <Input
             aria-label={tr('Oggetto', 'Subject')}
             value={draft.subject}
@@ -592,7 +544,8 @@ export default function Composer(props: ComposerProps) {
             placeholder={tr('Aggiungi un oggetto', 'Add a subject')}
             disabled={locked}
           />
-        </label>
+        </FieldRow>
+        </FieldGroup>
       </div>
       <div className="composer-body">
         {s.ready ? (
@@ -610,10 +563,9 @@ export default function Composer(props: ComposerProps) {
           <p className="muted">{tr('Apertura dell’editor…', 'Opening editor…')}</p>
         )}
         {draft.quote ? (
-          <details className="quoted-message">
-            <summary>{tr('Messaggio citato', 'Quoted message')}</summary>
+          <Disclosure label={tr('Messaggio citato', 'Quoted message')}>
             <pre>{draft.quote}</pre>
-          </details>
+          </Disclosure>
         ) : null}
         {s.attachingMail > 0 && (
           <p className="compose-attaching" role="status">
@@ -651,35 +603,6 @@ export default function Composer(props: ComposerProps) {
           </div>
         )}
       </div>
-      {s.schedule && (
-        <div className="schedule-row">
-          <span className="schedule-label">
-            {tr('Data e ora di invio', 'Send at')} ({regionalTimeZone()})
-          </span>
-          <DateField
-            aria-label={tr('Data di invio', 'Send date')}
-            locale={dateLocale}
-            translations={calendarWords}
-            disabled={locked}
-            value={s.scheduleDay}
-            onChange={(value) => (s.scheduleDay = value)}
-          />
-          <Input
-            className="time-field"
-            type="time"
-            aria-label={tr('Ora di invio', 'Send time')}
-            value={s.scheduleTime}
-            onChange={(event) => (s.scheduleTime = event.currentTarget.value)}
-            disabled={locked}
-          />
-          <Button variant="primary" disabled={locked} onClick={() => void later()}>
-            {tr('Programma', 'Schedule')}
-          </Button>
-          <small>
-            {tr('Per inviare, Qamille deve restare aperto.', 'Qamille must be open to send.')}
-          </small>
-        </div>
-      )}
       <footer>
         <div className="send-group">
           <Button
@@ -690,18 +613,7 @@ export default function Composer(props: ComposerProps) {
             <Icon name="send" size={16} />
             {s.sending ? tr('Invio…', 'Sending…') : tr('Invia', 'Send')}
           </Button>
-          {/* Beside Send, the two tools look alike and weigh less than it; scheduling says when it is on. */}
-          <Button
-            variant="icon"
-            className={cn(s.schedule && 'active')}
-            tip={tr('Programma invio', 'Schedule send')}
-            aria-label={tr('Programma invio', 'Schedule send')}
-            aria-pressed={s.schedule}
-            disabled={locked}
-            onClick={() => (s.schedule = !s.schedule)}
-          >
-            <Icon name="clock" size={18} />
-          </Button>
+          {/* Beside Send, the tools look alike and weigh less than it. */}
           <Button
             variant="icon"
             aria-label={tr('Allega file', 'Attach files')}

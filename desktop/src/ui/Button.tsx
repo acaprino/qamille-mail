@@ -5,8 +5,8 @@
 // The old names of the variants stay on the node (`primary`, `secondary`, `icon-button`, `text-button`): the pages'
 // own rules place buttons by them. Sigrid's Button is `type="button"` unless told otherwise, so a button that sends
 // a form says `type="submit"`.
-import type { ButtonHTMLAttributes, Ref } from 'react';
-import { Button as SigridButton } from '@acaprino/sigrid';
+import type { ButtonHTMLAttributes, ReactNode, Ref } from 'react';
+import { Button as SigridButton } from '@acaprino/sigrid/primitives';
 import { cn } from './cn';
 import Tooltip from '../ui/Tooltip';
 
@@ -23,12 +23,16 @@ export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant: ButtonVariant;
   tip?: string;
   shortcut?: string;
+  loading?: boolean;
+  loadingText?: ReactNode;
   ref?: Ref<HTMLButtonElement>;
 };
 
 export default function Button({ variant, className, tip, shortcut, ref, children, ...rest }: ButtonProps) {
   const danger = /(?:^|\s)danger(?:\s|$)/.test(className ?? '');
-  const look = variant === 'primary' ? (danger ? 'destructive' : 'default') : variant === 'secondary' ? 'secondary' : 'ghost';
+  // A secondary action is Sigrid's outline: a hairline and no fill (R3: one solid action, the others outline or ghost).
+  // The grey fill of Sigrid's `secondary` read as a dated tile beside the bare actions.
+  const look = variant === 'primary' ? (danger ? 'destructive' : 'default') : variant === 'secondary' ? 'outline' : 'ghost';
   const button = (
     <SigridButton
       ref={ref}

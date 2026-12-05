@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import Button from '../ui/Button';
 import Icon from '../ui/Icon';
+import { ItemGroup, ItemList, ItemRow } from '../ui/ItemList';
+import { Column, Heading, Loading, Skeleton } from '../ui/Layout';
+import Note from '../ui/Note';
 import MessageHtml from './MessageHtml';
 import { call, errorText, fullDate } from '../lib/api';
 import { humanSize } from '../lib/file-size';
@@ -84,24 +87,25 @@ export default function AttachedMessageView({
   return (
     <div className="attached-message" aria-busy={loading}>
       {loading ? (
-        <p className="attached-status" role="status">
-          {tr('Apertura del messaggio allegato…', 'Opening the attached message…')}
-        </p>
+        <Loading label={tr('Apertura del messaggio allegato…', 'Opening the attached message…')}>
+          <Column gap="md"><Skeleton width="84%" line /><Skeleton width="62%" line /></Column>
+        </Loading>
       ) : errorMessage ? (
-        <div className="attached-alert" role="alert">
-          <p>{fixedBackendText(errorMessage)}</p>
-          <div className="attached-alert-actions">
+        <Note
+          tone="error"
+          title={fixedBackendText(errorMessage)}
+          actions={<>
             <Button variant="text" onClick={() => void load()}>
               {tr('Riprova', 'Try again')}
             </Button>
             <Button variant="text" onClick={showAsFile}>
               {tr('Apri come file', 'Open as a file')}
             </Button>
-          </div>
-        </div>
+          </>}
+        />
       ) : message ? (
         <>
-          <h2 className="attached-subject">{message.subject}</h2>
+          <Heading level={2}>{message.subject}</Heading>
           <div className="message-sender attached-sender">
             <div className="header-row">
               <span className="header-label">{tr('Da', 'From')}</span>{' '}
@@ -135,25 +139,20 @@ export default function AttachedMessageView({
             <article className="message-body">{message.body}</article>
           )}
           {!!message.attachments.length && (
-            <div className="attachments">
-              <h3>
-                {message.attachments.length}{' '}
-                {message.attachments.length === 1 ? tr('allegato', 'attachment') : tr('allegati', 'attachments')}
-              </h3>
-              <div>
+            <ItemGroup title={tr('Allegati', 'Attachments')} count={message.attachments.length}>
+              <ItemList aria-label={tr('Allegati', 'Attachments')}>
                 {message.attachments.map((part) => (
-                  <button key={part.index} className="attachment" onClick={() => openPart(part)}>
-                    <Icon name={part.message ? 'mail' : 'clip'} size={16} />
-                    <strong>{part.name}</strong>
-                    <small>{humanSize(part.size)}</small>
-                    <span className="visually-hidden">
-                      {' · '}
-                      {part.message ? tr('Apri messaggio', 'Open message') : tr('Anteprima', 'Preview')}
-                    </span>
-                  </button>
+                  <ItemRow
+                    key={part.index}
+                    title={part.name}
+                    leading={<Icon name={part.message ? 'mail' : 'clip'} size={16} />}
+                    description={part.message ? tr('Apri messaggio', 'Open message') : tr('Anteprima', 'Preview')}
+                    meta={humanSize(part.size)}
+                    onClick={() => openPart(part)}
+                  />
                 ))}
-              </div>
-            </div>
+              </ItemList>
+            </ItemGroup>
           )}
         </>
       ) : null}

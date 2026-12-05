@@ -48,6 +48,45 @@ test('all-day conversion retains the series origin instead of the selected occur
     start: '2026-03-20', end: '2026-03-21', time_zone: 'Europe/Rome', all_day: true,
   });
 });
+// The 8 April occurrence of the 09:00 series, moved on its own to 14:00: a series edit starts from its slot (09:00), not
+// from where it was moved, so the series takes the times the form shows.
+const moved = {
+  start: { dateTime: '2026-04-08T14:00:00+02:00', timeZone: 'Europe/Rome' },
+  end: { dateTime: '2026-04-08T15:00:00+02:00', timeZone: 'Europe/Rome' },
+  originalStartTime: { dateTime: '2026-04-08T09:00:00+02:00', timeZone: 'Europe/Rome' },
+};
+const movedForm = { ...form, start: '2026-04-08T14:00', end: '2026-04-08T15:00' };
+test('a series edit of a moved occurrence sets the series to the times the form shows', () => {
+  configureRegional({ time_zone: 'Europe/Rome', locale: 'en-US' });
+  assert.deepEqual(calendarTimeChanges(movedForm, { ...movedForm, start: '2026-04-08T15:00', end: '2026-04-08T16:00' }, moved, master), {
+    start: '2026-03-20T14:00:00.000Z', end: '2026-03-20T15:00:00.000Z', all_day: false, time_zone: 'Europe/Rome',
+  });
+});
+test('a new end for a moved occurrence sends its start too, as the form shows it', () => {
+  configureRegional({ time_zone: 'Europe/Rome', locale: 'en-US' });
+  assert.deepEqual(calendarTimeChanges(movedForm, { ...movedForm, end: '2026-04-08T16:00' }, moved, master), {
+    start: '2026-03-20T13:00:00.000Z', end: '2026-03-20T15:00:00.000Z', all_day: false, time_zone: 'Europe/Rome',
+  });
+});
+test('a title-only series edit of a moved occurrence changes no time', () => {
+  configureRegional({ time_zone: 'Europe/Rome', locale: 'en-US' });
+  assert.deepEqual(calendarTimeChanges(movedForm, { ...movedForm, title: 'Renamed' }, moved, master), {});
+});
+test('an occurrence in its own slot sends only the time that changed', () => {
+  configureRegional({ time_zone: 'Europe/Rome', locale: 'en-US' });
+  const inPlace = { ...occurrence, originalStartTime: occurrence.start };
+  const result = calendarTimeChanges(form, { ...form, end: '2026-04-03T11:00' }, inPlace, master);
+  assert.equal(result.start, undefined);
+  assert.equal(result.end, '2026-03-20T10:00:00.000Z');
+});
+test('an all-day occurrence moved a day is measured from its slot', () => {
+  configureRegional({ time_zone: 'Europe/Rome', locale: 'en-US' });
+  const before = { ...form, allDay: true, start: '2026-04-09', end: '2026-04-10' };
+  const movedDay = { start: { date: '2026-04-09' }, end: { date: '2026-04-10' }, originalStartTime: { date: '2026-04-08' } };
+  assert.deepEqual(calendarTimeChanges(before, { ...before, start: '2026-04-10', end: '2026-04-11' }, movedDay, { start: { date: '2026-03-20' }, end: { date: '2026-03-21' } }), {
+    start: '2026-03-22', end: '2026-03-23', time_zone: 'Europe/Rome', all_day: true,
+  });
+});
 test('a shifted nonexistent master time fails before contacting the provider', () => {
   configureRegional({ time_zone: 'Europe/Rome', locale: 'en-US' });
   const before = { ...form, start: '2026-04-05T01:30' };

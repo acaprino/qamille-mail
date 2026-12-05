@@ -8,6 +8,8 @@ use crate::domain::model::{Account, Attachment, Category, Email, Settings, Store
 /// operation once and commit only on Ok. Network work must stay outside it.
 pub trait StoreRepository: Send + Sync {
     fn read(&self) -> AppResult<Store>;
+    /// Only a workspace-wide grant includes its shared (unowned) address book.
+    fn includes_local_contacts(&self) -> bool { true }
     /// The committed store, shared and read-only. Adapters that can keep it
     /// between writes (SQLite: until `PRAGMA data_version` moves) avoid a full
     /// read per call; the default reads.
@@ -440,10 +442,20 @@ pub trait MailGateway: Send + Sync {
 }
 
 #[derive(Clone, serde::Serialize)]
+pub struct SearchAttachment {
+    pub id: u64,
+    pub name: String,
+}
+
+#[derive(Clone, serde::Serialize)]
 pub struct SearchHit {
     pub email_id: u64,
     pub score: f32,
     pub passage: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attachment: Option<SearchAttachment>,
 }
 pub trait SearchGateway: Send + Sync {
     fn lexical_search(&self, _store:&Store, _query:&str, _account:Option<u32>, _now:i64, _sort:&str)->AppResult<Option<Vec<u64>>> {Ok(None)}

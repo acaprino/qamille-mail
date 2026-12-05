@@ -106,32 +106,47 @@ function jobSteps(workflow, job) {
   return steps;
 }
 
-test('CI syncs Sigrid before the type check and checks the only-Sigrid rule', () => {
-  const steps = jobSteps(read(path.join(repo, '.github', 'workflows', 'ci.yml')), 'desktop');
-  const at = (command) => {
-    const index = steps.findIndex((step) => new RegExp(`^run: ${command.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`, 'm').test(step));
-    assert.ok(index >= 0, `the desktop job does not run ${command}`);
-    return index;
+test('Verify syncs Sigrid before the type check and the only-Sigrid rule, the release before its build', () => {
+  // .github/verify.json: the jobs of Verify, each its prepare commands and then its checks, run from the repository's root.
+  const { jobs } = readJson(path.join(repo, '.github', 'verify.json'));
+  const inDesktop = (command) => `cd desktop && ${command}`;
+  const jobOf = (command) => {
+    const found = Object.values(jobs).find((job) => (job.checks ?? []).includes(inDesktop(command)));
+    assert.ok(found, `no job of verify.json runs ${inDesktop(command)}`);
+    return [...(found.prepare ?? []), ...found.checks];
   };
-  const order = ['npm ci', 'npm run artcraft:sync', 'npm run sigrid:sync', 'npm run check', 'node --test tests/only-sigrid.mjs'].map(at);
-  assert.deepEqual([...order].sort((a, b) => a - b), order, 'npm ci, artcraft:sync, sigrid:sync, check, only-sigrid: in this order');
-  assert.ok(order[2] < at('npm run test:ui') && order[2] < at('npm run test:browser -- onboarding-professional'), 'Sigrid is synced before every check that builds or serves the app');
+  const typeCheck = jobOf('npm run check');
+  const order = ['npm ci', 'npm run artcraft:sync', 'npm run sigrid:sync', 'npm run check', 'node --test tests/only-sigrid.mjs'].map((command) => typeCheck.indexOf(inDesktop(command)));
+  assert.ok(order.every((index) => index >= 0) && [...order].sort((a, b) => a - b).join() === order.join(), 'npm ci, artcraft:sync, sigrid:sync, check, only-sigrid: in this order');
+  for (const command of ['npm run test:ui', 'npm run test:unit']) {
+    const steps = jobOf(command);
+    const synced = steps.indexOf(inDesktop('npm run sigrid:sync'));
+    assert.ok(synced >= 0 && synced < steps.indexOf(inDesktop(command)), `Sigrid is synced before ${command}`);
+  }
+  // The release syncs Sigrid before its build (.github/release.json, prepare); the browser tests run by hand.
+  const { prepare = [] } = readJson(path.join(repo, '.github', 'release.json'));
+  assert.ok(prepare.includes(inDesktop('npm run sigrid:sync')), 'the release syncs Sigrid before its build');
   // GitHub's API answers an anonymous runner with a low rate limit: the job's token lifts it.
-  assert.match(steps[order[2]], /^env:\n {2}GH_TOKEN: \$\{\{ github\.token \}\}$/m, 'the sigrid:sync step needs GH_TOKEN');
+  assert.match(read(path.join(repo, '.github', 'workflows', 'verify.yml')), /^ {6}GH_TOKEN: \$\{\{ github\.token \}\}$/m, 'Verify gives its jobs GH_TOKEN');
 });
 
 test('the release build goes through npm run build, so it syncs Sigrid or stops', () => {
-  // The command release.yml runs ("Prepare and build"), as release.mjs reads it from .github/release.json.
-  const run = spawnSync(process.execPath, ['.github/scripts/release.mjs', 'config', 'build'], { cwd: repo, encoding: 'utf8' });
-  assert.equal(run.status, 0, run.stderr);
-  assert.match(run.stdout.trim(), /^build-release\.bat\b/, 'the release builds with build-release.bat');
-  const bat = read(path.join(repo, 'build-release.bat'));
-  assert.match(bat, /^set "NPM_DIR=desktop"$/m);
+  // The build release-desktop.yml runs ("Prepare and build": .github/scripts/build.mjs), as release.mjs reads it from
+  // .github/release.json: npm ci in desktop/, then Qamille's own script.
+  const config = (key) => {
+    const run = spawnSync(process.execPath, ['.github/scripts/release.mjs', 'config', key], { cwd: repo, encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
+    return run.stdout.trim();
+  };
+  assert.equal(config('npm'), 'desktop');
+  assert.equal(config('build'), 'desktop\\scripts\\release-build.cmd', 'the release builds with desktop/scripts/release-build.cmd');
+  const bat = read(path.join(desktop, 'scripts', 'release-build.cmd'));
   const build = bat.slice(bat.indexOf('\n:build\n'));
-  assert.match(build, /pushd "desktop" \|\| goto :sub_fail\ncall npm run build\nset "RC=%ERRORLEVEL%"\npopd\nif not "%RC%"=="0" goto :sub_fail\n/, 'build-release.bat stops when npm run build (and so its prebuild) fails');
-  // The release job carries a token for GitHub's API, which the sync uses.
-  assert.match(jobSteps(read(path.join(repo, '.github', 'workflows', 'release.yml')), 'release').join('\n'), /node \.github\/scripts\/release\.mjs config build/);
-  assert.match(read(path.join(repo, '.github', 'workflows', 'release.yml')), /\n {2}release:\n(?: {4}.*\n)*? {4}env:\n {6}GH_TOKEN: /, 'the release job needs GH_TOKEN');
+  assert.match(build, /pushd "desktop" \|\| goto :sub_fail\ncall npm run build\nset "RC=%ERRORLEVEL%"\npopd\nif not "%RC%"=="0" goto :sub_fail\n/, 'release-build.cmd stops when npm run build (and so its prebuild) fails');
+  // The build job of release-desktop.yml carries a token for GitHub's API, which the sync uses.
+  const desktopBuild = read(path.join(repo, '.github', 'workflows', 'release-desktop.yml'));
+  assert.match(jobSteps(desktopBuild, 'build').join('\n'), /node \.github\/scripts\/build\.mjs --ci/);
+  assert.match(desktopBuild, /\n {2}build:\n(?: {4}.*\n)*? {4}env:\n {6}GH_TOKEN: /, 'the build job needs GH_TOKEN');
 });
 
 test('the build stops with a message when the copy is missing', () => {

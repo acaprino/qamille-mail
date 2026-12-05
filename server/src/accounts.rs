@@ -26,7 +26,7 @@ use tokio::time::Instant;
 use crate::config::Config;
 use crate::db::Db;
 use crate::error::ServerError;
-use crate::ext::{AccountObserver, DeletionGuard};
+use crate::ext::{AccountObserver, DeletionGuard, PasswordAuthority, PasswordVerdict};
 use crate::limiter::{FailureLimiter, LoginThrottle, normalize_identifier};
 use crate::password;
 
@@ -226,6 +226,8 @@ struct UserRow {
     temporary: bool,
     temporary_expires_at: Option<String>,
     disabled: bool,
+    /// La password l'ha accettata l'autorità delle password: l'hash locale non conta.
+    by_authority: bool,
 }
 
 impl UserRow {
@@ -243,8 +245,9 @@ impl UserRow {
     /// Con la password giusta, l'utente può entrare?
     fn usable(&self, now: DateTime<Utc>) -> bool {
         !self.disabled
-            && self.password_hash.is_some()
-            && !(self.temporary && self.temporary_expired(now))
+            && (self.by_authority
+                || (self.password_hash.is_some()
+                    && !(self.temporary && self.temporary_expired(now))))
     }
 }
 
@@ -259,6 +262,7 @@ fn user_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<UserRow> {
         temporary: row.get::<_, i64>(3)? != 0,
         temporary_expires_at: row.get(4)?,
         disabled: row.get::<_, Option<String>>(5)?.is_some(),
+        by_authority: false,
     })
 }
 
@@ -563,6 +567,12 @@ pub fn validate_email(email: &str) -> Result<String, ServerError> {
     Ok(trimmed.to_ascii_lowercase())
 }
 
+/// Ciò che una rotta con identificativo e password chiede all'autorità delle password.
+enum AuthorityAsk<'a> {
+    SignIn { password: &'a str },
+    ReplaceTemporary { temporary_password: &'a str, new_password: &'a str },
+}
+
 /// I campi di un utente nuovo (vedi [`Accounts::insert_user`]).
 pub struct NewUser<'a> {
     pub username: &'a str,
@@ -586,6 +596,7 @@ pub struct Accounts {
     argon2_verifications: AtomicU64,
     observers: RwLock<Vec<Arc<dyn AccountObserver>>>,
     deletion_guard: RwLock<Option<DeletionGuard>>,
+    password_authority: RwLock<Option<Arc<dyn PasswordAuthority>>>,
 }
 
 impl Accounts {
@@ -609,6 +620,7 @@ impl Accounts {
             argon2_verifications: AtomicU64::new(0),
             observers: RwLock::new(Vec::new()),
             deletion_guard: RwLock::new(None),
+            password_authority: RwLock::new(None),
         }
     }
 
@@ -626,6 +638,21 @@ impl Accounts {
             .deletion_guard
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(guard);
+    }
+
+    /// Chi verifica e cambia le password al posto dell'hash locale (vedi [`PasswordAuthority`]).
+    pub fn set_password_authority(&self, authority: Arc<dyn PasswordAuthority>) {
+        *self
+            .password_authority
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(authority);
+    }
+
+    fn authority(&self) -> Option<Arc<dyn PasswordAuthority>> {
+        self.password_authority
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 
     async fn check_deletion(&self, user_id: &str) -> Result<(), ServerError> {
@@ -764,6 +791,10 @@ impl Accounts {
         identifier: &str,
         password: &str,
     ) -> Result<UserRow, ServerError> {
+        if let Some(authority) = self.authority() {
+            let ask = AuthorityAsk::SignIn { password };
+            return self.check_with_authority(&*authority, origin, identifier, ask).await;
+        }
         let attempt = self.login_limiter.begin(origin, Instant::now())?;
 
         // La stessa lettura per identificativi noti e sconosciuti: nessuna
@@ -800,35 +831,102 @@ impl Accounts {
                 let at = Instant::now();
                 attempt.failed(at);
                 ticket.failed(at);
-                match other {
-                    Some(user) => tracing::warn!(
-                        target: "audit", event = "login_failed", user_id = %user.id, origin = %origin
-                    ),
-                    None => tracing::warn!(
-                        target: "audit", event = "login_failed", identifier_hash = %short_hash(identifier), origin = %origin
-                    ),
-                }
+                Self::audit_login_failed(other.as_ref(), identifier, origin);
+                Err(ServerError::InvalidCredentials)
+            }
+        }
+    }
+
+    fn audit_login_failed(user: Option<&UserRow>, identifier: &str, origin: IpAddr) {
+        match user {
+            Some(user) => tracing::warn!(
+                target: "audit", event = "login_failed", user_id = %user.id, origin = %origin
+            ),
+            None => tracing::warn!(
+                target: "audit", event = "login_failed", identifier_hash = %short_hash(identifier), origin = %origin
+            ),
+        }
+    }
+
+    /// Come [`Accounts::check_credentials`], ma decide l'autorità delle password: stesso limite
+    /// per origine e stesso turno per account, poi la domanda, nessuna verifica argon2.
+    /// L'utente che indica deve esistere ed essere attivo.
+    async fn check_with_authority(
+        &self,
+        authority: &dyn PasswordAuthority,
+        origin: IpAddr,
+        identifier: &str,
+        ask: AuthorityAsk<'_>,
+    ) -> Result<UserRow, ServerError> {
+        let attempt = self.login_limiter.begin(origin, Instant::now())?;
+        let lookup = identifier.to_owned();
+        let known = self
+            .db
+            .blocking(move |conn| Ok(find_by_identifier(conn, &lookup)?))
+            .await?;
+        let ticket = self.throttle.try_begin(
+            &Self::throttle_key(known.as_ref(), identifier),
+            Instant::now(),
+        )?;
+        tokio::time::sleep_until(ticket.start()).await;
+
+        // Un errore dell'autorità non è un tentativo fallito: turno e origine tornano liberi.
+        let verdict = match ask {
+            AuthorityAsk::SignIn { password } => {
+                authority.sign_in(origin, identifier, password).await?
+            }
+            AuthorityAsk::ReplaceTemporary { temporary_password, new_password } => {
+                authority
+                    .replace_temporary(origin, identifier, temporary_password, new_password)
+                    .await?
+            }
+        };
+        let accepted = match verdict {
+            PasswordVerdict::Accepted { user_id } => self
+                .db
+                .blocking(move |conn| Ok(find_by_id(conn, &user_id)?))
+                .await?
+                .filter(|user| !user.disabled),
+            PasswordVerdict::NewPasswordRequired => {
+                ticket.succeeded();
+                attempt.succeeded();
+                return Err(ServerError::PasswordChangeRequired);
+            }
+            PasswordVerdict::Rejected => None,
+        };
+        match accepted {
+            Some(mut user) => {
+                ticket.succeeded();
+                attempt.succeeded();
+                user.by_authority = true;
+                user.temporary = false;
+                Ok(user)
+            }
+            None => {
+                let at = Instant::now();
+                attempt.failed(at);
+                ticket.failed(at);
+                Self::audit_login_failed(known.as_ref(), identifier, origin);
                 Err(ServerError::InvalidCredentials)
             }
         }
     }
 
     /// Dentro una transazione: l'utente esiste, è attivo e ha ancora l'hash
-    /// verificato (nessun cambio concorrente). Restituisce il suo massimo.
-    fn lock_user(
-        conn: &Connection,
-        user_id: &str,
-        expected_hash: &str,
-    ) -> Result<Option<u32>, ServerError> {
+    /// verificato (nessun cambio concorrente; con l'autorità delle password l'hash
+    /// locale non conta). Restituisce il suo massimo.
+    fn lock_user(conn: &Connection, user: &UserRow) -> Result<Option<u32>, ServerError> {
         let row: Option<(Option<String>, Option<i64>, Option<String>)> = conn
             .query_row(
                 "SELECT password_hash, max_devices, disabled_at FROM users WHERE id = ?1",
-                [user_id],
+                [&user.id],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
         match row {
-            Some((Some(hash), max, None)) if hash == expected_hash => {
+            Some((hash, max, None))
+                if user.by_authority || (hash.is_some() && hash == user.password_hash) =>
+            {
                 Ok(max.map(|m| m.clamp(0, i64::from(u32::MAX)) as u32))
             }
             _ => Err(ServerError::InvalidCredentials),
@@ -1006,8 +1104,7 @@ impl Accounts {
         self.db
             .blocking(move |conn| {
                 let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-                let hash = user.password_hash.clone().unwrap_or_default();
-                let max = Self::lock_user(&tx, &user.id, &hash)?.unwrap_or(default_max);
+                let max = Self::lock_user(&tx, &user)?.unwrap_or(default_max);
                 let (device_id, device_key) =
                     Self::insert_device(&tx, &user.id, max, &device_name, &now)?;
                 tx.commit()?;
@@ -1034,32 +1131,50 @@ impl Accounts {
         validate_identifier(identifier)?;
         let device_name = validate_device_name(device_name)?;
         validate_new_password(new_password)?;
-        let user = self
-            .check_credentials(origin, identifier, temporary_password)
-            .await?;
-        if !user.temporary {
-            return Err(ServerError::InvalidRequest(
-                "La password non è provvisoria: accedi con la tua password.".to_owned(),
-            ));
-        }
-        if new_password == temporary_password {
-            return Err(ServerError::InvalidRequest(
+        let same_password = || {
+            ServerError::InvalidRequest(
                 "La nuova password deve essere diversa da quella provvisoria.".to_owned(),
-            ));
-        }
-        let new_hash = self.argon2_hash(new_password).await?;
+            )
+        };
+        // Con l'autorità la sostituzione avviene da lei, prima del dispositivo: la password
+        // uguale si rifiuta prima di chiedere, e nessun hash locale si scrive.
+        let (user, new_hash) = match self.authority() {
+            Some(authority) => {
+                if new_password == temporary_password {
+                    return Err(same_password());
+                }
+                let ask = AuthorityAsk::ReplaceTemporary { temporary_password, new_password };
+                let user = self
+                    .check_with_authority(&*authority, origin, identifier, ask)
+                    .await?;
+                (user, None)
+            }
+            None => {
+                let user = self
+                    .check_credentials(origin, identifier, temporary_password)
+                    .await?;
+                if !user.temporary {
+                    return Err(crate::ext::password_not_temporary());
+                }
+                if new_password == temporary_password {
+                    return Err(same_password());
+                }
+                (user, Some(self.argon2_hash(new_password).await?))
+            }
+        };
         let default_max = self.default_max_devices;
         let now = timestamp(self.now());
         self.db
             .blocking(move |conn| {
                 let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-                let old_hash = user.password_hash.clone().unwrap_or_default();
-                let max = Self::lock_user(&tx, &user.id, &old_hash)?.unwrap_or(default_max);
-                tx.execute(
-                    "UPDATE users SET password_hash = ?2, password_temporary = 0,
-                     temporary_expires_at = NULL WHERE id = ?1",
-                    params![user.id, new_hash],
-                )?;
+                let max = Self::lock_user(&tx, &user)?.unwrap_or(default_max);
+                if let Some(new_hash) = &new_hash {
+                    tx.execute(
+                        "UPDATE users SET password_hash = ?2, password_temporary = 0,
+                         temporary_expires_at = NULL WHERE id = ?1",
+                        params![user.id, new_hash],
+                    )?;
+                }
                 let (device_id, device_key) =
                     Self::insert_device(&tx, &user.id, max, &device_name, &now)?;
                 tx.commit()?;
@@ -1190,12 +1305,16 @@ impl Accounts {
     /// il suo dispositivo) si revoca. Un successo non azzera la serie: lo fa la
     /// transazione che applica l'operazione, dopo aver ricontrollato la chiave
     /// ([`Accounts::lock_key`]).
+    ///
+    /// Con l'autorità delle password decide lei, dentro gli stessi limiti; e con
+    /// `change_to` verifica e mette la nuova password nello stesso passo.
     async fn verify_current_password(
         &self,
         origin: IpAddr,
         auth: &AuthContext,
         password: &str,
-    ) -> Result<(String, StreakSlot), ServerError> {
+        change_to: Option<&str>,
+    ) -> Result<(UserRow, StreakSlot), ServerError> {
         let attempt = self.login_limiter.begin(origin, Instant::now())?;
         let slot = StreakSlot::new(self.db.clone(), auth.key_sha256.clone());
         if !slot.reserve().await? {
@@ -1207,17 +1326,41 @@ impl Accounts {
         }
 
         let user_id = auth.user_id.clone();
+        let authority = self.authority();
         let checked = async {
-            let user = self
+            let mut user = self
                 .db
                 .blocking(move |conn| Ok(find_by_id(conn, &user_id)?))
                 .await?;
-            let hash = user.as_ref().and_then(|u| u.password_hash.clone());
-            let matches = self.argon2_verify(hash.clone(), password).await?;
-            Ok::<_, ServerError>((user, hash, matches))
+            let matches = match &authority {
+                Some(authority) => {
+                    if let Some(user) = &mut user {
+                        user.by_authority = true;
+                    }
+                    let verdict = match change_to {
+                        Some(new_password) => {
+                            authority.change(origin, &auth.user_id, password, new_password).await?
+                        }
+                        None => authority.confirm(origin, &auth.user_id, password).await?,
+                    };
+                    match verdict {
+                        // Solo l'utente della chiave: un altro id vale come un rifiuto.
+                        PasswordVerdict::Accepted { user_id } => user_id == auth.user_id,
+                        PasswordVerdict::NewPasswordRequired => {
+                            return Err(ServerError::PasswordChangeRequired);
+                        }
+                        PasswordVerdict::Rejected => false,
+                    }
+                }
+                None => {
+                    let hash = user.as_ref().and_then(|u| u.password_hash.clone());
+                    self.argon2_verify(hash, password).await?
+                }
+            };
+            Ok::<_, ServerError>((user, matches))
         }
         .await;
-        let (user, hash, matches) = match checked {
+        let (user, matches) = match checked {
             Ok(checked) => checked,
             Err(error) => {
                 // Nessuna verifica conclusa (server occupato, errore interno): il
@@ -1227,9 +1370,9 @@ impl Accounts {
             }
         };
         let now = self.now();
-        if matches && user.as_ref().is_some_and(|u| u.usable(now)) {
+        if matches && let Some(user) = user.filter(|u| u.usable(now)) {
             attempt.succeeded();
-            return Ok((hash.unwrap_or_default(), slot));
+            return Ok((user, slot));
         }
         // Password sbagliata: il posto resta occupato, è un errore della serie.
         slot.keep();
@@ -1315,11 +1458,11 @@ impl Accounts {
         sign_out_other_devices: bool,
     ) -> Result<(), ServerError> {
         validate_new_password(new_password)?;
-        let (old_hash, slot) = self
-            .verify_current_password(origin, auth, current_password)
+        let (user, slot) = self
+            .verify_current_password(origin, auth, current_password, Some(new_password))
             .await?;
         let applied = self
-            .apply_password_change(auth, &old_hash, new_password, sign_out_other_devices)
+            .apply_password_change(auth, user, new_password, sign_out_other_devices)
             .await;
         slot.settle(&applied).await;
         applied
@@ -1328,26 +1471,31 @@ impl Accounts {
     async fn apply_password_change(
         &self,
         auth: &AuthContext,
-        old_hash: &str,
+        user: UserRow,
         new_password: &str,
         sign_out_other_devices: bool,
     ) -> Result<(), ServerError> {
-        let new_hash = self.argon2_hash(new_password).await?;
+        // Con l'autorità la nuova password è già da lei: qui restano chiave e dispositivi.
+        let new_hash = match user.by_authority {
+            true => None,
+            false => Some(self.argon2_hash(new_password).await?),
+        };
         let (audit_user, audit_device) = (auth.user_id.clone(), auth.device_id.clone());
         let auth = auth.clone();
-        let old_hash = old_hash.to_owned();
         let now = timestamp(self.now());
         let revoked = self
             .db
             .blocking(move |conn| {
                 let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-                Self::lock_user(&tx, &auth.user_id, &old_hash)?;
+                Self::lock_user(&tx, &user)?;
                 Self::lock_key(&tx, &auth)?;
-                tx.execute(
-                    "UPDATE users SET password_hash = ?2, password_temporary = 0,
-                     temporary_expires_at = NULL WHERE id = ?1",
-                    params![auth.user_id, new_hash],
-                )?;
+                if let Some(new_hash) = &new_hash {
+                    tx.execute(
+                        "UPDATE users SET password_hash = ?2, password_temporary = 0,
+                         temporary_expires_at = NULL WHERE id = ?1",
+                        params![auth.user_id, new_hash],
+                    )?;
+                }
                 let mut revoked = Vec::new();
                 if sign_out_other_devices {
                     let others: Vec<String> = {
@@ -1432,7 +1580,9 @@ impl Accounts {
         auth: &AuthContext,
         password: &str,
     ) -> Result<(), ServerError> {
-        let (hash, slot) = self.verify_current_password(origin, auth, password).await?;
+        let (user, slot) = self
+            .verify_current_password(origin, auth, password, None)
+            .await?;
         if let Err(refused) = self.check_deletion(&auth.user_id).await {
             // Niente è stato applicato: il posto nella serie della chiave torna libero.
             slot.release().await;
@@ -1444,7 +1594,7 @@ impl Accounts {
             .db
             .blocking(move |conn| {
                 let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-                Self::lock_user(&tx, &auth.user_id, &hash)?;
+                Self::lock_user(&tx, &user)?;
                 Self::lock_key(&tx, &auth)?;
                 tx.execute("DELETE FROM users WHERE id = ?1", [&auth.user_id])?;
                 tx.commit()?;

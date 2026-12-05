@@ -174,9 +174,12 @@ impl MeetingService {
             if matches!(job.state.as_str(), "completed" | "failed" | "cancelled") {
                 return Ok(());
             }
-            if job.input_revision != checkpoint.input_revision {
+            // A rename while the job ran moved its revision on with the meeting's (MeetingService::update):
+            // the result answers that revision, and never one newer than the job's.
+            if job.input_revision < checkpoint.input_revision {
                 return Err(AppError::storage("Revisione del risultato AI incoerente"));
             }
+            let input_revision = job.input_revision;
             if checkpoint.output.as_ref().is_some_and(|output| !matches!(
                 (job.kind.as_str(), output),
                 ("import", MeetingJobOutput::Audio(_))
@@ -189,7 +192,7 @@ impl MeetingService {
             let mut error = None;
             if checkpoint.cancelled {
                 state = "cancelled";
-            } else if detail.revision != checkpoint.input_revision {
+            } else if detail.revision != input_revision {
                 state = "failed";
                 error = Some("Il contenuto è cambiato durante l'elaborazione. Il risultato precedente è conservato; riprova.".into());
             } else if let Some(message) = &checkpoint.error {

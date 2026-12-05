@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
+import Badge from '../../ui/Badge';
 import Button from '../../ui/Button';
 import Checkbox from '../../ui/Checkbox';
-import Modal from '../../ui/Modal';
+import Modal, { ModalFooter } from '../../ui/Modal';
 import { errorText } from '../../lib/api';
 import { bookLabel, tr } from '../../lib/i18n';
 import { useReactive } from '../../lib/store';
@@ -152,7 +153,7 @@ export default function MergeDialog({
         {group.members.map((member) => (
           <li key={member.key}>
             <strong>{member.fields.name || '—'}</strong>
-            <span className="origin-chip">{bookLabel(member.label)}</span>
+            <Badge variant="secondary">{bookLabel(member.label)}</Badge>
             <small className="muted">{member.fields.emails.map((e) => e.value).join(', ')}</small>
           </li>
         ))}
@@ -215,7 +216,7 @@ export default function MergeDialog({
           {s.failures.join('; ')}
         </p>
       )}
-      <div className="contact-actions">
+      <ModalFooter>
         {finished ? (
           <>
             <p className="muted">
@@ -245,7 +246,7 @@ export default function MergeDialog({
             </Button>
           </>
         )}
-      </div>
+      </ModalFooter>
     </Modal>
   );
 }

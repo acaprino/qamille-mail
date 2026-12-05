@@ -5,7 +5,7 @@ import type { ConversationReply, EmailSummary } from './types';
 // opened or closed survives leaving the mail and coming back, and a change of folder or page.
 // The quiet groups start closed; a closed group still shows if it holds something unread.
 export const groupState = reactive<{ collapsed: string[] }>({
-  collapsed: ['Notifications', 'Newsletters', 'Seen'],
+  collapsed: ['Notifications', 'Newsletters'],
 });
 
 // What the reader did with the conversations in the list, keyed by `conversation_id` so that new

@@ -219,6 +219,7 @@ curl -H "Authorization: Bearer $QAMILLE_ADMIN_KEY" http://127.0.0.1:8788/admin/a
 - **Avviso all'avvio.** Con `trusted_proxies` vuoto il server avverte che dietro un proxy o un gateway tutte le richieste arrivano dallo stesso indirizzo.
 - **Registro di controllo.** Gli eventi con `target = "audit"` (`user_created`, `user_deleted`, `user_disabled`, `user_enabled`, `admin_password_reset`, `device_revoked`, `password_changed`, `login_failed`, `password_check_failed`) riportano l'id dell'utente (o, per un nome sconosciuto, 8 cifre dello SHA-256 del nome) e l'origine dei tentativi falliti; mai password, chiavi, password provvisorie né il nome scritto.
 - **Cancellazione dell'account.** `Server::with_deletion_guard` permette a un'estensione di fermare la cancellazione di un utente (da lui stesso o dall'amministratore) prima che avvenga; l'enterprise lo usa per non cancellare chi ha un abbonamento che incassa ancora. Il comando `user delete` da riga di comando non passa dalla guardia.
+- **Autorità delle password.** `Server::with_password_authority` collega una `PasswordAuthority` (`server/src/ext.rs`) che verifica e cambia le password al posto dell'hash locale: l'accesso, la sostituzione della provvisoria, la disattivazione di un dispositivo con la password, il cambio password da collegati e la conferma per cancellare l'account chiedono a lei. Risponde l'id dell'utente del core (che ha trovato o creato con le funzioni pubbliche di `Accounts`), oppure che serve una password nuova, oppure che le credenziali sono sbagliate; un suo errore (`ServerError`) arriva al client com'è e non conta come tentativo fallito. Validazione, limiti per origine e per account, serie della chiave, massimo di dispositivi e codici d'errore restano del core, che con un'autorità non scrive né verifica hash locali. Senza, nulla cambia.
 - **Diritto d'uso.** `Server::with_entitlement` collega un'`Entitlement` che il server interroga con la risorsa richiesta: `Compute` (embedding, estrazione, modelli), `Transcription` (`/v1/audio/transcriptions`, a parte perché una quota di audio finita non fermi la ricerca per significato), `Llm` (assistente) e `Sync`. Senza diritto risponde `402 subscription_required`; un errore `ServerError::Extension` dell'estensione (stato, codice, messaggio, `retry_after_s` e un oggetto `extra` i cui campi finiscono dentro `error`) arriva al client così com'è, su calcolo, trascrizione, assistente e sincronizzazione; qualunque altro errore resta un `500` senza dettaglio.
 
 ### Pagina `/admin`
@@ -261,6 +262,7 @@ La risposta contiene `device_key` (`spk_dev_` + 64 cifre esadecimali), da mandar
 | `model remove <id> --yes` | Cancella i file di un modello `llm-*`. |
 | `sync keygen` | Stampa una chiave casuale per `QAMILLE_SYNC_KEY` (non apre né configurazione né database). |
 | `sync rekey` | Ricifra tutte le caselle con `QAMILLE_SYNC_KEY` aprendole con `QAMILLE_SYNC_KEY_OLD`; a server fermo, tutto o niente. |
+| `sync after-restore` | Dopo il ripristino del backup, assegna una nuova epoca di sincronizzazione a ciascun utente. Conserva tutti gli elementi e le loro versioni. |
 | `sync reset --yes` | Cancella tutte le caselle salvate sul server (rimedio a una chiave persa); non vuole la chiave. |
 
 `--config <file>` vale per tutti i comandi. Codici d'uscita: 0 riuscito, 1 errore, 2 uso sbagliato.
@@ -362,4 +364,4 @@ docker compose start server
 
 La chiave `QAMILLE_SYNC_KEY` **non** è in questo backup (sta nel `.env`): conservala a parte, e dalla copia di `server.db` da sola le caselle non si leggono.
 
-Per ripristinare, a server fermo, svuota il volume e decomprimi l'archivio con lo stesso comando al contrario (`tar -C /data -xzf …`, senza `:ro`). Il backup contiene email e hash delle password: conservalo cifrato e fuori dal server.
+Per ripristinare, a server fermo, svuota il volume e decomprimi l'archivio con lo stesso comando al contrario (`tar -C /data -xzf …`, senza `:ro`). Prima di riaprire il servizio esegui `docker compose run --rm server sync after-restore`. I desktop rileggeranno tutte le caselle anche se il backup contiene numeri di versione già visti. Il backup contiene email e hash delle password: conservalo cifrato e fuori dal server.

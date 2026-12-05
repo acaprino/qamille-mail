@@ -1,13 +1,13 @@
 .settings-page {
   & .google-setup-help {
-    margin-top: 18px;
+    margin-top: 16px;
   }
   & .google-setup-help p,
   & .google-config-help {
     color: var(--color-ink-mute);
     font-size: var(--text-xs);
     line-height: 1.65;
-    margin: 8px 0 3px;
+    margin: 8px 0 4px;
   }
   & .google-setup-help .text-button {
     padding: 0;

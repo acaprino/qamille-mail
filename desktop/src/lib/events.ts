@@ -205,6 +205,8 @@ export function carriesFlags(rows: unknown): rows is MailRow[] {
 
 const hiddenFolders = ['Trash', 'Spam'];
 const snoozed = (row: MailRow, now: number) => (row.snoozed_until ?? 0) > now;
+/** The person waits for an answer: the message carries a follow-up reminder (model.rs, `is_waiting`). */
+const waiting = (row: MailRow) => row.reminder_at != null && !row.done;
 
 /**
  * Whether a message belongs to the list `filter` describes, by the rules of `MailService::list`
@@ -216,13 +218,14 @@ export function rowMatches(row: MailRow, filter: ListFilter, now: number): boole
   const hidden = hiddenFolders.includes(folder);
   const wanted: string = filter.folder;
   if (wanted === '' || wanted === 'Inbox')
-    return folder === 'Inbox' && !row.done && !snoozed(row, now);
+    return folder === 'Inbox' && !row.done && !snoozed(row, now) && !(waiting(row) && (row.reminder_at ?? 0) > now);
   if (wanted === 'Tasks')
     return (
       !row.done &&
       !hidden &&
-      (row.pinned || row.due != null || row.reminder_at != null || !!row.set_aside)
+      (row.due != null || !!row.set_aside)
     );
+  if (wanted === 'Waiting') return waiting(row) && !hidden;
   if (wanted === 'Snoozed') return snoozed(row, now) && !hidden;
   if (wanted.startsWith('label:')) return row.labels.includes(wanted.slice(6)) && !hidden;
   return folder.toLowerCase() === wanted.toLowerCase();

@@ -187,9 +187,9 @@ async function record(title, { eventId = null, stop = true } = {}) {
 }
 
 // ─── The page ─────────────────────────────────────────────────────────────────────────────────
-const workspaceNav = () => page.getByRole('navigation', { name: 'Spazio di lavoro' });
+const workspaceNav = () => page.locator('[data-slot="toolbar-tabs"]');
 const openMeetings = async () => {
-  await workspaceNav().getByRole('button', { name: 'Meeting', exact: true }).click();
+  await workspaceNav().getByRole('button', { name: 'Riunioni', exact: true }).click();
   await expect(page.locator('section.meetings-page')).toBeVisible();
   await expect(page.locator('.meetings-page [data-list-ready]')).toBeAttached();
 };
@@ -216,7 +216,7 @@ const searchBox = () => page.getByRole('searchbox', { name: 'Cerca nelle trascri
 async function fresh() {
   await page.clock.setFixedTime(at(0));
   await page.goto(previewUrl);
-  await workspaceNav().getByRole('button', { name: 'Meeting', exact: true }).waitFor();
+  await workspaceNav().getByRole('button', { name: 'Riunioni', exact: true }).waitFor();
   await page.clock.setFixedTime(at(0));
   for (const event of await appCall('list_events')) await appCall('delete_event', { id: event.id });
 }
@@ -253,7 +253,7 @@ async function pageCalls(mark) {
     (call) =>
       !call.test &&
       call.command !== 'meeting_capture_status' &&
-      !(call.command === 'meeting_list_page' && call.args?.state === 'interrupted'),
+      call.command !== 'meeting_interrupted_capture',
   );
 }
 const countOf = (calls, command) => calls.filter((call) => call.command === command).length;
@@ -273,7 +273,7 @@ const sourceHit = (over) => ({
   segment_id: null,
   ...over,
 });
-const toMeetings = () => workspaceNav().getByRole('button', { name: 'Meeting', exact: true }).click();
+const toMeetings = () => workspaceNav().getByRole('button', { name: 'Riunioni', exact: true }).click();
 async function startRecording(title) {
   return previewApi('meeting_start', {
     request: {
@@ -289,7 +289,7 @@ async function startRecording(title) {
 try {
   await page.clock.setFixedTime(at(0));
   await page.goto(previewUrl);
-  await workspaceNav().getByRole('button', { name: 'Meeting', exact: true }).waitFor();
+  await workspaceNav().getByRole('button', { name: 'Riunioni', exact: true }).waitFor();
   // The sample calendar has a few events of its own, dated when the sample was made: start clean.
   for (const event of await appCall('list_events')) await appCall('delete_event', { id: event.id });
 
@@ -756,7 +756,7 @@ try {
     await openRow('Vecchio nome');
     const pane = detailPane();
     const more = pane.getByRole('button', { name: 'Altre azioni', exact: true });
-    const menu = () => page.getByRole('menu', { name: 'Azioni sulla riunione' });
+    const menu = () => page.getByRole('menu', { name: 'Altre azioni' });
 
     // The menu has exactly the two actions, the destructive one last.
     await more.click();
@@ -883,7 +883,7 @@ try {
     await openMeetings();
     await openRow('Chiamata fornitore imballaggi');
     const pane = detailPane();
-    const state = pane.locator('.state');
+    const state = pane.locator('[data-slot="empty"]');
     await expect(state.getByRole('heading')).toHaveText('La registrazione si è interrotta');
     await expect(state).toContainText("L'audio salvato fino a quel momento si può recuperare.");
     await expect(pane.locator('.detail-meta')).toContainText('Da recuperare');
@@ -904,9 +904,9 @@ try {
     await openMeetings();
     await openRow('Riunione con il commercialista');
     const pane = detailPane();
-    const state = pane.locator('.state');
+    const state = pane.locator('[data-slot="empty"]');
     await expect(state.getByRole('heading')).toHaveText('Questa riunione non ha ancora una trascrizione');
-    await expect(state.locator('.notice')).toContainText(NO_ENGINE);
+    await expect(state.locator('[data-slot="note"]')).toContainText(NO_ENGINE);
     await expect(state.getByRole('button')).toHaveText(['Trascrivi', 'Apri Impostazioni › Riunioni']);
     await expect(pane.getByRole('tablist')).toHaveCount(0);
 
@@ -918,14 +918,14 @@ try {
     // The link goes to Settings, on the Meetings section.
     await state.getByRole('button', { name: 'Apri Impostazioni › Riunioni' }).click();
     await expect(page.locator('section.settings-page')).toBeVisible();
-    await expect(page.locator('.settings-page button.active')).toHaveText('Riunioni');
+    await expect(page.locator('.settings-page [aria-current="page"]')).toHaveText('Riunioni');
 
     // Back with the engine installed: the same button starts the transcription.
     await previewApi('meeting_preview_readiness', { transcription_blocker: null });
-    await workspaceNav().getByRole('button', { name: 'Meeting', exact: true }).click();
+    await workspaceNav().getByRole('button', { name: 'Riunioni', exact: true }).click();
     await expect(page.locator('.meetings-page [data-list-ready]')).toBeAttached();
     await openRow('Riunione con il commercialista');
-    await expect(pane.locator('.notice')).toHaveCount(0);
+    await expect(pane.locator('[data-slot="note"]')).toHaveCount(0);
     await pane.getByRole('button', { name: 'Trascrivi', exact: true }).click();
     await expect(pane.getByRole('heading', { name: 'Sto trascrivendo la riunione' })).toBeVisible();
     assert.equal((await readMeeting(id)).jobs.at(-1).kind, 'transcribe');
@@ -978,10 +978,10 @@ try {
     await expect(waiting.locator('.item-tag')).toHaveText('Da trascrivere');
     await waiting.getByRole('button', { name: /^Apri Impostazioni › Riunioni/ }).click();
     await expect(page.locator('section.settings-page')).toBeVisible();
-    await expect(page.locator('.settings-page button.active')).toHaveText('Riunioni');
+    await expect(page.locator('.settings-page [aria-current="page"]')).toHaveText('Riunioni');
     // Back with the engine installed: the page asks the engine again, the row is the usual one.
     await previewApi('meeting_preview_readiness', { transcription_blocker: null });
-    await workspaceNav().getByRole('button', { name: 'Meeting', exact: true }).click();
+    await workspaceNav().getByRole('button', { name: 'Riunioni', exact: true }).click();
     await expect(page.locator('.meetings-page [data-list-ready]')).toBeAttached();
     await expect(waiting.locator('.item-sub')).toContainText('audio da trascrivere');
     await expect(waiting.locator('.item-sub')).not.toContainText(NO_ENGINE);
@@ -1149,7 +1149,7 @@ try {
     await openMeetings();
     await openRow('Silenziosa');
     const pane = detailPane();
-    const state = pane.locator('.state');
+    const state = pane.locator('[data-slot="empty"]');
     const WHY = "Trascrizione vuota: l'audio è conservato. Controlla i dispositivi in Impostazioni.";
     await expect(state).toContainText(WHY);
     await expect(state.getByRole('button')).toHaveText(['Elimina audio', 'Trascrivi di nuovo']);

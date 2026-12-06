@@ -960,7 +960,22 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
                     <Text variant="note">{tr('Calendario', 'Calendar')} · {formCalendar.name}</Text>
                   )}
 
-                  <FieldRow label={tr('Data di inizio', 'Start date')}>
+                  {/* Each end of the event is one row: its day and, beside it, its time. */}
+                  <FieldRow
+                    label={tr('Inizio', 'Start')}
+                    end={
+                      s.allDay ? undefined : (
+                        <Input
+                          type="time"
+                          short="xs"
+                          aria-label={tr('Ora di inizio', 'Start time')}
+                          required
+                          value={startTime()}
+                          onChange={(e) => setStartTime(e.target.value)}
+                        />
+                      )
+                    }
+                  >
                     <DateField
                       value={startDate()}
                       onChange={setStartDate}
@@ -969,18 +984,21 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
                       translations={calendarWords}
                     />
                   </FieldRow>
-                    {!s.allDay && (
-                      <FieldRow label={tr('Ora di inizio', 'Start time')}>
-                      <Input
-                        type="time"
-                        aria-label={tr('Ora di inizio', 'Start time')}
-                        required
-                        value={startTime()}
-                        onChange={(e) => setStartTime(e.target.value)}
-                      />
-                      </FieldRow>
-                    )}
-                  <FieldRow label={tr('Data di fine', 'End date')}>
+                  <FieldRow
+                    label={tr('Fine', 'End')}
+                    end={
+                      s.allDay ? undefined : (
+                        <Input
+                          type="time"
+                          short="xs"
+                          aria-label={tr('Ora di fine', 'End time')}
+                          required
+                          value={endTime()}
+                          onChange={(e) => setEndTime(e.target.value)}
+                        />
+                      )
+                    }
+                  >
                     <DateField
                       value={endDate()}
                       onChange={setEndDate}
@@ -989,17 +1007,6 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
                       translations={calendarWords}
                     />
                   </FieldRow>
-                    {!s.allDay && (
-                      <FieldRow label={tr('Ora di fine', 'End time')}>
-                      <Input
-                        type="time"
-                        aria-label={tr('Ora di fine', 'End time')}
-                        required
-                        value={endTime()}
-                        onChange={(e) => setEndTime(e.target.value)}
-                      />
-                      </FieldRow>
-                    )}
                   <Cluster justify="between" gap="sm">
                     {desktop && (
                         <Checkbox checked={s.allDay} onChange={setAllDay}>

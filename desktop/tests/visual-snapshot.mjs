@@ -278,7 +278,7 @@ try {
   await state('unsaved', {}, async (page) => {
     await page.getByRole('navigation', { name: /^(Sidebar|Barra laterale)$/ }).getByRole('button', { name: /^(Settings|Impostazioni)$/ }).click();
     await page.locator('.settings-nav').waitFor();
-    const field = page.locator('.settings-layout input[type="text"], .settings-layout input:not([type])').first();
+    const field = page.locator('.settings-content input[type="text"], .settings-content input:not([type])').first();
     await field.fill('Changed for the snapshot');
     await nav(page, 'Calendar');
     await page.locator('.unsaved-dialog').waitFor({ timeout: 2500 });

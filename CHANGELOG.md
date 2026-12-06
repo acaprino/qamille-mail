@@ -18,6 +18,8 @@ version the files hold is the release's notes on GitHub; the pull request into m
   and starts on «Cancel»; when the two transfer passphrases differ, it is said under the second one. From the
   keyboard, the focus no longer falls to the top of the page when the passphrase form or a question closes, and the
   fields a form needs are marked as required.
+- Settings: in a short window the page scrolls again (in 0.0.1 the bottom of a section was cut off). The title and
+  «Save changes» stay in sight, the section's content scrolls under them, and each section opens at its top.
 
 ## 0.0.1
 

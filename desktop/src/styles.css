@@ -501,50 +501,23 @@
   font-size: var(--text-xs);
   overflow-wrap: anywhere;
 }
-.page-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 24px;
-}
-.page-heading h1 {
-  margin: 4px 0 8px;
-}
-.page-heading p {
-  color: var(--color-ink-mute);
-  font-size: var(--text-xs);
-}
 /* The heading is as wide as the page's content, so its button ends on the content's edge and not across an
    empty strip at the window's far side. */
 .activity-page,
-.drafts-page {
+.drafts-page,
+.settings-page {
   width: 100%;
   min-width: 0;
   min-height: 0;
 }
-.settings-page,
 .calendar-page {
   width: 100%;
   overflow: auto;
   padding: 24px 28px;
 }
-/* The page does not scroll as a whole: the heading and the menu of sections stay where they are, and only the content of the
-   section scrolls (the content keeps its 560px measure, the scroll bar sits at the edge of the page). */
-.settings-page {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-.settings-page > .page-heading {
-  flex-shrink: 0;
-}
-.settings-layout {
-  flex: 1;
-  min-height: 0;
-}
+/* Sigrid's Page fit (Settings.tsx) keeps the heading in sight and scrolls the section's content. The padding leaves room
+   for the fields' focus rings inside that scroll. */
 .settings-content {
-  min-height: 0;
   padding: var(--pad-sm) var(--pad-md);
 }
 .settings-content > * {
@@ -1010,7 +983,6 @@
   .reader-toolbar {
     padding: 8px var(--reader-pad);
   }
-  .settings-page,
   .calendar-page {
     padding: 24px;
   }

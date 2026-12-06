@@ -5,7 +5,7 @@ import Checkbox from '../ui/Checkbox';
 import { Disclosure, FieldGroup, FieldRow, FormField } from '../ui/Field';
 import Icon from '../ui/Icon';
 import { ItemList, ItemRow } from '../ui/ItemList';
-import { Cluster, Column, Dot, Heading, Section, Text } from '../ui/Layout';
+import { Cluster, Column, Dot, Heading, Page, Section, Text } from '../ui/Layout';
 import Note from '../ui/Note';
 import Select, { SearchableSelect } from '../ui/Select';
 import Switch from '../ui/Switch';
@@ -338,33 +338,38 @@ export default function Settings({
   return (
     <>
       <section className="settings-page">
-        <div className="page-heading">
-          <div>
-            <Heading level={1} size="page">{tr('Impostazioni', 'Settings')}</Heading>
-          </div>
-          {section !== 'Local storage' && section !== 'Contacts' && section !== 'Look' && (
-            <div className="settings-actions">
-              {unsaved && (
-                <>
-                  <span className="unsaved-note" role="status">
-                    {tr('Modifiche non salvate', 'Unsaved changes')}
-                  </span>
-                  <Button variant="secondary" disabled={form.busy} onClick={discard}>
-                    {tr('Annulla modifiche', 'Discard')}
+        {/* One screen: the title and «Save changes» stay in sight and the section's content scrolls under them in a
+            short window. The key opens each section at its top, not at the place the previous one was scrolled to. */}
+        <Page
+          key={section}
+          fit
+          header={
+            <Cluster justify="between" gap="md">
+              <Heading level={1} size="page">{tr('Impostazioni', 'Settings')}</Heading>
+              {section !== 'Local storage' && section !== 'Contacts' && section !== 'Look' && (
+                <div className="settings-actions">
+                  {unsaved && (
+                    <>
+                      <span className="unsaved-note" role="status">
+                        {tr('Modifiche non salvate', 'Unsaved changes')}
+                      </span>
+                      <Button variant="secondary" disabled={form.busy} onClick={discard}>
+                        {tr('Annulla modifiche', 'Discard')}
+                      </Button>
+                    </>
+                  )}
+                  <Button
+                    variant="primary"
+                    disabled={form.busy || !unsaved}
+                    onClick={() => void save()}
+                  >
+                    {form.busy ? tr('Attendi…', 'Working…') : tr('Salva modifiche', 'Save changes')}
                   </Button>
-                </>
+                </div>
               )}
-              <Button
-                variant="primary"
-                disabled={form.busy || !unsaved}
-                onClick={() => void save()}
-              >
-                {form.busy ? tr('Attendi…', 'Working…') : tr('Salva modifiche', 'Save changes')}
-              </Button>
-            </div>
-          )}
-        </div>
-        <div className="settings-layout">
+            </Cluster>
+          }
+        >
           <div className="settings-content">
             {section === 'General' ? (
               <>
@@ -821,7 +826,7 @@ export default function Settings({
               </>
             )}
           </div>
-        </div>
+        </Page>
       </section>
 
       {form.googleDialog && (

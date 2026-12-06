@@ -20,6 +20,12 @@ version the files hold is the release's notes on GitHub; the pull request into m
   fields a form needs are marked as required.
 - Settings: in a short window the page scrolls again (in 0.0.1 the bottom of a section was cut off). The title and
   «Save changes» stay in sight, the section's content scrolls under them, and each section opens at its top.
+- Calendar: the calendar fills the page edge to edge, without the frame it had inside the page, and has the look of
+  the rest of the app. The calendars are in the sidebar, where the mail has its folders: a press on one shows or hides
+  it, and an account that still needs Google says so there, with the one action that fixes it. A click on an empty
+  hour starts an event on that hour, and the new event shows in the grid while you write it; dragging across the
+  hours to draw an event's length is gone: the length is set in the event's panel. A day with more events than fit
+  in the month says how many more, and its number opens the day.
 
 ## 0.0.1
 

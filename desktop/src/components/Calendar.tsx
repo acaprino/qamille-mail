@@ -1,14 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { calendarWords as dateWords } from '../lib/calendar-words';
 import SidePanel from '../ui/SidePanel';
 import Button from '../ui/Button';
-import Badge from '../ui/Badge';
 import { FieldGroup, FieldRow, FormField } from '../ui/Field';
-import { Cluster, Column, Heading, Separator, Text, ToggleGroup, ToggleGroupItem } from '../ui/Layout';
+import { Cluster, Column, Heading, Text } from '../ui/Layout';
 import Note from '../ui/Note';
-import Popover from '../ui/Popover';
-import { Toolbar, ToolbarButton, ToolbarSpacer, ToolbarTitle } from '../ui/Toolbar';
-import { ScheduleEventItem, ScheduleSpanBar, ScheduleTimeBlock } from '../ui/Schedule';
+import { Schedule, monthWeeks, weekDays, type ScheduleSlot, type ScheduleView } from '../ui/Schedule';
 import Select from '../ui/Select';
 import Checkbox from '../ui/Checkbox';
 import DateField from '../ui/DateField';
@@ -32,11 +29,11 @@ import {
 } from '../lib/calendar';
 import { LoadGate } from '../lib/load-gate';
 import { calendarFormChanges, calendarTimeChanges, type CalendarForm } from '../lib/calendar-edit';
+import { scheduleItem, type ScheduleItem } from '../lib/calendar-schedule';
 import { folderLabel, tr } from '../lib/i18n';
 import { readPreference, savePreference } from '../lib/preferences';
 import {
   regionalLocale,
-  calendarDayLabel,
   dateInput,
   dateKey,
   firstWeekday,
@@ -47,7 +44,7 @@ import {
 import { useReactive } from '../lib/store';
 import { tick } from '../lib/tick';
 import { useDirtyCloseGuard } from '../lib/use-dirty-close-guard';
-import { cn } from '../lib/utils';
+import { useViewSidebar, type SidebarEntry, type SidebarSection } from '../lib/view-sidebar';
 import './Calendar.css';
 import { Input, Textarea } from '../ui/Input';
 
@@ -59,21 +56,16 @@ export type CalendarProps = {
 type Account = { id: number; email: string; kind: string; provider_id?: string };
 type AccountState = 'loading' | 'ready' | 'connecting' | 'consent' | 'signin' | 'error';
 type View = 'day' | 'week' | 'month';
-type Drag = { day: string; anchor: number; from: number; until: number; moved: boolean };
 
 // The eight colours a calendar can be given, from Sigrid's palette of the colours the user's things take (an 8px dot,
 // R10): blue, red, emerald, orange, orchid, turquoise, pink and slate, in the order the saved indices already name.
 const PALETTE = [10, 0, 7, 2, 14, 9, 16, 11].map((index) => COLORS[index]);
-const HOUR_HEIGHT = 44;
 const DAY_MINUTES = 24 * 60;
 const DAY_MS = 86_400_000;
-const SNAP = 15;
-const hours = Array.from({ length: 24 }, (_, hour) => hour);
-const VIEWS: [View, string, string][] = [
-  ['day', 'Giorno', 'Day'],
-  ['week', 'Settimana', 'Week'],
-  ['month', 'Mese', 'Month'],
-];
+// Sigrid's views, in its order, without the agenda.
+const VIEWS: View[] = ['month', 'week', 'day'];
+// The new event being written, drawn in the grid among the others.
+const DRAFT = 'draft';
 const RECURRENCE: [string, string, string][] = [
   ['', 'Non si ripete', 'Does not repeat'],
   ['RRULE:FREQ=DAILY', 'Ogni giorno', 'Every day'],
@@ -104,46 +96,22 @@ const addDays = (day: string, count: number) => {
   d.setUTCDate(d.getUTCDate() + count);
   return d.toISOString().slice(0, 10);
 };
-const weekStart = (day: string) => addDays(day, -((new Date(`${day}T12:00:00Z`).getUTCDay() - firstWeekday() + 7) % 7));
+// Schedule starts a week on Sunday or Monday only: a region that starts it on Saturday gets Monday.
+const weekStartDay = (): 0 | 1 => (firstWeekday() === 0 ? 0 : 1);
 
 // Wall-clock arithmetic on the editor's "YYYY-MM-DD[THH:MM]" strings.
 const wall = (value: string) => Date.parse(`${value.length === 10 ? `${value}T00:00` : value}:00Z`);
 const fromWall = (ms: number, dateOnly: boolean) => new Date(ms).toISOString().slice(0, dateOnly ? 10 : 16);
 const pad = (n: number) => String(n).padStart(2, '0');
-const minutesOf = (value: string) => Number(value.slice(11, 13)) * 60 + Number(value.slice(14, 16));
+const clockMinutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
 function slotValue(day: string, minute: number) {
   if (minute >= DAY_MINUTES) return `${fromWall(wall(day) + DAY_MS, true)}T00:00`;
   return `${day}T${pad(Math.floor(minute / 60))}:${pad(minute % 60)}`;
-}
-function clockLabel(minute: number) {
-  return new Intl.DateTimeFormat(regionalLocale(), { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' }).format(
-    Date.UTC(2026, 0, 1, 0, minute),
-  );
-}
-function hourLabel(hour: number) {
-  return new Intl.DateTimeFormat(regionalLocale(), { hour: 'numeric', timeZone: 'UTC' }).format(Date.UTC(2026, 0, 1, hour));
 }
 function minuteOfDay(timestamp: number) {
   const match = formatDateTime(timestamp, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).match(/(\d+)\D+(\d+)/);
   return match ? Number(match[1]) * 60 + Number(match[2]) : 0;
 }
-
-const isAllDay = (event: VisibleCalendarEvent) => Boolean(event.raw?.start.date);
-function eventStyle(item: { from: number; until: number; column: number; columns: number }) {
-  const top = (item.from / 60) * HOUR_HEIGHT;
-  const height = Math.max(((item.until - item.from) / 60) * HOUR_HEIGHT - 2, 22);
-  const width = 100 / item.columns;
-  return {
-    top: `${top}px`,
-    height: `${height}px`,
-    insetInlineStart: `calc(${item.column * width}% + 2px)`,
-    width: `calc(${width}% - 4px)`,
-  };
-}
-const blockStyle = (from: number, until: number) => ({
-  top: `${(from / 60) * HOUR_HEIGHT}px`,
-  height: `${Math.max(((until - from) / 60) * HOUR_HEIGHT - 2, 22)}px`,
-});
 
 export default function Calendar({ notify, openSettings }: CalendarProps) {
   // Timers and async continuations read the newest callback, as Svelte's live props did.
@@ -195,15 +163,11 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
       confirmingDelete: false,
       sheetError: '',
       initialForm: null as CalendarForm | null,
-      // Week grid
-      offset: 0,
+      // The grid: the day it shows (YYYY-MM-DD, in the regional zone) and how.
+      date: dateKey(Date.now() / 1000),
       regionalRevision: 0,
       view: (saved.view === 'day' || saved.view === 'month' ? saved.view : 'week') as View,
       now: Date.now(),
-      monthHeight: 0,
-      // Click or drag on an empty slot to create an event there.
-      drag: null as Drag | null,
-      hover: null as { day: string; minute: number } | null,
     };
   });
   const [loads] = useState(() => new LoadGate());
@@ -242,22 +206,15 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
         : shown.find((c) => c.writable && c.provider_id === 'local') || shown.find((c) => c.writable) || localCalendar;
     const todayKey = dateKey(s.now / 1000);
     const nowMinute = minuteOfDay(s.now / 1000);
-    // First day of the month on screen (month view) or the day the offset points to.
-    const t = new Date(`${todayKey}T12:00:00Z`);
-    const monthStart = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + s.offset, 1, 12)).toISOString().slice(0, 10);
-    // Columns of the time grid: one day, or the seven days of a week.
-    const days =
+    // The days Schedule draws for its view: computed with its own helpers and week start, so the events read are
+    // the ones on screen.
+    const rangeDays =
       s.view === 'day'
-        ? [addDays(todayKey, s.offset)]
-        : (() => {
-            const first = weekStart(addDays(todayKey, s.offset * 7));
-            return Array.from({ length: 7 }, (_, i) => addDays(first, i));
-          })();
-    // Cells of the month grid: six full weeks, so the grid never changes height.
-    const monthFirst = weekStart(monthStart);
-    const monthDays = Array.from({ length: 42 }, (_, i) => addDays(monthFirst, i));
-    const rangeDays = s.view === 'month' ? monthDays : days;
-    const focusDay = s.view === 'month' ? monthStart : days[0];
+        ? [s.date]
+        : s.view === 'week'
+          ? weekDays(s.date, weekStartDay())
+          : monthWeeks(s.date, weekStartDay()).flat();
+    const focusDay = s.view === 'month' ? `${s.date.slice(0, 7)}-01` : rangeDays[0];
 
     const writableCalendars = s.calendars.filter((c) => c.writable);
     // An existing event stays in its calendar; a new one goes where the person picks.
@@ -278,9 +235,6 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
       defaultTarget,
       todayKey,
       nowMinute,
-      monthStart,
-      days,
-      monthDays,
       rangeDays,
       focusDay,
       writableCalendars,
@@ -301,9 +255,6 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
     hasGoogle,
     todayKey,
     nowMinute,
-    monthStart,
-    days,
-    monthDays,
     rangeDays,
     writableCalendars,
     formCalendar,
@@ -313,52 +264,6 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
     isRecurring,
     timeError,
   } = D;
-  const weekdayHeads = monthDays.slice(0, 7);
-  const weekTitle =
-    s.view === 'month'
-      ? calendarDayLabel(monthStart, { month: 'long', year: 'numeric' })
-      : s.view === 'day'
-        ? calendarDayLabel(days[0], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
-        : days[0].slice(0, 7) === days[6].slice(0, 7)
-          ? calendarDayLabel(days[0], { month: 'long', year: 'numeric' })
-          : `${calendarDayLabel(days[0], { month: 'short' })} – ${calendarDayLabel(days[6], { month: 'short', year: 'numeric' })}`;
-  const stepLabel = (next: boolean) =>
-    s.view === 'day'
-      ? next
-        ? tr('Giorno successivo', 'Next day')
-        : tr('Giorno precedente', 'Previous day')
-      : s.view === 'month'
-        ? next
-          ? tr('Mese successivo', 'Next month')
-          : tr('Mese precedente', 'Previous month')
-        : next
-          ? tr('Settimana successiva', 'Next week')
-          : tr('Settimana precedente', 'Previous week');
-
-  function setView(next: View) {
-    if (next === s.view) return;
-    const { rangeDays, todayKey, focusDay } = derive();
-    // Keep the day the person is looking at: today if it is on screen, otherwise the first visible day.
-    const anchor = rangeDays.includes(todayKey) ? todayKey : focusDay;
-    s.drag = null;
-    s.hover = null;
-    s.view = next;
-    const diff = Math.round((Date.parse(`${anchor}T12:00:00Z`) - Date.parse(`${todayKey}T12:00:00Z`)) / DAY_MS);
-    if (next === 'day') s.offset = diff;
-    else if (next === 'week')
-      s.offset = Math.floor((diff + ((new Date(`${todayKey}T12:00:00Z`).getUTCDay() - firstWeekday() + 7) % 7)) / 7);
-    else {
-      const a = new Date(`${anchor}T12:00:00Z`);
-      const t = new Date(`${todayKey}T12:00:00Z`);
-      s.offset = (a.getUTCFullYear() - t.getUTCFullYear()) * 12 + a.getUTCMonth() - t.getUTCMonth();
-    }
-  }
-  function openDay(day: string) {
-    const { todayKey } = derive();
-    const diff = Math.round((Date.parse(`${day}T12:00:00Z`) - Date.parse(`${todayKey}T12:00:00Z`)) / DAY_MS);
-    s.view = 'day';
-    s.offset = diff;
-  }
 
   // Derived editor state
   const durationLabel = (() => {
@@ -441,94 +346,6 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
     calendar.account_id !== undefined && calendar.name.toLowerCase() === accountEmail(calendar)?.toLowerCase()
       ? tr('Calendario principale', 'Primary calendar')
       : calendar.name;
-
-  // Grid layout
-  function allDayEvents(day: string) {
-    return s.events.filter((e) => isAllDay(e) && e.raw!.start.date! <= day && e.raw!.end.date! > day);
-  }
-  const hasAllDay = days.some((day) => allDayEvents(day).length);
-  // How many event lines fit in a month cell: day number (24px) plus 21px per line.
-  const monthChips = Math.max(1, Math.floor((s.monthHeight / 6 - 33) / 26));
-  // Month cells list all-day events first, then the timed ones by start.
-  function monthEvents(day: string) {
-    return s.events
-      .filter((e) =>
-        isAllDay(e)
-          ? e.raw!.start.date! <= day && e.raw!.end.date! > day
-          : dateKey(e.start) <= day && dateKey(Math.max(e.start, e.end - 1)) >= day,
-      )
-      .sort((a, b) => Number(isAllDay(b)) - Number(isAllDay(a)) || a.start - b.start);
-  }
-  // Events that overlap share the day's width; the others use all of it.
-  function placedEvents(day: string) {
-    const items = s.events
-      .filter((event) => !isAllDay(event))
-      .filter((event) => dateKey(event.start) <= day && dateKey(Math.max(event.start, event.end - 1)) >= day)
-      .map((event) => {
-        const from = dateKey(event.start) === day ? minuteOfDay(event.start) : 0;
-        const until = dateKey(event.end) === day ? minuteOfDay(event.end) : DAY_MINUTES;
-        return { event, from, until: Math.max(until, from + 30), column: 0, columns: 1 };
-      })
-      .sort((a, b) => a.from - b.from);
-    let cluster: typeof items = [];
-    let clusterEnd = -1;
-    const close = () => {
-      const columns = Math.max(1, ...cluster.map((item) => item.column + 1));
-      for (const item of cluster) item.columns = columns;
-      cluster = [];
-    };
-    for (const item of items) {
-      if (item.from >= clusterEnd) {
-        close();
-        clusterEnd = -1;
-      }
-      const taken = new Set(cluster.filter((other) => other.until > item.from).map((other) => other.column));
-      while (taken.has(item.column)) item.column++;
-      cluster.push(item);
-      clusterEnd = Math.max(clusterEnd, item.until);
-    }
-    close();
-    return items;
-  }
-
-  const draft = (() => {
-    if (s.drag) return { day: s.drag.day, from: s.drag.from, until: s.drag.until };
-    if (!s.form || s.selected || s.allDay || timeError || !s.start) return null;
-    const day = s.start.slice(0, 10);
-    return { day, from: minutesOf(s.start), until: s.end.slice(0, 10) === day ? minutesOf(s.end) : DAY_MINUTES };
-  })();
-  function pointerMinute(e: ReactPointerEvent<HTMLElement>) {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const minute = ((e.clientY - rect.top) / HOUR_HEIGHT) * 60;
-    return Math.max(0, Math.min(DAY_MINUTES - SNAP, Math.floor(minute / SNAP) * SNAP));
-  }
-  function slotDown(day: string, e: ReactPointerEvent<HTMLElement>) {
-    if (e.button !== 0) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    const minute = pointerMinute(e);
-    const from = Math.floor(minute / 30) * 30;
-    s.hover = null;
-    s.drag = { day, anchor: minute, from, until: Math.min(from + 60, DAY_MINUTES), moved: false };
-  }
-  function slotMove(day: string, e: ReactPointerEvent<HTMLElement>) {
-    const minute = pointerMinute(e);
-    const drag = s.drag;
-    if (!drag) {
-      const half = Math.floor(minute / 30) * 30;
-      if (s.hover?.day !== day || s.hover.minute !== half) s.hover = { day, minute: half };
-      return;
-    }
-    if (!drag.moved && Math.abs(minute - drag.anchor) < SNAP) return;
-    drag.moved = true;
-    drag.from = Math.min(drag.anchor, minute);
-    drag.until = Math.max(drag.anchor, minute) + SNAP;
-  }
-  function slotUp() {
-    if (!s.drag) return;
-    const { day, from, until } = s.drag;
-    s.drag = null;
-    requestSlot(day, from, until);
-  }
 
   function defaultSlot(): [string, number] {
     const { rangeDays, focusDay } = derive();
@@ -886,28 +703,7 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
   // `s.hidden` and `s.calendars` change identity only when they are replaced, as in the Svelte effect.
   useEffect(() => {
     void load();
-  }, [s.hidden, s.calendars, s.view, s.offset, s.regionalRevision, todayKey]);
-
-  // Open the day grid near the current hour (or the working morning on other days), when the grid appears.
-  const scroller = useCallback((element: HTMLDivElement | null) => {
-    if (!element) return;
-    const { rangeDays, todayKey, nowMinute } = derive();
-    const minute = rangeDays.includes(todayKey) ? nowMinute : 8 * 60;
-    // Start on an hour line with room above it: its label is centred on the line and would be cut in half.
-    const hour = Math.max(0, Math.floor(minute / 60) - 3);
-    element.scrollTop = Math.max(0, hour * HOUR_HEIGHT - 10);
-  }, []);
-  // The month cells' height decides how many event lines fit (Svelte's bind:clientHeight).
-  const monthCells = useCallback((element: HTMLDivElement | null) => {
-    if (!element) return;
-    const measure = () => {
-      s.monthHeight = element.clientHeight;
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
+  }, [s.hidden, s.calendars, rangeDays[0], rangeDays[rangeDays.length - 1], s.regionalRevision, todayKey]);
 
   useEffect(() => {
     if (desktop) {
@@ -919,7 +715,7 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
         .catch((e) => say(errorText(e), true));
     }
     const poll = window.setInterval(() => {
-      if (!s.form && !s.drag && !s.syncing && s.connectingId === null && document.visibilityState === 'visible') void load(true);
+      if (!s.form && !s.syncing && s.connectingId === null && document.visibilityState === 'visible') void load(true);
     }, 2000);
     const clock = window.setInterval(() => (s.now = Date.now()), 30_000);
     const changed = () => s.regionalRevision++;
@@ -931,140 +727,134 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
     };
   }, []);
 
-  const editing = (event: VisibleCalendarEvent) => s.form && s.selected !== null && eventKey(s.selected) === eventKey(event);
-  const newEventLabel = (day: string) =>
-    tr(
-      `Nuovo evento ${calendarDayLabel(day, { weekday: 'long', day: 'numeric', month: 'long' })}`,
-      `New event on ${calendarDayLabel(day, { weekday: 'long', day: 'numeric', month: 'long' })}`,
-    );
+  // The calendars are the sidebar's rows here, where the mail has its folders: a press shows or hides one.
+  const calendarEntry = (choice: CalendarChoice): SidebarEntry => ({
+    id: calendarKey(choice),
+    label: rowName(choice),
+    dot: colorOf(choice),
+    pressed: !s.hidden.includes(calendarKey(choice)),
+    description: choice.writable ? undefined : tr('Sola lettura', 'Read-only'),
+    onSelect: () => toggleCalendar(choice),
+  });
+  // An account without its calendars yet has one row: what it needs next.
+  function accountEntries(group: (typeof accountGroups)[number]): SidebarEntry[] {
+    switch (group.state) {
+      case 'ready':
+        return group.items.map(calendarEntry);
+      case 'loading':
+        return [];
+      case 'connecting':
+      case 'consent':
+        return [
+          {
+            id: 'connect',
+            label:
+              group.state === 'connecting' ? tr('Collegamento…', 'Connecting…') : tr('Collega Google Calendar', 'Connect Google Calendar'),
+            icon: 'link',
+            description:
+              group.state === 'connecting'
+                ? tr('Concedi l’accesso nella finestra del browser', 'Allow access in the browser window')
+                : tr('Non ancora collegato a questo account', 'Not connected to this account yet'),
+            onSelect: () => void connect(group.id),
+          },
+        ];
+      case 'signin':
+        return openSettings
+          ? [
+              {
+                id: 'signin',
+                label: tr('Apri impostazioni account', 'Open account settings'),
+                icon: 'settings',
+                description: tr('Serve l’accesso con Google', 'Needs Google sign-in'),
+                onSelect: openSettings,
+              },
+            ]
+          : [];
+      case 'error':
+        return [
+          {
+            id: 'retry',
+            label: tr('Riprova', 'Try again'),
+            icon: 'refresh',
+            description: group.error ? errorText(group.error.message) : tr('Impossibile caricare i calendari.', 'Couldn’t load calendars.'),
+            onSelect: () => void choices(),
+          },
+        ];
+    }
+  }
+  const sidebarSections: SidebarSection[] = [
+    ...(desktop
+      ? [
+          {
+            id: 'all',
+            className: 'calendar-list',
+            entries: [
+              { id: 'all', label: tr('Tutti i calendari', 'All calendars'), icon: 'calendar', pressed: allShown, onSelect: toggleAllCalendars },
+            ],
+          },
+        ]
+      : []),
+    { id: 'local', label: tr('Su questo computer', 'On this computer'), className: 'calendar-list', entries: localCalendars.map(calendarEntry) },
+    ...accountGroups.map((group) => ({ id: `account-${group.id}`, label: group.email, className: 'calendar-list', entries: accountEntries(group) })),
+    ...(desktop && s.calendarsLoaded && !accountGroups.length && openSettings
+      ? [
+          {
+            id: 'google',
+            label: 'Google Calendar',
+            className: 'calendar-list',
+            entries: [
+              {
+                id: 'add',
+                label: tr('Aggiungi account', 'Add account'),
+                icon: 'plus',
+                description: tr('Per vedere qui i suoi calendari', 'To see its calendars here'),
+                onSelect: openSettings,
+              },
+            ],
+          },
+        ]
+      : []),
+    ...(looseErrors.length
+      ? [
+          {
+            id: 'errors',
+            label: tr('Impossibile caricare i calendari.', 'Couldn’t load calendars.'),
+            className: 'calendar-list',
+            entries: [
+              {
+                id: 'retry',
+                label: tr('Riprova', 'Try again'),
+                icon: 'refresh',
+                description: looseErrors.map((error) => errorText(error.message)).join(' · '),
+                onSelect: () => void choices(),
+              },
+            ],
+          },
+        ]
+      : []),
+  ];
+  useViewSidebar(sidebarSections);
 
-  const calendarRow = (choice: CalendarChoice) => {
-    const active = !s.hidden.includes(calendarKey(choice));
-    return (
-      <Checkbox
-        key={calendarKey(choice)}
-        checked={active}
-        color={colorOf(choice)}
-        onChange={() => toggleCalendar(choice)}
-      >
-        <Cluster gap="xs">
-          <Text truncate title={choice.name}>{rowName(choice)}</Text>
-          {!choice.writable && <Badge variant="outline">{tr('Sola lettura', 'Read-only')}</Badge>}
-        </Cluster>
-      </Checkbox>
-    );
-  };
-
-  const calendarsLabel = tr('Calendari', 'Calendars');
-  const calendarPicker = (
-    <Popover
-      label={calendarsLabel}
-      trigger={
-        <ToolbarButton label={calendarsLabel} icon={<Icon name="calendar" size={16} />} keepWord>
-          {calendarsLabel}
-        </ToolbarButton>
-      }
-    >
-      <Column gap="md">
-        {desktop && (
-            <Checkbox
-              checked={allShown}
-              indeterminate={!allShown && shown.length > 0}
-              aria-label={tr('Tutti i calendari', 'All calendars')}
-              onChange={toggleAllCalendars}
-            >
-              {tr('Tutti i calendari', 'All calendars')}
-            </Checkbox>
-        )}
-        <Column gap="xs">
-          <Heading size="label">{tr('Su questo computer', 'On this computer')}</Heading>
-          {localCalendars.map(calendarRow)}
-        </Column>
-        {accountGroups.map((group) => (
-          <Column gap="xs" key={group.id}>
-            <Heading size="label" truncate>{group.email}</Heading>
-            {group.state === 'ready' ? (
-              group.items.map(calendarRow)
-            ) : group.state === 'loading' ? (
-              <Text variant="note" role="status">{tr('Caricamento…', 'Loading…')}</Text>
-            ) : group.state === 'connecting' ? (
-              <Text variant="note" role="status">
-                {tr('Concedi l’accesso nella finestra del browser…', 'Allow access in the browser window…')}
-              </Text>
-            ) : group.state === 'consent' ? (
-              <Column gap="xs" align="start">
-                <Text variant="note">
-                  {tr(
-                    'Google Calendar non è ancora collegato a questo account.',
-                    'Google Calendar isn’t connected to this account yet.',
-                  )}
-                </Text>
-                <Button
-                  variant="secondary"
-                  disabled={s.connectingId !== null}
-                  onClick={() => void connect(group.id)}
-                >
-                  <Icon name="link" size={14} />
-                  {tr('Collega Google Calendar', 'Connect Google Calendar')}
-                </Button>
-              </Column>
-            ) : group.state === 'signin' ? (
-              <Column gap="xs" align="start">
-                <Text variant="note">
-                  {tr(
-                    'Per il calendario serve l’accesso con Google su questo account.',
-                    'This account needs Google sign-in for its calendar.',
-                  )}
-                </Text>
-                {openSettings && (
-                  <Button variant="secondary" onClick={openSettings}>
-                    <Icon name="settings" size={14} />
-                    {tr('Apri impostazioni account', 'Open account settings')}
-                  </Button>
-                )}
-              </Column>
-            ) : (
-              <Column gap="xs" align="start">
-                <Text variant="note" tone="danger">{tr('Impossibile caricare i calendari.', 'Couldn’t load calendars.')}</Text>
-                {group.error && <Text variant="note" pre>{errorText(group.error.message)}</Text>}
-                <Button variant="secondary" onClick={() => void choices()}>
-                  <Icon name="refresh" size={14} />
-                  {tr('Riprova', 'Try again')}
-                </Button>
-              </Column>
-            )}
-          </Column>
-        ))}
-        {desktop && s.calendarsLoaded && !accountGroups.length && (
-          <Column gap="xs" align="start">
-            <Heading size="label">Google Calendar</Heading>
-            <Text variant="note">
-                {tr(
-                  'Aggiungi un account Google per vedere qui i suoi calendari.',
-                  'Add a Google account to see its calendars here.',
-                )}
-            </Text>
-              {openSettings && (
-                <Button variant="secondary" onClick={openSettings}>
-                  <Icon name="plus" size={14} />
-                  {tr('Aggiungi account', 'Add account')}
-                </Button>
-              )}
-          </Column>
-        )}
-        {looseErrors.length > 0 && (
-          <Note tone="error" title={tr('Impossibile caricare i calendari.', 'Couldn’t load calendars.')} items={looseErrors.map((error) => errorText(error.message))} />
-        )}
-        <Separator />
-        <Text variant="caption">
-          {regionalTimeZone()}
-          {hasGoogle && s.syncedAt
-            ? ` · ${tr('aggiornato alle', 'updated at')} ${formatDateTime(s.syncedAt, { hour: '2-digit', minute: '2-digit' })}`
-            : null}
-        </Text>
-      </Column>
-    </Popover>
+  // The events as Sigrid's Schedule reads them, and the new event being written where it will go: it moves with its
+  // times and takes its title as it is typed.
+  const untitled = tr('(Senza titolo)', '(No title)');
+  const scheduled: ScheduleItem<VisibleCalendarEvent>[] = s.events.map((event) =>
+    scheduleItem(event, eventKey(event), colorOf(event.calendar), untitled, (seconds) => dateInput(seconds)),
   );
+  if (s.form && !s.selected && !timeError && s.start)
+    scheduled.push({
+      id: DRAFT,
+      title: s.title.trim() || tr('Nuovo evento', 'New event'),
+      start: s.start,
+      end: s.allDay ? addDays(s.end, -1) : s.end,
+      allDay: s.allDay,
+      color: colorOf(formCalendar),
+    });
+  // An empty slot of a day's hours starts an event there; a day of the month or of the all-day band, at nine.
+  function selectSlot(slot: ScheduleSlot) {
+    if (slot.startTime && slot.endTime) requestSlot(slot.date, clockMinutes(slot.startTime), clockMinutes(slot.endTime));
+    else requestSlot(slot.date, 9 * 60, 10 * 60);
+  }
   const selected = s.selected;
 
   return (
@@ -1072,218 +862,47 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
       <h1 id="calendar-page-title" className="sr-only">
         {folderLabel('Calendar')}
       </h1>
-      <Column fill gap="sm">
-        <header>
-          <Toolbar size="md" aria-label={tr('Controlli del calendario', 'Calendar controls')}>
-            <ToolbarButton label={tr('Oggi', 'Today')} onClick={() => (s.offset = 0)}>
-              {tr('Oggi', 'Today')}
-            </ToolbarButton>
-            <ToolbarButton
-              label={stepLabel(false)}
-              icon={
-                <span className="rotate">
-                  <Icon name="chevron" size={18} />
-                </span>
-              }
-              onClick={() => s.offset--}
-            />
-            <ToolbarButton label={stepLabel(true)} icon={<Icon name="chevron" size={18} />} onClick={() => s.offset++} />
-            <ToolbarTitle>
-              <span aria-live="polite">{weekTitle.charAt(0).toLocaleUpperCase(dateLocale) + weekTitle.slice(1)}</span>
-            </ToolbarTitle>
-            <ToolbarSpacer />
-            {/* Three views of the same days: all in sight, never a closed menu. */}
-            <ToggleGroup
-              value={s.view}
-              onValueChange={(value) => value && setView(value as View)}
-              aria-label={tr('Vista del calendario', 'Calendar view')}
-            >
-              {VIEWS.map(([value, it, en]) => (
-                <ToggleGroupItem key={value} value={value}>
-                  {tr(it, en)}
-                </ToggleGroupItem>
-              ))}
-            </ToggleGroup>
-            {calendarPicker}
+      <Schedule
+        aria-label={folderLabel('Calendar')}
+        events={scheduled}
+        views={VIEWS}
+        view={s.view}
+        onViewChange={(view: ScheduleView) => (s.view = view as View)}
+        date={s.date}
+        onDateChange={(date) => (s.date = date)}
+        today={todayKey}
+        nowMinutes={nowMinute}
+        locale={regionalLocale()}
+        weekStart={weekStartDay()}
+        // Three hours before now on today's grid; the working morning on the other days.
+        scrollToHour={rangeDays.includes(todayKey) ? Math.max(0, Math.floor(nowMinute / 60) - 3) : 8}
+        selectedEventId={s.form ? (selected ? eventKey(selected) : DRAFT) : null}
+        onEventSelect={(item) => (item.source ? requestEvent(item.source) : titleInput.current?.focus())}
+        onSlotSelect={selectSlot}
+        actions={
+          <>
             {hasGoogle && (
-              <ToolbarButton
-                label={tr('Sincronizza i calendari visibili', 'Sync visible calendars')}
-                className={s.syncing ? 'spinning' : undefined}
-                disabled={s.syncing}
-                icon={<Icon name="refresh" size={17} />}
+              <Button
+                variant="icon"
+                aria-label={tr('Sincronizza i calendari visibili', 'Sync visible calendars')}
+                tip={
+                  s.syncedAt
+                    ? `${tr('Aggiornato alle', 'Updated at')} ${formatDateTime(s.syncedAt, { hour: '2-digit', minute: '2-digit' })}`
+                    : undefined
+                }
+                loading={s.syncing}
                 onClick={() => void sync()}
-              />
+              >
+                <Icon name="refresh" size={16} />
+              </Button>
             )}
-            <ToolbarButton
-              variant="default"
-              label={tr('Nuovo evento', 'New event')}
-              icon={<Icon name="plus" size={17} />}
-              ref={newEventButton}
-              onClick={newEvent}
-            >
+            <Button variant="primary" ref={newEventButton} onClick={newEvent}>
+              <Icon name="plus" size={16} />
               {tr('Nuovo evento', 'New event')}
-            </ToolbarButton>
-          </Toolbar>
-        </header>
-
-        {s.view === 'month' ? (
-          <div className="week-grid month-grid">
-            <div className="month-head">
-              {weekdayHeads.map((day) => (
-                <span key={day}>{calendarDayLabel(day, { weekday: 'short' })}</span>
-              ))}
-            </div>
-            <div className="month-cells" ref={monthCells}>
-              {monthDays.map((day) => {
-                const list = monthEvents(day);
-                const lines = list.length <= monthChips ? list : list.slice(0, monthChips - 1);
-                return (
-                  <div
-                    key={day}
-                    className={cn(
-                      'month-cell',
-                      day.slice(0, 7) !== monthStart.slice(0, 7) && 'outside',
-                      day === todayKey && 'today',
-                    )}
-                  >
-                    <button
-                      className="month-slot"
-                      tabIndex={-1}
-                      aria-label={newEventLabel(day)}
-                      onClick={() => requestSlot(day, 9 * 60, 10 * 60)}
-                    ></button>
-                    <button
-                      className="month-daynum"
-                      aria-label={calendarDayLabel(day, { weekday: 'long', day: 'numeric', month: 'long' })}
-                      onClick={() => openDay(day)}
-                    >
-                      {Number(day.slice(-2))}
-                    </button>
-                    {lines.map((event) => (
-                      <ScheduleEventItem
-                        key={eventKey(event)}
-                        className="month-chip"
-                        title={event.title || tr('(Senza titolo)', '(No title)')}
-                        time={isAllDay(event) ? undefined : formatDateTime(event.start, { hour: 'numeric', minute: '2-digit' })}
-                        color={colorOf(event.calendar)}
-                        selected={!!editing(event)}
-                        onClick={() => requestEvent(event)}
-                      />
-                    ))}
-                    {list.length > lines.length && (
-                      <button className="month-more" onClick={() => openDay(day)}>
-                        {tr(`+${list.length - lines.length} altri`, `+${list.length - lines.length} more`)}
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        ) : (
-          <div className="week-grid" style={{ '--cols': days.length } as React.CSSProperties}>
-            <div className="week-head">
-              <span className="week-gutter"></span>
-              {days.map((day) => (
-                <div key={day} className={cn('week-day-head', day === todayKey && 'today')}>
-                  <span>{calendarDayLabel(day, { weekday: 'short' })}</span>
-                  <strong>{Number(day.slice(-2))}</strong>
-                </div>
-              ))}
-            </div>
-            {hasAllDay && (
-              <div className="all-day-row">
-                <span className="week-gutter"></span>
-                {days.map((day) => (
-                  <div key={day}>
-                    {allDayEvents(day).map((event) => (
-                      <ScheduleSpanBar
-                        key={eventKey(event)}
-                        title={event.title || tr('(Senza titolo)', '(No title)')}
-                        color={colorOf(event.calendar)}
-                        selected={!!editing(event)}
-                        onClick={() => requestEvent(event)}
-                      />
-                    ))}
-                  </div>
-                ))}
-              </div>
-            )}
-            <div className="week-scroll" ref={scroller}>
-              <div className="week-body" style={{ '--hour': `${HOUR_HEIGHT}px` } as React.CSSProperties}>
-                <div className="week-hours" aria-hidden="true">
-                  {hours.map((hour) =>
-                    hour > 0 ? (
-                      <span key={hour} style={{ top: `${hour * HOUR_HEIGHT}px` }}>
-                        {hourLabel(hour)}
-                      </span>
-                    ) : null,
-                  )}
-                </div>
-                {days.map((day) => (
-                  <div key={day} className={cn('calendar-day', day === todayKey && 'today')}>
-                    {hours.map((hour) => (
-                      <span key={hour} className="hour-line" aria-hidden="true" style={{ top: `${(hour + 1) * HOUR_HEIGHT - 1}px` }} />
-                    ))}
-                    <button
-                      className="day-slot"
-                      tabIndex={-1}
-                      aria-label={newEventLabel(day)}
-                      onPointerDown={(e) => slotDown(day, e)}
-                      onPointerMove={(e) => slotMove(day, e)}
-                      onPointerUp={slotUp}
-                      onPointerCancel={() => (s.drag = null)}
-                      onPointerLeave={() => (s.hover = null)}
-                      onClick={(e) => {
-                        if (e.detail === 0) requestSlot(day, 9 * 60, 10 * 60);
-                      }}
-                    ></button>
-                    {s.hover?.day === day && !s.drag && (
-                      <div className="slot-hint" style={blockStyle(s.hover.minute, s.hover.minute + 30)} aria-hidden="true">
-                        <Icon name="plus" size={12} />
-                        {clockLabel(s.hover.minute)}
-                      </div>
-                    )}
-                    {placedEvents(day).map((item) => (
-                      <div
-                        key={eventKey(item.event)}
-                        className="calendar-event"
-                        style={eventStyle(item)}
-                      >
-                        <ScheduleTimeBlock
-                          title={item.event.title || tr('(Senza titolo)', '(No title)')}
-                          startTime={clockLabel(item.from)}
-                          timeRange={`${clockLabel(item.from)} – ${clockLabel(item.until)}`}
-                          color={colorOf(item.event.calendar)}
-                          meta={item.event.location}
-                          selected={!!editing(item.event)}
-                          compact={item.until - item.from < 45}
-                          onClick={() => requestEvent(item.event)}
-                        />
-                      </div>
-                    ))}
-                    {draft?.day === day && (
-                      <div
-                        className={cn('draft-event', draft.until - draft.from < 45 && 'compact')}
-                        style={blockStyle(draft.from, draft.until)}
-                        aria-hidden="true"
-                      >
-                        <strong>{s.form && s.title.trim() ? s.title : tr('Nuovo evento', 'New event')}</strong>
-                        <span>
-                          {clockLabel(draft.from)} – {clockLabel(draft.until)}
-                        </span>
-                      </div>
-                    )}
-                    {day === todayKey && (
-                      <div className="now-line" style={{ top: `${(nowMinute / 60) * HOUR_HEIGHT}px` }} aria-hidden="true"></div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-      </Column>
+            </Button>
+          </>
+        }
+      />
 
       {s.form && (
         <SidePanel

@@ -504,16 +504,12 @@
 /* The heading is as wide as the page's content, so its button ends on the content's edge and not across an
    empty strip at the window's far side. */
 .activity-page,
+.calendar-page,
 .drafts-page,
 .settings-page {
   width: 100%;
   min-width: 0;
   min-height: 0;
-}
-.calendar-page {
-  width: 100%;
-  overflow: auto;
-  padding: 24px 28px;
 }
 /* Sigrid's Page fit (Settings.tsx) keeps the heading in sight and scrolls the section's content. The padding leaves room
    for the fields' focus rings inside that scroll. */
@@ -791,10 +787,6 @@
   flex: 1;
   min-width: 0;
 }
-.calendar-event {
-  position: absolute;
-  z-index: 1;
-}
 .app-shell.has-composers ~ .undo-stack {
   bottom: 62px;
 }
@@ -804,54 +796,6 @@
   padding: 16px;
   background: var(--color-destructive-soft);
   border-radius: var(--radius-md);
-}
-.rotate {
-  display: block;
-  transform: rotate(180deg);
-}
-.week-grid {
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-lg);
-  overflow: hidden;
-}
-.calendar-day {
-  position: relative;
-  border-left: 1px solid var(--color-line);
-}
-/* The line at the foot of each hour is a hairline of its own (Calendar.tsx draws one per hour): no gradient. */
-.calendar-day .hour-line {
-  position: absolute;
-  inset-inline: 0;
-  height: 1px;
-  background: var(--color-paper-2);
-  pointer-events: none;
-}
-.week-day-head {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 8px 0;
-  gap: 2px;
-  border-left: 1px solid var(--color-line);
-  background: var(--color-paper);
-}
-.week-day-head span {
-  font-size: var(--text-2xs);
-  color: var(--color-ink-mute);
-}
-.week-day-head strong {
-  font-size: var(--text-lg);
-  font-weight: 500;
-  width: 32px;
-  height: 32px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.week-day-head.today strong {
-  color: var(--color-primary-foreground);
-  background: var(--color-primary);
-  border-radius: 50%;
 }
 .undo-stack {
   position: fixed;
@@ -983,9 +927,6 @@
   .reader-toolbar {
     padding: 8px var(--reader-pad);
   }
-  .calendar-page {
-    padding: 24px;
-  }
 }
 @media (max-width: 850px) {
   .reader {
@@ -1078,34 +1019,6 @@
 .unsaved-dialog p {
   margin: 0 0 16px;
   color: var(--color-ink-soft);
-}
-.week-head,
-.week-body {
-  display: grid;
-  grid-template-columns: 52px repeat(var(--cols, 7), minmax(0, 1fr));
-}
-.week-head {
-  border-bottom: 1px solid var(--color-line);
-  background: var(--color-paper);
-}
-.week-scroll {
-  height: clamp(300px, calc(100vh - 300px), 1056px);
-  overflow-y: auto;
-  scrollbar-width: thin;
-}
-.week-body {
-  height: calc(var(--hour) * 24);
-}
-.week-hours {
-  position: relative;
-}
-.week-hours span {
-  position: absolute;
-  right: 7px;
-  transform: translateY(-50%);
-  color: var(--color-ink-mute);
-  font-size: var(--text-2xs);
-  white-space: nowrap;
 }
 .signature-caption {
   margin-left: auto;

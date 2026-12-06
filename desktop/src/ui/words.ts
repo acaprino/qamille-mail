@@ -558,6 +558,10 @@ const ENGLISH: Words = {
     complete: (title) => `Complete ${title}`,
     titleWithMeta: (title, meta) => `${title}, ${meta}`,
   },
+  lines: {
+    field: 'Lines',
+    placeholder: 'One thing a line',
+  },
   audio: {
     play: 'Play',
     pause: 'Pause',
@@ -1130,6 +1134,10 @@ const ITALIAN: Words = {
     unscheduled: 'Senza data',
     complete: (title) => `Segna come fatto: ${title}`,
     titleWithMeta: (title, meta) => `${title}, ${meta}`,
+  },
+  lines: {
+    field: 'Righe',
+    placeholder: 'Una cosa per riga',
   },
   audio: {
     play: 'Riproduci',

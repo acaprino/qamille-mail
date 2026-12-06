@@ -25,8 +25,9 @@ version the files hold is the release's notes on GitHub; the pull request into m
   it, and an account that still needs Google says so there, with the one action that fixes it. A click on an empty
   hour starts an event on that hour, and the new event shows in the grid while you write it; dragging across the
   hours to draw an event's length is gone: the length is set in the event's panel. A day with more events than fit
-  in the month says how many more, and its number opens the day. In the event's panel the start and the end take one
-  row each: the day and, beside it, the time.
+  in the month says how many more, and its number opens the day. The days' heads and the all-day band stay on the
+  columns of the hours under them, and «All day» lines up with the hours. In the event's panel the start and the end
+  take one row each: the day and, beside it, the time.
 
 ## 0.0.1
 

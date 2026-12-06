@@ -115,6 +115,7 @@ const SAMPLES = {
 // Words that are the same in both languages, by path. A word is listed here on purpose, with the reason.
 const SAME = new Set([
   'auth.email', // «Email» is the same word in both languages
+  'contact.email', // the same «Email» of the contact form
   'auth.password', // «Password» is the same word in both languages
   'mail.cc', // «Cc» is the same abbreviation in both languages
   'graph.moreSteps', // a sign and a number: «+2»

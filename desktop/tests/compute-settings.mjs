@@ -30,7 +30,7 @@ async function connected(server) {
 try {
   {
     const { page, context } = await connected({ offline: true });
-    await expect(page.getByText('· this device')).toBeVisible();
+    await expect(page.getByText('this device', { exact: true })).toBeVisible();
     await page.getByRole('listitem').filter({ hasText: 'Portatile di casa' }).getByRole('button', { name: 'Disable' }).click();
     await expect(page.getByText('Portatile di casa')).toHaveCount(0);
     await page.getByRole('button', { name: 'Sign out of this device', exact: true }).click();

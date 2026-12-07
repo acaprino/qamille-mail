@@ -19,6 +19,15 @@ version the files hold is the release's notes on GitHub; the pull request into m
   that clears local copies is asked in the app's own question, which starts on «Cancel».
 - The Google sign-in window has the look of the rest of the app: its title at the top, its buttons at the foot, a
   failure in a note.
+- The guide to setting up Google sign-in reads as one text: five numbered steps with their links, the scopes in a list,
+  and the window's buttons at its foot.
+- Settings → Compute: the page has the look of the rest of the app. The server account, its models, its devices and
+  the password change are under their own headings; the models are names beside their state, the devices a list
+  with «Disable» at the end of each row, and a paused subscription, a device no longer connected and a model that
+  differs from the index come in notes with the action that fixes them. Disabling another device asks first in the
+  app's own question, with the choice to revoke the mailboxes' access inside it.
+- Settings → Compute → Subscription: the month's usage is one bar for each quota under its name and what is left;
+  the plans are a list with «Subscribe» at the end of each row.
 - Settings → General: the page has the look of the rest of the app: every choice is a row, its name at the start and
   its control at the end, and the Windows choices, which apply at once without «Save changes», are under their own
   heading.

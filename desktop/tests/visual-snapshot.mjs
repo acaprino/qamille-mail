@@ -273,7 +273,7 @@ try {
   await state('google-setup', {}, async (page) => {
     await settings(page, 'Accounts');
     await page.getByRole('button', { name: /How to set up Google sign-in/ }).first().click();
-    await page.locator('.google-setup-guide').waitFor({ timeout: 2500 });
+    await page.getByRole('dialog', { name: /^(How to set up Google sign-in|Come attivare l'accesso Google)$/ }).waitFor({ timeout: 2500 });
   });
   await state('unsaved', {}, async (page) => {
     await page.getByRole('navigation', { name: /^(Sidebar|Barra laterale)$/ }).getByRole('button', { name: /^(Settings|Impostazioni)$/ }).click();

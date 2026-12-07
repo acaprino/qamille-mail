@@ -1229,7 +1229,7 @@ check('27. the updater runs only in an installed Professional built with its key
   const notice = read('src/components/UpdateNotice.tsx');
   assert.ok(!/\bnotify\(|Toaster/.test(notice), 'UpdateNotice is a notice of its own, not a toast');
   assert.match(notice, /call\('update_install'\)/, 'its button calls update_install');
-  assert.match(read('src/App.tsx'), /<UpdateNotice [^\n]*\/>\n\s*<Toaster /, 'App.tsx shows it beside the Toaster');
+  assert.match(read('src/App.tsx'), /status=\{[\s\S]{0,400}?<UpdateNotice /, "App.tsx shows it in the frame's status strip, on every page");
 });
 
 // Task 9: the first maximized show blinked (tao's show() rewrites the style without WS_VISIBLE).

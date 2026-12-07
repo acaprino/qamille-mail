@@ -146,7 +146,8 @@ export default function ActivityCenter({
   // Keyboard: the panel sits above the footer in the DOM, so opening it hands it the focus (the
   // next Tab lands on its own button), and closing it gives the focus back to the history button
   // when it was inside — not when the user clicked somewhere else.
-  const panelEl = useRef<HTMLDivElement>(null);
+  // The panel is Sigrid's Card, found by its id (it hands out no element).
+  const panelEl = { get current() { return document.getElementById('activity-panel'); } };
   const restoreFocus = useRef(false);
   const wasOpen = useRef(false);
   /** Closes the panel from the keyboard or from one of its own buttons: the focus goes back to the toggle. */
@@ -228,7 +229,6 @@ export default function ActivityCenter({
           id="activity-panel"
           aria-label={tr('Attività', 'Activity')}
           tabIndex={-1}
-          ref={panelEl}
           data-activity="panel"
           pad="sm"
           gap="sm"

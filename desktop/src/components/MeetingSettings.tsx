@@ -1,5 +1,5 @@
 // Settings > Meetings: how a recording is transcribed (language, engine, model), which devices it
-// uses, the meeting reminders and the one-shot audio cleanup. It edits the `meeting_*` fields of
+// uses, the meeting reminders, whether the audio is kept and the one-shot audio cleanup. It edits the `meeting_*` fields of
 // the Settings form (handed back through `onSettingsChange`), which the Save bar of Settings saves.
 // The transcription models live on the server: the app installs nothing.
 import { useEffect, useRef } from 'react';
@@ -293,12 +293,28 @@ export default function MeetingSettings({ settings, onSettingsChange, notify }: 
           </FieldGroup>
         </Section>
 
-        <Section level={3} icon={<Icon name="trash" size={16} />} title={tr('Audio delle riunioni già trascritte', 'Audio of meetings already transcribed')}>
+        <Section level={3} icon={<Icon name="trash" size={16} />} title={tr('Audio delle riunioni', 'Meeting audio')}>
+          <FieldGroup variant="quiet" aria-label={tr('Audio delle riunioni', 'Meeting audio')}>
+            <FieldRow
+              label={tr('Conserva l’audio', 'Keep the audio')}
+              help={tr(
+                'Tiene l’audio dopo la trascrizione, per riascoltarlo accanto al testo. Occupa circa 115 MB per ogni ora registrata.',
+                'Keeps the audio after the transcript, to listen to it beside the text. It takes about 115 MB for every hour recorded.',
+              )}
+            >
+              <Switch checked={settings.meeting_keep_audio} onChange={(checked) => set({ meeting_keep_audio: checked })} />
+            </FieldRow>
+          </FieldGroup>
           <Text as="p" variant="muted">
-            {tr(
-              'Le nuove registrazioni perdono l’audio da sole appena la trascrizione è completa. Qui puoi eliminare ora l’audio di quelle trascritte prima. Le trascrizioni restano.',
-              'New recordings lose their audio by themselves once the transcript is complete. Here you can delete the audio of those transcribed before. The transcripts stay.',
-            )}
+            {settings.meeting_keep_audio
+              ? tr(
+                  'Ogni riunione tiene il suo audio finché non lo elimini. Qui puoi eliminare ora l’audio di tutte le riunioni già trascritte. Le trascrizioni restano.',
+                  'Every meeting keeps its audio until you delete it. Here you can delete now the audio of every meeting already transcribed. The transcripts stay.',
+                )
+              : tr(
+                  'Le nuove registrazioni perdono l’audio da sole appena la trascrizione è completa. Qui puoi eliminare ora l’audio di quelle trascritte prima. Le trascrizioni restano.',
+                  'New recordings lose their audio by themselves once the transcript is complete. Here you can delete the audio of those transcribed before. The transcripts stay.',
+                )}
           </Text>
           <Cluster>
             {/* Outline: the page's one solid action is «Save changes» (Sigrid R3). */}

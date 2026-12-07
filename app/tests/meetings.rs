@@ -3,7 +3,7 @@ use qamille::{
         AppError, AppResult, ServiceContext,
         meeting_ports::*,
         meeting_reminders::{MeetingReminderService, ReminderCalendar},
-        meetings::{MeetingService, search_details},
+        meetings::{KEPT_BY_CHOICE, MeetingService, search_details},
         ports::*,
     },
     domain::{meeting::*, reminders::ReminderCandidate},
@@ -2365,6 +2365,32 @@ fn a_text_transcript_removes_the_audio_and_keeps_the_duration() {
         assert!(capture.chunks.is_empty());
     }
     assert_eq!(f.processor.calls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn settings_that_keep_the_audio_keep_it_after_a_good_transcript_until_it_is_deleted() {
+    let f = Fixture::new();
+    f.context.update(|s| { s.settings.meeting_keep_audio = true; Ok(()) }).unwrap();
+    let id = meeting_with_real_audio(&f, &[0, 1000]);
+    let folder = f.repo.folder(id);
+
+    f.service
+        .transcribe(id, TranscribeOptions::default())
+        .unwrap();
+    worker_done(&f, id);
+
+    let after = f.service.read(id).unwrap();
+    assert_eq!(after.jobs.last().unwrap().state, "completed");
+    assert!(!after.audio_removed && after.has_audio && after.has_text);
+    assert_eq!(after.audio_kept.as_deref(), Some(KEPT_BY_CHOICE));
+    assert!(!audio_files(&folder).is_empty(), "the wav files stay");
+    assert!(f.service.audio_whole(id).is_ok(), "the whole recording can be listened to");
+
+    // Kept by choice, deleted by hand: then it is gone, and so is the player's audio.
+    let discarded = f.service.discard_audio(id).unwrap();
+    assert!(discarded.audio_removed && discarded.audio_kept.is_none());
+    assert_eq!(audio_files(&folder), Vec::<String>::new());
+    assert_eq!(f.service.audio_whole(id).unwrap_err().code, "audio_unavailable");
 }
 
 #[test]

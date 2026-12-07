@@ -219,6 +219,8 @@ export interface Settings {
   meeting_microphone: string;
   /** System audio (loopback) device id; empty follows the system default. */
   meeting_system_audio: string;
+  /** Keep a meeting's audio once it is transcribed, to listen to it beside the transcript. */
+  meeting_keep_audio: boolean;
 }
 export interface Workspace {
   regional?: { time_zone: string; locale: string; warning: string | null };

@@ -528,6 +528,10 @@ pub struct Settings {
     /// Render device id for the system audio loopback; empty follows the system default.
     #[serde(default)]
     pub meeting_system_audio: String,
+    /// Keep a meeting's recorded audio once its transcript is complete, to listen to it beside the transcript. Off
+    /// (the default): it is deleted then, as it always was.
+    #[serde(default)]
+    pub meeting_keep_audio: bool,
     /// Where the computation runs: on this computer, or on the server of the session (spec A1).
     #[serde(default)]
     pub compute_mode: ComputeMode,
@@ -617,6 +621,7 @@ impl Default for Settings {
             meeting_remote_model: String::new(),
             meeting_microphone: String::new(),
             meeting_system_audio: String::new(),
+            meeting_keep_audio: false,
             compute_mode: ComputeMode::Off,
             compute_ca_pem: None,
             compute_ca_url: None,

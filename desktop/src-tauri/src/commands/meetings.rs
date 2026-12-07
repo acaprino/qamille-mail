@@ -79,6 +79,13 @@ pub async fn meeting_toggle_action(id: u64, action_id: String, done: bool, expec
 pub async fn meeting_search(query: String, state: State<'_, DesktopState>) -> AppResult<Vec<MeetingHit>> { let s = state.meetings.clone(); blocking(move || s.search(&query)).await }
 #[tauri::command]
 pub async fn meeting_audio_range(id: u64, start_ms: u64, duration_ms: u64, state: State<'_, DesktopState>) -> AppResult<Vec<u8>> { let s = state.meetings.clone(); blocking(move || s.audio_range(id, start_ms, duration_ms)).await }
+/// The whole recording, mixed to one WAV, sent as bytes (not as a JSON list of numbers) for the page's player.
+#[tauri::command]
+pub async fn meeting_audio(id: u64, state: State<'_, DesktopState>) -> AppResult<tauri::ipc::Response> {
+    let s = state.meetings.clone();
+    let bytes = blocking(move || s.audio_whole(id)).await?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
 #[tauri::command]
 pub async fn meeting_models(state: State<'_, DesktopState>) -> AppResult<Vec<SpeechModel>> { let s = state.meetings.clone(); blocking(move || s.models()).await }
 

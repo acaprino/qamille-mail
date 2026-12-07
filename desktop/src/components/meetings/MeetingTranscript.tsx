@@ -2,7 +2,8 @@
 // "Copia" (the text with the times). A meeting from before the versions has its plain text, with no times: it is one
 // block of text. `highlight` is the segment a search result pointed at: it is the transcript's current passage (the
 // selection's ground, `aria-current`), brought into view once when it appears; the Transcript does not move again
-// while the reader is inside it, nor when the page re-reads the meeting.
+// while the reader is inside it, nor when the page re-reads the meeting. While the recording is listened to, the
+// passage being heard is the current one, and a stamp sends the recording there.
 import Icon from '../../ui/Icon';
 import { Column, Text } from '../../ui/Layout';
 import { Toolbar, ToolbarButton, ToolbarSpacer } from '../../ui/Toolbar';
@@ -14,10 +15,14 @@ import { transcriptRows } from '../../lib/meetings-view';
 export type MeetingTranscriptProps = {
   detail: MeetingDetail;
   highlight?: string | null;
+  /** Where the recording being listened to is, in seconds: its passage is the current one. `null`: none plays. */
+  time?: number | null;
+  /** A stamp was pressed: the recording goes there. Absent while nothing is listened to: the stamps are text. */
+  onseek?: (seconds: number) => void;
   oncopy: () => void;
 };
 
-export default function MeetingTranscript({ detail, highlight = null, oncopy }: MeetingTranscriptProps) {
+export default function MeetingTranscript({ detail, highlight = null, time = null, onseek, oncopy }: MeetingTranscriptProps) {
   const rows = transcriptRows(detail);
   const timed = rows.some((row) => row.time);
   const segments = rows.filter((row) => row.time).map((row) => ({ id: row.id, start: row.start, text: row.text }));
@@ -37,7 +42,8 @@ export default function MeetingTranscript({ detail, highlight = null, oncopy }: 
         <Transcript
           label={tr('Trascrizione della riunione', 'Meeting transcript')}
           segments={segments}
-          time={hit?.start}
+          time={time ?? hit?.start}
+          onSeek={onseek ? (seconds) => onseek(seconds) : undefined}
         />
       ) : (
         rows.map((row) => (

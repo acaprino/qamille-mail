@@ -11,6 +11,10 @@ use std::{
 };
 
 type Controls = Arc<Mutex<HashMap<(u64, String), Arc<AtomicBool>>>>;
+/// `MeetingDetail::audio_kept` when the transcript is good and the audio stays because Settings asks to keep it.
+pub const KEPT_BY_CHOICE: &str = "kept_by_choice";
+/// The longest recording `audio_whole` hands to the player in one piece: four hours (about 460 MB as WAV).
+const WHOLE_AUDIO_MS: u64 = 4 * 60 * 60 * 1000;
 #[path = "meetings/job_control.rs"]
 mod job_control;
 #[path = "meetings/job_recovery.rs"]
@@ -928,6 +932,20 @@ impl MeetingService {
                 }
                 Ok(0)
             }
+            // The person keeps the audio (Settings → Meetings), to listen to it beside the transcript: it stays
+            // until they delete it (the meeting's «Delete audio», or the cleanup in Settings).
+            AudioVerdict::Remove if self.keeps_audio() => {
+                if detail.audio_kept.as_deref() != Some(KEPT_BY_CHOICE) {
+                    self.repository.update(id, &mut |d| {
+                        // Decide again on what is stored now, not on what was read.
+                        if audio_verdict(d) == AudioVerdict::Remove {
+                            d.audio_kept = Some(KEPT_BY_CHOICE.into());
+                        }
+                        Ok(())
+                    })?;
+                }
+                Ok(0)
+            }
             AudioVerdict::Remove => {
                 let _lease = if lease_held {
                     None
@@ -955,6 +973,10 @@ impl MeetingService {
                 }
             }
         }
+    }
+    /// Settings → Meetings asks to keep the recorded audio. Settings that cannot be read keep the old rule: delete.
+    fn keeps_audio(&self) -> bool {
+        self.context.read_shared().is_ok_and(|store| store.settings.meeting_keep_audio)
     }
     /// The manual action for audio that was kept (see `MeetingDetail::audio_kept`).
     pub fn discard_audio(&self, id: u64) -> AppResult<MeetingDetail> {
@@ -1037,6 +1059,27 @@ impl MeetingService {
             start_ms,
             duration_ms,
         )
+    }
+    /// The whole recording as one WAV (mono, 16 kHz), to listen to it beside its transcript. At most
+    /// `WHOLE_AUDIO_MS`: a longer one is listened to from its file.
+    pub fn audio_whole(&self, id: u64) -> AppResult<Vec<u8>> {
+        let d = self.read(id)?;
+        if d.audio_removed || d.capture.chunks.is_empty() {
+            return Err(AppError::new(
+                "audio_unavailable",
+                "L'audio di questa riunione non c'è più.",
+            ));
+        }
+        let end_ms = d.capture.chunks.iter().map(|c| c.end_ms).max().unwrap_or(0);
+        if end_ms == 0 || end_ms > WHOLE_AUDIO_MS {
+            return Err(AppError::validation(
+                "Registrazione troppo lunga da ascoltare qui: al massimo quattro ore.",
+            ));
+        }
+        if d.capture.requires_receipts {
+            self.note_unverified_audio(id, &d.capture, &d.capture.chunks)?;
+        }
+        self.audio.audio_range(&self.repository.folder(id), &d.capture.chunks, 0, end_ms)
     }
     fn note_unverified_audio(
         &self,

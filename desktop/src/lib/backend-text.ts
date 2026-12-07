@@ -921,6 +921,8 @@ const EXACT_ENGLISH = new Map<string, string>([
   ['Lavori non disponibili', 'Jobs unavailable'],
   ['Annullamento in corso. Riprova a eliminare quando il lavoro è terminato.', 'Cancelling. Try deleting again when the job has finished.'],
   ['Intervallo audio massimo: 30 secondi.', 'Maximum audio range: 30 seconds.'],
+  ["L'audio di questa riunione non c'è più.", 'The audio of this meeting is gone.'],
+  ['Registrazione troppo lunga da ascoltare qui: al massimo quattro ore.', 'Recording too long to listen to here: four hours at most.'],
   ['Importa o ritrascrivi il vecchio file per ascoltarlo nel player.', 'Import or re-transcribe the old file to listen to it in the player.'],
   ['Scegli almeno un contenuto da esportare.', 'Choose at least one item to export.'],
   ['Modello non disponibile.', 'Model unavailable.'],

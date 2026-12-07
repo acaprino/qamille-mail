@@ -446,6 +446,7 @@ fn full_store(data: &Path) -> Store {
             meeting_remote_model: "whisper-large".into(),
             meeting_microphone: "mic-device-id".into(),
             meeting_system_audio: "speakers-device-id".into(),
+            meeting_keep_audio: true,
             compute_mode: qamille::domain::model::ComputeMode::Server,
             compute_ca_pem: Some("-----BEGIN CERTIFICATE-----".into()),
             compute_ca_url: Some("https://calcolo.example".into()),

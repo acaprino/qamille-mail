@@ -8,6 +8,7 @@ import Button from '../../ui/Button';
 import Icon from '../../ui/Icon';
 import Note from '../../ui/Note';
 import ConfirmDialog from '../../ui/ConfirmDialog';
+import type { AudioPlayerHandle } from '../../ui/Transcript';
 import Tabs from '../../ui/Tabs';
 import { errorText } from '../../lib/api';
 import { tr } from '../../lib/i18n';
@@ -23,6 +24,7 @@ import {
 } from '../../lib/meetings';
 import { detailState, summaryPlainText, transcriptPlainText } from '../../lib/meetings-view';
 import type { CalendarEvent } from '../../lib/types';
+import MeetingAudio, { hasRecording } from './MeetingAudio';
 import MeetingHeader from './MeetingHeader';
 import MeetingLive from './MeetingLive';
 import MeetingNoTranscript from './MeetingNoTranscript';
@@ -67,6 +69,11 @@ export default function MeetingDetailView({
   const current = detailState(detail, { readiness });
   const [busy, setBusyState] = useState(false);
   const [discarding, setDiscarding] = useState(false);
+  // The recording, when it is being listened to: where it is (the transcript follows it) and how to move it.
+  const [heard, setHeard] = useState<number | null>(null);
+  const player = useRef<AudioPlayerHandle>(null);
+  // Its audio deleted, the player is gone: nothing is heard any more.
+  const listening = hasRecording(detail) ? heard : null;
   // `busy` and the props are read after an await (and twice in one event): as they are now.
   const busyRef = useRef(false);
   const setBusy = (value: boolean) => {
@@ -192,6 +199,11 @@ export default function MeetingDetailView({
   else
     body = (
       <>
+        {hasRecording(detail) && (
+          <div className="audio-note">
+            <MeetingAudio detail={detail} player={player} ontime={setHeard} ondiscard={() => setDiscarding(true)} />
+          </div>
+        )}
         {current.audio && (
           <Note
             className="audio-note"
@@ -232,6 +244,8 @@ export default function MeetingDetailView({
             <MeetingTranscript
               detail={detail}
               highlight={highlight}
+              time={listening}
+              onseek={listening === null ? undefined : (seconds) => player.current?.seek(seconds, true)}
               oncopy={() => void copy(transcriptPlainText(detail))}
             />
           )}

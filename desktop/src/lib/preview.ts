@@ -8,6 +8,7 @@ import { previewContacts } from './preview-contacts';
 import { meetingEngine } from './meeting-engine';
 import { previewPresets, previewStamp, previewWhen, type ScheduleKind } from './schedule';
 import { applyPreviewStorage, initializePreviewStorage, previewStorageStatus } from './preview-storage';
+import { demoKeepAudio } from './demo-keep-audio';
 import {
   configureRegional,
   fullDate,
@@ -145,6 +146,8 @@ store.settings.meeting_model ??= 'base';
 store.settings.meeting_remote_model ??= '';
 store.settings.meeting_microphone ??= '';
 store.settings.meeting_system_audio ??= '';
+store.settings.meeting_keep_audio ??= false;
+demoKeepAudio.on = store.settings.meeting_keep_audio;
 initializePreviewStorage(store);
 const now = () => Math.floor(Date.now() / 1000);
 // Like the backend (rules.rs, `section_of`): a pin first, then the category, read or not. Reading is not deciding.
@@ -815,6 +818,7 @@ export async function previewCommand(
       store.settings = structuredClone(update.settings);
       // Like the backend: the names from before the compute server are saved as the new ones.
       store.settings.meeting_engine = meetingEngine(store.settings.meeting_engine);
+      demoKeepAudio.on = Boolean(store.settings.meeting_keep_audio);
       return;
     }
     // Background presence (src-tauri/src/background.rs): a browser has no tray and no sign-in entry.

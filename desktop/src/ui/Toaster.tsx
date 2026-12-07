@@ -2,7 +2,7 @@
 // itself (10 s, and it waits while the pointer or focus is on it), an error that stays until it is closed. A notice may
 // carry up to two actions, buttons inside it: a click runs the action and closes the notice. The column holds up to ten,
 // the newest at the bottom; more push the oldest out. The region's name and the words come from Sigrid's words
-// (ui/words.ts), so `Toaster` takes no labels. Drawn by Sigrid's Toasts (Ark's toast).
+// (its Italian and English, in SigridRoot), so `Toaster` takes no labels. Drawn by Sigrid's Toasts (Ark's toast).
 import { useSyncExternalStore } from 'react';
 import { Toasts, type ToastItem } from '@acaprino/sigrid/components';
 import { tr } from '../lib/i18n';

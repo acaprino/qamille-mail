@@ -2,7 +2,7 @@
 // Ark's date picker). `value` is the string 'YYYY-MM-DD', or '' for no date; it is the only thing that crosses the
 // boundary. The date is chosen in the calendar, not typed (R6 of the plan's asks). `clearable` puts a quiet button beside
 // the field that takes the date away, for a date that is optional. The name for screen readers is the `aria-label`, as a
-// label the field is tied to. The calendar's words are Sigrid's (ui/words.ts): `translations` is kept so the callers
+// label the field is tied to. The calendar's words are Sigrid's (its Italian and English, in SigridRoot): `translations` is kept so the callers
 // need not change, and is not read.
 import { Button } from '@acaprino/sigrid/primitives';
 import { DateField as SigridDateField } from '@acaprino/sigrid/components';

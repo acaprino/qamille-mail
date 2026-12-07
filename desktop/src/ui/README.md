@@ -11,8 +11,9 @@ dirette su nessuna libreria che Sigrid porta (`desktop/tests/only-sigrid.mjs`, A
   l'app usa da sempre (`Button`, `Field`, `Select`, `Modal`, `SidePanel`, `Menu`, `Popover`, `Tooltip`, `Tabs`, `Switch`,
   `Checkbox`, `DateField`, `RecipientsInput`, `Toaster`, `NavList`, `Count`, `Icon`). Solo qui e in `src/theme` si importa
   `@acaprino/sigrid` (INV-009). I file dell'app importano `ui/<Nome>`.
-- `src/ui/words.ts` — le parole che i componenti di Sigrid dicono da soli, nelle due lingue dell'interfaccia. Ogni lingua è
-  un letterale completo di `Words`: una chiave che Sigrid aggiunge fa fallire `tsc` finché non è scritta in tutte e due.
+- `src/ui/words.ts` — solo le parole del campo dei destinatari (un chip lì è una persona, non un'etichetta). Tutto il
+  resto che i componenti di Sigrid dicono da soli viene da Sigrid, in italiano e in inglese (`WORDS_BY_LANGUAGE`, in
+  `SigridRoot`, con il formato regionale della persona come `locale`): Qamille non traduce nulla del toolkit.
 - `src/ui/icon-names.ts` — i nomi delle icone di Qamille sui significati di Sigrid (`ICON_MAP`). Il disegno è di Sigrid.
 - `src/ui/DraftTabs.tsx` — le schede delle bozze aperte, sotto il compositore: `DocumentTabs` di Sigrid, unita al riquadro
   che le sta sopra (`edge="top"`, `surface="raised"`). La scheda della bozza aperta pende dal compositore come un pezzo

@@ -110,9 +110,6 @@
   --elevation-lg: var(--elevation-light-lg);
   --elevation-float: var(--elevation-light-float);
   --primary-edge: 0 0 0 0 transparent;
-  --glass-ground: #f1f2f5e4;
-  --glass-sheet: #f9fafdf2;
-  --glass-float: #fffffff7;
   --hover: #f5f5f6;
   --summary-bg: #f4f5f9;
   --summary-border: #dbdcec;
@@ -228,9 +225,6 @@
   --elevation-lg: var(--elevation-dark-lg);
   --elevation-float: var(--elevation-dark-float);
   --primary-edge: 0 0 0 0 transparent;
-  --glass-ground: #070b14cc;
-  --glass-sheet: #0c111af0;
-  --glass-float: #131821f5;
   --hover: #1c212a;
   --summary-bg: #1d222e;
   --summary-border: #353a4c;

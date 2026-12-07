@@ -48,6 +48,9 @@ textarea,
 [data-selectable],
 .reader-scroll,
 [data-slot='message'],
+/* Sigrid's reading ground (a meeting's summary, a guide) and a spoken transcript: text to read and copy. */
+[data-slot='prose'],
+[data-slot='transcript'],
 .contact-detail,
 .toast,
 /* Configurations, scopes and paths to paste elsewhere, errors to quote, account values. */

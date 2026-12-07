@@ -4,16 +4,19 @@
 // buttons answer with the new capture, which goes back on the bus so every reader hears it, and
 // the meeting is read again (after "Termina" it is a job in progress). The buttons are not disabled
 // while the answer is awaited (a disabled button drops the keyboard focus for good): a press during
-// that time is ignored, and the panel says `aria-busy`.
-import { useRef, useState } from 'react';
+// that time is ignored, and the panel says `aria-busy`. Drawn with Sigrid's parts only: the time is the screen's one
+// large figure (Metric), each source a LevelMeter of its last readings, the state a dot in the spot colour (what is
+// running now) beside its word.
+import { useEffect, useRef, useState } from 'react';
 import Button from '../../ui/Button';
 import Icon from '../../ui/Icon';
+import { Cluster, Column, Dot, Text } from '../../ui/Layout';
+import { LevelMeter, Metric } from '../../ui/Meter';
 import { errorText } from '../../lib/api';
 import { tr } from '../../lib/i18n';
 import { meetingCall, publishCapture, stateLabel, type CaptureSnapshot, type MeetingDetail } from '../../lib/meetings';
 import { keepFocusInDetail } from '../../lib/meetings-focus';
 import { clockLabel } from '../../lib/meetings-view';
-import './MeetingLive.css';
 
 export type MeetingLiveProps = {
   detail: MeetingDetail;
@@ -23,10 +26,10 @@ export type MeetingLiveProps = {
   onchange: (detail: MeetingDetail) => void;
 };
 
-const BARS = 8;
-const bars = Array.from({ length: BARS }, (_, index) => index);
-/** How many of the bars are lit: the level is a power, so a quiet voice still shows. */
-const lit = (level: number) => Math.min(BARS, Math.ceil(Math.sqrt(Math.max(0, level)) * BARS));
+/** How many readings each meter shows, oldest first. */
+const READINGS = 7;
+/** The level is a power: its root, so a quiet voice still shows. */
+const loudness = (level: number) => Math.sqrt(Math.min(1, Math.max(0, Number.isFinite(level) ? level : 0)));
 
 export default function MeetingLive({ detail, live, notify, onchange }: MeetingLiveProps) {
   /** The bus when it is about this meeting; until then, what the meeting itself was read with. */
@@ -38,6 +41,13 @@ export default function MeetingLive({ detail, live, notify, onchange }: MeetingL
     { name: tr('Microfono', 'Microphone'), level: paused ? 0 : capture.microphone_level },
     { name: tr('Audio del computer', 'Computer audio'), level: paused ? 0 : capture.system_level },
   ];
+
+  // The last readings of each source, one more at each poll of the capture (about once a second).
+  const [history, setHistory] = useState<number[][]>([[], []]);
+  const levels = sources.map((source) => loudness(source.level));
+  useEffect(() => {
+    setHistory((before) => before.map((readings, index) => [...readings, levels[index] ?? 0].slice(-READINGS)));
+  }, [capture.elapsed_ms, levels[0], levels[1]]);
 
   const [busy, setBusyState] = useState(false);
   const busyRef = useRef(false);
@@ -66,35 +76,28 @@ export default function MeetingLive({ detail, live, notify, onchange }: MeetingL
   }
 
   return (
-    <div className="live" aria-busy={busy ? 'true' : undefined}>
-      <span className={paused ? 'live-status paused' : 'live-status'}>{label}</span>
-      <div className="live-clock" role="timer" aria-label={tr('Tempo trascorso', 'Elapsed time')}>
-        {clockLabel(capture.elapsed_ms)}
-      </div>
-      <div className="live-levels">
-        {sources.map((source) => (
-          <div className="live-level" key={source.name}>
-            <span
-              className="meter"
-              role="meter"
-              aria-label={source.name}
-              aria-valuemin={0}
-              aria-valuemax={1}
-              aria-valuenow={source.level}
-            >
-              {bars.map((index) => (
-                <b
-                  key={index}
-                  className={index < lit(source.level) ? 'on' : undefined}
-                  style={{ height: `${6 + index * 3.5}px` }}
-                />
-              ))}
-            </span>
-            {source.name}
-          </div>
+    <Column
+      as="section"
+      aria-label={tr('Registrazione', 'Recording')}
+      aria-busy={busy ? 'true' : undefined}
+      align="center"
+      gap="lg"
+      pad="xl"
+    >
+      <Cluster gap="xs">
+        <Dot tone={paused ? 'neutral' : 'spot'} />
+        <Text variant="strong">{label}</Text>
+      </Cluster>
+      <Metric variant="plain" size="lg" label={tr('Tempo trascorso', 'Elapsed time')} value={clockLabel(capture.elapsed_ms)} />
+      <Cluster gap="lg" justify="center">
+        {sources.map((source, index) => (
+          <Column key={source.name} align="center" gap="xs">
+            <LevelMeter levels={history[index]?.length ? history[index] : [levels[index] ?? 0]} label={source.name} />
+            <Text variant="note">{source.name}</Text>
+          </Column>
         ))}
-      </div>
-      <div className="live-buttons">
+      </Cluster>
+      <Cluster justify="center">
         <Button
           variant="secondary"
           disabled={!settled}
@@ -107,13 +110,13 @@ export default function MeetingLive({ detail, live, notify, onchange }: MeetingL
           <Icon name="stop" size={15} />
           {tr('Termina', 'Stop')}
         </Button>
-      </div>
-      <p className="live-note">
+      </Cluster>
+      <Text variant="note">
         {tr(
           'Dopo «Termina» la trascrizione e la sintesi partono da sole.',
           'After “Stop” the transcript and the summary start by themselves.',
         )}
-      </p>
-    </div>
+      </Text>
+    </Column>
   );
 }

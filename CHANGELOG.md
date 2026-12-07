@@ -39,6 +39,14 @@ version the files hold is the release's notes on GitHub; the pull request into m
   link to your Google permissions while one is still to revoke.
 - A message attached to another opens with its sender, recipients and date as a list of facts, the same as the rest
   of the app, and its text can still be selected and copied.
+- Meetings: the summary reads as a page, each part (in brief, key points, decisions, actions) under its own heading;
+  the actions are a list of tasks, ticked from the box or from the whole row. When there is no summary yet, the page
+  says so with «Generate summary»; without an assistant, a note leads to Settings.
+- Meetings: the transcript shows every passage with its moment at the end of the line; a search result opens on its
+  passage, marked and brought into view.
+- Meetings: while recording, the time is the one large figure of the page and each source has its own level meter;
+  «Record now» says why it waits while another recording goes on, and deleting a meeting's audio is asked once, in
+  plain words.
 - Settings → General: the page has the look of the rest of the app: every choice is a row, its name at the start and
   its control at the end, and the Windows choices, which apply at once without «Save changes», are under their own
   heading.

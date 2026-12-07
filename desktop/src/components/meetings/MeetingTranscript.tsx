@@ -1,18 +1,15 @@
-// The Trascrizione tab: one line per segment, the time (`mm:ss`, `hh:mm:ss` past the hour) and the
-// text, read-only, and "Copia" (the text with the times). A meeting from before the versions has
-// its plain text, with no times. `highlight` is the segment a search result pointed at: it is
-// marked and scrolled into view once, when it appears, and not again when the page re-reads the
-// meeting (the reader may have scrolled away). Both top-level elements carry `meeting-transcript`,
-// the class its rules are scoped under.
-import { useEffect, useRef } from 'react';
+// The Trascrizione tab: Sigrid's Transcript, one passage per segment with the moment it starts, read-only, and
+// "Copia" (the text with the times). A meeting from before the versions has its plain text, with no times: it is one
+// block of text. `highlight` is the segment a search result pointed at: it is the transcript's current passage (the
+// selection's ground, `aria-current`), brought into view once when it appears; the Transcript does not move again
+// while the reader is inside it, nor when the page re-reads the meeting.
 import Icon from '../../ui/Icon';
-import { Text } from '../../ui/Layout';
+import { Column, Text } from '../../ui/Layout';
 import { Toolbar, ToolbarButton, ToolbarSpacer } from '../../ui/Toolbar';
+import { Transcript } from '../../ui/Transcript';
 import { tr } from '../../lib/i18n';
 import type { MeetingDetail } from '../../lib/meetings';
 import { transcriptRows } from '../../lib/meetings-view';
-import { tick } from '../../lib/tick';
-import './MeetingTranscript.css';
 
 export type MeetingTranscriptProps = {
   detail: MeetingDetail;
@@ -23,21 +20,12 @@ export type MeetingTranscriptProps = {
 export default function MeetingTranscript({ detail, highlight = null, oncopy }: MeetingTranscriptProps) {
   const rows = transcriptRows(detail);
   const timed = rows.some((row) => row.time);
-  const list = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const id = highlight;
-    if (!id) return;
-    void tick().then(() => {
-      const line = [...(list.current?.querySelectorAll<HTMLElement>('[data-segment-id]') ?? [])].find(
-        (node) => node.dataset.segmentId === id,
-      );
-      line?.scrollIntoView({ block: 'center' });
-    });
-  }, [highlight]);
+  const segments = rows.filter((row) => row.time).map((row) => ({ id: row.id, start: row.start, text: row.text }));
+  const hit = segments.find((segment) => segment.id === highlight);
 
   return (
-    <>
+    // As tall as the tab's body: the transcript scrolls by itself, the tools stay above it.
+    <Column fill gap="sm">
       <Toolbar aria-label={tr('Azioni sulla trascrizione', 'Transcript actions')}>
         {timed && <Text variant="note">{tr('Testo unico, con l’ora di ogni passaggio', 'One text, with the time of every passage')}</Text>}
         <ToolbarSpacer />
@@ -45,19 +33,20 @@ export default function MeetingTranscript({ detail, highlight = null, oncopy }: 
           {tr('Copia', 'Copy')}
         </ToolbarButton>
       </Toolbar>
-      <div className="lines selectable meeting-transcript" ref={list}>
-        {rows.map((row) => (
-          <div
-            key={row.id}
-            className={['seg', !row.time && 'plain', row.id === highlight && 'hit'].filter(Boolean).join(' ')}
-            data-segment-id={row.id}
-            aria-current={row.id === highlight ? 'true' : undefined}
-          >
-            {row.time && <time>{row.time}</time>}
-            <Text pre>{row.text}</Text>
-          </div>
-        ))}
-      </div>
-    </>
+      {timed ? (
+        <Transcript
+          label={tr('Trascrizione della riunione', 'Meeting transcript')}
+          segments={segments}
+          time={hit?.start}
+        />
+      ) : (
+        rows.map((row) => (
+          // Content, not interface: selectable and copied as text (Sigrid's data-selectable).
+          <Text key={row.id} as="p" pre data-selectable="">
+            {row.text}
+          </Text>
+        ))
+      )}
+    </Column>
   );
 }

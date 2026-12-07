@@ -7,7 +7,7 @@ import { useRef, useState } from 'react';
 import Button from '../../ui/Button';
 import Icon from '../../ui/Icon';
 import Note from '../../ui/Note';
-import Modal, { ModalFooter } from '../../ui/Modal';
+import ConfirmDialog from '../../ui/ConfirmDialog';
 import Tabs from '../../ui/Tabs';
 import { errorText } from '../../lib/api';
 import { tr } from '../../lib/i18n';
@@ -254,30 +254,21 @@ export default function MeetingDetailView({
         {body}
       </div>
 
-      {discarding && (
-        <Modal
-          size="sm"
-          className="meeting-discard-dialog"
-          aria-label={tr('Elimina audio', 'Delete audio')}
-          onClose={() => setDiscarding(false)}
-        >
-          <h2>{tr('Elimina audio', 'Delete audio')}</h2>
-          <p className="confirm-text">
-            {tr(
-              "L'audio di questa riunione verrà eliminato e non si potrà più trascrivere di nuovo.",
-              'The audio of this meeting will be deleted and it can no longer be transcribed again.',
-            )}
-          </p>
-          <ModalFooter>
-            <Button variant="secondary" onClick={() => setDiscarding(false)}>
-              {tr('Annulla', 'Cancel')}
-            </Button>
-            <Button variant="primary" aria-busy={ariaBusy} onClick={() => void discard()}>
-              {tr('Elimina audio', 'Delete audio')}
-            </Button>
-          </ModalFooter>
-        </Modal>
-      )}
+      <ConfirmDialog
+        open={discarding}
+        onOpenChange={(open) => {
+          if (!open) setDiscarding(false);
+        }}
+        title={tr('Eliminare l’audio di questa riunione?', 'Delete the audio of this meeting?')}
+        description={tr(
+          'L’audio verrà eliminato e la riunione non si potrà più trascrivere di nuovo. Non si può annullare.',
+          'The audio will be deleted and the meeting can no longer be transcribed again. This cannot be undone.',
+        )}
+        confirmLabel={tr('Elimina audio', 'Delete audio')}
+        cancelLabel={tr('Annulla', 'Cancel')}
+        busy={busy}
+        onConfirm={() => void discard()}
+      />
     </>
   );
 }

@@ -3,17 +3,20 @@
 // written (phase, bar, "Annulla"), it failed ("Riprova"), there is no assistant to write it (a
 // link to Settings), or it was never asked for ("Genera sintesi"). A meeting from before the
 // versions shows its own summary and key points. The page does the work; this draws and reports.
-// Every top-level element carries `meeting-summary`, the class its rules are scoped under.
+// Drawn with Sigrid's parts only: each part a Section, its words a Prose, the actions a list of tasks.
 import { useEffect, useRef, useState } from 'react';
 import Button from '../../ui/Button';
 import Checkbox from '../../ui/Checkbox';
+import Empty from '../../ui/Empty';
 import Icon from '../../ui/Icon';
+import { ItemList, ItemRow } from '../../ui/ItemList';
+import { Cluster, Column, Section } from '../../ui/Layout';
 import Note from '../../ui/Note';
+import Prose from '../../ui/Prose';
 import { backendText, tr } from '../../lib/i18n';
 import type { MeetingAction, MeetingDetail, MeetingJob } from '../../lib/meetings';
 import type { SummaryView } from '../../lib/meetings-view';
 import MeetingProgress from './MeetingProgress';
-import './MeetingSummary.css';
 
 export type MeetingSummaryProps = {
   detail: MeetingDetail;
@@ -88,99 +91,124 @@ export default function MeetingSummary({
 
   if (view.kind === 'text')
     return (
-      <>
-        <div className="toolbar meeting-summary">
+      // A page of reading: each part under its own heading, the words on Sigrid's reading scale.
+      <Column width="prose" gap="lg">
+        <Cluster justify="end">
           <Button variant="secondary" onClick={oncopy}>
             <Icon name="copy" size={15} />
             {tr('Copia', 'Copy')}
           </Button>
-        </div>
-        <div className="prose selectable meeting-summary">
-          {text.trim() && (
-            <section>
-              <h4>{tr('In breve', 'In brief')}</h4>
+        </Cluster>
+        {text.trim() && (
+          <Section level={3} icon={<Icon name="spark" size={16} />} title={tr('In breve', 'In brief')}>
+            <Prose>
               <p>{text}</p>
-            </section>
-          )}
-          {keyPoints.length > 0 && (
-            <section>
-              <h4>{tr('Punti chiave', 'Key points')}</h4>
+            </Prose>
+          </Section>
+        )}
+        {keyPoints.length > 0 && (
+          <Section level={3} icon={<Icon name="list" size={16} />} title={tr('Punti chiave', 'Key points')}>
+            <Prose>
               <ul>
                 {keyPoints.map((point, i) => (
                   <li key={i}>{point}</li>
                 ))}
               </ul>
-            </section>
-          )}
-          {decisions.length > 0 && (
-            <section>
-              <h4>{tr('Decisioni', 'Decisions')}</h4>
+            </Prose>
+          </Section>
+        )}
+        {decisions.length > 0 && (
+          <Section level={3} icon={<Icon name="pin" size={16} />} title={tr('Decisioni', 'Decisions')}>
+            <Prose>
               <ul>
                 {decisions.map((decision, i) => (
                   <li key={i}>{decision}</li>
                 ))}
               </ul>
-            </section>
-          )}
-          {actions.length > 0 ? (
-            <section>
-              <h4>{tr('Azioni', 'Actions')}</h4>
-              <div className="actions">
-                {actions.map((action) => (
-                  <div className="act-row" key={action.id}>
-                    <Checkbox checked={shown[action.id] ?? action.done} onChange={(done) => choose(action, done)}>
-                      <span className={action.done ? 'act-text done' : 'act-text'}>{action.text}</span>
-                    </Checkbox>
-                    {who(action) && <span className="who">{who(action)}</span>}
-                  </div>
-                ))}
-              </div>
-            </section>
-          ) : oldActions.length > 0 ? (
-            <section>
-              <h4>{tr('Azioni', 'Actions')}</h4>
+            </Prose>
+          </Section>
+        )}
+        {actions.length > 0 ? (
+          <Section level={3} icon={<Icon name="task" size={16} />} title={tr('Azioni', 'Actions')}>
+            {/* A task list: the box ticks it, and so does a press on the row. */}
+            <ItemList flush aria-label={tr('Azioni', 'Actions')}>
+              {actions.map((action) => {
+                const done = shown[action.id] ?? action.done;
+                return (
+                  <ItemRow
+                    key={action.id}
+                    wrapTitle
+                    title={action.text}
+                    description={who(action) || undefined}
+                    done={done}
+                    onClick={() => choose(action, !done)}
+                    control={
+                      <Checkbox
+                        checked={done}
+                        aria-label={tr(`Fatta: ${action.text}`, `Done: ${action.text}`)}
+                        onChange={(next) => choose(action, next)}
+                      />
+                    }
+                  />
+                );
+              })}
+            </ItemList>
+          </Section>
+        ) : oldActions.length > 0 ? (
+          <Section level={3} icon={<Icon name="task" size={16} />} title={tr('Azioni', 'Actions')}>
+            <Prose>
               <ul>
                 {oldActions.map((item, i) => (
                   <li key={i}>{item}</li>
                 ))}
               </ul>
-            </section>
-          ) : null}
-        </div>
-      </>
+            </Prose>
+          </Section>
+        ) : null}
+      </Column>
     );
   if (view.kind === 'pending')
     return <MeetingProgress job={view.job} compact busy={busy} oncancel={() => oncancel(view.job)} />;
   if (view.kind === 'failed')
     return (
-      <div className="problem meeting-summary">
-        <Note tone="error" title={failure} />
-        <Button variant="secondary" aria-busy={ariaBusy} onClick={() => onretry(view.jobId)}>
-          <Icon name="refresh" size={15} />
-          {tr('Riprova', 'Try again')}
-        </Button>
-      </div>
+      <Column width="prose">
+        <Note
+          tone="error"
+          title={failure}
+          actions={
+            <Button variant="secondary" aria-busy={ariaBusy} onClick={() => onretry(view.jobId)}>
+              <Icon name="refresh" size={15} />
+              {tr('Riprova', 'Try again')}
+            </Button>
+          }
+        />
+      </Column>
     );
   if (view.kind === 'ai_missing')
     return (
-      <div className="notice info meeting-summary">
-        <Icon name="info" size={16} />
-        <span>
-          {tr('Configura un assistente in ', 'Set up an assistant in ')}
-          <button type="button" className="link" onClick={() => onsettings('Assistant')}>
-            {tr('Impostazioni', 'Settings')}
-          </button>
-          {tr(' per avere la sintesi', ' to get the summary')}
-        </span>
-      </div>
+      <Column width="prose">
+        <Note
+          tone="info"
+          title={tr('Configura un assistente per avere la sintesi.', 'Set up an assistant to get the summary.')}
+          actions={
+            <Button variant="secondary" onClick={() => onsettings('Assistant')}>
+              <Icon name="settings" size={15} />
+              {tr('Apri Impostazioni', 'Open Settings')}
+            </Button>
+          }
+        />
+      </Column>
     );
   return (
-    <div className="problem meeting-summary">
-      <p className="muted">{tr('Questa riunione non ha ancora una sintesi.', 'This meeting has no summary yet.')}</p>
-      <Button variant="primary" aria-busy={ariaBusy} onClick={ongenerate}>
-        <Icon name="spark" size={15} />
-        {tr('Genera sintesi', 'Generate summary')}
-      </Button>
-    </div>
+    <Empty
+      icon={<Icon name="spark" size={16} />}
+      title={tr('Questa riunione non ha ancora una sintesi.', 'This meeting has no summary yet.')}
+      action={
+        <Button variant="primary" aria-busy={ariaBusy} onClick={ongenerate}>
+          <Icon name="spark" size={15} />
+          {tr('Genera sintesi', 'Generate summary')}
+        </Button>
+      }
+    />
   );
 }

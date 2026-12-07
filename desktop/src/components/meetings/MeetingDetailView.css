@@ -22,11 +22,3 @@
     overflow-y: auto;
   }
 }
-/* The "Elimina audio" dialog is drawn in a portal: scoped by the dialog's own class. */
-.meeting-discard-dialog {
-  & .confirm-text {
-    margin: 0 0 16px;
-    line-height: 1.5;
-    color: var(--color-ink-soft);
-  }
-}

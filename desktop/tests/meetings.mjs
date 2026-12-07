@@ -618,17 +618,17 @@ try {
     await expect(panel).toContainText(SUMMARY);
     await expect(panel.getByRole('heading', { name: 'Punti chiave' })).toBeVisible();
     await expect(panel).toContainText('Prototipo previsto per venerdì.');
-    await expect(panel.getByRole('checkbox', { name: ACTION })).not.toBeChecked();
+    await expect(panel.getByRole('checkbox', { name: `Fatta: ${ACTION}` })).not.toBeChecked();
     await expect(panel).toContainText('Maria');
     await expect(pane).toContainText("L'audio è stato eliminato dopo la trascrizione.");
     await expect(pane.getByRole('slider')).toHaveCount(0);
     await expect(pane.getByRole('tab', { name: /Appunti|Notes/ })).toHaveCount(0);
 
-    // The transcript: one line per segment, with its time, read-only.
+    // The transcript: one passage per segment, with its time, read-only.
     await tabOf('Trascrizione').click();
     await expect(tabOf('Trascrizione')).toHaveAttribute('aria-selected', 'true');
-    const line = pane.locator('[data-segment-id="segment-1"]');
-    await expect(line.locator('time')).toHaveText('00:00');
+    const line = pane.locator('[data-segment="segment-1"]');
+    await expect(line).toContainText('0:00');
     await expect(line).toContainText(SPOKEN);
     await expect(line).not.toHaveAttribute('aria-current', 'true');
     await expect(pane.getByRole('textbox')).toHaveCount(0);
@@ -644,7 +644,7 @@ try {
     await expect(pane).toContainText('Designs are about 80% complete');
     await expect(pane.locator('.detail-meta')).toContainText('29 min');
     await tabOf('Trascrizione').click();
-    await expect(pane.locator('time')).toHaveCount(0);
+    await expect(pane.getByRole('region', { name: 'Trascrizione della riunione' })).toHaveCount(0);
     await expect(pane).toContainText("Alex: Let's go through the launch plan.");
     await expect(pane).not.toContainText(CAPTION);
   });
@@ -657,7 +657,7 @@ try {
     await openMeetings();
     await openRow('Allineamento');
     const pane = detailPane();
-    const action = pane.getByRole('checkbox', { name: ACTION });
+    const action = pane.getByRole('checkbox', { name: `Fatta: ${ACTION}` });
 
     // Ticking an action saves it against the current revision.
     const before = await readMeeting(id);
@@ -727,12 +727,12 @@ try {
     const pane = detailPane();
     await expect(tabOf('Trascrizione')).toHaveAttribute('aria-selected', 'true');
     // The line is marked, and the transcript was scrolled to it (40 lines do not fit).
-    const line = pane.locator('[data-segment-id="segment-31"]');
+    const line = pane.locator('[data-segment="segment-31"]');
     await expect(line).toHaveAttribute('aria-current', 'true');
     await expect(line.locator('time')).toHaveText('10:00');
     await expect(line).toBeInViewport();
-    await expect(pane.locator('[data-segment-id="segment-1"]')).not.toBeInViewport();
-    await expect(pane.locator('[data-segment-id][aria-current="true"]')).toHaveCount(1);
+    await expect(pane.locator('[data-segment="segment-1"]')).not.toBeInViewport();
+    await expect(pane.locator('[data-segment][aria-current="true"]')).toHaveCount(1);
 
     // A result in the summary opens the summary, with nothing marked; the transcript opened by hand
     // afterwards starts from the top.
@@ -743,8 +743,8 @@ try {
     await expect(tabOf('Sintesi')).toHaveAttribute('aria-selected', 'true');
     await expect(pane.getByRole('tabpanel')).toContainText(SUMMARY);
     await tabOf('Trascrizione').click();
-    await expect(pane.locator('[data-segment-id][aria-current="true"]')).toHaveCount(0);
-    await expect(pane.locator('[data-segment-id="segment-1"]')).toBeInViewport();
+    await expect(pane.locator('[data-segment][aria-current="true"]')).toHaveCount(0);
+    await expect(pane.locator('[data-segment="segment-1"]')).toBeInViewport();
   });
 
   await step('rename_and_delete_ask_before_acting', async () => {
@@ -820,19 +820,17 @@ try {
     await openMeetings();
     await openRow('Allineamento prodotto');
     const pane = detailPane();
-    const live = pane.locator('.live');
+    const live = pane.getByRole('region', { name: 'Registrazione', exact: true });
     await expect(live).toContainText('In registrazione');
-    // Levels come from the capture the indicator already polls (the sample says 0.16 and 0.28).
-    await expect(live.getByRole('meter', { name: 'Microfono' })).toHaveAttribute('aria-valuenow', '0.16');
-    await expect(live.getByRole('meter', { name: 'Audio del computer' })).toHaveAttribute(
-      'aria-valuenow',
-      '0.28',
-    );
+    // Levels come from the capture the indicator already polls (the sample says 0.16 and 0.28: their roots, in
+    // Sigrid's eight steps, read 43 and 57 out of 100).
+    await expect(live.getByRole('meter', { name: 'Microfono' })).toHaveAttribute('aria-valuenow', '43');
+    await expect(live.getByRole('meter', { name: 'Audio del computer' })).toHaveAttribute('aria-valuenow', '57');
     // Nothing else is offered: no tabs, no menu.
     await expect(pane.getByRole('tablist')).toHaveCount(0);
     await expect(pane.getByRole('button')).toHaveText(['Pausa', 'Termina']);
     await page.clock.setFixedTime(at(65));
-    await expect(live.locator('.live-clock')).toHaveText('01:05');
+    await expect(live.getByRole('region', { name: 'Tempo trascorso' })).toContainText('01:05');
 
     await live.getByRole('button', { name: 'Pausa', exact: true }).click();
     await expect(live).toContainText('In pausa');
@@ -1058,8 +1056,8 @@ try {
     const panel = pane.getByRole('tabpanel');
 
     // No assistant: the summary says what to set up, with a link to Settings.
-    await expect(panel).toContainText('Configura un assistente in Impostazioni per avere la sintesi');
-    await expect(panel.getByRole('button', { name: 'Impostazioni', exact: true })).toBeVisible();
+    await expect(panel).toContainText('Configura un assistente per avere la sintesi.');
+    await expect(panel.getByRole('button', { name: 'Apri Impostazioni', exact: true })).toBeVisible();
     await tabOf('Trascrizione').click();
     await expect(pane).toContainText(SPOKEN);
     await tabOf('Sintesi').click();
@@ -1128,7 +1126,7 @@ try {
 
     // Deleting it asks first.
     await note.getByRole('button', { name: 'Elimina audio', exact: true }).click();
-    const confirm = page.getByRole('dialog', { name: 'Elimina audio' });
+    const confirm = page.getByRole('dialog', { name: 'Eliminare l’audio di questa riunione?' });
     await expect(confirm).toContainText("L'audio di questa riunione verrà eliminato");
     await confirm.getByRole('button', { name: 'Annulla', exact: true }).click();
     await expect(confirm).toHaveCount(0);
@@ -1171,7 +1169,7 @@ try {
     await openRow('Muta');
     await expect(state).toContainText(WHY);
     await state.getByRole('button', { name: 'Elimina audio', exact: true }).click();
-    const confirm = page.getByRole('dialog', { name: 'Elimina audio' });
+    const confirm = page.getByRole('dialog', { name: 'Eliminare l’audio di questa riunione?' });
     await confirm.getByRole('button', { name: 'Elimina audio', exact: true }).click();
     await expect(confirm).toHaveCount(0);
     assert.equal((await readMeeting(second.id)).audio_removed, true);
@@ -1208,7 +1206,7 @@ try {
 
     // An action ticked with the keyboard: the box shows it at once and keeps the focus all along. A
     // second press while the answer is on its way is kept and saved after it: the last one wins.
-    const action = pane.getByRole('checkbox', { name: ACTION });
+    const action = pane.getByRole('checkbox', { name: `Fatta: ${ACTION}` });
     const revision = (await readMeeting(id)).revision;
     await action.focus();
     await page.keyboard.press('Space');
@@ -1238,7 +1236,7 @@ try {
     await record('Dal vivo', { stop: false });
     await reopenMeetings();
     await openRow('Dal vivo');
-    const live = pane.locator('.live');
+    const live = pane.getByRole('region', { name: 'Registrazione', exact: true });
     const pause = live.getByRole('button', { name: 'Pausa', exact: true });
     await pause.evaluate((node) => (node.dataset.probe = 'pause'));
     const same = page.locator('[data-probe="pause"]');
@@ -1264,7 +1262,7 @@ try {
     const pane = detailPane();
     assert.deepEqual(await titlesIn('live'), ['Allineamento prodotto']);
     await previewApi('meeting_preview_delay', { ms: 600 });
-    await pane.locator('.live').getByRole('button', { name: 'Termina', exact: true }).click();
+    await pane.getByRole('region', { name: 'Registrazione', exact: true }).getByRole('button', { name: 'Termina', exact: true }).click();
     await rowOf('Weekly sync').locator('.item-main').click();
     await expect(pane.getByRole('heading', { name: 'Weekly sync', level: 2 })).toBeVisible();
     await expect(group('live')).toHaveCount(0);
@@ -1342,14 +1340,14 @@ try {
     // Open it: the live panel. It is stopped elsewhere (a "Termina" the page did not see): the panel
     // turns into the progress of the transcription by itself, and "Registra ora" comes back.
     await rowOf('Avviata altrove').locator('.item-main').click();
-    await expect(detailPane().locator('.live')).toBeVisible();
+    await expect(detailPane().getByRole('region', { name: 'Registrazione', exact: true })).toBeVisible();
     const beforeStop = await callMark();
     await page.clock.setFixedTime(at(90));
     await previewApi('meeting_stop');
     await expect(
       detailPane().getByRole('heading', { name: 'Sto trascrivendo la riunione' }),
     ).toBeVisible();
-    await expect(detailPane().locator('.live')).toHaveCount(0);
+    await expect(detailPane().getByRole('region', { name: 'Registrazione', exact: true })).toHaveCount(0);
     await expect(group('live')).toHaveCount(0);
     assert.deepEqual(await titlesIn('processing'), ['Avviata altrove']);
     await expect(recordNow()).toBeEnabled();
@@ -1446,10 +1444,10 @@ try {
     await expect(pane).toHaveAttribute('data-segment', 'segment-31');
     await expect(tabOf('Trascrizione')).toHaveAttribute('aria-selected', 'true');
     // The line is marked and was scrolled to (forty lines do not fit).
-    const line = pane.locator('[data-segment-id="segment-31"]');
+    const line = pane.locator('[data-segment="segment-31"]');
     await expect(line).toHaveAttribute('aria-current', 'true');
     await expect(line).toBeInViewport();
-    await expect(pane.locator('[data-segment-id="segment-1"]')).not.toBeInViewport();
+    await expect(pane.locator('[data-segment="segment-1"]')).not.toBeInViewport();
     // The first page did not reach this meeting, and it is selected anyway, with its row.
     await expect(rowOf('Pianificazione trimestre').locator('.item-main')).toHaveAttribute(
       'aria-current',
@@ -1462,8 +1460,8 @@ try {
     await requestOpen(source(5));
     await expect(pane.getByRole('heading', { name: 'Pianificazione trimestre', level: 2 })).toBeVisible();
     await expect(pane).toHaveAttribute('data-segment', 'segment-5');
-    await expect(pane.locator('[data-segment-id="segment-5"]')).toHaveAttribute('aria-current', 'true');
-    await expect(pane.locator('[data-segment-id][aria-current="true"]')).toHaveCount(1);
+    await expect(pane.locator('[data-segment="segment-5"]')).toHaveAttribute('aria-current', 'true');
+    await expect(pane.locator('[data-segment][aria-current="true"]')).toHaveCount(1);
 
     // With a search on screen the request clears it, so the list and the open row can be seen.
     await searchBox().fill('argomento');
@@ -1491,7 +1489,7 @@ try {
     const pane = detailPane();
     await expect(pane).toHaveAttribute('data-key', `m:${live.meeting.id}`);
     await expect(pane).toHaveAttribute('data-tab', 'summary');
-    await expect(pane.locator('.live')).toBeVisible();
+    await expect(pane.getByRole('region', { name: 'Registrazione', exact: true })).toBeVisible();
     await expect(rowOf('Allineamento prodotto').locator('.item-main')).toHaveAttribute(
       'aria-current',
       'true',
@@ -1683,8 +1681,7 @@ try {
     await expect.poll(async () => (await busNow()).state).toBe('recording');
     await openMeetings();
     const why = 'Una registrazione è già in corso';
-    await expect(recordNow()).toBeDisabled();
-    await expect(page.getByText(why, { exact: true })).toBeVisible();
+    await expect(recordNow()).toHaveAttribute('aria-disabled', 'true');
     await expect(recordNow()).toHaveAccessibleDescription(why);
     // Pressed, it opens nothing (`force`: Playwright does not press what says it is disabled).
     await recordNow().click({ force: true });
@@ -1693,8 +1690,7 @@ try {
     await page.keyboard.press('Enter');
     await expect(page.getByRole('dialog', { name: 'Registra ora' })).toHaveCount(0);
     await previewApi('meeting_stop');
-    await expect(recordNow()).toBeEnabled();
-    await expect(page.getByText(why, { exact: true })).toHaveCount(0);
+    await expect(recordNow()).not.toHaveAttribute('aria-disabled', 'true');
     await expect(recordNow()).not.toHaveAccessibleDescription(why);
   });
 
@@ -1769,7 +1765,7 @@ try {
     await openMeetings();
     await openRow('Allineamento prodotto');
     const pane = detailPane();
-    await expect(pane.locator('.live')).toBeVisible();
+    await expect(pane.getByRole('region', { name: 'Registrazione', exact: true })).toBeVisible();
     // The engine is blocked for the stop (so the stop queues nothing, as in the gap), and the
     // transcription is queued 1.5 s after the page has heard the stop: a click on "Trascrivi" in
     // another window, or the service catching up. Here it is the second.

@@ -27,6 +27,8 @@ export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   shortcut?: string;
   loading?: boolean;
   loadingText?: ReactNode;
+  /** Why it cannot be pressed now (Sigrid's `disabledReason`): with `disabled`, it stays in the Tab order and says it. */
+  disabledReason?: string;
   inline?: boolean;
   ref?: Ref<HTMLButtonElement>;
 };

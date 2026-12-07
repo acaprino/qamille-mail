@@ -193,7 +193,7 @@ export default function Sidebar({
         <SidebarGroup>
           {/* A count on the history means an error or a failed action the user has not seen yet. */}
           <NavItem
-            className="activity-toggle"
+            data-activity="toggle"
             active={!historyInSidebar && view === 'Activity'}
             icon={icon('history')}
             onClick={openHistory}

@@ -210,7 +210,7 @@ try {
   await state('calendar-event', {}, async (page) => {
     await nav(page, 'Calendar');
     await page.getByRole('button', { name: 'New event', exact: true }).click();
-    await page.locator('.event-sheet').waitFor();
+    await page.locator('[data-sheet="event"]').waitFor();
   });
   await state('calendar-narrow', narrow, async (page) => nav(page, 'Calendar'));
   // Contacts

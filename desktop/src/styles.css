@@ -468,10 +468,24 @@
   color: var(--color-ink);
   max-width: 760px;
 }
+/* An HTML message spans the pane like the boxes above it; its frame is the message's own page. */
+.message-body.html-body {
+  display: grid;
+  gap: var(--pad-sm);
+  white-space: normal;
+  max-width: none;
+
+  & iframe {
+    display: block;
+    width: 100%;
+    border: 0;
+    border-radius: var(--radius-lg);
+    background: var(--color-raised);
+  }
+}
 /* The heading is as wide as the page's content, so its button ends on the content's edge and not across an
    empty strip at the window's far side. */
 .activity-page,
-.calendar-page,
 .drafts-page,
 .settings-page {
   width: 100%;

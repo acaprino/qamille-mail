@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { calendarWords as dateWords } from '../lib/calendar-words';
-import SidePanel from '../ui/SidePanel';
+import ConfirmDialog from '../ui/ConfirmDialog';
+import SidePanel, { SheetBar, SheetBody, SheetFooter, SheetHeader } from '../ui/SidePanel';
 import Button from '../ui/Button';
 import { FieldGroup, FieldRow, FormField } from '../ui/Field';
 import { Cluster, Column, Heading, Text } from '../ui/Layout';
@@ -45,7 +46,6 @@ import { useReactive } from '../lib/store';
 import { tick } from '../lib/tick';
 import { useDirtyCloseGuard } from '../lib/use-dirty-close-guard';
 import { useViewSidebar, type SidebarEntry, type SidebarSection } from '../lib/view-sidebar';
-import './Calendar.css';
 import { Input, Textarea } from '../ui/Input';
 
 export type CalendarProps = {
@@ -171,6 +171,7 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
     };
   });
   const [loads] = useState(() => new LoadGate());
+  const formId = useId();
   const creationKey = useRef('');
   const editGeneration = useRef(0);
   const titleInput = useRef<HTMLInputElement>(null);
@@ -858,7 +859,7 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
   const selected = s.selected;
 
   return (
-    <section className="calendar-page" aria-labelledby="calendar-page-title">
+    <Column as="section" fill aria-labelledby="calendar-page-title">
       <h1 id="calendar-page-title" className="sr-only">
         {folderLabel('Calendar')}
       </h1>
@@ -910,27 +911,33 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
           // that event, not to the first one.
           key={s.selected ? eventKey(s.selected) : 'new'}
           narrow
-          className="event-sheet"
+          data-sheet="event"
           aria-labelledby="event-editor-title"
           onOpen={() => titleInput.current?.focus()}
           onClose={closeEditor}
           onScrim={scrimClick}
         >
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void save();
-            }}
-          >
-            <header className="side-panel-bar">
+          <SheetHeader>
+            <SheetBar
+              end={
+                <Button type="button" variant="icon" aria-label={tr('Chiudi', 'Close')} tip={tr('Chiudi', 'Close')} onClick={closeEditor}>
+                  <Icon name="close" size={16} />
+                </Button>
+              }
+            >
               <Heading level={2} size="card" id="event-editor-title">
                 {selected ? tr('Modifica evento', 'Edit event') : tr('Nuovo evento', 'New event')}
               </Heading>
-              <Button type="button" variant="icon" className="panel-close" aria-label={tr('Chiudi', 'Close')} tip={tr('Chiudi', 'Close')} onClick={closeEditor}>
-                <Icon name="close" size={18} />
-              </Button>
-            </header>
-            <div className="side-panel-body sheet-body">
+            </SheetBar>
+          </SheetHeader>
+          <SheetBody>
+            <form
+              id={formId}
+              onSubmit={(e) => {
+                e.preventDefault();
+                void save();
+              }}
+            >
               <fieldset disabled={readOnly}>
               <Column gap="lg">
                 <FormField label={tr('Titolo', 'Title')} required>
@@ -1016,7 +1023,7 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
                     {timeError ? (
                       <Note tone="error" title={tr('La fine deve essere dopo l’inizio', 'End must be after start')} />
                     ) : (
-                      <span className="muted">{durationLabel}</span>
+                      <Text variant="muted">{durationLabel}</Text>
                     )}
                   </Cluster>
 
@@ -1067,7 +1074,6 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
                       <Button
                         type="button"
                         variant="secondary"
-                        className="join"
                         onClick={() => call('open_link', { url: selected.meeting_link }).catch((e) => say(errorText(e), true))}
                       >
                         <Icon name="link" size={14} />
@@ -1077,8 +1083,7 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
                           <Button
                             type="button"
                             variant="secondary"
-                            className="join"
-                            onClick={() =>
+                                onClick={() =>
                               call('event_join_record', {
                                 url: selected.meeting_link,
                                 key: `event:${selected.calendar ? calendarKey(selected.calendar) : ''}:${selected.id}:${selected.start}:${crypto.randomUUID()}`,
@@ -1122,55 +1127,50 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
                 </FieldGroup>
               </Column>
               </fieldset>
-            </div>
-            <footer className="sheet-foot">
-              {s.sheetError && (
-                <Note tone="error" title={s.sheetError} />
-              )}
-              {isRecurring && !readOnly && (
-                <div className="scope">
-                  <span aria-hidden="true">{tr('Applica a', 'Apply to')}</span>
-                  <Select
-                    value={s.scope}
-                    onChange={(value) => (s.scope = value)}
-                    items={scopeItems}
-                    aria-label={tr('Applica a', 'Apply to')}
-                  />
-                </div>
-              )}
-              <div className="foot-row">
-                {selected &&
-                  !readOnly &&
-                  (s.confirmingDelete ? (
-                    <>
-                      <span className="confirm-text">{tr('Eliminare?', 'Delete?')}</span>
-                      <Button type="button" variant="primary" className="danger" disabled={s.busy} onClick={() => void remove()}>
-                        {tr('Elimina', 'Delete')}
-                      </Button>
-                      <Button type="button" variant="text" onClick={() => (s.confirmingDelete = false)}>
-                        {tr('No', 'No')}
-                      </Button>
-                    </>
-                  ) : (
-                    <Button type="button" variant="text" className="danger" disabled={s.busy} onClick={() => (s.confirmingDelete = true)}>
-                      <Icon name="trash" size={15} />
-                      {tr('Elimina', 'Delete')}
-                    </Button>
-                  ))}
-                <span className="spacer"></span>
+            </form>
+          </SheetBody>
+          <SheetFooter>
+            {s.sheetError && <Note tone="error" title={s.sheetError} />}
+            {isRecurring && !readOnly && (
+              <FieldRow label={tr('Applica a', 'Apply to')}>
+                <Select value={s.scope} onChange={(value) => (s.scope = value)} items={scopeItems} aria-label={tr('Applica a', 'Apply to')} />
+              </FieldRow>
+            )}
+            <Cluster justify="between">
+              <Cluster>
+                {selected && !readOnly && (
+                  <Button type="button" variant="text" className="danger" disabled={s.busy} onClick={() => (s.confirmingDelete = true)}>
+                    <Icon name="trash" size={14} />
+                    {tr('Elimina', 'Delete')}
+                  </Button>
+                )}
+              </Cluster>
+              <Cluster>
                 <Button type="button" variant="secondary" onClick={closeEditor}>
                   {readOnly ? tr('Chiudi', 'Close') : tr('Annulla', 'Cancel')}
                 </Button>
                 {!readOnly && (
-                  <Button type="submit" variant="primary" disabled={s.busy || timeError}>
+                  <Button type="submit" form={formId} variant="primary" disabled={s.busy || timeError}>
                     {s.busy ? tr('Salvataggio…', 'Saving…') : tr('Salva', 'Save')}
                   </Button>
                 )}
-              </div>
-            </footer>
-          </form>
+              </Cluster>
+            </Cluster>
+          </SheetFooter>
         </SidePanel>
       )}
-    </section>
+      <ConfirmDialog
+        open={Boolean(selected) && s.confirmingDelete}
+        onOpenChange={(open) => {
+          if (!open) s.confirmingDelete = false;
+        }}
+        title={tr(`Eliminare «${selected?.title || tr('Evento', 'Event')}»?`, `Delete “${selected?.title || 'Event'}”?`)}
+        description={tr('L’evento viene tolto dal calendario. Non si può annullare.', 'The event is removed from the calendar. This cannot be undone.')}
+        confirmLabel={tr('Elimina', 'Delete')}
+        cancelLabel={tr('Annulla', 'Cancel')}
+        busy={s.busy}
+        onConfirm={() => void remove()}
+      />
+    </Column>
   );
 }

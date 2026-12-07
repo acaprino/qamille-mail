@@ -7,6 +7,9 @@
 // close button, so Sigrid's is off. The sheet opens at the edge of the window (it no longer fills the pane it sits in).
 import { useCallback, useRef, type CSSProperties, type HTMLAttributes, type Ref } from 'react';
 import { Sheet, SheetContent } from '@acaprino/sigrid/primitives';
+
+// The parts of the panel: its head with a bar (the title, the close button at its end), the body that scrolls, the foot.
+export { SheetBar, SheetBody, SheetFooter, SheetHeader } from '@acaprino/sigrid/primitives';
 import { useReturnFocus } from '../lib/focus-return';
 
 export type SidePanelProps = HTMLAttributes<HTMLDivElement> & {

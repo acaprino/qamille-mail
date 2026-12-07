@@ -4,7 +4,8 @@ import { messageDocument } from '../lib/message-html';
 import { externalAddress, fragmentOf, installBrowserGuards, linkHref } from '../lib/browser-guards';
 import { openExternal } from '../lib/external-link';
 import { isMailto, parseMailto, requestCompose } from '../lib/mailto';
-import './MessageHtml.css';
+import Button from '../ui/Button';
+import Note from '../ui/Note';
 
 // The keys that read and select stay in the frame, where they scroll the message and move the selection.
 const READING_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End', ' ', 'Tab']);
@@ -112,12 +113,14 @@ export default function MessageHtml({ html, notify, dark }: MessageHtmlProps) {
   return (
     <div className="message-body html-body">
       {prepared.remote && !showRemote && (
-        <div className="remote-bar" role="status">
-          <span>{tr('Immagini remote bloccate per proteggere la privacy.', 'Remote images blocked to protect your privacy.')}</span>
-          <button type="button" onClick={() => setRemoteFor(html)}>
-            {tr('Mostra immagini', 'Show images')}
-          </button>
-        </div>
+        <Note
+          title={tr('Immagini remote bloccate per proteggere la privacy.', 'Remote images blocked to protect your privacy.')}
+          actions={
+            <Button variant="secondary" onClick={() => setRemoteFor(html)}>
+              {tr('Mostra immagini', 'Show images')}
+            </Button>
+          }
+        />
       )}
       <iframe
         ref={frame}

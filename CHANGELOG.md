@@ -53,6 +53,17 @@ version the files hold is the release's notes on GitHub; the pull request into m
   recording there. «Delete audio» stays beside it.
 - Assistant: the conversation and the messages and attachments its answers point at are tabs of a dock: they can be
   split side by side, moved, floated and closed, the conversation always stays.
+- Meetings: the list has the look of the app's other lists: the time at the end of each row, a tag for what is to do,
+  the progress of a transcription under its row. Renaming a meeting is a window with its field, deleting it asks first
+  in the app's own question. The page of a meeting keeps its name, its audio and its tabs in sight while the summary or
+  the transcript scrolls.
+- The recording going on, and an update ready to install, are said in a line under the title bar on every page (no
+  longer in a card floating over the window), with «Open Meeting» and «Restart and update» in it.
+- The activity of the sidebar has the look of its other rows: the work going on is a row with its account and how far
+  it is; its panel lists what is going on and the recent activity, each with its icon, a failure in red.
+- Calendar: the event's panel has the app's bar, body and foot; deleting an event asks first in the app's own question.
+- An HTML message with remote images blocked says so in a note with «Show images».
+- The window's page is opaque, as the window is: the ground no longer turns paler on a window with no glass behind it.
 - Settings → General: the page has the look of the rest of the app: every choice is a row, its name at the start and
   its control at the end, and the Windows choices, which apply at once without «Save changes», are under their own
   heading.

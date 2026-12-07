@@ -226,6 +226,7 @@ export default function MeetingList({
       aria-label={tr('Elenco riunioni', 'Meetings list')}
       data-list-ready={status === 'ready' ? '' : undefined}
     >
+      <h1 className="sr-only">{tr('Riunioni', 'Meetings')}</h1>
       <Panel
         title={tr('Riunioni', 'Meetings')}
         actions={actions}

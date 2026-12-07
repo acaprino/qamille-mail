@@ -29,7 +29,7 @@ import HistoryUnreadDialog from './components/HistoryUnreadDialog';
 import Onboarding from './components/Onboarding';
 import LegacyLocalNotice from './components/LegacyLocalNotice';
 import VaultNotice from './components/VaultNotice';
-import UpdateNotice from './components/UpdateNotice';
+import UpdateNotice, { useUpdateReady } from './components/UpdateNotice';
 import type { AppEdition } from './components/ComputeSettings';
 import Settings, { type SettingsHandle } from './components/Settings';
 import UnsavedDialog from './components/UnsavedDialog';
@@ -1836,6 +1836,8 @@ export default function App() {
   const viewBar = workspace && <Toolbar aria-label={viewLabel}>{places}</Toolbar>;
   // The recording going on, on every page: the frame's status strip, there only while there is one.
   const recording = useRecordingCapture(Boolean(workspace), notify);
+  // An update ready to install, said in the same strip until the person restarts.
+  const update = useUpdateReady();
 
   return (
     <>
@@ -1872,7 +1874,14 @@ export default function App() {
           <AppShell
             frame="sheet"
             desktop={desktop}
-            status={recording ? <MeetingRecordingIndicator capture={recording} onopen={() => navigate('Meetings')} /> : undefined}
+            status={
+              recording || update ? (
+                <Cluster gap="xl" wrap={false}>
+                  {recording && <MeetingRecordingIndicator capture={recording} onopen={() => navigate('Meetings')} />}
+                  {update && <UpdateNotice update={update} onerror={(message) => notify(message, true)} />}
+                </Cluster>
+              ) : undefined
+            }
             contentLabel={folderLabel(view)}
             titleBar={
               <TitleBar
@@ -2284,7 +2293,6 @@ export default function App() {
       {workspace && s.printPreview && (
         <PrintPreview emails={s.printPreview.emails} title={s.printPreview.title} close={() => (s.printPreview = null)} />
       )}
-      <UpdateNotice onerror={(message) => notify(message, true)} />
       <Toaster label={tr('Notifiche', 'Notifications')} closeLabel={tr('Chiudi la notifica', 'Dismiss notification')} />
     </>
   );

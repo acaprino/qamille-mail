@@ -153,7 +153,7 @@ try {
       assert.equal(await ticks(), 1, 'One tick while the countdown is on screen');
       // The window closes: the action is only being confirmed, counted by the single activity
       // indicator (ADR-0007 decision 7) — the stack no longer has a "Saving…" line.
-      const activity = page.locator('.activity-indicator');
+      const activity = page.locator('[data-activity="card"]');
       await expect(activity.getByText('Confirming 1 action…')).toBeVisible({ timeout: 8000 });
       assert.equal(
         await page.locator('.undo-confirming').count(),

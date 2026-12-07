@@ -31,9 +31,13 @@ export const COMPATTO_TONE: ThemeTone = { intensity: 'theme', light: 'theme' };
  */
 export const QAMILLE_DENSITY: DensityOverride = { id: 'compatto', label: 'Compatto' };
 
-/** The suite's Sigrid settings, as used by the Imago shell. */
+/**
+ * The suite's Sigrid settings, as used by the Imago shell. `material: 'solid'`: Qamille's window is opaque (no acrylic
+ * behind the page), so the engine's default glass ground would show nothing but a paler page.
+ */
 export const COMPATTO_SHELL = {
   shape: 'soft',
+  material: 'solid',
   radii: { sm: 4, md: 6, lg: 10, xl: 10, chip: 4 },
   keys: 'boxed',
   controls: 'strong',

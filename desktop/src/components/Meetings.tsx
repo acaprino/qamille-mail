@@ -32,6 +32,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { call, errorText } from '../lib/api';
 import { tr } from '../lib/i18n';
 import ContentSplit from '../ui/ContentSplit';
+import { Column } from '../ui/Layout';
 import { Toolbar, ToolbarButton } from '../ui/Toolbar';
 import {
   lastCapture,
@@ -66,7 +67,6 @@ import type { CalendarEvent, Settings } from '../lib/types';
 import MeetingList from './meetings/MeetingList';
 import MeetingPane, { type MeetingPaneHandle } from './meetings/MeetingPane';
 import RecordNow from './meetings/RecordNow';
-import './Meetings.css';
 
 export type MeetingsProps = {
   notify: (message: string, error?: boolean) => void;
@@ -429,7 +429,8 @@ export default function Meetings(props: MeetingsProps) {
     try {
       applyFull(await meetingCall<MeetingDetail>('meeting_transcribe_default', { id }));
       await tick();
-      document.querySelector<HTMLElement>(`.meetings-page [data-row-key="m:${id}"] .item-main`)?.focus();
+      // The row's own button is its first: the one that opens it.
+      document.querySelector<HTMLElement>(`[data-page="meetings"] [data-row-key="m:${id}"] button`)?.focus();
     } catch (error) {
       latest.current.notify(errorText(error), true);
       // The row may be out of date (the audio was deleted meanwhile): read the list once.
@@ -500,7 +501,7 @@ export default function Meetings(props: MeetingsProps) {
   }, [follower, m, s]);
 
   return (
-    <section className="meetings-page">
+    <Column as="section" fill data-page="meetings">
       <ContentSplit
         asideLabel={tr('Riunioni', 'Meetings')}
         width="md"
@@ -536,9 +537,11 @@ export default function Meetings(props: MeetingsProps) {
         />}
       >
       {/* The data attributes say what the page holds for the detail (and what a search result asked of it). */}
-      <section
-        className="detail-pane"
+      <Column
+        as="section"
+        fill
         tabIndex={-1}
+        data-meeting="pane"
         aria-label={tr('Dettaglio riunione', 'Meeting detail')}
         data-key={s.selectedKey ?? ''}
         data-tab={s.target?.tab ?? ''}
@@ -567,8 +570,8 @@ export default function Meetings(props: MeetingsProps) {
           ondeleted={() => void deleted()}
           onsettings={(section) => latest.current.openSettings?.(section)}
         />
-      </section>
+      </Column>
       </ContentSplit>
-    </section>
+    </Column>
   );
 }

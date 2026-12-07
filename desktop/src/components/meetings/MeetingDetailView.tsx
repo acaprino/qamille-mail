@@ -3,9 +3,10 @@
 // without a transcript (and why), or ready: the Sintesi and Trascrizione tabs. It holds no data
 // of its own: the shell reads the meeting and hands it in; every change goes back up through
 // `onchange` with the meeting as the backend returns it, so the list stays in step.
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import Button from '../../ui/Button';
 import Icon from '../../ui/Icon';
+import { Column, Page } from '../../ui/Layout';
 import Note from '../../ui/Note';
 import ConfirmDialog from '../../ui/ConfirmDialog';
 import type { AudioPlayerHandle } from '../../ui/Transcript';
@@ -32,7 +33,6 @@ import MeetingNotice from './MeetingNotice';
 import MeetingProgress from './MeetingProgress';
 import MeetingSummary from './MeetingSummary';
 import MeetingTranscript from './MeetingTranscript';
-import './MeetingDetailView.css';
 
 type Tab = 'summary' | 'transcript';
 
@@ -161,7 +161,10 @@ export default function MeetingDetailView({
   };
   const ariaBusy = busy ? 'true' : undefined;
 
-  let body;
+  // The states that are not a finished meeting fill the body; a finished one has its audio and its tabs at the head, and
+  // the chosen tab is the body, the one part that scrolls.
+  let head: ReactNode = null;
+  let body: ReactNode;
   if (current.kind === 'live') body = <MeetingLive detail={detail} live={live} notify={notify} onchange={onchange} />;
   else if (current.kind === 'processing') {
     const job = current.job;
@@ -196,77 +199,89 @@ export default function MeetingDetailView({
         onsettings={() => onsettings('Meetings')}
       />
     );
-  else
-    body = (
+  else {
+    head = (
       <>
-        {hasRecording(detail) && (
-          <div className="audio-note">
-            <MeetingAudio detail={detail} player={player} ontime={setHeard} ondiscard={() => setDiscarding(true)} />
-          </div>
-        )}
-        {current.audio && (
-          <Note
-            className="audio-note"
-            title={audioNote[current.audio]}
-            actions={current.audio !== 'removed' && (
-              <Button variant="secondary" onClick={() => setDiscarding(true)}>
-                {tr('Elimina audio', 'Delete audio')}
-              </Button>
+        {(hasRecording(detail) || current.audio) && (
+          <Column gap="sm" data-meeting="audio">
+            {hasRecording(detail) && (
+              <MeetingAudio detail={detail} player={player} ontime={setHeard} ondiscard={() => setDiscarding(true)} />
             )}
-          />
+            {current.audio && (
+              <Note
+                title={audioNote[current.audio]}
+                actions={current.audio !== 'removed' && (
+                  <Button variant="secondary" onClick={() => setDiscarding(true)}>
+                    {tr('Elimina audio', 'Delete audio')}
+                  </Button>
+                )}
+              />
+            )}
+          </Column>
         )}
-        <div className="detail-tabs">
-          <Tabs
-            value={tab}
-            onChange={(value) => ontab(value === 'transcript' ? 'transcript' : 'summary')}
-            aria-label={tr('Contenuto della riunione', 'Meeting content')}
-            items={[
-              { value: 'summary', label: tr('Sintesi', 'Summary') },
-              { value: 'transcript', label: tr('Trascrizione', 'Transcript') },
-            ]}
-            ids={{ trigger: (value) => `meeting-tab-${value}`, content: (value) => `meeting-panel-${value}` }}
-          />
-        </div>
-        <div className="detail-body" role="tabpanel" id={`meeting-panel-${tab}`} aria-labelledby={`meeting-tab-${tab}`}>
-          {tab === 'summary' ? (
-            <MeetingSummary
-              detail={detail}
-              view={current.summary}
-              busy={busy}
-              oncopy={() => void copy(summaryPlainText(detail))}
-              ontoggle={(action, done) => void toggle(action, done)}
-              onretry={(jobId) => void retry(jobId)}
-              oncancel={(job) => void cancel(job)}
-              ongenerate={() => void run('meeting_summarize_default')}
-              onsettings={() => onsettings('Assistant')}
-            />
-          ) : (
-            <MeetingTranscript
-              detail={detail}
-              highlight={highlight}
-              time={listening}
-              onseek={listening === null ? undefined : (seconds) => player.current?.seek(seconds, true)}
-              oncopy={() => void copy(transcriptPlainText(detail))}
-            />
-          )}
-        </div>
+        <Tabs
+          value={tab}
+          onChange={(value) => ontab(value === 'transcript' ? 'transcript' : 'summary')}
+          aria-label={tr('Contenuto della riunione', 'Meeting content')}
+          items={[
+            { value: 'summary', label: tr('Sintesi', 'Summary') },
+            { value: 'transcript', label: tr('Trascrizione', 'Transcript') },
+          ]}
+          ids={{ trigger: (value) => `meeting-tab-${value}`, content: (value) => `meeting-panel-${value}` }}
+        />
       </>
     );
+    body = (
+      <Column fill role="tabpanel" id={`meeting-panel-${tab}`} aria-labelledby={`meeting-tab-${tab}`}>
+        {tab === 'summary' ? (
+          <MeetingSummary
+            detail={detail}
+            view={current.summary}
+            busy={busy}
+            oncopy={() => void copy(summaryPlainText(detail))}
+            ontoggle={(action, done) => void toggle(action, done)}
+            onretry={(jobId) => void retry(jobId)}
+            oncancel={(job) => void cancel(job)}
+            ongenerate={() => void run('meeting_summarize_default')}
+            onsettings={() => onsettings('Assistant')}
+          />
+        ) : (
+          <MeetingTranscript
+            detail={detail}
+            highlight={highlight}
+            time={listening}
+            onseek={listening === null ? undefined : (seconds) => player.current?.seek(seconds, true)}
+            oncopy={() => void copy(transcriptPlainText(detail))}
+          />
+        )}
+      </Column>
+    );
+  }
 
   return (
     <>
-      <div className="detail-view" aria-busy={ariaBusy}>
-        <MeetingHeader
-          detail={detail}
-          event={event}
-          menu={current.kind !== 'live' && current.kind !== 'processing'}
-          toRecover={current.kind === 'recover'}
-          notify={notify}
-          onchange={onchange}
-          ondeleted={ondeleted}
-        />
+      {/* One screen: the head (the name, the audio, the tabs) stays, the body between gives way and scrolls. */}
+      <Page
+        fit
+        data-meeting="detail"
+        aria-busy={ariaBusy}
+        header={
+          <>
+            <MeetingHeader
+              detail={detail}
+              event={event}
+              menu={current.kind !== 'live' && current.kind !== 'processing'}
+              toRecover={current.kind === 'recover'}
+              notify={notify}
+              onchange={onchange}
+              ondeleted={ondeleted}
+            />
+            {head}
+          </>
+        }
+      >
         {body}
-      </div>
+      </Page>
 
       <ConfirmDialog
         open={discarding}

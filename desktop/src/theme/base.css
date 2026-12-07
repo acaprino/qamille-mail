@@ -299,3 +299,12 @@ details[open] > summary::before {
 }
 
 /* Overlays (ADR-0008): the three containers (SidePanel, Modal, Popover) are styled by Sigrid; ui/parts.css holds the helpers for what goes inside them. */
+
+/* A match of a search in the words around it (the Meetings results): Sigrid's highlight colour, in the ink of the line.
+   Sigrid has no part for a marked match yet: this rule goes when it has one. */
+mark {
+  padding: 0 1px;
+  color: inherit;
+  background: var(--color-highlight);
+  border-radius: var(--radius-sm);
+}

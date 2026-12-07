@@ -246,7 +246,7 @@ try {
   await state('meetings', {}, async (page) => nav(page, 'Meetings'));
   await state('meetings-transcript', {}, async (page) => {
     await nav(page, 'Meetings');
-    await page.locator('.meetings-page [data-row-key] .item-main', { hasText: 'Weekly sync' }).click();
+    await page.locator('[data-page="meetings"] [data-row-key] :is([data-slot="item-row-button"], button[data-slot="item-row"])', { hasText: 'Weekly sync' }).click();
     await page.getByRole('tab', { name: 'Transcript' }).click();
   });
   await state('meetings-narrow', narrow, async (page) => nav(page, 'Meetings'));

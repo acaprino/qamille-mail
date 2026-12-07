@@ -37,7 +37,7 @@ import Assistant from './components/Assistant';
 import Calendar from './components/Calendar';
 import Contacts from './components/Contacts';
 import Meetings from './components/Meetings';
-import MeetingRecordingIndicator from './components/meetings/MeetingRecordingIndicator';
+import MeetingRecordingIndicator, { useRecordingCapture } from './components/meetings/MeetingRecordingIndicator';
 import { captureActive, meetingCall, requestMeetingOpen, settleMeetingDeletions, type CaptureSnapshot } from './lib/meetings';
 import { installWindowCloseHandler, registerCloseGuard } from './lib/window-close';
 import { paintWindowBackground } from './lib/native-window';
@@ -1834,6 +1834,8 @@ export default function App() {
     </ToolbarTabs>
   );
   const viewBar = workspace && <Toolbar aria-label={viewLabel}>{places}</Toolbar>;
+  // The recording going on, on every page: the frame's status strip, there only while there is one.
+  const recording = useRecordingCapture(Boolean(workspace), notify);
 
   return (
     <>
@@ -1870,6 +1872,7 @@ export default function App() {
           <AppShell
             frame="sheet"
             desktop={desktop}
+            status={recording ? <MeetingRecordingIndicator capture={recording} onopen={() => navigate('Meetings')} /> : undefined}
             contentLabel={folderLabel(view)}
             titleBar={
               <TitleBar
@@ -2247,7 +2250,6 @@ export default function App() {
       {!!workspace?.undo_actions.length && (
         <UndoStack actions={workspace.undo_actions} undo={undoPending} dismiss={dismissPending} />
       )}
-      {workspace && <MeetingRecordingIndicator onopen={() => navigate('Meetings')} notify={notify} />}
       {workspace && s.leaveTarget && (
         <UnsavedDialog
           save={() => void finishLeaving(true)}

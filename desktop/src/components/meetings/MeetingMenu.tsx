@@ -1,19 +1,19 @@
-// The "more" button of the detail header: Rinomina and Elimina. Rename opens a small dialog with
-// the name in it (Enter saves, an empty name is refused); delete asks first. Both leave the focus
+// The "more" button of the detail header: Rinomina and Elimina. Rename opens Sigrid's Dialog with
+// the name in it (Enter saves, an empty name is refused); delete asks first with Sigrid's ConfirmDialog. Both leave the focus
 // on the button when they close. A rename keeps the link to the calendar event and the search
 // flag as the meeting has them, and is sent with the revision that was read, so it never
 // overwrites a change made elsewhere: on a conflict the meeting is read again and the user told.
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import Button from '../../ui/Button';
-import Field from '../../ui/Field';
+import ConfirmDialog from '../../ui/ConfirmDialog';
+import Dialog from '../../ui/Dialog';
+import { FormField } from '../../ui/Field';
 import Icon from '../../ui/Icon';
 import Menu from '../../ui/Menu';
-import Modal, { ModalFooter } from '../../ui/Modal';
 import { errorText } from '../../lib/api';
 import { tr } from '../../lib/i18n';
 import { deleteMeeting, MeetingError, meetingCall, type MeetingDetail } from '../../lib/meetings';
 import { tick } from '../../lib/tick';
-import './MeetingMenu.css';
 import { Input } from '../../ui/Input';
 
 export type MeetingMenuProps = {
@@ -39,6 +39,7 @@ export default function MeetingMenu({ detail, title, notify, onchange, ondeleted
     setBusyState(value);
   };
 
+  const formId = useId();
   const empty = name.trim() === '';
 
   function ask(kind: 'rename' | 'delete') {
@@ -129,61 +130,51 @@ export default function MeetingMenu({ detail, title, notify, onchange, ondeleted
         ]}
       />
 
-      {dialog === 'rename' ? (
-        <Modal
-          key="rename"
-          size="sm"
-          className="meeting-menu-dialog"
-          aria-label={tr('Rinomina riunione', 'Rename meeting')}
-          onClose={() => void close()}
-        >
-          <h2>{tr('Rinomina riunione', 'Rename meeting')}</h2>
-          <form
-            className="menu-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void rename();
-            }}
-          >
-            <Field>
-              <span>{tr('Nome', 'Name')}</span>
-              <Input value={name} onChange={(event) => setName(event.target.value)} maxLength={300} autoComplete="off" />
-            </Field>
-            <ModalFooter>
-              <Button type="button" variant="secondary" onClick={() => void close()}>
-                {tr('Annulla', 'Cancel')}
-              </Button>
-              <Button type="submit" variant="primary" disabled={empty} aria-busy={ariaBusy}>
-                {tr('Salva', 'Save')}
-              </Button>
-            </ModalFooter>
-          </form>
-        </Modal>
-      ) : dialog === 'delete' ? (
-        <Modal
-          key="delete"
-          size="sm"
-          className="meeting-menu-dialog"
-          aria-label={tr('Elimina riunione', 'Delete meeting')}
-          onClose={() => void close()}
-        >
-          <h2>{tr('Elimina riunione', 'Delete meeting')}</h2>
-          <p className="menu-text">
-            {tr(
-              `Eliminare «${title}»? La registrazione e il testo vengono rimossi. Non si può annullare.`,
-              `Delete “${title}”? The recording and the text are removed. This cannot be undone.`,
-            )}
-          </p>
-          <ModalFooter>
-            <Button variant="secondary" onClick={() => void close()}>
+      <Dialog
+        open={dialog === 'rename'}
+        onOpenChange={(open) => {
+          if (!open) void close();
+        }}
+        title={tr('Rinomina riunione', 'Rename meeting')}
+        footer={
+          <>
+            <Button type="button" variant="secondary" onClick={() => void close()}>
               {tr('Annulla', 'Cancel')}
             </Button>
-            <Button variant="primary" className="danger" aria-busy={ariaBusy} onClick={() => void remove()}>
-              {tr('Elimina', 'Delete')}
+            <Button type="submit" form={formId} variant="primary" disabled={empty} aria-busy={ariaBusy}>
+              {tr('Salva', 'Save')}
             </Button>
-          </ModalFooter>
-        </Modal>
-      ) : null}
+          </>
+        }
+      >
+        <form
+          id={formId}
+          onSubmit={(event) => {
+            event.preventDefault();
+            void rename();
+          }}
+        >
+          <FormField label={tr('Nome', 'Name')}>
+            <Input value={name} onChange={(event) => setName(event.target.value)} maxLength={300} autoComplete="off" autoFocus />
+          </FormField>
+        </form>
+      </Dialog>
+
+      <ConfirmDialog
+        open={dialog === 'delete'}
+        onOpenChange={(open) => {
+          if (!open && !busyRef.current) void close();
+        }}
+        title={tr(`Eliminare «${title}»?`, `Delete “${title}”?`)}
+        description={tr(
+          'La registrazione e il testo vengono rimossi. Non si può annullare.',
+          'The recording and the text are removed. This cannot be undone.',
+        )}
+        confirmLabel={tr('Elimina', 'Delete')}
+        cancelLabel={tr('Annulla', 'Cancel')}
+        busy={busy}
+        onConfirm={() => void remove()}
+      />
     </>
   );
 }

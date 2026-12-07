@@ -4,8 +4,11 @@
 // The transcription models live on the server: the app installs nothing.
 import { useEffect, useRef } from 'react';
 import Button from '../ui/Button';
-import Field from '../ui/Field';
-import Modal, { ModalFooter } from '../ui/Modal';
+import ConfirmDialog from '../ui/ConfirmDialog';
+import { FieldGroup, FieldRow } from '../ui/Field';
+import Icon from '../ui/Icon';
+import { Cluster, Column, Heading, Section, Text } from '../ui/Layout';
+import Note from '../ui/Note';
 import Select from '../ui/Select';
 import Switch from '../ui/Switch';
 import { errorText } from '../lib/api';
@@ -21,7 +24,6 @@ import { isMicrophone, isSystemAudio } from '../lib/meetings-view';
 import { regionalLocale } from '../lib/regional';
 import { useReactive } from '../lib/store';
 import type { Settings } from '../lib/types';
-import './MeetingSettings.css';
 import { Input } from '../ui/Input';
 
 export type MeetingSettingsProps = {
@@ -165,200 +167,175 @@ export default function MeetingSettings({ settings, onSettingsChange, notify }: 
   }
 
   const preview = s.preview;
+  const remoteMissing = settings.ai_provider !== 'OpenAiCompatible';
   return (
     <>
-      <h2>{tr('Riunioni', 'Meetings')}</h2>
-      <p className="muted">
-        {tr(
-          'Come Qamille trascrive le registrazioni, quali dispositivi usa e quando ti avvisa.',
-          'How Qamille transcribes recordings, which devices it uses and when it reminds you.',
-        )}
-      </p>
-      {s.loadError && (
-        <p className="meeting-error" role="alert">
-          {s.loadError}
-        </p>
-      )}
-
-      <h3>{tr('Trascrizione', 'Transcription')}</h3>
-      <Select
-        className="settings-select"
-        label={tr('Lingua della trascrizione', 'Transcription language')}
-        value={settings.meeting_language}
-        items={languageItems}
-        onChange={(value) => set({ meeting_language: value })}
-      />
-      <Select
-        className="settings-select"
-        label={tr('Motore di trascrizione', 'Transcription engine')}
-        value={engine}
-        items={engineItems}
-        onChange={(value) => set({ meeting_engine: meetingEngine(value) })}
-      />
-      {engine === 'compute' ? (
-        <>
-          <p className="field-help">
-            {hasServer
-              ? tr(
-                  'Trascrive il server indicato in Impostazioni → Calcolo: l’audio delle riunioni viene inviato a quel server.',
-                  'The server set in Settings → Compute transcribes: the meeting audio is sent to that server.',
-                )
-              : tr(
-                  'Senza server le registrazioni restano da trascrivere e si trascrivono quando ne colleghi uno.',
-                  'Without a server the recordings wait to be transcribed and are transcribed when you connect one.',
-                )}
-          </p>
-          <Select
-            className="settings-select"
-            label={tr('Modello', 'Model')}
-            value={settings.meeting_model}
-            items={modelItems}
-            onChange={(value) => set({ meeting_model: value })}
-          />
-          {hasServer && s.loaded && chosen && !chosen.installed && (
-            <p className="field-help">
-              {tr(
-                'Questo modello non è installato sul server: lo installa chi lo amministra.',
-                'This model is not installed on the server: its administrator installs it.',
-              )}
-            </p>
-          )}
-        </>
-      ) : (
-        <>
-          <Field>
-            {tr('Modello remoto', 'Remote model')}
-            <Input
-              value={settings.meeting_remote_model}
-              onChange={(event) => set({ meeting_remote_model: event.currentTarget.value })}
-              placeholder="whisper-1"
-              autoComplete="off"
-              spellCheck={false}
-              aria-describedby={
-                settings.ai_provider === 'OpenAiCompatible'
-                  ? 'meeting-remote-help'
-                  : 'meeting-remote-help meeting-remote-missing'
-              }
-            />
-          </Field>
-          <p className="field-help" id="meeting-remote-help">
-            {tr(
-              "L'audio viene inviato al provider compatibile con OpenAI impostato in Assistente, con la sua chiave API. Indica un modello audio disponibile su quel servizio.",
-              'The audio is sent to the OpenAI-compatible provider set in Assistant, with its API key. Enter an audio model that service offers.',
-            )}
-          </p>
-          {settings.ai_provider !== 'OpenAiCompatible' && (
-            <p className="field-help meeting-error" id="meeting-remote-missing">
-              {tr(
-                'In Assistente non c’è ancora un provider compatibile con OpenAI: la trascrizione remota non parte finché non lo imposti.',
-                'Assistant has no OpenAI-compatible provider yet: remote transcription cannot start until you set one.',
-              )}
-            </p>
-          )}
-        </>
-      )}
-
-      <h3>{tr('Dispositivi', 'Devices')}</h3>
-      <Select
-        className="settings-select"
-        label={tr('Microfono', 'Microphone')}
-        value={settings.meeting_microphone || SYSTEM_DEFAULT}
-        items={microphoneItems}
-        onChange={(value) => set({ meeting_microphone: value === SYSTEM_DEFAULT ? '' : value })}
-      />
-      <Select
-        className="settings-select"
-        label={tr('Audio del computer', 'Computer audio')}
-        value={settings.meeting_system_audio || SYSTEM_DEFAULT}
-        items={systemItems}
-        onChange={(value) => set({ meeting_system_audio: value === SYSTEM_DEFAULT ? '' : value })}
-      />
-      <p className="field-help">
-        {tr(
-          'Il microfono registra la tua voce, l’audio del computer le altre persone della chiamata.',
-          'The microphone records your voice, the computer audio the other people on the call.',
-        )}
-      </p>
-
-      <h3>{tr('Promemoria', 'Reminders')}</h3>
-      <div className="setting-row">
-        <Switch checked={settings.meeting_reminders} onChange={(checked) => set({ meeting_reminders: checked })}>
-          <strong>{tr('Promemoria riunioni', 'Meeting reminders')}</strong>
-        </Switch>
-        <p>
+      <Heading level={2}>{tr('Riunioni', 'Meetings')}</Heading>
+      <Column gap="xl">
+        <Text as="p" variant="muted">
           {tr(
-            'Prima di una riunione online compare in alto sullo schermo un avviso per entrare o entrare e registrare. Tieni aperto Qamille, anche ridotto a icona.',
-            'Before an online meeting, a chip at the top of the screen lets you join, or join and record. Keep Qamille open, even minimized.',
+            'Come Qamille trascrive le registrazioni, quali dispositivi usa e quando ti avvisa.',
+            'How Qamille transcribes recordings, which devices it uses and when it reminds you.',
           )}
-        </p>
-      </div>
-      <Select
-        className="settings-select"
-        label={tr('Anticipo del promemoria', 'Reminder time')}
-        value={String(settings.reminder_lead_minutes)}
-        items={leadItems}
-        disabled={!settings.meeting_reminders}
-        onChange={(value) => set({ reminder_lead_minutes: Number(value) })}
+        </Text>
+        {s.loadError && <Note tone="error" title={s.loadError} />}
+
+        <Section level={3} icon={<Icon name="spark" size={16} />} title={tr('Trascrizione', 'Transcription')}>
+          <FieldGroup variant="quiet" aria-label={tr('Trascrizione', 'Transcription')}>
+            <FieldRow label={tr('Lingua della trascrizione', 'Transcription language')}>
+              <Select value={settings.meeting_language} items={languageItems} onChange={(value) => set({ meeting_language: value })} />
+            </FieldRow>
+            <FieldRow
+              label={tr('Motore di trascrizione', 'Transcription engine')}
+              help={
+                engine === 'compute'
+                  ? hasServer
+                    ? tr(
+                        'Trascrive il server indicato in Impostazioni → Calcolo: l’audio delle riunioni viene inviato a quel server.',
+                        'The server set in Settings → Compute transcribes: the meeting audio is sent to that server.',
+                      )
+                    : tr(
+                        'Senza server le registrazioni restano da trascrivere e si trascrivono quando ne colleghi uno.',
+                        'Without a server the recordings wait to be transcribed and are transcribed when you connect one.',
+                      )
+                  : tr(
+                      "L'audio viene inviato al provider compatibile con OpenAI impostato in Assistente, con la sua chiave API.",
+                      'The audio is sent to the OpenAI-compatible provider set in Assistant, with its API key.',
+                    )
+              }
+            >
+              <Select value={engine} items={engineItems} onChange={(value) => set({ meeting_engine: meetingEngine(value) })} />
+            </FieldRow>
+            {engine === 'compute' ? (
+              <FieldRow
+                label={tr('Modello', 'Model')}
+                help={
+                  hasServer && s.loaded && chosen && !chosen.installed
+                    ? tr(
+                        'Questo modello non è installato sul server: lo installa chi lo amministra.',
+                        'This model is not installed on the server: its administrator installs it.',
+                      )
+                    : undefined
+                }
+              >
+                <Select value={settings.meeting_model} items={modelItems} onChange={(value) => set({ meeting_model: value })} />
+              </FieldRow>
+            ) : (
+              <FieldRow
+                label={tr('Modello remoto', 'Remote model')}
+                layout="stack"
+                help={tr('Indica un modello audio disponibile su quel servizio.', 'Enter an audio model that service offers.')}
+              >
+                <Input
+                  value={settings.meeting_remote_model}
+                  onChange={(event) => set({ meeting_remote_model: event.currentTarget.value })}
+                  placeholder="whisper-1"
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+              </FieldRow>
+            )}
+          </FieldGroup>
+          {engine !== 'compute' && remoteMissing && (
+            <Note
+              tone="warning"
+              title={tr('Manca il provider compatibile con OpenAI', 'No OpenAI-compatible provider yet')}
+            >
+              {tr(
+                'La trascrizione remota non parte finché non lo imposti in Impostazioni → Assistente.',
+                'Remote transcription cannot start until you set one in Settings → Assistant.',
+              )}
+            </Note>
+          )}
+        </Section>
+
+        <Section level={3} icon={<Icon name="headphones" size={16} />} title={tr('Dispositivi', 'Devices')}>
+          <FieldGroup variant="quiet" aria-label={tr('Dispositivi', 'Devices')}>
+            <FieldRow label={tr('Microfono', 'Microphone')} help={tr('Registra la tua voce.', 'Records your voice.')}>
+              <Select
+                value={settings.meeting_microphone || SYSTEM_DEFAULT}
+                items={microphoneItems}
+                onChange={(value) => set({ meeting_microphone: value === SYSTEM_DEFAULT ? '' : value })}
+              />
+            </FieldRow>
+            <FieldRow
+              label={tr('Audio del computer', 'Computer audio')}
+              help={tr('Registra le altre persone della chiamata.', 'Records the other people on the call.')}
+            >
+              <Select
+                value={settings.meeting_system_audio || SYSTEM_DEFAULT}
+                items={systemItems}
+                onChange={(value) => set({ meeting_system_audio: value === SYSTEM_DEFAULT ? '' : value })}
+              />
+            </FieldRow>
+          </FieldGroup>
+        </Section>
+
+        <Section level={3} icon={<Icon name="bell" size={16} />} title={tr('Promemoria', 'Reminders')}>
+          <FieldGroup variant="quiet" aria-label={tr('Promemoria', 'Reminders')}>
+            <FieldRow
+              label={tr('Promemoria riunioni', 'Meeting reminders')}
+              help={tr(
+                'Prima di una riunione online compare in alto sullo schermo un avviso per entrare o entrare e registrare. Tieni aperto Qamille, anche ridotto a icona.',
+                'Before an online meeting, a chip at the top of the screen lets you join, or join and record. Keep Qamille open, even minimized.',
+              )}
+            >
+              <Switch checked={settings.meeting_reminders} onChange={(checked) => set({ meeting_reminders: checked })} />
+            </FieldRow>
+            <FieldRow label={tr('Anticipo del promemoria', 'Reminder time')}>
+              <Select
+                value={String(settings.reminder_lead_minutes)}
+                items={leadItems}
+                disabled={!settings.meeting_reminders}
+                onChange={(value) => set({ reminder_lead_minutes: Number(value) })}
+              />
+            </FieldRow>
+          </FieldGroup>
+        </Section>
+
+        <Section level={3} icon={<Icon name="trash" size={16} />} title={tr('Audio delle riunioni già trascritte', 'Audio of meetings already transcribed')}>
+          <Text as="p" variant="muted">
+            {tr(
+              'Le nuove registrazioni perdono l’audio da sole appena la trascrizione è completa. Qui puoi eliminare ora l’audio di quelle trascritte prima. Le trascrizioni restano.',
+              'New recordings lose their audio by themselves once the transcript is complete. Here you can delete the audio of those transcribed before. The transcripts stay.',
+            )}
+          </Text>
+          <Cluster>
+            {/* Outline: the page's one solid action is «Save changes» (Sigrid R3). */}
+            <Button variant="secondary" loading={s.cleaning && !preview} onClick={askCleanup}>
+              {tr("Elimina l'audio…", 'Delete audio…')}
+            </Button>
+          </Cluster>
+        </Section>
+      </Column>
+
+      {/* Cannot be undone: Sigrid's question first, its focus on «Annulla». */}
+      <ConfirmDialog
+        open={preview !== null}
+        onOpenChange={(open) => {
+          if (!open && !s.cleaning) s.preview = null;
+        }}
+        title={
+          preview
+            ? tr(
+                `Eliminare l’audio di ${preview.meetings} ${preview.meetings === 1 ? 'riunione' : 'riunioni'}?`,
+                `Delete the audio of ${preview.meetings} ${preview.meetings === 1 ? 'meeting' : 'meetings'}?`,
+              )
+            : ''
+        }
+        description={
+          preview
+            ? tr(
+                `Si liberano ${megabytes(preview.bytes)}. Le trascrizioni restano. Non si può annullare.`,
+                `This frees ${megabytes(preview.bytes)}. Transcripts stay. This cannot be undone.`,
+              )
+            : undefined
+        }
+        confirmLabel={tr("Elimina l'audio", 'Delete the audio')}
+        cancelLabel={tr('Annulla', 'Cancel')}
+        busy={s.cleaning}
+        onConfirm={() => void confirmCleanup()}
       />
-
-      <h3>{tr('Audio delle riunioni già trascritte', 'Audio of meetings already transcribed')}</h3>
-      <p className="muted">
-        {tr(
-          'Le nuove registrazioni perdono l’audio da sole appena la trascrizione è completa. Qui puoi eliminare ora l’audio di quelle trascritte prima. Le trascrizioni restano.',
-          'New recordings lose their audio by themselves once the transcript is complete. Here you can delete the audio of those transcribed before. The transcripts stay.',
-        )}
-      </p>
-      <Button
-        variant="secondary"
-        aria-disabled={s.cleaning ? 'true' : undefined}
-        aria-busy={s.cleaning ? 'true' : undefined}
-        onClick={askCleanup}
-      >
-        {tr("Elimina l'audio…", 'Delete audio…')}
-      </Button>
-
-      {preview && (
-        <Modal
-          size="sm"
-          aria-labelledby="meeting-cleanup-title"
-          onClose={() => {
-            if (!s.cleaning) s.preview = null;
-          }}
-        >
-          <h2 id="meeting-cleanup-title">
-            {tr(
-              `Eliminare l’audio di ${preview.meetings} ${preview.meetings === 1 ? 'riunione' : 'riunioni'}?`,
-              `Delete the audio of ${preview.meetings} ${preview.meetings === 1 ? 'meeting' : 'meetings'}?`,
-            )}
-          </h2>
-          <p>
-            {tr(
-              `Si liberano ${megabytes(preview.bytes)}. Le trascrizioni restano. Non si può annullare.`,
-              `This frees ${megabytes(preview.bytes)}. Transcripts stay. This cannot be undone.`,
-            )}
-          </p>
-          <ModalFooter>
-            <Button
-              variant="secondary"
-              aria-disabled={s.cleaning ? 'true' : undefined}
-              onClick={() => {
-                if (!s.cleaning) s.preview = null;
-              }}
-            >
-              {tr('Annulla', 'Cancel')}
-            </Button>
-            <Button
-              variant="primary"
-              className="danger"
-              aria-disabled={s.cleaning ? 'true' : undefined}
-              aria-busy={s.cleaning ? 'true' : undefined}
-              onClick={confirmCleanup}
-            >
-              {tr('Elimina', 'Delete')}
-            </Button>
-          </ModalFooter>
-        </Modal>
-      )}
     </>
   );
 }

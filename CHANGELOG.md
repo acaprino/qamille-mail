@@ -5,6 +5,20 @@ version the files hold is the release's notes on GitHub; the pull request into m
 
 ## 0.0.2
 
+- Every word Sigrid's parts say by themselves (a date picker, a close button, a page count) now comes from Sigrid in
+  Italian and in English, and dates and numbers follow your regional format.
+- Settings → Meetings: the page has the look of the rest of the app: transcription, devices and reminders are rows
+  under their own headings, each with what it does under its name; the microphone and the computer audio each say
+  whom they record. A missing OpenAI-compatible provider for remote transcription is said in a warning under the
+  model. Deleting the audio of transcribed meetings asks first in the app's own question, which starts on «Cancel».
+- Settings → Search: each account is a section of its own, with its state, its progress as a bar that says the
+  percentage and the messages done, and its actions in one row; the server's search model and a removed part of the
+  index are said in notes.
+- Settings → Local storage: the page has the look of the rest of the app. The limit, the offline copy and the space
+  used are under their own headings; a limit that is not a positive number is said under its field. Applying a limit
+  that clears local copies is asked in the app's own question, which starts on «Cancel».
+- The Google sign-in window has the look of the rest of the app: its title at the top, its buttons at the foot, a
+  failure in a note.
 - Settings → General: the page has the look of the rest of the app: every choice is a row, its name at the start and
   its control at the end, and the Windows choices, which apply at once without «Save changes», are under their own
   heading.

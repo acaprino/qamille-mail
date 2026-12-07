@@ -1,8 +1,13 @@
+// The wait for a Google sign-in in the browser, and its failure: Sigrid's Dialog, its title naming the window, the
+// failure in a Note, «Riprova» the one solid action (Sigrid R3). Settings mounts it while the sign-in runs and
+// unmounts it to close it, so the focus goes back to the button that opened it (useReturnFocus).
+import { useRef } from 'react';
 import Button from '../ui/Button';
-import Icon from '../ui/Icon';
-import Modal, { ModalFooter } from '../ui/Modal';
+import Dialog from '../ui/Dialog';
+import { Column, Text } from '../ui/Layout';
+import Note from '../ui/Note';
+import { useReturnFocus } from '../lib/focus-return';
 import { tr } from '../lib/i18n';
-import './GoogleSignInDialog.css';
 
 export type GoogleSignInDialogProps = {
   pending: boolean;
@@ -13,68 +18,58 @@ export type GoogleSignInDialogProps = {
   setup: () => void;
 };
 
-export default function GoogleSignInDialog({
-  pending,
-  error,
-  hide,
-  cancel,
-  retry,
-  setup,
-}: GoogleSignInDialogProps) {
+export default function GoogleSignInDialog({ pending, error, hide, cancel, retry, setup }: GoogleSignInDialogProps) {
+  // No node of its own: the focus goes back when it falls to <body> with the window.
+  useReturnFocus(useRef<HTMLElement>(null));
   return (
-    <Modal
-      size="sm"
-      className="google-sign-in-dialog"
-      aria-labelledby="google-sign-in-title"
-      onClose={hide}
-    >
-      <div className={error ? 'google-dialog-heading failed' : 'google-dialog-heading'}>
-        <Icon name={error ? 'alert' : 'link'} size={20} />
-        <h2 id="google-sign-in-title">{tr('Accedi con Google', 'Sign in with Google')}</h2>
-      </div>
-      {error ? (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) hide();
+      }}
+      title={tr('Accedi con Google', 'Sign in with Google')}
+      description={error ? undefined : tr("Completa l'accesso nel browser", 'Complete sign-in in your browser')}
+      footer={
         <>
-          <p className="google-sign-in-error" role="alert">
-            {error}
-          </p>
-          <Button variant="text" className="google-help-link" onClick={setup}>
+          {pending && !error && (
+            <Button variant="text" onClick={cancel}>
+              {tr('Annulla accesso', 'Cancel sign-in')}
+            </Button>
+          )}
+          <Button variant="secondary" onClick={hide}>
+            {pending ? tr('Nascondi', 'Hide') : tr('Chiudi', 'Close')}
+          </Button>
+          {error && !pending && (
+            <Button variant="primary" onClick={retry}>
+              {tr('Riprova', 'Try again')}
+            </Button>
+          )}
+        </>
+      }
+    >
+      {error ? (
+        <Column gap="sm" align="start">
+          <Note tone="error" title={error} />
+          <Button variant="text" onClick={setup}>
             {tr("Come attivare l'accesso Google", 'How to set up Google sign-in')}
           </Button>
-        </>
+        </Column>
       ) : (
-        <>
-          <p role="status">
-            {tr("Completa l'accesso nel browser", 'Complete sign-in in your browser')}
-          </p>
-          <p className="google-sign-in-help">
+        <Column gap="sm">
+          <Text as="p" variant="soft">
             {tr(
               'Inserisci email e password nella pagina di Google, poi autorizza l’accesso. Se hai già effettuato l’accesso, scegli il tuo account.',
               'Enter your email and password on Google’s page, then approve access. If you are already signed in, just choose your account.',
             )}
-          </p>
-          <p className="google-sign-in-help">
+          </Text>
+          <Text as="p" variant="muted">
             {tr(
               'Puoi nascondere questa finestra: il collegamento continua. L’attesa termina dopo 5 minuti.',
               'You can hide this window while sign-in continues. The request times out after 5 minutes.',
             )}
-          </p>
-        </>
+          </Text>
+        </Column>
       )}
-      <ModalFooter>
-        {pending && !error && (
-          <Button variant="secondary" onClick={cancel}>
-            {tr('Annulla accesso', 'Cancel sign-in')}
-          </Button>
-        )}
-        <Button variant="secondary" onClick={hide}>
-          {pending ? tr('Nascondi', 'Hide') : tr('Chiudi', 'Close')}
-        </Button>
-        {error && !pending && (
-          <Button variant="primary" onClick={retry}>
-            {tr('Riprova', 'Try again')}
-          </Button>
-        )}
-      </ModalFooter>
-    </Modal>
+    </Dialog>
   );
 }

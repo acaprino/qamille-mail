@@ -268,7 +268,7 @@ try {
     await page.evaluate(() => (window.__previewGoogleSignIn = 'hold'));
     await settings(page, 'Accounts');
     await page.getByRole('button', { name: 'Sign in with Google', exact: true }).first().click();
-    await page.locator('.google-sign-in-dialog').waitFor({ timeout: 2500 });
+    await page.getByRole('dialog', { name: /^(Sign in with Google|Accedi con Google)$/ }).waitFor({ timeout: 2500 });
   });
   await state('google-setup', {}, async (page) => {
     await settings(page, 'Accounts');

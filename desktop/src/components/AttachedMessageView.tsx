@@ -1,15 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import Button from '../ui/Button';
 import Icon from '../ui/Icon';
-import { ItemGroup, ItemList, ItemRow } from '../ui/ItemList';
-import { Column, Heading, Loading, Skeleton } from '../ui/Layout';
+import { DescriptionList, ItemGroup, ItemList, ItemRow } from '../ui/ItemList';
+import { Column, Heading, Loading, Skeleton, Text } from '../ui/Layout';
 import Note from '../ui/Note';
 import MessageHtml from './MessageHtml';
 import { call, errorText, fullDate } from '../lib/api';
 import { humanSize } from '../lib/file-size';
 import { fixedBackendText, tr } from '../lib/i18n';
 import type { AttachedMessage, AttachedPart } from '../lib/types';
-import './AttachedMessageView.css';
 
 export type AttachedMessageViewProps = {
   emailId: number;
@@ -85,7 +84,8 @@ export default function AttachedMessageView({
   }, [emailId, attachmentId, pathKey]);
 
   return (
-    <div className="attached-message" aria-busy={loading}>
+    // Content, not interface: selectable and copied as text (Sigrid's data-selectable).
+    <Column gap="md" aria-busy={loading} data-selectable="">
       {loading ? (
         <Loading label={tr('Apertura del messaggio allegato…', 'Opening the attached message…')}>
           <Column gap="md"><Skeleton width="84%" line /><Skeleton width="62%" line /></Column>
@@ -106,33 +106,24 @@ export default function AttachedMessageView({
       ) : message ? (
         <>
           <Heading level={2}>{message.subject}</Heading>
-          <div className="message-sender attached-sender">
-            <div className="header-row">
-              <span className="header-label">{tr('Da', 'From')}</span>{' '}
-              <span className="header-value">
-                <strong>{message.from_name || message.from_addr || tr('Mittente sconosciuto', 'Unknown sender')}</strong>
-                {message.from_addr && message.from_addr !== message.from_name && (
-                  <span className="sender-address">&lt;{message.from_addr}&gt;</span>
-                )}
-              </span>
-            </div>
-            {!!message.to.length && (
-              <div className="header-row">
-                <span className="header-label">{tr('A', 'To')}</span>
-                <span className="header-value">{message.to.join(', ')}</span>
-              </div>
-            )}
-            {!!message.cc.length && (
-              <div className="header-row">
-                <span className="header-label">Cc</span>
-                <span className="header-value">{message.cc.join(', ')}</span>
-              </div>
-            )}
-            <div className="header-row">
-              <span className="header-label">{tr('Data', 'Date')}</span>{' '}
-              <time className="header-value">{fullDate(message.date ?? 0, message.date == null)}</time>
-            </div>
-          </div>
+          {/* Who sent it, to whom and when: Sigrid's names beside their values. */}
+          <DescriptionList
+            aria-label={tr('Intestazione', 'Header')}
+            items={[
+              {
+                name: tr('Da', 'From'),
+                value: (
+                  <>
+                    <Text variant="strong">{message.from_name || message.from_addr || tr('Mittente sconosciuto', 'Unknown sender')}</Text>
+                    {message.from_addr && message.from_addr !== message.from_name && <Text variant="muted"> &lt;{message.from_addr}&gt;</Text>}
+                  </>
+                ),
+              },
+              !!message.to.length && { name: tr('A', 'To'), value: message.to.join(', ') },
+              !!message.cc.length && { name: 'Cc', value: message.cc.join(', ') },
+              { name: tr('Data', 'Date'), value: <time>{fullDate(message.date ?? 0, message.date == null)}</time> },
+            ]}
+          />
           {message.body_html ? (
             <MessageHtml html={message.body_html} notify={notify} dark={dark} />
           ) : (
@@ -156,6 +147,6 @@ export default function AttachedMessageView({
           )}
         </>
       ) : null}
-    </div>
+    </Column>
   );
 }

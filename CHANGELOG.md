@@ -37,6 +37,8 @@ version the files hold is the release's notes on GitHub; the pull request into m
 - With no mailbox yet, the empty reader says what is missing and offers the one way in, with the other ways under it.
 - What a revocation of the mailboxes' access did is said in a note, one line per mailbox, with «Try again» and the
   link to your Google permissions while one is still to revoke.
+- A message attached to another opens with its sender, recipients and date as a list of facts, the same as the rest
+  of the app, and its text can still be selected and copied.
 - Settings → General: the page has the look of the rest of the app: every choice is a row, its name at the start and
   its control at the end, and the Windows choices, which apply at once without «Save changes», are under their own
   heading.

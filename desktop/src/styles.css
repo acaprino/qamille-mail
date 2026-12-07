@@ -499,64 +499,11 @@
 .settings-content > :is(section, div) > h3:first-child {
   margin: 24px 0 12px;
 }
-.setting-row {
-  border-bottom: 1px solid var(--color-line);
-  padding: 12px 0;
-}
-/* The name at the left and the Switch at the right end of the row; the help text runs under the name. */
-.setting-row [data-scope='switch'][data-part='root'] {
-  display: flex;
-  flex-direction: row-reverse;
-  justify-content: space-between;
-  width: 100%;
-  gap: 16px;
-}
-.settings-select {
-  margin-bottom: 12px;
-}
 /* Text fields of the settings pages share the 32px of the Selects beside them. */
 .settings-content .field input {
   height: var(--control-md);
   padding-top: 0;
   padding-bottom: 0;
-}
-.setting-row strong {
-  font-weight: 500;
-  font-size: var(--text-xs);
-}
-.setting-row p {
-  font-size: var(--text-2xs);
-  color: var(--color-ink-mute);
-  margin-top: 4px;
-  max-width: 90%;
-}
-.settings-note {
-  display: flex;
-  gap: 12px;
-  background: var(--color-paper);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-lg);
-  padding: 12px;
-  margin: 16px 0;
-  color: var(--color-ink-mute);
-  font-size: var(--text-xs);
-}
-.settings-note svg {
-  flex-shrink: 0;
-}
-.switch-list {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 12px;
-  margin: 16px 0;
-}
-/* One pattern on every settings page: the name at the left, the switch at the column's right edge. */
-.switch-list > [data-scope='switch'][data-part='root'] {
-  display: flex;
-  flex-direction: row-reverse;
-  justify-content: space-between;
-  gap: 16px;
 }
 .composer-panel {
   --composer-gutter: 14px;
@@ -756,13 +703,6 @@
 }
 .app-shell.has-composers ~ .undo-stack {
   bottom: 62px;
-}
-.inline-error {
-  color: var(--color-destructive);
-  font-size: var(--text-xs);
-  padding: 16px;
-  background: var(--color-destructive-soft);
-  border-radius: var(--radius-md);
 }
 .undo-stack {
   position: fixed;

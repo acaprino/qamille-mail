@@ -44,17 +44,16 @@ input,
 textarea,
 [contenteditable]:not([contenteditable='false']),
 .selectable,
+/* Sigrid's own mark for a piece of content that is not a field (the attached message, the server's account). */
+[data-selectable],
 .reader-scroll,
-.attached-message,
 [data-slot='message'],
 .contact-detail,
-.inline-error,
 .toast,
 /* Configurations, scopes and paths to paste elsewhere, errors to quote, account values. */
 pre,
 code,
 [role='alert'],
-.compute-account strong,
 [data-subscription] {
   user-select: text;
   cursor: auto;

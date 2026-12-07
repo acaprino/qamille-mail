@@ -197,7 +197,8 @@ export default function ComputeSettings() {
         )}
         {!connecting && status.connected && (
           <Section level={3} icon={<Icon name="account" size={16} />} title={tr('Account del server', 'Server account')} gap="lg">
-            <Column gap="xs">
+            {/* The address and the user are copied elsewhere: selectable (Sigrid's data-selectable). */}
+            <Column gap="xs" data-selectable="">
               {!professional && (
                 <Text as="p">
                   {tr('Server', 'Server')}: <Text variant="strong">{status.url}</Text>

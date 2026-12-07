@@ -23,7 +23,6 @@ import { deleteWarning } from '../lib/subscription-usage';
 import { SERVER_GUIDE_URL } from '../lib/types';
 import ServerConnect from './server-connect/ServerConnect';
 import SubscriptionPanel from './SubscriptionPanel';
-import './ComputeSettings.css';
 import { Input } from '../ui/Input';
 
 export type AppEdition = { kind: 'self-hosted' | 'professional'; server?: string; default_device_name: string };

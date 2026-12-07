@@ -281,7 +281,7 @@ try {
     await page.getByRole('button', { name: 'I agree, continue', exact: true }).click();
     await page.getByLabel('Username or email').fill('mario');
     await page.getByLabel('Password', { exact: true }).fill('una password lunga');
-    await page.locator('.server-connect').getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('region', { name: 'Server connection' }).getByRole('button', { name: 'Sign in', exact: true }).click();
     await expect(dialog).toBeVisible();
     await dialog.getByLabel('Transfer passphrase').fill('correct horse battery');
     await dialog.getByRole('button', { name: 'Open the credentials' }).click();

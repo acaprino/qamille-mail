@@ -373,10 +373,10 @@ check('14. every WebView locks its root against overscroll (rule 4, audit Q5)', 
     for (const selector of ['html', 'body']) locked(css, selector, /overflow:\s*hidden/, `${name}: ${selector} must not scroll (overflow: hidden)`);
   }
   // A screen taller than the window scrolls inside its own container, which hands nothing to the root.
-  const scrollers = [
-    ['src/components/Onboarding.css', '.onboarding'],
-    ['src/styles.css', '.startup-state'],
-  ];
+  // The sign-in screen is Sigrid's AppShell: one window tall, its content scrolling inside it with its overscroll
+  // contained (Sigrid's own frame).
+  assert.match(read('src/components/Onboarding.tsx'), /<AppShell\b/, 'Onboarding.tsx: the sign-in screen is drawn in Sigrid\'s AppShell');
+  const scrollers = [['src/styles.css', '.startup-state']];
   for (const [file, selector] of scrollers) {
     const css = read(file);
     locked(css, selector, /(?<![-\w])overflow:\s*auto/, `${file}: ${selector} must scroll inside itself (overflow: auto)`);

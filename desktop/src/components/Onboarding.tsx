@@ -4,7 +4,7 @@
 // is no way past it without signing in; an unreachable server offers «Retry». It tries the server
 // by itself. The window has no frame, so the screen carries the window controls.
 import { useEffect, useState } from 'react';
-import { TitleBar, ToolbarBrand } from '../ui/AppShell';
+import { AppShell, TitleBar, ToolbarBrand } from '../ui/AppShell';
 import Button from '../ui/Button';
 import { Card, Column, Heading, Text } from '../ui/Layout';
 import { call, desktop } from '../lib/api';
@@ -13,7 +13,6 @@ import type { Probe } from '../lib/server-connect';
 import type { AppEdition } from './ComputeSettings';
 import ServerConnect from './server-connect/ServerConnect';
 import WindowControls from './WindowControls';
-import './Onboarding.css';
 
 export type OnboardingProps = {
   edition: AppEdition;
@@ -46,15 +45,23 @@ export default function Onboarding({ edition, consented, onDone, onerror }: Onbo
   const found = probe?.kind === 'found';
 
   return (
-    <div className="onboarding">
-      {desktop && (
-        <TitleBar className="startup-window-bar" dragProps={{ 'data-tauri-drag-region': '' }} windowControls={<WindowControls onerror={onerror} />}>
-          <ToolbarBrand name="Qamille" />
-        </TitleBar>
-      )}
-      <main className="onboarding-main">
-        <div className="onboarding-card">
-          <Card as="section" aria-labelledby="onboarding-title" pad="xl" gap="lg">
+    // Sigrid's frame, on its quiet ground: the window bar on top (the window has no frame of its own) and one card in a
+    // column of reading width, the same width at every step (the choice, the consent, the form), so nothing jumps
+    // sideways. The frame keeps its height and scrolls its content in a short window (docs/aspetto-nativo.md rule 4).
+    <AppShell
+      desktop={desktop}
+      ground="quiet"
+      contentLabel={tr('Accesso', 'Sign in')}
+      titleBar={
+        desktop ? (
+          <TitleBar dragProps={{ 'data-tauri-drag-region': '' }} windowControls={<WindowControls onerror={onerror} />}>
+            <ToolbarBrand name="Qamille" />
+          </TitleBar>
+        ) : undefined
+      }
+    >
+      <Column width="prose" gap="lg" pad="xl">
+        <Card as="section" aria-labelledby="onboarding-title" pad="xl" gap="lg">
           <Heading level={1} size="page" id="onboarding-title">
             {signingIn && creating ? tr('Crea il tuo account', 'Create your account') : tr('Accedi a Qamille', 'Sign in to Qamille')}
           </Heading>
@@ -98,9 +105,8 @@ export default function Onboarding({ edition, consented, onDone, onerror }: Onbo
               onCancel={() => setSigningIn(null)}
             />
           )}
-          </Card>
-        </div>
-      </main>
-    </div>
+        </Card>
+      </Column>
+    </AppShell>
   );
 }

@@ -28,6 +28,15 @@ version the files hold is the release's notes on GitHub; the pull request into m
   app's own question, with the choice to revoke the mailboxes' access inside it.
 - Settings → Compute → Subscription: the month's usage is one bar for each quota under its name and what is left;
   the plans are a list with «Subscribe» at the end of each row.
+- Signing in to a server, creating an account and resetting a password have the look of the rest of the app: each
+  field has its label above it, «or» between Google and the form is a line with the word in it, «Forgot password?»
+  stands under the password, the custom certificate opens under its own row, and the devices to disable when the
+  account is full are a list.
+- The sign-in screen of Qamille Professional lies on the app's quiet ground in the app's own frame, its card the same
+  width at every step.
+- With no mailbox yet, the empty reader says what is missing and offers the one way in, with the other ways under it.
+- What a revocation of the mailboxes' access did is said in a note, one line per mailbox, with «Try again» and the
+  link to your Google permissions while one is still to revoke.
 - Settings → General: the page has the look of the rest of the app: every choice is a row, its name at the start and
   its control at the end, and the Windows choices, which apply at once without «Save changes», are under their own
   heading.

@@ -55,7 +55,7 @@ try {
     await form(page).getByRole('button', { name: 'Change and sign in', exact: true }).click();
     await expect(page.getByText('User:')).toBeVisible();
     await expect(page.getByText('https://calcolo.ufficio.it')).toBeVisible();
-    assert.equal(await page.locator('.server-connect input[type="password"]').count(), 0, 'no password field once signed in');
+    assert.equal(await page.getByRole('region', { name: 'Server connection' }).locator('input[type="password"]').count(), 0, 'no password field once signed in');
     console.log('PASS EX-11: a temporary password is replaced and the device signs in');
 
     await page.getByRole('button', { name: 'Change server', exact: true }).click();

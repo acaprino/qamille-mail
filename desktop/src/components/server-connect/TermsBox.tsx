@@ -3,6 +3,7 @@
 // only opens their addresses in the browser (`https://` only, INV-26) and tells the sign-up that
 // the person agreed. The version that goes back to the server is the one the server declared.
 import Checkbox from '../../ui/Checkbox';
+import { Column, Text } from '../../ui/Layout';
 import { call, errorText } from '../../lib/api';
 import { tr } from '../../lib/i18n';
 import type { LegalInfo } from '../../lib/server-connect';
@@ -23,12 +24,12 @@ export default function TermsBox({ legal, checked, onChange, onError }: TermsBox
     call('open_link', { url }).catch((error) => onError(errorText(error)));
   };
   return (
-    <div className="server-terms">
+    <Column gap="xs">
       <Checkbox checked={checked} onChange={onChange}>
         {tr("Ho letto i Termini e l'informativa", 'I have read the Terms and the privacy notice')}
       </Checkbox>
       {(terms || privacy) && (
-        <p className="field-help">
+        <Text as="p" variant="muted">
           {terms && (
             <a href={terms} onClick={open(terms)}>
               {tr('Leggi i Termini', 'Read the Terms')}
@@ -40,8 +41,8 @@ export default function TermsBox({ legal, checked, onChange, onError }: TermsBox
               {tr("Leggi l'informativa", 'Read the privacy notice')}
             </a>
           )}
-        </p>
+        </Text>
       )}
-    </div>
+    </Column>
   );
 }

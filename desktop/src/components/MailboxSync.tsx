@@ -231,22 +231,29 @@ export function RevokeReport({
   busy: boolean;
 }) {
   if (results.length === 0) return null;
+  const failed = retryable(results).length > 0;
+  // What the revocation did, one line per mailbox: a Note that stays until the page changes, a warning while some
+  // mailbox is still to revoke, with the two ways out.
   return (
-    <div className="mailbox-sync-notice" role="status">
-      {results.map((result) => {
+    <Note
+      tone={failed ? 'warning' : 'info'}
+      title={tr('Accessi alle caselle', "The mailboxes' access")}
+      items={results.map((result) => {
         const line = revokeText(result);
-        return <p key={result.account_id}>{tr(line.it, line.en)}</p>;
+        return tr(line.it, line.en);
       })}
-      {retryable(results).length > 0 && (
-        <div className="button-row">
-          <Button variant="secondary" disabled={busy} onClick={onRetry}>
-            {tr('Riprova', 'Try again')}
-          </Button>
-          <a href={GOOGLE_PERMISSIONS_URL} target="_blank" rel="noreferrer" onClick={(event) => void openExternal(event, onError)}>
-            {tr('Permessi del tuo account Google', 'Permissions of your Google account')}
-          </a>
-        </div>
-      )}
-    </div>
+      actions={
+        failed && (
+          <>
+            <Button variant="secondary" disabled={busy} onClick={onRetry}>
+              {tr('Riprova', 'Try again')}
+            </Button>
+            <a href={GOOGLE_PERMISSIONS_URL} target="_blank" rel="noreferrer" onClick={(event) => void openExternal(event, onError)}>
+              {tr('Permessi del tuo account Google', 'Permissions of your Google account')}
+            </a>
+          </>
+        )
+      }
+    />
   );
 }

@@ -550,9 +550,7 @@ export default function Reader({
           )}
         </>
       ) : connectMailbox && !accounts.length ? (
-        <Column fill align="center" pad="lg">
-          <ConnectMailbox connected={connectMailbox.connected} otherWays={connectMailbox.otherWays} />
-        </Column>
+        <ConnectMailbox connected={connectMailbox.connected} otherWays={connectMailbox.otherWays} />
       ) : total > 0 ? (
         <Empty
           fill

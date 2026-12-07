@@ -4,14 +4,14 @@ import Icon from '../ui/Icon';
 import { DescriptionList } from '../ui/ItemList';
 import { Column, Heading, Loading, Skeleton } from '../ui/Layout';
 import Note from '../ui/Note';
-import type { WorkspaceTab } from '../ui/Workspace';
 import { call, errorText, fullDate } from '../lib/api';
 import { tr } from '../lib/i18n';
 import type { Attachment, Email } from '../lib/types';
 import AttachmentPanel from './AttachmentPanel';
 import { MessageAttachments, MessageBody } from './MessageContent';
 
-export type AssistantResultTab = WorkspaceTab & (
+/** A result opened in a tab of its own: a message or one of its attachments. */
+export type AssistantResultTab = { id: string; title: string; icon: 'mail' | 'attach' } & (
   | { kind: 'mail'; emailId: number }
   | { kind: 'attachment'; emailId: number; attachmentId: number }
 );

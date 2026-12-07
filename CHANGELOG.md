@@ -51,6 +51,8 @@ version the files hold is the release's notes on GitHub; the pull request into m
   deleted then, as before). A meeting that keeps it offers «Listen to the recording»: the player sits above the summary
   and the transcript, the passage being heard is marked in the transcript, and a time in the transcript takes the
   recording there. «Delete audio» stays beside it.
+- Assistant: the conversation and the messages and attachments its answers point at are tabs of a dock: they can be
+  split side by side, moved, floated and closed, the conversation always stays.
 - Settings → General: the page has the look of the rest of the app: every choice is a row, its name at the start and
   its control at the end, and the Windows choices, which apply at once without «Save changes», are under their own
   heading.

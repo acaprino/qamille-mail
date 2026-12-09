@@ -8,8 +8,7 @@ use crate::secret;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -233,75 +232,24 @@ fn user_email(access: &str) -> Result<String, String> {
     v["email"].as_str().map(String::from).ok_or("Google didn't share the account's address.".into())
 }
 
-/// The longest request line read from a connection; the browser's is far shorter.
-const MAX_LINE: u64 = 8 * 1024;
-/// How long one connection has to send its request line.
-const LINE_DEADLINE: Duration = Duration::from_secs(5);
-
-/// The request line of one connection, at most [`MAX_LINE`] bytes within [`LINE_DEADLINE`].
-fn request_line(stream: &TcpStream) -> Option<String> {
-    let _ = stream.set_nonblocking(false);
-    let deadline = Instant::now() + LINE_DEADLINE;
-    let mut reader = BufReader::new(stream.take(MAX_LINE));
-    let mut line = Vec::new();
-    loop {
-        let left = deadline.checked_duration_since(Instant::now()).filter(|d| !d.is_zero())?;
-        let _ = stream.set_read_timeout(Some(left));
-        match reader.read_until(b'\n', &mut line) {
-            Ok(0) => return None,
-            Ok(_) if line.ends_with(b"\n") => return String::from_utf8(line).ok(),
-            Ok(_) => return None,
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted) => continue,
-            Err(_) => return None,
-        }
-    }
-}
-
-/// Waits for the browser to come back to the local address. Returns the code. Each connection is
-/// read on its own thread with a size and time limit, so a program on this computer that opens a
-/// connection and stays silent (or sends endless bytes) cannot hold up the real return.
+/// Waits for the browser return carrying this flow's state, with bounded local admission.
 fn wait_for_code(listener: &TcpListener, state: &str, stopped: &dyn Fn() -> bool) -> Result<String, String> {
-    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
-    let deadline = Instant::now() + Duration::from_secs(WAIT_SECS);
-    let (found_tx, found_rx) = std::sync::mpsc::channel::<Result<String, String>>();
-    loop {
-        if let Ok(result) = found_rx.try_recv() {
-            return result;
+    use super::loopback_callback::{WaitError, wait};
+    wait(listener, Duration::from_secs(WAIT_SECS), stopped, |line| {
+        let params = redirect_params(line).ok()?;
+        if params.get("state").map(String::as_str) != Some(state) {
+            return None;
         }
-        if stopped() {
-            return Err("Sign-in stopped.".into());
-        }
-        if Instant::now() > deadline {
-            return Err("No answer from the browser after 5 minutes. Please try again.".into());
-        }
-        let (stream, _) = match listener.accept() {
-            Ok(x) => x,
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(50));
-                continue;
-            }
-            Err(e) => return Err(e.to_string()),
-        };
-        let state = state.to_string();
-        let found_tx = found_tx.clone();
-        std::thread::spawn(move || {
-            let Some(line) = request_line(&stream) else { return };
-            // Browsers also ask for an icon, and anything else on this computer can knock on the
-            // port. Only a request carrying this sign-in's own state counts; the rest is answered
-            // and ignored.
-            let ours = redirect_params(&line).is_ok_and(|p| p.get("state").map(String::as_str) == Some(state.as_str()));
-            let mut w = &stream;
-            if !ours {
-                let _ = w.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-                return;
-            }
-            let result = parse_redirect(&line, &state);
-            let page = if result.is_ok() { "You're signed in. You can close this tab and go back to Qamille." } else { "Sign-in didn't finish. Go back to Qamille to see why." };
-            let body = format!("<!doctype html><meta charset=utf-8><title>Qamille</title><body style=\"font-family:sans-serif;margin:3em\">{page}");
-            let _ = w.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
-            let _ = found_tx.send(result);
-        });
-    }
+        let result = parse_redirect(line, state);
+        let page = if result.is_ok() { "You're signed in. You can close this tab and go back to Qamille." } else { "Sign-in didn't finish. Go back to Qamille to see why." };
+        let body = format!("<!doctype html><meta charset=utf-8><title>Qamille</title><body style=\"font-family:sans-serif;margin:3em\">{page}");
+        let response = format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        Some((result, response))
+    }).map_err(|error| match error {
+        WaitError::Open(error) | WaitError::Accept(error) => error.to_string(),
+        WaitError::Cancelled => "Sign-in stopped.".into(),
+        WaitError::Timeout => "No answer from the browser after 5 minutes. Please try again.".into(),
+    })?
 }
 
 /// The whole sign-in: browser, return, tokens, address.
@@ -440,7 +388,7 @@ pub fn xoauth2_string(user: &str, token: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Read;
+    use std::io::{Read, Write};
 
     #[test]
     fn pkce_matches_the_standard_example() {

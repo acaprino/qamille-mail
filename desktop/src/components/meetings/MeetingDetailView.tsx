@@ -10,7 +10,7 @@ import { Column, Page } from '../../ui/Layout';
 import Note from '../../ui/Note';
 import ConfirmDialog from '../../ui/ConfirmDialog';
 import type { AudioPlayerHandle } from '../../ui/Transcript';
-import Tabs from '../../ui/Tabs';
+import { TabsContent, TabsList, TabsRoot, TabsTrigger } from '../../ui/Tabs';
 import { errorText } from '../../lib/api';
 import { tr } from '../../lib/i18n';
 import { keepFocusInDetail } from '../../lib/meetings-focus';
@@ -161,9 +161,11 @@ export default function MeetingDetailView({
   };
   const ariaBusy = busy ? 'true' : undefined;
 
-  // The states that are not a finished meeting fill the body; a finished one has its audio and its tabs at the head, and
-  // the chosen tab is the body, the one part that scrolls.
-  let head: ReactNode = null;
+  const audio = hasRecording(detail)
+    ? <MeetingAudio key={detail.meeting.id} detail={detail} player={player} ontime={setHeard} ondiscard={() => setDiscarding(true)} />
+    : null;
+  // Saved audio can be checked even when transcription is empty or failed.
+  let head: ReactNode = audio;
   let body: ReactNode;
   if (current.kind === 'live') body = <MeetingLive detail={detail} live={live} notify={notify} onchange={onchange} />;
   else if (current.kind === 'processing') {
@@ -204,9 +206,7 @@ export default function MeetingDetailView({
       <>
         {(hasRecording(detail) || current.audio) && (
           <Column gap="sm" data-meeting="audio">
-            {hasRecording(detail) && (
-              <MeetingAudio detail={detail} player={player} ontime={setHeard} ondiscard={() => setDiscarding(true)} />
-            )}
+            {audio}
             {current.audio && (
               <Note
                 title={audioNote[current.audio]}
@@ -219,69 +219,75 @@ export default function MeetingDetailView({
             )}
           </Column>
         )}
-        <Tabs
-          value={tab}
-          onChange={(value) => ontab(value === 'transcript' ? 'transcript' : 'summary')}
-          aria-label={tr('Contenuto della riunione', 'Meeting content')}
-          items={[
-            { value: 'summary', label: tr('Sintesi', 'Summary') },
-            { value: 'transcript', label: tr('Trascrizione', 'Transcript') },
-          ]}
-          ids={{ trigger: (value) => `meeting-tab-${value}`, content: (value) => `meeting-panel-${value}` }}
-        />
+        <TabsList aria-label={tr('Contenuto della riunione', 'Meeting content')}>
+          <TabsTrigger value="summary">{tr('Sintesi', 'Summary')}</TabsTrigger>
+          <TabsTrigger value="transcript">{tr('Trascrizione', 'Transcript')}</TabsTrigger>
+        </TabsList>
       </>
     );
     body = (
-      <Column fill role="tabpanel" id={`meeting-panel-${tab}`} aria-labelledby={`meeting-tab-${tab}`}>
-        {tab === 'summary' ? (
-          <MeetingSummary
-            detail={detail}
-            view={current.summary}
-            busy={busy}
-            oncopy={() => void copy(summaryPlainText(detail))}
-            ontoggle={(action, done) => void toggle(action, done)}
-            onretry={(jobId) => void retry(jobId)}
-            oncancel={(job) => void cancel(job)}
-            ongenerate={() => void run('meeting_summarize_default')}
-            onsettings={() => onsettings('Assistant')}
-          />
-        ) : (
-          <MeetingTranscript
-            detail={detail}
-            highlight={highlight}
-            time={listening}
-            onseek={listening === null ? undefined : (seconds) => player.current?.seek(seconds, true)}
-            oncopy={() => void copy(transcriptPlainText(detail))}
-          />
-        )}
-      </Column>
+      <>
+        <TabsContent value="summary">
+          {tab === 'summary' && (
+            <MeetingSummary
+              detail={detail}
+              view={current.summary}
+              busy={busy}
+              oncopy={() => void copy(summaryPlainText(detail))}
+              ontoggle={(action, done) => void toggle(action, done)}
+              onretry={(jobId) => void retry(jobId)}
+              oncancel={(job) => void cancel(job)}
+              ongenerate={() => void run('meeting_summarize_default')}
+              onsettings={() => onsettings('Assistant')}
+            />
+          )}
+        </TabsContent>
+        <TabsContent value="transcript">
+          {tab === 'transcript' && (
+            <MeetingTranscript
+              detail={detail}
+              highlight={highlight}
+              time={listening}
+              onseek={listening === null ? undefined : (seconds) => player.current?.seek(seconds, true)}
+              oncopy={() => void copy(transcriptPlainText(detail))}
+            />
+          )}
+        </TabsContent>
+      </>
     );
   }
 
   return (
     <>
       {/* One screen: the head (the name, the audio, the tabs) stays, the body between gives way and scrolls. */}
-      <Page
-        fit
-        data-meeting="detail"
-        aria-busy={ariaBusy}
-        header={
-          <>
-            <MeetingHeader
-              detail={detail}
-              event={event}
-              menu={current.kind !== 'live' && current.kind !== 'processing'}
-              toRecover={current.kind === 'recover'}
-              notify={notify}
-              onchange={onchange}
-              ondeleted={ondeleted}
-            />
-            {head}
-          </>
-        }
+      <TabsRoot
+        value={tab}
+        onValueChange={ontab}
+        ids={{ trigger: (value) => `meeting-tab-${value}`, content: (value) => `meeting-panel-${value}` }}
+        className="contents"
       >
-        {body}
-      </Page>
+        <Page
+          fit
+          data-meeting="detail"
+          aria-busy={ariaBusy}
+          header={
+            <>
+              <MeetingHeader
+                detail={detail}
+                event={event}
+                menu={current.kind !== 'live' && current.kind !== 'processing'}
+                toRecover={current.kind === 'recover'}
+                notify={notify}
+                onchange={onchange}
+                ondeleted={ondeleted}
+              />
+              {head}
+            </>
+          }
+        >
+          {body}
+        </Page>
+      </TabsRoot>
 
       <ConfirmDialog
         open={discarding}

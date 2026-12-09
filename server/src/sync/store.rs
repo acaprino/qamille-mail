@@ -200,6 +200,68 @@ fn require_active(conn: &Connection, who: &Who<'_>) -> Result<(), StoreError> {
     found.map(|_| ()).ok_or(StoreError::Inactive)
 }
 
+// A key change and the ciphertext changes it authorizes share one SQLite transaction.
+// The marker has its own associated-data domain, distinct from mailbox identifiers.
+const KEY_CHECK_DOMAIN: &str = "qamille-sync-key-check-v1";
+
+#[derive(PartialEq, Eq)]
+enum KeyCheck {
+    Verified,
+    Legacy,
+    Empty,
+    Mismatch,
+}
+
+fn check_key(conn: &Connection, key: &SyncKey) -> Result<KeyCheck, StoreError> {
+    let marker: Option<(Vec<u8>, Vec<u8>)> = conn
+        .query_row("SELECT nonce, ciphertext FROM sync_key_check WHERE singleton = 1", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .optional()?;
+    if let Some((nonce, ciphertext)) = marker {
+        return Ok(if key.open(KEY_CHECK_DOMAIN, "", &nonce, &ciphertext).is_ok_and(|plain| plain.is_empty()) {
+            KeyCheck::Verified
+        } else {
+            KeyCheck::Mismatch
+        });
+    }
+
+    // Databases created before the marker may contain mixed keys. Check every
+    // live row once before registering a key. Hold only one plaintext at a time.
+    let mut stmt = conn.prepare("SELECT user_id, item_id, nonce, ciphertext FROM sync_items WHERE deleted = 0")?;
+    let mut rows = stmt.query([])?;
+    let mut check = KeyCheck::Empty;
+    while let Some(row) = rows.next()? {
+        let user: String = row.get(0)?;
+        let item: String = row.get(1)?;
+        let nonce: Vec<u8> = row.get(2)?;
+        let ciphertext: Vec<u8> = row.get(3)?;
+        let Ok(plain) = key.open(&user, &item, &nonce, &ciphertext) else {
+            return Ok(KeyCheck::Mismatch);
+        };
+        let _plain = zeroize::Zeroizing::new(plain);
+        check = KeyCheck::Legacy;
+    }
+    Ok(check)
+}
+
+fn require_key(conn: &Connection, key: &SyncKey) -> Result<KeyCheck, StoreError> {
+    match check_key(conn, key)? {
+        KeyCheck::Mismatch => Err(StoreError::Unreadable),
+        check => Ok(check),
+    }
+}
+
+fn write_key_check(conn: &Connection, key: &SyncKey) -> Result<(), StoreError> {
+    let marker = key.seal(KEY_CHECK_DOMAIN, "", b"");
+    conn.execute(
+        "INSERT INTO sync_key_check (singleton, nonce, ciphertext) VALUES (1, ?1, ?2)
+         ON CONFLICT(singleton) DO UPDATE SET nonce = excluded.nonce, ciphertext = excluded.ciphertext",
+        params![&marker.nonce[..], &marker.ciphertext],
+    )?;
+    Ok(())
+}
+
 /// Contatore ed epoca dell'utente (0 e 0 se non ha mai scritto).
 fn state(conn: &Connection, user_id: &str) -> rusqlite::Result<(i64, i64)> {
     Ok(conn
@@ -255,6 +317,7 @@ pub fn list(
 ) -> Result<Listing, StoreError> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Deferred)?;
     require_active(&tx, who)?;
+    require_key(&tx, key)?;
     let (version, epoch) = state(&tx, who.user_id)?;
     let since = i64::try_from(since).unwrap_or(i64::MAX);
     let rows: Vec<Row> = {
@@ -293,6 +356,7 @@ pub fn put(
     }
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     require_active(&tx, who)?;
+    let key_check = require_key(&tx, key)?;
     let current = load_row(&tx, who.user_id, item_id)?;
     let current_version = current.as_ref().map_or(0, |row| row.version.max(0) as u64);
     if base_version != current_version {
@@ -302,6 +366,9 @@ pub fn put(
     let becomes_live = current.as_ref().is_none_or(|row| row.deleted);
     if becomes_live && live_count(&tx, who.user_id)? >= i64::from(limits.max_items) {
         return Err(StoreError::LimitReached);
+    }
+    if key_check != KeyCheck::Verified {
+        write_key_check(&tx, key)?;
     }
     let version = bump(&tx, who.user_id)?;
     let sealed = key.seal(who.user_id, item_id, text.as_bytes());
@@ -342,6 +409,7 @@ pub fn delete(
 ) -> Result<DeleteOutcome, StoreError> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     require_active(&tx, who)?;
+    let key_check = require_key(&tx, key)?;
     let Some(row) = load_row(&tx, who.user_id, item_id)? else {
         return Ok(DeleteOutcome::Missing);
     };
@@ -350,6 +418,9 @@ pub fn delete(
     }
     if base_version.is_some_and(|base| base != row.version.max(0) as u64) {
         return Ok(DeleteOutcome::Conflict(open_row(key, who.user_id, row)?));
+    }
+    if key_check != KeyCheck::Verified {
+        write_key_check(&tx, key)?;
     }
     let version = bump(&tx, who.user_id)?;
     tx.execute(
@@ -380,6 +451,7 @@ const REKEY_BATCH: usize = 100;
 /// dispositivo restano come sono; i nonce sono nuovi.
 pub fn rekey(conn: &mut Connection, old: &SyncKey, new: &SyncKey) -> Result<usize, StoreError> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    require_key(&tx, old)?;
     let mut done = 0;
     let mut after: (String, String) = (String::new(), String::new());
     loop {
@@ -409,6 +481,7 @@ pub fn rekey(conn: &mut Connection, old: &SyncKey, new: &SyncKey) -> Result<usiz
             done += 1;
         }
     }
+    write_key_check(&tx, new)?;
     tx.commit()?;
     Ok(done)
 }
@@ -430,6 +503,7 @@ pub fn after_restore(conn: &mut Connection) -> Result<usize, StoreError> {
 pub fn reset(conn: &mut Connection) -> Result<usize, StoreError> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let removed = tx.execute("DELETE FROM sync_items", [])?;
+    tx.execute("DELETE FROM sync_key_check", [])?;
     tx.execute("UPDATE sync_state SET epoch = epoch + 1", [])?;
     tx.commit()?;
     Ok(removed)
@@ -458,25 +532,18 @@ pub enum Probe {
     DoesNotOpen,
 }
 
-/// Prova ad aprire il primo elemento non cancellato: una chiave diversa da quella con cui
-/// sono stati salvati si vede subito, all'avvio.
+/// Controlla la chiave e registra il marcatore dei dati precedenti al primo avvio.
 pub fn probe(conn: &mut Connection, key: &SyncKey) -> Result<Probe, StoreError> {
-    let row: Option<(String, String, Vec<u8>, Vec<u8>)> = conn
-        .query_row(
-            "SELECT user_id, item_id, nonce, ciphertext FROM sync_items WHERE deleted = 0
-             ORDER BY user_id, item_id LIMIT 1",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-        )
-        .optional()?;
-    Ok(match row {
-        None => Probe::Empty,
-        Some((user_id, item_id, nonce, ciphertext)) => {
-            if key.open(&user_id, &item_id, &nonce, &ciphertext).is_ok() {
-                Probe::Opens
-            } else {
-                Probe::DoesNotOpen
-            }
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let result = match check_key(&tx, key)? {
+        KeyCheck::Empty => Probe::Empty,
+        KeyCheck::Verified => Probe::Opens,
+        KeyCheck::Mismatch => Probe::DoesNotOpen,
+        KeyCheck::Legacy => {
+            write_key_check(&tx, key)?;
+            Probe::Opens
         }
-    })
+    };
+    tx.commit()?;
+    Ok(result)
 }

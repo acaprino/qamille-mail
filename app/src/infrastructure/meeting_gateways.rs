@@ -64,6 +64,19 @@ impl AudioCapture for NativeAudioCapture {
             .map_err(|e| AppError::external(e.to_string()))?;
         Ok(bytes.into_inner())
     }
+
+    fn playback_pcm(
+        &self,
+        folder: &Path,
+        chunks: &[AudioChunk],
+        start_ms: u64,
+        end_ms: u64,
+    ) -> AppResult<Vec<u8>> {
+        Ok(mix_audio(folder, chunks, start_ms, end_ms, 16_000)?
+            .into_iter()
+            .flat_map(|sample| ((sample.clamp(-1.0, 1.0) * i16::MAX as f32) as i16).to_le_bytes())
+            .collect())
+    }
 }
 /// The meeting engine of this process (window, MCP server): its gateway follows
 /// `compute_factory::current()` at each job.

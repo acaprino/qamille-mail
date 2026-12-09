@@ -26,7 +26,7 @@ const sidebar = page.getByRole('navigation', { name: 'Sidebar' });
 const folder = (name) => sidebar.getByRole('button', { name: new RegExp(`^${name}`) });
 async function openMessage(subject) {
   await openAllGroups(page);
-  await row(subject).locator('[data-slot=item-row-button]').click();
+  await row(subject).locator('[data-mail-open]').click();
   await expect(reader.getByRole('heading', { name: subject, exact: true })).toBeVisible();
 }
 /** More actions → `submenu` → the item whose name starts with `item` (the name also holds when it lands). */

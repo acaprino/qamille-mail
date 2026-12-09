@@ -279,6 +279,17 @@ impl LlmConfig {
         }
     }
 
+    fn consent_id(&self) -> Option<String> {
+        if self.provider != LlmProvider::OpenAiCompatible {
+            return None;
+        }
+        let mut base = self.base()?;
+        if base.port == Some(if base.https { 443 } else { 80 }) {
+            base.port = None;
+        }
+        Some(user_hash(&format!("qamille-llm-consent-v1:{}", base.chat_url())))
+    }
+
     /// I modelli offerti: il predefinito per primo, poi gli altri senza doppioni.
     pub fn models(&self) -> Vec<String> {
         if self.provider == LlmProvider::Builtin {
@@ -778,6 +789,8 @@ pub struct LlmInfo {
     pub models: Vec<String>,
     pub external: bool,
     pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub consent_id: Option<String>,
     pub context_tokens: Option<u32>,
 }
 
@@ -791,6 +804,7 @@ impl LlmInfo {
             models: config.models(),
             external: config.is_external(),
             label: config.display_label(),
+            consent_id: config.consent_id(),
             context_tokens: match config.provider {
                 LlmProvider::Builtin => Some(config.builtin_context),
                 _ => config.context_tokens,
@@ -799,9 +813,6 @@ impl LlmInfo {
     }
 }
 
-/// Il giorno UTC (`YYYY-MM-DD`) e i token già spesi da un utente in quel giorno.
-type DayCount = (String, u64);
-
 /// Dove va la richiesta: un provider con indirizzo fisso, o il figlio interno, il cui indirizzo e
 /// la cui chiave cambiano a ogni avvio e si chiedono al supervisore a ogni richiesta.
 enum Downstream {
@@ -809,15 +820,13 @@ enum Downstream {
     Builtin(Arc<LlmSupervisor>),
 }
 
-/// Il gateway verso il provider: un agente ureq senza redirect, i posti in volo per utente e il
-/// conto giornaliero in memoria.
+/// Il gateway verso il provider: un agente ureq senza redirect e i posti in volo per utente.
 pub struct LlmGateway {
     config: LlmConfig,
     downstream: Downstream,
     agent: ureq::Agent,
     accounts: Arc<Accounts>,
     sink: Arc<dyn UsageSink>,
-    days: Mutex<HashMap<String, DayCount>>,
     in_flight: Mutex<HashMap<String, usize>>,
     /// I posti globali (`llm_max_in_flight_total`): presi con `try_acquire`, mai in attesa.
     total: Arc<Semaphore>,
@@ -906,22 +915,26 @@ impl LlmGateway {
     }
 
     fn build(config: &LlmConfig, downstream: Downstream, accounts: Arc<Accounts>, sink: Arc<dyn UsageSink>) -> LlmGateway {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
+        let agent_config = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(config.timeout_secs)))
             .max_redirects(0)
             .max_redirects_will_error(false)
             .http_status_as_error(false)
             // Mai il proxy dell'ambiente (HTTP_PROXY...): l'indirizzo lo sceglie l'operatore.
             .proxy(None)
-            .build()
-            .into();
+            .build();
+        let agent = match &downstream {
+            Downstream::Fixed { base } if !base.https || !config.is_external() => {
+                crate::embedding::internal_agent(agent_config)
+            }
+            _ => agent_config.into(),
+        };
         LlmGateway {
             config: config.clone(),
             downstream,
             agent,
             accounts,
             sink,
-            days: Mutex::new(HashMap::new()),
             in_flight: Mutex::new(HashMap::new()),
             total: Arc::new(Semaphore::new(config.max_in_flight_total as usize)),
         }
@@ -962,9 +975,13 @@ impl LlmGateway {
         &self.config
     }
 
-    /// Il consenso dell'app, `<external>;<label>`, confrontato byte a byte con il provider attuale.
+    /// Con un servizio configurabile il consenso include l'identità della destinazione.
     pub fn consent_matches(&self, header: Option<&[u8]>) -> bool {
-        let expected = format!("{};{}", self.config.is_external(), self.config.display_label());
+        let mut expected = format!("{};{}", self.config.is_external(), self.config.display_label());
+        if let Some(id) = self.config.consent_id() {
+            expected.push(';');
+            expected.push_str(&id);
+        }
         header == Some(expected.as_bytes())
     }
 
@@ -987,8 +1004,7 @@ impl LlmGateway {
     }
 
     /// Soglia morbida: `RateLimited` fino a mezzanotte UTC se l'utente ha già speso il tetto del
-    /// giorno. Il conto si legge dal database una volta per utente e giorno; se la lettura
-    /// fallisce, `Unavailable` (503) per quella richiesta e nessun valore in memoria.
+    /// giorno. Il conto viene letto dal database anche dopo il cambio di provider.
     pub async fn within_daily_cap(&self, user_id: &str) -> Result<(), LlmError> {
         let cap = self.config.max_tokens_per_day_per_user;
         if cap == 0 {
@@ -996,26 +1012,9 @@ impl LlmGateway {
         }
         let now = self.accounts.now();
         let day = now.format("%Y-%m-%d").to_string();
-        let known = {
-            let days = self.days.lock().unwrap_or_else(|p| p.into_inner());
-            days.get(user_id).filter(|(d, _)| *d == day).map(|(_, tokens)| *tokens)
-        };
-        let spent = match known {
-            Some(tokens) => tokens,
-            None => {
-                // Se il conto non si legge, la richiesta non passa e nulla si ricorda (niente
-                // zero in memoria fino a mezzanotte): fallisce chiusa.
-                let Ok(stored) = self.accounts.llm_tokens_on(user_id, &day).await else {
-                    tracing::warn!("conto giornaliero dell'assistente non letto: richiesta rifiutata");
-                    return Err(LlmError::Unavailable { retry_after_s: UNAVAILABLE_RETRY_S });
-                };
-                let mut days = self.days.lock().unwrap_or_else(|p| p.into_inner());
-                let entry = days.entry(user_id.to_owned()).or_insert_with(|| (day.clone(), stored));
-                if entry.0 != day {
-                    *entry = (day.clone(), stored);
-                }
-                entry.1
-            }
+        let Ok(spent) = self.accounts.llm_tokens_on(user_id, &day).await else {
+            tracing::warn!("conto giornaliero dell'assistente non letto: richiesta rifiutata");
+            return Err(LlmError::Unavailable { retry_after_s: UNAVAILABLE_RETRY_S });
         };
         if spent < cap {
             return Ok(());
@@ -1027,16 +1026,6 @@ impl LlmGateway {
             .map(|d| d.and_utc());
         let retry_after_s = midnight.map_or(3600, |m| (m - now).num_seconds().max(1) as u64);
         Err(LlmError::RateLimited { retry_after_s })
-    }
-
-    fn add_day_tokens(&self, user_id: &str, tokens: u64) {
-        let day = self.accounts.now().format("%Y-%m-%d").to_string();
-        let mut days = self.days.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(entry) = days.get_mut(user_id)
-            && entry.0 == day
-        {
-            entry.1 = entry.1.saturating_add(tokens);
-        }
     }
 
     /// Valida la richiesta, la inoltra e filtra la risposta. La chiamata a valle gira su
@@ -1073,14 +1062,19 @@ impl LlmGateway {
                     duration_ms,
                     "llm"
                 );
-                self.add_day_tokens(
-                    user_id,
-                    completion.prompt_tokens.saturating_add(completion.completion_tokens),
-                );
+                let saved = self.accounts.record_usage_on_blocking_thread(user_id, crate::accounts::ComputeUsage {
+                    llm_prompt_tokens: completion.prompt_tokens,
+                    llm_completion_tokens: completion.completion_tokens,
+                    ..crate::accounts::ComputeUsage::default()
+                });
                 self.sink.record(
                     user_id,
                     Usage::new(0, 0.0, 0).with_llm(completion.prompt_tokens, completion.completion_tokens),
                 );
+                if saved.is_err() {
+                    tracing::warn!("conto giornaliero dell'assistente non salvato");
+                    return Err(LlmError::Unavailable { retry_after_s: UNAVAILABLE_RETRY_S });
+                }
                 Ok(completion.body)
             }
             Err(error) => {

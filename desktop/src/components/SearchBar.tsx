@@ -3,8 +3,8 @@
 // people, and the form of every filter. The query is the one source of truth.
 import { useEffect, type RefObject } from 'react';
 import Button from '../ui/Button';
-import Tooltip from '../ui/Tooltip';
 import Icon from '../ui/Icon';
+import { Cluster, Text } from '../ui/Layout';
 import { AnchoredPopover, PopoverContent } from '../ui/Popover';
 import Note from '../ui/Note';
 import { notify } from '../ui/Toaster';
@@ -191,22 +191,22 @@ export default function SearchBar({
       <section className="search-workbench" aria-label={t('Filtri di ricerca', 'Search filters')}>
       {!!query.trim() && (
         <>
-          <div className="search-applied-filters" aria-label={t('Filtri applicati', 'Applied filters')}>
+          <Cluster gap="xs" role="group" aria-label={t('Filtri applicati', 'Applied filters')}>
             {chips.map((chip, index) => (
-              <span key={`${index}:${chip.text}`} className="search-chip">
-                <button onClick={() => editChip(index)} title={t('Modifica filtro', 'Edit filter')}>
-                  {chip.text}
-                </button>
-                <Tooltip text={`${t('Rimuovi', 'Remove')} ${chip.text}`}>
-                  <button
-                    className="search-chip-remove"
-                    aria-label={`${t('Rimuovi', 'Remove')} ${chip.text}`}
-                    onClick={() => onquery(removeSearchChip(query, index))}
-                  >
-                    <Icon name="close" size={13} />
-                  </button>
-                </Tooltip>
-              </span>
+              <Cluster key={`${index}:${chip.text}`} gap="xs" data-search-chip="">
+                <Button variant="secondary" onClick={() => editChip(index)} tip={t('Modifica filtro', 'Edit filter')}>
+                  <Text truncate>{chip.text}</Text>
+                </Button>
+                <Button
+                  data-search-chip-remove=""
+                  variant="icon"
+                  aria-label={`${t('Rimuovi', 'Remove')} ${chip.text}`}
+                  tip={`${t('Rimuovi', 'Remove')} ${chip.text}`}
+                  onClick={() => onquery(removeSearchChip(query, index))}
+                >
+                  <Icon name="close" size={13} />
+                </Button>
+              </Cluster>
             ))}{' '}
             <Button variant="text" onClick={() => onquery('')}>
               {t('Cancella ricerca', 'Clear search')}
@@ -214,7 +214,7 @@ export default function SearchBar({
             <Button variant="text" onClick={() => (s.showOperators = !s.showOperators)}>
               {s.showOperators ? t('Nascondi operatori', 'Hide operators') : t('Mostra operatori', 'Show operators')}
             </Button>
-          </div>
+          </Cluster>
           {s.showOperators && (
             <div className="search-query-code">
               <code>{canonicalSearchQuery(query, locale)}</code>

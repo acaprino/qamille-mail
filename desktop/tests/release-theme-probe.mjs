@@ -197,7 +197,7 @@ try {
   // Mail view again: Menu and Tooltip live in the reader, the DateField in the search filters.
   await page.reload();
   await page.locator('.mail-row').first().waitFor();
-  await page.locator('.mail-row').first().locator('[data-slot=item-row-button]').click();
+  await page.locator('.mail-row').first().locator('[data-mail-open]').click();
   await page.locator('.message-title').waitFor();
   await page.getByRole('button', { name: either('More message actions', 'Altre azioni sul messaggio') }).first().click();
   await shown(page.locator('[data-scope="menu"][data-part="content"]'), 'The Menu');

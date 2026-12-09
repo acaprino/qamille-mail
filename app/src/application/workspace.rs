@@ -4,7 +4,10 @@ use super::{
 };
 use crate::domain::model::{Account, Draft, Event, Meeting, Settings, Signature};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, sync::{Arc, Mutex}};
+use zeroize::Zeroizing;
+
+static SETTINGS_WRITE: Mutex<()> = Mutex::new(());
 
 pub type RegionalSnapshot = super::ports::RegionalSettings;
 
@@ -149,13 +152,13 @@ impl WorkspaceService {
         if update.settings.user_name.trim().is_empty() {
             return Err(AppError::validation("Enter your name"));
         }
-        if let Some(key) = update.ai_key {
-            self.context.secrets.set(AI_KEY, &key)?;
-        }
-        if let Some(secret) = update.google_client_secret {
-            self.context.secrets.set(GOOGLE_SECRET, &secret)?;
-        }
-        self.context.update(|store| {
+        let _settings_write = SETTINGS_WRITE.lock().map_err(|_| AppError::storage("Settings could not be saved"))?;
+        let changes: Vec<_> = [(AI_KEY, update.ai_key.as_deref()), (GOOGLE_SECRET, update.google_client_secret.as_deref())]
+            .into_iter().filter_map(|(name, value)| value.map(|value| (name, value))).collect();
+        let mut previous: Vec<Zeroizing<String>> = Vec::new();
+        let saved = self.context.update(|store| {
+            previous = self.context.secrets.replace_many(&changes)?
+                .into_iter().map(Zeroizing::new).collect();
             // The link to the server is changed only by its own commands: a settings page
             // opened before a sign-in must not take it back.
             let mut settings = update.settings.clone();
@@ -171,8 +174,20 @@ impl WorkspaceService {
             settings.pending_mailbox_cleanup = store.settings.pending_mailbox_cleanup.clone();
             store.settings = settings;
             Ok(())
-        })?;
-        self.context.cleanup_mail_cache()
+        });
+        if let Err(error) = saved {
+            if changes.iter().zip(&previous).any(|((_, new), old)| *new != old.as_str()) {
+                let rollback: Vec<_> = changes.iter().zip(&previous)
+                    .map(|((name, _), old)| (*name, old.as_str())).collect();
+                if self.context.secrets.replace_many(&rollback).is_err() {
+                    return Err(AppError::new("settings_credentials_unsettled",
+                        "Settings were not saved and credential restoration failed. Check the credentials before trying again."));
+                }
+            }
+            return Err(error);
+        }
+        // Cache reconciliation has its own background maintenance loop and error reporting.
+        Ok(())
     }
     pub fn events(&self) -> AppResult<Vec<Event>> {
         let mut events = self.context.read_shared()?.events.clone();

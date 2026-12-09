@@ -453,7 +453,7 @@ fn full_store(data: &Path) -> Store {
             compute_consented_urls: vec!["https://calcolo.example".into()],
             mailbox_sync: true,
             mailbox_sync_consent: Some("https://calcolo.example".into()),
-            llm_consent: Some(qamille::domain::model::LlmConsent { url: "https://calcolo.example".into(), label: "Server".into(), external: true }),
+            llm_consent: Some(qamille::domain::model::LlmConsent { url: "https://calcolo.example".into(), label: "Server".into(), external: true, consent_id: None }),
             onboarding_done: true,
             legacy_local_notice_dismissed: true,
         },

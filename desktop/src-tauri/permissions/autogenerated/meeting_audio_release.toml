@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-meeting-audio-release"
+description = "Enables the meeting_audio_release command without any pre-configured scope."
+commands.allow = ["meeting_audio_release"]
+
+[[permission]]
+identifier = "deny-meeting-audio-release"
+description = "Denies the meeting_audio_release command without any pre-configured scope."
+commands.deny = ["meeting_audio_release"]

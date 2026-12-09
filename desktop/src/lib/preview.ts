@@ -1279,14 +1279,17 @@ function previewServer(command: string, args: Record<string, unknown>) {
       window.dispatchEvent(new Event('preview-workspace-changed'));
       return;
     case 'server_record_llm_consent': {
-      if (options.llm) server.llmConsent = { url: address(args.url), label: options.llm.label, external: options.llm.external };
-      return;
+      const shown = args.shown as typeof server.llmConsent;
+      if (!shown || !options.llm || shown.label !== options.llm.label || shown.external !== options.llm.external) return false;
+      server.llmConsent = { ...shown, url: address(shown.url) };
+      options.llmChanged = false;
+      return true;
     }
     case 'server_llm_status': {
       if (!server.session || !options.llm) return { kind: 'unavailable' };
       const { label, external } = options.llm;
       const agreed = server.llmConsent && server.llmConsent.label === label && server.llmConsent.external === external && !options.llmChanged;
-      return { kind: agreed ? 'ready' : 'consent_needed', label, external };
+      return { kind: agreed ? 'ready' : 'consent_needed', label, external, url: server.session.url };
     }
     case 'server_connect':
       // Phase 3, Task 7: a vault that the transfer passphrase opens refuses the sign-in first.

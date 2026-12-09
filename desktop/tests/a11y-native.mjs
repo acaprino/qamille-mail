@@ -37,11 +37,13 @@ try {
   await openAllGroups(page); // a conversation that has been read sits in the closed Seen group
   const row = page.locator('.mail-row', { hasText: SUBJECT });
   await row.locator('.thread-toggle').click();
-  await expect(page.locator('.reply-row')).toHaveCount(4);
-  // Open reply A: it is "pressed"; the unread reply B stays unread so its name can be read.
-  await page.locator(`.reply-row[data-reply-id="${IDS.a}"] .reply-open`).click();
+  await expect(page.locator('[data-reply-id]')).toHaveCount(4);
+  // Open reply A: it becomes current. The unread reply stays unread so its name can be read.
+  await page.locator(`[data-reply-id="${IDS.a}"] [data-reply-open]`).click();
   await expect(page.locator('.message-body').first()).toContainText('I can take the schedule');
-  await expect(page.locator(`.reply-row[data-reply-id="${IDS.many}"]`)).toHaveClass(/unread/);
+  await expect(page.locator(`[data-reply-id="${IDS.a}"] [data-reply-open]`)).toHaveAttribute('aria-current', 'true');
+  await expect(page.locator('[data-reply-id] [data-reply-open][aria-current="true"]')).toHaveCount(1);
+  await expect(page.locator(`[data-reply-id="${IDS.many}"]`)).toHaveAttribute('data-unread-reply', '');
   await page.mouse.move(0, 0);
 
   // ---- read the UIA tree with Windows PowerShell ----
@@ -83,11 +85,8 @@ try {
   assert.equal(arrow.name, 'Conversation', 'one name for both states: aria-expanded carries the state');
   assert.equal(arrow.expand, 'Expanded', 'and it says it is expanded');
   assert.match(arrow.help, /5 messages in this thread/, 'and its description is the total');
-  const replies = all.filter((e) => e.type === 'Button' && /^Open\b/.test(e.name) && e !== mainRow && /\bto (you|Maria Rossi|Luca Bianchi)\b/.test(e.name));
+  const replies = all.filter((e) => e.type === 'Button' && /\bOpen\b/.test(e.name) && e !== mainRow && /\bto (you|Maria Rossi|Luca Bianchi)\b/.test(e.name));
   assert.equal(replies.length, 4, `four reply rows are buttons that say who they answer (${replies.length})`);
-  const pressed = replies.filter((e) => e.toggle === 'On');
-  assert.equal(pressed.length, 1, 'exactly one reply is pressed: the one open in the reading pane');
-  assert.match(pressed[0].name, /Luca Bianchi/, 'and it is the one that was opened (Luca\'s reply A)');
   const folds = byName(/^Replies to this message$/, 'Button');
   assert.equal(folds.length, 2, 'two replies have replies under them, each with a fold button');
   assert.ok(folds.every((e) => e.expand === 'Expanded' && e.focusable), 'the fold buttons are focusable and say they are expanded');

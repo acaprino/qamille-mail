@@ -92,11 +92,11 @@ export default function ComputeSettings() {
   const passwordless = account !== null && !account.has_password;
 
   async function load() {
+    setError('');
     try {
       const [e, s] = await Promise.all([call<AppEdition>('app_edition'), call<Status>('server_status')]);
       setEdition(e);
       setStatus(s);
-      setError('');
       // A part that cannot be read is said, never shown as empty, and the page keeps the rest. A server
       // older than a route (`not_available`) is not a failure: that part is simply not there.
       let failed = '';
@@ -129,7 +129,22 @@ export default function ComputeSettings() {
       setBusy(false);
     }
   }
-  if (!edition || !status) return <Heading level={2}>{tr('Calcolo', 'Compute')}</Heading>;
+  if (!edition || !status) return (
+    <Column gap="md" aria-busy={!error}>
+      <Heading level={2}>{tr('Calcolo', 'Compute')}</Heading>
+      {error ? (
+        <Note
+          tone="error"
+          title={error}
+          actions={
+            <Button variant="secondary" onClick={() => void load()}>
+              {tr('Riprova', 'Try again')}
+            </Button>
+          }
+        />
+      ) : <Text variant="muted" role="status">{tr('Carico lo stato del server…', 'Loading server status…')}</Text>}
+    </Column>
+  );
   const serverLabel = tr('Un server Qamille', 'A Qamille server');
   const closeDelete = () => (setDeleting(false), setDeletePassword(''));
   const deleteNotice = deleteWarning(account?.subscription);

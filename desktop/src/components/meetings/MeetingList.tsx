@@ -39,6 +39,9 @@ export type MeetingListProps = {
   now: number;
   status?: 'loading' | 'ready' | 'failed';
   onretry?: () => void;
+  calendarError?: string;
+  calendarLoading?: boolean;
+  onCalendarRetry?: () => void;
   searchFailed?: boolean;
   /** The result the detail was opened from, to mark it as the current one. */
   openedHit?: MeetingHit | null;
@@ -76,6 +79,9 @@ export default function MeetingList({
   now,
   status = 'ready',
   onretry = undefined,
+  calendarError,
+  calendarLoading,
+  onCalendarRetry,
   searchFailed = false,
   openedHit = null,
   moreBusy = false,
@@ -166,6 +172,15 @@ export default function MeetingList({
   } else {
     content = (
       <>
+        {calendarError && (
+          <Note
+            tone="warning"
+            title={tr('Impossibile aggiornare il calendario delle riunioni.', 'Could not refresh the meetings calendar.')}
+            actions={<Button variant="secondary" loading={calendarLoading} onClick={onCalendarRetry}>{tr('Riprova', 'Try again')}</Button>}
+          >
+            {calendarError}
+          </Note>
+        )}
         {GROUP_ORDER.map((name) =>
           groups[name].length ? (
             <ItemGroup

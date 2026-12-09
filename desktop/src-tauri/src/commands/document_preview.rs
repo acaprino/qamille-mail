@@ -51,8 +51,8 @@ pub async fn attachment_save(
     let target = file.path().to_path_buf();
     blocking(move || {
         // Marked as coming from the Internet, so Windows warns before a dangerous attachment is opened.
-        crate::zone::save_downloaded(&target, &bytes, None)?;
-        Ok(Some(SavedFile::remember(target)))
+        let can_open = crate::zone::save_downloaded(&target, &bytes, None)?;
+        Ok(Some(SavedFile::remember(target, can_open)))
     })
     .await
 }

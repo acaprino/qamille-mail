@@ -81,6 +81,7 @@ pub struct ExportSaved {
     count: usize,
     /// Opens or shows the exported file afterwards (`saved_files.rs`).
     token: u64,
+    can_open: bool,
 }
 
 #[tauri::command]
@@ -119,12 +120,13 @@ pub async fn export_mail(
     };
     let path = file.path().to_path_buf();
     blocking(move || {
-        std::fs::write(&path, export.bytes)?;
-        let saved = SavedFile::remember(path);
+        let can_open = crate::zone::save_downloaded(&path, &export.bytes, None)?;
+        let saved = SavedFile::remember(path, can_open);
         Ok(Some(ExportSaved {
             path: saved.path,
             count: export.count,
             token: saved.token,
+            can_open,
         }))
     })
     .await

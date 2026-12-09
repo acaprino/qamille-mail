@@ -162,18 +162,54 @@ fn a_fresh_directory_migrates_nothing_and_creates_nothing() {
 fn activation_proves_the_store_and_writes_the_marker_both_processes_read() {
     let scratch = Scratch::new("activate");
     write_json(&scratch.json(), &ex006_store());
-    assert!(!store_migration::sqlite_active(&scratch.data()));
+    assert!(!store_migration::sqlite_active(&scratch.data()).unwrap());
 
     let report = store_migration::activate_sqlite(&scratch.data()).unwrap();
     assert!(report.activated);
     assert!(report.migrated, "activation imports whatever is still pending");
-    assert!(store_migration::sqlite_active(&scratch.data()));
+    assert!(store_migration::sqlite_active(&scratch.data()).unwrap());
 
     // Every later startup call sees the active engine.
     let again = store_migration::migrate_if_needed(&scratch.data()).unwrap();
     assert!(again.activated);
     assert!(!again.migrated);
     assert_eq!(again.emails, 67);
+}
+
+#[test]
+fn an_inactive_database_does_not_block_the_json_workspace() {
+    let scratch = Scratch::new("dark-db");
+    write_json(&scratch.json(), &ex006_store());
+    std::fs::write(scratch.db(), b"broken staging database").unwrap();
+
+    let report = store_migration::migrate_if_needed(&scratch.data()).unwrap();
+
+    assert!(!report.activated && !report.damaged);
+    assert_eq!(report.emails, 67);
+}
+
+#[test]
+fn activation_imports_changes_since_a_dark_import() {
+    let scratch = Scratch::new("changed-while-dark");
+    let mut store = ex006_store();
+    write_json(&scratch.json(), &store);
+    store_migration::migrate_if_needed(&scratch.data()).unwrap();
+    store.emails[0].subject = "Updated after the dark import".into();
+    write_json(&scratch.json(), &store);
+
+    store_migration::activate_sqlite(&scratch.data()).unwrap();
+    let active = store_migration::read_active_store(&scratch.data()).unwrap();
+    assert_eq!(active.emails[0].subject, store.emails[0].subject);
+}
+
+#[test]
+fn an_invalid_marker_cannot_switch_the_workspace_to_the_old_json() {
+    let scratch = Scratch::new("invalid-marker");
+    write_json(&scratch.json(), &ex006_store());
+    std::fs::write(scratch.data().join("store-engine.txt"), b"sql").unwrap();
+
+    assert!(store_migration::migrate_if_needed(&scratch.data()).is_err());
+    assert!(!scratch.db().exists());
 }
 
 #[test]

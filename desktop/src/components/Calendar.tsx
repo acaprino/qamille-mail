@@ -49,8 +49,10 @@ import { useViewSidebar, type SidebarEntry, type SidebarSection } from '../lib/v
 import { Input, Textarea } from '../ui/Input';
 
 export type CalendarProps = {
+  active?: boolean;
   notify: (message: string, error?: boolean) => void;
   openSettings?: () => void;
+  resume?: () => void;
 };
 
 type Account = { id: number; email: string; kind: string; provider_id?: string };
@@ -113,7 +115,7 @@ function minuteOfDay(timestamp: number) {
   return match ? Number(match[1]) * 60 + Number(match[2]) : 0;
 }
 
-export default function Calendar({ notify, openSettings }: CalendarProps) {
+export default function Calendar({ active = true, notify, openSettings, resume }: CalendarProps) {
   // Timers and async continuations read the newest callback, as Svelte's live props did.
   const notifyRef = useRef(notify);
   notifyRef.current = notify;
@@ -145,6 +147,7 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
       syncedAt: null as number | null,
       // Event editor
       form: false,
+      sheetVisible: false,
       busy: false,
       selected: null as VisibleCalendarEvent | null,
       title: '',
@@ -160,6 +163,7 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
       online: false,
       sendUpdates: 'all',
       targetKey: calendarKey(localCalendar),
+      initialTargetKey: calendarKey(localCalendar),
       confirmingDelete: false,
       sheetError: '',
       initialForm: null as CalendarForm | null,
@@ -176,6 +180,7 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
   const editGeneration = useRef(0);
   const titleInput = useRef<HTMLInputElement>(null);
   const newEventButton = useRef<HTMLButtonElement>(null);
+  const closeEventButton = useRef<HTMLButtonElement>(null);
 
   const formValues = (): CalendarForm => ({
     title: s.title,
@@ -227,7 +232,10 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
     const readOnly = Boolean(s.selected) && !selectedCalendar.writable;
     const isInstance = Boolean(s.selected?.raw?.recurringEventId);
     const isRecurring = isInstance || Boolean(s.selected?.raw?.recurrence?.length);
-    const dirty = s.form && s.initialForm !== null && JSON.stringify(formValues()) !== JSON.stringify(s.initialForm);
+    const dirty = s.form && s.initialForm !== null && (
+      JSON.stringify(formValues()) !== JSON.stringify(s.initialForm) ||
+      s.targetKey !== s.initialTargetKey || s.scope !== 'instance' || s.online || s.sendUpdates !== 'all'
+    );
     const timeError = s.form && s.start !== '' && s.end !== '' && !(wall(s.end) > wall(s.start));
     return {
       shown,
@@ -358,23 +366,27 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
   const busyEditing = () =>
     say(tr('Salva o annulla prima le modifiche all’evento aperto.', 'Save or discard the open event first.'), true);
   function requestSlot(day: string, from: number, until: number) {
+    if (s.busy) return;
     if (s.form && !s.selected) {
       // A draft is open: move it instead of starting over, so typed details stay.
       s.allDay = false;
       s.start = slotValue(day, from);
       s.end = slotValue(day, until);
+      resumeEditor();
       return;
     }
     if (s.form && derive().dirty) return busyEditing();
     openEditor(null, [day, from, until]);
   }
   function requestEvent(event: VisibleCalendarEvent) {
-    if (s.form && derive().dirty && (!s.selected || eventKey(s.selected) !== eventKey(event))) return busyEditing();
+    if (s.busy) return;
+    if (s.form && s.selected && eventKey(s.selected) === eventKey(event)) return resumeEditor();
+    if (s.form && derive().dirty) return busyEditing();
     openEditor(event);
   }
   function newEvent() {
-    if (s.form && !s.selected) return titleInput.current?.focus();
-    if (s.form && derive().dirty) return busyEditing();
+    if (s.busy) return;
+    if (s.form && (!s.selected || derive().dirty)) return resumeEditor();
     openEditor(null);
   }
   function toggleCalendar(choice: CalendarChoice) {
@@ -383,7 +395,7 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
     else {
       const { selectedCalendar, dirty } = derive();
       if (s.form && s.selected && calendarKey(selectedCalendar) === key) {
-        if (dirty) return busyEditing();
+        if (s.busy || dirty) return busyEditing();
         closeEditor();
       }
       s.hidden = [...s.hidden, key];
@@ -393,7 +405,7 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
     const { allShown, dirty } = derive();
     if (allShown) {
       if (s.form && s.selected) {
-        if (dirty) return busyEditing();
+        if (s.busy || dirty) return busyEditing();
         closeEditor();
       }
       s.hidden = s.calendars.map(calendarKey);
@@ -425,19 +437,32 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
     s.sendUpdates = 'all';
     creationKey.current = crypto.randomUUID();
     s.targetKey = calendarKey(derive().defaultTarget);
+    s.initialTargetKey = s.targetKey;
     s.initialForm = formValues();
     s.form = true;
+    s.sheetVisible = true;
+  }
+  function resumeEditor() {
+    s.sheetVisible = true;
+    void tick().then(() => titleInput.current?.focus());
   }
   function closeEditor() {
     s.form = false;
+    s.sheetVisible = false;
     s.selected = null;
     s.confirmingDelete = false;
     s.initialForm = null;
   }
   // A click on the calendar behind the panel closes it, unless there is unsaved work.
   function scrimClick() {
+    if (s.busy) return;
     if (derive().dirty) return busyEditing();
     closeEditor();
+  }
+  function dismissEditor() {
+    if (s.busy) return;
+    if (derive().dirty) s.sheetVisible = false;
+    else closeEditor();
   }
 
   // Time fields: changing the start keeps the duration; all-day ends are exclusive in
@@ -638,16 +663,14 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
       s.busy = false;
     }
   }
-  // Closing the window over typed event details asks first (focus returns to the sheet). Unlike the
-  // contact form, the sheet never saves at session end or on a reload: that would create an event
-  // (or send invitations to its guests) nobody confirmed. It answers `false` without any call, so
-  // "Ricarica la finestra" asks and a sign-out neither creates nor sends anything.
+  // Event drafts stay in memory while navigating. Only an explicit save can create an event or send invitations.
   useDirtyCloseGuard(
     'calendar-event',
-    Boolean(D.dirty),
+    Boolean(D.dirty || s.busy),
     () => {
+      resume?.();
+      resumeEditor();
       busyEditing();
-      titleInput.current?.focus();
     },
     async () => false,
   );
@@ -703,10 +726,13 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
   // Read the events again when the calendars, the hidden ones or the range on screen change.
   // `s.hidden` and `s.calendars` change identity only when they are replaced, as in the Svelte effect.
   useEffect(() => {
-    void load();
-  }, [s.hidden, s.calendars, rangeDays[0], rangeDays[rangeDays.length - 1], s.regionalRevision, todayKey]);
+    if (active) void load();
+    else s.confirmingDelete = false;
+  }, [active, s.hidden, s.calendars, rangeDays[0], rangeDays[rangeDays.length - 1], s.regionalRevision, todayKey]);
 
   useEffect(() => {
+    if (!active) return;
+    s.now = Date.now();
     if (desktop) {
       void choices();
       void call<{ accounts: Account[] }>('workspace_snapshot')
@@ -716,7 +742,7 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
         .catch((e) => say(errorText(e), true));
     }
     const poll = window.setInterval(() => {
-      if (!s.form && !s.syncing && s.connectingId === null && document.visibilityState === 'visible') void load(true);
+      if (!s.sheetVisible && !s.syncing && s.connectingId === null && document.visibilityState === 'visible') void load(true);
     }, 2000);
     const clock = window.setInterval(() => (s.now = Date.now()), 30_000);
     const changed = () => s.regionalRevision++;
@@ -726,7 +752,7 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
       window.clearInterval(clock);
       window.removeEventListener('regionalchange', changed);
     };
-  }, []);
+  }, [active]);
 
   // The calendars are the sidebar's rows here, where the mail has its folders: a press shows or hides one.
   const calendarEntry = (choice: CalendarChoice): SidebarEntry => ({
@@ -834,7 +860,8 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
         ]
       : []),
   ];
-  useViewSidebar(sidebarSections);
+  useViewSidebar(sidebarSections, active);
+  if (!active) return null;
 
   // The events as Sigrid's Schedule reads them, and the new event being written where it will go: it moves with its
   // times and takes its title as it is typed.
@@ -897,15 +924,15 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
                 <Icon name="refresh" size={16} />
               </Button>
             )}
-            <Button variant="primary" ref={newEventButton} onClick={newEvent}>
+            <Button variant="primary" ref={newEventButton} onClick={newEvent} aria-disabled={s.busy || undefined}>
               <Icon name="plus" size={16} />
-              {tr('Nuovo evento', 'New event')}
+              {s.form && !s.sheetVisible ? tr('Riprendi la bozza', 'Resume event draft') : tr('Nuovo evento', 'New event')}
             </Button>
           </>
         }
       />
 
-      {s.form && (
+      {s.form && s.sheetVisible && (
         <SidePanel
           // Another event opened by keyboard while the sheet shows one is a new opening: Esc goes back to
           // that event, not to the first one.
@@ -913,14 +940,14 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
           narrow
           data-sheet="event"
           aria-labelledby="event-editor-title"
-          onOpen={() => titleInput.current?.focus()}
-          onClose={closeEditor}
+          onOpen={() => (readOnly || s.busy ? closeEventButton.current : titleInput.current)?.focus()}
+          onClose={dismissEditor}
           onScrim={scrimClick}
         >
           <SheetHeader>
             <SheetBar
               end={
-                <Button type="button" variant="icon" aria-label={tr('Chiudi', 'Close')} tip={tr('Chiudi', 'Close')} onClick={closeEditor}>
+                <Button ref={closeEventButton} type="button" variant="icon" aria-label={tr('Chiudi', 'Close')} tip={tr('Chiudi', 'Close')} onClick={dismissEditor} aria-disabled={s.busy || undefined}>
                   <Icon name="close" size={16} />
                 </Button>
               }
@@ -938,7 +965,7 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
                 void save();
               }}
             >
-              <fieldset disabled={readOnly}>
+              <fieldset disabled={readOnly || s.busy}>
               <Column gap="lg">
                 <FormField label={tr('Titolo', 'Title')} required>
                 <Input
@@ -1133,7 +1160,7 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
             {s.sheetError && <Note tone="error" title={s.sheetError} />}
             {isRecurring && !readOnly && (
               <FieldRow label={tr('Applica a', 'Apply to')}>
-                <Select value={s.scope} onChange={(value) => (s.scope = value)} items={scopeItems} aria-label={tr('Applica a', 'Apply to')} />
+                <Select value={s.scope} onChange={(value) => (s.scope = value)} items={scopeItems} aria-label={tr('Applica a', 'Apply to')} disabled={s.busy} />
               </FieldRow>
             )}
             <Cluster justify="between">
@@ -1146,8 +1173,8 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
                 )}
               </Cluster>
               <Cluster>
-                <Button type="button" variant="secondary" onClick={closeEditor}>
-                  {readOnly ? tr('Chiudi', 'Close') : tr('Annulla', 'Cancel')}
+                <Button type="button" variant="secondary" onClick={closeEditor} disabled={s.busy}>
+                  {D.dirty ? tr('Scarta modifiche', 'Discard changes') : readOnly ? tr('Chiudi', 'Close') : tr('Annulla', 'Cancel')}
                 </Button>
                 {!readOnly && (
                   <Button type="submit" form={formId} variant="primary" disabled={s.busy || timeError}>
@@ -1160,7 +1187,7 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
         </SidePanel>
       )}
       <ConfirmDialog
-        open={Boolean(selected) && s.confirmingDelete}
+        open={Boolean(selected) && s.sheetVisible && s.confirmingDelete}
         onOpenChange={(open) => {
           if (!open) s.confirmingDelete = false;
         }}

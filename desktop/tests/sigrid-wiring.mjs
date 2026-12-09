@@ -156,6 +156,7 @@ test('the build stops with a message when the copy is missing', () => {
   const fake = fs.mkdtempSync(path.join(desktop, '.cache', 'test-sigrid-wiring-'));
   try {
     fs.copyFileSync(path.join(desktop, 'vite.config.ts'), path.join(fake, 'vite.config.ts'));
+    fs.cpSync(path.join(desktop, 'scripts'), path.join(fake, 'scripts'), { recursive: true });
     const run = spawnSync(process.execPath, [path.join(desktop, 'node_modules', 'vite', 'bin', 'vite.js'), 'build', '--config', path.join(fake, 'vite.config.ts')], {
       cwd: fake,
       encoding: 'utf8',

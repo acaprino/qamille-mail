@@ -236,6 +236,19 @@ impl EventSink for NullSink {
 pub trait SecretStore: Send + Sync {
     fn get(&self, key: &str) -> AppResult<String>;
     fn set(&self, key: &str, value: &str) -> AppResult<()>;
+    /// Applies a set of credentials together and returns the previous values, in the same order.
+    fn replace_many(&self, updates: &[(&str, &str)]) -> AppResult<Vec<String>> {
+        let old: Vec<_> = updates.iter().map(|(key, _)| self.get_for_sign_in(key)).collect::<AppResult<_>>()?;
+        for (index, (key, value)) in updates.iter().enumerate() {
+            if let Err(error) = self.set(key, value) {
+                for ((key, _), old) in updates[..index].iter().zip(&old) {
+                    self.set(key, old)?;
+                }
+                return Err(error);
+            }
+        }
+        Ok(old)
+    }
     /// Removes the value: `get` answers empty afterwards. The vault removes a key set to empty.
     fn remove(&self, key: &str) -> AppResult<()> {
         self.set(key, "")

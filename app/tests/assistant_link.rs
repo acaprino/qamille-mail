@@ -28,7 +28,7 @@ fn session(url: &str) -> String {
     format!(r#"{{"url":"{url}","user_id":"u","username":"m","device_id":"d","device_key":"{KEY}"}}"#)
 }
 fn consent(url: &str) -> Option<LlmConsent> {
-    Some(LlmConsent { url: url.into(), label: "OpenAI".into(), external: true })
+    Some(LlmConsent { url: url.into(), label: "OpenAI".into(), external: true, consent_id: None })
 }
 fn factory(with_session: bool, address_consent: bool, llm: Option<LlmConsent>, mode: ComputeMode) -> ComputeFactory {
     let mut store = Store::default();

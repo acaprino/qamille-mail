@@ -81,7 +81,7 @@ async function step(name, work) {
 }
 // Where the focus goes when a composer closes: the row on show in the list, else the control that opened
 // the composer, else the heading of the page (the Drafts page's when the draft that opened it is gone).
-const selectedRow = page.locator('.mail-row.selected [data-slot=item-row-button], .reply-row.selected .reply-open');
+const selectedRow = page.locator('.mail-row.selected [data-mail-open], [data-reply-id][data-current-reply] [data-reply-open]');
 const composeMain = page.locator('.compose-main');
 const draftsHeading = page.locator('.drafts-page h1');
 // The preview cannot send, and a send left to run out its undo time fails with a notice that covers the page:
@@ -241,7 +241,7 @@ try {
     }
     // With a message on show in the list, the focus goes to its row.
     await page.getByRole('button', { name: /^Inbox\s*\d*$/ }).click();
-    await page.locator('[data-slot=item-row-button]').first().click();
+    await page.locator('[data-mail-open]').first().click();
     await expect(selectedRow).toHaveCount(1);
     for (const name of ['Send', 'Discard draft']) {
       await create(`Row after ${name}`, 'Some text.');
@@ -329,7 +329,7 @@ try {
   await panel.getByRole('button', { name: 'Minimize draft' }).click();
   await page.getByRole('button', { name: /^Inbox\s*\d*$/ }).click();
   await openAllGroups(page);
-  await page.locator('[data-slot=item-row-button]', { hasText: 'Q4 proposal: can you review by Thursday?' }).click();
+  await page.locator('[data-mail-open]', { hasText: 'Q4 proposal: can you review by Thursday?' }).click();
   await activate(titleB);
   await page.screenshot({
     path: native ? '../checks/composer-tabs-native.png' : '../checks/composer-tabs.png',

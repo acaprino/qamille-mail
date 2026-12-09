@@ -13,12 +13,17 @@ use std::{
 type Controls = Arc<Mutex<HashMap<(u64, String), Arc<AtomicBool>>>>;
 /// `MeetingDetail::audio_kept` when the transcript is good and the audio stays because Settings asks to keep it.
 pub const KEPT_BY_CHOICE: &str = "kept_by_choice";
-/// The longest recording `audio_whole` hands to the player in one piece: four hours (about 460 MB as WAV).
-const WHOLE_AUDIO_MS: u64 = 4 * 60 * 60 * 1000;
+const MAX_PLAYBACK_MS: u64 = (u32::MAX as u64 - 36) / PLAYBACK_BYTES_PER_MS;
+const PLAYBACK_BYTES_PER_MS: u64 = 32;
+const WAV_HEADER_BYTES: u64 = 44;
+pub const PLAYBACK_RANGE_BYTES: u64 = 256 * 1024;
 #[path = "meetings/job_control.rs"]
 mod job_control;
 #[path = "meetings/job_recovery.rs"]
 mod job_recovery;
+#[path = "meetings/playback.rs"]
+mod playback;
+pub use playback::MeetingPlayback;
 
 #[derive(Clone)]
 pub struct MeetingService {
@@ -934,7 +939,7 @@ impl MeetingService {
             }
             // The person keeps the audio (Settings → Meetings), to listen to it beside the transcript: it stays
             // until they delete it (the meeting's «Delete audio», or the cleanup in Settings).
-            AudioVerdict::Remove if self.keeps_audio() => {
+            AudioVerdict::Remove if self.context.read_shared()?.settings.meeting_keep_audio => {
                 if detail.audio_kept.as_deref() != Some(KEPT_BY_CHOICE) {
                     self.repository.update(id, &mut |d| {
                         // Decide again on what is stored now, not on what was read.
@@ -973,10 +978,6 @@ impl MeetingService {
                 }
             }
         }
-    }
-    /// Settings → Meetings asks to keep the recorded audio. Settings that cannot be read keep the old rule: delete.
-    fn keeps_audio(&self) -> bool {
-        self.context.read_shared().is_ok_and(|store| store.settings.meeting_keep_audio)
     }
     /// The manual action for audio that was kept (see `MeetingDetail::audio_kept`).
     pub fn discard_audio(&self, id: u64) -> AppResult<MeetingDetail> {
@@ -1060,9 +1061,8 @@ impl MeetingService {
             duration_ms,
         )
     }
-    /// The whole recording as one WAV (mono, 16 kHz), to listen to it beside its transcript. At most
-    /// `WHOLE_AUDIO_MS`: a longer one is listened to from its file.
-    pub fn audio_whole(&self, id: u64) -> AppResult<Vec<u8>> {
+    /// Describes a seekable WAV. The mixer is called only for the byte ranges the player requests.
+    pub fn prepare_audio(&self, id: u64) -> AppResult<MeetingPlayback> {
         let d = self.read(id)?;
         if d.audio_removed || d.capture.chunks.is_empty() {
             return Err(AppError::new(
@@ -1071,15 +1071,15 @@ impl MeetingService {
             ));
         }
         let end_ms = d.capture.chunks.iter().map(|c| c.end_ms).max().unwrap_or(0);
-        if end_ms == 0 || end_ms > WHOLE_AUDIO_MS {
+        if end_ms == 0 || end_ms > MAX_PLAYBACK_MS {
             return Err(AppError::validation(
-                "Registrazione troppo lunga da ascoltare qui: al massimo quattro ore.",
+                "La registrazione è troppo lunga per il formato del player.",
             ));
         }
         if d.capture.requires_receipts {
             self.note_unverified_audio(id, &d.capture, &d.capture.chunks)?;
         }
-        self.audio.audio_range(&self.repository.folder(id), &d.capture.chunks, 0, end_ms)
+        MeetingPlayback::new(self.audio.clone(), self.repository.folder(id), d.capture.chunks, end_ms)
     }
     fn note_unverified_audio(
         &self,
@@ -1371,6 +1371,10 @@ impl MeetingService {
         Ok(())
     }
     pub fn import(&self, source: PathBuf) -> AppResult<MeetingDetail> {
+        self.import_guarded(source, None)
+    }
+
+    pub(crate) fn import_guarded(&self, source: PathBuf, lease: Option<std::fs::File>) -> AppResult<MeetingDetail> {
         let title = source
             .file_stem()
             .and_then(|s| s.to_str())
@@ -1392,7 +1396,7 @@ impl MeetingService {
         let mut detail = MeetingDetail::legacy(meeting);
         detail.capture.meeting_id = Some(id);
         self.repository.create(&detail)?;
-        self.start_job(id, "import", None, None, Some(source), self.source_profile.clone())
+        self.start_job(id, "import", None, None, Some((source, lease)), self.source_profile.clone())
     }
     fn start_job(
         &self,
@@ -1400,7 +1404,7 @@ impl MeetingService {
         kind: &str,
         options: Option<TranscribeOptions>,
         language: Option<String>,
-        source: Option<PathBuf>,
+        source: Option<(PathBuf, Option<std::fs::File>)>,
         source_profile: Option<String>,
     ) -> AppResult<MeetingDetail> {
         let _gate = self
@@ -1542,7 +1546,7 @@ impl MeetingService {
                             return this
                                 .processor
                                 .import_audio(
-                                    source.as_deref().ok_or_else(|| {
+                                    source.as_ref().map(|(path, _lease)| path.as_path()).ok_or_else(|| {
                                         AppError::validation("File non disponibile")
                                     })?,
                                     &folder,

@@ -18,6 +18,10 @@ pub fn legacy(root: &Path) -> AppResult<File> {
     Ok(file)
 }
 pub fn modern(base: Arc<dyn StoreRepository>, root: &Path) -> AppResult<Arc<dyn StoreRepository>> {
+    Ok(hold_modern(base, modern_lock(root)?))
+}
+
+pub(crate) fn modern_lock(root: &Path) -> AppResult<File> {
     std::fs::create_dir_all(root)?;
     let file = OpenOptions::new()
         .read(true)
@@ -31,7 +35,11 @@ pub fn modern(base: Arc<dyn StoreRepository>, root: &Path) -> AppResult<Arc<dyn 
             "Close the legacy interface before connecting MCP",
         )
     })?;
-    Ok(Arc::new(Modern { base, _guard: file }))
+    Ok(file)
+}
+
+pub(crate) fn hold_modern(base: Arc<dyn StoreRepository>, guard: File) -> Arc<dyn StoreRepository> {
+    Arc::new(Modern { base, _guard: guard })
 }
 struct Modern {
     base: Arc<dyn StoreRepository>,
@@ -49,6 +57,9 @@ impl StoreRepository for Modern {
     }
     fn read(&self) -> AppResult<Store> {
         self.base.read()
+    }
+    fn read_shared(&self) -> AppResult<Arc<Store>> {
+        self.base.read_shared()
     }
     fn transaction(&self, f: &mut dyn FnMut(&mut Store) -> AppResult<()>) -> AppResult<()> {
         self.base.transaction(f)

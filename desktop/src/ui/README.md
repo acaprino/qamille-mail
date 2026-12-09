@@ -40,3 +40,5 @@ dirette su nessuna libreria che Sigrid porta (`desktop/tests/only-sigrid.mjs`, A
 - I colori, i livelli, i raggi e le dimensioni del testo vengono dai token di Sigrid o da `qamille-tokens.css`, mai da
   letterali (`tests/style-tokens.mjs`).
 - Il codice dell'app riconosce un controllo dal ruolo o da `data-slot`, mai dalle parti o dagli stati di una libreria.
+- `npm run check:sigrid` esegue `own-class` in Verify e durante la build. Il controllo segnala il debito esistente
+  elencato in `sigrid-legacy-style.json` e rifiuta nuove dichiarazioni di classi o nuovi fogli di stile.

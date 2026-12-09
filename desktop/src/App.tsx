@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
+import { Activity as KeepMounted, Suspense, lazy, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import Empty from './ui/Empty';
 import { rememberSearch } from './lib/search';
 import { useLand } from './ui/motion';
@@ -59,7 +59,7 @@ import { backendText, folderLabel, isItalian, setLanguageLocale, tr, useLanguage
 import { personIndex, type PersonIndex } from './lib/people';
 import { replyAllRecipients } from './lib/reply-all';
 import { installMailtoRouting, mailtoDraft, type MailtoFields } from './lib/mailto';
-import { savedFileActions } from './lib/saved-file';
+import { savedFileActions, savedFileNotice } from './lib/saved-file';
 import { rowMenuAction, rowMenuEntries, showRowMenu } from './lib/row-menu';
 import { patchExtraRead, repliesOf, threadState } from './lib/groups';
 import { useStore } from './lib/store';
@@ -315,6 +315,9 @@ export default function App() {
   const [mailPanes, setMailPanes] = useState<1 | 2>(2);
   const [showReader, setShowReader] = useState(false);
   const [listCursor, setListCursor] = useState<number | null>(null);
+  const [calendarVisited, setCalendarVisited] = useState(false);
+  const [assistantVisited, setAssistantVisited] = useState(false);
+  const [singleKeyShortcuts, setSingleKeyShortcuts] = useState(() => readPreference('single-key-shortcuts') !== 'off');
   useEffect(() => setListCursor(null), [s.view, s.accountId, s.search, s.threads, mailPanes]);
 
   // The page has drawn: without this, src-tauri/src/recovery.rs offers to reload after 15 s. App's
@@ -414,22 +417,24 @@ export default function App() {
     s.outputBusy = true;
     try {
       // The browser preview downloads instead of saving a file: it has no token and no actions.
-      const saved = await call<{ count: number; path: string; token?: number } | null>('export_mail', {
+      const saved = await call<{ count: number; path: string; token?: number; can_open?: boolean } | null>('export_mail', {
         italian: isItalian(),
         ids,
         format,
       });
-      if (saved)
+      if (saved) {
+        const message = saved.count === 1
+          ? tr(`1 messaggio esportato: ${saved.path}`, `1 message exported: ${saved.path}`)
+          : tr(
+              `${saved.count} messaggi esportati: ${saved.path}`,
+              `${saved.count} messages exported: ${saved.path}`,
+            );
         notify(
-          saved.count === 1
-            ? tr(`1 messaggio esportato: ${saved.path}`, `1 message exported: ${saved.path}`)
-            : tr(
-                `${saved.count} messaggi esportati: ${saved.path}`,
-                `${saved.count} messages exported: ${saved.path}`,
-              ),
+          savedFileNotice(message, saved.can_open),
           false,
-          savedFileActions(saved.token, notify),
+          savedFileActions(saved.token, notify, saved.can_open),
         );
+      }
     } catch (error) {
       notify(errorText(error), true);
     } finally {
@@ -959,6 +964,8 @@ export default function App() {
     answer?.(leave);
   }
   function goTo(next: Folder) {
+    if (next === 'Calendar') setCalendarVisited(true);
+    if (next === 'Assistant') setAssistantVisited(true);
     setSidebarOpen(false);
     setShowReader(false);
     s.filtersOpen = false;
@@ -1103,7 +1110,9 @@ export default function App() {
     if (s.remoteBusy || !s.search) return;
     s.remoteBusy = true;
     const activeQuery = s.search;
-    const cursor = more && s.remoteQuery === activeQuery && s.remoteAccount === s.accountId ? s.remoteNext : null;
+    const accountId = s.accountId;
+    const inScope = () => isMailView() && s.search === activeQuery && s.accountId === accountId;
+    const cursor = more && s.remoteQuery === activeQuery && s.remoteAccount === accountId ? s.remoteNext : null;
     try {
       const result = await call<{
         added: number;
@@ -1113,17 +1122,18 @@ export default function App() {
         notice: string | null;
       }>('search_remote_mail', {
         query: activeQuery,
-        accountId: s.accountId,
+        accountId,
         cursor,
       });
+      if (!inScope()) return;
       if (result.errors.length) notify(backendText(result.errors.join('\n')), true);
       if (result.local_only && result.notice) notify(backendText(result.notice));
       s.remoteQuery = activeQuery;
-      s.remoteAccount = s.accountId;
+      s.remoteAccount = accountId;
       s.remoteNext = result.next ?? null;
       await refresh();
     } catch (error) {
-      notify(errorText(error), true);
+      if (inScope()) notify(errorText(error), true);
     } finally {
       s.remoteBusy = false;
     }
@@ -1327,7 +1337,7 @@ export default function App() {
   function mailRowButton(id: number | null) {
     if (id === null) return null;
     return document.querySelector<HTMLElement>(
-      `:is([data-row-id="${id}"] [data-slot=item-row-button], [data-reply-id="${id}"] .reply-open):not([hidden] *, [inert] *)`,
+      `:is([data-row-id="${id}"] [data-mail-open], [data-reply-id="${id}"] [data-reply-open]):not([hidden] *, [inert] *)`,
     );
   }
   function selectedRowButton() {
@@ -1370,17 +1380,24 @@ export default function App() {
     // The control that asked for the composer, before the draft is made: that wait can move the focus.
     const opener = document.activeElement;
     try {
-      // A row's menu answers everyone without opening the message: its recipients are read first.
-      const message =
-        everyone && replyTo !== null && s.selected?.id !== replyTo ? await call<Email>('read_mail', { id: replyTo }) : null;
-      let draft = await call<Draft>('create_draft', { accountId: s.accountId, replyTo, forward });
-      const selected = message ?? s.selected;
-      if (everyone && selected && selected.id === replyTo) {
+      // Reply All keeps this source even if the reader moves on during the request.
+      const selected = s.selected;
+      const accountId = replyTo === null ? s.accountId : null;
+      const source = everyone && replyTo !== null
+        ? selected?.id === replyTo ? selected : await call<Email>('read_mail', { id: replyTo })
+        : null;
+      let draft = await call<Draft>('create_draft', { accountId, replyTo, forward });
+      if (source) {
         const own = new Set((s.workspace?.accounts ?? []).map((account) => account.email.trim().toLowerCase()));
-        draft = await call<Draft>('save_draft', {
-          draft: { ...draft, ...replyAllRecipients(selected, draft.to, own) },
-          importLeaseIds: [],
-        });
+        try {
+          draft = await call<Draft>('save_draft', {
+            draft: { ...draft, ...replyAllRecipients(source, draft.to, own) },
+            importLeaseIds: [],
+          });
+        } catch (error) {
+          await call('discard_draft', { id: draft.id }).catch(() => {});
+          throw error;
+        }
       }
       openComposer(draft, opener);
       await loadWorkspace();
@@ -1488,6 +1505,7 @@ export default function App() {
     s.appearance = dark() === 'dark' ? 'light' : 'dark';
   }
   function keyboard(e: KeyboardEvent) {
+    if (e.defaultPrevented) return;
     // The app's zoom replaces the browser's, in every field and dialog (docs/aspetto-nativo.md).
     const zoom = desktop ? zoomKey(e) : null;
     if (zoom) {
@@ -1531,19 +1549,23 @@ export default function App() {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     // N, R and E act once per press: a held key repeats, and would archive message after message.
     const once = !e.repeat;
-    if (once && e.key.toLowerCase() === 'n') {
+    const singleKeys = once && singleKeyShortcuts;
+    if (singleKeys && e.key.toLowerCase() === 'n') {
       e.preventDefault();
       void compose();
     }
     // While another message is being read the shortcuts wait for it, as they did when the reader
     // went blank: the target would be the one on screen, not the one just picked.
     const selected = s.selected;
-    if (once && selected && !openingOther() && e.key.toLowerCase() === 'r') {
+    // At narrow widths the list can browse ahead of the hidden reader.
+    const readerVisible = isMailView() && (mailPanes === 2 || showReader);
+    if (singleKeys && readerVisible && selected && !openingOther() && e.key.toLowerCase() === 'r') {
       e.preventDefault();
       void compose(selected.id);
     }
     if (
-      once &&
+      singleKeys &&
+      readerVisible &&
       selected &&
       !openingOther() &&
       e.key.toLowerCase() === 'e' &&
@@ -1981,6 +2003,7 @@ export default function App() {
                 navigate={navigate}
                 selectAccount={selectAccount}
                 compose={() => void compose()}
+                singleKeyShortcuts={singleKeyShortcuts}
                 collapsed={s.sidebarCollapsed}
                 onCollapsedChange={setSidebarCollapsed}
                 activities={s.backendActivities}
@@ -2081,7 +2104,8 @@ export default function App() {
                   />}
                 >
                   <Reader
-                    back={mailPanes === 1 ? () => setShowReader(false) : undefined}
+                    back={mailPanes === 1 ? () => void restoreListFocus() : undefined}
+                    singleKeyShortcuts={singleKeyShortcuts}
                     dark={darkNow === 'dark'}
                     opening={openingOther()}
                     outputBusy={s.outputBusy}
@@ -2125,6 +2149,11 @@ export default function App() {
                     s.settingsDirty = dirty;
                   }}
                   workspace={workspace}
+                  singleKeyShortcuts={singleKeyShortcuts}
+                  singleKeyShortcutsChanged={(enabled) => {
+                    setSingleKeyShortcuts(enabled);
+                    savePreference('single-key-shortcuts', enabled ? 'on' : 'off');
+                  }}
                   changed={() => void refresh()}
                   appearance={s.appearance}
                   appearanceChanged={(value) => {
@@ -2137,14 +2166,6 @@ export default function App() {
                     saveLook(look);
                   }}
                   notify={notify}
-                />
-              ) : view === 'Calendar' ? (
-                <Calendar
-                  notify={notify}
-                  openSettings={() => {
-                    navigate('Settings');
-                    void tick().then(() => settingsPanel.current?.showSection('Accounts'));
-                  }}
                 />
               ) : view === 'Contacts' ? (
                 <Contacts
@@ -2159,15 +2180,6 @@ export default function App() {
                   openSettings={(section) => {
                     navigate('Settings');
                     void tick().then(() => settingsPanel.current?.showSection(section));
-                  }}
-                />
-              ) : view === 'Assistant' ? (
-                <Assistant
-                  dark={darkNow === 'dark'}
-                  notify={notify}
-                  openMeeting={(source) => {
-                    requestMeetingOpen(source);
-                    navigate('Meetings');
                   }}
                 />
               ) : view === 'Activity' ? (
@@ -2214,6 +2226,29 @@ export default function App() {
                 </Page>
                 </section>
               ) : null}
+              {calendarVisited && (
+                <Calendar
+                  active={view === 'Calendar'}
+                  notify={notify}
+                  resume={() => navigate('Calendar')}
+                  openSettings={() => {
+                    navigate('Settings');
+                    void tick().then(() => settingsPanel.current?.showSection('Accounts'));
+                  }}
+                />
+              )}
+              {assistantVisited && (
+                <KeepMounted mode={view === 'Assistant' ? 'visible' : 'hidden'}>
+                  <Assistant
+                    dark={darkNow === 'dark'}
+                    notify={notify}
+                    openMeeting={(source) => {
+                      requestMeetingOpen(source);
+                      navigate('Meetings');
+                    }}
+                  />
+                </KeepMounted>
+              )}
             </div>
             {s.composers.length > 0 && (
               <Suspense fallback={null}>
@@ -2230,6 +2265,7 @@ export default function App() {
                   workspace={workspace}
                   close={closeComposer}
                   compose={() => void compose()}
+                  singleKeyShortcuts={singleKeyShortcuts}
                   changed={() => {
                     v.workspaceSettling = loadWorkspace().catch((e) => notify(errorText(e), true));
                   }}

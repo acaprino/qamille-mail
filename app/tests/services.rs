@@ -461,6 +461,10 @@ fn server_results_arrive_in_pages_of_fifty_with_a_cursor() {
     let first = service.search_remote("enel", Some(account_id), None).unwrap();
     assert_eq!((first.ids.len(), first.total, first.added), (50, 120, 50));
     assert!(first.notice.as_deref().unwrap().contains("50 of 120"));
+    let request_count = gateway.search_requests.lock().unwrap().len();
+    assert!(service.search_remote("another query", Some(account_id), first.next.clone()).is_err());
+    assert!(service.search_remote("enel", Some(account_id + 1), first.next.clone()).is_err());
+    assert_eq!(gateway.search_requests.lock().unwrap().len(), request_count);
     let second = service.search_remote("enel", Some(account_id), first.next.clone()).unwrap();
     assert_eq!(second.ids.len(), 100);
     let third = service.search_remote("enel", Some(account_id), second.next.clone()).unwrap();

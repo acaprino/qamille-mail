@@ -11,7 +11,7 @@ import Select, { SearchableSelect } from '../ui/Select';
 import Switch from '../ui/Switch';
 import { accountHex } from '../lib/account-color';
 import { call, desktop, errorText } from '../lib/api';
-import { needsReconsent, providerItems as serverProviderItems, reconsentText, type LlmStatus } from '../lib/assistant-server';
+import { providerItems as serverProviderItems, reconsentText, type LlmStatus } from '../lib/assistant-server';
 import type { Appearance } from '../lib/appearance';
 import type { Look } from '../theme/look';
 import LookSettings from '../ui/LookSettings';
@@ -50,6 +50,8 @@ export type SettingsProps = {
   notify: (message: string, error?: boolean) => void;
   appearance: Appearance;
   appearanceChanged: (value: Appearance) => void;
+  singleKeyShortcuts?: boolean;
+  singleKeyShortcutsChanged?: (enabled: boolean) => void;
   /** The scheme on the page now, and the person's look: every choice of the «Look» section applies at once. */
   scheme: 'light' | 'dark';
   look: Look;
@@ -106,6 +108,8 @@ export default function Settings({
   notify,
   appearance,
   appearanceChanged,
+  singleKeyShortcuts = true,
+  singleKeyShortcutsChanged,
   scheme,
   look,
   lookChanged,
@@ -452,6 +456,12 @@ export default function Settings({
                     >
                       <Switch checked={settings.auto_tag} onChange={(on) => (form.settings.auto_tag = on)} />
                     </FieldRow>
+                    {singleKeyShortcutsChanged && <FieldRow
+                      label={tr('Scorciatoie a un tasto', 'Single-key shortcuts')}
+                      help={tr('Attiva N, R ed E per scrivere, rispondere e archiviare. Si applica subito.', 'Enable N, R and E to compose, reply and archive. Applies immediately.')}
+                    >
+                      <Switch checked={singleKeyShortcuts} onChange={singleKeyShortcutsChanged} />
+                    </FieldRow>}
                   </FieldGroup>
                   {desktop && <DesktopSettings />}
                 </Column>
@@ -639,7 +649,7 @@ export default function Settings({
                     )}
                   </Text>
                   {/* Above the provider list (lib/assistant-server.ts): the server changed its provider. */}
-                  {reconsent && needsReconsent(llmStatus) && (
+                  {reconsent && llmStatus?.kind === 'consent_needed' && (
                     <Note
                       tone="warning"
                       title={tr(reconsent.it, reconsent.en)}
@@ -648,9 +658,12 @@ export default function Settings({
                           variant="secondary"
                           onClick={() =>
                             void run(async () => {
-                              const status = await call<{ url: string | null }>('server_status');
-                              await call('server_record_llm_consent', { url: status.url });
+                              const { url, label, external, consent_id } = llmStatus;
+                              const saved = await call<boolean>('server_record_llm_consent', {
+                                shown: { url, label, external, consent_id },
+                              });
                               setLlmStatus(await call<LlmStatus>('server_llm_status'));
+                              if (!saved) throw new Error(tr('Il provider è cambiato. Controlla il nuovo provider.', 'The provider changed. Review the new provider.'));
                             }, tr('Provider confermato.', 'Provider confirmed.'))
                           }
                         >

@@ -62,6 +62,7 @@ await page.addInitScript(() => {
       }
       if (action === 'create_event') {
         if (args.args.title === 'Fail') throw { message: 'Calendar quota exceeded', code: 'external' };
+        if (args.args.title === 'Design review') await new Promise((resolve) => (window.finishEventSave = resolve));
         return { id: 'new', revision: '1' };
       }
       throw new Error(`Unexpected calendar action: ${action}`);
@@ -153,6 +154,11 @@ try {
   await sheet.getByLabel('Guests').fill('lin@example.com');
   await expect(sheet.getByRole('combobox', { name: 'Notify' })).toBeVisible();
   await sheet.getByRole('button', { name: 'Save' }).click();
+  await expect(sheet.getByLabel('Title')).toBeDisabled();
+  await expect(sheet.getByRole('button', { name: 'Discard changes' })).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(sheet).toBeVisible();
+  await page.evaluate(() => window.finishEventSave());
   await expect(sheet).toBeHidden();
   const created = await page.evaluate(() => window.calendarCalls.find((c) => c.action === 'create_event').args);
   assert.equal(created.title, 'Design review');
@@ -171,7 +177,7 @@ try {
   await retry.getByRole('button', { name: 'Save' }).click();
   await expect(retry.getByRole('alert')).toContainText('Calendar quota exceeded');
   await expect(retry).toBeVisible();
-  await retry.getByRole('button', { name: 'Cancel' }).click();
+  await retry.getByRole('button', { name: 'Discard changes' }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Calendar');
   console.log('PASS save errors stay in the editor; page heading order starts at h1');
 
@@ -237,7 +243,7 @@ try {
   await page.keyboard.press('Enter');
   await expect(doomed.getByLabel('Title')).toHaveValue('Disposable');
   await doomed.getByRole('button', { name: 'Delete', exact: true }).click();
-  await doomed.getByRole('button', { name: 'Delete', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Delete “Disposable”?' }).getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(doomed).toBeHidden();
   await expect(block('Disposable')).toHaveCount(0);
   await expect(newEventButton).toBeFocused();
@@ -302,7 +308,8 @@ try {
   }
   const preview = await browser.newPage({ locale: 'en-US', viewport: { width: 1280, height: 840 } });
   await preview.goto(base);
-  await preview.locator('[data-slot="toolbar-tabs"]').getByRole('button', { name: 'Calendar', exact: true }).click();
+  const navigate = (name) => preview.locator('[data-slot="toolbar-tabs"]').getByRole('button', { name, exact: true }).click();
+  await navigate('Calendar');
   await preview.getByRole('button', { name: 'New event', exact: true }).click();
   const newPreviewEvent = preview.getByRole('dialog', { name: 'New event' });
   await newPreviewEvent.getByLabel('Title').fill('Preview notes fixture');
@@ -313,6 +320,12 @@ try {
   const existingPreviewEvent = preview.getByRole('dialog', { name: 'Edit event' });
   await expect(existingPreviewEvent.getByLabel('Notes', { exact: true })).toHaveValue('First note');
   await existingPreviewEvent.getByLabel('Notes', { exact: true }).fill('Revised note');
+  await preview.keyboard.press('Escape');
+  await expect(existingPreviewEvent).toBeHidden();
+  await navigate('Mail');
+  await navigate('Calendar');
+  await preview.getByRole('button', { name: 'Resume event draft', exact: true }).click();
+  await expect(existingPreviewEvent.getByLabel('Notes', { exact: true })).toHaveValue('Revised note');
   await existingPreviewEvent.getByRole('button', { name: 'Save', exact: true }).click();
   await previewRow.click();
   await expect(existingPreviewEvent.getByLabel('Notes', { exact: true })).toHaveValue('Revised note');

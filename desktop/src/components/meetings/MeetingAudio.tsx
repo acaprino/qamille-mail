@@ -1,10 +1,9 @@
-// The recording of a meeting, to listen to beside its transcript: «Ascolta la registrazione» asks the backend for the
-// whole audio (`meeting_audio`, one WAV sent as bytes) and then shows Sigrid's AudioPlayer, without a surface of its
-// own on the detail. Nothing is read until it is asked for: an hour of audio is about 115 MB. The player says where
+// «Ascolta la registrazione» opens a scoped audio URL and shows it in Sigrid's AudioPlayer.
+// The webview requests ranges as it plays or seeks. The player says where
 // it is (`ontime`, which the transcript follows) and the page moves it (`player`, from a stamp of the transcript).
 // A meeting whose audio stays because Settings keeps it offers «Elimina audio» here (`ondiscard`); one kept for a
 // reason of its own (an empty transcript, a recording with gaps) has it in its note.
-import { useEffect, useRef, useState, type Ref } from 'react';
+import { useLayoutEffect, useRef, useState, type Ref } from 'react';
 import Button from '../../ui/Button';
 import Icon from '../../ui/Icon';
 import { Cluster, Column } from '../../ui/Layout';
@@ -27,43 +26,67 @@ export function hasRecording(detail: MeetingDetail): boolean {
   return !detail.audio_removed && detail.capture.state === 'saved' && detail.capture.chunks.length > 0;
 }
 
+function releaseAudio(uri: string) {
+  void meetingCall('meeting_audio_release', { uri }).catch((error) => console.warn('Meeting audio release failed', error));
+}
+
 export default function MeetingAudio({ detail, player, ontime, ondiscard }: MeetingAudioProps) {
   const id = detail.meeting.id;
   const [src, setSrc] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const latest = useRef({ id, ontime });
-  latest.current = { id, ontime };
+  const timeChanged = useRef(ontime);
+  timeChanged.current = ontime;
+  const generation = useRef(0);
+  const pending = useRef(false);
+  const opened = useRef<string | null>(null);
 
-  // Another meeting, or its audio gone: the player and its address go too.
   const available = hasRecording(detail);
-  useEffect(() => {
-    if (!src) return;
-    return () => {
-      URL.revokeObjectURL(src);
-    };
-  }, [src]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     setSrc(null);
     setError(null);
-    latest.current.ontime(null);
+    setLoading(false);
+    timeChanged.current(null);
+    return () => {
+      generation.current++;
+      pending.current = false;
+      if (opened.current) releaseAudio(opened.current);
+      opened.current = null;
+    };
   }, [id, available]);
 
   async function load() {
-    if (loading) return;
+    if (pending.current) return;
+    pending.current = true;
     setLoading(true);
     setError(null);
-    const asked = id;
+    const request = ++generation.current;
     try {
-      const bytes = await meetingCall<ArrayBuffer>('meeting_audio', { id: asked });
-      if (latest.current.id !== asked) return;
-      setSrc(URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' })));
-      latest.current.ontime(0);
+      const uri = await meetingCall<string>('meeting_audio', { id });
+      if (request !== generation.current) {
+        releaseAudio(uri);
+        return;
+      }
+      opened.current = uri;
+      setSrc(uri);
+      timeChanged.current(0);
     } catch (failed) {
-      if (latest.current.id === asked) setError(errorText(failed));
+      if (request === generation.current) setError(errorText(failed));
     } finally {
-      setLoading(false);
+      if (request === generation.current) {
+        pending.current = false;
+        setLoading(false);
+      }
     }
+  }
+
+  function playbackFailed() {
+    if (!opened.current) return;
+    releaseAudio(opened.current);
+    opened.current = null;
+    setSrc(null);
+    timeChanged.current(null);
+    setError(tr('Impossibile riprodurre la registrazione. Riprova.', 'Could not play the recording. Try again.'));
   }
 
   if (!available) return null;
@@ -76,7 +99,9 @@ export default function MeetingAudio({ detail, player, ontime, ondiscard }: Meet
   );
 
   return (
-    <Column gap="sm">
+    <Column gap="sm" onErrorCapture={(event) => {
+      if (event.target instanceof HTMLAudioElement) playbackFailed();
+    }}>
       {src ? (
         <AudioPlayer
           ref={player}

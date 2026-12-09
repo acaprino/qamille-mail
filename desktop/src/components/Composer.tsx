@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react';
 import Button from '../ui/Button';
-import Tooltip from '../ui/Tooltip';
 import Icon from '../ui/Icon';
 import { Disclosure, FieldGroup, FieldRow } from '../ui/Field';
+import { ItemList, ItemRow } from '../ui/ItemList';
 import { Heading } from '../ui/Layout';
 import Note from '../ui/Note';
 import Select from '../ui/Select';
@@ -581,26 +581,30 @@ export default function Composer(props: ComposerProps) {
           </p>
         )}
         {draft.attachments.length > 0 && (
-          <div className="compose-attachments">
+          <ItemList data-compose-attachments="" aria-label={tr('Allegati', 'Attachments')}>
             {draft.attachments.map((path) => (
-              <span key={path}>
-                <Icon name="clip" size={14} />
-                {fileName(path)}
-                <Tooltip text={`${tr('Rimuovi', 'Remove')} ${fileName(path)}`}>
-                  <button
+              <ItemRow
+                key={path}
+                plain
+                title={fileName(path)}
+                leading={<Icon name="clip" size={14} />}
+                actions={
+                  <Button
+                    variant="icon"
                     aria-label={`${tr('Rimuovi', 'Remove')} ${fileName(path)}`}
+                    tip={`${tr('Rimuovi', 'Remove')} ${fileName(path)}`}
                     disabled={locked}
                     onClick={() => {
                       s.draft.attachments = s.draft.attachments.filter((item) => item !== path);
                       dirty();
                     }}
                   >
-                    ×
-                  </button>
-                </Tooltip>
-              </span>
+                    <Icon name="close" size={14} />
+                  </Button>
+                }
+              />
             ))}
-          </div>
+          </ItemList>
         )}
       </div>
       <footer>

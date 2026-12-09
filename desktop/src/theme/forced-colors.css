@@ -22,7 +22,6 @@
 
   /* The selected row, the active page and the current tab: a highlighted edge. */
   .mail-row.selected,
-  .reply-row.selected,
   [data-slot='sidebar'] [aria-current='page'],
   .settings-nav [aria-current='page'],
   .composer-tabs [role='tab'][aria-selected='true'],
@@ -86,12 +85,12 @@
   }
 
   /* Task 10: toast. A notice floats over the page with a shadow: an edge separates it. */
-  [data-scope='toast'][data-part='root'] {
+  [data-toast-id] {
     border: 1px solid CanvasText;
   }
 
   /* Task 11: date-picker. The chosen day: a highlighted edge. */
-  [data-scope='date-picker'][data-part='table-cell-trigger'][data-selected] {
+  [data-slot='date-field-content'] [role='gridcell'][aria-selected='true'] {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
@@ -137,12 +136,11 @@
 
   /* Task 15: recipients. The suggestion the arrow keys are on, the chip reached from the box, and the chips'
      shape (tinted pills: a border keeps it). */
-  [data-scope='combobox'][data-part='item'][data-highlighted],
-  [data-scope='tags-input'][data-part='item-preview'][data-highlighted] {
+  :is([data-slot='combobox-content'] [role='option'], [data-slot='chips-suggestion'], [data-slot='chip'])[data-highlighted] {
     outline: 1px dashed Highlight;
     outline-offset: -1px;
   }
-  [data-scope='tags-input'][data-part='item-preview'] {
+  [data-slot='chip'] {
     border: 1px solid CanvasText;
   }
 

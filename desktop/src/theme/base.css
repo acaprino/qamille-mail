@@ -18,6 +18,9 @@ body {
   overflow: hidden;
   overscroll-behavior: none;
 }
+#app {
+  height: 100%;
+}
 body {
   margin: 0;
   font-family: var(--font-sans);

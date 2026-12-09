@@ -4,6 +4,7 @@
 // carries aria-controls. A count is Sigrid's Count after the label.
 import { useLayoutEffect, useRef } from 'react';
 import { Count, Tabs as SigridTabs, TabsList, TabsTrigger } from '@acaprino/sigrid/primitives';
+export { Tabs as TabsRoot, TabsContent, TabsList, TabsTrigger } from '@acaprino/sigrid/primitives';
 
 export type TabItem = {
   value: string;

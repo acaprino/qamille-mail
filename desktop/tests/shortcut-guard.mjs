@@ -162,9 +162,9 @@ test('App keyboard(): arrows only from the page, the list or the reader; AltGr i
     page.on('pageerror', (error) => errors.push(error.message));
     await page.goto(base);
     await page.locator('.mail-row').first().waitFor();
-    const selected = () => page.locator('.mail-row.selected [data-slot=item-row-button]').first().getAttribute('aria-describedby');
+    const selected = () => page.locator('.mail-row.selected [data-mail-open]').first().getAttribute('aria-describedby');
     const openFirst = async () => {
-      await page.locator('.mail-row [data-slot=item-row-button]').first().click();
+      await page.locator('.mail-row [data-mail-open]').first().click();
       await page.locator('.reader .reader-toolbar').waitFor();
       return selected();
     };
@@ -189,14 +189,14 @@ test('App keyboard(): arrows only from the page, the list or the reader; AltGr i
       assert.equal(await selected(), first, `ArrowDown on the ${where} must not open the next message`);
     }
     // From the open message's row in the list it moves on, and from the reader it moves back.
-    await page.locator('.mail-row.selected [data-slot=item-row-button]').first().focus();
+    await page.locator('.mail-row.selected [data-mail-open]').first().focus();
     await page.keyboard.press('ArrowDown');
-    await page.waitForFunction((id) => document.querySelector('.mail-row.selected [data-slot=item-row-button]')?.getAttribute('aria-describedby') !== id, first);
+    await page.waitForFunction((id) => document.querySelector('.mail-row.selected [data-mail-open]')?.getAttribute('aria-describedby') !== id, first);
     const second = await selected();
     assert.notEqual(second, first, 'ArrowDown in the list opens the next message');
     await page.getByRole('toolbar', { name: 'Message actions' }).getByRole('button', { name: 'Reply', exact: true }).focus();
     await page.keyboard.press('ArrowUp');
-    await page.waitForFunction((id) => document.querySelector('.mail-row.selected [data-slot=item-row-button]')?.getAttribute('aria-describedby') !== id, second);
+    await page.waitForFunction((id) => document.querySelector('.mail-row.selected [data-mail-open]')?.getAttribute('aria-describedby') !== id, second);
     assert.equal(await selected(), first, 'ArrowUp in the reader opens the previous message');
 
     // Ctrl+K focuses the search; AltGr (Ctrl+Alt) with the same letter is a character and does not.

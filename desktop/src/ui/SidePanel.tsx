@@ -5,14 +5,14 @@
 // restore the focus: the panel puts it back on the element that had it when it opened (lib/focus-return.ts). `onOpen`
 // runs once it is showing, to place the focus (without it the first control gets it). The panel has its own bar with a
 // close button, so Sigrid's is off. The sheet opens at the edge of the window (it no longer fills the pane it sits in).
-import { useCallback, useRef, type CSSProperties, type HTMLAttributes, type Ref } from 'react';
+import { useCallback, useRef, type HTMLAttributes, type Ref } from 'react';
 import { Sheet, SheetContent } from '@acaprino/sigrid/primitives';
 
 // The parts of the panel: its head with a bar (the title, the close button at its end), the body that scrolls, the foot.
 export { SheetBar, SheetBody, SheetFooter, SheetHeader } from '@acaprino/sigrid/primitives';
 import { useReturnFocus } from '../lib/focus-return';
 
-export type SidePanelProps = HTMLAttributes<HTMLDivElement> & {
+export type SidePanelProps = Omit<HTMLAttributes<HTMLDivElement>, 'className' | 'style'> & {
   narrow?: boolean;
   ref?: Ref<HTMLDivElement>;
   onScrim: () => void;
@@ -20,7 +20,7 @@ export type SidePanelProps = HTMLAttributes<HTMLDivElement> & {
   onClose?: () => void;
 };
 
-export default function SidePanel({ narrow = false, className, style, ref, 'aria-label': ariaLabel, onScrim, onOpen, onClose, children, ...rest }: SidePanelProps) {
+export default function SidePanel({ narrow = false, ref, onScrim, onOpen, onClose, children, ...rest }: SidePanelProps) {
   const content = useRef<HTMLDivElement | null>(null);
   useReturnFocus(content);
   const opened = useRef(false);
@@ -40,17 +40,15 @@ export default function SidePanel({ narrow = false, className, style, ref, 'aria
     },
     [ref],
   );
-  const width: CSSProperties = { width: narrow ? 'min(var(--panel-narrow), 100%)' : 'min(var(--panel-wide), 78%)', maxWidth: 'none', ...style };
+  const side = typeof document !== 'undefined' && document.documentElement.dir === 'rtl' ? 'left' : 'right';
   return (
     <Sheet open modal={false} onOpenChange={(open, reason) => !open && (reason === 'outside' ? onScrim : (onClose ?? onScrim))()}>
       <SheetContent
         ref={setContent}
-        side="right"
+        side={side}
+        width={narrow ? 'md' : 'lg'}
+        cover
         showCloseButton={false}
-        aria-label={ariaLabel}
-        data-narrow={narrow ? '' : undefined}
-        className={className}
-        style={width}
         // With `onOpen` the caller chooses the focus (above), so Sigrid moves none; without it, Sigrid's first control.
         initialFocus={onOpen ? false : undefined}
         {...rest}

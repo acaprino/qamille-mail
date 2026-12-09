@@ -1058,6 +1058,10 @@ async function previewMeeting(command: string, args: Record<string, unknown>): P
     default:
       break;
   }
+  if (command === 'meeting_audio_release') {
+    if (typeof args.uri === 'string') URL.revokeObjectURL(args.uri);
+    return;
+  }
   const d = getDemo(args.id);
   if (
     [
@@ -1204,14 +1208,14 @@ async function previewMeeting(command: string, args: Record<string, unknown>): P
         };
       startDemoRun(d, 'summarize');
       break;
-    // The whole recording, to listen to beside the transcript.
+    // The browser demo has no native audio protocol.
     case 'meeting_audio':
       if (d.audio_removed || !d.capture.chunks.length)
         throw {
           code: 'audio_unavailable',
           message: tr("L'audio di questa riunione non c'è più.", 'The audio of this meeting is gone.'),
         };
-      return demoWav(d);
+      return URL.createObjectURL(new Blob([demoWav(d)], { type: 'audio/wav' }));
     // The manual way out for audio that was kept (empty transcript, recording with gaps, or kept by choice).
     case 'meeting_discard_audio':
       if (!d.audio_kept || d.audio_removed)

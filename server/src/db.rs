@@ -29,6 +29,7 @@ pub const CORE_MIGRATIONS: &[Migration] = &[
     Migration { name: "core-002-usage", sql: SCHEMA_V4 },
     Migration { name: "core-003-llm-usage", sql: SCHEMA_V6_LLM },
     Migration { name: "core-004-sync", sql: SCHEMA_V7_SYNC },
+    Migration { name: "core-005-sync-key-check", sql: SCHEMA_SYNC_KEY_CHECK },
 ];
 
 /// I nomi delle versioni 1..5 dei file di prima delle migrazioni con nome, in ordine.
@@ -143,6 +144,14 @@ CREATE TABLE sync_items (
 CREATE INDEX sync_items_user_version ON sync_items(user_id, version);
 ";
 
+const SCHEMA_SYNC_KEY_CHECK: &str = "
+CREATE TABLE sync_key_check (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    nonce BLOB NOT NULL CHECK (length(nonce) = 12),
+    ciphertext BLOB NOT NULL
+);
+";
+
 #[derive(Debug, thiserror::Error)]
 pub enum DbError {
     #[error("non riesco ad aprire il database {path}: {reason}")]
@@ -160,6 +169,7 @@ pub enum DbError {
 #[derive(Clone)]
 pub struct Db {
     conn: Arc<Mutex<Connection>>,
+    admission: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Db {
@@ -247,6 +257,7 @@ impl Db {
         tx.commit().map_err(fail)?;
         Ok(Db {
             conn: Arc::new(Mutex::new(conn)),
+            admission: Arc::new(tokio::sync::Mutex::new(())),
         })
     }
 
@@ -256,14 +267,24 @@ impl Db {
         F: FnOnce(&mut Connection) -> Result<T, ServerError> + Send + 'static,
         T: Send + 'static,
     {
-        let conn = Arc::clone(&self.conn);
+        // Chi aspetta la connessione resta nel runtime asincrono. Una richiesta
+        // annullata nella coda non lascia una task bloccante in attesa del mutex.
+        let admission = Arc::clone(&self.admission).lock_owned().await;
+        let db = self.clone();
         tokio::task::spawn_blocking(move || {
-            // Una chiusura andata in panico ha già annullato la sua transazione
-            // (rollback al drop): la connessione resta utilizzabile.
-            let mut guard = conn.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            f(&mut guard)
+            let _admission = admission;
+            db.on_blocking_thread(f)
         })
         .await
         .map_err(|e| ServerError::internal(format!("attività del database interrotta: {e}")))?
+    }
+
+    /// Accesso da una task già bloccante, senza accodare un secondo thread.
+    pub(crate) fn on_blocking_thread<T>(
+        &self,
+        f: impl FnOnce(&mut Connection) -> Result<T, ServerError>,
+    ) -> Result<T, ServerError> {
+        let mut conn = self.conn.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        f(&mut conn)
     }
 }

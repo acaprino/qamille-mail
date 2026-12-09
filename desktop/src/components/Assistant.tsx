@@ -33,6 +33,7 @@ function attachmentTab(emailId: number, file: { id: number; name: string }): Ass
 /** What the panels of the dock share with the page: its look, its notices and the way to open a result. */
 type AssistantPanels = Pick<AssistantProps, 'dark' | 'notify' | 'openMeeting'> & {
   open: (tab: AssistantResultTab) => void;
+  conversation: ReturnType<typeof useAssistantConversation>;
 };
 const Panels = createContext<AssistantPanels | null>(null);
 function usePanels(): AssistantPanels {
@@ -76,6 +77,7 @@ function startLayout(dock: DockApi) {
 
 export default function Assistant({ dark, notify, openMeeting }: AssistantProps) {
   const dock = useRef<DockApi | null>(null);
+  const conversation = useAssistantConversation();
   // A result already open comes to the front; a new one opens as a tab of the group in use.
   function open(tab: AssistantResultTab) {
     const ready = dock.current;
@@ -85,7 +87,7 @@ export default function Assistant({ dark, notify, openMeeting }: AssistantProps)
     else ready.addPanel({ id: tab.id, title: tab.title, component: 'result', params: { ...tab } });
   }
   // The panels read the page as it is now (its scheme, its notices), not as it was when the dock was made.
-  const shared: AssistantPanels = { dark, notify, openMeeting, open };
+  const shared: AssistantPanels = { dark, notify, openMeeting, open, conversation };
 
   return (
     <Page fit header={<Heading level={1} size="page">{tr('Assistente', 'Assistant')}</Heading>}>
@@ -106,10 +108,7 @@ export default function Assistant({ dark, notify, openMeeting }: AssistantProps)
   );
 }
 
-function AssistantChat({ openSource, openMeeting }: {
-  openSource: (source: SearchHit) => void;
-  openMeeting?: AssistantProps['openMeeting'];
-}) {
+function useAssistantConversation() {
   type Turn = { id: string; question: string; answer?: Answer; error?: string };
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
@@ -134,6 +133,14 @@ function AssistantChat({ openSource, openMeeting }: {
     setBusy(false);
   }
 
+  return { draft, setDraft, busy, turns, ask };
+}
+
+function AssistantChat({ openSource, openMeeting }: {
+  openSource: (source: SearchHit) => void;
+  openMeeting?: AssistantProps['openMeeting'];
+}) {
+  const { conversation: { draft, setDraft, busy, turns, ask } } = usePanels();
   const messages = turns.flatMap<ChatMessage>((turn) => [
     { id: turn.id, from: 'user', text: turn.question },
     {

@@ -384,6 +384,11 @@ pub(crate) fn retry_failed(context: &ServiceContext, id: u64) -> AppResult<Deliv
     })
 }
 
+/// First second at which an interrupted claim must become uncertain.
+pub(super) fn recovery_deadline(updated_at: i64) -> i64 {
+    updated_at.saturating_add(601)
+}
+
 pub fn tick(context: Arc<ServiceContext>) -> AppResult<()> {
     let now = context.clock.now();
     let pending: Vec<_> = context
@@ -397,15 +402,16 @@ pub fn tick(context: Arc<ServiceContext>) -> AppResult<()> {
         let _ = execute(context.clone(), id);
     }
     // An expired claim is uncertain, never eligible for an automatic retry.
+    let expired = |delivery: &Delivery| delivery.status == Status::Sending && recovery_deadline(delivery.updated_at) <= now;
     if context
         .read()?
         .outbox
         .iter()
-        .any(|o| o.status == Status::Sending && now.saturating_sub(o.updated_at) > 600)
+        .any(expired)
     {
         context.update(|store| {
             for o in &mut store.outbox {
-                if o.status == Status::Sending && now.saturating_sub(o.updated_at) > 600 {
+                if expired(o) {
                     o.status = Status::Unknown;
                     o.updated_at = now;
                     o.error = Some(

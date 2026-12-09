@@ -1151,6 +1151,8 @@ try {
     const WHY = "Trascrizione vuota: l'audio è conservato. Controlla i dispositivi in Impostazioni.";
     await expect(state).toContainText(WHY);
     await expect(state.getByRole('button')).toHaveText(['Elimina audio', 'Trascrivi di nuovo']);
+    await pane.getByRole('button', { name: 'Ascolta la registrazione' }).click();
+    await expect(pane.locator('audio')).toHaveAttribute('src', /^blob:/);
     await expect(rowOf('Silenziosa').locator('[data-slot="item-row-description"]')).toContainText('trascrizione vuota');
 
     // "Trascrivi di nuovo" runs the transcription again (the preview's silence was for one run).

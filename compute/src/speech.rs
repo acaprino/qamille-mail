@@ -431,9 +431,11 @@ pub fn run_window(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        // whisper.cpp lavora su audio di altri: non eredita le chiavi della sincronizzazione.
-        .env_remove("QAMILLE_SYNC_KEY")
-        .env_remove("QAMILLE_SYNC_KEY_OLD");
+        .env_clear();
+    #[cfg(windows)]
+    if let Some(root) = std::env::var_os("SystemRoot") {
+        command.env("SystemRoot", root);
+    }
     #[cfg(windows)]
     let spawned = {
         use std::os::windows::process::CommandExt;

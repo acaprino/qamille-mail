@@ -90,13 +90,12 @@ impl SchedulerService {
                 consider_ms(held.get(&draft.id).map_or(ms(at), |&recheck| recheck.max(ms(at))));
             }
         }
+        use crate::domain::outbox::DeliveryStatus;
         for delivery in &store.outbox {
-            if matches!(
-                delivery.status,
-                crate::domain::outbox::DeliveryStatus::Queued
-                    | crate::domain::outbox::DeliveryStatus::Scheduled
-            ) {
-                consider_ms(ms(delivery.send_at));
+            match delivery.status {
+                DeliveryStatus::Queued | DeliveryStatus::Scheduled => consider_ms(ms(delivery.send_at)),
+                DeliveryStatus::Sending => consider_ms(ms(super::mcp_outbox::recovery_deadline(delivery.updated_at))),
+                _ => {}
             }
         }
         Ok(best)

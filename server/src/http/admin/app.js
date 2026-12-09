@@ -14,6 +14,7 @@
   // Gli utenti dell'ultimo caricamento: aprire o chiudere una riga, o annullare, li ridisegna senza rete.
   let lastUsers = [];
   let llmOn = false;
+  let credentialPending = false;
   const openDetails = new Set();
 
   const byId = (id) => document.getElementById(id);
@@ -124,6 +125,7 @@
     byId('secret-label').textContent = '';
     byId('secret-copy').textContent = 'Copia';
     byId('secret-box').hidden = true;
+    syncCredentialActions();
   }
 
   function showSecret(label, value) {
@@ -131,12 +133,14 @@
     byId('secret-value').textContent = value;
     byId('secret-copy').textContent = 'Copia';
     byId('secret-box').hidden = false;
+    syncCredentialActions();
     byId('secret-copy').focus();
   }
 
   function lock(message) {
     adminKey = null;
     session += 1;
+    credentialPending = false;
     lastUsers = [];
     // Un accesso ancora in corso non tiene occupato «Entra»: la sua risposta non conta più.
     byId('key-submit').disabled = false;
@@ -196,6 +200,31 @@
   const run = runner(setError, () => setStatus(''));
   // Alla chiave: l'errore si legge lì, la pagina dietro non c'è ancora.
   const runKey = runner((message) => note('key-error', message));
+
+  function credentialActionDisabled() {
+    return credentialPending || !byId('secret-box').hidden;
+  }
+
+  function syncCredentialActions() {
+    for (const button of document.querySelectorAll('button[data-credential-action]')) {
+      button.disabled = credentialActionDisabled();
+    }
+  }
+
+  async function issueCredential(button, action) {
+    if (credentialActionDisabled()) return;
+    const activeSession = session;
+    credentialPending = true;
+    syncCredentialActions();
+    try {
+      await run(button, action);
+    } finally {
+      if (session === activeSession) {
+        credentialPending = false;
+        syncCredentialActions();
+      }
+    }
+  }
 
   // Un'azione che costa chiede un secondo clic sullo stesso pulsante. Il primo lo arma e lo dice;
   // Esc, o il fuoco che va altrove, lo disarmano. Vero quando il clic è il secondo.
@@ -384,9 +413,11 @@
     const box = el('div', { className: 'row-actions' });
 
     const reset = guardedButton('Reimposta password', 'Sì, reimposta', 'secondary');
+    reset.setAttribute('data-credential-action', '');
+    reset.disabled = credentialActionDisabled();
     reset.addEventListener('click', () => {
       if (!secondClick(reset, 'Una nuova password provvisoria per «' + user.username + '»; i suoi dispositivi vengono disconnessi.')) return;
-      run(reset, async () => {
+      issueCredential(reset, async () => {
         const result = await api('POST', '/users/' + encodeURIComponent(user.id) + '/reset-password');
         // Prima la password, che si vede una volta sola: la tabella può non ricaricarsi.
         showSecret(
@@ -988,7 +1019,7 @@
         }
         body.max_devices = value;
       }
-      run(byId('new-user-submit'), async () => {
+      issueCredential(byId('new-user-submit'), async () => {
         const created = await api('POST', '/users', body);
         toggleNewUser(false);
         showSecret(

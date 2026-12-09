@@ -431,12 +431,17 @@ pub struct LlmConsent {
     pub url: String,
     pub label: String,
     pub external: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consent_id: Option<String>,
 }
 
 impl LlmConsent {
-    /// The header value the gateway compares byte by byte: `<external>;<label>`.
+    /// The header value the gateway compares byte by byte.
     pub fn header(&self) -> String {
-        format!("{};{}", self.external, self.label)
+        match &self.consent_id {
+            Some(id) => format!("{};{};{id}", self.external, self.label),
+            None => format!("{};{}", self.external, self.label),
+        }
     }
 }
 
@@ -1144,7 +1149,7 @@ mod signature_tests {
     fn qamille_server_provider_round_trips() {
         assert_eq!(serde_json::to_string(&AiProvider::QamilleServer).unwrap(), "\"QamilleServer\"");
         assert!(!AiProvider::QamilleServer.label().is_empty());
-        let consent = LlmConsent { url: "https://s".into(), label: "OpenAI".into(), external: true };
+        let consent = LlmConsent { url: "https://s".into(), label: "OpenAI".into(), external: true, consent_id: None };
         assert_eq!(consent.header(), "true;OpenAI");
     }
 

@@ -171,6 +171,75 @@ async function assertPortableProfile(folder) {
   assert.ok((await fs.readdir(profile)).length > 0, 'The portable WebView profile contains browser data');
 }
 
+async function seedPlaybackFixture(data) {
+  const folder = path.join(data, 'meetings', '9001');
+  await fs.mkdir(folder, { recursive: true });
+  const chunk = { source: 'microphone', sequence: 0, path: 'playback.wav',
+    start_ms: 130_000, end_ms: 132_000, sample_rate: 16_000, channels: 1 };
+  const capture = { meeting_id: 9001, state: 'saved', elapsed_ms: 132_000, saved_ms: 2000,
+    microphone_level: 0, system_level: 0, chunks: [chunk] };
+  const detail = {
+    schema_version: 2, revision: 0, capture, request_id: 'synthetic-playback-native',
+    meeting: { id: 9001, title: 'Synthetic seekable audio', date: 1_800_000_000, duration_secs: 132,
+      transcript: '', notes: '', summary: '', key_points: [], action_items: [] },
+    transcripts: [], notes: [], summaries: [], jobs: [], included_in_search: true,
+  };
+  // Two seconds of samples placed near the end of a synthetic 132-second timeline.
+  const dataLength = 64_000;
+  const wav = Buffer.alloc(44 + dataLength);
+  wav.write('RIFF', 0);
+  wav.writeUInt32LE(wav.length - 8, 4);
+  wav.write('WAVEfmt ', 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(16_000, 24);
+  wav.writeUInt32LE(32_000, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write('data', 36);
+  wav.writeUInt32LE(dataLength, 40);
+  await Promise.all([
+    fs.writeFile(path.join(folder, 'playback.wav'), wav),
+    fs.writeFile(path.join(folder, 'capture.json'), JSON.stringify(capture)),
+    fs.writeFile(path.join(folder, 'session.json'), JSON.stringify(detail)),
+  ]);
+}
+
+async function assertPlaybackSeek(session) {
+  const uri = await session.invoke('meeting_audio', { id: 9001 });
+  assert.match(uri, /^http:\/\/meeting-audio\.localhost\/[a-f0-9]{48}$/);
+  try {
+    const time = await session.page.evaluate(async (source) => {
+      const audio = document.createElement('audio');
+      audio.preload = 'metadata';
+      document.body.append(audio);
+      const event = (name) => new Promise((resolve, reject) => {
+        audio.addEventListener(name, resolve, { once: true });
+        audio.addEventListener('error', () => reject(new Error(`WebView could not load audio (${audio.error?.code})`)), { once: true });
+        setTimeout(() => reject(new Error(`Audio did not emit ${name}`)), 10_000);
+      });
+      try {
+        const metadata = event('loadedmetadata');
+        audio.src = source;
+        await metadata;
+        if (audio.duration !== 132) throw new Error(`Unexpected duration ${audio.duration}`);
+        const seek = event('seeked');
+        audio.currentTime = 130.5;
+        await seek;
+        return audio.currentTime;
+      } finally {
+        audio.removeAttribute('src');
+        audio.load();
+        audio.remove();
+      }
+    }, uri);
+    assert.equal(time, 130.5);
+  } finally {
+    await session.invoke('meeting_audio_release', { uri });
+  }
+}
+
 async function movePortableFolder(source, destination) {
   // WebView2 can retain cache handles briefly after the host process exits.
   // Require a real rename, waiting only while Windows still reports it busy.
@@ -281,7 +350,9 @@ try {
   console.log('PASS normal workspace stays empty after restart');
   await stop(restarted);
 
-  const preview = await launch('explicit-preview', path.join(artifacts, 'preview'), true);
+  const previewData = path.join(artifacts, 'preview');
+  await seedPlaybackFixture(previewData);
+  const preview = await launch('explicit-preview', previewData, true);
   const sample = await preview.invoke('workspace_snapshot');
   assert.equal(sample.accounts.length, 2);
   assert.ok(sample.accounts.every(account => account.kind === 'Sample'));
@@ -289,6 +360,8 @@ try {
   assert.ok(sampleMail.items.length > 0, 'Explicit preview should contain sample mail');
   await expect(preview.page.locator('[data-slot=item-row-button]').first()).toBeVisible();
   await assertNoErrors(preview);
+  await assertPlaybackSeek(preview);
+  console.log('PASS packaged WebView seeks to a late byte range of a 132-second recording');
   await preview.page.screenshot({ path: path.join(artifacts, 'explicit-preview.png') });
   console.log('PASS QAMILLE_DEMO=1 explicitly starts a separate sample workspace');
 

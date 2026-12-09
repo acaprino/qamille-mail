@@ -103,7 +103,7 @@ const INFO_PLAIN: &str = r#"{"model":"llm-medio","models":["llm-medio","llm-gran
 fn connect_as(url: &str, label: &str) {
     let mut store = Store::default();
     store.settings.compute_consented_urls.push(url.into());
-    store.settings.llm_consent = Some(LlmConsent { url: url.into(), label: label.into(), external: false });
+    store.settings.llm_consent = Some(LlmConsent { url: url.into(), label: label.into(), external: false, consent_id: None });
     let vault = Arc::new(Vault::default());
     vault.set(SERVER_SESSION, &format!(r#"{{"url":"{url}","user_id":"u","username":"m","device_id":"d","device_key":"{KEY}"}}"#)).unwrap();
     let repository: Arc<dyn StoreRepository> = Arc::new(MemoryRepository::new(store));

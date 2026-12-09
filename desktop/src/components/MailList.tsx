@@ -171,6 +171,7 @@ function MailRow({
     const opener = details?.closest<HTMLButtonElement>('[data-slot=item-row-button]');
     if (!opener) return;
     opener.tabIndex = tab;
+    opener.dataset.mailOpen = '';
     opener.setAttribute('aria-describedby', descriptionId);
   }, [tab, descriptionId]);
 
@@ -365,7 +366,7 @@ export default function MailList({
   // without a button: Chromium says `pointerType` 'mouse' and `button` -1 (the specification, an
   // empty `pointerType`). The menu then opens below the row, 16 px in, not at the pointer.
   function openRowMenu(event: MouseEvent<HTMLElement>) {
-    if (!rowMenu || !(event.target instanceof Element) || event.target.closest('.reply-row')) return;
+    if (!rowMenu || !(event.target instanceof Element) || event.target.closest('[data-reply-id]')) return;
     const row = event.target.closest<HTMLElement>('[data-row-id]');
     const item = row && items.find((entry) => entry.id === Number(row.dataset.rowId));
     if (!row || !item) return;
@@ -408,7 +409,7 @@ export default function MailList({
   const tabRow = preferred !== null && rowOrder.includes(preferred) ? preferred : (rowOrder[0] ?? null);
   useEffect(() => {
     if (selected === null) return;
-    const row = document.querySelector(':is(.mail-row, .reply-row).selected:not([inert] *)');
+    const row = document.querySelector(':is(.mail-row.selected, [data-current-reply]):not([inert] *)');
     if (!row) return;
     // Only a row out of sight is scrolled to: Chromium also moves the Tab starting point to the
     // element scrolled into view, which must not happen for a row that is already on screen.
@@ -447,7 +448,7 @@ export default function MailList({
     };
   function openingRow(target: EventTarget | null) {
     if (!(target instanceof Element)) return;
-    const button = target.closest('[data-slot=item-row-button]');
+    const button = target.closest('[data-mail-open]');
     const row = button?.closest<HTMLElement>('[data-row-id]');
     if (row) return items.find((entry) => entry.id === Number(row.dataset.rowId));
   }

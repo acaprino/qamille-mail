@@ -188,7 +188,7 @@ export interface Settings {
   compute_ca_pem?: string | null;
   compute_consented_urls?: string[];
   /** The provider of the server's assistant the person agreed to; written only by the backend. */
-  llm_consent?: { url: string; label: string; external: boolean } | null;
+  llm_consent?: { url: string; label: string; external: boolean; consent_id?: string } | null;
   onboarding_done?: boolean;
   time_zone?: string;
   locale?: string;

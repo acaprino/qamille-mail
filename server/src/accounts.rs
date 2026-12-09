@@ -11,6 +11,7 @@
 //!   che registra il dispositivo.
 
 use std::fmt;
+use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -317,97 +318,36 @@ fn revoke_device_rows(
     Ok(changed > 0)
 }
 
-/// Il posto prenotato da una verifica della password attuale nella serie della
-/// chiave (`wrong_password_streak`).
-///
-/// Il posto si prende prima di argon2 e resta occupato solo se la verifica finisce
-/// con una password sbagliata ([`StreakSlot::keep`]) o se l'operazione con la
-/// password giusta è stata applicata (la sua transazione azzera la serie). In ogni
-/// altro caso torna libero: server occupato, errore interno, hash non riuscito,
-/// utente cambiato nel frattempo, e anche richiesta interrotta (tempo scaduto o
-/// client scollegato), grazie al `Drop`.
-///
-/// Prenotazione e rilascio passano entrambi dal blocco della connessione e
-/// guardano lo stesso stato: un rilascio arrivato prima che la prenotazione sia
-/// partita la annulla, così nessun posto resta occupato per sbaglio.
-pub(crate) struct StreakSlot {
-    db: Db,
+/// Una verifica in corso: solo gli esiti negativi entrano nel contatore duraturo.
+struct StreakSlot {
     key_sha256: String,
-    state: Arc<SlotState>,
-    armed: bool,
-}
-
-#[derive(Default)]
-struct SlotState {
-    reserved: std::sync::atomic::AtomicBool,
-    released: std::sync::atomic::AtomicBool,
+    pending: Arc<Mutex<HashMap<String, i64>>>,
 }
 
 impl StreakSlot {
-    fn new(db: Db, key_sha256: String) -> Self {
-        StreakSlot {
-            db,
-            key_sha256,
-            state: Arc::new(SlotState::default()),
-            armed: true,
-        }
-    }
-
-    /// Prende il posto, se la chiave non è revocata e la serie è sotto il limite.
-    async fn reserve(&self) -> Result<bool, ServerError> {
-        let key = self.key_sha256.clone();
-        let state = Arc::clone(&self.state);
-        self.db
-            .blocking(move |conn| {
-                if state.released.load(Ordering::SeqCst) {
-                    return Ok(false);
-                }
-                let changed = conn.execute(
-                    "UPDATE device_keys SET wrong_password_streak = wrong_password_streak + 1
-                     WHERE key_sha256 = ?1 AND revoked_at IS NULL AND wrong_password_streak < ?2",
-                    params![key, WRONG_PASSWORD_STREAK_LIMIT],
-                )?;
-                state.reserved.store(changed > 0, Ordering::SeqCst);
-                Ok(changed > 0)
-            })
-            .await
-    }
-
-    /// Il posto resta occupato (password sbagliata, o serie già azzerata dalla
-    /// transazione dell'operazione).
-    fn keep(mut self) {
-        self.armed = false;
-    }
-
-    /// Libera il posto.
-    async fn release(mut self) {
-        self.armed = false;
-        let _ = Self::release_in(&self.db, &self.key_sha256, &self.state).await;
-    }
-
-    /// Dopo l'operazione con la password giusta: applicata, il posto è già stato
-    /// azzerato nella sua transazione; non applicata, si libera.
-    async fn settle(self, applied: &Result<(), ServerError>) {
-        if applied.is_ok() {
-            self.keep();
-        } else {
-            self.release().await;
-        }
-    }
-
-    async fn release_in(db: &Db, key: &str, state: &Arc<SlotState>) -> Result<(), ServerError> {
-        let key = key.to_owned();
-        let state = Arc::clone(state);
+    async fn reserve(
+        db: &Db,
+        key_sha256: String,
+        pending: Arc<Mutex<HashMap<String, i64>>>,
+    ) -> Result<Self, ServerError> {
         db.blocking(move |conn| {
-            state.released.store(true, Ordering::SeqCst);
-            if state.reserved.swap(false, Ordering::SeqCst) {
-                conn.execute(
-                    "UPDATE device_keys SET wrong_password_streak = MAX(wrong_password_streak - 1, 0)
-                     WHERE key_sha256 = ?1 AND revoked_at IS NULL",
-                    [&key],
-                )?;
+            let failures: i64 = conn.query_row(
+                "SELECT k.wrong_password_streak FROM device_keys k
+                 JOIN devices d ON d.id = k.device_id
+                 JOIN users u ON u.id = d.user_id
+                 WHERE k.key_sha256 = ?1 AND k.revoked_at IS NULL
+                   AND d.revoked_at IS NULL AND u.disabled_at IS NULL",
+                [&key_sha256],
+                |row| row.get(0),
+            ).optional()?.ok_or(ServerError::Unauthorized)?;
+            let mut active = pending.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let in_progress = active.get(&key_sha256).copied().unwrap_or(0);
+            if failures.saturating_add(in_progress) >= WRONG_PASSWORD_STREAK_LIMIT {
+                return Err(ServerError::InvalidCredentials);
             }
-            Ok(())
+            active.insert(key_sha256.clone(), in_progress + 1);
+            drop(active);
+            Ok(Self { key_sha256, pending })
         })
         .await
     }
@@ -415,17 +355,12 @@ impl StreakSlot {
 
 impl Drop for StreakSlot {
     fn drop(&mut self) {
-        if !self.armed {
-            return;
-        }
-        // Richiesta interrotta: il rilascio continua in un'attività a parte.
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            let db = self.db.clone();
-            let key = self.key_sha256.clone();
-            let state = Arc::clone(&self.state);
-            handle.spawn(async move {
-                let _ = StreakSlot::release_in(&db, &key, &state).await;
-            });
+        let mut active = self.pending.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(count) = active.get_mut(&self.key_sha256) {
+            *count -= 1;
+            if *count == 0 {
+                active.remove(&self.key_sha256);
+            }
         }
     }
 }
@@ -435,12 +370,15 @@ fn throttle_user_key(user_id: &str) -> String {
     format!("u:{user_id}")
 }
 
-/// Un nome breve e senza segreti per un identificativo che non è di nessun utente (gli
-/// eventi di controllo non riportano mai ciò che la persona ha scritto): i primi 8 caratteri
-/// esadecimali dello SHA-256 dell'identificativo normalizzato.
-fn short_hash(identifier: &str) -> String {
-    let digest = Sha256::digest(normalize_identifier(identifier).as_bytes());
-    hex::encode(&digest[..4])
+/// Correlazione degli eventi nello stesso processo senza scrivere IP o
+/// identificativi sconosciuti. Il sale casuale non viene conservato.
+fn audit_hash(domain: u8, value: &str) -> String {
+    static SALT: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
+    let mut hash = Sha256::new();
+    hash.update(SALT.get_or_init(password::random_bytes_32));
+    hash.update([domain]);
+    hash.update(value.as_bytes());
+    hex::encode(&hash.finalize()[..8])
 }
 
 fn key_sha256(key: &str) -> String {
@@ -591,6 +529,8 @@ pub struct Accounts {
     login_limiter: FailureLimiter,
     /// Chiavi di dispositivo sbagliate per origine sulle rotte dell'account (come sul calcolo).
     device_auth_limiter: FailureLimiter,
+    device_auth_slots: Arc<Semaphore>,
+    current_password_checks: Arc<Mutex<HashMap<String, i64>>>,
     throttle: LoginThrottle,
     argon2_slots: Arc<Semaphore>,
     argon2_verifications: AtomicU64,
@@ -615,6 +555,8 @@ impl Accounts {
                 config.compute_max_auth_failures_per_origin,
                 crate::compute::DEVICE_AUTH_WINDOW,
             ),
+            device_auth_slots: Arc::new(Semaphore::new(32)),
+            current_password_checks: Arc::new(Mutex::new(HashMap::new())),
             throttle: LoginThrottle::new(),
             argon2_slots: Arc::new(Semaphore::new(ARGON2_SLOTS)),
             argon2_verifications: AtomicU64::new(0),
@@ -838,12 +780,14 @@ impl Accounts {
     }
 
     fn audit_login_failed(user: Option<&UserRow>, identifier: &str, origin: IpAddr) {
+        let origin_hash = audit_hash(1, &crate::limiter::origin_key(origin).to_string());
         match user {
             Some(user) => tracing::warn!(
-                target: "audit", event = "login_failed", user_id = %user.id, origin = %origin
+                target: "audit", event = "login_failed", user_id = %user.id, %origin_hash
             ),
             None => tracing::warn!(
-                target: "audit", event = "login_failed", identifier_hash = %short_hash(identifier), origin = %origin
+                target: "audit", event = "login_failed",
+                identifier_hash = %audit_hash(2, &normalize_identifier(identifier)), %origin_hash
             ),
         }
     }
@@ -1231,16 +1175,42 @@ impl Accounts {
             .unwrap_or(false)
     }
 
+    /// Prenota il tentativo prima della lettura della chiave. Le richieste
+    /// rifiutate per carico o errore del database non sono chiavi sbagliate.
+    pub(crate) async fn authenticate_from(
+        &self,
+        failures: &FailureLimiter,
+        origin: IpAddr,
+        key: Option<&str>,
+    ) -> Result<AuthContext, ServerError> {
+        let Some(key) = key else {
+            failures.check(origin, Instant::now())?;
+            return Err(ServerError::Unauthorized);
+        };
+        let attempt = failures.begin(origin, Instant::now())?;
+        let result = self.authenticate(key).await;
+        match &result {
+            Ok(_) => attempt.succeeded(),
+            Err(ServerError::Unauthorized) => attempt.failed(Instant::now()),
+            Err(_) => drop(attempt),
+        }
+        result
+    }
+
     pub async fn authenticate(&self, key: &str) -> Result<AuthContext, ServerError> {
         if !valid_key_format(key) {
             return Err(ServerError::Unauthorized);
         }
+        let permit = Arc::clone(&self.device_auth_slots)
+            .try_acquire_owned()
+            .map_err(|_| ServerError::ServerBusy { retry_after_s: 1 })?;
         let hash = key_sha256(key);
         let now = self.now();
         let inactive_days = self.device_inactive_days;
         let (result, expired) = self
             .db
             .blocking(move |conn| {
+                let _permit = permit;
                 let row: Option<(String, String, Option<String>, String)> = conn
                     .query_row(
                         "SELECT d.id, d.user_id, d.last_seen_at, d.created_at
@@ -1299,8 +1269,8 @@ impl Accounts {
     }
 
     /// Verifica la password attuale per una rotta con chiave. Ogni tentativo
-    /// prenota un posto nella serie della chiave **prima** di argon2, con un solo
-    /// `UPDATE` condizionato: una raffica non fa più di dieci verifiche per chiave.
+    /// prenota un posto nella serie della chiave **prima** di argon2. Una raffica
+    /// non fa più di dieci verifiche per chiave e soltanto gli esiti contano.
     /// Un errore conta anche nel limite per origine; al decimo di fila la chiave (e
     /// il suo dispositivo) si revoca. Un successo non azzera la serie: lo fa la
     /// transazione che applica l'operazione, dopo aver ricontrollato la chiave
@@ -1316,14 +1286,11 @@ impl Accounts {
         change_to: Option<&str>,
     ) -> Result<(UserRow, StreakSlot), ServerError> {
         let attempt = self.login_limiter.begin(origin, Instant::now())?;
-        let slot = StreakSlot::new(self.db.clone(), auth.key_sha256.clone());
-        if !slot.reserve().await? {
-            // Chiave revocata o dieci verifiche già in corso o fallite: nessuna
-            // verifica in più. Il tentativo non conta come fallimento dell'origine.
-            slot.keep();
-            drop(attempt);
-            return Err(ServerError::InvalidCredentials);
-        }
+        let slot = StreakSlot::reserve(
+            &self.db,
+            auth.key_sha256.clone(),
+            Arc::clone(&self.current_password_checks),
+        ).await?;
 
         let user_id = auth.user_id.clone();
         let authority = self.authority();
@@ -1360,25 +1327,17 @@ impl Accounts {
             Ok::<_, ServerError>((user, matches))
         }
         .await;
-        let (user, matches) = match checked {
-            Ok(checked) => checked,
-            Err(error) => {
-                // Nessuna verifica conclusa (server occupato, errore interno): il
-                // posto nella serie torna libero.
-                slot.release().await;
-                return Err(error);
-            }
-        };
+        let (user, matches) = checked?;
         let now = self.now();
         if matches && let Some(user) = user.filter(|u| u.usable(now)) {
             attempt.succeeded();
             return Ok((user, slot));
         }
-        // Password sbagliata: il posto resta occupato, è un errore della serie.
-        slot.keep();
+        // Password sbagliata: incrementa la serie solo dopo la verifica.
         attempt.failed(Instant::now());
         tracing::warn!(
-            target: "audit", event = "password_check_failed", user_id = %auth.user_id, device_id = %auth.device_id, origin = %origin
+            target: "audit", event = "password_check_failed", user_id = %auth.user_id, device_id = %auth.device_id,
+            origin_hash = %audit_hash(1, &crate::limiter::origin_key(origin).to_string())
         );
         let key_hash = auth.key_sha256.clone();
         let device_id = auth.device_id.clone();
@@ -1392,7 +1351,8 @@ impl Accounts {
                 let mut revoked = None;
                 let streak: i64 = tx
                     .query_row(
-                        "SELECT wrong_password_streak FROM device_keys WHERE key_sha256 = ?1",
+                        "UPDATE device_keys SET wrong_password_streak = wrong_password_streak + 1
+                         WHERE key_sha256 = ?1 AND revoked_at IS NULL RETURNING wrong_password_streak",
                         [&key_hash],
                         |r| r.get(0),
                     )
@@ -1418,13 +1378,14 @@ impl Accounts {
             );
             self.notify_devices_revoked(&[device_id]);
         }
+        drop(slot);
         Err(ServerError::InvalidCredentials)
     }
 
     /// Dentro la transazione che applica un'operazione con password: la chiave e il
     /// dispositivo non sono stati revocati nel frattempo (per esempio da una serie
     /// di password sbagliate in parallelo) e la serie è sotto il limite. Poi la
-    /// serie si azzera.
+    /// serie degli esiti si azzera. Le verifiche in corso restano prenotate.
     fn lock_key(conn: &Connection, auth: &AuthContext) -> Result<(), ServerError> {
         let streak: Option<i64> = conn
             .query_row(
@@ -1436,8 +1397,7 @@ impl Accounts {
             )
             .optional()?;
         match streak {
-            // La serie comprende il posto prenotato da questa richiesta.
-            Some(streak) if streak <= WRONG_PASSWORD_STREAK_LIMIT => {
+            Some(streak) if streak < WRONG_PASSWORD_STREAK_LIMIT => {
                 conn.execute(
                     "UPDATE device_keys SET wrong_password_streak = 0 WHERE key_sha256 = ?1",
                     [&auth.key_sha256],
@@ -1464,7 +1424,7 @@ impl Accounts {
         let applied = self
             .apply_password_change(auth, user, new_password, sign_out_other_devices)
             .await;
-        slot.settle(&applied).await;
+        drop(slot);
         applied
     }
 
@@ -1585,7 +1545,7 @@ impl Accounts {
             .await?;
         if let Err(refused) = self.check_deletion(&auth.user_id).await {
             // Niente è stato applicato: il posto nella serie della chiave torna libero.
-            slot.release().await;
+            drop(slot);
             return Err(refused);
         }
         let auth = auth.clone();
@@ -1601,7 +1561,7 @@ impl Accounts {
                 Ok(())
             })
             .await;
-        slot.settle(&applied).await;
+        drop(slot);
         if applied.is_ok() {
             tracing::info!(target: "audit", event = "user_deleted", user_id = %user_id, by = "user");
             self.notify(|o| o.user_deleted(&user_id));
@@ -1825,13 +1785,23 @@ impl Accounts {
     /// frattempo non lascia righe. Le somme si fermano a `i64::MAX` (come un `MIN`): SQLite
     /// altrimenti trasforma l'overflow in REAL e rompe la lettura dei contatori.
     pub async fn record_usage(&self, user_id: &str, usage: ComputeUsage) -> Result<(), ServerError> {
-        let user_id = user_id.to_owned();
-        let at = self.now();
+        self.db.blocking(Self::usage_update(user_id.to_owned(), usage, self.now())).await
+    }
+
+    /// Il gateway possiede ancora il suo posto quando registra i token già spesi.
+    pub(crate) fn record_usage_on_blocking_thread(&self, user_id: &str, usage: ComputeUsage) -> Result<(), ServerError> {
+        self.db.on_blocking_thread(Self::usage_update(user_id.to_owned(), usage, self.now()))
+    }
+
+    fn usage_update(
+        user_id: String,
+        usage: ComputeUsage,
+        at: DateTime<Utc>,
+    ) -> impl FnOnce(&mut Connection) -> Result<(), ServerError> + Send + 'static {
         let now = timestamp(at);
         let day = at.format("%Y-%m-%d").to_string();
         let oldest = (at - chrono::TimeDelta::days(7)).format("%Y-%m-%d").to_string();
-        self.db
-            .blocking(move |conn| {
+        move |conn| {
                 let clamp = |n: u64| n.min(i64::MAX as u64) as i64;
                 let tx = conn.transaction()?;
                 tx.execute(
@@ -1876,8 +1846,7 @@ impl Accounts {
                 }
                 tx.commit()?;
                 Ok(())
-            })
-            .await
+        }
     }
 
     /// I contatori di calcolo di un utente (zero se non ha ancora fatto richieste).

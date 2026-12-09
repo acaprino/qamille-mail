@@ -734,22 +734,27 @@ fn a_browser_sign_in_can_change_server_only_in_the_self_hosted_build() {
 // ---- Wave 5: the assistant of the server -------------------------------------------------
 
 fn llm(label: &str, external: bool) -> LlmInfo {
-    LlmInfo { model: "m".into(), models: vec!["m".into()], external, label: label.into(), context_tokens: Some(8192) }
+    LlmInfo { model: "m".into(), models: vec!["m".into()], external, label: label.into(), context_tokens: Some(8192), consent_id: None }
+}
+
+fn shown_provider(label: &str, external: bool) -> LlmConsent {
+    LlmConsent { url: SERVER.into(), label: label.into(), external, consent_id: None }
 }
 
 #[test]
 fn record_llm_consent_stores_what_the_server_declares() {
     let (service, server, _, context) = setup(Edition::SelfHosted);
     // Without consent for the address nothing is read.
-    assert_eq!(service.record_llm_consent(SERVER).err().unwrap().code, "consent_required");
+    let shown = shown_provider("OpenAI", true);
+    assert_eq!(service.record_llm_consent(&shown).err().unwrap().code, "consent_required");
     service.record_consent(SERVER).unwrap();
-    service.record_llm_consent(SERVER).unwrap();
+    assert!(!service.record_llm_consent(&shown).unwrap());
     assert_eq!(context.read().unwrap().settings.llm_consent, None, "a server without llm: no consent");
     *server.llm.lock().unwrap() = Some(llm("OpenAI", true));
-    service.record_llm_consent(SERVER).unwrap();
+    assert!(service.record_llm_consent(&shown).unwrap());
     assert_eq!(
         context.read().unwrap().settings.llm_consent,
-        Some(LlmConsent { url: SERVER.into(), label: "OpenAI".into(), external: true })
+        Some(shown)
     );
 }
 
@@ -759,15 +764,41 @@ fn a_changed_provider_needs_a_new_consent() {
     let service = service.with_llm_info_ttl(Duration::ZERO);
     *server.llm.lock().unwrap() = Some(llm("OpenAI", true));
     service.record_consent(SERVER).unwrap();
-    service.record_llm_consent(SERVER).unwrap();
+    assert!(service.record_llm_consent(&shown_provider("OpenAI", true)).unwrap());
     service.connect(SERVER, &credentials()).unwrap();
     assert_eq!(service.llm_status().unwrap(), LlmStatus::Ready { label: "OpenAI".into(), external: true });
     *server.llm.lock().unwrap() = Some(llm("Ollama", false));
-    assert_eq!(service.llm_status().unwrap(), LlmStatus::ConsentNeeded { label: "Ollama".into(), external: false });
-    service.record_llm_consent(SERVER).unwrap();
+    assert_eq!(service.llm_status().unwrap(), LlmStatus::ConsentNeeded { url: SERVER.into(), label: "Ollama".into(), external: false, consent_id: None });
+    assert!(service.record_llm_consent(&shown_provider("Ollama", false)).unwrap());
     assert_eq!(service.llm_status().unwrap(), LlmStatus::Ready { label: "Ollama".into(), external: false });
     *server.llm.lock().unwrap() = None;
     assert_eq!(service.llm_status().unwrap(), LlmStatus::Unavailable);
+}
+
+#[test]
+fn a_changed_endpoint_with_the_same_provider_label_requires_its_own_consent() {
+    let (service, server, _, context) = setup(Edition::SelfHosted);
+    let service = service.with_llm_info_ttl(Duration::ZERO);
+    let mut previous = shown_provider("OpenAI", true);
+    previous.consent_id = Some("a".repeat(64));
+    *server.llm.lock().unwrap() = Some(LlmInfo {
+        consent_id: previous.consent_id.clone(),
+        ..llm("OpenAI", true)
+    });
+    service.record_consent(SERVER).unwrap();
+    assert!(service.record_llm_consent(&previous).unwrap());
+    service.connect(SERVER, &credentials()).unwrap();
+
+    let mut next = previous.clone();
+    next.consent_id = Some("b".repeat(64));
+    *server.llm.lock().unwrap() = Some(LlmInfo {
+        consent_id: next.consent_id.clone(),
+        ..llm("OpenAI", true)
+    });
+    assert!(matches!(service.llm_status().unwrap(), LlmStatus::ConsentNeeded { .. }));
+    assert!(!service.record_llm_consent(&previous).unwrap());
+    assert_eq!(context.read().unwrap().settings.llm_consent, Some(previous));
+    assert!(service.record_llm_consent(&next).unwrap());
 }
 
 #[test]
@@ -796,7 +827,7 @@ fn connecting_to_a_server_with_llm_makes_it_the_default_assistant() {
         *server.llm.lock().unwrap() = Some(llm("Server", false));
         context.update(|store| { store.settings.ai_provider = before; Ok(()) }).unwrap();
         service.record_consent(SERVER).unwrap();
-        service.record_llm_consent(SERVER).unwrap();
+        assert!(service.record_llm_consent(&shown_provider("Server", false)).unwrap());
         service.connect(SERVER, &credentials()).unwrap();
         assert_eq!(context.read().unwrap().settings.ai_provider, after);
     }
@@ -808,7 +839,7 @@ fn signing_out_removes_the_llm_consent() {
         let (service, server, _, context) = setup(Edition::SelfHosted);
         *server.llm.lock().unwrap() = Some(llm("Server", false));
         service.record_consent(SERVER).unwrap();
-        service.record_llm_consent(SERVER).unwrap();
+        assert!(service.record_llm_consent(&shown_provider("Server", false)).unwrap());
         service.connect(SERVER, &credentials()).unwrap();
         context.update(|store| { store.settings.ai_provider = provider; Ok(()) }).unwrap();
         service.sign_out().unwrap();
@@ -821,7 +852,7 @@ fn signing_out_removes_the_llm_consent() {
 #[test]
 fn a_settings_update_does_not_take_back_the_llm_consent() {
     let (_, _, _, context) = setup(Edition::SelfHosted);
-    let consent = LlmConsent { url: SERVER.into(), label: "OpenAI".into(), external: true };
+    let consent = shown_provider("OpenAI", true);
     context.update(|store| { store.settings.llm_consent = Some(consent.clone()); store.settings.user_name = "Mario".into(); Ok(()) }).unwrap();
     let mut settings = context.read().unwrap().settings.clone();
     settings.llm_consent = None;
@@ -837,7 +868,7 @@ fn a_provider_label_with_a_line_break_is_never_recorded() {
     *server.llm.lock().unwrap() = Some(llm("Evil
 X-Injected: 1", true));
     service.record_consent(SERVER).unwrap();
-    assert_eq!(service.record_llm_consent(SERVER).err().unwrap().code, "invalid_provider");
+    assert_eq!(service.record_llm_consent(&shown_provider("OpenAI", true)).err().unwrap().code, "invalid_provider");
     assert_eq!(context.read().unwrap().settings.llm_consent, None);
 }
 

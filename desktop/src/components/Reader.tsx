@@ -22,6 +22,7 @@ import { cn } from '../lib/utils';
 import type { Account, Attachment, Email } from '../lib/types';
 
 export type ReaderProps = {
+  singleKeyShortcuts?: boolean;
   email: Email | null;
   opening: boolean;
   back?: () => void;
@@ -60,6 +61,7 @@ const nothing = () => {};
 const noPeople: PersonIndex = new Map();
 
 export default function Reader({
+  singleKeyShortcuts = true,
   email,
   opening,
   back,
@@ -374,8 +376,8 @@ export default function Reader({
                 <ToolbarButton
                   label={tr('Rispondi', 'Reply')}
                   icon={<Icon name="reply" size={16} />}
-                  shortcut="R"
-                  aria-keyshortcuts="R"
+                  shortcut={singleKeyShortcuts ? 'R' : undefined}
+                  aria-keyshortcuts={singleKeyShortcuts ? 'R' : undefined}
                   variant="default"
                   keepWord
                   onClick={() => reply(email.id)}
@@ -389,8 +391,8 @@ export default function Reader({
                 <ToolbarButton
                   label={tr('Archivia messaggio', 'Archive message')}
                   icon={<Icon name="archive" size={16} />}
-                  shortcut="E"
-                  aria-keyshortcuts="E"
+                  shortcut={singleKeyShortcuts ? 'E' : undefined}
+                  aria-keyshortcuts={singleKeyShortcuts ? 'E' : undefined}
                   title={whyLocked || undefined}
                   disabled={locked}
                   onClick={() => action(email.id, 'archive')}

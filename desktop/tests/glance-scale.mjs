@@ -31,7 +31,7 @@ function geometry() {
   const list = document.querySelector('.mail-list');
   const reader = document.querySelector('.reader');
   const done = document.querySelector('.reader-toolbar button[aria-label="Done"]');
-  const replies = [...document.querySelectorAll('.reply-row')];
+  const replies = [...document.querySelectorAll('[data-reply-id]')];
   const mainRow = [...document.querySelectorAll('.mail-row')].find((r) => r.querySelector('.thread-toggle'));
   const overflow = (el) => el.scrollWidth - el.clientWidth;
   return {
@@ -39,17 +39,17 @@ function geometry() {
     docOverflow: document.documentElement.scrollWidth - window.innerWidth,
     bodyOverflow: document.body.scrollWidth - window.innerWidth,
     listOverflow: overflow(list), readerScrollOverflow: overflow(document.querySelector('.reader-scroll') ?? reader),
-    repliesOverflow: replies.length ? overflow(document.querySelector('.thread-replies')) : 0,
+    repliesOverflow: replies.length ? overflow(document.querySelector('[data-conversation]')) : 0,
     list: box(list), reader: box(reader), done: done ? box(done) : null,
     replies: replies.map((row) => {
-      const container = row.closest('.thread-replies').getBoundingClientRect();
-      const more = row.querySelector('.to-more');
+      const container = row.closest('[data-conversation]').getBoundingClientRect();
+      const more = row.querySelector('[data-reply-extra-recipients]');
       return {
         id: Number(row.dataset.replyId), height: Math.round(row.getBoundingClientRect().height * 100) / 100,
         timeRight: row.querySelector('time').getBoundingClientRect().right,
         timeLeft: row.querySelector('time').getBoundingClientRect().left,
         moreRight: more ? more.getBoundingClientRect().right : null, moreWidth: more ? more.getBoundingClientRect().width : 0,
-        foldRight: row.querySelector('.reply-fold')?.getBoundingClientRect().right ?? null,
+        foldRight: row.querySelector('[data-reply-fold]')?.getBoundingClientRect().right ?? null,
         containerLeft: container.left, containerRight: container.right,
       };
     }),
@@ -87,10 +87,10 @@ async function prepare(page) {
   const toggle = row.locator('.thread-toggle');
   await expect(toggle).toBeVisible();
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
-  await expect(page.locator('.reply-row')).toHaveCount(4);
+  await expect(page.locator('[data-reply-id]')).toHaveCount(4);
   // Open a reply: the reading pane (and its "Done" button) is what some checks measure, and the app
   // does not always open a message by itself in the executable.
-  await page.locator(`.reply-row[data-reply-id="${IDS.a}"] .reply-open`).click();
+  await page.locator(`[data-reply-id="${IDS.a}"] [data-reply-open]`).click();
   await expect(page.locator('.message-title')).toBeVisible();
   await page.mouse.move(0, 0);
   await page.evaluate(() => document.fonts.ready);

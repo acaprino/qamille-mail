@@ -50,6 +50,18 @@ try {
           window.workers.terminated += 1;
           super.terminate();
         }
+        postMessage(message, transfers) {
+          if (message.op === 'open' && mode === 'pending-engine') {
+            window.previewEngineWaiting = true;
+            return;
+          }
+          if (message.op === 'page' && window.failPreviewPage) {
+            window.failPreviewPage = false;
+            queueMicrotask(() => this.onerror(new ErrorEvent('error', { message: 'Fixture preview worker stopped' })));
+            return;
+          }
+          super.postMessage(message, transfers);
+        }
       };
       window.__TAURI_INTERNALS__ = {
         invoke(command, args = {}) {
@@ -71,7 +83,9 @@ try {
           // The desktop answers a save with where the file went and a token that stands for it.
           if (command === 'attachment_save') {
             const save = new URLSearchParams(window.location.search).get('save');
-            return save === 'cancel' ? Promise.resolve(null) : Promise.resolve({ path: 'C:\\Saved\\report.pdf', token: 41 });
+            return save === 'cancel'
+              ? Promise.resolve(null)
+              : Promise.resolve({ path: 'C:\\Saved\\report.pdf', token: 41, can_open: save !== 'unmarked' });
           }
           if (command === 'saved_file_open' || command === 'saved_file_reveal') {
             if (new URLSearchParams(window.location.search).get('launch') === 'fail') {
@@ -148,6 +162,19 @@ try {
   await switched.close();
   console.log('PASS switching attachments terminates the previous worker');
 
+  const failedPage = await openFixture('visual', pdf);
+  await expect(failedPage.locator('.preview-canvas img')).toBeVisible();
+  await failedPage.evaluate(() => (window.failPreviewPage = true));
+  await failedPage.getByRole('combobox', { name: 'Zoom' }).click();
+  await failedPage.getByRole('option', { name: '150%' }).click();
+  await expect(failedPage.getByRole('alert')).toContainText('Fixture preview worker stopped');
+  await expect(failedPage.locator('.preview-canvas img')).toHaveCount(0);
+  await failedPage.getByRole('button', { name: 'Reload page' }).click();
+  await expect(failedPage.locator('.preview-canvas img')).toBeVisible();
+  await expect.poll(() => failedPage.evaluate(() => window.workers)).toEqual({ created: 2, terminated: 1 });
+  await failedPage.close();
+  console.log('PASS a worker failure hides the obsolete image and reload opens the document again');
+
   const late = await openFixture('slow', file(11, 'slow.pdf'));
   await expect.poll(() => commands(late)).toEqual(['attachment_preview_source']);
   await late.evaluate(() => window.unmountPreview());
@@ -156,6 +183,13 @@ try {
   assert.deepEqual(await late.evaluate(() => window.workers), { created: 0, terminated: 0 });
   await late.close();
   console.log('PASS a late source after the panel was destroyed starts no engine');
+
+  const parsing = await openFixture('pending-engine', pdf);
+  await expect.poll(() => parsing.evaluate(() => window.previewEngineWaiting)).toBe(true);
+  await parsing.evaluate(() => window.unmountPreview());
+  await expect.poll(() => parsing.evaluate(() => window.workers)).toEqual({ created: 1, terminated: 1 });
+  await parsing.close();
+  console.log('PASS closing during document parsing terminates the worker immediately');
 
   const corrupt = await openFixture('corrupt', pdf);
   await expect(corrupt.getByRole('alert')).toBeVisible();
@@ -195,6 +229,13 @@ try {
   assert.equal(await saved.evaluate(() => window.previewNotices.length), 1, 'an action that works says nothing more');
   await saved.close();
   console.log('PASS a saved attachment offers Open and Show in folder, which name the file by its token');
+
+  const unmarked = await openFixture('visual', pdf, { save: 'unmarked' });
+  await unmarked.getByRole('button', { name: 'Download attachment' }).click();
+  await expect.poll(() => unmarked.evaluate(() => window.previewNotices[0]?.actions)).toEqual(['Show in folder']);
+  assert.match(await unmarked.evaluate(() => window.previewNotices[0].message), /could not mark the file/i);
+  await unmarked.close();
+  console.log('PASS Windows save without an Internet zone offers Reveal only');
 
   const cancelled = await openFixture('visual', pdf, { save: 'cancel' });
   await expect(cancelled.locator('.preview-canvas img')).toBeVisible();

@@ -241,20 +241,16 @@ async fn tokens_are_recorded_on_the_sink_when_the_call_ends() {
 }
 
 #[tokio::test]
-async fn the_daily_count_is_read_once_per_user_and_day() {
+async fn the_daily_count_reads_usage_committed_by_another_gateway() {
     let fake = FakeOpenai::start(ok("ciao", Some((60, 50)))).await;
     let mut config = config_for(&fake.url);
     config.max_tokens_per_day_per_user = 100;
     let rig = rig(config).await;
 
-    // Primo controllo: legge dal database (vuoto) e poi tiene il numero in memoria.
+    // Il nuovo gateway può controllare il conto prima che il precedente registri i suoi token.
     rig.gateway.within_daily_cap(&rig.user_id).await.unwrap();
     let usage = ComputeUsage { llm_prompt_tokens: 500, ..ComputeUsage::default() };
     rig.ts.accounts().record_usage(&rig.user_id, usage).await.unwrap();
-    rig.gateway.within_daily_cap(&rig.user_id).await.expect("il conto non si rilegge nello stesso giorno");
-
-    // Una chiamata da 110 token supera il tetto (soglia morbida: la richiesta passa).
-    rig.call(chat_body()).await.unwrap();
     let error = rig.gateway.within_daily_cap(&rig.user_id).await.unwrap_err();
     // Le 09:00 del 13 novembre: 15 ore a mezzanotte.
     assert_eq!(error, LlmError::RateLimited { retry_after_s: 15 * 3600 });

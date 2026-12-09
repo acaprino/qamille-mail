@@ -56,6 +56,7 @@ export interface LlmInfo {
   /** The server forwards to a service outside its own network. */
   external: boolean;
   label: string;
+  consent_id?: string;
   context_tokens: number | null;
 }
 export interface ServerInfo {

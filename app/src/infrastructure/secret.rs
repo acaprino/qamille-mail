@@ -139,6 +139,10 @@ pub fn set(name: &str, value: &str) -> Result<(), String> {
     workspace_vault().set(name, value)
 }
 
+pub(super) fn replace_many(updates: &[(&str, &str)]) -> Result<Vec<String>, String> {
+    workspace_vault().replace_many(updates)
+}
+
 pub fn account_key(email: &str) -> String {
     format!("gmail:{}", email.to_lowercase())
 }
@@ -576,11 +580,20 @@ impl Vault {
     }
 
     pub fn set(&self, name: &str, value: &str) -> Result<(), String> {
+        self.replace_many(&[(name, value)]).map(|mut previous| previous.zeroize())
+    }
+
+    fn replace_many(&self, updates: &[(&str, &str)]) -> Result<Vec<String>, String> {
+        if updates.is_empty() {
+            return Ok(Vec::new());
+        }
         let _lock = self.lock()?;
         let mut contents = match self.load()? {
             Loaded::Open(contents) => contents,
             // Removing a credential that cannot be read here changes nothing.
-            Loaded::Locked { .. } if value.is_empty() => return Ok(()),
+            Loaded::Locked { .. } if updates.iter().all(|(_, value)| value.is_empty()) => {
+                return Ok(vec![String::new(); updates.len()]);
+            }
             Loaded::Locked { transfer: Some(_) } => return Err(LOCKED_WITH_TRANSFER.into()),
             // Owner ruling R1: without a transfer passphrase, the credentials of another user or
             // computer give way when the person signs in again. Set aside, never deleted.
@@ -592,12 +605,18 @@ impl Vault {
                 self.empty()
             }
         };
-        if value.is_empty() {
-            if contents.values.remove(name).is_none() {
-                return Ok(());
+        let previous: Vec<_> = updates.iter().map(|(name, _)| {
+            contents.values.get(*name).cloned().unwrap_or_default()
+        }).collect();
+        if updates.iter().zip(&previous).all(|((_, value), old)| *value == old.as_str()) {
+            return Ok(previous);
+        }
+        for (name, value) in updates {
+            if value.is_empty() {
+                contents.values.remove(*name);
+            } else {
+                contents.values.insert((*name).to_owned(), (*value).to_owned());
             }
-        } else {
-            contents.values.insert(name.to_string(), value.to_string());
         }
         let key = match contents.key.take() {
             Some(key) => key,
@@ -619,7 +638,8 @@ impl Vault {
             ciphertext,
         };
         let bytes = serde_json::to_vec(&document).map_err(|error| error.to_string())?;
-        publish(&self.path(VAULT_FILE), &bytes, true)
+        publish(&self.path(VAULT_FILE), &bytes, true)?;
+        Ok(previous)
     }
 
     pub fn status(&self) -> VaultStatus {

@@ -48,6 +48,7 @@ const EXACT = new Map<string, string>([
   ['Save your Google client ID in Settings first', 'Salva prima il tuo client ID Google nelle Impostazioni.'],
   ['Google sign-in is not configured in this version of Qamille. Contact the app developer.', 'L’accesso Google non è ancora configurato in questa versione di Qamille. Apri la guida per attivarlo.'],
   ['Google sign-in is already in progress. Complete it in your browser.', 'L’accesso Google è già in corso. Completalo nel browser.'],
+  ['The provider settings changed. Retry with the updated configuration.', 'Le impostazioni del provider sono cambiate. Riprova con la configurazione aggiornata.'],
   ["Google couldn't verify this version of Qamille. Contact the app developer.", 'Google non ha riconosciuto questa configurazione di Qamille. Controlla ID client e secret nelle opzioni sviluppatore.'],
   ['Enter an email address and valid sign-in details', 'Inserisci un indirizzo email e dati di accesso validi.'],
   ['Reconnect this mail account in Settings', 'Riconnetti questo account di posta nelle Impostazioni.'],

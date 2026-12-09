@@ -24,6 +24,7 @@ await page.addInitScript(() => {
   const events = [
     { id: 'standup', summary: 'Standup', revision: '1', start: { dateTime: `${day(0)}T09:00:00+01:00` }, end: { dateTime: `${day(0)}T09:30:00+01:00` } },
     { id: 'offsite', summary: 'Offsite', revision: '1', start: { date: day(0) }, end: { date: day(1) } },
+    { id: 'weekly-instance', recurringEventId: 'weekly-master', summary: 'Weekly review', revision: '2', start: { dateTime: `${day(0)}T12:00:00+01:00` }, end: { dateTime: `${day(0)}T12:30:00+01:00` } },
   ];
   window.fakeEvents = events;
   window.__TAURI_INTERNALS__ = {
@@ -55,8 +56,9 @@ await page.addInitScript(() => {
         return { items: events };
       }
       if (action === 'sync_calendar') return { status: 'complete' };
+      if (action === 'read_event' && args.args.id === 'weekly-master') return { id: 'weekly-master', revision: 'series-v1' };
       if (action === 'delete_event') {
-        const at = events.findIndex((event) => event.id === args.args.id);
+        const at = events.findIndex((event) => event.id === args.args.id || event.recurringEventId === args.args.id);
         if (at >= 0) events.splice(at, 1);
         return { status: 'deleted' };
       }
@@ -248,6 +250,25 @@ try {
   await expect(block('Disposable')).toHaveCount(0);
   await expect(newEventButton).toBeFocused();
   console.log('PASS deleting the event puts the focus on New event, not on <body>');
+
+  await block('Weekly review').first().getByRole('button').click();
+  const scope = edit.getByRole('combobox', { name: 'Apply to' });
+  await scope.click();
+  await page.getByRole('option', { name: 'This and following', exact: true }).click();
+  await edit.getByRole('button', { name: 'Delete', exact: true }).click();
+  const following = page.getByRole('dialog', { name: 'Delete this and following occurrences of “Weekly review”?' });
+  await expect(following).toHaveAccessibleDescription(/This occurrence and all later ones/);
+  await following.getByRole('button', { name: 'Cancel' }).click();
+  await scope.click();
+  await page.getByRole('option', { name: 'All events in the series', exact: true }).click();
+  await edit.getByRole('button', { name: 'Delete', exact: true }).click();
+  const series = page.getByRole('dialog', { name: 'Delete the entire series “Weekly review”?' });
+  await expect(series).toHaveAccessibleDescription(/Every occurrence in the series/);
+  await series.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(block('Weekly review')).toHaveCount(0);
+  const deletion = await page.evaluate(() => window.calendarCalls.filter((entry) => entry.action === 'delete_event').at(-1).args);
+  assert.deepEqual([deletion.id, deletion.scope, deletion.expected_revision], ['weekly-master', 'series', 'series-v1']);
+  console.log('PASS the confirmation names the exact recurrence scope before sending the deletion');
 
   // A line marks the current time in today's column.
   await expect(page.locator('[data-slot="schedule-day-column"][data-today] [data-slot="schedule-now-line"]')).toHaveCount(1);

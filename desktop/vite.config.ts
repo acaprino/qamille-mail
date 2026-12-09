@@ -18,16 +18,24 @@ if (!existsSync(sigrid('provenance.json'))) {
 
 function vendorAssets(): Plugin {
   const artcraft = fileURLToPath(new URL('./src/vendor/artcraft', import.meta.url));
+  const notices = fileURLToPath(new URL('./public/sigrid-licenses', import.meta.url));
   const inputs = [sigrid('provenance.json'), ...ARTCRAFT_ENGINES.map((engine) => join(artcraft, engine, 'provenance.json'))];
-  const snapshot = () => Object.fromEntries(inputs.map((path, index) => {
-    const bytes = readFileSync(path);
-    const data = JSON.parse(bytes.toString('utf8'));
-    return [index === 0 ? 'sigrid' : ARTCRAFT_ENGINES[index - 1], {
-      version: data.version ?? data.tag,
-      commit: data.commit,
-      provenanceSha256: createHash('sha256').update(bytes).digest('hex'),
-    }];
-  }));
+  const snapshot = () => {
+    for (const name of ['LICENSE', 'THIRD_PARTY.md', 'provenance.json']) {
+      if (!existsSync(join(notices, name)) || !readFileSync(sigrid(name)).equals(readFileSync(join(notices, name)))) {
+        throw new Error(`Sigrid notices do not match the synced package (${name}). Run npm run sigrid:sync before building.`);
+      }
+    }
+    return Object.fromEntries(inputs.map((path, index) => {
+      const bytes = readFileSync(path);
+      const data = JSON.parse(bytes.toString('utf8'));
+      return [index === 0 ? 'sigrid' : ARTCRAFT_ENGINES[index - 1], {
+        version: data.version ?? data.tag,
+        commit: data.commit,
+        provenanceSha256: createHash('sha256').update(bytes).digest('hex'),
+      }];
+    }));
+  };
   let receipt: string;
   return {
     name: 'qamille-vendor-assets',

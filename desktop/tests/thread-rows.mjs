@@ -354,13 +354,21 @@ try {
       window.__previewRowMenu = { calls: [], choice: value };
     }, choice);
   const menuCalls = () => page.evaluate(() => window.__previewRowMenu.calls);
-  await rowMenu('archive');
   // The app opens the first message at start: the conversation right-clicked is another one.
   await expect(page.locator('.message-title')).toHaveCount(1);
   await expect(row(page)).not.toHaveClass(/selected/);
   const onShow = await page.locator('.message-title').innerText();
   await page.evaluate(() => (window.__previewCalls = []));
   const opener = row(page).locator('[data-mail-open]');
+  await rowMenu(null);
+  await opener.click({ button: 'right' });
+  await expect(opener).toBeFocused();
+  await page.keyboard.press('r');
+  await page.keyboard.press('e');
+  assert.deepEqual(await page.evaluate(() => window.__previewCalls.filter((command) =>
+    command === 'create_draft' || command === 'queue_mail_action')), []);
+  assert.equal(await page.locator('.message-title').innerText(), onShow);
+  await rowMenu('archive');
   const pointer = await opener.boundingBox();
   await opener.click({ button: 'right' });
   await expect(row(page)).toHaveCount(0);

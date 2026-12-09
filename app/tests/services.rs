@@ -1538,6 +1538,29 @@ fn meeting_engines_saved_before_the_compute_server_read_as_their_new_names() {
 }
 
 #[test]
+fn stale_settings_save_cannot_pair_the_new_key_with_the_old_endpoint() {
+    use qamille::application::workspace::SettingsUpdate;
+    let ctx = context(fixture(), Arc::new(TestMail::default()));
+    let workspace = WorkspaceService::new(ctx.clone());
+    let stale = workspace.snapshot().unwrap().settings;
+    let mut updated = stale.clone();
+    updated.ai_base_url = "https://new-provider.example/v1".into();
+    let receipt = workspace.save_settings(SettingsUpdate {
+        settings: updated, ai_key: Some("new-key".into()), google_client_secret: None,
+    }).unwrap();
+    assert!(receipt.is_some());
+    assert_eq!(workspace.snapshot().unwrap().settings.settings_credential_receipt, receipt);
+    let error = workspace.save_settings(SettingsUpdate {
+        settings: stale, ai_key: None, google_client_secret: None,
+    }).unwrap_err();
+    assert_eq!(error.code, "settings_changed");
+
+    let settings = ctx.settings(&ctx.read().unwrap()).unwrap();
+    assert_eq!(settings.ai_base_url, "https://new-provider.example/v1");
+    assert_eq!(settings.ai_key, "new-key");
+}
+
+#[test]
 fn save_settings_rejects_bad_meeting_values() {
     use qamille::application::workspace::SettingsUpdate;
     let ctx = context(fixture(), Arc::new(TestMail::default()));

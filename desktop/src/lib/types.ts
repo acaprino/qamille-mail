@@ -197,6 +197,7 @@ export interface Settings {
   signature: string;
   ai_provider: 'Offline' | 'Anthropic' | 'OpenAiCompatible' | 'Ollama' | 'QamilleServer';
   ai_base_url: string;
+  settings_credential_receipt?: string;
   ai_model: string;
   auto_classify: boolean;
   auto_tag: boolean;

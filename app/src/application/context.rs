@@ -136,8 +136,15 @@ impl ServiceContext {
     }
     pub fn settings(&self, store: &Store) -> AppResult<Settings> {
         let mut settings = store.settings.clone();
-        settings.ai_key = self.secrets.get(AI_KEY)?;
-        settings.google_client_secret = self.secrets.get(GOOGLE_SECRET)?;
+        (settings.ai_key, settings.google_client_secret) = self.secrets.settings_credentials(
+            settings.settings_credential_receipt.as_deref(),
+        )?;
         Ok(settings)
+    }
+    pub(crate) fn settle_settings_credentials(&self, update: &SettingsCredentials, committed: bool) {
+        if let Err(error) = self.secrets.settle_settings_credentials(&update.receipt, committed) {
+            // The persistent receipt already decides which credential is visible.
+            eprintln!("Settings credential finalization will retry: {}", error.code);
+        }
     }
 }

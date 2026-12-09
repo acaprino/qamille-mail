@@ -86,7 +86,7 @@ impl WorkspaceService {
             undo_actions: store.undo_actions.clone(),
             accounts: store.accounts.clone(),
             counts,
-            settings: Settings { settings_credential_receipt: None, ..store.settings.clone() },
+            settings: store.settings.clone(),
             has_ai_key,
             has_google_secret,
             signatures: store.signatures.clone(),
@@ -108,7 +108,7 @@ impl WorkspaceService {
         let store = self.context.read_shared()?;
         Ok(store.accounts.iter().filter(|a| a.search_index.in_progress()).map(|a| a.id).collect())
     }
-    pub fn save_settings(&self, mut update: SettingsUpdate) -> AppResult<()> {
+    pub fn save_settings(&self, mut update: SettingsUpdate) -> AppResult<Option<String>> {
         if !update.settings.time_zone.is_empty() && update.settings.time_zone.parse::<chrono_tz::Tz>().is_err() {
             return Err(AppError::validation("Choose a recognized IANA time zone"));
         }
@@ -153,17 +153,14 @@ impl WorkspaceService {
         }
         let _settings_write = SETTINGS_WRITE.lock().map_err(|_| AppError::storage("Settings could not be saved"))?;
         let credentials = if update.ai_key.is_some() || update.google_client_secret.is_some() {
-            let mut receipt = [0u8; 24];
-            getrandom::fill(&mut receipt).map_err(|_| AppError::storage("Cannot identify the credential update"))?;
-            Some(SettingsCredentials {
-                receipt: receipt.iter().map(|byte| format!("{byte:02x}")).collect(),
-                ai_key: update.ai_key.take(),
-                google_client_secret: update.google_client_secret.take(),
-            })
+            Some(SettingsCredentials::new(update.ai_key.take(), update.google_client_secret.take())?)
         } else {
             None
         };
         let saved = self.context.update(|store| {
+            if update.settings.settings_credential_receipt != store.settings.settings_credential_receipt {
+                return Err(AppError::new("settings_changed", "The provider settings changed. Retry with the updated configuration."));
+            }
             if let Some(changes) = &credentials {
                 self.context.secrets.stage_settings_credentials(changes)?;
             }
@@ -182,15 +179,12 @@ impl WorkspaceService {
             settings.pending_mailbox_cleanup = store.settings.pending_mailbox_cleanup.clone();
             settings.settings_credential_receipt = credentials.as_ref().map(|changes| changes.receipt.clone())
                 .or_else(|| store.settings.settings_credential_receipt.clone());
+            let receipt = settings.settings_credential_receipt.clone();
             store.settings = settings;
-            Ok(())
+            Ok(receipt)
         });
         if let Some(changes) = credentials {
-            if let Err(error) = self.context.secrets.settle_settings_credentials(&changes.receipt, saved.is_ok()) {
-                // The persistent receipt already decides which credential is visible. An I/O error
-                // finalizing the vault must not report a persisted settings update as rolled back.
-                eprintln!("Settings credential finalization will retry: {}", error.code);
-            }
+            self.context.settle_settings_credentials(&changes, saved.is_ok());
         }
         // Cache reconciliation has its own background maintenance loop and error reporting.
         saved

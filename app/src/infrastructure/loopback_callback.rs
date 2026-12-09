@@ -101,3 +101,22 @@ fn valid_return(line: &str) -> bool {
         && matches!(parts.next(), Some("HTTP/1.0" | "HTTP/1.1"))
         && parts.next().is_none()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_request_line_over_the_limit_never_reaches_the_callback() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut browser = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let oversized = format!("GET /?code={} HTTP/1.1\r\n\r\n", "a".repeat(MAX_LINE));
+        browser.write_all(oversized.as_bytes()).unwrap();
+        assert!(matches!(
+            wait::<()>(&listener, Duration::from_secs(1), || false, |_| {
+                panic!("a line over the limit must be dropped")
+            }),
+            Err(WaitError::Timeout)
+        ));
+    }
+}

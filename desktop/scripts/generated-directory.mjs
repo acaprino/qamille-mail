@@ -23,11 +23,12 @@ function discardIfUnlocked(directory) {
 
 // Prepare and validate the full replacement before changing the live directory. Both renames are
 // on the same volume. If interrupted between them, the next sync restores the previous tree.
-export function replaceGeneratedDirectory(target, populate, rename = renameRetrying) {
-  const part = `${target}.part`;
-  const old = `${target}.old`;
+export function replaceGeneratedDirectory(target, populate, { rename = renameRetrying, staging = target } = {}) {
+  const part = `${staging}.part`;
+  const old = `${staging}.old`;
   discard(part);
   mkdirSync(dirname(target), { recursive: true });
+  mkdirSync(dirname(staging), { recursive: true });
   let aside = false;
   try {
     populate(part);
@@ -52,9 +53,9 @@ export function replaceGeneratedDirectory(target, populate, rename = renameRetry
   discardIfUnlocked(old);
 }
 
-export function restoreGeneratedDirectory(target) {
-  const old = `${target}.old`;
-  discardIfUnlocked(`${target}.part`);
+export function restoreGeneratedDirectory(target, staging = target) {
+  const old = `${staging}.old`;
+  discardIfUnlocked(`${staging}.part`);
   if (!existsSync(old)) return false;
   if (existsSync(target)) {
     discardIfUnlocked(old);

@@ -109,9 +109,12 @@ function requireNotices(provenance) {
 function writeLicences(desktop) {
   const from = join(desktop, 'vendor', 'sigrid');
   const to = join(desktop, 'public', 'sigrid-licenses');
-  rmSync(to, { recursive: true, force: true });
-  mkdirSync(to, { recursive: true });
-  for (const name of [...NOTICES, 'provenance.json']) cpSync(join(from, name), join(to, name));
+  const staging = join(desktop, 'vendor', 'sigrid-licenses');
+  restoreGeneratedDirectory(to, staging);
+  replaceGeneratedDirectory(to, (part) => {
+    mkdirSync(part, { recursive: true });
+    for (const name of [...NOTICES, 'provenance.json']) cpSync(join(from, name), join(part, name));
+  }, { staging });
 }
 
 // A release from the cache that fails its checks is taken out of the cache: its .complete marker was written before the
@@ -143,7 +146,7 @@ function checkPeers(dir, desktop, log) {
 }
 
 export function replaceVendor(dir, desktop, rename = renameRetrying) {
-  replaceGeneratedDirectory(join(desktop, 'vendor', 'sigrid'), (part) => cpSync(dir, part, { recursive: true }), rename);
+  replaceGeneratedDirectory(join(desktop, 'vendor', 'sigrid'), (part) => cpSync(dir, part, { recursive: true }), { rename });
 }
 
 function restoreInterrupted(desktop, log) {

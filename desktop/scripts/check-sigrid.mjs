@@ -8,14 +8,16 @@ const run = spawnSync(process.execPath, ['vendor/sigrid/bin/sigrid-check.mjs', '
   cwd: desktop, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024,
 });
 if (run.error) throw run.error;
-if (!run.stdout?.trim()) throw new Error(run.stderr?.trim() || 'Sigrid did not produce an audit report');
+if (![0, 1].includes(run.status) || !run.stdout?.trim()) {
+  throw new Error(run.stderr?.trim() || 'Sigrid did not complete its audit');
+}
 const report = JSON.parse(run.stdout);
 if (!Array.isArray(report.findings)) throw new Error('Invalid Sigrid audit report');
 
-// Grandfather only the exact existing class declarations, independent of line-number churn. The
-// stock checker reports one own-class finding per stylesheet, so this also forbids new stylesheets.
+// Grandfather the exact existing declarations, independent of line-number churn. The checker
+// reports one own-class finding per stylesheet, so record the whole file for those findings.
 const legacy = JSON.parse(readFileSync(join(desktop, 'sigrid-legacy-style.json'), 'utf8'));
-const lines = new Map();
+const sources = new Map();
 let inherited = 0;
 const errors = report.findings.filter((finding) => {
   if (finding.known || !['error', 'warning'].includes(finding.severity)) return false;
@@ -23,13 +25,11 @@ const errors = report.findings.filter((finding) => {
   const file = finding.file.replaceAll('\\', '/');
   const allowances = legacy[file];
   if (!allowances) return true;
-  let fingerprint = 'stylesheet';
-  if (!/\.(css|scss|sass|less)$/.test(file)) {
-    if (!lines.has(file)) lines.set(file, readFileSync(join(desktop, 'src', file), 'utf8').split(/\r?\n/));
-    const line = lines.get(file)[finding.line - 1]?.trim();
-    if (!line) return true;
-    fingerprint = createHash('sha256').update(line).digest('hex').slice(0, 24);
-  }
+  if (!sources.has(file)) sources.set(file, readFileSync(join(desktop, 'src', file), 'utf8').split(/\r?\n/));
+  const lines = sources.get(file);
+  const source = /\.(css|scss|sass|less)$/.test(file) ? lines.join('\n') : lines[finding.line - 1]?.trim();
+  if (!source) return true;
+  const fingerprint = createHash('sha256').update(source).digest('hex').slice(0, 24);
   const index = allowances.indexOf(fingerprint);
   if (index < 0) return true;
   allowances.splice(index, 1);

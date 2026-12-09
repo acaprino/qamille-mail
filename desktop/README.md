@@ -289,7 +289,8 @@ is on artcraft-web's `main`, or `dist/` of `ARTCRAFT_WEB_DIR` when set (engines 
 yet). The sync checks every engine and licence against its `provenance.json` before replacing
 `src/vendor/artcraft/`. Offline it rechecks the full existing copy. The build copies the notices
 into `artcraft-licenses/` from that verified tree and includes the provenance digests for ArtCraft
-and Sigrid in `qamille-vendors.json`. Qamille always takes the latest release of artcraft-web's main.
+and Sigrid in `qamille-vendors.json`. The build also checks that the packaged Sigrid notices
+match the synced package. Qamille always takes the latest release of artcraft-web's main.
 The vendor folder is generated and ignored by git. The app CSP allows `'wasm-unsafe-eval'` and
 `connect-src 'self'` for this; `'unsafe-eval'` stays off.
 

@@ -83,8 +83,8 @@ impl Store {
         store
     }
     pub(crate) fn load_secrets(&mut self) {
-        self.settings.ai_key = crate::secret::get(crate::secret::AI_KEY);
-        self.settings.google_client_secret = crate::secret::get(crate::oauth::CLIENT_SECRET_KEY);
+        (self.settings.ai_key, self.settings.google_client_secret) =
+            crate::secret::settings_credentials(self.settings.settings_credential_receipt.as_deref()).unwrap_or_default();
         for a in &mut self.accounts {
             if a.kind == AccountKind::Gmail {
                 a.password = crate::secret::get(&crate::secret::account_key(&a.email));

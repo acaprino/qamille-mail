@@ -1559,13 +1559,17 @@ export default function App() {
     const selected = s.selected;
     // At narrow widths the list can browse ahead of the hidden reader.
     const readerVisible = isMailView() && (mailPanes === 2 || showReader);
-    if (singleKeys && readerVisible && selected && !openingOther() && e.key.toLowerCase() === 'r') {
+    // Closing a row menu can focus a different message with the reader unchanged.
+    const focusedRow = e.target instanceof Element ? e.target.closest<HTMLElement>('[data-reply-id], [data-row-id]') : null;
+    const focusMatchesReader = !focusedRow || Number(focusedRow.dataset.replyId ?? focusedRow.dataset.rowId) === selected?.id;
+    if (singleKeys && readerVisible && focusMatchesReader && selected && !openingOther() && e.key.toLowerCase() === 'r') {
       e.preventDefault();
       void compose(selected.id);
     }
     if (
       singleKeys &&
       readerVisible &&
+      focusMatchesReader &&
       selected &&
       !openingOther() &&
       e.key.toLowerCase() === 'e' &&

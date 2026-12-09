@@ -1374,7 +1374,8 @@ impl MeetingService {
         self.import_guarded(source, None)
     }
 
-    pub(crate) fn import_guarded(&self, source: PathBuf, lease: Option<std::fs::File>) -> AppResult<MeetingDetail> {
+    // Keep an adapter-owned lease alive until the detached import finishes.
+    pub(crate) fn import_guarded(&self, source: PathBuf, lease: Option<Box<dyn Send>>) -> AppResult<MeetingDetail> {
         let title = source
             .file_stem()
             .and_then(|s| s.to_str())
@@ -1404,7 +1405,7 @@ impl MeetingService {
         kind: &str,
         options: Option<TranscribeOptions>,
         language: Option<String>,
-        source: Option<(PathBuf, Option<std::fs::File>)>,
+        source: Option<(PathBuf, Option<Box<dyn Send>>)>,
         source_profile: Option<String>,
     ) -> AppResult<MeetingDetail> {
         let _gate = self

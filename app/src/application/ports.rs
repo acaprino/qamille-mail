@@ -243,6 +243,16 @@ pub struct SettingsCredentials {
 }
 
 impl SettingsCredentials {
+    pub(crate) fn new(ai_key: Option<String>, google_client_secret: Option<String>) -> AppResult<Self> {
+        let mut receipt = [0u8; 24];
+        getrandom::fill(&mut receipt).map_err(|_| super::AppError::storage("Cannot identify the credential update"))?;
+        Ok(Self {
+            receipt: receipt.iter().map(|byte| format!("{byte:02x}")).collect(),
+            ai_key,
+            google_client_secret,
+        })
+    }
+
     pub(crate) fn values(&self) -> impl Iterator<Item = (&'static str, &str)> {
         [(AI_KEY, self.ai_key.as_deref()), (GOOGLE_SECRET, self.google_client_secret.as_deref())]
             .into_iter().filter_map(|(name, value)| value.map(|value| (name, value)))
@@ -260,6 +270,10 @@ impl Drop for SettingsCredentials {
 pub trait SecretStore: Send + Sync {
     fn get(&self, key: &str) -> AppResult<String>;
     fn set(&self, key: &str, value: &str) -> AppResult<()>;
+    /// Reads the credentials matching the caller's settings snapshot.
+    fn settings_credentials(&self, _receipt: Option<&str>) -> AppResult<(String, String)> {
+        Ok((self.get(AI_KEY)?, self.get(GOOGLE_SECRET)?))
+    }
     /// Applies a set of credentials together and returns the previous values, in the same order.
     fn replace_many(&self, updates: &[(&str, &str)]) -> AppResult<Vec<String>> {
         let old: Vec<_> = updates.iter().map(|(key, _)| self.get_for_sign_in(key)).collect::<AppResult<_>>()?;

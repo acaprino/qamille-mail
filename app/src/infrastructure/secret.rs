@@ -147,6 +147,13 @@ pub(super) fn settle_settings_credentials(receipt: &str) -> Result<(), String> {
     workspace_vault().settle_settings_credentials(receipt)
 }
 
+pub(super) const SETTINGS_CHANGED: &str = "The provider settings changed. Retry with the updated configuration.";
+const APPLIED_SETTINGS_RECEIPT: &str = "settings-credentials-applied";
+
+pub(super) fn settings_credentials(receipt: Option<&str>) -> Result<(String, String), String> {
+    workspace_vault().settings_credentials(receipt)
+}
+
 pub fn account_key(email: &str) -> String {
     format!("gmail:{}", email.to_lowercase())
 }
@@ -346,6 +353,7 @@ fn promote_settings(contents: &mut Contents, changes: &crate::application::ports
         old.zeroize();
     }
     contents.values.remove(crate::application::ports::STAGED_SETTINGS_CREDENTIALS).zeroize();
+    contents.values.insert(APPLIED_SETTINGS_RECEIPT.into(), changes.receipt.clone());
 }
 
 enum Loaded {
@@ -617,6 +625,45 @@ impl Vault {
         }
     }
 
+    fn settings_credentials(&self, expected: Option<&str>) -> Result<(String, String), String> {
+        use crate::application::ports::GOOGLE_SECRET;
+        let _lock = self.lock()?;
+        let mut contents = match self.load()? {
+            Loaded::Open(contents) => contents,
+            Loaded::Locked { transfer } => return Err(locked_message(transfer.is_some()).into()),
+        };
+        let pending = pending_settings(&contents)?;
+        let applied = contents.values.get(APPLIED_SETTINGS_RECEIPT);
+        let existing_credentials = contents.values.contains_key(AI_KEY) || contents.values.contains_key(GOOGLE_SECRET);
+        let committed = match applied {
+            Some(receipt) if pending.is_none() => (!receipt.is_empty()).then(|| receipt.clone()),
+            // Legacy vaults do not carry the encrypted receipt. A staged update
+            // also requires checking what became visible in the settings store.
+            _ if expected.is_some() || pending.is_some() || existing_credentials => self.settings_receipt()?,
+            _ => None,
+        };
+        if committed.as_deref() != expected {
+            return Err(SETTINGS_CHANGED.into());
+        }
+        let initialize = applied.is_none() && pending.is_none() && existing_credentials;
+        let promoted = pending.as_ref().is_some_and(|changes| Some(changes.receipt.as_str()) == expected);
+        if let Some(changes) = pending.as_ref().filter(|_| promoted) {
+            promote_settings(&mut contents, changes);
+        } else if initialize {
+            // Only initialize a known credential pair. An empty vault needs no
+            // metadata write or key creation merely to answer a read.
+            contents.values.insert(APPLIED_SETTINGS_RECEIPT.into(), committed.unwrap_or_default());
+        }
+        let pair = (
+            contents.values.get(AI_KEY).cloned().unwrap_or_default(),
+            contents.values.get(GOOGLE_SECRET).cloned().unwrap_or_default(),
+        );
+        if promoted || initialize {
+            let _ = self.write_values(contents);
+        }
+        Ok(pair)
+    }
+
     pub fn set(&self, name: &str, value: &str) -> Result<(), String> {
         self.replace_many(&[(name, value)]).map(|mut previous| previous.zeroize())
     }
@@ -671,9 +718,12 @@ impl Vault {
     }
 
     fn settings_committed(&self, changes: &crate::application::ports::SettingsCredentials) -> Result<bool, String> {
-        let receipt = super::store_migration::settings_credential_receipt(&self.root)
-            .map_err(|error| storage_error(std::io::Error::other(error.message)))?;
-        Ok(receipt.as_deref() == Some(changes.receipt.as_str()))
+        Ok(self.settings_receipt()?.as_deref() == Some(changes.receipt.as_str()))
+    }
+
+    fn settings_receipt(&self) -> Result<Option<String>, String> {
+        super::store_migration::settings_credential_receipt(&self.root)
+            .map_err(|error| storage_error(std::io::Error::other(error.message)))
     }
 
     fn settle_settings_credentials(&self, receipt: &str) -> Result<(), String> {
@@ -1234,6 +1284,8 @@ mod tests {
             let reopened = workspace.vault();
             assert_eq!(reopened.get(AI_KEY).unwrap(), "previous-ai-key");
             assert_eq!(reopened.get(GOOGLE_SECRET).unwrap(), "previous-google-key");
+            assert_eq!(reopened.settings_credentials(None).unwrap(), ("previous-ai-key".to_string(), "previous-google-key".to_string()));
+            assert_eq!(reopened.settings_credentials(Some("uncommitted")).unwrap_err(), SETTINGS_CHANGED);
             assert!(!String::from_utf8_lossy(&workspace.read(VAULT_FILE)).contains("aborted-settings-key"));
             reopened.settle_settings_credentials("uncommitted").unwrap();
 
@@ -1244,9 +1296,21 @@ mod tests {
             }).unwrap();
             // Restart with the Settings receipt durable, but before finalization in the vault.
             let reopened = workspace.vault();
+            assert_eq!(reopened.settings_credentials(None).unwrap_err(), SETTINGS_CHANGED);
+            assert_eq!(reopened.settings_credentials(Some("committed")).unwrap(), ("new-settings-key".to_string(), String::new()));
             assert_eq!(reopened.get(AI_KEY).unwrap(), "new-settings-key");
             assert!(reopened.get(GOOGLE_SECRET).unwrap().is_empty());
             assert!(reopened.get(STAGED_SETTINGS_CREDENTIALS).unwrap().is_empty());
+            assert_eq!(reopened.settings_credentials(None).unwrap_err(), SETTINGS_CHANGED);
+
+            stage("next", "next-settings-key");
+            assert_eq!(reopened.settings_credentials(Some("committed")).unwrap().0, "new-settings-key");
+            repository.transaction(&mut |store| {
+                store.settings.settings_credential_receipt = Some("next".into());
+                Ok(())
+            }).unwrap();
+            assert_eq!(reopened.settings_credentials(Some("committed")).unwrap_err(), SETTINGS_CHANGED);
+            assert_eq!(reopened.settings_credentials(Some("next")).unwrap().0, "next-settings-key");
         }
     }
 

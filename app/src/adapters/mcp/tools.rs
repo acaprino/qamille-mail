@@ -1892,7 +1892,7 @@ fn meeting_call(context: Arc<ServiceContext>, name: &str, a: &Value, lease: Opti
                 let visible: Vec<_> = context.read()?.accounts.iter().map(|a| a.id).collect();
                 let lease = match lease { Some(lease) => lease, None => files::use_lease()? };
                 let source = files::resolve_scoped(required(a, "handle")?, Some(&visible))?;
-                service.import_guarded(source, Some(lease))?
+                service.import_guarded(source, Some(Box::new(lease)))?
             } else {
                 let id = number(a, "id")?;
                 let d = service.read(id)?;

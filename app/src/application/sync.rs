@@ -7,7 +7,7 @@
 use super::{
     AppError, AppResult, ServiceContext,
     events::AppEvent,
-    ports::{GOOGLE_SECRET, account_key, provider_account_key},
+    ports::{SettingsCredentials, account_key, provider_account_key},
     server_account::{RemoteEndpoint, ServerAccountService},
 };
 use crate::domain::{
@@ -460,7 +460,8 @@ impl SyncService {
         }
         let google = !account.oauth_client_id.is_empty();
         let client_secret = (google && !self.clients.is_app_client(&account.oauth_client_id) && settings.google_client_id == account.oauth_client_id)
-            .then(|| self.context.secrets.get(GOOGLE_SECRET))
+            .then(|| self.context.secrets.settings_credentials(settings.settings_credential_receipt.as_deref())
+                .map(|(_, google)| google))
             .transpose()?
             .filter(|secret| !secret.trim().is_empty());
         let signature = match account.signature {
@@ -928,7 +929,8 @@ impl SyncService {
             })?,
         };
         let key = if provider == "gmail" { account_key(&item.account.email) } else { provider_account_key(provider, id) };
-        self.context.update(|store| {
+        let mut settings_credentials = None;
+        let saved = self.context.update(|store| {
             let mut touched = false;
             let position = store.accounts.iter().position(|a| a.resolved_provider_id() == provider && a.email.eq_ignore_ascii_case(&item.account.email));
             let index = match position {
@@ -963,7 +965,10 @@ impl SyncService {
                 .filter(|_| store.settings.google_client_id.trim().is_empty())
                 .filter(|_| !item.account.oauth_client_id.is_empty() && !self.clients.is_app_client(&item.account.oauth_client_id))
             {
-                self.context.secrets.set(GOOGLE_SECRET, secret)?;
+                let changes = SettingsCredentials::new(None, Some(secret.to_string()))?;
+                self.context.secrets.stage_settings_credentials(&changes)?;
+                store.settings.settings_credential_receipt = Some(changes.receipt.clone());
+                settings_credentials = Some(changes);
                 store.settings.google_client_id = item.account.oauth_client_id.clone();
                 touched = true;
             }
@@ -1004,7 +1009,11 @@ impl SyncService {
                 _ => {}
             }
             Ok(touched)
-        })
+        });
+        if let Some(changes) = settings_credentials {
+            self.context.settle_settings_credentials(&changes, saved.is_ok());
+        }
+        saved
     }
 
     // ---- revocation (S5) ---------------------------------------------------------------------

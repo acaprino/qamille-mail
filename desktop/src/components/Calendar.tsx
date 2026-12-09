@@ -58,6 +58,15 @@ export type CalendarProps = {
 type Account = { id: number; email: string; kind: string; provider_id?: string };
 type AccountState = 'loading' | 'ready' | 'connecting' | 'consent' | 'signin' | 'error';
 type View = 'day' | 'week' | 'month';
+type CalendarDeletion = {
+  id: string;
+  title: string;
+  seriesId?: string;
+  revision?: string;
+  calendar: CalendarChoice;
+  scope: string;
+  updates: string;
+};
 
 // The eight colours a calendar can be given, from Sigrid's palette of the colours the user's things take (an 8px dot,
 // R10): blue, red, emerald, orange, orchid, turquoise, pink and slate, in the order the saved indices already name.
@@ -164,7 +173,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
       sendUpdates: 'all',
       targetKey: calendarKey(localCalendar),
       initialTargetKey: calendarKey(localCalendar),
-      confirmingDelete: false,
+      deleteTarget: null as CalendarDeletion | null,
       sheetError: '',
       initialForm: null as CalendarForm | null,
       // The grid: the day it shows (YYYY-MM-DD, in the regional zone) and how.
@@ -415,7 +424,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
   function openEditor(event: VisibleCalendarEvent | null, slot?: [string, number, number]) {
     editGeneration.current++;
     s.selected = event;
-    s.confirmingDelete = false;
+    s.deleteTarget = null;
     s.sheetError = '';
     s.allDay = Boolean(event?.raw?.start.date);
     s.title = event?.title || '';
@@ -450,7 +459,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     s.form = false;
     s.sheetVisible = false;
     s.selected = null;
-    s.confirmingDelete = false;
+    s.deleteTarget = null;
     s.initialForm = null;
   }
   // A click on the calendar behind the panel closes it, unless there is unsaved work.
@@ -461,6 +470,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
   }
   function dismissEditor() {
     if (s.busy) return;
+    s.deleteTarget = null;
     if (derive().dirty) s.sheetVisible = false;
     else closeEditor();
   }
@@ -675,21 +685,33 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     async () => false,
   );
 
-  async function remove() {
+  function askDelete() {
     const event = s.selected;
-    if (!event || s.busy) return;
-    const calendar = { ...derive().selectedCalendar };
-    const deleteScope = s.scope;
-    const updates = s.sendUpdates;
+    const { selectedCalendar, readOnly } = derive();
+    if (!event || s.busy || readOnly) return;
+    s.deleteTarget = {
+      id: event.id,
+      title: event.title.trim(),
+      seriesId: event.raw?.recurringEventId,
+      revision: event.raw?.revision,
+      calendar: { ...selectedCalendar },
+      scope: s.scope,
+      updates: s.sendUpdates,
+    };
+  }
+
+  async function remove() {
+    const target = s.deleteTarget;
+    if (!target || s.busy) return;
+    const { calendar, scope, updates, seriesId } = target;
     s.busy = true;
     try {
       if (desktop) {
-        let id = event.id;
-        let revision = event.raw?.revision;
-        if (event.raw?.recurringEventId && deleteScope === 'series') {
+        let { id, revision } = target;
+        if (seriesId && scope === 'series') {
           const master = await calendarCall<{ id: string; revision: string }>('read_event', {
             ...calendarArgs(calendar),
-            id: event.raw.recurringEventId,
+            id: seriesId,
           });
           id = master.id;
           revision = master.revision;
@@ -698,10 +720,10 @@ export default function Calendar({ active = true, notify, openSettings, resume }
           ...calendarArgs(calendar),
           id,
           expected_revision: revision,
-          scope: deleteScope,
+          scope,
           send_updates: updates,
         });
-      } else await call('delete_event', { id: Number(event.id) });
+      } else await call('delete_event', { id: Number(target.id) });
       closeEditor();
       await load();
       // The sheet gave the focus back to the event it came from, which is gone now: take it to the
@@ -713,7 +735,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
       s.sheetError = errorText(e);
     } finally {
       s.busy = false;
-      s.confirmingDelete = false;
+      s.deleteTarget = null;
     }
   }
 
@@ -727,7 +749,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
   // `s.hidden` and `s.calendars` change identity only when they are replaced, as in the Svelte effect.
   useEffect(() => {
     if (active) void load();
-    else s.confirmingDelete = false;
+    else s.deleteTarget = null;
   }, [active, s.hidden, s.calendars, rangeDays[0], rangeDays[rangeDays.length - 1], s.regionalRevision, todayKey]);
 
   useEffect(() => {
@@ -884,6 +906,22 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     else requestSlot(slot.date, 9 * 60, 10 * 60);
   }
   const selected = s.selected;
+  const deleteName = s.deleteTarget?.title || tr('Evento', 'Event');
+  const deleteScope = s.deleteTarget?.scope;
+  const deletePrompt = deleteScope === 'series'
+    ? {
+        title: tr(`Eliminare tutta la serie «${deleteName}»?`, `Delete the entire series “${deleteName}”?`),
+        description: tr('Verranno eliminati tutti gli eventi della serie. Non si può annullare.', 'Every occurrence in the series will be removed. This cannot be undone.'),
+      }
+    : deleteScope === 'following'
+      ? {
+          title: tr(`Eliminare «${deleteName}» da questo evento in poi?`, `Delete this and following occurrences of “${deleteName}”?`),
+          description: tr('Verranno eliminati questo evento e tutti i successivi. Non si può annullare.', 'This occurrence and all later ones will be removed. This cannot be undone.'),
+        }
+      : {
+          title: tr(`Eliminare «${deleteName}»?`, `Delete “${deleteName}”?`),
+          description: tr('Verrà eliminato solo questo evento. Non si può annullare.', 'Only this event will be removed. This cannot be undone.'),
+        };
 
   return (
     <Column as="section" fill aria-labelledby="calendar-page-title">
@@ -1166,7 +1204,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
             <Cluster justify="between">
               <Cluster>
                 {selected && !readOnly && (
-                  <Button type="button" variant="text" className="danger" disabled={s.busy} onClick={() => (s.confirmingDelete = true)}>
+                  <Button type="button" variant="text" disabled={s.busy} onClick={askDelete}>
                     <Icon name="trash" size={14} />
                     {tr('Elimina', 'Delete')}
                   </Button>
@@ -1187,12 +1225,12 @@ export default function Calendar({ active = true, notify, openSettings, resume }
         </SidePanel>
       )}
       <ConfirmDialog
-        open={Boolean(selected) && s.sheetVisible && s.confirmingDelete}
+        open={s.sheetVisible && s.deleteTarget !== null}
         onOpenChange={(open) => {
-          if (!open) s.confirmingDelete = false;
+          if (!open) s.deleteTarget = null;
         }}
-        title={tr(`Eliminare «${selected?.title || tr('Evento', 'Event')}»?`, `Delete “${selected?.title || 'Event'}”?`)}
-        description={tr('L’evento viene tolto dal calendario. Non si può annullare.', 'The event is removed from the calendar. This cannot be undone.')}
+        title={deletePrompt.title}
+        description={deletePrompt.description}
         confirmLabel={tr('Elimina', 'Delete')}
         cancelLabel={tr('Annulla', 'Cancel')}
         busy={s.busy}

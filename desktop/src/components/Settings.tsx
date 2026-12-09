@@ -162,7 +162,11 @@ export default function Settings({
     const incoming = copy(props.current.workspace.settings);
     const target = form.settings as unknown as Record<string, unknown>;
     const before = baseline.current as unknown as Record<string, unknown>;
+    const credentials = ['ai_provider', 'ai_base_url', 'google_client_id', 'settings_credential_receipt'];
+    const credentialEdit = !!form.aiKey || !!form.googleSecret || credentials.some((key) => target[key] !== before[key]);
+    const unmergedRotation = incoming.settings_credential_receipt !== form.settings.settings_credential_receipt && credentialEdit;
     for (const [key, value] of Object.entries(incoming)) {
+      if (unmergedRotation && credentials.includes(key)) continue;
       if (JSON.stringify(target[key]) === JSON.stringify(before[key])) target[key] = value;
     }
     baseline.current = incoming;
@@ -303,14 +307,17 @@ export default function Settings({
   }
   async function save(): Promise<boolean> {
     const saved = await run(
-      () =>
-        call('save_settings', {
+      async () => {
+        const receipt = await call<string | null>('save_settings', {
           update: {
             settings: copy(form.settings),
             ai_key: form.aiKey || null,
             google_client_secret: form.googleSecret || null,
           },
-        }),
+        });
+        if (receipt) form.settings.settings_credential_receipt = receipt;
+        else delete form.settings.settings_credential_receipt;
+      },
       tr('Impostazioni salvate', 'Settings saved'),
     );
     if (saved) {

@@ -539,20 +539,6 @@ mod tests {
     }
 
     #[test]
-    fn a_request_line_is_capped() {
-        let l = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = l.local_addr().unwrap().port();
-        let client = std::thread::spawn(move || {
-            let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
-            let _ = s.write_all(&vec![b'a'; 64 * 1024]);
-            std::thread::sleep(Duration::from_millis(300));
-        });
-        let (stream, _) = l.accept().unwrap();
-        assert!(request_line(&stream).is_none(), "a line over the limit is dropped");
-        client.join().unwrap();
-    }
-
-    #[test]
     fn tokens_never_show_in_debug() {
         let t = Tokens { access: "ACCESS-SECRET".into(), refresh: "REFRESH-SECRET".into(), expires_in: 5, scope: "mail".into() };
         let shown = format!("{t:?} {t:#?}");

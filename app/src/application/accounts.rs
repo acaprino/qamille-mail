@@ -1,6 +1,6 @@
 use super::{
     AppError, AppResult, ServiceContext,
-    ports::{GOOGLE_SECRET, GoogleIdentity, SecretStore, account_key},
+    ports::{GoogleIdentity, SecretStore, account_key},
 };
 use crate::domain::model::{Account, AccountKind, SignatureBinding, Store};
 use std::sync::Arc;
@@ -34,7 +34,11 @@ impl AccountService {
         // Before the browser opens: a sign-in whose token could not be saved is not started.
         self.context.secrets.check_writable()?;
         let store = self.context.read_shared()?;
-        let secret = self.context.secrets.get_for_sign_in(GOOGLE_SECRET)?;
+        let secret = match self.context.secrets.settings_credentials(store.settings.settings_credential_receipt.as_deref()) {
+            Ok((_, google)) => google,
+            Err(error) if error.code == super::error::vault_codes::FOREIGN => String::new(),
+            Err(error) => return Err(error),
+        };
         let (client_id, secret) = self.identity.client_credentials(&store.settings.google_client_id, &secret)?;
         let (email, token) = self.identity.sign_in(&client_id, &secret, login_hint)?;
         self.connect(None, &email, &token, &client_id)

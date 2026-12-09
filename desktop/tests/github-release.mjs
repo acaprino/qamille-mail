@@ -4,19 +4,47 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import test from 'node:test';
 import { ARTCRAFT_ENGINES, ARTCRAFT_REPO, latestArtcraftRelease } from '../scripts/artcraft-github.mjs';
 import { latestMainRelease, untar } from '../scripts/github-release.mjs';
+import { syncArtcraft } from '../scripts/sync-artcraft.mjs';
 
 const TAR = process.platform === 'win32' ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
 const scratch = mkdtempSync(join(tmpdir(), 'qamille-github-release-'));
 test.after(() => rmSync(scratch, { recursive: true, force: true }));
 let counter = 0;
 const fresh = (name) => join(scratch, `${name}-${++counter}`);
+
+test('ArtCraft keeps one verified set and refuses a partial copy offline', () => {
+  const desktop = fresh('artcraft-desktop');
+  const dir = fresh('artcraft-release');
+  const install = join(desktop, 'src', 'vendor', 'artcraft');
+  const log = () => {};
+  for (const engine of ARTCRAFT_ENGINES) {
+    const root = join(dir, engine);
+    mkdirSync(root, { recursive: true });
+    const files = { [`${engine}.js`]: 'engine', [`${engine}.d.ts`]: 'types', [`${engine}_bg.wasm`]: 'wasm', NOTICE: 'notice' };
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(root, name), text);
+    writeFileSync(join(root, 'provenance.json'), JSON.stringify({
+      schemaVersion: 1, engine, tag: 'v1', commit: 'a'.repeat(40),
+      files: Object.fromEntries(Object.entries(files).map(([name, text]) => [name, createHash('sha256').update(text).digest('hex')])),
+    }));
+  }
+  syncArtcraft({ desktop, release: { dir }, log });
+  renameSync(install, `${install}.old`);
+  syncArtcraft({ desktop, log });
+  assert.equal(readFileSync(join(install, 'pdfcraft', 'NOTICE'), 'utf8'), 'notice');
+
+  writeFileSync(join(dir, 'deckcraft', 'deckcraft.js'), 'corrupt update');
+  assert.throws(() => syncArtcraft({ desktop, release: { dir }, log }), /does not match provenance/);
+  assert.equal(readFileSync(join(install, 'deckcraft', 'deckcraft.js'), 'utf8'), 'engine');
+  rmSync(join(install, 'pdfcraft', 'pdfcraft.js'));
+  assert.throws(() => syncArtcraft({ desktop, log }), /invalid or missing file/);
+});
 
 // A package like the ones in a release: one top folder (package/) holding the files.
 function tgz(files) {

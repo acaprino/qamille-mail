@@ -33,7 +33,7 @@ export type MessageHtmlProps = {
 };
 
 export default function MessageHtml({ html, notify, dark }: MessageHtmlProps) {
-  // Remote content is allowed for one message only: a new `html` starts blocked again.
+  // Callers key the frame by message identity. A changed body for that identity starts blocked again, too.
   const [remoteFor, setRemoteFor] = useState<string | null>(null);
   const showRemote = remoteFor === html;
   const frame = useRef<HTMLIFrameElement>(null);

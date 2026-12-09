@@ -24,13 +24,13 @@ dirs = "6"
 eframe = { version = "0.33", optional = true, default-features = false, features = ["default_fonts", "glow", "persistence"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = "1.0.157"
 toml_edit = "0.25"
 imap = "2.4"
 imap-proto = "0.10"
 rfd = "0.15"
 native-tls = "0.2"
-lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "native-tls", "builder"] }
+lettre = { version = "0.11.24", default-features = false, features = ["smtp-transport", "native-tls", "builder"] }
 mail-parser = "0.11"
 ureq = { version = "3", features = ["json", "platform-verifier"] }
 cpal = "0.16"
@@ -44,7 +44,7 @@ getrandom = "0.3"
 # The transfer passphrase of the vault key (secret.rs): Argon2id only, no password-hash API.
 argon2 = { version = "=0.5.3", default-features = false, features = ["zeroize"] }
 zeroize = "=1.9.1"
-rusqlite = { version = "0.40.2", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

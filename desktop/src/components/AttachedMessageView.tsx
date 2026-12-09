@@ -125,7 +125,7 @@ export default function AttachedMessageView({
             ]}
           />
           {message.body_html ? (
-            <MessageHtml html={message.body_html} notify={notify} dark={dark} />
+            <MessageHtml key={`${emailId}:${attachmentId}:${pathKey}`} html={message.body_html} notify={notify} dark={dark} />
           ) : (
             <article className="message-body">{message.body}</article>
           )}

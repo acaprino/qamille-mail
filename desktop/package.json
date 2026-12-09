@@ -46,7 +46,7 @@
     "@tauri-apps/api": "^2.10.0",
     "@tiptap/core": "^3.0.0",
     "@tiptap/starter-kit": "^3.0.0",
-    "dompurify": "^3.2.0",
+    "dompurify": "^3.5.1",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },

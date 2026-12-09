@@ -32,6 +32,12 @@ impl ParserCommand {
     /// This same executable with `--parser-worker`.
     /// The process watches this server's PID and ends with it, even inside a stuck reader.
     pub fn current_exe() -> std::io::Result<Self> {
+        #[cfg(target_os = "linux")]
+        match super::parser_sandbox::available() {
+            Ok(true) => {}
+            Ok(false) => tracing::warn!("Syscall confinement for the document reader is unavailable on this Linux host"),
+            Err(error) => tracing::error!(%error, "This Linux host prevents the document reader from installing its syscall filter"),
+        }
         Ok(ParserCommand {
             program: std::env::current_exe()?,
             args: vec!["--parser-worker".to_owned(), "--parent".to_owned(), std::process::id().to_string()],

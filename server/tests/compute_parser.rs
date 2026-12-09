@@ -23,7 +23,7 @@ const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef";
 fn real_parser() -> ParserCommand {
     ParserCommand {
         program: env!("CARGO_BIN_EXE_qamille-server").into(),
-        args: vec!["--parser-worker".to_owned()],
+        args: vec!["--parser-worker".to_owned(), "--parent".to_owned(), std::process::id().to_string()],
     }
 }
 
@@ -65,6 +65,31 @@ fn docx(text: &str) -> Vec<u8> {
     zip.finish().unwrap().into_inner()
 }
 
+fn pdf() -> Vec<u8> {
+    use std::io::Write;
+    let content = "BT /F1 14 Tf 50 700 Td (Qamille parser) Tj ET\n";
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>".to_owned(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_owned(),
+        format!("<< /Length {} >>\nstream\n{content}endstream", content.len()),
+    ];
+    let mut pdf = b"%PDF-1.4\n".to_vec();
+    let mut offsets = Vec::new();
+    for (index, object) in objects.iter().enumerate() {
+        offsets.push(pdf.len());
+        writeln!(pdf, "{} 0 obj\n{object}\nendobj", index + 1).unwrap();
+    }
+    let xref = pdf.len();
+    write!(pdf, "xref\n0 {}\n0000000000 65535 f \n", offsets.len() + 1).unwrap();
+    for offset in offsets {
+        writeln!(pdf, "{offset:010} 00000 n ").unwrap();
+    }
+    write!(pdf, "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").unwrap();
+    pdf
+}
+
 fn png() -> Vec<u8> {
     let image = image::RgbImage::from_fn(32, 24, |x, y| image::Rgb([x as u8 * 8, y as u8 * 10, 90]));
     let mut bytes = std::io::Cursor::new(Vec::new());
@@ -81,8 +106,37 @@ async fn documents_are_read_in_the_parser_process() {
     assert_eq!(word.status, 200, "{}", word.text);
     assert_eq!(word.body["text"], "Fattura di ottobre & novembre");
     assert!(backend.parser().running(), "a separate reader process answered");
+    #[cfg(all(
+        target_os = "linux",
+        target_pointer_width = "64",
+        target_endian = "little",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))]
+    {
+        let filters = |status: &str| {
+            std::fs::read_to_string(status).unwrap().lines()
+                .find_map(|line| line.strip_prefix("Seccomp_filters:"))
+                .map(|count| count.trim().parse::<usize>().unwrap())
+        };
+        // Linux reports the number of stacked filters since 5.9. Measure the extra
+        // layer in the real worker, even when the runner is already confined.
+        if let Some(parent_filters) = filters("/proc/self/status") {
+            let pid = backend.parser().pid().unwrap();
+            let threads = std::fs::read_dir(format!("/proc/{pid}/task")).unwrap();
+            let mut count = 0;
+            for thread in threads {
+                let status = thread.unwrap().path().join("status");
+                assert_eq!(filters(status.to_str().unwrap()), Some(parent_filters + 1));
+                count += 1;
+            }
+            assert!(count >= 2, "the reader and its parent watcher are both running");
+        }
+    }
     let text = extract(&router, "note.txt", "città".as_bytes()).await;
     assert_eq!(text.body["text"], "città");
+    let pdf = extract(&router, "valid.pdf", &pdf()).await;
+    assert_eq!(pdf.status, 200, "{}", pdf.text);
+    assert!(pdf.body["text"].as_str().unwrap().contains("Qamille parser"), "{}", pdf.text);
     let broken = extract(&router, "broken.pdf", b"%PDF-1.4 not a document").await;
     assert_eq!(broken.status, 422);
     assert_eq!(broken.body["error"]["code"], "document_unreadable");

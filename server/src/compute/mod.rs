@@ -16,6 +16,8 @@
 mod chat;
 pub mod engine;
 pub mod parser;
+#[cfg(target_os = "linux")]
+pub(crate) mod parser_sandbox;
 pub mod llm_models;
 pub mod speech;
 

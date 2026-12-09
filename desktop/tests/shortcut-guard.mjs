@@ -180,7 +180,7 @@ test('App keyboard(): arrows only from the page, the list or the reader; AltGr i
     assert.equal(await page.getByRole('button', { name: 'Archive message' }).getAttribute('aria-keyshortcuts'), 'E');
     for (const [where, locator] of [
       ['top-bar sync button', page.getByRole('button', { name: 'Sync mail', exact: true })],
-      ['sidebar new-message button', page.locator('.compose-main')],
+      ['sidebar new-message button', page.locator('[data-compose-main]')],
       ['sidebar navigation', page.locator('[data-slot="sidebar"] button, [data-slot="sidebar"] a').first()],
     ]) {
       await locator.focus();

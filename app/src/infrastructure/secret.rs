@@ -143,6 +143,10 @@ pub(super) fn replace_many(updates: &[(&str, &str)]) -> Result<Vec<String>, Stri
     workspace_vault().replace_many(updates)
 }
 
+pub(super) fn settle_settings_credentials(receipt: &str) -> Result<(), String> {
+    workspace_vault().settle_settings_credentials(receipt)
+}
+
 pub fn account_key(email: &str) -> String {
     format!("gmail:{}", email.to_lowercase())
 }
@@ -324,6 +328,24 @@ struct Contents {
     values: BTreeMap<String, String>,
     protected: bool,
     transfer: bool,
+}
+
+fn pending_settings(contents: &Contents) -> Result<Option<crate::application::ports::SettingsCredentials>, String> {
+    contents.values.get(crate::application::ports::STAGED_SETTINGS_CREDENTIALS)
+        .map(|encoded| serde_json::from_str(encoded).map_err(|_| "The staged settings credentials are damaged".to_string()))
+        .transpose()
+}
+
+fn promote_settings(contents: &mut Contents, changes: &crate::application::ports::SettingsCredentials) {
+    for (name, value) in changes.values() {
+        let mut old = if value.is_empty() {
+            contents.values.remove(name)
+        } else {
+            contents.values.insert(name.to_string(), value.to_string())
+        };
+        old.zeroize();
+    }
+    contents.values.remove(crate::application::ports::STAGED_SETTINGS_CREDENTIALS).zeroize();
 }
 
 enum Loaded {
@@ -574,7 +596,23 @@ impl Vault {
     pub fn get(&self, name: &str) -> Result<String, String> {
         let _lock = self.lock()?;
         match self.load()? {
-            Loaded::Open(contents) => Ok(contents.values.get(name).cloned().unwrap_or_default()),
+            Loaded::Open(mut contents) => {
+                if matches!(name, AI_KEY | crate::application::ports::GOOGLE_SECRET) {
+                    if let Some(changes) = pending_settings(&contents)? {
+                        if let Some((_, value)) = changes.values().find(|(key, _)| *key == name) {
+                            if self.settings_committed(&changes)? {
+                                let value = value.to_string();
+                                promote_settings(&mut contents, &changes);
+                                // The staged value is already durable and selected by the receipt.
+                                // A temporary finalization error leaves the next read able to retry.
+                                let _ = self.write_values(contents);
+                                return Ok(value);
+                            }
+                        }
+                    }
+                }
+                Ok(contents.values.get(name).cloned().unwrap_or_default())
+            }
             Loaded::Locked { transfer } => Err(locked_message(transfer.is_some()).into()),
         }
     }
@@ -605,10 +643,20 @@ impl Vault {
                 self.empty()
             }
         };
+        use crate::application::ports::{GOOGLE_SECRET, STAGED_SETTINGS_CREDENTIALS};
+        let mut promoted = false;
+        if updates.iter().any(|(name, _)| matches!(*name, AI_KEY | GOOGLE_SECRET | STAGED_SETTINGS_CREDENTIALS)) {
+            if let Some(changes) = pending_settings(&contents)? {
+                if self.settings_committed(&changes)? {
+                    promote_settings(&mut contents, &changes);
+                    promoted = true;
+                }
+            }
+        }
         let previous: Vec<_> = updates.iter().map(|(name, _)| {
             contents.values.get(*name).cloned().unwrap_or_default()
         }).collect();
-        if updates.iter().zip(&previous).all(|((_, value), old)| *value == old.as_str()) {
+        if !promoted && updates.iter().zip(&previous).all(|((_, value), old)| *value == old.as_str()) {
             return Ok(previous);
         }
         for (name, value) in updates {
@@ -618,6 +666,32 @@ impl Vault {
                 contents.values.insert((*name).to_owned(), (*value).to_owned());
             }
         }
+        self.write_values(contents)?;
+        Ok(previous)
+    }
+
+    fn settings_committed(&self, changes: &crate::application::ports::SettingsCredentials) -> Result<bool, String> {
+        let receipt = super::store_migration::settings_credential_receipt(&self.root)
+            .map_err(|error| storage_error(std::io::Error::other(error.message)))?;
+        Ok(receipt.as_deref() == Some(changes.receipt.as_str()))
+    }
+
+    fn settle_settings_credentials(&self, receipt: &str) -> Result<(), String> {
+        let _lock = self.lock()?;
+        let Loaded::Open(mut contents) = self.load()? else { return Ok(()) };
+        let Some(changes) = pending_settings(&contents)? else { return Ok(()) };
+        if changes.receipt != receipt {
+            return Ok(());
+        }
+        if self.settings_committed(&changes)? {
+            promote_settings(&mut contents, &changes);
+        } else {
+            contents.values.remove(crate::application::ports::STAGED_SETTINGS_CREDENTIALS).zeroize();
+        }
+        self.write_values(contents)
+    }
+
+    fn write_values(&self, mut contents: Contents) -> Result<(), String> {
         let key = match contents.key.take() {
             Some(key) => key,
             None => self.create_key()?,
@@ -638,8 +712,7 @@ impl Vault {
             ciphertext,
         };
         let bytes = serde_json::to_vec(&document).map_err(|error| error.to_string())?;
-        publish(&self.path(VAULT_FILE), &bytes, true)?;
-        Ok(previous)
+        publish(&self.path(VAULT_FILE), &bytes, true)
     }
 
     pub fn status(&self) -> VaultStatus {
@@ -1131,6 +1204,49 @@ mod tests {
         fn with_transfer_kdf(mut self, kdf: KdfParams) -> Self {
             self.kdf = kdf;
             self
+        }
+    }
+
+    #[test]
+    fn staged_settings_credentials_follow_the_last_committed_receipt_after_restart() {
+        use crate::application::ports::{GOOGLE_SECRET, STAGED_SETTINGS_CREDENTIALS, SettingsCredentials, StoreRepository};
+        for sqlite in [false, true] {
+            let workspace = Workspace::new();
+            let repository: Box<dyn StoreRepository> = if sqlite {
+                super::super::store_migration::activate_sqlite(&workspace.0).unwrap();
+                Box::new(super::super::store_migration::active_repository(&workspace.0).unwrap())
+            } else {
+                Box::new(super::super::repository::JsonStoreRepository::new(workspace.path("store.json")))
+            };
+            let stage = |receipt: &str, ai_key: &str| {
+                let credentials = SettingsCredentials {
+                    receipt: receipt.to_string(),
+                    ai_key: Some(ai_key.to_string()),
+                    google_client_secret: Some(String::new()),
+                };
+                let staged = Zeroizing::new(serde_json::to_string(&credentials).unwrap());
+                workspace.vault().set(STAGED_SETTINGS_CREDENTIALS, &staged).unwrap();
+            };
+            let vault = workspace.vault();
+            vault.set(AI_KEY, "previous-ai-key").unwrap();
+            vault.set(GOOGLE_SECRET, "previous-google-key").unwrap();
+            stage("uncommitted", "aborted-settings-key");
+            let reopened = workspace.vault();
+            assert_eq!(reopened.get(AI_KEY).unwrap(), "previous-ai-key");
+            assert_eq!(reopened.get(GOOGLE_SECRET).unwrap(), "previous-google-key");
+            assert!(!String::from_utf8_lossy(&workspace.read(VAULT_FILE)).contains("aborted-settings-key"));
+            reopened.settle_settings_credentials("uncommitted").unwrap();
+
+            stage("committed", "new-settings-key");
+            repository.transaction(&mut |store| {
+                store.settings.settings_credential_receipt = Some("committed".into());
+                Ok(())
+            }).unwrap();
+            // Restart with the Settings receipt durable, but before finalization in the vault.
+            let reopened = workspace.vault();
+            assert_eq!(reopened.get(AI_KEY).unwrap(), "new-settings-key");
+            assert!(reopened.get(GOOGLE_SECRET).unwrap().is_empty());
+            assert!(reopened.get(STAGED_SETTINGS_CREDENTIALS).unwrap().is_empty());
         }
     }
 

@@ -144,6 +144,9 @@ impl SecretStore for KeyringSecrets {
     fn replace_many(&self, updates: &[(&str, &str)]) -> AppResult<Vec<String>> {
         secret::replace_many(updates).map_err(vault_error)
     }
+    fn settle_settings_credentials(&self, receipt: &str, _: bool) -> AppResult<()> {
+        secret::settle_settings_credentials(receipt).map_err(vault_error)
+    }
     fn check_writable(&self) -> AppResult<()> {
         secret::check_writable().map_err(vault_error)
     }

@@ -138,7 +138,13 @@ pub fn hello() -> Value {
 }
 
 pub async fn chat(router: &axum::Router, key: &str, consent: Option<&str>, body: Value) -> TestResponse {
-    let advertised = if consent == Some(CONSENT) { consent_from_info(router).await } else { None };
+    let advertised = if consent == Some(CONSENT) {
+        consent_from_info(router).await.filter(|advertised| {
+            advertised.strip_prefix(CONSENT).is_some_and(|suffix| suffix.starts_with(';'))
+        })
+    } else {
+        None
+    };
     chat_with_header(router, key, advertised.as_deref().or(consent), body).await
 }
 

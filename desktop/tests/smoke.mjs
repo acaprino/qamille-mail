@@ -15,7 +15,7 @@ const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 if (!native) await page.goto(process.env.QAMILLE_PREVIEW_URL || 'http://127.0.0.1:1420');
 // The label depends on the system language until the native branch sets en-US.
-await page.locator('.compose-main').waitFor();
+await page.locator('[data-compose-main]').waitFor();
 if (native) {
   const kinds = await page.evaluate(async () => {
     const workspace = await window.__TAURI_INTERNALS__.invoke('workspace_snapshot');

@@ -430,6 +430,7 @@ fn full_store(data: &Path) -> Store {
             ai_provider: AiProvider::Anthropic,
             ai_base_url: "https://ai.example.com".into(),
             ai_key: String::new(), // credential vault
+            settings_credential_receipt: Some("persisted-vault-receipt".into()),
             ai_model: "model-x".into(),
             auto_classify: true,
             auto_tag: true,

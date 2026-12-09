@@ -21,9 +21,10 @@ impl Drop for MemoryReservation {
 /// Admit concurrent work against one process-wide budget. Workers can share a
 /// container even when each one individually fits in the available memory.
 pub fn reserve_memory(available_mb: Option<u64>, needed_mb: u64) -> Option<MemoryReservation> {
+    let Some(available) = available_mb else { return Some(MemoryReservation(0)) };
     let mut reserved = RESERVED_MB.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let total = reserved.checked_add(needed_mb)?;
-    if available_mb.is_some_and(|available| available < total) {
+    if available < total {
         return None;
     }
     *reserved = total;

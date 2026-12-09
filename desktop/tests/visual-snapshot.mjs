@@ -194,7 +194,7 @@ try {
     await page.locator('.mail-print-preview').waitFor();
   });
   await state('composer', {}, async (page) => {
-    await page.locator('button.compose-main').click();
+    await page.locator('button[data-compose-main]').click();
     await page.locator('.composer-panel').waitFor();
   });
   await state('composer-reply', {}, async (page) => {

@@ -57,12 +57,12 @@ try {
   const invoke = (command, args = {}) => page.evaluate(({ command, args }) =>
     window.__TAURI_INTERNALS__.invoke(command, args), { command, args });
   const windowCall = command => invoke(`plugin:window|${command}`, { label: 'main' });
-  await page.locator('.compose-main').waitFor();
+  await page.locator('[data-compose-main]').waitFor();
   const workspace = await invoke('workspace_snapshot');
   assert.ok(workspace.accounts.length && workspace.accounts.every(account => account.kind === 'Sample'));
   await page.evaluate(() => localStorage.setItem('qamille:ui-language', 'en'));
   await page.reload();
-  await page.locator('.compose-main').waitFor();
+  await page.locator('[data-compose-main]').waitFor();
   const controls = page.locator('[data-slot="window-controls"]');
   await expect(controls.getByRole('button')).toHaveCount(3);
   // The page may ask the window plugin only for is_maximized (capabilities/main.json, rule 20). The page's
@@ -104,7 +104,7 @@ try {
   await page.getByRole('button', { name: 'Discard', exact: true }).click();
   console.log('PASS close respects unsaved settings and can be cancelled');
 
-  await page.locator('.compose-main').click();
+  await page.locator('[data-compose-main]').click();
   const panel = page.getByRole('tabpanel').filter({ has: page.getByRole('textbox', { name: 'Message body' }) });
   await panel.getByRole('textbox', { name: 'Subject', exact: true }).fill('Borderless close preserves draft');
   await panel.getByRole('textbox', { name: 'Message body' }).fill('Saved by the custom window close button.');

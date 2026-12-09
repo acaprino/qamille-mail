@@ -88,6 +88,37 @@ pub fn read_active_store(data_dir: &Path) -> AppResult<crate::model::Store> {
     Ok(store)
 }
 
+/// Read committed settings without taking the store writer lock. The vault can need this
+/// while a settings update owns that lock. Both engines publish their snapshots atomically.
+pub(super) fn settings_credential_receipt(data_dir: &Path) -> AppResult<Option<String>> {
+    #[derive(serde::Deserialize)]
+    struct Receipt {
+        settings_credential_receipt: Option<String>,
+    }
+
+    if sqlite_active(data_dir)? {
+        use rusqlite::{Connection, OpenFlags, OptionalExtension};
+        let connection = Connection::open_with_flags(sqlite_path(data_dir), OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .map_err(|error| AppError::storage(error.to_string()))?;
+        let settings: Option<String> = connection.query_row("SELECT json FROM settings WHERE id = 1", [], |row| row.get(0))
+            .optional().map_err(|error| AppError::storage(error.to_string()))?;
+        return settings.map(|json| serde_json::from_str::<Receipt>(&json))
+            .transpose()
+            .map(|receipt| receipt.and_then(|settings| settings.settings_credential_receipt))
+            .map_err(AppError::from);
+    }
+
+    #[derive(serde::Deserialize)]
+    struct JsonStore {
+        settings: Receipt,
+    }
+    match fs::File::open(data_dir.join("store.json")) {
+        Ok(file) => Ok(serde_json::from_reader::<_, JsonStore>(std::io::BufReader::new(file))?.settings.settings_credential_receipt),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
 /// Imports `store.json` into `store.sqlite` the first time (keeping the JSON
 /// untouched); every later call reports the current counts without changing
 /// anything. An unreadable JSON is preserved as `store.damaged.json` and an

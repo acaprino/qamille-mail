@@ -492,6 +492,9 @@ pub struct Settings {
     /// Kept in the portable credential vault, never in the mail data file.
     #[serde(skip)]
     pub ai_key: String,
+    /// Opaque receipt linking committed settings to a staged encrypted credential update.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings_credential_receipt: Option<String>,
     pub ai_model: String,
     pub auto_classify: bool,
     pub auto_tag: bool,
@@ -610,6 +613,7 @@ impl Default for Settings {
             ai_provider: AiProvider::Offline,
             ai_base_url: String::new(),
             ai_key: String::new(),
+            settings_credential_receipt: None,
             ai_model: String::new(),
             auto_classify: true,
             auto_tag: true,

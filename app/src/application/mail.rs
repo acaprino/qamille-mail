@@ -4,7 +4,7 @@ use super::mail_sync_status::{MailSyncStatus, SyncPhase, SyncProgress};
 use crate::domain::activity::{ActivityKind, NewActivity, code};
 use crate::domain::conversation::{REPLY_CAP, ReplyNode, reply_nodes, reply_tree};
 use crate::domain::search;
-use crate::domain::{actions, model::Email, rules};
+use crate::domain::{actions, model::{Account, Email}, rules};
 use serde::{Deserialize, Serialize};
 use std::sync::{
     Arc, Mutex,

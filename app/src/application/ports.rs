@@ -233,6 +233,30 @@ impl EventSink for NullSink {
     fn emit(&self, _event: super::events::AppEvent) {}
 }
 
+pub(crate) const STAGED_SETTINGS_CREDENTIALS: &str = "settings-credentials-staged";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct SettingsCredentials {
+    pub receipt: String,
+    pub ai_key: Option<String>,
+    pub google_client_secret: Option<String>,
+}
+
+impl SettingsCredentials {
+    pub(crate) fn values(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        [(AI_KEY, self.ai_key.as_deref()), (GOOGLE_SECRET, self.google_client_secret.as_deref())]
+            .into_iter().filter_map(|(name, value)| value.map(|value| (name, value)))
+    }
+}
+
+impl Drop for SettingsCredentials {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.ai_key.zeroize();
+        self.google_client_secret.zeroize();
+    }
+}
+
 pub trait SecretStore: Send + Sync {
     fn get(&self, key: &str) -> AppResult<String>;
     fn set(&self, key: &str, value: &str) -> AppResult<()>;
@@ -248,6 +272,24 @@ pub trait SecretStore: Send + Sync {
             }
         }
         Ok(old)
+    }
+    fn stage_settings_credentials(&self, changes: &SettingsCredentials) -> AppResult<()> {
+        let encoded = zeroize::Zeroizing::new(serde_json::to_string(changes)?);
+        self.set(STAGED_SETTINGS_CREDENTIALS, &encoded)
+    }
+    fn settle_settings_credentials(&self, receipt: &str, committed: bool) -> AppResult<()> {
+        let encoded = zeroize::Zeroizing::new(self.get(STAGED_SETTINGS_CREDENTIALS)?);
+        if encoded.is_empty() {
+            return Ok(());
+        }
+        let changes: SettingsCredentials = serde_json::from_str(&encoded)?;
+        if changes.receipt != receipt {
+            return Ok(());
+        }
+        let mut updates: Vec<_> = changes.values().filter(|_| committed).collect();
+        updates.push((STAGED_SETTINGS_CREDENTIALS, ""));
+        let _previous = zeroize::Zeroizing::new(self.replace_many(&updates)?);
+        Ok(())
     }
     /// Removes the value: `get` answers empty afterwards. The vault removes a key set to empty.
     fn remove(&self, key: &str) -> AppResult<()> {

@@ -331,15 +331,18 @@ impl StreakSlot {
         pending: Arc<Mutex<HashMap<String, i64>>>,
     ) -> Result<Self, ServerError> {
         db.blocking(move |conn| {
-            let failures: i64 = conn.query_row(
-                "SELECT k.wrong_password_streak FROM device_keys k
+            let (failures, inactive): (i64, bool) = conn.query_row(
+                "SELECT k.wrong_password_streak, d.revoked_at IS NOT NULL OR u.disabled_at IS NOT NULL
+                 FROM device_keys k
                  JOIN devices d ON d.id = k.device_id
                  JOIN users u ON u.id = d.user_id
-                 WHERE k.key_sha256 = ?1 AND k.revoked_at IS NULL
-                   AND d.revoked_at IS NULL AND u.disabled_at IS NULL",
+                 WHERE k.key_sha256 = ?1 AND k.revoked_at IS NULL",
                 [&key_sha256],
-                |row| row.get(0),
-            ).optional()?.ok_or(ServerError::Unauthorized)?;
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            ).optional()?.ok_or(ServerError::InvalidCredentials)?;
+            if inactive {
+                return Err(ServerError::Unauthorized);
+            }
             let mut active = pending.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             let in_progress = active.get(&key_sha256).copied().unwrap_or(0);
             if failures.saturating_add(in_progress) >= WRONG_PASSWORD_STREAK_LIMIT {

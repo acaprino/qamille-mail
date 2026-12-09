@@ -1,6 +1,7 @@
 // Exercise the packaged app with disposable normal and explicit demo workspaces.
 import { chromium, expect } from '@playwright/test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
@@ -98,7 +99,7 @@ async function launch(name, data, demo = false, options = {}) {
   assert.equal(new URL(page.url()).origin, 'http://tauri.localhost', `${name}: the UI must be served by the packaged executable`);
   await page.evaluate(() => localStorage.setItem('qamille:ui-language', 'en'));
   await page.reload();
-  await page.locator('.compose-main').waitFor();
+  await page.locator('[data-compose-main]').waitFor();
   session.invoke = (command, args = {}) => page.evaluate(({ command, args }) =>
     window.__TAURI_INTERNALS__.invoke(command, args), { command, args });
   return session;
@@ -108,6 +109,29 @@ async function assertNoErrors(session) {
   assert.deepEqual(session.pageErrors, [], `${session.name}: JavaScript errors`);
   assert.deepEqual(await session.page.evaluate(() => window.__startupAlerts), [], `${session.name}: app errors`);
   await expect(session.page.locator('[data-scope="toast"][data-part="root"]:has([data-slot="toast-error"])')).toHaveCount(0);
+}
+
+async function assertPackagedVendors(session) {
+  const expected = ['sigrid', 'pdfcraft', 'wordcraft', 'gridcraft', 'deckcraft'];
+  const files = await session.page.evaluate(async (names) => {
+    const fetchAsset = async (path) => {
+      const response = await fetch(path);
+      if (!response.ok) throw new Error(`Missing packaged vendor asset ${path}`);
+      return response;
+    };
+    return {
+      receipt: await (await fetchAsset('/qamille-vendors.json')).json(),
+      provenance: await Promise.all(names.map(async (name) => {
+        const path = name === 'sigrid' ? '/sigrid-licenses/provenance.json' : `/artcraft-licenses/${name}/provenance.json`;
+        return Array.from(new Uint8Array(await (await fetchAsset(path)).arrayBuffer()));
+      })),
+    };
+  }, expected);
+  assert.deepEqual(Object.keys(files.receipt).sort(), [...expected].sort());
+  for (const [index, name] of expected.entries()) {
+    const digest = createHash('sha256').update(Buffer.from(files.provenance[index])).digest('hex');
+    assert.equal(files.receipt[name].provenanceSha256, digest, `${name}: packaged provenance digest`);
+  }
 }
 
 async function assertEmpty(session) {
@@ -122,6 +146,7 @@ async function assertEmpty(session) {
   assert.ok(Object.values(workspace.counts).every(count => count === 0));
   const mail = await session.invoke('list_mail', { query: { search: 'in:anywhere', offset: 0, limit: 100, threads: false } });
   assert.deepEqual(mail.items, [], `${session.name}: normal startup created mail`);
+  await assertPackagedVendors(session);
   await expect(session.page.locator('[data-slot=item-row-button]')).toHaveCount(0);
   await expect(session.page.locator('.mail-list').getByText('You’re all caught up', { exact: true })).toBeVisible();
   await assertNoErrors(session);
@@ -289,7 +314,7 @@ async function assertRelativeWorkspace() {
 // thread instead of blocking setup(). Opt-in because it needs a built executable and
 // a machine warm enough to hit the brief's 1.5 s budget, so the controller runs it
 // post-merge. Enable with QAMILLE_STARTUP_TIMING=1 (budget overridable via
-// QAMILLE_STARTUP_MAX_MS). Measures process start -> `.compose-main` visible, the
+// QAMILLE_STARTUP_MAX_MS). Measures process start -> `[data-compose-main]` visible, the
 // same "window is interactive" marker launch() waits for.
 async function measureDemoStartupLatency() {
   const budgetMs = Number(process.env.QAMILLE_STARTUP_MAX_MS || 1500);
@@ -324,9 +349,9 @@ async function measureDemoStartupLatency() {
   session.page = context.pages()[0] || await context.waitForEvent('page');
   const { page } = session;
   page.setDefaultTimeout(15000);
-  await page.locator('.compose-main').waitFor();
+  await page.locator('[data-compose-main]').waitFor();
   const elapsedMs = Date.now() - startedAt;
-  console.log(`Startup latency (process start -> .compose-main visible): ${elapsedMs} ms (budget ${budgetMs} ms)`);
+  console.log(`Startup latency (process start -> [data-compose-main] visible): ${elapsedMs} ms (budget ${budgetMs} ms)`);
   await stop(session);
   assert.ok(elapsedMs <= budgetMs,
     `Window must appear within ${budgetMs} ms of process start; took ${elapsedMs} ms`);

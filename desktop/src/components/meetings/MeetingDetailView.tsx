@@ -10,7 +10,7 @@ import { Column, Page } from '../../ui/Layout';
 import Note from '../../ui/Note';
 import ConfirmDialog from '../../ui/ConfirmDialog';
 import type { AudioPlayerHandle } from '../../ui/Transcript';
-import { TabsContent, TabsList, TabsRoot, TabsTrigger } from '../../ui/Tabs';
+import Tabs from '../../ui/Tabs';
 import { errorText } from '../../lib/api';
 import { tr } from '../../lib/i18n';
 import { keepFocusInDetail } from '../../lib/meetings-focus';
@@ -219,15 +219,21 @@ export default function MeetingDetailView({
             )}
           </Column>
         )}
-        <TabsList aria-label={tr('Contenuto della riunione', 'Meeting content')}>
-          <TabsTrigger value="summary">{tr('Sintesi', 'Summary')}</TabsTrigger>
-          <TabsTrigger value="transcript">{tr('Trascrizione', 'Transcript')}</TabsTrigger>
-        </TabsList>
+        <Tabs
+          value={tab}
+          onChange={(value) => ontab(value === 'transcript' ? 'transcript' : 'summary')}
+          aria-label={tr('Contenuto della riunione', 'Meeting content')}
+          items={[
+            { value: 'summary', label: tr('Sintesi', 'Summary') },
+            { value: 'transcript', label: tr('Trascrizione', 'Transcript') },
+          ]}
+          ids={{ trigger: (value) => `meeting-tab-${value}`, content: (value) => `meeting-panel-${value}` }}
+        />
       </>
     );
     body = (
       <>
-        <TabsContent value="summary">
+        <Column role="tabpanel" id="meeting-panel-summary" aria-labelledby="meeting-tab-summary" hidden={tab !== 'summary'} tabIndex={0}>
           {tab === 'summary' && (
             <MeetingSummary
               detail={detail}
@@ -241,8 +247,8 @@ export default function MeetingDetailView({
               onsettings={() => onsettings('Assistant')}
             />
           )}
-        </TabsContent>
-        <TabsContent value="transcript">
+        </Column>
+        <Column role="tabpanel" id="meeting-panel-transcript" aria-labelledby="meeting-tab-transcript" hidden={tab !== 'transcript'} tabIndex={0}>
           {tab === 'transcript' && (
             <MeetingTranscript
               detail={detail}
@@ -252,7 +258,7 @@ export default function MeetingDetailView({
               oncopy={() => void copy(transcriptPlainText(detail))}
             />
           )}
-        </TabsContent>
+        </Column>
       </>
     );
   }
@@ -260,34 +266,27 @@ export default function MeetingDetailView({
   return (
     <>
       {/* One screen: the head (the name, the audio, the tabs) stays, the body between gives way and scrolls. */}
-      <TabsRoot
-        value={tab}
-        onValueChange={ontab}
-        ids={{ trigger: (value) => `meeting-tab-${value}`, content: (value) => `meeting-panel-${value}` }}
-        className="contents"
+      <Page
+        fit
+        data-meeting="detail"
+        aria-busy={ariaBusy}
+        header={
+          <>
+            <MeetingHeader
+              detail={detail}
+              event={event}
+              menu={current.kind !== 'live' && current.kind !== 'processing'}
+              toRecover={current.kind === 'recover'}
+              notify={notify}
+              onchange={onchange}
+              ondeleted={ondeleted}
+            />
+            {head}
+          </>
+        }
       >
-        <Page
-          fit
-          data-meeting="detail"
-          aria-busy={ariaBusy}
-          header={
-            <>
-              <MeetingHeader
-                detail={detail}
-                event={event}
-                menu={current.kind !== 'live' && current.kind !== 'processing'}
-                toRecover={current.kind === 'recover'}
-                notify={notify}
-                onchange={onchange}
-                ondeleted={ondeleted}
-              />
-              {head}
-            </>
-          }
-        >
-          {body}
-        </Page>
-      </TabsRoot>
+        {body}
+      </Page>
 
       <ConfirmDialog
         open={discarding}

@@ -1,11 +1,10 @@
 use super::{
     AppError, AppResult, ServiceContext,
-    ports::{AI_KEY, GOOGLE_SECRET},
+    ports::{AI_KEY, GOOGLE_SECRET, SettingsCredentials},
 };
 use crate::domain::model::{Account, Draft, Event, Meeting, Settings, Signature};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::{Arc, Mutex}};
-use zeroize::Zeroizing;
 
 static SETTINGS_WRITE: Mutex<()> = Mutex::new(());
 
@@ -87,7 +86,7 @@ impl WorkspaceService {
             undo_actions: store.undo_actions.clone(),
             accounts: store.accounts.clone(),
             counts,
-            settings: store.settings.clone(),
+            settings: Settings { settings_credential_receipt: None, ..store.settings.clone() },
             has_ai_key,
             has_google_secret,
             signatures: store.signatures.clone(),
@@ -153,12 +152,21 @@ impl WorkspaceService {
             return Err(AppError::validation("Enter your name"));
         }
         let _settings_write = SETTINGS_WRITE.lock().map_err(|_| AppError::storage("Settings could not be saved"))?;
-        let changes: Vec<_> = [(AI_KEY, update.ai_key.as_deref()), (GOOGLE_SECRET, update.google_client_secret.as_deref())]
-            .into_iter().filter_map(|(name, value)| value.map(|value| (name, value))).collect();
-        let mut previous: Vec<Zeroizing<String>> = Vec::new();
+        let credentials = if update.ai_key.is_some() || update.google_client_secret.is_some() {
+            let mut receipt = [0u8; 24];
+            getrandom::fill(&mut receipt).map_err(|_| AppError::storage("Cannot identify the credential update"))?;
+            Some(SettingsCredentials {
+                receipt: receipt.iter().map(|byte| format!("{byte:02x}")).collect(),
+                ai_key: update.ai_key.take(),
+                google_client_secret: update.google_client_secret.take(),
+            })
+        } else {
+            None
+        };
         let saved = self.context.update(|store| {
-            previous = self.context.secrets.replace_many(&changes)?
-                .into_iter().map(Zeroizing::new).collect();
+            if let Some(changes) = &credentials {
+                self.context.secrets.stage_settings_credentials(changes)?;
+            }
             // The link to the server is changed only by its own commands: a settings page
             // opened before a sign-in must not take it back.
             let mut settings = update.settings.clone();
@@ -172,22 +180,20 @@ impl WorkspaceService {
             settings.mailbox_sync_consent = store.settings.mailbox_sync_consent.clone();
             settings.mailbox_id_high_water = store.settings.mailbox_id_high_water;
             settings.pending_mailbox_cleanup = store.settings.pending_mailbox_cleanup.clone();
+            settings.settings_credential_receipt = credentials.as_ref().map(|changes| changes.receipt.clone())
+                .or_else(|| store.settings.settings_credential_receipt.clone());
             store.settings = settings;
             Ok(())
         });
-        if let Err(error) = saved {
-            if changes.iter().zip(&previous).any(|((_, new), old)| *new != old.as_str()) {
-                let rollback: Vec<_> = changes.iter().zip(&previous)
-                    .map(|((name, _), old)| (*name, old.as_str())).collect();
-                if self.context.secrets.replace_many(&rollback).is_err() {
-                    return Err(AppError::new("settings_credentials_unsettled",
-                        "Settings were not saved and credential restoration failed. Check the credentials before trying again."));
-                }
+        if let Some(changes) = credentials {
+            if let Err(error) = self.context.secrets.settle_settings_credentials(&changes.receipt, saved.is_ok()) {
+                // The persistent receipt already decides which credential is visible. An I/O error
+                // finalizing the vault must not report a persisted settings update as rolled back.
+                eprintln!("Settings credential finalization will retry: {}", error.code);
             }
-            return Err(error);
         }
         // Cache reconciliation has its own background maintenance loop and error reporting.
-        Ok(())
+        saved
     }
     pub fn events(&self) -> AppResult<Vec<Event>> {
         let mut events = self.context.read_shared()?.events.clone();

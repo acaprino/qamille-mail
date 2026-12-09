@@ -9,7 +9,7 @@ const page = await context.newPage();
 const errors = [];
 page.on('pageerror', (error) => errors.push(error.message));
 await page.goto(base);
-await page.locator('.compose-main').waitFor();
+await page.locator('[data-compose-main]').waitFor();
 
 const row = (name) => page.getByRole('list', { name: 'Contacts' }).getByRole('button', { name: new RegExp(name) });
 // The Ark Checkbox draws its own box and hides the input: a click goes to the visible row.
@@ -232,7 +232,7 @@ try {
 
   await step('Settings has a Contacts section that saves the priority order', async () => {
     await page.goto(base);
-    await page.locator('.compose-main').waitFor();
+    await page.locator('[data-compose-main]').waitFor();
     await page.getByRole('button', { name: /^Settings/ }).click();
     await page.locator('.settings-nav').getByRole('button', { name: 'Contacts', exact: true }).click();
     await expect(page.getByRole('heading', { level: 2, name: 'Contacts' })).toBeVisible();

@@ -137,7 +137,7 @@ export default function Sidebar({
       }
     >
       <SidebarGroup>
-        <NavItem className="compose-main" icon={icon('edit')} end={singleKeyShortcuts ? <Kbd>N</Kbd> : undefined} aria-keyshortcuts={singleKeyShortcuts ? 'N' : undefined} onClick={compose}>
+        <NavItem data-compose-main="" icon={icon('edit')} end={singleKeyShortcuts ? <Kbd>N</Kbd> : undefined} aria-keyshortcuts={singleKeyShortcuts ? 'N' : undefined} onClick={compose}>
           {tr('Nuovo messaggio', 'New message')}
         </NavItem>
       </SidebarGroup>

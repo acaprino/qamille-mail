@@ -1,7 +1,7 @@
 // The people of a search (src/lib/search.ts): what the form of the filters reads from a query and writes back into it.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { filterValues, withPeople } from '../src/lib/search.ts';
+import { filterValues, withPeople, withSearchDates } from '../src/lib/search.ts';
 
 test('the form reads every person of an operator, its OR group included', () => {
   assert.deepEqual(filterValues('(from:a OR from:"b c") has:attachment', 'from'), ['a', 'b c']);
@@ -32,4 +32,16 @@ test('the people of another operator stay where a later change finds them', () =
 
 test('a query joined by OR with other filters is kept whole', () => {
   assert.equal(withPeople('(from:a OR from:b) OR subject:x', 'from', ['c']), '((from:a OR from:b) OR subject:x) from:c');
+});
+
+test('advanced date filters keep typed bounds until cleared or replaced', () => {
+  const values = { day: '2026-10-10', end: '2026-10-12', radius: '2' };
+  const sender = 'from:maria@example.com';
+  for (const bounds of ['after:2026-10-01', 'before:2026-11-01', 'after:2026-10-01 before:2026-11-01']) {
+    const query = withPeople(bounds, 'from', ['maria@example.com']);
+    const apply = (when) => withSearchDates(query, { ...values, when }, '2026-12-10');
+    assert.equal(apply('query'), `${bounds} ${sender}`);
+    assert.equal(apply('any'), sender);
+    assert.equal(apply('between'), `${sender} between:2026-10-10..2026-10-12`);
+  }
 });

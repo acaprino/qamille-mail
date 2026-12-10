@@ -15,6 +15,7 @@ import {
   offsetISO,
   todayISO,
   withPeople,
+  withSearchDates,
   withSearchFilter,
 } from '../lib/search';
 import Button from '../ui/Button';
@@ -81,7 +82,7 @@ export default function SearchFilters({ query, locale, zone, people, accounts, l
   }, []);
 
   const radiusOk = Number.isInteger(Number(radius)) && Number(radius) >= 0 && Number(radius) <= 365;
-  const valid = (when !== 'between' || !!end) && (when !== 'around' || radiusOk) && (attachment !== 'type' || !!attachmentValue);
+  const valid = (when !== 'between' || (!!day && !!end && day <= end)) && (when !== 'around' || radiusOk) && (attachment !== 'type' || !!attachmentValue);
 
   // The people as they were when the form opened: a field left alone leaves its filter (an OR group of it included) as it is.
   const fromAtOpen = useRef(from);
@@ -91,19 +92,7 @@ export default function SearchFilters({ query, locale, zone, people, accounts, l
     let result = query;
     if (from !== fromAtOpen.current) result = withPeople(result, 'from', from.split(','));
     if (to !== toAtOpen.current) result = withPeople(result, 'to', to.split(','));
-    if (when !== 'query') {
-      for (const op of ['on', 'between', 'around', 'after', 'before']) result = withSearchFilter(result, op, '');
-    }
-    const today = todayISO(zone);
-    if (when === 'today') result = withSearchFilter(result, 'on', today);
-    else if (when === 'yesterday') result = withSearchFilter(result, 'on', offsetISO(today, -1));
-    else if (when === 'week') result = withSearchFilter(result, 'between', `${offsetISO(today, -6)}..${today}`);
-    else if (when === 'month') {
-      const last = offsetISO(`${today.slice(0, 7)}-01`, -1);
-      result = withSearchFilter(result, 'between', `${last.slice(0, 7)}-01..${last}`);
-    } else if (when === 'on') result = withSearchFilter(result, 'on', day);
-    else if (when === 'between') result = withSearchFilter(result, 'between', `${day}..${end}`);
-    else if (when === 'around') result = withSearchFilter(result, 'around', `${day}/${radius}d`);
+    result = withSearchDates(result, { when, day, end, radius }, todayISO(zone));
     for (const op of ['has', 'filename', 'type']) result = withSearchFilter(result, op, '');
     if (attachment === 'has') result = withSearchFilter(result, 'has', 'attachment');
     else if (attachment === 'filename') result = withSearchFilter(result, 'filename', attachmentValue);

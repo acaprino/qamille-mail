@@ -522,7 +522,7 @@ mod clipboard {
             let result = (|| {
                 let dest = GlobalLock(memory).cast::<u16>();
                 if dest.is_null() {
-                    return Err(windows::core::Error::from_win32());
+                    return Err(windows::core::Error::from_thread());
                 }
                 dest.copy_from_nonoverlapping(text.as_ptr(), text.len());
                 let _ = GlobalUnlock(memory);

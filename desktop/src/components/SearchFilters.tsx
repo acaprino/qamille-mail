@@ -5,7 +5,6 @@
 // and an empty field takes its operator out. Several people in «Da» or «A», separated by commas, become one OR group. The
 // query stays the one source: this only reads it when it opens and writes it when it applies.
 import { useEffect, useRef, useState } from 'react';
-import { calendarWords as dateWords } from '../lib/calendar-words';
 import { tr } from '../lib/i18n';
 import {
   aroundRange,
@@ -19,8 +18,8 @@ import {
   withSearchFilter,
 } from '../lib/search';
 import Button from '../ui/Button';
-import DateField from '../ui/DateField';
-import Field from '../ui/Field';
+import DateField, { DateRangeField } from '../ui/DateField';
+import { FormField } from '../ui/Field';
 import Icon from '../ui/Icon';
 import { Input } from '../ui/Input';
 import Select from '../ui/Select';
@@ -57,7 +56,8 @@ export default function SearchFilters({ query, locale, zone, people, accounts, l
   const [label, setLabel] = useState(() => filterValue(query, 'label'));
   const [category, setCategory] = useState(() => filterValue(query, 'category') || ANY);
   const [more, setMore] = useState(() => ['subject', 'body', 'cc', 'account', 'label', 'category'].some((operator) => filterValue(query, operator)));
-  const [when, setWhen] = useState(() => (around ? 'around' : filterValue(query, 'between') ? 'between' : filterValue(query, 'on') ? 'on' : ANY));
+  const bounded = filterValues(query, 'after').length > 0 || filterValues(query, 'before').length > 0;
+  const [when, setWhen] = useState(() => (bounded ? 'query' : around ? 'around' : filterValue(query, 'between') ? 'between' : filterValue(query, 'on') ? 'on' : ANY));
   const [day, setDay] = useState(
     () =>
       around?.day ||
@@ -91,7 +91,9 @@ export default function SearchFilters({ query, locale, zone, people, accounts, l
     let result = query;
     if (from !== fromAtOpen.current) result = withPeople(result, 'from', from.split(','));
     if (to !== toAtOpen.current) result = withPeople(result, 'to', to.split(','));
-    for (const op of ['on', 'between', 'around', 'after', 'before']) result = withSearchFilter(result, op, '');
+    if (when !== 'query') {
+      for (const op of ['on', 'between', 'around', 'after', 'before']) result = withSearchFilter(result, op, '');
+    }
     const today = todayISO(zone);
     if (when === 'today') result = withSearchFilter(result, 'on', today);
     else if (when === 'yesterday') result = withSearchFilter(result, 'on', offsetISO(today, -1));
@@ -134,6 +136,7 @@ export default function SearchFilters({ query, locale, zone, people, accounts, l
   }
 
   const dates = [
+    ...(bounded ? [{ value: 'query', label: t('Date della ricerca', 'Dates from the search query') }] : []),
     { value: ANY, label: t('Qualsiasi data', 'Any date') },
     { value: 'today', label: t('Oggi', 'Today') },
     { value: 'yesterday', label: t('Ieri', 'Yesterday') },
@@ -185,7 +188,6 @@ export default function SearchFilters({ query, locale, zone, people, accounts, l
     { value: 'relevance', label: t('Più pertinenti', 'Most relevant') },
     ...(closest ? [{ value: 'closest', label: t('Più vicine alla data', 'Closest to date') }] : []),
   ];
-  const words = dateWords();
 
   return (
     <form
@@ -196,8 +198,7 @@ export default function SearchFilters({ query, locale, zone, people, accounts, l
       }}
     >
       <div className="grid grid-cols-2 gap-3">
-        <Field className="mb-0!">
-          {t('Da', 'From')}
+        <FormField label={t('Da', 'From')}>
           <Input
             ref={first}
             value={from}
@@ -206,9 +207,8 @@ export default function SearchFilters({ query, locale, zone, people, accounts, l
             autoComplete="off"
             placeholder={t('Nome o email, anche più di uno', 'Name or email, several allowed')}
           />
-        </Field>
-        <Field className="mb-0!">
-          {t('A', 'To')}
+        </FormField>
+        <FormField label={t('A', 'To')}>
           <Input
             value={to}
             onChange={(event) => setTo(event.target.value)}
@@ -216,7 +216,7 @@ export default function SearchFilters({ query, locale, zone, people, accounts, l
             autoComplete="off"
             placeholder={t('Nome o email, anche più di uno', 'Name or email, several allowed')}
           />
-        </Field>
+        </FormField>
       </div>
       <datalist id="search-people">
         {people.map((person, i) => (
@@ -240,33 +240,34 @@ export default function SearchFilters({ query, locale, zone, people, accounts, l
       {when === 'on' || when === 'between' || when === 'around' || attachment === 'type' || attachment === 'filename' ? (
         <div className="grid grid-cols-2 items-end gap-3">
           <div className={`flex min-w-0 items-end gap-3${attachment === 'type' || attachment === 'filename' ? '' : ' col-span-2'}`}>
-            {when === 'on' || when === 'between' || when === 'around' ? (
-              <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-                <span className="text-sm font-medium text-ink">{when === 'between' ? t('Dal giorno', 'From date') : t('Data', 'Date')}</span>
-                <DateField value={day} onChange={setDay} aria-label={when === 'between' ? t('Dal giorno', 'From date') : t('Data', 'Date')} locale={locale} translations={words} />
-              </div>
+            {when === 'on' || when === 'around' ? (
+              <FormField label={t('Data', 'Date')}>
+                <DateField value={day} onChange={setDay} locale={locale} />
+              </FormField>
             ) : null}
             {when === 'between' ? (
-              <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-                <span className="text-sm font-medium text-ink">{t('Al giorno incluso', 'Through date')}</span>
-                <DateField value={end} min={day} onChange={setEnd} aria-label={t('Al giorno incluso', 'Through date')} locale={locale} translations={words} />
-              </div>
+              <FormField label={t('Intervallo di date incluso', 'Inclusive date range')}>
+                <DateRangeField value={{ start: day, end }} onChange={(range) => {
+                  if (range) {
+                    setDay(range.start);
+                    setEnd(range.end);
+                  }
+                }} locale={locale} />
+              </FormField>
             ) : null}
             {when === 'around' ? (
-              <Field className="mb-0! w-28 shrink-0">
-                {t('± giorni', '± days')}
+              <FormField label={t('± giorni', '± days')}>
                 <Input type="number" min={0} max={365} value={radius} onChange={(event) => setRadius(event.target.value)} />
-              </Field>
+              </FormField>
             ) : null}
           </div>
           <div className="flex min-w-0 flex-col">
             {attachment === 'type' ? (
               <Select label={t('Tipo', 'Type')} placeholder={t('Scegli un tipo', 'Choose a type')} value={attachmentValue} onChange={setAttachmentValue} items={types} />
             ) : attachment === 'filename' ? (
-              <Field className="mb-0!">
-                {t('Il nome contiene', 'Name contains')}
+              <FormField label={t('Il nome contiene', 'Name contains')}>
                 <Input value={attachmentValue} onChange={(event) => setAttachmentValue(event.target.value)} autoComplete="off" />
-              </Field>
+              </FormField>
             ) : null}
           </div>
         </div>
@@ -291,22 +292,18 @@ export default function SearchFilters({ query, locale, zone, people, accounts, l
         </Button>
         {more ? (
           <div className="grid grid-cols-2 gap-3">
-            <Field className="mb-0!">
-              {t('Oggetto contiene', 'Subject contains')}
+            <FormField label={t('Oggetto contiene', 'Subject contains')}>
               <Input value={subject} onChange={(event) => setSubject(event.target.value)} autoComplete="off" />
-            </Field>
-            <Field className="mb-0!">
-              {t('Testo contiene', 'Body contains')}
+            </FormField>
+            <FormField label={t('Testo contiene', 'Body contains')}>
               <Input value={body} onChange={(event) => setBody(event.target.value)} autoComplete="off" />
-            </Field>
-            <Field className="mb-0!">
-              {t('Persona in copia', 'Person in Cc')}
+            </FormField>
+            <FormField label={t('Persona in copia', 'Person in Cc')}>
               <Input value={cc} onChange={(event) => setCc(event.target.value)} list="search-people" autoComplete="off" />
-            </Field>
-            <Field className="mb-0!">
-              {t('Etichetta', 'Label')}
+            </FormField>
+            <FormField label={t('Etichetta', 'Label')}>
               <Input value={label} onChange={(event) => setLabel(event.target.value)} list="search-labels" autoComplete="off" />
-            </Field>
+            </FormField>
             <Select label="Account" value={account} onChange={setAccount} items={[{ value: ANY, label: t('Qualsiasi', 'Any') }, ...accounts]} />
             <Select label={t('Categoria', 'Category')} value={category} onChange={setCategory} items={categories} />
             <datalist id="search-labels">

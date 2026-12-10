@@ -173,6 +173,19 @@ test('App keyboard(): arrows only from the page, the list or the reader; AltGr i
     // The controls that show a shortcut say so to assistive technology.
     assert.equal(await search.getAttribute('aria-keyshortcuts'), 'Control+K');
 
+    const commands = page.getByRole('button', { name: 'Command palette', exact: true });
+    assert.equal(await commands.getAttribute('aria-keyshortcuts'), 'Control+Shift+K');
+    await commands.click();
+    const searchCommand = page.getByRole('option', { name: /Search mail/ });
+    await searchCommand.waitFor();
+    await page.keyboard.press('Escape');
+    await searchCommand.waitFor({ state: 'hidden' });
+    await commands.focus();
+    await page.keyboard.press('Control+Shift+k');
+    await searchCommand.click();
+    await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Search mail');
+    await page.keyboard.press('Escape');
+
     // Down from a top-bar button, the sidebar or the reader's own toolbar: only the reader and the list move.
     const first = await openFirst();
     assert.ok(first, 'the first message is open');

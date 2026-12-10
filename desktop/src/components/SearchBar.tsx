@@ -3,6 +3,7 @@
 // people, and the form of every filter. The query is the one source of truth.
 import { useEffect, type RefObject } from 'react';
 import Button from '../ui/Button';
+import CopyButton from '../ui/CopyButton';
 import Icon from '../ui/Icon';
 import { Cluster, Text } from '../ui/Layout';
 import { AnchoredPopover, PopoverContent } from '../ui/Popover';
@@ -85,7 +86,6 @@ export default function SearchBar({
 }: SearchBarProps) {
   const s = useReactive(() => ({
     recovering: false,
-    copied: false,
     showOperators: false,
     advancedFirst: false,
   }));
@@ -139,16 +139,6 @@ export default function SearchBar({
   function recover(value: string) {
     onquery(value, true);
     s.recovering = false;
-  }
-  async function copyQuery() {
-    try {
-      await navigator.clipboard.writeText(canonicalSearchQuery(query, locale));
-      s.copied = true;
-      setTimeout(() => (s.copied = false), 1800);
-    } catch {
-      notify(t('Non sono riuscito a copiare.', 'Could not copy.'), true);
-      focusSearch();
-    }
   }
 
   if (!filtersOpen && !query.trim() && !error) return null;
@@ -218,9 +208,12 @@ export default function SearchBar({
           {s.showOperators && (
             <div className="search-query-code">
               <code>{canonicalSearchQuery(query, locale)}</code>
-              <Button variant="secondary" onClick={copyQuery}>
-                {s.copied ? t('Copiata', 'Copied') : t('Copia ricerca', 'Copy search')}
-              </Button>
+              <CopyButton value={canonicalSearchQuery(query, locale)} label={t('Copia ricerca', 'Copy search')} showLabel
+                onCopyError={() => {
+                  notify(t('Non sono riuscito a copiare.', 'Could not copy.'), true);
+                  focusSearch();
+                }}
+              />
             </div>
           )}
           <p className="search-scope">

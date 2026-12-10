@@ -95,6 +95,19 @@ try {
   await expect(search).toHaveValue(/has:attachment/);
   await query('');
 
+  const bounds = 'after:2026-10-01 before:2026-11-01';
+  await query(bounds);
+  await openForm();
+  await panel.getByRole('textbox', { name: 'From', exact: true }).fill('maria@example.com');
+  await panel.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect(search).toHaveValue(/after:2026-10-01/);
+  await expect(search).toHaveValue(/before:2026-11-01/);
+  await expect(search).toHaveValue(/from:maria@example.com/);
+  await openForm();
+  await panel.getByRole('button', { name: 'Clear', exact: true }).click();
+  await panel.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect(search).toHaveValue('');
+
   await openForm();
   await panel.getByRole('combobox', { name: 'When' }).click();
   await page.getByRole('option', { name: 'Around a date', exact: true }).click();

@@ -390,7 +390,8 @@
   padding: 8px 16px;
   flex-shrink: 0;
 }
-.composer-panel > header > div {
+.composer-panel > header > div:first-child {
+  flex: 1;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -402,14 +403,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.composer-panel > header .save-status {
-  flex-shrink: 0;
-}
-.save-status {
-  margin-left: auto;
-  color: var(--color-ink-mute);
-  font-size: var(--text-2xs);
 }
 .compose-fields {
   padding-inline: var(--pad-md);

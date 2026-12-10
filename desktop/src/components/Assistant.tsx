@@ -124,7 +124,9 @@ function useAssistantConversation() {
     setTurns((current) => retryId ? [...current.slice(0, -1), turn] : [...current, turn]);
     let result: Turn;
     try {
-      result = { ...turn, answer: await call<Answer>('ask_assistant', { question }) };
+      const previous = retryId ? turns.slice(0, -1) : turns;
+      const history = previous.flatMap((item) => item.answer ? [{ question: item.question, answer: item.answer.text }] : []).slice(-4);
+      result = { ...turn, answer: await call<Answer>('ask_assistant', { question, history }) };
     } catch (error) {
       result = { ...turn, error: errorText(error) };
     }

@@ -339,4 +339,18 @@ fn mail_question_sends_only_its_mail_context_to_the_configured_provider() {
     assert_eq!(chats.len(), 1);
     assert!(chats[0].body.contains("The invoice was paid"));
     assert!(!chats[0].body.contains("private calendar"));
+
+    use qamille::application::assistant::ConversationTurn;
+    let history: Vec<_> = (0..5).map(|i| ConversationTurn {
+        question: format!("Prior question {i}"),
+        answer: format!("Prior answer {i}"),
+    }).collect();
+    assistant.ask_with_history("What was the second point in that email?", &history).unwrap();
+    let chats = fake.chats();
+    let prompt = &chats[1].body;
+    assert!(prompt.contains("Prior answer 4"));
+    assert!(prompt.contains("Prior question 1"));
+    assert!(!prompt.contains("Prior answer 0"));
+    assert!(prompt.contains("What was the second point in that email?"));
+    assert!(!prompt.contains("private calendar"));
 }

@@ -171,7 +171,7 @@ export default function ComposerDock(props: ComposerDockProps) {
     return {
       value: String(draft.id),
       label: tabTitle(draft),
-      tone: state?.status === 'Could not save' ? 'danger' : state?.dirty ? 'accent' : undefined,
+      tone: state?.status === 'failed' ? 'danger' : state?.dirty ? 'accent' : undefined,
       closeLabel: `${tr('Salva e chiudi', 'Save and close')} ${tabTitle(draft)}`,
       closeDisabled: !state || state.busy || windowClosing,
       onClose: () => void handles.get(draft.id)?.close(),

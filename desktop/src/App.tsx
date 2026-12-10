@@ -1,4 +1,5 @@
 import { Activity as KeepMounted, Suspense, lazy, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
+import { CommandPalette, CommandsProvider, useCommand, useCommandPalette } from './ui/Commands';
 import Empty from './ui/Empty';
 import { rememberSearch } from './lib/search';
 import { useLand } from './ui/motion';
@@ -201,7 +202,18 @@ const PLACES: [Folder, string][] = [
 const mailCallMax = 100;
 const leavesList = ['archive', 'moveToTrash', 'markAsDone', 'snooze'];
 
+function NavigationCommand({ place, go }: { place: Folder; go: (place: Folder) => void }) {
+  useCommand({ id: `go.${place}`, group: tr('Navigazione', 'Navigation'), label: folderLabel(place), run: () => go(place) });
+  return null;
+}
+
 export default function App() {
+  return <CommandsProvider palette={false}><MainWindow /></CommandsProvider>;
+}
+
+function MainWindow() {
+  const { open: commandsOpen, setOpen: setCommandsOpen } = useCommandPalette();
+  const paletteOpener = useRef<Element | null>(null);
   // The whole tree renders under the root: a language change re-renders every translated word.
   useLanguage();
   // `selectedInView` reads the replies loaded with "Show more".
@@ -1378,7 +1390,7 @@ export default function App() {
   }
   async function compose(replyTo: number | null = null, forward = false, everyone = false) {
     // The control that asked for the composer, before the draft is made: that wait can move the focus.
-    const opener = document.activeElement;
+    const opener = commandsOpen ? paletteOpener.current : document.activeElement;
     try {
       // Reply All keeps this source even if the reader moves on during the request.
       const selected = s.selected;
@@ -1399,10 +1411,16 @@ export default function App() {
           throw error;
         }
       }
+      if (commandsOpen) {
+        setCommandsOpen(false);
+        await tick();
+      }
       openComposer(draft, opener);
-      await loadWorkspace();
+      await loadWorkspace().catch((error) => notify(errorText(error), true));
+      return true;
     } catch (e) {
       notify(errorText(e), true);
+      return false;
     }
   }
   // A mailto: link, of a message or of another program (lib/mailto.ts, rule 32): a new message from the
@@ -1476,7 +1494,7 @@ export default function App() {
     return target;
   }
   async function sync() {
-    if (syncing()) return;
+    if (syncing()) return false;
     s.manualSyncError = '';
     s.manualSyncing = true;
     s.sectionLocks = {};
@@ -1495,8 +1513,10 @@ export default function App() {
               : tr('La posta in arrivo è aggiornata', 'Your inbox is up to date'),
           !!result.errors.length,
         );
+      return result.errors.length === 0;
     } catch (e) {
       s.manualSyncError = errorText(e);
+      return false;
     } finally {
       s.manualSyncing = false;
     }
@@ -1504,6 +1524,31 @@ export default function App() {
   function theme() {
     s.appearance = dark() === 'dark' ? 'light' : 'dark';
   }
+  function showCommands() {
+    paletteOpener.current = document.activeElement;
+    s.filtersOpen = false;
+    setCommandsOpen(true);
+  }
+
+  function searchMail() {
+    const focusSearch = () => {
+      setShowReader(false);
+      void tick().then(() => {
+        if (!searchElement.current) return;
+        searchElement.current.focus();
+        s.filtersOpen = true;
+      });
+    };
+    if (isMailView()) focusSearch();
+    else navigate('Inbox', undefined, focusSearch);
+  }
+
+  // Let the palette release focus before opening a search or the unsaved-settings dialog.
+  function leavePalette(action: () => void) {
+    setCommandsOpen(false);
+    void tick().then(action);
+  }
+
   function keyboard(e: KeyboardEvent) {
     if (e.defaultPrevented) return;
     // The app's zoom replaces the browser's, in every field and dialog (docs/aspetto-nativo.md).
@@ -1529,14 +1574,11 @@ export default function App() {
       }
       return;
     }
-    if (chord && e.key.toLowerCase() === 'k') {
+    if (chord && e.key.toLowerCase() === 'k' && !imeComposing(e)) {
       e.preventDefault();
-      setShowReader(false);
-      if (!isMailView()) navigate('Inbox');
-      void tick().then(() => {
-        searchElement.current?.focus();
-        s.filtersOpen = true;
-      });
+      if (e.shiftKey) {
+        if (!e.repeat) showCommands();
+      } else searchMail();
       return;
     }
     if (
@@ -1825,6 +1867,10 @@ export default function App() {
   const view = s.view;
   const listedId = selectedListId();
   const syncingNow = syncing();
+  const paletteLabel = tr('Palette comandi', 'Command palette');
+  useCommand({ id: 'mail.search', label: tr('Cerca nella posta', 'Search mail'), run: () => leavePalette(searchMail) });
+  useCommand({ id: 'mail.compose', label: tr('Nuovo messaggio', 'New message'), run: () => compose() });
+  useCommand({ id: 'mail.sync', label: tr('Sincronizza posta', 'Sync mail'), when: !syncingNow, run: sync });
   const viewsInTitleBar = useMedia('(width >= 860px)');
   const stackedViews = useMedia('(width < 620px)');
   const viewsAtFoot = stackedViews && !desktop;
@@ -1976,6 +2022,13 @@ export default function App() {
                     title={tr('Cerca nella posta', 'Search mail') + ' (Ctrl+K)'}
                   />
                   )}
+                  <ToolbarButton
+                    label={paletteLabel}
+                    aria-keyshortcuts="Control+Shift+K"
+                    title={`${paletteLabel} (Ctrl+Shift+K)`}
+                    icon={<Icon name="keyboard" size={18} />}
+                    onClick={showCommands}
+                  />
                   <ToolbarButton
                     label={tr('Sincronizza posta', 'Sync mail')}
                     icon={<Icon name="refresh" size={18} />}
@@ -2284,6 +2337,10 @@ export default function App() {
             )}
           </div>
           </AppShell>
+          {(['Inbox', ...PLACES.map(([place]) => place), 'Activity', 'Settings'] as Folder[]).map((place) => (
+            <NavigationCommand key={place} place={place} go={(next) => leavePalette(() => navigate(next))} />
+          ))}
+          <CommandPalette label={paletteLabel} />
         </div>
       ) : (
         <main className="startup-state" role="status">

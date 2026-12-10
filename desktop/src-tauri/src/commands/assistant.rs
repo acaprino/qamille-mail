@@ -1,5 +1,5 @@
 use crate::runtime::{DesktopState, blocking};
-use qamille::application::{AppResult, assistant::Answer};
+use qamille::application::{AppResult, assistant::{Answer, ConversationTurn}};
 use tauri::State;
 #[tauri::command]
 pub async fn summarize_mail(state: State<'_, DesktopState>, id: u64) -> AppResult<String> {
@@ -7,9 +7,13 @@ pub async fn summarize_mail(state: State<'_, DesktopState>, id: u64) -> AppResul
     blocking(move || s.summarize(id)).await
 }
 #[tauri::command]
-pub async fn ask_assistant(state: State<'_, DesktopState>, question: String) -> AppResult<Answer> {
+pub async fn ask_assistant(
+    state: State<'_, DesktopState>,
+    question: String,
+    history: Option<Vec<ConversationTurn>>,
+) -> AppResult<Answer> {
     let s = state.assistant.clone();
-    blocking(move || s.ask(&question)).await
+    blocking(move || s.ask_with_history(&question, history.as_deref().unwrap_or_default())).await
 }
 
 #[tauri::command]

@@ -6,23 +6,22 @@ export type CheckboxProps = {
   checked: boolean;
   indeterminate?: boolean;
   disabled?: boolean;
+  animated?: boolean;
   'aria-label'?: string;
   onChange?: (checked: boolean) => void;
   children?: ReactNode;
-  /** The class of the box (the app's rows place it by their own rules). */
-  className?: string;
   color?: string;
   tabIndex?: number;
 };
 
-export default function Checkbox({ checked, indeterminate = false, disabled = false, 'aria-label': ariaLabel, onChange, children, className, color, tabIndex }: CheckboxProps) {
+export default function Checkbox({ checked, indeterminate = false, disabled = false, animated, 'aria-label': ariaLabel, onChange, children, color, tabIndex }: CheckboxProps) {
   return (
     <SigridCheckbox
       checked={indeterminate ? 'indeterminate' : checked}
       disabled={disabled}
+      animated={animated}
       aria-label={ariaLabel}
       label={children}
-      className={className}
       color={color}
       {...(tabIndex !== undefined ? { tabIndex } : {})}
       onCheckedChange={(next) => onChange?.(next === true)}

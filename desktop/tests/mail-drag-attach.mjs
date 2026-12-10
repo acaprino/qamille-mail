@@ -60,8 +60,9 @@ try {
   await expect(editor).not.toContainText('[');
   console.log('PASS one dragged message is attached as .eml');
 
-  await rows.nth(1).locator('.mail-checkbox').check();
-  await rows.nth(2).locator('.mail-checkbox').check();
+  await page.getByRole('button', { name: 'Select messages', exact: true }).click();
+  await rows.nth(1).getByRole('checkbox').press('Space');
+  await rows.nth(2).getByRole('checkbox').press('Space');
   // The open draft lies over the list's middle: the row is taken by its start, which a person can see.
   await rows.nth(2).locator('[data-mail-open]').dragTo(editor, { sourcePosition: { x: 12, y: 12 } });
   await expect(chips).toHaveCount(3);
@@ -73,7 +74,7 @@ try {
   console.log('PASS dropping the same message again does not duplicate it');
 
   // The drag label follows the interface language.
-  await rows.nth(1).locator('.mail-checkbox').check();
+  await expect(rows.nth(1).getByRole('checkbox')).toBeChecked();
   const label = await rows.nth(1).locator('[data-mail-open]').evaluate((row) => {
     const transfer = new DataTransfer();
     row.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: transfer }));

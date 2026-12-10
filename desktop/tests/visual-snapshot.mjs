@@ -154,9 +154,9 @@ try {
     for (const name of ['Notifications', 'Newsletters']) await page.locator('[data-slot=item-group-heading] button', { hasText: name }).click();
   });
   await state('selection-bar', {}, async (page) => {
-    await page.locator('.mail-row').nth(1).locator('[data-mail-open]').hover();
-    await page.locator('.mail-row').nth(1).locator('.mail-checkbox').click();
-    await page.locator('.selection-toolbar').waitFor();
+    await page.getByRole('button', { name: 'Select messages', exact: true }).click();
+    await page.locator('.mail-row').nth(1).getByRole('checkbox').press('Space');
+    await page.getByRole('toolbar', { name: 'Selected message actions' }).waitFor();
   });
   await state('reader-menu', {}, async (page) => {
     await page.getByRole('button', { name: 'More message actions' }).click();
@@ -188,8 +188,8 @@ try {
     await page.getByRole('heading', { name: 'Search results' }).waitFor();
   });
   await state('print-preview', {}, async (page) => {
-    await page.locator('.mail-row').nth(1).locator('[data-mail-open]').hover();
-    await page.locator('.mail-row').nth(1).locator('.mail-checkbox').click();
+    await page.getByRole('button', { name: 'Select messages', exact: true }).click();
+    await page.locator('.mail-row').nth(1).getByRole('checkbox').press('Space');
     await page.getByRole('button', { name: 'Print selected', exact: true }).click();
     await page.locator('.mail-print-preview').waitFor();
   });

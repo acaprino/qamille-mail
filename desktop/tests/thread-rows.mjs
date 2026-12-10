@@ -117,7 +117,7 @@ try {
   console.log('PASS Folding a reply hides everything under it and keeps a count');
 
   // ---- no checkbox, pin or drag on a reply ----
-  assert.equal(await replies(page).locator('.mail-checkbox, .row-pin').count(), 0);
+  assert.equal(await replies(page).locator('input[type="checkbox"], .row-pin').count(), 0);
   assert.notEqual(await replies(page).first().locator('[data-reply-open]').getAttribute('draggable'), 'true');
   console.log('PASS Reply rows have no checkbox, pin or drag');
 
@@ -237,7 +237,7 @@ try {
     window.__previewEdit(id, { date: 1_793_700_000 });
     window.dispatchEvent(new Event('preview-workspace-changed'));
   }, IDS.many);
-  await expect.poll(async () => page.locator('.mail-row', { hasText: SUBJECT }).locator('.mail-sender-name').innerText()).toBe('Maria Rossi');
+  await expect.poll(async () => page.locator('.mail-row', { hasText: SUBJECT }).locator('[data-mail-sender]').innerText()).toBe('Maria Rossi');
   const after = await page.evaluate(async () => (await (await import('/src/lib/api.ts')).call('list_mail', { query: { folder: 'Inbox', account_id: null, search: '', offset: 0, limit: 60, threads: true } })).items.find((i) => i.subject === 'Launch plan: who owns what?'));
   assert.equal(after.id, IDS.many, 'the newest message is now the main row');
   assert.equal(after.conversation_id, before, 'the conversation keeps its identity');
@@ -394,9 +394,10 @@ try {
   console.log('PASS A right-click on a row opens the native menu; Archive archives that conversation without opening it');
 
   // Two ticked rows: the menu is for both of them, with the group actions only.
-  const ticks = page.locator('.mail-row .mail-checkbox');
-  await ticks.nth(0).check();
-  await ticks.nth(1).check();
+  await page.getByRole('button', { name: 'Select messages', exact: true }).click();
+  const ticks = page.locator('.mail-row').getByRole('checkbox');
+  await ticks.nth(0).press('Space');
+  await ticks.nth(1).press('Space');
   await rowMenu(null);
   await page.locator('.mail-row').nth(1).locator('[data-mail-open]').click({ button: 'right' });
   await expect.poll(async () => (await menuCalls()).length).toBe(1);

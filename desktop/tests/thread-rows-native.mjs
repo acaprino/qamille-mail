@@ -140,13 +140,13 @@ try {
   await toggle.click();
   await expect(replies).toHaveCount(4);
   assert.deepEqual(await replies.evaluateAll((nodes) => nodes.map((n) => Number(n.dataset.replyId))), [IDS.root, IDS.a, IDS.sent, IDS.many]);
-  // Compatto has no avatars: the sender's name is the edge, the same as the row's.
-  assert.equal(await replies.locator('.reply-avatar').count(), 0, 'no avatar on a reply');
+  // Replies form one compact column within the parent conversation.
+  assert.equal(await replies.locator('[data-slot=avatar]').count(), 0, 'no avatar on a reply');
   const lefts = await replies.locator('[data-reply-sender]').evaluateAll((nodes) => nodes.map((n) => Math.round(n.getBoundingClientRect().left)));
-  const mainLeft = Math.round((await row.locator('.mail-sender-name').boundingBox()).x);
+  const mainLeft = Math.round((await row.boundingBox()).x);
   assert.equal(lefts.length, 4, 'every reply names its sender');
   assert.ok(lefts.every((left) => left >= mainLeft), 'each reply starts within the conversation row');
-  assert.equal(await replies.locator('.mail-checkbox, .row-pin').count(), 0, 'no checkbox or pin on a reply');
+  assert.equal(await replies.locator('input[type="checkbox"], .row-pin').count(), 0, 'no checkbox or pin on a reply');
   const to = (id) => text(reply(id).locator('[data-reply-recipient]'));
   assert.equal(await to(IDS.root), 'to you');
   await expect.poll(() => to(IDS.a)).toBe('to Maria Rossi +1');

@@ -41,7 +41,7 @@ export default function DuplicatesPanel({
       )}
       {groups.map((group) => (
         <Card key={group.id} as="article">
-          <ItemList divided>
+          <ItemList aria-label={tr('Contatti da confrontare', 'Contacts to compare')} divided>
             {group.members.map((member) => (
               <ItemRow
                 key={member.key}

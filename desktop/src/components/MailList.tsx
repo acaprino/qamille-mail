@@ -10,7 +10,8 @@ import { Toolbar, ToolbarButton } from '../ui/Toolbar';
 import Tabs from '../ui/Tabs';
 import { AttachmentMarks, ItemGroup, ItemList, ItemRow, type ItemFact } from '../ui/ItemList';
 import ThreadReplies from './ThreadReplies';
-import { call, fullDate, shortDate } from '../lib/api';
+import { call, fullDate } from '../lib/api';
+import { dateKey, formatDateTime } from '../lib/regional';
 import { markedParts } from '../lib/search';
 import { presetWhen } from '../lib/schedule';
 import { MAIL_DRAG_TYPE } from '../lib/mail-drag';
@@ -76,7 +77,13 @@ const taskGroups = (items: EmailSummary[]) => [
 const noAccounts: Account[] = [];
 const noPeople: PersonIndex = new Map();
 function whenText(email: EmailSummary) {
-  return email.date_missing ? t('Data non disponibile', 'Date unavailable') : shortDate(email.date);
+  if (email.date_missing) return '—';
+  const day = dateKey(email.date);
+  const today = dateKey(Date.now() / 1000);
+  if (day === today) return formatDateTime(email.date, { hour: '2-digit', minute: '2-digit' });
+  return formatDateTime(email.date, day.slice(0, 4) === today.slice(0, 4)
+    ? { day: 'numeric', month: 'short' }
+    : { day: 'numeric', month: 'numeric', year: '2-digit' });
 }
 function rowDescription(email: EmailSummary) {
   const date = email.date_missing ? t('Data non disponibile', 'Date unavailable') : fullDate(email.date);
@@ -219,10 +226,10 @@ function MailRow({
           <span className="mail-subject-text" title={subject}>{marked(subject, terms)}</span>
         </>
       }
-      description={email.section !== 'Seen' && email.snippet ? snippet : undefined}
+      description={<span data-mail-sender="" title={email.from_addr || sender}>{marked(sender, terms)}</span>}
       ledger={{
         start: <time title={due === null ? rowDescription(email) : t(`Da fare entro ${fullDate(due)}`, `To do by ${fullDate(due)}`)}>{when}</time>,
-        text: <span data-mail-sender="" title={email.from_addr || sender}>{marked(sender, terms)}</span>,
+        text: email.section !== 'Seen' && email.snippet ? snippet : undefined,
         end: email.attachment_count > 0 ? <AttachmentMarks kinds={[]} count={email.attachment_count} /> : undefined,
       }}
       facts={facts}
@@ -274,16 +281,21 @@ function MailRow({
           )}
         </>
       }
-      below={threadOpen && (
-        <ThreadReplies
-          row={email}
-          index={people}
-          self={self}
-          selectedId={selected}
-          tabId={tabRow}
-          open={open}
-          more={readReplies}
-        />
+      // Keep the row's button mounted when its replies fold so the arrow keys retain focus.
+      below={threads && replies > 0 && (
+        <>
+          {threadOpen && (
+            <ThreadReplies
+              row={email}
+              index={people}
+              self={self}
+              selectedId={selected}
+              tabId={tabRow}
+              open={open}
+              more={readReplies}
+            />
+          )}
+        </>
       )}
     />
   );

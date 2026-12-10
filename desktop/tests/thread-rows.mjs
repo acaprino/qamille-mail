@@ -145,14 +145,18 @@ try {
 
   // ---- only the reply under the pointer reacts ----
   await page.mouse.move(0, 0);
-  const background = (locator) => locator.evaluate((el) => getComputedStyle(el).backgroundColor);
-  const mainBefore = await background(row(page));
-  const replyBefore = await background(reply(page, IDS.a));
+  // Sigrid can draw a single moving hover fill for the list. The row under it also changes ink.
+  const ink = (locator) => locator.evaluate((el) => {
+    const row = el.matches('[data-slot="item-row"]') ? el : el.querySelector('[data-slot="item-row"]');
+    return getComputedStyle(row).color;
+  });
+  const mainBefore = await ink(row(page));
+  const replyBefore = await ink(reply(page, IDS.a));
   await reply(page, IDS.a).locator('[data-reply-open]').hover();
-  await expect.poll(() => background(reply(page, IDS.a))).not.toBe(replyBefore);
-  assert.equal(await background(row(page)), mainBefore, 'the main row stays as it was');
+  await expect.poll(() => ink(reply(page, IDS.a))).not.toBe(replyBefore);
+  assert.equal(await ink(row(page)), mainBefore, 'the main row stays as it was');
   await row(page).locator('[data-mail-open]').hover();
-  assert.equal(await background(reply(page, IDS.a)), replyBefore, 'and the reply does not follow the main row');
+  await expect.poll(() => ink(reply(page, IDS.a))).toBe(replyBefore);
   console.log('PASS Only the reply under the pointer reacts');
 
   // ---- arrow keys ----

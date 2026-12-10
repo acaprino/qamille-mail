@@ -1340,6 +1340,7 @@ function MainWindow() {
       active &&
       active !== document.body &&
       !(active as HTMLButtonElement).disabled &&
+      !active.matches('[data-slot="content-split-aside"]') &&
       !active.closest('.reader')
     )
       return;

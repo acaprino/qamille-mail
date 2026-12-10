@@ -420,6 +420,11 @@ try {
   await expect.poll(async () => await narrowBack.isVisible() || await firstNarrowRow.isVisible()).toBe(true);
   if (!(await narrowBack.isVisible())) await firstNarrowRow.click();
   await expect(narrowBack).toBeVisible();
+  const backHeight = await narrowBack.evaluate((button) => ({
+    toolbar: button.closest('[role="toolbar"]').getBoundingClientRect().height,
+    button: button.getBoundingClientRect().height,
+  }));
+  assert.ok(backHeight.toolbar < backHeight.button * 2, 'Back navigation takes a single toolbar row');
   await expect(narrowReader.locator('h2').first()).toBeVisible();
   const previous = await narrowReader.locator('h2').first().textContent();
   await narrowBack.click();

@@ -8,7 +8,7 @@ import Button from '../ui/Button';
 import CopyButton from '../ui/CopyButton';
 import Icon from '../ui/Icon';
 import Empty from '../ui/Empty';
-import { Column, Heading, Loading, Skeleton, Text } from '../ui/Layout';
+import { Cluster, Column, Heading, Loading, Skeleton, Text } from '../ui/Layout';
 import Menu, { type MenuItem } from '../ui/Menu';
 import { Toolbar, ToolbarButton, ToolbarGroup, ToolbarPager, ToolbarSpacer } from '../ui/Toolbar';
 import { MessageAttachments, MessageBody } from './MessageContent';
@@ -349,11 +349,13 @@ export default function Reader({
       aria-busy={busy || opening}
     >
       {back && (
-        <Toolbar aria-label={tr('Navigazione dei messaggi', 'Message navigation')}>
-          <ToolbarButton label={tr('Torna ai messaggi', 'Back to messages')} onClick={back}>
-            {tr('Torna ai messaggi', 'Back to messages')}
-          </ToolbarButton>
-        </Toolbar>
+        <Cluster wrap={false}>
+          <Toolbar aria-label={tr('Navigazione dei messaggi', 'Message navigation')}>
+            <ToolbarButton label={tr('Torna ai messaggi', 'Back to messages')} icon={<Icon name="back" />} keepWord onClick={back}>
+              {tr('Torna ai messaggi', 'Back to messages')}
+            </ToolbarButton>
+          </Toolbar>
+        </Cluster>
       )}
       {opening && !email ? (
         // Nothing to keep on screen yet: the first message of a view.

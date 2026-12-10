@@ -1,5 +1,7 @@
 import Badge from '../../ui/Badge';
 import Button from '../../ui/Button';
+import { ItemList, ItemRow } from '../../ui/ItemList';
+import { Card, Cluster, Column, Heading, Text } from '../../ui/Layout';
 import Icon from '../../ui/Icon';
 import { bookLabel, tr } from '../../lib/i18n';
 import type { DuplicateView } from '../../lib/types';
@@ -22,9 +24,9 @@ export default function DuplicatesPanel({
   close,
 }: DuplicatesPanelProps) {
   return (
-    <section className="duplicates-panel" aria-label={tr('Duplicati', 'Duplicates')}>
-      <header>
-        <h2>{tr('Potenziali duplicati', 'Possible duplicates')}</h2>
+    <Column as="section" aria-label={tr('Duplicati', 'Duplicates')}>
+      <Cluster justify="between">
+        <Heading level={2} size="small">{tr('Potenziali duplicati', 'Possible duplicates')}</Heading>
         <Button
           variant="icon"
           aria-label={tr('Chiudi duplicati', 'Close duplicates')}
@@ -33,24 +35,24 @@ export default function DuplicatesPanel({
         >
           <Icon name="close" size={16} />
         </Button>
-      </header>
+      </Cluster>
       {!groups.length && (
-        <p className="muted">{tr('Nessun duplicato da rivedere.', 'No duplicates to review.')}</p>
+        <Text variant="muted">{tr('Nessun duplicato da rivedere.', 'No duplicates to review.')}</Text>
       )}
       {groups.map((group) => (
-        <article className="duplicate-group" key={group.id}>
-          <ul>
+        <Card key={group.id} as="article">
+          <ItemList divided>
             {group.members.map((member) => (
-              <li key={member.key}>
-                <strong>{member.fields.name || member.fields.emails[0]?.value || '—'}</strong>
-                <Badge variant="secondary">{bookLabel(member.label)}</Badge>
-                <small className="muted">
-                  {member.fields.emails.map((e) => e.value).join(', ')}
-                </small>
-              </li>
+              <ItemRow
+                key={member.key}
+                plain
+                title={member.fields.name || member.fields.emails[0]?.value || '—'}
+                description={member.fields.emails.map((email) => email.value).join(', ')}
+                end={<Badge variant="secondary">{bookLabel(member.label)}</Badge>}
+              />
             ))}
-          </ul>
-          <div className="duplicate-actions">
+          </ItemList>
+          <Cluster>
             <Button variant="secondary" disabled={busy} onClick={() => same(group)}>
               {tr('Stessa persona', 'Same person')}
             </Button>
@@ -61,9 +63,9 @@ export default function DuplicatesPanel({
             <Button variant="primary" disabled={busy} onClick={() => merge(group)}>
               {tr('Unisci…', 'Merge…')}
             </Button>
-          </div>
-        </article>
+          </Cluster>
+        </Card>
       ))}
-    </section>
+    </Column>
   );
 }

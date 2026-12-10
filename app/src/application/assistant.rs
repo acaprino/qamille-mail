@@ -15,7 +15,7 @@ pub struct Answer {
 }
 
 /// A completed turn from the open conversation. Retrieval still uses the current question.
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize)]
 pub struct ConversationTurn {
     pub question: String,
     pub answer: String,

@@ -18,9 +18,10 @@
 //! - On by default in the Professional (registered at its first start after the update), off in the
 //!   open source edition. The identifier goes to `data\notification-aumid.txt` too, where the
 //!   Professional's uninstaller reads it (`windows/installer-hooks.nsh`).
-//! - A click brings the window back (`background::restore`) and tells the page what to open
+//! - A click on a toast brings the window back (`background::restore`) and tells the page what to open
 //!   (`notification-open`, `src/lib/notification-open.ts`), while Qamille runs: a click in the
 //!   notification center once Qamille is gone does nothing (no activation is registered for it).
+//!   The copy action for a verification code writes to the clipboard from Rust.
 #![cfg_attr(not(windows), allow(dead_code, unused_variables))]
 
 use crate::notify_rules::{self, Kind, Prefs, WindowState};
@@ -40,6 +41,8 @@ const AUMID_FILE: &str = "notification-aumid.txt";
 const ICON: &[u8] = include_bytes!("../icons/icon.png");
 /// What the page hears on a click.
 const OPEN_EVENT: &str = "notification-open";
+#[cfg(windows)]
+const COPY_CODE_ACTION: &str = "copy-code";
 
 /// The facts `observe` took, for the thread that sends them (`start`).
 static FACTS: OnceLock<mpsc::Sender<AppEvent>> = OnceLock::new();
@@ -300,6 +303,14 @@ fn window_state(app: &AppHandle) -> WindowState {
     }
 }
 
+fn unread_inbox(email: &qamille::model::Email, account_id: u32) -> bool {
+    email.account_id == account_id && email.folder == "Inbox" && !email.read && !email.done
+}
+
+fn sender(email: &qamille::model::Email) -> &str {
+    if email.from_name.trim().is_empty() { &email.from_addr } else { &email.from_name }
+}
+
 fn announce(app: &AppHandle, context: &ServiceContext, fact: AppEvent) {
     let prefs = current();
     let window = window_state(app);
@@ -310,30 +321,62 @@ fn announce(app: &AppHandle, context: &ServiceContext, fact: AppEvent) {
                 return;
             }
             let Ok(store) = context.read_shared() else { return };
-            let Some(account) = store.account(account_id) else { return };
+            if store.account(account_id).is_none() {
+                return;
+            }
             // Still unread in the Inbox: a message read or moved meanwhile is not announced.
             let mut arrived: Vec<_> = ids
                 .iter()
                 .filter_map(|id| store.email(*id))
-                .filter(|email| email.folder == "Inbox" && !email.read && !email.done)
+                .filter(|email| unread_inbox(email, account_id))
                 .collect();
             arrived.sort_by_key(|email| std::cmp::Reverse(email.date));
-            // Sender and subject; never the body.
-            let items: Vec<(String, String)> = arrived
-                .iter()
-                .map(|email| {
-                    let sender = if email.from_name.trim().is_empty() { &email.from_addr } else { &email.from_name };
-                    (sender.clone(), email.subject.clone())
-                })
+            #[cfg(windows)]
+            let preview_account = std::cell::OnceCell::new();
+            let mut ordinary_ids = Vec::new();
+            for email in arrived {
+                #[cfg(windows)]
+                if let Some(code) = verification_code(context, &store, email, &preview_account) {
+                    if !notify_rules::should_notify(Kind::NewMail, &current(), window_state(app)) {
+                        return;
+                    }
+                    let Ok(latest) = context.read_shared() else { return };
+                    let Some(account) = latest.account(account_id) else { return };
+                    let Some(email) = latest.email(email.id).filter(|email| unread_inbox(email, account_id)) else { continue };
+                    // This toast is actionable even when regular arrivals are grouped.
+                    // Neither the subject nor the code belongs in its Windows payload.
+                    let item = (sender(email).replace(code.as_str(), "…"),
+                        words("Codice di verifica ricevuto", "Verification code received").to_owned());
+                    let (title, body) = notify_rules::new_mail_text(&[item], &account.email, italian);
+                    show(app, &title, &body, Tone::Mail,
+                        json!({ "kind": "mail", "email_id": email.id, "account_id": account_id }), Some(code));
+                    continue;
+                }
+                ordinary_ids.push(email.id);
+            }
+
+            if ordinary_ids.is_empty() || !notify_rules::should_notify(Kind::NewMail, &current(), window_state(app)) {
+                return;
+            }
+            // Some messages may have been read or moved while a preview was fetched.
+            let Ok(latest) = context.read_shared() else { return };
+            let Some(account) = latest.account(account_id) else { return };
+            let ordinary: Vec<_> = ordinary_ids.into_iter()
+                .filter_map(|id| latest.email(id))
+                .filter(|email| unread_inbox(email, account_id))
+                .collect();
+            let items: Vec<_> = ordinary.iter()
+                .map(|email| (sender(email).to_owned(), email.subject.clone()))
                 .collect();
             for (index, title, body) in notify_rules::new_mail_notices(&items, &account.email, italian) {
-                show(app, &title, &body, Tone::Mail, json!({ "kind": "mail", "email_id": arrived[index].id, "account_id": account_id }));
+                show(app, &title, &body, Tone::Mail,
+                    json!({ "kind": "mail", "email_id": ordinary[index].id, "account_id": account_id }), None);
             }
         }
         AppEvent::ScheduledSendFailed { draft_id, subject } => {
             if notify_rules::should_notify(Kind::ScheduledSend, &prefs, window) {
                 let (title, body) = notify_rules::scheduled_send_text(&subject, italian);
-                show(app, &title, &body, Tone::Default, json!({ "kind": "scheduled", "draft_id": draft_id }));
+                show(app, &title, &body, Tone::Default, json!({ "kind": "scheduled", "draft_id": draft_id }), None);
             }
         }
         AppEvent::SignInExpired { account_id } => {
@@ -352,10 +395,38 @@ fn announce(app: &AppHandle, context: &ServiceContext, fact: AppEvent) {
                 Some(id) => json!({ "kind": "sign-in", "account_id": id }),
                 None => json!({ "kind": "sign-in" }),
             };
-            show(app, &title, &body, Tone::Default, open);
+            show(app, &title, &body, Tone::Default, open, None);
         }
         _ => {}
     }
+}
+
+#[cfg(windows)]
+fn verification_code(
+    context: &ServiceContext,
+    store: &qamille::model::Store,
+    email: &qamille::model::Email,
+    preview_account: &std::cell::OnceCell<Option<qamille::model::Account>>,
+) -> Option<String> {
+    use crate::mail_otp;
+
+    if !email.remote_only || mail_otp::is_reply_or_forward(&email.subject) {
+        return mail_otp::find(&email.subject, &email.body);
+    }
+
+    // The usual storage policy syncs headers. Use the same read-only text preview as
+    // the reader, without fetching attachments, marking Seen or saving the body.
+    let account = preview_account.get_or_init(|| {
+        let account = context.account(store, email.account_id).ok()?;
+        context.mail.authorize_read(&account).ok()?;
+        Some(account)
+    });
+    let preview = account.as_ref()
+        .and_then(|account| context.mail.load_body_preview(account, email).ok());
+    // A readable body can contradict a code in the subject. If the preview is
+    // unavailable, the subject can still provide the code on its own.
+    let body = preview.as_ref().map_or(email.body.as_str(), |preview| preview.body.as_str());
+    mail_otp::find(&email.subject, body)
 }
 
 /// The sound of a toast.
@@ -370,37 +441,102 @@ enum Tone {
 /// nothing of Qamille waits for an answer, so a toast that is never clicked leaves no thread or handle
 /// behind.
 #[cfg(windows)]
-fn toast(aumid: &str, title: &str, body: &str, tone: Tone, on_click: impl Fn() + Send + 'static) -> tauri_winrt_notification::Toast {
+fn toast(
+    aumid: &str,
+    title: &str,
+    body: &str,
+    tone: Tone,
+    copy_button: Option<&str>,
+    on_click: impl Fn(Option<String>) + Send + 'static,
+) -> tauri_winrt_notification::Toast {
     use tauri_winrt_notification::{Sound, Toast};
-    Toast::new(aumid)
+    let toast = Toast::new(aumid)
         .title(title)
         .text1(body)
         .sound(Some(match tone {
             Tone::Mail => Sound::Mail,
             Tone::Default => Sound::Default,
-        }))
-        .on_activated(move |_action| {
-            on_click();
-            Ok(())
-        })
+        }));
+    let toast = match copy_button {
+        Some(label) => toast.add_button(label, COPY_CODE_ACTION),
+        None => toast,
+    };
+    toast.on_activated(move |action| {
+        on_click(action);
+        Ok(())
+    })
 }
 
 /// One notification; `open` is what its click opens: the window comes back through the one way back,
 /// then the page opens what the notification was about. A toast Windows refused is a line in
 /// `native.log`. Windows may still keep it out of sight (Do not disturb, the app's switch in Windows
 /// Settings): the in-app notice stays, so nothing is lost.
-fn show(app: &AppHandle, title: &str, body: &str, tone: Tone, open: serde_json::Value) {
+fn show(app: &AppHandle, title: &str, body: &str, tone: Tone, open: serde_json::Value, code: Option<String>) {
     #[cfg(windows)]
     {
         let aumid = if uses_identity() { identifier(app) } else { tauri_winrt_notification::Toast::POWERSHELL_APP_ID.to_owned() };
         let clicked = app.clone();
-        let shown = toast(&aumid, title, body, tone, move || {
-            crate::background::restore(&clicked);
-            let _ = clicked.emit_to("main", OPEN_EVENT, open.clone());
+        let button = code.as_ref().map(|_| words("Copia codice", "Copy code"));
+        let shown = toast(&aumid, title, body, tone, button, move |action| {
+            match (action.as_deref(), code.as_deref()) {
+                (Some(COPY_CODE_ACTION), Some(code)) => copy_code(&clicked, code),
+                (None, _) => {
+                    crate::background::restore(&clicked);
+                    let _ = clicked.emit_to("main", OPEN_EVENT, open.clone());
+                }
+                _ => (),
+            }
         })
         .show();
         if let Err(error) = shown {
             crate::native_feel::report(&format!("a notification could not be shown: {error}"));
+        }
+    }
+}
+
+#[cfg(windows)]
+fn copy_code(app: &AppHandle, code: &str) {
+    let Some(window) = app.get_webview_window("main") else { return };
+    let copied = window.hwnd().ok().is_some_and(|hwnd| clipboard::write(hwnd, code).is_ok());
+    if !copied {
+        crate::native_feel::report("the verification code could not be copied to the clipboard");
+    }
+}
+
+#[cfg(windows)]
+mod clipboard {
+    use windows::Win32::Foundation::{GlobalFree, HANDLE, HWND};
+    use windows::Win32::System::{
+        DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData},
+        Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
+        Ole::CF_UNICODETEXT,
+    };
+
+    pub fn write(owner: HWND, code: &str) -> windows::core::Result<()> {
+        let text: Vec<u16> = code.encode_utf16().chain([0]).collect();
+        // SAFETY: the movable allocation holds the terminated UTF-16 string. We close
+        // the clipboard on every path after opening it and give Windows ownership
+        // of the allocation only if SetClipboardData succeeds.
+        unsafe {
+            let memory = GlobalAlloc(GMEM_MOVEABLE, std::mem::size_of_val(text.as_slice()))?;
+            let result = (|| {
+                let dest = GlobalLock(memory).cast::<u16>();
+                if dest.is_null() {
+                    return Err(windows::core::Error::from_win32());
+                }
+                dest.copy_from_nonoverlapping(text.as_ptr(), text.len());
+                let _ = GlobalUnlock(memory);
+
+                OpenClipboard(Some(owner))?;
+                let written = EmptyClipboard()
+                    .and_then(|()| SetClipboardData(u32::from(CF_UNICODETEXT.0), Some(HANDLE(memory.0))));
+                let _ = CloseClipboard();
+                written.map(|_| ())
+            })();
+            if result.is_err() {
+                let _ = GlobalFree(Some(memory));
+            }
+            result
         }
     }
 }
@@ -487,7 +623,7 @@ mod tests {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let clicks = Arc::new(AtomicUsize::new(0));
         let held = clicks.clone();
-        let toast = toast("com.qamille.desktop.workspace-test", "Anna Rossi", "Preventivo", Tone::Mail, move || {
+        let toast = toast("com.qamille.desktop.workspace-test", "Anna Rossi", "Codice di verifica ricevuto", Tone::Mail, Some("Copia codice"), move |_| {
             held.fetch_add(1, Ordering::SeqCst);
         });
         assert_eq!(Arc::strong_count(&clicks), 2, "the toast's click handler holds what it opens");

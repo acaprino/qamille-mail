@@ -16,6 +16,8 @@ mod background_rules;
 mod placement;
 
 // phase 3, Task 3: modules
+#[cfg(any(windows, test))]
+mod mail_otp;
 mod notifications;
 mod notify_rules;
 mod taskbar;

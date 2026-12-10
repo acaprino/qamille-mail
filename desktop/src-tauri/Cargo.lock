@@ -3515,6 +3515,7 @@ version = "0.0.1"
 dependencies = [
  "open",
  "qamille",
+ "regex",
  "rfd",
  "serde",
  "serde_json",

@@ -48,6 +48,7 @@
   --color-destructive-active: #8f0300;
   --color-destructive-foreground: #ffffff;
   --color-success: #1c6b3f;
+  --color-success-foreground: #ffffff;
   --color-success-soft: #eef8f1;
   --color-warning: #855000;
   --color-warning-soft: #fdf4e3;
@@ -229,6 +230,7 @@
   --color-destructive-active: #ffb9af;
   --color-destructive-foreground: #111214;
   --color-success: #8de0ae;
+  --color-success-foreground: #101010;
   --color-success-soft: #1c3326;
   --color-warning: #f0b85a;
   --color-warning-soft: #3a2c12;

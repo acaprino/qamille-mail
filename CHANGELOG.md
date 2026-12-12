@@ -5,6 +5,9 @@ version the files hold is the release's notes on GitHub; the pull request into m
 
 ## 0.0.2
 
+- Mail now has a separate selection mode for working with several messages. Keyboard focus stays on the active row.
+- On Windows, you can copy a verification code directly from the notification when Qamille recognizes one in an email.
+- Qamille uses Sigrid's Ashfall theme and keeps your saved appearance settings across windows.
 - Every word Sigrid's parts say by themselves (a date picker, a close button, a page count) now comes from Sigrid in
   Italian and in English, and dates and numbers follow your regional format.
 - Settings → Meetings: the page has the look of the rest of the app: transcription, devices and reminders are rows

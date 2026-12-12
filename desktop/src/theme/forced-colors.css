@@ -22,6 +22,7 @@
 
   /* The selected row, the active page and the current tab: a highlighted edge. */
   .mail-row.selected,
+  [data-current-reply],
   [data-slot='sidebar'] [aria-current='page'],
   .settings-nav [aria-current='page'],
   .composer-tabs [role='tab'][aria-selected='true'],
@@ -72,12 +73,11 @@
 
   /* Task 6: slider. No rule of its own. */
 
-  /* Task 8: checkbox (Sigrid's: a button with role=checkbox). Checked is a filled box. */
-  [role='checkbox'][data-slot='checkbox'] {
+  /* The native input is hidden. Ark draws the state on the visible control. */
+  [data-slot='checkbox-control'] {
     border-color: ButtonText;
   }
-  [role='checkbox'][data-slot='checkbox'][aria-checked='true'],
-  [role='checkbox'][data-slot='checkbox'][aria-checked='mixed'] {
+  [data-slot='checkbox-control']:is([data-state='checked'], [data-state='indeterminate']) {
     forced-color-adjust: none;
     background: Highlight;
     border-color: Highlight;

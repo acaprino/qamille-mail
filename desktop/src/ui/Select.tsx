@@ -3,8 +3,7 @@
 // chooses, Escape closes and the focus stays on the button; typing a letter jumps to the item that starts with it.
 // `label` is the visible label and the button's name, and the open list carries it too; without it pass `aria-label`, or put it
 // in Sigrid's `FieldRow`, which names it and links its help (`id`, `aria-describedby`). `onChange` is told the new value
-// ('' = nothing chosen). `className` goes on the button. Sigrid's Select has no `aria-required` (asked of Sigrid as R18)
-// and no disabled item (the app has none).
+// ('' = nothing chosen). `className` goes on the button. The native form uses Sigrid’s required flag.
 import { useId, type ReactNode } from 'react';
 import { Select as SigridSelect } from '@acaprino/sigrid/primitives';
 import { cn } from './cn';
@@ -30,7 +29,7 @@ export type SelectProps = {
   className?: string;
 };
 
-export default function Select({ id: controlId, value, onChange, items, label, placeholder, 'aria-label': ariaLabel, 'aria-describedby': describedBy, 'aria-invalid': ariaInvalid, disabled = false, className }: SelectProps) {
+export default function Select({ id: controlId, value, onChange, items, label, placeholder, 'aria-label': ariaLabel, 'aria-describedby': describedBy, 'aria-required': ariaRequired, 'aria-invalid': ariaInvalid, disabled = false, className }: SelectProps) {
   const generatedId = useId();
   const id = controlId ?? generatedId;
   const select = (
@@ -43,6 +42,7 @@ export default function Select({ id: controlId, value, onChange, items, label, p
       aria-label={label ?? ariaLabel}
       aria-describedby={describedBy}
       aria-invalid={ariaInvalid}
+      required={ariaRequired === true || ariaRequired === 'true'}
       placeholder={placeholder}
       disabled={disabled}
       className={label ? undefined : className}

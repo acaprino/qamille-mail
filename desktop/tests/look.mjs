@@ -6,9 +6,9 @@ import test from 'node:test';
 import { loadLook, loadParameters, loadSigrid } from '../scripts/theme-css.mjs';
 
 const sigrid = await loadSigrid();
-const { COMPATTO_PICK, COMPATTO_SHELL, COMPATTO_TONE } = await loadParameters();
+const { createLookEngine } = await loadParameters();
+const { preset, pickOf } = createLookEngine(sigrid);
 const look = await loadLook();
-const parts = { colorTheme: sigrid.colorTheme, pick: COMPATTO_PICK, tone: COMPATTO_TONE, shell: COMPATTO_SHELL };
 
 test('a saved look keeps only what is valid', () => {
   assert.deepEqual(look.readLook(null), look.DEFAULT_LOOK);
@@ -20,21 +20,29 @@ test('a saved look keeps only what is valid', () => {
   assert.equal(look.readLook({ accent: '#fff;background:url(x)' }).accent, null);
 });
 
-test('the default look is Sigrid’s colour theme of Qamille’s accent, as designed', () => {
-  const pick = look.lookPick(look.DEFAULT_LOOK, 'light', parts);
-  assert.deepEqual(pick.theme, { ...sigrid.colorTheme(COMPATTO_PICK), ...COMPATTO_SHELL });
-  assert.deepEqual(pick.tone, COMPATTO_TONE);
-  assert.equal(look.DEFAULT_LOOK.density, 'compact');
+test('the default look is compact Ashfall with Qamille’s indigo', () => {
+  const pick = pickOf(look.DEFAULT_LOOK, 'light');
+  assert.deepEqual(pick.theme, sigrid.themeSpec(preset));
+  assert.equal(preset.density.id, look.DEFAULT_LOOK.density);
+  assert.equal(preset.tone, look.DEFAULT_LOOK.tone);
+  assert.deepEqual(pick.tone, sigrid.presetTone('balanced'));
 });
 
-test('an accent is the colour of Sigrid’s colour theme, and the sidebar stays its light lane', () => {
-  const own = look.lookPick({ ...look.DEFAULT_LOOK, accent: '#2f9e6e' }, 'light', parts);
-  assert.deepEqual(own.theme, { ...sigrid.colorTheme({ ...COMPATTO_PICK, color: '#2f9e6e' }), ...COMPATTO_SHELL });
-  assert.ok(sigrid.luminance(sigrid.themeVariables(own)['--color-sidebar-paper']) > 0.5, 'the sidebar is a light lane');
+test('custom accents preserve Ashfall surfaces and the three tones match Sigrid’s previews', () => {
+  for (const scheme of ['light', 'dark']) {
+    const base = sigrid.themeVariables(pickOf(look.DEFAULT_LOOK, scheme));
+    for (const tone of look.LOOK_TONES) {
+      const own = pickOf({ ...look.DEFAULT_LOOK, accent: '#2f9e6e', tone }, scheme);
+      assert.equal(sigrid.tonePresetOf(own.tone), tone);
+      const colors = sigrid.themeVariables(own);
+      assert.notEqual(colors['--color-primary'], base['--color-primary']);
+      for (const key of ['--color-sidebar-paper', '--color-paper', '--color-raised']) assert.equal(colors[key], base[key]);
+    }
+  }
 });
 
 test('Qamille’s own colours are all there, and each is a colour', () => {
-  const variables = look.lookVariables(look.lookPick(look.DEFAULT_LOOK, 'dark', parts), sigrid);
+  const variables = look.lookVariables(pickOf(look.DEFAULT_LOOK, 'dark'), sigrid);
   for (const name of ['--hover', '--accent-on-selected', '--summary-bg', '--summary-border', '--badge', '--label-bg', '--label-text', '--priority-text', '--priority-mark', '--priority-bg', '--priority-wash', '--danger-border', '--label-1', '--label-5']) {
     assert.match(variables[name] ?? '', /^#[0-9a-f]{6}$/, name);
   }
@@ -62,7 +70,10 @@ test('every look the settings offer keeps its text at 4.5:1, in light and in dar
     for (const tone of look.LOOK_TONES) {
       for (const scheme of ['light', 'dark']) {
         looks += 1;
-        const variables = look.lookVariables(look.lookPick({ accent, tone, density: 'compact' }, scheme, parts), sigrid);
+        const variables = look.lookVariables(pickOf({ accent, tone, density: 'compact' }, scheme), sigrid);
+        for (const edge of ['--color-input', '--color-control-edge']) {
+          assert.ok(sigrid.contrast(variables[edge], variables['--color-raised']) >= 3, [accent, tone, scheme, edge].join(' '));
+        }
         for (const [fg, bg] of TEXT) {
           const ratio = sigrid.contrast(variables[fg], variables[bg]);
           if (ratio < 4.5) problems.push(`${accent ?? 'indigo'} ${tone} ${scheme}: ${fg} on ${bg} is ${ratio.toFixed(2)}:1`);
@@ -75,7 +86,7 @@ test('every look the settings offer keeps its text at 4.5:1, in light and in dar
 
 test('in Qamille’s own look the accent on the selection is the accent itself', () => {
   for (const scheme of ['light', 'dark']) {
-    const variables = look.lookVariables(look.lookPick(look.DEFAULT_LOOK, scheme, parts), sigrid);
+    const variables = look.lookVariables(pickOf(look.DEFAULT_LOOK, scheme), sigrid);
     assert.equal(variables['--accent-on-selected'], variables['--color-accent'], scheme);
   }
 });

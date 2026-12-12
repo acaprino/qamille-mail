@@ -1945,7 +1945,7 @@ function MainWindow() {
           inert={s.closingWindow}
         >
           <AppShell
-            frame="sheet"
+            frame="line"
             desktop={desktop}
             status={
               recording || update ? (
@@ -1977,7 +1977,7 @@ function MainWindow() {
                   {mailView && (
                   <SearchField
                     className="global-search w-48 shrink"
-                    variant="quiet"
+                    variant="inset"
                     ref={searchElement}
                     value={s.searchInput}
                     onValueChange={(value) => {

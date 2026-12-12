@@ -64,7 +64,7 @@ export default function ThreadReplies({ row, index, self, selectedId, tabId, ope
 
   return (
     <Column gap="xs" data-conversation={key}>
-      <ItemList aria-label={tr('Risposte in questa conversazione', 'Replies in this conversation')}>
+      <ItemList currentMark="ink" aria-label={tr('Risposte in questa conversazione', 'Replies in this conversation')}>
         {rows.map((item) => {
           const reply = item.reply;
           const target = answerTarget(reply, all, row.from_addr, index, self, you);

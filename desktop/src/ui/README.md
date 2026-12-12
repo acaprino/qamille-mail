@@ -20,12 +20,11 @@ dirette su nessuna libreria che Sigrid porta (`desktop/tests/only-sigrid.mjs`, A
   solo; premuta di nuovo lo riduce (`onReselect`).
 - `src/ui/motion.tsx` — **provvisorio**: finché ogni posto non usa `ListItem`, `Presence` e `Leaving` di Sigrid, le
   animazioni di Qamille sono disegnate ferme.
-- `src/theme/compatto.ts` — il look di Qamille come parametri di Sigrid (`COMPATTO_PICK`, `COMPATTO_TONE`, `QAMILLE_DENSITY`).
-  `compatto.css` è generato da `npm run theme:css` e `tests/tokens-compatto.mjs` lo tiene uguale all'uscita del motore.
-- `src/theme/look.ts`, `apply-look.ts` — l'aspetto scelto dalla persona (accento, tono, densità): solo parametri
-  di Sigrid (`colorTheme`, i tre toni, le densità), applicati con `applyTheme` e `applyDensity`. I pochi colori che ha solo
-  Qamille (`--hover`, `--summary-bg`, `--priority-*`…) sono miscele dei token del motore (`qamilleColors`), mai esadecimali.
-- `src/ui/LookSettings.tsx` — Impostazioni → Colori e densità, con le scelte a schede di Sigrid (`ChoiceCards`, `Swatches`, `DensityChoice`).
+- `src/theme/compatto.ts` estende il preset Ashfall di Sigrid con indaco, densità compatta e bordi dei campi strong.
+  `npm run theme:css` genera `compatto.css` per il primo fotogramma. `tests/theme-css.mjs` controlla la corrispondenza col motore.
+- `src/theme/look.ts` e `apply-look.ts` conservano le scelte di accento, tono e densità. Entrambe le finestre usano
+  `applyThemePreset`, Inter e le icone Lucide. I colori aggiuntivi di Qamille derivano dai token di Sigrid.
+- `src/ui/LookSettings.tsx` compone Swatches, TonePresetChoice e DensityChoice nelle impostazioni.
 - `src/theme/qamille-tokens.css` — i soli token di Qamille che nessun aspetto cambia (livelli `--z-*`, qualche misura, la carta di una stampa).
   Non ridefinisce nulla di ciò che Sigrid possiede: colori, raggi, scala del testo, densità.
 - `src/theme/base.css`, `tailwind.css`, `forced-colors.css` — la base degli elementi, l'ingresso di Tailwind con il tema di

@@ -178,7 +178,7 @@ function MailRow({
   const descriptionId = `mail-row-${email.id}`;
   // ItemRow owns its opening button. Only the current message is in the list's Tab sequence.
   const describeOpeningButton = useCallback((details: HTMLSpanElement | null) => {
-    const opener = details?.closest<HTMLButtonElement>('[data-slot=item-row-button]');
+    const opener = details?.closest<HTMLButtonElement>('button:is([data-slot=item-row-button], [data-slot=item-row])');
     if (!opener) return;
     opener.tabIndex = tab;
     opener.dataset.mailOpen = '';
@@ -470,7 +470,7 @@ export default function MailList({
   const rows = groups.map((group) => {
     const title = sectionLabel(group.title);
     const list = (
-      <ItemList aria-label={title} animated divided>
+      <ItemList aria-label={title} animated divided currentMark="ink">
         {group.items.map((email) => (
           <MailRow key={rowKey(email)} email={email} checked={checkedItems.includes(email.id)} {...rowProps} />
         ))}

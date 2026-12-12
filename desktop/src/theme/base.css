@@ -165,11 +165,6 @@ input[type='number'] {
     cursor: default;
   }
 }
-input[type='checkbox'] {
-  accent-color: var(--color-primary);
-  width: 17px;
-  height: 17px;
-}
 textarea:where(:not([data-slot])) {
   resize: vertical;
   line-height: 1.65;

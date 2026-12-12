@@ -46,7 +46,7 @@ await page.addInitScript(() => {
 });
 try {
   await page.goto(process.env.QAMILLE_PREVIEW_URL || 'http://127.0.0.1:1420');
-  await page.locator('[data-slot=item-row-button]', { hasText: `${anchor.subject}` }).click();
+  await page.locator('[data-mail-open]', { hasText: `${anchor.subject}` }).click();
   await page.getByRole('button', { name: 'More message actions' }).click();
   await page.getByRole('menuitem', { name: 'Print email', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Email print preview' })).toBeVisible();
@@ -97,9 +97,17 @@ try {
   console.log('PASS EML download with attachment MIME');
 
   await expect(page.getByRole('button', { name: 'Download .mbox' })).toHaveCount(0);
-  const checkboxes = page.locator('.mail-checkbox');
-  await checkboxes.nth(0).check();
-  await checkboxes.nth(1).check();
+  const rows = page.locator('.mail-row');
+  const checkboxes = rows.getByRole('checkbox');
+  const select = page.getByRole('button', { name: 'Select messages', exact: true });
+  await expect(checkboxes).toHaveCount(0);
+  await expect(rows.first().locator('[data-slot=avatar]')).toBeVisible();
+  const reading = await page.locator('.message-title').innerText();
+  await rows.first().locator('[data-mail-open]').click({ modifiers: ['Control'] });
+  await expect(select).toHaveAttribute('aria-pressed', 'true');
+  await expect(checkboxes.first()).toBeChecked();
+  await checkboxes.nth(1).press('Space');
+  await expect(page.locator('.message-title')).toHaveText(reading);
   const mboxDownload = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download .mbox' }).click();
   const mbox = await mboxDownload;
@@ -110,24 +118,28 @@ try {
   await page.getByRole('button', { name: 'Print selected' }).click();
   await expect(page.locator('.print-message')).toHaveCount(2);
   await page.getByRole('button', { name: 'Close print preview' }).click();
-  // The bar's checkbox is the Checkbox primitive: its input is hidden, the drawn box is what takes the click.
-  await page.getByRole('checkbox', { name: 'Select loaded messages' }).check({ force: true });
-  assert.equal(await checkboxes.count(), await page.locator('.mail-checkbox[data-state="checked"]').count());
+  const master = page.getByRole('checkbox', { name: 'Select loaded messages' });
+  await expect(master).toHaveAttribute('aria-checked', 'mixed');
+  await master.press('Space');
+  await expect(master).toBeChecked();
+  assert.equal(await checkboxes.count(), await rows.getByRole('checkbox', { checked: true }).count());
   await page.getByRole('tab', { name: 'Unread', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Download .mbox' })).toHaveCount(0);
-  await checkboxes.first().check();
+  await select.click();
+  await checkboxes.first().press('Space');
   await page.getByRole('searchbox', { name: 'Search mail' }).fill('Dinner');
   await expect(page.getByRole('button', { name: 'Download .mbox' })).toHaveCount(0);
   console.log('PASS MBOX download, batch print, select loaded, selection reset on filter/search');
 
   await page.getByRole('searchbox', { name: 'Search mail' }).fill('');
   await page.getByRole('tab', { name: 'All', exact: true }).click();
-  await expect(checkboxes.first()).toBeVisible();
-  await checkboxes.first().check();
+  await expect(checkboxes).toHaveCount(0);
+  await select.click();
+  await checkboxes.first().press('Space');
   await page.getByRole('button', { name: /^Archive\s*\d*$/ }).click();
   await expect(page.getByRole('button', { name: 'Download .mbox' })).toHaveCount(0);
   await page.getByRole('button', { name: /^Inbox\s*\d*$/ }).click();
-  await page.locator('[data-slot=item-row-button]', { hasText: `${anchor.subject}` }).click();
+  await page.locator('[data-mail-open]', { hasText: `${anchor.subject}` }).click();
   await expect(page.locator('.message-title')).toHaveText(anchor.subject);
   await page.screenshot({ path: '../checks/email-export-inbox.png' });
   assert.deepEqual(errors, []);
@@ -145,7 +157,7 @@ try {
     await route.fulfill({ contentType: 'application/javascript', body: original.replace(answer, '$1, token: 77$2') });
   });
   await desktopLike.goto(process.env.QAMILLE_PREVIEW_URL || 'http://127.0.0.1:1420');
-  await desktopLike.locator('[data-slot=item-row-button]', { hasText: `${anchor.subject}` }).click();
+  await desktopLike.locator('[data-mail-open]', { hasText: `${anchor.subject}` }).click();
   await desktopLike.getByRole('button', { name: 'More message actions' }).click();
   await desktopLike.getByRole('menuitem', { name: 'Download .eml', exact: true }).click();
   const notice = desktopLike.locator('[data-scope="toast"][data-part="root"]');

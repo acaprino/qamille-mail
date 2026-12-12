@@ -11,21 +11,20 @@ dirette su nessuna libreria che Sigrid porta (`desktop/tests/only-sigrid.mjs`, A
   l'app usa da sempre (`Button`, `Field`, `Select`, `Modal`, `SidePanel`, `Menu`, `Popover`, `Tooltip`, `Tabs`, `Switch`,
   `Checkbox`, `DateField`, `RecipientsInput`, `Toaster`, `NavList`, `Count`, `Icon`). Solo qui e in `src/theme` si importa
   `@acaprino/sigrid` (INV-009). I file dell'app importano `ui/<Nome>`.
-- `src/ui/words.ts` — le parole che i componenti di Sigrid dicono da soli, nelle due lingue dell'interfaccia. Ogni lingua è
-  un letterale completo di `Words`: una chiave che Sigrid aggiunge fa fallire `tsc` finché non è scritta in tutte e due.
+- `src/ui/words.ts` — solo le parole del campo dei destinatari (un chip lì è una persona, non un'etichetta). Tutto il
+  resto che i componenti di Sigrid dicono da soli viene da Sigrid, in italiano e in inglese (`WORDS_BY_LANGUAGE`, in
+  `SigridRoot`, con il formato regionale della persona come `locale`): Qamille non traduce nulla del toolkit.
 - `src/ui/icon-names.ts` — i nomi delle icone di Qamille sui significati di Sigrid (`ICON_MAP`). Il disegno è di Sigrid.
 - `src/ui/DraftTabs.tsx` — le schede delle bozze aperte, sotto il compositore: `DocumentTabs` di Sigrid, unita al riquadro
   che le sta sopra (`edge="top"`, `surface="raised"`). La scheda della bozza aperta pende dal compositore come un pezzo
   solo; premuta di nuovo lo riduce (`onReselect`).
 - `src/ui/motion.tsx` — **provvisorio**: finché ogni posto non usa `ListItem`, `Presence` e `Leaving` di Sigrid, le
   animazioni di Qamille sono disegnate ferme.
-- `src/ui/parts.css` — gli aiuti per ciò che sta dentro un dialogo o un pannello.
-- `src/theme/compatto.ts` — il look di Qamille come parametri di Sigrid (`COMPATTO_PICK`, `COMPATTO_TONE`, `QAMILLE_DENSITY`).
-  `compatto.css` è generato da `npm run theme:css` e `tests/tokens-compatto.mjs` lo tiene uguale all'uscita del motore.
-- `src/theme/look.ts`, `apply-look.ts` — l'aspetto scelto dalla persona (accento, tono, densità): solo parametri
-  di Sigrid (`colorTheme`, i tre toni, le densità), applicati con `applyTheme` e `applyDensity`. I pochi colori che ha solo
-  Qamille (`--hover`, `--summary-bg`, `--priority-*`…) sono miscele dei token del motore (`qamilleColors`), mai esadecimali.
-- `src/ui/LookSettings.tsx` — Impostazioni → Colori e densità, con le scelte a schede di Sigrid (`ChoiceCards`, `Swatches`, `DensityChoice`).
+- `src/theme/compatto.ts` estende il preset Ashfall di Sigrid con indaco, densità compatta e bordi dei campi strong.
+  `npm run theme:css` genera `compatto.css` per il primo fotogramma. `tests/theme-css.mjs` controlla la corrispondenza col motore.
+- `src/theme/look.ts` e `apply-look.ts` conservano le scelte di accento, tono e densità. Entrambe le finestre usano
+  `applyThemePreset`, Inter e le icone Lucide. I colori aggiuntivi di Qamille derivano dai token di Sigrid.
+- `src/ui/LookSettings.tsx` compone Swatches, TonePresetChoice e DensityChoice nelle impostazioni.
 - `src/theme/qamille-tokens.css` — i soli token di Qamille che nessun aspetto cambia (livelli `--z-*`, qualche misura, la carta di una stampa).
   Non ridefinisce nulla di ciò che Sigrid possiede: colori, raggi, scala del testo, densità.
 - `src/theme/base.css`, `tailwind.css`, `forced-colors.css` — la base degli elementi, l'ingresso di Tailwind con il tema di
@@ -40,3 +39,5 @@ dirette su nessuna libreria che Sigrid porta (`desktop/tests/only-sigrid.mjs`, A
 - I colori, i livelli, i raggi e le dimensioni del testo vengono dai token di Sigrid o da `qamille-tokens.css`, mai da
   letterali (`tests/style-tokens.mjs`).
 - Il codice dell'app riconosce un controllo dal ruolo o da `data-slot`, mai dalle parti o dagli stati di una libreria.
+- `npm run check:sigrid` esegue `own-class` in Verify e durante la build. Il controllo segnala il debito esistente
+  elencato in `sigrid-legacy-style.json` e rifiuta nuove dichiarazioni di classi o nuovi fogli di stile.

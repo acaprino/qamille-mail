@@ -28,6 +28,7 @@ export type SidebarProps = {
   navigate: (v: Folder) => void;
   selectAccount: (id: number | null) => void;
   compose: () => void;
+  singleKeyShortcuts?: boolean;
   collapsed: boolean;
   onCollapsedChange: (collapsed: boolean) => void;
   open: boolean;
@@ -62,6 +63,7 @@ export default function Sidebar({
   navigate,
   selectAccount,
   compose,
+  singleKeyShortcuts = true,
   collapsed,
   onCollapsedChange,
   open,
@@ -135,7 +137,7 @@ export default function Sidebar({
       }
     >
       <SidebarGroup>
-        <NavItem className="compose-main" icon={icon('edit')} end={<Kbd>N</Kbd>} aria-keyshortcuts="N" onClick={compose}>
+        <NavItem data-compose-main="" icon={icon('edit')} end={singleKeyShortcuts ? <Kbd>N</Kbd> : undefined} aria-keyshortcuts={singleKeyShortcuts ? 'N' : undefined} onClick={compose}>
           {tr('Nuovo messaggio', 'New message')}
         </NavItem>
       </SidebarGroup>
@@ -193,7 +195,7 @@ export default function Sidebar({
         <SidebarGroup>
           {/* A count on the history means an error or a failed action the user has not seen yet. */}
           <NavItem
-            className="activity-toggle"
+            data-activity="toggle"
             active={!historyInSidebar && view === 'Activity'}
             icon={icon('history')}
             onClick={openHistory}

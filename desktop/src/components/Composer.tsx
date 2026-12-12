@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react';
 import Button from '../ui/Button';
-import Tooltip from '../ui/Tooltip';
 import Icon from '../ui/Icon';
 import { Disclosure, FieldGroup, FieldRow } from '../ui/Field';
+import { ItemList, ItemRow } from '../ui/ItemList';
 import { Heading } from '../ui/Layout';
+import SaveStatus from '../ui/SaveStatus';
 import Note from '../ui/Note';
 import Select from '../ui/Select';
 import { call, errorText } from '../lib/api';
@@ -20,12 +21,13 @@ import { imeComposing } from '../lib/ime';
 import { Input } from '../ui/Input';
 
 // The status value is a stable key: the dock compares it, so only its label is translated.
-export function saveStatusLabel(status: string): string {
-  if (status === 'Saved to drafts') return tr('Salvato nelle bozze', status);
-  if (status === 'Unsaved changes') return tr('Modifiche non salvate', status);
-  if (status === 'Saving…') return tr('Salvataggio…', status);
-  if (status === 'Could not save') return tr('Salvataggio non riuscito', status);
-  return status;
+export function saveStatusLabel(status: ComposerState['status']): string {
+  switch (status) {
+    case 'saved': return tr('Salvato nelle bozze', 'Saved to drafts');
+    case 'unsaved': return tr('Modifiche non salvate', 'Unsaved changes');
+    case 'saving': return tr('Salvataggio…', 'Saving…');
+    case 'failed': return tr('Salvataggio non riuscito', 'Could not save');
+  }
 }
 
 export type ComposerProps = {
@@ -76,7 +78,7 @@ export default function Composer(props: ComposerProps) {
     bcc: !!initial.bcc,
     revision: 0,
     savedRevision: 0,
-    status: 'Saved to drafts',
+    status: 'saved' as ComposerState['status'],
     sending: false,
     closing: false,
     attaching: false,
@@ -207,7 +209,7 @@ export default function Composer(props: ComposerProps) {
   }
   function dirty() {
     s.revision++;
-    s.status = 'Unsaved changes';
+    s.status = 'unsaved';
     clearTimeout(m.timer);
     m.timer = setTimeout(() => void persist(), 1200);
   }
@@ -223,7 +225,7 @@ export default function Composer(props: ComposerProps) {
     const captured = s.revision;
     const capturedImports = [...m.importLeaseIds];
     s.saving = true;
-    s.status = 'Saving…';
+    s.status = 'saving';
     m.pending = (async () => {
       try {
         const saved = await call<Draft>('save_draft', {
@@ -234,11 +236,11 @@ export default function Composer(props: ComposerProps) {
         s.draft.updated = saved.updated;
         s.savedRevision = captured;
         s.saveProblem = '';
-        s.status = s.revision === captured ? 'Saved to drafts' : 'Unsaved changes';
+        s.status = s.revision === captured ? 'saved' : 'unsaved';
         p.current.changed();
         return true;
       } catch (e) {
-        s.status = 'Could not save';
+        s.status = 'failed';
         s.saveProblem = errorText(e);
         p.current.notify(errorText(e), true);
         return false;
@@ -429,9 +431,7 @@ export default function Composer(props: ComposerProps) {
           {/* The composer is named as its tab is: the subject, once there is one. */}
           <Heading level={2} size="small">{draft.subject.trim() || (draft.reply_to ? tr('Rispondi', 'Reply') : tr('Nuovo messaggio', 'New message'))}</Heading>
         </div>
-        <span className="save-status" role="status">
-          {saveStatusLabel(s.status)}
-        </span>
+        <SaveStatus state={s.status} label={saveStatusLabel(s.status)} />
         <Button
           variant="icon"
           aria-label={tr('Riduci la bozza', 'Minimize draft')}
@@ -581,26 +581,30 @@ export default function Composer(props: ComposerProps) {
           </p>
         )}
         {draft.attachments.length > 0 && (
-          <div className="compose-attachments">
+          <ItemList data-compose-attachments="" aria-label={tr('Allegati', 'Attachments')}>
             {draft.attachments.map((path) => (
-              <span key={path}>
-                <Icon name="clip" size={14} />
-                {fileName(path)}
-                <Tooltip text={`${tr('Rimuovi', 'Remove')} ${fileName(path)}`}>
-                  <button
+              <ItemRow
+                key={path}
+                plain
+                title={fileName(path)}
+                leading={<Icon name="clip" size={14} />}
+                actions={
+                  <Button
+                    variant="icon"
                     aria-label={`${tr('Rimuovi', 'Remove')} ${fileName(path)}`}
+                    tip={`${tr('Rimuovi', 'Remove')} ${fileName(path)}`}
                     disabled={locked}
                     onClick={() => {
                       s.draft.attachments = s.draft.attachments.filter((item) => item !== path);
                       dirty();
                     }}
                   >
-                    ×
-                  </button>
-                </Tooltip>
-              </span>
+                    <Icon name="close" size={14} />
+                  </Button>
+                }
+              />
             ))}
-          </div>
+          </ItemList>
         )}
       </div>
       <footer>

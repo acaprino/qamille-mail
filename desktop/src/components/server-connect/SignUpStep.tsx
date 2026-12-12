@@ -3,7 +3,9 @@
 // the email is free or already has an account; «Send the code again» after 60 s.
 import { useEffect, useState, type ReactNode } from 'react';
 import Button from '../../ui/Button';
-import Field from '../../ui/Field';
+import { FormField } from '../../ui/Field';
+import { Cluster, Column, Heading, Text } from '../../ui/Layout';
+import Note from '../../ui/Note';
 import DeviceName from './DeviceName';
 import { call, errorText } from '../../lib/api';
 import { tr } from '../../lib/i18n';
@@ -66,24 +68,23 @@ export default function SignUpStep({ url, defaultDeviceName, legal, titled = fal
     });
 
   return (
-    <section className="server-signup" aria-label={tr('Crea account', 'Create account')}>
-      {!titled && <h3>{tr('Crea account', 'Create account')}</h3>}
+    <Column as="section" gap="md" aria-label={tr('Crea account', 'Create account')}>
+      {!titled && <Heading level={3} size="small">{tr('Crea account', 'Create account')}</Heading>}
       {google && !sent && needsTermsBox(legal) && <TermsBox legal={legal!} checked={terms} onChange={setTerms} onError={setError} />}
       {!sent && google}
-      <Field>
-        {tr('Email', 'Email')}
+      <FormField label={tr('Email', 'Email')}>
         <Input type="email" value={email} autoComplete="email" disabled={sent} onChange={(e) => setEmail(e.currentTarget.value)} />
-      </Field>
+      </FormField>
       {!google && needsTermsBox(legal) && <TermsBox legal={legal!} checked={terms} onChange={setTerms} onError={setError} />}
       {!sent ? (
-        <div className="button-row step-actions">
+        <Cluster>
           <Button variant="primary" disabled={busy || !email.includes('@') || termsBlock(legal, terms)} onClick={() => void send()}>
             {tr('Mandami il codice', 'Send me the code')}
           </Button>
           <Button variant="text" onClick={onBack}>
             {tr('Indietro', 'Back')}
           </Button>
-        </div>
+        </Cluster>
       ) : (
         <form
           onSubmit={(e) => {
@@ -97,44 +98,38 @@ export default function SignUpStep({ url, defaultDeviceName, legal, titled = fal
             });
           }}
         >
-          <p role="status" className="field-help">
-            {tr('Ti ho scritto un codice: controlla la posta.', 'I sent you a code: check your mail.')}
-          </p>
-          <Field>
-            {tr('Codice', 'Code')}
-            <Input value={code} autoComplete="one-time-code" onChange={(e) => setCode(e.currentTarget.value)} />
-          </Field>
-          <Field>
-            {tr('Password', 'Password')}
-            <Input type="password" value={password} autoComplete="new-password" onChange={(e) => setPassword(e.currentTarget.value)} />
-          </Field>
-          <Field>
-            {tr('Ripeti la password', 'Repeat the password')}
-            <Input type="password" value={repeat} autoComplete="new-password" onChange={(e) => setRepeat(e.currentTarget.value)} />
-          </Field>
-          <Field>
-            {tr('Username (facoltativo)', 'Username (optional)')}
-            <Input value={username} autoComplete="username" onChange={(e) => setUsername(e.currentTarget.value)} />
-          </Field>
-          <DeviceName value={deviceName} onChange={setDeviceName} />
-          <div className="button-row step-actions">
-            <Button variant="primary" type="submit" disabled={busy || !code.trim() || password.length < 10 || termsBlock(legal, terms)}>
-              {tr('Crea account ed entra', 'Create account and sign in')}
-            </Button>
-            <Button variant="secondary" type="button" disabled={busy || wait > 0} onClick={() => void send()}>
-              {wait > 0 ? tr(`Invia di nuovo il codice (${wait} s)`, `Send the code again (${wait} s)`) : tr('Invia di nuovo il codice', 'Send the code again')}
-            </Button>
-            <Button variant="text" type="button" onClick={onBack}>
-              {tr('Indietro', 'Back')}
-            </Button>
-          </div>
+          <Column gap="md">
+            <Text as="p" variant="muted" role="status">
+              {tr('Ti ho scritto un codice: controlla la posta.', 'I sent you a code: check your mail.')}
+            </Text>
+            <FormField label={tr('Codice', 'Code')}>
+              <Input value={code} autoComplete="one-time-code" onChange={(e) => setCode(e.currentTarget.value)} />
+            </FormField>
+            <FormField label={tr('Password', 'Password')}>
+              <Input type="password" value={password} autoComplete="new-password" onChange={(e) => setPassword(e.currentTarget.value)} />
+            </FormField>
+            <FormField label={tr('Ripeti la password', 'Repeat the password')}>
+              <Input type="password" value={repeat} autoComplete="new-password" onChange={(e) => setRepeat(e.currentTarget.value)} />
+            </FormField>
+            <FormField label={tr('Username (facoltativo)', 'Username (optional)')}>
+              <Input value={username} autoComplete="username" onChange={(e) => setUsername(e.currentTarget.value)} />
+            </FormField>
+            <DeviceName value={deviceName} onChange={setDeviceName} />
+            <Cluster>
+              <Button variant="primary" type="submit" disabled={busy || !code.trim() || password.length < 10 || termsBlock(legal, terms)}>
+                {tr('Crea account ed entra', 'Create account and sign in')}
+              </Button>
+              <Button variant="secondary" type="button" disabled={busy || wait > 0} onClick={() => void send()}>
+                {wait > 0 ? tr(`Invia di nuovo il codice (${wait} s)`, `Send the code again (${wait} s)`) : tr('Invia di nuovo il codice', 'Send the code again')}
+              </Button>
+              <Button variant="text" type="button" onClick={onBack}>
+                {tr('Indietro', 'Back')}
+              </Button>
+            </Cluster>
+          </Column>
         </form>
       )}
-      {error && (
-        <p role="alert" className="index-notice">
-          {error}
-        </p>
-      )}
-    </section>
+      {error && <Note tone="error" title={error} />}
+    </Column>
   );
 }

@@ -9,7 +9,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Request, State};
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
@@ -20,7 +20,7 @@ use crate::ext::Resource;
 use crate::llm::{BUSY_RETRY_S, LlmSlot, ROUTE_EXTRA_SECS};
 
 /// L'intestazione con cui l'app dichiara a quale provider ha dato il consenso:
-/// `<external>;<label>`.
+/// `<external>;<label>[;<consent_id>]`.
 pub const CONSENT_HEADER: &str = "x-qamille-llm-consent";
 
 /// Chi è, per i contatori, il chiamante senza utente (la credenziale fissa delle prove).
@@ -79,14 +79,23 @@ async fn require_llm(State(state): State<ComputeState>, mut request: Request, ne
 }
 
 async fn chat_completions(
+    State(state): State<ComputeState>,
     caller: Option<axum::Extension<Caller>>,
     slot: Option<axum::Extension<Arc<LlmSlot>>>,
+    headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ComputeError> {
     let (Some(axum::Extension(caller)), Some(axum::Extension(slot))) = (caller, slot) else {
         return Err(ComputeError::NotFound);
     };
-    // The gateway the request entered with, even if `/admin` changed it since.
+    super::recheck_caller(&state, &caller, Resource::Llm).await?;
+    let active = state.llm.get().ok_or(ComputeError::NotFound)?;
+    if !active.consent_matches(headers.get(CONSENT_HEADER).map(|value| value.as_bytes())) {
+        return Err(ComputeError::LlmConsentRequired);
+    }
+    active.within_daily_cap(user_of(&caller)).await?;
+    // Keep the gateway that owns the permit. A change to its destination or
+    // disclosure invalidates the consent before any forwarding can start.
     let gateway = Arc::clone(slot.gateway());
     let answer = gateway.complete(user_of(&caller), slot, body.to_vec()).await?;
     Ok((StatusCode::OK, [(header::CONTENT_TYPE, "application/json")], answer).into_response())

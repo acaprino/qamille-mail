@@ -1,59 +1,101 @@
-// Copies the compiled artcraft-web engines into the desktop sources, after checking every file
-// against the build's provenance.json. Output is generated and ignored by git.
-// Qamille always takes the latest release of artcraft-web's main branch, with no pin of its own:
-//   the latest GitHub release of acaprino/artcraft-web, used only when its tag is on main (public, plain HTTPS),
-//   cached in desktop/.cache/artcraft-web;
-//   ARTCRAFT_WEB_DIR, when set, takes its place: a checkout's dist/ (to try engines that are not released yet);
-//   without the network the copy already in src/vendor/artcraft stays.
+// Keep the verified engine code, licences and provenance in a single generated tree.
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { ARTCRAFT_ENGINES, latestArtcraftRelease } from './artcraft-github.mjs';
+import { isPlainFileName } from './github-release.mjs';
+import { replaceGeneratedDirectory, restoreGeneratedDirectory } from './generated-directory.mjs';
 
-const desktop = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const explicit = process.env.ARTCRAFT_WEB_DIR;
-const release = explicit ? null : await latestArtcraftRelease(join(desktop, '.cache', 'artcraft-web'));
-const source = explicit ? resolve(explicit) : null;
-const distOf = (engine) => (release ? join(release.dir, engine) : source ? join(source, 'dist', engine) : null);
-const engines = process.argv.slice(2).length ? process.argv.slice(2) : ARTCRAFT_ENGINES;
-const CODE = (name, engine) => name === `${engine}.js` || name === `${engine}.d.ts` || name === `${engine}_bg.wasm`;
+const provenanceName = 'provenance.json';
 const sha256 = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
 
-for (const engine of engines) {
-  const dist = distOf(engine);
-  const code = join(desktop, 'src', 'vendor', 'artcraft', engine);
-  const licenses = join(desktop, 'public', 'artcraft-licenses', engine);
-  if (!dist || !existsSync(join(dist, 'provenance.json'))) {
-    if (existsSync(join(code, `${engine}_bg.wasm`))) {
-      console.log(`${engine}: no release of artcraft-web's main reachable, keeping the existing copy`);
-      continue;
-    }
-    throw new Error(`${engine}: ${dist} missing. Check the network (the latest release of acaprino/artcraft-web's main), or build it in artcraft-web (npm run build ${engine}) and set ARTCRAFT_WEB_DIR.`);
-  }
-  const provenance = JSON.parse(readFileSync(join(dist, 'provenance.json'), 'utf8'));
-  // From a checkout, artcraft-web's pins/ are its own build inputs: a bumped pin that has not been built
-  // yet is reported, it does not stop the app.
-  const pinFile = source && join(source, 'pins', `${engine}.json`);
-  if (pinFile && existsSync(pinFile)) {
-    const pin = JSON.parse(readFileSync(pinFile, 'utf8'));
-    if (pin.commit !== provenance.commit) {
-      console.log(`${engine}: artcraft-web pins ${pin.tag} but its latest build is ${provenance.tag}: using ${provenance.tag} (npm run build ${engine} in artcraft-web for ${pin.tag})`);
+export function isEngineCode(name, engine) {
+  return [`${engine}.js`, `${engine}.d.ts`, `${engine}_bg.wasm`, `${engine}_bg.wasm.d.ts`].includes(name);
+}
+
+// For the one-time migration of older offline installs, code and notices come from two directories.
+function verifiedFiles(engine, directories) {
+  const files = new Map();
+  for (const dir of new Set(directories)) {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isFile() || !isPlainFileName(entry.name) || files.has(entry.name)) {
+        throw new Error(`${engine}: invalid or duplicate file ${entry.name}`);
+      }
+      files.set(entry.name, join(dir, entry.name));
     }
   }
-  const names = readdirSync(dist).filter((name) => name !== 'provenance.json');
-  for (const name of names) {
-    if (provenance.files?.[name] !== sha256(join(dist, name))) {
-      throw new Error(`${engine}: ${name} does not match provenance.json. Rebuild the engine.`);
+  const manifest = files.get(provenanceName);
+  if (!manifest) throw new Error(`${engine}: missing ${provenanceName}`);
+  const provenance = JSON.parse(readFileSync(manifest, 'utf8'));
+  if (provenance.schemaVersion !== 1 || provenance.engine !== engine || typeof provenance.tag !== 'string'
+    || !/^[a-f0-9]{40}$/.test(provenance.commit) || !provenance.files || typeof provenance.files !== 'object') {
+    throw new Error(`${engine}: invalid ${provenanceName}`);
+  }
+  const hashes = provenance.files;
+  for (const name of [`${engine}.js`, `${engine}.d.ts`, `${engine}_bg.wasm`]) {
+    if (!Object.hasOwn(hashes, name)) throw new Error(`${engine}: ${name} is missing from provenance`);
+  }
+  for (const name of Object.keys(hashes)) {
+    if (name === provenanceName || !isPlainFileName(name) || !files.has(name)) {
+      throw new Error(`${engine}: invalid or missing file named by provenance: ${name}`);
     }
   }
-  for (const name of ['provenance.json', ...names]) if (!existsSync(join(dist, name))) throw new Error(`${engine}: ${name} missing`);
-  rmSync(code, { recursive: true, force: true });
-  rmSync(licenses, { recursive: true, force: true });
-  mkdirSync(code, { recursive: true });
-  mkdirSync(licenses, { recursive: true });
-  for (const name of names.filter((n) => CODE(n, engine) || n.endsWith('_bg.wasm.d.ts'))) cpSync(join(dist, name), join(code, name));
-  for (const name of names.filter((n) => !CODE(n, engine) && !n.endsWith('_bg.wasm.d.ts'))) cpSync(join(dist, name), join(licenses, name));
-  cpSync(join(dist, 'provenance.json'), join(licenses, 'provenance.json'));
-  console.log(`${engine}: ${provenance.tag} (${provenance.commit.slice(0, 7)}) synced`);
+  for (const [name, path] of files) {
+    if (name !== provenanceName && (!Object.hasOwn(hashes, name) || sha256(path) !== hashes[name])) {
+      throw new Error(`${engine}: ${name} does not match ${provenanceName}`);
+    }
+  }
+  return { files, provenance };
+}
+
+export function syncArtcraft({ desktop, release, source, engines = ARTCRAFT_ENGINES, log = console.log }) {
+  if (engines.some((engine) => !ARTCRAFT_ENGINES.includes(engine))) throw new Error('artcraft-web: unknown engine');
+  const target = join(desktop, 'src', 'vendor', 'artcraft');
+  const legacy = join(desktop, 'public', 'artcraft-licenses');
+  const sourceRoot = source ? join(source, 'dist') : release?.dir;
+  if (restoreGeneratedDirectory(target)) log('artcraft-web: restored the previous engine set after an interrupted sync');
+  const selected = ARTCRAFT_ENGINES.map((engine) => {
+    const replacing = Boolean(sourceRoot && engines.includes(engine));
+    const dir = join(replacing ? sourceRoot : target, engine);
+    const migrating = !replacing && !existsSync(join(dir, provenanceName));
+    const { files, provenance } = verifiedFiles(engine, migrating ? [dir, join(legacy, engine)] : [dir]);
+    const pinFile = replacing && source && join(source, 'pins', `${engine}.json`);
+    if (pinFile && existsSync(pinFile)) {
+      const pin = JSON.parse(readFileSync(pinFile, 'utf8'));
+      if (pin.commit !== provenance.commit) log(`${engine}: artcraft-web pins ${pin.tag} but its latest build is ${provenance.tag}`);
+    }
+    return { engine, files, provenance, replacing, migrating };
+  });
+  if (selected.some(({ replacing, migrating }) => replacing || migrating)) {
+    replaceGeneratedDirectory(target, (part) => {
+      for (const { engine, files } of selected) {
+        const into = join(part, engine);
+        mkdirSync(into, { recursive: true });
+        for (const [name, path] of files) copyFileSync(path, join(into, name));
+        verifiedFiles(engine, [into]);
+      }
+    });
+  }
+  // Vite emits notices from the same verified tree as the code. Remove the older public copy now
+  // that the replacement can be read, so it cannot contribute stale third-party notices to dist.
+  rmSync(legacy, { recursive: true, force: true });
+  for (const { engine, provenance, replacing } of selected) {
+    log(replacing ? `${engine}: ${provenance.tag} (${provenance.commit.slice(0, 7)}) synced`
+      : `${engine}: keeping the verified ${provenance.tag} copy`);
+  }
+}
+
+async function main() {
+  const desktop = resolve(import.meta.dirname, '..');
+  const source = process.env.ARTCRAFT_WEB_DIR ? resolve(process.env.ARTCRAFT_WEB_DIR) : null;
+  const release = source ? null : await latestArtcraftRelease(join(desktop, '.cache', 'artcraft-web'));
+  syncArtcraft({ desktop, release, source, engines: process.argv.length > 2 ? process.argv.slice(2) : ARTCRAFT_ENGINES });
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((error) => {
+    console.error(`artcraft-web: ${error.message}`);
+    process.exitCode = 1;
+  });
 }

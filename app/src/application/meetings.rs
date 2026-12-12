@@ -11,10 +11,19 @@ use std::{
 };
 
 type Controls = Arc<Mutex<HashMap<(u64, String), Arc<AtomicBool>>>>;
+/// `MeetingDetail::audio_kept` when the transcript is good and the audio stays because Settings asks to keep it.
+pub const KEPT_BY_CHOICE: &str = "kept_by_choice";
+const MAX_PLAYBACK_MS: u64 = (u32::MAX as u64 - 36) / PLAYBACK_BYTES_PER_MS;
+const PLAYBACK_BYTES_PER_MS: u64 = 32;
+const WAV_HEADER_BYTES: u64 = 44;
+pub const PLAYBACK_RANGE_BYTES: u64 = 256 * 1024;
 #[path = "meetings/job_control.rs"]
 mod job_control;
 #[path = "meetings/job_recovery.rs"]
 mod job_recovery;
+#[path = "meetings/playback.rs"]
+mod playback;
+pub use playback::MeetingPlayback;
 
 #[derive(Clone)]
 pub struct MeetingService {
@@ -928,6 +937,20 @@ impl MeetingService {
                 }
                 Ok(0)
             }
+            // The person keeps the audio (Settings → Meetings), to listen to it beside the transcript: it stays
+            // until they delete it (the meeting's «Delete audio», or the cleanup in Settings).
+            AudioVerdict::Remove if self.context.read_shared()?.settings.meeting_keep_audio => {
+                if detail.audio_kept.as_deref() != Some(KEPT_BY_CHOICE) {
+                    self.repository.update(id, &mut |d| {
+                        // Decide again on what is stored now, not on what was read.
+                        if audio_verdict(d) == AudioVerdict::Remove {
+                            d.audio_kept = Some(KEPT_BY_CHOICE.into());
+                        }
+                        Ok(())
+                    })?;
+                }
+                Ok(0)
+            }
             AudioVerdict::Remove => {
                 let _lease = if lease_held {
                     None
@@ -1037,6 +1060,26 @@ impl MeetingService {
             start_ms,
             duration_ms,
         )
+    }
+    /// Describes a seekable WAV. The mixer is called only for the byte ranges the player requests.
+    pub fn prepare_audio(&self, id: u64) -> AppResult<MeetingPlayback> {
+        let d = self.read(id)?;
+        if d.audio_removed || d.capture.chunks.is_empty() {
+            return Err(AppError::new(
+                "audio_unavailable",
+                "L'audio di questa riunione non c'è più.",
+            ));
+        }
+        let end_ms = d.capture.chunks.iter().map(|c| c.end_ms).max().unwrap_or(0);
+        if end_ms == 0 || end_ms > MAX_PLAYBACK_MS {
+            return Err(AppError::validation(
+                "La registrazione è troppo lunga per il formato del player.",
+            ));
+        }
+        if d.capture.requires_receipts {
+            self.note_unverified_audio(id, &d.capture, &d.capture.chunks)?;
+        }
+        MeetingPlayback::new(self.audio.clone(), self.repository.folder(id), d.capture.chunks, end_ms)
     }
     fn note_unverified_audio(
         &self,
@@ -1328,6 +1371,11 @@ impl MeetingService {
         Ok(())
     }
     pub fn import(&self, source: PathBuf) -> AppResult<MeetingDetail> {
+        self.import_guarded(source, None)
+    }
+
+    // Keep an adapter-owned lease alive until the detached import finishes.
+    pub(crate) fn import_guarded(&self, source: PathBuf, lease: Option<Box<dyn Send>>) -> AppResult<MeetingDetail> {
         let title = source
             .file_stem()
             .and_then(|s| s.to_str())
@@ -1349,7 +1397,7 @@ impl MeetingService {
         let mut detail = MeetingDetail::legacy(meeting);
         detail.capture.meeting_id = Some(id);
         self.repository.create(&detail)?;
-        self.start_job(id, "import", None, None, Some(source), self.source_profile.clone())
+        self.start_job(id, "import", None, None, Some((source, lease)), self.source_profile.clone())
     }
     fn start_job(
         &self,
@@ -1357,7 +1405,7 @@ impl MeetingService {
         kind: &str,
         options: Option<TranscribeOptions>,
         language: Option<String>,
-        source: Option<PathBuf>,
+        source: Option<(PathBuf, Option<Box<dyn Send>>)>,
         source_profile: Option<String>,
     ) -> AppResult<MeetingDetail> {
         let _gate = self
@@ -1499,7 +1547,7 @@ impl MeetingService {
                             return this
                                 .processor
                                 .import_audio(
-                                    source.as_deref().ok_or_else(|| {
+                                    source.as_ref().map(|(path, _lease)| path.as_path()).ok_or_else(|| {
                                         AppError::validation("File non disponibile")
                                     })?,
                                     &folder,

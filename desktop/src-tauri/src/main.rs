@@ -16,6 +16,8 @@ mod background_rules;
 mod placement;
 
 // phase 3, Task 3: modules
+#[cfg(any(windows, test))]
+mod mail_otp;
 mod notifications;
 mod notify_rules;
 mod taskbar;
@@ -24,6 +26,7 @@ mod taskbar_rules;
 // phase 3, Task 4: modules
 mod launch_args;
 mod mail_handler;
+mod meeting_media;
 
 // phase 3, Task 5: modules
 mod saved_files;
@@ -109,7 +112,7 @@ fn main() {
         window_config.background_color = Some(native_feel::DARK_GROUND);
     }
     context.config_mut().app.windows[0].create = false;
-    let mut builder = tauri::Builder::default()
+    let mut builder = meeting_media::register(tauri::Builder::default())
         // Started again while it runs (also hidden in the tray or minimized): the window comes back.
         .plugin(tauri_plugin_single_instance::init(background::second_instance));
     // Updates: only in an installed Professional built with the updater's key and address (updates.rs).
@@ -163,7 +166,7 @@ fn main() {
             meeting_pause, meeting_resume, meeting_stop, meeting_recover, meeting_save_notes,
             meeting_update, meeting_delete, meeting_import, meeting_transcribe,
             meeting_summarize, meeting_cancel_job, meeting_retry_job,
-            meeting_toggle_action, meeting_search, meeting_audio_range,
+            meeting_toggle_action, meeting_search, meeting_audio_range, meeting_audio, meeting_audio_release,
             meeting_models,
             meeting_confirm_close, meeting_cancel_all_jobs,
             meeting_readiness, meeting_transcribe_default, meeting_summarize_default, meeting_discard_audio,
@@ -440,6 +443,7 @@ fn setup_app(
     // user write (ADR-0007 decision 2). Errors surface like every other
     // background thread's, via `background-notice`.
     let maintenance = state.maintenance.clone();
+    let maintenance_repository = state.repository();
     let maintenance_handle = handle.clone();
     std::thread::Builder::new()
         .name("qamille-maintenance".into())
@@ -447,6 +451,9 @@ fn setup_app(
             maintenance.wait_until_due();
             if let Err(error) = maintenance.run_once() {
                 let _ = maintenance_handle.emit_to("main", "background-notice", error.message);
+            }
+            if let Err(error) = qamille::mcp::server::prune_managed_files(maintenance_repository.as_ref()) {
+                native_feel::report(&format!("MCP file cleanup: {}", error.code));
             }
         })?;
     let indexer = state.indexer.clone();

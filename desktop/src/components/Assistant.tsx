@@ -1,14 +1,13 @@
-import { useRef, useState } from 'react';
+import { createContext, useContext, useRef, useState } from 'react';
 import Button from '../ui/Button';
 import Chat, { type ChatMessage } from '../ui/Chat';
+import { Dock, type DockApi, type DockPanelProps, type DockTabParams } from '../ui/Dock';
 import Empty from '../ui/Empty';
 import Icon from '../ui/Icon';
-import { Column, Heading, Page } from '../ui/Layout';
+import { Cell, Column, Heading, Page } from '../ui/Layout';
 import Menu, { type MenuItem } from '../ui/Menu';
-import { Workspace, activateWorkspaceTab, addWorkspaceTab, closeWorkspaceTab, emptyWorkspace, findWorkspaceTab, type WorkspaceNode } from '../ui/Workspace';
 import { call, errorText } from '../lib/api';
 import { backendText, tr } from '../lib/i18n';
-import { tick } from '../lib/tick';
 import type { Answer, SearchHit } from '../lib/types';
 import type { MeetingHit } from '../lib/meetings';
 import { clockTime } from '../lib/meetings';
@@ -19,9 +18,6 @@ export type AssistantProps = {
   notify: (message: string, error?: boolean) => void;
   openMeeting?: (source: MeetingHit) => void;
 };
-
-const chat = { id: 'chat', title: 'Chat', kind: 'chat', icon: 'ai', closable: false } as const;
-type AssistantTab = typeof chat | AssistantResultTab;
 
 function mailTab(emailId: number, subject?: string): AssistantResultTab {
   return {
@@ -34,60 +30,85 @@ function attachmentTab(emailId: number, file: { id: number; name: string }): Ass
   return { kind: 'attachment', id: `attachment-${emailId}-${file.id}`, attachmentId: file.id, emailId, title: file.name, icon: 'attach' };
 }
 
-export default function Assistant({ dark, notify, openMeeting }: AssistantProps) {
-  const [tree, setTree] = useState<WorkspaceNode<AssistantTab>>(
-    () => addWorkspaceTab(emptyWorkspace<AssistantTab>(), 'main', chat),
-  );
-  const root = useRef<HTMLDivElement>(null);
-  const focusRequested = useRef<string | null>(null);
+/** What the panels of the dock share with the page: its look, its notices and the way to open a result. */
+type AssistantPanels = Pick<AssistantProps, 'dark' | 'notify' | 'openMeeting'> & {
+  open: (tab: AssistantResultTab) => void;
+  conversation: ReturnType<typeof useAssistantConversation>;
+};
+const Panels = createContext<AssistantPanels | null>(null);
+function usePanels(): AssistantPanels {
+  const panels = useContext(Panels);
+  if (!panels) throw new Error('An assistant panel outside its dock');
+  return panels;
+}
 
-  function openTab(tab: AssistantResultTab, groupId: string) {
-    setTree((current) => findWorkspaceTab(current, tab.id)
-      ? activateWorkspaceTab(current, tab.id)
-      : addWorkspaceTab(current, groupId, tab));
-    focusRequested.current = tab.id;
-    void tick().then(() => {
-      if (focusRequested.current !== tab.id) return;
-      focusRequested.current = null;
-      root.current?.querySelector<HTMLButtonElement>(`[role=tab][data-tab-id="${tab.id}"]`)?.focus();
-    });
+/** The conversation: the one panel that cannot be closed. */
+function ChatPanel(_: DockPanelProps<DockTabParams>) {
+  const { open, openMeeting } = usePanels();
+  return (
+    <AssistantChat
+      openMeeting={openMeeting}
+      openSource={(source) => open(source.attachment ? attachmentTab(source.email_id, source.attachment) : mailTab(source.email_id, source.subject))}
+    />
+  );
+}
+
+/** A message or an attachment an answer pointed at, in a tab of its own. */
+function ResultPanel({ params, api }: DockPanelProps<AssistantResultTab & DockTabParams>) {
+  const { dark, notify, open } = usePanels();
+  return (
+    <AssistantResult
+      tab={params}
+      dark={dark}
+      notify={notify}
+      openMail={(email) => open(mailTab(email.id, email.subject))}
+      openAttachment={(emailId, file) => open(attachmentTab(emailId, file))}
+      close={() => api.close()}
+    />
+  );
+}
+
+const PANELS = { chat: ChatPanel, result: ResultPanel };
+
+/** The dock as it starts: the conversation alone. */
+function startLayout(dock: DockApi) {
+  dock.addPanel({ id: 'chat', title: 'Chat', component: 'chat', params: { icon: 'ai', closable: false } });
+}
+
+export default function Assistant({ dark, notify, openMeeting }: AssistantProps) {
+  const dock = useRef<DockApi | null>(null);
+  const conversation = useAssistantConversation();
+  // A result already open comes to the front; a new one opens as a tab of the group in use.
+  function open(tab: AssistantResultTab) {
+    const ready = dock.current;
+    if (!ready) return;
+    const panel = ready.getPanel(tab.id);
+    if (panel) panel.api.setActive();
+    else ready.addPanel({ id: tab.id, title: tab.title, component: 'result', params: { ...tab } });
   }
+  // The panels read the page as it is now (its scheme, its notices), not as it was when the dock was made.
+  const shared: AssistantPanels = { dark, notify, openMeeting, open, conversation };
 
   return (
     <Page fit header={<Heading level={1} size="page">{tr('Assistente', 'Assistant')}</Heading>}>
-      <div ref={root} className="min-h-0 flex-1">
-        <Workspace
-          label={tr('Schede dell’assistente', 'Assistant tabs')}
-          tree={tree}
-          onChange={setTree}
-          renderTab={(tab, { groupId }) => tab.kind === 'chat' ? (
-            <AssistantChat
-              openMeeting={openMeeting}
-              openSource={(source) => openTab(
-                source.attachment ? attachmentTab(source.email_id, source.attachment) : mailTab(source.email_id, source.subject),
-                groupId,
-              )}
-            />
-          ) : (
-            <AssistantResult
-              tab={tab}
-              dark={dark}
-              notify={notify}
-              openMail={(email) => openTab(mailTab(email.id, email.subject), groupId)}
-              openAttachment={(emailId, file) => openTab(attachmentTab(emailId, file), groupId)}
-              close={() => setTree((current) => closeWorkspaceTab(current, tab.id))}
-            />
-          )}
-        />
-      </div>
+      <Cell grow>
+        <Panels.Provider value={shared}>
+          <Dock
+            label={tr('Schede dell’assistente', 'Assistant tabs')}
+            components={PANELS}
+            defaultLayout={startLayout}
+            groupActions={['float', 'maximize']}
+            onReady={(ready: DockApi) => {
+              dock.current = ready;
+            }}
+          />
+        </Panels.Provider>
+      </Cell>
     </Page>
   );
 }
 
-function AssistantChat({ openSource, openMeeting }: {
-  openSource: (source: SearchHit) => void;
-  openMeeting?: AssistantProps['openMeeting'];
-}) {
+function useAssistantConversation() {
   type Turn = { id: string; question: string; answer?: Answer; error?: string };
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
@@ -103,7 +124,9 @@ function AssistantChat({ openSource, openMeeting }: {
     setTurns((current) => retryId ? [...current.slice(0, -1), turn] : [...current, turn]);
     let result: Turn;
     try {
-      result = { ...turn, answer: await call<Answer>('ask_assistant', { question }) };
+      const previous = retryId ? turns.slice(0, -1) : turns;
+      const history = previous.flatMap((item) => item.answer ? [{ question: item.question, answer: item.answer.text }] : []).slice(-4);
+      result = { ...turn, answer: await call<Answer>('ask_assistant', { question, history }) };
     } catch (error) {
       result = { ...turn, error: errorText(error) };
     }
@@ -112,6 +135,14 @@ function AssistantChat({ openSource, openMeeting }: {
     setBusy(false);
   }
 
+  return { draft, setDraft, busy, turns, ask };
+}
+
+function AssistantChat({ openSource, openMeeting }: {
+  openSource: (source: SearchHit) => void;
+  openMeeting?: AssistantProps['openMeeting'];
+}) {
+  const { conversation: { draft, setDraft, busy, turns, ask } } = usePanels();
   const messages = turns.flatMap<ChatMessage>((turn) => [
     { id: turn.id, from: 'user', text: turn.question },
     {

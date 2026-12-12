@@ -188,7 +188,7 @@ export interface Settings {
   compute_ca_pem?: string | null;
   compute_consented_urls?: string[];
   /** The provider of the server's assistant the person agreed to; written only by the backend. */
-  llm_consent?: { url: string; label: string; external: boolean } | null;
+  llm_consent?: { url: string; label: string; external: boolean; consent_id?: string } | null;
   onboarding_done?: boolean;
   time_zone?: string;
   locale?: string;
@@ -197,6 +197,7 @@ export interface Settings {
   signature: string;
   ai_provider: 'Offline' | 'Anthropic' | 'OpenAiCompatible' | 'Ollama' | 'QamilleServer';
   ai_base_url: string;
+  settings_credential_receipt?: string;
   ai_model: string;
   auto_classify: boolean;
   auto_tag: boolean;
@@ -219,6 +220,8 @@ export interface Settings {
   meeting_microphone: string;
   /** System audio (loopback) device id; empty follows the system default. */
   meeting_system_audio: string;
+  /** Keep a meeting's audio once it is transcribed, to listen to it beside the transcript. */
+  meeting_keep_audio: boolean;
 }
 export interface Workspace {
   regional?: { time_zone: string; locale: string; warning: string | null };

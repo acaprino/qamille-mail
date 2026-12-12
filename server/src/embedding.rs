@@ -160,6 +160,10 @@ impl<R: Resolver> Resolver for InternalOnly<R> {
     }
 }
 
+pub(crate) fn internal_agent(config: ureq::config::Config) -> ureq::Agent {
+    ureq::Agent::with_parts(config, DefaultConnector::new(), InternalOnly::<DefaultResolver>::default())
+}
+
 /// Perché la richiesta non è partita: il nome, poi tutto il resto (nessun dettaglio di rete).
 fn transport_error(error: &ureq::Error, host: &str) -> RemoteError {
     match error {
@@ -282,7 +286,7 @@ impl RemoteEmbedder {
             // Mai il proxy dell'ambiente (HTTP_PROXY...): l'indirizzo lo sceglie l'operatore.
             .proxy(None)
             .build();
-        let agent = ureq::Agent::with_parts(config, DefaultConnector::new(), InternalOnly::<DefaultResolver>::default());
+        let agent = internal_agent(config);
         RemoteEmbedder { url: base.endpoint("/embeddings"), host: base.host.clone(), model, identity, key, agent, last_error: Mutex::new(None) }
     }
 
@@ -489,6 +493,15 @@ impl ComputeBackend for SwitchableBackend {
             return Err(ComputeError::DocumentUnreadable(IMAGES_UNAVAILABLE.to_owned()));
         }
         Ok((self.local.embed_image(bytes)?, identity))
+    }
+
+    fn prepare_image(&self, bytes: axum::body::Bytes) -> Result<crate::compute::PreparedImage, ComputeError> {
+        self.local.prepare_image(bytes)
+    }
+
+    fn embed_prepared_image(&self, image: crate::compute::PreparedImage, expected: Option<&str>) -> Result<(Vec<f32>, String), ComputeError> {
+        self.check_image(expected)?;
+        self.local.embed_prepared_image(image, expected)
     }
 
     fn extract(&self, name: &str, bytes: &[u8]) -> Result<String, ComputeError> {

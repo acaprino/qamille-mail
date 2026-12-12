@@ -1,10 +1,12 @@
 use super::{
     AppError, AppResult, ServiceContext,
-    ports::{AI_KEY, GOOGLE_SECRET},
+    ports::{AI_KEY, GOOGLE_SECRET, SettingsCredentials},
 };
 use crate::domain::model::{Account, Draft, Event, Meeting, Settings, Signature};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, sync::{Arc, Mutex}};
+
+static SETTINGS_WRITE: Mutex<()> = Mutex::new(());
 
 pub type RegionalSnapshot = super::ports::RegionalSettings;
 
@@ -106,7 +108,7 @@ impl WorkspaceService {
         let store = self.context.read_shared()?;
         Ok(store.accounts.iter().filter(|a| a.search_index.in_progress()).map(|a| a.id).collect())
     }
-    pub fn save_settings(&self, mut update: SettingsUpdate) -> AppResult<()> {
+    pub fn save_settings(&self, mut update: SettingsUpdate) -> AppResult<Option<String>> {
         if !update.settings.time_zone.is_empty() && update.settings.time_zone.parse::<chrono_tz::Tz>().is_err() {
             return Err(AppError::validation("Choose a recognized IANA time zone"));
         }
@@ -149,13 +151,19 @@ impl WorkspaceService {
         if update.settings.user_name.trim().is_empty() {
             return Err(AppError::validation("Enter your name"));
         }
-        if let Some(key) = update.ai_key {
-            self.context.secrets.set(AI_KEY, &key)?;
-        }
-        if let Some(secret) = update.google_client_secret {
-            self.context.secrets.set(GOOGLE_SECRET, &secret)?;
-        }
-        self.context.update(|store| {
+        let _settings_write = SETTINGS_WRITE.lock().map_err(|_| AppError::storage("Settings could not be saved"))?;
+        let credentials = if update.ai_key.is_some() || update.google_client_secret.is_some() {
+            Some(SettingsCredentials::new(update.ai_key.take(), update.google_client_secret.take())?)
+        } else {
+            None
+        };
+        let saved = self.context.update(|store| {
+            if update.settings.settings_credential_receipt != store.settings.settings_credential_receipt {
+                return Err(AppError::new("settings_changed", "The provider settings changed. Retry with the updated configuration."));
+            }
+            if let Some(changes) = &credentials {
+                self.context.secrets.stage_settings_credentials(changes)?;
+            }
             // The link to the server is changed only by its own commands: a settings page
             // opened before a sign-in must not take it back.
             let mut settings = update.settings.clone();
@@ -169,10 +177,17 @@ impl WorkspaceService {
             settings.mailbox_sync_consent = store.settings.mailbox_sync_consent.clone();
             settings.mailbox_id_high_water = store.settings.mailbox_id_high_water;
             settings.pending_mailbox_cleanup = store.settings.pending_mailbox_cleanup.clone();
+            settings.settings_credential_receipt = credentials.as_ref().map(|changes| changes.receipt.clone())
+                .or_else(|| store.settings.settings_credential_receipt.clone());
+            let receipt = settings.settings_credential_receipt.clone();
             store.settings = settings;
-            Ok(())
-        })?;
-        self.context.cleanup_mail_cache()
+            Ok(receipt)
+        });
+        if let Some(changes) = credentials {
+            self.context.settle_settings_credentials(&changes, saved.is_ok());
+        }
+        // Cache reconciliation has its own background maintenance loop and error reporting.
+        saved
     }
     pub fn events(&self) -> AppResult<Vec<Event>> {
         let mut events = self.context.read_shared()?.events.clone();

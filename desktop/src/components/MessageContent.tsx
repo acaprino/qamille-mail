@@ -8,12 +8,12 @@ import type { Attachment, Email } from '../lib/types';
 import MessageHtml from './MessageHtml';
 
 export function MessageBody({ email, dark, notify }: {
-  email: Pick<Email, 'body' | 'body_html'>;
+  email: Pick<Email, 'id' | 'account_id' | 'body' | 'body_html'>;
   dark: boolean;
   notify: (message: string, error?: boolean) => void;
 }) {
   return email.body_html ? (
-    <MessageHtml html={email.body_html} notify={notify} dark={dark} />
+    <MessageHtml key={`${email.account_id}:${email.id}`} html={email.body_html} notify={notify} dark={dark} />
   ) : (
     <article className="message-body selectable">{email.body}</article>
   );

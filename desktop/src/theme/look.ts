@@ -1,12 +1,5 @@
-// The look of Qamille, as the person chose it. Qamille picks one colour, the accent (compatto.ts), and Sigrid's
-// `colorTheme` and theme engine give all the rest; a look is that pick with the person's own accent, one of the engine's three
-// tones and one of its densities. Qamille writes no colour: the few colours only
-// Qamille has (a priority, the summary box, the hover of a row…) are mixes of the engine's tokens (`qamilleColors`), so
-// they follow every choice, in both schemes.
-//
-// Only `import type`: the module loads under plain Node (scripts/theme-css.mjs, the tests), and what needs Sigrid at
-// run time (`colorTheme`, `over`, `contrast`, `themeVariables`) is given by the caller.
-import type { ColorThemePick, ThemeDef, ThemePick, ThemeScheme, ThemeTone } from '@acaprino/sigrid';
+// Logical preferences survive updates to the preset and to the first-paint cache.
+import type { ThemePick } from '@acaprino/sigrid';
 
 /** Sigrid's three tones; `balanced` is Qamille as designed. */
 export const LOOK_TONES = ['calm', 'balanced', 'vivid'] as const;
@@ -50,30 +43,6 @@ export function readLook(saved: unknown): Look {
 
 export const sameLook = (a: Look, b: Look) => a.accent === b.accent && a.tone === b.tone && a.density === b.density;
 
-/** The tone a preset saves, as Sigrid's `presetTone` does; `balanced` is Qamille's own tone. */
-export function lookTone(tone: LookTone, compattoTone: ThemeTone): ThemeTone | null {
-  return tone === 'calm' ? { intensity: 'faded', light: 'theme' } : tone === 'balanced' ? compattoTone : null;
-}
-
-/** What a look needs of Sigrid and of Qamille's parameters (compatto.ts) to become a pick of the engine. */
-export interface LookParts {
-  readonly colorTheme: (pick: ColorThemePick) => ThemeDef;
-  readonly pick: ColorThemePick;
-  readonly tone: ThemeTone;
-  /** What Qamille asks of the engine besides the colour (corners, key caps, tabs): compatto.ts, `COMPATTO_SHELL`. */
-  readonly shell: Partial<ThemeDef>;
-}
-
-/**
- * What the engine is asked for: Sigrid's colour theme of the accent (the person's, or Qamille's own). Nothing else is a
- * choice: the grays, the sidebar's light lane, the surfaces and the corners are Sigrid's. (A dark column was tried and
- * left out: the parts Sigrid draws inside a sidebar, an avatar, a ghost button, a select, read the page's colours.)
- */
-export function lookPick(look: Look, scheme: ThemeScheme, parts: LookParts): ThemePick {
-  const theme = parts.colorTheme(look.accent === null ? parts.pick : { ...parts.pick, color: look.accent });
-  return { theme: { ...theme, ...parts.shell }, scheme, tone: lookTone(look.tone, parts.tone) };
-}
-
 /** `fg` at `alpha` over `bg`, both `#rrggbb`: Sigrid's `over`. */
 export type Over = (fg: string, bg: string, alpha: number) => string;
 /** The WCAG contrast of two `#rrggbb`: Sigrid's `contrast`. */
@@ -106,7 +75,7 @@ export function qamilleColors(colors: Readonly<Record<string, string>>, over: Ov
     '--summary-bg': over(c('primary'), c('raised'), 0.06),
     '--summary-border': over(c('primary'), c('raised'), 0.2),
     // The accent as text on the selection fill (a chosen tab, a count): the accent itself where it reads, as in
-    // Compatto, and otherwise moved towards the selection's own ink until it does.
+    // Ashfall, and otherwise moved towards the selection's own ink until it does.
     '--accent-on-selected': readable(c('accent'), c('selected-ink'), c('selected'), over, contrast),
     // Counts and labels: quiet fills.
     '--badge': c('selected'),

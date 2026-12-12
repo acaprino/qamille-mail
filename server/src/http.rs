@@ -187,18 +187,10 @@ where
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         let SecureOrigin(origin) = SecureOrigin::from_request_parts(parts, state).await?;
         let state = AppState::from_ref(state);
-        let failures = state.accounts.device_auth_limiter();
-        failures.check(origin.ip, Instant::now())?;
-        let key = bearer(parts).ok_or(ServerError::Unauthorized)?;
-        match state.accounts.authenticate(key).await {
-            Ok(auth) => Ok(DeviceAuth(auth)),
-            Err(error) => {
-                if matches!(error, ServerError::Unauthorized) {
-                    failures.record_failure(origin.ip, Instant::now());
-                }
-                Err(error)
-            }
-        }
+        state.accounts
+            .authenticate_from(state.accounts.device_auth_limiter(), origin.ip, bearer(parts))
+            .await
+            .map(DeviceAuth)
     }
 }
 

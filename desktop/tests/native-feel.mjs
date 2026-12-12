@@ -373,15 +373,16 @@ check('14. every WebView locks its root against overscroll (rule 4, audit Q5)', 
     for (const selector of ['html', 'body']) locked(css, selector, /overflow:\s*hidden/, `${name}: ${selector} must not scroll (overflow: hidden)`);
   }
   // A screen taller than the window scrolls inside its own container, which hands nothing to the root.
-  const scrollers = [
-    ['src/components/Onboarding.css', '.onboarding'],
-    ['src/styles.css', '.startup-state'],
-  ];
+  // The sign-in screen is Sigrid's AppShell: one window tall, its content scrolling inside it with its overscroll
+  // contained (Sigrid's own frame).
+  assert.match(read('src/components/Onboarding.tsx'), /<AppShell\b/, 'Onboarding.tsx: the sign-in screen is drawn in Sigrid\'s AppShell');
+  for (const selector of ['html', 'body', '#app']) locked(system, selector, /(?<![-\w])height:\s*100%/, `${selector} must fill its parent`);
+  const scrollers = [['src/styles.css', '.startup-state']];
   for (const [file, selector] of scrollers) {
     const css = read(file);
     locked(css, selector, /(?<![-\w])overflow:\s*auto/, `${file}: ${selector} must scroll inside itself (overflow: auto)`);
     locked(css, selector, /overscroll-behavior:\s*contain/, `${file}: ${selector} must contain its overscroll`);
-    locked(css, selector, /(?<![-\w])height:\s*100vh/, `${file}: ${selector} must be exactly one window tall (height: 100vh)`);
+    locked(css, selector, /(?<![-\w])height:\s*100%/, `${file}: ${selector} must fill the app root`);
   }
   // A long unbreakable error is wider than the window at 200 %: centred without `safe` its left side is cut off.
   locked(read('src/styles.css'), '.startup-state', /align-items:\s*safe center/, 'styles.css: .startup-state must centre safely (align-items: safe center)');
@@ -789,7 +790,8 @@ check('22. a saved file is opened or shown only through its token (rule 31)', ()
   assert.ok(!/explorer/i.test(code), 'saved_files.rs must not start explorer');
   assert.ok(!/Command::new|\.args?\(|std::process|\/select/.test(code), 'saved_files.rs must not build a command line');
   // What a save hands out is the token, and a save is the only way to get one.
-  assert.match(code, /pub fn remember\(path: PathBuf\) -> u64/, 'remember(path) -> u64 is the one way in');
+  assert.match(code, /pub fn remember\(path: PathBuf, can_open: bool\) -> Self/, 'a save records the token together with download protection');
+  assert.match(code, /opening && \(!can_open \|\| !crate::zone::has_internet_zone\(&path\)\)/, 'opening rechecks the download protection');
   assert.match(read('src-tauri/src/commands/document_preview.rs'), /pub async fn attachment_save\([^)]*\) -> AppResult<Option<SavedFile>>/, 'attachment_save returns the SavedFile with its token');
   assert.match(read('src-tauri/src/commands/mail.rs'), /pub struct ExportSaved \{[^}]*token: u64/, 'export_mail returns the token');
   // The page asks for the commands with the token alone, and from one place.
@@ -1229,7 +1231,7 @@ check('27. the updater runs only in an installed Professional built with its key
   const notice = read('src/components/UpdateNotice.tsx');
   assert.ok(!/\bnotify\(|Toaster/.test(notice), 'UpdateNotice is a notice of its own, not a toast');
   assert.match(notice, /call\('update_install'\)/, 'its button calls update_install');
-  assert.match(read('src/App.tsx'), /<UpdateNotice [^\n]*\/>\n\s*<Toaster /, 'App.tsx shows it beside the Toaster');
+  assert.match(read('src/App.tsx'), /status=\{[\s\S]{0,400}?<UpdateNotice /, "App.tsx shows it in the frame's status strip, on every page");
 });
 
 // Task 9: the first maximized show blinked (tao's show() rewrites the style without WS_VISIBLE).

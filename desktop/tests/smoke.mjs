@@ -15,7 +15,7 @@ const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 if (!native) await page.goto(process.env.QAMILLE_PREVIEW_URL || 'http://127.0.0.1:1420');
 // The label depends on the system language until the native branch sets en-US.
-await page.locator('.compose-main').waitFor();
+await page.locator('[data-compose-main]').waitFor();
 if (native) {
   const kinds = await page.evaluate(async () => {
     const workspace = await window.__TAURI_INTERNALS__.invoke('workspace_snapshot');
@@ -51,7 +51,7 @@ try {
   await step('Inbox and reading pane load', async () => {
     await page.getByRole('heading', { name: 'Inbox', exact: true }).waitFor();
     await page
-      .locator('[data-slot=item-row-button]', { hasText: 'Q4 proposal: can you review by Thursday?' })
+      .locator('[data-mail-open]', { hasText: 'Q4 proposal: can you review by Thursday?' })
       .click();
     await page.getByRole('heading', { name: 'Q4 proposal: can you review by Thursday?' }).waitFor();
   });
@@ -92,8 +92,8 @@ try {
   await step('Search narrows messages', async () => {
     await page.getByRole('button', { name: /^Inbox\s*\d*$/ }).click();
     await page.getByRole('searchbox', { name: 'Search mail' }).fill('Dinner');
-    await page.locator('[data-slot=item-row-button]', { hasText: 'Dinner on Saturday?' }).waitFor();
-    await page.waitForFunction(() => document.querySelectorAll('[data-slot=item-row-button]').length === 1);
+    await page.locator('[data-mail-open]', { hasText: 'Dinner on Saturday?' }).waitFor();
+    await page.waitForFunction(() => document.querySelectorAll('[data-mail-open]').length === 1);
     await page.getByRole('searchbox', { name: 'Search mail' }).fill('');
   });
   await step('Settings and dark appearance', async () => {
@@ -115,6 +115,29 @@ try {
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await page.getByRole('button', { name: /Tauri calendar check/ }).waitFor();
   });
+  if (!native)
+    await step('Assistant keeps draft text and a pending answer across navigation', async () => {
+      const navigate = (name) => page.locator('[data-slot="toolbar-tabs"]').getByRole('button', { name, exact: true }).click();
+      await navigate('Assistant');
+      const draft = page.getByPlaceholder('Ask about your mail…');
+      await draft.fill('Draft kept across views');
+      await navigate('Mail');
+      await navigate('Assistant');
+      assert.equal(await draft.inputValue(), 'Draft kept across views');
+      await page.evaluate(() => {
+        window.__previewCommandBarrier = {
+          ask_assistant: new Promise((resolve) => (window.finishAssistant = resolve)),
+        };
+        window.__previewCommandFail = { ask_assistant: 'Assistant fixture refused' };
+      });
+      await draft.press('Enter');
+      await page.getByText('Reading the relevant messages…', { exact: true }).waitFor();
+      await navigate('Mail');
+      await page.evaluate(() => window.finishAssistant());
+      await navigate('Assistant');
+      await page.getByText('Draft kept across views', { exact: true }).waitFor();
+      await page.getByText('Assistant fixture refused', { exact: true }).waitFor();
+    });
   if (native)
     await step('Sample send completes via Rust without SMTP', async () => {
       await page.getByRole('button', { name: /^Drafts\s*\d*$/ }).click();
@@ -125,10 +148,10 @@ try {
       await page.getByRole('button', { name: 'Send', exact: true }).click();
       await page.getByRole('tabpanel').waitFor({ state: 'hidden' });
       await page.getByRole('button', { name: /^Sent\s*\d*$/ }).click();
-      await page.locator('[data-slot=item-row-button]', { hasText: 'Tauri draft persistence check' }).waitFor();
+      await page.locator('[data-mail-open]', { hasText: 'Tauri draft persistence check' }).waitFor();
     });
   await page.getByRole('button', { name: /^Inbox\s*\d*$/ }).click();
-  await page.locator('[data-slot=item-row-button]', { hasText: 'Q4 proposal: can you review by Thursday?' }).click();
+  await page.locator('[data-mail-open]', { hasText: 'Q4 proposal: can you review by Thursday?' }).click();
   await page.getByRole('heading', { name: 'Q4 proposal: can you review by Thursday?' }).waitFor();
   await page.screenshot({
     path: native ? '../checks/tauri-native.png' : '../checks/tauri-inbox.png',

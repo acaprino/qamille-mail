@@ -18,7 +18,6 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use serde::Deserialize;
 use serde_json::value::RawValue;
-use tokio::time::Instant;
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::timeout::TimeoutLayer;
 
@@ -62,17 +61,9 @@ impl FromRequestParts<SyncState> for SyncAccess {
     async fn from_request_parts(parts: &mut Parts, state: &SyncState) -> Result<Self, ServerError> {
         let SecureOrigin(origin) = SecureOrigin::from_request_parts(parts, state).await?;
         let gate = state.service.gate();
-        gate.failures.check(origin.ip, Instant::now())?;
-        let key = bearer(parts).ok_or(ServerError::Unauthorized)?;
-        let auth = match state.app.accounts.authenticate(key).await {
-            Ok(auth) => auth,
-            Err(error) => {
-                if matches!(error, ServerError::Unauthorized) {
-                    gate.failures.record_failure(origin.ip, Instant::now());
-                }
-                return Err(error);
-            }
-        };
+        let auth = state.app.accounts
+            .authenticate_from(&gate.failures, origin.ip, bearer(parts))
+            .await?;
         if let Some(entitlement) = &state.app.entitlement {
             entitlement.require(&auth.user_id, Resource::Sync).await?;
         }

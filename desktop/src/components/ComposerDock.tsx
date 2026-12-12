@@ -21,6 +21,7 @@ export type ComposerDockProps = {
   workspace: Workspace;
   close: (id: number) => void;
   compose: () => void;
+  singleKeyShortcuts?: boolean;
   changed: () => void;
   notify: (message: string, error?: boolean) => void;
   queued: (action: UndoAction) => void;
@@ -35,6 +36,7 @@ export default function ComposerDock(props: ComposerDockProps) {
     workspace,
     close,
     compose,
+    singleKeyShortcuts = true,
     changed,
     notify,
     queued,
@@ -169,7 +171,7 @@ export default function ComposerDock(props: ComposerDockProps) {
     return {
       value: String(draft.id),
       label: tabTitle(draft),
-      tone: state?.status === 'Could not save' ? 'danger' : state?.dirty ? 'accent' : undefined,
+      tone: state?.status === 'failed' ? 'danger' : state?.dirty ? 'accent' : undefined,
       closeLabel: `${tr('Salva e chiudi', 'Save and close')} ${tabTitle(draft)}`,
       closeDisabled: !state || state.busy || windowClosing,
       onClose: () => void handles.get(draft.id)?.close(),
@@ -273,7 +275,7 @@ export default function ComposerDock(props: ComposerDockProps) {
             onReselect={(value) => void minimize(Number(value))}
             onAdd={compose}
             addLabel={tr('Nuovo messaggio', 'New message')}
-            addShortcut="N"
+            addShortcut={singleKeyShortcuts ? 'N' : undefined}
           />
         </div>
       </footer>

@@ -691,6 +691,12 @@ fn mail(context: Arc<ServiceContext>) -> AppResult<MailService> {
 }
 
 pub fn call(context: Arc<ServiceContext>, name: &str, a: &Value) -> AppResult<Value> {
+    call_with_file_lease(context, name, a, None)
+}
+
+pub(super) fn call_with_file_lease(
+    context: Arc<ServiceContext>, name: &str, a: &Value, lease: Option<std::fs::File>,
+) -> AppResult<Value> {
     check_access(&context, name)?;
     if !handles(name) {
         return Err(AppError::new(
@@ -730,7 +736,7 @@ pub fn call(context: Arc<ServiceContext>, name: &str, a: &Value) -> AppResult<Va
       "update_preferences"=>Ok(output(update_preferences(&context,a)?)),
       "register_file"=>Ok(output(files::register(Path::new(required(a,"path")?))?)),
       "read_file"=>{let visible:Vec<_>=context.read()?.accounts.iter().map(|a|a.id).collect();Ok(output(files::read_scoped(required(a,"handle")?,a["offset"].as_u64().unwrap_or(0),a["bytes"].as_u64().unwrap_or(49152) as usize,Some(&visible))?))},
-      "list_meetings"|"search_meetings"|"read_meeting"|"read_meeting_segments"|"update_meeting_notes"|"import_meeting"|"transcribe_meeting"|"summarize_meeting"|"export_meeting"|"get_meeting_job"|"cancel_meeting_job"=>meeting_call(context,name,a),
+      "list_meetings"|"search_meetings"|"read_meeting"|"read_meeting_segments"|"update_meeting_notes"|"import_meeting"|"transcribe_meeting"|"summarize_meeting"|"export_meeting"|"get_meeting_job"|"cancel_meeting_job"=>meeting_call(context,name,a,lease),
       "list_tasks"|"create_task_from_source"|"update_task"|"complete_task"|"list_activity"=>task_call(context,name,a),
       _=>Err(AppError::new("unknown_tool",name))
     }
@@ -1749,7 +1755,7 @@ fn meetings(
         .1
         .clone())
 }
-fn meeting_call(context: Arc<ServiceContext>, name: &str, a: &Value) -> AppResult<Value> {
+fn meeting_call(context: Arc<ServiceContext>, name: &str, a: &Value, lease: Option<std::fs::File>) -> AppResult<Value> {
     let mut service = meetings(context.clone())?;
     if let Some(profile) = a["_source_profile"].as_str() {
         service = service.with_source_profile(profile.to_owned());
@@ -1884,10 +1890,9 @@ fn meeting_call(context: Arc<ServiceContext>, name: &str, a: &Value) -> AppResul
             }
             let d = if name == "import_meeting" {
                 let visible: Vec<_> = context.read()?.accounts.iter().map(|a| a.id).collect();
-                service.import(files::resolve_scoped(
-                    required(a, "handle")?,
-                    Some(&visible),
-                )?)?
+                let lease = match lease { Some(lease) => lease, None => files::use_lease()? };
+                let source = files::resolve_scoped(required(a, "handle")?, Some(&visible))?;
+                service.import_guarded(source, Some(Box::new(lease)))?
             } else {
                 let id = number(a, "id")?;
                 let d = service.read(id)?;

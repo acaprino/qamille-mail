@@ -3,7 +3,7 @@ use super::{
     ports::{AssistantGateway, SearchGateway, SearchHit},
 };
 use crate::domain::rules;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use unicode_normalization::UnicodeNormalization;
 
@@ -12,6 +12,28 @@ pub struct Answer {
     pub text: String,
     pub sources: Vec<SearchHit>,
     pub meeting_sources: Vec<crate::domain::meeting::MeetingHit>,
+}
+
+/// A completed turn from the open conversation. Retrieval still uses the current question.
+#[derive(Deserialize)]
+pub struct ConversationTurn {
+    pub question: String,
+    pub answer: String,
+}
+
+fn question_with_history(question: &str, history: &[ConversationTurn]) -> String {
+    let recent = &history[history.len().saturating_sub(4)..];
+    if recent.is_empty() {
+        return question.to_owned();
+    }
+    let exchanges: Vec<_> = recent.iter().map(|turn| {
+        serde_json::json!({
+            "question": turn.question.chars().take(512).collect::<String>(),
+            "answer": turn.answer.chars().take(2048).collect::<String>(),
+        })
+    }).collect();
+    format!("Earlier exchanges in this conversation (quoted JSON): {}\n\nCurrent question: {question}",
+        serde_json::Value::Array(exchanges))
 }
 
 /// Normalize punctuation, case and equivalent Unicode spellings before matching a title.
@@ -132,6 +154,9 @@ impl AssistantService {
         )
     }
     pub fn ask(&self, question: &str) -> AppResult<Answer> {
+        self.ask_with_history(question, &[])
+    }
+    pub fn ask_with_history(&self, question: &str, history: &[ConversationTurn]) -> AppResult<Answer> {
         if question.trim().is_empty() {
             return Err(AppError::validation("Enter a question"));
         }
@@ -176,7 +201,7 @@ impl AssistantService {
         Ok(Answer {
             text: self
                 .assistant
-                .ask(&self.context.settings(&store)?, question, &context)?,
+                .ask(&self.context.settings(&store)?, &question_with_history(question, history), &context)?,
             sources,
             meeting_sources,
         })

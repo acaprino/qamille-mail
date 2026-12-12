@@ -256,7 +256,7 @@ try {
       await expect(toast(page, t.saved)).toBeVisible();
       assert.equal((await vault(page)).passphrase, 'a passphrase for the move');
       await expect(page.getByLabel(t.newPassphrase)).toHaveCount(0);
-      await expect(page.locator('.tag').filter({ hasText: new RegExp(`^${t.tag}$`) })).toBeVisible();
+      await expect(page.locator('[data-slot="badge"]').filter({ hasText: new RegExp(`^${t.tag}$`) })).toBeVisible();
       await page.getByRole('button', { name: t.remove }).click();
       await expect(toast(page, t.removed)).toBeVisible();
       await expect(page.getByRole('button', { name: t.set })).toBeVisible();
@@ -281,7 +281,7 @@ try {
     await page.getByRole('button', { name: 'I agree, continue', exact: true }).click();
     await page.getByLabel('Username or email').fill('mario');
     await page.getByLabel('Password', { exact: true }).fill('una password lunga');
-    await page.locator('.server-connect').getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('region', { name: 'Server connection' }).getByRole('button', { name: 'Sign in', exact: true }).click();
     await expect(dialog).toBeVisible();
     await dialog.getByLabel('Transfer passphrase').fill('correct horse battery');
     await dialog.getByRole('button', { name: 'Open the credentials' }).click();

@@ -431,12 +431,17 @@ pub struct LlmConsent {
     pub url: String,
     pub label: String,
     pub external: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consent_id: Option<String>,
 }
 
 impl LlmConsent {
-    /// The header value the gateway compares byte by byte: `<external>;<label>`.
+    /// The header value the gateway compares byte by byte.
     pub fn header(&self) -> String {
-        format!("{};{}", self.external, self.label)
+        match &self.consent_id {
+            Some(id) => format!("{};{};{id}", self.external, self.label),
+            None => format!("{};{}", self.external, self.label),
+        }
     }
 }
 
@@ -487,6 +492,9 @@ pub struct Settings {
     /// Kept in the portable credential vault, never in the mail data file.
     #[serde(skip)]
     pub ai_key: String,
+    /// Opaque receipt linking committed settings to a staged encrypted credential update.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings_credential_receipt: Option<String>,
     pub ai_model: String,
     pub auto_classify: bool,
     pub auto_tag: bool,
@@ -528,6 +536,10 @@ pub struct Settings {
     /// Render device id for the system audio loopback; empty follows the system default.
     #[serde(default)]
     pub meeting_system_audio: String,
+    /// Keep a meeting's recorded audio once its transcript is complete, to listen to it beside the transcript. Off
+    /// (the default): it is deleted then, as it always was.
+    #[serde(default)]
+    pub meeting_keep_audio: bool,
     /// Where the computation runs: on this computer, or on the server of the session (spec A1).
     #[serde(default)]
     pub compute_mode: ComputeMode,
@@ -601,6 +613,7 @@ impl Default for Settings {
             ai_provider: AiProvider::Offline,
             ai_base_url: String::new(),
             ai_key: String::new(),
+            settings_credential_receipt: None,
             ai_model: String::new(),
             auto_classify: true,
             auto_tag: true,
@@ -617,6 +630,7 @@ impl Default for Settings {
             meeting_remote_model: String::new(),
             meeting_microphone: String::new(),
             meeting_system_audio: String::new(),
+            meeting_keep_audio: false,
             compute_mode: ComputeMode::Off,
             compute_ca_pem: None,
             compute_ca_url: None,
@@ -1139,7 +1153,7 @@ mod signature_tests {
     fn qamille_server_provider_round_trips() {
         assert_eq!(serde_json::to_string(&AiProvider::QamilleServer).unwrap(), "\"QamilleServer\"");
         assert!(!AiProvider::QamilleServer.label().is_empty());
-        let consent = LlmConsent { url: "https://s".into(), label: "OpenAI".into(), external: true };
+        let consent = LlmConsent { url: "https://s".into(), label: "OpenAI".into(), external: true, consent_id: None };
         assert_eq!(consent.header(), "true;OpenAI");
     }
 

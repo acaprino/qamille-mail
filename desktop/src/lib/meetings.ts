@@ -4,6 +4,7 @@ import fixture from './sample.json';
 import { tr } from './i18n';
 import { call } from './api';
 import { emptyCapture, lastCapture, publishCapture, subscribeCapture } from './capture-bus';
+import { demoKeepAudio } from './demo-keep-audio';
 
 // The recording state is shared through the capture bus (its own module, so plain node can test it).
 export { emptyCapture, lastCapture, publishCapture, subscribeCapture };
@@ -128,7 +129,10 @@ export interface MeetingDetail {
   reconcile_projection?: boolean;
   /** The recorded audio was deleted after a good transcript made it useless. */
   audio_removed: boolean;
-  /** Why the audio was kept: 'empty_transcript' or 'interrupted_capture'; null while undecided or once removed. */
+  /**
+   * Why the audio was kept: 'empty_transcript', 'interrupted_capture', or 'kept_by_choice' (Settings keeps it); null
+   * while undecided or once removed.
+   */
   audio_kept: string | null;
   /** Computed by the backend. List pages drop the chunks and transcripts, so rows read these two. */
   has_audio: boolean;
@@ -746,6 +750,33 @@ function demoAudioVerdict(
     return 'interrupted_capture';
   return 'remove';
 }
+/** `audio_kept` when the transcript is good and the audio stays because Settings asks to keep it. */
+export const KEPT_BY_CHOICE = 'kept_by_choice';
+/**
+ * The preview's recording: silence as long as the meeting's chunks (at most a minute), a WAV of 16 kHz, 16 bit, mono,
+ * as `meeting_audio` sends it.
+ */
+function demoWav(detail: MeetingDetail): ArrayBuffer {
+  const ms = Math.min(60_000, detail.capture.chunks.reduce((end, chunk) => Math.max(end, chunk.end_ms), 0));
+  const samples = Math.max(1, Math.round(ms * 16));
+  const buffer = new ArrayBuffer(44 + samples * 2);
+  const view = new DataView(buffer);
+  const text = (at: number, value: string) => [...value].forEach((char, i) => view.setUint8(at + i, char.charCodeAt(0)));
+  text(0, 'RIFF');
+  view.setUint32(4, 36 + samples * 2, true);
+  text(8, 'WAVE');
+  text(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, 16_000, true);
+  view.setUint32(28, 32_000, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  text(36, 'data');
+  view.setUint32(40, samples * 2, true);
+  return buffer;
+}
 // 16 kHz, 16 bit, mono: 32 bytes per millisecond.
 const demoAudioBytes = (detail: MeetingDetail) =>
   detail.capture.chunks.reduce(
@@ -782,7 +813,9 @@ function removeDemoAudio(detail: MeetingDetail) {
 }
 function settleDemoAudio(detail: MeetingDetail) {
   const verdict = demoAudioVerdict(detail);
-  if (verdict === 'remove') removeDemoAudio(detail);
+  // Settings keeps the audio: it stays, to listen to beside the transcript, until it is deleted by hand.
+  if (verdict === 'remove' && demoKeepAudio.on) detail.audio_kept = KEPT_BY_CHOICE;
+  else if (verdict === 'remove') removeDemoAudio(detail);
   else if (verdict !== 'pending') detail.audio_kept = verdict;
 }
 function demoAudioCleanup(apply: boolean): AudioCleanup {
@@ -1025,6 +1058,10 @@ async function previewMeeting(command: string, args: Record<string, unknown>): P
     default:
       break;
   }
+  if (command === 'meeting_audio_release') {
+    if (typeof args.uri === 'string') URL.revokeObjectURL(args.uri);
+    return;
+  }
   const d = getDemo(args.id);
   if (
     [
@@ -1171,7 +1208,15 @@ async function previewMeeting(command: string, args: Record<string, unknown>): P
         };
       startDemoRun(d, 'summarize');
       break;
-    // The manual way out for audio that was kept (empty transcript, recording with gaps).
+    // The browser demo has no native audio protocol.
+    case 'meeting_audio':
+      if (d.audio_removed || !d.capture.chunks.length)
+        throw {
+          code: 'audio_unavailable',
+          message: tr("L'audio di questa riunione non c'è più.", 'The audio of this meeting is gone.'),
+        };
+      return URL.createObjectURL(new Blob([demoWav(d)], { type: 'audio/wav' }));
+    // The manual way out for audio that was kept (empty transcript, recording with gaps, or kept by choice).
     case 'meeting_discard_audio':
       if (!d.audio_kept || d.audio_removed)
         throw {

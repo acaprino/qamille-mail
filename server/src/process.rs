@@ -52,11 +52,20 @@ unsafe impl Sync for ChildGroup {}
 impl ChildGroup {
     #[cfg(windows)]
     pub fn spawn(command: &mut Command) -> std::io::Result<(Child, ChildGroup)> {
+        Self::spawn_with_memory_limit(command, None)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn spawn_with_memory_limit(
+        command: &mut Command,
+        memory: Option<usize>,
+    ) -> std::io::Result<(Child, ChildGroup)> {
         use std::os::windows::io::AsRawHandle;
         use std::os::windows::process::CommandExt;
         use windows_sys::Win32::Foundation::CloseHandle;
         use windows_sys::Win32::System::JobObjects::{
-            AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+            AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_PROCESS_MEMORY,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
             JobObjectExtendedLimitInformation, SetInformationJobObject,
         };
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -68,6 +77,10 @@ impl ChildGroup {
             }
             let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
             info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            if let Some(memory) = memory {
+                info.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_PROCESS_MEMORY;
+                info.ProcessMemoryLimit = memory;
+            }
             let set = SetInformationJobObject(
                 job,
                 JobObjectExtendedLimitInformation,

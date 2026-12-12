@@ -1,14 +1,12 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { calendarWords as dateWords } from '../lib/calendar-words';
-import SidePanel from '../ui/SidePanel';
+import ConfirmDialog from '../ui/ConfirmDialog';
+import SidePanel, { SheetBar, SheetBody, SheetFooter, SheetHeader } from '../ui/SidePanel';
 import Button from '../ui/Button';
-import Badge from '../ui/Badge';
 import { FieldGroup, FieldRow, FormField } from '../ui/Field';
-import { Cluster, Column, Heading, Separator, Text, ToggleGroup, ToggleGroupItem } from '../ui/Layout';
+import { Cluster, Column, Heading, Text } from '../ui/Layout';
 import Note from '../ui/Note';
-import Popover from '../ui/Popover';
-import { Toolbar, ToolbarButton, ToolbarSpacer, ToolbarTitle } from '../ui/Toolbar';
-import { ScheduleEventItem, ScheduleSpanBar, ScheduleTimeBlock } from '../ui/Schedule';
+import { Schedule, monthWeeks, weekDays, type ScheduleSlot, type ScheduleView } from '../ui/Schedule';
 import Select from '../ui/Select';
 import Checkbox from '../ui/Checkbox';
 import DateField from '../ui/DateField';
@@ -32,11 +30,11 @@ import {
 } from '../lib/calendar';
 import { LoadGate } from '../lib/load-gate';
 import { calendarFormChanges, calendarTimeChanges, type CalendarForm } from '../lib/calendar-edit';
+import { scheduleItem, type ScheduleItem } from '../lib/calendar-schedule';
 import { folderLabel, tr } from '../lib/i18n';
 import { readPreference, savePreference } from '../lib/preferences';
 import {
   regionalLocale,
-  calendarDayLabel,
   dateInput,
   dateKey,
   firstWeekday,
@@ -47,33 +45,38 @@ import {
 import { useReactive } from '../lib/store';
 import { tick } from '../lib/tick';
 import { useDirtyCloseGuard } from '../lib/use-dirty-close-guard';
-import { cn } from '../lib/utils';
-import './Calendar.css';
+import { useViewSidebar, type SidebarEntry, type SidebarSection } from '../lib/view-sidebar';
 import { Input, Textarea } from '../ui/Input';
 
 export type CalendarProps = {
+  active?: boolean;
   notify: (message: string, error?: boolean) => void;
   openSettings?: () => void;
+  resume?: () => void;
 };
 
 type Account = { id: number; email: string; kind: string; provider_id?: string };
 type AccountState = 'loading' | 'ready' | 'connecting' | 'consent' | 'signin' | 'error';
 type View = 'day' | 'week' | 'month';
-type Drag = { day: string; anchor: number; from: number; until: number; moved: boolean };
+type CalendarDeletion = {
+  id: string;
+  title: string;
+  seriesId?: string;
+  revision?: string;
+  calendar: CalendarChoice;
+  scope: string;
+  updates: string;
+};
 
 // The eight colours a calendar can be given, from Sigrid's palette of the colours the user's things take (an 8px dot,
 // R10): blue, red, emerald, orange, orchid, turquoise, pink and slate, in the order the saved indices already name.
 const PALETTE = [10, 0, 7, 2, 14, 9, 16, 11].map((index) => COLORS[index]);
-const HOUR_HEIGHT = 44;
 const DAY_MINUTES = 24 * 60;
 const DAY_MS = 86_400_000;
-const SNAP = 15;
-const hours = Array.from({ length: 24 }, (_, hour) => hour);
-const VIEWS: [View, string, string][] = [
-  ['day', 'Giorno', 'Day'],
-  ['week', 'Settimana', 'Week'],
-  ['month', 'Mese', 'Month'],
-];
+// Sigrid's views, in its order, without the agenda.
+const VIEWS: View[] = ['month', 'week', 'day'];
+// The new event being written, drawn in the grid among the others.
+const DRAFT = 'draft';
 const RECURRENCE: [string, string, string][] = [
   ['', 'Non si ripete', 'Does not repeat'],
   ['RRULE:FREQ=DAILY', 'Ogni giorno', 'Every day'],
@@ -104,48 +107,24 @@ const addDays = (day: string, count: number) => {
   d.setUTCDate(d.getUTCDate() + count);
   return d.toISOString().slice(0, 10);
 };
-const weekStart = (day: string) => addDays(day, -((new Date(`${day}T12:00:00Z`).getUTCDay() - firstWeekday() + 7) % 7));
+// Schedule starts a week on Sunday or Monday only: a region that starts it on Saturday gets Monday.
+const weekStartDay = (): 0 | 1 => (firstWeekday() === 0 ? 0 : 1);
 
 // Wall-clock arithmetic on the editor's "YYYY-MM-DD[THH:MM]" strings.
 const wall = (value: string) => Date.parse(`${value.length === 10 ? `${value}T00:00` : value}:00Z`);
 const fromWall = (ms: number, dateOnly: boolean) => new Date(ms).toISOString().slice(0, dateOnly ? 10 : 16);
 const pad = (n: number) => String(n).padStart(2, '0');
-const minutesOf = (value: string) => Number(value.slice(11, 13)) * 60 + Number(value.slice(14, 16));
+const clockMinutes = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
 function slotValue(day: string, minute: number) {
   if (minute >= DAY_MINUTES) return `${fromWall(wall(day) + DAY_MS, true)}T00:00`;
   return `${day}T${pad(Math.floor(minute / 60))}:${pad(minute % 60)}`;
-}
-function clockLabel(minute: number) {
-  return new Intl.DateTimeFormat(regionalLocale(), { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' }).format(
-    Date.UTC(2026, 0, 1, 0, minute),
-  );
-}
-function hourLabel(hour: number) {
-  return new Intl.DateTimeFormat(regionalLocale(), { hour: 'numeric', timeZone: 'UTC' }).format(Date.UTC(2026, 0, 1, hour));
 }
 function minuteOfDay(timestamp: number) {
   const match = formatDateTime(timestamp, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).match(/(\d+)\D+(\d+)/);
   return match ? Number(match[1]) * 60 + Number(match[2]) : 0;
 }
 
-const isAllDay = (event: VisibleCalendarEvent) => Boolean(event.raw?.start.date);
-function eventStyle(item: { from: number; until: number; column: number; columns: number }) {
-  const top = (item.from / 60) * HOUR_HEIGHT;
-  const height = Math.max(((item.until - item.from) / 60) * HOUR_HEIGHT - 2, 22);
-  const width = 100 / item.columns;
-  return {
-    top: `${top}px`,
-    height: `${height}px`,
-    insetInlineStart: `calc(${item.column * width}% + 2px)`,
-    width: `calc(${width}% - 4px)`,
-  };
-}
-const blockStyle = (from: number, until: number) => ({
-  top: `${(from / 60) * HOUR_HEIGHT}px`,
-  height: `${Math.max(((until - from) / 60) * HOUR_HEIGHT - 2, 22)}px`,
-});
-
-export default function Calendar({ notify, openSettings }: CalendarProps) {
+export default function Calendar({ active = true, notify, openSettings, resume }: CalendarProps) {
   // Timers and async continuations read the newest callback, as Svelte's live props did.
   const notifyRef = useRef(notify);
   notifyRef.current = notify;
@@ -177,6 +156,7 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
       syncedAt: null as number | null,
       // Event editor
       form: false,
+      sheetVisible: false,
       busy: false,
       selected: null as VisibleCalendarEvent | null,
       title: '',
@@ -192,25 +172,24 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
       online: false,
       sendUpdates: 'all',
       targetKey: calendarKey(localCalendar),
-      confirmingDelete: false,
+      initialTargetKey: calendarKey(localCalendar),
+      deleteTarget: null as CalendarDeletion | null,
       sheetError: '',
       initialForm: null as CalendarForm | null,
-      // Week grid
-      offset: 0,
+      // The grid: the day it shows (YYYY-MM-DD, in the regional zone) and how.
+      date: dateKey(Date.now() / 1000),
       regionalRevision: 0,
       view: (saved.view === 'day' || saved.view === 'month' ? saved.view : 'week') as View,
       now: Date.now(),
-      monthHeight: 0,
-      // Click or drag on an empty slot to create an event there.
-      drag: null as Drag | null,
-      hover: null as { day: string; minute: number } | null,
     };
   });
   const [loads] = useState(() => new LoadGate());
+  const formId = useId();
   const creationKey = useRef('');
   const editGeneration = useRef(0);
   const titleInput = useRef<HTMLInputElement>(null);
   const newEventButton = useRef<HTMLButtonElement>(null);
+  const closeEventButton = useRef<HTMLButtonElement>(null);
 
   const formValues = (): CalendarForm => ({
     title: s.title,
@@ -242,22 +221,15 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
         : shown.find((c) => c.writable && c.provider_id === 'local') || shown.find((c) => c.writable) || localCalendar;
     const todayKey = dateKey(s.now / 1000);
     const nowMinute = minuteOfDay(s.now / 1000);
-    // First day of the month on screen (month view) or the day the offset points to.
-    const t = new Date(`${todayKey}T12:00:00Z`);
-    const monthStart = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + s.offset, 1, 12)).toISOString().slice(0, 10);
-    // Columns of the time grid: one day, or the seven days of a week.
-    const days =
+    // The days Schedule draws for its view: computed with its own helpers and week start, so the events read are
+    // the ones on screen.
+    const rangeDays =
       s.view === 'day'
-        ? [addDays(todayKey, s.offset)]
-        : (() => {
-            const first = weekStart(addDays(todayKey, s.offset * 7));
-            return Array.from({ length: 7 }, (_, i) => addDays(first, i));
-          })();
-    // Cells of the month grid: six full weeks, so the grid never changes height.
-    const monthFirst = weekStart(monthStart);
-    const monthDays = Array.from({ length: 42 }, (_, i) => addDays(monthFirst, i));
-    const rangeDays = s.view === 'month' ? monthDays : days;
-    const focusDay = s.view === 'month' ? monthStart : days[0];
+        ? [s.date]
+        : s.view === 'week'
+          ? weekDays(s.date, weekStartDay())
+          : monthWeeks(s.date, weekStartDay()).flat();
+    const focusDay = s.view === 'month' ? `${s.date.slice(0, 7)}-01` : rangeDays[0];
 
     const writableCalendars = s.calendars.filter((c) => c.writable);
     // An existing event stays in its calendar; a new one goes where the person picks.
@@ -269,7 +241,10 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
     const readOnly = Boolean(s.selected) && !selectedCalendar.writable;
     const isInstance = Boolean(s.selected?.raw?.recurringEventId);
     const isRecurring = isInstance || Boolean(s.selected?.raw?.recurrence?.length);
-    const dirty = s.form && s.initialForm !== null && JSON.stringify(formValues()) !== JSON.stringify(s.initialForm);
+    const dirty = s.form && s.initialForm !== null && (
+      JSON.stringify(formValues()) !== JSON.stringify(s.initialForm) ||
+      s.targetKey !== s.initialTargetKey || s.scope !== 'instance' || s.online || s.sendUpdates !== 'all'
+    );
     const timeError = s.form && s.start !== '' && s.end !== '' && !(wall(s.end) > wall(s.start));
     return {
       shown,
@@ -278,9 +253,6 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
       defaultTarget,
       todayKey,
       nowMinute,
-      monthStart,
-      days,
-      monthDays,
       rangeDays,
       focusDay,
       writableCalendars,
@@ -301,9 +273,6 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
     hasGoogle,
     todayKey,
     nowMinute,
-    monthStart,
-    days,
-    monthDays,
     rangeDays,
     writableCalendars,
     formCalendar,
@@ -313,52 +282,6 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
     isRecurring,
     timeError,
   } = D;
-  const weekdayHeads = monthDays.slice(0, 7);
-  const weekTitle =
-    s.view === 'month'
-      ? calendarDayLabel(monthStart, { month: 'long', year: 'numeric' })
-      : s.view === 'day'
-        ? calendarDayLabel(days[0], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
-        : days[0].slice(0, 7) === days[6].slice(0, 7)
-          ? calendarDayLabel(days[0], { month: 'long', year: 'numeric' })
-          : `${calendarDayLabel(days[0], { month: 'short' })} – ${calendarDayLabel(days[6], { month: 'short', year: 'numeric' })}`;
-  const stepLabel = (next: boolean) =>
-    s.view === 'day'
-      ? next
-        ? tr('Giorno successivo', 'Next day')
-        : tr('Giorno precedente', 'Previous day')
-      : s.view === 'month'
-        ? next
-          ? tr('Mese successivo', 'Next month')
-          : tr('Mese precedente', 'Previous month')
-        : next
-          ? tr('Settimana successiva', 'Next week')
-          : tr('Settimana precedente', 'Previous week');
-
-  function setView(next: View) {
-    if (next === s.view) return;
-    const { rangeDays, todayKey, focusDay } = derive();
-    // Keep the day the person is looking at: today if it is on screen, otherwise the first visible day.
-    const anchor = rangeDays.includes(todayKey) ? todayKey : focusDay;
-    s.drag = null;
-    s.hover = null;
-    s.view = next;
-    const diff = Math.round((Date.parse(`${anchor}T12:00:00Z`) - Date.parse(`${todayKey}T12:00:00Z`)) / DAY_MS);
-    if (next === 'day') s.offset = diff;
-    else if (next === 'week')
-      s.offset = Math.floor((diff + ((new Date(`${todayKey}T12:00:00Z`).getUTCDay() - firstWeekday() + 7) % 7)) / 7);
-    else {
-      const a = new Date(`${anchor}T12:00:00Z`);
-      const t = new Date(`${todayKey}T12:00:00Z`);
-      s.offset = (a.getUTCFullYear() - t.getUTCFullYear()) * 12 + a.getUTCMonth() - t.getUTCMonth();
-    }
-  }
-  function openDay(day: string) {
-    const { todayKey } = derive();
-    const diff = Math.round((Date.parse(`${day}T12:00:00Z`) - Date.parse(`${todayKey}T12:00:00Z`)) / DAY_MS);
-    s.view = 'day';
-    s.offset = diff;
-  }
 
   // Derived editor state
   const durationLabel = (() => {
@@ -442,94 +365,6 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
       ? tr('Calendario principale', 'Primary calendar')
       : calendar.name;
 
-  // Grid layout
-  function allDayEvents(day: string) {
-    return s.events.filter((e) => isAllDay(e) && e.raw!.start.date! <= day && e.raw!.end.date! > day);
-  }
-  const hasAllDay = days.some((day) => allDayEvents(day).length);
-  // How many event lines fit in a month cell: day number (24px) plus 21px per line.
-  const monthChips = Math.max(1, Math.floor((s.monthHeight / 6 - 33) / 26));
-  // Month cells list all-day events first, then the timed ones by start.
-  function monthEvents(day: string) {
-    return s.events
-      .filter((e) =>
-        isAllDay(e)
-          ? e.raw!.start.date! <= day && e.raw!.end.date! > day
-          : dateKey(e.start) <= day && dateKey(Math.max(e.start, e.end - 1)) >= day,
-      )
-      .sort((a, b) => Number(isAllDay(b)) - Number(isAllDay(a)) || a.start - b.start);
-  }
-  // Events that overlap share the day's width; the others use all of it.
-  function placedEvents(day: string) {
-    const items = s.events
-      .filter((event) => !isAllDay(event))
-      .filter((event) => dateKey(event.start) <= day && dateKey(Math.max(event.start, event.end - 1)) >= day)
-      .map((event) => {
-        const from = dateKey(event.start) === day ? minuteOfDay(event.start) : 0;
-        const until = dateKey(event.end) === day ? minuteOfDay(event.end) : DAY_MINUTES;
-        return { event, from, until: Math.max(until, from + 30), column: 0, columns: 1 };
-      })
-      .sort((a, b) => a.from - b.from);
-    let cluster: typeof items = [];
-    let clusterEnd = -1;
-    const close = () => {
-      const columns = Math.max(1, ...cluster.map((item) => item.column + 1));
-      for (const item of cluster) item.columns = columns;
-      cluster = [];
-    };
-    for (const item of items) {
-      if (item.from >= clusterEnd) {
-        close();
-        clusterEnd = -1;
-      }
-      const taken = new Set(cluster.filter((other) => other.until > item.from).map((other) => other.column));
-      while (taken.has(item.column)) item.column++;
-      cluster.push(item);
-      clusterEnd = Math.max(clusterEnd, item.until);
-    }
-    close();
-    return items;
-  }
-
-  const draft = (() => {
-    if (s.drag) return { day: s.drag.day, from: s.drag.from, until: s.drag.until };
-    if (!s.form || s.selected || s.allDay || timeError || !s.start) return null;
-    const day = s.start.slice(0, 10);
-    return { day, from: minutesOf(s.start), until: s.end.slice(0, 10) === day ? minutesOf(s.end) : DAY_MINUTES };
-  })();
-  function pointerMinute(e: ReactPointerEvent<HTMLElement>) {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const minute = ((e.clientY - rect.top) / HOUR_HEIGHT) * 60;
-    return Math.max(0, Math.min(DAY_MINUTES - SNAP, Math.floor(minute / SNAP) * SNAP));
-  }
-  function slotDown(day: string, e: ReactPointerEvent<HTMLElement>) {
-    if (e.button !== 0) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    const minute = pointerMinute(e);
-    const from = Math.floor(minute / 30) * 30;
-    s.hover = null;
-    s.drag = { day, anchor: minute, from, until: Math.min(from + 60, DAY_MINUTES), moved: false };
-  }
-  function slotMove(day: string, e: ReactPointerEvent<HTMLElement>) {
-    const minute = pointerMinute(e);
-    const drag = s.drag;
-    if (!drag) {
-      const half = Math.floor(minute / 30) * 30;
-      if (s.hover?.day !== day || s.hover.minute !== half) s.hover = { day, minute: half };
-      return;
-    }
-    if (!drag.moved && Math.abs(minute - drag.anchor) < SNAP) return;
-    drag.moved = true;
-    drag.from = Math.min(drag.anchor, minute);
-    drag.until = Math.max(drag.anchor, minute) + SNAP;
-  }
-  function slotUp() {
-    if (!s.drag) return;
-    const { day, from, until } = s.drag;
-    s.drag = null;
-    requestSlot(day, from, until);
-  }
-
   function defaultSlot(): [string, number] {
     const { rangeDays, focusDay } = derive();
     const today = dateKey(Date.now() / 1000);
@@ -540,23 +375,27 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
   const busyEditing = () =>
     say(tr('Salva o annulla prima le modifiche all’evento aperto.', 'Save or discard the open event first.'), true);
   function requestSlot(day: string, from: number, until: number) {
+    if (s.busy) return;
     if (s.form && !s.selected) {
       // A draft is open: move it instead of starting over, so typed details stay.
       s.allDay = false;
       s.start = slotValue(day, from);
       s.end = slotValue(day, until);
+      resumeEditor();
       return;
     }
     if (s.form && derive().dirty) return busyEditing();
     openEditor(null, [day, from, until]);
   }
   function requestEvent(event: VisibleCalendarEvent) {
-    if (s.form && derive().dirty && (!s.selected || eventKey(s.selected) !== eventKey(event))) return busyEditing();
+    if (s.busy) return;
+    if (s.form && s.selected && eventKey(s.selected) === eventKey(event)) return resumeEditor();
+    if (s.form && derive().dirty) return busyEditing();
     openEditor(event);
   }
   function newEvent() {
-    if (s.form && !s.selected) return titleInput.current?.focus();
-    if (s.form && derive().dirty) return busyEditing();
+    if (s.busy) return;
+    if (s.form && (!s.selected || derive().dirty)) return resumeEditor();
     openEditor(null);
   }
   function toggleCalendar(choice: CalendarChoice) {
@@ -565,7 +404,7 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
     else {
       const { selectedCalendar, dirty } = derive();
       if (s.form && s.selected && calendarKey(selectedCalendar) === key) {
-        if (dirty) return busyEditing();
+        if (s.busy || dirty) return busyEditing();
         closeEditor();
       }
       s.hidden = [...s.hidden, key];
@@ -575,7 +414,7 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
     const { allShown, dirty } = derive();
     if (allShown) {
       if (s.form && s.selected) {
-        if (dirty) return busyEditing();
+        if (s.busy || dirty) return busyEditing();
         closeEditor();
       }
       s.hidden = s.calendars.map(calendarKey);
@@ -585,7 +424,7 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
   function openEditor(event: VisibleCalendarEvent | null, slot?: [string, number, number]) {
     editGeneration.current++;
     s.selected = event;
-    s.confirmingDelete = false;
+    s.deleteTarget = null;
     s.sheetError = '';
     s.allDay = Boolean(event?.raw?.start.date);
     s.title = event?.title || '';
@@ -607,19 +446,33 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
     s.sendUpdates = 'all';
     creationKey.current = crypto.randomUUID();
     s.targetKey = calendarKey(derive().defaultTarget);
+    s.initialTargetKey = s.targetKey;
     s.initialForm = formValues();
     s.form = true;
+    s.sheetVisible = true;
+  }
+  function resumeEditor() {
+    s.sheetVisible = true;
+    void tick().then(() => titleInput.current?.focus());
   }
   function closeEditor() {
     s.form = false;
+    s.sheetVisible = false;
     s.selected = null;
-    s.confirmingDelete = false;
+    s.deleteTarget = null;
     s.initialForm = null;
   }
   // A click on the calendar behind the panel closes it, unless there is unsaved work.
   function scrimClick() {
+    if (s.busy) return;
     if (derive().dirty) return busyEditing();
     closeEditor();
+  }
+  function dismissEditor() {
+    if (s.busy) return;
+    s.deleteTarget = null;
+    if (derive().dirty) s.sheetVisible = false;
+    else closeEditor();
   }
 
   // Time fields: changing the start keeps the duration; all-day ends are exclusive in
@@ -820,35 +673,45 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
       s.busy = false;
     }
   }
-  // Closing the window over typed event details asks first (focus returns to the sheet). Unlike the
-  // contact form, the sheet never saves at session end or on a reload: that would create an event
-  // (or send invitations to its guests) nobody confirmed. It answers `false` without any call, so
-  // "Ricarica la finestra" asks and a sign-out neither creates nor sends anything.
+  // Event drafts stay in memory while navigating. Only an explicit save can create an event or send invitations.
   useDirtyCloseGuard(
     'calendar-event',
-    Boolean(D.dirty),
+    Boolean(D.dirty || s.busy),
     () => {
+      resume?.();
+      resumeEditor();
       busyEditing();
-      titleInput.current?.focus();
     },
     async () => false,
   );
 
-  async function remove() {
+  function askDelete() {
     const event = s.selected;
-    if (!event || s.busy) return;
-    const calendar = { ...derive().selectedCalendar };
-    const deleteScope = s.scope;
-    const updates = s.sendUpdates;
+    const { selectedCalendar, readOnly } = derive();
+    if (!event || s.busy || readOnly) return;
+    s.deleteTarget = {
+      id: event.id,
+      title: event.title.trim(),
+      seriesId: event.raw?.recurringEventId,
+      revision: event.raw?.revision,
+      calendar: { ...selectedCalendar },
+      scope: s.scope,
+      updates: s.sendUpdates,
+    };
+  }
+
+  async function remove() {
+    const target = s.deleteTarget;
+    if (!target || s.busy) return;
+    const { calendar, scope, updates, seriesId } = target;
     s.busy = true;
     try {
       if (desktop) {
-        let id = event.id;
-        let revision = event.raw?.revision;
-        if (event.raw?.recurringEventId && deleteScope === 'series') {
+        let { id, revision } = target;
+        if (seriesId && scope === 'series') {
           const master = await calendarCall<{ id: string; revision: string }>('read_event', {
             ...calendarArgs(calendar),
-            id: event.raw.recurringEventId,
+            id: seriesId,
           });
           id = master.id;
           revision = master.revision;
@@ -857,10 +720,10 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
           ...calendarArgs(calendar),
           id,
           expected_revision: revision,
-          scope: deleteScope,
+          scope,
           send_updates: updates,
         });
-      } else await call('delete_event', { id: Number(event.id) });
+      } else await call('delete_event', { id: Number(target.id) });
       closeEditor();
       await load();
       // The sheet gave the focus back to the event it came from, which is gone now: take it to the
@@ -872,7 +735,7 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
       s.sheetError = errorText(e);
     } finally {
       s.busy = false;
-      s.confirmingDelete = false;
+      s.deleteTarget = null;
     }
   }
 
@@ -885,31 +748,13 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
   // Read the events again when the calendars, the hidden ones or the range on screen change.
   // `s.hidden` and `s.calendars` change identity only when they are replaced, as in the Svelte effect.
   useEffect(() => {
-    void load();
-  }, [s.hidden, s.calendars, s.view, s.offset, s.regionalRevision, todayKey]);
-
-  // Open the day grid near the current hour (or the working morning on other days), when the grid appears.
-  const scroller = useCallback((element: HTMLDivElement | null) => {
-    if (!element) return;
-    const { rangeDays, todayKey, nowMinute } = derive();
-    const minute = rangeDays.includes(todayKey) ? nowMinute : 8 * 60;
-    // Start on an hour line with room above it: its label is centred on the line and would be cut in half.
-    const hour = Math.max(0, Math.floor(minute / 60) - 3);
-    element.scrollTop = Math.max(0, hour * HOUR_HEIGHT - 10);
-  }, []);
-  // The month cells' height decides how many event lines fit (Svelte's bind:clientHeight).
-  const monthCells = useCallback((element: HTMLDivElement | null) => {
-    if (!element) return;
-    const measure = () => {
-      s.monthHeight = element.clientHeight;
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
+    if (active) void load();
+    else s.deleteTarget = null;
+  }, [active, s.hidden, s.calendars, rangeDays[0], rangeDays[rangeDays.length - 1], s.regionalRevision, todayKey]);
 
   useEffect(() => {
+    if (!active) return;
+    s.now = Date.now();
     if (desktop) {
       void choices();
       void call<{ accounts: Account[] }>('workspace_snapshot')
@@ -919,7 +764,7 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
         .catch((e) => say(errorText(e), true));
     }
     const poll = window.setInterval(() => {
-      if (!s.form && !s.drag && !s.syncing && s.connectingId === null && document.visibilityState === 'visible') void load(true);
+      if (!s.sheetVisible && !s.syncing && s.connectingId === null && document.visibilityState === 'visible') void load(true);
     }, 2000);
     const clock = window.setInterval(() => (s.now = Date.now()), 30_000);
     const changed = () => s.regionalRevision++;
@@ -929,390 +774,236 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
       window.clearInterval(clock);
       window.removeEventListener('regionalchange', changed);
     };
-  }, []);
+  }, [active]);
 
-  const editing = (event: VisibleCalendarEvent) => s.form && s.selected !== null && eventKey(s.selected) === eventKey(event);
-  const newEventLabel = (day: string) =>
-    tr(
-      `Nuovo evento ${calendarDayLabel(day, { weekday: 'long', day: 'numeric', month: 'long' })}`,
-      `New event on ${calendarDayLabel(day, { weekday: 'long', day: 'numeric', month: 'long' })}`,
-    );
+  // The calendars are the sidebar's rows here, where the mail has its folders: a press shows or hides one.
+  const calendarEntry = (choice: CalendarChoice): SidebarEntry => ({
+    id: calendarKey(choice),
+    label: rowName(choice),
+    dot: colorOf(choice),
+    pressed: !s.hidden.includes(calendarKey(choice)),
+    description: choice.writable ? undefined : tr('Sola lettura', 'Read-only'),
+    onSelect: () => toggleCalendar(choice),
+  });
+  // An account without its calendars yet has one row: what it needs next.
+  function accountEntries(group: (typeof accountGroups)[number]): SidebarEntry[] {
+    switch (group.state) {
+      case 'ready':
+        return group.items.map(calendarEntry);
+      case 'loading':
+        return [];
+      case 'connecting':
+      case 'consent':
+        return [
+          {
+            id: 'connect',
+            label:
+              group.state === 'connecting' ? tr('Collegamento…', 'Connecting…') : tr('Collega Google Calendar', 'Connect Google Calendar'),
+            icon: 'link',
+            description:
+              group.state === 'connecting'
+                ? tr('Concedi l’accesso nella finestra del browser', 'Allow access in the browser window')
+                : tr('Non ancora collegato a questo account', 'Not connected to this account yet'),
+            onSelect: () => void connect(group.id),
+          },
+        ];
+      case 'signin':
+        return openSettings
+          ? [
+              {
+                id: 'signin',
+                label: tr('Apri impostazioni account', 'Open account settings'),
+                icon: 'settings',
+                description: tr('Serve l’accesso con Google', 'Needs Google sign-in'),
+                onSelect: openSettings,
+              },
+            ]
+          : [];
+      case 'error':
+        return [
+          {
+            id: 'retry',
+            label: tr('Riprova', 'Try again'),
+            icon: 'refresh',
+            description: group.error ? errorText(group.error.message) : tr('Impossibile caricare i calendari.', 'Couldn’t load calendars.'),
+            onSelect: () => void choices(),
+          },
+        ];
+    }
+  }
+  const sidebarSections: SidebarSection[] = [
+    ...(desktop
+      ? [
+          {
+            id: 'all',
+            className: 'calendar-list',
+            entries: [
+              { id: 'all', label: tr('Tutti i calendari', 'All calendars'), icon: 'calendar', pressed: allShown, onSelect: toggleAllCalendars },
+            ],
+          },
+        ]
+      : []),
+    { id: 'local', label: tr('Su questo computer', 'On this computer'), className: 'calendar-list', entries: localCalendars.map(calendarEntry) },
+    ...accountGroups.map((group) => ({ id: `account-${group.id}`, label: group.email, className: 'calendar-list', entries: accountEntries(group) })),
+    ...(desktop && s.calendarsLoaded && !accountGroups.length && openSettings
+      ? [
+          {
+            id: 'google',
+            label: 'Google Calendar',
+            className: 'calendar-list',
+            entries: [
+              {
+                id: 'add',
+                label: tr('Aggiungi account', 'Add account'),
+                icon: 'plus',
+                description: tr('Per vedere qui i suoi calendari', 'To see its calendars here'),
+                onSelect: openSettings,
+              },
+            ],
+          },
+        ]
+      : []),
+    ...(looseErrors.length
+      ? [
+          {
+            id: 'errors',
+            label: tr('Impossibile caricare i calendari.', 'Couldn’t load calendars.'),
+            className: 'calendar-list',
+            entries: [
+              {
+                id: 'retry',
+                label: tr('Riprova', 'Try again'),
+                icon: 'refresh',
+                description: looseErrors.map((error) => errorText(error.message)).join(' · '),
+                onSelect: () => void choices(),
+              },
+            ],
+          },
+        ]
+      : []),
+  ];
+  useViewSidebar(sidebarSections, active);
+  if (!active) return null;
 
-  const calendarRow = (choice: CalendarChoice) => {
-    const active = !s.hidden.includes(calendarKey(choice));
-    return (
-      <Checkbox
-        key={calendarKey(choice)}
-        checked={active}
-        color={colorOf(choice)}
-        onChange={() => toggleCalendar(choice)}
-      >
-        <Cluster gap="xs">
-          <Text truncate title={choice.name}>{rowName(choice)}</Text>
-          {!choice.writable && <Badge variant="outline">{tr('Sola lettura', 'Read-only')}</Badge>}
-        </Cluster>
-      </Checkbox>
-    );
-  };
-
-  const calendarsLabel = tr('Calendari', 'Calendars');
-  const calendarPicker = (
-    <Popover
-      label={calendarsLabel}
-      trigger={
-        <ToolbarButton label={calendarsLabel} icon={<Icon name="calendar" size={16} />} keepWord>
-          {calendarsLabel}
-        </ToolbarButton>
-      }
-    >
-      <Column gap="md">
-        {desktop && (
-            <Checkbox
-              checked={allShown}
-              indeterminate={!allShown && shown.length > 0}
-              aria-label={tr('Tutti i calendari', 'All calendars')}
-              onChange={toggleAllCalendars}
-            >
-              {tr('Tutti i calendari', 'All calendars')}
-            </Checkbox>
-        )}
-        <Column gap="xs">
-          <Heading size="label">{tr('Su questo computer', 'On this computer')}</Heading>
-          {localCalendars.map(calendarRow)}
-        </Column>
-        {accountGroups.map((group) => (
-          <Column gap="xs" key={group.id}>
-            <Heading size="label" truncate>{group.email}</Heading>
-            {group.state === 'ready' ? (
-              group.items.map(calendarRow)
-            ) : group.state === 'loading' ? (
-              <Text variant="note" role="status">{tr('Caricamento…', 'Loading…')}</Text>
-            ) : group.state === 'connecting' ? (
-              <Text variant="note" role="status">
-                {tr('Concedi l’accesso nella finestra del browser…', 'Allow access in the browser window…')}
-              </Text>
-            ) : group.state === 'consent' ? (
-              <Column gap="xs" align="start">
-                <Text variant="note">
-                  {tr(
-                    'Google Calendar non è ancora collegato a questo account.',
-                    'Google Calendar isn’t connected to this account yet.',
-                  )}
-                </Text>
-                <Button
-                  variant="secondary"
-                  disabled={s.connectingId !== null}
-                  onClick={() => void connect(group.id)}
-                >
-                  <Icon name="link" size={14} />
-                  {tr('Collega Google Calendar', 'Connect Google Calendar')}
-                </Button>
-              </Column>
-            ) : group.state === 'signin' ? (
-              <Column gap="xs" align="start">
-                <Text variant="note">
-                  {tr(
-                    'Per il calendario serve l’accesso con Google su questo account.',
-                    'This account needs Google sign-in for its calendar.',
-                  )}
-                </Text>
-                {openSettings && (
-                  <Button variant="secondary" onClick={openSettings}>
-                    <Icon name="settings" size={14} />
-                    {tr('Apri impostazioni account', 'Open account settings')}
-                  </Button>
-                )}
-              </Column>
-            ) : (
-              <Column gap="xs" align="start">
-                <Text variant="note" tone="danger">{tr('Impossibile caricare i calendari.', 'Couldn’t load calendars.')}</Text>
-                {group.error && <Text variant="note" pre>{errorText(group.error.message)}</Text>}
-                <Button variant="secondary" onClick={() => void choices()}>
-                  <Icon name="refresh" size={14} />
-                  {tr('Riprova', 'Try again')}
-                </Button>
-              </Column>
-            )}
-          </Column>
-        ))}
-        {desktop && s.calendarsLoaded && !accountGroups.length && (
-          <Column gap="xs" align="start">
-            <Heading size="label">Google Calendar</Heading>
-            <Text variant="note">
-                {tr(
-                  'Aggiungi un account Google per vedere qui i suoi calendari.',
-                  'Add a Google account to see its calendars here.',
-                )}
-            </Text>
-              {openSettings && (
-                <Button variant="secondary" onClick={openSettings}>
-                  <Icon name="plus" size={14} />
-                  {tr('Aggiungi account', 'Add account')}
-                </Button>
-              )}
-          </Column>
-        )}
-        {looseErrors.length > 0 && (
-          <Note tone="error" title={tr('Impossibile caricare i calendari.', 'Couldn’t load calendars.')} items={looseErrors.map((error) => errorText(error.message))} />
-        )}
-        <Separator />
-        <Text variant="caption">
-          {regionalTimeZone()}
-          {hasGoogle && s.syncedAt
-            ? ` · ${tr('aggiornato alle', 'updated at')} ${formatDateTime(s.syncedAt, { hour: '2-digit', minute: '2-digit' })}`
-            : null}
-        </Text>
-      </Column>
-    </Popover>
+  // The events as Sigrid's Schedule reads them, and the new event being written where it will go: it moves with its
+  // times and takes its title as it is typed.
+  const untitled = tr('(Senza titolo)', '(No title)');
+  const scheduled: ScheduleItem<VisibleCalendarEvent>[] = s.events.map((event) =>
+    scheduleItem(event, eventKey(event), colorOf(event.calendar), untitled, (seconds) => dateInput(seconds)),
   );
+  if (s.form && !s.selected && !timeError && s.start)
+    scheduled.push({
+      id: DRAFT,
+      title: s.title.trim() || tr('Nuovo evento', 'New event'),
+      start: s.start,
+      end: s.allDay ? addDays(s.end, -1) : s.end,
+      allDay: s.allDay,
+      color: colorOf(formCalendar),
+    });
+  // An empty slot of a day's hours starts an event there; a day of the month or of the all-day band, at nine.
+  function selectSlot(slot: ScheduleSlot) {
+    if (slot.startTime && slot.endTime) requestSlot(slot.date, clockMinutes(slot.startTime), clockMinutes(slot.endTime));
+    else requestSlot(slot.date, 9 * 60, 10 * 60);
+  }
   const selected = s.selected;
+  const deleteName = s.deleteTarget?.title || tr('Evento', 'Event');
+  const deleteScope = s.deleteTarget?.scope;
+  const deletePrompt = deleteScope === 'series'
+    ? {
+        title: tr(`Eliminare tutta la serie «${deleteName}»?`, `Delete the entire series “${deleteName}”?`),
+        description: tr('Verranno eliminati tutti gli eventi della serie. Non si può annullare.', 'Every occurrence in the series will be removed. This cannot be undone.'),
+      }
+    : deleteScope === 'following'
+      ? {
+          title: tr(`Eliminare «${deleteName}» da questo evento in poi?`, `Delete this and following occurrences of “${deleteName}”?`),
+          description: tr('Verranno eliminati questo evento e tutti i successivi. Non si può annullare.', 'This occurrence and all later ones will be removed. This cannot be undone.'),
+        }
+      : {
+          title: tr(`Eliminare «${deleteName}»?`, `Delete “${deleteName}”?`),
+          description: tr('Verrà eliminato solo questo evento. Non si può annullare.', 'Only this event will be removed. This cannot be undone.'),
+        };
 
   return (
-    <section className="calendar-page" aria-labelledby="calendar-page-title">
+    <Column as="section" fill aria-labelledby="calendar-page-title">
       <h1 id="calendar-page-title" className="sr-only">
         {folderLabel('Calendar')}
       </h1>
-      <Column fill gap="sm">
-        <header>
-          <Toolbar size="md" aria-label={tr('Controlli del calendario', 'Calendar controls')}>
-            <ToolbarButton label={tr('Oggi', 'Today')} onClick={() => (s.offset = 0)}>
-              {tr('Oggi', 'Today')}
-            </ToolbarButton>
-            <ToolbarButton
-              label={stepLabel(false)}
-              icon={
-                <span className="rotate">
-                  <Icon name="chevron" size={18} />
-                </span>
-              }
-              onClick={() => s.offset--}
-            />
-            <ToolbarButton label={stepLabel(true)} icon={<Icon name="chevron" size={18} />} onClick={() => s.offset++} />
-            <ToolbarTitle>
-              <span aria-live="polite">{weekTitle.charAt(0).toLocaleUpperCase(dateLocale) + weekTitle.slice(1)}</span>
-            </ToolbarTitle>
-            <ToolbarSpacer />
-            {/* Three views of the same days: all in sight, never a closed menu. */}
-            <ToggleGroup
-              value={s.view}
-              onValueChange={(value) => value && setView(value as View)}
-              aria-label={tr('Vista del calendario', 'Calendar view')}
-            >
-              {VIEWS.map(([value, it, en]) => (
-                <ToggleGroupItem key={value} value={value}>
-                  {tr(it, en)}
-                </ToggleGroupItem>
-              ))}
-            </ToggleGroup>
-            {calendarPicker}
+      <Schedule
+        aria-label={folderLabel('Calendar')}
+        events={scheduled}
+        views={VIEWS}
+        view={s.view}
+        onViewChange={(view: ScheduleView) => (s.view = view as View)}
+        date={s.date}
+        onDateChange={(date) => (s.date = date)}
+        today={todayKey}
+        nowMinutes={nowMinute}
+        locale={regionalLocale()}
+        weekStart={weekStartDay()}
+        // Three hours before now on today's grid; the working morning on the other days.
+        scrollToHour={rangeDays.includes(todayKey) ? Math.max(0, Math.floor(nowMinute / 60) - 3) : 8}
+        selectedEventId={s.form ? (selected ? eventKey(selected) : DRAFT) : null}
+        onEventSelect={(item) => (item.source ? requestEvent(item.source) : titleInput.current?.focus())}
+        onSlotSelect={selectSlot}
+        actions={
+          <>
             {hasGoogle && (
-              <ToolbarButton
-                label={tr('Sincronizza i calendari visibili', 'Sync visible calendars')}
-                className={s.syncing ? 'spinning' : undefined}
-                disabled={s.syncing}
-                icon={<Icon name="refresh" size={17} />}
+              <Button
+                variant="icon"
+                aria-label={tr('Sincronizza i calendari visibili', 'Sync visible calendars')}
+                tip={
+                  s.syncedAt
+                    ? `${tr('Aggiornato alle', 'Updated at')} ${formatDateTime(s.syncedAt, { hour: '2-digit', minute: '2-digit' })}`
+                    : undefined
+                }
+                loading={s.syncing}
                 onClick={() => void sync()}
-              />
+              >
+                <Icon name="refresh" size={16} />
+              </Button>
             )}
-            <ToolbarButton
-              variant="default"
-              label={tr('Nuovo evento', 'New event')}
-              icon={<Icon name="plus" size={17} />}
-              ref={newEventButton}
-              onClick={newEvent}
-            >
-              {tr('Nuovo evento', 'New event')}
-            </ToolbarButton>
-          </Toolbar>
-        </header>
+            <Button variant="primary" ref={newEventButton} onClick={newEvent} aria-disabled={s.busy || undefined}>
+              <Icon name="plus" size={16} />
+              {s.form && !s.sheetVisible ? tr('Riprendi la bozza', 'Resume event draft') : tr('Nuovo evento', 'New event')}
+            </Button>
+          </>
+        }
+      />
 
-        {s.view === 'month' ? (
-          <div className="week-grid month-grid">
-            <div className="month-head">
-              {weekdayHeads.map((day) => (
-                <span key={day}>{calendarDayLabel(day, { weekday: 'short' })}</span>
-              ))}
-            </div>
-            <div className="month-cells" ref={monthCells}>
-              {monthDays.map((day) => {
-                const list = monthEvents(day);
-                const lines = list.length <= monthChips ? list : list.slice(0, monthChips - 1);
-                return (
-                  <div
-                    key={day}
-                    className={cn(
-                      'month-cell',
-                      day.slice(0, 7) !== monthStart.slice(0, 7) && 'outside',
-                      day === todayKey && 'today',
-                    )}
-                  >
-                    <button
-                      className="month-slot"
-                      tabIndex={-1}
-                      aria-label={newEventLabel(day)}
-                      onClick={() => requestSlot(day, 9 * 60, 10 * 60)}
-                    ></button>
-                    <button
-                      className="month-daynum"
-                      aria-label={calendarDayLabel(day, { weekday: 'long', day: 'numeric', month: 'long' })}
-                      onClick={() => openDay(day)}
-                    >
-                      {Number(day.slice(-2))}
-                    </button>
-                    {lines.map((event) => (
-                      <ScheduleEventItem
-                        key={eventKey(event)}
-                        className="month-chip"
-                        title={event.title || tr('(Senza titolo)', '(No title)')}
-                        time={isAllDay(event) ? undefined : formatDateTime(event.start, { hour: 'numeric', minute: '2-digit' })}
-                        color={colorOf(event.calendar)}
-                        selected={!!editing(event)}
-                        onClick={() => requestEvent(event)}
-                      />
-                    ))}
-                    {list.length > lines.length && (
-                      <button className="month-more" onClick={() => openDay(day)}>
-                        {tr(`+${list.length - lines.length} altri`, `+${list.length - lines.length} more`)}
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        ) : (
-          <div className="week-grid" style={{ '--cols': days.length } as React.CSSProperties}>
-            <div className="week-head">
-              <span className="week-gutter"></span>
-              {days.map((day) => (
-                <div key={day} className={cn('week-day-head', day === todayKey && 'today')}>
-                  <span>{calendarDayLabel(day, { weekday: 'short' })}</span>
-                  <strong>{Number(day.slice(-2))}</strong>
-                </div>
-              ))}
-            </div>
-            {hasAllDay && (
-              <div className="all-day-row">
-                <span className="week-gutter"></span>
-                {days.map((day) => (
-                  <div key={day}>
-                    {allDayEvents(day).map((event) => (
-                      <ScheduleSpanBar
-                        key={eventKey(event)}
-                        title={event.title || tr('(Senza titolo)', '(No title)')}
-                        color={colorOf(event.calendar)}
-                        selected={!!editing(event)}
-                        onClick={() => requestEvent(event)}
-                      />
-                    ))}
-                  </div>
-                ))}
-              </div>
-            )}
-            <div className="week-scroll" ref={scroller}>
-              <div className="week-body" style={{ '--hour': `${HOUR_HEIGHT}px` } as React.CSSProperties}>
-                <div className="week-hours" aria-hidden="true">
-                  {hours.map((hour) =>
-                    hour > 0 ? (
-                      <span key={hour} style={{ top: `${hour * HOUR_HEIGHT}px` }}>
-                        {hourLabel(hour)}
-                      </span>
-                    ) : null,
-                  )}
-                </div>
-                {days.map((day) => (
-                  <div key={day} className={cn('calendar-day', day === todayKey && 'today')}>
-                    {hours.map((hour) => (
-                      <span key={hour} className="hour-line" aria-hidden="true" style={{ top: `${(hour + 1) * HOUR_HEIGHT - 1}px` }} />
-                    ))}
-                    <button
-                      className="day-slot"
-                      tabIndex={-1}
-                      aria-label={newEventLabel(day)}
-                      onPointerDown={(e) => slotDown(day, e)}
-                      onPointerMove={(e) => slotMove(day, e)}
-                      onPointerUp={slotUp}
-                      onPointerCancel={() => (s.drag = null)}
-                      onPointerLeave={() => (s.hover = null)}
-                      onClick={(e) => {
-                        if (e.detail === 0) requestSlot(day, 9 * 60, 10 * 60);
-                      }}
-                    ></button>
-                    {s.hover?.day === day && !s.drag && (
-                      <div className="slot-hint" style={blockStyle(s.hover.minute, s.hover.minute + 30)} aria-hidden="true">
-                        <Icon name="plus" size={12} />
-                        {clockLabel(s.hover.minute)}
-                      </div>
-                    )}
-                    {placedEvents(day).map((item) => (
-                      <div
-                        key={eventKey(item.event)}
-                        className="calendar-event"
-                        style={eventStyle(item)}
-                      >
-                        <ScheduleTimeBlock
-                          title={item.event.title || tr('(Senza titolo)', '(No title)')}
-                          startTime={clockLabel(item.from)}
-                          timeRange={`${clockLabel(item.from)} – ${clockLabel(item.until)}`}
-                          color={colorOf(item.event.calendar)}
-                          meta={item.event.location}
-                          selected={!!editing(item.event)}
-                          compact={item.until - item.from < 45}
-                          onClick={() => requestEvent(item.event)}
-                        />
-                      </div>
-                    ))}
-                    {draft?.day === day && (
-                      <div
-                        className={cn('draft-event', draft.until - draft.from < 45 && 'compact')}
-                        style={blockStyle(draft.from, draft.until)}
-                        aria-hidden="true"
-                      >
-                        <strong>{s.form && s.title.trim() ? s.title : tr('Nuovo evento', 'New event')}</strong>
-                        <span>
-                          {clockLabel(draft.from)} – {clockLabel(draft.until)}
-                        </span>
-                      </div>
-                    )}
-                    {day === todayKey && (
-                      <div className="now-line" style={{ top: `${(nowMinute / 60) * HOUR_HEIGHT}px` }} aria-hidden="true"></div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-      </Column>
-
-      {s.form && (
+      {s.form && s.sheetVisible && (
         <SidePanel
           // Another event opened by keyboard while the sheet shows one is a new opening: Esc goes back to
           // that event, not to the first one.
           key={s.selected ? eventKey(s.selected) : 'new'}
           narrow
-          className="event-sheet"
+          data-sheet="event"
           aria-labelledby="event-editor-title"
-          onOpen={() => titleInput.current?.focus()}
-          onClose={closeEditor}
+          onOpen={() => (readOnly || s.busy ? closeEventButton.current : titleInput.current)?.focus()}
+          onClose={dismissEditor}
           onScrim={scrimClick}
         >
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void save();
-            }}
-          >
-            <header className="side-panel-bar">
+          <SheetHeader>
+            <SheetBar
+              end={
+                <Button ref={closeEventButton} type="button" variant="icon" aria-label={tr('Chiudi', 'Close')} tip={tr('Chiudi', 'Close')} onClick={dismissEditor} aria-disabled={s.busy || undefined}>
+                  <Icon name="close" size={16} />
+                </Button>
+              }
+            >
               <Heading level={2} size="card" id="event-editor-title">
                 {selected ? tr('Modifica evento', 'Edit event') : tr('Nuovo evento', 'New event')}
               </Heading>
-              <Button type="button" variant="icon" className="panel-close" aria-label={tr('Chiudi', 'Close')} tip={tr('Chiudi', 'Close')} onClick={closeEditor}>
-                <Icon name="close" size={18} />
-              </Button>
-            </header>
-            <div className="side-panel-body sheet-body">
-              <fieldset disabled={readOnly}>
+            </SheetBar>
+          </SheetHeader>
+          <SheetBody>
+            <form
+              id={formId}
+              onSubmit={(e) => {
+                e.preventDefault();
+                void save();
+              }}
+            >
+              <fieldset disabled={readOnly || s.busy}>
               <Column gap="lg">
                 <FormField label={tr('Titolo', 'Title')} required>
                 <Input
@@ -1341,7 +1032,22 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
                     <Text variant="note">{tr('Calendario', 'Calendar')} · {formCalendar.name}</Text>
                   )}
 
-                  <FieldRow label={tr('Data di inizio', 'Start date')}>
+                  {/* Each end of the event is one row: its day and, beside it, its time. */}
+                  <FieldRow
+                    label={tr('Inizio', 'Start')}
+                    end={
+                      s.allDay ? undefined : (
+                        <Input
+                          type="time"
+                          short="xs"
+                          aria-label={tr('Ora di inizio', 'Start time')}
+                          required
+                          value={startTime()}
+                          onChange={(e) => setStartTime(e.target.value)}
+                        />
+                      )
+                    }
+                  >
                     <DateField
                       value={startDate()}
                       onChange={setStartDate}
@@ -1350,18 +1056,21 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
                       translations={calendarWords}
                     />
                   </FieldRow>
-                    {!s.allDay && (
-                      <FieldRow label={tr('Ora di inizio', 'Start time')}>
-                      <Input
-                        type="time"
-                        aria-label={tr('Ora di inizio', 'Start time')}
-                        required
-                        value={startTime()}
-                        onChange={(e) => setStartTime(e.target.value)}
-                      />
-                      </FieldRow>
-                    )}
-                  <FieldRow label={tr('Data di fine', 'End date')}>
+                  <FieldRow
+                    label={tr('Fine', 'End')}
+                    end={
+                      s.allDay ? undefined : (
+                        <Input
+                          type="time"
+                          short="xs"
+                          aria-label={tr('Ora di fine', 'End time')}
+                          required
+                          value={endTime()}
+                          onChange={(e) => setEndTime(e.target.value)}
+                        />
+                      )
+                    }
+                  >
                     <DateField
                       value={endDate()}
                       onChange={setEndDate}
@@ -1370,17 +1079,6 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
                       translations={calendarWords}
                     />
                   </FieldRow>
-                    {!s.allDay && (
-                      <FieldRow label={tr('Ora di fine', 'End time')}>
-                      <Input
-                        type="time"
-                        aria-label={tr('Ora di fine', 'End time')}
-                        required
-                        value={endTime()}
-                        onChange={(e) => setEndTime(e.target.value)}
-                      />
-                      </FieldRow>
-                    )}
                   <Cluster justify="between" gap="sm">
                     {desktop && (
                         <Checkbox checked={s.allDay} onChange={setAllDay}>
@@ -1390,7 +1088,7 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
                     {timeError ? (
                       <Note tone="error" title={tr('La fine deve essere dopo l’inizio', 'End must be after start')} />
                     ) : (
-                      <span className="muted">{durationLabel}</span>
+                      <Text variant="muted">{durationLabel}</Text>
                     )}
                   </Cluster>
 
@@ -1441,7 +1139,6 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
                       <Button
                         type="button"
                         variant="secondary"
-                        className="join"
                         onClick={() => call('open_link', { url: selected.meeting_link }).catch((e) => say(errorText(e), true))}
                       >
                         <Icon name="link" size={14} />
@@ -1451,8 +1148,7 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
                           <Button
                             type="button"
                             variant="secondary"
-                            className="join"
-                            onClick={() =>
+                                onClick={() =>
                               call('event_join_record', {
                                 url: selected.meeting_link,
                                 key: `event:${selected.calendar ? calendarKey(selected.calendar) : ''}:${selected.id}:${selected.start}:${crypto.randomUUID()}`,
@@ -1496,55 +1192,50 @@ export default function Calendar({ notify, openSettings }: CalendarProps) {
                 </FieldGroup>
               </Column>
               </fieldset>
-            </div>
-            <footer className="sheet-foot">
-              {s.sheetError && (
-                <Note tone="error" title={s.sheetError} />
-              )}
-              {isRecurring && !readOnly && (
-                <div className="scope">
-                  <span aria-hidden="true">{tr('Applica a', 'Apply to')}</span>
-                  <Select
-                    value={s.scope}
-                    onChange={(value) => (s.scope = value)}
-                    items={scopeItems}
-                    aria-label={tr('Applica a', 'Apply to')}
-                  />
-                </div>
-              )}
-              <div className="foot-row">
-                {selected &&
-                  !readOnly &&
-                  (s.confirmingDelete ? (
-                    <>
-                      <span className="confirm-text">{tr('Eliminare?', 'Delete?')}</span>
-                      <Button type="button" variant="primary" className="danger" disabled={s.busy} onClick={() => void remove()}>
-                        {tr('Elimina', 'Delete')}
-                      </Button>
-                      <Button type="button" variant="text" onClick={() => (s.confirmingDelete = false)}>
-                        {tr('No', 'No')}
-                      </Button>
-                    </>
-                  ) : (
-                    <Button type="button" variant="text" className="danger" disabled={s.busy} onClick={() => (s.confirmingDelete = true)}>
-                      <Icon name="trash" size={15} />
-                      {tr('Elimina', 'Delete')}
-                    </Button>
-                  ))}
-                <span className="spacer"></span>
-                <Button type="button" variant="secondary" onClick={closeEditor}>
-                  {readOnly ? tr('Chiudi', 'Close') : tr('Annulla', 'Cancel')}
+            </form>
+          </SheetBody>
+          <SheetFooter>
+            {s.sheetError && <Note tone="error" title={s.sheetError} />}
+            {isRecurring && !readOnly && (
+              <FieldRow label={tr('Applica a', 'Apply to')}>
+                <Select value={s.scope} onChange={(value) => (s.scope = value)} items={scopeItems} aria-label={tr('Applica a', 'Apply to')} disabled={s.busy} />
+              </FieldRow>
+            )}
+            <Cluster justify="between">
+              <Cluster>
+                {selected && !readOnly && (
+                  <Button type="button" variant="text" disabled={s.busy} onClick={askDelete}>
+                    <Icon name="trash" size={14} />
+                    {tr('Elimina', 'Delete')}
+                  </Button>
+                )}
+              </Cluster>
+              <Cluster>
+                <Button type="button" variant="secondary" onClick={closeEditor} disabled={s.busy}>
+                  {D.dirty ? tr('Scarta modifiche', 'Discard changes') : readOnly ? tr('Chiudi', 'Close') : tr('Annulla', 'Cancel')}
                 </Button>
                 {!readOnly && (
-                  <Button type="submit" variant="primary" disabled={s.busy || timeError}>
+                  <Button type="submit" form={formId} variant="primary" disabled={s.busy || timeError}>
                     {s.busy ? tr('Salvataggio…', 'Saving…') : tr('Salva', 'Save')}
                   </Button>
                 )}
-              </div>
-            </footer>
-          </form>
+              </Cluster>
+            </Cluster>
+          </SheetFooter>
         </SidePanel>
       )}
-    </section>
+      <ConfirmDialog
+        open={s.sheetVisible && s.deleteTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) s.deleteTarget = null;
+        }}
+        title={deletePrompt.title}
+        description={deletePrompt.description}
+        confirmLabel={tr('Elimina', 'Delete')}
+        cancelLabel={tr('Annulla', 'Cancel')}
+        busy={s.busy}
+        onConfirm={() => void remove()}
+      />
+    </Column>
   );
 }

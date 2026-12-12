@@ -12,7 +12,7 @@ export async function openApp({ theme = 'light', size = { width: 1440, height: 9
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto(previewUrl);
-  await page.locator('.compose-main').waitFor();
+  await page.locator('[data-compose-main]').waitFor();
   if (theme === 'dark') await page.evaluate(() => (document.documentElement.dataset.scheme = 'dark'));
   return { browser, context, page, errors };
 }

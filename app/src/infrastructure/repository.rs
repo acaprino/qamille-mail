@@ -126,7 +126,7 @@ impl JsonStoreRepository {
     pub fn path(&self) -> &Path {
         &self.path
     }
-    fn lock(&self) -> AppResult<File> {
+    pub(super) fn lock(&self) -> AppResult<File> {
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -139,10 +139,10 @@ impl JsonStoreRepository {
         file.lock()?;
         Ok(file)
     }
-    fn load(&self) -> AppResult<Store> {
+    pub(super) fn load(&self) -> AppResult<Store> {
         let mut store = match std::fs::read(&self.path) {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| {
-                AppError::storage(format!(
+                AppError::new("store_corrupt", format!(
                     "Mail data cannot be read. The original file is unchanged: {e}"
                 ))
             })?,

@@ -23,7 +23,7 @@
         "cd desktop && npm run test:ui",
         "cd desktop && npm run test:unit",
         "cd desktop && npm run test:native-feel",
-        "cd desktop && node vendor/sigrid/bin/sigrid-check.mjs src"
+        "cd desktop && npm run check:sigrid"
       ],
       "artifact": { "name": "compatto-css", "path": "desktop/screens" }
     },

@@ -4,7 +4,7 @@ use super::mail_sync_status::{MailSyncStatus, SyncPhase, SyncProgress};
 use crate::domain::activity::{ActivityKind, NewActivity, code};
 use crate::domain::conversation::{REPLY_CAP, ReplyNode, reply_nodes, reply_tree};
 use crate::domain::search;
-use crate::domain::{actions, model::Email, rules};
+use crate::domain::{actions, model::{Account, Email}, rules};
 use serde::{Deserialize, Serialize};
 use std::sync::{
     Arc, Mutex,
@@ -207,6 +207,8 @@ pub struct AccountCursor {
 /// Continues a provider search: one cursor per account that still has results.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct RemoteSearchCursor {
+    #[serde(default)]
+    scope: String,
     pub accounts: Vec<AccountCursor>,
 }
 #[derive(Default, Serialize)]
@@ -904,8 +906,13 @@ impl MailService {
         let parsed = search::ParsedQuery::parse_scoped(&store, text, now, account_id)
             .map_err(AppError::validation)?;
         let key = self.search_key(&store, text, account_id);
+        use sha2::{Digest, Sha256};
+        let scope = format!("{:x}", Sha256::digest(key.as_bytes()));
         let translated = crate::domain::search_remote::to_gmail_query(&parsed);
         let mut report = RemoteSearchReport::default();
+        if cursor.as_ref().is_some_and(|cursor| cursor.scope != scope) {
+            return Err(AppError::validation("Start a new server search for this query and account"));
+        }
         let Some(raw) = translated.raw.clone().filter(|_| !translated.local_only) else {
             // EX-4: nothing of this query exists on the server.
             report.local_only = true;
@@ -917,17 +924,23 @@ impl MailService {
             return Ok(report);
         };
         let allowed = parsed.accounts();
+        let account_allowed = |account: &Account| {
+            self.context.mail.capabilities(account).remote_search
+                && account_id.is_none_or(|id| id == account.id)
+                && allowed.as_ref().is_none_or(|ids| ids.contains(&account.id))
+        };
         let continuing = cursor.is_some();
         let mut cursors: std::collections::HashMap<u32, Option<RemoteCursor>> = match cursor {
-            Some(cursor) => cursor.accounts.into_iter().map(|a| (a.account_id, a.cursor)).collect(),
+            Some(cursor) => {
+                if cursor.accounts.iter().any(|entry| !store.account(entry.account_id).is_some_and(account_allowed)) {
+                    return Err(AppError::validation("Start a new server search for the available accounts"));
+                }
+                cursor.accounts.into_iter().map(|a| (a.account_id, a.cursor)).collect()
+            }
             None => store
                 .accounts
                 .iter()
-                .filter(|a| {
-                    self.context.mail.capabilities(a).remote_search
-                        && account_id.is_none_or(|id| id == a.id)
-                        && allowed.as_ref().is_none_or(|ids| ids.contains(&a.id))
-                })
+                .filter(|account| account_allowed(account))
                 .map(|a| (a.id, None))
                 .collect(),
         };
@@ -1043,7 +1056,7 @@ impl MailService {
         previous.local_filter = translated.needs_local_filter;
         report.ids = previous.ids.clone();
         report.total = previous.total;
-        report.next = (!next.is_empty()).then_some(RemoteSearchCursor { accounts: next });
+        report.next = (!next.is_empty()).then_some(RemoteSearchCursor { scope, accounts: next });
         report.notice = Some(Self::server_notice(it, &previous));
         {
             let mut results = self

@@ -84,6 +84,8 @@ pub struct LlmInfo {
     /// The server forwards to a service outside its own network.
     pub external: bool,
     pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consent_id: Option<String>,
     #[serde(default)]
     pub context_tokens: Option<u32>,
 }

@@ -31,6 +31,10 @@ export const ICON_MAP = {
   mic: 'mic',
   spark: 'ai',
   settings: 'settings',
+  device: 'device',
+  key: 'key',
+  keyboard: 'keyboard',
+  account: 'account',
   search: 'search',
   plus: 'plus',
   chevron: 'chevron',
@@ -66,6 +70,8 @@ export const ICON_MAP = {
   stop: 'stop',
   video: 'video',
   alert: 'alert',
+  bell: 'notifications',
+  headphones: 'headphones',
 } as const satisfies Record<string, IconName>;
 
 export type QamilleIconName = keyof typeof ICON_MAP;

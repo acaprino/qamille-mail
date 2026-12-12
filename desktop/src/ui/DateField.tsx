@@ -2,18 +2,17 @@
 // Ark's date picker). `value` is the string 'YYYY-MM-DD', or '' for no date; it is the only thing that crosses the
 // boundary. The date is chosen in the calendar, not typed (R6 of the plan's asks). `clearable` puts a quiet button beside
 // the field that takes the date away, for a date that is optional. The name for screen readers is the `aria-label`, as a
-// label the field is tied to. The calendar's words are Sigrid's (ui/words.ts): `translations` is kept so the callers
+// label the field is tied to. The calendar's words are Sigrid's (its Italian and English, in SigridRoot): `translations` is kept so the callers
 // need not change, and is not read.
 import { Button } from '@acaprino/sigrid/primitives';
-import { DateField as SigridDateField } from '@acaprino/sigrid/components';
+export { DateRangeField } from '@acaprino/sigrid/components';
+import { DateField as SigridDateField, type DateFieldProps as SigridDateProps } from '@acaprino/sigrid/components';
 import Icon from '../ui/Icon';
 import { tr } from '../lib/i18n';
 
-export type DateFieldProps = {
-  id?: string;
+export type DateFieldProps = Pick<SigridDateProps, 'id' | 'aria-label' | 'aria-labelledby' | 'aria-describedby' | 'aria-invalid' | 'required'> & {
   value: string;
   onChange?: (value: string) => void;
-  'aria-label': string;
   min?: string;
   max?: string;
   locale?: string;
@@ -24,8 +23,8 @@ export type DateFieldProps = {
   translations?: unknown;
 };
 
-export default function DateField({ id, value, onChange, 'aria-label': ariaLabel, min, max, locale = 'en-US', disabled = false, clearable = false }: DateFieldProps) {
-  const field = <SigridDateField id={id} aria-label={ariaLabel} value={value || null} onChange={(next) => onChange?.(next ?? '')} min={min} max={max} locale={locale} disabled={disabled} />;
+export default function DateField({ value, onChange, locale = 'en-US', disabled = false, clearable = false, translations: _translations, ...trigger }: DateFieldProps) {
+  const field = <SigridDateField {...trigger} value={value || null} onChange={(next) => onChange?.(next ?? '')} locale={locale} disabled={disabled} />;
   if (!clearable || !value) return field;
   return (
     <span className="date-field-row">

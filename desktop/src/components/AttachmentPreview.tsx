@@ -10,7 +10,7 @@ import { decodeSourceFrame } from '../lib/embedded-preview/source-frame';
 import { EmbeddedPreviewSession } from '../lib/embedded-preview/session';
 import { humanSize } from '../lib/file-size';
 import { fixedBackendText, isItalian, tr } from '../lib/i18n';
-import { savedFileActions } from '../lib/saved-file';
+import { savedFileActions, savedFileNotice } from '../lib/saved-file';
 import { useReactive } from '../lib/store';
 import type { NoticeAction } from '../ui/Toaster';
 import type { Attachment } from '../lib/types';
@@ -45,7 +45,7 @@ export default function AttachmentPreview({ emailId, attachment, path = noPath, 
     page: 1,
     pageCount: 0,
     zoomIndex: 1,
-    imageUrl: '',
+    image: null as { url: string; page: number; zoomIndex: number } | null,
     pageLoading: false,
     pageError: '',
     text: '',
@@ -55,28 +55,32 @@ export default function AttachmentPreview({ emailId, attachment, path = noPath, 
     saving: false,
   }));
   const tokens = useRef({ open: 0, page: 0, text: 0 });
+  const openingSession = useRef<EmbeddedPreviewSession | null>(null);
   // The latest props, for work that started before they changed.
   const props = useRef({ emailId, attachment, path, notify });
   props.current = { emailId, attachment, path, notify };
   const nested = () => (props.current.path.length ? { path: [...props.current.path] } : {});
 
   function releaseImage() {
-    if (s.imageUrl) URL.revokeObjectURL(s.imageUrl);
-    s.imageUrl = '';
+    if (s.image) URL.revokeObjectURL(s.image.url);
+    s.image = null;
   }
   function releaseDocument() {
     const current = s.session;
+    const opening = openingSession.current;
+    openingSession.current = null;
     s.session = null;
     releaseImage();
+    opening?.dispose();
     current?.dispose();
   }
 
-  async function open() {
+  async function open(requestedPage = 1) {
     const mine = ++tokens.current.open;
     tokens.current.page += 1;
     tokens.current.text += 1;
     releaseDocument();
-    s.page = 1;
+    s.page = requestedPage;
     s.pageCount = 0;
     s.text = '';
     s.textLoading = false;
@@ -96,18 +100,21 @@ export default function AttachmentPreview({ emailId, attachment, path = noPath, 
       );
       if (mine !== tokens.current.open) return;
       next = new EmbeddedPreviewSession();
+      openingSession.current = next;
       await next.open(source.kind, source.bytes);
-      if (mine !== tokens.current.open) {
-        next.dispose();
-        return;
-      }
+      if (mine !== tokens.current.open) return;
+      openingSession.current = null;
       s.session = next;
       s.pageCount = next.pageCount;
+      s.page = Math.max(1, Math.min(requestedPage, s.pageCount));
       s.warnings = uniqueWarnings(next.warnings);
       s.status = 'visual';
       await loadPage(mine);
     } catch (error) {
-      next?.dispose();
+      if (next && openingSession.current === next) {
+        openingSession.current = null;
+        next.dispose();
+      }
       if (mine !== tokens.current.open) return;
       const code = error instanceof CommandError ? error.code : undefined;
       if (code === 'preview_unsupported') {
@@ -122,14 +129,16 @@ export default function AttachmentPreview({ emailId, attachment, path = noPath, 
   async function loadPage(expectedOpen = tokens.current.open) {
     const current = s.session;
     if (!current) return;
+    if (!current.isOpen) return open(s.page);
     const mine = ++tokens.current.page;
+    const { page, zoomIndex } = s;
     s.pageLoading = true;
     s.pageError = '';
     try {
-      const image = await current.render(s.page, zooms[s.zoomIndex].dpi);
+      const image = await current.render(page, zooms[zoomIndex].dpi);
       if (mine !== tokens.current.page || expectedOpen !== tokens.current.open) return;
       releaseImage();
-      s.imageUrl = URL.createObjectURL(new Blob([image], { type: 'image/png' }));
+      s.image = { url: URL.createObjectURL(new Blob([image], { type: 'image/png' })), page, zoomIndex };
     } catch (error) {
       if (mine !== tokens.current.page || expectedOpen !== tokens.current.open) return;
       s.pageError = errorText(error);
@@ -187,7 +196,7 @@ export default function AttachmentPreview({ emailId, attachment, path = noPath, 
     if (s.saving) return;
     s.saving = true;
     try {
-      const saved = await call<{ path: string; token: number } | null>('attachment_save', {
+      const saved = await call<{ path: string; token: number; can_open?: boolean } | null>('attachment_save', {
         emailId: props.current.emailId,
         attachmentId: props.current.attachment.id,
         italian: isItalian(),
@@ -196,9 +205,9 @@ export default function AttachmentPreview({ emailId, attachment, path = noPath, 
       if (saved) {
         const { notify } = props.current;
         notify(
-          tr(`Allegato salvato: ${saved.path}`, `Attachment saved: ${saved.path}`),
+          savedFileNotice(tr(`Allegato salvato: ${saved.path}`, `Attachment saved: ${saved.path}`), saved.can_open),
           false,
-          savedFileActions(saved.token, notify),
+          savedFileActions(saved.token, notify, saved.can_open),
         );
       }
     } catch (error) {
@@ -211,7 +220,7 @@ export default function AttachmentPreview({ emailId, attachment, path = noPath, 
     if (!s.session) return;
     s.status = 'visual';
     s.errorMessage = '';
-    if (!s.imageUrl) void loadPage();
+    if (!s.image || s.image.page !== s.page || s.image.zoomIndex !== s.zoomIndex) void loadPage();
   }
   function changePage(delta: number) {
     const next = s.page + delta;
@@ -224,7 +233,7 @@ export default function AttachmentPreview({ emailId, attachment, path = noPath, 
     void loadPage();
   }
 
-  const { status, session, page, pageCount, zoomIndex, imageUrl, pageLoading, pageError, text, textLoading } = s;
+  const { status, session, page, pageCount, zoomIndex, image, pageLoading, pageError, text, textLoading } = s;
   const shown =
     status === 'text'
       ? tr('Testo estratto', 'Extracted text')
@@ -267,9 +276,14 @@ export default function AttachmentPreview({ emailId, attachment, path = noPath, 
           tone="error"
           title={s.errorMessage}
           actions={!session && (
-            <Button variant="text" disabled={textLoading} onClick={() => void loadText()}>
-              {tr('Mostra il testo estratto', 'Show extracted text')}
-            </Button>
+            <Cluster>
+              <Button variant="secondary" disabled={status === 'loading'} onClick={() => void open(page)}>
+                {tr('Riprova l’anteprima', 'Retry preview')}
+              </Button>
+              <Button variant="text" disabled={textLoading} onClick={() => void loadText()}>
+                {tr('Mostra il testo estratto', 'Show extracted text')}
+              </Button>
+            </Cluster>
           )}
         />
       )}
@@ -316,9 +330,9 @@ export default function AttachmentPreview({ emailId, attachment, path = noPath, 
           </Toolbar>
           {pageError && <Note tone="error" title={pageError} />}
           <div className="preview-canvas" aria-busy={pageLoading}>
-            {imageUrl && (
+            {image && image.page === page && image.zoomIndex === zoomIndex && (
               <img
-                src={imageUrl}
+                src={image.url}
                 alt={tr(
                   `Pagina ${page} dell’allegato ${attachment.name}`,
                   `Page ${page} of attachment ${attachment.name}`,

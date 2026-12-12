@@ -16,10 +16,13 @@
 // reaches vendor/sigrid through an alias (vite.config.ts, tsconfig.json), and without it the build stops.
 import { execSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isPlainFileName, latestMainRelease, untar } from './github-release.mjs';
+import { renameRetrying, replaceGeneratedDirectory, restoreGeneratedDirectory } from './generated-directory.mjs';
+
+export { renameRetrying };
 
 export const SIGRID_REPO = 'acaprino/sigrid';
 const SIGRID_PACKAGE = '@acaprino/sigrid';
@@ -106,9 +109,12 @@ function requireNotices(provenance) {
 function writeLicences(desktop) {
   const from = join(desktop, 'vendor', 'sigrid');
   const to = join(desktop, 'public', 'sigrid-licenses');
-  rmSync(to, { recursive: true, force: true });
-  mkdirSync(to, { recursive: true });
-  for (const name of [...NOTICES, 'provenance.json']) cpSync(join(from, name), join(to, name));
+  const staging = join(desktop, 'vendor', 'sigrid-licenses');
+  restoreGeneratedDirectory(to, staging);
+  replaceGeneratedDirectory(to, (part) => {
+    mkdirSync(part, { recursive: true });
+    for (const name of [...NOTICES, 'provenance.json']) cpSync(join(from, name), join(part, name));
+  }, { staging });
 }
 
 // A release from the cache that fails its checks is taken out of the cache: its .complete marker was written before the
@@ -139,88 +145,14 @@ function checkPeers(dir, desktop, log) {
   if (mismatches.length) throw new Error(`sigrid: ${mismatches.join('; ')}. Align desktop/package.json with Sigrid, or Sigrid with Qamille.`);
 }
 
-// Windows answers EPERM, EACCES or EBUSY to a rename while something (the antivirus, the indexer) still holds a file
-// of a folder that was just written: the rename is tried again for a moment (1.5 s in all) before it is given up.
-const TRANSIENT = new Set(['EPERM', 'EACCES', 'EBUSY']);
-const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-export function renameRetrying(from, to, { rename = renameSync, wait = pause, attempts = 6 } = {}) {
-  for (let attempt = 1; ; attempt++) {
-    try {
-      return rename(from, to);
-    } catch (error) {
-      if (attempt >= attempts || !TRANSIENT.has(error.code)) throw error;
-      wait(100 * attempt);
-    }
-  }
-}
-
-// Replaces vendor/sigrid with the package in `dir`, with no moment in which the copy exists nowhere: the package is
-// copied to vendor/sigrid.part, the old copy is renamed to vendor/sigrid.old, the .part is renamed into place, and
-// the old copy is deleted last (that deletion cannot fail the sync: the next one removes what is left). If the new
-// copy cannot be put in place the old one is renamed back; if even that fails it stays in sigrid.old, and
-// restoreInterrupted brings it back at the next sync. `rename` is where the tests make the renames fail.
 export function replaceVendor(dir, desktop, rename = renameRetrying) {
-  const vendor = join(desktop, 'vendor');
-  const target = join(vendor, 'sigrid');
-  const part = `${target}.part`;
-  const old = `${target}.old`;
-  rmSync(part, { recursive: true, force: true });
-  mkdirSync(vendor, { recursive: true });
-  try {
-    cpSync(dir, part, { recursive: true });
-  } catch (error) {
-    rmSync(part, { recursive: true, force: true });
-    throw error;
-  }
-  let aside = false;
-  try {
-    if (existsSync(target)) {
-      rmSync(old, { recursive: true, force: true });
-      rename(target, old);
-      aside = true;
-    }
-    rename(part, target);
-  } catch (error) {
-    rmSync(part, { recursive: true, force: true });
-    if (aside) {
-      try {
-        rename(old, target);
-      } catch (restoreError) {
-        throw new Error(`${error.message}. The previous copy is in ${old} and the next sync puts it back (${restoreError.message})`);
-      }
-    }
-    throw error;
-  }
-  try {
-    rmSync(old, { recursive: true, force: true });
-  } catch {
-    // Left over, harmless: restoreInterrupted removes it next time.
-  }
+  replaceGeneratedDirectory(join(desktop, 'vendor', 'sigrid'), (part) => cpSync(dir, part, { recursive: true }), { rename });
 }
 
-// A sync that stopped after putting the old copy aside and before the new one was in place leaves vendor/sigrid.old
-// and no vendor/sigrid: that is the last good copy, and it goes back. A sigrid.old beside a vendor/sigrid is what
-// a sync left when it stopped before deleting it, and is removed. A vendor/sigrid.part is a copy that was never put
-// in place (the sync stopped while writing it): never a good copy, it is removed whatever the sync does next.
 function restoreInterrupted(desktop, log) {
-  const target = join(desktop, 'vendor', 'sigrid');
-  const old = `${target}.old`;
-  try {
-    rmSync(`${target}.part`, { recursive: true, force: true });
-  } catch {
-    // A locked file: replaceVendor clears it before it writes a new one.
+  if (restoreGeneratedDirectory(join(desktop, 'vendor', 'sigrid'))) {
+    log('sigrid: vendor/sigrid was missing, the previous copy of an interrupted sync is back');
   }
-  if (!existsSync(old)) return;
-  if (existsSync(target)) {
-    try {
-      rmSync(old, { recursive: true, force: true });
-    } catch {
-      // A locked file: the next replacement tries again.
-    }
-    return;
-  }
-  renameRetrying(old, target);
-  log('sigrid: vendor/sigrid was missing, the previous copy of an interrupted sync is back');
 }
 
 // Builds the package in a checkout of Sigrid and unpacks it into `into`. The checkout's own release script writes

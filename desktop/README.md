@@ -286,11 +286,12 @@ The engines come from the `artcraft-web` repository (public, `acaprino/artcraft-
 GitHub release of it (plain HTTPS, no sign-in; `scripts/github-release.mjs`, shared with Sigrid, checks each
 package against the release's SHA-256 and caches it in `.cache/artcraft-web`), used only when its tag
 is on artcraft-web's `main`, or `dist/` of `ARTCRAFT_WEB_DIR` when set (engines not released
-yet); without the network the existing copy stays. It
-copies it into `src/vendor/artcraft/` and the licences into `public/artcraft-licenses/`,
-after checking every file against its `provenance.json`. Qamille always takes the latest
-release of artcraft-web's main, with no pin of its own. Both folders
-are generated and ignored by git. The app CSP allows `'wasm-unsafe-eval'` and
+yet). The sync checks every engine and licence against its `provenance.json` before replacing
+`src/vendor/artcraft/`. Offline it rechecks the full existing copy. The build copies the notices
+into `artcraft-licenses/` from that verified tree and includes the provenance digests for ArtCraft
+and Sigrid in `qamille-vendors.json`. The build also checks that the packaged Sigrid notices
+match the synced package. Qamille always takes the latest release of artcraft-web's main.
+The vendor folder is generated and ignored by git. The app CSP allows `'wasm-unsafe-eval'` and
 `connect-src 'self'` for this; `'unsafe-eval'` stays off.
 
 Checks: `npm run test:attachment-preview`, `npm run test:attachment-panel`,

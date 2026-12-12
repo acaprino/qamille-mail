@@ -138,6 +138,28 @@ pub fn hello() -> Value {
 }
 
 pub async fn chat(router: &axum::Router, key: &str, consent: Option<&str>, body: Value) -> TestResponse {
+    let advertised = if consent == Some(CONSENT) {
+        consent_from_info(router).await.filter(|advertised| {
+            advertised.strip_prefix(CONSENT).is_some_and(|suffix| suffix.starts_with(';'))
+        })
+    } else {
+        None
+    };
+    chat_with_header(router, key, advertised.as_deref().or(consent), body).await
+}
+
+pub async fn consent_from_info(router: &axum::Router) -> Option<String> {
+    let info = request(router, "GET", "/v1/info", None, loopback(), &[]).await;
+    let llm = &info.body["llm"];
+    let mut consent = format!("{};{}", llm["external"].as_bool()?, llm["label"].as_str()?);
+    if let Some(id) = llm["consent_id"].as_str() {
+        consent.push(';');
+        consent.push_str(id);
+    }
+    Some(consent)
+}
+
+pub async fn chat_with_header(router: &axum::Router, key: &str, consent: Option<&str>, body: Value) -> TestResponse {
     let auth = bearer(key);
     let mut headers = vec![("authorization", auth.as_str())];
     if let Some(consent) = consent {

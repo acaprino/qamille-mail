@@ -95,6 +95,19 @@ try {
   await expect(search).toHaveValue(/has:attachment/);
   await query('');
 
+  const bounds = 'after:2026-10-01 before:2026-11-01';
+  await query(bounds);
+  await openForm();
+  await panel.getByRole('textbox', { name: 'From', exact: true }).fill('maria@example.com');
+  await panel.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect(search).toHaveValue(/after:2026-10-01/);
+  await expect(search).toHaveValue(/before:2026-11-01/);
+  await expect(search).toHaveValue(/from:maria@example.com/);
+  await openForm();
+  await panel.getByRole('button', { name: 'Clear', exact: true }).click();
+  await panel.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect(search).toHaveValue('');
+
   await openForm();
   await panel.getByRole('combobox', { name: 'When' }).click();
   await page.getByRole('option', { name: 'Around a date', exact: true }).click();
@@ -141,12 +154,12 @@ try {
 
   await page.setViewportSize({ width: 1440, height: 1000 });
   await query('Dinner');
-  await page.locator('[data-slot=item-row-button]', { hasText: 'Dinner on Saturday?' }).waitFor();
-  const before = await page.locator('[data-slot=item-row-button]').count();
+  await page.locator('[data-mail-open]', { hasText: 'Dinner on Saturday?' }).waitFor();
+  const before = await page.locator('[data-mail-open]').count();
   await query('around:2026-02-31');
   await page.locator('.search-error').waitFor();
   assert.equal(
-    await page.locator('[data-slot=item-row-button]').count(),
+    await page.locator('[data-mail-open]').count(),
     before,
     'Invalid queries keep the last valid results',
   );
@@ -170,9 +183,9 @@ try {
   await panel.getByRole('button', { name: 'Apply', exact: true }).click();
   await settled();
   await page
-    .locator('[data-slot=item-row-button]', { hasText: 'Q4 proposal: can you review by Thursday?' })
+    .locator('[data-mail-open]', { hasText: 'Q4 proposal: can you review by Thursday?' })
     .waitFor();
-  await expect(page.locator('[data-slot=item-row-button]')).toHaveCount(1);
+  await expect(page.locator('[data-mail-open]')).toHaveCount(1);
   await openForm();
   await panel.getByRole('combobox', { name: 'When' }).click();
   await page.getByRole('option', { name: 'Exact day', exact: true }).click();
@@ -186,8 +199,8 @@ try {
   console.log('PASS exact sender filtering and Escape restores search focus');
 
   await query('(from:maria@client-example.com OR from:alex.home@example.org)');
-  assert.equal(await page.locator('.search-chip').count(), 1);
-  await page.locator('.search-chip-remove').click();
+  assert.equal(await page.locator('[data-search-chip]').count(), 1);
+  await page.locator('[data-search-chip-remove]').click();
   assert.equal(
     await page.getByRole('searchbox', { name: 'Search mail', exact: true }).inputValue(),
     '',

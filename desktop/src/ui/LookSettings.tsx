@@ -2,14 +2,13 @@
 // LookSettings.tsx: a choice is a group of cards with a preview of what it does) and its swatches: the accent, the
 // tone and the density. Every choice takes effect at once: `onChange` gets the whole new look, and the app
 // applies and keeps it (theme/apply-look.ts). Light, dark or the system's is the app's own setting, next to this.
-import { useId } from 'react';
-import { COLORS } from '@acaprino/sigrid';
+import { COLORS, DENSITIES, tonePresetOf } from '@acaprino/sigrid';
 import { Button } from '@acaprino/sigrid/primitives';
 import { Swatches } from '@acaprino/sigrid/components';
-import { ChoiceCard, ChoiceCards, ChoiceGroup, ChoicePreview, DensityChoice, TonePreview } from '@acaprino/sigrid/assemblies';
+import { ChoiceGroup, DensityChoice, TonePresetChoice } from '@acaprino/sigrid/assemblies';
 import { tr } from '../lib/i18n';
-import { QAMILLE_DENSITIES, densityOfLook, lookOfDensity, pickOf } from '../theme/apply-look';
-import { LOOK_TONES, type Look, type LookTone } from '../theme/look';
+import { pickOf } from '../theme/apply-look';
+import { type Look, type LookTone } from '../theme/look';
 
 export type LookSettingsProps = {
   look: Look;
@@ -19,7 +18,7 @@ export type LookSettingsProps = {
 };
 
 export default function LookSettings({ look, scheme, onChange }: LookSettingsProps) {
-  const toneId = useId();
+  const pick = pickOf(look, scheme);
   const tones: Record<LookTone, { name: string; note: string }> = {
     calm: { name: tr('Tenue', 'Calm'), note: tr('Colori più spenti.', 'Quieter colours.') },
     balanced: { name: tr('Equilibrato', 'Balanced'), note: tr('Il predefinito.', 'The default.') },
@@ -35,33 +34,22 @@ export default function LookSettings({ look, scheme, onChange }: LookSettingsPro
           </Button>
         </div>
       </ChoiceGroup>
-      <ChoiceGroup id={toneId} label={tr('Tono', 'Tone')} hint={tr('Quanto sono vivi i colori.', 'How lively the colours are.')}>
-        <ChoiceCards labelledBy={toneId}>
-          {LOOK_TONES.map((tone) => (
-            <ChoiceCard
-              key={tone}
-              choice={look.tone === tone}
-              name={tones[tone].name}
-              note={tones[tone].note}
-              onChoose={() => onChange({ ...look, tone })}
-              preview={
-                <ChoicePreview kind={`tone-${tone}`}>
-                  <TonePreview pick={pickOf({ ...look, tone }, scheme)} />
-                </ChoicePreview>
-              }
-            />
-          ))}
-        </ChoiceCards>
-      </ChoiceGroup>
+      <TonePresetChoice
+        theme={pick.theme}
+        scheme={scheme}
+        tone={pick.tone}
+        onTone={(tone) => onChange({ ...look, tone: tonePresetOf(tone) })}
+        text={{ label: tr('Tono', 'Tone'), hint: tr('Quanto sono vivi i colori.', 'How lively the colours are.'), presets: tones }}
+      />
       <DensityChoice
-        densities={QAMILLE_DENSITIES}
-        chosen={densityOfLook(look.density).id}
-        onDensity={(density) => onChange({ ...look, density: lookOfDensity(density) })}
+        densities={DENSITIES}
+        chosen={look.density}
+        onDensity={(density) => onChange({ ...look, density: density.id })}
         text={{
           label: tr('Densità', 'Density'),
           hint: tr('Quanto sono alti i controlli e le righe.', 'How tall the controls and the rows are.'),
           densities: {
-            [QAMILLE_DENSITIES[0]!.id]: { name: tr('Compatta', 'Compact'), note: tr('Il predefinito.', 'The default.') },
+            compact: { name: tr('Compatta', 'Compact'), note: tr('Il predefinito.', 'The default.') },
             normal: { name: tr('Normale', 'Normal'), note: tr('Un po’ più d’aria.', 'A little more room.') },
             large: { name: tr('Ampia', 'Large'), note: tr('Controlli e righe più alti.', 'Taller controls and rows.') },
           },

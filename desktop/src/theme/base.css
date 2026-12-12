@@ -1,7 +1,6 @@
 /* The base of Qamille (ADR-0011 v4): the element rules and the few rules for Sigrid's parts. Page rules stay in styles.css.
    The imports keep this order, and stay before every rule, as CSS asks. */
 @import './qamille-tokens.css';
-@import '../ui/parts.css';
 @import './tailwind.css';
 * {
   box-sizing: border-box;
@@ -18,6 +17,9 @@ body {
   height: 100%;
   overflow: hidden;
   overscroll-behavior: none;
+}
+#app {
+  height: 100%;
 }
 body {
   margin: 0;
@@ -44,17 +46,19 @@ input,
 textarea,
 [contenteditable]:not([contenteditable='false']),
 .selectable,
+/* Sigrid's own mark for a piece of content that is not a field (the attached message, the server's account). */
+[data-selectable],
 .reader-scroll,
-.attached-message,
 [data-slot='message'],
+/* Sigrid's reading ground (a meeting's summary, a guide) and a spoken transcript: text to read and copy. */
+[data-slot='prose'],
+[data-slot='transcript'],
 .contact-detail,
-.inline-error,
 .toast,
 /* Configurations, scopes and paths to paste elsewhere, errors to quote, account values. */
 pre,
 code,
 [role='alert'],
-.compute-account strong,
 [data-subscription] {
   user-select: text;
   cursor: auto;
@@ -160,11 +164,6 @@ input[type='number'] {
     opacity: 0.5;
     cursor: default;
   }
-}
-input[type='checkbox'] {
-  accent-color: var(--color-primary);
-  width: 17px;
-  height: 17px;
 }
 textarea:where(:not([data-slot])) {
   resize: vertical;
@@ -296,4 +295,13 @@ details[open] > summary::before {
   background: var(--color-line);
 }
 
-/* Overlays (ADR-0008): the three containers (SidePanel, Modal, Popover) are styled by Sigrid; ui/parts.css holds the helpers for what goes inside them. */
+/* Overlays (ADR-0008): the three containers (SidePanel, Modal, Popover) and what goes inside them are Sigrid's. */
+
+/* A match of a search in the words around it (the Meetings results): Sigrid's highlight colour, in the ink of the line.
+   Sigrid has no part for a marked match yet: this rule goes when it has one. */
+mark {
+  padding: 0 1px;
+  color: inherit;
+  background: var(--color-highlight);
+  border-radius: var(--radius-sm);
+}

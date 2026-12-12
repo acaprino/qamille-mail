@@ -144,22 +144,22 @@ try {
     await page.waitForFunction((want) => document.documentElement.dataset.scheme === want, scheme);
     const frame = await page.evaluate(() => {
       const box = (element) => { const r = element.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }; };
-      const sheet = document.querySelector('.workspace-content');
+      const sheet = document.querySelector('[data-slot="app-shell-content"]');
       return { inner: { width: window.innerWidth, height: window.innerHeight }, root: box(document.documentElement), sheet: sheet && box(sheet) };
     });
     console.log(`frame (${scheme}):`, JSON.stringify(frame));
     if (frame.root.left !== 0 || frame.root.top !== 0 || frame.root.width !== frame.inner.width || frame.root.height !== frame.inner.height)
       throw new Error(`The page does not fill the window (${scheme}): ${JSON.stringify(frame)}`);
-    if (!frame.sheet) throw new Error('.workspace-content is missing');
+    if (!frame.sheet) throw new Error('[data-slot="app-shell-content"] is missing');
     if (Math.abs(frame.sheet.right - frame.inner.width) > 0.5 || Math.abs(frame.sheet.bottom - frame.inner.height) > 0.5)
-      throw new Error(`.workspace-content does not reach the right and bottom edge (${scheme}): ${JSON.stringify(frame)}`);
+      throw new Error(`[data-slot="app-shell-content"] does not reach the right and bottom edge (${scheme}): ${JSON.stringify(frame)}`);
     const shot = path.join(root, `checks/compatto/exe-${scheme}.png`);
     await page.screenshot({ path: shot });
     // No light line at the window edges: the left column is the sidebar colour, the right column and the
     // bottom row the sheet colour (computed styles of the page), at several positions.
     const colours = await page.evaluate(() => {
       const rgb = (selector) => getComputedStyle(document.querySelector(selector)).backgroundColor.match(/[\d.]+/g).slice(0, 3).map(Number);
-      return { sidebar: rgb('aside.sidebar'), sheet: rgb('.workspace-content') };
+      return { sidebar: rgb('[data-slot="sidebar"]'), sheet: rgb('[data-slot="app-shell"]') };
     });
     const png = readPng(await fs.readFile(shot));
     const near = (a, b) => a.every((value, i) => Math.abs(value - b[i]) <= 3);
@@ -197,7 +197,7 @@ try {
   // Mail view again: Menu and Tooltip live in the reader, the DateField in the search filters.
   await page.reload();
   await page.locator('.mail-row').first().waitFor();
-  await page.locator('.mail-row').first().locator('[data-slot=item-row-button]').click();
+  await page.locator('.mail-row').first().locator('[data-mail-open]').click();
   await page.locator('.message-title').waitFor();
   await page.getByRole('button', { name: either('More message actions', 'Altre azioni sul messaggio') }).first().click();
   await shown(page.locator('[data-scope="menu"][data-part="content"]'), 'The Menu');

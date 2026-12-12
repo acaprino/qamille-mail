@@ -85,7 +85,7 @@ try {
     assert.equal(await page.getByLabel('Server address').count(), 0, 'no address field in the Professional build');
     // «Cancel» in the form goes back to the screen, never into the app.
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-    await page.locator('.server-connect').getByRole('button', { name: 'Cancel', exact: true }).first().click();
+    await page.getByRole('region', { name: 'Server connection' }).getByRole('button', { name: 'Cancel', exact: true }).first().click();
     await expect(page.getByRole('heading', { name: 'Sign in to Qamille' })).toBeVisible();
     assert.equal(await page.getByRole('button', { name: /^New message/ }).count(), 0, 'Cancel does not open the app');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -94,7 +94,7 @@ try {
     await shoot(page, 'signin-form');
     await page.getByLabel('Username or email').fill('mario');
     await page.getByLabel('Password', { exact: true }).fill('una password lunga');
-    await page.locator('.server-connect').getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('region', { name: 'Server connection' }).getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.getByRole('button', { name: /^New message/ }).waitFor();
     await page.getByRole('navigation', { name: 'Sidebar' }).getByRole('button', { name: /^Settings/ }).click();
     await page.locator('.settings-nav').getByRole('button', { name: 'Compute', exact: true }).click();

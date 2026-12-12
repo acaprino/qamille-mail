@@ -287,12 +287,29 @@ pub fn run(args: Vec<String>, cli: Cli) -> ExitCode {
             std::panic::set_hook(Box::new(|_| {}));
             // Un lettore bloccato non legge più lo stdin: il processo finisce col server.
             if let Some(parent) = parent {
-                let _ = std::thread::Builder::new().name("parent-watch".to_owned()).spawn(move || {
+                #[cfg(target_os = "linux")]
+                let (ready, started) = std::sync::mpsc::sync_channel(0);
+                let watch = std::thread::Builder::new().name("parent-watch".to_owned()).spawn(move || {
+                    #[cfg(target_os = "linux")]
+                    if ready.send(()).is_err() {
+                        return;
+                    }
                     while crate::process::parent_alive(parent) {
                         std::thread::sleep(std::time::Duration::from_secs(2));
                     }
                     std::process::exit(0);
                 });
+                #[cfg(target_os = "linux")]
+                if watch.is_err() || started.recv().is_err() {
+                    return ExitCode::FAILURE;
+                }
+                #[cfg(not(target_os = "linux"))]
+                let _ = watch;
+            }
+            #[cfg(target_os = "linux")]
+            if let Err(error) = crate::compute::parser_sandbox::install() {
+                eprintln!("Cannot install the document reader's syscall filter: {error}");
+                return ExitCode::FAILURE;
             }
             qamille_compute::frames::serve(&mut std::io::stdin().lock(), &mut std::io::stdout().lock());
             ExitCode::SUCCESS

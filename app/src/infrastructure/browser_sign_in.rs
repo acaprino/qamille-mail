@@ -8,18 +8,12 @@
 use crate::application::server_account::{BrowserTicket, ServerAddress};
 use crate::application::{AppError, AppResult};
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// How long the browser has to come back.
 const WAIT: Duration = Duration::from_secs(300);
-/// The longest request line read from a connection; the browser's is far shorter.
-const MAX_LINE: u64 = 8 * 1024;
-/// How long one connection may take to send its request line.
-const LINE_DEADLINE: Duration = Duration::from_secs(5);
 
 fn base64url(bytes: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -132,65 +126,23 @@ fn page(ok: bool) -> String {
     )
 }
 
-/// The request line of one connection, at most [`MAX_LINE`] bytes within [`LINE_DEADLINE`].
-fn request_line(stream: &TcpStream) -> Option<String> {
-    let _ = stream.set_nonblocking(false);
-    let deadline = Instant::now() + LINE_DEADLINE;
-    let mut reader = BufReader::new(stream.take(MAX_LINE));
-    let mut line = Vec::new();
-    loop {
-        let left = deadline.checked_duration_since(Instant::now()).filter(|d| !d.is_zero())?;
-        let _ = stream.set_read_timeout(Some(left));
-        match reader.read_until(b'\n', &mut line) {
-            Ok(0) => return None,
-            Ok(_) if line.ends_with(b"\n") => return String::from_utf8(line).ok(),
-            Ok(_) => return None,
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted) => continue,
-            Err(_) => return None,
-        }
-    }
-}
-
-/// Waits on `listener` for the return carrying `state`; anything else knocking is answered 404.
-/// Each connection is read on its own thread with a size and time limit, so a program on this
-/// computer that opens a connection and stays silent cannot hold up the browser's return.
+/// Waits for the browser return carrying this flow's state, with bounded local admission.
 pub fn wait_for_return(listener: &TcpListener, state: &str, cancel: &AtomicBool, wait: Duration) -> AppResult<String> {
-    listener.set_nonblocking(true).map_err(|_| AppError::new("internal", "The local sign-in address could not be opened"))?;
-    let deadline = Instant::now() + wait;
-    let (found_tx, found_rx) = mpsc::channel::<AppResult<String>>();
-    loop {
-        if let Ok(result) = found_rx.try_recv() {
-            return result;
+    use super::loopback_callback::{WaitError, wait as wait_for_callback};
+    wait_for_callback(listener, wait, || cancel.load(Ordering::Acquire), |line| {
+        let found = params(line);
+        if found.get("state").map(String::as_str) != Some(state) {
+            return None;
         }
-        if cancel.load(Ordering::Acquire) {
-            return Err(AppError::new("cancelled", "Sign-in stopped"));
-        }
-        if Instant::now() > deadline {
-            return Err(AppError::new("timeout", "No answer from the browser after 5 minutes. Try again"));
-        }
-        let (stream, _) = match listener.accept() {
-            Ok(pair) => pair,
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(50));
-                continue;
-            }
-            Err(_) => return Err(AppError::new("internal", "The local sign-in address stopped")),
-        };
-        let state = state.to_string();
-        let found_tx = found_tx.clone();
-        std::thread::spawn(move || {
-            let Some(line) = request_line(&stream) else { return };
-            let found = params(&line);
-            let mut writer = &stream;
-            if found.get("state").map(String::as_str) != Some(state.as_str()) {
-                let _ = writer.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-                return;
-            }
-            let result = outcome(&found, &state);
-            let _ = writer.write_all(page(result.is_ok()).as_bytes());
-            let _ = found_tx.send(result);
-        });
-    }
+        let result = outcome(&found, state);
+        let response = page(result.is_ok());
+        Some((result, response))
+    }).map_err(|error| match error {
+        WaitError::Open(_) => AppError::new("internal", "The local sign-in address could not be opened"),
+        WaitError::Accept(_) => AppError::new("internal", "The local sign-in address stopped"),
+        WaitError::Cancelled => AppError::new("cancelled", "Sign-in stopped"),
+        WaitError::Timeout => AppError::new("timeout", "No answer from the browser after 5 minutes. Try again"),
+    })?
 }
 
 /// The whole wait: a local address, the browser on the server's start page, the code back.
@@ -211,7 +163,7 @@ pub fn sign_in_with(address: &ServerAddress, provider: &str, reauth: bool, terms
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Read;
+    use std::io::{Read, Write};
 
     #[test]
     fn the_start_address_carries_only_the_challenge() {

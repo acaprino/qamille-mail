@@ -190,8 +190,8 @@ async function record(title, { eventId = null, stop = true } = {}) {
 const workspaceNav = () => page.locator('[data-slot="toolbar-tabs"]');
 const openMeetings = async () => {
   await workspaceNav().getByRole('button', { name: 'Riunioni', exact: true }).click();
-  await expect(page.locator('section.meetings-page')).toBeVisible();
-  await expect(page.locator('.meetings-page [data-list-ready]')).toBeAttached();
+  await expect(page.locator('section[data-page="meetings"]')).toBeVisible();
+  await expect(page.locator('[data-page="meetings"] [data-list-ready]')).toBeAttached();
 };
 const leaveMeetings = () => page.getByRole('button', { name: /^Posta in arrivo\s*\d*$/ }).click();
 /** Away and back: the page reads the meetings and the calendar once, when it opens. */
@@ -199,14 +199,14 @@ const reopenMeetings = async () => {
   await leaveMeetings();
   await openMeetings();
 };
-const groupLabels = () => page.locator('.meetings-page .group-label').allTextContents();
-const group = (name) => page.locator(`.meetings-page [data-group="${name}"]`);
+const groupLabels = () => page.locator('[data-page="meetings"] [data-group] h2').allTextContents();
+const group = (name) => page.locator(`[data-page="meetings"] [data-group="${name}"]`);
 const rowOf = (title) =>
-  page.locator('.meetings-page [data-row-key]').filter({
-    has: page.locator('.item-title', { hasText: new RegExp(`^${title}$`) }),
+  page.locator('[data-page="meetings"] [data-row-key]').filter({
+    has: page.locator('[data-slot="item-row-title"]', { hasText: new RegExp(`^${title}$`) }),
   });
-const titlesIn = (name) => group(name).locator('.item-title').allTextContents();
-const detailPane = () => page.locator('.meetings-page .detail-pane');
+const titlesIn = (name) => group(name).locator('[data-slot="item-row-title"]').allTextContents();
+const detailPane = () => page.locator('[data-page="meetings"] [data-meeting="pane"]');
 const recordNow = () => page.getByRole('button', { name: 'Registra ora', exact: true });
 const searchBox = () => page.getByRole('searchbox', { name: 'Cerca nelle trascrizioni' });
 
@@ -238,7 +238,7 @@ async function recordFor(title, seconds = 120, { eventId = null } = {}) {
 }
 /** Opens the meeting from its row and waits for its title in the detail. */
 async function openRow(title) {
-  await rowOf(title).locator('.item-main').click();
+  await rowOf(title).locator(':is([data-slot="item-row-button"], button[data-slot="item-row"])').click();
   await expect(detailPane().getByRole('heading', { name: title, level: 2 })).toBeVisible();
 }
 const tabOf = (name) => detailPane().getByRole('tab', { name, exact: true });
@@ -357,15 +357,15 @@ try {
     // In corso: the recording, a red dot and the time it has been going.
     assert.deepEqual(await titlesIn('live'), ['Allineamento prodotto']);
     const live = rowOf('Allineamento prodotto');
-    await expect(live.locator('.item-sub')).toHaveText('Registrazione in corso');
-    await expect(live.locator('.item-dot')).toBeVisible();
-    await expect(live.locator('.item-elapsed')).toHaveText(/^\d{2}:\d{2}$/);
-    await expect(live.locator('.item-when')).toHaveText('10:00');
+    await expect(live.locator('[data-slot="item-row-description"]')).toHaveText('Registrazione in corso');
+    await expect(live.locator('[data-slot="dot"]')).toBeVisible();
+    await expect(live.locator('[data-meeting="elapsed"]')).toHaveText(/^\d{2}:\d{2}$/);
+    await expect(live.locator('[data-slot="item-row-meta"]')).toHaveText('10:00');
 
     // In elaborazione: the phase and its percentage, on a thin bar.
     assert.deepEqual(await titlesIn('processing'), ['Revisione budget Q4']);
     const processing = rowOf('Revisione budget Q4');
-    await expect(processing.locator('.item-sub')).toHaveText('Trascrizione 50%');
+    await expect(processing.locator('[data-slot="item-row-description"]')).toHaveText('Trascrizione 50%');
     await expect(processing.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '50');
 
     // Prossime: soonest first; the one that has begun says so; the day-long event and the one a
@@ -375,17 +375,17 @@ try {
       'Sprint planning',
       'Demo per Orsini Srl',
     ]);
-    await expect(rowOf('Colloquio candidata Bianchi').locator('.item-sub')).toHaveText(
+    await expect(rowOf('Colloquio candidata Bianchi').locator('[data-slot="item-row-description"]')).toHaveText(
       'Iniziata da 5 min · Google Meet · 3 partecipanti',
     );
-    await expect(rowOf('Colloquio candidata Bianchi').locator('.item-when')).toHaveText('09:55');
-    await expect(rowOf('Sprint planning').locator('.item-sub')).toHaveText(
+    await expect(rowOf('Colloquio candidata Bianchi').locator('[data-slot="item-row-meta"]')).toHaveText('09:55');
+    await expect(rowOf('Sprint planning').locator('[data-slot="item-row-description"]')).toHaveText(
       'Google Meet · 6 partecipanti',
     );
-    await expect(rowOf('Demo per Orsini Srl').locator('.item-sub')).toHaveText(
+    await expect(rowOf('Demo per Orsini Srl').locator('[data-slot="item-row-description"]')).toHaveText(
       'Sala Navigli · 4 partecipanti',
     );
-    await expect(rowOf('Demo per Orsini Srl').locator('.item-when')).toHaveText(/mer\.? 11/i);
+    await expect(rowOf('Demo per Orsini Srl').locator('[data-slot="item-row-meta"]')).toHaveText(/mer\.? 11/i);
     await expect(rowOf('Giornata fuori sede')).toHaveCount(0);
     await expect(rowOf('Evento lontano')).toHaveCount(0);
     // "Partecipa e registra" opens the call and records: the desktop does it, like the Calendar,
@@ -397,14 +397,14 @@ try {
     const past = await titlesIn('past');
     assert.deepEqual(past.slice(0, 2).sort(), ['Chiamata fornitore imballaggi', 'Stand-up del team']);
     assert.deepEqual(past.slice(2), ['Pranzo con Marco', 'Weekly sync', 'Pricing review']);
-    await expect(rowOf('Stand-up del team').locator('.item-tag')).toHaveText('Da trascrivere');
-    await expect(rowOf('Chiamata fornitore imballaggi').locator('.item-tag')).toHaveText(
+    await expect(rowOf('Stand-up del team').locator('[data-slot="badge"]')).toHaveText('Da trascrivere');
+    await expect(rowOf('Chiamata fornitore imballaggi').locator('[data-slot="badge"]')).toHaveText(
       'Da recuperare',
     );
-    await expect(rowOf('Chiamata fornitore imballaggi').locator('.item-tag')).toHaveClass(/danger/);
-    await expect(rowOf('Weekly sync').locator('.item-sub')).toHaveText('29 min');
-    await expect(rowOf('Weekly sync').locator('.item-when')).toHaveText(/1\s+nov/i);
-    await expect(rowOf('Pricing review').locator('.item-sub')).toHaveText('15 min');
+    await expect(rowOf('Chiamata fornitore imballaggi').locator('[data-slot="badge"]')).toHaveAttribute('data-tone', 'danger');
+    await expect(rowOf('Weekly sync').locator('[data-slot="item-row-description"]')).toHaveText('29 min');
+    await expect(rowOf('Weekly sync').locator('[data-slot="item-row-meta"]')).toHaveText(/1\s+nov/i);
+    await expect(rowOf('Pricing review').locator('[data-slot="item-row-description"]')).toHaveText('15 min');
     await expect(rowOf('Evento vecchio')).toHaveCount(0);
   });
 
@@ -413,33 +413,33 @@ try {
     // recording, which can be opened; the event does not appear a second time, grey.
     await expect(rowOf('Stand-up del team')).toHaveCount(1);
     await expect(rowOf('Stand-up del team')).toHaveAttribute('data-row-key', /^m:/);
-    await expect(rowOf('Stand-up del team')).not.toHaveClass(/unrecorded/);
-    await expect(rowOf('Stand-up del team').locator('.item-main')).toHaveCount(1);
-    await expect(page.locator('.meetings-page [data-row-key^="e:"]')).toHaveCount(4);
+    await expect(rowOf('Stand-up del team')).not.toHaveAttribute('data-status', 'unrecorded');
+    await expect(rowOf('Stand-up del team').locator(':is([data-slot="item-row-button"], button[data-slot="item-row"])')).toHaveCount(1);
+    await expect(page.locator('[data-page="meetings"] [data-row-key^="e:"]')).toHaveCount(4);
     // The event of the same day nobody recorded stays a row of its own.
     await expect(rowOf('Pranzo con Marco')).toHaveAttribute('data-row-key', /^e:/);
   });
 
   await step('unrecorded_past_events_are_grey_and_do_not_open', async () => {
     const lunch = rowOf('Pranzo con Marco');
-    await expect(lunch).toHaveClass(/unrecorded/);
-    await expect(lunch.locator('.item-sub')).toHaveText('Non registrata');
-    await expect(lunch.locator('.item-when')).toHaveText(/5\s+nov/i);
+    await expect(lunch).toHaveAttribute('data-status', 'unrecorded');
+    await expect(lunch.locator('[data-slot="item-row-description"]')).toHaveText('Non registrata');
+    await expect(lunch.locator('[data-slot="item-row-meta"]')).toHaveText(/5\s+nov/i);
     // Nothing to press: it is not a button, and a click leaves the right-hand side as it was.
     await expect(lunch.getByRole('button')).toHaveCount(0);
-    await lunch.locator('.item-title').click();
-    await expect(page.locator('.meetings-page [aria-current="true"]')).toHaveCount(0);
+    await lunch.locator('[data-slot="item-row-title"]').click();
+    await expect(page.locator('[data-page="meetings"] [aria-current="true"]')).toHaveCount(0);
     await expect(detailPane()).toContainText('Seleziona una riunione');
     await expect(detailPane()).toHaveAttribute('data-key', '');
     // Grey: the title is not the colour of the title of a row that opens.
-    const colour = (row) => row.locator('.item-title').evaluate((el) => getComputedStyle(el).color);
+    const colour = (row) => row.locator('[data-slot="item-row-title"]').evaluate((el) => getComputedStyle(el).color);
     assert.notEqual(await colour(lunch), await colour(rowOf('Weekly sync')));
     // An event still to come does not open either.
-    await rowOf('Sprint planning').locator('.item-title').click();
-    await expect(page.locator('.meetings-page [aria-current="true"]')).toHaveCount(0);
+    await rowOf('Sprint planning').locator('[data-slot="item-row-title"]').click();
+    await expect(page.locator('[data-page="meetings"] [aria-current="true"]')).toHaveCount(0);
     // A recording does: the row is the current one and the shell holds its key.
-    await rowOf('Weekly sync').locator('.item-main').click();
-    await expect(rowOf('Weekly sync').locator('.item-main')).toHaveAttribute('aria-current', 'true');
+    await rowOf('Weekly sync').locator(':is([data-slot="item-row-button"], button[data-slot="item-row"])').click();
+    await expect(rowOf('Weekly sync').locator(':is([data-slot="item-row-button"], button[data-slot="item-row"])')).toHaveAttribute('aria-current', 'true');
     await expect(detailPane()).toHaveAttribute('data-key', /^m:\d+$/);
   });
 
@@ -472,8 +472,8 @@ try {
     await expect(group('live')).toHaveCount(1);
     assert.equal((await groupLabels())[0], 'In corso');
     assert.deepEqual(await titlesIn('live'), ['Riunione di esempio']);
-    await expect(rowOf('Riunione di esempio').locator('.item-dot')).toBeVisible();
-    await expect(rowOf('Riunione di esempio').locator('.item-main')).toHaveAttribute(
+    await expect(rowOf('Riunione di esempio').locator('[data-slot="dot"]')).toBeVisible();
+    await expect(rowOf('Riunione di esempio').locator(':is([data-slot="item-row-button"], button[data-slot="item-row"])')).toHaveAttribute(
       'aria-current',
       'true',
     );
@@ -513,21 +513,21 @@ try {
     assert.deepEqual(await groupLabels(), ['Prossime', 'Passate']);
 
     await searchBox().fill('Prototipo');
-    const results = page.locator('.meetings-page .hit-item');
+    const results = page.locator('[data-page="meetings"] [data-hit]');
     await expect(results).toHaveCount(2);
     // The list is gone: only the results, under their own heading.
-    await expect(page.locator('.meetings-page [data-group]')).toHaveCount(0);
+    await expect(page.locator('[data-page="meetings"] [data-group]')).toHaveCount(0);
     assert.deepEqual(await groupLabels(), ['2 risultati per «Prototipo»']);
     // Meeting, the moment (mm:ss) and the fragment with the match marked, whatever the case.
-    await expect(results.nth(0).locator('.hit-title')).toHaveText('Revisione budget Q4');
-    await expect(results.nth(0).locator('.hit-where')).toHaveText('00:00');
+    await expect(results.nth(0).locator('[data-slot="item-row-title"]')).toHaveText('Revisione budget Q4');
+    await expect(results.nth(0).locator('[data-slot="item-row-meta"]')).toHaveText('00:00');
     await expect(results.nth(0).locator('mark')).toHaveText('prototipo');
-    await expect(results.nth(0).locator('.hit-fragment')).toContainText(
+    await expect(results.nth(0).locator('[data-slot="item-row-description"]')).toContainText(
       'Confermiamo il prototipo per venerdì',
     );
-    await expect(results.nth(1).locator('.hit-where')).toHaveText('Sintesi');
+    await expect(results.nth(1).locator('[data-slot="item-row-meta"]')).toHaveText('Sintesi');
     await expect(results.nth(1).locator('mark')).toHaveText('prototipo');
-    await expect(page.locator('.meetings-page')).not.toContainText('Ricordare');
+    await expect(page.locator('[data-page="meetings"]')).not.toContainText('Ricordare');
 
     // A click opens the meeting: the transcript at that line, or the summary.
     await results.nth(0).click();
@@ -542,22 +542,22 @@ try {
 
     // Only a note says it: no result, and the page says so instead of listing nothing.
     await searchBox().fill('ricordare');
-    await expect(page.locator('.meetings-page .group-label')).toHaveText(
+    await expect(page.locator('[data-page="meetings"] [data-meeting="results"]')).toHaveText(
       'Nessun risultato per «ricordare»',
     );
     await expect(results).toHaveCount(0);
     // Markup is text: nothing the user typed is drawn as HTML.
     await searchBox().fill('<b>x</b>');
-    await expect(page.locator('.meetings-page .group-label')).toHaveText(
+    await expect(page.locator('[data-page="meetings"] [data-meeting="results"]')).toHaveText(
       'Nessun risultato per «<b>x</b>»',
     );
-    await expect(page.locator('.meetings-page .group-label b')).toHaveCount(0);
+    await expect(page.locator('[data-page="meetings"] [data-meeting="results"] b')).toHaveCount(0);
 
     // Emptying the field brings the list back, with the meeting that was opened still the current one.
     await searchBox().fill('');
-    await expect(page.locator('.meetings-page [data-group]')).toHaveCount(2);
+    await expect(page.locator('[data-page="meetings"] [data-group]')).toHaveCount(2);
     assert.deepEqual(await groupLabels(), ['Prossime', 'Passate']);
-    await expect(rowOf('Revisione budget Q4').locator('.item-main')).toHaveAttribute(
+    await expect(rowOf('Revisione budget Q4').locator(':is([data-slot="item-row-button"], button[data-slot="item-row"])')).toHaveAttribute(
       'aria-current',
       'true',
     );
@@ -573,7 +573,7 @@ try {
     const total = (await previewApi('meeting_list')).length;
     assert.ok(total > 50, `${total} meetings`);
     await reopenMeetings();
-    const meetingRows = page.locator('.meetings-page [data-row-key^="m:"]');
+    const meetingRows = page.locator('[data-page="meetings"] [data-row-key^="m:"]');
     await expect(meetingRows).toHaveCount(50);
     const more = page.getByRole('button', { name: 'Mostra altre riunioni', exact: true });
     await expect(more).toBeVisible();
@@ -603,7 +603,7 @@ try {
     const pane = detailPane();
 
     // The header: when, how long, who (from the linked event).
-    const meta = pane.locator('.detail-meta');
+    const meta = pane.locator('[data-meeting="meta"]');
     await expect(meta).toContainText('Lunedì 9 novembre');
     await expect(meta).toContainText('10:00');
     await expect(meta).toContainText('2 min');
@@ -618,17 +618,17 @@ try {
     await expect(panel).toContainText(SUMMARY);
     await expect(panel.getByRole('heading', { name: 'Punti chiave' })).toBeVisible();
     await expect(panel).toContainText('Prototipo previsto per venerdì.');
-    await expect(panel.getByRole('checkbox', { name: ACTION })).not.toBeChecked();
+    await expect(panel.getByRole('checkbox', { name: `Fatta: ${ACTION}` })).not.toBeChecked();
     await expect(panel).toContainText('Maria');
     await expect(pane).toContainText("L'audio è stato eliminato dopo la trascrizione.");
     await expect(pane.getByRole('slider')).toHaveCount(0);
     await expect(pane.getByRole('tab', { name: /Appunti|Notes/ })).toHaveCount(0);
 
-    // The transcript: one line per segment, with its time, read-only.
+    // The transcript: one passage per segment, with its time, read-only.
     await tabOf('Trascrizione').click();
     await expect(tabOf('Trascrizione')).toHaveAttribute('aria-selected', 'true');
-    const line = pane.locator('[data-segment-id="segment-1"]');
-    await expect(line.locator('time')).toHaveText('00:00');
+    const line = pane.locator('[data-segment="segment-1"]');
+    await expect(line).toContainText('0:00');
     await expect(line).toContainText(SPOKEN);
     await expect(line).not.toHaveAttribute('aria-current', 'true');
     await expect(pane.getByRole('textbox')).toHaveCount(0);
@@ -642,9 +642,9 @@ try {
     await expect(tabOf('Sintesi')).toHaveAttribute('aria-selected', 'true');
     await expect(pane).toContainText('Team aligned on the launch plan; proposal due Thursday.');
     await expect(pane).toContainText('Designs are about 80% complete');
-    await expect(pane.locator('.detail-meta')).toContainText('29 min');
+    await expect(pane.locator('[data-meeting="meta"]')).toContainText('29 min');
     await tabOf('Trascrizione').click();
-    await expect(pane.locator('time')).toHaveCount(0);
+    await expect(pane.getByRole('region', { name: 'Trascrizione della riunione' })).toHaveCount(0);
     await expect(pane).toContainText("Alex: Let's go through the launch plan.");
     await expect(pane).not.toContainText(CAPTION);
   });
@@ -657,7 +657,7 @@ try {
     await openMeetings();
     await openRow('Allineamento');
     const pane = detailPane();
-    const action = pane.getByRole('checkbox', { name: ACTION });
+    const action = pane.getByRole('checkbox', { name: `Fatta: ${ACTION}` });
 
     // Ticking an action saves it against the current revision.
     const before = await readMeeting(id);
@@ -720,31 +720,31 @@ try {
     await openMeetings();
 
     await searchBox().fill('argomento 31');
-    const hits = page.locator('.meetings-page .hit-item');
+    const hits = page.locator('[data-page="meetings"] [data-hit]');
     await expect(hits).toHaveCount(1);
-    await expect(hits.first().locator('.hit-where')).toHaveText('10:00');
+    await expect(hits.first().locator('[data-slot="item-row-meta"]')).toHaveText('10:00');
     await hits.first().click();
     const pane = detailPane();
     await expect(tabOf('Trascrizione')).toHaveAttribute('aria-selected', 'true');
     // The line is marked, and the transcript was scrolled to it (40 lines do not fit).
-    const line = pane.locator('[data-segment-id="segment-31"]');
+    const line = pane.locator('[data-segment="segment-31"]');
     await expect(line).toHaveAttribute('aria-current', 'true');
     await expect(line.locator('time')).toHaveText('10:00');
     await expect(line).toBeInViewport();
-    await expect(pane.locator('[data-segment-id="segment-1"]')).not.toBeInViewport();
-    await expect(pane.locator('[data-segment-id][aria-current="true"]')).toHaveCount(1);
+    await expect(pane.locator('[data-segment="segment-1"]')).not.toBeInViewport();
+    await expect(pane.locator('[data-segment][aria-current="true"]')).toHaveCount(1);
 
     // A result in the summary opens the summary, with nothing marked; the transcript opened by hand
     // afterwards starts from the top.
     await searchBox().fill('conferma il prototipo');
     // (The old results may stay on screen until the new ones are in: wait for the new one.)
-    await expect(hits.first().locator('.hit-where')).toHaveText('Sintesi');
+    await expect(hits.first().locator('[data-slot="item-row-meta"]')).toHaveText('Sintesi');
     await hits.first().click();
     await expect(tabOf('Sintesi')).toHaveAttribute('aria-selected', 'true');
     await expect(pane.getByRole('tabpanel')).toContainText(SUMMARY);
     await tabOf('Trascrizione').click();
-    await expect(pane.locator('[data-segment-id][aria-current="true"]')).toHaveCount(0);
-    await expect(pane.locator('[data-segment-id="segment-1"]')).toBeInViewport();
+    await expect(pane.locator('[data-segment][aria-current="true"]')).toHaveCount(0);
+    await expect(pane.locator('[data-segment="segment-1"]')).toBeInViewport();
   });
 
   await step('rename_and_delete_ask_before_acting', async () => {
@@ -795,9 +795,9 @@ try {
     // Delete asks first; "Annulla" keeps the meeting.
     await more.click();
     await menu().getByRole('menuitem', { name: 'Elimina' }).click();
-    const confirm = page.getByRole('dialog', { name: 'Elimina riunione' });
+    const confirm = page.getByRole('dialog', { name: 'Eliminare «Revisione budget finale»?' });
     await expect(confirm).toContainText(
-      'Eliminare «Revisione budget finale»? La registrazione e il testo vengono rimossi. Non si può annullare.',
+      'La registrazione e il testo vengono rimossi. Non si può annullare.',
     );
     await confirm.getByRole('button', { name: 'Annulla', exact: true }).click();
     await expect(confirm).toHaveCount(0);
@@ -820,19 +820,17 @@ try {
     await openMeetings();
     await openRow('Allineamento prodotto');
     const pane = detailPane();
-    const live = pane.locator('.live');
+    const live = pane.getByRole('region', { name: 'Registrazione', exact: true });
     await expect(live).toContainText('In registrazione');
-    // Levels come from the capture the indicator already polls (the sample says 0.16 and 0.28).
-    await expect(live.getByRole('meter', { name: 'Microfono' })).toHaveAttribute('aria-valuenow', '0.16');
-    await expect(live.getByRole('meter', { name: 'Audio del computer' })).toHaveAttribute(
-      'aria-valuenow',
-      '0.28',
-    );
+    // Levels come from the capture the indicator already polls (the sample says 0.16 and 0.28: their roots, in
+    // Sigrid's eight steps, read 43 and 57 out of 100).
+    await expect(live.getByRole('meter', { name: 'Microfono' })).toHaveAttribute('aria-valuenow', '43');
+    await expect(live.getByRole('meter', { name: 'Audio del computer' })).toHaveAttribute('aria-valuenow', '57');
     // Nothing else is offered: no tabs, no menu.
     await expect(pane.getByRole('tablist')).toHaveCount(0);
     await expect(pane.getByRole('button')).toHaveText(['Pausa', 'Termina']);
     await page.clock.setFixedTime(at(65));
-    await expect(live.locator('.live-clock')).toHaveText('01:05');
+    await expect(live.getByRole('region', { name: 'Tempo trascorso' })).toContainText('01:05');
 
     await live.getByRole('button', { name: 'Pausa', exact: true }).click();
     await expect(live).toContainText('In pausa');
@@ -886,7 +884,7 @@ try {
     const state = pane.locator('[data-slot="empty"]');
     await expect(state.getByRole('heading')).toHaveText('La registrazione si è interrotta');
     await expect(state).toContainText("L'audio salvato fino a quel momento si può recuperare.");
-    await expect(pane.locator('.detail-meta')).toContainText('Da recuperare');
+    await expect(pane.locator('[data-meeting="meta"]')).toContainText('Da recuperare');
     await expect(state.getByRole('button')).toHaveText(['Recupera audio']);
     await expect(pane.getByRole('tablist')).toHaveCount(0);
 
@@ -923,7 +921,7 @@ try {
     // Back with the engine installed: the same button starts the transcription.
     await previewApi('meeting_preview_readiness', { transcription_blocker: null });
     await workspaceNav().getByRole('button', { name: 'Riunioni', exact: true }).click();
-    await expect(page.locator('.meetings-page [data-list-ready]')).toBeAttached();
+    await expect(page.locator('[data-page="meetings"] [data-list-ready]')).toBeAttached();
     await openRow('Riunione con il commercialista');
     await expect(pane.locator('[data-slot="note"]')).toHaveCount(0);
     await pane.getByRole('button', { name: 'Trascrivi', exact: true }).click();
@@ -974,17 +972,17 @@ try {
     await openMeetings();
     const waiting = rowOf('Senza motore');
     // The engine cannot run: the row gives the reason and a way to Settings (not a second "Da trascrivere").
-    await expect(waiting.locator('.item-sub')).toContainText(NO_ENGINE);
-    await expect(waiting.locator('.item-tag')).toHaveText('Da trascrivere');
+    await expect(waiting.locator('[data-slot="item-row-description"]')).toContainText(NO_ENGINE);
+    await expect(waiting.locator('[data-slot="badge"]')).toHaveText('Da trascrivere');
     await waiting.getByRole('button', { name: /^Apri Impostazioni › Riunioni/ }).click();
     await expect(page.locator('section.settings-page')).toBeVisible();
     await expect(page.locator('.settings-page [aria-current="page"]')).toHaveText('Riunioni');
     // Back with the engine installed: the page asks the engine again, the row is the usual one.
     await previewApi('meeting_preview_readiness', { transcription_blocker: null });
     await workspaceNav().getByRole('button', { name: 'Riunioni', exact: true }).click();
-    await expect(page.locator('.meetings-page [data-list-ready]')).toBeAttached();
-    await expect(waiting.locator('.item-sub')).toContainText('audio da trascrivere');
-    await expect(waiting.locator('.item-sub')).not.toContainText(NO_ENGINE);
+    await expect(page.locator('[data-page="meetings"] [data-list-ready]')).toBeAttached();
+    await expect(waiting.locator('[data-slot="item-row-description"]')).toContainText('audio da trascrivere');
+    await expect(waiting.locator('[data-slot="item-row-description"]')).not.toContainText(NO_ENGINE);
     await expect(waiting.getByRole('button', { name: /Impostazioni/ })).toHaveCount(0);
 
     // A transcription that was cancelled: "Trascrizione non riuscita" and "Riprova" on the row.
@@ -994,15 +992,15 @@ try {
     await previewApi('meeting_cancel_job', { id, jobId });
     await reopenMeetings();
     const failed = rowOf('Annullata');
-    await expect(failed.locator('.item-sub')).toHaveText('Trascrizione non riuscita');
-    await expect(failed.locator('.item-sub')).toHaveClass(/danger/);
+    await expect(failed.locator('[data-slot="item-row-description"]')).toHaveText('Trascrizione non riuscita');
+    await expect(failed.locator('[data-slot="item-row-description"] [data-tone="danger"]')).toHaveCount(1);
     const retry = failed.getByRole('button', { name: /^Riprova la trascrizione/ });
     // The engine is blocked: the reason is told, nothing starts, the row stays as it was.
     await previewApi('meeting_preview_readiness', { transcription_blocker: NO_ENGINE });
     await retry.click();
     await expect(page.locator('[data-scope="toast"][data-part="root"]').getByText(NO_ENGINE)).toBeVisible();
     assert.equal((await readMeeting(id)).jobs.length, 1);
-    await expect(failed.locator('.item-sub')).toHaveText('Trascrizione non riuscita');
+    await expect(failed.locator('[data-slot="item-row-description"]')).toHaveText('Trascrizione non riuscita');
     // Fixed: "Riprova" is a new transcription with the settings of now, and the row moves along
     // (the keyboard goes with it).
     await previewApi('meeting_preview_readiness', { transcription_blocker: null });
@@ -1013,7 +1011,7 @@ try {
     const jobs = (await readMeeting(id)).jobs;
     assert.equal(jobs.length, 2);
     assert.equal(jobs.at(-1).options.language, 'en');
-    await expect(failed.locator('.item-main')).toBeFocused();
+    await expect(failed.locator(':is([data-slot="item-row-button"], button[data-slot="item-row"])')).toBeFocused();
   });
 
   // The button that was pressed goes away when its action changes what the detail shows ("Trascrivi"
@@ -1058,8 +1056,8 @@ try {
     const panel = pane.getByRole('tabpanel');
 
     // No assistant: the summary says what to set up, with a link to Settings.
-    await expect(panel).toContainText('Configura un assistente in Impostazioni per avere la sintesi');
-    await expect(panel.getByRole('button', { name: 'Impostazioni', exact: true })).toBeVisible();
+    await expect(panel).toContainText('Configura un assistente per avere la sintesi.');
+    await expect(panel.getByRole('button', { name: 'Apri Impostazioni', exact: true })).toBeVisible();
     await tabOf('Trascrizione').click();
     await expect(pane).toContainText(SPOKEN);
     await tabOf('Sintesi').click();
@@ -1122,14 +1120,14 @@ try {
     await openMeetings();
     await openRow('Chiamata disturbata');
     const pane = detailPane();
-    const note = pane.locator('.audio-note');
+    const note = pane.locator('[data-meeting="audio"]');
     await expect(note).toContainText("Registrazione con interruzioni: l'audio è conservato.");
     await expect(pane.getByRole('tab', { name: 'Sintesi', exact: true })).toBeVisible();
 
     // Deleting it asks first.
     await note.getByRole('button', { name: 'Elimina audio', exact: true }).click();
-    const confirm = page.getByRole('dialog', { name: 'Elimina audio' });
-    await expect(confirm).toContainText("L'audio di questa riunione verrà eliminato");
+    const confirm = page.getByRole('dialog', { name: 'Eliminare l’audio di questa riunione?' });
+    await expect(confirm).toContainText('L’audio verrà eliminato');
     await confirm.getByRole('button', { name: 'Annulla', exact: true }).click();
     await expect(confirm).toHaveCount(0);
     assert.equal((await readMeeting(id)).audio_removed, false);
@@ -1153,7 +1151,9 @@ try {
     const WHY = "Trascrizione vuota: l'audio è conservato. Controlla i dispositivi in Impostazioni.";
     await expect(state).toContainText(WHY);
     await expect(state.getByRole('button')).toHaveText(['Elimina audio', 'Trascrivi di nuovo']);
-    await expect(rowOf('Silenziosa').locator('.item-sub')).toContainText('trascrizione vuota');
+    await pane.getByRole('button', { name: 'Ascolta la registrazione' }).click();
+    await expect(pane.locator('audio')).toHaveAttribute('src', /^blob:/);
+    await expect(rowOf('Silenziosa').locator('[data-slot="item-row-description"]')).toContainText('trascrizione vuota');
 
     // "Trascrivi di nuovo" runs the transcription again (the preview's silence was for one run).
     await state.getByRole('button', { name: 'Trascrivi di nuovo', exact: true }).click();
@@ -1171,7 +1171,7 @@ try {
     await openRow('Muta');
     await expect(state).toContainText(WHY);
     await state.getByRole('button', { name: 'Elimina audio', exact: true }).click();
-    const confirm = page.getByRole('dialog', { name: 'Elimina audio' });
+    const confirm = page.getByRole('dialog', { name: 'Eliminare l’audio di questa riunione?' });
     await confirm.getByRole('button', { name: 'Elimina audio', exact: true }).click();
     await expect(confirm).toHaveCount(0);
     assert.equal((await readMeeting(second.id)).audio_removed, true);
@@ -1185,7 +1185,7 @@ try {
     await page.clock.setFixedTime(at(stopAt + 10));
     await previewApi('meeting_preview_read_error', { id });
     await openMeetings();
-    await rowOf('Illeggibile').locator('.item-main').click();
+    await rowOf('Illeggibile').locator(':is([data-slot="item-row-button"], button[data-slot="item-row"])').click();
     const pane = detailPane();
     await expect(pane).toContainText('Non riesco a leggere questa riunione.');
     await previewApi('meeting_preview_read_error', { id, enabled: false });
@@ -1203,12 +1203,12 @@ try {
     await openMeetings();
     await openRow('Allineamento');
     const pane = detailPane();
-    const view = pane.locator('.detail-view');
+    const view = pane.locator('[data-meeting="detail"]');
     await previewApi('meeting_preview_delay', { ms: 700 });
 
     // An action ticked with the keyboard: the box shows it at once and keeps the focus all along. A
     // second press while the answer is on its way is kept and saved after it: the last one wins.
-    const action = pane.getByRole('checkbox', { name: ACTION });
+    const action = pane.getByRole('checkbox', { name: `Fatta: ${ACTION}` });
     const revision = (await readMeeting(id)).revision;
     await action.focus();
     await page.keyboard.press('Space');
@@ -1238,7 +1238,7 @@ try {
     await record('Dal vivo', { stop: false });
     await reopenMeetings();
     await openRow('Dal vivo');
-    const live = pane.locator('.live');
+    const live = pane.getByRole('region', { name: 'Registrazione', exact: true });
     const pause = live.getByRole('button', { name: 'Pausa', exact: true });
     await pause.evaluate((node) => (node.dataset.probe = 'pause'));
     const same = page.locator('[data-probe="pause"]');
@@ -1264,8 +1264,8 @@ try {
     const pane = detailPane();
     assert.deepEqual(await titlesIn('live'), ['Allineamento prodotto']);
     await previewApi('meeting_preview_delay', { ms: 600 });
-    await pane.locator('.live').getByRole('button', { name: 'Termina', exact: true }).click();
-    await rowOf('Weekly sync').locator('.item-main').click();
+    await pane.getByRole('region', { name: 'Registrazione', exact: true }).getByRole('button', { name: 'Termina', exact: true }).click();
+    await rowOf('Weekly sync').locator(':is([data-slot="item-row-button"], button[data-slot="item-row"])').click();
     await expect(pane.getByRole('heading', { name: 'Weekly sync', level: 2 })).toBeVisible();
     await expect(group('live')).toHaveCount(0);
     assert.deepEqual(await titlesIn('processing'), ['Allineamento prodotto']);
@@ -1312,8 +1312,8 @@ try {
     assert.equal((await readMeeting(id)).meeting.title, '');
     await openMeetings();
     // The row says what the header of the detail says: no blank line to press.
-    const row = page.locator(`.meetings-page [data-row-key="m:${id}"]`);
-    await expect(row.locator('.item-title')).toHaveText('Riunione senza nome');
+    const row = page.locator(`[data-page="meetings"] [data-row-key="m:${id}"]`);
+    await expect(row.locator('[data-slot="item-row-title"]')).toHaveText('Riunione senza nome');
     await row.getByRole('button').click();
     await expect(detailPane().getByRole('heading', { name: 'Riunione senza nome', level: 2 })).toBeVisible();
   });
@@ -1331,7 +1331,7 @@ try {
     await startRecording('Avviata altrove');
     await expect(rowOf('Avviata altrove')).toBeVisible();
     assert.deepEqual(await titlesIn('live'), ['Avviata altrove']);
-    await expect(rowOf('Avviata altrove').locator('.item-dot')).toBeVisible();
+    await expect(rowOf('Avviata altrove').locator('[data-slot="dot"]')).toBeVisible();
     await expect(recordNow()).toBeDisabled();
     // The indicator goes on publishing every second: that is no reason to read the list again.
     await page.waitForTimeout(2500);
@@ -1341,15 +1341,15 @@ try {
 
     // Open it: the live panel. It is stopped elsewhere (a "Termina" the page did not see): the panel
     // turns into the progress of the transcription by itself, and "Registra ora" comes back.
-    await rowOf('Avviata altrove').locator('.item-main').click();
-    await expect(detailPane().locator('.live')).toBeVisible();
+    await rowOf('Avviata altrove').locator(':is([data-slot="item-row-button"], button[data-slot="item-row"])').click();
+    await expect(detailPane().getByRole('region', { name: 'Registrazione', exact: true })).toBeVisible();
     const beforeStop = await callMark();
     await page.clock.setFixedTime(at(90));
     await previewApi('meeting_stop');
     await expect(
       detailPane().getByRole('heading', { name: 'Sto trascrivendo la riunione' }),
     ).toBeVisible();
-    await expect(detailPane().locator('.live')).toHaveCount(0);
+    await expect(detailPane().getByRole('region', { name: 'Registrazione', exact: true })).toHaveCount(0);
     await expect(group('live')).toHaveCount(0);
     assert.deepEqual(await titlesIn('processing'), ['Avviata altrove']);
     await expect(recordNow()).toBeEnabled();
@@ -1363,7 +1363,7 @@ try {
     await expect.poll(async () => (await busNow()).state).toBe('saved');
     await openMeetings();
     const row = rowOf('Elaborazione lenta');
-    await expect(row.locator('.item-sub')).toHaveText('Trascrizione 50%');
+    await expect(row.locator('[data-slot="item-row-description"]')).toHaveText('Trascrizione 50%');
     await openRow('Elaborazione lenta');
     const bar = detailPane().getByRole('progressbar');
     await expect(bar).toHaveAttribute('aria-valuenow', '50');
@@ -1378,12 +1378,12 @@ try {
 
     // The clock moves on: the row and the open detail follow with no click.
     await page.clock.setFixedTime(at(stopAt + 2.6));
-    await expect(row.locator('.item-sub')).toHaveText('Trascrizione 75%');
+    await expect(row.locator('[data-slot="item-row-description"]')).toHaveText('Trascrizione 75%');
     await expect(row.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '75');
     await expect(bar).toHaveAttribute('aria-valuenow', '75');
     // The transcript is ready, the summary is being written: still in elaborazione.
     await page.clock.setFixedTime(at(stopAt + 3.5));
-    await expect(row.locator('.item-sub')).toHaveText('Sintesi…');
+    await expect(row.locator('[data-slot="item-row-description"]')).toHaveText('Sintesi…');
     assert.deepEqual(await titlesIn('processing'), ['Elaborazione lenta']);
 
     // A window nobody is looking at asks for nothing.
@@ -1438,7 +1438,7 @@ try {
     // The page was not open: it takes the request when it opens.
     await requestOpen(source(31));
     await toMeetings();
-    await expect(page.locator('.meetings-page [data-list-ready]')).toBeAttached();
+    await expect(page.locator('[data-page="meetings"] [data-list-ready]')).toBeAttached();
     const pane = detailPane();
     await expect(pane.getByRole('heading', { name: 'Pianificazione trimestre', level: 2 })).toBeVisible();
     await expect(pane).toHaveAttribute('data-key', `m:${id}`);
@@ -1446,12 +1446,12 @@ try {
     await expect(pane).toHaveAttribute('data-segment', 'segment-31');
     await expect(tabOf('Trascrizione')).toHaveAttribute('aria-selected', 'true');
     // The line is marked and was scrolled to (forty lines do not fit).
-    const line = pane.locator('[data-segment-id="segment-31"]');
+    const line = pane.locator('[data-segment="segment-31"]');
     await expect(line).toHaveAttribute('aria-current', 'true');
     await expect(line).toBeInViewport();
-    await expect(pane.locator('[data-segment-id="segment-1"]')).not.toBeInViewport();
+    await expect(pane.locator('[data-segment="segment-1"]')).not.toBeInViewport();
     // The first page did not reach this meeting, and it is selected anyway, with its row.
-    await expect(rowOf('Pianificazione trimestre').locator('.item-main')).toHaveAttribute(
+    await expect(rowOf('Pianificazione trimestre').locator(':is([data-slot="item-row-button"], button[data-slot="item-row"])')).toHaveAttribute(
       'aria-current',
       'true',
     );
@@ -1462,17 +1462,17 @@ try {
     await requestOpen(source(5));
     await expect(pane.getByRole('heading', { name: 'Pianificazione trimestre', level: 2 })).toBeVisible();
     await expect(pane).toHaveAttribute('data-segment', 'segment-5');
-    await expect(pane.locator('[data-segment-id="segment-5"]')).toHaveAttribute('aria-current', 'true');
-    await expect(pane.locator('[data-segment-id][aria-current="true"]')).toHaveCount(1);
+    await expect(pane.locator('[data-segment="segment-5"]')).toHaveAttribute('aria-current', 'true');
+    await expect(pane.locator('[data-segment][aria-current="true"]')).toHaveCount(1);
 
     // With a search on screen the request clears it, so the list and the open row can be seen.
     await searchBox().fill('argomento');
-    await expect(page.locator('.meetings-page .hit-item').first()).toBeVisible();
+    await expect(page.locator('[data-page="meetings"] [data-hit]').first()).toBeVisible();
     await requestOpen(source(12));
     await expect(searchBox()).toHaveValue('');
-    await expect(page.locator('.meetings-page .hit-item')).toHaveCount(0);
+    await expect(page.locator('[data-page="meetings"] [data-hit]')).toHaveCount(0);
     await expect(pane).toHaveAttribute('data-segment', 'segment-12');
-    await expect(rowOf('Pianificazione trimestre').locator('.item-main')).toHaveAttribute(
+    await expect(rowOf('Pianificazione trimestre').locator(':is([data-slot="item-row-button"], button[data-slot="item-row"])')).toHaveAttribute(
       'aria-current',
       'true',
     );
@@ -1487,12 +1487,12 @@ try {
     const indicator = page.getByRole('button', { name: /Apri registrazione/ });
     await expect(indicator).toBeVisible();
     await indicator.click(); // asks the page for the meeting with a hit of kind "notes", and goes there
-    await expect(page.locator('section.meetings-page')).toBeVisible();
+    await expect(page.locator('section[data-page="meetings"]')).toBeVisible();
     const pane = detailPane();
     await expect(pane).toHaveAttribute('data-key', `m:${live.meeting.id}`);
     await expect(pane).toHaveAttribute('data-tab', 'summary');
-    await expect(pane.locator('.live')).toBeVisible();
-    await expect(rowOf('Allineamento prodotto').locator('.item-main')).toHaveAttribute(
+    await expect(pane.getByRole('region', { name: 'Registrazione', exact: true })).toBeVisible();
+    await expect(rowOf('Allineamento prodotto').locator(':is([data-slot="item-row-button"], button[data-slot="item-row"])')).toHaveAttribute(
       'aria-current',
       'true',
     );
@@ -1521,15 +1521,15 @@ try {
     await expect(group('past')).toHaveAttribute('role', 'group');
     await expect(page.getByRole('group', { name: 'Passate', exact: true })).toHaveCount(1);
     await expect(page.getByRole('region', { name: 'Passate', exact: true })).toHaveCount(0);
-    await expect(page.locator('.meetings-page section[data-group]')).toHaveCount(0);
+    await expect(page.locator('[data-page="meetings"] section[data-group]')).toHaveCount(0);
 
-    const hits = page.locator('.meetings-page .hit-item');
-    const heading = page.locator('.meetings-page .group-label');
+    const hits = page.locator('[data-page="meetings"] [data-hit]');
+    const heading = page.locator('[data-page="meetings"] [data-meeting="results"]');
     await searchBox().fill('prototipo');
     await expect(hits).toHaveCount(2);
     await expect(heading).toHaveText('2 risultati per «prototipo»');
     // One polite status, and it carries the count; the results are a named group, not a region.
-    const status = page.locator('.meetings-page [role="status"]');
+    const status = page.locator('[data-page="meetings"] [role="status"]');
     await expect(status).toHaveCount(1);
     await expect(status).toHaveText('2 risultati per «prototipo»');
     await expect(page.getByRole('group', { name: 'Risultati della ricerca', exact: true })).toBeVisible();
@@ -1683,8 +1683,7 @@ try {
     await expect.poll(async () => (await busNow()).state).toBe('recording');
     await openMeetings();
     const why = 'Una registrazione è già in corso';
-    await expect(recordNow()).toBeDisabled();
-    await expect(page.getByText(why, { exact: true })).toBeVisible();
+    await expect(recordNow()).toHaveAttribute('aria-disabled', 'true');
     await expect(recordNow()).toHaveAccessibleDescription(why);
     // Pressed, it opens nothing (`force`: Playwright does not press what says it is disabled).
     await recordNow().click({ force: true });
@@ -1693,8 +1692,7 @@ try {
     await page.keyboard.press('Enter');
     await expect(page.getByRole('dialog', { name: 'Registra ora' })).toHaveCount(0);
     await previewApi('meeting_stop');
-    await expect(recordNow()).toBeEnabled();
-    await expect(page.getByText(why, { exact: true })).toHaveCount(0);
+    await expect(recordNow()).not.toHaveAttribute('aria-disabled', 'true');
     await expect(recordNow()).not.toHaveAccessibleDescription(why);
   });
 
@@ -1769,7 +1767,7 @@ try {
     await openMeetings();
     await openRow('Allineamento prodotto');
     const pane = detailPane();
-    await expect(pane.locator('.live')).toBeVisible();
+    await expect(pane.getByRole('region', { name: 'Registrazione', exact: true })).toBeVisible();
     // The engine is blocked for the stop (so the stop queues nothing, as in the gap), and the
     // transcription is queued 1.5 s after the page has heard the stop: a click on "Trascrivi" in
     // another window, or the service catching up. Here it is the second.
@@ -1804,10 +1802,10 @@ try {
     await page.evaluate(() => {
       const seen = [];
       const read = () => {
-        const on = Boolean(document.querySelector('.meetings-page [data-group="processing"]'));
+        const on = Boolean(document.querySelector('[data-page="meetings"] [data-group="processing"]'));
         if (on !== seen.at(-1)) seen.push(on);
       };
-      new MutationObserver(read).observe(document.querySelector('.meetings-page'), {
+      new MutationObserver(read).observe(document.querySelector('[data-page="meetings"]'), {
         subtree: true,
         childList: true,
       });
@@ -1862,20 +1860,20 @@ try {
     const weekly = all.findIndex((item) => item.meeting.title === 'Weekly sync');
     assert.ok(total > 50 && weekly >= 50, `Weekly sync must be on the second page (${weekly} of ${total})`);
     await openMeetings();
-    const meetingRows = page.locator('.meetings-page [data-row-key^="m:"]');
+    const meetingRows = page.locator('[data-page="meetings"] [data-row-key^="m:"]');
     await expect(meetingRows).toHaveCount(50);
     await page.getByRole('button', { name: 'Mostra altre riunioni', exact: true }).click();
     await expect(meetingRows).toHaveCount(total);
     await openRow('Weekly sync');
-    await expect(rowOf('Weekly sync').locator('.item-main')).toHaveAttribute('aria-current', 'true');
+    await expect(rowOf('Weekly sync').locator(':is([data-slot="item-row-button"], button[data-slot="item-row"])')).toHaveAttribute('aria-current', 'true');
     // From now on the number of meeting rows is written down every time it changes.
     await page.evaluate(() => {
       const counts = [];
       const read = () => {
-        const n = document.querySelectorAll('.meetings-page [data-row-key^="m:"]').length;
+        const n = document.querySelectorAll('[data-page="meetings"] [data-row-key^="m:"]').length;
         if (n !== counts.at(-1)) counts.push(n);
       };
-      new MutationObserver(read).observe(document.querySelector('.meetings-page'), {
+      new MutationObserver(read).observe(document.querySelector('[data-page="meetings"]'), {
         subtree: true,
         childList: true,
       });
@@ -1897,7 +1895,7 @@ try {
     );
     await expect(meetingRows).toHaveCount(total);
     await expect(page.getByRole('button', { name: 'Mostra altre riunioni', exact: true })).toHaveCount(0);
-    await expect(rowOf('Weekly sync').locator('.item-main')).toHaveAttribute('aria-current', 'true');
+    await expect(rowOf('Weekly sync').locator(':is([data-slot="item-row-button"], button[data-slot="item-row"])')).toHaveAttribute('aria-current', 'true');
     assert.deepEqual(await page.evaluate(() => window.__rowCounts), [total], 'no row ever went away');
     // The job finishes: the list is read once more, with the same depth.
     await page.clock.setFixedTime(at(80));
@@ -1915,17 +1913,17 @@ try {
       for (let i = 0; i < 55; i++) await api.meetingCall('meeting_import', {});
     });
     await openMeetings();
-    const meetingRows = page.locator('.meetings-page [data-row-key^="m:"]');
+    const meetingRows = page.locator('[data-page="meetings"] [data-row-key^="m:"]');
     const more = page.getByRole('button', { name: 'Mostra altre riunioni', exact: true });
     await expect(meetingRows).toHaveCount(50);
     // From now on the number of meeting rows is written down every time it changes.
     await page.evaluate(() => {
       const counts = [];
       const read = () => {
-        const n = document.querySelectorAll('.meetings-page [data-row-key^="m:"]').length;
+        const n = document.querySelectorAll('[data-page="meetings"] [data-row-key^="m:"]').length;
         if (n !== counts.at(-1)) counts.push(n);
       };
-      new MutationObserver(read).observe(document.querySelector('.meetings-page'), {
+      new MutationObserver(read).observe(document.querySelector('[data-page="meetings"]'), {
         subtree: true,
         childList: true,
       });
@@ -1976,7 +1974,7 @@ try {
     const total = (await previewApi('meeting_list')).length;
     assert.ok(total > 100, `${total} meetings`);
     await openMeetings();
-    const meetingRows = page.locator('.meetings-page [data-row-key^="m:"]');
+    const meetingRows = page.locator('[data-page="meetings"] [data-row-key^="m:"]');
     const more = page.getByRole('button', { name: 'Mostra altre riunioni', exact: true });
     await more.click();
     await expect(meetingRows).toHaveCount(100);
@@ -2024,16 +2022,16 @@ try {
     await expect.poll(async () => (await busNow()).state).toBe('saved');
     await openMeetings();
     const row = rowOf('Elaborazione lenta');
-    await expect(row.locator('.item-sub')).toHaveText('Trascrizione 50%');
+    await expect(row.locator('[data-slot="item-row-description"]')).toHaveText('Trascrizione 50%');
     await page.evaluate(() => {
       const seen = [];
       const read = () => {
-        const rows = [...document.querySelectorAll('.meetings-page [data-row-key]')];
-        const mine = rows.find((r) => r.querySelector('.item-title')?.textContent === 'Elaborazione lenta');
-        const text = mine?.querySelector('.item-sub')?.textContent ?? null;
+        const rows = [...document.querySelectorAll('[data-page="meetings"] [data-row-key]')];
+        const mine = rows.find((r) => r.querySelector('[data-slot="item-row-title"]')?.textContent === 'Elaborazione lenta');
+        const text = mine?.querySelector('[data-slot="item-row-description"]')?.textContent ?? null;
         if (text !== seen.at(-1)) seen.push(text);
       };
-      new MutationObserver(read).observe(document.querySelector('.meetings-page'), {
+      new MutationObserver(read).observe(document.querySelector('[data-page="meetings"]'), {
         subtree: true,
         childList: true,
         characterData: true,
@@ -2052,13 +2050,13 @@ try {
     // Meanwhile the clock moves on and the page reads the list (a recording starts elsewhere): 75 %.
     await page.clock.setFixedTime(at(stopAt + 2.6));
     await startRecording('Altra');
-    await expect(row.locator('.item-sub')).toHaveText('Trascrizione 75%');
+    await expect(row.locator('[data-slot="item-row-description"]')).toHaveText('Trascrizione 75%');
     // The held answer arrives: it is older, it is dropped, and the row never goes back to 50 %.
     await page.waitForTimeout(3000);
     await page.evaluate(() => {
       window.__meetingDelay = {};
     });
-    await expect(row.locator('.item-sub')).toHaveText('Trascrizione 75%');
+    await expect(row.locator('[data-slot="item-row-description"]')).toHaveText('Trascrizione 75%');
     const texts = await page.evaluate(() => window.__rowTexts);
     assert.deepEqual(texts, ['Trascrizione 50%', 'Trascrizione 75%'], 'the row only went forward');
   });

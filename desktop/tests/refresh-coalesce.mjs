@@ -249,7 +249,7 @@ try {
     // Focus is restored once the reload and the opening of the next message are over, and both
     // wait for refresh(): neither may wait for the stream to end.
     const next = page.locator('.mail-row', { hasText: 'Design review moved to 3 pm' });
-    await expect(next.locator('[data-slot=item-row-button]')).toBeFocused({ timeout: 3000 });
+    await expect(next.locator('[data-mail-open]')).toBeFocused({ timeout: 3000 });
     assert.ok(await streaming(), 'Focus was restored while events were still arriving');
   });
   let sampleIds = [];

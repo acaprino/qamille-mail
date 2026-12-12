@@ -34,7 +34,7 @@ const PAIRS = [
   ['priority-text', 'priority-bg'],
   ['priority-text', 'priority-wash'],
   ['priority-text', 'color-raised'],
-  // Content on the filled accent: Qamille draws the primary's text on --color-primary only (Calendar.css, styles.css).
+  // Content on the filled accent: Qamille draws the primary's text on --color-primary only (styles.css).
   // In the dark scheme --color-accent is a light colour for text; the primary's text on it is no pair Qamille draws.
   ['color-primary-foreground', 'color-primary'],
   // Dark sidebar

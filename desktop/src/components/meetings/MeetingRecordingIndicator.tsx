@@ -1,9 +1,11 @@
-// The floating chip of the recording going on (or of one that was interrupted and can be
-// recovered), at the bottom of the window on every page. It is the only poller of the capture: it
-// reads the status every second and publishes it on the capture bus, which the Meetings page
-// listens to. A click opens that meeting on the Meetings page.
+// The recording going on (or one that was interrupted and can be recovered), in the status strip of the frame (AppShell's
+// `status`, under the title bar) on every page. `useRecordingCapture` is the only poller of the capture: it reads the
+// status every second and publishes it on the capture bus, which the Meetings page listens to. The strip says the state,
+// the time and what is safe on disk, and its button opens that meeting on the Meetings page.
 import { useEffect, useRef, useState } from 'react';
+import Button from '../../ui/Button';
 import Icon from '../../ui/Icon';
+import { Cluster, Dot, Text } from '../../ui/Layout';
 import { tr } from '../../lib/i18n';
 import {
   captureActive,
@@ -15,36 +17,20 @@ import {
   stateLabel,
   type CaptureSnapshot,
 } from '../../lib/meetings';
-import { cn } from '../../lib/utils';
-import './MeetingRecordingIndicator.css';
 
-export type MeetingRecordingIndicatorProps = {
-  onopen: () => void;
-  notify?: (message: string, error?: boolean) => void;
-};
-
-export default function MeetingRecordingIndicator({ onopen, notify }: MeetingRecordingIndicatorProps) {
+/**
+ * The capture as the strip shows it: `null` while nothing is recorded and nothing is to recover (the frame then has no
+ * strip). It polls only while `enabled` (the workspace is open).
+ */
+export function useRecordingCapture(enabled: boolean, notify?: (message: string, error?: boolean) => void): CaptureSnapshot | null {
   const [capture, setCapture] = useState<CaptureSnapshot>(() => emptyCapture());
   // The poll reads these between awaits and in a timer: refs keep them current.
   const captureRef = useRef(capture);
   const notifyRef = useRef(notify);
   notifyRef.current = notify;
 
-  function openCapture() {
-    if (capture.meeting_id != null)
-      requestMeetingOpen({
-        meeting_id: capture.meeting_id,
-        title: '',
-        kind: 'notes',
-        text: '',
-        at_ms: null,
-        version: null,
-        segment_id: null,
-      });
-    onopen();
-  }
-
   useEffect(() => {
+    if (!enabled) return;
     let alive = true;
     let pending = false;
     let failed = false;
@@ -95,22 +81,54 @@ export default function MeetingRecordingIndicator({ onopen, notify }: MeetingRec
       alive = false;
       clearInterval(timer);
     };
-  }, []);
+  }, [enabled]);
 
+
+  return enabled && (captureActive(capture) || capture.state === 'interrupted') ? capture : null;
+}
+
+export type MeetingRecordingIndicatorProps = {
+  capture: CaptureSnapshot;
+  onopen: () => void;
+};
+
+export default function MeetingRecordingIndicator({ capture, onopen }: MeetingRecordingIndicatorProps) {
   const interrupted = capture.state === 'interrupted';
-  if (!captureActive(capture) && !interrupted) return null;
+
+  function openCapture() {
+    if (capture.meeting_id != null)
+      requestMeetingOpen({
+        meeting_id: capture.meeting_id,
+        title: '',
+        kind: 'notes',
+        text: '',
+        at_ms: null,
+        version: null,
+        segment_id: null,
+      });
+    onopen();
+  }
+
   return (
-    <button className={cn('recording-indicator', interrupted && 'interrupted')} onClick={openCapture}>
-      <span className="recording-mic">
-        <Icon name="mic" size={16} />
-      </span>
-      <span className="visually-hidden">
-        {interrupted ? tr('Apri recupero registrazione:', 'Open recording recovery:') : tr('Apri registrazione:', 'Open recording:')}
-      </span>
-      <strong>{stateLabel(capture.state)}</strong>
-      <span>{clockTime(capture.elapsed_ms)}</span>
-      <span>{tr(`Su disco: ${clockTime(capture.saved_ms)}`, `On disk: ${clockTime(capture.saved_ms)}`)}</span>
-      <span className="open">{interrupted ? tr('Apri Recupera', 'Open recovery') : tr('Apri Meeting', 'Open Meeting')}</span>
-    </button>
+    <Cluster gap="md" wrap={false} data-meeting="recording">
+      <Cluster gap="xs" wrap={false}>
+        {/* What is being recorded asks for attention (the theme's second colour); an interruption is a failure. */}
+        <Dot tone={interrupted ? 'danger' : 'spot'} />
+        <Icon name="mic" size={14} />
+        <Text variant="strong" tone={interrupted ? 'danger' : undefined}>
+          {stateLabel(capture.state)}
+        </Text>
+      </Cluster>
+      {/* The strip is a live region: the clocks change every second and are read when asked, not announced. */}
+      <Text mono aria-live="off">{clockTime(capture.elapsed_ms)}</Text>
+      <Text variant="muted" aria-live="off">{tr(`Su disco: ${clockTime(capture.saved_ms)}`, `On disk: ${clockTime(capture.saved_ms)}`)}</Text>
+      <Button
+        variant="text"
+        aria-label={interrupted ? tr('Apri recupero registrazione', 'Open recording recovery') : tr('Apri registrazione', 'Open recording')}
+        onClick={openCapture}
+      >
+        {interrupted ? tr('Apri Recupera', 'Open recovery') : tr('Apri Meeting', 'Open Meeting')}
+      </Button>
+    </Cluster>
   );
 }

@@ -5,12 +5,16 @@
 //    (400 ms before it shows, 1 s before it leaves), a quiet activity dims instead of lying;
 //  - the panel: the live work and the three newest rows of the history, opened by the card or by
 //    the history button of the footer.
-// The ring advances with the percent and nothing in the card moves on its own: the sidebar is not
-// the place to draw the eye. Errors are history rows, never card content (INV-009).
-import { Item, Presence } from '../ui/motion';
+// The card says the percent in figures and nothing in it moves on its own: the sidebar is not
+// the place to draw the eye. Both are Sigrid's parts: the card a NavItem, the panel a Card of ItemGroups. Errors are history rows, never card content (INV-009).
 import { useEffect, useRef, useState } from 'react';
+import Button from '../ui/Button';
 import Count from '../ui/Count';
 import Icon from '../ui/Icon';
+import { ItemGroup, ItemList, ItemRow } from '../ui/ItemList';
+import { Card, Column, ScrollArea, Text } from '../ui/Layout';
+import { NavItem } from '../ui/NavList';
+import { SidebarGroup } from '../ui/Sidebar';
 import { backendText, tr } from '../lib/i18n';
 import { regionalLocale, regionalTimeZone } from '../lib/regional';
 import {
@@ -34,10 +38,8 @@ import {
 } from '../lib/activity-log';
 import { useStore } from '../lib/store';
 import { tick } from '../lib/tick';
-import { cn } from '../lib/utils';
 import type { Account, UndoAction } from '../lib/types';
 import { imeComposing } from '../lib/ime';
-import './ActivityCenter.css';
 
 export type ActivityCenterProps = {
   /** The event-fed registry (sync, index, model, contacts). */
@@ -60,10 +62,6 @@ const icons: Record<Activity['kind'], string> = {
   contacts: 'contacts',
   confirming: 'check',
 };
-/** The ring of the card: the share of the circle (r = 15) the percent covers. */
-const ringLength = 2 * Math.PI * 15;
-const ring = (percent: number) =>
-  `${(Math.min(Math.max(percent, 0), 100) / 100) * ringLength} ${ringLength}`;
 
 export default function ActivityCenter({
   activities,
@@ -148,7 +146,8 @@ export default function ActivityCenter({
   // Keyboard: the panel sits above the footer in the DOM, so opening it hands it the focus (the
   // next Tab lands on its own button), and closing it gives the focus back to the history button
   // when it was inside — not when the user clicked somewhere else.
-  const panelEl = useRef<HTMLDivElement>(null);
+  // The panel is Sigrid's Card, found by its id (it hands out no element).
+  const panelEl = { get current() { return document.getElementById('activity-panel'); } };
   const restoreFocus = useRef(false);
   const wasOpen = useRef(false);
   /** Closes the panel from the keyboard or from one of its own buttons: the focus goes back to the toggle. */
@@ -168,7 +167,7 @@ export default function ActivityCenter({
   useEffect(() => {
     if (open && !wasOpen.current) void tick().then(() => panelEl.current?.focus());
     if (!open && wasOpen.current && restoreFocus.current)
-      document.querySelector<HTMLElement>('.activity-toggle')?.focus();
+      document.querySelector<HTMLElement>('[data-activity="toggle"]')?.focus();
     if (!open) restoreFocus.current = false;
     wasOpen.current = open;
   }, [open]);
@@ -179,7 +178,7 @@ export default function ActivityCenter({
         activityCenter.open &&
         !(
           event.target instanceof Element &&
-          event.target.closest('.activity-panel, .activity-indicator, .activity-toggle')
+          event.target.closest('[data-activity]')
         )
       )
         closeActivityPanel();
@@ -199,175 +198,121 @@ export default function ActivityCenter({
 
   const zone = { locale: regionalLocale(), timeZone: regionalTimeZone() };
 
+  /** One live activity as a row: it opens its page, except a confirmation, which only counts down. */
+  const liveRow = (activity: Activity) => {
+    const quiet = isStale(activity, now);
+    const percent =
+      activity.percent !== null && activity.kind !== 'index' && activity.kind !== 'model' ? activity.percent : null;
+    return (
+      <ItemRow
+        key={activity.id}
+        data-activity-id={activity.id}
+        plain={activity.kind === 'confirming'}
+        onClick={activity.kind === 'confirming' ? undefined : () => openFor(activity)}
+        // A quiet activity is muted, with no word of its own (a word reads as an error).
+        leading={quiet ? <Text variant="muted"><Icon name={icons[activity.kind]} size={14} /></Text> : <Icon name={icons[activity.kind]} size={14} />}
+        title={labelOf(activity)}
+        description={accountOf(activity)}
+        meta={durationOf(activity)}
+        end={percent !== null ? <Text variant="muted"><Count value={percent} />%</Text> : undefined}
+      />
+    );
+  };
+
   return (
     <>
-      <Presence>
-        {open && (
-          <Item
-            key="activity-panel"
-            className="activity-panel"
-            id="activity-panel"
-            role="region"
-            aria-label={tr('Attività', 'Activity')}
-            tabIndex={-1}
-            ref={panelEl}
-            style={{ transformOrigin: 'bottom left' }}
-          >
-            <div className="activity-heading">{tr('Attività', 'Activity')}</div>
-            {visibleList && visibleList.length > 0 && (
-              <>
-                <div className="activity-section">{tr('In corso', 'In progress')}</div>
-                {visibleList.map((activity) =>
-                  activity.kind === 'confirming' ? (
-                    <div
-                      key={activity.id}
-                      className={cn('activity-row', isStale(activity, now) && 'quiet')}
-                      data-activity-id={activity.id}
-                    >
-                      <span className="activity-chip">
-                        <Icon name={icons[activity.kind]} size={13} />
-                      </span>
-                      <span className="activity-text">
-                        <strong className="activity-phase">{labelOf(activity)}</strong>
-                        <small className="activity-account">{accountOf(activity)}</small>
-                      </span>
-                      <span className="activity-meta">
-                        <span className="activity-duration">{durationOf(activity)}</span>
-                      </span>
-                    </div>
-                  ) : (
-                    <button
-                      key={activity.id}
-                      className={cn('activity-row', isStale(activity, now) && 'quiet')}
-                      data-activity-id={activity.id}
-                      onClick={() => openFor(activity)}
-                      title={tr('Apri la pagina collegata', 'Open the related page')}
-                    >
-                      <span className="activity-chip">
-                        <span
-                          className={cn(
-                            'activity-glyph',
-                            activity.percent === null && !isStale(activity, now) && 'spinning',
-                          )}
-                        >
-                          <Icon name={icons[activity.kind]} size={13} />
-                        </span>
-                      </span>
-                      <span className="activity-text">
-                        <strong className="activity-phase">{labelOf(activity)}</strong>
-                        <small className="activity-account">{accountOf(activity)}</small>
-                      </span>
-                      <span className="activity-meta">
-                        {activity.percent !== null &&
-                          activity.kind !== 'index' &&
-                          activity.kind !== 'model' && (
-                            <span className="activity-percent">
-                              <Count value={activity.percent} />%
-                            </span>
-                          )}
-                        <span className="activity-duration">{durationOf(activity)}</span>
-                      </span>
-                    </button>
-                  ),
+      {open && (
+        // Inside the sidebar, above its foot: never over the mail. Its own lists scroll, the panel grows no taller than
+        // about half the window.
+        <Card
+          as="section"
+          id="activity-panel"
+          aria-label={tr('Attività', 'Activity')}
+          tabIndex={-1}
+          data-activity="panel"
+          pad="sm"
+          gap="sm"
+          title={tr('Attività', 'Activity')}
+        >
+          <ScrollArea bounded aria-label={tr('Elenco delle attività', 'Activity list')}>
+            <Column gap="sm">
+              {visibleList && visibleList.length > 0 && (
+                <ItemGroup title={tr('In corso', 'In progress')} level={4}>
+                  <ItemList aria-label={tr('In corso', 'In progress')}>{visibleList.map(liveRow)}</ItemList>
+                </ItemGroup>
+              )}
+              <ItemGroup title={tr('Recenti', 'Recent')} level={4}>
+                {center.failed ? (
+                  <Text as="p" variant="muted">
+                    {tr('La cronologia non è disponibile in questo momento.', 'History is unavailable right now.')}
+                  </Text>
+                ) : !center.available ? (
+                  <Text as="p" variant="muted">
+                    {tr('La cronologia non è disponibile in questa modalità.', 'History is not available in this mode.')}
+                  </Text>
+                ) : center.recent.length === 0 ? (
+                  <Text as="p" variant="muted">
+                    {tr('Niente da segnalare', 'Nothing to report')}
+                  </Text>
+                ) : (
+                  // A row that arrives while the panel is open comes in; the rows it pushes out leave.
+                  <ItemList aria-label={tr('Recenti', 'Recent')}>
+                    {center.recent.map((entry) => {
+                      const subtitle = entrySubtitle(entry, words, accountName);
+                      const tone = entryTone(entry);
+                      const glyph = <Icon name={entryIcon(entry)} size={14} />;
+                      return (
+                        <ItemRow
+                          key={entry.seq}
+                          data-activity-seq={entry.seq}
+                          plain
+                          // A failure says it in red after its icon; an action taken back is struck through.
+                          leading={tone === 'error' ? <Text tone="danger">{glyph}</Text> : glyph}
+                          title={entryTitle(entry, words)}
+                          description={subtitle || undefined}
+                          meta={formatEntryTime(entry.at_ms, Date.now(), zone)}
+                          done={tone === 'undone'}
+                        />
+                      );
+                    })}
+                  </ItemList>
                 )}
-              </>
-            )}
-            <div className="activity-section">{tr('Recenti', 'Recent')}</div>
-            {center.failed ? (
-              <div className="activity-empty">
-                {tr(
-                  'La cronologia non è disponibile in questo momento.',
-                  'History is unavailable right now.',
-                )}
-              </div>
-            ) : !center.available ? (
-              <div className="activity-empty">
-                {tr(
-                  'La cronologia non è disponibile in questa modalità.',
-                  'History is not available in this mode.',
-                )}
-              </div>
-            ) : center.recent.length === 0 ? (
-              <div className="activity-empty">{tr('Niente da segnalare', 'Nothing to report')}</div>
-            ) : (
-              // A row that arrives while the panel is open slides in; the rows it pushes out leave.
-              <Presence>
-                {center.recent.map((entry) => {
-                  const subtitle = entrySubtitle(entry, words, accountName);
-                  return (
-                    <Item
-                      key={entry.seq}
-                      className={cn(
-                        'activity-recent',
-                        `tone-${entryTone(entry)}`,
-                        entry.outcome === 'undone' && 'undone',
-                      )}
-                      data-activity-seq={entry.seq}
-                    >
-                      <span className="activity-chip">
-                        <Icon name={entryIcon(entry)} size={13} />
-                      </span>
-                      <span className="activity-text">
-                        <strong>{entryTitle(entry, words)}</strong>
-                        {subtitle && <small>{subtitle}</small>}
-                      </span>
-                      <span className="activity-time">
-                        {formatEntryTime(entry.at_ms, Date.now(), zone)}
-                      </span>
-                    </Item>
-                  );
-                })}
-              </Presence>
-            )}
-            <button className="activity-all" onClick={showEverything}>
-              {tr('Vedi tutta l’attività', 'See all activity')}
-              <Icon name="arrow" size={13} />
-            </button>
-          </Item>
-        )}
-      </Presence>
+              </ItemGroup>
+            </Column>
+          </ScrollArea>
+          <Button variant="text" onClick={showEverything}>
+            {tr('Vedi tutta l’attività', 'See all activity')}
+            <Icon name="arrow" size={14} />
+          </Button>
+        </Card>
+      )}
       {visibleList && visibleList.length > 0 && primary && (
-        <div className="activity-indicator">
-          <button
-            className="activity-line"
-            aria-expanded={open}
-            aria-controls="activity-panel"
-            aria-label={tr('Attività in corso: apri l’elenco', 'App activity: open the list')}
-            onClick={toggleActivityPanel}
-          >
-            <span className="activity-chip">
-              <svg className="activity-ring" viewBox="0 0 36 36" aria-hidden="true">
-                <circle className="track" cx="18" cy="18" r="15" />
-                {primary.percent !== null && (
-                  <circle
-                    className="value"
-                    cx="18"
-                    cy="18"
-                    r="15"
-                    strokeDasharray={ring(primary.percent)}
-                  />
-                )}
-              </svg>
-              <span className={cn('activity-icon', primaryQuiet && 'quiet')} aria-hidden="true">
-                <Icon name={icons[primary.kind]} size={14} />
-              </span>
-            </span>
-            <span className="activity-card-text">
-              <span role="status">
-                {labelOf(primary)}
-                {primaryQuiet && (
-                  <span className="sr-only">
-                    , {tr('nessun aggiornamento da alcuni minuti', 'no update for several minutes')}
-                  </span>
-                )}
-              </span>
-              <small>{accountOf(primary)}</small>
-            </span>
-            {visibleList.length > 1 && (
-              <span className="activity-more">+{visibleList.length - 1}</span>
+        // The card: one line for the live work, its account under it, how far it is (or how many more) at its end.
+        <SidebarGroup>
+        <NavItem
+          data-activity="card"
+          aria-expanded={open}
+          aria-controls="activity-panel"
+          aria-label={tr('Attività in corso: apri l’elenco', 'App activity: open the list')}
+          onClick={toggleActivityPanel}
+          icon={primaryQuiet ? <Text variant="muted"><Icon name={icons[primary.kind]} size={14} /></Text> : <Icon name={icons[primary.kind]} size={14} />}
+          description={accountOf(primary)}
+          end={
+            visibleList.length > 1 ? (
+              <Count value={visibleList.length - 1} />
+            ) : primary.percent !== null ? (
+              <Text variant="muted"><Count value={primary.percent} />%</Text>
+            ) : undefined
+          }
+        >
+          <span role="status">
+            {labelOf(primary)}
+            {primaryQuiet && (
+              <Text srOnly>, {tr('nessun aggiornamento da alcuni minuti', 'no update for several minutes')}</Text>
             )}
-          </button>
-        </div>
+          </span>
+        </NavItem>
+        </SidebarGroup>
       )}
     </>
   );

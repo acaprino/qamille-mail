@@ -1,7 +1,7 @@
 export interface ComposerState {
   subject: string;
   recipient: string;
-  status: string;
+  status: 'unsaved' | 'saving' | 'saved' | 'failed';
   dirty: boolean;
   busy: boolean;
 }

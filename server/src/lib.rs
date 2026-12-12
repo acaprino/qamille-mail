@@ -91,14 +91,18 @@ struct AccountsUsage(Arc<Accounts>);
 
 impl compute::UsageSink for AccountsUsage {
     fn record(&self, user_id: &str, usage: compute::Usage) {
+        // Il gateway scrive i suoi token prima di liberare il posto. Qui
+        // restano soltanto i contatori che il resto del calcolo invia a parte.
+        if usage.requests == 0 && usage.audio_seconds == 0.0 && usage.embedded_tokens == 0 {
+            return;
+        }
         let accounts = Arc::clone(&self.0);
         let user_id = user_id.to_owned();
         let usage = accounts::ComputeUsage {
             requests: usage.requests,
             audio_seconds: usage.audio_seconds,
             embedded_tokens: usage.embedded_tokens,
-            llm_prompt_tokens: usage.llm_prompt_tokens,
-            llm_completion_tokens: usage.llm_completion_tokens,
+            ..accounts::ComputeUsage::default()
         };
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             runtime.spawn(async move {

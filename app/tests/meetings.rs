@@ -3,7 +3,7 @@ use qamille::{
         AppError, AppResult, ServiceContext,
         meeting_ports::*,
         meeting_reminders::{MeetingReminderService, ReminderCalendar},
-        meetings::{MeetingService, search_details},
+        meetings::{KEPT_BY_CHOICE, MeetingService, search_details},
         ports::*,
     },
     domain::{meeting::*, reminders::ReminderCandidate},
@@ -2365,6 +2365,53 @@ fn a_text_transcript_removes_the_audio_and_keeps_the_duration() {
         assert!(capture.chunks.is_empty());
     }
     assert_eq!(f.processor.calls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn settings_that_keep_the_audio_keep_it_after_a_good_transcript_until_it_is_deleted() {
+    let f = Fixture::new();
+    f.context.update(|s| { s.settings.meeting_keep_audio = true; Ok(()) }).unwrap();
+    let id = meeting_with_real_audio(&f, &[0, 1000]);
+    let folder = f.repo.folder(id);
+
+    f.service
+        .transcribe(id, TranscribeOptions::default())
+        .unwrap();
+    worker_done(&f, id);
+
+    let after = f.service.read(id).unwrap();
+    assert_eq!(after.jobs.last().unwrap().state, "completed");
+    assert!(!after.audio_removed && after.has_audio && after.has_text);
+    assert_eq!(after.audio_kept.as_deref(), Some(KEPT_BY_CHOICE));
+    assert!(!audio_files(&folder).is_empty(), "the wav files stay");
+    assert!(f.service.prepare_audio(id).is_ok(), "the recording can be listened to");
+
+    // Kept by choice, deleted by hand: then it is gone, and so is the player's audio.
+    let discarded = f.service.discard_audio(id).unwrap();
+    assert!(discarded.audio_removed && discarded.audio_kept.is_none());
+    assert_eq!(audio_files(&folder), Vec::<String>::new());
+    assert_eq!(f.service.prepare_audio(id).err().unwrap().code, "audio_unavailable");
+}
+
+#[test]
+fn playback_reads_a_late_range_with_the_native_mixer() {
+    let f = Fixture::new();
+    let id = meeting_with_real_audio(&f, &[0, 130_000]);
+    let service = MeetingService::new(
+        f.context.clone(),
+        f.repo.clone(),
+        Arc::new(qamille::infrastructure::meeting_audio::NativeAudioCapture::new().unwrap()),
+        f.processor.clone(),
+    );
+    let playback = service.prepare_audio(id).unwrap();
+    let header = playback.read_bytes(0, 12).unwrap();
+    assert_eq!(&header[..4], b"RIFF");
+    assert_eq!(&header[8..], b"WAVE");
+    assert_eq!(u32::from_le_bytes(header[4..8].try_into().unwrap()) as u64 + 8, playback.total_bytes());
+    let data_start = 44 + 130_000 * 32;
+    let data = playback.read_bytes(data_start, data_start + 512).unwrap();
+    assert_eq!(data.len(), 512);
+    assert!(data.iter().any(|byte| *byte != 0));
 }
 
 #[test]

@@ -32,6 +32,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { call, errorText } from '../lib/api';
 import { tr } from '../lib/i18n';
 import ContentSplit from '../ui/ContentSplit';
+import { Column } from '../ui/Layout';
 import { Toolbar, ToolbarButton } from '../ui/Toolbar';
 import {
   lastCapture,
@@ -66,7 +67,6 @@ import type { CalendarEvent, Settings } from '../lib/types';
 import MeetingList from './meetings/MeetingList';
 import MeetingPane, { type MeetingPaneHandle } from './meetings/MeetingPane';
 import RecordNow from './meetings/RecordNow';
-import './Meetings.css';
 
 export type MeetingsProps = {
   notify: (message: string, error?: boolean) => void;
@@ -101,6 +101,8 @@ export default function Meetings(props: MeetingsProps) {
   const s = useReactive(() => ({
     details: [] as MeetingDetail[],
     events: [] as CalendarEvent[],
+    calendarError: '',
+    calendarLoading: false,
     nextOffset: null as number | null,
     now: unixNow(),
     status: 'loading' as 'loading' | 'ready' | 'failed',
@@ -141,6 +143,7 @@ export default function Meetings(props: MeetingsProps) {
     /** How many meetings the pages read so far hold: a list read asks for as many. */
     depth: 0,
     loadTicket: 0,
+    calendarTicket: 0,
     /** A list read is on its way (the newest one). */
     loadRunning: false,
     searchTimer: undefined as ReturnType<typeof setTimeout> | undefined,
@@ -169,6 +172,20 @@ export default function Meetings(props: MeetingsProps) {
     if (items.some((item) => item.meeting.id === open.meeting.id)) return items;
     return [...items, meetingMetadata(open)];
   }
+  async function loadCalendar() {
+    const ticket = ++m.calendarTicket;
+    s.calendarLoading = true;
+    try {
+      const events = await call<CalendarEvent[]>('list_events');
+      if (ticket !== m.calendarTicket) return;
+      s.events = events;
+      s.calendarError = '';
+    } catch (error) {
+      if (ticket === m.calendarTicket) s.calendarError = errorText(error);
+    } finally {
+      if (ticket === m.calendarTicket) s.calendarLoading = false;
+    }
+  }
   /**
    * The meetings and the calendar, read again from the start but down to the depth already on
    * screen: pages added with "Mostra altre riunioni" stay, and so does the scroll. A meeting whose
@@ -181,8 +198,8 @@ export default function Meetings(props: MeetingsProps) {
     const began = m.dataStamp;
     const want = Math.max(PAGE, m.depth);
     try {
-      // The calendar is a bonus: without it the page still lists the recordings.
-      const calendarRead = call<CalendarEvent[]>('list_events').catch(() => [] as CalendarEvent[]);
+      // The list of recordings can finish while the calendar is slow or unavailable.
+      void loadCalendar();
       const items: MeetingDetail[] = [];
       // A meeting added between two requests moves the others down a place: one can come twice.
       const seen = new Set<number>();
@@ -203,7 +220,6 @@ export default function Meetings(props: MeetingsProps) {
           }
         next = page.items.length ? page.next_offset : null;
       }
-      const calendar = await calendarRead;
       if (ticket !== m.loadTicket) return;
       const shown = new Map(s.details.map((detail) => [detail.meeting.id, detail]));
       const fresher = (item: MeetingDetail) =>
@@ -211,7 +227,6 @@ export default function Meetings(props: MeetingsProps) {
       m.dataStamp++;
       s.details = withOpen(items.map(fresher));
       m.depth = items.length;
-      s.events = calendar;
       s.nextOffset = next;
       s.now = unixNow();
       s.status = 'ready';
@@ -429,7 +444,8 @@ export default function Meetings(props: MeetingsProps) {
     try {
       applyFull(await meetingCall<MeetingDetail>('meeting_transcribe_default', { id }));
       await tick();
-      document.querySelector<HTMLElement>(`.meetings-page [data-row-key="m:${id}"] .item-main`)?.focus();
+      // The row's own button is its first: the one that opens it.
+      document.querySelector<HTMLElement>(`[data-page="meetings"] [data-row-key="m:${id}"] button`)?.focus();
     } catch (error) {
       latest.current.notify(errorText(error), true);
       // The row may be out of date (the audio was deleted meanwhile): read the list once.
@@ -495,12 +511,13 @@ export default function Meetings(props: MeetingsProps) {
       clearTimeout(m.searchTimer);
       m.searchTicket++;
       m.loadTicket++;
+      m.calendarTicket++;
       m.dataStamp++;
     };
   }, [follower, m, s]);
 
   return (
-    <section className="meetings-page">
+    <Column as="section" fill data-page="meetings">
       <ContentSplit
         asideLabel={tr('Riunioni', 'Meetings')}
         width="md"
@@ -515,6 +532,9 @@ export default function Meetings(props: MeetingsProps) {
         live={s.live}
         now={s.now}
         status={s.status}
+        calendarError={s.calendarError}
+        calendarLoading={s.calendarLoading}
+        onCalendarRetry={() => void loadCalendar()}
         searchFailed={s.searchFailed}
         openedHit={s.openedHit}
         moreBusy={s.moreBusy}
@@ -536,9 +556,11 @@ export default function Meetings(props: MeetingsProps) {
         />}
       >
       {/* The data attributes say what the page holds for the detail (and what a search result asked of it). */}
-      <section
-        className="detail-pane"
+      <Column
+        as="section"
+        fill
         tabIndex={-1}
+        data-meeting="pane"
         aria-label={tr('Dettaglio riunione', 'Meeting detail')}
         data-key={s.selectedKey ?? ''}
         data-tab={s.target?.tab ?? ''}
@@ -567,8 +589,8 @@ export default function Meetings(props: MeetingsProps) {
           ondeleted={() => void deleted()}
           onsettings={(section) => latest.current.openSettings?.(section)}
         />
-      </section>
+      </Column>
       </ContentSplit>
-    </section>
+    </Column>
   );
 }

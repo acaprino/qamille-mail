@@ -18,6 +18,9 @@ use qamille_compute::frames::{self, Request, Response};
 
 use super::{ComputeError, DOCUMENT_UNREADABLE};
 
+#[cfg(any(target_os = "linux", windows))]
+const PARSER_MEMORY_BYTES: usize = 1024 * 1024 * 1024;
+
 /// The program of the parser process and its arguments.
 #[derive(Clone, Debug)]
 pub struct ParserCommand {
@@ -29,6 +32,12 @@ impl ParserCommand {
     /// This same executable with `--parser-worker`.
     /// The process watches this server's PID and ends with it, even inside a stuck reader.
     pub fn current_exe() -> std::io::Result<Self> {
+        #[cfg(target_os = "linux")]
+        match super::parser_sandbox::available() {
+            Ok(true) => {}
+            Ok(false) => tracing::warn!("Syscall confinement for the document reader is unavailable on this Linux host"),
+            Err(error) => tracing::error!(%error, "This Linux host prevents the document reader from installing its syscall filter"),
+        }
         Ok(ParserCommand {
             program: std::env::current_exe()?,
             args: vec!["--parser-worker".to_owned(), "--parent".to_owned(), std::process::id().to_string()],
@@ -38,15 +47,115 @@ impl ParserCommand {
 
 struct Process {
     /// Shared with [`ParserPool::shutdown`], which kills it without waiting for the slot.
-    child: Arc<Mutex<Child>>,
+    child: Arc<Mutex<ParserChild>>,
     input: ChildStdin,
     replies: mpsc::Receiver<std::io::Result<(Response, Vec<u8>)>>,
 }
 
-fn kill(child: &Mutex<Child>) {
-    let mut child = child.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let _ = child.kill();
-    let _ = child.wait();
+impl Process {
+    fn exchange(
+        &mut self,
+        request: &Request,
+        data: &[u8],
+        timeout: Duration,
+    ) -> Result<(Response, Vec<u8>), String> {
+        let Self { child, input, replies } = self;
+        let started = Instant::now();
+        let expired = || "Embedding worker stopped or exceeded its time budget".to_owned();
+        std::thread::scope(|scope| {
+            let (sent, written) = mpsc::sync_channel(1);
+            let writer = std::thread::Builder::new()
+                .name("parser-request".to_owned())
+                .spawn_scoped(scope, move || {
+                    let result = frames::write_message(input, request, data).and_then(|()| input.flush());
+                    let _ = sent.send(result);
+                })
+                .map_err(|error| error.to_string())?;
+            let result = (|| {
+                written.recv_timeout(timeout).map_err(|_| expired())?.map_err(|error| error.to_string())?;
+                let remaining = timeout.saturating_sub(started.elapsed());
+                replies.recv_timeout(remaining).map_err(|_| expired())?.map_err(|error| error.to_string())
+            })();
+            if result.is_err() {
+                // Close both ends of a stuck worker's pipes before joining the writer.
+                kill(child);
+            }
+            writer.join().map_err(|_| expired())?;
+            result
+        })
+    }
+}
+
+struct ParserChild {
+    child: Child,
+    #[cfg(windows)]
+    group: crate::process::ChildGroup,
+    stopped: bool,
+}
+
+impl ParserChild {
+    fn spawn(command: &mut Command) -> std::io::Result<Self> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+            #[cfg(target_os = "linux")]
+            // SAFETY: the post-fork closure only calls async-signal-safe getrlimit/setrlimit
+            // with a pointer to a local value. It preserves any stricter inherited limit.
+            unsafe {
+                command.pre_exec(|| {
+                    let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+                    if libc::getrlimit(libc::RLIMIT_AS, &mut limit) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    let bytes = (PARSER_MEMORY_BYTES as libc::rlim_t).min(limit.rlim_cur);
+                    let limit = libc::rlimit { rlim_cur: bytes, rlim_max: bytes };
+                    if libc::setrlimit(libc::RLIMIT_AS, &limit) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+        }
+        #[cfg(windows)]
+        let (child, group) = crate::process::ChildGroup::spawn_with_memory_limit(command, Some(PARSER_MEMORY_BYTES))?;
+        #[cfg(not(windows))]
+        let child = command.spawn()?;
+
+        Ok(Self {
+            child,
+            #[cfg(windows)]
+            group,
+            stopped: false,
+        })
+    }
+
+    fn stop(&mut self) {
+        if self.stopped {
+            return;
+        }
+        self.stopped = true;
+        #[cfg(windows)]
+        self.group.kill_all();
+        #[cfg(unix)]
+        // SAFETY: the child owns the process group and has not been reaped. The
+        // group ID cannot be reused until after its leader has been waited for.
+        unsafe {
+            libc::kill(-(self.child.id() as libc::pid_t), libc::SIGKILL);
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Drop for ParserChild {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn kill(child: &Mutex<ParserChild>) {
+    child.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).stop();
 }
 
 impl Drop for Process {
@@ -66,7 +175,7 @@ pub struct ParserPool {
     /// Budget of one file, as the embedding worker had.
     timeout: Duration,
     idle: Duration,
-    current: Mutex<Option<Arc<Mutex<Child>>>>,
+    current: Mutex<Option<Arc<Mutex<ParserChild>>>>,
     stopped: AtomicBool,
 }
 
@@ -92,18 +201,14 @@ impl ParserPool {
         }
         let mut command = Command::new(&self.command.program);
         command.args(&self.command.args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-        // Il lettore tratta file di altri: non eredita le chiavi della sincronizzazione.
-        command.env_remove("QAMILLE_SYNC_KEY").env_remove("QAMILLE_SYNC_KEY_OLD");
+        command.env_clear();
         #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            // CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS; the process inherits the job
-            // (and its per-process memory limit) the desktop app applied to the server.
-            command.creation_flags(0x0800_0000 | 0x0000_4000);
+        if let Some(root) = std::env::var_os("SystemRoot") {
+            command.env("SystemRoot", root);
         }
-        let mut child = command.spawn()?;
-        let input = child.stdin.take().ok_or_else(|| std::io::Error::other("Embedding input unavailable"))?;
-        let mut output = child.stdout.take().ok_or_else(|| std::io::Error::other("Embedding output unavailable"))?;
+        let mut child = ParserChild::spawn(&mut command)?;
+        let input = child.child.stdin.take().ok_or_else(|| std::io::Error::other("Embedding input unavailable"))?;
+        let mut output = child.child.stdout.take().ok_or_else(|| std::io::Error::other("Embedding output unavailable"))?;
         let (sender, replies) = mpsc::sync_channel(1);
         std::thread::Builder::new().name("parser-replies".to_owned()).spawn(move || loop {
             let reply = frames::read_frame(&mut output).and_then(|bytes| {
@@ -117,7 +222,11 @@ impl ParserPool {
             }
         })?;
         let child = Arc::new(Mutex::new(child));
-        *self.current.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Arc::clone(&child));
+        let mut current = self.current.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if self.stopped.load(Ordering::SeqCst) {
+            return Err(std::io::Error::other("the server is stopping"));
+        }
+        *current = Some(Arc::clone(&child));
         Ok(Process { child, input, replies })
     }
 
@@ -126,21 +235,14 @@ impl ParserPool {
     pub fn request(&self, kind: &str, name: &str, data: &[u8]) -> Result<(Response, Vec<u8>), ComputeError> {
         let request = Request { kind: kind.to_owned(), name: name.to_owned(), bytes: data.len() };
         let mut slot = self.slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let started = Instant::now();
         let mut result: Result<(Response, Vec<u8>), String> = Err(String::new());
         for _ in 0..2 {
             if slot.process.is_none() {
                 slot.process = Some(self.spawn().map_err(|error| ComputeError::Internal(format!("Cannot start the document reader: {error}")))?);
             }
-            let started = Instant::now();
             let process = slot.process.as_mut().expect("parser process");
-            result = (|| {
-                frames::write_message(&mut process.input, &request, data).map_err(|e| e.to_string())?;
-                process.input.flush().map_err(|e| e.to_string())?;
-                match process.replies.recv_timeout(self.timeout) {
-                    Ok(reply) => reply.map_err(|e| e.to_string()),
-                    Err(_) => Err("Embedding worker stopped or exceeded its time budget".to_owned()),
-                }
-            })();
+            result = process.exchange(&request, data, self.timeout.saturating_sub(started.elapsed()));
             slot.last_used = Some(Instant::now());
             if result.is_ok() {
                 break;
@@ -191,6 +293,6 @@ impl ParserPool {
     pub fn pid(&self) -> Option<u32> {
         let slot = self.slot.lock().ok()?;
         let child = slot.process.as_ref()?.child.lock().ok()?;
-        Some(child.id())
+        Some(child.child.id())
     }
 }

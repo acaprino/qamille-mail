@@ -55,7 +55,7 @@ try {
   // Typed `sync-progress` events feed the activity indicator; the failure is a separate alert
   // (ADR-0007 decision 7, INV-009). The old `.sync-feedback` overlay no longer exists.
   const alert = page.locator('[data-scope="toast"][data-part="root"]:has([data-slot="toast-error"])');
-  const indicator = page.locator('.activity-indicator');
+  const indicator = page.locator('[data-activity="card"]');
   await expect(alert).toContainText('Sync incomplete');
   await expect(alert).toContainText('Reconnect this mail account in Settings');
   await expect(page.locator('.sync-feedback')).toHaveCount(0);

@@ -3,11 +3,13 @@
 // without a transcript (and why), or ready: the Sintesi and Trascrizione tabs. It holds no data
 // of its own: the shell reads the meeting and hands it in; every change goes back up through
 // `onchange` with the meeting as the backend returns it, so the list stays in step.
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import Button from '../../ui/Button';
 import Icon from '../../ui/Icon';
+import { Column, Page } from '../../ui/Layout';
 import Note from '../../ui/Note';
-import Modal, { ModalFooter } from '../../ui/Modal';
+import ConfirmDialog from '../../ui/ConfirmDialog';
+import type { AudioPlayerHandle } from '../../ui/Transcript';
 import Tabs from '../../ui/Tabs';
 import { errorText } from '../../lib/api';
 import { tr } from '../../lib/i18n';
@@ -23,6 +25,7 @@ import {
 } from '../../lib/meetings';
 import { detailState, summaryPlainText, transcriptPlainText } from '../../lib/meetings-view';
 import type { CalendarEvent } from '../../lib/types';
+import MeetingAudio, { hasRecording } from './MeetingAudio';
 import MeetingHeader from './MeetingHeader';
 import MeetingLive from './MeetingLive';
 import MeetingNoTranscript from './MeetingNoTranscript';
@@ -30,7 +33,6 @@ import MeetingNotice from './MeetingNotice';
 import MeetingProgress from './MeetingProgress';
 import MeetingSummary from './MeetingSummary';
 import MeetingTranscript from './MeetingTranscript';
-import './MeetingDetailView.css';
 
 type Tab = 'summary' | 'transcript';
 
@@ -67,6 +69,11 @@ export default function MeetingDetailView({
   const current = detailState(detail, { readiness });
   const [busy, setBusyState] = useState(false);
   const [discarding, setDiscarding] = useState(false);
+  // The recording, when it is being listened to: where it is (the transcript follows it) and how to move it.
+  const [heard, setHeard] = useState<number | null>(null);
+  const player = useRef<AudioPlayerHandle>(null);
+  // Its audio deleted, the player is gone: nothing is heard any more.
+  const listening = hasRecording(detail) ? heard : null;
   // `busy` and the props are read after an await (and twice in one event): as they are now.
   const busyRef = useRef(false);
   const setBusy = (value: boolean) => {
@@ -154,7 +161,12 @@ export default function MeetingDetailView({
   };
   const ariaBusy = busy ? 'true' : undefined;
 
-  let body;
+  const audio = hasRecording(detail)
+    ? <MeetingAudio key={detail.meeting.id} detail={detail} player={player} ontime={setHeard} ondiscard={() => setDiscarding(true)} />
+    : null;
+  // Saved audio can be checked even when transcription is empty or failed.
+  let head: ReactNode = audio;
+  let body: ReactNode;
   if (current.kind === 'live') body = <MeetingLive detail={detail} live={live} notify={notify} onchange={onchange} />;
   else if (current.kind === 'processing') {
     const job = current.job;
@@ -189,34 +201,40 @@ export default function MeetingDetailView({
         onsettings={() => onsettings('Meetings')}
       />
     );
-  else
+  else {
+    head = (
+      <>
+        {(hasRecording(detail) || current.audio) && (
+          <Column gap="sm" data-meeting="audio">
+            {audio}
+            {current.audio && (
+              <Note
+                title={audioNote[current.audio]}
+                actions={current.audio !== 'removed' && (
+                  <Button variant="secondary" onClick={() => setDiscarding(true)}>
+                    {tr('Elimina audio', 'Delete audio')}
+                  </Button>
+                )}
+              />
+            )}
+          </Column>
+        )}
+        <Tabs
+          value={tab}
+          onChange={(value) => ontab(value === 'transcript' ? 'transcript' : 'summary')}
+          aria-label={tr('Contenuto della riunione', 'Meeting content')}
+          items={[
+            { value: 'summary', label: tr('Sintesi', 'Summary') },
+            { value: 'transcript', label: tr('Trascrizione', 'Transcript') },
+          ]}
+          ids={{ trigger: (value) => `meeting-tab-${value}`, content: (value) => `meeting-panel-${value}` }}
+        />
+      </>
+    );
     body = (
       <>
-        {current.audio && (
-          <Note
-            className="audio-note"
-            title={audioNote[current.audio]}
-            actions={current.audio !== 'removed' && (
-              <Button variant="secondary" onClick={() => setDiscarding(true)}>
-                {tr('Elimina audio', 'Delete audio')}
-              </Button>
-            )}
-          />
-        )}
-        <div className="detail-tabs">
-          <Tabs
-            value={tab}
-            onChange={(value) => ontab(value === 'transcript' ? 'transcript' : 'summary')}
-            aria-label={tr('Contenuto della riunione', 'Meeting content')}
-            items={[
-              { value: 'summary', label: tr('Sintesi', 'Summary') },
-              { value: 'transcript', label: tr('Trascrizione', 'Transcript') },
-            ]}
-            ids={{ trigger: (value) => `meeting-tab-${value}`, content: (value) => `meeting-panel-${value}` }}
-          />
-        </div>
-        <div className="detail-body" role="tabpanel" id={`meeting-panel-${tab}`} aria-labelledby={`meeting-tab-${tab}`}>
-          {tab === 'summary' ? (
+        <Column role="tabpanel" id="meeting-panel-summary" aria-labelledby="meeting-tab-summary" hidden={tab !== 'summary'} tabIndex={0}>
+          {tab === 'summary' && (
             <MeetingSummary
               detail={detail}
               view={current.summary}
@@ -228,56 +246,63 @@ export default function MeetingDetailView({
               ongenerate={() => void run('meeting_summarize_default')}
               onsettings={() => onsettings('Assistant')}
             />
-          ) : (
+          )}
+        </Column>
+        <Column role="tabpanel" id="meeting-panel-transcript" aria-labelledby="meeting-tab-transcript" hidden={tab !== 'transcript'} tabIndex={0}>
+          {tab === 'transcript' && (
             <MeetingTranscript
               detail={detail}
               highlight={highlight}
+              time={listening}
+              onseek={listening === null ? undefined : (seconds) => player.current?.seek(seconds, true)}
               oncopy={() => void copy(transcriptPlainText(detail))}
             />
           )}
-        </div>
+        </Column>
       </>
     );
+  }
 
   return (
     <>
-      <div className="detail-view" aria-busy={ariaBusy}>
-        <MeetingHeader
-          detail={detail}
-          event={event}
-          menu={current.kind !== 'live' && current.kind !== 'processing'}
-          toRecover={current.kind === 'recover'}
-          notify={notify}
-          onchange={onchange}
-          ondeleted={ondeleted}
-        />
+      {/* One screen: the head (the name, the audio, the tabs) stays, the body between gives way and scrolls. */}
+      <Page
+        fit
+        data-meeting="detail"
+        aria-busy={ariaBusy}
+        header={
+          <>
+            <MeetingHeader
+              detail={detail}
+              event={event}
+              menu={current.kind !== 'live' && current.kind !== 'processing'}
+              toRecover={current.kind === 'recover'}
+              notify={notify}
+              onchange={onchange}
+              ondeleted={ondeleted}
+            />
+            {head}
+          </>
+        }
+      >
         {body}
-      </div>
+      </Page>
 
-      {discarding && (
-        <Modal
-          size="sm"
-          className="meeting-discard-dialog"
-          aria-label={tr('Elimina audio', 'Delete audio')}
-          onClose={() => setDiscarding(false)}
-        >
-          <h2>{tr('Elimina audio', 'Delete audio')}</h2>
-          <p className="confirm-text">
-            {tr(
-              "L'audio di questa riunione verrà eliminato e non si potrà più trascrivere di nuovo.",
-              'The audio of this meeting will be deleted and it can no longer be transcribed again.',
-            )}
-          </p>
-          <ModalFooter>
-            <Button variant="secondary" onClick={() => setDiscarding(false)}>
-              {tr('Annulla', 'Cancel')}
-            </Button>
-            <Button variant="primary" aria-busy={ariaBusy} onClick={() => void discard()}>
-              {tr('Elimina audio', 'Delete audio')}
-            </Button>
-          </ModalFooter>
-        </Modal>
-      )}
+      <ConfirmDialog
+        open={discarding}
+        onOpenChange={(open) => {
+          if (!open) setDiscarding(false);
+        }}
+        title={tr('Eliminare l’audio di questa riunione?', 'Delete the audio of this meeting?')}
+        description={tr(
+          'L’audio verrà eliminato e la riunione non si potrà più trascrivere di nuovo. Non si può annullare.',
+          'The audio will be deleted and the meeting can no longer be transcribed again. This cannot be undone.',
+        )}
+        confirmLabel={tr('Elimina audio', 'Delete audio')}
+        cancelLabel={tr('Annulla', 'Cancel')}
+        busy={busy}
+        onConfirm={() => void discard()}
+      />
     </>
   );
 }

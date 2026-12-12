@@ -376,16 +376,16 @@ export function clockLabel(ms: number): string {
 /** The lines of the transcript. Without a transcript version, the plain text is one line with no time. */
 export function transcriptRows(
   detail: MeetingDetail,
-): { id: string; time: string; text: string }[] {
+): { id: string; time: string; start: number; text: string }[] {
   const active = detail.active_transcript
     ? detail.transcripts.find((t) => t.id === detail.active_transcript)
     : undefined;
   const rows = (active?.segments ?? [])
     .filter((segment) => segment.text.trim())
-    .map((segment) => ({ id: segment.id, time: clockLabel(segment.start_ms), text: segment.text }));
+    .map((segment) => ({ id: segment.id, time: clockLabel(segment.start_ms), start: segment.start_ms / 1000, text: segment.text }));
   if (rows.length) return rows;
   const plain = [detail.legacy_transcript, detail.meeting.transcript].find((text) => text?.trim());
-  return plain ? [{ id: 'plain', time: '', text: plain }] : [];
+  return plain ? [{ id: 'plain', time: '', start: 0, text: plain }] : [];
 }
 
 /** The transcript as text to copy: one `mm:ss text` line per row. */

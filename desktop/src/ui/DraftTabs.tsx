@@ -33,7 +33,7 @@ export type DraftTabsProps = {
   onReselect: (value: string) => void;
   onAdd: () => void;
   addLabel: string;
-  addShortcut: string;
+  addShortcut?: string;
 };
 
 export default function DraftTabs({ value, items, 'aria-label': ariaLabel, ids, flush, onPick, onReselect, onAdd, addLabel, addShortcut }: DraftTabsProps) {

@@ -45,15 +45,19 @@ impl Store {
     }
     pub fn load_or_default() -> Store {
         let data_dir = Self::data_dir();
-        if super::store_migration::sqlite_active(&data_dir) {
+        let active = match super::store_migration::sqlite_active(&data_dir) {
+            Ok(active) => active,
+            Err(error) => {
+                eprintln!("Cannot read the active mail store: {error}");
+                return Store::default();
+            }
+        };
+        if active {
             // The SQLite engine is active: `store.json` is the pre-migration
             // backup and must not be served as current data. Any failure
             // falls back to an empty store, exactly like the damaged-JSON
             // path below — never to the stale JSON copy.
-            let loaded = super::sqlite_store::SqliteStoreRepository::open(
-                super::store_migration::sqlite_path(&data_dir),
-            )
-            .and_then(|repository| {
+            let loaded = super::store_migration::active_repository(&data_dir).and_then(|repository| {
                 use crate::application::ports::StoreRepository;
                 repository.read()
             });
@@ -79,8 +83,8 @@ impl Store {
         store
     }
     pub(crate) fn load_secrets(&mut self) {
-        self.settings.ai_key = crate::secret::get(crate::secret::AI_KEY);
-        self.settings.google_client_secret = crate::secret::get(crate::oauth::CLIENT_SECRET_KEY);
+        (self.settings.ai_key, self.settings.google_client_secret) =
+            crate::secret::settings_credentials(self.settings.settings_credential_receipt.as_deref()).unwrap_or_default();
         for a in &mut self.accounts {
             if a.kind == AccountKind::Gmail {
                 a.password = crate::secret::get(&crate::secret::account_key(&a.email));
@@ -136,10 +140,8 @@ impl Store {
     pub(crate) fn with_persisted_store(operation: &mut dyn FnMut(&mut Store) -> crate::application::AppResult<()>) -> crate::application::AppResult<()> {
         use crate::application::ports::StoreRepository;
         let data_dir = Self::data_dir();
-        if super::store_migration::sqlite_active(&data_dir) {
-            let repository = super::sqlite_store::SqliteStoreRepository::open(
-                super::store_migration::sqlite_path(&data_dir),
-            )?;
+        if super::store_migration::sqlite_active(&data_dir)? {
+            let repository = super::store_migration::active_repository(&data_dir)?;
             return repository.transaction(operation);
         }
         super::repository::JsonStoreRepository::new(Self::path()).transaction(operation)

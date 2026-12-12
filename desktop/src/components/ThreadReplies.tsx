@@ -1,5 +1,8 @@
 import { useState } from 'react';
+import Button from '../ui/Button';
 import Icon from '../ui/Icon';
+import { ItemList, ItemRow } from '../ui/ItemList';
+import { Column, Text } from '../ui/Layout';
 import { notify } from '../ui/Toaster';
 import { errorText, fullDate, shortDate } from '../lib/api';
 import { conversationOf, repliesLeft, repliesOf, threadState } from '../lib/groups';
@@ -7,7 +10,6 @@ import { fixedBackendText, tr } from '../lib/i18n';
 import type { PersonIndex } from '../lib/people';
 import { useStore } from '../lib/store';
 import { answerTarget, visibleReplies } from '../lib/thread-tree';
-import { cn } from '../lib/utils';
 import type { ConversationReply, EmailSummary } from '../lib/types';
 
 export type ThreadRepliesProps = {
@@ -61,82 +63,69 @@ export default function ThreadReplies({ row, index, self, selectedId, tabId, ope
   }
 
   return (
-    <div
-      className="thread-replies"
-      role="group"
-      aria-label={tr('Risposte in questa conversazione', 'Replies in this conversation')}
-      data-conversation={key}
-    >
-      {rows.map((item) => {
-        const reply = item.reply;
-        const when = shortDate(reply.date);
-        const target = answerTarget(reply, all, row.from_addr, index, self, you);
-        return (
-          <div
-            key={reply.id}
-            className={cn(
-              'reply-row',
-              selectedId === reply.id && 'selected',
-              !reply.read && 'unread',
-              item.hasChildren && 'has-kids',
-            )}
-            style={{ '--time-ch': when.length } as React.CSSProperties}
-            data-reply-id={reply.id}
-          >
-            <button
-              className="reply-open"
-              tabIndex={tabId === reply.id ? 0 : -1}
-              aria-pressed={selectedId === reply.id}
-              title={fullDate(reply.date)}
+    <Column gap="xs" data-conversation={key}>
+      <ItemList currentMark="ink" aria-label={tr('Risposte in questa conversazione', 'Replies in this conversation')}>
+        {rows.map((item) => {
+          const reply = item.reply;
+          const target = answerTarget(reply, all, row.from_addr, index, self, you);
+          const tab = tabId === reply.id ? 0 : -1;
+          const foldLabel = foldTip(item);
+          return (
+            <ItemRow
+              key={reply.id}
+              data-reply-id={String(reply.id)}
+              data-current-reply={selectedId === reply.id ? '' : undefined}
+              data-unread-reply={!reply.read ? '' : undefined}
+              current={selectedId === reply.id}
+              unread={!reply.read}
+              title={
+                <span ref={(node) => {
+                  const opener = node?.closest<HTMLButtonElement>('button:is([data-slot=item-row-button], [data-slot=item-row])');
+                  if (opener) {
+                    opener.tabIndex = tab;
+                    opener.dataset.replyOpen = '';
+                  }
+                }} data-reply-sender="">
+                  <Text srOnly>{tr('Apri', 'Open')} </Text>
+                  {reply.from_name || reply.from_addr}
+                </span>
+              }
+              description={<>
+                {target && (
+                  <Text variant={target.you ? 'strong' : 'muted'} title={tip(target.names, target.rest)} data-reply-recipient="">
+                    {tr('a', 'to')} {target.name}{target.more > 0 && <> <span data-reply-extra-recipients="">+{target.more}</span></>}
+                  </Text>
+                )}
+                {target && reply.snippet ? ' · ' : ''}{fixedBackendText(reply.snippet)}
+              </>}
+              meta={<time title={fullDate(reply.date)}>{shortDate(reply.date)}</time>}
               onClick={() => open(reply.id)}
-            >
-              <span className="visually-hidden">
-                {tr('Apri', 'Open')}
-                {!reply.read && tr(', non letto', ', unread')}
-              </span>{' '}
-              <span className="reply-content">
-                <span className="reply-head">
-                  <strong>{reply.from_name || reply.from_addr}</strong>{' '}
-                  {target && (
-                    <span className={cn('reply-to', target.you && 'to-you')} title={tip(target.names, target.rest)}>
-                      <span className="to-label">{tr('a', 'to')}</span> <span className="to-first">{target.name}</span>
-                      {target.more > 0 && (
-                        <>
-                          {' '}
-                          <span className="to-more">+{target.more}</span>
-                        </>
-                      )}
-                    </span>
-                  )}{' '}
-                  <time>{when}</time>
-                </span>{' '}
-                <span className="reply-snippet">{fixedBackendText(reply.snippet)}</span>
-              </span>{' '}
-              {!reply.read && <span className="unread-dot" aria-hidden="true"></span>}
-            </button>{' '}
-            {item.hasChildren && (
-              <button
-                className={cn('reply-fold', item.unreadHidden && 'has-unread')}
-                tabIndex={tabId === reply.id ? 0 : -1}
-                aria-expanded={!item.folded}
-                aria-label={tr('Risposte a questo messaggio', 'Replies to this message')}
-                title={foldTip(item)}
-                onClick={() => toggleFold(reply.id)}
-              >
-                <Icon name="down" size={14} />
-                {item.folded && <span className="fold-count">{item.hidden}</span>}
-              </button>
-            )}
-          </div>
-        );
-      })}
+              actions={item.hasChildren ? (
+                <Button
+                  data-reply-fold=""
+                  variant={item.folded ? 'text' : 'icon'}
+                  tabIndex={tab}
+                  aria-expanded={!item.folded}
+                  aria-label={tr('Risposte a questo messaggio', 'Replies to this message')}
+                  aria-description={foldLabel}
+                  tip={foldLabel}
+                  onClick={() => toggleFold(reply.id)}
+                >
+                  <Icon name={item.folded ? 'chevron' : 'down'} size={14} />
+                  {item.folded && <Text variant="caption">{item.hidden}</Text>}
+                </Button>
+              ) : undefined}
+            />
+          );
+        })}
+      </ItemList>
       {left > 0 && (
-        <button className="reply-more" disabled={loading} onClick={() => void showMore()}>
+        <Button data-reply-more="" variant="text" loading={loading} onClick={() => void showMore()}>
           {left === 1
             ? tr('Mostra un’altra risposta', 'Show 1 more reply')
             : tr(`Mostra altre ${left} risposte`, `Show ${left} more replies`)}
-        </button>
+        </Button>
       )}
-    </div>
+    </Column>
   );
 }

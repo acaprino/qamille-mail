@@ -9,7 +9,6 @@ import type { MeetingDetail } from '../../lib/meetings';
 import { formatDateTime } from '../../lib/regional';
 import type { CalendarEvent } from '../../lib/types';
 import MeetingMenu from './MeetingMenu';
-import './MeetingHeader.css';
 
 export type MeetingHeaderProps = {
   detail: MeetingDetail;
@@ -65,32 +64,30 @@ export default function MeetingHeader({
   const guests = guestsOf(event);
 
   return (
-    <header className="detail-head">
-      <Column gap="xs">
-      <Cluster justify="between" align="start">
+    <Column gap="xs">
+      <Cluster justify="between" align="start" wrap={false}>
         <Heading level={2}>{title}</Heading>
         {menu && <MeetingMenu detail={detail} title={title} notify={notify} onchange={onchange} ondeleted={ondeleted} />}
       </Cluster>
-      <div className="detail-meta"><Cluster gap="md">
+      <Cluster gap="md" data-meeting="meta">
         <Cluster gap="xs" wrap={false}>
-          <Icon name="calendar" size={15} />
+          <Icon name="calendar" size={14} />
           <Text variant="note">{when}</Text>
         </Cluster>
         {length && (
           <Cluster gap="xs" wrap={false}>
-            <Icon name="clock" size={15} />
+            <Icon name="clock" size={14} />
             <Text variant="note">{length}</Text>
           </Cluster>
         )}
         {guests && (
           <Cluster gap="xs" wrap={false}>
-            <Icon name="contacts" size={15} />
+            <Icon name="contacts" size={14} />
             <Text variant="note">{guests}</Text>
           </Cluster>
         )}
         {toRecover && <Badge tone="warning">{tr('Da recuperare', 'To recover')}</Badge>}
-      </Cluster></div>
-      </Column>
-    </header>
+      </Cluster>
+    </Column>
   );
 }

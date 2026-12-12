@@ -33,10 +33,12 @@ export type SidebarSection = {
 export const viewSidebar = reactive({ sections: [] as SidebarSection[] });
 
 /** Publishes the view's rows; `null` (the view has none, or cannot show them now) publishes nothing. */
-export function useViewSidebar(sections: SidebarSection[] | null) {
+export function useViewSidebar(sections: SidebarSection[] | null, present = true) {
   // Every render: the rows carry the view's state (which one is chosen, a count), so they follow it.
   useEffect(() => {
-    viewSidebar.sections = sections ?? [];
+    if (present) viewSidebar.sections = sections ?? [];
   });
-  useEffect(() => () => void (viewSidebar.sections = []), []);
+  useEffect(() => {
+    if (present) return () => void (viewSidebar.sections = []);
+  }, [present]);
 }

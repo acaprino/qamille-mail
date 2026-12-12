@@ -2,11 +2,6 @@
 /* The window is its own page and does not load base.css: it takes the tokens, Sigrid's typeface and the font and
    control size that Sigrid's theme would give it. */
 @import url('../theme/tailwind.css');
-:root {
-  --font-sans: 'IBM Plex Sans', 'Inter', system-ui, sans-serif;
-  --control-md: var(--density-control-md);
-  --elevation-lg: 0 8px 16px color-mix(in srgb, var(--color-drop) 9%, transparent), 0 0 1px color-mix(in srgb, var(--color-drop) 9%, transparent);
-}
 * {
   box-sizing: border-box;
 }

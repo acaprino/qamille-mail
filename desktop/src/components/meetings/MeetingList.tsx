@@ -3,14 +3,13 @@
 // drawn) or, while there is something in the search field, the results in their place. It holds
 // no data of its own: the shell loads, selects and searches, this draws and reports.
 //
-// The rows of a group arrive and leave with Sigrid's motion (`Presence` and `Item` of ui/motion).
-import { Presence } from '../../ui/motion';
+// A group is Sigrid's ItemGroup over an ItemList: its rows arrive and leave with Sigrid's motion.
 import { Fragment, type ReactNode } from 'react';
 import Button from '../../ui/Button';
 import Icon from '../../ui/Icon';
 import Empty from '../../ui/Empty';
-import { ItemList, ItemRow } from '../../ui/ItemList';
-import { Column, Loading, Skeleton } from '../../ui/Layout';
+import { ItemGroup, ItemList, ItemRow } from '../../ui/ItemList';
+import { Cluster, Column, Dot, Loading, Skeleton, Text } from '../../ui/Layout';
 import Note from '../../ui/Note';
 import Panel from '../../ui/Panel';
 import SearchField from '../../ui/SearchField';
@@ -20,7 +19,6 @@ import type { CaptureSnapshot, MeetingHit } from '../../lib/meetings';
 import { fragmentAround, markedParts, type MarkedPart } from '../../lib/meetings-highlight';
 import { GROUP_ORDER, clockLabel, type MeetingGroup, type MeetingRow } from '../../lib/meetings-view';
 import MeetingRowItem from './MeetingRowItem';
-import './MeetingList.css';
 
 export type MeetingListProps = {
   groups: Record<MeetingGroup, MeetingRow[]>;
@@ -41,6 +39,9 @@ export type MeetingListProps = {
   now: number;
   status?: 'loading' | 'ready' | 'failed';
   onretry?: () => void;
+  calendarError?: string;
+  calendarLoading?: boolean;
+  onCalendarRetry?: () => void;
   searchFailed?: boolean;
   /** The result the detail was opened from, to mark it as the current one. */
   openedHit?: MeetingHit | null;
@@ -78,6 +79,9 @@ export default function MeetingList({
   now,
   status = 'ready',
   onretry = undefined,
+  calendarError,
+  calendarLoading,
+  onCalendarRetry,
   searchFailed = false,
   openedHit = null,
   moreBusy = false,
@@ -124,26 +128,27 @@ export default function MeetingList({
   let content: ReactNode;
   if (searching) {
     content = (
-      <div role="group" aria-label={tr('Risultati della ricerca', 'Search results')} aria-busy={stale ? 'true' : undefined}>
-        <h2 className="group-label results">
-          <span role="status">{resultsHeading()}</span>
-        </h2>
+      <Column gap="xs" role="group" aria-label={tr('Risultati della ricerca', 'Search results')} aria-busy={stale ? 'true' : undefined}>
+        {/* The heading of the results repeats what was typed, in its case: a line of the list, said when it changes. */}
+        <Text as="p" variant="note" role="status" data-meeting="results">
+          {resultsHeading()}
+        </Text>
         {hits && hits.length > 0 && (
           <ItemList aria-label={tr('Risultati della ricerca', 'Search results')}>
             {hits.map((hit) => (
               <ItemRow
                 key={`${hit.meeting_id}:${hit.kind}:${hit.segment_id ?? ''}:${hit.version ?? ''}`}
-                className="hit-item"
+                data-hit=""
                 current={openedHit === hit}
-                title={<span className="hit-title">{marked(titleParts(hit))}</span>}
-                description={hit.kind === 'title' ? undefined : <span className="hit-fragment">{marked(fragmentParts(hit))}</span>}
-                meta={<span className="hit-where">{where(hit)}</span>}
+                title={marked(titleParts(hit))}
+                description={hit.kind === 'title' ? undefined : marked(fragmentParts(hit))}
+                meta={where(hit)}
                 onClick={() => onopenhit(hit)}
               />
             ))}
           </ItemList>
         )}
-      </div>
+      </Column>
     );
   } else if (status === 'loading') {
     content = (
@@ -167,35 +172,44 @@ export default function MeetingList({
   } else {
     content = (
       <>
+        {calendarError && (
+          <Note
+            tone="warning"
+            title={tr('Impossibile aggiornare il calendario delle riunioni.', 'Could not refresh the meetings calendar.')}
+            actions={<Button variant="secondary" loading={calendarLoading} onClick={onCalendarRetry}>{tr('Riprova', 'Try again')}</Button>}
+          >
+            {calendarError}
+          </Note>
+        )}
         {GROUP_ORDER.map((name) =>
           groups[name].length ? (
-            <div key={name} role="group" data-group={name} aria-labelledby={`meetings-group-${name}`}>
-              <h2 className="group-label" id={`meetings-group-${name}`}>
-                {name === 'live' && <span className="group-dot" aria-hidden="true"></span>}
-                {labels[name]}
-              </h2>
-              <ul className="items">
-                <Presence>
-                  {groups[name].map((row) => (
-                    <MeetingRowItem
-                      key={row.key}
-                      row={row}
-                      selected={row.key === selectedKey}
-                      live={live}
-                      now={now}
-                      canJoin={desktop}
-                      joinBusy={joinBusy}
-                      blocker={blocker}
-                      transcribeBusy={transcribeBusy}
-                      onselect={onselect}
-                      onjoin={onjoin}
-                      onsettings={onsettings}
-                      ontranscribe={ontranscribe}
-                    />
-                  ))}
-                </Presence>
-              </ul>
-            </div>
+            <ItemGroup
+              key={name}
+              data-group={name}
+              title={labels[name]}
+              // What is being recorded now asks for attention: the theme's second colour, before the name.
+              icon={name === 'live' ? <Dot tone="spot" /> : undefined}
+            >
+              <ItemList aria-label={labels[name]}>
+                {groups[name].map((row) => (
+                  <MeetingRowItem
+                    key={row.key}
+                    row={row}
+                    selected={row.key === selectedKey}
+                    live={live}
+                    now={now}
+                    canJoin={desktop}
+                    joinBusy={joinBusy}
+                    blocker={blocker}
+                    transcribeBusy={transcribeBusy}
+                    onselect={onselect}
+                    onjoin={onjoin}
+                    onsettings={onsettings}
+                    ontranscribe={ontranscribe}
+                  />
+                ))}
+              </ItemList>
+            </ItemGroup>
           ) : null,
         )}
         {empty && (
@@ -208,21 +222,22 @@ export default function MeetingList({
           />
         )}
         {onmore && (
-          <div className="list-more">
+          <Cluster pad="sm">
             <Button variant="text" aria-disabled={moreBusy ? 'true' : undefined} onClick={onmore}>
               {moreBusy
                 ? tr('Carico altre riunioni…', 'Loading more meetings…')
                 : tr('Mostra altre riunioni', 'Show more meetings')}
             </Button>
-          </div>
+          </Cluster>
         )}
       </>
     );
   }
 
   return (
-    <section
-      className="meetings-column"
+    <Column
+      as="section"
+      fill
       aria-label={tr('Elenco riunioni', 'Meetings list')}
       data-list-ready={status === 'ready' ? '' : undefined}
     >
@@ -242,6 +257,6 @@ export default function MeetingList({
       >
         {content}
       </Panel>
-    </section>
+    </Column>
   );
 }

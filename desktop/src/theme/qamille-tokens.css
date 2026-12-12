@@ -9,8 +9,6 @@
   --thread-open: color-mix(in oklab, var(--color-selected) 35%, var(--color-paper));
   --shadow-sm: none;
   --recipients-max: 96px;
-  --panel-narrow: 420px;
-  --panel-wide: 760px;
   --modal-sm: 420px;
   --modal-md: 560px;
   --modal-lg: 960px;

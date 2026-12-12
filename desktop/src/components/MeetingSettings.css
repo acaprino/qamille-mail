@@ -1,6 +1,0 @@
-/* Settings > Meetings has no box of its own (it is part of the Settings page): its rules hang on
-   its own class names. */
-.meeting-error {
-  color: var(--color-destructive);
-  overflow-wrap: anywhere;
-}

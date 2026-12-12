@@ -73,7 +73,8 @@ try {
     // Disabling another device offers to revoke the access.
     await page.locator('.settings-nav').getByRole('button', { name: 'Compute', exact: true }).click();
     await page.getByRole('listitem').filter({ hasText: 'Portatile di casa' }).getByRole('button', { name: 'Disable' }).click();
-    const group = page.getByRole('group', { name: 'Disable the device' });
+    // Sigrid's question, named by its title, with the choice to revoke inside it.
+    const group = page.getByRole('dialog', { name: 'Disable "Portatile di casa"?' });
     await expect(group.getByRole('checkbox', { name: "Revoke the mailboxes' access" })).toBeChecked();
     await group.getByRole('button', { name: 'Disable', exact: true }).click();
     await expect(page.getByText('Portatile di casa')).toHaveCount(0);
@@ -86,7 +87,7 @@ try {
     const form = await connect(page);
     await signIn(page, form);
     await page.getByRole('listitem').filter({ hasText: 'Portatile di casa' }).getByRole('button', { name: 'Disable' }).click();
-    await page.getByRole('group', { name: 'Disable the device' }).getByRole('button', { name: 'Disable', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Disable "Portatile di casa"?' }).getByRole('button', { name: 'Disable', exact: true }).click();
     await expect(page.getByText('Portatile di casa')).toHaveCount(0);
     await expect(page.getByText(/revocation not done/)).toBeVisible();
     await expect(page.getByRole('link', { name: 'Permissions of your Google account' })).toBeVisible();

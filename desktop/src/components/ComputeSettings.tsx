@@ -5,8 +5,13 @@ import { llmModelName } from '../lib/assistant-server';
 import { useEffect, useRef, useState } from 'react';
 import Button from '../ui/Button';
 import Checkbox from '../ui/Checkbox';
-import Field from '../ui/Field';
+import ConfirmDialog from '../ui/ConfirmDialog';
+import { FieldGroup, FieldRow } from '../ui/Field';
+import Icon from '../ui/Icon';
+import { DescriptionList, ItemList, ItemRow } from '../ui/ItemList';
+import { Cluster, Column, Heading, Section, Separator, Text } from '../ui/Layout';
 import Modal, { ModalFooter } from '../ui/Modal';
+import Note from '../ui/Note';
 import Select from '../ui/Select';
 import { call, CommandError, errorText } from '../lib/api';
 import { backendText, tr } from '../lib/i18n';
@@ -18,7 +23,6 @@ import { deleteWarning } from '../lib/subscription-usage';
 import { SERVER_GUIDE_URL } from '../lib/types';
 import ServerConnect from './server-connect/ServerConnect';
 import SubscriptionPanel from './SubscriptionPanel';
-import './ComputeSettings.css';
 import { Input } from '../ui/Input';
 
 export type AppEdition = { kind: 'self-hosted' | 'professional'; server?: string; default_device_name: string };
@@ -88,11 +92,11 @@ export default function ComputeSettings() {
   const passwordless = account !== null && !account.has_password;
 
   async function load() {
+    setError('');
     try {
       const [e, s] = await Promise.all([call<AppEdition>('app_edition'), call<Status>('server_status')]);
       setEdition(e);
       setStatus(s);
-      setError('');
       // A part that cannot be read is said, never shown as empty, and the page keeps the rest. A server
       // older than a route (`not_available`) is not a failure: that part is simply not there.
       let failed = '';
@@ -125,372 +129,398 @@ export default function ComputeSettings() {
       setBusy(false);
     }
   }
-  if (!edition || !status) return <h2>{tr('Calcolo', 'Compute')}</h2>;
+  if (!edition || !status) return (
+    <Column gap="md" aria-busy={!error}>
+      <Heading level={2}>{tr('Calcolo', 'Compute')}</Heading>
+      {error ? (
+        <Note
+          tone="error"
+          title={error}
+          actions={
+            <Button variant="secondary" onClick={() => void load()}>
+              {tr('Riprova', 'Try again')}
+            </Button>
+          }
+        />
+      ) : <Text variant="muted" role="status">{tr('Carico lo stato del server…', 'Loading server status…')}</Text>}
+    </Column>
+  );
   const serverLabel = tr('Un server Qamille', 'A Qamille server');
+  const closeDelete = () => (setDeleting(false), setDeletePassword(''));
+  const deleteNotice = deleteWarning(account?.subscription);
 
   return (
     <>
-      <h2>{tr('Calcolo', 'Compute')}</h2>
-      <p className="muted">
-        {tr(
-          "Dove girano indicizzazione, ricerca per significato e trascrizione con il server. Senza server restano la posta e la ricerca per parole.",
-          'Where indexing, semantic search and transcription run, with the server. Without a server the mail and the search by words remain.',
-        )}{' '}
-        <a
-          href={SERVER_GUIDE_URL}
-          onClick={(e) => {
-            e.preventDefault();
-            call('open_link', { url: SERVER_GUIDE_URL }).catch((error) => setError(errorText(error)));
-          }}
-        >
-          {tr('Server sul tuo PC con Docker', 'Server on your PC with Docker')}
-        </a>
-      </p>
-      <Select
-        className="settings-select"
-        label={tr('Calcolo', 'Compute')}
-        value={status.compute_mode}
-        items={[
-          { value: 'off', label: tr('Nessun server', 'No server') },
-          { value: 'server', label: serverLabel },
-        ]}
-        disabled={busy}
-        onChange={(mode) =>
-          void run(async () => {
-            if (mode === 'server' && !status.connected) return setConnecting('connect');
-            await call('compute_set_mode', { mode });
-            await load();
-          })
-        }
-      />
-      {connecting && (
-        <ServerConnect
-          preset={professional ? edition.server : null}
-          consented={status.consented_urls}
-          defaultDeviceName={edition.default_device_name}
-          changeServer={connecting === 'change'}
-          reconnect={connecting === 'reconnect' ? status.url : null}
-          onDone={() => {
-            setConnecting(null);
-            void load();
-          }}
-          onCancel={() => setConnecting(null)}
-        />
-      )}
-      {!connecting && !status.connected && (
-        <div className="button-row">
-          <Button variant="secondary" onClick={() => setConnecting('connect')}>
-            {professional ? tr('Accedi a Qamille', 'Sign in to Qamille') : tr('Collegati a un server', 'Connect to a server')}
-          </Button>
-        </div>
-      )}
-      {!connecting && status.connected && (
-        <section className="compute-account" aria-label={tr('Account del server', 'Server account')}>
-          {!professional && (
-            <p>
-              {tr('Server', 'Server')}: <strong>{status.url}</strong>
-            </p>
-          )}
-          <p>
-            {tr('Utente', 'User')}: <strong>{status.username}</strong>
-            {account?.identities.includes('google') && <span className="muted"> · {tr('accesso con Google', 'signs in with Google')}</span>}
-          </p>
-          {account?.billing_enabled && !account.subscription?.entitled && status.compute_mode === 'server' && (
-            <div className="compute-alert" role="alert">
-              <p>
-                {tr(
-                  "L'abbonamento non è attivo: il calcolo sul server è in pausa.",
-                  'The subscription is not active: compute on the server is paused.',
-                )}
-              </p>
-              <div className="button-row">
-                <Button
-                  variant="secondary"
-                  disabled={busy}
-                  onClick={() =>
-                    void run(async () => {
-                      await call('compute_set_mode', { mode: 'off' });
-                      await load();
-                    })
-                  }
-                >
-                  {tr('Continua senza server', 'Continue without a server')}
-                </Button>
-              </div>
-            </div>
-          )}
-          {account && status.url && (
-            <SubscriptionPanel url={status.url} account={account} computeMode={status.compute_mode} onChanged={load} />
-          )}
-          {remote?.unlinked && (
-            <div className="compute-alert" role="alert">
-              <p>{backendText('This device is no longer connected to the server')}</p>
-              <div className="button-row">
-                <Button variant="primary" disabled={busy} onClick={() => setConnecting('reconnect')}>
-                  {tr('Accedi di nuovo', 'Sign in again')}
-                </Button>
-              </div>
-            </div>
-          )}
-          {remote?.model_mismatch && (
-            <div className="compute-alert" role="alert">
-              <p>
-                {tr(
-                  `Il server usa un modello diverso dall'indice (server: ${modelName(remote.model_mismatch.server.model)}, ${remote.model_mismatch.server.dimensions} dimensioni; indice: ${modelName(remote.model_mismatch.index.model)}, ${remote.model_mismatch.index.dimensions} dimensioni). Finché non reindicizzi, la ricerca trova solo le parole.`,
-                  `The server uses a different model from the index (server: ${modelName(remote.model_mismatch.server.model)}, ${remote.model_mismatch.server.dimensions} dimensions; index: ${modelName(remote.model_mismatch.index.model)}, ${remote.model_mismatch.index.dimensions} dimensions). Until you reindex, search finds words only.`,
-                )}
-              </p>
-              <div className="button-row">
-                <Button
-                  variant="secondary"
-                  disabled={busy}
-                  onClick={() =>
-                    void run(async () => {
-                      await call('search_reindex');
-                      notify(tr('Reindicizzazione avviata', 'Reindexing started'));
-                      await load();
-                    })
-                  }
-                >
-                  {tr('Reindicizza', 'Reindex')}
-                </Button>
-              </div>
-            </div>
-          )}
-          {remote && !remote.unlinked && (
-            <>
-              <h3>{tr('Modelli del server', 'Server models')}</h3>
-              {remote.reachable ? (
-                <ul className="server-models" aria-label={tr('Modelli del server', 'Server models')}>
-                  {remote.models.map((model) => (
-                    <li key={model.id}>
-                      <span>{modelName(model.id)}</span>
-                      <span className="muted">{modelState(model)}</span>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="muted">{tr('Il server non risponde: riprovo dal prossimo passo.', 'The server does not answer: trying again from the next step.')}</p>
-              )}
-              <p className="field-help">
-                {tr(
-                  "I modelli del server li installa il suo amministratore.",
-                  'Models on the server are installed by its administrator.',
-                )}
-              </p>
-            </>
-          )}
-          <h3>{tr('Dispositivi', 'Devices')}</h3>
-          <ul className="server-devices">
-            {devices.map((device) => (
-              <li key={device.id}>
-                <span>
-                  {device.name}
-                  {device.current && <em className="muted"> · {tr('questo dispositivo', 'this device')}</em>}
-                </span>
-                {!device.current && (
-                  <Button
-                    variant="secondary"
-                    disabled={busy}
-                    onClick={() => {
-                      // The mailboxes' access can be revoked only where the synchronization shares them.
-                      if (mailboxSync?.consented) {
-                        setRevokeMailboxes(revokeChoice(device).checked);
-                        setDisabling(device);
-                        return;
-                      }
-                      void run(async () => {
-                        await call('server_revoke_device', { deviceId: device.id });
-                        setDevices(await call<DeviceInfo[]>('server_devices'));
-                      });
-                    }}
-                  >
-                    {tr('Disattiva', 'Disable')}
-                  </Button>
-                )}
-              </li>
-            ))}
-          </ul>
-          {disabling && (
-            <div className="server-disable" role="group" aria-label={tr('Disattiva il dispositivo', 'Disable the device')}>
-              <p>
-                {tr(
-                  `Disattivare «${disabling.name}»? Da ora non riceve più nulla dal server.`,
-                  `Disable "${disabling.name}"? From now on it receives nothing from the server.`,
-                )}
-              </p>
-              {revokeChoice(disabling).shown && (
-                <Checkbox checked={revokeMailboxes} onChange={() => setRevokeMailboxes(!revokeMailboxes)}>
-                  {tr('Revoca gli accessi alle caselle', "Revoke the mailboxes' access")}
-                </Checkbox>
-              )}
-              <p className="muted">
-                {tr(
-                  'Le credenziali che aveva già restano su quel computer. Con la revoca Google invalida i token e dovrai ricollegare le caselle qui; le password per app le revochi presso il fornitore.',
-                  'The credentials it already had stay on that computer. Revoking makes Google invalidate the tokens and you connect the mailboxes again here; app passwords are revoked with their provider.',
-                )}
-              </p>
-              <div className="button-row">
-                <Button
-                  variant="primary"
-                  className="danger"
-                  disabled={busy}
-                  onClick={() =>
-                    void run(async () => {
-                      const device = disabling;
-                      // The device goes first: a failed revocation never undoes it.
-                      await call('server_revoke_device', { deviceId: device.id });
-                      setDisabling(null);
-                      setDevices(await call<DeviceInfo[]>('server_devices'));
-                      if (revokeMailboxes) setRevoked(await call<MailboxRevoke[]>('sync_revoke_all'));
-                    })
-                  }
-                >
-                  {tr('Disattiva', 'Disable')}
-                </Button>
-                <Button variant="text" onClick={() => setDisabling(null)}>
-                  {tr('Annulla', 'Cancel')}
-                </Button>
-              </div>
-            </div>
-          )}
-          <RevokeReport
-            results={revoked}
-            busy={busy}
-            onError={setError}
-            onRetry={() =>
-              void run(async () => {
-                const again = await Promise.all(
-                  revoked
-                    .filter((result) => result.outcome === 'failed')
-                    .map((result) => call<MailboxRevoke>('sync_revoke_mailbox', { accountId: result.account_id })),
-                );
-                setRevoked((old) => old.map((result) => again.find((a) => a.account_id === result.account_id) ?? result));
-              })
-            }
-          />
-          {!passwordless && (
-          <form
-            className="compute-password"
-            onSubmit={(e) => {
+      <Heading level={2}>{tr('Calcolo', 'Compute')}</Heading>
+      <Column gap="xl">
+        <Text as="p" variant="muted">
+          {tr(
+            "Dove girano indicizzazione, ricerca per significato e trascrizione con il server. Senza server restano la posta e la ricerca per parole.",
+            'Where indexing, semantic search and transcription run, with the server. Without a server the mail and the search by words remain.',
+          )}{' '}
+          <a
+            href={SERVER_GUIDE_URL}
+            onClick={(e) => {
               e.preventDefault();
-              void run(async () => {
-                await call('server_change_password', { currentPassword: current, newPassword: next, signOutOtherDevices: signOutOthers });
-                setCurrent('');
-                setNext('');
-                notify(tr('Password cambiata', 'Password changed'));
-                setDevices(await call<DeviceInfo[]>('server_devices').catch(() => devices));
-              });
+              call('open_link', { url: SERVER_GUIDE_URL }).catch((error) => setError(errorText(error)));
             }}
           >
-            <h3>{tr('Cambia password', 'Change password')}</h3>
-            <Field>
-              {tr('Password attuale', 'Current password')}
-              <Input type="password" value={current} autoComplete="current-password" onChange={(e) => setCurrent(e.currentTarget.value)} />
-            </Field>
-            <Field>
-              {tr('Nuova password', 'New password')}
-              <Input type="password" value={next} autoComplete="new-password" onChange={(e) => setNext(e.currentTarget.value)} />
-            </Field>
-            <Checkbox checked={signOutOthers} onChange={() => setSignOutOthers(!signOutOthers)}>
-              {tr('Scollega gli altri dispositivi', 'Sign out the other devices')}
-            </Checkbox>
-            <div className="button-row">
-              <Button variant="secondary" type="submit" disabled={busy || !current || next.length < 10}>
-                {tr('Cambia password', 'Change password')}
-              </Button>
-            </div>
-          </form>
-          )}
-          <div className="button-row">
-            {!professional && (
-              <Button variant="secondary" disabled={busy} onClick={() => setConnecting('change')}>
-                {tr('Cambia server', 'Change server')}
-              </Button>
-            )}
-            <Button
-              variant="secondary"
+            {tr('Server sul tuo PC con Docker', 'Server on your PC with Docker')}
+          </a>
+        </Text>
+        <FieldGroup variant="quiet" aria-label={tr('Calcolo', 'Compute')}>
+          <FieldRow label={tr('Calcolo', 'Compute')}>
+            <Select
+              aria-label={tr('Calcolo', 'Compute')}
+              value={status.compute_mode}
+              items={[
+                { value: 'off', label: tr('Nessun server', 'No server') },
+                { value: 'server', label: serverLabel },
+              ]}
               disabled={busy}
-              onClick={() =>
+              onChange={(mode) =>
                 void run(async () => {
-                  const outcome = await call<'signed_out' | 'signed_out_offline'>('server_sign_out');
-                  notify(
-                    outcome === 'signed_out_offline'
-                      ? tr(
-                          "Sei uscito, ma il server non ha risposto: il dispositivo resta nel suo elenco finché non lo disattivi da un altro dispositivo o dall'amministratore.",
-                          'Signed out, but the server did not answer: the device stays in its list until you disable it from another device or the administrator does.',
-                        )
-                      : tr('Sei uscito da questo dispositivo', 'Signed out of this device'),
-                  );
-                  // Professional needs an account: back to its sign-in screen.
-                  if (professional) return window.location.reload();
+                  if (mode === 'server' && !status.connected) return setConnecting('connect');
+                  await call('compute_set_mode', { mode });
                   await load();
                 })
               }
-            >
-              {tr('Esci da questo dispositivo', 'Sign out of this device')}
+            />
+          </FieldRow>
+        </FieldGroup>
+        {error && !deleting && <Note tone="error" title={error} />}
+        {connecting && (
+          <ServerConnect
+            preset={professional ? edition.server : null}
+            consented={status.consented_urls}
+            defaultDeviceName={edition.default_device_name}
+            changeServer={connecting === 'change'}
+            reconnect={connecting === 'reconnect' ? status.url : null}
+            onDone={() => {
+              setConnecting(null);
+              void load();
+            }}
+            onCancel={() => setConnecting(null)}
+          />
+        )}
+        {!connecting && !status.connected && (
+          <Cluster>
+            <Button variant="secondary" onClick={() => setConnecting('connect')}>
+              {professional ? tr('Accedi a Qamille', 'Sign in to Qamille') : tr('Collegati a un server', 'Connect to a server')}
             </Button>
-          </div>
-          <div className="compute-danger">
-            <Button variant="text" className="danger" disabled={busy} onClick={() => setDeleting(true)}>
-              {tr('Elimina account', 'Delete account')}
-            </Button>
-          </div>
-        </section>
-      )}
+          </Cluster>
+        )}
+        {!connecting && status.connected && (
+          <Section level={3} icon={<Icon name="account" size={16} />} title={tr('Account del server', 'Server account')} gap="lg">
+            {/* The address and the user are copied elsewhere: selectable (Sigrid's data-selectable). */}
+            <Column gap="xs" data-selectable="">
+              {!professional && (
+                <Text as="p">
+                  {tr('Server', 'Server')}: <Text variant="strong">{status.url}</Text>
+                </Text>
+              )}
+              <Text as="p">
+                {tr('Utente', 'User')}: <Text variant="strong">{status.username}</Text>
+                {account?.identities.includes('google') && <Text variant="muted"> · {tr('accesso con Google', 'signs in with Google')}</Text>}
+              </Text>
+            </Column>
+            {account?.billing_enabled && !account.subscription?.entitled && status.compute_mode === 'server' && (
+              <Note
+                tone="warning"
+                title={tr("L'abbonamento non è attivo: il calcolo sul server è in pausa.", 'The subscription is not active: compute on the server is paused.')}
+                actions={
+                  <Button
+                    variant="secondary"
+                    disabled={busy}
+                    onClick={() =>
+                      void run(async () => {
+                        await call('compute_set_mode', { mode: 'off' });
+                        await load();
+                      })
+                    }
+                  >
+                    {tr('Continua senza server', 'Continue without a server')}
+                  </Button>
+                }
+              />
+            )}
+            {account && status.url && (
+              <SubscriptionPanel url={status.url} account={account} computeMode={status.compute_mode} onChanged={load} />
+            )}
+            {remote?.unlinked && (
+              <Note
+                tone="error"
+                title={backendText('This device is no longer connected to the server')}
+                actions={
+                  // Outline: the page's one solid action is «Save changes» (Sigrid R3).
+                  <Button variant="secondary" disabled={busy} onClick={() => setConnecting('reconnect')}>
+                    {tr('Accedi di nuovo', 'Sign in again')}
+                  </Button>
+                }
+              />
+            )}
+            {remote?.model_mismatch && (
+              <Note
+                tone="warning"
+                title={tr("Il server usa un modello diverso dall'indice", 'The server uses a different model from the index')}
+                actions={
+                  <Button
+                    variant="secondary"
+                    disabled={busy}
+                    onClick={() =>
+                      void run(async () => {
+                        await call('search_reindex');
+                        notify(tr('Reindicizzazione avviata', 'Reindexing started'));
+                        await load();
+                      })
+                    }
+                  >
+                    {tr('Reindicizza', 'Reindex')}
+                  </Button>
+                }
+              >
+                {tr(
+                  `Server: ${modelName(remote.model_mismatch.server.model)}, ${remote.model_mismatch.server.dimensions} dimensioni; indice: ${modelName(remote.model_mismatch.index.model)}, ${remote.model_mismatch.index.dimensions} dimensioni. Finché non reindicizzi, la ricerca trova solo le parole.`,
+                  `Server: ${modelName(remote.model_mismatch.server.model)}, ${remote.model_mismatch.server.dimensions} dimensions; index: ${modelName(remote.model_mismatch.index.model)}, ${remote.model_mismatch.index.dimensions} dimensions. Until you reindex, search finds words only.`,
+                )}
+              </Note>
+            )}
+            {remote && !remote.unlinked && (
+              <Section level={4} icon={<Icon name="spark" size={16} />} title={tr('Modelli del server', 'Server models')}>
+                {remote.reachable ? (
+                  <DescriptionList
+                    aria-label={tr('Modelli del server', 'Server models')}
+                    items={remote.models.map((model) => ({ name: modelName(model.id), value: modelState(model) }))}
+                  />
+                ) : (
+                  <Text as="p" variant="muted">
+                    {tr('Il server non risponde: riprovo dal prossimo passo.', 'The server does not answer: trying again from the next step.')}
+                  </Text>
+                )}
+                <Text as="p" variant="muted">
+                  {tr('I modelli del server li installa il suo amministratore.', 'Models on the server are installed by its administrator.')}
+                </Text>
+              </Section>
+            )}
+            <Section level={4} icon={<Icon name="device" size={16} />} title={tr('Dispositivi', 'Devices')}>
+              <ItemList aria-label={tr('Dispositivi', 'Devices')}>
+                {devices.map((device) => (
+                  <ItemRow
+                    key={device.id}
+                    plain
+                    title={device.name}
+                    description={device.current ? tr('questo dispositivo', 'this device') : undefined}
+                    actions={
+                      !device.current && (
+                        <Button
+                          variant="secondary"
+                          disabled={busy}
+                          onClick={() => {
+                            // The mailboxes' access can be revoked only where the synchronization shares them.
+                            if (mailboxSync?.consented) {
+                              setRevokeMailboxes(revokeChoice(device).checked);
+                              setDisabling(device);
+                              return;
+                            }
+                            void run(async () => {
+                              await call('server_revoke_device', { deviceId: device.id });
+                              setDevices(await call<DeviceInfo[]>('server_devices'));
+                            });
+                          }}
+                        >
+                          {tr('Disattiva', 'Disable')}
+                        </Button>
+                      )
+                    }
+                  />
+                ))}
+              </ItemList>
+              <RevokeReport
+                results={revoked}
+                busy={busy}
+                onError={setError}
+                onRetry={() =>
+                  void run(async () => {
+                    const again = await Promise.all(
+                      revoked
+                        .filter((result) => result.outcome === 'failed')
+                        .map((result) => call<MailboxRevoke>('sync_revoke_mailbox', { accountId: result.account_id })),
+                    );
+                    setRevoked((old) => old.map((result) => again.find((a) => a.account_id === result.account_id) ?? result));
+                  })
+                }
+              />
+            </Section>
+            {!passwordless && (
+              <Section level={4} icon={<Icon name="key" size={16} />} title={tr('Cambia password', 'Change password')}>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void run(async () => {
+                      await call('server_change_password', { currentPassword: current, newPassword: next, signOutOtherDevices: signOutOthers });
+                      setCurrent('');
+                      setNext('');
+                      notify(tr('Password cambiata', 'Password changed'));
+                      setDevices(await call<DeviceInfo[]>('server_devices').catch(() => devices));
+                    });
+                  }}
+                >
+                  <Column gap="md">
+                    <FieldGroup variant="quiet" aria-label={tr('Cambia password', 'Change password')}>
+                      <FieldRow label={tr('Password attuale', 'Current password')} layout="stack">
+                        <Input type="password" value={current} autoComplete="current-password" onChange={(e) => setCurrent(e.currentTarget.value)} />
+                      </FieldRow>
+                      <FieldRow
+                        label={tr('Nuova password', 'New password')}
+                        layout="stack"
+                        help={tr('Almeno 10 caratteri.', 'At least 10 characters.')}
+                      >
+                        <Input type="password" value={next} autoComplete="new-password" onChange={(e) => setNext(e.currentTarget.value)} />
+                      </FieldRow>
+                    </FieldGroup>
+                    <Checkbox checked={signOutOthers} onChange={() => setSignOutOthers(!signOutOthers)}>
+                      {tr('Scollega gli altri dispositivi', 'Sign out the other devices')}
+                    </Checkbox>
+                    <Cluster>
+                      <Button variant="secondary" type="submit" disabled={busy || !current || next.length < 10}>
+                        {tr('Cambia password', 'Change password')}
+                      </Button>
+                    </Cluster>
+                  </Column>
+                </form>
+              </Section>
+            )}
+            <Cluster>
+              {!professional && (
+                <Button variant="secondary" disabled={busy} onClick={() => setConnecting('change')}>
+                  {tr('Cambia server', 'Change server')}
+                </Button>
+              )}
+              <Button
+                variant="secondary"
+                disabled={busy}
+                onClick={() =>
+                  void run(async () => {
+                    const outcome = await call<'signed_out' | 'signed_out_offline'>('server_sign_out');
+                    notify(
+                      outcome === 'signed_out_offline'
+                        ? tr(
+                            "Sei uscito, ma il server non ha risposto: il dispositivo resta nel suo elenco finché non lo disattivi da un altro dispositivo o dall'amministratore.",
+                            'Signed out, but the server did not answer: the device stays in its list until you disable it from another device or the administrator does.',
+                          )
+                        : tr('Sei uscito da questo dispositivo', 'Signed out of this device'),
+                    );
+                    // Professional needs an account: back to its sign-in screen.
+                    if (professional) return window.location.reload();
+                    await load();
+                  })
+                }
+              >
+                {tr('Esci da questo dispositivo', 'Sign out of this device')}
+              </Button>
+            </Cluster>
+            <Separator />
+            <Cluster>
+              <Button variant="text" className="danger" disabled={busy} onClick={() => setDeleting(true)}>
+                {tr('Elimina account', 'Delete account')}
+              </Button>
+            </Cluster>
+          </Section>
+        )}
+      </Column>
+
+      {/* Disabling another device cannot be taken back: Sigrid's question, with the choice to revoke the mailboxes. */}
+      <ConfirmDialog
+        open={disabling !== null}
+        onOpenChange={(open) => {
+          if (!open && !busy) setDisabling(null);
+        }}
+        title={
+          disabling
+            ? tr(`Disattivare «${disabling.name}»?`, `Disable "${disabling.name}"?`)
+            : ''
+        }
+        description={tr(
+          'Da ora non riceve più nulla dal server. Le credenziali che aveva già restano su quel computer. Con la revoca Google invalida i token e dovrai ricollegare le caselle qui; le password per app le revochi presso il fornitore.',
+          'From now on it receives nothing from the server. The credentials it already had stay on that computer. Revoking makes Google invalidate the tokens and you connect the mailboxes again here; app passwords are revoked with their provider.',
+        )}
+        confirmLabel={tr('Disattiva', 'Disable')}
+        cancelLabel={tr('Annulla', 'Cancel')}
+        busy={busy}
+        onConfirm={() =>
+          void run(async () => {
+            const device = disabling;
+            if (!device) return;
+            // The device goes first: a failed revocation never undoes it.
+            await call('server_revoke_device', { deviceId: device.id });
+            setDisabling(null);
+            setDevices(await call<DeviceInfo[]>('server_devices'));
+            if (revokeMailboxes) setRevoked(await call<MailboxRevoke[]>('sync_revoke_all'));
+          })
+        }
+      >
+        {disabling && revokeChoice(disabling).shown && (
+          <Checkbox checked={revokeMailboxes} onChange={() => setRevokeMailboxes(!revokeMailboxes)}>
+            {tr('Revoca gli accessi alle caselle', "Revoke the mailboxes' access")}
+          </Checkbox>
+        )}
+      </ConfirmDialog>
+
       {deleting && (
         <Modal
           size="sm"
           aria-labelledby="delete-account-title"
-          onClose={() => (setDeleting(false), setDeletePassword(''))}
+          onClose={closeDelete}
           initialFocus={passwordless ? () => keepAccount.current : undefined}
         >
-          <h2 id="delete-account-title">{tr("Eliminare l'account?", 'Delete the account?')}</h2>
-          <p>
-            {tr(
-              "Utente, dispositivi e chiavi vengono cancellati dal server. La posta e l'indice su questo computer restano.",
-              'User, devices and keys are deleted from the server. Mail and the index on this computer stay.',
-            )}
-          </p>
-          {(() => {
-            // A subscription that pays is ended by the server at the processor: say it before the button.
-            const warning = deleteWarning(account?.subscription);
-            return (
-              warning && (
-                <div className="compute-alert" data-delete-warning>
-                  <p>{tr(warning.it, warning.en)}</p>
-                  {account?.subscription?.manageable && (
-                    <div className="button-row">
-                      <Button variant="secondary" disabled={busy} onClick={() => void run(async () => void (await call('server_open_billing_portal')))}>
-                        {tr('Gestisci abbonamento', 'Manage subscription')}
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              )
-            );
-          })()}
-          {passwordless ? (
-            <p className="field-help">
+          <Column gap="md">
+            <Heading level={2} id="delete-account-title">
+              {tr("Eliminare l'account?", 'Delete the account?')}
+            </Heading>
+            <Text as="p" variant="soft">
               {tr(
-                "L'account non ha una password: per confermare accedi di nuovo con Google nel browser.",
-                'The account has no password: to confirm, sign in with Google again in the browser.',
+                "Utente, dispositivi e chiavi vengono cancellati dal server. La posta e l'indice su questo computer restano.",
+                'User, devices and keys are deleted from the server. Mail and the index on this computer stay.',
               )}
-            </p>
-          ) : (
-            <Field>
-              {tr('Password', 'Password')}
-              <Input type="password" value={deletePassword} autoComplete="current-password" onChange={(e) => setDeletePassword(e.currentTarget.value)} />
-            </Field>
-          )}
-          {/* The error belongs here while the dialog is open: outside, it is under the inert veil. */}
-          {error && (
-            <p role="alert" className="index-notice">
-              {error}
-            </p>
-          )}
+            </Text>
+            {/* A subscription that pays is ended by the server at the processor: say it before the button. */}
+            {deleteNotice && (
+              <Note
+                tone="warning"
+                announce={false}
+                data-delete-warning
+                title={tr(deleteNotice.it, deleteNotice.en)}
+                actions={
+                  account?.subscription?.manageable && (
+                    <Button variant="secondary" disabled={busy} onClick={() => void run(async () => void (await call('server_open_billing_portal')))}>
+                      {tr('Gestisci abbonamento', 'Manage subscription')}
+                    </Button>
+                  )
+                }
+              />
+            )}
+            {passwordless ? (
+              <Text as="p" variant="muted">
+                {tr(
+                  "L'account non ha una password: per confermare accedi di nuovo con Google nel browser.",
+                  'The account has no password: to confirm, sign in with Google again in the browser.',
+                )}
+              </Text>
+            ) : (
+              <FieldGroup variant="quiet" aria-label={tr('Conferma', 'Confirmation')}>
+                <FieldRow label={tr('Password', 'Password')} layout="stack">
+                  <Input type="password" value={deletePassword} autoComplete="current-password" onChange={(e) => setDeletePassword(e.currentTarget.value)} />
+                </FieldRow>
+              </FieldGroup>
+            )}
+            {/* The error belongs here while the dialog is open: outside, it is under the inert veil. */}
+            {error && <Note tone="error" title={error} />}
+          </Column>
           <ModalFooter>
-            {passwordless && (
+            <Button ref={keepAccount} variant="secondary" onClick={closeDelete}>
+              {tr('Annulla', 'Cancel')}
+            </Button>
+            {passwordless ? (
               <Button
                 variant="primary"
                 className="danger"
@@ -507,36 +537,27 @@ export default function ComputeSettings() {
               >
                 {tr('Conferma con Google ed elimina', 'Confirm with Google and delete')}
               </Button>
+            ) : (
+              <Button
+                variant="primary"
+                className="danger"
+                disabled={busy || !deletePassword}
+                onClick={() =>
+                  void run(async () => {
+                    await call('server_delete_account', { password: deletePassword });
+                    setDeleting(false);
+                    setDeletePassword('');
+                    notify(tr('Account eliminato', 'Account deleted'));
+                    if (professional) return window.location.reload();
+                    await load();
+                  })
+                }
+              >
+                {tr('Elimina account', 'Delete account')}
+              </Button>
             )}
-            {!passwordless && (
-            <Button
-              variant="primary"
-              className="danger"
-              disabled={busy || !deletePassword}
-              onClick={() =>
-                void run(async () => {
-                  await call('server_delete_account', { password: deletePassword });
-                  setDeleting(false);
-                  setDeletePassword('');
-                  notify(tr('Account eliminato', 'Account deleted'));
-                  if (professional) return window.location.reload();
-                  await load();
-                })
-              }
-            >
-              {tr('Elimina account', 'Delete account')}
-            </Button>
-            )}
-            <Button ref={keepAccount} variant="secondary" onClick={() => (setDeleting(false), setDeletePassword(''))}>
-              {tr('Annulla', 'Cancel')}
-            </Button>
           </ModalFooter>
         </Modal>
-      )}
-      {error && !deleting && (
-        <p role="alert" className="index-notice">
-          {error}
-        </p>
       )}
     </>
   );

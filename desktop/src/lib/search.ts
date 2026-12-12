@@ -172,6 +172,31 @@ export function withPeople(query: string, operator: string, values: string[]): s
   return `${joined(queryParts(rest)) ? `(${rest})` : rest} ${group}`.trim();
 }
 
+/** Apply the advanced form's date choice. A custom bound in the query lives there until explicitly replaced. */
+export function withSearchDates(
+  query: string,
+  { when, day, end, radius }: { when: string; day: string; end: string; radius: string },
+  today: string,
+): string {
+  if (when === 'query') return query;
+  for (const operator of ['on', 'between', 'around', 'after', 'before']) {
+    query = withSearchFilter(query, operator, '');
+  }
+  switch (when) {
+    case 'today': return withSearchFilter(query, 'on', today);
+    case 'yesterday': return withSearchFilter(query, 'on', offsetISO(today, -1));
+    case 'week': return withSearchFilter(query, 'between', `${offsetISO(today, -6)}..${today}`);
+    case 'month': {
+      const last = offsetISO(`${today.slice(0, 7)}-01`, -1);
+      return withSearchFilter(query, 'between', `${last.slice(0, 7)}-01..${last}`);
+    }
+    case 'on': return withSearchFilter(query, 'on', day);
+    case 'between': return withSearchFilter(query, 'between', `${day}..${end}`);
+    case 'around': return withSearchFilter(query, 'around', `${day}/${radius}d`);
+    default: return query;
+  }
+}
+
 export function removeSearchChip(query: string, index: number): string {
   if (hasBooleanGroup(query)) return '';
   return queryParts(query)

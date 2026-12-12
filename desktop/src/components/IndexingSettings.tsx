@@ -1,6 +1,10 @@
 import { listen } from '@tauri-apps/api/event';
 import { useEffect, useRef } from 'react';
 import Button from '../ui/Button';
+import { FieldGroup, FieldRow } from '../ui/Field';
+import Icon from '../ui/Icon';
+import { Cluster, Column, Heading, Section, Text } from '../ui/Layout';
+import Note from '../ui/Note';
 import Progress from '../ui/Progress';
 import Switch from '../ui/Switch';
 import { call, desktop, errorText } from '../lib/api';
@@ -8,7 +12,6 @@ import { parseAppEvent } from '../lib/events';
 import { shortDate } from '../lib/regional';
 import { backendText, tr } from '../lib/i18n';
 import { useReactive } from '../lib/store';
-import './IndexingSettings.css';
 
 type Status = {
   account_id: number;
@@ -221,137 +224,125 @@ export default function IndexingSettings() {
 
   return (
     <>
-      <h2>{tr('Indice completo della posta', 'Full mail index')}</h2>
-      <p className="muted">
-        {tr(
-          "Prima scansione di tutte le cartelle accessibili, poi nuove email aggiunte automaticamente in background. Puoi chiudere l'app: l'avanzamento viene salvato.",
-          'Scans all accessible folders, then adds new mail automatically in the background. Progress is saved when you close the app.',
-        )}
-      </p>
-      <p className="field-help">
-        {tr(
-          'Include oggetto, metadati, testo, documenti leggibili e immagini con EmbeddingGemma 2. Originali e allegati restano online, salvo la tua scelta di conservarli offline.',
-          'Includes subjects, metadata, text, readable documents and images with EmbeddingGemma 2. Originals and attachments stay online unless you choose to keep them offline.',
-        )}
-      </p>
-      {state.rows.some((row) => row.progress.state !== 'needs_server') && (
-        <p className="field-help" role="status">
-          {model.installed
-            ? tr('Il server ha il modello di ricerca', 'The server has the search model')
-            : tr(
-                'Il server non ha il modello di ricerca: lo installa chi lo amministra',
-                'The server does not have the search model: its administrator installs it',
-              )}
-        </p>
-      )}
-      {state.rows.map((row) => (
-        <section
-          key={row.account_id}
-          className="index-account"
-          aria-label={`${tr('Indice', 'Index')} ${row.account}`}
-        >
-          <strong>{row.account}</strong>
-          {row.history && (
-            <>
-              <p className="field-help" data-testid="history-coverage">
-                {tr('In elenco', 'Listed')}: {row.listed ?? 0}
-                {row.history.total ? ` ${tr('di', 'of')} ${row.history.total}` : ''} ·{' '}
-                {tr('Indicizzati per contenuto', 'Indexed by content')}: {row.indexed_present}
-              </p>
-              <p className="field-help">{historyState(row.history)}</p>
-              <Switch
-                checked={!!row.include_spam_trash}
-                disabled={state.busy}
-                onChange={(enabled) => void includeSpamTrash(row.account_id, enabled)}
-              >
-                {tr('Includi Spam e Cestino', 'Include Spam and Trash')}
-              </Switch>
-            </>
-          )}
-          <p role="status">{labels[row.progress.state] ?? row.progress.state}</p>
-          {row.percent !== null && row.percent !== undefined ? (
-            <>
-              <div className="index-progress">
-                <strong>{row.percent}%</strong>
-                <span>
-                  {row.indexed_present} / {row.total} {tr('email complete', 'complete messages')}
-                </span>
-              </div>
-              <Progress
-                value={row.percent}
-                aria-label={tr('Percentuale di indicizzazione', 'Indexing percentage')}
-              />
-            </>
+      <Heading level={2}>{tr('Indice completo della posta', 'Full mail index')}</Heading>
+      <Column gap="xl">
+        <Column gap="xs">
+          <Text as="p" variant="muted">
+            {tr(
+              "Prima scansione di tutte le cartelle accessibili, poi nuove email aggiunte automaticamente in background. Puoi chiudere l'app: l'avanzamento viene salvato.",
+              'Scans all accessible folders, then adds new mail automatically in the background. Progress is saved when you close the app.',
+            )}
+          </Text>
+          <Text as="p" variant="muted">
+            {tr(
+              'Include oggetto, metadati, testo, documenti leggibili e immagini con EmbeddingGemma 2. Originali e allegati restano online, salvo la tua scelta di conservarli offline. File cifrati, formati non leggibili e contenuti oltre il budget vengono segnalati: una copertura parziale non viene presentata come completa.',
+              'Includes subjects, metadata, text, readable documents and images with EmbeddingGemma 2. Originals and attachments stay online unless you choose to keep them offline. Encrypted files, unreadable formats and content above the memory budget are reported: partial coverage is never shown as complete.',
+            )}
+          </Text>
+        </Column>
+        {state.rows.some((row) => row.progress.state !== 'needs_server') &&
+          (model.installed ? (
+            <Note tone="success" title={tr('Il server ha il modello di ricerca', 'The server has the search model')} />
           ) : (
-            <>
-              <p className="field-help">
-                {tr('Calcolo del totale univoco delle email…', 'Counting unique messages…')}
-              </p>
-              <Progress value={null} aria-label={tr('Censimento email', 'Counting messages')} />
-            </>
-          )}
-          <p className="field-help">
-            {row.indexed_present} {tr('email indicizzate completamente', 'fully indexed messages')}{' '}
-            · {row.progress.partial}{' '}
-            {tr('email con contenuti incompleti', 'messages with incomplete content')}
-          </p>
-          {row.progress.folders.length > 0 && (
-            <p className="field-help">
-              {row.progress.folders.filter((folder) => folder.complete).length} /{' '}
-              {row.progress.folders.length}{' '}
-              {tr('cartelle controllate nel passaggio corrente', 'folders checked in this pass')}
-            </p>
-          )}
-          {row.progress.storage_limited && (
-            <p className="index-notice">
-              {tr(
-                'Parte dell’indice è stata rimossa per rispettare lo spazio dell’account. Aumenta il limite e riprova per recuperare lo storico.',
-                'Part of the index was removed to respect account storage. Increase the limit and retry to recover historical mail.',
-              )}
-            </p>
-          )}
-          {row.progress.notice && (
-            <p className="index-notice">{backendText(row.progress.notice)}</p>
-          )}
-          <div className="button-row">
-            <Button
-              variant="secondary"
-              disabled={state.busy}
-              onClick={() => void configure(row.account_id, !row.progress.enabled)}
+            <Note
+              tone="warning"
+              announce={false}
+              title={tr('Il server non ha il modello di ricerca', 'The server does not have the search model')}
             >
-              {row.progress.enabled ? tr('Pausa', 'Pause') : tr('Riprendi', 'Resume')}
-            </Button>
-            {(row.progress.partial > 0 ||
-              row.progress.storage_limited ||
-              row.progress.state === 'error' ||
-              row.progress.state === 'blocked') && (
-              <Button
-                variant="secondary"
-                disabled={state.busy}
-                onClick={() => void configure(row.account_id, true, true)}
-              >
-                {tr('Riprova contenuti incompleti', 'Retry incomplete content')}
-              </Button>
-            )}
-            {row.progress.state === 'model_mismatch' && (
-              <Button variant="secondary" disabled={state.busy} onClick={() => void reindex()}>
-                {tr('Reindicizza', 'Reindex')}
-              </Button>
-            )}
-          </div>
-        </section>
-      ))}
-      {state.error && (
-        <p role="alert" className="index-notice">
-          {state.error}
-        </p>
-      )}
-      <p className="field-help">
-        {tr(
-          'File cifrati, formati non leggibili e contenuti oltre il budget vengono segnalati. Una copertura parziale non viene presentata come completa.',
-          'Encrypted files, unreadable formats and content above the memory budget are reported. Partial coverage is never shown as complete.',
-        )}
-      </p>
+              {tr('Lo installa chi lo amministra.', 'Its administrator installs it.')}
+            </Note>
+          ))}
+        {state.error && <Note tone="error" title={state.error} />}
+        {state.rows.map((row) => {
+          const folders = row.progress.folders;
+          const retry =
+            row.progress.partial > 0 ||
+            row.progress.storage_limited ||
+            row.progress.state === 'error' ||
+            row.progress.state === 'blocked';
+          return (
+            <Section key={row.account_id} level={3} icon={<Icon name="mail" size={16} />} title={<Text truncate>{row.account}</Text>}>
+              <Text as="p" variant="strong" role="status">
+                {labels[row.progress.state] ?? row.progress.state}
+              </Text>
+              {row.percent !== null && row.percent !== undefined ? (
+                <Progress
+                  value={row.percent}
+                  showValue
+                  valueText={tr(
+                    `${row.percent}% · ${row.indexed_present} di ${row.total} email complete`,
+                    `${row.percent}% · ${row.indexed_present} of ${row.total} complete messages`,
+                  )}
+                  aria-label={tr('Percentuale di indicizzazione', 'Indexing percentage')}
+                />
+              ) : (
+                <Column gap="xs">
+                  <Progress value={null} aria-label={tr('Censimento email', 'Counting messages')} />
+                  <Text as="p" variant="muted">
+                    {tr('Calcolo del totale univoco delle email…', 'Counting unique messages…')}
+                  </Text>
+                </Column>
+              )}
+              <Text as="p" variant="muted">
+                {row.indexed_present} {tr('email indicizzate completamente', 'fully indexed messages')} ·{' '}
+                {row.progress.partial} {tr('email con contenuti incompleti', 'messages with incomplete content')}
+                {folders.length > 0 &&
+                  ` · ${folders.filter((folder) => folder.complete).length} / ${folders.length} ${tr('cartelle controllate nel passaggio corrente', 'folders checked in this pass')}`}
+              </Text>
+              {row.history && (
+                <>
+                  <Text as="p" variant="muted" data-testid="history-coverage">
+                    {tr('In elenco', 'Listed')}: {row.listed ?? 0}
+                    {row.history.total ? ` ${tr('di', 'of')} ${row.history.total}` : ''} ·{' '}
+                    {tr('Indicizzati per contenuto', 'Indexed by content')}: {row.indexed_present}
+                  </Text>
+                  <Text as="p" variant="muted">
+                    {historyState(row.history)}
+                  </Text>
+                  <FieldGroup variant="quiet" aria-label={tr(`Cartelle di ${row.account}`, `Folders of ${row.account}`)}>
+                    <FieldRow label={tr('Includi Spam e Cestino', 'Include Spam and Trash')}>
+                      <Switch
+                        checked={!!row.include_spam_trash}
+                        disabled={state.busy}
+                        onChange={(enabled) => void includeSpamTrash(row.account_id, enabled)}
+                      />
+                    </FieldRow>
+                  </FieldGroup>
+                </>
+              )}
+              {row.progress.storage_limited && (
+                <Note tone="warning" announce={false} title={tr('Parte dell’indice è stata rimossa', 'Part of the index was removed')}>
+                  {tr(
+                    'Per rispettare lo spazio dell’account. Aumenta il limite e riprova per recuperare lo storico.',
+                    'To respect account storage. Increase the limit and retry to recover historical mail.',
+                  )}
+                </Note>
+              )}
+              {row.progress.notice && <Note tone="info" title={backendText(row.progress.notice)} />}
+              {/* Outline only: the page's one solid action is «Save changes» (Sigrid R3). */}
+              <Cluster>
+                <Button
+                  variant="secondary"
+                  disabled={state.busy}
+                  onClick={() => void configure(row.account_id, !row.progress.enabled)}
+                >
+                  {row.progress.enabled ? tr('Pausa', 'Pause') : tr('Riprendi', 'Resume')}
+                </Button>
+                {retry && (
+                  <Button variant="secondary" disabled={state.busy} onClick={() => void configure(row.account_id, true, true)}>
+                    {tr('Riprova contenuti incompleti', 'Retry incomplete content')}
+                  </Button>
+                )}
+                {row.progress.state === 'model_mismatch' && (
+                  <Button variant="secondary" disabled={state.busy} onClick={() => void reindex()}>
+                    {tr('Reindicizza', 'Reindex')}
+                  </Button>
+                )}
+              </Cluster>
+            </Section>
+          );
+        })}
+      </Column>
     </>
   );
 }

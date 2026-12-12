@@ -3,8 +3,9 @@
 // people, and the form of every filter. The query is the one source of truth.
 import { useEffect, type RefObject } from 'react';
 import Button from '../ui/Button';
-import Tooltip from '../ui/Tooltip';
+import CopyButton from '../ui/CopyButton';
 import Icon from '../ui/Icon';
+import { Cluster, Text } from '../ui/Layout';
 import { AnchoredPopover, PopoverContent } from '../ui/Popover';
 import Note from '../ui/Note';
 import { notify } from '../ui/Toaster';
@@ -85,7 +86,6 @@ export default function SearchBar({
 }: SearchBarProps) {
   const s = useReactive(() => ({
     recovering: false,
-    copied: false,
     showOperators: false,
     advancedFirst: false,
   }));
@@ -140,16 +140,6 @@ export default function SearchBar({
     onquery(value, true);
     s.recovering = false;
   }
-  async function copyQuery() {
-    try {
-      await navigator.clipboard.writeText(canonicalSearchQuery(query, locale));
-      s.copied = true;
-      setTimeout(() => (s.copied = false), 1800);
-    } catch {
-      notify(t('Non sono riuscito a copiare.', 'Could not copy.'), true);
-      focusSearch();
-    }
-  }
 
   if (!filtersOpen && !query.trim() && !error) return null;
   return (
@@ -191,22 +181,22 @@ export default function SearchBar({
       <section className="search-workbench" aria-label={t('Filtri di ricerca', 'Search filters')}>
       {!!query.trim() && (
         <>
-          <div className="search-applied-filters" aria-label={t('Filtri applicati', 'Applied filters')}>
+          <Cluster gap="xs" role="group" aria-label={t('Filtri applicati', 'Applied filters')}>
             {chips.map((chip, index) => (
-              <span key={`${index}:${chip.text}`} className="search-chip">
-                <button onClick={() => editChip(index)} title={t('Modifica filtro', 'Edit filter')}>
-                  {chip.text}
-                </button>
-                <Tooltip text={`${t('Rimuovi', 'Remove')} ${chip.text}`}>
-                  <button
-                    className="search-chip-remove"
-                    aria-label={`${t('Rimuovi', 'Remove')} ${chip.text}`}
-                    onClick={() => onquery(removeSearchChip(query, index))}
-                  >
-                    <Icon name="close" size={13} />
-                  </button>
-                </Tooltip>
-              </span>
+              <Cluster key={`${index}:${chip.text}`} gap="xs" data-search-chip="">
+                <Button variant="secondary" onClick={() => editChip(index)} tip={t('Modifica filtro', 'Edit filter')}>
+                  <Text truncate>{chip.text}</Text>
+                </Button>
+                <Button
+                  data-search-chip-remove=""
+                  variant="icon"
+                  aria-label={`${t('Rimuovi', 'Remove')} ${chip.text}`}
+                  tip={`${t('Rimuovi', 'Remove')} ${chip.text}`}
+                  onClick={() => onquery(removeSearchChip(query, index))}
+                >
+                  <Icon name="close" size={13} />
+                </Button>
+              </Cluster>
             ))}{' '}
             <Button variant="text" onClick={() => onquery('')}>
               {t('Cancella ricerca', 'Clear search')}
@@ -214,13 +204,16 @@ export default function SearchBar({
             <Button variant="text" onClick={() => (s.showOperators = !s.showOperators)}>
               {s.showOperators ? t('Nascondi operatori', 'Hide operators') : t('Mostra operatori', 'Show operators')}
             </Button>
-          </div>
+          </Cluster>
           {s.showOperators && (
             <div className="search-query-code">
               <code>{canonicalSearchQuery(query, locale)}</code>
-              <Button variant="secondary" onClick={copyQuery}>
-                {s.copied ? t('Copiata', 'Copied') : t('Copia ricerca', 'Copy search')}
-              </Button>
+              <CopyButton value={canonicalSearchQuery(query, locale)} label={t('Copia ricerca', 'Copy search')} showLabel
+                onCopyError={() => {
+                  notify(t('Non sono riuscito a copiare.', 'Could not copy.'), true);
+                  focusSearch();
+                }}
+              />
             </div>
           )}
           <p className="search-scope">

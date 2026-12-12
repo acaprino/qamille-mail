@@ -862,8 +862,8 @@ test('transcript_rows_falls_back_to_plain_text', () => {
     active_transcript: 't1',
   };
   assert.deepEqual(transcriptRows(versioned), [
-    { id: 't1-s0', time: '00:00', text: 'Buongiorno a tutti' },
-    { id: 't1-s2', time: '02:10', text: 'Iniziamo' },
+    { id: 't1-s0', time: '00:00', start: 0, text: 'Buongiorno a tutti' },
+    { id: 't1-s2', time: '02:10', start: 130, text: 'Iniziamo' },
   ]);
   // The active version is used, not just any version.
   const two = {
@@ -878,11 +878,11 @@ test('transcript_rows_falls_back_to_plain_text', () => {
     { has_text: true, legacy_transcript: 'Testo importato\nsu due righe' },
   );
   assert.deepEqual(transcriptRows(legacy), [
-    { id: 'plain', time: '', text: 'Testo importato\nsu due righe' },
+    { id: 'plain', time: '', start: 0, text: 'Testo importato\nsu due righe' },
   ]);
   const projected = meeting(3, { transcript: 'Dal vecchio campo' }, { has_text: true });
   assert.deepEqual(transcriptRows(projected), [
-    { id: 'plain', time: '', text: 'Dal vecchio campo' },
+    { id: 'plain', time: '', start: 0, text: 'Dal vecchio campo' },
   ]);
   // A transcript that is all blank falls back too, like the backend's has_text.
   const blankVersion = {

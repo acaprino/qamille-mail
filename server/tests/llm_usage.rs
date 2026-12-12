@@ -56,7 +56,7 @@ fn core_003_keeps_the_rows_of_a_database_of_today() {
     let last: String = conn
         .query_row("SELECT name FROM schema_migrations ORDER BY rowid DESC LIMIT 1", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(last, "core-004-sync");
+    assert_eq!(last, "core-005-sync-key-check");
 }
 
 #[tokio::test]

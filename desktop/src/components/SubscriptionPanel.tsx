@@ -5,7 +5,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { useFocusAfterStep } from '../lib/focus-after-step';
 import Button from '../ui/Button';
+import Icon from '../ui/Icon';
+import { ItemList, ItemRow } from '../ui/ItemList';
+import { Cluster, Column, Heading, Text } from '../ui/Layout';
 import Note from '../ui/Note';
+import Progress from '../ui/Progress';
 import { notify } from '../ui/Toaster';
 import { call, errorText } from '../lib/api';
 import { isItalian, tr } from '../lib/i18n';
@@ -71,8 +75,8 @@ export default function SubscriptionPanel({ url, account, computeMode, onChanged
   const [waiting, setWaiting] = useState<BillingPage | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const section = useRef<HTMLElement>(null);
-  useFocusAfterStep(section, waiting?.id ?? null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useFocusAfterStep(heading, waiting?.id ?? null);
   const live = useRef(true);
   useEffect(() => () => void (live.current = false), []);
   // The plans come from the server's description: one that cannot be read is said, with «Riprova».
@@ -164,58 +168,69 @@ export default function SubscriptionPanel({ url, account, computeMode, onChanged
   const plans = billing?.plans ?? [];
 
   return (
-    <section ref={section} className="compute-subscription" aria-label={tr('Abbonamento', 'Subscription')}>
-      <h3>{tr('Abbonamento', 'Subscription')}</h3>
+    <Column as="section" gap="sm" aria-label={tr('Abbonamento', 'Subscription')}>
+      {/* After a step (Subscribe, Stop waiting) a focus left on <body> comes back to this title (useFocusAfterStep). */}
+      <Heading ref={heading} level={4} size="small" icon={<Icon name="tag" size={16} />}>
+        {tr('Abbonamento', 'Subscription')}
+      </Heading>
       {billing?.test_mode && (
-        <p className="compute-test-mode" role="note">
-          {tr('Modalità di prova: pagamenti finti, nessun addebito.', 'Test mode: fake payments, no charge.')}
-        </p>
+        <Note tone="info" title={tr('Modalità di prova: pagamenti finti, nessun addebito.', 'Test mode: fake payments, no charge.')} />
       )}
-      <p data-subscription={status}>{subscriptionText(sub)}</p>
+      <Text as="p" data-subscription={status}>
+        {subscriptionText(sub)}
+      </Text>
       {sub?.usage && (
-        <div className="compute-usage">
-          <ul aria-label={tr('Consumo del mese', 'Usage this month')}>
+        <Column gap="sm">
+          <Column as="ul" gap="sm" aria-label={tr('Consumo del mese', 'Usage this month')}>
             {QUOTA_KEYS.map((key) => {
               const meter = sub.usage![key];
               const name = quotaName(key);
               const text = usageText(key, meter);
               return (
-                <li key={key} data-quota={key} data-exhausted={exhausted(meter)}>
-                  <span>{tr(name.it, name.en)}</span>
-                  <progress max="100" value={percent(meter)} aria-label={tr(`${name.it}: ${text.it}`, `${name.en}: ${text.en}`)} />
-                  <span className="muted">{tr(text.it, text.en)}</span>
-                </li>
+                <Column as="li" key={key} gap="xs" data-quota={key} data-exhausted={exhausted(meter)}>
+                  <Cluster justify="between" gap="sm">
+                    <Text>{tr(name.it, name.en)}</Text>
+                    <Text variant="muted">{tr(text.it, text.en)}</Text>
+                  </Cluster>
+                  <Progress value={percent(meter)} size="sm" aria-label={tr(`${name.it}: ${text.it}`, `${name.en}: ${text.en}`)} />
+                </Column>
               );
             })}
-          </ul>
+          </Column>
           {(() => {
             const renewal = renewalText(sub.usage.renews_at);
-            return renewal && <p className="field-help">{tr(renewal.it, renewal.en)}</p>;
+            return (
+              renewal && (
+                <Text as="p" variant="muted">
+                  {tr(renewal.it, renewal.en)}
+                </Text>
+              )
+            );
           })()}
           {exhaustedKeys(sub.usage).map((key) => {
             const pause = quotaPauseText(quotaResource(key), sub.usage!.renews_at);
             return (
-              <p key={key} role="status" className="compute-alert" data-quota-paused={key}>
+              <Text key={key} as="p" tone="warning" role="status" data-quota-paused={key}>
                 {tr(pause.it, pause.en)}
-              </p>
+              </Text>
             );
           })}
           {sub.manageable && exhaustedKeys(sub.usage).some((key) => biggerPlan(plans, key, sub.usage![key].limit)) && (
-            <div className="button-row">
+            <Cluster>
               <Button variant="secondary" disabled={busy} onClick={() => void run(async () => void (await call('server_open_billing_portal')))}>
                 {tr('Passa a un piano più grande', 'Switch to a bigger plan')}
               </Button>
-            </div>
+            </Cluster>
           )}
-        </div>
+        </Column>
       )}
       {!sub?.entitled && (
-        <p className="field-help">
+        <Text as="p" variant="muted">
           {tr(
             "Senza abbonamento indicizzazione, ricerca per significato e trascrizione non girano. Restano la posta e la ricerca per parole.",
             'Without a subscription indexing, semantic search and transcription do not run. Mail and the search by words remain.',
           )}
-        </p>
+        </Text>
       )}
       {!paying && plansError && !waiting && (
         <Note
@@ -231,36 +246,40 @@ export default function SubscriptionPanel({ url, account, computeMode, onChanged
         </Note>
       )}
       {!paying && plans.length > 0 && !waiting && (
-        <ul className="compute-plans" aria-label={tr('Piani', 'Plans')}>
+        <ItemList aria-label={tr('Piani', 'Plans')}>
           {plans.map((plan) => (
-            <li key={plan.id}>
-              <span>
-                <strong>{plan.name}</strong> <span className="muted">{price(plan)}</span>
-              </span>
-              <Button
-                variant={plan === plans[0] ? 'primary' : 'secondary'}
-                disabled={busy}
-                onClick={() =>
-                  void run(async () => {
-                    setWaiting(await call<BillingPage>('server_start_checkout', { planId: plan.id }));
-                  })
-                }
-              >
-                {tr('Abbonati', 'Subscribe')}
-              </Button>
-            </li>
+            <ItemRow
+              key={plan.id}
+              plain
+              title={plan.name}
+              meta={price(plan)}
+              actions={
+                // Outline: the page's one solid action is «Save changes» (Sigrid R3).
+                <Button
+                  variant="secondary"
+                  disabled={busy}
+                  onClick={() =>
+                    void run(async () => {
+                      setWaiting(await call<BillingPage>('server_start_checkout', { planId: plan.id }));
+                    })
+                  }
+                >
+                  {tr('Abbonati', 'Subscribe')}
+                </Button>
+              }
+            />
           ))}
-        </ul>
+        </ItemList>
       )}
       {waiting && (
-        <div className="compute-alert" role="status">
-          <p>
+        <Column gap="xs">
+          <Text as="p" role="status">
             {tr(
               'Completa il pagamento nella pagina che si è aperta nel browser: Qamille se ne accorge da solo.',
               'Complete the payment on the page that opened in the browser: Qamille notices by itself.',
             )}
-          </p>
-          <div className="button-row">
+          </Text>
+          <Cluster>
             <Button
               variant="text"
               onClick={() => {
@@ -271,24 +290,20 @@ export default function SubscriptionPanel({ url, account, computeMode, onChanged
             >
               {tr('Smetti di aspettare', 'Stop waiting')}
             </Button>
-          </div>
-        </div>
+          </Cluster>
+        </Column>
       )}
       {sub?.manageable && (
-        <div className="button-row">
+        <Cluster>
           <Button variant="secondary" disabled={busy} onClick={() => void run(async () => void (await call('server_open_billing_portal')))}>
             {tr('Gestisci abbonamento', 'Manage subscription')}
           </Button>
           <Button variant="text" disabled={busy} onClick={() => void run(async () => void (await onChanged()))}>
             {tr('Aggiorna', 'Refresh')}
           </Button>
-        </div>
+        </Cluster>
       )}
-      {error && (
-        <p role="alert" className="index-notice">
-          {error}
-        </p>
-      )}
-    </section>
+      {error && <Note tone="error" title={error} />}
+    </Column>
   );
 }

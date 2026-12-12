@@ -43,7 +43,7 @@ pub async fn workspace_snapshot(state: State<'_, DesktopState>) -> AppResult<Wor
 pub async fn save_settings(
     state: State<'_, DesktopState>,
     update: SettingsUpdate,
-) -> AppResult<()> {
+) -> AppResult<Option<String>> {
     let s = state.workspace.clone();
     blocking(move || s.save_settings(update)).await
 }

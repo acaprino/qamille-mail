@@ -2,7 +2,7 @@
 //! calendar files into plain text. Moved from the app's `attach::bytes_to_text` (spec D3); it
 //! runs only inside the sacrificial parser process (INV-11).
 
-use std::io::Read;
+use std::io::{self, Read, Write};
 
 /// Per-file cap, as in the app (`ATTACHMENT_CAP_BYTES`).
 pub const MAX_INPUT_BYTES: usize = 25 * 1024 * 1024;
@@ -43,12 +43,51 @@ fn zip_entries(bytes: &[u8], prefix: &str) -> Result<String, String> {
     Ok(out)
 }
 
+#[derive(Default)]
+struct PdfText {
+    bytes: Vec<u8>,
+    exceeds_budget: bool,
+}
+
+impl Write for PdfText {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() > MAX_TEXT_BYTES - self.bytes.len() {
+            self.exceeds_budget = true;
+            return Err(io::Error::other("Extracted text exceeds the 4 MiB working budget"));
+        }
+        self.bytes.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn pdf_to_text(bytes: &[u8]) -> Result<String, String> {
+    let pdf_error = |error: pdf_extract::Error| format!("PDF: {error}");
+    let mut document = pdf_extract::Document::load_mem(bytes).map_err(pdf_error)?;
+    if document.is_encrypted() {
+        document.decrypt("").map_err(pdf_error)?;
+    }
+    let mut text = PdfText::default();
+    let result = pdf_extract::output_doc(
+        &document,
+        &mut pdf_extract::PlainTextOutput::new(&mut text as &mut dyn Write),
+    );
+    if text.exceeds_budget {
+        return Err("Extracted text exceeds the 4 MiB working budget".into());
+    }
+    result.map_err(|error| format!("PDF: {error}"))?;
+    String::from_utf8(text.bytes).map_err(|error| format!("PDF: {error}"))
+}
+
 pub fn bytes_to_text(name: &str, bytes: &[u8]) -> Result<String, String> {
     if bytes.len() > MAX_INPUT_BYTES {
         return Err("File is larger than 25 MB.".into());
     }
     let text = match extension(name).as_str() {
-        "pdf" => pdf_extract::extract_text_from_mem(bytes).map_err(|e| format!("PDF: {e}"))?,
+        "pdf" => pdf_to_text(bytes)?,
         "docx" => zip_entries(bytes, "word/document")?,
         "xlsx" => zip_entries(bytes, "xl/sharedStrings")?,
         "pptx" => zip_entries(bytes, "ppt/slides/slide")?,

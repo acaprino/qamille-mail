@@ -8,7 +8,7 @@ import Button from '../ui/Button';
 import CopyButton from '../ui/CopyButton';
 import Icon from '../ui/Icon';
 import Empty from '../ui/Empty';
-import { Column, Heading, Loading, Skeleton, Text } from '../ui/Layout';
+import { Cluster, Column, Heading, Loading, Skeleton, Text } from '../ui/Layout';
 import Menu, { type MenuItem } from '../ui/Menu';
 import { Toolbar, ToolbarButton, ToolbarGroup, ToolbarPager, ToolbarSpacer } from '../ui/Toolbar';
 import { MessageAttachments, MessageBody } from './MessageContent';
@@ -22,6 +22,7 @@ import { cn } from '../lib/utils';
 import type { Account, Attachment, Email } from '../lib/types';
 
 export type ReaderProps = {
+  singleKeyShortcuts?: boolean;
   email: Email | null;
   opening: boolean;
   back?: () => void;
@@ -60,6 +61,7 @@ const nothing = () => {};
 const noPeople: PersonIndex = new Map();
 
 export default function Reader({
+  singleKeyShortcuts = true,
   email,
   opening,
   back,
@@ -347,11 +349,13 @@ export default function Reader({
       aria-busy={busy || opening}
     >
       {back && (
-        <Toolbar aria-label={tr('Navigazione dei messaggi', 'Message navigation')}>
-          <ToolbarButton label={tr('Torna ai messaggi', 'Back to messages')} onClick={back}>
-            {tr('Torna ai messaggi', 'Back to messages')}
-          </ToolbarButton>
-        </Toolbar>
+        <Cluster wrap={false}>
+          <Toolbar aria-label={tr('Navigazione dei messaggi', 'Message navigation')}>
+            <ToolbarButton label={tr('Torna ai messaggi', 'Back to messages')} icon={<Icon name="back" />} keepWord onClick={back}>
+              {tr('Torna ai messaggi', 'Back to messages')}
+            </ToolbarButton>
+          </Toolbar>
+        </Cluster>
       )}
       {opening && !email ? (
         // Nothing to keep on screen yet: the first message of a view.
@@ -374,8 +378,8 @@ export default function Reader({
                 <ToolbarButton
                   label={tr('Rispondi', 'Reply')}
                   icon={<Icon name="reply" size={16} />}
-                  shortcut="R"
-                  aria-keyshortcuts="R"
+                  shortcut={singleKeyShortcuts ? 'R' : undefined}
+                  aria-keyshortcuts={singleKeyShortcuts ? 'R' : undefined}
                   variant="default"
                   keepWord
                   onClick={() => reply(email.id)}
@@ -389,8 +393,8 @@ export default function Reader({
                 <ToolbarButton
                   label={tr('Archivia messaggio', 'Archive message')}
                   icon={<Icon name="archive" size={16} />}
-                  shortcut="E"
-                  aria-keyshortcuts="E"
+                  shortcut={singleKeyShortcuts ? 'E' : undefined}
+                  aria-keyshortcuts={singleKeyShortcuts ? 'E' : undefined}
                   title={whyLocked || undefined}
                   disabled={locked}
                   onClick={() => action(email.id, 'archive')}
@@ -550,9 +554,7 @@ export default function Reader({
           )}
         </>
       ) : connectMailbox && !accounts.length ? (
-        <Column fill align="center" pad="lg">
-          <ConnectMailbox connected={connectMailbox.connected} otherWays={connectMailbox.otherWays} />
-        </Column>
+        <ConnectMailbox connected={connectMailbox.connected} otherWays={connectMailbox.otherWays} />
       ) : total > 0 ? (
         <Empty
           fill

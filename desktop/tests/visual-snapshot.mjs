@@ -124,7 +124,7 @@ try {
   const dark = { dark: true };
   const openThread = async (page) => {
     await page.locator('.mail-row', { hasText: SUBJECT }).locator('.thread-toggle').click();
-    await page.locator('.reply-row').first().waitFor();
+    await page.locator('[data-reply-id]').first().waitFor();
   };
 
   // The controls under the pointer and under the keyboard, in both themes
@@ -154,9 +154,9 @@ try {
     for (const name of ['Notifications', 'Newsletters']) await page.locator('[data-slot=item-group-heading] button', { hasText: name }).click();
   });
   await state('selection-bar', {}, async (page) => {
-    await page.locator('.mail-row').nth(1).locator('[data-slot=item-row-button]').hover();
-    await page.locator('.mail-row').nth(1).locator('.mail-checkbox').click();
-    await page.locator('.selection-toolbar').waitFor();
+    await page.getByRole('button', { name: 'Select messages', exact: true }).click();
+    await page.locator('.mail-row').nth(1).getByRole('checkbox').press('Space');
+    await page.getByRole('toolbar', { name: 'Selected message actions' }).waitFor();
   });
   await state('reader-menu', {}, async (page) => {
     await page.getByRole('button', { name: 'More message actions' }).click();
@@ -175,7 +175,7 @@ try {
   await state('threads-dark', { ...dark, threads: true }, openThread);
   await state('sent-reply', { threads: true }, async (page) => {
     await openThread(page);
-    await page.locator(`.reply-row[data-reply-id="${IDS.sent}"] .reply-open`).click();
+    await page.locator(`[data-reply-id="${IDS.sent}"] [data-reply-open]`).click();
     await page.getByText('Budget is with Maria').first().waitFor();
   });
   await state('search-filters', {}, async (page) => {
@@ -188,13 +188,13 @@ try {
     await page.getByRole('heading', { name: 'Search results' }).waitFor();
   });
   await state('print-preview', {}, async (page) => {
-    await page.locator('.mail-row').nth(1).locator('[data-slot=item-row-button]').hover();
-    await page.locator('.mail-row').nth(1).locator('.mail-checkbox').click();
+    await page.getByRole('button', { name: 'Select messages', exact: true }).click();
+    await page.locator('.mail-row').nth(1).getByRole('checkbox').press('Space');
     await page.getByRole('button', { name: 'Print selected', exact: true }).click();
     await page.locator('.mail-print-preview').waitFor();
   });
   await state('composer', {}, async (page) => {
-    await page.locator('button.compose-main').click();
+    await page.locator('button[data-compose-main]').click();
     await page.locator('.composer-panel').waitFor();
   });
   await state('composer-reply', {}, async (page) => {
@@ -210,7 +210,7 @@ try {
   await state('calendar-event', {}, async (page) => {
     await nav(page, 'Calendar');
     await page.getByRole('button', { name: 'New event', exact: true }).click();
-    await page.locator('.event-sheet').waitFor();
+    await page.locator('[data-sheet="event"]').waitFor();
   });
   await state('calendar-narrow', narrow, async (page) => nav(page, 'Calendar'));
   // Contacts
@@ -246,7 +246,7 @@ try {
   await state('meetings', {}, async (page) => nav(page, 'Meetings'));
   await state('meetings-transcript', {}, async (page) => {
     await nav(page, 'Meetings');
-    await page.locator('.meetings-page [data-row-key] .item-main', { hasText: 'Weekly sync' }).click();
+    await page.locator('[data-page="meetings"] [data-row-key] :is([data-slot="item-row-button"], button[data-slot="item-row"])', { hasText: 'Weekly sync' }).click();
     await page.getByRole('tab', { name: 'Transcript' }).click();
   });
   await state('meetings-narrow', narrow, async (page) => nav(page, 'Meetings'));
@@ -268,17 +268,17 @@ try {
     await page.evaluate(() => (window.__previewGoogleSignIn = 'hold'));
     await settings(page, 'Accounts');
     await page.getByRole('button', { name: 'Sign in with Google', exact: true }).first().click();
-    await page.locator('.google-sign-in-dialog').waitFor({ timeout: 2500 });
+    await page.getByRole('dialog', { name: /^(Sign in with Google|Accedi con Google)$/ }).waitFor({ timeout: 2500 });
   });
   await state('google-setup', {}, async (page) => {
     await settings(page, 'Accounts');
     await page.getByRole('button', { name: /How to set up Google sign-in/ }).first().click();
-    await page.locator('.google-setup-guide').waitFor({ timeout: 2500 });
+    await page.getByRole('dialog', { name: /^(How to set up Google sign-in|Come attivare l'accesso Google)$/ }).waitFor({ timeout: 2500 });
   });
   await state('unsaved', {}, async (page) => {
     await page.getByRole('navigation', { name: /^(Sidebar|Barra laterale)$/ }).getByRole('button', { name: /^(Settings|Impostazioni)$/ }).click();
     await page.locator('.settings-nav').waitFor();
-    const field = page.locator('.settings-layout input[type="text"], .settings-layout input:not([type])').first();
+    const field = page.locator('.settings-content input[type="text"], .settings-content input:not([type])').first();
     await field.fill('Changed for the snapshot');
     await nav(page, 'Calendar');
     await page.locator('.unsaved-dialog').waitFor({ timeout: 2500 });

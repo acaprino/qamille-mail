@@ -1,4 +1,5 @@
-import { Suspense, lazy, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
+import { Activity as KeepMounted, Suspense, lazy, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
+import { CommandPalette, CommandsProvider, useCommand, useCommandPalette } from './ui/Commands';
 import Empty from './ui/Empty';
 import { rememberSearch } from './lib/search';
 import { useLand } from './ui/motion';
@@ -29,7 +30,7 @@ import HistoryUnreadDialog from './components/HistoryUnreadDialog';
 import Onboarding from './components/Onboarding';
 import LegacyLocalNotice from './components/LegacyLocalNotice';
 import VaultNotice from './components/VaultNotice';
-import UpdateNotice from './components/UpdateNotice';
+import UpdateNotice, { useUpdateReady } from './components/UpdateNotice';
 import type { AppEdition } from './components/ComputeSettings';
 import Settings, { type SettingsHandle } from './components/Settings';
 import UnsavedDialog from './components/UnsavedDialog';
@@ -37,7 +38,7 @@ import Assistant from './components/Assistant';
 import Calendar from './components/Calendar';
 import Contacts from './components/Contacts';
 import Meetings from './components/Meetings';
-import MeetingRecordingIndicator from './components/meetings/MeetingRecordingIndicator';
+import MeetingRecordingIndicator, { useRecordingCapture } from './components/meetings/MeetingRecordingIndicator';
 import { captureActive, meetingCall, requestMeetingOpen, settleMeetingDeletions, type CaptureSnapshot } from './lib/meetings';
 import { installWindowCloseHandler, registerCloseGuard } from './lib/window-close';
 import { paintWindowBackground } from './lib/native-window';
@@ -59,7 +60,7 @@ import { backendText, folderLabel, isItalian, setLanguageLocale, tr, useLanguage
 import { personIndex, type PersonIndex } from './lib/people';
 import { replyAllRecipients } from './lib/reply-all';
 import { installMailtoRouting, mailtoDraft, type MailtoFields } from './lib/mailto';
-import { savedFileActions } from './lib/saved-file';
+import { savedFileActions, savedFileNotice } from './lib/saved-file';
 import { rowMenuAction, rowMenuEntries, showRowMenu } from './lib/row-menu';
 import { patchExtraRead, repliesOf, threadState } from './lib/groups';
 import { useStore } from './lib/store';
@@ -201,7 +202,18 @@ const PLACES: [Folder, string][] = [
 const mailCallMax = 100;
 const leavesList = ['archive', 'moveToTrash', 'markAsDone', 'snooze'];
 
+function NavigationCommand({ place, go }: { place: Folder; go: (place: Folder) => void }) {
+  useCommand({ id: `go.${place}`, group: tr('Navigazione', 'Navigation'), label: folderLabel(place), run: () => go(place) });
+  return null;
+}
+
 export default function App() {
+  return <CommandsProvider palette={false}><MainWindow /></CommandsProvider>;
+}
+
+function MainWindow() {
+  const { open: commandsOpen, setOpen: setCommandsOpen } = useCommandPalette();
+  const paletteOpener = useRef<Element | null>(null);
   // The whole tree renders under the root: a language change re-renders every translated word.
   useLanguage();
   // `selectedInView` reads the replies loaded with "Show more".
@@ -315,6 +327,9 @@ export default function App() {
   const [mailPanes, setMailPanes] = useState<1 | 2>(2);
   const [showReader, setShowReader] = useState(false);
   const [listCursor, setListCursor] = useState<number | null>(null);
+  const [calendarVisited, setCalendarVisited] = useState(false);
+  const [assistantVisited, setAssistantVisited] = useState(false);
+  const [singleKeyShortcuts, setSingleKeyShortcuts] = useState(() => readPreference('single-key-shortcuts') !== 'off');
   useEffect(() => setListCursor(null), [s.view, s.accountId, s.search, s.threads, mailPanes]);
 
   // The page has drawn: without this, src-tauri/src/recovery.rs offers to reload after 15 s. App's
@@ -414,22 +429,24 @@ export default function App() {
     s.outputBusy = true;
     try {
       // The browser preview downloads instead of saving a file: it has no token and no actions.
-      const saved = await call<{ count: number; path: string; token?: number } | null>('export_mail', {
+      const saved = await call<{ count: number; path: string; token?: number; can_open?: boolean } | null>('export_mail', {
         italian: isItalian(),
         ids,
         format,
       });
-      if (saved)
+      if (saved) {
+        const message = saved.count === 1
+          ? tr(`1 messaggio esportato: ${saved.path}`, `1 message exported: ${saved.path}`)
+          : tr(
+              `${saved.count} messaggi esportati: ${saved.path}`,
+              `${saved.count} messages exported: ${saved.path}`,
+            );
         notify(
-          saved.count === 1
-            ? tr(`1 messaggio esportato: ${saved.path}`, `1 message exported: ${saved.path}`)
-            : tr(
-                `${saved.count} messaggi esportati: ${saved.path}`,
-                `${saved.count} messages exported: ${saved.path}`,
-              ),
+          savedFileNotice(message, saved.can_open),
           false,
-          savedFileActions(saved.token, notify),
+          savedFileActions(saved.token, notify, saved.can_open),
         );
+      }
     } catch (error) {
       notify(errorText(error), true);
     } finally {
@@ -959,6 +976,8 @@ export default function App() {
     answer?.(leave);
   }
   function goTo(next: Folder) {
+    if (next === 'Calendar') setCalendarVisited(true);
+    if (next === 'Assistant') setAssistantVisited(true);
     setSidebarOpen(false);
     setShowReader(false);
     s.filtersOpen = false;
@@ -1103,7 +1122,9 @@ export default function App() {
     if (s.remoteBusy || !s.search) return;
     s.remoteBusy = true;
     const activeQuery = s.search;
-    const cursor = more && s.remoteQuery === activeQuery && s.remoteAccount === s.accountId ? s.remoteNext : null;
+    const accountId = s.accountId;
+    const inScope = () => isMailView() && s.search === activeQuery && s.accountId === accountId;
+    const cursor = more && s.remoteQuery === activeQuery && s.remoteAccount === accountId ? s.remoteNext : null;
     try {
       const result = await call<{
         added: number;
@@ -1113,17 +1134,18 @@ export default function App() {
         notice: string | null;
       }>('search_remote_mail', {
         query: activeQuery,
-        accountId: s.accountId,
+        accountId,
         cursor,
       });
+      if (!inScope()) return;
       if (result.errors.length) notify(backendText(result.errors.join('\n')), true);
       if (result.local_only && result.notice) notify(backendText(result.notice));
       s.remoteQuery = activeQuery;
-      s.remoteAccount = s.accountId;
+      s.remoteAccount = accountId;
       s.remoteNext = result.next ?? null;
       await refresh();
     } catch (error) {
-      notify(errorText(error), true);
+      if (inScope()) notify(errorText(error), true);
     } finally {
       s.remoteBusy = false;
     }
@@ -1318,6 +1340,7 @@ export default function App() {
       active &&
       active !== document.body &&
       !(active as HTMLButtonElement).disabled &&
+      !active.matches('[data-slot="content-split-aside"]') &&
       !active.closest('.reader')
     )
       return;
@@ -1327,7 +1350,7 @@ export default function App() {
   function mailRowButton(id: number | null) {
     if (id === null) return null;
     return document.querySelector<HTMLElement>(
-      `:is([data-row-id="${id}"] [data-slot=item-row-button], [data-reply-id="${id}"] .reply-open):not([hidden] *, [inert] *)`,
+      `:is([data-row-id="${id}"] [data-mail-open], [data-reply-id="${id}"] [data-reply-open]):not([hidden] *, [inert] *)`,
     );
   }
   function selectedRowButton() {
@@ -1368,24 +1391,37 @@ export default function App() {
   }
   async function compose(replyTo: number | null = null, forward = false, everyone = false) {
     // The control that asked for the composer, before the draft is made: that wait can move the focus.
-    const opener = document.activeElement;
+    const opener = commandsOpen ? paletteOpener.current : document.activeElement;
     try {
-      // A row's menu answers everyone without opening the message: its recipients are read first.
-      const message =
-        everyone && replyTo !== null && s.selected?.id !== replyTo ? await call<Email>('read_mail', { id: replyTo }) : null;
-      let draft = await call<Draft>('create_draft', { accountId: s.accountId, replyTo, forward });
-      const selected = message ?? s.selected;
-      if (everyone && selected && selected.id === replyTo) {
+      // Reply All keeps this source even if the reader moves on during the request.
+      const selected = s.selected;
+      const accountId = replyTo === null ? s.accountId : null;
+      const source = everyone && replyTo !== null
+        ? selected?.id === replyTo ? selected : await call<Email>('read_mail', { id: replyTo })
+        : null;
+      let draft = await call<Draft>('create_draft', { accountId, replyTo, forward });
+      if (source) {
         const own = new Set((s.workspace?.accounts ?? []).map((account) => account.email.trim().toLowerCase()));
-        draft = await call<Draft>('save_draft', {
-          draft: { ...draft, ...replyAllRecipients(selected, draft.to, own) },
-          importLeaseIds: [],
-        });
+        try {
+          draft = await call<Draft>('save_draft', {
+            draft: { ...draft, ...replyAllRecipients(source, draft.to, own) },
+            importLeaseIds: [],
+          });
+        } catch (error) {
+          await call('discard_draft', { id: draft.id }).catch(() => {});
+          throw error;
+        }
+      }
+      if (commandsOpen) {
+        setCommandsOpen(false);
+        await tick();
       }
       openComposer(draft, opener);
-      await loadWorkspace();
+      await loadWorkspace().catch((error) => notify(errorText(error), true));
+      return true;
     } catch (e) {
       notify(errorText(e), true);
+      return false;
     }
   }
   // A mailto: link, of a message or of another program (lib/mailto.ts, rule 32): a new message from the
@@ -1459,7 +1495,7 @@ export default function App() {
     return target;
   }
   async function sync() {
-    if (syncing()) return;
+    if (syncing()) return false;
     s.manualSyncError = '';
     s.manualSyncing = true;
     s.sectionLocks = {};
@@ -1478,8 +1514,10 @@ export default function App() {
               : tr('La posta in arrivo è aggiornata', 'Your inbox is up to date'),
           !!result.errors.length,
         );
+      return result.errors.length === 0;
     } catch (e) {
       s.manualSyncError = errorText(e);
+      return false;
     } finally {
       s.manualSyncing = false;
     }
@@ -1487,7 +1525,33 @@ export default function App() {
   function theme() {
     s.appearance = dark() === 'dark' ? 'light' : 'dark';
   }
+  function showCommands() {
+    paletteOpener.current = document.activeElement;
+    s.filtersOpen = false;
+    setCommandsOpen(true);
+  }
+
+  function searchMail() {
+    const focusSearch = () => {
+      setShowReader(false);
+      void tick().then(() => {
+        if (!searchElement.current) return;
+        searchElement.current.focus();
+        s.filtersOpen = true;
+      });
+    };
+    if (isMailView()) focusSearch();
+    else navigate('Inbox', undefined, focusSearch);
+  }
+
+  // Let the palette release focus before opening a search or the unsaved-settings dialog.
+  function leavePalette(action: () => void) {
+    setCommandsOpen(false);
+    void tick().then(action);
+  }
+
   function keyboard(e: KeyboardEvent) {
+    if (e.defaultPrevented) return;
     // The app's zoom replaces the browser's, in every field and dialog (docs/aspetto-nativo.md).
     const zoom = desktop ? zoomKey(e) : null;
     if (zoom) {
@@ -1511,14 +1575,11 @@ export default function App() {
       }
       return;
     }
-    if (chord && e.key.toLowerCase() === 'k') {
+    if (chord && e.key.toLowerCase() === 'k' && !imeComposing(e)) {
       e.preventDefault();
-      setShowReader(false);
-      if (!isMailView()) navigate('Inbox');
-      void tick().then(() => {
-        searchElement.current?.focus();
-        s.filtersOpen = true;
-      });
+      if (e.shiftKey) {
+        if (!e.repeat) showCommands();
+      } else searchMail();
       return;
     }
     if (
@@ -1531,19 +1592,27 @@ export default function App() {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     // N, R and E act once per press: a held key repeats, and would archive message after message.
     const once = !e.repeat;
-    if (once && e.key.toLowerCase() === 'n') {
+    const singleKeys = once && singleKeyShortcuts;
+    if (singleKeys && e.key.toLowerCase() === 'n') {
       e.preventDefault();
       void compose();
     }
     // While another message is being read the shortcuts wait for it, as they did when the reader
     // went blank: the target would be the one on screen, not the one just picked.
     const selected = s.selected;
-    if (once && selected && !openingOther() && e.key.toLowerCase() === 'r') {
+    // At narrow widths the list can browse ahead of the hidden reader.
+    const readerVisible = isMailView() && (mailPanes === 2 || showReader);
+    // Closing a row menu can focus a different message with the reader unchanged.
+    const focusedRow = e.target instanceof Element ? e.target.closest<HTMLElement>('[data-reply-id], [data-row-id]') : null;
+    const focusMatchesReader = !focusedRow || Number(focusedRow.dataset.replyId ?? focusedRow.dataset.rowId) === selected?.id;
+    if (singleKeys && readerVisible && focusMatchesReader && selected && !openingOther() && e.key.toLowerCase() === 'r') {
       e.preventDefault();
       void compose(selected.id);
     }
     if (
-      once &&
+      singleKeys &&
+      readerVisible &&
+      focusMatchesReader &&
       selected &&
       !openingOther() &&
       e.key.toLowerCase() === 'e' &&
@@ -1799,6 +1868,10 @@ export default function App() {
   const view = s.view;
   const listedId = selectedListId();
   const syncingNow = syncing();
+  const paletteLabel = tr('Palette comandi', 'Command palette');
+  useCommand({ id: 'mail.search', label: tr('Cerca nella posta', 'Search mail'), run: () => leavePalette(searchMail) });
+  useCommand({ id: 'mail.compose', label: tr('Nuovo messaggio', 'New message'), run: () => compose() });
+  useCommand({ id: 'mail.sync', label: tr('Sincronizza posta', 'Sync mail'), when: !syncingNow, run: sync });
   const viewsInTitleBar = useMedia('(width >= 860px)');
   const stackedViews = useMedia('(width < 620px)');
   const viewsAtFoot = stackedViews && !desktop;
@@ -1834,6 +1907,10 @@ export default function App() {
     </ToolbarTabs>
   );
   const viewBar = workspace && <Toolbar aria-label={viewLabel}>{places}</Toolbar>;
+  // The recording going on, on every page: the frame's status strip, there only while there is one.
+  const recording = useRecordingCapture(Boolean(workspace), notify);
+  // An update ready to install, said in the same strip until the person restarts.
+  const update = useUpdateReady();
 
   return (
     <>
@@ -1868,8 +1945,16 @@ export default function App() {
           inert={s.closingWindow}
         >
           <AppShell
-            frame="sheet"
+            frame="line"
             desktop={desktop}
+            status={
+              recording || update ? (
+                <Cluster gap="xl" wrap={false}>
+                  {recording && <MeetingRecordingIndicator capture={recording} onopen={() => navigate('Meetings')} />}
+                  {update && <UpdateNotice update={update} onerror={(message) => notify(message, true)} />}
+                </Cluster>
+              ) : undefined
+            }
             contentLabel={folderLabel(view)}
             titleBar={
               <TitleBar
@@ -1892,7 +1977,7 @@ export default function App() {
                   {mailView && (
                   <SearchField
                     className="global-search w-48 shrink"
-                    variant="quiet"
+                    variant="inset"
                     ref={searchElement}
                     value={s.searchInput}
                     onValueChange={(value) => {
@@ -1939,6 +2024,13 @@ export default function App() {
                   />
                   )}
                   <ToolbarButton
+                    label={paletteLabel}
+                    aria-keyshortcuts="Control+Shift+K"
+                    title={`${paletteLabel} (Ctrl+Shift+K)`}
+                    icon={<Icon name="keyboard" size={18} />}
+                    onClick={showCommands}
+                  />
+                  <ToolbarButton
                     label={tr('Sincronizza posta', 'Sync mail')}
                     icon={<Icon name="refresh" size={18} />}
                     className={cn(!syncingNow && errors.length > 0 && 'sync-failed')}
@@ -1969,6 +2061,7 @@ export default function App() {
                 navigate={navigate}
                 selectAccount={selectAccount}
                 compose={() => void compose()}
+                singleKeyShortcuts={singleKeyShortcuts}
                 collapsed={s.sidebarCollapsed}
                 onCollapsedChange={setSidebarCollapsed}
                 activities={s.backendActivities}
@@ -2069,7 +2162,8 @@ export default function App() {
                   />}
                 >
                   <Reader
-                    back={mailPanes === 1 ? () => setShowReader(false) : undefined}
+                    back={mailPanes === 1 ? () => void restoreListFocus() : undefined}
+                    singleKeyShortcuts={singleKeyShortcuts}
                     dark={darkNow === 'dark'}
                     opening={openingOther()}
                     outputBusy={s.outputBusy}
@@ -2113,6 +2207,11 @@ export default function App() {
                     s.settingsDirty = dirty;
                   }}
                   workspace={workspace}
+                  singleKeyShortcuts={singleKeyShortcuts}
+                  singleKeyShortcutsChanged={(enabled) => {
+                    setSingleKeyShortcuts(enabled);
+                    savePreference('single-key-shortcuts', enabled ? 'on' : 'off');
+                  }}
                   changed={() => void refresh()}
                   appearance={s.appearance}
                   appearanceChanged={(value) => {
@@ -2125,14 +2224,6 @@ export default function App() {
                     saveLook(look);
                   }}
                   notify={notify}
-                />
-              ) : view === 'Calendar' ? (
-                <Calendar
-                  notify={notify}
-                  openSettings={() => {
-                    navigate('Settings');
-                    void tick().then(() => settingsPanel.current?.showSection('Accounts'));
-                  }}
                 />
               ) : view === 'Contacts' ? (
                 <Contacts
@@ -2147,15 +2238,6 @@ export default function App() {
                   openSettings={(section) => {
                     navigate('Settings');
                     void tick().then(() => settingsPanel.current?.showSection(section));
-                  }}
-                />
-              ) : view === 'Assistant' ? (
-                <Assistant
-                  dark={darkNow === 'dark'}
-                  notify={notify}
-                  openMeeting={(source) => {
-                    requestMeetingOpen(source);
-                    navigate('Meetings');
                   }}
                 />
               ) : view === 'Activity' ? (
@@ -2202,6 +2284,29 @@ export default function App() {
                 </Page>
                 </section>
               ) : null}
+              {calendarVisited && (
+                <Calendar
+                  active={view === 'Calendar'}
+                  notify={notify}
+                  resume={() => navigate('Calendar')}
+                  openSettings={() => {
+                    navigate('Settings');
+                    void tick().then(() => settingsPanel.current?.showSection('Accounts'));
+                  }}
+                />
+              )}
+              {assistantVisited && (
+                <KeepMounted mode={view === 'Assistant' ? 'visible' : 'hidden'}>
+                  <Assistant
+                    dark={darkNow === 'dark'}
+                    notify={notify}
+                    openMeeting={(source) => {
+                      requestMeetingOpen(source);
+                      navigate('Meetings');
+                    }}
+                  />
+                </KeepMounted>
+              )}
             </div>
             {s.composers.length > 0 && (
               <Suspense fallback={null}>
@@ -2218,6 +2323,7 @@ export default function App() {
                   workspace={workspace}
                   close={closeComposer}
                   compose={() => void compose()}
+                  singleKeyShortcuts={singleKeyShortcuts}
                   changed={() => {
                     v.workspaceSettling = loadWorkspace().catch((e) => notify(errorText(e), true));
                   }}
@@ -2232,6 +2338,10 @@ export default function App() {
             )}
           </div>
           </AppShell>
+          {(['Inbox', ...PLACES.map(([place]) => place), 'Activity', 'Settings'] as Folder[]).map((place) => (
+            <NavigationCommand key={place} place={place} go={(next) => leavePalette(() => navigate(next))} />
+          ))}
+          <CommandPalette label={paletteLabel} />
         </div>
       ) : (
         <main className="startup-state" role="status">
@@ -2247,7 +2357,6 @@ export default function App() {
       {!!workspace?.undo_actions.length && (
         <UndoStack actions={workspace.undo_actions} undo={undoPending} dismiss={dismissPending} />
       )}
-      {workspace && <MeetingRecordingIndicator onopen={() => navigate('Meetings')} notify={notify} />}
       {workspace && s.leaveTarget && (
         <UnsavedDialog
           save={() => void finishLeaving(true)}
@@ -2282,7 +2391,6 @@ export default function App() {
       {workspace && s.printPreview && (
         <PrintPreview emails={s.printPreview.emails} title={s.printPreview.title} close={() => (s.printPreview = null)} />
       )}
-      <UpdateNotice onerror={(message) => notify(message, true)} />
       <Toaster label={tr('Notifiche', 'Notifications')} closeLabel={tr('Chiudi la notifica', 'Dismiss notification')} />
     </>
   );

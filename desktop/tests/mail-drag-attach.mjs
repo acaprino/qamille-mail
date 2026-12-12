@@ -35,7 +35,7 @@ try {
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto(url);
-  await page.locator('.compose-main').waitFor();
+  await page.locator('[data-compose-main]').waitFor();
   await page.getByRole('combobox', { name: 'Account' }).click();
   await page.getByRole('option', { name: 'All accounts', exact: true }).click();
   await page.getByRole('button', { name: 'Emails', exact: true }).click();
@@ -44,13 +44,13 @@ try {
   await page.getByRole('button', { name: /^New message/ }).click();
   const composer = page.getByRole('tabpanel');
   await composer.waitFor();
-  const chips = composer.locator('.compose-attachments > span');
+  const chips = composer.locator('[data-compose-attachments] [data-slot=item-row]');
   // Drop on the rich editor itself: it must not swallow the drop as text.
   const editor = composer.locator('[contenteditable="true"]');
   await expect(editor).toHaveCount(1);
 
   const rows = page.locator('.mail-row');
-  const first = rows.nth(0).locator('[data-slot=item-row-button]');
+  const first = rows.nth(0).locator('[data-mail-open]');
   await first.dragTo(editor);
   await expect(chips).toHaveCount(1);
   await expect(chips.first()).toContainText(/^email-\d+-.+\.eml/);
@@ -60,10 +60,11 @@ try {
   await expect(editor).not.toContainText('[');
   console.log('PASS one dragged message is attached as .eml');
 
-  await rows.nth(1).locator('.mail-checkbox').check();
-  await rows.nth(2).locator('.mail-checkbox').check();
+  await page.getByRole('button', { name: 'Select messages', exact: true }).click();
+  await rows.nth(1).getByRole('checkbox').press('Space');
+  await rows.nth(2).getByRole('checkbox').press('Space');
   // The open draft lies over the list's middle: the row is taken by its start, which a person can see.
-  await rows.nth(2).locator('[data-slot=item-row-button]').dragTo(editor, { sourcePosition: { x: 12, y: 12 } });
+  await rows.nth(2).locator('[data-mail-open]').dragTo(editor, { sourcePosition: { x: 12, y: 12 } });
   await expect(chips).toHaveCount(3);
   await expect(page.getByText('2 emails attached as .eml')).toBeVisible();
   console.log('PASS dragging a checked row attaches the whole selection');
@@ -73,8 +74,8 @@ try {
   console.log('PASS dropping the same message again does not duplicate it');
 
   // The drag label follows the interface language.
-  await rows.nth(1).locator('.mail-checkbox').check();
-  const label = await rows.nth(1).locator('[data-slot=item-row-button]').evaluate((row) => {
+  await expect(rows.nth(1).getByRole('checkbox')).toBeChecked();
+  const label = await rows.nth(1).locator('[data-mail-open]').evaluate((row) => {
     const transfer = new DataTransfer();
     row.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: transfer }));
     return [...document.body.children].find((item) => item.getAttribute('aria-hidden') === 'true' && item.textContent === '2 emails')?.textContent ?? null;

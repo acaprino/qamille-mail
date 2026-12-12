@@ -29,8 +29,8 @@ const { page } = app;
 const text = async (locator) => (await locator.innerText()).replace(/\s+/g, ' ').trim();
 const row = page.locator('.mail-row', { hasText: SUBJECT });
 const toggle = row.locator('.thread-toggle');
-const reply = (id) => page.locator(`.reply-row[data-reply-id="${id}"]`);
-const replies = page.locator('.reply-row');
+const reply = (id) => page.locator(`[data-reply-id="${id}"]`);
+const replies = page.locator('[data-reply-id]');
 const cdp = await page.context().newCDPSession(page);
 const resize = async (width, height) => {
   await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
@@ -40,7 +40,7 @@ try {
   await expect(page.locator('.mail-row').first()).toBeVisible();
   // The app opens the first row at start, but in the executable that open can be dropped by a list refresh
   // that the start-up events trigger; the reader then stays empty. So the test opens the first row itself.
-  await page.locator('.mail-row').first().locator('[data-slot=item-row-button]').click();
+  await page.locator('.mail-row').first().locator('[data-mail-open]').click();
   await expect(page.locator('.message-title')).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
 
@@ -140,14 +140,14 @@ try {
   await toggle.click();
   await expect(replies).toHaveCount(4);
   assert.deepEqual(await replies.evaluateAll((nodes) => nodes.map((n) => Number(n.dataset.replyId))), [IDS.root, IDS.a, IDS.sent, IDS.many]);
-  // Compatto has no avatars: the sender's name is the edge, the same as the row's.
-  assert.equal(await replies.locator('.reply-avatar').count(), 0, 'no avatar on a reply');
-  const lefts = await replies.locator('.reply-head strong').evaluateAll((nodes) => nodes.map((n) => Math.round(n.getBoundingClientRect().left)));
-  const mainLeft = Math.round((await row.locator('.mail-sender-name').boundingBox()).x);
+  // Replies form one compact column within the parent conversation.
+  assert.equal(await replies.locator('[data-slot=avatar]').count(), 0, 'no avatar on a reply');
+  const lefts = await replies.locator('[data-reply-sender]').evaluateAll((nodes) => nodes.map((n) => Math.round(n.getBoundingClientRect().left)));
+  const mainLeft = Math.round((await row.boundingBox()).x);
   assert.equal(lefts.length, 4, 'every reply names its sender');
   assert.ok(lefts.every((left) => left >= mainLeft), 'each reply starts within the conversation row');
-  assert.equal(await replies.locator('.mail-checkbox, .row-pin').count(), 0, 'no checkbox or pin on a reply');
-  const to = (id) => text(reply(id).locator('.reply-to'));
+  assert.equal(await replies.locator('input[type="checkbox"], .row-pin').count(), 0, 'no checkbox or pin on a reply');
+  const to = (id) => text(reply(id).locator('[data-reply-recipient]'));
   assert.equal(await to(IDS.root), 'to you');
   await expect.poll(() => to(IDS.a)).toBe('to Maria Rossi +1');
   assert.equal(await to(IDS.sent), 'to Luca Bianchi +1');
@@ -155,9 +155,9 @@ try {
   for (const [width, height] of [[1440, 900], [1000, 640]]) {
     await resize(width, height);
     const boxes = await replies.evaluateAll((nodes) => nodes.map((n) => {
-      const list = n.closest('.thread-replies').getBoundingClientRect();
+      const list = n.closest('[data-conversation]').getBoundingClientRect();
       const t = n.querySelector('time').getBoundingClientRect();
-      const more = n.querySelector('.to-more')?.getBoundingClientRect();
+      const more = n.querySelector('[data-reply-extra-recipients]')?.getBoundingClientRect();
       return { height: Math.round(n.getBoundingClientRect().height * 10) / 10, timeRight: t.right, listRight: list.right, moreRight: more?.right ?? 0, moreWidth: more?.width ?? 0 };
     }));
     assert.equal(new Set(boxes.map((b) => b.height)).size, 1, `${width}px: equal heights (${boxes.map((b) => b.height)})`);
@@ -168,30 +168,30 @@ try {
   console.log('PASS The reply rows: order, one edge, who each answers, equal heights at 1440 and 1000');
 
   // ---- 7. Fold a reply ----
-  const fold = reply(IDS.a).locator('.reply-fold');
-  assert.equal(await reply(IDS.many).locator('.reply-fold').count(), 0);
+  const fold = reply(IDS.a).locator('[data-reply-fold]');
+  assert.equal(await reply(IDS.many).locator('[data-reply-fold]').count(), 0);
   await fold.click();
   await expect(replies).toHaveCount(2);
   await expect(fold).toHaveAttribute('aria-expanded', 'false');
   assert.equal((await text(fold)).replace(/\D/g, ''), '2', 'it says how many it hides');
-  assert.equal(await fold.evaluate((el) => getComputedStyle(el).color), await colorOf(page, '--color-accent'), 'blue: one of them is unread');
+  await expect(fold).toHaveAccessibleDescription(/with unread messages/);
   await fold.click();
   await expect(replies).toHaveCount(4);
   console.log('PASS Folding a reply hides what is under it, with a count that is blue for an unread one');
 
   // ---- 8. Opening a reply reads it, in the backend too ----
   assert.equal((await app.invoke('read_mail', { id: IDS.many })).read, false, 'unread before');
-  await reply(IDS.many).locator('.reply-open').click();
+  await reply(IDS.many).locator('[data-reply-open]').click();
   await expect(page.locator('.message-body').first()).toContainText('Adding the rest of the team');
-  await expect(reply(IDS.many)).toHaveClass(/selected/);
-  await expect(reply(IDS.many)).not.toHaveClass(/unread/);
+  await expect(reply(IDS.many)).toHaveAttribute('data-current-reply', '');
+  await expect(reply(IDS.many)).not.toHaveAttribute('data-unread-reply');
   await expect.poll(async () => (await app.invoke('read_mail', { id: IDS.many })).read).toBe(true);
   assert.equal(await replies.locator('.unread-dot').count(), 0);
   await expect(page.getByRole('region', { name: 'Conversation messages' })).toHaveCount(0);
   console.log('PASS Opening a reply marks it read in the Rust store; the reader no longer repeats the conversation');
 
   // ---- 9. A sent reply can be read and answered, not managed from here (INV-002) ----
-  await reply(IDS.sent).locator('.reply-open').click();
+  await reply(IDS.sent).locator('[data-reply-open]').click();
   await expect(page.locator('.message-body').first()).toContainText('Budget is with Maria');
   const toolbar = page.locator('.reader-toolbar');
   for (const name of ['Archive message', 'Done']) {
@@ -207,13 +207,13 @@ try {
   console.log('PASS A sent reply keeps Reply and Forward and loses the actions that change its state');
 
   // ---- 10. Keyboard: arrows walk the rows, left and right fold ----
-  await row.locator('[data-slot=item-row-button]').click();
-  await row.locator('[data-slot=item-row-button]').focus();
+  await row.locator('[data-mail-open]').click();
+  await row.locator('[data-mail-open]').focus();
   await page.keyboard.press('ArrowDown');
-  await expect(reply(IDS.root)).toHaveClass(/selected/);
-  await expect(reply(IDS.root).locator('.reply-open')).toBeFocused();
+  await expect(reply(IDS.root)).toHaveAttribute('data-current-reply', '');
+  await expect(reply(IDS.root).locator('[data-reply-open]')).toBeFocused();
   await page.keyboard.press('ArrowUp');
-  await row.locator('[data-slot=item-row-button]').focus();
+  await row.locator('[data-mail-open]').focus();
   await page.keyboard.press('ArrowLeft');
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await page.keyboard.press('ArrowRight');

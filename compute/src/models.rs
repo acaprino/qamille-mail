@@ -75,6 +75,14 @@ pub fn installed(dir: &Path) -> bool {
     })
 }
 
+/// Confirms the files in an installation match the pinned catalog.
+pub fn verified(dir: &Path) -> bool {
+    installed(dir) && MODEL_FILES.iter().all(|file| {
+        download::hash_prefix(&dir.join(file.local), file.size)
+            .is_ok_and(|hash| download::hash_hex(hash) == file.sha256)
+    })
+}
+
 /// Model download progress, as `GET /health` reports it.
 #[derive(Clone, Debug, Default)]
 pub struct ModelDownload {
@@ -116,9 +124,6 @@ pub fn download_model_with(
     progress: &(dyn Fn(u64, u64) + Sync),
 ) -> Result<(), String> {
     let _single = DOWNLOAD_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if installed(dir) {
-        return Ok(());
-    }
     // Another process (a second server on the same `data/`) shares the `.part` files: one
     // download at a time across processes too; the second one then finds the model installed.
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -130,9 +135,6 @@ pub fn download_model_with(
         .open(dir.join("download.lock"))
         .map_err(|e| e.to_string())?;
     lock.lock().map_err(|e| e.to_string())?;
-    if installed(dir) {
-        return Ok(());
-    }
     update_download(|state| {
         state.running = true;
         state.error = None;

@@ -45,7 +45,7 @@ if (native) {
   await page.getByRole('button', { name: /^New message/ }).waitFor();
 }
 const subject = 'Q4 proposal: can you review by Thursday?';
-const message = page.locator('[data-slot=item-row-button]', { hasText: `${subject}` });
+const message = page.locator('[data-mail-open]', { hasText: `${subject}` });
 const notices = page.getByRole('region', { name: 'Recent email actions' });
 const undo = () => notices.getByRole('button', { name: /^Undo:/ }).last();
 const advance = (ms) => page.waitForTimeout(ms);
@@ -153,7 +153,7 @@ try {
       assert.equal(await ticks(), 1, 'One tick while the countdown is on screen');
       // The window closes: the action is only being confirmed, counted by the single activity
       // indicator (ADR-0007 decision 7) — the stack no longer has a "Saving…" line.
-      const activity = page.locator('.activity-indicator');
+      const activity = page.locator('[data-activity="card"]');
       await expect(activity.getByText('Confirming 1 action…')).toBeVisible({ timeout: 8000 });
       assert.equal(
         await page.locator('.undo-confirming').count(),
@@ -261,7 +261,7 @@ try {
       await advance(5500);
       await expect(notices).toHaveCount(0);
       await page.getByRole('button', { name: /^Sent\s*\d*$/ }).click();
-      await expect(page.locator('[data-slot=item-row-button]', { hasText: 'Undo send check' })).toBeVisible();
+      await expect(page.locator('[data-mail-open]', { hasText: 'Undo send check' })).toBeVisible();
     });
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ native: !!native, passed: results.length, errors }));

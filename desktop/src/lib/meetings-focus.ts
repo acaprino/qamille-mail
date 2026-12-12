@@ -10,5 +10,5 @@ export async function keepFocusInDetail(): Promise<void> {
   await tick();
   const active = document.activeElement;
   if (active && active !== document.body) return;
-  document.querySelector<HTMLElement>('.meetings-page .detail-pane')?.focus({ preventScroll: true });
+  document.querySelector<HTMLElement>('[data-page="meetings"] [data-meeting="pane"]')?.focus({ preventScroll: true });
 }

@@ -2195,16 +2195,18 @@ mod tests {
     #[test]
     fn writes_use_fresh_nonces_without_replacing_the_key() {
         let workspace = Workspace::new();
-        workspace.vault().set("ai-key", "same-value").unwrap();
-        let first = fs::read(workspace.0.join("credentials.json")).unwrap();
-        let key = fs::read(workspace.0.join("credentials.key")).unwrap();
-        workspace.vault().set("ai-key", "same-value").unwrap();
-        assert_ne!(
-            fs::read(workspace.0.join("credentials.json")).unwrap(),
-            first
-        );
-        assert_eq!(fs::read(workspace.0.join("credentials.key")).unwrap(), key);
-        assert_eq!(workspace.vault().get("ai-key").unwrap(), "same-value");
+        let nonce = || read_vault(&workspace.path(VAULT_FILE)).unwrap().unwrap().nonce;
+        workspace.vault().set("ai-key", "first").unwrap();
+        let first = nonce();
+        let key = workspace.read(PLAIN_KEY_FILE);
+
+        workspace.vault().set("ai-key", "first").unwrap();
+        assert_eq!(nonce(), first, "an unchanged value skips the write");
+
+        workspace.vault().set("ai-key", "second").unwrap();
+        assert_ne!(nonce(), first);
+        assert_eq!(workspace.read(PLAIN_KEY_FILE), key);
+        assert_eq!(workspace.vault().get("ai-key").unwrap(), "second");
     }
 
     #[test]

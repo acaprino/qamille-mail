@@ -3,6 +3,19 @@
 One section per release, newest first: `## <version>` and what changed for whoever uses the app. The section of the
 version the files hold is the release's notes on GitHub; the pull request into main is refused without it.
 
+## 0.0.3
+
+- Create signatures in the visual editor or edit the HTML directly. You can also view both side by side.
+- Import verified Gmail aliases or add an address you already use for sending. Choose a default signature for each
+  address. In replies and forwards, place it after your text or at the end of the conversation, and change that
+  choice for a single message.
+- Reply all leaves out your own aliases. Synced drafts reflect changes to signatures, and groups of avatars help
+  you recognize accounts and recipients at a glance.
+- Start a message from the title bar, mark inbox conversations as done and act on multiple messages at once.
+  The reader is more compact and spacing follows your chosen density.
+- The status bar shows available shortcuts and lets you retry a failed sync. Brief Gmail disconnects produce
+  fewer repeated alerts.
+
 ## 0.0.2
 
 - Mail now has a separate selection mode for working with several messages. Keyboard focus stays on the active row.

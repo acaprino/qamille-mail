@@ -1350,7 +1350,7 @@ mod tests {
     #[test]
     fn blind_copy_is_in_envelope_and_never_in_delivered_headers() {
         let account=crate::model::Account{email:"from@example.test".into(),..Default::default()};
-        let outgoing=super::Outgoing{message_id:Some("<stable@example.test>".into()),to:vec!["to@example.test".into()],cc:vec![],bcc:vec!["private@example.test".into()],subject:"Test".into(),body:"Synthetic".into(),html:None,in_reply_to:None,attachments:vec![]};
+        let outgoing=super::Outgoing{from_alias:None,message_id:Some("<stable@example.test>".into()),to:vec!["to@example.test".into()],cc:vec![],bcc:vec!["private@example.test".into()],subject:"Test".into(),body:"Synthetic".into(),html:None,in_reply_to:None,attachments:vec![]};
         let message=super::build_message(&account,"Sender",&outgoing).unwrap();
         assert!(message.envelope().to().iter().any(|address|address.to_string()=="private@example.test"));
         let headers=String::from_utf8(message.formatted()).unwrap();

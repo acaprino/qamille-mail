@@ -1,6 +1,8 @@
 // Browser-only adapter. It never connects to Gmail or reads local user data.
 // Its sample fixture is exported from the Rust domain, not a second product store.
 import fixture from './sample.json';
+import { senderChoices, senderKey } from './composer';
+import { addressOf } from './people';
 import { downloadSample, sampleThread } from './preview-export';
 import { REPLY_CAP, conversationIds, groupConversations, replyRows } from './conversations';
 import { sampleSearch, sampleSnippet } from './preview-search';
@@ -26,6 +28,7 @@ import type {
   Draft,
   CalendarEvent,
   Signature,
+  SenderSettings,
   UndoAction,
   UndoOperation,
   AccountStoragePolicy,
@@ -767,21 +770,33 @@ export async function previewCommand(
     }
     case 'list_drafts':
       return structuredClone(view.drafts);
+    case 'render_body': {
+      const { markdownToHtml } = await import('../ui/RichText');
+      return markdownToHtml(String(args.body));
+    }
     case 'create_draft': {
       const email = store.emails.find((e) => e.id === args.replyTo);
+      const accountId = Number(args.accountId || email?.account_id || store.accounts[0]?.id);
+      const choices = senderChoices(store.accounts, store.signatures, accountId);
+      const account = store.accounts.find((a) => a.id === accountId);
+      if (!account) throw new Error('Account not found');
+      const recipient = email?.account_id === accountId
+        ? [...email.to, ...email.cc].map(addressOf).find((address) =>
+          address === addressOf(account.email) || account.aliases?.some((a) => addressOf(a.email) === address))
+        : null;
+      const sender = choices.find((c) => c.value === senderKey(accountId, recipient)) ?? choices[0];
       const d: Draft = {
         id: ++store.next_id,
-        account_id: Number(args.accountId || email?.account_id || store.accounts[0].id),
+        ...sender.defaults,
         to: email && !args.forward ? email.from_addr : '',
         cc: '',
         subject: email ? `${args.forward ? 'Fwd' : 'Re'}: ${email.subject}` : '',
         body: '',
-        reply_to: email?.id || null,
+        reply_to: args.forward ? null : email?.id ?? null,
         send_at: null,
         attachments: [],
         updated: now(),
         format: 'Plain',
-        signature_id: store.signatures[0]?.id || null,
         quote: email
           ? `On ${fullDate(email.date, email.date_missing)}, ${email.from_name} wrote:\n${email.body}`
           : '',
@@ -848,12 +863,46 @@ export async function previewCommand(
     case 'delete_event':
       store.events = store.events.filter((e) => e.id !== args.id);
       return;
+    case 'import_sender_aliases':
+      throw new Error('Sender import is unavailable for this account');
+    case 'save_sender_settings': {
+      const account = store.accounts.find((a) => a.id === args.accountId);
+      if (!account) throw new Error('Account not found');
+      const settings = structuredClone(args.settings) as SenderSettings;
+      const expected = args.expected as SenderSettings;
+      if (JSON.stringify(account.aliases ?? []) !== JSON.stringify(expected.aliases)
+          || JSON.stringify(account.signature) !== JSON.stringify(expected.signature)
+          || !!account.signature_after_quote !== expected.signature_after_quote) {
+        throw new Error('Sender settings changed. Review the addresses and save again.');
+      }
+      const removed = account.aliases?.filter((a) => !settings.aliases.some((b) => addressOf(a.email) === addressOf(b.email)));
+      if (store.drafts.some((d) => d.account_id === account.id && removed?.some((a) => addressOf(a.email) === addressOf(d.from_alias ?? ''))))
+        throw new Error('Change the sender of drafts using this alias before removing it');
+      Object.assign(account, settings);
+      return;
+    }
+    case 'delete_signature': {
+      store.signatures = store.signatures.filter((s) => s.id !== args.id);
+      for (const account of store.accounts) {
+        if (typeof account.signature === 'object' && account.signature.Id === args.id) account.signature = 'None';
+        if (account.last_signature === args.id) account.last_signature = null;
+        for (const alias of account.aliases ?? []) if (alias.signature_id === args.id) alias.signature_id = null;
+      }
+      for (const draft of store.drafts) if (draft.signature_id === args.id) draft.signature_id = null;
+      return;
+    }
     case 'save_signature': {
       const s = structuredClone(args.signature) as Signature;
+      s.modified = now();
+      s.name = s.name.trim();
       if (!s.id) {
         s.id = ++store.next_id;
         store.signatures.push(s);
-      } else store.signatures[store.signatures.findIndex((x) => x.id === s.id)] = s;
+      } else {
+        const index = store.signatures.findIndex((x) => x.id === s.id);
+        if (index < 0) throw new Error('Signature not found');
+        store.signatures[index] = s;
+      }
       return structuredClone(s);
     }
     case 'read_attachment': {

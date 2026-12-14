@@ -1,5 +1,5 @@
 //! Reads the small markup older drafts and signatures were saved in, and builds the final message
-//! in the original's order: message, signature, quote (DraftFullBodyGenerator, SparkComposer 0x180065180).
+//! with the signature before or after the quoted conversation.
 
 use crate::domain::text;
 use crate::model::{BodyFormat, Draft, Store};
@@ -250,32 +250,31 @@ pub struct Rendered {
     pub html: Option<String>,
 }
 
-/// The message as it will leave: message, then signature, then quote.
+/// The same order for both MIME alternatives, without editing the draft body.
 pub fn render_draft(store: &Store, d: &Draft) -> Rendered {
     let signature = d.signature_id.and_then(|id| store.signature(id));
-    let sig_plain = signature.map(|s| s.plain_body()).unwrap_or_default();
-    let sig_html = signature.map(|s| s.html_body()).unwrap_or_default();
-    let join = |parts: Vec<String>| parts.into_iter().filter(|p| !p.trim().is_empty()).collect::<Vec<_>>().join("\n\n");
-    let quote_plain = d.quote.clone();
-    match d.format {
-        BodyFormat::Plain => Rendered { plain: join(vec![d.body.clone(), sig_plain, quote_plain]), html: None },
-        BodyFormat::Rich | BodyFormat::Html => {
-            let (body_html, body_plain) = if d.format == BodyFormat::Rich {
-                (markup_to_html(&d.body), markup_to_plain(&d.body))
-            } else {
-                (d.body.clone(), crate::richdoc::RichDoc::from_html(&d.body).text)
-            };
-            let mut html = format!("<div style=\"font-family:sans-serif;font-size:14px\">{body_html}");
-            if !sig_plain.trim().is_empty() {
-                html.push_str(&format!("<br><div>{sig_html}</div>"));
-            }
-            if !d.quote.trim().is_empty() {
-                html.push_str(&format!("<br><blockquote style=\"margin:0 0 0 8px;padding-left:8px;border-left:2px solid #ccc\">{}</blockquote>", plain_to_html(&d.quote)));
-            }
-            html.push_str("</div>");
-            Rendered { plain: join(vec![body_plain, sig_plain, quote_plain]), html: Some(html) }
-        }
-    }
+    let join = |body: String, signature: String, quote: String, separator: &str| {
+        let parts = if d.signature_after_quote { [body, quote, signature] } else { [body, signature, quote] };
+        parts.into_iter().filter(|s| !s.trim().is_empty()).collect::<Vec<_>>().join(separator)
+    };
+    let plain = join(
+        convert_body(&d.body, d.format, BodyFormat::Plain),
+        signature.map(|s| s.plain_body()).unwrap_or_default(),
+        d.quote.clone(),
+        "\n\n",
+    );
+    let html = (d.format != BodyFormat::Plain || signature.is_some_and(|s| s.html)).then(|| {
+        let body = convert_body(&d.body, d.format, BodyFormat::Html);
+        let sig = signature.filter(|s| !s.body.trim().is_empty())
+            .map(|s| format!("<div>{}</div>", s.html_body())).unwrap_or_default();
+        let quote = if d.quote.trim().is_empty() {
+            String::new()
+        } else {
+            format!("<blockquote style=\"margin:0 0 0 8px;padding-left:8px;border-left:2px solid #ccc\">{}</blockquote>", plain_to_html(&d.quote))
+        };
+        format!("<div style=\"font-family:sans-serif;font-size:14px\">{}</div>", join(body, sig, quote, "<br>"))
+    });
+    Rendered { plain, html }
 }
 
 #[cfg(test)]
@@ -345,6 +344,8 @@ mod tests {
         let r = render_draft(&s, &d);
         assert_eq!(r.plain, "Ciao\n\nAlfio\n\nCitazione");
         assert!(r.html.is_none());
+        let tail = Draft { signature_after_quote: true, ..d.clone() };
+        assert_eq!(render_draft(&s, &tail).plain, "Ciao\n\nCitazione\n\nAlfio");
         let d = Draft { format: BodyFormat::Rich, ..d };
         let r = render_draft(&s, &d);
         let h = r.html.unwrap();

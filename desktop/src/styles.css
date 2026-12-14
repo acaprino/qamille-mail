@@ -52,7 +52,6 @@
   position: fixed;
   inset: 0 0 auto;
 }
-.sync-failed { color: var(--color-destructive); }
 .preview-badge {
   font-size: var(--text-2xs);
   color: var(--color-ink-mute);
@@ -188,27 +187,11 @@
   scrollbar-width: thin;
   scrollbar-color: var(--color-input) transparent;
 }
-.message-location {
-  display: flex;
-  flex-wrap: wrap;
-  overflow-wrap: anywhere;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--text-2xs);
-  color: var(--color-ink-mute);
-  margin-bottom: 8px;
-}
-/* A delayed spinner keeps a fast message open from flashing. */
-.message-heading {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--pad-sm);
-  margin-bottom: var(--pad-sm);
-}
 .message-title {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* A delayed spinner keeps a fast message open from flashing. */
 .opening-mark {
   display: inline-flex;
   flex-shrink: 0;
@@ -225,76 +208,6 @@
   .opening-mark .spinning {
     animation: none;
   }
-}
-.message-sender {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: var(--text-xs);
-  color: var(--color-ink-mute);
-}
-.message-sender strong {
-  font-size: var(--text-sm);
-  font-weight: 600;
-  color: var(--color-ink);
-}
-.sender-address {
-  margin-left: 8px;
-}
-.header-row {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
-}
-.header-label {
-  flex: none;
-  width: 36px;
-}
-.header-value {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  color: var(--color-ink-soft);
-}
-/* Who the message went to: three names and a count, the full list in a box of its own, and
-   nothing that widens or lengthens the pane however many there are. */
-.recipient-line {
-  position: relative;
-  padding-left: 44px;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.recipient-label {
-  position: absolute;
-  left: 0;
-}
-.recipient-head {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-}
-.recipient-names {
-  color: var(--color-ink-soft);
-}
-.recipient-toggle {
-  padding: 0;
-  font-size: var(--text-xs);
-  color: var(--color-accent);
-}
-/* Not `.recipient-list`: that name is the composer's suggestion popover. */
-.recipient-full {
-  display: block;
-  max-height: var(--recipients-max);
-  overflow: auto;
-  margin: 2px 0 0;
-  padding: 4px 8px;
-  border: 1px solid var(--color-paper-2);
-  border-radius: var(--radius-md);
-  color: var(--color-ink-soft);
-}
-.ai-summary {
-  margin: var(--pad-md) 0;
-  max-width: 760px;
 }
 /* A line of at most 760px is the measure the eye can follow without losing its place. */
 .message-body {
@@ -415,49 +328,6 @@
   overflow: auto;
   flex: 1;
   min-height: 80px;
-}
-/* The formatting bar is Sigrid's Toolbar; this is only the line under it and the room around it. */
-.format-toolbar {
-  padding: 4px 0;
-  border-bottom: 1px solid var(--color-line);
-}
-/* The text keeps its column; the room at its sides is for the ring of the focus, which never touches the words. */
-.rich-content {
-  min-height: 160px;
-  padding: 12px 10px;
-  margin-inline: -10px;
-  font-size: var(--text-sm);
-  line-height: 1.65;
-  overflow-wrap: anywhere;
-}
-/* The same ring as every field (theme/base.css); the body is a contenteditable, so it shows it on click too. */
-.rich-content:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: -2px;
-  border-radius: var(--radius-md);
-}
-/* The recipients sit on the row: the bare field inside them has no box (the base rule boxes every bare input). */
-.rich-content p {
-  margin: 0 0 10px;
-}
-.rich-content ul,
-.rich-content ol {
-  padding-left: 24px;
-}
-.rich-content blockquote {
-  border-left: 3px solid var(--color-input);
-  padding-left: 12px;
-  color: var(--color-ink-mute);
-  margin-left: 0;
-}
-.rich-content a {
-  color: var(--color-accent);
-}
-.rich-content h1 {
-  font-size: var(--text-2xl);
-}
-.rich-content h2 {
-  font-size: var(--text-xl);
 }
 .composer-body pre {
   white-space: pre-wrap;
@@ -787,9 +657,6 @@
 .merge-book { display: flex; align-items: center; gap: 8px; min-height: var(--control-md); font-size: var(--text-sm); }
 .merge-preview { list-style: none; margin: 8px 0; padding: 8px 10px; border-radius: var(--radius-md); background: var(--color-paper); font-size: var(--text-sm); display: flex; flex-direction: column; gap: 4px; }
 .merge-preview .merge-delete { color: var(--color-destructive); font-weight: 600; }
-/* Set off from the address before it, so its focus ring does not touch the «>»; the ring is rounded like
-   every other one. */
-.add-sender { margin-left: 8px; padding-inline: 4px; border-radius: var(--radius-sm); font-size: var(--text-xs); color: var(--color-accent); }
 .contacts-settings-books { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; }
 .contacts-settings-books li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: var(--control-md); }
 /* Three columns: the book, when it was last read and what Qamille may write there. The states line up from

@@ -95,7 +95,7 @@ fn the_signature_text_travels_and_is_bound_to_the_new_mailbox() {
     let id = a.add_gmail("giulia@gmail.com", "t", CLIENT);
     a.context
         .update(|s| {
-            s.signatures.push(qamille::domain::model::Signature { id: 7, name: "Mia".into(), body: "Giulia Rossi".into(), modified: 1, html: false });
+            s.signatures.push(qamille::domain::model::Signature { id: 7, name: "Mia".into(), body: "<b>Giulia Rossi</b>".into(), modified: 1, html: true });
             s.accounts.iter_mut().find(|x| x.id == id).unwrap().signature = SignatureBinding::Id(7);
             Ok(())
         })
@@ -105,7 +105,9 @@ fn the_signature_text_travels_and_is_bound_to_the_new_mailbox() {
     let store = b.store();
     let account = store.accounts.iter().find(|x| x.email == "giulia@gmail.com").unwrap();
     let SignatureBinding::Id(sig) = account.signature else { panic!("not bound: {:?}", account.signature) };
-    assert_eq!(store.signatures.iter().find(|s| s.id == sig).unwrap().body, "Giulia Rossi");
+    let signature = store.signature(sig).unwrap();
+    assert!(signature.html);
+    assert_eq!(signature.body, "<b>Giulia Rossi</b>");
 }
 
 #[test]
@@ -119,7 +121,37 @@ fn the_credentials_go_only_to_the_session_address_with_the_device_key() {
 }
 
 #[test]
+fn a_large_signature_stays_local_without_blocking_mailbox_sync() {
+    use qamille::domain::{model::Signature, sync::MAX_SIGNATURE_BYTES};
+    let (_, a, b) = pair();
+    let id = a.add_gmail("giulia@gmail.com", "t", CLIENT);
+    let logo = "x".repeat(MAX_SIGNATURE_BYTES + 1);
+    a.context.update(|s| {
+        s.signatures.push(Signature { id: 7, body: logo.clone(), html: true, ..Default::default() });
+        s.accounts.iter_mut().find(|x| x.id == id).unwrap().signature = SignatureBinding::Id(7);
+        Ok(())
+    }).unwrap();
+    a.sync.sync_now().unwrap();
+    b.sync.sync_now().unwrap();
+    assert_eq!(b.store().accounts.len(), 1);
+    assert!(b.store().signatures.is_empty());
+    b.context.update(|s| {
+        s.signatures.push(Signature { id: 8, body: "Remote".into(), ..Default::default() });
+        s.accounts[0].signature = SignatureBinding::Id(8);
+        Ok(())
+    }).unwrap();
+    b.sync.sync_now().unwrap();
+    a.sync.sync_now().unwrap();
+    assert_eq!(a.store().signature(7).unwrap().body, logo);
+}
+
+#[test]
 fn a_signature_two_mailboxes_share_is_not_rewritten_by_an_item_and_nothing_bounces() {
+    shared_signature(false);
+    shared_signature(true);
+}
+
+fn shared_signature(via_alias: bool) {
     use qamille::domain::model::Signature;
     let (server, a, b) = pair();
     let ida = a.add_gmail("giulia@gmail.com", "t", CLIENT);
@@ -133,12 +165,18 @@ fn a_signature_two_mailboxes_share_is_not_rewritten_by_an_item_and_nothing_bounc
     a.sync.sync_now().unwrap();
     // On the other computer two mailboxes use the signature 7.
     b.add_gmail("giulia@gmail.com", "t", CLIENT);
-    b.add_gmail("altra@gmail.com", "t2", CLIENT);
+    let other = b.add_gmail("altra@gmail.com", "t2", CLIENT);
     b.context
         .update(|s| {
             s.signatures.push(Signature { id: 7, name: "Comune".into(), body: "Firma comune".into(), modified: 1, html: false });
             for account in s.accounts.iter_mut() {
-                account.signature = SignatureBinding::Id(7);
+                if via_alias && account.id == other {
+                    account.aliases.push(qamille::model::SenderAlias {
+                        email: "team@example.test".into(), signature_id: Some(7), ..Default::default()
+                    });
+                } else {
+                    account.signature = SignatureBinding::Id(7);
+                }
             }
             Ok(())
         })

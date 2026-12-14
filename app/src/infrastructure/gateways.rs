@@ -112,6 +112,7 @@ mod outgoing_snapshot_tests {
         assert_eq!(std::fs::read(&snapshots[1]).unwrap(), b"second report");
 
         let message = mail::Outgoing {
+            from_alias: None,
             message_id: None, to: vec!["recipient@example.test".into()], cc: vec![], bcc: vec![],
             subject: "Synthetic attachment".into(), body: "Body".into(), html: None,
             in_reply_to: None, attachments: snapshots.clone(),
@@ -171,6 +172,9 @@ impl GmailGateway {
     }
 }
 impl MailGateway for GmailGateway {
+    fn list_sender_aliases(&self, account: &Account) -> AppResult<Vec<crate::model::SenderAlias>> {
+        super::gmail_drafts::list_sender_aliases(account)
+    }
     fn send_remote_draft(&self,account:&Account,sender_name:&str,message:OutgoingMessage,id:&str,revision:&str)->AppResult<()>{super::gmail_drafts::send_snapshot(account,sender_name,message,id,revision)}
     fn authorize_mcp_delivery(&self,profile:Option<&str>,account_id:u32)->AppResult<()> {
         let current = super::mcp_config::active_workspace(&Store::data_dir())?;
@@ -268,6 +272,7 @@ impl MailGateway for GmailGateway {
             a,
             name,
             &mail::Outgoing {
+                from_alias: message.from_alias,
                 message_id:message.message_id,
                 to: message.to,
                 cc: message.cc,

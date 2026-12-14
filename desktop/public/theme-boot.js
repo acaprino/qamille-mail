@@ -18,6 +18,8 @@ try {
     const colors = paint[root.dataset.scheme];
     if (colors && paint.sizes && ['compact', 'normal', 'large'].includes(density) && ['calm', 'balanced', 'vivid'].includes(tone)) {
       root.dataset.density = density;
+      // The room around the panels follows the density (src/theme/compatto.ts).
+      root.dataset.room = { compact: 'compact', normal: 'regular', large: 'airy' }[density];
       root.dataset.tone = tone;
       for (const [name, value] of Object.entries(colors)) {
         if (/^--[a-z0-9-]+$/.test(name) && typeof value === 'string' && /^#[a-f0-9]{6}([a-f0-9]{2})?$/i.test(value)) root.style.setProperty(name, value);

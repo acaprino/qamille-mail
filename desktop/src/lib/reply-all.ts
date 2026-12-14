@@ -1,4 +1,10 @@
 import { addressOf } from './people.ts';
+import type { Account } from './types';
+
+export function ownAddresses(accounts: Account[]): Set<string> {
+  return new Set(accounts.flatMap((account) =>
+    [account.email, ...(account.aliases ?? []).map((alias) => alias.email)].map(addressOf)));
+}
 
 /**
  * Who a reply to everyone goes to: the sender and the other people the message was sent to, then

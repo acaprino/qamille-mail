@@ -2,7 +2,7 @@ use crate::runtime::{DesktopState, blocking};
 use qamille::{
     application::{
         AppError, AppResult,
-        workspace::{SettingsUpdate, WorkspaceSnapshot},
+        workspace::{SenderSettings, SettingsUpdate, WorkspaceSnapshot},
     },
     model::{Event, Signature},
 };
@@ -67,6 +67,29 @@ pub async fn delete_event(state: State<'_, DesktopState>, id: u64) -> AppResult<
         if qamille::mcp::calendar::is_remote_projection(id)? {return Err(AppError::new("remote_event","Delete the provider event from Calendar"));}
         s.delete_event(id)
     }).await
+}
+#[tauri::command]
+pub async fn import_sender_aliases(state: State<'_, DesktopState>, account_id: u32) -> AppResult<usize> {
+    use qamille::application::account_worker::{Job, Priority};
+    let (reply, result) = std::sync::mpsc::channel();
+    state.workers.submit(account_id, Priority::UserAction, Job::ImportAliases { reply })?;
+    blocking(move || result.recv().map_err(|_| AppError::external("Could not read Gmail aliases"))?).await
+}
+#[tauri::command]
+pub async fn save_sender_settings(
+    state: State<'_, DesktopState>, account_id: u32, expected: SenderSettings, settings: SenderSettings,
+) -> AppResult<()> {
+    let workspace = state.workspace.clone();
+    blocking(move || workspace.save_sender_settings(account_id, expected, settings)).await?;
+    state.sync.nudge();
+    Ok(())
+}
+#[tauri::command]
+pub async fn delete_signature(state: State<'_, DesktopState>, id: u64) -> AppResult<()> {
+    let workspace = state.workspace.clone();
+    blocking(move || workspace.delete_signature(id)).await?;
+    state.sync.nudge();
+    Ok(())
 }
 #[tauri::command]
 pub async fn save_signature(

@@ -2,7 +2,7 @@
 // address, the reader first, and a short list with the rest counted.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addressOf, displayName, personIndex, recipientView } from '../src/lib/people.ts';
+import { addressOf, displayName, draftRecipients, mailboxAddress, personIndex, recipientView } from '../src/lib/people.ts';
 
 const index = personIndex([
   { name: 'Ada Lovelace', address: 'Ada@Example.test' },
@@ -10,10 +10,25 @@ const index = personIndex([
   { name: '', address: 'nameless@example.test' },
 ]);
 
+test('draft avatars combine To and Cc, omit Bcc and count a mailbox only once', () => {
+  const draft = { to: '"Rossi, Rita" <rita@example.test>; ada@example.test',
+    cc: 'Ada <ADA@example.test>, grace@example.test', bcc: 'private@example.test' };
+  assert.deepEqual(draftRecipients(index, draft), [
+    { name: 'Rossi, Rita' }, { name: 'Ada Lovelace' }, { name: 'Grace Hopper' },
+  ]);
+  assert.deepEqual(draftRecipients(index, { ...draft, to: '', cc: '' }), []);
+});
+
 test('the index is keyed by the lowercase address and skips empty names', () => {
   assert.equal(index.get('ada@example.test'), 'Ada Lovelace');
   assert.equal(index.has('nameless@example.test'), false);
   assert.equal(index.size, 2);
+});
+
+test('the reader displays and copies the original address without the display name', () => {
+  assert.equal(mailboxAddress('"Ada Lovelace" <Ada+Mail@Example.test>'), 'Ada+Mail@Example.test');
+  assert.equal(mailboxAddress('  Person@example.test  '), 'Person@example.test');
+  assert.equal(mailboxAddress('  '), '');
 });
 
 test('addressOf reads the address out of "Name <address>" and plain forms', () => {

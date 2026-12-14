@@ -1,11 +1,11 @@
-import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
+import { lazy, Suspense, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import Badge from '../ui/Badge';
 import Button from '../ui/Button';
-import Checkbox from '../ui/Checkbox';
 import { Disclosure, FieldGroup, FieldRow, FormField } from '../ui/Field';
 import Icon from '../ui/Icon';
 import { ItemList, ItemRow } from '../ui/ItemList';
-import { Cluster, Column, Dot, Heading, Page, Section, Text } from '../ui/Layout';
+import Avatar from '../ui/Avatar';
+import { Cluster, Column, Heading, Page, Section, Text } from '../ui/Layout';
 import Note from '../ui/Note';
 import Select, { SearchableSelect } from '../ui/Select';
 import Switch from '../ui/Switch';
@@ -21,7 +21,7 @@ import { timeZoneChoices } from '../lib/regional';
 import { useViewSidebar } from '../lib/view-sidebar';
 import { useReactive } from '../lib/store';
 import { tick } from '../lib/tick';
-import type { Settings as WorkspaceSettings, Signature, Workspace } from '../lib/types';
+import type { Settings as WorkspaceSettings, Workspace } from '../lib/types';
 import AccountStorage from './AccountStorage';
 import MailboxSync from './MailboxSync';
 import GoogleSetupGuide from './GoogleSetupGuide';
@@ -33,7 +33,9 @@ import ContactsSettings from './contacts/ContactsSettings';
 import ComputeSettings from './ComputeSettings';
 import DesktopSettings from './DesktopSettings';
 import VaultSettings from './VaultSettings';
-import { Input, Textarea } from '../ui/Input';
+import { Input } from '../ui/Input';
+
+const SignatureSettings = lazy(() => import('./SignatureSettings'));
 
 export type SettingsHandle = {
   /** Opens a section by its key ('General', 'Accounts', 'Local storage', 'Search', 'Meetings'…); unknown keys are ignored. */
@@ -64,7 +66,6 @@ export type SettingsProps = {
 
 /** A plain deep copy, also of the reactive proxies (structuredClone cannot copy a Proxy). */
 const copy = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
-const emptySignature = (): Signature => ({ id: 0, name: '', body: '', html: false, modified: 0 });
 
 const SECTION_NAMES: Record<string, [string, string]> = {
   General: ['Generali', 'General'],
@@ -72,7 +73,7 @@ const SECTION_NAMES: Record<string, [string, string]> = {
   Accounts: ['Account', 'Accounts'],
   'Local storage': ['Archivio locale', 'Local storage'],
   Assistant: ['Assistente', 'Assistant'],
-  Signatures: ['Firme', 'Signatures'],
+  Signatures: ['Firme e alias', 'Signatures and aliases'],
   Search: ['Ricerca', 'Search'],
   Compute: ['Calcolo', 'Compute'],
   Contacts: ['Rubrica', 'Contacts'],
@@ -134,9 +135,8 @@ export default function Settings({
     email: '',
     name: '',
     password: '',
-    signature: emptySignature(),
   }));
-  const { settings, signature } = form;
+  const { settings } = form;
   const googleCancelled = useRef(false);
   const disposed = useRef(false);
   const googleClientInput = useRef<HTMLInputElement>(null);
@@ -357,7 +357,7 @@ export default function Settings({
           header={
             <Cluster justify="between" gap="md">
               <Heading level={1} size="page">{tr('Impostazioni', 'Settings')}</Heading>
-              {section !== 'Local storage' && section !== 'Contacts' && section !== 'Look' && (
+              {section !== 'Local storage' && section !== 'Contacts' && section !== 'Look' && section !== 'Signatures' && (
                 <div className="settings-actions">
                   {unsaved && (
                     <>
@@ -499,7 +499,7 @@ export default function Settings({
                           plain
                           title={account.name}
                           description={account.email}
-                          leading={<Dot color={accountHex(account.color)} />}
+                          leading={<Avatar name={account.name || account.email} color={accountHex(account.color)} size="sm" decorative />}
                           end={
                             <Badge variant="secondary">
                               {account.kind === 'Sample' ? tr('Esempio', 'Sample') : tr('Collegato', 'Connected')}
@@ -741,62 +741,9 @@ export default function Settings({
                 </Column>
               </>
             ) : section === 'Signatures' ? (
-              <>
-                <Heading level={2}>{tr('Firma a modo tuo', 'Sign off your way')}</Heading>
-                <Column gap="xl">
-                  <Text as="p" variant="muted">
-                    {tr('Scegli una firma quando scrivi un messaggio.', 'Choose a signature when composing a message.')}
-                  </Text>
-                  {/* The current row is the signature open below; a new one being written is «New signature». */}
-                  <ItemList aria-label={tr('Firme', 'Signatures')}>
-                    {workspace.signatures.map((s) => (
-                      <ItemRow key={s.id} title={s.name} current={signature.id === s.id} onClick={() => (form.signature = copy(s))} />
-                    ))}
-                    <ItemRow
-                      title={tr('Nuova firma', 'New signature')}
-                      leading={<Icon name="plus" size={16} />}
-                      current={!workspace.signatures.some((x) => x.id === signature.id)}
-                      onClick={() => (form.signature = emptySignature())}
-                    />
-                  </ItemList>
-                  <Column gap="md">
-                    <FieldGroup variant="quiet" aria-label={tr('Firma', 'Signature')}>
-                      {/* «Save signature» waits for a name: Sigrid marks the field and says it is required. */}
-                      <FieldRow label={tr('Nome', 'Name')} layout="stack" required>
-                        <Input value={signature.name} onChange={(e) => (form.signature.name = e.currentTarget.value)} />
-                      </FieldRow>
-                      <FieldRow label={tr('Testo della firma', 'Signature text')} layout="stack">
-                        <Textarea
-                          rows={7}
-                          value={signature.body}
-                          onChange={(e) => (form.signature.body = e.currentTarget.value)}
-                        />
-                      </FieldRow>
-                    </FieldGroup>
-                    <Checkbox checked={signature.html} onChange={(checked) => (form.signature.html = checked)}>
-                      {tr('Questa firma contiene HTML', 'This signature contains HTML')}
-                    </Checkbox>
-                    <Cluster>
-                      <Button
-                        variant="secondary"
-                        disabled={form.busy || !signature.name.trim()}
-                        onClick={() =>
-                          void run(
-                            async () => {
-                              form.signature = await call<Signature>('save_signature', {
-                                signature: copy(form.signature),
-                              });
-                            },
-                            tr('Firma salvata', 'Signature saved'),
-                          )
-                        }
-                      >
-                        {tr('Salva firma', 'Save signature')}
-                      </Button>
-                    </Cluster>
-                  </Column>
-                </Column>
-              </>
+              <Suspense fallback={<Text variant="muted">{tr('Apertura delle firme…', 'Opening signatures…')}</Text>}>
+                <SignatureSettings workspace={workspace} changed={changed} notify={notify} />
+              </Suspense>
             ) : section === 'Compute' ? (
               <ComputeSettings />
             ) : section === 'Search' ? (

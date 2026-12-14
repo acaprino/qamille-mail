@@ -299,10 +299,16 @@ pub fn credential_key(account: &Account) -> String {
     }
 }
 
+/// A remote edit for one primary address must leave all other bindings intact.
+fn protected_signature(store: &Store, signature: &Signature) -> bool {
+    signature.body.len() > sync::MAX_SIGNATURE_BYTES
+        || store.accounts.iter().any(|a| a.aliases.iter().any(|alias| alias.signature_id == Some(signature.id)))
+        || store.accounts.iter().filter(|a| a.signature == SignatureBinding::Id(signature.id)).nth(1).is_some()
+}
+
 /// A local mailbox as an item, with the parts' HMACs.
 struct Local {
-    /// The signature of this mailbox is also the one of another: it goes out with the item, but
-    /// it is not part of what changed here, and an item from the server never rewrites it.
+    /// Shared and local-only signatures are excluded from change detection and remote writes.
     shared_signature: bool,
     /// Why the item cannot be sent (it does not pass the check an item must pass).
     invalid: Option<&'static str>,
@@ -465,10 +471,12 @@ impl SyncService {
             .transpose()?
             .filter(|secret| !secret.trim().is_empty());
         let signature = match account.signature {
-            SignatureBinding::Id(id) => store.signatures.iter().find(|s| s.id == id).map(|s| s.body.clone()).unwrap_or_default(),
-            _ => String::new(),
+            SignatureBinding::Id(id) => store.signature(id),
+            _ => None,
         };
-        let shared_signature = matches!(account.signature, SignatureBinding::Id(_)) && store.accounts.iter().filter(|a| a.signature == account.signature).count() > 1;
+        let shared_signature = signature.is_some_and(|s| protected_signature(store, s));
+        // An embedded logo can exceed the sync wire limit. Keep the signature locally.
+        let signature = signature.filter(|s| s.body.len() <= sync::MAX_SIGNATURE_BYTES);
         let item = SyncItem {
             schema: sync::SCHEMA,
             kind: sync::KIND.into(),
@@ -493,7 +501,8 @@ impl SyncService {
                 value,
                 client_secret,
             },
-            mail_signature: signature,
+            mail_signature: signature.map(|s| s.body.clone()).unwrap_or_default(),
+            mail_signature_html: signature.is_some_and(|s| s.html),
         };
         let (account_mac, credential_mac) = self.macs(&item, shared_signature)?;
         Ok(Some(Local { shared_signature, invalid: item.validate().err(), account_id: account.id, id: item.id(), item, account_mac, credential_mac }))
@@ -504,7 +513,12 @@ impl SyncService {
         let mut account = item.account.clone();
         account.oauth_client_id.clear();
         let signature = if shared_signature { "" } else { item.mail_signature.as_str() };
-        let account_part = serde_json::to_vec(&(&account, signature)).map_err(|_| AppError::storage("The synchronization state could not be computed"))?;
+        // Keep the MAC of legacy text signatures stable across the upgrade.
+        let account_part = if !shared_signature && item.mail_signature_html {
+            serde_json::to_vec(&(&account, signature, true))
+        } else {
+            serde_json::to_vec(&(&account, signature))
+        }.map_err(|_| AppError::storage("The synchronization state could not be computed"))?;
         // The client's secret is left out: it follows the client id and only some computers have it.
         let credential_part = serde_json::to_vec(&(&item.credential.kind, &item.credential.value, &item.account.oauth_client_id)).map_err(|_| AppError::storage("The synchronization state could not be computed"))?;
         Ok((self.mac(&account_part)?, self.mac(&credential_part)?))
@@ -990,19 +1004,20 @@ impl SyncService {
             let binding = store.accounts[index].signature;
             let text = &item.mail_signature;
             match binding {
-                SignatureBinding::Id(sig_id) if store.signatures.iter().any(|s| s.id == sig_id) => {
-                    // A signature that two mailboxes use is not rewritten for one of them.
-                    let shared = store.accounts.iter().filter(|a| a.signature == binding).count() > 1;
-                    let signature = store.signatures.iter_mut().find(|s| s.id == sig_id).expect("checked above");
-                    if !shared && &signature.body != text && !text.is_empty() {
+                SignatureBinding::Id(sig_id) if store.signature(sig_id).is_some() => {
+                    let shared = store.signature(sig_id).is_some_and(|s| protected_signature(store, s));
+                    let signature = store.signature_mut(sig_id).expect("checked above");
+                    if !shared && (&signature.body != text || signature.html != item.mail_signature_html) && !text.is_empty() {
                         signature.body = text.clone();
+                        signature.html = item.mail_signature_html;
                         signature.modified = now;
                         touched = true;
                     }
                 }
+                SignatureBinding::None => {}
                 _ if !text.is_empty() => {
-                    let sig_id = store.signatures.iter().map(|s| s.id).max().unwrap_or(0) + 1;
-                    store.signatures.push(Signature { id: sig_id, name: format!("Firma di {}", item.account.email), body: text.clone(), modified: now, html: false });
+                    let sig_id = store.new_signature_id();
+                    store.signatures.push(Signature { id: sig_id, name: format!("Firma di {}", item.account.email), body: text.clone(), modified: now, html: item.mail_signature_html });
                     store.accounts[index].signature = SignatureBinding::Id(sig_id);
                     touched = true;
                 }

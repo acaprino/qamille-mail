@@ -126,7 +126,7 @@ try {
   await expect(replies(page)).toHaveCount(4);
   await reply(page, IDS.many).locator('[data-reply-open]').click();
   await expect(page.locator('.message-body').first()).toContainText('Adding the rest of the team');
-  await expect(page.locator('.message-sender strong')).toHaveText('Maria Rossi');
+  await expect(page.getByRole('group', { name: 'Addresses', exact: true }).getByText('Maria Rossi', { exact: true })).toBeVisible();
   await expect(reply(page, IDS.many)).toHaveAttribute('data-current-reply', '');
   await expect(reply(page, IDS.many)).not.toHaveAttribute('data-unread-reply');
   await expect(row(page)).not.toHaveClass(/(^|\s)selected(\s|$)/);

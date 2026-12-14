@@ -5,8 +5,8 @@ import Checkbox from '../ui/Checkbox';
 import Count from '../ui/Count';
 import Empty from '../ui/Empty';
 import Icon from '../ui/Icon';
-import { Cluster, Column, Dot, Heading, Loading, Skeleton, Text, ToggleGroup, ToggleGroupItem } from '../ui/Layout';
-import { Toolbar, ToolbarButton } from '../ui/Toolbar';
+import { Cluster, Column, Dot, Heading, Loading, Skeleton, ToggleGroup, ToggleGroupItem } from '../ui/Layout';
+import { SelectionToolbar, ToolbarButton } from '../ui/Toolbar';
 import Tabs from '../ui/Tabs';
 import { AttachmentMarks, ItemGroup, ItemList, ItemRow, type ItemFact } from '../ui/ItemList';
 import ThreadReplies from './ThreadReplies';
@@ -14,6 +14,7 @@ import { call, fullDate } from '../lib/api';
 import { dateKey, formatDateTime } from '../lib/regional';
 import { markedParts } from '../lib/search';
 import { presetWhen } from '../lib/schedule';
+import { rowMenuEntries, type RowMenuEntry } from '../lib/row-menu';
 import { MAIL_DRAG_TYPE } from '../lib/mail-drag';
 import {
   conversationOf,
@@ -65,7 +66,12 @@ export type MailListProps = {
    * CSS pixels of the page, for `rows`: every ticked row when the row is one of them, else the row.
    */
   rowMenu?: (id: number, at: { x: number; y: number }, rows: number[]) => void;
+  /** A button of the bar of the ticked rows: an entry of the row menu (lib/row-menu.ts) for every ticked row. */
+  rowsAction?: (rows: number[], choice: string) => void;
 };
+
+// The row menu's group actions the bar of the ticked rows offers, with their icons, in its order.
+const BULK: Record<string, string> = { archive: 'archive', markAsDone: 'check', markAsSeen: 'mail', markAsUnseen: 'mail', moveToTrash: 'trash' };
 
 // The inbox in the order it is cleared: what the person pinned, then what the classifier found, the quiet kinds last.
 const order = ['Pins', 'Priority', 'New', 'Notifications', 'Newsletters'];
@@ -176,6 +182,9 @@ function MailRow({
     call<ConversationReply[]>('read_replies', { mainId: email.id, folder: view, offset, limit: 30 });
 
   const descriptionId = `mail-row-${email.id}`;
+  const inbox = view === 'Inbox';
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
   // ItemRow owns its opening button. Only the current message is in the list's Tab sequence.
   const describeOpeningButton = useCallback((details: HTMLSpanElement | null) => {
     const opener = details?.closest<HTMLButtonElement>('button:is([data-slot=item-row-button], [data-slot=item-row])');
@@ -183,7 +192,25 @@ function MailRow({
     opener.tabIndex = tab;
     opener.dataset.mailOpen = '';
     opener.setAttribute('aria-describedby', descriptionId);
-  }, [tab, descriptionId]);
+
+    // Keep hover and focus local to this row, including its actions but excluding the replies below it.
+    const row = opener.closest<HTMLElement>('[data-slot=item-row]');
+    if (!inbox || !row) return;
+    const enter = (event: PointerEvent) => setHovered(event.pointerType !== 'touch');
+    const leave = () => setHovered(false);
+    const focus = () => setFocused(true);
+    const blur = (event: FocusEvent) => setFocused(event.relatedTarget instanceof Node && row.contains(event.relatedTarget));
+    row.addEventListener('pointerenter', enter);
+    row.addEventListener('pointerleave', leave);
+    row.addEventListener('focusin', focus);
+    row.addEventListener('focusout', blur);
+    return () => {
+      row.removeEventListener('pointerenter', enter);
+      row.removeEventListener('pointerleave', leave);
+      row.removeEventListener('focusin', focus);
+      row.removeEventListener('focusout', blur);
+    };
+  }, [tab, descriptionId, inbox]);
 
   const subject = email.subject || t('(Senza oggetto)', '(No subject)');
   const sender = email.from_name || email.from_addr;
@@ -251,6 +278,17 @@ function MailRow({
       } : undefined}
       actions={
         <>
+          {inbox && !search && !selecting && (
+            <ToolbarButton
+              label={`${threads ? t('Completa conversazione', 'Mark thread done') : t('Completa messaggio', 'Mark message done')} · ${subject}`}
+              icon={<Icon name="check" size={16} />}
+              variant={hovered ? 'default' : 'outline'}
+              absent={!isSelected && !hovered && !focused}
+              tabIndex={tab}
+              disabled={loading || outputBusy || email.message_ids.some((id) => busyIds.has(id))}
+              onClick={() => action(email.id, 'markAsDone')}
+            />
+          )}
           <Button
             variant="icon"
             className={cn('row-pin', email.pinned && 'pinned')}
@@ -327,6 +365,7 @@ export default function MailList({
   people = noPeople,
   fetchingFolder = false,
   rowMenu,
+  rowsAction,
 }: MailListProps) {
   useStore(groupState);
   useStore(threadState);
@@ -335,6 +374,7 @@ export default function MailList({
   const [mode, setMode] = useState('Smart');
   const [checked, setChecked] = useState<number[]>([]);
   const [selecting, setSelecting] = useState(false);
+  const selectButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     setChecked([]);
     setSelecting(false);
@@ -514,6 +554,13 @@ export default function MailList({
   const caughtUp = view === 'Inbox' || view === 'Tasks';
   const selectionCount = `${checkedItems.length} ${checkedItems.length === 1 ? t('selezionato', 'selected') : t('selezionati', 'selected')}`;
   const messageCount = `${checkedMessageIds.length} ${checkedMessageIds.length === 1 ? 'email' : t('email', 'emails')}`;
+  // The row menu's group actions for the ticked rows (its locks and its folder rules), with one of read and unread:
+  // read while any of them is unread.
+  const checkedRows = items.filter((item) => checkedItems.includes(item.id));
+  const lockedRows = checkedMessageIds.some((id) => busyIds.has(id));
+  const bulkEntries = rowMenuEntries(checkedRows.length ? checkedRows : items.slice(0, 1), view, lockedRows, t)
+    .filter((entry): entry is RowMenuEntry & { value: string } => entry.value !== null && Object.hasOwn(BULK, entry.value))
+    .filter((entry, _, all) => entry.value !== 'markAsUnseen' || !all.some((other) => other.value === 'markAsSeen'));
   return (
     <section
       className="mail-list"
@@ -547,6 +594,7 @@ export default function MailList({
         </div>{' '}
         <Cluster gap="xs" justify="end">
           <Button
+            ref={selectButton}
             variant="text"
             aria-label={t('Seleziona messaggi', 'Select messages')}
             aria-pressed={selecting}
@@ -595,40 +643,50 @@ export default function MailList({
       )}
       {selecting && (
         <Column pad="xs" gap="xs">
-          <Cluster gap="sm">
-            <Checkbox
-              animated
-              aria-label={t('Seleziona i messaggi caricati', 'Select loaded messages')}
-              checked={allChecked}
-              indeterminate={checkedItems.length > 0 && !allChecked}
-              disabled={loading || !items.length || outputBusy}
-              onChange={() => setChecked(allChecked ? [] : items.map((e) => e.id))}
-            />
-            <Text variant="caption" role="status">
-              {outputBusy ? t('Preparazione messaggi…', 'Preparing messages…') :
-                threads && checkedItems.length > 0 ? `${selectionCount} · ${messageCount}` : selectionCount}
-            </Text>
-          </Cluster>
-          <Toolbar size="sm" wrap aria-label={t('Azioni sui messaggi selezionati', 'Selected message actions')}>
+          <SelectionToolbar
+            size="sm"
+            wrap
+            aria-label={t('Azioni sui messaggi selezionati', 'Selected message actions')}
+            summary={outputBusy ? t('Preparazione messaggi…', 'Preparing messages…') :
+              threads && checkedItems.length > 0 ? `${selectionCount} · ${messageCount}` : selectionCount}
+            clearLabel={t('Annulla selezione', 'Cancel selection')}
+            onClear={() => {
+              setSelecting(false);
+              setChecked([]);
+            }}
+            returnFocus={selectButton}
+          >
+            {bulkEntries.map((entry) => (
+              <ToolbarButton
+                key={entry.value}
+                label={entry.label}
+                icon={<Icon name={BULK[entry.value]} size={15} />}
+                disabled={!entry.enabled || !checkedItems.length || outputBusy || loading}
+                onClick={() => rowsAction?.([...checkedItems], entry.value)}
+              />
+            ))}
             <ToolbarButton
               label={t('Stampa selezionati', 'Print selected')}
               icon={<Icon name="print" size={15} />}
-              keepWord
               disabled={!checkedItems.length || outputBusy || loading}
               onClick={() => printEmails([...checkedMessageIds])}
-            >
-              {t('Stampa', 'Print')}
-            </ToolbarButton>
+            />
             <ToolbarButton
               label={t('Scarica .mbox', 'Download .mbox')}
               icon={<Icon name="download" size={15} />}
-              keepWord
               disabled={!checkedItems.length || outputBusy || loading}
               onClick={() => exportEmails([...checkedMessageIds])}
-            >
-              {t('Scarica .mbox', 'Download .mbox')}
-            </ToolbarButton>
-          </Toolbar>
+            />
+          </SelectionToolbar>
+          <Checkbox
+            animated
+            checked={allChecked}
+            indeterminate={checkedItems.length > 0 && !allChecked}
+            disabled={loading || !items.length || outputBusy}
+            onChange={() => setChecked(allChecked ? [] : items.map((e) => e.id))}
+          >
+            {t('Seleziona i messaggi caricati', 'Select loaded messages')}
+          </Checkbox>
         </Column>
       )}
       {/* Positioned, so that a row on its way out stays in place inside the scrolled list. */}

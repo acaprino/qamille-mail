@@ -27,14 +27,14 @@ const GROUPS = {
   settings: [
     'account-storage', 'assistant-server-ui', 'compute-settings', 'google-sign-in', 'mailbox-sync-ui', 'mcp-settings',
     'onboarding-professional', 'password-reset', 'server-connect', 'signup-professional', 'subscription-professional',
-    'vault-key',
+    'signatures', 'vault-key',
   ],
 };
 // These are written for node --test; the rest are plain scripts.
 const NODE_TEST = new Set([
   'activity', 'assistant-server', 'backend-text', 'calendar-gate', 'close-guards', 'calendar-series', 'conversation-rows', 'events', 'github-release',
   'meetings-follow', 'meetings-highlight', 'meetings-view', 'people', 'preview-search', 'regional', 'reply-all', 'search-query', 'shortcut-guard', 'thread-tree',
-  'sigrid-sync', 'sigrid-wiring', 'theme-css', 'undo-notices', 'undo-close', 'mailto', 'row-menu', 'notification-open',
+  'senders', 'sigrid-sync', 'sigrid-wiring', 'theme-css', 'undo-notices', 'undo-close', 'mailto', 'row-menu', 'notification-open',
 ]);
 // Tools, and checks run by Verify (.github/verify.json) or by themselves, or that take arguments.
 // glance-scale also drives the built executable; build-check and first-paint make a production build of their own;

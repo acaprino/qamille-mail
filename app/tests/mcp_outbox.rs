@@ -52,6 +52,10 @@ struct Mail {
     messages: Mutex<Vec<OutgoingMessage>>,
 }
 impl MailGateway for Mail {
+    fn list_sender_aliases(&self, _: &Account) -> AppResult<Vec<SenderAlias>> {
+        Ok(["Sender@example.test", "Team@example.test", "sales@example.test", "SALES@example.test"]
+            .into_iter().map(|email| SenderAlias { email: email.into(), ..Default::default() }).collect())
+    }
     fn send_remote_draft(
         &self,
         _: &Account,
@@ -135,6 +139,102 @@ fn setup() -> (Arc<ServiceContext>, Arc<Mail>) {
         mail,
     )
 }
+#[test]
+fn alias_reply_uses_its_own_signature_and_keeps_the_chosen_order_through_delivery() -> AppResult<()> {
+    use qamille::application::workspace::{SenderSettings, WorkspaceService};
+    let (context, mail) = setup();
+    let workspace = WorkspaceService::new(context.clone());
+    let drafts = DraftService::new(context.clone());
+    let signature = workspace.save_signature(Signature {
+        name: "Team".into(), body: "<strong>Team</strong>".into(), html: true, ..Default::default()
+    })?;
+    let alias = SenderAlias {
+        email: "team@example.test".into(), name: "Support".into(),
+        signature_id: Some(signature.id), signature_after_quote: true,
+    };
+    workspace.save_sender_settings(1, SenderSettings::default(), SenderSettings {
+        signature: SignatureBinding::None, signature_after_quote: false, aliases: vec![alias],
+    })?;
+    let before_import = SenderSettings {
+        signature: SignatureBinding::None, aliases: context.read()?.accounts[0].aliases.clone(), ..Default::default()
+    };
+    assert_eq!(workspace.import_sender_aliases(1)?, 1);
+    let stale = workspace.save_sender_settings(1, before_import, SenderSettings::default()).unwrap_err();
+    assert_eq!(stale.code, "conflict");
+    assert_eq!(workspace.import_sender_aliases(1)?, 0);
+    assert_eq!(context.read()?.accounts[0].aliases.len(), 2);
+    context.update(|store| {
+        store.emails.push(Email {
+            id: 11, account_id: 1, from_addr: "client@example.test".into(),
+            to: vec!["Team@Example.test".into()], cc: vec!["copy@example.test".into()],
+            body: "Original".into(), read: true, ..Default::default()
+        });
+        Ok(())
+    })?;
+    let mut reply = drafts.create(None, Some(11), false)?;
+    assert_eq!(reply.from_alias.as_deref(), Some("team@example.test"));
+    assert_eq!(reply.signature_id, Some(signature.id));
+    assert!(reply.signature_after_quote);
+    let forwarded = drafts.create(None, Some(11), true)?;
+    let forwarded_html = qamille::richtext::render_draft(&context.read()?, &forwarded).html.unwrap();
+    assert!(forwarded_html.contains("<strong>Team</strong>"));
+    qamille::mcp::tools::call(context.clone(), "create_draft", &serde_json::json!({
+        "mode": "reply_all", "reply_to": "11", "idempotency_key": "alias-reply-all"
+    }))?;
+    let assisted = context.read()?.drafts.pop().unwrap();
+    assert_eq!(assisted.from_alias, reply.from_alias);
+    assert_eq!(assisted.signature_id, reply.signature_id);
+    assert!(assisted.signature_after_quote);
+    assert_eq!(assisted.cc, "copy@example.test");
+    reply.format = BodyFormat::Html;
+    reply.body = "<p>Reply</p>".into();
+    let saved = drafts.save(reply)?;
+    let rendered = qamille::richtext::render_draft(&context.read()?, &saved);
+    let html = rendered.html.unwrap();
+    assert!(html.find("</blockquote>").unwrap() < html.find("<strong>Team</strong>").unwrap());
+    assert!(rendered.plain.ends_with("Team"));
+    let saved = drafts.save(Draft { signature_after_quote: false, ..saved })?;
+    drafts.send(saved.id)?;
+    let messages = mail.messages.lock().unwrap();
+    let sent = &messages[0];
+    assert_eq!(sent.from_alias.as_deref(), Some("team@example.test"));
+    assert_eq!(sent.plain.matches("Team").count(), 1);
+    assert!(sent.plain.find("Team").unwrap() < sent.plain.find("Original").unwrap());
+    let html = sent.html.as_ref().unwrap();
+    assert!(html.find("<strong>Team</strong>").unwrap() < html.find("<blockquote").unwrap());
+    let store = context.read()?;
+    let copy = store.emails.iter().find(|e| e.local_sent).unwrap();
+    assert_eq!((&*copy.from_addr, &*copy.from_name), ("team@example.test", "Support"));
+    assert_eq!(store.accounts[0].email, "sender@example.test");
+    assert_eq!(store.accounts[0].last_signature, None);
+    assert_eq!(drafts.create(Some(1), None, false)?.signature_id, None);
+    Ok(())
+}
+
+#[test]
+fn unconfigured_senders_duplicates_and_stale_signature_references_are_rejected() -> AppResult<()> {
+    use qamille::application::workspace::{SenderSettings, WorkspaceService};
+    let (context, _) = setup();
+    let workspace = WorkspaceService::new(context.clone());
+    let drafts = DraftService::new(context.clone());
+    let mut draft = drafts.list()?.remove(0);
+    draft.from_alias = Some("unlisted@example.test".into());
+    assert!(drafts.save(draft).is_err());
+    let alias = |email: &str| SenderAlias { email: email.into(), ..Default::default() };
+    for aliases in [
+        vec![alias("sender@example.test")],
+        vec![alias("a@example.test"), alias("A@example.test")],
+        vec![alias("a@example.test\r\nBcc: other@example.test")],
+        vec![SenderAlias { signature_id: Some(999), ..alias("a@example.test") }],
+    ] {
+        assert!(workspace.save_sender_settings(1, SenderSettings::default(), SenderSettings {
+            signature: SignatureBinding::None, signature_after_quote: true, aliases,
+        }).is_err());
+    }
+    assert!(context.read()?.accounts[0].aliases.is_empty());
+    Ok(())
+}
+
 #[test]
 fn concurrent_claim_and_key_replay_only_send_once() {
     let (context, mail) = setup();
@@ -326,6 +426,49 @@ impl MailGateway for RetryCloud {
     fn apply(&self, _: &Account, _: u32, _: RemoteAction) -> AppResult<()> { unreachable!() }
     fn send(&self, _: &Account, _: &str, _: OutgoingMessage) -> AppResult<()> { unreachable!() }
     fn check_login(&self, _: &Account) -> AppResult<()> { unreachable!() }
+}
+
+#[test]
+fn legacy_cloud_draft_is_only_rewritten_when_its_signature_or_placement_changes() -> AppResult<()> {
+    use sha2::{Digest, Sha256};
+    let (base, _) = setup();
+    let cloud = Arc::new(RetryCloud {
+        attempts: AtomicU64::new(1), first_error: "unused", accept_first: true, remote: Mutex::default(),
+    });
+    let context = Arc::new(ServiceContext {
+        compute: base.compute.clone(), events: base.events.clone(), repository: base.repository.clone(),
+        mail: cloud.clone(), secrets: base.secrets.clone(), clock: base.clock.clone(), attachments: base.attachments.clone(),
+    });
+    context.update(|store| {
+        store.signatures.push(Signature { id: 8, body: "Team".into(), ..Default::default() });
+        let d = &mut store.drafts[0];
+        d.remote_id = Some("retry-cloud".into());
+        d.remote_revision = Some("revision-1".into());
+        d.signature_id = Some(8);
+        d.quote = "Earlier message".into();
+        let legacy = serde_json::to_vec(&(&d.to, &d.cc, &d.bcc, &d.subject, &d.body, &d.attachments, d.format))?;
+        d.cloud_content_hash = format!("{:x}", Sha256::digest(legacy));
+        Ok(())
+    })?;
+    let sync = || mcp_outbox::call(context.clone(), "sync_drafts", &serde_json::json!({"account_id":1,"direction":"push"}));
+    assert_eq!(sync()?["pushed"], 0);
+    let legacy = context.read()?.drafts[0].cloud_content_hash.clone();
+    let workspace = qamille::application::workspace::WorkspaceService::new(context.clone());
+    workspace.save_signature(Signature { id: 8, name: "Team".into(), body: "Updated".into(), ..Default::default() })?;
+    assert_eq!(sync()?["pushed"], 1);
+    assert!(cloud.remote.lock().unwrap()[0].draft.body.contains("Updated"));
+    assert_eq!(sync()?["pushed"], 0);
+    let mut draft = context.read()?.drafts.pop().unwrap();
+    draft.signature_after_quote = true;
+    DraftService::new(context.clone()).save(draft)?;
+    assert_eq!(sync()?["pushed"], 1);
+    assert_eq!(sync()?["pushed"], 0);
+    context.update(|store| { store.drafts[0].cloud_content_hash = legacy; Ok(()) })?;
+    workspace.delete_signature(8)?;
+    assert_eq!(sync()?["pushed"], 1);
+    assert!(!cloud.remote.lock().unwrap()[0].draft.body.contains("Updated"));
+    assert_eq!(sync()?["pushed"], 0);
+    Ok(())
 }
 
 #[test]

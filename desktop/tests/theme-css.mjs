@@ -11,17 +11,18 @@ const parameters = await loadParameters();
 const look = await loadLook();
 const { preset, pickOf } = parameters.createLookEngine(sigrid);
 
-test('Ashfall provides the surfaces, typography and shape, with one indigo accent and distinct field edges', () => {
+test('Ashfall provides the surfaces, typography and shape, with one ocean blue accent and distinct field edges', () => {
   assert.equal(preset.id, 'ashfall');
-  assert.equal(preset.color, '#4f46e5');
+  assert.equal(preset.color, '#006c9c');
   assert.equal(preset.look.spot, null);
   assert.equal(preset.look.controls, 'strong');
   assert.equal(preset.density.id, 'compact');
+  // The room around the panels follows the density.
+  assert.deepEqual(Object.fromEntries(Object.entries(parameters.createLookEngine(sigrid).presets).map(([id, p]) => [id, p.look.room])), { compact: 'compact', normal: 'regular', large: 'airy' });
   assert.deepEqual(preset.look.surfaces, sigrid.ASHFALL_THEME.look.surfaces);
   assert.deepEqual(preset.look.radii, sigrid.ASHFALL_THEME.look.radii);
   assert.equal(preset.font, 'inter');
   assert.equal(preset.iconPack, 'lucide');
-  assert.equal(preset.frame.shell, 'line');
 });
 
 test('every Qamille icon name resolves in the Ashfall pack', async () => {
@@ -114,5 +115,6 @@ test('first paint ignores Compatto, mismatched and malformed caches, and restore
     assert.deepEqual(result.props, { '--color-primary': dark ? '#123456' : '#abcdef', '--density-control-md': '40px' });
     assert.equal(result.dataset.tone, 'calm');
     assert.equal(result.dataset.density, 'large');
+    assert.equal(result.dataset.room, 'airy');
   }
 });

@@ -130,7 +130,7 @@ try {
     }
   });
   await step('The editor toolbar is one Tab stop and moves with the arrows, Home and End', async () => {
-    const toolbar = panel.getByRole('toolbar', { name: 'Text formatting' });
+    const toolbar = panel.getByRole('toolbar', { name: 'Text format', exact: true });
     const stops = toolbar.locator('button[tabindex="0"]');
     const focusedName = () => page.evaluate(() => document.activeElement?.getAttribute('aria-label'));
     await expect(stops).toHaveCount(1);
@@ -156,6 +156,14 @@ try {
     assert.equal(await focusedName(), 'Bold', 'Tab leaves the toolbar for the text, Shift+Tab comes back to where it was');
     await expect(stops).toHaveCount(1);
     await body().focus();
+  });
+  await step('Escape exits the Sigrid editor fullscreen mode before minimizing the draft', async () => {
+    const editor = panel.locator('[data-slot="rich-text-editor"]');
+    await body().press('Control+Shift+f');
+    await expect(editor).toHaveAttribute('data-fullscreen', '');
+    await body().press('Escape');
+    await expect(editor).not.toHaveAttribute('data-fullscreen', '');
+    await expect(body()).toBeVisible();
   });
   await step('Clicking the active tab hides the popup and preserves the draft', async () => {
     const separator = page.locator('.main-shell > [data-slot="separator"]');

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 600 600" role="img" aria-labelledby="title" color="#fff">
+  <title id="title">Qamille</title>
+  <rect width="600" height="600" rx="160" fill="#006c9c"/>
+  <path id="signature" fill="none" stroke="currentColor" stroke-width="49" stroke-linecap="round" stroke-linejoin="round"
+    d="M69 434
+      C241 390 362 232 277 232
+      C177 232 162 382 296 349
+      C353 335 462 219 532 155
+      C381 170 258 141 185 159
+      C145 170 118 278 102 330
+      M516 265
+      C487 366 466 453 383 439
+      Q293 424 224 445"/>
+</svg>

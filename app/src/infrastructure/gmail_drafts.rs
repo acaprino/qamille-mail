@@ -2,7 +2,7 @@
 use crate::{
     application::{AppError, AppResult},
     domain::{
-        model::{Account, BodyFormat, Draft, Store},
+        model::{Account, BodyFormat, Draft, SenderAlias, Store},
         outbox::RemoteDraft,
     },
 };
@@ -89,6 +89,29 @@ fn get(url: &str, token: &str) -> AppResult<Value> {
         .read_json()
         .map_err(|e| AppError::external(e.to_string()))
 }
+pub fn list_sender_aliases(account: &Account) -> AppResult<Vec<SenderAlias>> {
+    if account.resolved_provider_id() != "gmail" || account.oauth_client_id.is_empty() {
+        return Err(AppError::validation("Sign in with Google to import aliases"));
+    }
+    let token = token(account)?;
+    let value = get(
+        "https://gmail.googleapis.com/gmail/v1/users/me/settings/sendAs?fields=sendAs(sendAsEmail,displayName,isPrimary,verificationStatus)",
+        &token,
+    ).map_err(|_| AppError::external("Could not read Gmail aliases"))?;
+    verified_aliases(&value)
+}
+
+fn verified_aliases(value: &Value) -> AppResult<Vec<SenderAlias>> {
+    let entries = value["sendAs"].as_array().ok_or_else(|| AppError::external("Could not read Gmail aliases"))?;
+    Ok(entries.iter()
+        .filter(|a| a["isPrimary"] != true && a["verificationStatus"] == "accepted")
+        .filter_map(|a| Some(SenderAlias {
+            email: a["sendAsEmail"].as_str()?.to_owned(),
+            name: a["displayName"].as_str().unwrap_or_default().to_owned(),
+            ..Default::default()
+        })).collect())
+}
+
 fn parse(value: &Value, account: &Account) -> AppResult<RemoteDraft> {
     let id = value["id"]
         .as_str()
@@ -119,6 +142,8 @@ fn parse(value: &Value, account: &Account) -> AppResult<RemoteDraft> {
     let html = parsed.body_html(0).map(|h| h.to_string());
     let draft = Draft {
         account_id: account.id,
+        from_alias: parsed.from().and_then(|a| a.first()).and_then(|a| a.address())
+            .filter(|email| !email.eq_ignore_ascii_case(&account.email)).map(str::to_owned),
         to: email.to.join(", "),
         cc: email.cc.join(", "),
         bcc,
@@ -235,6 +260,7 @@ fn prepare_save(account: &Account, draft: &RemoteDraft) -> AppResult<(String, Va
     }
     let d = &draft.draft;
     let outgoing = super::mail::Outgoing {
+        from_alias: d.from_alias.clone(),
         message_id: None,
         to: super::mail::split_addrs(&d.to),
         cc: super::mail::split_addrs(&d.cc),
@@ -246,8 +272,8 @@ fn prepare_save(account: &Account, draft: &RemoteDraft) -> AppResult<(String, Va
         in_reply_to: None,
         attachments: d.attachments.clone(),
     };
-    let message =
-        super::mail::build_message(account, "", &outgoing).map_err(AppError::validation)?;
+    let name = account.sender_name(d.from_alias.as_deref(), "");
+    let message = super::mail::build_message(account, name, &outgoing).map_err(AppError::validation)?;
     let mut bytes = message.formatted();
     if !d.cloud_sync_key.is_empty() {
         let mut header = format!("X-Qamille-Draft-Id: {}\r\n", d.cloud_sync_key).into_bytes();
@@ -359,6 +385,7 @@ pub fn send_snapshot(
         }
         let bcc = message.bcc.join(", ");
         let outgoing = super::mail::Outgoing {
+            from_alias: message.from_alias,
             message_id: message.message_id,
             to: message.to,
             cc: message.cc,
@@ -398,6 +425,19 @@ pub fn send_snapshot(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_verified_secondary_senders_are_offered_for_import() {
+        let aliases = super::verified_aliases(&serde_json::json!({"sendAs": [
+            {"sendAsEmail":"main@example.com","isPrimary":true,"verificationStatus":"accepted"},
+            {"sendAsEmail":"wait@example.com","verificationStatus":"pending"},
+            {"sendAsEmail":"help@example.com","displayName":"Help","verificationStatus":"accepted"}
+        ]})).unwrap();
+        assert_eq!(aliases.len(), 1);
+        assert_eq!(aliases[0].email, "help@example.com");
+        assert_eq!(aliases[0].name, "Help");
+        assert!(super::verified_aliases(&serde_json::json!({})).is_err());
+    }
+
     #[test]
     fn cloud_preparation_errors_are_explicitly_safe_to_retry() {
         let account = crate::model::Account::default();

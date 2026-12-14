@@ -1,6 +1,6 @@
 use super::{AppError, AppResult, ServiceContext, events::AppEvent, ports::OutgoingMessage};
 use crate::domain::{
-    model::{Draft, Email},
+    model::{Draft, Email, SignatureBinding, Store},
     richtext, rules,
 };
 use std::sync::{Arc, Mutex};
@@ -11,6 +11,67 @@ pub fn addresses(s: &str) -> Vec<String> {
         .filter(|s| !s.is_empty())
         .map(String::from)
         .collect()
+}
+
+pub(super) fn validate_sender(store: &Store, draft: &Draft) -> AppResult<()> {
+    let account = store.account(draft.account_id).ok_or_else(|| AppError::missing("Account"))?;
+    if account.sender_address(draft.from_alias.as_deref()).is_none() {
+        return Err(AppError::validation("Choose a sender configured for this account"));
+    }
+    if draft.signature_id.is_some_and(|id| store.signature(id).is_none()) {
+        return Err(AppError::missing("Signature"));
+    }
+    Ok(())
+}
+
+/// Start desktop and assistant drafts with the same sender, signature and quoted conversation.
+pub(crate) fn new_message(
+    store: &Store, account_id: u32, source: Option<&Email>, forward: bool, now: i64,
+) -> AppResult<Draft> {
+    let account = store.account(account_id).ok_or_else(|| AppError::missing("Account"))?;
+    let mut draft = Draft {
+        account_id,
+        signature_id: store.signature_for_new(account_id),
+        signature_after_quote: account.signature_after_quote,
+        updated: now,
+        ..Default::default()
+    };
+    if let Some(email) = source {
+        let prefix = if forward { "Fwd:" } else { "Re:" };
+        draft.subject = if email
+            .subject
+            .to_lowercase()
+            .starts_with(&prefix.to_lowercase())
+        {
+            email.subject.clone()
+        } else {
+            format!("{prefix} {}", email.subject)
+        };
+        draft.quote = format!(
+            "On {}, {} wrote:\n{}",
+            rules::fmt_full(email.date),
+            email.from_addr,
+            email.body
+        );
+        if !forward {
+            draft.to = email.reply_recipients().join(", ");
+            draft.reply_to = Some(email.id);
+        }
+        if account.id == email.account_id {
+            // The first of our addresses in To/Cc wins. A primary recipient beats a copied alias.
+            let recipient = email.to.iter().chain(&email.cc).find(|address| {
+                account.email.eq_ignore_ascii_case(address) || account.alias(address).is_some()
+            });
+            if let Some(alias) = recipient.and_then(|address| account.alias(address)) {
+                draft.from_alias = Some(alias.email.clone());
+                draft.signature_id = alias.signature_id;
+                draft.signature_after_quote = alias.signature_after_quote;
+            } else if !forward && account.signature == SignatureBinding::MostRecent {
+                draft.signature_id = store.signature_for_reply(email);
+            }
+        }
+    }
+    Ok(draft)
 }
 
 #[derive(Clone)]
@@ -42,39 +103,8 @@ impl DraftService {
                 .or_else(|| email.as_ref().map(|e| e.account_id))
                 .or_else(|| store.accounts.first().map(|a| a.id))
                 .ok_or_else(|| AppError::validation("Add an account first"))?;
-            if store.account(account_id).is_none() {
-                return Err(AppError::missing("Account"));
-            }
-            let mut draft = Draft {
-                id: store.new_id(),
-                account_id,
-                signature_id: store.signature_for_new(account_id),
-                updated: self.context.clock.now(),
-                ..Default::default()
-            };
-            if let Some(email) = email {
-                let prefix = if forward { "Fwd:" } else { "Re:" };
-                draft.subject = if email
-                    .subject
-                    .to_lowercase()
-                    .starts_with(&prefix.to_lowercase())
-                {
-                    email.subject.clone()
-                } else {
-                    format!("{prefix} {}", email.subject)
-                };
-                draft.quote = format!(
-                    "On {}, {} wrote:\n{}",
-                    rules::fmt_full(email.date),
-                    email.from_addr,
-                    email.body
-                );
-                if !forward {
-                    draft.to = email.reply_recipients().join(", ");
-                    draft.reply_to = Some(email.id);
-                    draft.signature_id = store.signature_for_reply(&email);
-                }
-            }
+            let mut draft = new_message(store, account_id, email.as_ref(), forward, self.context.clock.now())?;
+            draft.id = store.new_id();
             store.drafts.push(draft.clone());
             Ok((
                 draft.clone(),
@@ -101,9 +131,7 @@ impl DraftService {
                     "Undo the pending action before editing this draft",
                 ));
             }
-            if store.account(draft.account_id).is_none() {
-                return Err(AppError::missing("Account"));
-            }
+            validate_sender(store, &draft)?;
             if draft
                 .send_at
                 .is_some_and(|t| t > self.context.clock.now() + rules::MAX_DAYS_SEND_LATER * 86400)
@@ -135,7 +163,7 @@ impl DraftService {
             // provider request must not erase its claim or its completed result.
             draft.remote_id = existing.remote_id.clone();
             draft.remote_revision = existing.remote_revision.clone();
-            draft.cloud_content_hash = existing.cloud_content_hash.clone();
+            draft.cloud_content_hash = existing.cloud_baseline(&store.signatures);
             draft.cloud_sync_key = existing.cloud_sync_key.clone();
             draft.cloud_sync_pending = existing.cloud_sync_pending;
             draft.updated = self.context.clock.now().max(existing.updated + 1);
@@ -213,6 +241,8 @@ impl DraftService {
         let draft = draft.clone();
         let to = self.validate(&draft).map_err(before_send)?;
         let account = self.context.account(&store, draft.account_id).map_err(before_send)?;
+        let from_addr = account.sender_address(draft.from_alias.as_deref())
+            .ok_or_else(|| AppError::delivery_not_started("Choose a sender configured for this account"))?;
         let rendered = richtext::Rendered { plain:plain.to_string(), html };
         let message_id = super::mcp_outbox::message_id(&draft, self.context.attachments.as_ref()).map_err(before_send)?;
         // Snapshot references are immutable and must be readable before sending.
@@ -231,12 +261,13 @@ impl DraftService {
         }
         let mut sent = Email {
             account_id: account.id, folder: "Sent".into(), message_id: message_id.clone(), local_sent: true,
-            from_name: sender_name.to_string(), from_addr: account.email.clone(), to: to.clone(), cc: addresses(&draft.cc),
+            from_name: sender_name.to_string(), from_addr: from_addr.to_owned(), to: to.clone(), cc: addresses(&draft.cc),
             subject: draft.subject.clone(), body: rendered.plain.clone(), date: self.context.clock.now(),
             read: true, classified: true, attachments, ..Default::default()
         };
         sent.outgoing_fingerprint = crate::domain::mail_identity::outgoing_fingerprint(&sent, &digests);
         let message = OutgoingMessage {
+            from_alias: draft.from_alias.clone(),
             message_id:Some(message_id),
             to: to.clone(),
             cc: addresses(&draft.cc),
@@ -273,7 +304,9 @@ impl DraftService {
                 e.replied = true;
                 touched.push(e.id);
             }
-            if let Some(a) = current.accounts.iter_mut().find(|a| a.id == account.id) { a.last_signature = draft.signature_id; }
+            if draft.from_alias.is_none() {
+                if let Some(a) = current.accounts.iter_mut().find(|a| a.id == account.id) { a.last_signature = draft.signature_id; }
+            }
             let mut events = Vec::new();
             if draft_removed {
                 events.push(AppEvent::DraftsChanged { ids: vec![id] });
@@ -291,6 +324,7 @@ impl DraftService {
             .find(|d| d.id == id)
             .ok_or_else(|| AppError::missing("Draft"))?;
         self.validate(draft)?;
+        validate_sender(&store, draft)?;
         self.context.account(&store, draft.account_id)?;
         Ok(())
     }

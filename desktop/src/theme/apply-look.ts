@@ -7,14 +7,14 @@ const LOOK_KEY = 'look';
 const LOOK_PAINT_KEY = 'look-paint';
 
 const sigrid = { themeVariables, over, contrast };
-export const { preset, options, pickOf } = createLookEngine({ extendTheme, themeSpec, presetTone });
+export const { preset, presets, options, pickOf } = createLookEngine({ extendTheme, themeSpec, presetTone });
 
 export function savedLook(): Look {
   return readLook(readPreference(LOOK_KEY));
 }
 
 export function applyLook(root: HTMLElement, look: Look, scheme: ThemeScheme): void {
-  applyThemePreset(root, preset, options(look, scheme));
+  applyThemePreset(root, presets[look.density], options(look, scheme));
   const colors = themeVariables(pickOf(look, scheme));
   for (const [name, value] of Object.entries(qamilleColors(colors, over, contrast))) root.style.setProperty(name, value);
 }

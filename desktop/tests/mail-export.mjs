@@ -136,7 +136,10 @@ try {
   await expect(checkboxes).toHaveCount(0);
   await select.click();
   await checkboxes.first().press('Space');
-  await page.getByRole('button', { name: /^Archive\s*\d*$/ }).click();
+  // The bar of the ticked rows offers the row menu's group actions; the folder is the sidebar's.
+  const bar = page.getByRole('toolbar', { name: 'Selected message actions' });
+  for (const name of ['Archive', 'Move to trash', 'Done']) await expect(bar.getByRole('button', { name, exact: true })).toBeVisible();
+  await page.locator('[data-slot="sidebar"]').getByRole('button', { name: /^Archive\s*\d*$/ }).click();
   await expect(page.getByRole('button', { name: 'Download .mbox' })).toHaveCount(0);
   await page.getByRole('button', { name: /^Inbox\s*\d*$/ }).click();
   await page.locator('[data-mail-open]', { hasText: `${anchor.subject}` }).click();

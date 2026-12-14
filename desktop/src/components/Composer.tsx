@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react';
+import Avatar from '../ui/Avatar';
 import Button from '../ui/Button';
 import Icon from '../ui/Icon';
 import { Disclosure, FieldGroup, FieldRow } from '../ui/Field';
@@ -8,15 +9,18 @@ import SaveStatus from '../ui/SaveStatus';
 import Note from '../ui/Note';
 import Select from '../ui/Select';
 import { call, errorText } from '../lib/api';
-import { copiedDraft, type ComposerHandle, type ComposerState } from '../lib/composer';
+import { accountHex } from '../lib/account-color';
+import { copiedDraft, senderChoices, senderKey, type ComposerHandle, type ComposerState } from '../lib/composer';
 import { isItalian, tr } from '../lib/i18n';
 import { carriesMail, droppedMailIds } from '../lib/mail-drag';
 import { useReactive } from '../lib/store';
 import { tick } from '../lib/tick';
 import type { Draft, UndoAction, Workspace } from '../lib/types';
 import { cn } from '../lib/utils';
-import RecipientInput, { splitRecipients } from './contacts/RecipientInput';
-import RichEditor, { type RichEditorHandle } from './RichEditor';
+import RecipientInput from './contacts/RecipientInput';
+import { splitRecipients } from '../lib/people';
+import { RichTextEditor, type RichTextEditorHandle } from '../ui/RichText';
+import SignaturePosition from './SignaturePosition';
 import { imeComposing } from '../lib/ime';
 import { Input } from '../ui/Input';
 
@@ -101,7 +105,7 @@ export default function Composer(props: ComposerProps) {
   const recipientInput = useRef<HTMLInputElement>(null);
   const ccInput = useRef<HTMLInputElement>(null);
   const bccInput = useRef<HTMLInputElement>(null);
-  const editor = useRef<RichEditorHandle>(null);
+  const editor = useRef<RichTextEditorHandle>(null);
 
   const draft = s.draft;
   const fullOf = () => ({
@@ -110,10 +114,10 @@ export default function Composer(props: ComposerProps) {
     bcc: withPending(s.draft.bcc, s.bcc ? s.bccPending : ''),
   });
   const fullTo = withPending(draft.to, s.toPending);
-  const accountItems = workspace.accounts.map((account) => ({
-    value: String(account.id),
-    label: `${account.name} <${account.email}>`,
-  }));
+  const senders = senderChoices(workspace.accounts, workspace.signatures,
+    draft.remote_id || draft.cloud_sync_pending ? draft.account_id : undefined);
+  const selectedSender = senderKey(draft.account_id, draft.from_alias);
+  const missingSender = !senders.some((sender) => sender.value === selectedSender);
   const signatureItems = [
     { value: 'none', label: tr('Nessuna firma', 'No signature') },
     ...workspace.signatures.map((signature) => ({
@@ -122,6 +126,12 @@ export default function Composer(props: ComposerProps) {
     })),
   ];
   const locked = s.sending || s.closing || s.attaching || windowClosing;
+  useEffect(() => {
+    // Deletion also cleared the stored draft, including drafts open in another tab.
+    if (s.draft.signature_id != null && !workspace.signatures.some((sig) => sig.id === s.draft.signature_id)) {
+      s.draft.signature_id = null;
+    }
+  }, [workspace.signatures, s]);
   const isLocked = () => s.sending || s.closing || s.attaching || p.current.windowClosing;
 
   useEffect(() => {
@@ -310,7 +320,7 @@ export default function Composer(props: ComposerProps) {
     }
   }
   async function send() {
-    if (isLocked()) return;
+    if (isLocked() || missingSender) return;
     await queue('send', null, true);
   }
   /** Takes staged files into the draft; a reply after the composer closed only releases them. */
@@ -411,7 +421,7 @@ export default function Composer(props: ComposerProps) {
       onDragOverCapture={dragOver}
       onDragLeaveCapture={dragLeave}
       onDropCapture={(event) => void dropMail(event)}
-      onKeyDownCapture={(event) => {
+      onKeyDown={(event) => {
         // A layer that is open (a side panel, a dialog, a popover, a menu, a list) takes the Esc before the composer minimizes.
         if (event.key === 'Escape' && !event.defaultPrevented && !locked && !imeComposing(event.nativeEvent) && !openLayer()) {
           event.preventDefault();
@@ -475,15 +485,26 @@ export default function Composer(props: ComposerProps) {
         <FieldRow layout="fill" label={tr('Da', 'From')}>
           <Select
             aria-label={tr('Da', 'From')}
-            value={String(draft.account_id)}
-            items={accountItems}
+            value={missingSender ? '' : selectedSender}
+            placeholder={draft.from_alias || tr('Scegli un mittente', 'Choose a sender')}
+            aria-invalid={missingSender}
+            items={senders.map(({ value, label, name, color, via }) => ({
+              value, label, description: via && tr(`Tramite ${via}`, `Via ${via}`),
+              mark: <Avatar name={name} color={accountHex(color)} size="xs" decorative />,
+            }))}
             disabled={locked}
             onChange={(next) => {
-              s.draft.account_id = Number(next);
+              const sender = senders.find((item) => item.value === next);
+              if (!sender || next === selectedSender) return;
+              Object.assign(s.draft, sender.defaults);
               dirty();
             }}
           />
         </FieldRow>
+        {missingSender && (
+          <Note tone="error" title={tr('Scegli un mittente configurato o aggiungi l’alias nelle impostazioni.',
+            'Choose a configured sender or add the alias in Settings.')} />
+        )}
         <FieldRow
           layout="fill"
           label={tr('A', 'To')}
@@ -549,11 +570,18 @@ export default function Composer(props: ComposerProps) {
       </div>
       <div className="composer-body">
         {s.ready ? (
-          <RichEditor
+          <RichTextEditor
             ref={editor}
-            html={s.editorHtml}
+            aria-label={tr('Corpo del messaggio', 'Message body')}
+            defaultValue={s.editorHtml}
+            viewMode="visual"
+            sanitized
+            hideInlineToolbar
+            toolbarViewMode="multiRow"
+            toolbarItems={['bold', 'italic', 'underline', '|', 'unorderedList', 'orderedList', 'formats',
+              '|', 'hyperlink', 'clearFormat', '|', 'undo', 'redo']}
             disabled={locked}
-            onchange={(html) => {
+            onChange={(html) => {
               s.draft.body = html;
               s.draft.format = 'Html';
               dirty();
@@ -561,6 +589,18 @@ export default function Composer(props: ComposerProps) {
           />
         ) : (
           <p className="muted">{tr('Apertura dell’editor…', 'Opening editor…')}</p>
+        )}
+        {draft.quote && draft.signature_id !== null && (
+          <FieldGroup variant="quiet" aria-label={tr('Posizione della firma', 'Signature position')}>
+            <SignaturePosition
+              afterQuote={!!draft.signature_after_quote}
+              disabled={locked}
+              onChange={(afterQuote) => {
+                s.draft.signature_after_quote = afterQuote;
+                dirty();
+              }}
+            />
+          </FieldGroup>
         )}
         {draft.quote ? (
           <Disclosure label={tr('Messaggio citato', 'Quoted message')}>
@@ -611,7 +651,7 @@ export default function Composer(props: ComposerProps) {
         <div className="send-group">
           <Button
             variant="primary"
-            disabled={locked || !fullTo.trim() || !s.ready}
+            disabled={locked || missingSender || !fullTo.trim() || !s.ready}
             onClick={() => void send()}
           >
             <Icon name="send" size={16} />

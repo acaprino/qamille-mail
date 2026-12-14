@@ -66,6 +66,9 @@ impl ProviderRegistry {
     }
 }
 impl MailGateway for ProviderRegistry {
+    fn list_sender_aliases(&self, account: &Account) -> AppResult<Vec<crate::model::SenderAlias>> {
+        self.adapter(account)?.list_sender_aliases(account)
+    }
     fn capabilities(&self, a: &Account) -> ProviderCapabilities {
         self.adapter(a)
             .map(|adapter| {

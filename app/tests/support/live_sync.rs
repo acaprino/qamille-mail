@@ -171,6 +171,7 @@ fn coordinator(context: Arc<ServiceContext>) -> MailSyncService {
             retry_min: Duration::from_millis(10),
             retry_max: Duration::from_millis(40),
             session_lifetime: Duration::from_secs(30),
+            report_after: Duration::from_millis(300),
         },
     )
 }
@@ -451,4 +452,42 @@ fn a_failing_account_does_not_stop_the_other_accounts_sync() {
             .iter()
             .any(|e| e.message_id == "new-3@example.com")
     });
+}
+
+/// The live-sync notices raised while stepping for `period`.
+fn notices(sync: &mut MailSyncService, period: Duration) -> Vec<String> {
+    let end = Instant::now() + period;
+    let mut seen = Vec::new();
+    while Instant::now() < end {
+        seen.extend(sync.step(Duration::from_millis(5)).unwrap().errors);
+    }
+    seen.retain(|e| e.contains("Live Gmail sync interrupted"));
+    seen
+}
+
+#[test]
+fn a_drop_that_reconnects_at_once_raises_no_notice() {
+    let gateway = Arc::new(Mail::default());
+    let first = gateway.stream(1);
+    let _second = gateway.stream(1);
+    let context = setup(gateway.clone());
+    let mut sync = coordinator(context.clone());
+    until(&mut sync, || gateway.active.load(Ordering::SeqCst) == 1);
+    drop(first);
+    until(&mut sync, || gateway.watched.lock().unwrap().len() == 2);
+    // Well past `report_after`: the new connection is healthy, so nothing is announced.
+    assert_eq!(
+        notices(&mut sync, Duration::from_millis(800)),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_lasting_outage_raises_one_notice() {
+    let gateway = Arc::new(Mail::default());
+    let context = setup(gateway.clone());
+    let mut sync = coordinator(context.clone());
+    // No stream: every reconnect fails ("Offline") for longer than `report_after`.
+    let seen = notices(&mut sync, Duration::from_millis(800));
+    assert_eq!(seen.len(), 1, "{seen:?}");
 }

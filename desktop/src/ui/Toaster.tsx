@@ -1,6 +1,7 @@
 // The app's notices, in Sigrid's column. `notify(message, error, actions)` raises one: a status for outcomes that goes by
 // itself (10 s, and it waits while the pointer or focus is on it), an error that stays until it is closed. A notice may
-// carry up to two actions, buttons inside it: a click runs the action and closes the notice. The column holds up to ten,
+// carry up to two actions, buttons inside it: a click runs the action and closes the notice. A notice with the same words
+// and kind as one on screen is not added again. The column holds up to ten,
 // the newest at the bottom; more push the oldest out. The region's name and the words come from Sigrid's words
 // (its Italian and English, in SigridRoot), so `Toaster` takes no labels. Drawn by Sigrid's Toasts (Ark's toast).
 import { useSyncExternalStore } from 'react';
@@ -31,6 +32,8 @@ function dismiss(id: string) {
 }
 
 export function notify(message: string, error = false, actions: NoticeAction[] = []) {
+  // The same words already on screen say nothing new: a repeated failure must not stack copies over the mail.
+  if (notices.some((notice) => notice.text === message && (notice.kind === 'error') === error)) return;
   const id = `notice-${++counter}`;
   const shown = actions.slice(0, MAX_ACTIONS);
   const item: ToastItem = {

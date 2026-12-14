@@ -85,7 +85,7 @@ try {
   await expect(panel.getByText('Ufficio Tributi', { exact: true })).toBeVisible();
   await expect(panel.getByText('<protocollo@pec.comune.example>')).toBeVisible();
   // The From / To / Date box has one row per field (label, then value).
-  await expect(panel.locator('.header-row', { hasText: /^To/ })).toContainText('Mario Rossi <mario.rossi@pec.example>');
+  await expect(panel.locator('dt', { hasText: /^To$/ }).locator('+ dd')).toContainText('Mario Rossi <mario.rossi@pec.example>');
   await expect(panel.getByText('Gentile contribuente')).toBeVisible();
   await expect(panel.getByRole('button', { name: /Avviso\.pdf.*Preview/ })).toBeVisible();
   await expect(panel.getByRole('button', { name: /inoltro\.eml.*Open message/ })).toBeVisible();

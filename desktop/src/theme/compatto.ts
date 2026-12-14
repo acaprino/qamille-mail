@@ -11,8 +11,8 @@ const ROOM = { compact: 'compact', normal: 'regular', large: 'airy' } as const;
 export function createLookEngine({ extendTheme, themeSpec, presetTone }: Engine) {
   const presetFor = (density: Look['density']) =>
     extendTheme('ashfall', {
-      // design-check-ignore-next-line color-value: Qamille's indigo is the seed of the palette.
-      color: '#4f46e5',
+      // design-check-ignore-next-line color-value: Qamille's ocean blue is the seed of the palette.
+      color: '#006c9c',
       spot: null,
       density,
       // The field edge must meet 3:1 on the raised surface even in dark mode.

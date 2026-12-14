@@ -129,10 +129,10 @@ try {
 
   // The controls under the pointer and under the keyboard, in both themes
   const controls = {
-    primary: (page) => page.getByRole('button', { name: /^Reply/ }).first(),
-    secondary: (page) => page.getByRole('toolbar', { name: 'Message actions' }).getByRole('button', { name: 'Forward', exact: true }),
+    primary: (page) => page.getByRole('toolbar', { name: 'Message actions' }).getByRole('button', { name: 'Done', exact: true }),
+    secondary: (page) => page.getByRole('toolbar', { name: 'Message actions' }).getByRole('button', { name: 'Reply', exact: true }),
     icon: (page) => page.getByRole('button', { name: 'Archive message', exact: true }),
-    text: (page) => page.locator('.add-sender'),
+    text: (page) => page.getByRole('button', { name: 'Summarize with AI' }),
   };
   for (const [name, control] of Object.entries(controls)) {
     for (const theme of [{}, dark]) {
@@ -163,8 +163,8 @@ try {
     await page.locator('[data-scope="menu"][data-part="content"]').waitFor();
   });
   await state('reader-summary', {}, async (page) => {
-    await page.locator('.ai-summary > button').click();
-    await page.locator('.ai-summary p').waitFor();
+    await page.getByRole('button', { name: 'Summarize with AI' }).click();
+    await page.getByRole('heading', { name: 'Message summary' }).waitFor();
   });
   await state('attachment-panel', {}, async (page) => {
     await page.getByRole('button', { name: /Q4-proposal.txt.*Preview/ }).click();

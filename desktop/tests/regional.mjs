@@ -5,6 +5,8 @@ import {
   dateInput,
   dateKey,
   firstWeekday,
+  fullDate,
+  messageDate,
   parseLocalDateTime,
   regionalTimeZone,
   regionalWarning,
@@ -19,6 +21,15 @@ test('configured time zone controls displayed calendar date and input value', ()
   assert.equal(parseLocalDateTime('2026-10-16T00:30'), timestamp);
   configureRegional({ time_zone: 'UTC', locale: 'en-US' });
   assert.equal(dateKey(timestamp), '2026-10-15');
+});
+
+test('the reader keeps the local time and adds the year only for older or future years', () => {
+  configureRegional({ time_zone: 'Europe/Rome', locale: 'it-IT' });
+  const timestamp = Date.parse('2001-01-01T23:30:00Z') / 1000;
+  assert.match(messageDate(timestamp), /2 gen.*2001.*00:30/);
+  const now = Date.now() / 1000;
+  assert.ok(!messageDate(now).includes(dateKey(now).slice(0, 4)));
+  assert.equal(messageDate(0, true), fullDate(0, true));
 });
 
 test('repeated local time chooses first instant, nonexistent local time is rejected', () => {

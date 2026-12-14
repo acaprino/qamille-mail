@@ -182,6 +182,9 @@ function MailRow({
     call<ConversationReply[]>('read_replies', { mainId: email.id, folder: view, offset, limit: 30 });
 
   const descriptionId = `mail-row-${email.id}`;
+  const inbox = view === 'Inbox';
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
   // ItemRow owns its opening button. Only the current message is in the list's Tab sequence.
   const describeOpeningButton = useCallback((details: HTMLSpanElement | null) => {
     const opener = details?.closest<HTMLButtonElement>('button:is([data-slot=item-row-button], [data-slot=item-row])');
@@ -189,7 +192,25 @@ function MailRow({
     opener.tabIndex = tab;
     opener.dataset.mailOpen = '';
     opener.setAttribute('aria-describedby', descriptionId);
-  }, [tab, descriptionId]);
+
+    // Keep hover and focus local to this row, including its actions but excluding the replies below it.
+    const row = opener.closest<HTMLElement>('[data-slot=item-row]');
+    if (!inbox || !row) return;
+    const enter = (event: PointerEvent) => setHovered(event.pointerType !== 'touch');
+    const leave = () => setHovered(false);
+    const focus = () => setFocused(true);
+    const blur = (event: FocusEvent) => setFocused(event.relatedTarget instanceof Node && row.contains(event.relatedTarget));
+    row.addEventListener('pointerenter', enter);
+    row.addEventListener('pointerleave', leave);
+    row.addEventListener('focusin', focus);
+    row.addEventListener('focusout', blur);
+    return () => {
+      row.removeEventListener('pointerenter', enter);
+      row.removeEventListener('pointerleave', leave);
+      row.removeEventListener('focusin', focus);
+      row.removeEventListener('focusout', blur);
+    };
+  }, [tab, descriptionId, inbox]);
 
   const subject = email.subject || t('(Senza oggetto)', '(No subject)');
   const sender = email.from_name || email.from_addr;
@@ -257,6 +278,17 @@ function MailRow({
       } : undefined}
       actions={
         <>
+          {inbox && !search && !selecting && (
+            <ToolbarButton
+              label={`${threads ? t('Completa conversazione', 'Mark thread done') : t('Completa messaggio', 'Mark message done')} · ${subject}`}
+              icon={<Icon name="check" size={16} />}
+              variant={hovered ? 'default' : 'outline'}
+              absent={!isSelected && !hovered && !focused}
+              tabIndex={tab}
+              disabled={loading || outputBusy || email.message_ids.some((id) => busyIds.has(id))}
+              onClick={() => action(email.id, 'markAsDone')}
+            />
+          )}
           <Button
             variant="icon"
             className={cn('row-pin', email.pinned && 'pinned')}

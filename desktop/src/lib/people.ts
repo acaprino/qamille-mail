@@ -23,10 +23,15 @@ export function personIndex(people: { name: string; address: string }[]): Person
   return index;
 }
 
-/** The lowercase address of a recipient written as "Name <address>" or as a bare address. */
-export function addressOf(value: string): string {
+/** Preserve the original spelling when showing or copying a mailbox. */
+export function mailboxAddress(value: string): string {
   const angle = /<([^<>]*)>/.exec(value);
-  return (angle ? angle[1] : value).trim().toLowerCase();
+  return (angle ? angle[1] : value).trim();
+}
+
+/** Lowercase only for comparisons and looking up the person. */
+export function addressOf(value: string): string {
+  return mailboxAddress(value).toLowerCase();
 }
 
 function nameWrittenIn(value: string): string {

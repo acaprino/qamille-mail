@@ -10,7 +10,7 @@ export const LOOK_DENSITIES = ['compact', 'normal', 'large'] as const;
 export type LookDensity = (typeof LOOK_DENSITIES)[number];
 
 export interface Look {
-  /** The accent as `#rrggbb`, or null: Qamille's indigo. */
+  /** The accent as `#rrggbb`, or null: Qamille's ocean blue. */
   readonly accent: string | null;
   readonly tone: LookTone;
   readonly density: LookDensity;

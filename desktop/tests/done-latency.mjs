@@ -50,6 +50,20 @@ async function step(name, fn) {
   console.log(`PASS ${name}`);
 }
 try {
+  await step('Inbox rows can be completed and restored without opening them', async () => {
+    await ready();
+    const complete = (subject) => row(subject).getByRole('button', { name: /^Mark (thread|message) done/ });
+    await heading(subjects.a).hover();
+    await expect(complete(subjects.a)).toBeVisible();
+    await expect(complete(subjects.b)).toHaveCount(0);
+    await row(subjects.b).hover();
+    await complete(subjects.b).click();
+    await expect(row(subjects.b)).toHaveCount(0);
+    await expect(heading(subjects.a)).toBeVisible();
+    await undos.first().click();
+    await expect(row(subjects.b)).toHaveClass(/unread/);
+    await expect(heading(subjects.a)).toBeVisible();
+  });
   await step('Done does not blank or lock the reader while the next message loads', async () => {
     await ready();
     // Opening the next (unread) message needs read_mail and then mail_action markAsSeen, each

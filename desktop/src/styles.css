@@ -187,27 +187,11 @@
   scrollbar-width: thin;
   scrollbar-color: var(--color-input) transparent;
 }
-.message-location {
-  display: flex;
-  flex-wrap: wrap;
-  overflow-wrap: anywhere;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--text-2xs);
-  color: var(--color-ink-mute);
-  margin-bottom: 8px;
-}
-/* A delayed spinner keeps a fast message open from flashing. */
-.message-heading {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--pad-sm);
-  margin-bottom: var(--pad-sm);
-}
 .message-title {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* A delayed spinner keeps a fast message open from flashing. */
 .opening-mark {
   display: inline-flex;
   flex-shrink: 0;
@@ -224,76 +208,6 @@
   .opening-mark .spinning {
     animation: none;
   }
-}
-.message-sender {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: var(--text-xs);
-  color: var(--color-ink-mute);
-}
-.message-sender strong {
-  font-size: var(--text-sm);
-  font-weight: 600;
-  color: var(--color-ink);
-}
-.sender-address {
-  margin-left: 8px;
-}
-.header-row {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
-}
-.header-label {
-  flex: none;
-  width: 36px;
-}
-.header-value {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  color: var(--color-ink-soft);
-}
-/* Who the message went to: three names and a count, the full list in a box of its own, and
-   nothing that widens or lengthens the pane however many there are. */
-.recipient-line {
-  position: relative;
-  padding-left: 44px;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.recipient-label {
-  position: absolute;
-  left: 0;
-}
-.recipient-head {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-}
-.recipient-names {
-  color: var(--color-ink-soft);
-}
-.recipient-toggle {
-  padding: 0;
-  font-size: var(--text-xs);
-  color: var(--color-accent);
-}
-/* Not `.recipient-list`: that name is the composer's suggestion popover. */
-.recipient-full {
-  display: block;
-  max-height: var(--recipients-max);
-  overflow: auto;
-  margin: 2px 0 0;
-  padding: 4px 8px;
-  border: 1px solid var(--color-paper-2);
-  border-radius: var(--radius-md);
-  color: var(--color-ink-soft);
-}
-.ai-summary {
-  margin: var(--pad-md) 0;
-  max-width: 760px;
 }
 /* A line of at most 760px is the measure the eye can follow without losing its place. */
 .message-body {
@@ -786,9 +700,6 @@
 .merge-book { display: flex; align-items: center; gap: 8px; min-height: var(--control-md); font-size: var(--text-sm); }
 .merge-preview { list-style: none; margin: 8px 0; padding: 8px 10px; border-radius: var(--radius-md); background: var(--color-paper); font-size: var(--text-sm); display: flex; flex-direction: column; gap: 4px; }
 .merge-preview .merge-delete { color: var(--color-destructive); font-weight: 600; }
-/* Set off from the address before it, so its focus ring does not touch the «>»; the ring is rounded like
-   every other one. */
-.add-sender { margin-left: 8px; padding-inline: 4px; border-radius: var(--radius-sm); font-size: var(--text-xs); color: var(--color-accent); }
 .contacts-settings-books { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; }
 .contacts-settings-books li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: var(--control-md); }
 /* Three columns: the book, when it was last read and what Qamille may write there. The states line up from

@@ -30,7 +30,7 @@ export default function LookSettings({ look, scheme, onChange }: LookSettingsPro
         <Swatches colors={COLORS} value={look.accent ?? ''} onChange={(accent) => onChange({ ...look, accent })} label={tr('Colore di accento', 'Accent colour')} />
         <div>
           <Button variant="outline" size="sm" disabled={look.accent === null} onClick={() => onChange({ ...look, accent: null })}>
-            {tr('Indaco di Qamille', 'Qamille’s indigo')}
+            {tr('Blu oceano di Qamille', 'Qamille’s ocean blue')}
           </Button>
         </div>
       </ChoiceGroup>

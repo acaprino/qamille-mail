@@ -4,7 +4,7 @@
 // is no way past it without signing in; an unreachable server offers «Retry». It tries the server
 // by itself. The window has no frame, so the screen carries the window controls.
 import { useEffect, useState } from 'react';
-import { AppShell, TitleBar, ToolbarBrand } from '../ui/AppShell';
+import { AppShell, QamilleBrand, TitleBar } from '../ui/AppShell';
 import Button from '../ui/Button';
 import { Card, Column, Heading, Text } from '../ui/Layout';
 import { call, desktop } from '../lib/api';
@@ -55,7 +55,7 @@ export default function Onboarding({ edition, consented, onDone, onerror }: Onbo
       titleBar={
         desktop ? (
           <TitleBar dragProps={{ 'data-tauri-drag-region': '' }} windowControls={<WindowControls onerror={onerror} />}>
-            <ToolbarBrand name="Qamille" />
+            <QamilleBrand />
           </TitleBar>
         ) : undefined
       }

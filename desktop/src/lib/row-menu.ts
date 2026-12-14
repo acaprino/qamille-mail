@@ -65,7 +65,7 @@ export function rowMenuEntries(rows: EmailSummary[], view: Folder, locked: boole
   entries.push(
     change('archive', tr('Archivia', 'Archive')),
     change('moveToTrash', tr('Sposta nel cestino', 'Move to trash')),
-    change('markAsDone', tr('Fatto', 'Done')),
+    change('markAsDone', tr('Completa', 'Done')),
     change('snooze', tr('Posticipa a domani', 'Snooze until tomorrow')),
     separator,
   );

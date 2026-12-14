@@ -20,7 +20,7 @@ test('a saved look keeps only what is valid', () => {
   assert.equal(look.readLook({ accent: '#fff;background:url(x)' }).accent, null);
 });
 
-test('the default look is compact Ashfall with Qamille’s indigo', () => {
+test('the default look is compact Ashfall with Qamille’s ocean blue', () => {
   const pick = pickOf(look.DEFAULT_LOOK, 'light');
   assert.deepEqual(pick.theme, sigrid.themeSpec(preset));
   assert.equal(preset.density.id, look.DEFAULT_LOOK.density);
@@ -76,7 +76,7 @@ test('every look the settings offer keeps its text at 4.5:1, in light and in dar
         }
         for (const [fg, bg] of TEXT) {
           const ratio = sigrid.contrast(variables[fg], variables[bg]);
-          if (ratio < 4.5) problems.push(`${accent ?? 'indigo'} ${tone} ${scheme}: ${fg} on ${bg} is ${ratio.toFixed(2)}:1`);
+          if (ratio < 4.5) problems.push(`${accent ?? 'ocean blue'} ${tone} ${scheme}: ${fg} on ${bg} is ${ratio.toFixed(2)}:1`);
         }
       }
     }

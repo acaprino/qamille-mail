@@ -7,7 +7,7 @@ import Button from './ui/Button';
 import Toaster, { notify as showNotice, type NoticeAction } from './ui/Toaster';
 import { listen } from '@tauri-apps/api/event';
 import Sidebar from './components/Sidebar';
-import { AppShell, DrawerButton, TitleBar, ToolbarBrand, ToolbarTab, ToolbarTabs, useMedia } from './ui/AppShell';
+import { AppShell, DrawerButton, QamilleBrand, TitleBar, ToolbarTab, ToolbarTabs, useMedia } from './ui/AppShell';
 import { KeyHints, StatusBar, StatusCell, Toolbar, ToolbarButton, ToolbarSpacer } from './ui/Toolbar';
 import { ItemList, ItemRow } from './ui/ItemList';
 import ContentSplit from './ui/ContentSplit';
@@ -1923,7 +1923,7 @@ function MainWindow() {
           dragProps={{ 'data-tauri-drag-region': '' }}
           windowControls={<WindowControls onerror={(message) => notify(message, true)} />}
         >
-          <ToolbarBrand name="Qamille" />
+          <QamilleBrand />
         </TitleBar>
       )}
       {s.fatal ? (
@@ -1966,7 +1966,7 @@ function MainWindow() {
               >
                 <Toolbar aria-label="Qamille">
                   <DrawerButton onOpen={() => setSidebarOpen(true)} />
-                  <ToolbarBrand name="Qamille" />
+                  <QamilleBrand />
                   {viewsInTitleBar && <nav aria-label={viewLabel} className="flex self-stretch">{places}</nav>}
                   <ToolbarSpacer />
                   {!desktop && (
@@ -2184,14 +2184,7 @@ function MainWindow() {
                     listCursor={listCursor}
                     open={(id) => void open(id)}
                     prefetch={prefetch}
-                    action={(id, a) =>
-                      void action(
-                        id,
-                        a,
-                        undefined,
-                        s.threads ? s.page.items.find((item) => item.id === id)?.message_ids : undefined,
-                      )
-                    }
+                    action={(id, choice) => void rowsChoice(id, [id], choice, true)}
                     loadMore={() => void loadMail(true)}
                     rowMenu={(id, at, rows) => void openRowMenu(id, at, rows)}
                     rowsAction={(rows, choice) => void rowsChoice(rows[0], rows, choice, false)}

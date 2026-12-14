@@ -11,9 +11,9 @@ const parameters = await loadParameters();
 const look = await loadLook();
 const { preset, pickOf } = parameters.createLookEngine(sigrid);
 
-test('Ashfall provides the surfaces, typography and shape, with one indigo accent and distinct field edges', () => {
+test('Ashfall provides the surfaces, typography and shape, with one ocean blue accent and distinct field edges', () => {
   assert.equal(preset.id, 'ashfall');
-  assert.equal(preset.color, '#4f46e5');
+  assert.equal(preset.color, '#006c9c');
   assert.equal(preset.look.spot, null);
   assert.equal(preset.look.controls, 'strong');
   assert.equal(preset.density.id, 'compact');

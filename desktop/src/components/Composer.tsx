@@ -17,8 +17,9 @@ import { useReactive } from '../lib/store';
 import { tick } from '../lib/tick';
 import type { Draft, UndoAction, Workspace } from '../lib/types';
 import { cn } from '../lib/utils';
-import RecipientInput, { splitRecipients } from './contacts/RecipientInput';
-import RichEditor, { type RichEditorHandle } from './RichEditor';
+import RecipientInput from './contacts/RecipientInput';
+import { splitRecipients } from '../lib/people';
+import { RichTextEditor, type RichTextEditorHandle } from '../ui/RichText';
 import SignaturePosition from './SignaturePosition';
 import { imeComposing } from '../lib/ime';
 import { Input } from '../ui/Input';
@@ -104,7 +105,7 @@ export default function Composer(props: ComposerProps) {
   const recipientInput = useRef<HTMLInputElement>(null);
   const ccInput = useRef<HTMLInputElement>(null);
   const bccInput = useRef<HTMLInputElement>(null);
-  const editor = useRef<RichEditorHandle>(null);
+  const editor = useRef<RichTextEditorHandle>(null);
 
   const draft = s.draft;
   const fullOf = () => ({
@@ -568,11 +569,18 @@ export default function Composer(props: ComposerProps) {
       </div>
       <div className="composer-body">
         {s.ready ? (
-          <RichEditor
+          <RichTextEditor
             ref={editor}
-            html={s.editorHtml}
+            aria-label={tr('Corpo del messaggio', 'Message body')}
+            defaultValue={s.editorHtml}
+            viewMode="visual"
+            sanitized
+            hideInlineToolbar
+            toolbarViewMode="multiRow"
+            toolbarItems={['bold', 'italic', 'underline', '|', 'unorderedList', 'orderedList', 'formats',
+              '|', 'hyperlink', 'clearFormat', '|', 'undo', 'redo']}
             disabled={locked}
-            onchange={(html) => {
+            onChange={(html) => {
               s.draft.body = html;
               s.draft.format = 'Html';
               dirty();

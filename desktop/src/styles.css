@@ -329,49 +329,6 @@
   flex: 1;
   min-height: 80px;
 }
-/* The formatting bar is Sigrid's Toolbar; this is only the line under it and the room around it. */
-.format-toolbar {
-  padding: 4px 0;
-  border-bottom: 1px solid var(--color-line);
-}
-/* The text keeps its column; the room at its sides is for the ring of the focus, which never touches the words. */
-.rich-content {
-  min-height: 160px;
-  padding: 12px 10px;
-  margin-inline: -10px;
-  font-size: var(--text-sm);
-  line-height: 1.65;
-  overflow-wrap: anywhere;
-}
-/* The same ring as every field (theme/base.css); the body is a contenteditable, so it shows it on click too. */
-.rich-content:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: -2px;
-  border-radius: var(--radius-md);
-}
-/* The recipients sit on the row: the bare field inside them has no box (the base rule boxes every bare input). */
-.rich-content p {
-  margin: 0 0 10px;
-}
-.rich-content ul,
-.rich-content ol {
-  padding-left: 24px;
-}
-.rich-content blockquote {
-  border-left: 3px solid var(--color-input);
-  padding-left: 12px;
-  color: var(--color-ink-mute);
-  margin-left: 0;
-}
-.rich-content a {
-  color: var(--color-accent);
-}
-.rich-content h1 {
-  font-size: var(--text-2xl);
-}
-.rich-content h2 {
-  font-size: var(--text-xl);
-}
 .composer-body pre {
   white-space: pre-wrap;
   font-family: inherit;

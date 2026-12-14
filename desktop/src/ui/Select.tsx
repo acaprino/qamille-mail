@@ -35,8 +35,8 @@ export default function Select({ id: controlId, value, onChange, items, label, p
   const select = (
     <SigridSelect
       id={id}
-      options={items}
-      renderMark={(option) => option.mark}
+      options={items.map(({ value, label, description }) => ({ value, label, description }))}
+      renderMark={(option) => items.find((item) => item.value === option.value)?.mark}
       value={value}
       onValueChange={(next) => onChange?.(next)}
       aria-label={label ?? ariaLabel}

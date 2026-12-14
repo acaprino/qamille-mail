@@ -60,6 +60,9 @@ try {
     const toLine = list.getByRole('group', { name: 'To', exact: true });
     const ccLine = list.getByRole('group', { name: 'Cc', exact: true });
     const buttons = (line) => line.getByRole('button', { name: /^Copy / });
+    await expect(toLine.locator('[data-slot="avatar-group"]')).toBeVisible();
+    await expect(toLine.locator('[data-slot="avatar-overflow"]')).toContainText('+37');
+    await expect(ccLine.locator('[data-slot="avatar-overflow"]')).toContainText('+3');
     await expect(buttons(toLine)).toHaveCount(40);
     await expect(buttons(ccLine)).toHaveCount(6);
     await expect(buttons(toLine).first()).toHaveAccessibleName('Copy person01@example.test');

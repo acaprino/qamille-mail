@@ -2,13 +2,22 @@
 // address, the reader first, and a short list with the rest counted.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addressOf, displayName, mailboxAddress, personIndex, recipientView } from '../src/lib/people.ts';
+import { addressOf, displayName, draftRecipients, mailboxAddress, personIndex, recipientView } from '../src/lib/people.ts';
 
 const index = personIndex([
   { name: 'Ada Lovelace', address: 'Ada@Example.test' },
   { name: 'Grace Hopper', address: 'grace@example.test' },
   { name: '', address: 'nameless@example.test' },
 ]);
+
+test('draft avatars combine To and Cc, omit Bcc and count a mailbox only once', () => {
+  const draft = { to: '"Rossi, Rita" <rita@example.test>; ada@example.test',
+    cc: 'Ada <ADA@example.test>, grace@example.test', bcc: 'private@example.test' };
+  assert.deepEqual(draftRecipients(index, draft), [
+    { name: 'Rossi, Rita' }, { name: 'Ada Lovelace' }, { name: 'Grace Hopper' },
+  ]);
+  assert.deepEqual(draftRecipients(index, { ...draft, to: '', cc: '' }), []);
+});
 
 test('the index is keyed by the lowercase address and skips empty names', () => {
   assert.equal(index.get('ada@example.test'), 'Ada Lovelace');

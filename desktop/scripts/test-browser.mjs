@@ -27,7 +27,7 @@ const GROUPS = {
   settings: [
     'account-storage', 'assistant-server-ui', 'compute-settings', 'google-sign-in', 'mailbox-sync-ui', 'mcp-settings',
     'onboarding-professional', 'password-reset', 'server-connect', 'signup-professional', 'subscription-professional',
-    'vault-key',
+    'signatures', 'vault-key',
   ],
 };
 // These are written for node --test; the rest are plain scripts.

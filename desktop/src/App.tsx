@@ -45,6 +45,7 @@ import { paintWindowBackground } from './lib/native-window';
 import { installWindowShell, windowAppearance, zoomWindow } from './lib/window-shell';
 import { installNotificationOpen } from './lib/notification-open';
 import Icon from './ui/Icon';
+import Avatar, { AvatarGroup } from './ui/Avatar';
 import UndoStack from './components/UndoStack';
 import { refreshActivity } from './lib/activity-center';
 import ActivityPage from './components/ActivityPage';
@@ -57,7 +58,7 @@ import { applyLook, saveLook, savedLook } from './theme/apply-look';
 import type { Look } from './theme/look';
 import { configureRegional, configureRegionalWording, regionalLocale, regionalTimeZone } from './lib/regional';
 import { backendText, folderLabel, isItalian, setLanguageLocale, tr, useLanguage } from './lib/i18n';
-import { personIndex, type PersonIndex } from './lib/people';
+import { draftRecipients, personIndex, type PersonIndex } from './lib/people';
 import { ownAddresses, replyAllRecipients } from './lib/reply-all';
 import { installMailtoRouting, mailtoDraft, type MailtoFields } from './lib/mailto';
 import { savedFileActions, savedFileNotice } from './lib/saved-file';
@@ -2288,17 +2289,22 @@ function MainWindow() {
                   {workspace.drafts.length > 0 ? (
                     <Column width="prose">
                       <ItemList aria-label={folderLabel('Drafts')}>
-                        {workspace.drafts.map((draft) => (
-                          <ItemRow
-                            key={draft.id}
-                            title={draft.subject || tr('Messaggio senza oggetto', 'Untitled message')}
-                            description={draft.to || tr('Ancora nessun destinatario', 'No recipient yet')}
-                            leading={<Icon name="edit" size={16} />}
-                            meta={<time>{shortDate(draft.updated)}</time>}
-                            facts={draft.send_at ? [{ text: tr('Programmata', 'Scheduled') }] : undefined}
-                            onClick={() => openComposer(draft)}
-                          />
-                        ))}
+                        {workspace.drafts.map((draft) => {
+                          const people = draftRecipients(s.people, draft);
+                          return (
+                            <ItemRow
+                              key={draft.id}
+                              title={draft.subject || tr('Messaggio senza oggetto', 'Untitled message')}
+                              description={draft.to || (draft.cc ? `Cc · ${draft.cc}` : tr('Ancora nessun destinatario', 'No recipient yet'))}
+                              leading={people.length > 1
+                                ? <AvatarGroup items={people} max={3} size="xs" label={tr('Destinatari', 'Recipients')} />
+                                : people.length ? <Avatar name={people[0].name} size="xs" decorative /> : <Icon name="edit" size={16} />}
+                              meta={<time>{shortDate(draft.updated)}</time>}
+                              facts={draft.send_at ? [{ text: tr('Programmata', 'Scheduled') }] : undefined}
+                              onClick={() => openComposer(draft)}
+                            />
+                          );
+                        })}
                       </ItemList>
                     </Column>
                   ) : (

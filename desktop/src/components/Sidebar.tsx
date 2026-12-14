@@ -6,6 +6,7 @@ import Avatar, { AvatarGroup } from '../ui/Avatar';
 import Button from '../ui/Button';
 import Count from '../ui/Count';
 import Icon from '../ui/Icon';
+import { Cluster } from '../ui/Layout';
 import Menu from '../ui/Menu';
 import { NavItem } from '../ui/NavList';
 import Select from '../ui/Select';
@@ -93,7 +94,8 @@ export default function Sidebar({
       onChange={(value) => selectAccount(value === 'all' ? null : Number(value))}
       items={[
         { value: 'all', label: allAccounts, mark: avatars.length > 1
-          ? <AvatarGroup items={avatars} max={2} size="xs" surface="quiet" label={allAccounts} /> : undefined },
+          ? <Cluster aria-hidden="true"><AvatarGroup items={avatars} max={2} size="xs" surface="quiet" label={allAccounts} /></Cluster>
+          : undefined },
         ...workspace.accounts.map((account, i) => ({
           value: String(account.id), label: account.name || account.email,
           description: account.name && account.name !== account.email ? account.email : undefined,

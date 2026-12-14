@@ -5,6 +5,39 @@
 /** Lowercase address -> the name known for it. */
 export type PersonIndex = Map<string, string>;
 
+// "Ann <a@x.it>, b@y.it; c@z.it" to its entries: a comma or semicolon outside quotes and angle
+// brackets ends one. The text of a draft is kept this way (the backend reads it as is).
+export function splitRecipients(text: string): string[] {
+  const entries: string[] = [];
+  let current = '';
+  let quoted = false;
+  let angle = false;
+  for (const char of text) {
+    if (char === '"') quoted = !quoted;
+    else if (!quoted && char === '<') angle = true;
+    else if (!quoted && char === '>') angle = false;
+    if ((char === ',' || char === ';') && !quoted && !angle) {
+      entries.push(current);
+      current = '';
+    } else current += char;
+  }
+  entries.push(current);
+  return entries.map((entry) => entry.trim()).filter(Boolean);
+}
+
+/** A draft's public recipients, once per mailbox. Never expose Bcc on a list row. */
+export function draftRecipients(index: PersonIndex, draft: { to: string; cc: string }) {
+  const seen = new Set<string>();
+  const people = [];
+  for (const raw of [...splitRecipients(draft.to), ...splitRecipients(draft.cc)]) {
+    const key = addressOf(raw);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    people.push({ name: displayName(index, raw) });
+  }
+  return people;
+}
+
 export interface RecipientView {
   /** The first few names, the reader first. */
   shown: string[];

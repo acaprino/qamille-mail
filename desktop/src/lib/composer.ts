@@ -1,3 +1,5 @@
+import type { Account, Draft, Signature } from './types';
+
 export interface ComposerState {
   subject: string;
   recipient: string;
@@ -11,7 +13,6 @@ export interface ComposerHandle {
   close: () => Promise<void>;
   isBusy: () => boolean;
 }
-import type { Account, Draft, Signature } from './types';
 
 export function senderKey(accountId: number, alias?: string | null): string {
   return alias ? `${accountId}:${alias.toLowerCase()}` : String(accountId);

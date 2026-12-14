@@ -130,7 +130,7 @@ try {
     }
   });
   await step('The editor toolbar is one Tab stop and moves with the arrows, Home and End', async () => {
-    const toolbar = panel.getByRole('toolbar', { name: 'Text formatting' });
+    const toolbar = panel.getByRole('toolbar', { name: 'Text format', exact: true });
     const stops = toolbar.locator('button[tabindex="0"]');
     const focusedName = () => page.evaluate(() => document.activeElement?.getAttribute('aria-label'));
     await expect(stops).toHaveCount(1);

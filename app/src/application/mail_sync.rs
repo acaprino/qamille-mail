@@ -29,6 +29,8 @@ struct Timing {
     retry_min: Duration,
     retry_max: Duration,
     session_lifetime: Duration,
+    /// A drop that reconnects within this time stays silent: the person hears only of an outage.
+    report_after: Duration,
 }
 impl Default for Timing {
     fn default() -> Self {
@@ -39,6 +41,7 @@ impl Default for Timing {
             retry_min: Duration::from_secs(1),
             retry_max: Duration::from_secs(60),
             session_lifetime: Duration::from_secs(50 * 60),
+            report_after: Duration::from_secs(120),
         }
     }
 }
@@ -261,6 +264,7 @@ fn watch_account(
 ) {
     let mut retry = timing.retry_min;
     let mut reported_failure = false;
+    let mut failing_since: Option<Instant> = None;
     while !stop.load(Ordering::Relaxed) {
         let result = (|| {
             let store = context.read()?;
@@ -275,6 +279,7 @@ fn watch_account(
                 // A completed heartbeat also proves this is a healthy connection.
                 retry = timing.retry_min;
                 reported_failure = false;
+                failing_since = None;
                 if changed {
                     signals.dirty.store(true, Ordering::Release);
                     let _ = wake.try_send(());
@@ -286,7 +291,10 @@ fn watch_account(
             break;
         }
         if let Err(error) = result {
-            if !reported_failure {
+            // Sleep, a Wi-Fi change or a VPN abort the socket (os error 10053) and the next attempt
+            // reconnects: only a failure that lasts reaches the person, once.
+            let since = *failing_since.get_or_insert_with(Instant::now);
+            if !reported_failure && since.elapsed() >= timing.report_after {
                 *signals.error.lock().unwrap_or_else(|e| e.into_inner()) = Some(format!(
                     "Live Gmail sync interrupted; reconnecting automatically. {}",
                     error.message

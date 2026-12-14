@@ -6,7 +6,6 @@ import Avatar from '../ui/Avatar';
 import Button from '../ui/Button';
 import Count from '../ui/Count';
 import Icon from '../ui/Icon';
-import Kbd from '../ui/Kbd';
 import Menu from '../ui/Menu';
 import { NavItem } from '../ui/NavList';
 import Select from '../ui/Select';
@@ -27,8 +26,6 @@ export type SidebarProps = {
   accountId: number | null;
   navigate: (v: Folder) => void;
   selectAccount: (id: number | null) => void;
-  compose: () => void;
-  singleKeyShortcuts?: boolean;
   collapsed: boolean;
   onCollapsedChange: (collapsed: boolean) => void;
   open: boolean;
@@ -62,8 +59,6 @@ export default function Sidebar({
   accountId,
   navigate,
   selectAccount,
-  compose,
-  singleKeyShortcuts = true,
   collapsed,
   onCollapsedChange,
   open,
@@ -136,11 +131,6 @@ export default function Sidebar({
         </>
       }
     >
-      <SidebarGroup>
-        <NavItem data-compose-main="" icon={icon('edit')} end={singleKeyShortcuts ? <Kbd>N</Kbd> : undefined} aria-keyshortcuts={singleKeyShortcuts ? 'N' : undefined} onClick={compose}>
-          {tr('Nuovo messaggio', 'New message')}
-        </NavItem>
-      </SidebarGroup>
       {mail && (
         <>
         <SidebarGroup label={tr('Cartelle', 'Folders')}>

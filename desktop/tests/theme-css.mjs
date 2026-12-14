@@ -17,6 +17,8 @@ test('Ashfall provides the surfaces, typography and shape, with one indigo accen
   assert.equal(preset.look.spot, null);
   assert.equal(preset.look.controls, 'strong');
   assert.equal(preset.density.id, 'compact');
+  // The room around the panels follows the density.
+  assert.deepEqual(Object.fromEntries(Object.entries(parameters.createLookEngine(sigrid).presets).map(([id, p]) => [id, p.look.room])), { compact: 'compact', normal: 'regular', large: 'airy' });
   assert.deepEqual(preset.look.surfaces, sigrid.ASHFALL_THEME.look.surfaces);
   assert.deepEqual(preset.look.radii, sigrid.ASHFALL_THEME.look.radii);
   assert.equal(preset.font, 'inter');
@@ -113,5 +115,6 @@ test('first paint ignores Compatto, mismatched and malformed caches, and restore
     assert.deepEqual(result.props, { '--color-primary': dark ? '#123456' : '#abcdef', '--density-control-md': '40px' });
     assert.equal(result.dataset.tone, 'calm');
     assert.equal(result.dataset.density, 'large');
+    assert.equal(result.dataset.room, 'airy');
   }
 });

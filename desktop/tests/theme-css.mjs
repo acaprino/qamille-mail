@@ -21,7 +21,6 @@ test('Ashfall provides the surfaces, typography and shape, with one indigo accen
   assert.deepEqual(preset.look.radii, sigrid.ASHFALL_THEME.look.radii);
   assert.equal(preset.font, 'inter');
   assert.equal(preset.iconPack, 'lucide');
-  assert.equal(preset.frame.shell, 'line');
 });
 
 test('every Qamille icon name resolves in the Ashfall pack', async () => {

@@ -1208,13 +1208,13 @@ fn save_signature(context: Arc<ServiceContext>, a: &Value) -> AppResult<Value> {
             }
         }
         let mut value = Signature {
-            id: if id == 0 { store.new_id() } else { id },
+            id: if id == 0 { store.new_signature_id() } else { id },
             name: name.into(),
             body: body.into(),
             html: a["html"].as_bool().unwrap_or(false),
             modified: context.clock.now(),
         };
-        if let Some(old) = store.signatures.iter_mut().find(|v| v.id == id) {
+        if let Some(old) = store.signature_mut(id) {
             value.modified = value.modified.max(old.modified + 1);
             *old = value.clone();
         } else {

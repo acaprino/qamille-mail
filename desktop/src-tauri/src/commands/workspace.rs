@@ -77,10 +77,10 @@ pub async fn import_sender_aliases(state: State<'_, DesktopState>, account_id: u
 }
 #[tauri::command]
 pub async fn save_sender_settings(
-    state: State<'_, DesktopState>, account_id: u32, settings: SenderSettings,
+    state: State<'_, DesktopState>, account_id: u32, expected: SenderSettings, settings: SenderSettings,
 ) -> AppResult<()> {
     let workspace = state.workspace.clone();
-    blocking(move || workspace.save_sender_settings(account_id, settings)).await?;
+    blocking(move || workspace.save_sender_settings(account_id, expected, settings)).await?;
     state.sync.nudge();
     Ok(())
 }

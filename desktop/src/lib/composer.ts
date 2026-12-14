@@ -23,6 +23,7 @@ type SenderChoice = {
   label: string;
   name: string;
   color: number[];
+  via?: string;
   defaults: Pick<Draft, 'account_id' | 'from_alias' | 'signature_id' | 'signature_after_quote'>;
 };
 
@@ -38,12 +39,13 @@ export function senderChoices(accounts: Account[], signatures: Signature[], lock
       : account.last_signature && valid.has(account.last_signature) ? account.last_signature : newest?.id;
     return [null, ...(account.aliases ?? [])].map((alias) => {
       const signature = alias ? alias.signature_id : primary;
-      const name = alias ? alias.name || account.name : account.name;
+      const name = alias ? alias.name : account.name;
       const email = alias?.email ?? account.email;
       return {
         value: senderKey(account.id, alias?.email),
-        name: alias ? alias.name || email : name || email,
+        name: name || email,
         color: account.color,
+        via: alias ? account.email : undefined,
         label: name && name !== email ? `${name} <${email}>` : email,
         defaults: {
           account_id: account.id,

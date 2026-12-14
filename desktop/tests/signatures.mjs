@@ -9,7 +9,7 @@ try {
   const button = (name) => page.getByRole('button', { name, exact: true });
   const choose = async (label, name) => {
     await page.getByRole('combobox', { name: label, exact: true }).click();
-    await page.getByRole('option', { name, exact: true }).click();
+    await page.getByRole('option').getByText(name, { exact: true }).click();
   };
   await expect(page.getByRole('combobox', { name: 'Account', exact: true }).locator('[data-slot="avatar-group"]')).toBeVisible();
   await button('Settings').click();

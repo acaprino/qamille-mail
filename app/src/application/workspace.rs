@@ -33,7 +33,7 @@ pub struct SettingsUpdate {
     pub google_client_secret: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 pub struct SenderSettings {
     pub signature: SignatureBinding,
     pub signature_after_quote: bool,
@@ -280,9 +280,14 @@ impl WorkspaceService {
         })
     }
 
-    pub fn save_sender_settings(&self, account_id: u32, mut settings: SenderSettings) -> AppResult<()> {
+    pub fn save_sender_settings(&self, account_id: u32, expected: SenderSettings, mut settings: SenderSettings) -> AppResult<()> {
         self.context.update(|store| {
             let account = store.account(account_id).ok_or_else(|| AppError::missing("Account"))?;
+            if account.signature != expected.signature || account.signature_after_quote != expected.signature_after_quote
+                || account.aliases != expected.aliases
+            {
+                return Err(AppError::new("conflict", "Sender settings changed. Review the addresses and save again."));
+            }
             let mut addresses = std::collections::HashSet::from([account.email.to_ascii_lowercase()]);
             for alias in &mut settings.aliases {
                 validate_alias(alias)?;
@@ -325,11 +330,9 @@ impl WorkspaceService {
                 signature.id = store.new_signature_id();
                 store.signatures.push(signature.clone());
             } else {
-                *store
-                    .signatures
-                    .iter_mut()
-                    .find(|s| s.id == signature.id)
-                    .ok_or_else(|| AppError::missing("Signature"))? = signature.clone();
+                let old = store.signature_mut(signature.id).ok_or_else(|| AppError::missing("Signature"))?;
+                signature.modified = signature.modified.max(old.modified + 1);
+                *old = signature.clone();
             }
             Ok(signature)
         })

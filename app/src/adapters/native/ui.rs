@@ -2740,7 +2740,7 @@ impl App {
                 });
             });
         } else if ui.button("Create Signature").clicked() {
-            let id = self.store.new_id();
+            let id = self.store.new_signature_id();
             let name = format!("Signature {}", list.len() + 1);
             self.signature_edit = Some(Signature { id, name, html: true, ..Default::default() });
             self.signature_sel = (0, 0);
@@ -2749,8 +2749,11 @@ impl App {
         if save {
             if let Some(mut e) = self.signature_edit.take() {
                 e.modified = now_ts();
-                self.store.signatures.retain(|s| s.id != e.id);
-                self.store.signatures.push(e);
+                if let Some(old) = self.store.signature_mut(e.id) {
+                    *old = e;
+                } else {
+                    self.store.signatures.push(e);
+                }
                 self.store.signatures.sort_by_key(|s| s.id);
                 self.dirty = true;
             }

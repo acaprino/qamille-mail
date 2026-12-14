@@ -139,9 +139,15 @@ export default function SignatureSettings({ workspace, changed, notify }: Props)
       state.busy = false;
     }
   }
-  function saveSenders(id: number, settings: SenderSettings) {
+  async function saveSenders(settings: SenderSettings) {
     // The settings snapshot may contain reactive proxies, which the bridge cannot clone.
-    return call('save_sender_settings', { accountId: id, settings: JSON.parse(JSON.stringify(settings)) });
+    const request = { accountId: account.id, expected: senderPreferences(account), settings };
+    try {
+      await call('save_sender_settings', JSON.parse(JSON.stringify(request)));
+    } catch (error) {
+      changed();
+      throw error;
+    }
   }
   async function save() {
     if (!edit) return;
@@ -153,7 +159,7 @@ export default function SignatureSettings({ workspace, changed, notify }: Props)
         return tr('Firma salvata', 'Signature saved');
       }
       if (!account || account.id !== edit.accountId) throw new Error('Account not found');
-      await saveSenders(account.id, senderChanges(account, edit));
+      await saveSenders(senderChanges(account, edit));
       return tr('Mittente salvato', 'Sender saved');
     });
   }
@@ -165,7 +171,7 @@ export default function SignatureSettings({ workspace, changed, notify }: Props)
         return tr('Firma eliminata', 'Signature deleted');
       }
       if (!account || account.id !== removal.accountId) throw new Error('Account not found');
-      await saveSenders(account.id, senderPreferences(account, account.aliases?.filter((a) => a.email !== removal.email)));
+      await saveSenders(senderPreferences(account, account.aliases?.filter((a) => a.email !== removal.email)));
       return tr('Alias rimosso da Qamille', 'Alias removed from Qamille');
     });
   }

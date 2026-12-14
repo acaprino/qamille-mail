@@ -1006,7 +1006,7 @@ impl SyncService {
             match binding {
                 SignatureBinding::Id(sig_id) if store.signature(sig_id).is_some() => {
                     let shared = store.signature(sig_id).is_some_and(|s| protected_signature(store, s));
-                    let signature = store.signatures.iter_mut().find(|s| s.id == sig_id).expect("checked above");
+                    let signature = store.signature_mut(sig_id).expect("checked above");
                     if !shared && (&signature.body != text || signature.html != item.mail_signature_html) && !text.is_empty() {
                         signature.body = text.clone();
                         signature.html = item.mail_signature_html;

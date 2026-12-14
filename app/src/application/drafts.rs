@@ -163,7 +163,7 @@ impl DraftService {
             // provider request must not erase its claim or its completed result.
             draft.remote_id = existing.remote_id.clone();
             draft.remote_revision = existing.remote_revision.clone();
-            draft.cloud_content_hash = super::mcp_outbox::cloud_baseline(existing)?;
+            draft.cloud_content_hash = existing.cloud_baseline(&store.signatures);
             draft.cloud_sync_key = existing.cloud_sync_key.clone();
             draft.cloud_sync_pending = existing.cloud_sync_pending;
             draft.updated = self.context.clock.now().max(existing.updated + 1);

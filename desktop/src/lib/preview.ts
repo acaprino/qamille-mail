@@ -869,6 +869,12 @@ export async function previewCommand(
       const account = store.accounts.find((a) => a.id === args.accountId);
       if (!account) throw new Error('Account not found');
       const settings = structuredClone(args.settings) as SenderSettings;
+      const expected = args.expected as SenderSettings;
+      if (JSON.stringify(account.aliases ?? []) !== JSON.stringify(expected.aliases)
+          || JSON.stringify(account.signature) !== JSON.stringify(expected.signature)
+          || !!account.signature_after_quote !== expected.signature_after_quote) {
+        throw new Error('Sender settings changed. Review the addresses and save again.');
+      }
       const removed = account.aliases?.filter((a) => !settings.aliases.some((b) => addressOf(a.email) === addressOf(b.email)));
       if (store.drafts.some((d) => d.account_id === account.id && removed?.some((a) => addressOf(a.email) === addressOf(d.from_alias ?? ''))))
         throw new Error('Change the sender of drafts using this alias before removing it');

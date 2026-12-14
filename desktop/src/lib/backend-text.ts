@@ -240,6 +240,7 @@ const EXACT = new Map<string, string>([
   ['Enter a signature name', 'Inserisci un nome per la firma.'],
   ['Enter a signature', 'Inserisci il contenuto della firma.'],
   ['Check the sender address and name', 'Controlla indirizzo e nome del mittente.'],
+  ['Sender settings changed. Review the addresses and save again.', 'Le impostazioni dei mittenti sono cambiate. Verifica gli indirizzi e salva di nuovo.'],
   ['This sender address is already listed', 'Questo indirizzo è già presente tra i mittenti.'],
   ['Choose a sender configured for this account', 'Scegli un mittente configurato per questo account.'],
   ['Change the sender of drafts using this alias before removing it', 'Prima di rimuovere questo alias, cambia il mittente nelle bozze che lo usano.'],

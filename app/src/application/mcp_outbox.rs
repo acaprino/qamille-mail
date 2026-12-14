@@ -1,7 +1,7 @@
 //! Durable outbox use cases. Provider I/O happens after an atomic, persisted claim.
 use super::{AppError, AppResult, ServiceContext, drafts::DraftService};
 use crate::domain::{
-    model::{Access, Draft},
+    model::{Access, Draft, Signature},
     outbox::{Delivery, DeliveryStatus as Status, RemoteDraft},
 };
 use serde_json::{Value, json};
@@ -770,14 +770,15 @@ fn sync_drafts(context: Arc<ServiceContext>, args: &Value) -> AppResult<Value> {
     let mut pushed = 0;
     let mut conflicts = Vec::new();
     for item in &remote {
-        let existing = context.read()?.drafts.into_iter().find(|d| {
+        let snapshot = context.read_shared()?;
+        let existing = snapshot.drafts.iter().find(|d| {
             d.account_id == id
                 && (d.remote_id.as_deref() == Some(&item.id)
                     || (!d.cloud_sync_key.is_empty()
                         && d.cloud_sync_key == item.draft.cloud_sync_key))
         });
         if let Some(local) = existing {
-            if context.read()?.outbox.iter().any(|o| {
+            if snapshot.outbox.iter().any(|o| {
                 o.draft.id == local.id
                     && matches!(
                         o.status,
@@ -796,8 +797,8 @@ fn sync_drafts(context: Arc<ServiceContext>, args: &Value) -> AppResult<Value> {
                 // The last synchronized content hash identifies independent local edits.
                 if (local.cloud_sync_pending && local.cloud_content_hash.is_empty())
                     || (!local.cloud_content_hash.is_empty()
-                        && cloud_baseline(&local)?
-                            != draft_hash(&local, context.attachments.as_ref())?)
+                        && local.cloud_baseline(&snapshot.signatures)
+                            != draft_hash(local, &snapshot.signatures, context.attachments.as_ref())?)
                 {
                     conflicts.push(json!({"draft_id":local.id.to_string(),"remote_id":item.id,"local_revision":local.updated,"remote_revision":item.revision,"remote_content":item.draft}));
                     continue;
@@ -811,7 +812,7 @@ fn sync_drafts(context: Arc<ServiceContext>, args: &Value) -> AppResult<Value> {
                         d.updated = context.clock.now().max(local.updated + 1);
                         d.remote_id = Some(item.id.clone());
                         d.remote_revision = Some(item.revision.clone());
-                        d.cloud_content_hash = draft_hash(&d, context.attachments.as_ref())?;
+                        d.cloud_content_hash = draft_hash(&d, &store.signatures, context.attachments.as_ref())?;
                         d.cloud_sync_pending = false;
                         let current = store
                             .drafts
@@ -838,7 +839,7 @@ fn sync_drafts(context: Arc<ServiceContext>, args: &Value) -> AppResult<Value> {
                 d.updated = context.clock.now();
                 d.remote_id = Some(item.id.clone());
                 d.remote_revision = Some(item.revision.clone());
-                d.cloud_content_hash = draft_hash(&d, context.attachments.as_ref())?;
+                d.cloud_content_hash = draft_hash(&d, &store.signatures, context.attachments.as_ref())?;
                 d.cloud_sync_pending = false;
                 store.drafts.push(d);
                 Ok(())
@@ -874,17 +875,16 @@ fn sync_drafts(context: Arc<ServiceContext>, args: &Value) -> AppResult<Value> {
             {
                 continue;
             }
-            if draft.remote_id.is_some()
-                && cloud_baseline(&draft)? == draft_hash(&draft, context.attachments.as_ref())?
-            {
+            let store = context.read_shared()?;
+            let content_hash = draft_hash(&draft, &store.signatures, context.attachments.as_ref())?;
+            let previous_content_hash = draft.cloud_baseline(&store.signatures);
+            if draft.remote_id.is_some() && previous_content_hash == content_hash {
                 continue;
             }
             // Finish fallible local preparation before claiming a remote write.
-            let store = context.read_shared()?;
             super::drafts::validate_sender(&store, &draft)?;
             let rendered = crate::domain::richtext::render_draft(&store, &draft);
             drop(store);
-            let previous_content_hash = draft.cloud_content_hash.clone();
             let draft = context.update(|store| {
                 let current = store.drafts.iter_mut().find(|d| d.id == draft.id)
                     .ok_or_else(|| AppError::missing("Draft"))?;
@@ -899,9 +899,11 @@ fn sync_drafts(context: Arc<ServiceContext>, args: &Value) -> AppResult<Value> {
                 }
                 // Keep a baseline before the first provider attempt, including
                 // when its response is lost after the cloud draft was created.
-                if current.cloud_content_hash.is_empty() {
-                    current.cloud_content_hash = draft_hash(current, context.attachments.as_ref())?;
-                }
+                current.cloud_content_hash = if previous_content_hash.is_empty() {
+                    content_hash.clone()
+                } else {
+                    previous_content_hash.clone()
+                };
                 current.cloud_sync_pending = true;
                 Ok(current.clone())
             })?;
@@ -966,7 +968,7 @@ fn sync_drafts(context: Arc<ServiceContext>, args: &Value) -> AppResult<Value> {
                 // actually uploaded so it remains dirty for the next push.
                 current.remote_id = Some(saved.id);
                 current.remote_revision = Some(saved.revision);
-                current.cloud_content_hash = draft_hash(&draft, context.attachments.as_ref())?;
+                current.cloud_content_hash = content_hash;
                 current.cloud_sync_pending = false;
                 Ok(())
             })?;
@@ -978,23 +980,9 @@ fn sync_drafts(context: Arc<ServiceContext>, args: &Value) -> AppResult<Value> {
     )
 }
 
-// Keep the original digest intact for drafts already synchronized by previous versions.
-// On the first edit, attach the sender settings from BEFORE the edit to that baseline.
-pub(super) fn cloud_baseline(draft: &Draft) -> AppResult<String> {
-    let hash = &draft.cloud_content_hash;
-    if hash.is_empty() || hash.starts_with("v2:") {
-        return Ok(hash.clone());
-    }
-    with_sender(hash, draft)
-}
-
-fn with_sender(hash: &str, draft: &Draft) -> AppResult<String> {
-    let data = serde_json::to_vec(&(hash, &draft.from_alias, draft.signature_id, draft.signature_after_quote, &draft.quote))?;
-    Ok(format!("v2:{:x}", Sha256::digest(data)))
-}
-
 fn draft_hash(
     draft: &Draft,
+    signatures: &[Signature],
     attachments: &dyn super::ports::AttachmentGateway,
 ) -> AppResult<String> {
     let draft = identity_draft(draft, attachments)?;
@@ -1010,7 +998,7 @@ fn draft_hash(
             draft.format,
         ))?)
     );
-    with_sender(&content, &draft)
+    Ok(draft.hash_with_sender(&content, signatures))
 }
 
 pub(crate) fn message_id(

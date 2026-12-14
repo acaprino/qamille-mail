@@ -421,7 +421,7 @@ export default function Composer(props: ComposerProps) {
       onDragOverCapture={dragOver}
       onDragLeaveCapture={dragLeave}
       onDropCapture={(event) => void dropMail(event)}
-      onKeyDownCapture={(event) => {
+      onKeyDown={(event) => {
         // A layer that is open (a side panel, a dialog, a popover, a menu, a list) takes the Esc before the composer minimizes.
         if (event.key === 'Escape' && !event.defaultPrevented && !locked && !imeComposing(event.nativeEvent) && !openLayer()) {
           event.preventDefault();
@@ -488,8 +488,9 @@ export default function Composer(props: ComposerProps) {
             value={missingSender ? '' : selectedSender}
             placeholder={draft.from_alias || tr('Scegli un mittente', 'Choose a sender')}
             aria-invalid={missingSender}
-            items={senders.map(({ value, label, name, color }) => ({
-              value, label, mark: <Avatar name={name} color={accountHex(color)} size="xs" decorative />,
+            items={senders.map(({ value, label, name, color, via }) => ({
+              value, label, description: via && tr(`Tramite ${via}`, `Via ${via}`),
+              mark: <Avatar name={name} color={accountHex(color)} size="xs" decorative />,
             }))}
             disabled={locked}
             onChange={(next) => {

@@ -157,6 +157,14 @@ try {
     await expect(stops).toHaveCount(1);
     await body().focus();
   });
+  await step('Escape exits the Sigrid editor fullscreen mode before minimizing the draft', async () => {
+    const editor = panel.locator('[data-slot="rich-text-editor"]');
+    await body().press('Control+Shift+f');
+    await expect(editor).toHaveAttribute('data-fullscreen', '');
+    await body().press('Escape');
+    await expect(editor).not.toHaveAttribute('data-fullscreen', '');
+    await expect(body()).toBeVisible();
+  });
   await step('Clicking the active tab hides the popup and preserves the draft', async () => {
     const separator = page.locator('.main-shell > [data-slot="separator"]');
     const open = await separator.boundingBox();

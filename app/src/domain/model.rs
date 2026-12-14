@@ -767,6 +767,17 @@ impl Store {
     pub fn signature(&self, id: u64) -> Option<&Signature> {
         self.signatures.iter().find(|s| s.id == id)
     }
+    fn preserve_draft_baselines(&mut self, id: u64) {
+        for draft in &mut self.drafts {
+            if draft.signature_id == Some(id) && !draft.cloud_content_hash.is_empty() {
+                draft.cloud_content_hash = draft.cloud_baseline(&self.signatures);
+            }
+        }
+    }
+    pub(crate) fn signature_mut(&mut self, id: u64) -> Option<&mut Signature> {
+        self.preserve_draft_baselines(id);
+        self.signatures.iter_mut().find(|signature| signature.id == id)
+    }
     pub fn new_signature_id(&mut self) -> u64 {
         // Earlier mailbox imports allocated signature IDs without advancing next_id.
         while self.signature(self.next_id + 1).is_some() {
@@ -814,6 +825,7 @@ impl Store {
         self.signature_for_new(e.account_id)
     }
     pub fn remove_signature(&mut self, id: u64) {
+        self.preserve_draft_baselines(id);
         self.signatures.retain(|s| s.id != id);
         for a in &mut self.accounts {
             if a.signature == SignatureBinding::Id(id) {

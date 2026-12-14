@@ -15,6 +15,8 @@ test('switching sender applies only the defaults of the selected address on that
   assert.equal(choices.length, 4);
   assert.equal(new Set(choices.map((c) => c.value)).size, 4);
   const team = choices.find((c) => c.value === senderKey(1, 'TEAM@studio.test'));
+  assert.equal(team.via, 'me@studio.test');
+  assert.equal(choices[3].via, 'me@home.test');
   assert.deepEqual(team.defaults, {
     account_id: 1, from_alias: alias.email, signature_id: 3, signature_after_quote: true,
   });

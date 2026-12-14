@@ -3,6 +3,11 @@
 // Another address or provider stays in Settings > Accounts.
 import { useEffect, useState } from 'react';
 import Button from '../ui/Button';
+import Empty from '../ui/Empty';
+import Icon from '../ui/Icon';
+import { Column } from '../ui/Layout';
+import Logo from '../ui/Logo';
+import Note from '../ui/Note';
 import { call, errorText } from '../lib/api';
 import { connectGoogle } from '../lib/google-sign-in';
 import { tr } from '../lib/i18n';
@@ -40,11 +45,14 @@ export default function ConnectMailbox({ connected, otherWays }: ConnectMailboxP
       setBusy(false);
     }
   }
+  // Sigrid's empty state, whole pane: what is missing, why, and the one way in (with the other ways under it).
   return (
-    <div className="connect-mailbox">
-      <h2>{tr('Collega la tua posta', 'Connect your mail')}</h2>
-      <p>
-        {email
+    <Empty
+      fill
+      icon={<Icon name="mail" size={32} />}
+      title={tr('Collega la tua posta', 'Connect your mail')}
+      description={
+        email
           ? tr(
               `Qamille legge la posta di ${email} dopo che lo consenti nella pagina di Google.`,
               `Qamille reads the mail of ${email} once you allow it on Google's page.`,
@@ -52,24 +60,20 @@ export default function ConnectMailbox({ connected, otherWays }: ConnectMailboxP
           : tr(
               'Qamille legge la tua posta Gmail dopo che lo consenti nella pagina di Google.',
               "Qamille reads your Gmail once you allow it on Google's page.",
-            )}
-      </p>
-      <Button variant="secondary" className="google-button" disabled={busy} onClick={() => void connect()}>
-        <img src="/brand/google.svg" alt="" width={18} height={18} />
-        {busy
-          ? tr('Conferma nel browser…', 'Confirm in your browser…')
-          : email
-            ? tr(`Collega ${email}`, `Connect ${email}`)
-            : tr('Collega un account Google', 'Connect a Google account')}
-      </Button>
-      <Button variant="text" onClick={otherWays}>
-        {tr('Un altro indirizzo o provider', 'Another address or provider')}
-      </Button>
-      {error && (
-        <p role="alert" className="connect-mailbox-error">
-          {error}
-        </p>
-      )}
-    </div>
+            )
+      }
+      action={
+        <Column gap="sm" align="center">
+          <Button variant="secondary" loading={busy} loadingText={tr('Conferma nel browser…', 'Confirm in your browser…')} onClick={() => void connect()}>
+            <Logo src="/brand/google.svg" icon="link" />
+            {email ? tr(`Collega ${email}`, `Connect ${email}`) : tr('Collega un account Google', 'Connect a Google account')}
+          </Button>
+          <Button variant="text" onClick={otherWays}>
+            {tr('Un altro indirizzo o provider', 'Another address or provider')}
+          </Button>
+          {error && <Note tone="error" title={error} />}
+        </Column>
+      }
+    />
   );
 }

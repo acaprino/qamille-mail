@@ -95,7 +95,7 @@ fn the_signature_text_travels_and_is_bound_to_the_new_mailbox() {
     let id = a.add_gmail("giulia@gmail.com", "t", CLIENT);
     a.context
         .update(|s| {
-            s.signatures.push(qamille::domain::model::Signature { id: 7, name: "Mia".into(), body: "Giulia Rossi".into(), modified: 1, html: false });
+            s.signatures.push(qamille::domain::model::Signature { id: 7, name: "Mia".into(), body: "<b>Giulia Rossi</b>".into(), modified: 1, html: true });
             s.accounts.iter_mut().find(|x| x.id == id).unwrap().signature = SignatureBinding::Id(7);
             Ok(())
         })
@@ -105,7 +105,9 @@ fn the_signature_text_travels_and_is_bound_to_the_new_mailbox() {
     let store = b.store();
     let account = store.accounts.iter().find(|x| x.email == "giulia@gmail.com").unwrap();
     let SignatureBinding::Id(sig) = account.signature else { panic!("not bound: {:?}", account.signature) };
-    assert_eq!(store.signatures.iter().find(|s| s.id == sig).unwrap().body, "Giulia Rossi");
+    let signature = store.signature(sig).unwrap();
+    assert!(signature.html);
+    assert_eq!(signature.body, "<b>Giulia Rossi</b>");
 }
 
 #[test]
@@ -119,7 +121,37 @@ fn the_credentials_go_only_to_the_session_address_with_the_device_key() {
 }
 
 #[test]
+fn a_large_signature_stays_local_without_blocking_mailbox_sync() {
+    use qamille::domain::{model::Signature, sync::MAX_SIGNATURE_BYTES};
+    let (_, a, b) = pair();
+    let id = a.add_gmail("giulia@gmail.com", "t", CLIENT);
+    let logo = "x".repeat(MAX_SIGNATURE_BYTES + 1);
+    a.context.update(|s| {
+        s.signatures.push(Signature { id: 7, body: logo.clone(), html: true, ..Default::default() });
+        s.accounts.iter_mut().find(|x| x.id == id).unwrap().signature = SignatureBinding::Id(7);
+        Ok(())
+    }).unwrap();
+    a.sync.sync_now().unwrap();
+    b.sync.sync_now().unwrap();
+    assert_eq!(b.store().accounts.len(), 1);
+    assert!(b.store().signatures.is_empty());
+    b.context.update(|s| {
+        s.signatures.push(Signature { id: 8, body: "Remote".into(), ..Default::default() });
+        s.accounts[0].signature = SignatureBinding::Id(8);
+        Ok(())
+    }).unwrap();
+    b.sync.sync_now().unwrap();
+    a.sync.sync_now().unwrap();
+    assert_eq!(a.store().signature(7).unwrap().body, logo);
+}
+
+#[test]
 fn a_signature_two_mailboxes_share_is_not_rewritten_by_an_item_and_nothing_bounces() {
+    shared_signature(false);
+    shared_signature(true);
+}
+
+fn shared_signature(via_alias: bool) {
     use qamille::domain::model::Signature;
     let (server, a, b) = pair();
     let ida = a.add_gmail("giulia@gmail.com", "t", CLIENT);
@@ -133,12 +165,18 @@ fn a_signature_two_mailboxes_share_is_not_rewritten_by_an_item_and_nothing_bounc
     a.sync.sync_now().unwrap();
     // On the other computer two mailboxes use the signature 7.
     b.add_gmail("giulia@gmail.com", "t", CLIENT);
-    b.add_gmail("altra@gmail.com", "t2", CLIENT);
+    let other = b.add_gmail("altra@gmail.com", "t2", CLIENT);
     b.context
         .update(|s| {
             s.signatures.push(Signature { id: 7, name: "Comune".into(), body: "Firma comune".into(), modified: 1, html: false });
             for account in s.accounts.iter_mut() {
-                account.signature = SignatureBinding::Id(7);
+                if via_alias && account.id == other {
+                    account.aliases.push(qamille::model::SenderAlias {
+                        email: "team@example.test".into(), signature_id: Some(7), ..Default::default()
+                    });
+                } else {
+                    account.signature = SignatureBinding::Id(7);
+                }
             }
             Ok(())
         })
@@ -893,4 +931,110 @@ fn a_revoked_mailbox_is_not_uploaded_without_a_credential() {
     a.sync.revoke_mailbox(id).unwrap();
     a.sync.sync_now().unwrap();
     assert!(server.0.lock().unwrap().rows.is_empty());
+}
+
+#[test]
+fn switching_session_while_listing_stops_the_pass_before_upload() {
+    use qamille::application::server_account::SERVER_SESSION;
+    use qamille::domain::server_account::ServerSession;
+
+    let (server, a, _) = pair();
+    a.add_gmail("local@gmail.com", "local-token", CLIENT);
+    let vault = Arc::clone(&a.vault);
+    server.0.lock().unwrap().before_list = Some(Box::new(move || {
+        let mut session: ServerSession = serde_json::from_str(&vault.get(SERVER_SESSION).unwrap()).unwrap();
+        session.url = "https://other.example".into();
+        session.user_id = "other".into();
+        session.device_key = "other-device".into();
+        vault.set(SERVER_SESSION, &serde_json::to_string(&session).unwrap()).unwrap();
+    }));
+    assert!(a.sync.sync_now().unwrap().skipped);
+    assert!(server.0.lock().unwrap().bodies.is_empty());
+    assert_eq!(a.token("local@gmail.com"), "local-token");
+}
+
+#[test]
+fn a_restored_older_version_reconciles_even_if_the_epoch_was_not_rotated() {
+    let (server, a, _) = pair();
+    let kept = item_id("gmail", "kept@gmail.com");
+    let missing = item_id("gmail", "missing@gmail.com");
+    a.add_gmail("kept@gmail.com", "first", CLIENT);
+    a.add_gmail("missing@gmail.com", "second", CLIENT);
+    a.sync.sync_now().unwrap();
+    a.sync.sync_now().unwrap();
+    assert_eq!(a.state.0.lock().unwrap().since, 2);
+    {
+        let mut data = server.0.lock().unwrap();
+        data.counter = 1;
+        data.rows.remove(&missing);
+        let row = data.rows.get_mut(&kept).unwrap();
+        row.version = 1;
+        row.item.as_mut().unwrap().account.name = "Restored".into();
+    }
+    a.sync.sync_now().unwrap();
+    assert_eq!(a.account("kept@gmail.com").unwrap().name, "Restored");
+    assert!(server.item(&missing).is_some());
+    assert!(a.sync.status().unwrap().removals.is_empty());
+    let mut updated = server.item(&kept).unwrap().1;
+    updated.account.name = "After recovery".into();
+    server.write(updated);
+    a.sync.sync_now().unwrap();
+    assert_eq!(a.account("kept@gmail.com").unwrap().name, "After recovery");
+}
+
+#[test]
+fn a_live_unreadable_mailbox_survives_conflicts_on_old_and_new_devices() {
+    let (server, a, b) = pair();
+    let address = "future@gmail.com";
+    let id = item_id("gmail", address);
+    a.add_gmail(address, "t1", CLIENT);
+    a.sync.sync_now().unwrap();
+    b.add_gmail(address, "local", CLIENT);
+    a.context.update(|s| { s.accounts[0].name = "Renamed".into(); Ok(()) }).unwrap();
+    {
+        let mut data = server.0.lock().unwrap();
+        data.counter = 2;
+        data.rows.insert(id.clone(), Row { version: 2, deleted: false, item: None });
+    }
+    for app in [&a, &b] {
+        assert_eq!(app.sync.sync_now().unwrap().uploaded, 0);
+        let status = app.sync.status().unwrap();
+        assert!(status.removals.is_empty());
+        assert!(status.mailboxes[0].problem.is_some());
+    }
+    let data = server.0.lock().unwrap();
+    let row = data.rows.get(&id).unwrap();
+    assert_eq!(row.version, 2);
+    assert!(!row.deleted);
+    assert!(row.item.is_none());
+}
+
+#[test]
+fn restore_keeps_a_known_tombstone_and_newer_local_edits() {
+    let (server, a, _) = pair();
+    a.add_gmail("removed@gmail.com", "removed-token", CLIENT);
+    a.add_gmail("kept@gmail.com", "old-token", CLIENT);
+    a.sync.sync_now().unwrap();
+    let kept = item_id("gmail", "kept@gmail.com");
+    let mut old = server.item(&kept).unwrap().1;
+    let removed = item_id("gmail", "removed@gmail.com");
+    a.advance(120);
+    a.context.update(|s| {
+        let account = s.accounts.iter_mut().find(|a| a.email == "kept@gmail.com").unwrap();
+        account.name = "Local edit".into();
+        Ok(())
+    }).unwrap();
+    a.vault.set("gmail:kept@gmail.com", "renewed-token").unwrap();
+    a.sync.sync_now().unwrap();
+    old.account.name = "Old backup".into();
+    server.write(old);
+    server.remove(&removed);
+    server.0.lock().unwrap().epoch += 1;
+    a.sync.sync_now().unwrap();
+    let status = a.sync.status().unwrap();
+    assert!(status.removals.iter().any(|notice| notice.item_id == removed));
+    assert!(server.0.lock().unwrap().rows.get(&removed).unwrap().deleted);
+    let restored = server.item(&kept).unwrap().1;
+    assert_eq!(restored.account.name, "Local edit");
+    assert_eq!(restored.credential.value, "renewed-token");
 }

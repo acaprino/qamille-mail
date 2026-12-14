@@ -170,7 +170,7 @@ const step = async (name, body) => {
       const at = await attach(session);
       assert.equal(await visibilityAt(session, at - 1), 'hidden', 'the page of a start in the tray must be hidden');
       // App's first effect calls frontend_ready after its first render (App.tsx).
-      assert.ok(await session.page.evaluate(() => !!document.querySelector('.compose-main')), 'the page rendered while hidden');
+      assert.ok(await session.page.evaluate(() => !!document.querySelector('[data-compose-main]')), 'the page rendered while hidden');
       const log = await fs.readFile(path.join(data, 'native.log'), 'utf8').catch(() => '');
       assert.ok(!/did not open|failed/i.test(log), `native.log: ${log}`);
     });

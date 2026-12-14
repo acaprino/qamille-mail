@@ -1,6 +1,6 @@
 // The icon names Qamille has always used, each on the meaning Sigrid draws (its `ICON_NAMES`). The drawing is Sigrid's, in
 // the pack in context (Lucide by default); Qamille keeps no path of its own. A name that is not here draws `mail`, as the old
-// primitive did. `tests/sigrid-preconditions.mjs` (P5) checks that every target is in the synced copy's `ICON_NAMES`.
+// primitive did. `tsc` checks that every target is one of Sigrid's `IconName`s.
 import type { IconName } from '@acaprino/sigrid/primitives';
 
 export const ICON_MAP = {
@@ -31,6 +31,10 @@ export const ICON_MAP = {
   mic: 'mic',
   spark: 'ai',
   settings: 'settings',
+  device: 'device',
+  key: 'key',
+  keyboard: 'keyboard',
+  account: 'account',
   search: 'search',
   plus: 'plus',
   chevron: 'chevron',
@@ -39,7 +43,11 @@ export const ICON_MAP = {
   clip: 'attach',
   refresh: 'refresh',
   reply: 'reply',
+  // Waiting for an answer: Sigrid's hourglass (pause read as a media control).
+  waiting: 'waiting',
   replyAll: 'replyAll',
+  // A message sent on: Sigrid's reply arrow turned the other way (the plain right arrow read as «next»).
+  forward: 'forward',
   arrow: 'moveRight',
   back: 'back',
   close: 'close',
@@ -62,6 +70,8 @@ export const ICON_MAP = {
   stop: 'stop',
   video: 'video',
   alert: 'alert',
+  bell: 'notifications',
+  headphones: 'headphones',
 } as const satisfies Record<string, IconName>;
 
 export type QamilleIconName = keyof typeof ICON_MAP;

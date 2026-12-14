@@ -114,7 +114,7 @@ try {
   if (!/^https?:\/\/tauri\.localhost\//.test(page.url())) throw new Error(`The page is not served by the executable (custom-protocol): ${page.url()}`);
   await page.screenshot({ path: path.join(root, 'checks/release-theme-probe-start.png') }).catch(() => {});
   await page.emulateMedia({ colorScheme: 'dark' });
-  const settingsButton = page.getByRole('list', { name: /^(Workspace|Spazio di lavoro)$/ }).getByRole('button', { name: /^(Settings|Impostazioni)/ });
+  const settingsButton = page.getByRole('navigation', { name: /^(Sidebar|Barra laterale)$/ }).getByRole('button', { name: /^(Settings|Impostazioni)$/ });
   await settingsButton.click();
   await page.screenshot({ path: path.join(root, 'checks/release-theme-probe-settings.png') }).catch(() => {});
   const combo = page.getByRole('combobox', { name: /Appearance|Aspetto/, exact: true });
@@ -144,22 +144,22 @@ try {
     await page.waitForFunction((want) => document.documentElement.dataset.scheme === want, scheme);
     const frame = await page.evaluate(() => {
       const box = (element) => { const r = element.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height }; };
-      const sheet = document.querySelector('.workspace-content');
+      const sheet = document.querySelector('[data-slot="app-shell-content"]');
       return { inner: { width: window.innerWidth, height: window.innerHeight }, root: box(document.documentElement), sheet: sheet && box(sheet) };
     });
     console.log(`frame (${scheme}):`, JSON.stringify(frame));
     if (frame.root.left !== 0 || frame.root.top !== 0 || frame.root.width !== frame.inner.width || frame.root.height !== frame.inner.height)
       throw new Error(`The page does not fill the window (${scheme}): ${JSON.stringify(frame)}`);
-    if (!frame.sheet) throw new Error('.workspace-content is missing');
+    if (!frame.sheet) throw new Error('[data-slot="app-shell-content"] is missing');
     if (Math.abs(frame.sheet.right - frame.inner.width) > 0.5 || Math.abs(frame.sheet.bottom - frame.inner.height) > 0.5)
-      throw new Error(`.workspace-content does not reach the right and bottom edge (${scheme}): ${JSON.stringify(frame)}`);
+      throw new Error(`[data-slot="app-shell-content"] does not reach the right and bottom edge (${scheme}): ${JSON.stringify(frame)}`);
     const shot = path.join(root, `checks/compatto/exe-${scheme}.png`);
     await page.screenshot({ path: shot });
     // No light line at the window edges: the left column is the sidebar colour, the right column and the
     // bottom row the sheet colour (computed styles of the page), at several positions.
     const colours = await page.evaluate(() => {
       const rgb = (selector) => getComputedStyle(document.querySelector(selector)).backgroundColor.match(/[\d.]+/g).slice(0, 3).map(Number);
-      return { sidebar: rgb('aside.sidebar'), sheet: rgb('.workspace-content') };
+      return { sidebar: rgb('[data-slot="sidebar"]'), sheet: rgb('[data-slot="app-shell"]') };
     });
     const png = readPng(await fs.readFile(shot));
     const near = (a, b) => a.every((value, i) => Math.abs(value - b[i]) <= 3);
@@ -180,7 +180,7 @@ try {
   };
 
   // Select: the Appearance list in Settings (Ark select content, in the portal).
-  await page.getByRole('list', { name: /^(Workspace|Spazio di lavoro)$/ }).getByRole('button', { name: /^(Settings|Impostazioni)/ }).click();
+  await page.getByRole('navigation', { name: /^(Sidebar|Barra laterale)$/ }).getByRole('button', { name: /^(Settings|Impostazioni)$/ }).click();
   const appearance = page.getByRole('combobox', { name: /Appearance|Aspetto/, exact: true });
   await appearance.click();
   await shown(page.locator('[data-slot="select-content"]'), 'The Select list');
@@ -188,7 +188,7 @@ try {
   console.log('PASS Select opens its list');
 
   // Modal: the new-contact dialog.
-  await page.locator('[data-slot="sidebar"] button').filter({ hasText: either('Contacts', 'Rubrica') }).first().click();
+  await page.locator('[data-slot="toolbar-tabs"] button').filter({ hasText: either('Contacts', 'Rubrica') }).first().click();
   await page.locator('.contacts-page button').filter({ hasText: either('New contact', 'Nuovo contatto') }).first().click();
   await shown(page.locator('[data-slot="dialog-content"], dialog[open]'), 'The Modal');
   await page.keyboard.press('Escape');
@@ -197,7 +197,7 @@ try {
   // Mail view again: Menu and Tooltip live in the reader, the DateField in the search filters.
   await page.reload();
   await page.locator('.mail-row').first().waitFor();
-  await page.locator('.mail-row').first().locator('button.mail-open').click();
+  await page.locator('.mail-row').first().locator('[data-mail-open]').click();
   await page.locator('.message-title').waitFor();
   await page.getByRole('button', { name: either('More message actions', 'Altre azioni sul messaggio') }).first().click();
   await shown(page.locator('[data-scope="menu"][data-part="content"]'), 'The Menu');

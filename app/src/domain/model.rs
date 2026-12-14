@@ -101,6 +101,8 @@ pub struct Email {
     pub remote_locations: Vec<RemoteLocation>,
     pub from_name: String,
     pub from_addr: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reply_to_addresses: Vec<String>,
     pub to: Vec<String>,
     pub cc: Vec<String>,
     pub subject: String,
@@ -168,6 +170,9 @@ pub struct RemoteLocation {
 }
 
 impl Email {
+    pub fn reply_recipients(&self) -> &[String] {
+        if self.reply_to_addresses.is_empty() { std::slice::from_ref(&self.from_addr) } else { &self.reply_to_addresses }
+    }
     /// A provider copy that replaces a local one keeps the parent the local copy recorded
     /// when the provider did not supply its own (ADR-0010: a sent reply's echo).
     pub fn keep_parent_of(&mut self, previous: &Email) {
@@ -184,9 +189,17 @@ impl Email {
         }
     }
     pub fn is_task(&self) -> bool {
-        !self.done
-            && self.folder != "Trash"
-            && (self.pinned || self.due.is_some() || self.reminder_at.is_some() || self.set_aside)
+        !self.done && self.folder != "Trash" && (self.due.is_some() || self.set_aside)
+    }
+    /// The person is waiting for an answer to this message: it carries a follow-up reminder. It is out of
+    /// the inbox and of the tasks until the reminder is due or an answer comes (`scheduler`), and is listed
+    /// under «In attesa».
+    pub fn is_waiting(&self) -> bool {
+        !self.done && self.reminder_at.is_some() && !matches!(self.folder.as_str(), "Trash" | "Spam")
+    }
+    /// Waiting, and the reminder is still ahead: the message stays out of the inbox.
+    pub fn waits_until_after(&self, now: i64) -> bool {
+        self.is_waiting() && self.reminder_at.is_some_and(|at| at > now)
     }
     pub fn inbox_date(&self) -> i64 {
         self.returned_at.unwrap_or(self.date)
@@ -236,6 +249,18 @@ pub enum SignatureBinding {
     Id(u64),
 }
 
+/// An additional From address on the same authenticated mailbox.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+pub struct SenderAlias {
+    pub email: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub signature_id: Option<u64>,
+    #[serde(default)]
+    pub signature_after_quote: bool,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Draft {
     pub id: u64,
@@ -266,9 +291,14 @@ pub struct Draft {
     pub format: BodyFormat,
     #[serde(default)]
     pub signature_id: Option<u64>,
-    /// Quoted reply or forwarded text, kept apart so the signature goes between it and the message.
+    /// Quoted reply or forwarded text is kept separate from the editable message.
     #[serde(default)]
     pub quote: String,
+    // Omit defaults to preserve the serialized identity of already queued deliveries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_alias: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub signature_after_quote: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -348,6 +378,10 @@ pub struct Account {
     pub signature: SignatureBinding,
     #[serde(default)]
     pub last_signature: Option<u64>,
+    #[serde(default)]
+    pub signature_after_quote: bool,
+    #[serde(default)]
+    pub aliases: Vec<SenderAlias>,
     pub archive_folder: String,
     pub trash_folder: String,
     pub last_sync: Option<i64>,
@@ -395,6 +429,23 @@ impl std::fmt::Debug for Account {
 }
 
 impl Account {
+    pub fn alias(&self, email: &str) -> Option<&SenderAlias> {
+        self.aliases.iter().find(|alias| alias.email.eq_ignore_ascii_case(email))
+    }
+
+    /// Never substitute the main identity when an alias was removed.
+    pub fn sender_address(&self, alias: Option<&str>) -> Option<&str> {
+        match alias {
+            None => Some(&self.email),
+            Some(email) => self.alias(email).map(|a| a.email.as_str()),
+        }
+    }
+
+    pub fn sender_name<'a>(&'a self, alias: Option<&str>, fallback: &'a str) -> &'a str {
+        alias.and_then(|email| self.alias(email)).map(|a| a.name.as_str())
+            .filter(|name| !name.is_empty()).unwrap_or(fallback)
+    }
+
     pub fn resolved_provider_id(&self)->&str {
         if self.provider_id.trim().is_empty(){match self.kind{AccountKind::Sample=>"sample",AccountKind::Gmail=>"gmail"}}else{self.provider_id.trim()}
     }
@@ -418,12 +469,17 @@ pub struct LlmConsent {
     pub url: String,
     pub label: String,
     pub external: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consent_id: Option<String>,
 }
 
 impl LlmConsent {
-    /// The header value the gateway compares byte by byte: `<external>;<label>`.
+    /// The header value the gateway compares byte by byte.
     pub fn header(&self) -> String {
-        format!("{};{}", self.external, self.label)
+        match &self.consent_id {
+            Some(id) => format!("{};{};{id}", self.external, self.label),
+            None => format!("{};{}", self.external, self.label),
+        }
     }
 }
 
@@ -474,6 +530,9 @@ pub struct Settings {
     /// Kept in the portable credential vault, never in the mail data file.
     #[serde(skip)]
     pub ai_key: String,
+    /// Opaque receipt linking committed settings to a staged encrypted credential update.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings_credential_receipt: Option<String>,
     pub ai_model: String,
     pub auto_classify: bool,
     pub auto_tag: bool,
@@ -515,6 +574,10 @@ pub struct Settings {
     /// Render device id for the system audio loopback; empty follows the system default.
     #[serde(default)]
     pub meeting_system_audio: String,
+    /// Keep a meeting's recorded audio once its transcript is complete, to listen to it beside the transcript. Off
+    /// (the default): it is deleted then, as it always was.
+    #[serde(default)]
+    pub meeting_keep_audio: bool,
     /// Where the computation runs: on this computer, or on the server of the session (spec A1).
     #[serde(default)]
     pub compute_mode: ComputeMode,
@@ -544,6 +607,12 @@ pub struct Settings {
     /// The server address the person agreed to store the mailboxes' credentials on (INV-35).
     #[serde(default)]
     pub mailbox_sync_consent: Option<String>,
+    /// Allocated once per workspace, including reservations for interrupted syncs.
+    #[serde(default)]
+    pub mailbox_id_high_water: Option<u32>,
+    /// Vault keys awaiting cleanup after a committed removal. An empty key is a sample mailbox.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub pending_mailbox_cleanup: std::collections::BTreeMap<u32, String>,
 }
 
 /// Where indexing, semantic search and transcription compute (spec A1, D7, INV-41): on a
@@ -582,6 +651,7 @@ impl Default for Settings {
             ai_provider: AiProvider::Offline,
             ai_base_url: String::new(),
             ai_key: String::new(),
+            settings_credential_receipt: None,
             ai_model: String::new(),
             auto_classify: true,
             auto_tag: true,
@@ -598,6 +668,7 @@ impl Default for Settings {
             meeting_remote_model: String::new(),
             meeting_microphone: String::new(),
             meeting_system_audio: String::new(),
+            meeting_keep_audio: false,
             compute_mode: ComputeMode::Off,
             compute_ca_pem: None,
             compute_ca_url: None,
@@ -607,6 +678,8 @@ impl Default for Settings {
             legacy_local_notice_dismissed: false,
             mailbox_sync: false,
             mailbox_sync_consent: None,
+            mailbox_id_high_water: Some(0),
+            pending_mailbox_cleanup: Default::default(),
         }
     }
 }
@@ -642,6 +715,46 @@ pub struct Store {
 }
 
 impl Store {
+    fn mailbox_id_floor(&self) -> u32 {
+        // Old versions issued small sequential IDs and never retained a counter. Leave their
+        // entire lower namespace alone, including historical grants outside the mail store.
+        let floor = self.settings.mailbox_id_high_water.unwrap_or(i32::MAX as u32);
+        self.accounts.iter().map(|a| a.id)
+            .chain(self.outbox.iter().map(|delivery| delivery.draft.account_id))
+            .chain(self.drafts.iter().map(|draft| draft.account_id))
+            .fold(floor, u32::max)
+    }
+
+    pub fn allocate_mailbox_id(&mut self) -> Option<u32> {
+        // The worker pool reserves u32::MAX for the shared drafts worker.
+        let id = self.mailbox_id_floor().checked_add(1).filter(|id| *id != u32::MAX)?;
+        self.settings.mailbox_id_high_water = Some(id);
+        Some(id)
+    }
+
+    pub fn detach_mailbox(&mut self, id: u32, now: i64) {
+        use super::{outbox::DeliveryStatus, undo::UndoOperation};
+        // Record the number before dropping its last reference. In-flight deliveries retain
+        // their uncertain status for reconciliation; pending ones can no longer be sent.
+        self.settings.mailbox_id_high_water = Some(self.mailbox_id_floor().max(id));
+        for delivery in self.outbox.iter_mut().filter(|d| d.draft.account_id == id) {
+            if matches!(delivery.status, DeliveryStatus::Queued | DeliveryStatus::Scheduled | DeliveryStatus::Failed) {
+                delivery.status = DeliveryStatus::Cancelled;
+                delivery.updated_at = now;
+                delivery.error = Some("Mailbox removed".into());
+            }
+        }
+        let email_ids: std::collections::HashSet<_> = self.emails.iter().filter(|e| e.account_id == id).map(|e| e.id).collect();
+        let draft_ids: std::collections::HashSet<_> = self.drafts.iter().filter(|d| d.account_id == id).map(|d| d.id).collect();
+        self.undo_actions.retain(|action| match &action.operation {
+            UndoOperation::Mail { email_id, .. } => !email_ids.contains(email_id),
+            other => !other.draft_id().is_some_and(|draft| draft_ids.contains(&draft)),
+        });
+        self.accounts.retain(|a| a.id != id);
+        self.emails.retain(|e| e.account_id != id);
+        self.drafts.retain(|d| d.account_id != id);
+    }
+
     /// An older single signature becomes the first entry of the manager.
     pub(crate) fn adopt_old_signature(&mut self) {
         if self.settings.signature.trim().is_empty() || !self.signatures.is_empty() {
@@ -653,6 +766,24 @@ impl Store {
     }
     pub fn signature(&self, id: u64) -> Option<&Signature> {
         self.signatures.iter().find(|s| s.id == id)
+    }
+    fn preserve_draft_baselines(&mut self, id: u64) {
+        for draft in &mut self.drafts {
+            if draft.signature_id == Some(id) && !draft.cloud_content_hash.is_empty() {
+                draft.cloud_content_hash = draft.cloud_baseline(&self.signatures);
+            }
+        }
+    }
+    pub(crate) fn signature_mut(&mut self, id: u64) -> Option<&mut Signature> {
+        self.preserve_draft_baselines(id);
+        self.signatures.iter_mut().find(|signature| signature.id == id)
+    }
+    pub fn new_signature_id(&mut self) -> u64 {
+        // Earlier mailbox imports allocated signature IDs without advancing next_id.
+        while self.signature(self.next_id + 1).is_some() {
+            self.next_id += 1;
+        }
+        self.new_id()
     }
     /// The signature a new message from this mailbox starts with.
     pub fn signature_for_new(&self, account_id: u32) -> Option<u64> {
@@ -677,7 +808,7 @@ impl Store {
             .emails
             .iter()
             .filter(|m| m.id != e.id && m.account_id == e.account_id && !m.thread_id.is_empty() && m.thread_id == e.thread_id)
-            .filter(|m| m.folder == "Sent" || m.from_addr.to_lowercase() == own)
+            .filter(|m| m.from_addr.to_lowercase() == own || (m.folder == "Sent" && m.from_addr.is_empty()))
             .map(|m| flat(&m.body))
             .collect();
         for body in &mine {
@@ -694,13 +825,19 @@ impl Store {
         self.signature_for_new(e.account_id)
     }
     pub fn remove_signature(&mut self, id: u64) {
+        self.preserve_draft_baselines(id);
         self.signatures.retain(|s| s.id != id);
         for a in &mut self.accounts {
             if a.signature == SignatureBinding::Id(id) {
-                a.signature = SignatureBinding::MostRecent;
+                a.signature = SignatureBinding::None;
             }
             if a.last_signature == Some(id) {
                 a.last_signature = None;
+            }
+            for alias in &mut a.aliases {
+                if alias.signature_id == Some(id) {
+                    alias.signature_id = None;
+                }
             }
         }
         for d in &mut self.drafts {
@@ -1052,9 +1189,11 @@ mod signature_tests {
         let mut s = store();
         s.accounts[0].signature = SignatureBinding::Id(10);
         s.accounts[0].last_signature = Some(10);
+        s.accounts[0].aliases.push(SenderAlias { signature_id: Some(10), ..Default::default() });
         s.drafts.push(Draft { signature_id: Some(10), ..Default::default() });
         s.remove_signature(10);
-        assert_eq!(s.accounts[0].signature, SignatureBinding::MostRecent);
+        assert_eq!(s.accounts[0].signature, SignatureBinding::None);
+        assert_eq!(s.accounts[0].aliases[0].signature_id, None);
         assert_eq!(s.accounts[0].last_signature, None);
         assert_eq!(s.drafts[0].signature_id, None);
     }
@@ -1078,7 +1217,7 @@ mod signature_tests {
     fn qamille_server_provider_round_trips() {
         assert_eq!(serde_json::to_string(&AiProvider::QamilleServer).unwrap(), "\"QamilleServer\"");
         assert!(!AiProvider::QamilleServer.label().is_empty());
-        let consent = LlmConsent { url: "https://s".into(), label: "OpenAI".into(), external: true };
+        let consent = LlmConsent { url: "https://s".into(), label: "OpenAI".into(), external: true, consent_id: None };
         assert_eq!(consent.header(), "true;OpenAI");
     }
 

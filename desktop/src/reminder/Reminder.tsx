@@ -1,8 +1,12 @@
 import { useEffect } from 'react';
 import { listen } from '@tauri-apps/api/event';
+import Button from '../ui/Button';
+import Icon from '../ui/Icon';
+import { Card, Cell, Cluster, Dot, Text } from '../ui/Layout';
 import { call, errorText } from '../lib/api';
 import { setLanguageLocale, tr, useLanguage } from '../lib/i18n';
 import { appearancePreference, resolvedAppearance, systemPrefersDark, type Appearance } from '../lib/appearance';
+import { applyLook, savedLook } from '../theme/apply-look';
 import { useReactive } from '../lib/store';
 // Not Reminder.css: on Windows that name is the same file as the page's reminder.css.
 import './Reminder.chips.css';
@@ -105,13 +109,15 @@ export default function Reminder() {
     const colorScheme = window.matchMedia('(prefers-color-scheme: dark)');
     const paint = () => {
       s.systemDark = colorScheme.matches;
-      document.documentElement.dataset.scheme = resolvedAppearance(s.appearance, s.systemDark);
+      applyLook(document.documentElement, savedLook(), resolvedAppearance(s.appearance, s.systemDark));
     };
     const appearanceChanged = (event: StorageEvent) => {
       if (event.key === 'qamille:appearance') {
         s.appearance = appearancePreference();
         paint();
       }
+      // The look chosen in the main window (Settings) reaches this one too.
+      if (event.key === 'qamille:look') paint();
     };
     paint();
     colorScheme.addEventListener('change', paint);
@@ -143,65 +149,62 @@ export default function Reminder() {
 
   return (
     <>
-      <p className="announce" role="alert">
+      <Text srOnly role="alert">
         {s.announcement}
-      </p>
+      </Text>
       {s.view.chips.map((chip) => (
         <section
           key={chip.key}
+          // design-check-ignore-next-line own-class: the 52px slot of the native window (reminders.rs CHIP_HEIGHT)
           className="chip"
           data-chip={chip.key}
           aria-label={tr(`Promemoria: ${name(chip)}`, `Reminder: ${name(chip)}`)}
         >
-          <span className="live" aria-hidden="true"></span>
-          <div className="text">
-            <strong className="title" title={name(chip)}>
-              {name(chip)}
-            </strong>
-            <span className="time">
-              {clock(chip.start)}–{clock(chip.end)} · {when(chip.relative)}
-            </span>
-          </div>
-          {s.errors[chip.key] ? (
-            <p className="error" role="alert">
-              {s.errors[chip.key]}
-            </p>
-          ) : (
-            <div className="actions">
-              <button className="join" disabled={s.busy === chip.key} onClick={() => join(chip, false)}>
+          <Card pad="xs">
+          <Cluster wrap={false}>
+          {/* Attention now, not a status (Sigrid keeps the accent for the action, the selection, today and focus). */}
+          <Dot tone="spot" />
+          <Cell grow>
+            <Text variant="strong" truncate>{name(chip)}</Text>
+            {s.errors[chip.key] ? (
+              // Under the name, in the place of the time, while the commands are gone: the whole row for one line, cut
+              // where it ends, its whole as the hint.
+              <Text variant="note" tone="danger" truncate role="alert">
+                {s.errors[chip.key]}
+              </Text>
+            ) : (
+              <Text variant="note" truncate>
+                {clock(chip.start)}–{clock(chip.end)} · {when(chip.relative)}
+              </Text>
+            )}
+          </Cell>
+          {!s.errors[chip.key] && (
+            <Cluster wrap={false}>
+              <Button variant="primary" disabled={s.busy === chip.key} onClick={() => join(chip, false)}>
                 {tr('Entra', 'Join')}
-              </button>
-              <button
-                className="record"
+              </Button>
+              <Button
+                variant="secondary"
                 disabled={s.busy === chip.key || s.view.recording}
                 title={s.view.recording ? tr('Registrazione già in corso', 'A recording is already in progress') : undefined}
                 onClick={() => join(chip, true)}
               >
-                <span className="dot" aria-hidden="true"></span>
+                <Icon name="mic" size={16} />
                 {tr('Entra e registra', 'Join and record')}
-              </button>
-              <button
-                className="close"
+              </Button>
+              <Button
+                variant="icon"
                 aria-label={tr('Chiudi', 'Close')}
                 title={tr('Chiudi', 'Close')}
                 disabled={s.busy === chip.key}
                 onClick={() => close(chip, true)}
               >
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  aria-hidden="true"
-                >
-                  <path d="m6 6 12 12M6 18 18 6" />
-                </svg>
-              </button>
-            </div>
+                <Icon name="close" size={16} />
+              </Button>
+            </Cluster>
           )}
+          </Cluster>
+          </Card>
         </section>
       ))}
     </>

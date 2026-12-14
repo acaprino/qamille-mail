@@ -11,10 +11,19 @@ use std::{
 };
 
 type Controls = Arc<Mutex<HashMap<(u64, String), Arc<AtomicBool>>>>;
+/// `MeetingDetail::audio_kept` when the transcript is good and the audio stays because Settings asks to keep it.
+pub const KEPT_BY_CHOICE: &str = "kept_by_choice";
+const MAX_PLAYBACK_MS: u64 = (u32::MAX as u64 - 36) / PLAYBACK_BYTES_PER_MS;
+const PLAYBACK_BYTES_PER_MS: u64 = 32;
+const WAV_HEADER_BYTES: u64 = 44;
+pub const PLAYBACK_RANGE_BYTES: u64 = 256 * 1024;
 #[path = "meetings/job_control.rs"]
 mod job_control;
 #[path = "meetings/job_recovery.rs"]
 mod job_recovery;
+#[path = "meetings/playback.rs"]
+mod playback;
+pub use playback::MeetingPlayback;
 
 #[derive(Clone)]
 pub struct MeetingService {
@@ -23,6 +32,7 @@ pub struct MeetingService {
     audio: Arc<dyn AudioCapture>,
     processor: Arc<dyn MeetingProcessor>,
     controls: Controls,
+    interrupted: Arc<Mutex<std::collections::BTreeMap<(i64, u64), CaptureSnapshot>>>,
     pending_results: Arc<Mutex<HashMap<(u64, String), MeetingJobCheckpoint>>>,
     job_gate: Arc<Mutex<()>>,
     capture_gate: Arc<Mutex<()>>,
@@ -47,6 +57,7 @@ impl MeetingService {
             repository,
             audio,
             processor,
+            interrupted: Arc::default(),
             controls: Arc::new(Mutex::new(HashMap::new())),
             pending_results: Arc::new(Mutex::new(HashMap::new())),
             job_gate: Arc::new(Mutex::new(())),
@@ -207,6 +218,32 @@ impl MeetingService {
         }
         Ok(())
     }
+    /// The indicator needs only the newest interrupted recording and its two clocks.
+    /// Recovery seeds the index once; each persisted capture transition updates it.
+    pub fn interrupted_capture(&self) -> Option<CaptureSnapshot> {
+        self.interrupted.lock().unwrap_or_else(|e| e.into_inner())
+            .last_key_value().map(|(_, capture)| capture.clone())
+    }
+
+    fn index_capture(&self, detail: &MeetingDetail) {
+        let key = (detail.meeting.date, detail.meeting.id);
+        let mut index = self.interrupted.lock().unwrap_or_else(|e| e.into_inner());
+        if !detail.deleted && detail.capture.state == CaptureState::Interrupted {
+            index.insert(key, CaptureSnapshot {
+                meeting_id: Some(detail.meeting.id),
+                state: CaptureState::Interrupted,
+                elapsed_ms: detail.capture.elapsed_ms,
+                saved_ms: detail.capture.saved_ms,
+                ..Default::default()
+            });
+        } else if detail.deleted {
+            // Tombstones do not retain the recording date.
+            index.retain(|(_, id), _| *id != detail.meeting.id);
+        } else {
+            index.remove(&key);
+        }
+    }
+
     fn project(&self, detail: &MeetingDetail) -> AppResult<()> {
         self.context.update(|s| {
             s.next_id = s.next_id.max(detail.meeting.id.saturating_add(1));
@@ -235,6 +272,7 @@ impl MeetingService {
                 })?);
             }
             let detail = latest.as_ref().unwrap_or(detail);
+            self.index_capture(detail);
             if detail.deleted {
                 s.meetings.retain(|m| m.id != detail.meeting.id);
             } else if let Some(m) = s.meetings.iter_mut().find(|m| m.id == detail.meeting.id) {
@@ -410,11 +448,12 @@ impl MeetingService {
                 }
             }
             Err(e) => {
-                self.repository.update(id, &mut |d| {
+                let interrupted = self.repository.update(id, &mut |d| {
                     d.capture.state = CaptureState::Interrupted;
                     d.capture.error = Some(e.message.clone());
                     Ok(())
                 })?;
+                self.index_capture(&interrupted);
                 return Err(e);
             }
         }
@@ -465,6 +504,7 @@ impl MeetingService {
         // the transcription and summary jobs this pass interrupted, as they were.
         let mut interrupted_jobs: Vec<(u64, MeetingJob)> = Vec::new();
         for listed in self.repository.list()? {
+            self.index_capture(&listed);
             let job_lease = match self.repository.claim_job(listed.meeting.id) {
                 Ok(lease) => lease,
                 // Another desktop/MCP runtime is still working. Do not mark its
@@ -682,6 +722,17 @@ impl MeetingService {
             d.meeting.title = title.trim().chars().take(300).collect();
             d.meeting.event_id = event_id;
             d.included_in_search = included;
+            // A name, a link or the search flag is not what a job works on: a transcript or a
+            // summary being written for the meeting as it was still answers it, so the job moves
+            // on with the revision instead of failing as stale when it ends (job_recovery).
+            let current = d.revision;
+            for job in &mut d.jobs {
+                if job.input_revision == current
+                    && !matches!(job.state.as_str(), "completed" | "failed" | "cancelled")
+                {
+                    job.input_revision = current + 1;
+                }
+            }
             Ok(())
         })
     }
@@ -886,6 +937,20 @@ impl MeetingService {
                 }
                 Ok(0)
             }
+            // The person keeps the audio (Settings → Meetings), to listen to it beside the transcript: it stays
+            // until they delete it (the meeting's «Delete audio», or the cleanup in Settings).
+            AudioVerdict::Remove if self.context.read_shared()?.settings.meeting_keep_audio => {
+                if detail.audio_kept.as_deref() != Some(KEPT_BY_CHOICE) {
+                    self.repository.update(id, &mut |d| {
+                        // Decide again on what is stored now, not on what was read.
+                        if audio_verdict(d) == AudioVerdict::Remove {
+                            d.audio_kept = Some(KEPT_BY_CHOICE.into());
+                        }
+                        Ok(())
+                    })?;
+                }
+                Ok(0)
+            }
             AudioVerdict::Remove => {
                 let _lease = if lease_held {
                     None
@@ -995,6 +1060,26 @@ impl MeetingService {
             start_ms,
             duration_ms,
         )
+    }
+    /// Describes a seekable WAV. The mixer is called only for the byte ranges the player requests.
+    pub fn prepare_audio(&self, id: u64) -> AppResult<MeetingPlayback> {
+        let d = self.read(id)?;
+        if d.audio_removed || d.capture.chunks.is_empty() {
+            return Err(AppError::new(
+                "audio_unavailable",
+                "L'audio di questa riunione non c'è più.",
+            ));
+        }
+        let end_ms = d.capture.chunks.iter().map(|c| c.end_ms).max().unwrap_or(0);
+        if end_ms == 0 || end_ms > MAX_PLAYBACK_MS {
+            return Err(AppError::validation(
+                "La registrazione è troppo lunga per il formato del player.",
+            ));
+        }
+        if d.capture.requires_receipts {
+            self.note_unverified_audio(id, &d.capture, &d.capture.chunks)?;
+        }
+        MeetingPlayback::new(self.audio.clone(), self.repository.folder(id), d.capture.chunks, end_ms)
     }
     fn note_unverified_audio(
         &self,
@@ -1286,6 +1371,11 @@ impl MeetingService {
         Ok(())
     }
     pub fn import(&self, source: PathBuf) -> AppResult<MeetingDetail> {
+        self.import_guarded(source, None)
+    }
+
+    // Keep an adapter-owned lease alive until the detached import finishes.
+    pub(crate) fn import_guarded(&self, source: PathBuf, lease: Option<Box<dyn Send>>) -> AppResult<MeetingDetail> {
         let title = source
             .file_stem()
             .and_then(|s| s.to_str())
@@ -1307,7 +1397,7 @@ impl MeetingService {
         let mut detail = MeetingDetail::legacy(meeting);
         detail.capture.meeting_id = Some(id);
         self.repository.create(&detail)?;
-        self.start_job(id, "import", None, None, Some(source), self.source_profile.clone())
+        self.start_job(id, "import", None, None, Some((source, lease)), self.source_profile.clone())
     }
     fn start_job(
         &self,
@@ -1315,7 +1405,7 @@ impl MeetingService {
         kind: &str,
         options: Option<TranscribeOptions>,
         language: Option<String>,
-        source: Option<PathBuf>,
+        source: Option<(PathBuf, Option<Box<dyn Send>>)>,
         source_profile: Option<String>,
     ) -> AppResult<MeetingDetail> {
         let _gate = self
@@ -1457,7 +1547,7 @@ impl MeetingService {
                             return this
                                 .processor
                                 .import_audio(
-                                    source.as_deref().ok_or_else(|| {
+                                    source.as_ref().map(|(path, _lease)| path.as_path()).ok_or_else(|| {
                                         AppError::validation("File non disponibile")
                                     })?,
                                     &folder,

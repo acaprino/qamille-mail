@@ -352,9 +352,10 @@ impl SpeechBackend for WhisperBackend {
         let model = self.checked_model(spec, cancel)?;
         // whisper.cpp maps the model and allocates its buffers on top of it.
         let needed_mb = spec.bytes / (1024 * 1024) + 256;
-        if qamille_compute::memory::available_memory_mb().map_err(ComputeError::Internal)?.is_some_and(|free| free < needed_mb) {
+        let available = qamille_compute::memory::available_memory_mb().map_err(ComputeError::Internal)?;
+        let Some(_memory) = qamille_compute::memory::reserve_memory(available, needed_mb) else {
             return Err(ComputeError::PausedForMemory { retry_after_s: MEMORY_RETRY_S });
-        }
+        };
         let unprepared = || ComputeError::Internal("Cannot prepare the speech recognizer.".to_owned());
         let _ = std::fs::create_dir_all(&self.work);
         let work = self.work.join(format!("{WORK_PREFIX}{}", uuid::Uuid::new_v4().simple()));

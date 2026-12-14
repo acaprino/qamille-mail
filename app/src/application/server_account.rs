@@ -254,7 +254,13 @@ pub enum LlmStatus {
     Unavailable,
     Ready { label: String, external: bool },
     /// The server declares another provider than the one agreed to (or none was agreed to).
-    ConsentNeeded { label: String, external: bool },
+    ConsentNeeded {
+        url: String,
+        label: String,
+        external: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        consent_id: Option<String>,
+    },
 }
 
 /// `GET /v1/info` is read again at most this often to warn about a changed provider.
@@ -349,8 +355,12 @@ impl ServerAccountService {
     /// The endpoint of the session: the only way a device key leaves the vault.
     pub fn endpoint(&self) -> AppResult<Option<RemoteEndpoint>> {
         let Some(session) = self.session()? else { return Ok(None) };
+        self.endpoint_for_session(session).map(Some)
+    }
+    /// Bind both the destination and its credential to the caller's single vault snapshot.
+    pub(super) fn endpoint_for_session(&self, session: ServerSession) -> AppResult<RemoteEndpoint> {
         let ca_pem = self.ca_pem(&session.url)?;
-        Ok(Some(RemoteEndpoint { url: session.url, device_key: session.device_key, ca_pem, timeout: REQUEST_TIMEOUT }))
+        Ok(RemoteEndpoint { url: session.url, device_key: session.device_key, ca_pem, timeout: REQUEST_TIMEOUT })
     }
     fn require_endpoint(&self) -> AppResult<RemoteEndpoint> {
         self.endpoint()?.ok_or_else(|| AppError::new("not_connected", "This computer is not connected to a Qamille server"))
@@ -409,22 +419,65 @@ impl ServerAccountService {
             Ok(())
         })
     }
-    /// The person agreed to the provider the server declares now for the assistant (INV-34).
-    /// What is saved comes from `GET /v1/info`, never from the interface. A server without an
-    /// assistant saves nothing.
-    pub fn record_llm_consent(&self, url: &str) -> AppResult<()> {
+    /// Commit the disclosures that were on screen together. A changed declaration is
+    /// returned for display and requires another confirmation before anything is saved.
+    pub fn confirm_connection(&self, url: &str, shown: &ServerInfo) -> AppResult<Option<ServerInfo>> {
         let address = self.address(url)?;
-        self.require_consent(&address)?;
-        let info = self.account.info(&address)?;
-        let Some(llm) = info.llm else { return Ok(()) };
-        // The label travels in a header: a server cannot make it carry a line break.
-        if llm.label.trim().is_empty() || llm.label.chars().any(char::is_control) {
+        let current = self.account.info(&address)?;
+        if current.api != SERVER_API {
+            return Err(AppError::new("incompatible", "This server uses an incompatible API"));
+        }
+        let provider = |info: &ServerInfo| info.llm.as_ref().map(|llm| (llm.label.clone(), llm.external, llm.consent_id.clone()));
+        let sync = current.sync.is_some_and(|s| s.available);
+        if shown.api != current.api || provider(shown) != provider(&current) || shown.sync.is_some_and(|s| s.available) != sync {
+            return Ok(Some(current));
+        }
+        let consent = current.llm.as_ref().map(|llm| Self::provider_consent(&address.url, llm)).transpose()?;
+        self.context.update(|store| {
+            let settings = &mut store.settings;
+            if !settings.compute_consented_urls.contains(&address.url) {
+                settings.compute_consented_urls.push(address.url.clone());
+            }
+            if consent.is_some() || settings.llm_consent.as_ref().is_some_and(|c| c.url == address.url) {
+                settings.llm_consent = consent.clone();
+            }
+            if sync || settings.mailbox_sync_consent.as_deref() == Some(address.url.as_str()) {
+                settings.mailbox_sync = sync;
+                settings.mailbox_sync_consent = sync.then(|| address.url.clone());
+            }
+            Ok(())
+        })?;
+        Ok(None)
+    }
+
+    fn provider_consent(url: &str, llm: &crate::domain::server_account::LlmInfo) -> AppResult<LlmConsent> {
+        if llm.label.trim().is_empty() || llm.label.chars().any(char::is_control)
+            || llm.consent_id.as_ref().is_some_and(|id| id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
             return Err(AppError::new("invalid_provider", "The server declared an assistant provider this app cannot use"));
         }
-        self.context.update(|store| {
-            store.settings.llm_consent = Some(LlmConsent { url: address.url.clone(), label: llm.label.clone(), external: llm.external });
-            Ok(())
+        Ok(LlmConsent {
+            url: url.to_owned(),
+            label: llm.label.clone(),
+            external: llm.external,
+            consent_id: llm.consent_id.clone(),
         })
+    }
+
+    /// Save a fresh declaration only when it matches the provider the person saw.
+    pub fn record_llm_consent(&self, shown: &LlmConsent) -> AppResult<bool> {
+        let address = self.address(&shown.url)?;
+        self.require_consent(&address)?;
+        let info = self.account.info(&address)?;
+        let accepted = info.llm.as_ref().map(|llm| Self::provider_consent(&address.url, llm)).transpose()?;
+        *self.llm_info.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some((std::time::Instant::now(), address.url, info));
+        let Some(accepted) = accepted.filter(|accepted| accepted == shown) else { return Ok(false) };
+        self.context.update(|store| {
+            store.settings.llm_consent = Some(accepted);
+            Ok(())
+        })?;
+        Ok(true)
     }
     /// What the connected server declares now, kept for a few minutes. `None` without a session
     /// or when the server does not answer.
@@ -460,12 +513,19 @@ impl ServerAccountService {
         let Some(info) = self.current_info()? else { return Ok(LlmStatus::Unavailable) };
         let Some(llm) = info.llm else { return Ok(LlmStatus::Unavailable) };
         let agreed = self.context.read_shared()?.settings.llm_consent.clone();
-        let same = agreed.is_some_and(|c| c.url == session.url && c.label == llm.label && c.external == llm.external);
+        let same = agreed.is_some_and(|c| c.url == session.url && c.label == llm.label
+            && c.external == llm.external && c.consent_id == llm.consent_id);
         Ok(if same {
             LlmStatus::Ready { label: llm.label, external: llm.external }
         } else {
-            LlmStatus::ConsentNeeded { label: llm.label, external: llm.external }
+            LlmStatus::ConsentNeeded { url: session.url, label: llm.label, external: llm.external, consent_id: llm.consent_id }
         })
+    }
+
+    /// Settings fetches a fresh declaration, including after a chat was refused.
+    pub fn refresh_llm_status(&self) -> AppResult<LlmStatus> {
+        *self.llm_info.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.llm_status()
     }
     fn require_consent(&self, address: &ServerAddress) -> AppResult<()> {
         if self.context.read_shared()?.settings.compute_consented_urls.contains(&address.url) {

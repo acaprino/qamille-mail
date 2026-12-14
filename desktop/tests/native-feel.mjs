@@ -373,15 +373,16 @@ check('14. every WebView locks its root against overscroll (rule 4, audit Q5)', 
     for (const selector of ['html', 'body']) locked(css, selector, /overflow:\s*hidden/, `${name}: ${selector} must not scroll (overflow: hidden)`);
   }
   // A screen taller than the window scrolls inside its own container, which hands nothing to the root.
-  const scrollers = [
-    ['src/components/Onboarding.css', '.onboarding'],
-    ['src/styles.css', '.startup-state'],
-  ];
+  // The sign-in screen is Sigrid's AppShell: one window tall, its content scrolling inside it with its overscroll
+  // contained (Sigrid's own frame).
+  assert.match(read('src/components/Onboarding.tsx'), /<AppShell\b/, 'Onboarding.tsx: the sign-in screen is drawn in Sigrid\'s AppShell');
+  for (const selector of ['html', 'body', '#app']) locked(system, selector, /(?<![-\w])height:\s*100%/, `${selector} must fill its parent`);
+  const scrollers = [['src/styles.css', '.startup-state']];
   for (const [file, selector] of scrollers) {
     const css = read(file);
     locked(css, selector, /(?<![-\w])overflow:\s*auto/, `${file}: ${selector} must scroll inside itself (overflow: auto)`);
     locked(css, selector, /overscroll-behavior:\s*contain/, `${file}: ${selector} must contain its overscroll`);
-    locked(css, selector, /(?<![-\w])height:\s*100vh/, `${file}: ${selector} must be exactly one window tall (height: 100vh)`);
+    locked(css, selector, /(?<![-\w])height:\s*100%/, `${file}: ${selector} must fill the app root`);
   }
   // A long unbreakable error is wider than the window at 200 %: centred without `safe` its left side is cut off.
   locked(read('src/styles.css'), '.startup-state', /align-items:\s*safe center/, 'styles.css: .startup-state must centre safely (align-items: safe center)');
@@ -610,6 +611,17 @@ check('19. the close button hides, and one restore path brings the window back (
   // The recording question during «Esci» from the tray: the window comes back with it.
   const confirm = rustItem(read('src-tauri/src/commands/meetings.rs'), 'pub async fn meeting_confirm_close(');
   assert.ok(/background::restore\(/.test(confirm) && confirm.indexOf('background::restore(') < confirm.indexOf('MessageDialog'), 'meeting_confirm_close restores the window before asking');
+  // The unsaved-settings question too, and the close waits for its answer: a close the page started again
+  // after «Esci» ended (close_settled) would only put the window in the tray, and drop «Riavvia e aggiorna».
+  const app = read('src/App.tsx');
+  assert.match(
+    app,
+    /registerCloseGuard\(\s*'settings',\s*async \(\) => \{[\s\S]*?await call\('restore_main_window'\);\s*return new Promise<boolean>\(\(resolve\) => \{\s*v\.closeAnswer = resolve;/,
+    'the settings guard brings the window into view, then holds the close until its question is answered',
+  );
+  assert.match(app, /if \(target === 'close'\) answerClose\(true\);/, '«Salva» and «Annulla modifiche» let the waiting close go on');
+  assert.match(app, /stay=\{\(\) => \{[^}]*answerClose\(false\);\s*\}\}/, '«Continua a modificare» ends the waiting close');
+  assert.doesNotMatch(app, /getCurrentWindow\(\)\.close\(\)/, 'the page never closes the window again by itself');
   // Session end: every step first (the recording stops without waiting for the queue), then the queue
   // gets the rest of the time, then Windows may go on.
   assert.match(
@@ -778,7 +790,8 @@ check('22. a saved file is opened or shown only through its token (rule 31)', ()
   assert.ok(!/explorer/i.test(code), 'saved_files.rs must not start explorer');
   assert.ok(!/Command::new|\.args?\(|std::process|\/select/.test(code), 'saved_files.rs must not build a command line');
   // What a save hands out is the token, and a save is the only way to get one.
-  assert.match(code, /pub fn remember\(path: PathBuf\) -> u64/, 'remember(path) -> u64 is the one way in');
+  assert.match(code, /pub fn remember\(path: PathBuf, can_open: bool\) -> Self/, 'a save records the token together with download protection');
+  assert.match(code, /opening && \(!can_open \|\| !crate::zone::has_internet_zone\(&path\)\)/, 'opening rechecks the download protection');
   assert.match(read('src-tauri/src/commands/document_preview.rs'), /pub async fn attachment_save\([^)]*\) -> AppResult<Option<SavedFile>>/, 'attachment_save returns the SavedFile with its token');
   assert.match(read('src-tauri/src/commands/mail.rs'), /pub struct ExportSaved \{[^}]*token: u64/, 'export_mail returns the token');
   // The page asks for the commands with the token alone, and from one place.
@@ -806,7 +819,8 @@ check('23. the mail rows get a native menu built by an app command (rule 33)', (
   assert.ok(!capability.permissions.some((p) => /menu/.test(p)), 'no core:menu in main.json: the menu is built in Rust');
   // The row stops the event: no WebView2 menu on the rows, and the system menu stays shut.
   const list = read('src/components/MailList.tsx');
-  assert.match(list, /onContextMenu: \(event: MouseEvent<HTMLElement>\) => openRowMenu\(event, email\)/, 'the mail row must handle contextmenu');
+  assert.match(list, /onContextMenu=\{openRowMenu\}/, 'the message list delegates contextmenu');
+  assert.match(rustItem(list, 'function openRowMenu('), /closest<HTMLElement>\('\[data-row-id\]'\)/, 'the menu handler identifies the message row');
   assert.match(rustItem(list, 'function openRowMenu('), /event\.preventDefault\(\)/, 'the row menu handler must call preventDefault');
   assert.match(read('src/lib/window-shell.ts'), /if \(event\.defaultPrevented/, 'installWindowShell must leave a stopped contextmenu alone');
 });
@@ -930,6 +944,14 @@ check("26. a mailto link opens Qamille's composer, and the installer registers e
   assert.equal((html.match(/openExternal\(/g) ?? []).length, 1, 'MessageHtml calls openExternal in one place only');
   assert.ok(isMailto(externalAddress('MAILTO:a@b.it')) && !isMailto(externalAddress('https://example.com/mailto:a@b.it')), 'isMailto reads the scheme');
   assert.deepEqual(parseMailto(externalAddress('mailto:a@b.it?subject=x%0D%0ABcc:c@d.it')).bcc, [], 'a line break adds no recipient');
+  // A Bcc of the link is seen in the composer, as every address the message goes to: a Cc or Bcc row that
+  // holds one never hides (hidden, it would still send to it); its button moves the focus there instead.
+  const composer = read('src/components/Composer.tsx');
+  for (const field of ['cc', 'bcc'])
+    assert.ok(
+      composer.includes(`s.draft.${field}?.trim() ? ${field}Input.current?.focus() : (s.${field} = !s.${field})`),
+      `Composer: the ${field} button never hides a row that holds an address`,
+    );
   // The navigation hooks of the main window send a mail link to the page as compose-mailto, a web link
   // to the browser; the reminder chip (open_outside false) opens neither. A mail address that is not a
   // whole link (over 8 KB) is dropped there, never handed to the browser.
@@ -1158,12 +1180,12 @@ check('27. the updater runs only in an installed Professional built with its key
   assert.match(sweep, /QamilleSigning\(\\d\+\)/, 'only QamilleSigning<pid> stores are swept');
   assert.match(sweep, /Get-Process -Id \$owner -ErrorAction SilentlyContinue/, 'a store whose signature is still running stays');
   assert.match(sweep, /-DeleteKey[\s\S]*?Remove-Item -LiteralPath \$stale\.PSPath -Recurse/, 'a stale store goes with its certificates and their keys');
-  // build-release.bat: without TAURI_SIGNING_PRIVATE_KEY and QAMILLE_SIGNING_PFX the installer's command is
-  // the one of before, byte for byte.
-  const bat = read('../build-release.bat');
+  // The release build (scripts/release-build.cmd): without TAURI_SIGNING_PRIVATE_KEY and QAMILLE_SIGNING_PFX the
+  // installer's command is the one of before, byte for byte.
+  const bat = read('scripts/release-build.cmd');
   const build = bat.slice(bat.indexOf('\n:build\n'), bat.indexOf('\n:assemble\n'));
   const commands = build.split('\n').filter((line) => line.includes('npm run tauri build'));
-  assert.equal(commands.length, 1, 'build-release.bat builds the installer with one command');
+  assert.equal(commands.length, 1, 'release-build.cmd builds the installer with one command');
   const [line] = commands;
   const before = build.slice(0, build.indexOf(line));
   const assignments = (name) => [...before.matchAll(new RegExp(`^(?:if defined (\\w+) )?set "${name}=([^"]*)"$`, 'gm'))];
@@ -1198,7 +1220,7 @@ check('27. the updater runs only in an installed Professional built with its key
   );
   // Tauri restores the program it built unsigned: the portable copy is signed where it is assembled, with
   // the same script and only with the certificate.
-  const assemble = bat.slice(bat.indexOf('\n:assemble\n'), bat.indexOf('\n:clean_project\n'));
+  const assemble = bat.slice(bat.indexOf('\n:assemble\n'));
   const copied = assemble.indexOf('"%RELEASE%\\Qamille.exe" >nul || goto :sub_fail');
   const signed = assemble.indexOf(
     'if defined QAMILLE_SIGNING_PFX powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "desktop\\src-tauri\\windows\\sign.ps1" "%RELEASE%\\Qamille.exe" || goto :sub_fail',
@@ -1209,7 +1231,7 @@ check('27. the updater runs only in an installed Professional built with its key
   const notice = read('src/components/UpdateNotice.tsx');
   assert.ok(!/\bnotify\(|Toaster/.test(notice), 'UpdateNotice is a notice of its own, not a toast');
   assert.match(notice, /call\('update_install'\)/, 'its button calls update_install');
-  assert.match(read('src/App.tsx'), /<UpdateNotice [^\n]*\/>\n\s*<Toaster /, 'App.tsx shows it beside the Toaster');
+  assert.match(read('src/App.tsx'), /status=\{[\s\S]{0,400}?<UpdateNotice /, "App.tsx shows it in the frame's status strip, on every page");
 });
 
 // Task 9: the first maximized show blinked (tao's show() rewrites the style without WS_VISIBLE).
@@ -1233,33 +1255,9 @@ check('28. the first maximized show is cloaked by DWM only through a guard that 
   assert.ok(!/\bset_cloak\(|DWMWA_CLOAK/.test(show), 'show_main never cloaks or uncloaks by hand');
 });
 
-// The Sigrid plan, Task 2: check 29.
-check('29. Sigrid draws no web cursor of its own: the pointer stays the arrow (rule 3)', () => {
-  // Sigrid's sources may name `cursor-not-allowed` and `cursor-progress` only where they do today (asked of Sigrid as R16),
-  // and Qamille's base keeps the arrow on them. `cursor-pointer` and every other cursor never appear.
-  // The paths are those of Sigrid 6, whose sources are laid out by level (primitives, components, layout, assemblies).
-  const KNOWN = new Set([
-    'assemblies/prompt-input.tsx',
-    'assemblies/swipe-deck.tsx',
-    'components/file-drop.tsx',
-    'components/input-group.tsx',
-    'lib/field.ts',
-    'primitives/checkbox.tsx',
-    'primitives/radio-group.tsx',
-    'primitives/switch.tsx',
-    'primitives/textarea.tsx',
-  ]);
-  const home = path.join(desktop, 'vendor', 'sigrid', 'src');
-  const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? walk(path.join(dir, entry.name)) : [path.join(dir, entry.name)]));
-  for (const file of walk(home).filter((name) => /\.tsx?$/.test(name))) {
-    const cursors = [...fs.readFileSync(file, 'utf8').matchAll(/cursor-([a-z-]+)/g)].map((match) => match[1]);
-    if (!cursors.length) continue;
-    const name = path.relative(home, file).replaceAll('\\', '/');
-    // The deck of cards one drags (Sigrid 6) shows the grabbing hand while a card is held: Qamille does not use it.
-    const dragged = name === 'assemblies/swipe-deck.tsx';
-    for (const cursor of cursors) assert.ok(['not-allowed', 'progress', 'default'].includes(cursor) || (dragged && cursor.startsWith('grab')), `${name} uses cursor-${cursor}: ask Sigrid to drop it`);
-    if (cursors.some((cursor) => cursor !== 'default')) assert.ok(KNOWN.has(name), `${name} is a new file with a web cursor: ask Sigrid to drop it`);
-  }
+// The Sigrid plan, Task 2: check 29. Which cursors Sigrid's parts draw is Sigrid's to check; Qamille's base keeps the
+// arrow on the disabled and busy ones.
+check("29. Qamille's base keeps the arrow on Sigrid's disabled and busy controls (rule 3)", () => {
   const system = stripComments(read('src/theme/base.css'));
   assert.match(system, /\[class\*='cursor-not-allowed'\],\s*\[class\*='cursor-progress'\]\s*\{\s*cursor:\s*default;/, "system.css must keep the arrow on Sigrid's disabled and busy controls");
 });

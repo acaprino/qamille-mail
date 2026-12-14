@@ -11,8 +11,8 @@ const desktop = path.resolve(import.meta.dirname, '..');
 fs.mkdirSync(path.join(desktop, '.cache'), { recursive: true });
 const outDir = fs.mkdtempSync(path.join(desktop, '.cache', 'first-paint-'));
 
-// Compatto's page colour in each scheme: the --color-paper of src/theme/compatto.css (Sigrid's paper).
-const GROUND = { light: 'rgb(246, 247, 249)', dark: 'rgb(18, 22, 30)' };
+// Ashfall's page colour in each scheme: the --color-paper of src/theme/compatto.css (Sigrid's paper).
+const GROUND = { light: 'rgb(255, 255, 255)', dark: 'rgb(17, 18, 20)' };
 
 let server;
 let browser;
@@ -38,8 +38,8 @@ try {
       html: getComputedStyle(document.documentElement).backgroundColor,
     }));
     assert.equal(state.scheme, scheme, `${scheme}: data-scheme before the app runs`);
-    assert.equal(state.theme, 'compatto');
-    assert.equal(state.density, 'compatto');
+    assert.equal(state.theme, 'ashfall');
+    assert.equal(state.density, 'compact');
     assert.equal(state.body, GROUND[scheme], `${scheme}: the body ground before the app runs`);
     assert.equal(state.html, GROUND[scheme], `${scheme}: the html ground before the app runs`);
     console.log(`PASS ${scheme}: data-scheme and the ground ${GROUND[scheme]} are there before any script of the app`);

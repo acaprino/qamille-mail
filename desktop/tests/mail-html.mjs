@@ -213,7 +213,15 @@ try {
     element.contentDocument.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute('content'));
   assert.match(allowed, /img-src data: cid: https: http:/);
 
-  // E pressed in the message body archives it, as anywhere else outside a field.
+  // Two different messages may carry identical HTML, including the same remote resource URLs.
+  await page.evaluate(([id, html]) => window.__previewEdit(id, { body_html: html }),
+    [9, newsletter.body_html.replace('</div></body>', `${links}</div></body>`)]);
+  await page.getByText('Typography trends for 2027', { exact: true }).first().click();
+  await expect(page.getByRole('heading', { name: 'Typography trends for 2027' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Show images' })).toBeVisible();
+  await expect(frame.locator('meta[http-equiv="Content-Security-Policy"]')).toHaveAttribute('content', /img-src data: cid:;/);
+
+  // E pressed in the visible reader still archives the message it is showing.
   await frame.locator('h1').click();
   const archived = () => page.evaluate(() => (window.__previewCalls ?? []).filter((c) => c === 'mail_action' || c === 'queue_mail_action').length);
   const before = await archived();

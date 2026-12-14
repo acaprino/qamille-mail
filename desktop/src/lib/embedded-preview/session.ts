@@ -18,6 +18,10 @@ export class EmbeddedPreviewSession {
   pageCount = 0;
   warnings: string[] = [];
 
+  get isOpen(): boolean {
+    return this.worker !== null;
+  }
+
   private start(): Worker {
     if (this.worker) return this.worker;
     const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
@@ -72,6 +76,7 @@ export class EmbeddedPreviewSession {
   }
 
   async render(page: number, dpi: number): Promise<ArrayBuffer> {
+    if (!this.isOpen) throw new Error('The preview engine needs to reopen the document.');
     const reply = await this.request(
       { op: 'page', page: page - 1, scale: dpi / POINTS_PER_INCH },
       PAGE_TIMEOUT_MS,

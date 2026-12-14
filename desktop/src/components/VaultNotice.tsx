@@ -60,6 +60,7 @@ export default function VaultNotice({ notify, changed, setAside }: Props) {
           : tr('Le credenziali non si aprono', 'The credentials do not open')}
       </h2>
       <VaultUnlock
+        solid
         status={status}
         error={(message) => notify(message, true)}
         done={(next, message) => {

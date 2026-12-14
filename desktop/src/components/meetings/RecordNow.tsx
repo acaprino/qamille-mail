@@ -2,15 +2,15 @@
 // improvised call). A small popover with an optional name; the sound is the microphone and the
 // computer audio, with the devices from Settings or the default ones, as `record_meeting` does for
 // a call joined from the calendar. Nothing else to choose: devices are not part of this page.
-// While a recording is going on the button waits, and a line under it says why (a disabled button
-// cannot show a hint on hover, nor take the focus a keyboard user would need to read one). It is
-// `aria-disabled`, not `disabled`: the popover gives the focus back to its trigger when a start
-// closes it, and the recording that start began would otherwise disable the trigger under it
-// and throw the focus to the page.
+// While a recording is going on the button waits and says why with Sigrid's reason (`disabledReason`): its hint and
+// its accessible description. It stays `aria-disabled`, not `disabled`: the popover gives the focus back to its
+// trigger when a start closes it, and the recording that start began would otherwise disable the trigger under it and
+// throw the focus to the page. Drawn with Sigrid's parts only.
 import { useRef, useState } from 'react';
 import Button from '../../ui/Button';
-import Field from '../../ui/Field';
+import { FormField } from '../../ui/Field';
 import Icon from '../../ui/Icon';
+import { Cluster, Column, Text } from '../../ui/Layout';
 import Popover from '../../ui/Popover';
 import { errorText } from '../../lib/api';
 import { tr } from '../../lib/i18n';
@@ -22,7 +22,6 @@ import {
   type MeetingDetail,
 } from '../../lib/meetings';
 import { pickDevices } from '../../lib/meetings-view';
-import './RecordNow.css';
 import { Input } from '../../ui/Input';
 
 export type RecordNowProps = {
@@ -84,37 +83,31 @@ export default function RecordNow({ settings, live, notify, onstarted }: RecordN
   }
 
   return (
-    <>
-      <Popover
-        open={open}
-        onOpenChange={(next) => setOpen(next && !recording)}
-        label={tr('Registra ora', 'Record now')}
-        className="record-popover"
-        trigger={
-          <Button
-            variant="primary"
-            className="record-trigger"
-            aria-disabled={recording ? 'true' : undefined}
-            aria-describedby={recording ? 'record-now-why' : undefined}
-            // Runs before the popover's own handler: a prevented click does not open it.
-            onClick={(event) => {
-              if (recording) event.preventDefault();
-            }}
-          >
-            <Icon name="mic" size={15} />
-            {tr('Registra ora', 'Record now')}
-          </Button>
-        }
-      >
-        <form
-          className="record-form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void start();
-          }}
+    <Popover
+      open={open}
+      onOpenChange={(next) => setOpen(next && !recording)}
+      label={tr('Registra ora', 'Record now')}
+      trigger={
+        // While another recording goes on it says why it waits (Sigrid's reason: its hint and its description), and
+        // stays a button the keyboard can be on.
+        <Button
+          variant="primary"
+          disabled={recording}
+          disabledReason={tr('Una registrazione è già in corso', 'A recording is already in progress')}
         >
-          <Field>
-            <span>{tr('Nome (facoltativo)', 'Name (optional)')}</span>
+          <Icon name="mic" size={15} />
+          {tr('Registra ora', 'Record now')}
+        </Button>
+      }
+    >
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void start();
+        }}
+      >
+        <Column gap="md">
+          <FormField label={tr('Nome (facoltativo)', 'Name (optional)')}>
             <Input
               value={name}
               onChange={(event) => setName(event.currentTarget.value)}
@@ -122,17 +115,19 @@ export default function RecordNow({ settings, live, notify, onstarted }: RecordN
               autoComplete="off"
               placeholder={tr('Es. Chiamata con il fornitore', 'E.g. Call with the supplier')}
             />
-          </Field>
-          <p className="record-sources">
-            <Icon name="mic" size={15} />
-            {chosenInSettings
-              ? tr(
-                  'Microfono e audio del computer, dispositivi scelti in Impostazioni',
-                  'Microphone and computer audio, devices chosen in Settings',
-                )
-              : tr('Microfono e audio del computer, dispositivi predefiniti', 'Microphone and computer audio, default devices')}
-          </p>
-          <div className="record-actions">
+          </FormField>
+          <Cluster gap="xs" align="start" wrap={false}>
+            <Icon name="mic" size={14} />
+            <Text variant="note">
+              {chosenInSettings
+                ? tr(
+                    'Microfono e audio del computer, dispositivi scelti in Impostazioni',
+                    'Microphone and computer audio, devices chosen in Settings',
+                  )
+                : tr('Microfono e audio del computer, dispositivi predefiniti', 'Microphone and computer audio, default devices')}
+            </Text>
+          </Cluster>
+          <Cluster justify="end">
             <Button
               type="button"
               variant="secondary"
@@ -154,14 +149,9 @@ export default function RecordNow({ settings, live, notify, onstarted }: RecordN
               <Icon name="mic" size={15} />
               {tr('Registra', 'Record')}
             </Button>
-          </div>
-        </form>
-      </Popover>
-      {recording && (
-        <p className="record-why" id="record-now-why">
-          {tr('Una registrazione è già in corso', 'A recording is already in progress')}
-        </p>
-      )}
-    </>
+          </Cluster>
+        </Column>
+      </form>
+    </Popover>
   );
 }

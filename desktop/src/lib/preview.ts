@@ -1,12 +1,16 @@
 // Browser-only adapter. It never connects to Gmail or reads local user data.
 // Its sample fixture is exported from the Rust domain, not a second product store.
 import fixture from './sample.json';
+import { senderChoices, senderKey } from './composer';
+import { addressOf } from './people';
 import { downloadSample, sampleThread } from './preview-export';
 import { REPLY_CAP, conversationIds, groupConversations, replyRows } from './conversations';
 import { sampleSearch, sampleSnippet } from './preview-search';
 import { previewContacts } from './preview-contacts';
 import { meetingEngine } from './meeting-engine';
+import { previewPresets, previewStamp, previewWhen, type ScheduleKind } from './schedule';
 import { applyPreviewStorage, initializePreviewStorage, previewStorageStatus } from './preview-storage';
+import { demoKeepAudio } from './demo-keep-audio';
 import {
   configureRegional,
   fullDate,
@@ -24,6 +28,7 @@ import type {
   Draft,
   CalendarEvent,
   Signature,
+  SenderSettings,
   UndoAction,
   UndoOperation,
   AccountStoragePolicy,
@@ -42,6 +47,8 @@ declare global {
      * call (`{ read_mail: [900, 0] }`: the first call is slow, the next ones are not).
      */
     __previewCommandDelay?: Record<string, number | number[]>;
+    /** Test hook: keep a named IPC pending until the browser scenario releases it. */
+    __previewCommandBarrier?: Record<string, Promise<void>>;
     /** Test hook: each named command rejects with this message, after its delay. */
     __previewCommandFail?: Record<string, string>;
     /**
@@ -142,16 +149,17 @@ store.settings.meeting_model ??= 'base';
 store.settings.meeting_remote_model ??= '';
 store.settings.meeting_microphone ??= '';
 store.settings.meeting_system_audio ??= '';
+store.settings.meeting_keep_audio ??= false;
+demoKeepAudio.on = store.settings.meeting_keep_audio;
 initializePreviewStorage(store);
 const now = () => Math.floor(Date.now() / 1000);
+// Like the backend (rules.rs, `section_of`): a pin first, then the category, read or not. Reading is not deciding.
 const section = (e: Email) =>
   e.pinned
     ? 'Pins'
-    : e.read
-      ? 'Seen'
-      : { Priority: 'Priority', Notification: 'Notifications', Newsletter: 'Newsletters' }[
-          e.category
-        ] || 'New';
+    : { Priority: 'Priority', Notification: 'Notifications', Newsletter: 'Newsletters' }[
+        e.category
+      ] || 'New';
 const summary = (e: Email) => ({
   ...e,
   message_ids: [e.id],
@@ -201,7 +209,7 @@ const readRow = (e: Email): MailRow => {
   return row as unknown as MailRow;
 };
 const inbox = (e: Email) =>
-  e.folder === 'Inbox' && !e.done && !(e.snoozed_until && e.snoozed_until > now());
+  e.folder === 'Inbox' && !e.done && !(e.snoozed_until && e.snoozed_until > now()) && !(e.reminder_at != null && e.reminder_at > now());
 const labels = () => [...new Set(store.emails.flatMap((e) => e.labels))].sort();
 
 function applyMail(target: Store, id: number, action: string, value?: string | null) {
@@ -211,9 +219,13 @@ function applyMail(target: Store, id: number, action: string, value?: string | n
     case 'pin':
       e.pinned = true;
       break;
-    case 'unpin':
-      e.pinned = false;
+    case 'unpin': {
+      // Like the backend: taking the pin off one message takes it off its whole conversation.
+      const ofConversation = conversationIds(target.emails);
+      const conversation = ofConversation.get(e.id) ?? e.id;
+      for (const other of target.emails) if ((ofConversation.get(other.id) ?? other.id) === conversation) other.pinned = false;
       break;
+    }
     case 'markAsSeen':
       e.read = true;
       break;
@@ -244,10 +256,27 @@ function applyMail(target: Store, id: number, action: string, value?: string | n
       e.set_aside = !e.set_aside;
       break;
     case 'snooze':
-      e.snoozed_until = now() + 86400;
+      // Like the backend: a preset of the menu, or a day.
+      e.snoozed_until = (value && previewWhen(value)) || now() + 86400;
+      break;
+    case 'setDue': {
+      const due = value ? previewWhen(value) : null;
+      if (due === null) throw new Error('Choose a valid date or preset');
+      e.due = due;
+      break;
+    }
+    case 'clearDue':
+      e.due = null;
       break;
     case 'unsnooze':
       e.snoozed_until = null;
+      break;
+    case 'changeReminder':
+      // Like the backend: a date as YYYY-MM-DD is 9:00 of that day.
+      e.reminder_at = (value && previewWhen(value)) || now() + 3 * 86400;
+      break;
+    case 'clearReminder':
+      e.reminder_at = null;
       break;
     case 'attachLabel':
       if (value && !e.labels.includes(value)) e.labels.push(value);
@@ -434,6 +463,8 @@ export async function previewCommand(
 ): Promise<unknown> {
   (window.__previewCalls ??= []).push(command);
   const view = projected();
+  const barrier = window.__previewCommandBarrier?.[command];
+  if (barrier) await barrier;
   const wait = window.__previewCommandDelay?.[command];
   const delay = Array.isArray(wait) ? wait.shift() : wait;
   if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
@@ -464,8 +495,9 @@ export async function previewCommand(
         credentials_set_aside: window.__previewVault?.notice ?? null,
         counts: {
           Inbox: view.emails.filter((e) => inbox(e) && !e.read).length,
-          Tasks: view.emails.filter((e) => (e.pinned || e.due || e.set_aside) && !e.done).length,
+          Tasks: view.emails.filter((e) => (e.due || e.set_aside) && !e.done).length,
           Snoozed: view.emails.filter((e) => e.snoozed_until && e.snoozed_until > now()).length,
+          Waiting: view.emails.filter((e) => e.reminder_at != null && !e.done && e.folder !== 'Trash' && e.folder !== 'Spam').length,
           Drafts: view.drafts.length,
           Archive: view.emails.filter((e) => e.folder === 'Archive').length,
           Trash: view.emails.filter((e) => e.folder === 'Trash').length,
@@ -494,9 +526,11 @@ export async function previewCommand(
       } else
         emails = emails.filter((e) =>
           q.folder === 'Tasks'
-            ? (e.pinned || e.due || e.set_aside) && !e.done
+            ? (e.due || e.set_aside) && !e.done
             : q.folder === 'Snoozed'
               ? e.snoozed_until && e.snoozed_until > now()
+              : q.folder === 'Waiting'
+                ? e.reminder_at != null && !e.done && e.folder !== 'Trash' && e.folder !== 'Spam'
               : q.folder.startsWith('label:')
                 ? e.labels.includes(q.folder.slice(6))
                 : q.folder === 'Inbox'
@@ -505,7 +539,14 @@ export async function previewCommand(
         );
       if (!searching)
         emails.sort((a, b) => (b.returned_at ?? b.date) - (a.returned_at ?? a.date) || b.id - a.id);
-      const summaries = emails.map((email) => listRow(email, searching, terms));
+      // Like the backend (mail.rs): a pin holds its whole conversation in Pins, also a reply that came after it.
+      const ofConversation = conversationIds(view.emails);
+      const pinnedConversations = new Set(
+        view.emails.filter((e) => e.pinned && e.folder !== 'Trash' && e.folder !== 'Spam').map((e) => ofConversation.get(e.id) ?? e.id),
+      );
+      const summaries = emails
+        .map((email) => listRow(email, searching, terms))
+        .map((row) => (pinnedConversations.has(ofConversation.get(row.id) ?? row.id) ? { ...row, pinned: true, section: 'Pins' } : row));
       const items = q.threads ? groupConversations(summaries, view.emails) : summaries;
       // Like the Rust backend (mail.rs): 0 means 60, anything else is clamped to 1..=100.
       const end = q.offset + (q.limit ? Math.min(Math.max(q.limit, 1), 100) : 60);
@@ -531,7 +572,7 @@ export async function previewCommand(
         total: items.length,
         next_offset: end < items.length ? end : null,
         unread_total: counted ? emails.filter((e) => !e.read).length : null,
-        priority_total: counted ? items.filter((item) => item.section === 'Priority').length : null,
+        priority_total: counted ? items.filter((item) => !item.read && item.section === 'Priority').length : null,
         search: searching
           ? {
               timezone: regionalTimeZone(),
@@ -652,13 +693,18 @@ export async function previewCommand(
       }
       return structuredClone(emails);
     }
-    case 'queue_mail_action':
-      return queue({
-        kind: 'mail',
-        email_id: Number(args.id),
-        action: String(args.action),
-        value: args.value ? String(args.value) : null,
-      });
+    case 'queue_mail_action': {
+      const action = String(args.action);
+      let value = args.value ? String(args.value) : null;
+      // Like the backend (undo.rs): a date is fixed when the action is queued, so that every projection of the
+      // pending action reads the same moment ("This evening" chosen at 19:59 is still that evening at 20:01).
+      if (value && ['snooze', 'setDue', 'changeReminder'].includes(action)) {
+        const at = previewWhen(value);
+        if (at === null) throw new Error('Choose a valid date or preset');
+        value = previewStamp(at);
+      }
+      return queue({ kind: 'mail', email_id: Number(args.id), action, value });
+    }
     case 'show_row_menu': {
       // No native menu here: keep what was asked and answer the entry the test prepared
       // (`__previewRowMenu`, declared in lib/row-menu.ts). Without one, the menu closes unchosen.
@@ -711,6 +757,8 @@ export async function previewCommand(
         (a) => a.id !== args.id || a.status !== 'failed',
       );
       return;
+    case 'schedule_presets':
+      return previewPresets(String(args.kind) as ScheduleKind);
     case 'mail_action': {
       applyMail(
         store,
@@ -722,21 +770,33 @@ export async function previewCommand(
     }
     case 'list_drafts':
       return structuredClone(view.drafts);
+    case 'render_body': {
+      const { markdownToHtml } = await import('../ui/RichText');
+      return markdownToHtml(String(args.body));
+    }
     case 'create_draft': {
       const email = store.emails.find((e) => e.id === args.replyTo);
+      const accountId = Number(args.accountId || email?.account_id || store.accounts[0]?.id);
+      const choices = senderChoices(store.accounts, store.signatures, accountId);
+      const account = store.accounts.find((a) => a.id === accountId);
+      if (!account) throw new Error('Account not found');
+      const recipient = email?.account_id === accountId
+        ? [...email.to, ...email.cc].map(addressOf).find((address) =>
+          address === addressOf(account.email) || account.aliases?.some((a) => addressOf(a.email) === address))
+        : null;
+      const sender = choices.find((c) => c.value === senderKey(accountId, recipient)) ?? choices[0];
       const d: Draft = {
         id: ++store.next_id,
-        account_id: Number(args.accountId || email?.account_id || store.accounts[0].id),
+        ...sender.defaults,
         to: email && !args.forward ? email.from_addr : '',
         cc: '',
         subject: email ? `${args.forward ? 'Fwd' : 'Re'}: ${email.subject}` : '',
         body: '',
-        reply_to: email?.id || null,
+        reply_to: args.forward ? null : email?.id ?? null,
         send_at: null,
         attachments: [],
         updated: now(),
         format: 'Plain',
-        signature_id: store.signatures[0]?.id || null,
         quote: email
           ? `On ${fullDate(email.date, email.date_missing)}, ${email.from_name} wrote:\n${email.body}`
           : '',
@@ -773,6 +833,7 @@ export async function previewCommand(
       store.settings = structuredClone(update.settings);
       // Like the backend: the names from before the compute server are saved as the new ones.
       store.settings.meeting_engine = meetingEngine(store.settings.meeting_engine);
+      demoKeepAudio.on = Boolean(store.settings.meeting_keep_audio);
       return;
     }
     // Background presence (src-tauri/src/background.rs): a browser has no tray and no sign-in entry.
@@ -802,24 +863,48 @@ export async function previewCommand(
     case 'delete_event':
       store.events = store.events.filter((e) => e.id !== args.id);
       return;
-    case 'list_meetings':
-      return structuredClone(store.meetings);
-    case 'save_meeting_notes': {
-      const m = store.meetings.find((m) => m.id === args.id)!;
-      m.notes = String(args.notes);
+    case 'import_sender_aliases':
+      throw new Error('Sender import is unavailable for this account');
+    case 'save_sender_settings': {
+      const account = store.accounts.find((a) => a.id === args.accountId);
+      if (!account) throw new Error('Account not found');
+      const settings = structuredClone(args.settings) as SenderSettings;
+      const expected = args.expected as SenderSettings;
+      if (JSON.stringify(account.aliases ?? []) !== JSON.stringify(expected.aliases)
+          || JSON.stringify(account.signature) !== JSON.stringify(expected.signature)
+          || !!account.signature_after_quote !== expected.signature_after_quote) {
+        throw new Error('Sender settings changed. Review the addresses and save again.');
+      }
+      const removed = account.aliases?.filter((a) => !settings.aliases.some((b) => addressOf(a.email) === addressOf(b.email)));
+      if (store.drafts.some((d) => d.account_id === account.id && removed?.some((a) => addressOf(a.email) === addressOf(d.from_alias ?? ''))))
+        throw new Error('Change the sender of drafts using this alias before removing it');
+      Object.assign(account, settings);
+      return;
+    }
+    case 'delete_signature': {
+      store.signatures = store.signatures.filter((s) => s.id !== args.id);
+      for (const account of store.accounts) {
+        if (typeof account.signature === 'object' && account.signature.Id === args.id) account.signature = 'None';
+        if (account.last_signature === args.id) account.last_signature = null;
+        for (const alias of account.aliases ?? []) if (alias.signature_id === args.id) alias.signature_id = null;
+      }
+      for (const draft of store.drafts) if (draft.signature_id === args.id) draft.signature_id = null;
       return;
     }
     case 'save_signature': {
       const s = structuredClone(args.signature) as Signature;
+      s.modified = now();
+      s.name = s.name.trim();
       if (!s.id) {
         s.id = ++store.next_id;
         store.signatures.push(s);
-      } else store.signatures[store.signatures.findIndex((x) => x.id === s.id)] = s;
+      } else {
+        const index = store.signatures.findIndex((x) => x.id === s.id);
+        if (index < 0) throw new Error('Signature not found');
+        store.signatures[index] = s;
+      }
       return structuredClone(s);
     }
-    case 'delete_signature':
-      store.signatures = store.signatures.filter((s) => s.id !== args.id);
-      return;
     case 'read_attachment': {
       const a = store.emails
         .find((e) => e.id === args.emailId)
@@ -865,8 +950,6 @@ export async function previewCommand(
           .slice(1, 3)
           .join('\n') || ''
       );
-    case 'search_model_installed':
-      return false;
     case 'legacy_local_status': {
       const legacy = window.__previewLegacy;
       const bytes = legacy?.models_bytes ?? 0;
@@ -1245,14 +1328,17 @@ function previewServer(command: string, args: Record<string, unknown>) {
       window.dispatchEvent(new Event('preview-workspace-changed'));
       return;
     case 'server_record_llm_consent': {
-      if (options.llm) server.llmConsent = { url: address(args.url), label: options.llm.label, external: options.llm.external };
-      return;
+      const shown = args.shown as typeof server.llmConsent;
+      if (!shown || !options.llm || shown.label !== options.llm.label || shown.external !== options.llm.external) return false;
+      server.llmConsent = { ...shown, url: address(shown.url) };
+      options.llmChanged = false;
+      return true;
     }
     case 'server_llm_status': {
       if (!server.session || !options.llm) return { kind: 'unavailable' };
       const { label, external } = options.llm;
       const agreed = server.llmConsent && server.llmConsent.label === label && server.llmConsent.external === external && !options.llmChanged;
-      return { kind: agreed ? 'ready' : 'consent_needed', label, external };
+      return { kind: agreed ? 'ready' : 'consent_needed', label, external, url: server.session.url };
     }
     case 'server_connect':
       // Phase 3, Task 7: a vault that the transfer passphrase opens refuses the sign-in first.

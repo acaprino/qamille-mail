@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import Button from '../../ui/Button';
-import Field from '../../ui/Field';
+import { FormField } from '../../ui/Field';
 import Icon from '../../ui/Icon';
 import { tr } from '../../lib/i18n';
 import type { ContactFields, Labeled } from '../../lib/types';
@@ -73,31 +73,28 @@ export default function ContactFieldsEditor({ fields, onFieldsChange }: ContactF
 
   return (
     <div className="contact-fields">
-      <Field>
-        {tr('Nome', 'Name')}
+      <FormField label={tr('Nome', 'Name')}>
         <Input
           value={fields.name}
           onChange={(event) => change({ name: event.currentTarget.value })}
           autoComplete="off"
         />
-      </Field>
+      </FormField>
       <div className="contact-row-pair">
-        <Field>
-          {tr('Azienda', 'Company')}
+        <FormField label={tr('Azienda', 'Company')}>
           <Input
             value={fields.org}
             onChange={(event) => change({ org: event.currentTarget.value })}
             autoComplete="off"
           />
-        </Field>
-        <Field>
-          {tr('Ruolo', 'Job title')}
+        </FormField>
+        <FormField label={tr('Ruolo', 'Job title')}>
           <Input
             value={fields.title}
             onChange={(event) => change({ title: event.currentTarget.value })}
             autoComplete="off"
           />
-        </Field>
+        </FormField>
       </div>
       {group(tr('Email', 'Emails'), 'Email', 'emails', tr('Aggiungi email', 'Add email'))}
       {group(
@@ -112,22 +109,20 @@ export default function ContactFieldsEditor({ fields, onFieldsChange }: ContactF
         'addresses',
         tr('Aggiungi indirizzo', 'Add address'),
       )}
-      <Field>
-        {tr('Compleanno (AAAA-MM-GG)', 'Birthday (YYYY-MM-DD)')}
+      <FormField label={tr('Compleanno (AAAA-MM-GG)', 'Birthday (YYYY-MM-DD)')}>
         <Input
           value={fields.birthday}
           onChange={(event) => change({ birthday: event.currentTarget.value })}
           placeholder="1990-04-23"
         />
-      </Field>
-      <Field>
-        {tr('Note', 'Notes')}
+      </FormField>
+      <FormField label={tr('Note', 'Notes')}>
         <Textarea
           rows={3}
           value={fields.notes}
           onChange={(event) => change({ notes: event.currentTarget.value })}
         />
-      </Field>
+      </FormField>
     </div>
   );
 }

@@ -233,7 +233,7 @@ fn io(error: impl std::fmt::Display) -> DownloadError {
 
 /// Downloads `url` into `dir/<local>`. The body goes to `dir/<local>.part` (or a unique part with
 /// [`Options::one_shot`]) and is checked for size and SHA-256 before the `rename`. A file already
-/// there with the right size is not downloaded again. `progress` receives the bytes of the file on
+/// there with the right size and hash is not downloaded again. `progress` receives the bytes of the file on
 /// disk, the resumed prefix included.
 #[allow(clippy::too_many_arguments)]
 pub fn fetch(
@@ -247,7 +247,9 @@ pub fn fetch(
     progress: &dyn Fn(u64),
 ) -> Result<(), DownloadError> {
     let final_path = dir.join(local);
-    if std::fs::metadata(&final_path).is_ok_and(|m| m.len() == target.size) {
+    if std::fs::metadata(&final_path).is_ok_and(|m| m.is_file() && m.len() == target.size)
+        && hash_prefix(&final_path, target.size).is_ok_and(|hash| hash_hex(hash) == target.sha256)
+    {
         return Ok(());
     }
     let part = if options.resume {

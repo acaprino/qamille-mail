@@ -153,6 +153,7 @@ fn next_deadline_is_the_earliest_across_snooze_reminder_send_and_outbox() {
                 send_at: now + 600,
                 requested_send_at: None,
                 error: None,
+                receipt_message_id: None,
                 owner_pid: None,
                 requires_mcp_send: false,
                 source_profile: None,
@@ -165,6 +166,42 @@ fn next_deadline_is_the_earliest_across_snooze_reminder_send_and_outbox() {
         Some((now + 120) * 1000),
         "the scheduled send is the earliest of the four deadline kinds"
     );
+}
+
+#[test]
+fn an_interrupted_send_owns_a_recovery_deadline_in_an_idle_workspace() {
+    let fixture = setup();
+    let now = fixture.clock.now();
+    fixture.context.update(|store| {
+        let id = store.new_id();
+        store.outbox.push(Delivery {
+            id,
+            key: "interrupted".into(),
+            request_hash: "hash".into(),
+            receipt_message_id: None,
+            draft: store.drafts[0].clone(),
+            plain: String::new(),
+            html: None,
+            sender_name: String::new(),
+            attachment_bytes: 0,
+            status: DeliveryStatus::Sending,
+            created_at: now,
+            updated_at: now,
+            send_at: now,
+            requested_send_at: None,
+            error: None,
+            owner_pid: Some(1),
+            requires_mcp_send: false,
+            source_profile: None,
+        });
+        Ok(())
+    }).unwrap();
+
+    assert_eq!(fixture.scheduler.next_deadline().unwrap(), Some((now + 601) * 1000));
+    fixture.clock.advance(601_000);
+    fixture.scheduler.tick().unwrap();
+    assert_eq!(fixture.context.read().unwrap().outbox[0].status, DeliveryStatus::Unknown);
+    assert_eq!(fixture.scheduler.next_deadline().unwrap(), None);
 }
 
 #[test]

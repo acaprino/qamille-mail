@@ -1,168 +1,229 @@
-import { Fragment, useState } from 'react';
+import { createContext, useContext, useRef, useState } from 'react';
 import Button from '../ui/Button';
+import Chat, { type ChatMessage } from '../ui/Chat';
+import { Dock, type DockApi, type DockPanelProps, type DockTabParams } from '../ui/Dock';
+import Empty from '../ui/Empty';
 import Icon from '../ui/Icon';
+import { Cell, Column, Heading, Page } from '../ui/Layout';
+import Menu, { type MenuItem } from '../ui/Menu';
 import { call, errorText } from '../lib/api';
 import { backendText, tr } from '../lib/i18n';
-import type { Answer } from '../lib/types';
+import type { Answer, SearchHit } from '../lib/types';
 import type { MeetingHit } from '../lib/meetings';
 import { clockTime } from '../lib/meetings';
-import { Input } from '../ui/Input';
+import AssistantResult, { type AssistantResultTab } from './AssistantResult';
 
 export type AssistantProps = {
-  openMail: (id: number) => void;
+  dark: boolean;
+  notify: (message: string, error?: boolean) => void;
   openMeeting?: (source: MeetingHit) => void;
 };
 
-export default function Assistant({ openMail, openMeeting }: AssistantProps) {
-  const [question, setQuestion] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [messages, setMessages] = useState<{ question: string; answer: Answer }[]>([]);
-  async function ask(q = question) {
-    if (!q.trim() || busy) return;
-    setQuestion('');
-    setBusy(true);
-    setError('');
-    try {
-      const answer = await call<Answer>('ask_assistant', { question: q });
-      setMessages((list) => [...list, { question: q, answer }]);
-    } catch (e) {
-      setError(errorText(e));
-      setQuestion(q);
-    } finally {
-      setBusy(false);
-    }
+function mailTab(emailId: number, subject?: string): AssistantResultTab {
+  return {
+    kind: 'mail', id: `mail-${emailId}`, emailId, icon: 'mail',
+    title: subject?.trim() || tr('(Senza oggetto)', '(No subject)'),
+  };
+}
+
+function attachmentTab(emailId: number, file: { id: number; name: string }): AssistantResultTab {
+  return { kind: 'attachment', id: `attachment-${emailId}-${file.id}`, attachmentId: file.id, emailId, title: file.name, icon: 'attach' };
+}
+
+/** What the panels of the dock share with the page: its look, its notices and the way to open a result. */
+type AssistantPanels = Pick<AssistantProps, 'dark' | 'notify' | 'openMeeting'> & {
+  open: (tab: AssistantResultTab) => void;
+  conversation: ReturnType<typeof useAssistantConversation>;
+};
+const Panels = createContext<AssistantPanels | null>(null);
+function usePanels(): AssistantPanels {
+  const panels = useContext(Panels);
+  if (!panels) throw new Error('An assistant panel outside its dock');
+  return panels;
+}
+
+/** The conversation: the one panel that cannot be closed. */
+function ChatPanel(_: DockPanelProps<DockTabParams>) {
+  const { open, openMeeting } = usePanels();
+  return (
+    <AssistantChat
+      openMeeting={openMeeting}
+      openSource={(source) => open(source.attachment ? attachmentTab(source.email_id, source.attachment) : mailTab(source.email_id, source.subject))}
+    />
+  );
+}
+
+/** A message or an attachment an answer pointed at, in a tab of its own. */
+function ResultPanel({ params, api }: DockPanelProps<AssistantResultTab & DockTabParams>) {
+  const { dark, notify, open } = usePanels();
+  return (
+    <AssistantResult
+      tab={params}
+      dark={dark}
+      notify={notify}
+      openMail={(email) => open(mailTab(email.id, email.subject))}
+      openAttachment={(emailId, file) => open(attachmentTab(emailId, file))}
+      close={() => api.close()}
+    />
+  );
+}
+
+const PANELS = { chat: ChatPanel, result: ResultPanel };
+
+/** The dock as it starts: the conversation alone. */
+function startLayout(dock: DockApi) {
+  dock.addPanel({ id: 'chat', title: 'Chat', component: 'chat', params: { icon: 'ai', closable: false } });
+}
+
+export default function Assistant({ dark, notify, openMeeting }: AssistantProps) {
+  const dock = useRef<DockApi | null>(null);
+  const conversation = useAssistantConversation();
+  // A result already open comes to the front; a new one opens as a tab of the group in use.
+  function open(tab: AssistantResultTab) {
+    const ready = dock.current;
+    if (!ready) return;
+    const panel = ready.getPanel(tab.id);
+    if (panel) panel.api.setActive();
+    else ready.addPanel({ id: tab.id, title: tab.title, component: 'result', params: { ...tab } });
   }
+  // The panels read the page as it is now (its scheme, its notices), not as it was when the dock was made.
+  const shared: AssistantPanels = { dark, notify, openMeeting, open, conversation };
+
+  return (
+    <Page fit header={<Heading level={1} size="page">{tr('Assistente', 'Assistant')}</Heading>}>
+      <Cell grow>
+        <Panels.Provider value={shared}>
+          <Dock
+            label={tr('Schede dell’assistente', 'Assistant tabs')}
+            components={PANELS}
+            defaultLayout={startLayout}
+            groupActions={['float', 'maximize']}
+            onReady={(ready: DockApi) => {
+              dock.current = ready;
+            }}
+          />
+        </Panels.Provider>
+      </Cell>
+    </Page>
+  );
+}
+
+function useAssistantConversation() {
+  type Turn = { id: string; question: string; answer?: Answer; error?: string };
+  const [draft, setDraft] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const nextId = useRef(0);
+  const requesting = useRef(false);
+
+  async function ask(question: string, retryId?: string) {
+    if (!question.trim() || requesting.current) return;
+    requesting.current = true;
+    const turn = { id: retryId ?? String(++nextId.current), question };
+    setBusy(true);
+    setTurns((current) => retryId ? [...current.slice(0, -1), turn] : [...current, turn]);
+    let result: Turn;
+    try {
+      const previous = retryId ? turns.slice(0, -1) : turns;
+      const history = previous.flatMap((item) => item.answer ? [{ question: item.question, answer: item.answer.text }] : []).slice(-4);
+      result = { ...turn, answer: await call<Answer>('ask_assistant', { question, history }) };
+    } catch (error) {
+      result = { ...turn, error: errorText(error) };
+    }
+    setTurns((current) => current.map((item) => item.id === turn.id ? result : item));
+    requesting.current = false;
+    setBusy(false);
+  }
+
+  return { draft, setDraft, busy, turns, ask };
+}
+
+function AssistantChat({ openSource, openMeeting }: {
+  openSource: (source: SearchHit) => void;
+  openMeeting?: AssistantProps['openMeeting'];
+}) {
+  const { conversation: { draft, setDraft, busy, turns, ask } } = usePanels();
+  const messages = turns.flatMap<ChatMessage>((turn) => [
+    { id: turn.id, from: 'user', text: turn.question },
+    {
+      id: `answer-${turn.id}`,
+      from: 'assistant',
+      text: turn.answer
+        ? backendText(turn.answer.text)
+        : turn.error === undefined ? tr('Sto leggendo i messaggi pertinenti…', 'Reading the relevant messages…') : '',
+      error: turn.error,
+    },
+  ]);
+  const sources = turns.flatMap((turn) => {
+    const items: MenuItem[] = turn.answer?.sources.map((source, index) => ({
+      value: `source-${index}`,
+      label: source.attachment?.name || source.subject || excerpt(source.passage) || tr('Apri email', 'Open email'),
+      icon: source.attachment ? 'clip' : 'mail',
+      onSelect: () => openSource(source),
+    })) ?? [];
+    if (openMeeting) {
+      for (const [index, source] of (turn.answer?.meeting_sources ?? []).entries()) {
+        items.push({
+          value: `meeting-${index}`,
+          group: 'meetings',
+          label: source.at_ms == null ? source.title : `${source.title} · ${clockTime(source.at_ms)}`,
+          icon: 'mic',
+          onSelect: () => openMeeting(source),
+        });
+      }
+    }
+    return items.length ? [{ value: turn.id, label: excerpt(turn.question), items }] : [];
+  });
+  const sourceLabel = tr('Fonti delle risposte', 'Answer sources');
   const suggestions = [
-    tr('Che cosa richiede la mia attenzione?', 'What needs my attention?'),
-    tr('Riassumi la proposta del Q4', 'Summarize the Q4 proposal'),
-    tr('Quali meeting ho in programma?', 'What meetings are coming up?'),
+    { id: 'attention', label: tr('Che cosa richiede la mia attenzione?', 'What needs my attention?') },
+    { id: 'q4', label: tr('Riassumi la proposta del Q4', 'Summarize the Q4 proposal') },
+    { id: 'meetings', label: tr('Quali meeting ho in programma?', 'What meetings are coming up?') },
   ];
 
   return (
-    <section className="assistant-page">
-      <div className="page-heading">
-        <div>
-          <span className="page-kicker">
-            {tr('Un piccolo aiuto, quando serve', 'A little help, when you need it')}
-          </span>
-          <h1>{tr('Il tuo assistente', 'Your assistant')}</h1>
-          <p>
-            {tr(
-              'Trova un dettaglio. Riprendi una conversazione. Pianifica il prossimo passo.',
-              'Find a detail. Catch up on a conversation. Plan your next step.',
-            )}
-          </p>
-        </div>
-        <span className="assistant-symbol">
-          <Icon name="spark" size={28} />
-        </span>
-      </div>
-      <div className="assistant-conversation">
-        {!messages.length && (
-          <div className="assistant-welcome">
-            <Icon name="spark" size={36} />
-            <h2>{tr('Che cosa vuoi trovare?', 'What would you like to find?')}</h2>
-            <p>
-              {tr(
-                'Chiedi dei tuoi messaggi, dei prossimi eventi o degli appunti dei meeting.',
-                'Ask about your messages, upcoming events or meeting notes.',
-              )}
-            </p>
-            <div>
-              {suggestions.map((suggestion) => (
-                <Button
-                  key={suggestion}
-                  variant="secondary"
-                  className="suggestion"
-                  onClick={() => void ask(suggestion)}
-                  disabled={busy}
-                >
-                  {suggestion}
-                  <Icon name="arrow" size={16} />
-                </Button>
-              ))}
-            </div>
-          </div>
-        )}
-        {messages.map((message, i) => (
-          <Fragment key={i}>
-            <div className="chat-question">{message.question}</div>
-            <article className="chat-answer">
-              <Icon name="spark" size={20} />
-              <div>
-                <p>{backendText(message.answer.text)}</p>
-                {message.answer.sources.length > 0 && (
-                  <div className="answer-sources">
-                    {message.answer.sources.map((source, j) => (
-                      <Button
-                        key={j}
-                        variant="secondary"
-                        className="source-chip"
-                        onClick={() => openMail(source.email_id)}
-                      >
-                        <Icon name="mail" size={14} />
-                        {source.passage.slice(0, 65)}…
-                      </Button>
-                    ))}
-                  </div>
-                )}
-                {!!message.answer.meeting_sources?.length && (
-                  <div className="answer-sources">
-                    {message.answer.meeting_sources.map((source, j) => (
-                      <Button
-                        key={j}
-                        variant="secondary"
-                        className="source-chip"
-                        onClick={() => openMeeting?.(source)}
-                      >
-                        <Icon name="mic" size={14} />
-                        {source.title}
-                        {source.at_ms !== null ? ` · ${clockTime(source.at_ms)}` : ''}:{' '}
-                        {source.text.slice(0, 65)}…
-                      </Button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </article>
-          </Fragment>
-        ))}
-        {busy && (
-          <p className="muted">
-            {tr('Sto leggendo i messaggi pertinenti…', 'Reading the relevant messages…')}
-          </p>
-        )}
-        {error && (
-          <p className="inline-error" role="alert">
-            {error}
-          </p>
-        )}
-      </div>
-      <form
-        className="ask-form"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void ask();
+    <Column fill width="page" pad="sm">
+      <Chat
+        label={tr('Conversazione con l’assistente', 'Conversation with the assistant')}
+        messages={messages}
+        onSend={(text) => void ask(text)}
+        onRetry={(message) => {
+          const turn = turns.find(({ id }) => message.id === `answer-${id}`);
+          if (turn) void ask(turn.question, turn === turns.at(-1) ? turn.id : undefined);
         }}
-      >
-        <Icon name="spark" size={20} />
-        <Input
-          aria-label={tr('Chiedi al tuo assistente', 'Ask your assistant')}
-          value={question}
-          onChange={(e) => setQuestion(e.currentTarget.value)}
-          placeholder={tr('Chiedi qualcosa sulla tua posta…', 'Ask about your mail…')}
-        />
-        <Button
-          variant="primary"
-          type="submit"
-          className="ask-send"
-          disabled={busy || !question.trim()}
-          aria-label={tr('Chiedi all’assistente', 'Ask assistant')}
-        >
-          <Icon name="arrow" size={18} />
-        </Button>
-      </form>
-    </section>
+        busy={busy}
+        draft={draft}
+        onDraftChange={setDraft}
+        placeholder={tr('Chiedi qualcosa sulla tua posta…', 'Ask about your mail…')}
+        suggestions={turns.length === 0 ? suggestions : undefined}
+        tools={sources.length > 0 && (
+          <Menu
+            label={sourceLabel}
+            trigger={
+              <Button variant="text" aria-label={sourceLabel}>
+                <Icon name="clip" size={16} />
+                {tr('Fonti', 'Sources')}
+              </Button>
+            }
+            items={sources.length === 1 ? sources[0].items : sources}
+          />
+        )}
+        empty={
+          <Empty
+            fill
+            icon={<Icon name="spark" size={36} />}
+            title={tr('Che cosa vuoi trovare?', 'What would you like to find?')}
+            description={tr(
+              'Chiedi dei tuoi messaggi, dei prossimi eventi o degli appunti dei meeting.',
+              'Ask about your messages, upcoming events or meeting notes.',
+            )}
+          />
+        }
+      />
+    </Column>
   );
+}
+
+function excerpt(text: string) {
+  return text.length > 65 ? `${text.slice(0, 65)}…` : text;
 }

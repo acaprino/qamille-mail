@@ -55,6 +55,16 @@ pub trait AudioCapture: Send + Sync {
         start_ms: u64,
         duration_ms: u64,
     ) -> AppResult<Vec<u8>>;
+    /// Mono, signed little-endian 16-bit PCM at 16 kHz, without a container header.
+    fn playback_pcm(
+        &self,
+        _folder: &Path,
+        _chunks: &[AudioChunk],
+        _start_ms: u64,
+        _end_ms: u64,
+    ) -> AppResult<Vec<u8>> {
+        Err(super::AppError::new("unsupported_capability", "Audio playback is unavailable"))
+    }
 }
 
 pub trait MeetingProcessor: Send + Sync {

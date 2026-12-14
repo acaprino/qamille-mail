@@ -1,15 +1,16 @@
 // A job that is running: what it is doing, how far it is, and "Annulla". Nothing else. In the
-// page it replaces the tabs (the first transcription); `compact` is the same thing inside the
-// Sintesi tab, while the transcript next to it stays readable. It draws what the meeting says
+// page it replaces the tabs (the first transcription), as Sigrid's Empty; `compact` is the same thing inside the
+// Sintesi tab, as a Note, while the transcript next to it stays readable. It draws what the meeting says
 // now; the page re-reads the meeting, this does not ask for anything. The block fades in and the
 // bar grows with a spring (no movement under prefers-reduced-motion).
 import Button from '../../ui/Button';
+import Note from '../../ui/Note';
 import Progress from '../../ui/Progress';
+import { Heading, Text } from '../../ui/Layout';
 import { useAppear } from '../../ui/motion';
 import { tr } from '../../lib/i18n';
 import type { MeetingJob } from '../../lib/meetings';
 import MeetingNotice from './MeetingNotice';
-import './MeetingProgress.css';
 
 export type MeetingProgressProps = {
   job: MeetingJob;
@@ -36,21 +37,32 @@ export default function MeetingProgress({ job, compact = false, busy = false, on
       {tr('Annulla', 'Cancel')}
     </Button>
   );
+  const status = (
+    <Text as="p" variant="soft">
+      {phase}
+    </Text>
+  );
 
   return compact ? (
-    <div ref={appear} className="inline meeting-progress">
-      <h3>{heading}</h3>
-      <p className="phase">{phase}</p>
+    <Note
+      ref={appear}
+      title={
+        <Heading level={3} size="small">
+          {heading}
+        </Heading>
+      }
+      actions={cancel}
+    >
+      {status}
       {bar}
-      <div>{cancel}</div>
-    </div>
+    </Note>
   ) : (
-    <MeetingNotice title={heading} actions={cancel} className="meeting-progress">
-      <p className="phase">{phase}</p>
+    <MeetingNotice title={heading} actions={cancel}>
+      {status}
       {bar}
-      <p className="reassure">
+      <Text as="p" variant="note">
         {tr('Puoi lasciare la pagina: il lavoro continua.', 'You can leave the page: the work goes on.')}
-      </p>
+      </Text>
     </MeetingNotice>
   );
 }

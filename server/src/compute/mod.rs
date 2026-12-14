@@ -16,6 +16,8 @@
 mod chat;
 pub mod engine;
 pub mod parser;
+#[cfg(target_os = "linux")]
+pub(crate) mod parser_sandbox;
 pub mod llm_models;
 pub mod speech;
 
@@ -279,6 +281,13 @@ pub struct ModelStatus {
     pub quantization: String,
 }
 
+/// An image waiting for inference. Backends with a separate decoder can release
+/// the parser permit before acquiring an inference permit.
+pub enum PreparedImage {
+    Encoded(Bytes),
+    Pixels(qamille_compute::vision::Pixels),
+}
+
 /// The inference behind the routes. Every method may block: handlers call it on
 /// `spawn_blocking`.
 pub trait ComputeBackend: Send + Sync + 'static {
@@ -301,6 +310,20 @@ pub trait ComputeBackend: Send + Sync + 'static {
         Ok((vectors, tokens, identity))
     }
     fn embed_image(&self, bytes: &[u8]) -> Result<Vec<f32>, ComputeError>;
+    fn prepare_image(&self, bytes: Bytes) -> Result<PreparedImage, ComputeError> {
+        Ok(PreparedImage::Encoded(bytes))
+    }
+
+    fn embed_prepared_image(
+        &self,
+        image: PreparedImage,
+        expected: Option<&str>,
+    ) -> Result<(Vec<f32>, String), ComputeError> {
+        match image {
+            PreparedImage::Encoded(bytes) => self.embed_image_as(&bytes, expected),
+            PreparedImage::Pixels(_) => Err(ComputeError::Internal("The image decoder does not match the model.".to_owned())),
+        }
+    }
     /// What refuses an image before its upload is read; by default only a model the client did
     /// not check.
     fn check_image(&self, expected: Option<&str>) -> Result<(), ComputeError> {
@@ -520,25 +543,21 @@ impl ComputeAuth {
                 Ok(bool::from(digest.ct_eq(expected)).then_some(Caller::Fixed))
             }
             ComputeAuth::Devices(gate) => {
-                let origin = gate.origin(headers, socket);
+                let origin = gate.origin(headers, socket).ok_or_else(|| {
+                    ComputeError::Internal("The request has no connection information.".to_owned())
+                })?;
                 // A device key is a password: it never travels over a connection that is not secure.
-                if origin.is_some_and(|origin| !origin.secure) {
+                if !origin.secure {
                     return Err(ComputeError::TlsRequired);
                 }
-                let ip = origin.map(|origin| origin.ip);
-                if let Some(ip) = ip
-                    && let Err(crate::error::ServerError::RateLimited { retry_after_s }) = gate.failures.check(ip, Instant::now())
-                {
-                    return Err(ComputeError::RateLimited { retry_after_s });
-                }
-                match gate.accounts.authenticate(token).await {
+                match gate.accounts.authenticate_from(&gate.failures, origin.ip, Some(token)).await {
                     Ok(auth) => Ok(Some(Caller::Device { key_sha256: auth.key_sha256().to_owned(), user_id: auth.user_id })),
-                    Err(_) => {
-                        if let Some(ip) = ip {
-                            gate.failures.record_failure(ip, Instant::now());
-                        }
-                        Ok(None)
+                    Err(crate::error::ServerError::Unauthorized) => Ok(None),
+                    Err(crate::error::ServerError::RateLimited { retry_after_s }
+                        | crate::error::ServerError::ServerBusy { retry_after_s }) => {
+                        Err(ComputeError::RateLimited { retry_after_s })
                     }
+                    Err(error) => Err(ComputeError::Internal(format!("Device authentication failed: {error}"))),
                 }
             }
         }
@@ -840,7 +859,29 @@ async fn authorize(
     resource: crate::ext::Resource,
 ) -> Result<Caller, ComputeError> {
     let caller = state.auth.caller(headers, socket).await?.ok_or(ComputeError::Unauthorized)?;
-    if let (ComputeAuth::Devices(gate), Caller::Device { user_id, .. }) = (&state.auth, &caller)
+    require_entitlement(state, &caller, resource).await?;
+    Ok(caller)
+}
+
+async fn recheck_caller(
+    state: &ComputeState,
+    caller: &Caller,
+    resource: crate::ext::Resource,
+) -> Result<(), ComputeError> {
+    if let (ComputeAuth::Devices(gate), Caller::Device { key_sha256, .. }) = (&state.auth, caller)
+        && !gate.accounts.device_active(key_sha256).await
+    {
+        return Err(ComputeError::Unauthorized);
+    }
+    require_entitlement(state, caller, resource).await
+}
+
+async fn require_entitlement(
+    state: &ComputeState,
+    caller: &Caller,
+    resource: crate::ext::Resource,
+) -> Result<(), ComputeError> {
+    if let (ComputeAuth::Devices(gate), Caller::Device { user_id, .. }) = (&state.auth, caller)
         && let Some(entitlement) = &gate.entitlement
     {
         match entitlement.require(user_id, resource).await {
@@ -854,7 +895,7 @@ async fn authorize(
             Err(error) => return Err(ComputeError::Internal(format!("{error}"))),
         }
     }
-    Ok(caller)
+    Ok(())
 }
 
 async fn require_auth(State(state): State<ComputeState>, mut request: Request, next: Next) -> Response {
@@ -1172,12 +1213,19 @@ async fn embed_image(State(state): State<ComputeState>, caller: Option<axum::Ext
     if body.is_empty() {
         return Err(ComputeError::InvalidRequest("The image is empty.".to_owned()));
     }
+    let parser = admitted(&state, caller.as_ref().map(|c| &c.0), &state.parser_gate).await?;
+    let backend = Arc::clone(&state.backend);
+    let (image, upload) = blocking(move || {
+        let _parser = parser;
+        backend.prepare_image(body).map(|image| (image, upload))
+    })
+    .await?;
     let permit = admitted(&state, caller.as_ref().map(|c| &c.0), &state.model_gate).await?;
     let backend = Arc::clone(&state.backend);
     let (vector, model) = blocking(move || {
         let _permit = permit;
         let _upload = upload;
-        backend.embed_image_as(&body, expected.as_deref())
+        backend.embed_prepared_image(image, expected.as_deref())
     })
     .await?;
     Ok(Json(serde_json::json!({"model": model, "embedding": vector})).into_response())

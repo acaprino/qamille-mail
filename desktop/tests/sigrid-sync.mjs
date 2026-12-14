@@ -230,6 +230,14 @@ test('licences and provenance land in public/sigrid-licenses', async () => {
   rmSync(licencesOf(desktop), { recursive: true, force: true });
   await syncSigrid({ desktop, release: null, log: () => {} });
   assert.deepEqual(tree(licencesOf(desktop)), expected);
+  // An interrupted replacement leaves its staging data outside the public directory.
+  const noticeStage = join(desktop, 'vendor', 'sigrid-licenses');
+  renameSync(licencesOf(desktop), `${noticeStage}.old`);
+  write(join(`${noticeStage}.part`, 'LICENSE'), 'partial notice\n');
+  await syncSigrid({ desktop, release: null, log: () => {} });
+  assert.deepEqual(tree(licencesOf(desktop)), expected);
+  assert.equal(existsSync(`${noticeStage}.old`), false);
+  assert.equal(existsSync(`${noticeStage}.part`), false);
   // And so does a package built in SIGRID_DIR.
   const { checkout, packageDir } = fakeCheckout();
   await syncSigrid({ desktop, source: checkout, log: () => {} });

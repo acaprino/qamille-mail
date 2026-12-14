@@ -9,7 +9,7 @@ use qamille::{
         model::{
             Access, Account, AccountKind, AiProvider, Attachment, BodyFormat, Category, Draft,
             Email, Event, Meeting, RemoteLocation, Rsvp, Settings, Signature, SignatureBinding,
-            Store, sample_store,
+            SenderAlias, Store, sample_store,
         },
         outbox::{Delivery, DeliveryStatus},
         storage::{AccountStoragePolicy, StorageLimit},
@@ -31,8 +31,12 @@ use std::{
 struct Scratch(PathBuf);
 impl Scratch {
     fn new() -> Self {
+        // Tests run in parallel in one process, and the clock of a Windows runner can give the same nanosecond twice:
+        // a counter keeps every folder's name its own.
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!(
-            "qamille-sqlite-{}-{}",
+            "qamille-sqlite-{}-{}-{n}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -105,6 +109,8 @@ fn full_store(data: &Path) -> Store {
         updated: 1_800_000_002,
         format: BodyFormat::Html,
         signature_id: Some(7_001),
+        from_alias: Some("help@example.com".into()),
+        signature_after_quote: true,
         quote: format!("{tag} quote"),
     };
     let sparse_draft = Draft { id: 202, account_id: 2, ..Default::default() };
@@ -126,6 +132,7 @@ fn full_store(data: &Path) -> Store {
                 send_at: 1_800_000_012,
                 requested_send_at: Some(1_800_000_013),
                 error: Some("delivery error".into()),
+                receipt_message_id: Some("<sent@example.com>".into()),
                 owner_pid: Some(4_321),
                 requires_mcp_send: true,
                 source_profile: Some("profile-a".into()),
@@ -145,6 +152,7 @@ fn full_store(data: &Path) -> Store {
                 send_at: 3,
                 requested_send_at: None,
                 error: None,
+                receipt_message_id: None,
                 owner_pid: None,
                 requires_mcp_send: false,
                 source_profile: None,
@@ -242,6 +250,11 @@ fn full_store(data: &Path) -> Store {
                 oauth_client_id: "oauth-client".into(),
                 signature: SignatureBinding::Id(7_001),
                 last_signature: Some(7_002),
+                signature_after_quote: true,
+                aliases: vec![SenderAlias {
+                    email: "help@example.com".into(), name: "Help".into(),
+                    signature_id: Some(7_001), signature_after_quote: true,
+                }],
                 archive_folder: "Archive".into(),
                 trash_folder: "Bin".into(),
                 last_sync: Some(1_800_000_020),
@@ -286,6 +299,8 @@ fn full_store(data: &Path) -> Store {
                 oauth_client_id: String::new(),
                 signature: SignatureBinding::None,
                 last_signature: None,
+                signature_after_quote: false,
+                aliases: vec![],
                 archive_folder: String::new(),
                 trash_folder: String::new(),
                 last_sync: None,
@@ -327,6 +342,7 @@ fn full_store(data: &Path) -> Store {
                 ],
                 from_name: "From Name".into(),
                 from_addr: "from@example.com".into(),
+                reply_to_addresses: vec!["ticket@example.com".into()],
                 to: vec!["to-1@example.com".into(), "to-2@example.com".into()],
                 cc: vec!["cc-1@example.com".into()],
                 subject: "Subject line".into(),
@@ -413,6 +429,8 @@ fn full_store(data: &Path) -> Store {
             Meeting { id: 602, ..Default::default() },
         ],
         settings: Settings {
+            mailbox_id_high_water: Some(4),
+            pending_mailbox_cleanup: [(3, "gmail:removed@example.test".into())].into(),
             time_zone: "Europe/Rome".into(),
             locale: "it-IT".into(),
             undo_seconds: 9,
@@ -421,6 +439,7 @@ fn full_store(data: &Path) -> Store {
             ai_provider: AiProvider::Anthropic,
             ai_base_url: "https://ai.example.com".into(),
             ai_key: String::new(), // credential vault
+            settings_credential_receipt: Some("persisted-vault-receipt".into()),
             ai_model: "model-x".into(),
             auto_classify: true,
             auto_tag: true,
@@ -437,13 +456,14 @@ fn full_store(data: &Path) -> Store {
             meeting_remote_model: "whisper-large".into(),
             meeting_microphone: "mic-device-id".into(),
             meeting_system_audio: "speakers-device-id".into(),
+            meeting_keep_audio: true,
             compute_mode: qamille::domain::model::ComputeMode::Server,
             compute_ca_pem: Some("-----BEGIN CERTIFICATE-----".into()),
             compute_ca_url: Some("https://calcolo.example".into()),
             compute_consented_urls: vec!["https://calcolo.example".into()],
             mailbox_sync: true,
             mailbox_sync_consent: Some("https://calcolo.example".into()),
-            llm_consent: Some(qamille::domain::model::LlmConsent { url: "https://calcolo.example".into(), label: "Server".into(), external: true }),
+            llm_consent: Some(qamille::domain::model::LlmConsent { url: "https://calcolo.example".into(), label: "Server".into(), external: true, consent_id: None }),
             onboarding_done: true,
             legacy_local_notice_dismissed: true,
         },
@@ -893,7 +913,7 @@ fn opening_applies_wal_pragmas_and_records_the_schema_version() {
     let version: String = raw
         .query_row("SELECT value FROM meta WHERE name = 'schema_version'", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, "5");
+    assert_eq!(version, "7");
     let tables: BTreeSet<String> = raw
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
         .unwrap()
@@ -1327,7 +1347,9 @@ fn killing_the_process_mid_write_leaves_the_last_committed_state() {
             Ok(())
         })
         .unwrap();
-        assert!(begun.elapsed() < Duration::from_secs(3), "write after a crash waited {:?}", begun.elapsed());
+        // A slot the dead process kept would make this write wait at least the busy timeout (5 s); a busy Windows
+        // runner needs up to 3.5 s for the write alone, after the recovery of the log.
+        assert!(begun.elapsed() < Duration::from_millis(4_500), "write after a crash waited {:?}", begun.elapsed());
         floor = generation + 1;
         assert_eq!(generation_of(&repo.read().unwrap()), floor);
     }
@@ -1946,7 +1968,7 @@ fn a_v1_database_gains_the_undo_retry_columns() {
         .unwrap()
         .query_row("SELECT value FROM meta WHERE name = 'schema_version'", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, "5", "the migration records the new version");
+    assert_eq!(version, "7", "the migration records the new version");
 
     // Reopening a migrated database is a no-op and the data survives.
     drop(repo);
@@ -1989,7 +2011,7 @@ fn a_v1_database_that_already_has_the_columns_only_records_the_new_version() {
         .unwrap()
         .query_row("SELECT value FROM meta WHERE name = 'schema_version'", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, "5");
+    assert_eq!(version, "7");
 }
 
 #[test]
@@ -2048,7 +2070,7 @@ fn a_v3_database_gains_in_reply_to_for_received_mail_only() {
         .unwrap()
         .query_row("SELECT value FROM meta WHERE name = 'schema_version'", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, "5");
+    assert_eq!(version, "7");
 }
 
 #[test]
@@ -2147,6 +2169,29 @@ fn a_v4_database_gains_the_history_cursor_of_its_accounts() {
     assert!(store.accounts.iter().all(|a| a.history == Default::default()), "not started");
     repo.transaction(&mut |store| { store.accounts[0].history.fetched = 12; Ok(()) }).unwrap();
     assert_eq!(repo.read().unwrap().accounts[0].history.fetched, 12);
+}
+
+#[test]
+fn v6_keeps_existing_drafts_on_the_primary_address_with_the_signature_before_the_quote() {
+    let scratch = Scratch::new();
+    let repo = SqliteStoreRepository::open(scratch.db()).unwrap();
+    let sample = sample_store();
+    save(&repo, &sample);
+    drop(repo);
+    let raw = Connection::open(scratch.db()).unwrap();
+    raw.execute_batch(
+        "ALTER TABLE accounts DROP COLUMN aliases;
+         ALTER TABLE accounts DROP COLUMN signature_after_quote;
+         ALTER TABLE drafts DROP COLUMN from_alias;
+         ALTER TABLE drafts DROP COLUMN signature_after_quote;
+         UPDATE meta SET value = '6' WHERE name = 'schema_version';",
+    ).unwrap();
+    drop(raw);
+    let repo = SqliteStoreRepository::open(scratch.db()).unwrap();
+    let store = repo.read().unwrap();
+    assert_eq!(store.drafts, sample.drafts);
+    assert!(!store.drafts.is_empty());
+    assert!(store.accounts.iter().all(|a| a.aliases.is_empty() && !a.signature_after_quote));
 }
 
 fn stored_generation(scratch: &Scratch) -> i64 {

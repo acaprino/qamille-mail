@@ -68,7 +68,8 @@ async fn info_declares_the_provider_without_the_key() {
     .await;
     let info = request(&ts.public, "GET", "/v1/info", None, loopback(), &[]).await;
     assert_eq!(info.status, 200);
-    assert_eq!(keys(&info.body["llm"]), ["context_tokens", "external", "label", "model", "models"]);
+    assert_eq!(keys(&info.body["llm"]), ["consent_id", "context_tokens", "external", "label", "model", "models"]);
+    assert_eq!(info.body["llm"]["consent_id"].as_str().unwrap().len(), 64);
     assert_eq!(info.body["llm"]["model"], "fake-model");
     assert_eq!(info.body["llm"]["models"], json!(["fake-model", "altro"]));
     assert_eq!(info.body["llm"]["external"], false);
@@ -95,8 +96,8 @@ async fn models_lists_the_llm_models_beside_the_embedding_one() {
 #[tokio::test]
 async fn a_missing_or_different_consent_is_409_before_any_forwarding() {
     let (fake, ts, key, _) = setup(llm_for).await;
-    for consent in [None, Some("true;OpenAI"), Some("false;altro"), Some("false;127.0.0.1 "), Some("")] {
-        let response = chat(&ts.public, &key, consent, hello()).await;
+    for consent in [None, Some("true;OpenAI"), Some("false;altro"), Some("false;127.0.0.1 "), Some(CONSENT), Some("")] {
+        let response = chat_with_header(&ts.public, &key, consent, hello()).await;
         assert_eq!(response.status, 409, "{consent:?}: {}", response.text);
         assert_eq!(response.code(), Some("llm_consent_required"));
     }
@@ -108,7 +109,8 @@ async fn the_matching_consent_passes() {
     let (fake, ts, key, _) = setup(llm_for).await;
     assert_eq!(chat(&ts.public, &key, Some("false;127.0.0.1"), hello()).await.status, 200);
     let (_fake2, ts2, key2, _) = setup(|url| LlmConfig { external: Some(true), label: Some("OpenAI".to_owned()), ..llm_for(url) }).await;
-    assert_eq!(chat(&ts2.public, &key2, Some("true;OpenAI"), hello()).await.status, 200);
+    let consent = consent_from_info(&ts2.public).await.unwrap();
+    assert_eq!(chat_with_header(&ts2.public, &key2, Some(&consent), hello()).await.status, 200);
     assert_eq!(chat(&ts2.public, &key2, Some("false;OpenAI"), hello()).await.status, 409);
     assert_eq!(fake.hits(), 1);
 }

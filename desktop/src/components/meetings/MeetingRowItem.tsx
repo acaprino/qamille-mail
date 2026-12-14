@@ -5,21 +5,20 @@
 // one nobody recorded is grey. A recording that waits for its transcript while the engine cannot
 // run says why, with a link to Settings; one whose transcription failed says so, with "Riprova".
 //
-// The row is an `Item` (Sigrid's motion): inside the list's `Presence` it comes down into its place when it arrives, slides
-// when the rows above it change, and fades out when it leaves. While it fades out it is
-// only a picture: no `data-row-key`, inert and hidden from the accessibility tree, so the row that
-// took its place (the same meeting in another group) is the only one the page and its tests find.
-import { Item, useIsPresent } from '../../ui/motion';
-import type { ReactNode } from 'react';
+// The row is Sigrid's ItemRow: when at the end (its `meta`), a tag or the time of the recording after it, and the one thing
+// to do beside it (`actions`). A row that cannot be opened is `plain`. Inside the list it arrives, moves and leaves with
+// Sigrid's motion; while it leaves it is only a picture (no `data-row-key`, inert), so the row that took its place (the
+// same meeting in another group) is the only one the page and its tests find.
+import Badge from '../../ui/Badge';
 import Button from '../../ui/Button';
 import Icon from '../../ui/Icon';
+import { ItemRow } from '../../ui/ItemList';
+import { Cluster, Dot, Text } from '../../ui/Layout';
 import Progress from '../../ui/Progress';
 import { backendText, tr } from '../../lib/i18n';
 import { captureActive, stateLabel, type CaptureSnapshot } from '../../lib/meetings';
 import { clockLabel, type MeetingRow } from '../../lib/meetings-view';
 import { dateKey, formatDateTime } from '../../lib/regional';
-import { cn } from '../../lib/utils';
-import './MeetingRowItem.css';
 
 export type MeetingRowItemProps = {
   row: MeetingRow;
@@ -88,8 +87,6 @@ export default function MeetingRowItem({
   onsettings,
   ontranscribe,
 }: MeetingRowItemProps) {
-  const present = useIsPresent();
-
   /** The name of a meeting that has none is the same words the header of its detail uses. */
   const title = row.title.trim() || tr('Riunione senza nome', 'Untitled meeting');
   const mine = live.meeting_id === row.meetingId && captureActive(live);
@@ -150,87 +147,67 @@ export default function MeetingRowItem({
   const showSettings = row.status === 'to_transcribe' && Boolean(blocker);
   const showRetry = row.status === 'failed';
 
-  const body: ReactNode = (
-    <>
-      <span className="item-when">{when}</span>
-      <span className="item-text">
-        <span className="item-title">{title}</span>
-        {sub && <span className={cn('item-sub', row.status === 'failed' && 'danger')}>{sub}</span>}
-        {row.job && (
+  const action = showJoin ? (
+    <Button
+      variant={row.startedSecsAgo === null ? 'secondary' : 'primary'}
+      aria-disabled={joinBusy ? 'true' : undefined}
+      aria-label={tr(`Partecipa e registra: ${title}`, `Join and record: ${title}`)}
+      onClick={() => onjoin(row)}
+    >
+      <Icon name="link" size={14} />
+      {tr('Partecipa e registra', 'Join and record')}
+    </Button>
+  ) : showSettings ? (
+    <Button
+      variant="text"
+      aria-label={tr(`Apri Impostazioni › Riunioni: ${title}`, `Open Settings › Meetings: ${title}`)}
+      onClick={onsettings}
+    >
+      {tr('Impostazioni', 'Settings')}
+    </Button>
+  ) : showRetry ? (
+    <Button
+      variant="secondary"
+      aria-disabled={transcribeBusy ? 'true' : undefined}
+      aria-label={tr(`Riprova la trascrizione: ${title}`, `Try the transcription again: ${title}`)}
+      onClick={() => ontranscribe(row)}
+    >
+      <Icon name="refresh" size={14} />
+      {tr('Riprova', 'Try again')}
+    </Button>
+  ) : undefined;
+
+  return (
+    <ItemRow
+      data-row-key={row.key}
+      data-status={row.status}
+      current={selected}
+      plain={!row.openable}
+      onClick={row.openable ? () => onselect(row) : undefined}
+      // An event nobody recorded has nothing to open: its name is quieter than the rest.
+      title={row.status === 'unrecorded' ? <Text variant="muted">{title}</Text> : title}
+      description={sub ? (row.status === 'failed' ? <Text tone="danger">{sub}</Text> : sub) : undefined}
+      meta={when}
+      end={
+        row.status === 'recording' ? (
+          <Cluster gap="xs" wrap={false}>
+            <Dot tone="spot" />
+            <Text variant="strong" data-meeting="elapsed">{elapsed}</Text>
+          </Cluster>
+        ) : tag ? (
+          <Badge tone={tag.tone}>{tag.text}</Badge>
+        ) : undefined
+      }
+      actions={action}
+      below={
+        row.job ? (
           <Progress
-            className="item-bar"
             value={row.job.progress}
             aria-label={row.job.kind === 'transcribe' ? tr('Trascrizione', 'Transcription') : tr('Sintesi', 'Summary')}
             size="sm"
           />
-        )}
-      </span>
-      {row.status === 'recording' ? (
-        <span className="item-live">
-          <span className="item-dot" aria-hidden="true"></span>
-          <span className="item-elapsed">{elapsed}</span>
-        </span>
-      ) : tag ? (
-        <span className={`item-tag ${tag.tone}`}>{tag.text}</span>
-      ) : null}
-    </>
-  );
-
-  return (
-    <Item
-      as="li"
-      className={cn('item', selected && 'selected', row.status === 'unrecorded' && 'unrecorded')}
-      data-row-key={present ? row.key : undefined}
-      aria-hidden={present ? undefined : 'true'}
-    >
-      {row.openable ? (
-        <button
-          type="button"
-          className="item-main"
-          aria-current={selected ? 'true' : undefined}
-          onClick={() => onselect(row)}
-        >
-          {body}
-        </button>
-      ) : (
-        <div className="item-main">{body}</div>
-      )}
-      {showJoin ? (
-        <div className="item-action">
-          <Button
-            variant={row.startedSecsAgo === null ? 'secondary' : 'primary'}
-            className="item-join"
-            aria-disabled={joinBusy ? 'true' : undefined}
-            aria-label={tr(`Partecipa e registra: ${title}`, `Join and record: ${title}`)}
-            onClick={() => onjoin(row)}
-          >
-            <Icon name="link" size={14} />
-            {tr('Partecipa e registra', 'Join and record')}
-          </Button>
-        </div>
-      ) : showSettings ? (
-        <div className="item-action">
-          <Button
-            variant="text"
-            aria-label={tr(`Apri Impostazioni › Riunioni: ${title}`, `Open Settings › Meetings: ${title}`)}
-            onClick={onsettings}
-          >
-            {tr('Impostazioni', 'Settings')}
-          </Button>
-        </div>
-      ) : showRetry ? (
-        <div className="item-action">
-          <Button
-            variant="secondary"
-            aria-disabled={transcribeBusy ? 'true' : undefined}
-            aria-label={tr(`Riprova la trascrizione: ${title}`, `Try the transcription again: ${title}`)}
-            onClick={() => ontranscribe(row)}
-          >
-            <Icon name="refresh" size={14} />
-            {tr('Riprova', 'Try again')}
-          </Button>
-        </div>
-      ) : null}
-    </Item>
+        ) : undefined
+      }
+    />
   );
 }

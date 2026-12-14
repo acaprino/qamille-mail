@@ -16,24 +16,6 @@ const ALLOWED = [
   { file: 'lib/message-html.ts', text: '#fff', why: 'received email renders in a sandboxed frame that cannot read app tokens' },
   { file: 'lib/message-html.ts', text: '#1f2328', why: 'received email renders in a sandboxed frame that cannot read app tokens' },
   { file: 'lib/message-html.ts', text: '#2563eb', why: 'received email renders in a sandboxed frame that cannot read app tokens' },
-  // The calendar identity palette: eight colors chosen per calendar, not theme colors (the 9
-  // literals of the baseline that ADR-0009 recorded before this change).
-  ...['#416adb', '#d9534f', '#2f9e6e', '#b7791f', '#8e5bd1', '#0e8fa8', '#d6568f', '#6b7280'].map((text) => ({
-    file: 'components/Calendar',
-    text,
-    why: 'calendar identity palette, one color per calendar',
-  })),
-  { file: 'components/Calendar', text: 'calc(var(--radius-md) - 2px', why: 'inner radius derived from a token' },
-  // Sigrid names its palette's eighteen colours by their hexadecimal value: the names Qamille gives them in each
-  // language are keyed by it (src/ui/words.ts). They are lookup keys, never drawn.
-  ...[
-    '#e34432', '#ee6449', '#e8772e', '#a0714a', '#f5a623', '#9bb53a', '#78a271', '#2f9e6e', '#6b9fa0',
-    '#1fa3b4', '#297abc', '#6b7a8f', '#4452c4', '#7b68ee', '#a35fd0', '#c64fb5', '#e5659a', '#b83a58',
-  ].map((text) => ({
-    file: 'ui/words',
-    text,
-    why: 'the key of a colour name in Sigrid’s palette, never drawn',
-  })),
 ];
 
 const RULES = [

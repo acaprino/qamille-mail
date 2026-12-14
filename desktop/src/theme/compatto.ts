@@ -1,20 +1,35 @@
-// Qamille's look as Sigrid's parameters: «Compatto», the only look the app has (the user chooses light, dark or the
-// system's). Qamille picks one colour, the accent; Sigrid's `colorTheme` gives the grays, the sidebar, the surfaces and
-// the corners, in light and in dark, and its theme engine computes every token from them. Qamille writes no colour of its
-// own for what the engine owns. `npm run theme:css` turns the pick into src/theme/compatto.css, which
-// tests/theme-css.mjs keeps equal to the engine's output.
-//
-// The plain `import type` leaves nothing at run time: the module loads in Node (scripts/theme-css.mjs, the tests).
-import type { ColorThemePick, DensityOverride, ThemeTone } from '@acaprino/sigrid';
+// Both the desktop windows and the plain Node first-paint generator use this recipe.
+// Inject the synced Sigrid exports because the Vite alias does not exist in Node.
+import type { ThemeScheme } from '@acaprino/sigrid';
+import type { Look } from './look';
 
-/** Qamille's colour: only the accent (an indigo). */
-export const COMPATTO_PICK: ColorThemePick = { id: 'compatto', label: 'Compatto', color: '#4f46e5' };
+type Engine = Pick<typeof import('@acaprino/sigrid'), 'extendTheme' | 'themeSpec' | 'presetTone'>;
 
-/** As designed: the default tone (Vivid) would move the indigo to a more saturated, darker one. */
-export const COMPATTO_TONE: ThemeTone = { intensity: 'theme', light: 'theme' };
+// The room around the panels follows the density, so a denser list also gets tighter padding around it.
+const ROOM = { compact: 'compact', normal: 'regular', large: 'airy' } as const;
 
-/**
- * Qamille's density: Sigrid's `compact` as it is (32/28/24 px controls: the dense bars, such as a toolbar, are 28 px), under the
- * app's own id.
- */
-export const QAMILLE_DENSITY: DensityOverride = { id: 'compatto', label: 'Compatto' };
+export function createLookEngine({ extendTheme, themeSpec, presetTone }: Engine) {
+  const presetFor = (density: Look['density']) =>
+    extendTheme('ashfall', {
+      // design-check-ignore-next-line color-value: Qamille's ocean blue is the seed of the palette.
+      color: '#006c9c',
+      spot: null,
+      density,
+      // The field edge must meet 3:1 on the raised surface even in dark mode.
+      look: { controls: 'strong', room: ROOM[density] },
+    });
+  const presets = { compact: presetFor('compact'), normal: presetFor('normal'), large: presetFor('large') };
+  // The default look's preset: the windows' first paint (index.html, compatto.css) is drawn from it.
+  const preset = presets.compact;
+
+  function options(look: Look, scheme: ThemeScheme) {
+    return { scheme, color: look.accent ?? preset.color, tone: presetTone(look.tone), density: look.density };
+  }
+
+  function pickOf(look: Look, scheme: ThemeScheme) {
+    const { color, tone } = options(look, scheme);
+    return { theme: themeSpec({ theme: presets[look.density], color }), scheme, tone };
+  }
+
+  return { preset, presets, options, pickOf };
+}

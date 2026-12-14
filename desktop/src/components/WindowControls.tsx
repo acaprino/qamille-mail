@@ -1,11 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import Button from '../ui/Button';
-import Icon from '../ui/Icon';
+import { CaptionButtons } from '../ui/AppShell';
 import { errorText } from '../lib/api';
-import { tr } from '../lib/i18n';
 import { reportSnapButton } from '../lib/window-shell';
 import type { Window as AppWindow } from '@tauri-apps/api/window';
-import './WindowControls.css';
 
 export type WindowControlsProps = { onerror: (message: string) => void };
 
@@ -23,9 +20,6 @@ export default function WindowControls({ onerror }: WindowControlsProps) {
   // The listener outlives the render that made it: it reports through the latest callback.
   const report = useRef(onerror);
   report.current = onerror;
-  const maximizeLabel = maximized
-    ? tr('Ripristina finestra', 'Restore window')
-    : tr('Ingrandisci finestra', 'Maximize window');
 
   async function updateMaximized() {
     try {
@@ -86,41 +80,13 @@ export default function WindowControls({ onerror }: WindowControlsProps) {
   }, []);
 
   return (
-    <div
-      className="window-controls"
-      role="group"
-      aria-label={tr('Controlli finestra', 'Window controls')}
-    >
-      <Button
-        variant="icon"
-        type="button"
-        aria-label={tr('Riduci a icona', 'Minimize window')}
-        tip={tr('Riduci a icona', 'Minimize window')}
-        onClick={() => void act('minimize')}
-      >
-        <Icon name="minimize" size={16} />
-      </Button>
-      <Button
-        variant="icon"
-        type="button"
-        aria-label={maximizeLabel}
-        tip={maximizeLabel}
-        ref={maximizeButton}
-        data-caption={maximizeState === 'rest' ? undefined : maximizeState}
-        onClick={() => void act('toggleMaximize')}
-      >
-        <Icon name={maximized ? 'window-restore' : 'window-maximize'} size={16} />
-      </Button>
-      <Button
-        variant="icon"
-        type="button"
-        className="window-close"
-        aria-label={tr('Chiudi finestra', 'Close window')}
-        tip={tr('Chiudi finestra', 'Close window')}
-        onClick={() => void act('close')}
-      >
-        <Icon name="close" size={18} />
-      </Button>
-    </div>
+    <CaptionButtons
+      maximized={maximized}
+      maximizeRef={maximizeButton}
+      maximizeState={maximizeState === 'rest' ? undefined : maximizeState}
+      onMinimize={() => void act('minimize')}
+      onMaximizeToggle={() => void act('toggleMaximize')}
+      onClose={() => void act('close')}
+    />
   );
 }

@@ -103,7 +103,7 @@ const INFO_PLAIN: &str = r#"{"model":"llm-medio","models":["llm-medio","llm-gran
 fn connect_as(url: &str, label: &str) {
     let mut store = Store::default();
     store.settings.compute_consented_urls.push(url.into());
-    store.settings.llm_consent = Some(LlmConsent { url: url.into(), label: label.into(), external: false });
+    store.settings.llm_consent = Some(LlmConsent { url: url.into(), label: label.into(), external: false, consent_id: None });
     let vault = Arc::new(Vault::default());
     vault.set(SERVER_SESSION, &format!(r#"{{"url":"{url}","user_id":"u","username":"m","device_id":"d","device_key":"{KEY}"}}"#)).unwrap();
     let repository: Arc<dyn StoreRepository> = Arc::new(MemoryRepository::new(store));
@@ -298,4 +298,59 @@ fn the_label_of_the_provider_travels_as_the_server_wrote_it_and_cannot_break_the
     connect_as(&fake.url, "Evil\r\nX-Injected: 1");
     assert!(ai::complete(&settings(), "sys", "hi").is_err());
     assert_eq!(fake.chats().len(), 1);
+}
+
+#[test]
+fn mail_question_sends_only_its_mail_context_to_the_configured_provider() {
+    use qamille::application::{ServiceContext, assistant::AssistantService, ports::{NullSink, SearchGateway, SearchHit}};
+    use qamille::infrastructure::gateways::{ConfiguredAssistant, GmailGateway, LocalAttachments, SystemClock};
+    struct MailHit;
+    impl SearchGateway for MailHit {
+        fn search(&self, _: &Store, _: &str, _: usize) -> AppResult<Vec<SearchHit>> {
+            Ok(vec![SearchHit {
+                email_id: 7,
+                passage: "The invoice was paid".into(),
+                score: 1.0,
+                subject: None,
+                attachment: None,
+            }])
+        }
+        fn index(&self, _: &Store) -> AppResult<String> { unreachable!() }
+        fn installed(&self) -> bool { true }
+    }
+
+    let _guard = serial();
+    let fake = gateway(|_| answer("ok"));
+    let mut store = Store::default();
+    store.settings = settings();
+    store.emails.push(Email { id: 7, subject: "Invoice".into(), ..Default::default() });
+    let tomorrow = chrono::Utc::now().timestamp() + 86_400;
+    store.events.push(qamille::model::Event { title: "private calendar entry".into(),
+        notes: "private calendar note".into(), start: tomorrow, end: tomorrow + 1800, ..Default::default() });
+    let context = Arc::new(ServiceContext {
+        compute: Arc::new(qamille::infrastructure::fake_compute::FakeCompute::default()),
+        repository: Arc::new(MemoryRepository::new(store)),
+        events: Arc::new(NullSink), mail: Arc::new(GmailGateway::new(std::path::PathBuf::new())),
+        secrets: Arc::new(Vault::default()), clock: Arc::new(SystemClock), attachments: Arc::new(LocalAttachments),
+    });
+    let assistant = AssistantService::new(context, Arc::new(ConfiguredAssistant), Arc::new(MailHit));
+    assistant.ask("What does the invoice email say?").unwrap();
+    let chats = fake.chats();
+    assert_eq!(chats.len(), 1);
+    assert!(chats[0].body.contains("The invoice was paid"));
+    assert!(!chats[0].body.contains("private calendar"));
+
+    use qamille::application::assistant::ConversationTurn;
+    let history: Vec<_> = (0..5).map(|i| ConversationTurn {
+        question: format!("Prior question {i}"),
+        answer: format!("Prior answer {i}"),
+    }).collect();
+    assistant.ask_with_history("What was the second point in that email?", &history).unwrap();
+    let chats = fake.chats();
+    let prompt = &chats[1].body;
+    assert!(prompt.contains("Prior answer 4"));
+    assert!(prompt.contains("Prior question 1"));
+    assert!(!prompt.contains("Prior answer 0"));
+    assert!(prompt.contains("What was the second point in that email?"));
+    assert!(!prompt.contains("private calendar"));
 }

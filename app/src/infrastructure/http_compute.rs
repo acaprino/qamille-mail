@@ -580,7 +580,7 @@ mod tests {
     use std::io::{BufRead, Read, Write};
 
     /// A tiny HTTP server answering each connection with the next scripted reply; `None`
-    /// closes the connection without answering.
+    /// closes the connection without answering. For a 307 the string is the redirect URL.
     fn script(replies: Vec<Option<(u16, String)>>) -> (String, Arc<Mutex<Vec<String>>>) {
         let (url, seen, _) = script_with_bodies(replies);
         (url, seen)
@@ -626,6 +626,9 @@ mod tests {
                 log.lock().unwrap().push(first.split_whitespace().nth(1).unwrap_or("").to_owned());
                 body_log.lock().unwrap().push(String::from_utf8_lossy(&body).into_owned());
                 match replies.next().flatten() {
+                    Some((307, location)) => {
+                        let _ = write!(stream, "HTTP/1.1 307 Moved\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    }
                     Some((status, body)) => {
                         let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
                     }
@@ -852,19 +855,10 @@ mod tests {
     #[test]
     fn a_redirect_is_never_followed() {
         let (elsewhere, seen) = script(vec![Some((200, embedding(vec![1.0; 256])))]);
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let Ok(mut stream) = stream else { return };
-                let mut buffer = [0u8; 8192];
-                let _ = stream.read(&mut buffer);
-                let _ = write!(stream, "HTTP/1.1 307 Moved\r\nLocation: {elsewhere}/v1/embeddings\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-            }
-        });
-        let error = compute(format!("http://127.0.0.1:{port}")).embed_query("q").unwrap_err();
+        let (url, requests) = script(vec![Some((307, format!("{elsewhere}/v1/embeddings")))]);
+        let error = compute(url).embed_query("q").unwrap_err();
         assert_eq!(error.code, "external");
-        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(requests.lock().unwrap().as_slice(), ["/v1/embeddings"]);
         assert!(seen.lock().unwrap().is_empty(), "the credential never followed the redirect");
     }
 

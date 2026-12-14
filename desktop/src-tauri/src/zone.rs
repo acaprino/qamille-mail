@@ -2,8 +2,9 @@
 //! (SmartScreen, Office Protected View, the "file came from another computer" prompt).
 
 use crate::native_feel;
-use std::io;
+use std::io::{self, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Identifies Qamille to Attachment Services, which keeps per-client trust decisions under it.
 #[cfg(windows)]
@@ -16,70 +17,101 @@ const INTERNET_SOURCE: &str = "about:internet";
 /// Shown to the user through `backendText` (`desktop/src/lib/backend-text.ts` has the Italian).
 const REMOVED_BY_WINDOWS_SECURITY: &str = "Windows security removed the saved file. Check Windows Security.";
 
-/// Writes the file, then marks it as coming from the Internet zone. Only a failure to write the file, or
-/// Windows security removing it while it is marked, fails the save: a zone that cannot be written is
-/// reported to `native_feel::report` and the file stays.
-pub fn save_downloaded(path: &Path, bytes: &[u8], source_url: Option<&str>) -> io::Result<()> {
+/// Returns whether the saved file can be offered for opening. Saving still succeeds on volumes
+/// without zone support, but those files must be opened outside Qamille.
+pub fn save_downloaded(path: &Path, bytes: &[u8], source_url: Option<&str>) -> io::Result<bool> {
     save_downloaded_with(path, bytes, |path| mark_from_internet(path, source_url))
 }
 
-fn save_downloaded_with(path: &Path, bytes: &[u8], zone: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
-    std::fs::write(path, bytes)?;
-    if let Err(error) = zone(path) {
-        native_feel::report(&format!("saved file left without its Internet zone: {error}"));
-    }
+fn save_downloaded_with(path: &Path, bytes: &[u8], zone: impl FnOnce(&Path) -> io::Result<bool>) -> io::Result<bool> {
+    replace_file(path, bytes)?;
+    let can_open = match zone(path) {
+        Ok(marked) => marked,
+        Err(error) => {
+            native_feel::report(&format!("saved file left without its Internet zone: {error}"));
+            false
+        }
+    };
     // Attachment Services hand the file to the antivirus and the attachment policy, which may delete it.
     // Only a file known to be gone fails the save: a denied look is not a removal.
     if matches!(path.try_exists(), Ok(false)) {
         return Err(io::Error::new(io::ErrorKind::NotFound, REMOVED_BY_WINDOWS_SECURITY));
     }
-    Ok(())
+    Ok(can_open)
 }
 
-/// Attachment Services first (zone, antivirus scan, attachment policy), the bare `Zone.Identifier`
-/// stream when COM cannot do it.
-fn mark_from_internet(path: &Path, source_url: Option<&str>) -> io::Result<()> {
+fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let (temporary, mut file) = loop {
+        let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+        let temporary = path.with_file_name(format!(".qamille-save-{}-{sequence}.tmp", std::process::id()));
+        match std::fs::OpenOptions::new().create_new(true).write(true).open(&temporary) {
+            Ok(file) => break (temporary, file),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    };
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    let result = written.and_then(|()| std::fs::rename(&temporary, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(temporary);
+    }
+    result
+}
+
+/// Fall back to an ADS only if Attachment Services could not be initialized. A refusal by its
+/// Save operation must not be used as approval for the Open action.
+fn mark_from_internet(path: &Path, source_url: Option<&str>) -> io::Result<bool> {
     #[cfg(windows)]
     {
-        let Err(error) = attachment_services(path, source_url) else {
-            return Ok(());
-        };
-        // Writing the stream of a file the antivirus removed would bring it back, empty.
-        if matches!(path.try_exists(), Ok(false)) {
-            return Err(io::Error::other(format!("Attachment Services removed the file: {error}")));
+        match attachment_services(path, source_url) {
+            Ok(()) => Ok(has_internet_zone(path)),
+            Err(AttachmentFailure::Save(error)) => Err(error),
+            Err(AttachmentFailure::Setup(error)) => {
+                native_feel::report(&format!("Attachment Services unavailable, writing Zone.Identifier: {error}"));
+                write_zone_identifier(path)?;
+                Ok(has_internet_zone(path))
+            }
         }
-        native_feel::report(&format!("Attachment Services unavailable, writing Zone.Identifier: {error}"));
-        write_zone_identifier(path)
     }
     #[cfg(not(windows))]
     {
         let _ = (path, source_url);
-        Ok(())
+        Ok(true)
     }
 }
 
 #[cfg(windows)]
-fn attachment_services(path: &Path, source_url: Option<&str>) -> io::Result<()> {
+#[derive(Debug)]
+enum AttachmentFailure {
+    Setup(io::Error),
+    Save(io::Error),
+}
+
+#[cfg(windows)]
+fn attachment_services(path: &Path, source_url: Option<&str>) -> Result<(), AttachmentFailure> {
     let _apartment = Apartment::enter();
     // An empty or missing source makes Save fail or pick no zone: a mail attachment has no URL.
     let source = source_url.filter(|url| !url.trim().is_empty()).unwrap_or(INTERNET_SOURCE);
     // Turned into text while COM is still initialised: the error may hold an IErrorInfo, released
     // when it drops, which must not happen after the apartment closes.
-    save_with_attachment_execute(path, source).map_err(|error| io::Error::other(error.to_string()))
+    save_with_attachment_execute(path, source)
 }
 
 #[cfg(windows)]
-fn save_with_attachment_execute(path: &Path, source: &str) -> windows::core::Result<()> {
+fn save_with_attachment_execute(path: &Path, source: &str) -> Result<(), AttachmentFailure> {
     use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
     use windows::Win32::UI::Shell::{AttachmentServices, IAttachmentExecute};
     use windows::core::HSTRING;
 
+    let setup = |error: windows::core::Error| AttachmentFailure::Setup(io::Error::other(error.to_string()));
     unsafe {
-        let execute: IAttachmentExecute = CoCreateInstance(&AttachmentServices, None, CLSCTX_INPROC_SERVER)?;
-        execute.SetClientGuid(&QAMILLE_CLIENT)?;
-        execute.SetLocalPath(&HSTRING::from(path))?;
-        execute.SetSource(&HSTRING::from(source))?;
-        execute.Save()
+        let execute: IAttachmentExecute = CoCreateInstance(&AttachmentServices, None, CLSCTX_INPROC_SERVER).map_err(setup)?;
+        execute.SetClientGuid(&QAMILLE_CLIENT).map_err(setup)?;
+        execute.SetLocalPath(&HSTRING::from(path)).map_err(setup)?;
+        execute.SetSource(&HSTRING::from(source)).map_err(setup)?;
+        execute.Save().map_err(|error| AttachmentFailure::Save(io::Error::other(error.to_string())))
     }
 }
 
@@ -114,9 +146,18 @@ impl Drop for Apartment {
 pub fn write_zone_identifier(path: &Path) -> io::Result<()> {
     // Opening the stream of a missing file would create the file.
     std::fs::metadata(path)?;
+    std::fs::write(zone_path(path), "[ZoneTransfer]\r\nZoneId=3\r\n")
+}
+
+fn zone_path(path: &Path) -> std::ffi::OsString {
     let mut stream = path.as_os_str().to_owned();
     stream.push(":Zone.Identifier");
-    std::fs::write(stream, "[ZoneTransfer]\r\nZoneId=3\r\n")
+    stream
+}
+
+pub fn has_internet_zone(path: &Path) -> bool {
+    !cfg!(windows) || std::fs::read_to_string(zone_path(path)).is_ok_and(|contents|
+        contents.lines().any(|line| matches!(line.trim(), "ZoneId=3" | "ZoneId=4")))
 }
 
 #[cfg(test)]
@@ -194,7 +235,8 @@ mod tests {
         let scratch = Scratch::new("no-streams");
         let file = scratch.0.join("invoice.docx");
         let no_streams = |_: &Path| Err(io::Error::new(io::ErrorKind::Unsupported, "no alternate data streams"));
-        save_downloaded_with(&file, b"PK", no_streams).expect("the save does not fail with the zone");
+        let can_open = save_downloaded_with(&file, b"PK", no_streams).expect("the save keeps the file");
+        assert!(!can_open, "an unmarked file is not offered for opening");
         assert_eq!(std::fs::read(&file).expect("file"), b"PK");
     }
 

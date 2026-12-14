@@ -5,7 +5,7 @@ export interface EventTime {
   date?: string;
   timeZone?: string;
 }
-export interface EventSchedule { start: EventTime; end: EventTime }
+export interface EventSchedule { start: EventTime; end: EventTime; originalStartTime?: EventTime }
 export interface CalendarForm {
   title: string;
   start: string;
@@ -36,6 +36,30 @@ export function calendarFormChanges(before: CalendarForm, after: CalendarForm, l
   return changes;
 }
 
+/**
+ * What a timed occurrence moved on its own is measured from: its own day at its slot's time in the series, and the
+ * series' length after it. An edit then gives the series the times the form shows and leaves it on its own days, also
+ * when the occurrence was moved to another day. Nothing when its time was not moved, or for an all-day occurrence,
+ * whose dates shift the series by the edit alone.
+ */
+function movedSlot(occurrence: EventSchedule, master: EventSchedule, zone: string): EventSchedule | undefined {
+  const slot = occurrence.originalStartTime?.dateTime;
+  const shown = occurrence.start.dateTime;
+  if (!slot || !shown || !master.start.dateTime || !master.end.dateTime) return undefined;
+  const day = dateInput(Date.parse(shown) / 1000, zone).slice(0, 10);
+  const time = dateInput(Date.parse(slot) / 1000, zone).slice(10);
+  let start: number;
+  try {
+    start = parseLocalDateTime(`${day}${time}`, zone) * 1000;
+  } catch {
+    // The slot's time does not exist on that day (a clock change): measured from where the occurrence is, as before.
+    return undefined;
+  }
+  if (start === Date.parse(shown)) return undefined;
+  const end = start + Date.parse(master.end.dateTime) - Date.parse(master.start.dateTime);
+  return { start: { dateTime: new Date(start).toISOString(), timeZone: zone }, end: { dateTime: new Date(end).toISOString(), timeZone: zone } };
+}
+
 export function calendarTimeChanges(
   before: CalendarForm,
   after: CalendarForm,
@@ -47,11 +71,15 @@ export function calendarTimeChanges(
   const changes: Record<string, unknown> = {};
   const typeChanged = before.allDay !== after.allDay;
   const seriesZone = master?.start.timeZone || master?.end.timeZone || calendarZone;
+  // An occurrence moved on its own is measured from its slot's time on its own day, not from where it was moved, and a
+  // time edit sends both its times: the series takes the times the form shows, not the move plus the edit.
+  const slot = master ? movedSlot(occurrence, master, seriesZone) : undefined;
+  const timesEdited = typeChanged || before.start !== after.start || before.end !== after.end;
   for (const boundary of ['start', 'end'] as const) {
-    if (!typeChanged && before[boundary] === after[boundary]) continue;
+    if (!typeChanged && before[boundary] === after[boundary] && !(slot && timesEdited)) continue;
     let edited = after[boundary];
     if (master) {
-      const original = occurrence[boundary];
+      const original = (slot ?? occurrence)[boundary];
       const first = master[boundary];
       if (!typeChanged && !after.allDay) {
         // Use the recurrence zone's civil delta, not elapsed seconds: the chosen

@@ -1,10 +1,12 @@
 use super::{
     AppError, AppResult, ServiceContext,
-    ports::{AI_KEY, GOOGLE_SECRET},
+    ports::{AI_KEY, GOOGLE_SECRET, SettingsCredentials},
 };
-use crate::domain::model::{Account, Draft, Event, Meeting, Settings, Signature};
+use crate::domain::model::{Account, Draft, Event, Meeting, SenderAlias, Settings, Signature, SignatureBinding};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, sync::{Arc, Mutex}};
+
+static SETTINGS_WRITE: Mutex<()> = Mutex::new(());
 
 pub type RegionalSnapshot = super::ports::RegionalSettings;
 
@@ -31,10 +33,29 @@ pub struct SettingsUpdate {
     pub google_client_secret: Option<String>,
 }
 
+#[derive(Deserialize, Default)]
+pub struct SenderSettings {
+    pub signature: SignatureBinding,
+    pub signature_after_quote: bool,
+    pub aliases: Vec<SenderAlias>,
+}
+
+fn validate_alias(alias: &mut SenderAlias) -> AppResult<()> {
+    if alias.email.chars().any(char::is_control) || alias.name.chars().any(char::is_control) {
+        return Err(AppError::validation("Check the sender address and name"));
+    }
+    alias.email = alias.email.trim().to_owned();
+    alias.name = alias.name.trim().to_owned();
+    if alias.email.parse::<lettre::Address>().is_err() || alias.email.contains(char::is_whitespace) {
+        return Err(AppError::validation("Check the sender address and name"));
+    }
+    Ok(())
+}
+
 /// A message the Inbox counter counts: in the Inbox, unread, not done and not snoozed now. The one rule
 /// of the sidebar's counter and of the taskbar's (`snapshot`, `inbox_unread`).
 fn counts_as_inbox_unread(e: &crate::domain::model::Email, now: i64) -> bool {
-    e.folder == "Inbox" && !e.read && !e.done && !e.is_snoozed(now)
+    e.folder == "Inbox" && !e.read && !e.done && !e.is_snoozed(now) && !e.waits_until_after(now)
 }
 
 #[derive(Clone)]
@@ -49,7 +70,7 @@ impl WorkspaceService {
         let store = crate::domain::undo::project_shared(self.context.read_shared()?);
         let now = self.context.clock.now();
         // One pass over the mail for every folder count.
-        let mut counts: BTreeMap<String, usize> = ["Inbox", "Tasks", "Snoozed", "Sent", "Archive", "Trash"]
+        let mut counts: BTreeMap<String, usize> = ["Inbox", "Tasks", "Snoozed", "Waiting", "Sent", "Archive", "Trash"]
             .into_iter()
             .map(|folder| (folder.to_string(), 0))
             .collect();
@@ -68,6 +89,9 @@ impl WorkspaceService {
             }
             if e.is_snoozed(now) && !hidden {
                 add("Snoozed");
+            }
+            if e.is_waiting() {
+                add("Waiting");
             }
         }
         counts.insert("Drafts".into(), store.drafts.len());
@@ -103,7 +127,7 @@ impl WorkspaceService {
         let store = self.context.read_shared()?;
         Ok(store.accounts.iter().filter(|a| a.search_index.in_progress()).map(|a| a.id).collect())
     }
-    pub fn save_settings(&self, mut update: SettingsUpdate) -> AppResult<()> {
+    pub fn save_settings(&self, mut update: SettingsUpdate) -> AppResult<Option<String>> {
         if !update.settings.time_zone.is_empty() && update.settings.time_zone.parse::<chrono_tz::Tz>().is_err() {
             return Err(AppError::validation("Choose a recognized IANA time zone"));
         }
@@ -146,13 +170,19 @@ impl WorkspaceService {
         if update.settings.user_name.trim().is_empty() {
             return Err(AppError::validation("Enter your name"));
         }
-        if let Some(key) = update.ai_key {
-            self.context.secrets.set(AI_KEY, &key)?;
-        }
-        if let Some(secret) = update.google_client_secret {
-            self.context.secrets.set(GOOGLE_SECRET, &secret)?;
-        }
-        self.context.update(|store| {
+        let _settings_write = SETTINGS_WRITE.lock().map_err(|_| AppError::storage("Settings could not be saved"))?;
+        let credentials = if update.ai_key.is_some() || update.google_client_secret.is_some() {
+            Some(SettingsCredentials::new(update.ai_key.take(), update.google_client_secret.take())?)
+        } else {
+            None
+        };
+        let saved = self.context.update(|store| {
+            if update.settings.settings_credential_receipt != store.settings.settings_credential_receipt {
+                return Err(AppError::new("settings_changed", "The provider settings changed. Retry with the updated configuration."));
+            }
+            if let Some(changes) = &credentials {
+                self.context.secrets.stage_settings_credentials(changes)?;
+            }
             // The link to the server is changed only by its own commands: a settings page
             // opened before a sign-in must not take it back.
             let mut settings = update.settings.clone();
@@ -164,10 +194,19 @@ impl WorkspaceService {
             settings.llm_consent = store.settings.llm_consent.clone();
             settings.mailbox_sync = store.settings.mailbox_sync;
             settings.mailbox_sync_consent = store.settings.mailbox_sync_consent.clone();
+            settings.mailbox_id_high_water = store.settings.mailbox_id_high_water;
+            settings.pending_mailbox_cleanup = store.settings.pending_mailbox_cleanup.clone();
+            settings.settings_credential_receipt = credentials.as_ref().map(|changes| changes.receipt.clone())
+                .or_else(|| store.settings.settings_credential_receipt.clone());
+            let receipt = settings.settings_credential_receipt.clone();
             store.settings = settings;
-            Ok(())
-        })?;
-        self.context.cleanup_mail_cache()
+            Ok(receipt)
+        });
+        if let Some(changes) = credentials {
+            self.context.settle_settings_credentials(&changes, saved.is_ok());
+        }
+        // Cache reconciliation has its own background maintenance loop and error reporting.
+        saved
     }
     pub fn events(&self) -> AppResult<Vec<Event>> {
         let mut events = self.context.read_shared()?.events.clone();
@@ -220,27 +259,89 @@ impl WorkspaceService {
             Ok(())
         })
     }
+    pub fn import_sender_aliases(&self, account_id: u32) -> AppResult<usize> {
+        let account = self.context.account(self.context.read_shared()?.as_ref(), account_id)?;
+        let mut imported = self.context.mail.list_sender_aliases(&account)?;
+        for alias in &mut imported {
+            validate_alias(alias)?;
+        }
+        // Merge against the latest preferences, including edits made while Gmail was responding.
+        self.context.update(|store| {
+            let current = store.accounts.iter_mut()
+                .find(|a| a.id == account_id && a.email.eq_ignore_ascii_case(&account.email))
+                .ok_or_else(|| AppError::missing("Account"))?;
+            let before = current.aliases.len();
+            for alias in imported {
+                if !current.email.eq_ignore_ascii_case(&alias.email) && current.alias(&alias.email).is_none() {
+                    current.aliases.push(alias);
+                }
+            }
+            Ok(current.aliases.len() - before)
+        })
+    }
+
+    pub fn save_sender_settings(&self, account_id: u32, expected: SenderSettings, mut settings: SenderSettings) -> AppResult<()> {
+        self.context.update(|store| {
+            let account = store.account(account_id).ok_or_else(|| AppError::missing("Account"))?;
+            if account.signature != expected.signature || account.signature_after_quote != expected.signature_after_quote
+                || account.aliases != expected.aliases
+            {
+                return Err(AppError::new("conflict", "Sender settings changed. Review the addresses and save again."));
+            }
+            let mut addresses = std::collections::HashSet::from([account.email.to_ascii_lowercase()]);
+            for alias in &mut settings.aliases {
+                validate_alias(alias)?;
+                if !addresses.insert(alias.email.to_ascii_lowercase()) {
+                    return Err(AppError::validation("This sender address is already listed"));
+                }
+            }
+            let primary = match settings.signature {
+                SignatureBinding::Id(id) => Some(id),
+                _ => None,
+            };
+            if primary.into_iter().chain(settings.aliases.iter().filter_map(|a| a.signature_id))
+                .any(|id| store.signature(id).is_none())
+            {
+                return Err(AppError::missing("Signature"));
+            }
+            if store.drafts.iter().filter(|d| d.account_id == account_id)
+                .filter_map(|d| d.from_alias.as_deref())
+                .any(|email| account.alias(email).is_some() && !addresses.contains(&email.to_ascii_lowercase()))
+            {
+                return Err(AppError::validation("Change the sender of drafts using this alias before removing it"));
+            }
+            let account = store.accounts.iter_mut().find(|a| a.id == account_id)
+                .ok_or_else(|| AppError::missing("Account"))?;
+            account.signature = settings.signature;
+            account.signature_after_quote = settings.signature_after_quote;
+            account.aliases = settings.aliases;
+            Ok(())
+        })
+    }
+
     pub fn save_signature(&self, mut signature: Signature) -> AppResult<Signature> {
+        signature.name = signature.name.trim().to_owned();
         if signature.name.trim().is_empty() {
             return Err(AppError::validation("Enter a signature name"));
         }
         self.context.update(|store| {
             signature.modified = self.context.clock.now();
             if signature.id == 0 {
-                signature.id = store.new_id();
+                signature.id = store.new_signature_id();
                 store.signatures.push(signature.clone());
             } else {
-                *store
-                    .signatures
-                    .iter_mut()
-                    .find(|s| s.id == signature.id)
-                    .ok_or_else(|| AppError::missing("Signature"))? = signature.clone();
+                let old = store.signature_mut(signature.id).ok_or_else(|| AppError::missing("Signature"))?;
+                signature.modified = signature.modified.max(old.modified + 1);
+                *old = signature.clone();
             }
             Ok(signature)
         })
     }
     pub fn delete_signature(&self, id: u64) -> AppResult<()> {
         self.context.update(|s| {
+            if s.signature(id).is_none() {
+                return Err(AppError::missing("Signature"));
+            }
             s.remove_signature(id);
             Ok(())
         })

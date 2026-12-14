@@ -1,19 +1,27 @@
-import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
+import { lazy, Suspense, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
+import Badge from '../ui/Badge';
 import Button from '../ui/Button';
-import Checkbox from '../ui/Checkbox';
-import Field from '../ui/Field';
+import { Disclosure, FieldGroup, FieldRow, FormField } from '../ui/Field';
 import Icon from '../ui/Icon';
-import Select from '../ui/Select';
+import { ItemList, ItemRow } from '../ui/ItemList';
+import Avatar from '../ui/Avatar';
+import { Cluster, Column, Heading, Page, Section, Text } from '../ui/Layout';
+import Note from '../ui/Note';
+import Select, { SearchableSelect } from '../ui/Select';
 import Switch from '../ui/Switch';
+import { accountHex } from '../lib/account-color';
 import { call, desktop, errorText } from '../lib/api';
-import { needsReconsent, providerItems as serverProviderItems, reconsentText, type LlmStatus } from '../lib/assistant-server';
+import { providerItems as serverProviderItems, reconsentText, type LlmStatus } from '../lib/assistant-server';
 import type { Appearance } from '../lib/appearance';
+import type { Look } from '../theme/look';
+import LookSettings from '../ui/LookSettings';
 import { cancelGoogle, connectGoogle } from '../lib/google-sign-in';
 import { languageChoice, setLanguageChoice, tr, type LanguageChoice } from '../lib/i18n';
 import { timeZoneChoices } from '../lib/regional';
+import { useViewSidebar } from '../lib/view-sidebar';
 import { useReactive } from '../lib/store';
 import { tick } from '../lib/tick';
-import type { Settings as WorkspaceSettings, Signature, Workspace } from '../lib/types';
+import type { Settings as WorkspaceSettings, Workspace } from '../lib/types';
 import AccountStorage from './AccountStorage';
 import MailboxSync from './MailboxSync';
 import GoogleSetupGuide from './GoogleSetupGuide';
@@ -25,8 +33,9 @@ import ContactsSettings from './contacts/ContactsSettings';
 import ComputeSettings from './ComputeSettings';
 import DesktopSettings from './DesktopSettings';
 import VaultSettings from './VaultSettings';
-import './Settings.css';
-import { Input, Textarea } from '../ui/Input';
+import { Input } from '../ui/Input';
+
+const SignatureSettings = lazy(() => import('./SignatureSettings'));
 
 export type SettingsHandle = {
   /** Opens a section by its key ('General', 'Accounts', 'Local storage', 'Search', 'Meetings'…); unknown keys are ignored. */
@@ -43,6 +52,12 @@ export type SettingsProps = {
   notify: (message: string, error?: boolean) => void;
   appearance: Appearance;
   appearanceChanged: (value: Appearance) => void;
+  singleKeyShortcuts?: boolean;
+  singleKeyShortcutsChanged?: (enabled: boolean) => void;
+  /** The scheme on the page now, and the person's look: every choice of the «Look» section applies at once. */
+  scheme: 'light' | 'dark';
+  look: Look;
+  lookChanged: (look: Look) => void;
   /** Whether the form holds unsaved edits: the component reports it through `onDirtyChange`. */
   dirty?: boolean;
   onDirtyChange?: (value: boolean) => void;
@@ -51,21 +66,27 @@ export type SettingsProps = {
 
 /** A plain deep copy, also of the reactive proxies (structuredClone cannot copy a Proxy). */
 const copy = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
-const emptySignature = (): Signature => ({ id: 0, name: '', body: '', html: false, modified: 0 });
 
 const SECTION_NAMES: Record<string, [string, string]> = {
   General: ['Generali', 'General'],
+  Look: ['Colori e densità', 'Colours and density'],
   Accounts: ['Account', 'Accounts'],
   'Local storage': ['Archivio locale', 'Local storage'],
   Assistant: ['Assistente', 'Assistant'],
-  Signatures: ['Firme', 'Signatures'],
+  Signatures: ['Firme e alias', 'Signatures and aliases'],
   Search: ['Ricerca', 'Search'],
   Compute: ['Calcolo', 'Compute'],
   Contacts: ['Rubrica', 'Contacts'],
   Meetings: ['Riunioni', 'Meetings'],
   'Agent access': ['Accesso agenti', 'Agent access'],
 };
-const SECTIONS = Object.keys(SECTION_NAMES);
+// The sections as the sidebar shows them while the settings are in sight: four groups, each row with its icon.
+const SECTION_GROUPS: { id: string; label: [string, string]; sections: [string, string][] }[] = [
+  { id: 'general', label: ['Generale', 'General'], sections: [['General', 'settings'], ['Look', 'sun']] },
+  { id: 'mail', label: ['Posta', 'Mail'], sections: [['Accounts', 'mail'], ['Signatures', 'edit'], ['Local storage', 'archive'], ['Search', 'search']] },
+  { id: 'ai', label: ['Intelligenza', 'Intelligence'], sections: [['Assistant', 'spark'], ['Compute', 'play'], ['Agent access', 'link']] },
+  { id: 'modules', label: ['Moduli', 'Modules'], sections: [['Contacts', 'contacts'], ['Meetings', 'mic']] },
+];
 const sectionName = (key: string) => tr(SECTION_NAMES[key][0], SECTION_NAMES[key][1]);
 // Select reads '' as "nothing chosen", so the automatic choice of the time zone and the regional format has a value of its own.
 const AUTO = 'auto';
@@ -88,6 +109,11 @@ export default function Settings({
   notify,
   appearance,
   appearanceChanged,
+  singleKeyShortcuts = true,
+  singleKeyShortcutsChanged,
+  scheme,
+  look,
+  lookChanged,
   onDirtyChange,
   ref,
 }: SettingsProps) {
@@ -109,10 +135,8 @@ export default function Settings({
     email: '',
     name: '',
     password: '',
-    signature: emptySignature(),
-    zoneSearch: '',
   }));
-  const { settings, signature } = form;
+  const { settings } = form;
   const googleCancelled = useRef(false);
   const disposed = useRef(false);
   const googleClientInput = useRef<HTMLInputElement>(null);
@@ -138,7 +162,11 @@ export default function Settings({
     const incoming = copy(props.current.workspace.settings);
     const target = form.settings as unknown as Record<string, unknown>;
     const before = baseline.current as unknown as Record<string, unknown>;
+    const credentials = ['ai_provider', 'ai_base_url', 'google_client_id', 'settings_credential_receipt'];
+    const credentialEdit = !!form.aiKey || !!form.googleSecret || credentials.some((key) => target[key] !== before[key]);
+    const unmergedRotation = incoming.settings_credential_receipt !== form.settings.settings_credential_receipt && credentialEdit;
     for (const [key, value] of Object.entries(incoming)) {
+      if (unmergedRotation && credentials.includes(key)) continue;
       if (JSON.stringify(target[key]) === JSON.stringify(before[key])) target[key] = value;
     }
     baseline.current = incoming;
@@ -161,14 +189,9 @@ export default function Settings({
       live = false;
     };
   }, []);
-  const shownZones = zones.filter(
-    (zone) =>
-      zone.value === settings.time_zone ||
-      zone.label.toLowerCase().includes(form.zoneSearch.toLowerCase()),
-  );
   const zoneItems = [
     { value: AUTO, label: tr('Automatico · fuso del sistema', 'Automatic · system time zone') },
-    ...shownZones.map((zone) => ({
+    ...zones.map((zone) => ({
       value: zone.value,
       label: `${zone.label} · ${zoneOffset(zone.value)}`,
     })),
@@ -267,13 +290,14 @@ export default function Settings({
   }
   async function configureGoogle() {
     form.googleGuide = false;
-    form.section = 'Accounts';
+    showSection('Accounts');
     form.developerSettings = true;
     await tick();
     googleClientInput.current?.focus();
   }
   function showSection(name: string) {
-    if (name in SECTION_NAMES) form.section = name;
+    if (!Object.hasOwn(SECTION_NAMES, name)) return;
+    form.section = name;
   }
   function discard() {
     form.settings = copy(props.current.workspace.settings);
@@ -283,14 +307,17 @@ export default function Settings({
   }
   async function save(): Promise<boolean> {
     const saved = await run(
-      () =>
-        call('save_settings', {
+      async () => {
+        const receipt = await call<string | null>('save_settings', {
           update: {
             settings: copy(form.settings),
             ai_key: form.aiKey || null,
             google_client_secret: form.googleSecret || null,
           },
-        }),
+        });
+        if (receipt) form.settings.settings_credential_receipt = receipt;
+        else delete form.settings.settings_credential_receipt;
+      },
       tr('Impostazioni salvate', 'Settings saved'),
     );
     if (saved) {
@@ -303,498 +330,420 @@ export default function Settings({
   useImperativeHandle(ref, () => ({ showSection, discard, save }));
 
   const section = form.section;
+  // The sections are the sidebar's rows while the settings are in sight (lib/view-sidebar.ts).
+  useViewSidebar(
+    SECTION_GROUPS.map((group) => ({
+      id: group.id,
+      label: tr(group.label[0], group.label[1]),
+      className: 'settings-nav',
+      entries: group.sections.map(([name, icon]) => ({
+        id: name,
+        label: sectionName(name),
+        icon,
+        active: section === name,
+        onSelect: () => showSection(name),
+      })),
+    })),
+  );
   const hasGmail = workspace.accounts.some((account) => account.kind === 'Gmail');
   return (
     <>
       <section className="settings-page">
-        <div className="page-heading">
-          <div>
-            <span className="page-kicker">{tr('Il tuo spazio di lavoro', 'Your workspace')}</span>
-            <h1>{tr('Impostazioni', 'Settings')}</h1>
-            <p>{tr('Rendi Qamille davvero tuo.', 'Make Qamille feel like yours.')}</p>
-          </div>
-          {section !== 'Local storage' && section !== 'Contacts' && (
-            <div className="settings-actions">
-              {unsaved && (
-                <>
-                  <span className="unsaved-note" role="status">
-                    {tr('Modifiche non salvate', 'Unsaved changes')}
-                  </span>
-                  <Button variant="secondary" disabled={form.busy} onClick={discard}>
-                    {tr('Annulla modifiche', 'Discard')}
+        {/* One screen: the title and «Save changes» stay in sight and the section's content scrolls under them in a
+            short window. The key opens each section at its top, not at the place the previous one was scrolled to. */}
+        <Page
+          key={section}
+          fit
+          header={
+            <Cluster justify="between" gap="md">
+              <Heading level={1} size="page">{tr('Impostazioni', 'Settings')}</Heading>
+              {section !== 'Local storage' && section !== 'Contacts' && section !== 'Look' && section !== 'Signatures' && (
+                <div className="settings-actions">
+                  {unsaved && (
+                    <>
+                      <span className="unsaved-note" role="status">
+                        {tr('Modifiche non salvate', 'Unsaved changes')}
+                      </span>
+                      <Button variant="secondary" disabled={form.busy} onClick={discard}>
+                        {tr('Annulla modifiche', 'Discard')}
+                      </Button>
+                    </>
+                  )}
+                  <Button
+                    variant="primary"
+                    disabled={form.busy || !unsaved}
+                    onClick={() => void save()}
+                  >
+                    {form.busy ? tr('Attendi…', 'Working…') : tr('Salva modifiche', 'Save changes')}
                   </Button>
-                </>
+                </div>
               )}
-              <Button
-                variant="primary"
-                disabled={form.busy || !unsaved}
-                onClick={() => void save()}
-              >
-                {form.busy ? tr('Attendi…', 'Working…') : tr('Salva modifiche', 'Save changes')}
-              </Button>
-            </div>
-          )}
-        </div>
-        <div className="settings-layout">
-          <nav
-            className="settings-nav"
-            aria-label={tr('Sezioni delle impostazioni', 'Settings sections')}
-          >
-            {SECTIONS.map((label) => (
-              <button
-                key={label}
-                className={section === label ? 'active' : undefined}
-                aria-current={section === label ? 'page' : undefined}
-                onClick={() => (form.section = label)}
-              >
-                {sectionName(label)}
-              </button>
-            ))}
-          </nav>
+            </Cluster>
+          }
+        >
           <div className="settings-content">
             {section === 'General' ? (
               <>
-                <h2>{tr('Uno spazio tutto tuo', 'A workspace of your own')}</h2>
+                <Heading level={2}>{sectionName('General')}</Heading>
+                <Column gap="xl">
+                  <FieldGroup label={tr('Identità e lingua', 'Identity and language')} variant="quiet">
+                    <FieldRow
+                      label={tr('Il tuo nome', 'Your name')}
+                      help={tr('Compare nei messaggi in uscita.', 'Appears on outgoing messages.')}
+                      layout="stack"
+                    >
+                      <Input
+                        value={settings.user_name}
+                        onChange={(e) => (form.settings.user_name = e.currentTarget.value)}
+                      />
+                    </FieldRow>
+                    <FieldRow
+                      label={tr('Fuso orario', 'Time zone')}
+                      help={tr('Date, ricerca e calendario usano questo fuso. La località viene cercata sul computer.', 'Dates, search and calendar use this time zone. City lookup stays on this computer.')}
+                      layout="stack"
+                    >
+                      <SearchableSelect
+                        value={settings.time_zone || AUTO}
+                        options={zoneItems}
+                        searchLabel={tr('Cerca una città o un fuso', 'Search for a city or time zone')}
+                        onValueChange={(value) => (form.settings.time_zone = value === AUTO ? '' : value)}
+                      />
+                    </FieldRow>
+                    <FieldRow
+                      label={tr('Lingua', 'Language')}
+                      help={tr('Si applica subito su questo computer.', 'Applies right away on this computer.')}
+                    >
+                      <Select
+                        value={languageChoice()}
+                        items={languageItems}
+                        onChange={(value) => setLanguageChoice(value as LanguageChoice)}
+                      />
+                    </FieldRow>
+                    <FieldRow label={tr('Formato regionale', 'Regional format')}>
+                      <Select
+                        value={settings.locale || AUTO}
+                        items={localeItems}
+                        onChange={(value) => (form.settings.locale = value === AUTO ? '' : value)}
+                      />
+                    </FieldRow>
+                  </FieldGroup>
+                  <FieldGroup label={tr('Posta e interfaccia', 'Mail and interface')} variant="quiet">
+                    <FieldRow
+                      label={tr('Tempo per annullare', 'Undo time')}
+                      help={tr(
+                        "Tempo per annullare le azioni sulla posta, compresi il completamento e l'invio. I messaggi partono al termine del conto alla rovescia. Tieni aperto Qamille per completare le azioni in sospeso.",
+                        'Time to undo email actions, including Done and Send. Messages are sent after this countdown. Keep Qamille open to finish pending actions.',
+                      )}
+                    >
+                      <Select
+                        value={String(settings.undo_seconds)}
+                        items={undoItems}
+                        onChange={(value) => (form.settings.undo_seconds = Number(value))}
+                      />
+                    </FieldRow>
+                    <FieldRow
+                      label={tr('Aspetto', 'Appearance')}
+                      help={tr(
+                        'Automatico segue il tema di sistema e aggiorna subito anche il contenuto delle email HTML.',
+                        'Automatic follows the system theme and immediately updates HTML email content too.',
+                      )}
+                    >
+                      <Select value={appearance} items={appearanceItems} onChange={(value) => appearanceChanged(value as Appearance)} />
+                    </FieldRow>
+                    {/* Kept with «Save changes», as the rest of the group: FieldRows (a SettingRow applies at once). */}
+                    <FieldRow
+                      label={tr('Organizza la posta in arrivo', 'Organize incoming mail')}
+                      help={tr('Smista i messaggi nelle categorie della Smart Inbox.', 'Sort messages into Smart Inbox categories.')}
+                    >
+                      <Switch checked={settings.auto_classify} onChange={(on) => (form.settings.auto_classify = on)} />
+                    </FieldRow>
+                    <FieldRow
+                      label={tr('Suggerisci etichette', 'Suggest labels')}
+                      help={tr('Etichetta i messaggi in base al contenuto.', 'Label messages based on their content.')}
+                    >
+                      <Switch checked={settings.auto_tag} onChange={(on) => (form.settings.auto_tag = on)} />
+                    </FieldRow>
+                    {singleKeyShortcutsChanged && <FieldRow
+                      label={tr('Scorciatoie a un tasto', 'Single-key shortcuts')}
+                      help={tr('Attiva N, R ed E per scrivere, rispondere e archiviare. Si applica subito.', 'Enable N, R and E to compose, reply and archive. Applies immediately.')}
+                    >
+                      <Switch checked={singleKeyShortcuts} onChange={singleKeyShortcutsChanged} />
+                    </FieldRow>}
+                  </FieldGroup>
+                  {desktop && <DesktopSettings />}
+                </Column>
+              </>
+            ) : section === 'Look' ? (
+              <>
+                <h2>{tr('Il colore e la densità di Qamille', 'Qamille’s colour and density')}</h2>
                 <p className="muted">
                   {tr(
-                    'Il tuo nome compare nei messaggi in uscita.',
-                    'Your name appears on outgoing messages.',
+                    'Ogni scelta si applica subito, su questo computer. Chiaro, scuro o automatico si sceglie in Generali, alla voce Aspetto.',
+                    'Every choice applies right away, on this computer. Light, dark or automatic is chosen in General, under Appearance.',
                   )}
                 </p>
-                <Field>
-                  {tr('Il tuo nome', 'Your name')}
-                  <Input
-                    value={settings.user_name}
-                    onChange={(e) => (form.settings.user_name = e.currentTarget.value)}
-                  />
-                </Field>
-                <Field>
-                  {tr('Cerca una località per il fuso orario', 'Find a city for the time zone')}
-                  <Input
-                    value={form.zoneSearch}
-                    onChange={(e) => (form.zoneSearch = e.currentTarget.value)}
-                    placeholder={tr('Roma, Londra, Havana…', 'Rome, London, Havana…')}
-                    type="search"
-                  />
-                </Field>
-                <Select
-                  className="settings-select"
-                  label={tr('Fuso orario', 'Time zone')}
-                  value={settings.time_zone || AUTO}
-                  items={zoneItems}
-                  onChange={(value) => (form.settings.time_zone = value === AUTO ? '' : value)}
-                />
-                <p className="field-help">
-                  {tr(
-                    'Date, ricerca e calendario usano questo fuso. La località viene cercata sul computer.',
-                    'Dates, search and calendar use this time zone. City lookup stays on this computer.',
-                  )}
-                </p>
-                <Select
-                  className="settings-select"
-                  label={tr('Lingua', 'Language')}
-                  value={languageChoice()}
-                  items={languageItems}
-                  onChange={(value) => setLanguageChoice(value as LanguageChoice)}
-                />
-                <p className="field-help">
-                  {tr(
-                    'Si applica subito su questo computer.',
-                    'Applies right away on this computer.',
-                  )}
-                </p>
-                <Select
-                  className="settings-select"
-                  label={tr('Formato regionale', 'Regional format')}
-                  value={settings.locale || AUTO}
-                  items={localeItems}
-                  onChange={(value) => (form.settings.locale = value === AUTO ? '' : value)}
-                />
-                <Select
-                  className="settings-select"
-                  label={tr('Tempo per annullare', 'Undo time')}
-                  value={String(settings.undo_seconds)}
-                  items={undoItems}
-                  onChange={(value) => (form.settings.undo_seconds = Number(value))}
-                />
-                <p className="field-help">
-                  {tr(
-                    "Tempo per annullare le azioni sulla posta, compresi il completamento e l'invio. I messaggi partono al termine del conto alla rovescia. Tieni aperto Qamille per completare le azioni in sospeso.",
-                    'Time to undo email actions, including Done and Send. Messages are sent after this countdown. Keep Qamille open to finish pending actions.',
-                  )}
-                </p>
-                <Select
-                  className="settings-select"
-                  label={tr('Aspetto', 'Appearance')}
-                  value={appearance}
-                  items={appearanceItems}
-                  onChange={(value) => appearanceChanged(value as Appearance)}
-                />
-                <p className="field-help">
-                  {tr(
-                    'Automatico segue il tema di sistema e aggiorna subito anche il contenuto delle email HTML.',
-                    'Automatic follows the system theme and immediately updates HTML email content too.',
-                  )}
-                </p>
-                <div className="setting-row">
-                  <Switch
-                    checked={settings.auto_classify}
-                    onChange={(on) => (form.settings.auto_classify = on)}
-                  >
-                    <strong>{tr('Organizza la posta in arrivo', 'Organize incoming mail')}</strong>
-                  </Switch>
-                  <p>
-                    {tr(
-                      'Smista i messaggi nelle categorie della Smart Inbox.',
-                      'Sort messages into Smart Inbox categories.',
-                    )}
-                  </p>
-                </div>
-                <div className="setting-row">
-                  <Switch
-                    checked={settings.auto_tag}
-                    onChange={(on) => (form.settings.auto_tag = on)}
-                  >
-                    <strong>{tr('Suggerisci etichette', 'Suggest labels')}</strong>
-                  </Switch>
-                  <p>
-                    {tr(
-                      'Etichetta i messaggi in base al contenuto.',
-                      'Label messages based on their content.',
-                    )}
-                  </p>
-                </div>
-                {desktop && <DesktopSettings />}
+                <LookSettings look={look} scheme={scheme} onChange={lookChanged} />
               </>
             ) : section === 'Accounts' ? (
               <>
-                <h2>{tr('I tuoi account email', 'Your email accounts')}</h2>
-                <p className="muted">
-                  {tr(
-                    'Sono supportati gli account Gmail e Google Workspace.',
-                    'Gmail and Google Workspace accounts are supported.',
+                <Heading level={2}>{tr('I tuoi account email', 'Your email accounts')}</Heading>
+                <Column gap="xl">
+                  <Text as="p" variant="muted">
+                    {tr('Sono supportati gli account Gmail e Google Workspace.', 'Gmail and Google Workspace accounts are supported.')}
+                  </Text>
+                  {workspace.accounts.length > 0 && (
+                    <ItemList aria-label={tr('Account collegati', 'Connected accounts')}>
+                      {workspace.accounts.map((account) => (
+                        <ItemRow
+                          key={account.id}
+                          plain
+                          title={account.name}
+                          description={account.email}
+                          leading={<Avatar name={account.name || account.email} color={accountHex(account.color)} size="sm" decorative />}
+                          end={
+                            <Badge variant="secondary">
+                              {account.kind === 'Sample' ? tr('Esempio', 'Sample') : tr('Collegato', 'Connected')}
+                            </Badge>
+                          }
+                        />
+                      ))}
+                    </ItemList>
                   )}
-                </p>
-                {workspace.accounts.map((account) => (
-                  <div key={account.id} className="connected-account">
-                    <span
-                      className="account-color"
-                      style={{ background: `rgb(${account.color.join(',')})` }}
-                    />
-                    <div>
-                      <strong>{account.name}</strong>
-                      <p>{account.email}</p>
-                    </div>
-                    <span className="tag">
-                      {account.kind === 'Sample'
-                        ? tr('Esempio', 'Sample')
-                        : tr('Collegato', 'Connected')}
-                    </span>
-                  </div>
-                ))}
-                <MailboxSync accounts={workspace.accounts} changed={changed} notify={notify} />
-                {/* With a Gmail mailbox already here, Google is for adding another one, not for signing in again. */}
-                <h3>{hasGmail ? tr('Aggiungi un account Google', 'Add a Google account') : tr('Accedi con Google', 'Sign in with Google')}</h3>
-                <p className="muted">
-                  {hasGmail
-                    ? tr(
-                        'Collega un altro indirizzo Gmail o Google Workspace: la pagina di Google si apre nel browser.',
-                        'Connect another Gmail or Google Workspace address: Google’s page opens in your browser.',
-                      )
-                    : tr(
-                        'Scegli il tuo account o inserisci email e password nella pagina di Google che si apre nel browser.',
-                        'Choose your account or enter your email and password on Google’s page in your browser.',
+                  <MailboxSync accounts={workspace.accounts} changed={changed} notify={notify} />
+                  {/* With a Gmail mailbox already here, Google is for adding another one, not for signing in again. */}
+                  <Section
+                    level={3}
+                    icon={<Icon name="account" size={16} />}
+                    title={hasGmail ? tr('Aggiungi un account Google', 'Add a Google account') : tr('Accedi con Google', 'Sign in with Google')}
+                  >
+                    <Text as="p" variant="muted">
+                      {hasGmail
+                        ? tr(
+                            'Collega un altro indirizzo Gmail o Google Workspace: la pagina di Google si apre nel browser.',
+                            'Connect another Gmail or Google Workspace address: Google’s page opens in your browser.',
+                          )
+                        : tr(
+                            'Scegli il tuo account o inserisci email e password nella pagina di Google che si apre nel browser.',
+                            'Choose your account or enter your email and password on Google’s page in your browser.',
+                          )}
+                    </Text>
+                    <Cluster>
+                      {/* Google's own look for its sign-in button: neutral, with its «G». */}
+                      <Button variant="secondary" disabled={form.busy} onClick={() => void signInWithGoogle()}>
+                        <img src="/brand/google.svg" alt="" width={18} height={18} />
+                        {form.googlePending
+                          ? tr('Mostra avanzamento accesso', 'Show sign-in progress')
+                          : hasGmail
+                            ? tr('Aggiungi un account Google', 'Add a Google account')
+                            : tr('Accedi con Google', 'Sign in with Google')}
+                      </Button>
+                    </Cluster>
+                    {!hasGmail && !professional && (
+                      <Cluster gap="xs">
+                        <Text variant="muted">{tr('Prima configurazione di Qamille?', 'Setting up Qamille for the first time?')}</Text>
+                        <Button variant="text" onClick={showGoogleGuide}>
+                          {tr("Come attivare l'accesso Google", 'How to set up Google sign-in')}
+                        </Button>
+                      </Cluster>
+                    )}
+                    {/* An open form and the next row: twice the form's own gap between them, so the row is not read as part of it. */}
+                    <Column gap="xl">
+                      {!professional && (
+                        <Disclosure
+                          label={tr('Opzioni sviluppatore', 'Developer settings')}
+                          open={form.developerSettings}
+                          onOpenChange={(open) => (form.developerSettings = open)}
+                        >
+                          <Column gap="md">
+                            <Text as="p" variant="muted">
+                              {tr(
+                                'Per usare un tuo progetto Google, inserisci ID e secret seguendo la guida. Puoi lasciarli vuoti solo se questa versione include già una configurazione Google.',
+                                'To use your own Google project, enter its ID and secret following the guide. Leave them blank only if this version already includes a Google configuration.',
+                              )}
+                            </Text>
+                            <FormField label={tr('ID client desktop di Google', 'Google desktop client ID')}>
+                              <Input
+                                ref={googleClientInput}
+                                value={settings.google_client_id}
+                                onChange={(e) => (form.settings.google_client_id = e.currentTarget.value)}
+                                placeholder={tr('Il tuo ID client OAuth', 'Your OAuth client ID')}
+                                disabled={form.googlePending}
+                              />
+                            </FormField>
+                            {/* What is saved is said under the field, where it stays while one types (not a placeholder). */}
+                            <FormField
+                              label={tr('Client secret di Google', 'Google client secret')}
+                              help={
+                                workspace.has_google_secret
+                                  ? tr('Salvato in modo sicuro: lascia vuoto per mantenerlo.', 'Saved securely: leave it blank to keep it.')
+                                  : undefined
+                              }
+                            >
+                              <Input
+                                type="password"
+                                value={form.googleSecret}
+                                onChange={(e) => (form.googleSecret = e.currentTarget.value)}
+                                autoComplete="off"
+                                disabled={form.googlePending}
+                              />
+                            </FormField>
+                            <Cluster>
+                              <Button variant="secondary" disabled={form.busy || form.googlePending} onClick={() => void save()}>
+                                {tr('Salva configurazione Google', 'Save Google configuration')}
+                              </Button>
+                            </Cluster>
+                            <Text as="p" variant="muted">
+                              {tr('Dopo il salvataggio, premi Accedi con Google.', 'After saving, select Sign in with Google.')}
+                            </Text>
+                          </Column>
+                        </Disclosure>
                       )}
-                </p>
-                {/* Google's own look for its sign-in button: neutral, with its «G». */}
-                <Button
-                  variant="secondary"
-                  disabled={form.busy}
-                  onClick={() => void signInWithGoogle()}
-                >
-                  <img src="/brand/google.svg" alt="" width={18} height={18} />
-                  {form.googlePending
-                    ? tr('Mostra avanzamento accesso', 'Show sign-in progress')
-                    : hasGmail
-                      ? tr('Aggiungi un account Google', 'Add a Google account')
-                      : tr('Accedi con Google', 'Sign in with Google')}
-                </Button>
-                <div className="google-setup-help" hidden={hasGmail || professional}>
-                  <p>
-                    {tr(
-                      'Prima configurazione di Qamille?',
-                      'Setting up Qamille for the first time?',
-                    )}
-                  </p>
-                  <Button variant="text" onClick={showGoogleGuide}>
-                    {tr("Come attivare l'accesso Google", 'How to set up Google sign-in')}
-                  </Button>
-                </div>
-                <details
-                  className="settings-details"
-                  hidden={professional}
-                  open={form.developerSettings}
-                  onToggle={(e) => (form.developerSettings = e.currentTarget.open)}
-                >
-                  <summary>{tr('Opzioni sviluppatore', 'Developer settings')}</summary>
-                  <p className="field-help">
-                    {tr(
-                      'Per usare un tuo progetto Google, inserisci ID e secret seguendo la guida. Puoi lasciarli vuoti solo se questa versione include già una configurazione Google.',
-                      'To use your own Google project, enter its ID and secret following the guide. Leave them blank only if this version already includes a Google configuration.',
-                    )}
-                  </p>
-                  <Field>
-                    {tr('ID client desktop di Google', 'Google desktop client ID')}
-                    <Input
-                      ref={googleClientInput}
-                      value={settings.google_client_id}
-                      onChange={(e) => (form.settings.google_client_id = e.currentTarget.value)}
-                      placeholder={tr('Il tuo ID client OAuth', 'Your OAuth client ID')}
-                      disabled={form.googlePending}
-                    />
-                  </Field>
-                  <Field>
-                    {tr('Client secret di Google', 'Google client secret')}
-                    <Input
-                      type="password"
-                      value={form.googleSecret}
-                      onChange={(e) => (form.googleSecret = e.currentTarget.value)}
-                      placeholder={
-                        workspace.has_google_secret
-                          ? tr(
-                              'Salvato in modo sicuro: lascia vuoto per mantenerlo',
-                              'Saved securely — leave blank to keep',
-                            )
-                          : 'Client secret'
-                      }
-                      autoComplete="off"
-                      disabled={form.googlePending}
-                    />
-                  </Field>
-                  <Button
-                    variant="secondary"
-                    disabled={form.busy || form.googlePending}
-                    onClick={() => void save()}
-                  >
-                    {tr('Salva configurazione Google', 'Save Google configuration')}
-                  </Button>
-                  <p className="google-config-help">
-                    {tr(
-                      'Dopo il salvataggio, premi Accedi con Google.',
-                      'After saving, select Sign in with Google.',
-                    )}
-                  </p>
-                </details>
-                <details className="settings-details">
-                  <summary>
-                    {tr('Usa una password per le app di Google', 'Use a Google app password')}
-                  </summary>
-                  <Field>
-                    {tr("Nome dell'account", 'Account name')}
-                    <Input
-                      value={form.name}
-                      onChange={(e) => (form.name = e.currentTarget.value)}
-                    />
-                  </Field>
-                  <Field>
-                    Email
-                    <Input
-                      type="email"
-                      value={form.email}
-                      onChange={(e) => (form.email = e.currentTarget.value)}
-                    />
-                  </Field>
-                  <Field>
-                    {tr('Password per le app', 'App password')}
-                    <Input
-                      type="password"
-                      value={form.password}
-                      onChange={(e) => (form.password = e.currentTarget.value)}
-                      autoComplete="off"
-                    />
-                  </Field>
-                  <Button
-                    variant="secondary"
-                    disabled={form.busy || form.googlePending || !form.email || !form.password}
-                    onClick={() =>
-                      void run(
-                        async () => {
-                          await call('connect_password', {
-                            name: form.name,
-                            email: form.email,
-                            password: form.password,
-                          });
-                          form.password = '';
-                        },
-                        tr('Account collegato', 'Account connected'),
-                      )
-                    }
-                  >
-                    {tr('Collega account', 'Connect account')}
-                  </Button>
-                </details>
-                <VaultSettings notify={notify} changed={changed} />
+                      <Disclosure label={tr('Usa una password per le app di Google', 'Use a Google app password')}>
+                        <Column gap="md">
+                          <FormField label={tr("Nome dell'account", 'Account name')}>
+                            <Input value={form.name} onChange={(e) => (form.name = e.currentTarget.value)} />
+                          </FormField>
+                          {/* «Connect account» waits for these two: they say so. */}
+                          <FormField label="Email" required>
+                            <Input type="email" value={form.email} onChange={(e) => (form.email = e.currentTarget.value)} />
+                          </FormField>
+                          <FormField label={tr('Password per le app', 'App password')} required>
+                            <Input
+                              type="password"
+                              value={form.password}
+                              onChange={(e) => (form.password = e.currentTarget.value)}
+                              autoComplete="off"
+                            />
+                          </FormField>
+                          <Cluster>
+                            <Button
+                              variant="secondary"
+                              disabled={form.busy || form.googlePending || !form.email || !form.password}
+                              onClick={() =>
+                                void run(
+                                  async () => {
+                                    await call('connect_password', {
+                                      name: form.name,
+                                      email: form.email,
+                                      password: form.password,
+                                    });
+                                    form.password = '';
+                                  },
+                                  tr('Account collegato', 'Account connected'),
+                                )
+                              }
+                            >
+                              {tr('Collega account', 'Connect account')}
+                            </Button>
+                          </Cluster>
+                        </Column>
+                      </Disclosure>
+                    </Column>
+                  </Section>
+                  <VaultSettings notify={notify} changed={changed} />
+                </Column>
               </>
             ) : section === 'Local storage' ? (
               <AccountStorage accounts={workspace.accounts} changed={changed} notify={notify} />
             ) : section === 'Assistant' ? (
               <>
-                <h2>{tr('Scrittura e risposte', 'Writing and answers')}</h2>
-                <p className="muted">
-                  {tr(
-                    'Scegli dove elaborare riassunti e suggerimenti di scrittura.',
-                    'Choose where summaries and writing suggestions are processed.',
+                <Heading level={2}>{tr('Scrittura e risposte', 'Writing and answers')}</Heading>
+                <Column gap="xl">
+                  <Text as="p" variant="muted">
+                    {tr(
+                      'Scegli dove elaborare riassunti e suggerimenti di scrittura.',
+                      'Choose where summaries and writing suggestions are processed.',
+                    )}
+                  </Text>
+                  {/* Above the provider list (lib/assistant-server.ts): the server changed its provider. */}
+                  {reconsent && llmStatus?.kind === 'consent_needed' && (
+                    <Note
+                      tone="warning"
+                      title={tr(reconsent.it, reconsent.en)}
+                      actions={
+                        <Button
+                          variant="secondary"
+                          onClick={() =>
+                            void run(async () => {
+                              const { url, label, external, consent_id } = llmStatus;
+                              const saved = await call<boolean>('server_record_llm_consent', {
+                                shown: { url, label, external, consent_id },
+                              });
+                              setLlmStatus(await call<LlmStatus>('server_llm_status'));
+                              if (!saved) throw new Error(tr('Il provider è cambiato. Controlla il nuovo provider.', 'The provider changed. Review the new provider.'));
+                            }, tr('Provider confermato.', 'Provider confirmed.'))
+                          }
+                        >
+                          {tr('Conferma', 'Confirm')}
+                        </Button>
+                      }
+                    />
                   )}
-                </p>
-                <Select
-                  className="settings-select"
-                  label="Provider"
-                  value={settings.ai_provider}
-                  onChange={(value) =>
-                    (form.settings.ai_provider = value as WorkspaceSettings['ai_provider'])
-                  }
-                  items={providerItems}
-                />
-                {reconsent && needsReconsent(llmStatus) && (
-                  <div className="field-help" role="alert">
-                    <p>{tr(reconsent.it, reconsent.en)}</p>
-                    <Button
-                      variant="secondary"
-                      onClick={() =>
-                        void run(async () => {
-                          const status = await call<{ url: string | null }>('server_status');
-                          await call('server_record_llm_consent', { url: status.url });
-                          setLlmStatus(await call<LlmStatus>('server_llm_status'));
-                        }, tr('Provider confermato.', 'Provider confirmed.'))
+                  <FieldGroup variant="quiet" aria-label={tr('Provider e modello', 'Provider and model')}>
+                    <FieldRow
+                      label="Provider"
+                      help={
+                        settings.ai_provider === 'QamilleServer'
+                          ? tr(
+                              'Usa il server collegato: non servono chiavi. Il testo da elaborare va a quel server.',
+                              'Uses the connected server: no keys needed. The text to process goes to that server.',
+                            )
+                          : settings.ai_provider !== 'Offline'
+                            ? tr(
+                                'Un provider online riceve il testo che gli chiedi di elaborare.',
+                                'An online provider receives the text you ask it to process.',
+                              )
+                            : undefined
                       }
                     >
-                      {tr('Conferma', 'Confirm')}
-                    </Button>
-                  </div>
-                )}
-                {settings.ai_provider === 'QamilleServer' && (
-                  <p className="field-help">
-                    {tr(
-                      'Usa il server collegato: non servono chiavi. Il testo da elaborare va a quel server.',
-                      'Uses the connected server: no keys needed. The text to process goes to that server.',
+                      <Select
+                        value={settings.ai_provider}
+                        onChange={(value) => (form.settings.ai_provider = value as WorkspaceSettings['ai_provider'])}
+                        items={providerItems}
+                      />
+                    </FieldRow>
+                    {settings.ai_provider !== 'Offline' && settings.ai_provider !== 'QamilleServer' && (
+                      <>
+                        <FieldRow label={tr('Modello', 'Model')} layout="stack">
+                          <Input
+                            value={settings.ai_model}
+                            onChange={(e) => (form.settings.ai_model = e.currentTarget.value)}
+                            placeholder={tr('Nome del modello', 'Model name')}
+                          />
+                        </FieldRow>
+                        <FieldRow label="Endpoint" layout="stack">
+                          <Input
+                            value={settings.ai_base_url}
+                            onChange={(e) => (form.settings.ai_base_url = e.currentTarget.value)}
+                            placeholder="https://…"
+                          />
+                        </FieldRow>
+                        {/* What is saved is said under the field, where it stays while one types (not a placeholder). */}
+                        <FieldRow
+                          label={tr('Chiave API', 'API key')}
+                          layout="stack"
+                          help={
+                            workspace.has_ai_key
+                              ? tr('Salvata in modo sicuro: lascia vuoto per mantenerla.', 'Saved securely: leave it blank to keep it.')
+                              : undefined
+                          }
+                        >
+                          <Input
+                            type="password"
+                            value={form.aiKey}
+                            onChange={(e) => (form.aiKey = e.currentTarget.value)}
+                            autoComplete="off"
+                          />
+                        </FieldRow>
+                      </>
                     )}
-                  </p>
-                )}
-                {settings.ai_provider !== 'Offline' && settings.ai_provider !== 'QamilleServer' && (
-                  <>
-                    <Field>
-                      {tr('Modello', 'Model')}
-                      <Input
-                        value={settings.ai_model}
-                        onChange={(e) => (form.settings.ai_model = e.currentTarget.value)}
-                        placeholder={tr('Nome del modello', 'Model name')}
-                      />
-                    </Field>
-                    <Field>
-                      Endpoint
-                      <Input
-                        value={settings.ai_base_url}
-                        onChange={(e) => (form.settings.ai_base_url = e.currentTarget.value)}
-                        placeholder="https://…"
-                      />
-                    </Field>
-                    <Field>
-                      {tr('Chiave API', 'API key')}
-                      <Input
-                        type="password"
-                        value={form.aiKey}
-                        onChange={(e) => (form.aiKey = e.currentTarget.value)}
-                        placeholder={
-                          workspace.has_ai_key
-                            ? tr(
-                                'Salvata in modo sicuro: lascia vuoto per mantenerla',
-                                'Saved securely — leave blank to keep',
-                              )
-                            : tr('Chiave API', 'API key')
-                        }
-                        autoComplete="off"
-                      />
-                    </Field>
-                    <p className="field-help">
-                      {tr(
-                        'Un provider online riceve il testo che gli chiedi di elaborare.',
-                        'An online provider receives the text you ask it to process.',
-                      )}
-                    </p>
-                  </>
-                )}
+                  </FieldGroup>
+                </Column>
               </>
             ) : section === 'Signatures' ? (
-              <>
-                <h2>{tr('Firma a modo tuo', 'Sign off your way')}</h2>
-                <p className="muted">
-                  {tr(
-                    'Scegli una firma quando scrivi un messaggio.',
-                    'Choose a signature when composing a message.',
-                  )}
-                </p>
-                <div className="signature-list">
-                  {workspace.signatures.map((s) => (
-                    <button
-                      key={s.id}
-                      className={signature.id === s.id ? 'chosen' : undefined}
-                      aria-pressed={signature.id === s.id}
-                      onClick={() => (form.signature = copy(s))}
-                    >
-                      {s.name}
-                      <Icon name="chevron" size={16} />
-                    </button>
-                  ))}
-                  {/* A new signature being written is the chosen one, as a saved one is when open. */}
-                  <button
-                    className={workspace.signatures.some((x) => x.id === signature.id) ? undefined : 'chosen'}
-                    aria-pressed={!workspace.signatures.some((x) => x.id === signature.id)}
-                    onClick={() => (form.signature = emptySignature())}
-                  >
-                    <Icon name="plus" size={16} />
-                    {tr('Nuova firma', 'New signature')}
-                  </button>
-                </div>
-                <Field>
-                  {tr('Nome', 'Name')}
-                  <Input
-                    value={signature.name}
-                    onChange={(e) => (form.signature.name = e.currentTarget.value)}
-                  />
-                </Field>
-                <Field>
-                  {tr('Testo della firma', 'Signature text')}
-                  <Textarea
-                    rows={7}
-                    value={signature.body}
-                    onChange={(e) => (form.signature.body = e.currentTarget.value)}
-                  />
-                </Field>
-                <div className="settings-check">
-                  <Checkbox
-                    checked={signature.html}
-                    onChange={(checked) => (form.signature.html = checked)}
-                  >
-                    {tr('Questa firma contiene HTML', 'This signature contains HTML')}
-                  </Checkbox>
-                </div>
-                <Button
-                  variant="secondary"
-                  disabled={form.busy || !signature.name.trim()}
-                  onClick={() =>
-                    void run(
-                      async () => {
-                        form.signature = await call<Signature>('save_signature', {
-                          signature: copy(form.signature),
-                        });
-                      },
-                      tr('Firma salvata', 'Signature saved'),
-                    )
-                  }
-                >
-                  {tr('Salva firma', 'Save signature')}
-                </Button>
-              </>
+              <Suspense fallback={<Text variant="muted">{tr('Apertura delle firme…', 'Opening signatures…')}</Text>}>
+                <SignatureSettings workspace={workspace} changed={changed} notify={notify} />
+              </Suspense>
             ) : section === 'Compute' ? (
               <ComputeSettings />
             ) : section === 'Search' ? (
@@ -811,32 +760,40 @@ export default function Settings({
               />
             ) : (
               <>
-                <h2>{tr('Accesso agenti', 'Agent access')}</h2>
-                <p className="muted">
-                  {tr(
-                    'Decidi cosa possono fare gli assistenti esterni tramite la connessione MCP.',
-                    'Control what external assistants can do through the MCP connection.',
-                  )}
-                </p>
-                <Select
-                  className="settings-select"
-                  label={tr('Livello di accesso', 'Access level')}
-                  value={settings.mcp_access}
-                  onChange={(value) =>
-                    (form.settings.mcp_access = value as WorkspaceSettings['mcp_access'])
-                  }
-                  items={accessItems}
-                />
-                <p className="field-help">
-                  {tr("Avvia l'eseguibile desktop con", 'Start the desktop executable with')}{' '}
-                  <code>--mcp</code>{' '}
-                  {tr('per collegare un assistente.', 'to connect an assistant.')}
-                </p>
-                <McpSettings workspace={workspace} notify={notify} />
+                <Heading level={2}>{sectionName('Agent access')}</Heading>
+                <Column gap="xl">
+                  <Text as="p" variant="muted">
+                    {tr(
+                      'Decidi cosa possono fare gli assistenti esterni tramite la connessione MCP.',
+                      'Control what external assistants can do through the MCP connection.',
+                    )}
+                  </Text>
+                  <FieldGroup variant="quiet" aria-label={tr('Connessione MCP', 'MCP connection')}>
+                    <FieldRow
+                      label={tr('Livello di accesso', 'Access level')}
+                      help={
+                        <>
+                          {tr("Avvia l'eseguibile desktop con", 'Start the desktop executable with')}{' '}
+                          <Text mono>--mcp</Text>{' '}
+                          {tr('per collegare un assistente.', 'to connect an assistant.')}
+                        </>
+                      }
+                    >
+                      <Select
+                        value={settings.mcp_access}
+                        onChange={(value) =>
+                          (form.settings.mcp_access = value as WorkspaceSettings['mcp_access'])
+                        }
+                        items={accessItems}
+                      />
+                    </FieldRow>
+                  </FieldGroup>
+                  <McpSettings workspace={workspace} notify={notify} />
+                </Column>
               </>
             )}
           </div>
-        </div>
+        </Page>
       </section>
 
       {form.googleDialog && (

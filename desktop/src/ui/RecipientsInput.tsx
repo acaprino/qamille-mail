@@ -17,6 +17,7 @@ import { recipientWords } from './words';
 type Suggestion = { email: string; name?: string };
 
 export type RecipientsInputProps = {
+  id?: string;
   value?: string[];
   onChange?: (value: string[]) => void;
   suggestions: Suggestion[];
@@ -62,6 +63,7 @@ function assign<T>(ref: Ref<T> | undefined, node: T | null) {
 }
 
 export default function RecipientsInput({
+  id: controlId,
   value = NONE,
   onChange,
   suggestions,
@@ -75,7 +77,8 @@ export default function RecipientsInput({
   suggestionsLabel,
   className,
 }: RecipientsInputProps) {
-  const id = useId();
+  const generatedId = useId();
+  const id = controlId ?? generatedId;
   const italian = useLanguage();
   const words = useMemo(() => recipientWords(italian), [italian]);
   // The suggestions are entries; the ones already in the box are left out (ChipsInput does it too, by entry).
@@ -98,11 +101,9 @@ export default function RecipientsInput({
   return (
     <WordsProvider words={words}>
       <fieldset className={['recipients-box', className].filter(Boolean).join(' ')} disabled={disabled}>
-        <label htmlFor={id} className="visually-hidden">
-          {ariaLabel}
-        </label>
         <ChipsInput
           id={id}
+          aria-label={ariaLabel}
           value={value}
           onChange={(next) => onChange?.(unique(next))}
           placeholder={placeholder}

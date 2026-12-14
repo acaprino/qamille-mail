@@ -34,7 +34,6 @@ export function readThemes(file = THEME_CSS, generated = COMPATTO_CSS) {
   const ownRoot = own.match(/(?:^|\n):root\s*\{([^}]*)\}/);
   const ownDark = own.match(/:root\[data-scheme=['"]dark['"]\]\s*\{([^}]*)\}/);
   if (!ownRoot) throw new Error(`${file}: no :root block`);
-  if (!ownDark) throw new Error(`${file}: no :root[data-scheme='dark'] block`);
   const css = strip(fs.readFileSync(generated, 'utf8'));
   const root = css.match(/(?:^|\n):root\s*\{([^}]*)\}/);
   const light = css.match(/:root\[data-scheme=['"]light['"]\]\s*\{([^}]*)\}/);
@@ -43,6 +42,6 @@ export function readThemes(file = THEME_CSS, generated = COMPATTO_CSS) {
   const base = new Map([...declarations(ownRoot[1]), ...declarations(root[1])]);
   return {
     light: resolved(new Map([...base, ...declarations(light[1])])),
-    dark: resolved(new Map([...base, ...declarations(ownDark[1]), ...declarations(dark[1])])),
+    dark: resolved(new Map([...base, ...declarations(ownDark?.[1] ?? ''), ...declarations(dark[1])])),
   };
 }

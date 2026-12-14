@@ -3,29 +3,11 @@ import RecipientsInput from '../../ui/RecipientsInput';
 import { call } from '../../lib/api';
 import { tr } from '../../lib/i18n';
 import { validAddress } from '../../lib/mailto';
+import { splitRecipients } from '../../lib/people';
 import type { ContactSuggestion } from '../../lib/types';
 
-// "Ann <a@x.it>, b@y.it; c@z.it" to its entries: a comma or semicolon outside quotes and angle
-// brackets ends one. The text of a draft is kept this way (the backend reads it as is).
-export function splitRecipients(text: string): string[] {
-  const entries: string[] = [];
-  let current = '';
-  let quoted = false;
-  let angle = false;
-  for (const char of text) {
-    if (char === '"') quoted = !quoted;
-    else if (!quoted && char === '<') angle = true;
-    else if (!quoted && char === '>') angle = false;
-    if ((char === ',' || char === ';') && !quoted && !angle) {
-      entries.push(current);
-      current = '';
-    } else current += char;
-  }
-  entries.push(current);
-  return entries.map((entry) => entry.trim()).filter(Boolean);
-}
-
 export type RecipientInputProps = {
+  id?: string;
   value?: string | undefined;
   onValueChange?: (value: string) => void;
   /** The text box, for the caller to focus. */
@@ -40,6 +22,7 @@ export type RecipientInputProps = {
 };
 
 export default function RecipientInput({
+  id,
   value,
   onValueChange,
   input,
@@ -104,6 +87,7 @@ export default function RecipientInput({
 
   return (
     <RecipientsInput
+      id={id}
       value={entries}
       onChange={(next) => {
         onValueChange?.(next.join(', '));

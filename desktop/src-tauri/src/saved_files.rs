@@ -18,7 +18,7 @@ const REMEMBERED: usize = 256;
 struct SavedFiles {
     /// The last token given: tokens count up from 1 and are never reused, so 0 is never valid.
     last: u64,
-    files: VecDeque<(u64, PathBuf)>,
+    files: VecDeque<(u64, PathBuf, bool)>,
 }
 
 static SAVED: Mutex<SavedFiles> = Mutex::new(SavedFiles::new());
@@ -28,17 +28,18 @@ impl SavedFiles {
         SavedFiles { last: 0, files: VecDeque::new() }
     }
 
-    fn remember(&mut self, path: PathBuf) -> u64 {
+    fn remember(&mut self, path: PathBuf, can_open: bool) -> u64 {
         self.last += 1;
-        self.files.push_back((self.last, path));
+        self.files.push_back((self.last, path, can_open));
         while self.files.len() > REMEMBERED {
             self.files.pop_front();
         }
         self.last
     }
 
-    fn path(&self, token: u64) -> Option<PathBuf> {
-        self.files.iter().find(|(known, _)| *known == token).map(|(_, path)| path.clone())
+    fn file(&self, token: u64) -> Option<(PathBuf, bool)> {
+        self.files.iter().find(|(known, _, _)| *known == token)
+            .map(|(_, path, can_open)| (path.clone(), *can_open))
     }
 }
 
@@ -47,18 +48,14 @@ impl SavedFiles {
 pub struct SavedFile {
     pub path: String,
     pub token: u64,
+    pub can_open: bool,
 }
 
 impl SavedFile {
-    pub fn remember(path: PathBuf) -> Self {
+    pub fn remember(path: PathBuf, can_open: bool) -> Self {
         let shown = path.to_string_lossy().into_owned();
-        SavedFile { path: shown, token: remember(path) }
+        SavedFile { path: shown, token: lock(&SAVED).remember(path, can_open), can_open }
     }
-}
-
-/// Remembers a file this session saved and returns the token that opens or reveals it.
-pub fn remember(path: PathBuf) -> u64 {
-    lock(&SAVED).remember(path)
 }
 
 fn lock(files: &Mutex<SavedFiles>) -> std::sync::MutexGuard<'_, SavedFiles> {
@@ -71,6 +68,8 @@ enum Failure {
     Unknown,
     /// The file was moved or deleted after the save.
     Gone,
+    /// Qamille could not verify the saved file's Internet-zone protection.
+    Unmarked,
 }
 
 /// The words of a failure, in the language the page last reported (`window_shell::italian`).
@@ -80,6 +79,8 @@ fn failure_text(failure: Failure, italian: bool) -> &'static str {
         (Failure::Unknown, false) => "Qamille did not save this file in this session.",
         (Failure::Gone, true) => "Il file non c’è più: è stato spostato o eliminato.",
         (Failure::Gone, false) => "The file is gone: it was moved or deleted.",
+        (Failure::Unmarked, true) => "Qamille può mostrare il file nella sua cartella. La protezione del download non è verificata.",
+        (Failure::Unmarked, false) => "Qamille can show the file in its folder. Download protection could not be verified.",
     }
 }
 
@@ -88,14 +89,18 @@ fn act(
     files: &Mutex<SavedFiles>,
     token: u64,
     italian: bool,
+    opening: bool,
     action: impl FnOnce(&Path) -> io::Result<()>,
 ) -> AppResult<()> {
-    let known = lock(files).path(token);
-    let path = known.ok_or_else(|| AppError::new("not_found", failure_text(Failure::Unknown, italian)))?;
+    let known = lock(files).file(token);
+    let (path, can_open) = known.ok_or_else(|| AppError::new("not_found", failure_text(Failure::Unknown, italian)))?;
     // Moved or deleted since the save: said here, not left to a Windows error box. A look that is
     // denied is not a removal, so only a file known to be gone stops here.
     if matches!(path.try_exists(), Ok(false)) {
         return Err(AppError::new("not_found", failure_text(Failure::Gone, italian)));
+    }
+    if opening && (!can_open || !crate::zone::has_internet_zone(&path)) {
+        return Err(AppError::new("permission_denied", failure_text(Failure::Unmarked, italian)));
     }
     action(&path).map_err(|error| AppError::external(error.to_string()))
 }
@@ -137,14 +142,14 @@ fn reveal_file(path: &Path) -> io::Result<()> {
 #[tauri::command]
 pub async fn saved_file_open(token: u64) -> AppResult<()> {
     let italian = crate::window_shell::italian();
-    blocking(move || act(&SAVED, token, italian, open_file)).await
+    blocking(move || act(&SAVED, token, italian, true, open_file)).await
 }
 
 /// Shows the saved file selected in a File Explorer window.
 #[tauri::command]
 pub async fn saved_file_reveal(token: u64) -> AppResult<()> {
     let italian = crate::window_shell::italian();
-    blocking(move || act(&SAVED, token, italian, reveal_file)).await
+    blocking(move || act(&SAVED, token, italian, false, reveal_file)).await
 }
 
 #[cfg(test)]
@@ -182,10 +187,10 @@ mod tests {
     fn an_unknown_token_opens_nothing() {
         let scratch = Scratch::new("unknown");
         let files = Mutex::new(SavedFiles::new());
-        let given = lock(&files).remember(scratch.file("invoice.pdf"));
+        let given = lock(&files).remember(scratch.file("invoice.pdf"), true);
         let ran = Cell::new(0);
         for token in [0, given + 1, u64::MAX] {
-            let outcome = act(&files, token, false, |_| {
+            let outcome = act(&files, token, false, false, |_| {
                 ran.set(ran.get() + 1);
                 Ok(())
             });
@@ -200,19 +205,19 @@ mod tests {
         let scratch = Scratch::new("reuse");
         let file = scratch.file("invoice.pdf");
         let mut files = SavedFiles::new();
-        let first = files.remember(file.clone());
-        let again = files.remember(file.clone());
+        let first = files.remember(file.clone(), true);
+        let again = files.remember(file.clone(), true);
         assert_ne!(first, again, "the same file saved twice gets two tokens");
         assert_ne!(first, 0, "0 is never a token");
         // Past the limit the oldest is forgotten, and the room it leaves is not given to a new token.
         let mut latest = again;
         for _ in 0..REMEMBERED + 3 {
-            let next = files.remember(file.clone());
+            let next = files.remember(file.clone(), true);
             assert!(next > latest, "a token only grows");
             latest = next;
         }
-        assert_eq!(files.path(first), None, "the oldest file is forgotten once past the limit");
-        assert_eq!(files.path(latest), Some(file));
+        assert_eq!(files.file(first), None, "the oldest file is forgotten once past the limit");
+        assert_eq!(files.file(latest), Some((file, true)));
         assert!(files.files.len() <= REMEMBERED);
     }
 
@@ -221,9 +226,9 @@ mod tests {
         let scratch = Scratch::new("known");
         let file = scratch.file("invoice.pdf");
         let files = Mutex::new(SavedFiles::new());
-        let token = lock(&files).remember(file.clone());
+        let token = lock(&files).remember(file.clone(), true);
         let seen = Cell::new(None);
-        act(&files, token, true, |path| {
+        act(&files, token, true, false, |path| {
             seen.set(Some(path.to_path_buf()));
             Ok(())
         })
@@ -236,10 +241,10 @@ mod tests {
         let scratch = Scratch::new("gone");
         let file = scratch.file("invoice.pdf");
         let files = Mutex::new(SavedFiles::new());
-        let token = lock(&files).remember(file.clone());
+        let token = lock(&files).remember(file.clone(), true);
         std::fs::remove_file(&file).expect("remove");
         let ran = Cell::new(false);
-        let error = act(&files, token, false, |_| {
+        let error = act(&files, token, false, false, |_| {
             ran.set(true);
             Ok(())
         })
@@ -252,15 +257,27 @@ mod tests {
     fn a_failed_launch_reaches_the_page() {
         let scratch = Scratch::new("launch");
         let files = Mutex::new(SavedFiles::new());
-        let token = lock(&files).remember(scratch.file("invoice.pdf"));
-        let error = act(&files, token, false, |_| Err(io::Error::other("no program")))
+        let token = lock(&files).remember(scratch.file("invoice.pdf"), true);
+        let error = act(&files, token, false, false, |_| Err(io::Error::other("no program")))
             .expect_err("the launcher failed");
         assert!(error.message.contains("no program"));
     }
 
     #[test]
+    fn an_unmarked_file_can_be_revealed_but_cannot_be_opened() {
+        let scratch = Scratch::new("unmarked");
+        let file = scratch.file("invoice.pdf");
+        let files = Mutex::new(SavedFiles::new());
+        let token = lock(&files).remember(file, false);
+        let denied = act(&files, token, false, true, |_| panic!("an unmarked file must not open"))
+            .unwrap_err();
+        assert_eq!(denied.message, failure_text(Failure::Unmarked, false));
+        assert!(act(&files, token, false, false, |_| Ok(())).is_ok());
+    }
+
+    #[test]
     fn both_languages_have_their_words() {
-        for failure in [Failure::Unknown, Failure::Gone] {
+        for failure in [Failure::Unknown, Failure::Gone, Failure::Unmarked] {
             let (italian, english) = (failure_text(failure, true), failure_text(failure, false));
             assert!(!italian.is_empty() && !english.is_empty());
             assert_ne!(italian, english, "{failure:?} says the same in both languages");

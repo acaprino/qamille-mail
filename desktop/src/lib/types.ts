@@ -2,6 +2,7 @@ export type Folder =
   | 'Inbox'
   | 'Tasks'
   | 'Snoozed'
+  | 'Waiting'
   | 'Drafts'
   | 'Sent'
   | 'Archive'
@@ -13,6 +14,18 @@ export type Folder =
   | 'Activity'
   | 'Settings'
   | `label:${string}`;
+export type SignatureBinding = 'MostRecent' | 'None' | { Id: number };
+export interface SenderAlias {
+  email: string;
+  name: string;
+  signature_id: number | null;
+  signature_after_quote: boolean;
+}
+export interface SenderSettings {
+  signature: SignatureBinding;
+  signature_after_quote: boolean;
+  aliases: SenderAlias[];
+}
 export interface Account {
   id: number;
   name: string;
@@ -21,7 +34,11 @@ export interface Account {
   kind: 'Sample' | 'Gmail';
   provider_id?: string;
   last_sync: number | null;
-  signature: unknown;
+  oauth_client_id?: string;
+  signature: SignatureBinding;
+  last_signature?: number | null;
+  signature_after_quote?: boolean;
+  aliases?: SenderAlias[];
   storage_policy: AccountStoragePolicy;
 }
 export type StorageLimit =
@@ -161,6 +178,10 @@ export interface Email extends Omit<
 export interface Draft {
   id: number;
   account_id: number;
+  from_alias?: string | null;
+  signature_after_quote?: boolean;
+  remote_id?: string | null;
+  cloud_sync_pending?: boolean;
   to: string;
   cc: string;
   bcc?: string;
@@ -187,7 +208,7 @@ export interface Settings {
   compute_ca_pem?: string | null;
   compute_consented_urls?: string[];
   /** The provider of the server's assistant the person agreed to; written only by the backend. */
-  llm_consent?: { url: string; label: string; external: boolean } | null;
+  llm_consent?: { url: string; label: string; external: boolean; consent_id?: string } | null;
   onboarding_done?: boolean;
   time_zone?: string;
   locale?: string;
@@ -196,6 +217,7 @@ export interface Settings {
   signature: string;
   ai_provider: 'Offline' | 'Anthropic' | 'OpenAiCompatible' | 'Ollama' | 'QamilleServer';
   ai_base_url: string;
+  settings_credential_receipt?: string;
   ai_model: string;
   auto_classify: boolean;
   auto_tag: boolean;
@@ -218,6 +240,8 @@ export interface Settings {
   meeting_microphone: string;
   /** System audio (loopback) device id; empty follows the system default. */
   meeting_system_audio: string;
+  /** Keep a meeting's audio once it is transcribed, to listen to it beside the transcript. */
+  meeting_keep_audio: boolean;
 }
 export interface Workspace {
   regional?: { time_zone: string; locale: string; warning: string | null };
@@ -279,6 +303,8 @@ export interface SearchHit {
   email_id: number;
   score: number;
   passage: string;
+  subject?: string;
+  attachment?: { id: number; name: string };
 }
 export interface Answer {
   text: string;

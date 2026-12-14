@@ -2,9 +2,9 @@ use crate::runtime::{DesktopState, blocking};
 use qamille::{
     application::{
         AppError, AppResult,
-        workspace::{SettingsUpdate, WorkspaceSnapshot},
+        workspace::{SenderSettings, SettingsUpdate, WorkspaceSnapshot},
     },
-    model::{Event, Meeting, Signature},
+    model::{Event, Signature},
 };
 use tauri::State;
 
@@ -43,7 +43,7 @@ pub async fn workspace_snapshot(state: State<'_, DesktopState>) -> AppResult<Wor
 pub async fn save_settings(
     state: State<'_, DesktopState>,
     update: SettingsUpdate,
-) -> AppResult<()> {
+) -> AppResult<Option<String>> {
     let s = state.workspace.clone();
     blocking(move || s.save_settings(update)).await
 }
@@ -69,18 +69,27 @@ pub async fn delete_event(state: State<'_, DesktopState>, id: u64) -> AppResult<
     }).await
 }
 #[tauri::command]
-pub async fn list_meetings(state: State<'_, DesktopState>) -> AppResult<Vec<Meeting>> {
-    let s = state.meetings.clone();
-    blocking(move || s.list().map(|items| items.into_iter().map(|d| d.meeting).collect())).await
+pub async fn import_sender_aliases(state: State<'_, DesktopState>, account_id: u32) -> AppResult<usize> {
+    use qamille::application::account_worker::{Job, Priority};
+    let (reply, result) = std::sync::mpsc::channel();
+    state.workers.submit(account_id, Priority::UserAction, Job::ImportAliases { reply })?;
+    blocking(move || result.recv().map_err(|_| AppError::external("Could not read Gmail aliases"))?).await
 }
 #[tauri::command]
-pub async fn save_meeting_notes(
-    state: State<'_, DesktopState>,
-    id: u64,
-    notes: String,
+pub async fn save_sender_settings(
+    state: State<'_, DesktopState>, account_id: u32, expected: SenderSettings, settings: SenderSettings,
 ) -> AppResult<()> {
-    let s = state.meetings.clone();
-    blocking(move || { let revision = s.read(id)?.revision; s.save_notes(id, notes, revision).map(|_| ()) }).await
+    let workspace = state.workspace.clone();
+    blocking(move || workspace.save_sender_settings(account_id, expected, settings)).await?;
+    state.sync.nudge();
+    Ok(())
+}
+#[tauri::command]
+pub async fn delete_signature(state: State<'_, DesktopState>, id: u64) -> AppResult<()> {
+    let workspace = state.workspace.clone();
+    blocking(move || workspace.delete_signature(id)).await?;
+    state.sync.nudge();
+    Ok(())
 }
 #[tauri::command]
 pub async fn save_signature(
@@ -92,11 +101,6 @@ pub async fn save_signature(
     // The text of the signature of a mailbox travels with it.
     state.sync.nudge();
     saved
-}
-#[tauri::command]
-pub async fn delete_signature(state: State<'_, DesktopState>, id: u64) -> AppResult<()> {
-    let s = state.workspace.clone();
-    blocking(move || s.delete_signature(id)).await
 }
 #[tauri::command]
 pub async fn open_link(url: String, window: tauri::Window) -> AppResult<()> {

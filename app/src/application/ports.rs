@@ -8,6 +8,8 @@ use crate::domain::model::{Account, Attachment, Category, Email, Settings, Store
 /// operation once and commit only on Ok. Network work must stay outside it.
 pub trait StoreRepository: Send + Sync {
     fn read(&self) -> AppResult<Store>;
+    /// Only a workspace-wide grant includes its shared (unowned) address book.
+    fn includes_local_contacts(&self) -> bool { true }
     /// The committed store, shared and read-only. Adapters that can keep it
     /// between writes (SQLite: until `PRAGMA data_version` moves) avoid a full
     /// read per call; the default reads.
@@ -231,9 +233,78 @@ impl EventSink for NullSink {
     fn emit(&self, _event: super::events::AppEvent) {}
 }
 
+pub(crate) const STAGED_SETTINGS_CREDENTIALS: &str = "settings-credentials-staged";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct SettingsCredentials {
+    pub receipt: String,
+    pub ai_key: Option<String>,
+    pub google_client_secret: Option<String>,
+}
+
+impl SettingsCredentials {
+    pub(crate) fn new(ai_key: Option<String>, google_client_secret: Option<String>) -> AppResult<Self> {
+        let mut receipt = [0u8; 24];
+        getrandom::fill(&mut receipt).map_err(|_| super::AppError::storage("Cannot identify the credential update"))?;
+        Ok(Self {
+            receipt: receipt.iter().map(|byte| format!("{byte:02x}")).collect(),
+            ai_key,
+            google_client_secret,
+        })
+    }
+
+    pub(crate) fn values(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        [(AI_KEY, self.ai_key.as_deref()), (GOOGLE_SECRET, self.google_client_secret.as_deref())]
+            .into_iter().filter_map(|(name, value)| value.map(|value| (name, value)))
+    }
+}
+
+impl Drop for SettingsCredentials {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.ai_key.zeroize();
+        self.google_client_secret.zeroize();
+    }
+}
+
 pub trait SecretStore: Send + Sync {
     fn get(&self, key: &str) -> AppResult<String>;
     fn set(&self, key: &str, value: &str) -> AppResult<()>;
+    /// Reads the credentials matching the caller's settings snapshot.
+    fn settings_credentials(&self, _receipt: Option<&str>) -> AppResult<(String, String)> {
+        Ok((self.get(AI_KEY)?, self.get(GOOGLE_SECRET)?))
+    }
+    /// Applies a set of credentials together and returns the previous values, in the same order.
+    fn replace_many(&self, updates: &[(&str, &str)]) -> AppResult<Vec<String>> {
+        let old: Vec<_> = updates.iter().map(|(key, _)| self.get_for_sign_in(key)).collect::<AppResult<_>>()?;
+        for (index, (key, value)) in updates.iter().enumerate() {
+            if let Err(error) = self.set(key, value) {
+                for ((key, _), old) in updates[..index].iter().zip(&old) {
+                    self.set(key, old)?;
+                }
+                return Err(error);
+            }
+        }
+        Ok(old)
+    }
+    fn stage_settings_credentials(&self, changes: &SettingsCredentials) -> AppResult<()> {
+        let encoded = zeroize::Zeroizing::new(serde_json::to_string(changes)?);
+        self.set(STAGED_SETTINGS_CREDENTIALS, &encoded)
+    }
+    fn settle_settings_credentials(&self, receipt: &str, committed: bool) -> AppResult<()> {
+        let encoded = zeroize::Zeroizing::new(self.get(STAGED_SETTINGS_CREDENTIALS)?);
+        if encoded.is_empty() {
+            return Ok(());
+        }
+        let changes: SettingsCredentials = serde_json::from_str(&encoded)?;
+        if changes.receipt != receipt {
+            return Ok(());
+        }
+        let mut updates: Vec<_> = changes.values().filter(|_| committed).collect();
+        updates.push((STAGED_SETTINGS_CREDENTIALS, ""));
+        let _previous = zeroize::Zeroizing::new(self.replace_many(&updates)?);
+        Ok(())
+    }
     /// Removes the value: `get` answers empty afterwards. The vault removes a key set to empty.
     fn remove(&self, key: &str) -> AppResult<()> {
         self.set(key, "")
@@ -333,6 +404,7 @@ pub struct SyncRequest<'a> {
 }
 
 pub struct OutgoingMessage {
+    pub from_alias: Option<String>,
     pub message_id: Option<String>,
     pub to: Vec<String>,
     pub cc: Vec<String>,
@@ -350,6 +422,9 @@ pub trait MailWatch: Send {
 }
 
 pub trait MailGateway: Send + Sync {
+    fn list_sender_aliases(&self, _account: &Account) -> AppResult<Vec<crate::model::SenderAlias>> {
+        Err(AppError::new("unsupported_capability", "Sender import is unavailable for this account"))
+    }
     fn send_remote_draft(&self,_account:&Account,_sender_name:&str,_message:OutgoingMessage,_id:&str,_revision:&str)->AppResult<()> {
         Err(super::AppError::new("unsupported_capability","Sending synchronized cloud drafts is unavailable for this provider"))
     }
@@ -440,10 +515,20 @@ pub trait MailGateway: Send + Sync {
 }
 
 #[derive(Clone, serde::Serialize)]
+pub struct SearchAttachment {
+    pub id: u64,
+    pub name: String,
+}
+
+#[derive(Clone, serde::Serialize)]
 pub struct SearchHit {
     pub email_id: u64,
     pub score: f32,
     pub passage: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attachment: Option<SearchAttachment>,
 }
 pub trait SearchGateway: Send + Sync {
     fn lexical_search(&self, _store:&Store, _query:&str, _account:Option<u32>, _now:i64, _sort:&str)->AppResult<Option<Vec<u64>>> {Ok(None)}

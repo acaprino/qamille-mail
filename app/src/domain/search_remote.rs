@@ -302,7 +302,8 @@ mod tests {
         let parsed = ParsedQuery::parse(&store, "fattura -bolletta is:task", 1_700_000_000).unwrap();
         let mut email = crate::model::Email { remote_only: true, folder: "Archive".into(), ..Default::default() };
         assert!(!parsed.server_result_matches(&email), "not a task on this computer");
-        email.pinned = true;
+        // A pin is not a task (rules.rs, «Fissati»): set aside without a date is.
+        email.set_aside = true;
         assert!(parsed.server_result_matches(&email), "text was decided by the server");
         email.folder = "Trash".into();
         assert!(!parsed.server_result_matches(&email), "trash only when asked");

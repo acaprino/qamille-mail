@@ -132,6 +132,15 @@ export function shortDate(timestamp: number, missing = false): string {
   );
 }
 
+/** Keep the time visible on older mail, with the year only across a year boundary. */
+export function messageDate(timestamp: number, missing = false): string {
+  if (missing) return fullDate(timestamp, true);
+  const sameYear = dateKey(timestamp).slice(0, 4) === dateKey(Date.now() / 1000).slice(0, 4);
+  return formatDateTime(timestamp, {
+    day: 'numeric', month: 'short', year: sameYear ? undefined : 'numeric', hour: '2-digit', minute: '2-digit',
+  });
+}
+
 export function fullDate(timestamp: number, missing = false): string {
   if (missing)
     return wording('Data non disponibile', 'Date unavailable');

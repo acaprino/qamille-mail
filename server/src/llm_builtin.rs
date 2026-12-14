@@ -580,13 +580,13 @@ fn start(shared: &Arc<Shared>) -> Result<(Child, ChildGroup, u16, ChildKey), Sta
         tracing::warn!(model = %settings.model_id, "llm-builtin: the model failed its check");
         StartFailure::Failed
     })?;
-    match shared.deps.memory.available_mb() {
-        Some(available) if available < settings.required_mb => {
-            tracing::warn!(model = %settings.model_id, available, required = settings.required_mb, "llm-builtin: not enough free memory, nothing was started");
-            return Err(StartFailure::Memory);
-        }
-        None => tracing::warn!(model = %settings.model_id, "llm-builtin: the free memory cannot be measured; starting anyway"),
-        Some(_) => {}
+    let available = shared.deps.memory.available_mb();
+    let Some(_memory) = qamille_compute::memory::reserve_memory(available, settings.required_mb) else {
+        tracing::warn!(model = %settings.model_id, ?available, required = settings.required_mb, "llm-builtin: not enough free memory, nothing was started");
+        return Err(StartFailure::Memory);
+    };
+    if available.is_none() {
+        tracing::warn!(model = %settings.model_id, "llm-builtin: the free memory cannot be measured; starting anyway");
     }
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(2)))

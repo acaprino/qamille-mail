@@ -2,12 +2,13 @@
 // linked calendar event), with the "more" menu on the right. A meeting being recorded or
 // processed has no menu (there is nothing to rename or delete yet), and one to recover says so.
 import Icon from '../../ui/Icon';
+import Badge from '../../ui/Badge';
+import { Cluster, Column, Heading, Text } from '../../ui/Layout';
 import { tr } from '../../lib/i18n';
 import type { MeetingDetail } from '../../lib/meetings';
 import { formatDateTime } from '../../lib/regional';
 import type { CalendarEvent } from '../../lib/types';
 import MeetingMenu from './MeetingMenu';
-import './MeetingHeader.css';
 
 export type MeetingHeaderProps = {
   detail: MeetingDetail;
@@ -63,30 +64,30 @@ export default function MeetingHeader({
   const guests = guestsOf(event);
 
   return (
-    <header className="detail-head">
-      <div className="detail-top">
-        <h2 className="detail-title">{title}</h2>
+    <Column gap="xs">
+      <Cluster justify="between" align="start" wrap={false}>
+        <Heading level={2}>{title}</Heading>
         {menu && <MeetingMenu detail={detail} title={title} notify={notify} onchange={onchange} ondeleted={ondeleted} />}
-      </div>
-      <div className="detail-meta">
-        <span>
-          <Icon name="calendar" size={15} />
-          {when}
-        </span>
+      </Cluster>
+      <Cluster gap="md" data-meeting="meta">
+        <Cluster gap="xs" wrap={false}>
+          <Icon name="calendar" size={14} />
+          <Text variant="note">{when}</Text>
+        </Cluster>
         {length && (
-          <span>
-            <Icon name="clock" size={15} />
-            {length}
-          </span>
+          <Cluster gap="xs" wrap={false}>
+            <Icon name="clock" size={14} />
+            <Text variant="note">{length}</Text>
+          </Cluster>
         )}
         {guests && (
-          <span>
-            <Icon name="contacts" size={15} />
-            {guests}
-          </span>
+          <Cluster gap="xs" wrap={false}>
+            <Icon name="contacts" size={14} />
+            <Text variant="note">{guests}</Text>
+          </Cluster>
         )}
-        {toRecover && <span className="tag">{tr('Da recuperare', 'To recover')}</span>}
-      </div>
-    </header>
+        {toRecover && <Badge tone="warning">{tr('Da recuperare', 'To recover')}</Badge>}
+      </Cluster>
+    </Column>
   );
 }

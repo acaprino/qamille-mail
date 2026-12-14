@@ -69,6 +69,74 @@ pub type ReauthExtension = std::sync::Arc<
     dyn Fn(std::net::IpAddr, &str, &str) -> Result<String, ServerError> + Send + Sync,
 >;
 
+/// L'esito di una richiesta a una [`PasswordAuthority`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PasswordVerdict {
+    /// Password giusta: l'id dell'utente del core (l'autorità lo ha trovato, o creato con le
+    /// funzioni pubbliche di `Accounts`).
+    Accepted { user_id: String },
+    /// Password giusta ma provvisoria: prima va sostituita (`password_change_required`).
+    NewPasswordRequired,
+    /// Credenziali sbagliate, o account che non può entrare: un tentativo fallito.
+    Rejected,
+}
+
+/// Chi verifica e cambia le password al posto dell'hash locale. Con un'autorità il core le chiede
+/// ogni volta che controllerebbe o scriverebbe una password, e tiene per sé il resto: validazione,
+/// limiti per origine e per account, serie della chiave, dispositivi, codici d'errore.
+///
+/// Un `Err` non è un esito (autorità non raggiungibile, un passo che il core non conosce):
+/// arriva al client com'è e non conta né come successo né come tentativo fallito. Nessun metodo
+/// scrive password, token o chiavi nei log.
+pub trait PasswordAuthority: Send + Sync + 'static {
+    /// `POST /v1/login` e `POST /v1/login/disable-device`: l'identificativo com'è stato scritto
+    /// (username o email) e la password.
+    fn sign_in<'a>(
+        &'a self,
+        origin: std::net::IpAddr,
+        identifier: &'a str,
+        password: &'a str,
+    ) -> BoxFut<'a, Result<PasswordVerdict, ServerError>>;
+
+    /// `POST /v1/login/password`: sostituisce la provvisoria con la nuova, che il core ha già
+    /// validato. Una password giusta ma non provvisoria non cambia nulla ed è
+    /// [`password_not_temporary`].
+    fn replace_temporary<'a>(
+        &'a self,
+        origin: std::net::IpAddr,
+        identifier: &'a str,
+        temporary_password: &'a str,
+        new_password: &'a str,
+    ) -> BoxFut<'a, Result<PasswordVerdict, ServerError>>;
+
+    /// La password attuale di un utente già collegato (oggi: la cancellazione dell'account).
+    /// Vale solo `Accepted` con lo stesso `user_id`.
+    fn confirm<'a>(
+        &'a self,
+        origin: std::net::IpAddr,
+        user_id: &'a str,
+        password: &'a str,
+    ) -> BoxFut<'a, Result<PasswordVerdict, ServerError>>;
+
+    /// `PUT /v1/account/password`: verifica la password attuale e mette la nuova, in un passo.
+    /// Vale solo `Accepted` con lo stesso `user_id`.
+    fn change<'a>(
+        &'a self,
+        origin: std::net::IpAddr,
+        user_id: &'a str,
+        current_password: &'a str,
+        new_password: &'a str,
+    ) -> BoxFut<'a, Result<PasswordVerdict, ServerError>>;
+}
+
+/// `400 invalid_request`: a `POST /v1/login/password` è arrivata una password giusta ma non
+/// provvisoria. La stessa risposta del core e di un'autorità.
+pub fn password_not_temporary() -> ServerError {
+    ServerError::InvalidRequest(
+        "La password non è provvisoria: accedi con la tua password.".to_owned(),
+    )
+}
+
 /// Chi serve la pagina `/admin`: il core (la sua) o un'estensione (con la sua, montata come
 /// rotta). Le rotte `/admin/api/*` del core ci sono sempre.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]

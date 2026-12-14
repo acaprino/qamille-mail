@@ -10,17 +10,22 @@ export type Text = { it: string; en: string };
 export type LlmStatus =
   | { kind: 'unavailable' }
   | { kind: 'ready'; label: string; external: boolean }
-  | { kind: 'consent_needed'; label: string; external: boolean };
+  | { kind: 'consent_needed'; url: string; label: string; external: boolean; consent_id?: string };
 
 /** The sentence of «Before you connect» about the assistant; null when the server has none. */
 export function consentText(llm: LlmInfo | null | undefined): Text | null {
   if (!llm) return null;
-  return llm.external
-    ? {
+  if (llm.external)
+    return {
         it: `Le richieste all'assistente vengono inoltrate a ${llm.label}, un servizio esterno a questo server.`,
         en: `Assistant requests are forwarded to ${llm.label}, a service outside this server.`,
-      }
-    : { it: "L'assistente usa un modello che gira su questo server.", en: 'The assistant uses a model that runs on this server.' };
+    };
+  if (llm.consent_id)
+    return {
+      it: `Le richieste all'assistente vengono inoltrate a ${llm.label}, un servizio raggiunto dalla rete privata del server.`,
+      en: `Assistant requests are forwarded to ${llm.label}, a service reached from the server's private network.`,
+    };
+  return { it: "L'assistente usa un modello che gira su questo server.", en: 'The assistant uses a model that runs on this server.' };
 }
 
 export type ProviderItem = { value: string; label: Text; ownKey: boolean };

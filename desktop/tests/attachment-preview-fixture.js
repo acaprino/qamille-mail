@@ -16,9 +16,6 @@ const component = mount(AttachmentPreview, {
       window.previewNotices.push({ message, error: !!error, actions: actions.map((action) => action.label) });
       window.previewNoticeActions = actions;
     },
-    close: () => {
-      window.previewParentClosed += 1;
-    },
   },
 });
 

@@ -120,7 +120,7 @@ Two builds of the same app (`app/src/edition.rs`):
 - **Self-hosted**: `build-release.bat` → `release\`, installed into `D:\Software\Qamille`; the server address is written by hand.
 - **Professional**: `set QAMILLE_SERVER=https://…` then `build-release.bat` → `release\`, installed into `D:\Software\Qamille-Professional`, plus the per-user NSIS installer in `release\installer\` (`src-tauri/tauri.professional.conf.json`). `QAMILLE_PRESET_SERVER` is validated by `app/build.rs`: an invalid value fails the build. The first start shows «Sign in to Qamille» with «Continue without an account», which opens the app as a mail client.
 
-Preview scenarios: set `window.__previewServer = { edition: 'professional' | 'self-hosted', probe: 'found' | 'unreachable' | 'not_qamille' | 'incompatible', login: 'ok' | 'wrong' | 'temporary' | 'limit', offline: true, unlinked: true, mismatch: true }` before the app loads (`unlinked`: the server answers `401` after the sign-in until «Sign in again»; `mismatch`: it serves another model than the index until «Reindex», compute wave 3). Tests: `node --test tests/server-connect-logic.mjs`, and against the preview `tests/server-connect.mjs`, `tests/compute-settings.mjs`, `tests/compute-remote.mjs`, `tests/onboarding-professional.mjs`.
+Preview scenarios: set `window.__previewServer = { edition: 'professional' | 'self-hosted', probe: 'found' | 'unreachable' | 'not_qamille' | 'incompatible', login: 'ok' | 'wrong' | 'temporary' | 'limit', offline: true, unlinked: true, mismatch: true }` before the app loads (`unlinked`: the server answers `401` after the sign-in until «Sign in again»; `mismatch`: it serves another model than the index until «Reindex», compute wave 3). Tests: `node --test tests/server-connect-logic.mjs`, and against the preview `tests/server-connect.mjs`, `tests/compute-settings.mjs`, `tests/onboarding-professional.mjs`.
 
 ## Run
 
@@ -160,7 +160,8 @@ windows have separate single-instance identities, so opening the normal app does
 not focus an already-open preview. Existing saved workspaces are preserved,
 including demo data saved by older versions; rebuilding does not reset local data.
 After a Release build, `npm run test:startup:native` checks empty startup, restart,
-account settings and the separate demo window with disposable workspaces. Close
+account settings and the separate demo window with disposable workspaces. The
+release runs it on the program it publishes (`.github/release.json`). Close
 existing Qamille windows before running it.
 
 Development:
@@ -285,11 +286,12 @@ The engines come from the `artcraft-web` repository (public, `acaprino/artcraft-
 GitHub release of it (plain HTTPS, no sign-in; `scripts/github-release.mjs`, shared with Sigrid, checks each
 package against the release's SHA-256 and caches it in `.cache/artcraft-web`), used only when its tag
 is on artcraft-web's `main`, or `dist/` of `ARTCRAFT_WEB_DIR` when set (engines not released
-yet); without the network the existing copy stays. It
-copies it into `src/vendor/artcraft/` and the licences into `public/artcraft-licenses/`,
-after checking every file against its `provenance.json`. Qamille always takes the latest
-release of artcraft-web's main, with no pin of its own. Both folders
-are generated and ignored by git. The app CSP allows `'wasm-unsafe-eval'` and
+yet). The sync checks every engine and licence against its `provenance.json` before replacing
+`src/vendor/artcraft/`. Offline it rechecks the full existing copy. The build copies the notices
+into `artcraft-licenses/` from that verified tree and includes the provenance digests for ArtCraft
+and Sigrid in `qamille-vendors.json`. The build also checks that the packaged Sigrid notices
+match the synced package. Qamille always takes the latest release of artcraft-web's main.
+The vendor folder is generated and ignored by git. The app CSP allows `'wasm-unsafe-eval'` and
 `connect-src 'self'` for this; `'unsafe-eval'` stays off.
 
 Checks: `npm run test:attachment-preview`, `npm run test:attachment-panel`,

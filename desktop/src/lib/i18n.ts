@@ -73,6 +73,7 @@ const FOLDERS: Record<string, [string, string]> = {
   Inbox: ['Posta in arrivo', 'Inbox'],
   Tasks: ['Da fare', 'To do'],
   Snoozed: ['Posticipati', 'Snoozed'],
+  Waiting: ['In attesa', 'Waiting'],
   Drafts: ['Bozze', 'Drafts'],
   Sent: ['Inviati', 'Sent'],
   Archive: ['Archivio', 'Archive'],
@@ -80,7 +81,7 @@ const FOLDERS: Record<string, [string, string]> = {
   Spam: ['Spam', 'Spam'],
   Calendar: ['Calendario', 'Calendar'],
   Contacts: ['Rubrica', 'Contacts'],
-  Meetings: ['Meeting', 'Meetings'],
+  Meetings: ['Riunioni', 'Meetings'],
   Assistant: ['Assistente', 'Assistant'],
   Activity: ['Attività', 'Activity'],
   Settings: ['Impostazioni', 'Settings'],
@@ -91,7 +92,9 @@ const SECTIONS: Record<string, [string, string]> = {
   Notifications: ['Notifiche', 'Notifications'],
   Newsletters: ['Newsletter', 'Newsletters'],
   Pins: ['Fissati', 'Pins'],
-  Seen: ['Già letti', 'Seen'],
+  // The two groups of «Da fare».
+  Dated: ['Con una data', 'With a date'],
+  Someday: ['Un giorno', 'Someday'],
 };
 const CATEGORIES: Record<string, [string, string]> = {
   Priority: ['Priorità', 'Priority'],

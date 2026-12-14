@@ -92,7 +92,7 @@ fn slow_start(settings: &mut BuiltinSettings) {
 
 impl Rig {
     async fn chat(&self, consent: Option<&str>, body: Value) -> support::TestResponse {
-        chat(&self.ts.public, &self.key, consent, body).await
+        chat_with_header(&self.ts.public, &self.key, consent, body).await
     }
 
     async fn ok(&self) -> support::TestResponse {

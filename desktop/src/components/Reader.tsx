@@ -1,25 +1,33 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
+import { FOLLOW_UP_DAYS } from '../lib/waiting';
+import { WAITING_DAYS, offered, presetName, presetWhen, waitingName, waitingValue, waitingWhen, type SchedulePreset } from '../lib/schedule';
+import { useMedia } from '../ui/AppShell';
+import { messageDate } from '../lib/regional';
 import Kbd from '../ui/Kbd';
 import ConnectMailbox from './ConnectMailbox';
+import Badge from '../ui/Badge';
 import Button from '../ui/Button';
 import CopyButton from '../ui/CopyButton';
 import Icon from '../ui/Icon';
+import Empty from '../ui/Empty';
+import { Cell, Cluster, Column, Heading, Loading, Separator, Skeleton, Text } from '../ui/Layout';
 import Menu, { type MenuItem } from '../ui/Menu';
-import MessageHtml from './MessageHtml';
+import { Toolbar, ToolbarButton, ToolbarGroup, ToolbarPager, ToolbarSeparator, ToolbarSpacer } from '../ui/Toolbar';
+import { MessageAttachments, MessageBody } from './MessageContent';
 import AttachmentPanel from './AttachmentPanel';
 import AddFromMail from './contacts/AddFromMail';
-import RecipientLine from './RecipientLine';
+import Recipients, { Address } from './RecipientLine';
 import type { PersonIndex } from '../lib/people';
 import { call, errorText, fullDate } from '../lib/api';
-import { isMessageAttachment } from '../lib/attached-message';
-import { humanSize } from '../lib/file-size';
 import { categoryLabel, fixedBackendText, folderLabel, tr } from '../lib/i18n';
 import { cn } from '../lib/utils';
 import type { Account, Attachment, Email } from '../lib/types';
 
 export type ReaderProps = {
+  singleKeyShortcuts?: boolean;
   email: Email | null;
   opening: boolean;
+  back?: () => void;
   accounts: Account[];
   busyIds: Set<number>;
   action: (id: number, a: string, value?: string) => void;
@@ -45,14 +53,20 @@ export type ReaderProps = {
    * in Sent, under an Inbox conversation) can be read and answered, not managed from here.
    */
   inView?: boolean;
+  /** The conversation is pinned: the list says so for every message of it, also a reply that came after the pin. */
+  pinned?: boolean;
+  /** Told when an attachment opens over the message and when it goes: the app's single-key shortcuts wait meanwhile. */
+  attachmentShown?: (open: boolean) => void;
 };
 
 const nothing = () => {};
 const noPeople: PersonIndex = new Map();
 
 export default function Reader({
+  singleKeyShortcuts = true,
   email,
   opening,
+  back,
   accounts,
   busyIds,
   action,
@@ -69,10 +83,10 @@ export default function Reader({
   dark,
   people = noPeople,
   inView = true,
+  pinned: conversationPinned = false,
   connectMailbox,
+  attachmentShown,
 }: ReaderProps) {
-  // The reader's own addresses: on a message they are one person, named "you".
-  const self = new Set(accounts.map((account) => account.email.trim().toLowerCase()));
   // The message on screen now, for answers that arrive after it may have changed.
   const current = useRef(email);
   current.current = email;
@@ -82,6 +96,7 @@ export default function Reader({
   // The actions that change a message wait for the backend, and are not offered at all on a message
   // the open view does not hold (INV-002): they would act on mail in another folder.
   const locked = busy || !inView;
+  const pinned = !!email && (email.pinned || conversationPinned);
   const whyLocked = inView
     ? ''
     : email?.folder === 'Sent'
@@ -124,15 +139,62 @@ export default function Reader({
   }, [email?.from_addr]);
   const [summary, setSummary] = useState('');
   const [summarizing, setSummarizing] = useState(false);
+  const [showSummary, setShowSummary] = useState(false);
+  const [details, setDetails] = useState(false);
+  const summaryLabel = summarizing
+    ? tr('Preparazione del riassunto…', 'Preparing summary…')
+    : showSummary ? tr('Nascondi riassunto', 'Hide summary') : tr('Riassumi con l’IA', 'Summarize with AI');
+  const summaryButton = useRef<HTMLButtonElement>(null);
+  const focusSummary = useRef(false);
   const [previewAttachment, setPreviewAttachment] = useState<Attachment | null>(null);
+  const attachmentOpen = !!previewAttachment;
+  // The cleanup says "gone" before each change and when the reader leaves the page.
+  useEffect(() => {
+    attachmentShown?.(attachmentOpen);
+    return () => attachmentShown?.(false);
+  }, [attachmentOpen]);
   const [menu, setMenu] = useState(false);
+  // The dates of the menu's submenus, asked of the engine each time the menu opens: they follow the clock.
+  const [presets, setPresets] = useState<{ snooze: SchedulePreset[]; reminder: SchedulePreset[] }>({ snooze: [], reminder: [] });
+  useEffect(() => {
+    if (!menu) return;
+    let live = true;
+    void Promise.all([
+      call<SchedulePreset[]>('schedule_presets', { kind: 'snooze' }),
+      call<SchedulePreset[]>('schedule_presets', { kind: 'reminder' }),
+    ])
+      .then(([snooze, reminder]) => live && setPresets({ snooze, reminder }))
+      // Without them the menu offers what it always did: the buttons of the bar and Set aside.
+      .catch(() => live && setPresets({ snooze: [], reminder: [] }));
+    return () => {
+      live = false;
+    };
+  }, [menu]);
   // The reading area outlives the message it shows: the next one starts at the top.
   const scroller = useRef<HTMLDivElement>(null);
+  const touch = useMedia('(pointer: coarse)');
+  const hasMessage = !!email;
+  const [width, setWidth] = useState(0);
+  // The reader can be narrow even on a large screen. Fold secondary commands into the existing menu.
+  useLayoutEffect(() => {
+    const area = scroller.current;
+    if (!area) return;
+    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+    observer.observe(area);
+    return () => observer.disconnect();
+  }, [hasMessage]);
+  const folded = width < (touch ? 660 : 550);
+  const tiny = width < (touch ? 350 : 286);
+  const hasPager = total > 0 && position > 0;
+  const pinLabel = pinned ? tr('Rimuovi fissaggio dal messaggio', 'Unpin message') : tr('Fissa messaggio', 'Pin message');
   // Another message drops what belonged to the last one before anything is drawn for it.
   const [shownId, setShownId] = useState(email?.id);
   if (shownId !== email?.id) {
     setShownId(email?.id);
     setSummary('');
+    setShowSummary(false);
+    setDetails(false);
+    setAddingSender(false);
     // The request still running belongs to the message just left: this one is not waiting for it.
     setSummarizing(false);
     setPreviewAttachment(null);
@@ -169,7 +231,7 @@ export default function Reader({
       disabled: outputBusy,
       onSelect: () => exportEmail(shown.id),
     });
-    const state = { group: 'state', disabled: !inView, title: whyLocked || undefined };
+    const state = { group: 'state', disabled: locked, title: whyLocked || undefined };
     if (shown.folder !== 'Inbox')
       commands.push({
         ...state,
@@ -184,6 +246,54 @@ export default function Reader({
         label: tr('Annulla posticipo', 'Remove snooze'),
         onSelect: () => action(shown.id, 'unsnooze'),
       });
+    // The dates the engine offers (rules.rs, `Preset`): a snooze, a due date that puts the message in «Da fare» with a date,
+    // a wait for an answer of so many days. Set aside is the to-do of «Un giorno», without a date.
+    const snoozes = offered(presets.snooze);
+    if (snoozes.length)
+      commands.push({
+        ...state,
+        value: 'snooze-at',
+        label: tr('Posticipa a…', 'Snooze until…'),
+        icon: 'clock',
+        items: snoozes.map((preset) => ({
+          value: `snooze:${preset.label}`,
+          label: presetName(preset.label),
+          hint: presetWhen(preset.at),
+          onSelect: () => action(shown.id, 'snooze', preset.label),
+        })),
+      });
+    const dues = offered(presets.reminder, ['Later Today']);
+    if (dues.length)
+      commands.push({
+        ...state,
+        value: 'due-at',
+        label: tr('Da fare entro…', 'To do by…'),
+        icon: 'task',
+        items: [
+          ...dues.map((preset) => ({
+            value: `due:${preset.label}`,
+            label: presetName(preset.label),
+            hint: presetWhen(preset.at),
+            onSelect: () => action(shown.id, 'setDue', preset.label),
+          })),
+          ...(shown.due != null
+            ? [{ value: 'due:clear', group: 'clear', label: tr('Togli la scadenza', 'Remove the due date'), onSelect: () => action(shown.id, 'clearDue') }]
+            : []),
+        ],
+      });
+    commands.push({
+      ...state,
+      value: 'wait-for',
+      label: tr('Aspetto una risposta…', 'Waiting for a reply…'),
+      icon: 'waiting',
+      items: WAITING_DAYS.map((days) => ({
+        value: `wait:${days}`,
+        label: waitingName(days),
+        // The day in the person's zone; the engine sets the hour (9:00).
+        hint: waitingWhen(days),
+        onSelect: () => action(shown.id, 'changeReminder', waitingValue(days)),
+      })),
+    });
     commands.push({
       ...state,
       value: 'set-aside',
@@ -191,6 +301,61 @@ export default function Reader({
       checked: shown.set_aside,
       onSelect: () => action(shown.id, 'setAside'),
     });
+    const waiting = shown.reminder_at != null;
+    const quick = { group: 'quick', disabled: locked, title: whyLocked || undefined };
+    commands.unshift(
+      {
+        ...quick,
+        value: 'snooze-tomorrow',
+        label: tr('Posticipa a domani', 'Snooze until tomorrow'),
+        icon: 'clock',
+        onSelect: () => action(shown.id, 'snooze', 'Tomorrow'),
+      },
+      {
+        ...quick,
+        value: 'follow-up',
+        label: waiting ? tr('Non aspetto più una risposta', 'No longer waiting for a reply') : tr('Aspetto una risposta', 'Waiting for a reply'),
+        icon: 'waiting',
+        onSelect: () => action(shown.id, waiting ? 'clearReminder' : 'changeReminder', waiting ? undefined : waitingValue(FOLLOW_UP_DAYS)),
+      },
+      {
+        ...quick,
+        value: 'mark-unread',
+        label: tr('Segna il messaggio come non letto', 'Mark message unread'),
+        icon: 'mail',
+        onSelect: () => action(shown.id, 'markAsUnseen'),
+      },
+    );
+    commands.push({
+      ...quick,
+      value: 'trash',
+      label: tr('Sposta il messaggio nel cestino', 'Move message to trash'),
+      icon: 'trash',
+      destructive: true,
+      onSelect: () => action(shown.id, 'moveToTrash'),
+    });
+    commands.unshift({
+      value: 'details',
+      group: 'header',
+      label: details ? tr('Nascondi dettagli', 'Hide details') : tr('Dettagli del messaggio', 'Message details'),
+      icon: 'info',
+      onSelect: () => setDetails(!details),
+    });
+    if (folded) {
+      commands.unshift(
+        { value: 'reply-all', group: 'reply', label: tr('Rispondi a tutti', 'Reply all'), icon: 'replyAll', onSelect: () => replyAll(shown.id) },
+        { value: 'forward', group: 'reply', label: tr('Inoltra', 'Forward'), icon: 'forward', onSelect: () => reply(shown.id, true) },
+        { ...state, value: 'archive', label: tr('Archivia messaggio', 'Archive message'), icon: 'archive',
+          shortcut: singleKeyShortcuts ? 'E' : undefined, onSelect: () => action(shown.id, 'archive') },
+        { ...state, value: 'pin', label: pinLabel, icon: 'pin', onSelect: () => action(shown.id, pinned ? 'unpin' : 'pin') },
+      );
+    }
+    if (tiny && hasPager) {
+      commands.unshift(
+        { value: 'previous', group: 'navigation', label: tr('Messaggio precedente', 'Previous message'), disabled: position <= 1, onSelect: () => step(-1) },
+        { value: 'next', group: 'navigation', label: tr('Messaggio successivo', 'Next message'), disabled: position >= total, onSelect: () => step(1) },
+      );
+    }
     return commands;
   }
   async function summarize() {
@@ -199,7 +364,11 @@ export default function Reader({
     setSummarizing(true);
     try {
       const text = await call<string>('summarize_mail', { id });
-      if (current.current?.id === id) setSummary(text);
+      if (current.current?.id === id) {
+        focusSummary.current = document.activeElement === summaryButton.current;
+        setSummary(text);
+        setShowSummary(!!text);
+      }
     } catch (e) {
       notify(errorText(e), true);
     } finally {
@@ -218,176 +387,135 @@ export default function Reader({
     attachmentOpener.current = null;
   }
 
-  const lockTip = (text: string) => (whyLocked ? undefined : text);
-
   return (
     <section
       className={cn('reader', opening && 'opening')}
       aria-label={tr('Pannello di lettura', 'Reading pane')}
       aria-busy={busy || opening}
     >
+      {back && !email && (
+        <Cluster wrap={false}>
+          <Toolbar aria-label={tr('Navigazione dei messaggi', 'Message navigation')}>
+            <ToolbarButton label={tr('Torna ai messaggi', 'Back to messages')} icon={<Icon name="back" />} keepWord onClick={back}>
+              {tr('Torna ai messaggi', 'Back to messages')}
+            </ToolbarButton>
+          </Toolbar>
+        </Cluster>
+      )}
       {opening && !email ? (
         // Nothing to keep on screen yet: the first message of a view.
-        <div className="reader-empty" role="status">
-          <div className="empty-art">
-            <Icon name="mail" size={36} />
-          </div>
-          <h2>{tr('Apertura del messaggio…', 'Opening message…')}</h2>
-          <p>{tr('Caricamento del contenuto dell’email.', 'Loading the email contents.')}</p>
-        </div>
+        <Loading label={tr('Apertura del messaggio…', 'Opening message…')}>
+          <Column gap="lg" pad="lg">
+            <Skeleton width="58%" line />
+            <Skeleton width="35%" line />
+            <Column gap="sm">
+              <Skeleton width="87%" line />
+              <Skeleton width="81%" line />
+              <Skeleton width="64%" line />
+            </Column>
+          </Column>
+        </Loading>
       ) : email ? (
         <>
           <div className="reader-toolbar">
-            <div className="toolbar-cluster reply-cluster">
-              <Button
-                variant="primary"
-                className="reader-reply"
-                tip={tr('Rispondi', 'Reply')}
-                shortcut="R"
-                aria-keyshortcuts="R"
-                onClick={() => reply(email.id)}
+            <Toolbar aria-label={tr('Azioni sul messaggio', 'Message actions')} size={folded ? 'sm' : 'md'}>
+              {back && <ToolbarButton label={tr('Torna ai messaggi', 'Back to messages')} icon={<Icon name="back" size={16} />} onClick={back} />}
+              <ToolbarGroup aria-label={tr('Risposte', 'Replies')}>
+                <Cluster gap="sm" wrap={false}>
+                  <ToolbarButton
+                    label={tr('Rispondi', 'Reply')}
+                    icon={<Icon name="reply" size={16} />}
+                    shortcut={singleKeyShortcuts ? 'R' : undefined}
+                    aria-keyshortcuts={singleKeyShortcuts ? 'R' : undefined}
+                    variant="outline"
+                    onClick={() => reply(email.id)}
+                  >
+                    {tr('Rispondi', 'Reply')}
+                  </ToolbarButton>
+                  {!folded && (
+                    <>
+                      <ToolbarButton label={tr('Rispondi a tutti', 'Reply all')} icon={<Icon name="replyAll" size={16} />} onClick={() => replyAll(email.id)} />
+                      <ToolbarButton label={tr('Inoltra', 'Forward')} icon={<Icon name="forward" size={16} />} onClick={() => reply(email.id, true)} />
+                    </>
+                  )}
+                </Cluster>
+              </ToolbarGroup>
+              {!folded && <ToolbarSeparator />}
+              <ToolbarGroup aria-label={tr('Sul messaggio', 'On the message')}>
+                <Cluster gap="sm" wrap={false}>
+                  <ToolbarButton
+                    label={tr('Completa', 'Done')}
+                    icon={<Icon name="check" size={16} />}
+                    variant="default"
+                    keepWord={!folded}
+                    title={whyLocked || undefined}
+                    disabled={locked}
+                    onClick={() => action(email.id, 'markAsDone')}
+                  >
+                    {tr('Completa', 'Done')}
+                  </ToolbarButton>
+                  {!folded && (
+                    <>
+                      <ToolbarButton
+                        label={tr('Archivia messaggio', 'Archive message')}
+                        icon={<Icon name="archive" size={16} />}
+                        shortcut={singleKeyShortcuts ? 'E' : undefined}
+                        aria-keyshortcuts={singleKeyShortcuts ? 'E' : undefined}
+                        title={whyLocked || undefined}
+                        disabled={locked}
+                        onClick={() => action(email.id, 'archive')}
+                      />
+                      <ToolbarButton
+                        label={pinLabel}
+                        icon={<Icon name="pin" size={16} />}
+                        pressed={pinned}
+                        title={whyLocked || undefined}
+                        disabled={locked}
+                        onClick={() => action(email.id, pinned ? 'unpin' : 'pin')}
+                      />
+                    </>
+                  )}
+                  <Menu
+                    open={menu}
+                    onOpenChange={setMenu}
+                    label={tr('Azioni sul messaggio', 'Message actions')}
+                    trigger={<ToolbarButton label={tr('Altre azioni sul messaggio', 'More message actions')} icon={<Icon name="more" size={16} />} />}
+                    items={messageCommands(email)}
+                  />
+                </Cluster>
+              </ToolbarGroup>
+              <ToolbarSpacer />
+              <ToolbarButton
+                ref={summaryButton}
+                label={summaryLabel}
+                icon={<Icon name={summarizing ? 'refresh' : 'spark'} size={16} />}
+                pressed={showSummary}
+                aria-expanded={showSummary}
+                aria-busy={summarizing}
+                disabled={summarizing}
+                onClick={() => {
+                  if (summary) setShowSummary(!showSummary);
+                  else void summarize();
+                }}
               >
-                <Icon name="reply" size={16} />
-                {tr('Rispondi', 'Reply')}
-              </Button>
-              <Button
-                variant="secondary"
-                className="reader-reply-all"
-                aria-label={tr('Rispondi a tutti', 'Reply all')}
-                tip={tr('Rispondi a tutti', 'Reply all')}
-                onClick={() => replyAll(email.id)}
-              >
-                <Icon name="replyAll" size={16} />
-                <span>{tr('Rispondi a tutti', 'Reply all')}</span>
-              </Button>
-              <Button
-                variant="secondary"
-                className="reader-forward"
-                aria-label={tr('Inoltra', 'Forward')}
-                tip={tr('Inoltra', 'Forward')}
-                onClick={() => reply(email.id, true)}
-              >
-                <Icon name="arrow" size={16} />
-                <span>{tr('Inoltra', 'Forward')}</span>
-              </Button>
-            </div>{' '}
-            <span className="toolbar-divider"></span>{' '}
-            <div className="toolbar-cluster">
-              <Button
-                variant="icon"
-                tip={lockTip(tr('Archivia', 'Archive'))}
-                shortcut="E"
-                aria-keyshortcuts="E"
-                title={whyLocked || undefined}
-                aria-label={tr('Archivia messaggio', 'Archive message')}
-                disabled={locked}
-                onClick={() => action(email.id, 'archive')}
-              >
-                <Icon name="archive" size={18} />
-              </Button>
-              <Button
-                variant="icon"
-                tip={lockTip(tr('Sposta nel cestino', 'Move to trash'))}
-                title={whyLocked || undefined}
-                aria-label={tr('Sposta il messaggio nel cestino', 'Move message to trash')}
-                disabled={locked}
-                onClick={() => action(email.id, 'moveToTrash')}
-              >
-                <Icon name="trash" size={18} />
-              </Button>
-              <Button
-                variant="icon"
-                tip={lockTip(tr('Posticipa a domani', 'Snooze until tomorrow'))}
-                title={whyLocked || undefined}
-                aria-label={tr('Posticipa a domani', 'Snooze until tomorrow')}
-                disabled={locked}
-                onClick={() => action(email.id, 'snooze', 'Tomorrow')}
-              >
-                <Icon name="clock" size={18} />
-              </Button>
-              <Button
-                variant="icon"
-                className="done-button"
-                tip={lockTip(tr('Fatto', 'Done'))}
-                title={whyLocked || undefined}
-                aria-label={tr('Fatto', 'Done')}
-                disabled={locked}
-                onClick={() => action(email.id, 'markAsDone')}
-              >
-                <Icon name="check" size={18} />
-              </Button>
-              <span className="toolbar-divider"></span>
-              <Button
-                variant="icon"
-                className={cn(email.pinned && 'accent')}
-                tip={lockTip(email.pinned ? tr('Rimuovi fissaggio', 'Unpin') : tr('Fissa', 'Pin'))}
-                title={whyLocked || undefined}
-                aria-label={
-                  email.pinned ? tr('Rimuovi fissaggio dal messaggio', 'Unpin message') : tr('Fissa messaggio', 'Pin message')
-                }
-                disabled={locked}
-                onClick={() => action(email.id, email.pinned ? 'unpin' : 'pin')}
-              >
-                <Icon name="pin" size={18} />
-              </Button>
-              <Button
-                variant="icon"
-                tip={lockTip(tr('Segna come non letto', 'Mark unread'))}
-                title={whyLocked || undefined}
-                aria-label={tr('Segna il messaggio come non letto', 'Mark message unread')}
-                disabled={locked}
-                onClick={() => action(email.id, 'markAsUnseen')}
-              >
-                <Icon name="mail" size={18} />
-              </Button>{' '}
-              <div className="more-actions">
-                <Menu
-                  open={menu}
-                  onOpenChange={setMenu}
-                  label={tr('Azioni sul messaggio', 'Message actions')}
-                  tip={tr('Altre azioni', 'More actions')}
-                  trigger={
-                    <Button variant="icon" aria-label={tr('Altre azioni sul messaggio', 'More message actions')}>
-                      <Icon name="more" size={18} />
-                    </Button>
-                  }
-                  items={messageCommands(email)}
-                />
-              </div>
-            </div>{' '}
-            {total > 0 && position > 0 && (
-              <div className="toolbar-cluster reader-steps">
-                <span className="reader-position" aria-live="polite">
-                  {tr(`${position} di ${total}`, `${position} of ${total}`)}
-                </span>{' '}
-                <Button
-                  variant="icon"
-                  tip={tr('Messaggio precedente', 'Previous message')}
-                  shortcut="↑"
-                  aria-keyshortcuts="ArrowUp"
-                  aria-label={tr('Messaggio precedente', 'Previous message')}
-                  disabled={position <= 1}
-                  onClick={() => step(-1)}
-                >
-                  <span className="chevron-up">
-                    <Icon name="chevron" size={16} />
-                  </span>
-                </Button>
-                <Button
-                  variant="icon"
-                  tip={tr('Messaggio successivo', 'Next message')}
-                  shortcut="↓"
-                  aria-keyshortcuts="ArrowDown"
-                  aria-label={tr('Messaggio successivo', 'Next message')}
-                  disabled={position >= total}
-                  onClick={() => step(1)}
-                >
-                  <span className="chevron-down">
-                    <Icon name="chevron" size={16} />
-                  </span>
-                </Button>
-              </div>
-            )}
+                {summaryLabel}
+              </ToolbarButton>
+              {!tiny && hasPager && (
+                <>
+                  {!folded && <ToolbarSeparator />}
+                  <ToolbarPager
+                    position={position}
+                    total={total}
+                    onPrevious={() => step(-1)}
+                    onNext={() => step(1)}
+                    previousLabel={tr('Messaggio precedente', 'Previous message')}
+                    nextLabel={tr('Messaggio successivo', 'Next message')}
+                    previousShortcut="↑"
+                    nextShortcut="↓"
+                  />
+                </>
+              )}
+            </Toolbar>
           </div>
           <div className="reader-scroll" ref={scroller}>
             {outputBusy && (
@@ -395,119 +523,93 @@ export default function Reader({
                 {tr('Preparazione messaggi…', 'Preparing messages…')}
               </p>
             )}
-            <div className="message-location">
-              <span>{accounts.find((a) => a.id === email.account_id)?.name || tr('Casella di posta', 'Mailbox')}</span>
-              <Icon name="chevron" size={12} />
-              <span>{folderLabel(email.folder)}</span>
-              <span className={cn('message-label', email.category === 'Priority' && 'priority')}>
-                {categoryLabel(email.category)}
-              </span>
-            </div>
-            <div className="message-heading">
-              <h2 className="message-title">{email.subject || tr('(Senza oggetto)', '(No subject)')}</h2>{' '}
-              {!!email.subject && (
-                <CopyButton className="ms-1 size-6 min-w-0 align-middle" value={email.subject} label={tr('Copia l’oggetto', 'Copy the subject')} size="icon-xs" />
-              )}
-              {opening && (
-                // The next message is being read; this one stays until it arrives.
-                <span className="opening-mark" role="status" aria-label={tr('Apertura del messaggio…', 'Opening message…')}>
-                  <span className="spinning" aria-hidden="true">
-                    <Icon name="refresh" size={16} />
-                  </span>
-                </span>
-              )}
-            </div>
-            <div className="message-sender">
-              <div className="header-row">
-                <span className="header-label">{tr('Da', 'From')}</span>{' '}
-                <span className="header-value">
-                  <strong>{email.from_name || email.from_addr}</strong>
-                  <span className="sender-address">&lt;{email.from_addr}&gt;</span>
-                  <CopyButton
-                    className="ms-1 size-6 min-w-0 align-middle"
-                    value={email.from_addr}
-                    label={`${tr('Copia', 'Copy')} ${email.from_addr}`}
-                    size="icon-xs"
-                  />
+            <Column gap="sm">
+              <Column gap="xs" selectable>
+                <Cluster justify="between" gap="xs">
+                  <Cell grow min="sm">
+                    <Cluster gap="xs" wrap={false}>
+                      <div className="message-title">
+                        <Heading level={2} size="card">{email.subject || tr('(Senza oggetto)', '(No subject)')}</Heading>
+                      </div>
+                      {!!email.subject && (
+                        <CopyButton value={email.subject} label={tr('Copia l’oggetto', 'Copy the subject')} size="icon-xs" />
+                      )}
+                      {opening && (
+                        <span className="opening-mark" role="status" aria-label={tr('Apertura del messaggio…', 'Opening message…')}>
+                          <span className="spinning" aria-hidden="true">
+                            <Icon name="refresh" size={16} />
+                          </span>
+                        </span>
+                      )}
+                    </Cluster>
+                  </Cell>
+                  <Text variant="note">
+                    <time title={fullDate(email.date, email.date_missing)}>{messageDate(email.date, email.date_missing)}</time>
+                  </Text>
+                </Cluster>
+                <Cell role="group" aria-label={tr('Indirizzi', 'Addresses')}>
+                  <Cluster gap="xs">
+                    <Text variant="note">{tr('Da', 'From')}</Text>
+                    {email.from_name !== email.from_addr && email.from_name && <Text variant="strong" pre>{email.from_name}</Text>}
+                    {!email.from_name && !email.from_addr && <Text variant="strong">{tr('Mittente sconosciuto', 'Unknown sender')}</Text>}
+                    <Address address={email.from_addr} />
+                  </Cluster>
+                  <Recipients key={email.id} to={email.to} cc={email.cc} index={people} />
+                </Cell>
+              </Column>
+              {details && (
+                <Cluster gap="sm">
+                  <Text variant="note">
+                    {accounts.find((a) => a.id === email.account_id)?.name || tr('Casella di posta', 'Mailbox')}
+                    {' · '}{folderLabel(email.folder)}{' · '}{fullDate(email.date, email.date_missing)}
+                  </Text>
+                  <Badge variant="secondary" tone={email.category === 'Priority' ? 'warning' : undefined}>
+                    {categoryLabel(email.category)}
+                  </Badge>
+                  {email.reminder_at != null && <Badge variant="secondary">{folderLabel('Waiting')}</Badge>}
                   {!senderKnown && (
-                    <Button variant="text" className="add-sender" onClick={() => setAddingSender(true)}>
+                    <Button variant="text" onClick={() => setAddingSender(true)}>
                       {tr('Aggiungi ai contatti', 'Add to contacts')}
                     </Button>
                   )}
-                </span>
-              </div>{' '}
-              <RecipientLine label={tr('A', 'To')} kind="to" addresses={email.to} index={people} self={self} />{' '}
-              <RecipientLine label="Cc" kind="cc" addresses={email.cc} index={people} self={self} />{' '}
-              <div className="header-row">
-                <span className="header-label">{tr('Data', 'Date')}</span>{' '}
-                <time className="header-value">{fullDate(email.date, email.date_missing)}</time>
-              </div>
-            </div>
-            {addingSender && (
-              <AddFromMail
-                name={email.from_name}
-                address={email.from_addr}
-                notify={notify}
-                close={() => {
-                  setAddingSender(false);
-                  void checkSender();
-                }}
-              />
-            )}
-            <div className={cn('ai-summary', !!summary && 'expanded')}>
-              <button onClick={summarize} disabled={summarizing}>
-                <span className="summary-spark">
-                  <Icon name="spark" size={17} />
-                </span>
-                <span>
-                  {summarizing
-                    ? tr('Preparazione del riassunto…', 'Preparing summary…')
-                    : summary
-                      ? tr('Riassunto del messaggio', 'Message summary')
-                      : tr('Vai all’essenziale', 'Get the essentials')}
-                </span>
-                {!summary && (
-                  <>
-                    <span className="summary-hint">{tr('Riassumi con l’AI', 'Summarize with AI')}</span>
-                    <Icon name="chevron" size={15} />
-                  </>
-                )}
-              </button>
-              {!!summary && <p>{fixedBackendText(summary)}</p>}
-            </div>
-            {email.body_html ? (
-              <MessageHtml html={email.body_html} notify={notify} dark={dark} />
-            ) : (
-              <article className="message-body">{email.body}</article>
-            )}
-            {!!email.attachments.length && (
-              <div className="attachments">
-                <h3>
-                  {email.attachments.length}{' '}
-                  {email.attachments.length === 1 ? tr('allegato', 'attachment') : tr('allegati', 'attachments')}
-                </h3>
-                <div>
-                  {email.attachments.map((file) => (
-                    <button
-                      key={file.id}
-                      className={cn('attachment', previewAttachment?.id === file.id && 'active')}
-                      aria-expanded={previewAttachment?.id === file.id}
-                      onClick={(event) => toggleAttachment(file, event)}
-                    >
-                      <Icon name={isMessageAttachment(file.name, file.mime) ? 'mail' : 'clip'} size={16} />
-                      <strong>{file.name}</strong>
-                      <small>{humanSize(file.size)}</small>
-                      <span className="visually-hidden">
-                        {' · '}
-                        {isMessageAttachment(file.name, file.mime)
-                          ? tr('Apri messaggio', 'Open message')
-                          : tr('Anteprima', 'Preview')}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
+                  <Button variant="icon" aria-label={tr('Chiudi dettagli', 'Close details')} onClick={() => setDetails(false)}>
+                    <Icon name="close" size={16} />
+                  </Button>
+                </Cluster>
+              )}
+              {addingSender && (
+                <AddFromMail
+                  name={email.from_name}
+                  address={email.from_addr}
+                  notify={notify}
+                  close={() => {
+                    setAddingSender(false);
+                    void checkSender();
+                  }}
+                />
+              )}
+              <Separator />
+              {showSummary && (
+                <Column gap="xs" selectable aria-live="polite">
+                  <Heading
+                    size="small"
+                    level={3}
+                    tabIndex={-1}
+                    ref={(heading) => {
+                      if (heading && focusSummary.current) {
+                        focusSummary.current = false;
+                        heading.focus();
+                      }
+                    }}
+                  >
+                    {tr('Riassunto del messaggio', 'Message summary')}
+                  </Heading>
+                  <Text as="p" pre>{fixedBackendText(summary)}</Text>
+                </Column>
+              )}
+              <MessageBody email={email} dark={dark} notify={notify} />
+              <MessageAttachments files={email.attachments} currentId={previewAttachment?.id} onOpen={toggleAttachment} />
+            </Column>
           </div>
           {previewAttachment && (
             <AttachmentPanel
@@ -519,39 +621,18 @@ export default function Reader({
               close={closeAttachment}
             />
           )}
-          <div className="reader-footer">
-            <Icon name="info" size={13} />
-            <span>
-              {tr('Premi', 'Press')} <Kbd>R</Kbd> {tr('per rispondere,', 'to reply,')} <Kbd>E</Kbd>{' '}
-              {tr('per archiviare', 'to archive')}
-            </span>
-          </div>
         </>
       ) : connectMailbox && !accounts.length ? (
-        <div className="reader-empty">
-          <div className="empty-art">
-            <Icon name="mail" size={36} />
-          </div>
-          <ConnectMailbox connected={connectMailbox.connected} otherWays={connectMailbox.otherWays} />
-        </div>
-      ) : (
-        <div className="reader-empty">
-          <div className="empty-art">
-            <Icon name="mail" size={36} />
-          </div>
-          {/* An empty list has its own note beside: no message to select, no keys to move between them. */}
-          {total > 0 && (
-            <>
-              <h2>{tr('Un po’ più di concentrazione.', 'A little more focus.')}</h2>
-              <p>{tr('Seleziona un messaggio per leggerlo qui.', 'Select a message to read it here.')}</p>
-              <span>
-                <Kbd>↑</Kbd>
-                <Kbd>↓</Kbd> {tr('Spostati tra i messaggi', 'Move between messages')}
-              </span>
-            </>
-          )}
-        </div>
-      )}
+        <ConnectMailbox connected={connectMailbox.connected} otherWays={connectMailbox.otherWays} />
+      ) : total > 0 ? (
+        <Empty
+          fill
+          className="reader-empty"
+          icon={<Icon name="mail" size={32} />}
+          title={tr('Seleziona un messaggio', 'Select a message')}
+          description={<><Kbd>↑</Kbd> <Kbd>↓</Kbd> {tr('Spostati tra i messaggi', 'Move between messages')}</>}
+        />
+      ) : null}
     </section>
   );
 }

@@ -13,9 +13,11 @@ impl MeetingService {
         let _ = self.repository.save_job_result(&checkpoint);
         if let Ok(detail) = self.commit_job_result(&checkpoint) {
             // The worker still owns the lease: it is released only after this returns.
-            let detail = self.settle_after_commit(detail, &checkpoint, true);
+            let (detail, settled) = self.settle_after_commit(detail, &checkpoint, true);
             let _ = self.project(&detail);
-            self.clear_result(&checkpoint);
+            if settled {
+                self.clear_result(&checkpoint);
+            }
         }
     }
 
@@ -33,18 +35,29 @@ impl MeetingService {
         committed: MeetingDetail,
         checkpoint: &MeetingJobCheckpoint,
         lease_held: bool,
-    ) -> MeetingDetail {
+    ) -> (MeetingDetail, bool) {
         let saved = matches!(checkpoint.output, Some(MeetingJobOutput::Transcript(_)))
             && committed
                 .jobs
                 .iter()
                 .any(|job| job.id == checkpoint.job_id && job.state == "completed");
         if !saved {
-            return committed;
+            return (committed, true);
         }
         let id = committed.meeting.id;
-        let _ = self.settle_audio(id, lease_held);
-        self.repository.read(id).ok().flatten().unwrap_or(committed)
+        let settled = self.settle_audio(id, lease_held).is_ok();
+        let mut detail = self.repository.read(id).ok().flatten().unwrap_or(committed);
+        if !settled {
+            let warning = "Controllo della conservazione audio in attesa. La decisione verrà ripresa alla prossima apertura.";
+            let notice = detail.recovery_notice.get_or_insert_with(String::new);
+            if !notice.contains(warning) {
+                if !notice.is_empty() {
+                    notice.push('\n');
+                }
+                notice.push_str(warning);
+            }
+        }
+        (detail, settled)
     }
 
     pub(super) fn reconcile_job_results(&self, detail: MeetingDetail) -> MeetingDetail {
@@ -90,9 +103,12 @@ impl MeetingService {
         for checkpoint in pending {
             match self.commit_job_result(&checkpoint) {
                 Ok(saved) => {
-                    detail = self.settle_after_commit(saved, &checkpoint, lease_held);
+                    let (current, settled) = self.settle_after_commit(saved, &checkpoint, lease_held);
+                    detail = current;
                     let _ = self.project(&detail);
-                    self.clear_result(&checkpoint);
+                    if settled {
+                        self.clear_result(&checkpoint);
+                    }
                 }
                 Err(_) => {
                     let message = if durable_ids.contains(&checkpoint.job_id) {
@@ -174,9 +190,12 @@ impl MeetingService {
             if matches!(job.state.as_str(), "completed" | "failed" | "cancelled") {
                 return Ok(());
             }
-            if job.input_revision != checkpoint.input_revision {
+            // A rename while the job ran moved its revision on with the meeting's (MeetingService::update):
+            // the result answers that revision, and never one newer than the job's.
+            if job.input_revision < checkpoint.input_revision {
                 return Err(AppError::storage("Revisione del risultato AI incoerente"));
             }
+            let input_revision = job.input_revision;
             if checkpoint.output.as_ref().is_some_and(|output| !matches!(
                 (job.kind.as_str(), output),
                 ("import", MeetingJobOutput::Audio(_))
@@ -189,7 +208,7 @@ impl MeetingService {
             let mut error = None;
             if checkpoint.cancelled {
                 state = "cancelled";
-            } else if detail.revision != checkpoint.input_revision {
+            } else if detail.revision != input_revision {
                 state = "failed";
                 error = Some("Il contenuto è cambiato durante l'elaborazione. Il risultato precedente è conservato; riprova.".into());
             } else if let Some(message) = &checkpoint.error {

@@ -24,6 +24,8 @@ const MAX_OUTPUT: usize = 256 * 1024;
 
 pub fn context() -> AppResult<Arc<ServiceContext>> {
     let data_dir = Store::data_dir();
+    use crate::infrastructure::workspace_guard;
+    let guard = workspace_guard::modern_lock(&data_dir)?;
     // Task 4.3: import the JSON store on first use (idempotent), then follow
     // the same engine marker as the desktop process — two processes on two
     // engines would split the mail data.
@@ -35,7 +37,7 @@ pub fn context() -> AppResult<Arc<ServiceContext>> {
     } else {
         Arc::new(JsonStoreRepository::new(Store::path()))
     };
-    let repository = crate::infrastructure::workspace_guard::modern(base, &data_dir)?;
+    let repository = workspace_guard::hold_modern(base, guard);
     repository.read()?;
     // The same factory as the window (D9, A11): the session is only read from the vault, and
     // only for the compute routes.
@@ -113,6 +115,14 @@ impl ScopedRepository {
     }
 }
 impl StoreRepository for ScopedRepository {
+    fn includes_local_contacts(&self) -> bool {
+        self.profile.account_ids.is_none() && self.base.includes_local_contacts()
+    }
+    fn append_activity(&self, entry: &crate::domain::activity::NewActivity, at_ms: i64) -> AppResult<Option<i64>> {
+        // The operation has already committed. Keep its audit even when permissions change
+        // between commit and logging. The scoped wrapper exposes no unfiltered history.
+        self.base.append_activity(entry, at_ms)
+    }
     fn read(&self) -> AppResult<Store> {
         let store = self.base.read()?;
         self.verify(&store)?;
@@ -427,22 +437,10 @@ impl Server {
             );
         }
         let fingerprint = serde_json::to_string(&profile)?;
+        let file_lease = (args.get("handle").is_some() || args.get("attachments").is_some())
+            .then(super::files::use_lease).transpose()?;
         if let Some(handle) = args["handle"].as_str() {
             super::files::check_profile(handle, &self.profile, &fingerprint)?;
-        }
-        if let Some(handles) = args["attachments"].as_array() {
-            let replay = name == "send_email"
-                && self
-                    .context
-                    .read()?
-                    .outbox
-                    .iter()
-                    .any(|o| Some(o.key.as_str()) == args["idempotency_key"].as_str());
-            if !replay {
-                for handle in handles.iter().filter_map(Value::as_str) {
-                    super::files::check_profile(handle, &self.profile, &fingerprint)?;
-                }
-            }
         }
         let context = {
             let mut cache = self
@@ -450,7 +448,7 @@ impl Server {
                 .lock()
                 .map_err(|_| AppError::storage("MCP context lock failed"))?;
             if cache.as_ref().is_none_or(|(key, _)| key != &fingerprint) {
-                *cache = Some((fingerprint, scoped(&self.context, &profile, &self.profile)));
+                *cache = Some((fingerprint.clone(), scoped(&self.context, &profile, &self.profile)));
             }
             cache.as_ref().unwrap().1.clone()
         };
@@ -466,10 +464,12 @@ impl Server {
                 let paths = handles
                     .iter()
                     .map(|handle| {
+                        let handle = handle.as_str().ok_or_else(|| {
+                            AppError::validation("Attachments must be file handles")
+                        })?;
+                        super::files::check_profile(handle, &self.profile, &fingerprint)?;
                         super::files::resolve_scoped(
-                            handle.as_str().ok_or_else(|| {
-                                AppError::validation("Attachments must be file handles")
-                            })?,
+                            handle,
                             Some(&allowed),
                         )
                         .map(|p| p.to_string_lossy().into_owned())
@@ -488,7 +488,7 @@ impl Server {
         } else if super::outbox::handles(name) {
             super::outbox::call(context, name, &trusted_args)?
         } else {
-            super::tools::call(context, name, &trusted_args)?
+            super::tools::call_with_file_lease(context, name, &trusted_args, file_lease)?
         };
         if !data.is_object() {
             data = json!({"data":data});
@@ -810,10 +810,14 @@ fn worker_loop(context: Arc<ServiceContext>, stop: Arc<AtomicBool>) {
     );
     let drafts = crate::application::drafts::DraftService::new(context.clone());
     let scheduler = crate::application::scheduler::SchedulerService::new(context.clone(), drafts);
+    let mut next_file_cleanup = std::time::Instant::now();
     while !stop.load(Ordering::Acquire) {
         let _ = super::jobs::cleanup();
-        if let Err(e) = super::outbox::tick(context.clone()) {
-            eprintln!("Outbox worker: {}", e.code);
+        if std::time::Instant::now() >= next_file_cleanup {
+            if let Err(error) = prune_managed_files(context.repository.as_ref()) {
+                eprintln!("MCP file cleanup: {}", error.code);
+            }
+            next_file_cleanup = std::time::Instant::now() + std::time::Duration::from_secs(60);
         }
         if let Err(e) = scheduler.tick() {
             eprintln!("Scheduler: {}", e.code);
@@ -827,6 +831,10 @@ fn worker_loop(context: Arc<ServiceContext>, stop: Arc<AtomicBool>) {
     }
     let _ = std::fs::remove_file(root.join("mcp-worker.json"));
 }
+pub fn prune_managed_files(repository: &dyn StoreRepository) -> AppResult<()> {
+    super::files::cleanup(repository)
+}
+
 pub fn worker() {
     match context() {
         Ok(context) => worker_loop(context, Arc::new(AtomicBool::new(false))),
@@ -900,6 +908,27 @@ mod tests {
         store
     }
     #[test]
+    fn assistant_actions_reach_the_workspace_activity_log_through_both_wrappers() {
+        use crate::domain::activity::{ActivityFilter, ActivitySource, NewActivity};
+        let root = std::env::temp_dir().join(format!("qamille-mcp-audit-{}-{}",
+            std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let base = Arc::new(MemoryRepository::new(fixture()));
+        let scope = ScopedRepository {
+            base: crate::infrastructure::workspace_guard::modern(base.clone(), &root).unwrap(),
+            name: None,
+            profile: Profile { account_ids: Some(vec![1]), ..Default::default() },
+        };
+        let entry = NewActivity { source: ActivitySource::Assistant, account_id: Some(1), code: "test".into(), ..Default::default() };
+        assert!(scope.append_activity(&entry, 50).unwrap().is_some());
+        let history = base.activity_page(None, 5, ActivityFilter::All).unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].source, ActivitySource::Assistant);
+        assert!(scope.activity_page(None, 5, ActivityFilter::All).unwrap().is_empty());
+        drop(scope);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn scoped_commits_preserve_hidden_accounts_and_undo_actions() {
         let base = Arc::new(MemoryRepository::new(fixture()));
         let scope = ScopedRepository {
@@ -910,6 +939,7 @@ mod tests {
                 ..Default::default()
             },
         };
+        assert!(!scope.includes_local_contacts());
         let visible = scope.read().unwrap();
         assert_eq!(visible.accounts.len(), 1);
         assert_eq!(visible.undo_actions.len(), 1);

@@ -4,6 +4,7 @@ import fixture from './sample.json';
 import { tr } from './i18n';
 import { call } from './api';
 import { emptyCapture, lastCapture, publishCapture, subscribeCapture } from './capture-bus';
+import { demoKeepAudio } from './demo-keep-audio';
 
 // The recording state is shared through the capture bus (its own module, so plain node can test it).
 export { emptyCapture, lastCapture, publishCapture, subscribeCapture };
@@ -128,7 +129,10 @@ export interface MeetingDetail {
   reconcile_projection?: boolean;
   /** The recorded audio was deleted after a good transcript made it useless. */
   audio_removed: boolean;
-  /** Why the audio was kept: 'empty_transcript' or 'interrupted_capture'; null while undecided or once removed. */
+  /**
+   * Why the audio was kept: 'empty_transcript', 'interrupted_capture', or 'kept_by_choice' (Settings keeps it); null
+   * while undecided or once removed.
+   */
   audio_kept: string | null;
   /** Computed by the backend. List pages drop the chunks and transcripts, so rows read these two. */
   has_audio: boolean;
@@ -267,88 +271,19 @@ export async function meetingCall<T>(
   }
 }
 
-// Keeps edits available across navigation; flushing never discards a conflicting draft.
-interface NoteDraft {
-  text: string;
-  revision: number;
-  generation: number;
-}
-const noteDrafts = new Map<number, NoteDraft>();
-const saves = new Map<number, Promise<MeetingDetail>>();
+// A second press while a meeting is being deleted joins the deletion on its way.
 const deletions = new Map<number, Promise<void>>();
-export const cachedMeetingDraft = (id: number) => noteDrafts.get(id);
-export function cacheMeetingDraft(id: number, text: string, revision: number) {
-  const old = noteDrafts.get(id);
-  noteDrafts.set(id, {
-    text,
-    revision: old?.revision ?? revision,
-    generation: (old?.generation ?? 0) + 1,
-  });
-}
-export function resetMeetingDraft(id: number) {
-  noteDrafts.delete(id);
-}
-export async function saveMeetingDraft(id: number): Promise<MeetingDetail | null> {
-  const deleting = deletions.get(id);
-  if (deleting) {
-    await deleting;
-    return null;
-  }
-  const inFlight = saves.get(id);
-  if (inFlight) {
-    await inFlight;
-    return saveMeetingDraft(id);
-  }
-  const draft = noteDrafts.get(id);
-  if (!draft) return null;
-  const save = meetingCall<MeetingDetail>('meeting_save_notes', {
-    id,
-    text: draft.text,
-    expectedRevision: draft.revision,
-  });
-  saves.set(id, save);
-  try {
-    const result = await save;
-    const latest = noteDrafts.get(id);
-    if (latest?.generation === draft.generation) noteDrafts.delete(id);
-    else if (latest) latest.revision = result.revision;
-    return result;
-  } finally {
-    saves.delete(id);
-  }
-}
-// Deletion waits for a save already sent to the backend. Later flushes join the
-// deletion instead of writing notes after it; failed deletion keeps the draft.
 export function deleteMeeting(id: number): Promise<void> {
   const existing = deletions.get(id);
   if (existing) return existing;
-  const pendingSave = saves.get(id);
-  const deletion = (async () => {
-    if (pendingSave) {
-      try { await pendingSave; } catch { /* An unsaved draft does not prevent explicit deletion. */ }
-    }
-    await meetingCall('meeting_delete', { id });
-    resetMeetingDraft(id);
-  })();
+  const deletion = meetingCall<void>('meeting_delete', { id });
   deletions.set(id, deletion);
   void deletion.finally(() => deletions.delete(id)).catch(() => {});
   return deletion;
 }
-export function rebaseMeetingDraft(id: number, revision: number) {
-  const draft = noteDrafts.get(id);
-  if (draft) draft.revision = revision;
-}
-export async function flushMeetingDrafts(): Promise<boolean> {
-  try {
-    await Promise.all([...deletions.values()]);
-    for (const id of [...noteDrafts.keys()]) {
-      await saveMeetingDraft(id);
-      if (noteDrafts.has(id)) await saveMeetingDraft(id);
-    }
-    return noteDrafts.size === 0;
-  } catch {
-    return false;
-  }
+/** Waits for the deletions on their way, so closing does not cut one short. A failed one was said where it was asked. */
+export async function settleMeetingDeletions(): Promise<void> {
+  await Promise.allSettled([...deletions.values()]);
 }
 
 // Browser preview: synthetic data only. No microphone, filesystem or cloud access.
@@ -815,6 +750,33 @@ function demoAudioVerdict(
     return 'interrupted_capture';
   return 'remove';
 }
+/** `audio_kept` when the transcript is good and the audio stays because Settings asks to keep it. */
+export const KEPT_BY_CHOICE = 'kept_by_choice';
+/**
+ * The preview's recording: silence as long as the meeting's chunks (at most a minute), a WAV of 16 kHz, 16 bit, mono,
+ * as `meeting_audio` sends it.
+ */
+function demoWav(detail: MeetingDetail): ArrayBuffer {
+  const ms = Math.min(60_000, detail.capture.chunks.reduce((end, chunk) => Math.max(end, chunk.end_ms), 0));
+  const samples = Math.max(1, Math.round(ms * 16));
+  const buffer = new ArrayBuffer(44 + samples * 2);
+  const view = new DataView(buffer);
+  const text = (at: number, value: string) => [...value].forEach((char, i) => view.setUint8(at + i, char.charCodeAt(0)));
+  text(0, 'RIFF');
+  view.setUint32(4, 36 + samples * 2, true);
+  text(8, 'WAVE');
+  text(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, 16_000, true);
+  view.setUint32(28, 32_000, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  text(36, 'data');
+  view.setUint32(40, samples * 2, true);
+  return buffer;
+}
 // 16 kHz, 16 bit, mono: 32 bytes per millisecond.
 const demoAudioBytes = (detail: MeetingDetail) =>
   detail.capture.chunks.reduce(
@@ -851,7 +813,9 @@ function removeDemoAudio(detail: MeetingDetail) {
 }
 function settleDemoAudio(detail: MeetingDetail) {
   const verdict = demoAudioVerdict(detail);
-  if (verdict === 'remove') removeDemoAudio(detail);
+  // Settings keeps the audio: it stays, to listen to beside the transcript, until it is deleted by hand.
+  if (verdict === 'remove' && demoKeepAudio.on) detail.audio_kept = KEPT_BY_CHOICE;
+  else if (verdict === 'remove') removeDemoAudio(detail);
   else if (verdict !== 'pending') detail.audio_kept = verdict;
 }
 function demoAudioCleanup(apply: boolean): AudioCleanup {
@@ -955,6 +919,12 @@ async function previewMeeting(command: string, args: Record<string, unknown>): P
       if (args.enabled === false) unreadableDemoMeetings.delete(Number(args.id));
       else unreadableDemoMeetings.add(Number(args.id));
       return;
+    case 'meeting_interrupted_capture': {
+      const interrupted = demoMeetings.filter((meeting) => !meeting.deleted && meeting.capture.state === 'interrupted')
+        .sort((a, b) => b.meeting.date - a.meeting.date || b.meeting.id - a.meeting.id)[0];
+      return interrupted ? { ...emptyCapture(), state: 'interrupted', meeting_id: interrupted.meeting.id,
+        elapsed_ms: interrupted.capture.elapsed_ms, saved_ms: interrupted.capture.saved_ms } : null;
+    }
     case 'meeting_capture_status':
       return clone(demoCapture);
     case 'meeting_preview_restart':
@@ -1087,6 +1057,10 @@ async function previewMeeting(command: string, args: Record<string, unknown>): P
     }
     default:
       break;
+  }
+  if (command === 'meeting_audio_release') {
+    if (typeof args.uri === 'string') URL.revokeObjectURL(args.uri);
+    return;
   }
   const d = getDemo(args.id);
   if (
@@ -1234,7 +1208,15 @@ async function previewMeeting(command: string, args: Record<string, unknown>): P
         };
       startDemoRun(d, 'summarize');
       break;
-    // The manual way out for audio that was kept (empty transcript, recording with gaps).
+    // The browser demo has no native audio protocol.
+    case 'meeting_audio':
+      if (d.audio_removed || !d.capture.chunks.length)
+        throw {
+          code: 'audio_unavailable',
+          message: tr("L'audio di questa riunione non c'è più.", 'The audio of this meeting is gone.'),
+        };
+      return URL.createObjectURL(new Blob([demoWav(d)], { type: 'audio/wav' }));
+    // The manual way out for audio that was kept (empty transcript, recording with gaps, or kept by choice).
     case 'meeting_discard_audio':
       if (!d.audio_kept || d.audio_removed)
         throw {

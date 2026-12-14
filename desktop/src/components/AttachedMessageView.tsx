@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import Button from '../ui/Button';
 import Icon from '../ui/Icon';
+import { DescriptionList, ItemGroup, ItemList, ItemRow } from '../ui/ItemList';
+import { Column, Heading, Loading, Skeleton, Text } from '../ui/Layout';
+import Note from '../ui/Note';
 import MessageHtml from './MessageHtml';
 import { call, errorText, fullDate } from '../lib/api';
 import { humanSize } from '../lib/file-size';
 import { fixedBackendText, tr } from '../lib/i18n';
 import type { AttachedMessage, AttachedPart } from '../lib/types';
-import './AttachedMessageView.css';
 
 export type AttachedMessageViewProps = {
   emailId: number;
@@ -82,81 +84,69 @@ export default function AttachedMessageView({
   }, [emailId, attachmentId, pathKey]);
 
   return (
-    <div className="attached-message" aria-busy={loading}>
+    // Content, not interface: selectable and copied as text (Sigrid's data-selectable).
+    <Column gap="md" aria-busy={loading} data-selectable="">
       {loading ? (
-        <p className="attached-status" role="status">
-          {tr('Apertura del messaggio allegato…', 'Opening the attached message…')}
-        </p>
+        <Loading label={tr('Apertura del messaggio allegato…', 'Opening the attached message…')}>
+          <Column gap="md"><Skeleton width="84%" line /><Skeleton width="62%" line /></Column>
+        </Loading>
       ) : errorMessage ? (
-        <div className="attached-alert" role="alert">
-          <p>{fixedBackendText(errorMessage)}</p>
-          <div className="attached-alert-actions">
+        <Note
+          tone="error"
+          title={fixedBackendText(errorMessage)}
+          actions={<>
             <Button variant="text" onClick={() => void load()}>
               {tr('Riprova', 'Try again')}
             </Button>
             <Button variant="text" onClick={showAsFile}>
               {tr('Apri come file', 'Open as a file')}
             </Button>
-          </div>
-        </div>
+          </>}
+        />
       ) : message ? (
         <>
-          <h2 className="attached-subject">{message.subject}</h2>
-          <div className="message-sender attached-sender">
-            <div className="header-row">
-              <span className="header-label">{tr('Da', 'From')}</span>{' '}
-              <span className="header-value">
-                <strong>{message.from_name || message.from_addr || tr('Mittente sconosciuto', 'Unknown sender')}</strong>
-                {message.from_addr && message.from_addr !== message.from_name && (
-                  <span className="sender-address">&lt;{message.from_addr}&gt;</span>
-                )}
-              </span>
-            </div>
-            {!!message.to.length && (
-              <div className="header-row">
-                <span className="header-label">{tr('A', 'To')}</span>
-                <span className="header-value">{message.to.join(', ')}</span>
-              </div>
-            )}
-            {!!message.cc.length && (
-              <div className="header-row">
-                <span className="header-label">Cc</span>
-                <span className="header-value">{message.cc.join(', ')}</span>
-              </div>
-            )}
-            <div className="header-row">
-              <span className="header-label">{tr('Data', 'Date')}</span>{' '}
-              <time className="header-value">{fullDate(message.date ?? 0, message.date == null)}</time>
-            </div>
-          </div>
+          <Heading level={2}>{message.subject}</Heading>
+          {/* Who sent it, to whom and when: Sigrid's names beside their values. */}
+          <DescriptionList
+            aria-label={tr('Intestazione', 'Header')}
+            items={[
+              {
+                name: tr('Da', 'From'),
+                value: (
+                  <>
+                    <Text variant="strong">{message.from_name || message.from_addr || tr('Mittente sconosciuto', 'Unknown sender')}</Text>
+                    {message.from_addr && message.from_addr !== message.from_name && <Text variant="muted"> &lt;{message.from_addr}&gt;</Text>}
+                  </>
+                ),
+              },
+              !!message.to.length && { name: tr('A', 'To'), value: message.to.join(', ') },
+              !!message.cc.length && { name: 'Cc', value: message.cc.join(', ') },
+              { name: tr('Data', 'Date'), value: <time>{fullDate(message.date ?? 0, message.date == null)}</time> },
+            ]}
+          />
           {message.body_html ? (
-            <MessageHtml html={message.body_html} notify={notify} dark={dark} />
+            <MessageHtml key={`${emailId}:${attachmentId}:${pathKey}`} html={message.body_html} notify={notify} dark={dark} />
           ) : (
             <article className="message-body">{message.body}</article>
           )}
           {!!message.attachments.length && (
-            <div className="attachments">
-              <h3>
-                {message.attachments.length}{' '}
-                {message.attachments.length === 1 ? tr('allegato', 'attachment') : tr('allegati', 'attachments')}
-              </h3>
-              <div>
+            <ItemGroup title={tr('Allegati', 'Attachments')} count={message.attachments.length}>
+              <ItemList aria-label={tr('Allegati', 'Attachments')}>
                 {message.attachments.map((part) => (
-                  <button key={part.index} className="attachment" onClick={() => openPart(part)}>
-                    <Icon name={part.message ? 'mail' : 'clip'} size={16} />
-                    <strong>{part.name}</strong>
-                    <small>{humanSize(part.size)}</small>
-                    <span className="visually-hidden">
-                      {' · '}
-                      {part.message ? tr('Apri messaggio', 'Open message') : tr('Anteprima', 'Preview')}
-                    </span>
-                  </button>
+                  <ItemRow
+                    key={part.index}
+                    title={part.name}
+                    leading={<Icon name={part.message ? 'mail' : 'clip'} size={16} />}
+                    description={part.message ? tr('Apri messaggio', 'Open message') : tr('Anteprima', 'Preview')}
+                    meta={humanSize(part.size)}
+                    onClick={() => openPart(part)}
+                  />
                 ))}
-              </div>
-            </div>
+              </ItemList>
+            </ItemGroup>
           )}
         </>
       ) : null}
-    </div>
+    </Column>
   );
 }

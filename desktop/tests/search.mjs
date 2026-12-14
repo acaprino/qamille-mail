@@ -24,11 +24,7 @@ assert.equal(
   search.withSearchFilter('from:a OR from:b', 'subject', 'contract'),
   '(from:a OR from:b) subject:contract',
 );
-assert.deepEqual(search.filterValues('(from:a OR from:"b c") has:attachment', 'from'), ['a', 'b c']);
-assert.deepEqual(search.filterValues('from:a to:b', 'to'), ['b']);
-assert.equal(search.withPeople('has:attachment', 'from', ['a', ' b ']), 'has:attachment (from:a OR from:b)');
-assert.equal(search.withPeople('from:a has:attachment', 'from', []), 'has:attachment');
-assert.equal(search.withPeople('has:attachment', 'from', ['x']), 'has:attachment from:x');
+// The people of the filters (filterValues, withPeople) are tests/search-query.mjs, which Verify runs.
 assert.equal(search.removeSearchChip('(from:a OR from:b) subject:contract', 0), '');
 assert.deepEqual(search.aroundRange('around:2026-10-15'), {
   day: '2026-10-15',
@@ -70,7 +66,7 @@ async function settled() {
   await page.locator('.search-progress').waitFor({ state: 'hidden' });
 }
 async function query(text) {
-  const input = page.getByRole('textbox', { name: 'Search mail', exact: true });
+  const input = page.getByRole('searchbox', { name: 'Search mail', exact: true });
   await input.fill(text);
   await input.press('Enter');
   await settled();
@@ -78,18 +74,39 @@ async function query(text) {
 // What narrows a search is one panel that opens from the search field; the form of every filter is behind «Advanced filters».
 const panel = page.locator('#search-filters-popover');
 async function openForm(name = 'Search mail', advanced = 'Advanced filters') {
-  await page.getByRole('textbox', { name, exact: true }).click();
+  await page.getByRole('searchbox', { name, exact: true }).click();
   await panel.getByRole('button', { name: new RegExp(`^${advanced}`) }).click();
 }
 
 try {
   await page.goto(process.env.QAMILLE_PREVIEW_URL || 'http://127.0.0.1:1420');
-  await page.getByRole('textbox', { name: 'Search mail', exact: true }).waitFor();
+  await page.getByRole('searchbox', { name: 'Search mail', exact: true }).waitFor();
   assert.equal(
     await page.evaluate(() => '__TAURI_INTERNALS__' in window),
     false,
     'Search UI tests must use the isolated browser preview',
   );
+
+  const search = page.getByRole('searchbox', { name: 'Search mail', exact: true });
+  await search.click();
+  await panel.getByRole('button', { name: 'With attachment', exact: true }).click();
+  await panel.getByRole('button', { name: 'Advanced filters', exact: true }).click();
+  await panel.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect(search).toHaveValue(/has:attachment/);
+  await query('');
+
+  const bounds = 'after:2026-10-01 before:2026-11-01';
+  await query(bounds);
+  await openForm();
+  await panel.getByRole('textbox', { name: 'From', exact: true }).fill('maria@example.com');
+  await panel.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect(search).toHaveValue(/after:2026-10-01/);
+  await expect(search).toHaveValue(/before:2026-11-01/);
+  await expect(search).toHaveValue(/from:maria@example.com/);
+  await openForm();
+  await panel.getByRole('button', { name: 'Clear', exact: true }).click();
+  await panel.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect(search).toHaveValue('');
 
   await openForm();
   await panel.getByRole('combobox', { name: 'When' }).click();
@@ -115,7 +132,7 @@ try {
   });
   await panel.getByRole('button', { name: 'Apply', exact: true }).click();
   assert.equal(
-    await page.getByRole('textbox', { name: 'Search mail', exact: true }).inputValue(),
+    await page.getByRole('searchbox', { name: 'Search mail', exact: true }).inputValue(),
     'around:2026-10-15/6d',
   );
   await settled();
@@ -124,32 +141,32 @@ try {
   await page.getByRole('button', { name: 'I can’t find it', exact: true }).click();
   await page.getByRole('button', { name: 'Try 14 days before and after', exact: true }).click();
   assert.equal(
-    await page.getByRole('textbox', { name: 'Search mail', exact: true }).inputValue(),
+    await page.getByRole('searchbox', { name: 'Search mail', exact: true }).inputValue(),
     'around:2026-10-15/14d',
   );
   await settled();
   await page.getByRole('button', { name: 'Undo change', exact: true }).click();
   assert.equal(
-    await page.getByRole('textbox', { name: 'Search mail', exact: true }).inputValue(),
+    await page.getByRole('searchbox', { name: 'Search mail', exact: true }).inputValue(),
     'around:2026-10-15/6d',
   );
   console.log('PASS recovery widens one filter and undo restores the original query');
 
   await page.setViewportSize({ width: 1440, height: 1000 });
   await query('Dinner');
-  await page.locator('.mail-open', { hasText: 'Dinner on Saturday?' }).waitFor();
-  const before = await page.locator('.mail-open').count();
+  await page.locator('[data-mail-open]', { hasText: 'Dinner on Saturday?' }).waitFor();
+  const before = await page.locator('[data-mail-open]').count();
   await query('around:2026-02-31');
   await page.locator('.search-error').waitFor();
   assert.equal(
-    await page.locator('.mail-open').count(),
+    await page.locator('[data-mail-open]').count(),
     before,
     'Invalid queries keep the last valid results',
   );
   assert.match(await page.locator('.search-error').innerText(), /Dinner/);
   await page.getByRole('button', { name: 'Search as text', exact: true }).click();
   assert.equal(
-    await page.getByRole('textbox', { name: 'Search mail', exact: true }).inputValue(),
+    await page.getByRole('searchbox', { name: 'Search mail', exact: true }).inputValue(),
     '"around:2026-02-31"',
   );
   await settled();
@@ -166,26 +183,26 @@ try {
   await panel.getByRole('button', { name: 'Apply', exact: true }).click();
   await settled();
   await page
-    .locator('.mail-open', { hasText: 'Q4 proposal: can you review by Thursday?' })
+    .locator('[data-mail-open]', { hasText: 'Q4 proposal: can you review by Thursday?' })
     .waitFor();
-  await expect(page.locator('.mail-open')).toHaveCount(1);
+  await expect(page.locator('[data-mail-open]')).toHaveCount(1);
   await openForm();
   await panel.getByRole('combobox', { name: 'When' }).click();
   await page.getByRole('option', { name: 'Exact day', exact: true }).click();
   await panel.getByLabel('Date', { exact: true }).press('Escape');
   assert.equal(
     await page
-      .getByRole('textbox', { name: 'Search mail', exact: true })
+      .getByRole('searchbox', { name: 'Search mail', exact: true })
       .evaluate((input) => input === document.activeElement),
     true,
   );
   console.log('PASS exact sender filtering and Escape restores search focus');
 
   await query('(from:maria@client-example.com OR from:alex.home@example.org)');
-  assert.equal(await page.locator('.search-chip').count(), 1);
-  await page.locator('.search-chip-remove').click();
+  assert.equal(await page.locator('[data-search-chip]').count(), 1);
+  await page.locator('[data-search-chip-remove]').click();
   assert.equal(
-    await page.getByRole('textbox', { name: 'Search mail', exact: true }).inputValue(),
+    await page.getByRole('searchbox', { name: 'Search mail', exact: true }).inputValue(),
     '',
   );
   console.log('PASS boolean query chips preserve grouping and clear safely');
@@ -196,7 +213,7 @@ try {
   await page.getByRole('button', { name: 'Save changes', exact: true }).click();
   // Back to the first folder of the sidebar (Sigrid's), whose name follows the language the settings just changed.
   await page.locator('[data-slot="sidebar"]').getByRole('button', { name: /^(Inbox|Posta in arrivo)/ }).first().click();
-  await page.getByRole('textbox', { name: 'Cerca email', exact: true }).waitFor();
+  await page.getByRole('searchbox', { name: 'Cerca email', exact: true }).waitFor();
   await openForm('Cerca email', 'Filtri avanzati');
   await panel.getByRole('combobox', { name: 'Quando' }).click();
   await page.getByRole('option', { name: 'Intorno a una data', exact: true }).click();

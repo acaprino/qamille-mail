@@ -23,11 +23,20 @@ const PAIRS = [
   ['color-accent', 'color-raised'],
   ['color-accent', 'color-raised'],
   ['color-accent', 'color-selected'],
-  ['color-accent', 'badge'], // the count chip; dark --badge is picked to keep this at 4.5:1
-  ['color-accent', 'avatar'],
-  // Content on the filled accent
+  ['accent-on-selected', 'badge'], // the count chip: --badge is Sigrid's selection
+  ['accent-on-selected', 'color-selected'],
+  // Qamille's mixes of the engine's colours (theme/look.ts)
+  ['color-ink', 'hover'],
+  ['color-ink-mute', 'hover'],
+  ['color-ink', 'summary-bg'],
+  ['color-accent', 'summary-bg'],
+  ['label-text', 'label-bg'],
+  ['priority-text', 'priority-bg'],
+  ['priority-text', 'priority-wash'],
+  ['priority-text', 'color-raised'],
+  // Content on the filled accent: Qamille draws the primary's text on --color-primary only (styles.css).
+  // In the dark scheme --color-accent is a light colour for text; the primary's text on it is no pair Qamille draws.
   ['color-primary-foreground', 'color-primary'],
-  ['color-primary-foreground', 'color-accent'],
   // Dark sidebar
   ['color-sidebar-ink', 'color-sidebar-paper'],
   ['color-sidebar-mute', 'color-sidebar-paper'],

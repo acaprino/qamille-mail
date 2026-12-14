@@ -1,11 +1,17 @@
-import { Suspense, lazy, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
-import Kbd from './ui/Kbd';
+import { Activity as KeepMounted, Suspense, lazy, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
+import { CommandPalette, CommandsProvider, useCommand, useCommandPalette } from './ui/Commands';
+import Empty from './ui/Empty';
 import { rememberSearch } from './lib/search';
 import { useLand } from './ui/motion';
 import Button from './ui/Button';
 import Toaster, { notify as showNotice, type NoticeAction } from './ui/Toaster';
 import { listen } from '@tauri-apps/api/event';
 import Sidebar from './components/Sidebar';
+import { AppShell, DrawerButton, QamilleBrand, TitleBar, ToolbarTab, ToolbarTabs, useMedia } from './ui/AppShell';
+import { KeyHints, StatusBar, StatusCell, Toolbar, ToolbarButton, ToolbarSpacer } from './ui/Toolbar';
+import { ItemList, ItemRow } from './ui/ItemList';
+import ContentSplit from './ui/ContentSplit';
+import { Cluster, Column, Heading, Page, Text } from './ui/Layout';
 import WindowControls from './components/WindowControls';
 import MailList from './components/MailList';
 import { imeComposing } from './lib/ime';
@@ -24,7 +30,7 @@ import HistoryUnreadDialog from './components/HistoryUnreadDialog';
 import Onboarding from './components/Onboarding';
 import LegacyLocalNotice from './components/LegacyLocalNotice';
 import VaultNotice from './components/VaultNotice';
-import UpdateNotice from './components/UpdateNotice';
+import UpdateNotice, { useUpdateReady } from './components/UpdateNotice';
 import type { AppEdition } from './components/ComputeSettings';
 import Settings, { type SettingsHandle } from './components/Settings';
 import UnsavedDialog from './components/UnsavedDialog';
@@ -32,13 +38,14 @@ import Assistant from './components/Assistant';
 import Calendar from './components/Calendar';
 import Contacts from './components/Contacts';
 import Meetings from './components/Meetings';
-import MeetingRecordingIndicator from './components/meetings/MeetingRecordingIndicator';
-import { captureActive, flushMeetingDrafts, meetingCall, requestMeetingOpen, type CaptureSnapshot } from './lib/meetings';
+import MeetingRecordingIndicator, { useRecordingCapture } from './components/meetings/MeetingRecordingIndicator';
+import { captureActive, meetingCall, requestMeetingOpen, settleMeetingDeletions, type CaptureSnapshot } from './lib/meetings';
 import { installWindowCloseHandler, registerCloseGuard } from './lib/window-close';
 import { paintWindowBackground } from './lib/native-window';
 import { installWindowShell, windowAppearance, zoomWindow } from './lib/window-shell';
 import { installNotificationOpen } from './lib/notification-open';
 import Icon from './ui/Icon';
+import Avatar, { AvatarGroup } from './ui/Avatar';
 import UndoStack from './components/UndoStack';
 import { refreshActivity } from './lib/activity-center';
 import ActivityPage from './components/ActivityPage';
@@ -47,12 +54,14 @@ import { call, desktop, errorText, shortDate } from './lib/api';
 import { syncGoogleCalendars } from './lib/calendar';
 import { readPreference, savePreference } from './lib/preferences';
 import { appearancePreference, resolvedAppearance, saveAppearance, systemPrefersDark, type Appearance } from './lib/appearance';
+import { applyLook, saveLook, savedLook } from './theme/apply-look';
+import type { Look } from './theme/look';
 import { configureRegional, configureRegionalWording, regionalLocale, regionalTimeZone } from './lib/regional';
 import { backendText, folderLabel, isItalian, setLanguageLocale, tr, useLanguage } from './lib/i18n';
-import { personIndex, type PersonIndex } from './lib/people';
-import { replyAllRecipients } from './lib/reply-all';
+import { draftRecipients, personIndex, type PersonIndex } from './lib/people';
+import { ownAddresses, replyAllRecipients } from './lib/reply-all';
 import { installMailtoRouting, mailtoDraft, type MailtoFields } from './lib/mailto';
-import { savedFileActions } from './lib/saved-file';
+import { savedFileActions, savedFileNotice } from './lib/saved-file';
 import { rowMenuAction, rowMenuEntries, showRowMenu } from './lib/row-menu';
 import { patchExtraRead, repliesOf, threadState } from './lib/groups';
 import { useStore } from './lib/store';
@@ -79,7 +88,7 @@ import type {
   Workspace,
   UndoAction,
 } from './lib/types';
-import { Input } from './ui/Input';
+import SearchField from './ui/SearchField';
 
 // The composer dock is only needed once a draft is open: it is loaded on demand.
 const ComposerDock = lazy(() => import('./components/ComposerDock'));
@@ -101,6 +110,8 @@ interface SearchUndo {
 interface AppState {
   workspace: Workspace | null;
   appearance: Appearance;
+  /** The look the person chose (accent, tone, density): theme/look.ts. */
+  look: Look;
   systemDark: boolean;
   view: Folder;
   accountId: number | null;
@@ -150,7 +161,7 @@ interface AppState {
   /** Accounts whose Spam or Trash, open now, is being fetched from the server (W3.1). */
   fetchingFolder: number[];
   /** The Professional build's first start (spec A8): shown before the main window. */
-  onboarding: AppEdition | null;
+  startup: { phase: 'checking' | 'ready' } | { phase: 'sign-in'; edition: AppEdition };
   fatal: string;
   // A message opened as shown-only stays so until the view changes (see shownOnly).
   openedShownOnly: Set<number>;
@@ -181,11 +192,29 @@ function useLiveState<T extends object>(init: () => T): T {
 
 const emptyPage = (): MailPage => ({ items: [], total: 0, next_offset: null });
 const special = new Set(['Settings', 'Calendar', 'Contacts', 'Meetings', 'Assistant', 'Drafts', 'Activity']);
+/** The places of the app beside the mail, in the order of the title bar, each with its icon. */
+const PLACES: [Folder, string][] = [
+  ['Calendar', 'calendar'],
+  ['Contacts', 'contacts'],
+  ['Meetings', 'mic'],
+  ['Assistant', 'spark'],
+];
 // The backend answers at most 100 rows per list_mail call (INV-007, mail.rs clamps the limit).
 const mailCallMax = 100;
 const leavesList = ['archive', 'moveToTrash', 'markAsDone', 'snooze'];
 
+function NavigationCommand({ place, go }: { place: Folder; go: (place: Folder) => void }) {
+  useCommand({ id: `go.${place}`, group: tr('Navigazione', 'Navigation'), label: folderLabel(place), run: () => go(place) });
+  return null;
+}
+
 export default function App() {
+  return <CommandsProvider palette={false}><MainWindow /></CommandsProvider>;
+}
+
+function MainWindow() {
+  const { open: commandsOpen, setOpen: setCommandsOpen } = useCommandPalette();
+  const paletteOpener = useRef<Element | null>(null);
   // The whole tree renders under the root: a language change re-renders every translated word.
   useLanguage();
   // `selectedInView` reads the replies loaded with "Show more".
@@ -194,6 +223,7 @@ export default function App() {
   const s = useLiveState<AppState>(() => ({
     workspace: null,
     appearance: appearancePreference(),
+    look: savedLook(),
     systemDark: systemPrefersDark(),
     view: 'Inbox',
     accountId: null,
@@ -232,7 +262,7 @@ export default function App() {
     printPreview: null,
     historyUnread: null,
     fetchingFolder: [],
-    onboarding: null,
+    startup: { phase: 'checking' },
     fatal: '',
     openedShownOnly: new Set(),
   }));
@@ -245,12 +275,15 @@ export default function App() {
       leaveAccount: null as { id: number | null } | null,
       // What runs once that view is there (`navigate`'s `then`): dropped if the user stays.
       afterLeave: null as (() => void) | null,
+      // The window close waiting for the unsaved-settings question (the `settings` close guard).
+      closeAnswer: null as ((leave: boolean) => void) | null,
       reportedSyncError: '',
       // Accounts whose typed `sync-progress` the UI has seen: a snapshot pulled at startup never
       // overrides them (see seedSyncActivities).
       syncEventAccounts: new Set<number>(),
       listRequest: 0,
       workspaceRequest: 0,
+      startupRequest: 0,
       readRequest: 0,
       rereadSeq: 0,
       // Messages shown as read before the backend has said so (INV-006): opening one marks it at once.
@@ -289,6 +322,16 @@ export default function App() {
   const settingsPanel = useRef<SettingsHandle>(null);
   const searchElement = useRef<HTMLInputElement>(null);
   const content = useRef<HTMLDivElement>(null);
+  // An attachment open over the message the reader shows (Reader says when).
+  const attachmentOpen = useRef(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [mailPanes, setMailPanes] = useState<1 | 2>(2);
+  const [showReader, setShowReader] = useState(false);
+  const [listCursor, setListCursor] = useState<number | null>(null);
+  const [calendarVisited, setCalendarVisited] = useState(false);
+  const [assistantVisited, setAssistantVisited] = useState(false);
+  const [singleKeyShortcuts, setSingleKeyShortcuts] = useState(() => readPreference('single-key-shortcuts') !== 'off');
+  useEffect(() => setListCursor(null), [s.view, s.accountId, s.search, s.threads, mailPanes]);
 
   // The page has drawn: without this, src-tauri/src/recovery.rs offers to reload after 15 s. App's
   // first effect, not a frame after render() in main.tsx: a render that throws never commits, so an
@@ -387,22 +430,24 @@ export default function App() {
     s.outputBusy = true;
     try {
       // The browser preview downloads instead of saving a file: it has no token and no actions.
-      const saved = await call<{ count: number; path: string; token?: number } | null>('export_mail', {
+      const saved = await call<{ count: number; path: string; token?: number; can_open?: boolean } | null>('export_mail', {
         italian: isItalian(),
         ids,
         format,
       });
-      if (saved)
+      if (saved) {
+        const message = saved.count === 1
+          ? tr(`1 messaggio esportato: ${saved.path}`, `1 message exported: ${saved.path}`)
+          : tr(
+              `${saved.count} messaggi esportati: ${saved.path}`,
+              `${saved.count} messages exported: ${saved.path}`,
+            );
         notify(
-          saved.count === 1
-            ? tr(`1 messaggio esportato: ${saved.path}`, `1 message exported: ${saved.path}`)
-            : tr(
-                `${saved.count} messaggi esportati: ${saved.path}`,
-                `${saved.count} messages exported: ${saved.path}`,
-              ),
+          savedFileNotice(message, saved.can_open),
           false,
-          savedFileActions(saved.token, notify),
+          savedFileActions(saved.token, notify, saved.can_open),
         );
+      }
     } catch (error) {
       notify(errorText(error), true);
     } finally {
@@ -671,7 +716,7 @@ export default function App() {
     }
   }
   async function refreshRegional() {
-    if (!s.workspace) return;
+    if (s.startup.phase !== 'ready' || !s.workspace) return;
     const previous = `${regionalLocale()}|${regionalTimeZone()}`;
     try {
       await loadWorkspace();
@@ -681,27 +726,42 @@ export default function App() {
     }
   }
   async function init() {
+    const request = ++v.startupRequest;
+    s.startup = { phase: 'checking' };
     s.fatal = '';
     try {
+      const edition = await call<AppEdition>('app_edition');
+      let signIn = false;
+      if (edition.kind === 'professional') {
+        // A server change may clear the previous session. Read the snapshot after that check.
+        await call('server_startup_check');
+        const status = await call<{ connected: boolean }>('server_status');
+        signIn = status.connected !== true;
+      } else if (edition.kind !== 'self-hosted') {
+        throw new Error(tr('Edizione di Qamille sconosciuta.', 'Unrecognized Qamille edition.'));
+      }
+      if (request !== v.startupRequest) return;
       await loadWorkspace();
-      await checkEdition();
+      if (request !== v.startupRequest) return;
+      if (signIn) {
+        s.startup = { phase: 'sign-in', edition };
+        return;
+      }
+      s.startup = { phase: 'ready' };
       await loadMail();
       void loadPeople();
       await tick();
-      const first = s.visibleOrder[0] ?? s.page.items[0]?.id;
+      // What opens at the start is the first message that still asks to be read, in the order of the list; a pinned
+      // conversation that was read stays at the top without taking the reader's place.
+      const unread = new Set(s.page.items.filter((item) => !item.read).map((item) => item.id));
+      const first = s.visibleOrder.find((id) => unread.has(id)) ?? s.visibleOrder[0] ?? s.page.items[0]?.id;
       if (first !== undefined) await open(first);
     } catch (e) {
-      s.fatal = errorText(e);
+      if (request === v.startupRequest) {
+        s.startup = { phase: 'checking' };
+        s.fatal = errorText(e);
+      }
     }
-  }
-  // The Professional build drops a session of another server (EX-20) and, without a session,
-  // shows its sign-in screen: the Professional app needs an account (owner, 2026-11-19).
-  async function checkEdition() {
-    const edition = await call<AppEdition>('app_edition').catch(() => null);
-    if (edition?.kind !== 'professional') return;
-    if (await call<boolean>('server_startup_check').catch(() => false)) await loadWorkspace();
-    const status = await call<{ connected: boolean }>('server_status').catch(() => null);
-    if (!status?.connected) s.onboarding = edition;
   }
   // A snapshot of the backend that predates a mark must not show its message unread again.
   function emailShownAsRead<T extends { id: number; read: boolean }>(email: T): T {
@@ -790,7 +850,11 @@ export default function App() {
     // So is one that "Show more" loaded after the list was read: it is a copy kept beside the page.
     patchExtraRead(id, read);
   }
-  async function open(id: number) {
+  async function open(id: number, reveal = true) {
+    if (reveal) {
+      setShowReader(true);
+      setListCursor(null);
+    }
     if (s.openingId === id) return;
     if (shownOnly(id) && !s.openedShownOnly.has(id)) s.openedShownOnly = new Set([...s.openedShownOnly, id]);
     const request = supersedeReads();
@@ -871,6 +935,8 @@ export default function App() {
    *  unsaved-settings question let the user leave; never if they stay. */
   function navigate(next: Folder, account?: { id: number | null }, then?: () => void) {
     if (s.view === 'Settings' && next !== 'Settings' && s.settingsDirty) {
+      // A close waiting for the question is over: the question is about this view now.
+      answerClose(false);
       s.leaveTarget = next;
       v.leaveAccount = account ?? null;
       v.afterLeave = then ?? null;
@@ -888,21 +954,34 @@ export default function App() {
     v.afterLeave = null;
     if (save && !(await settingsPanel.current?.save())) {
       s.leaveTarget = null;
+      // The save failed and says why: the window stays.
+      answerClose(false);
       return;
     }
     if (!save) settingsPanel.current?.discard();
     s.leaveTarget = null;
     s.settingsDirty = false;
-    if (target === 'close') {
-      const { getCurrentWindow } = await import('@tauri-apps/api/window');
-      await getCurrentWindow().close();
-    } else if (target) {
+    if (target === 'close') answerClose(true);
+    else if (target) {
       if (account) s.accountId = account.id;
       goTo(target);
       after?.();
     }
   }
+  /** Answers the window close waiting for the unsaved-settings question: `true` lets it go on through the
+   *  other guards. It never closes the window again by itself: «Esci» and «Riavvia e aggiorna» stay what
+   *  they were, instead of ending with the window in the tray. */
+  function answerClose(leave: boolean) {
+    const answer = v.closeAnswer;
+    v.closeAnswer = null;
+    answer?.(leave);
+  }
   function goTo(next: Folder) {
+    if (next === 'Calendar') setCalendarVisited(true);
+    if (next === 'Assistant') setAssistantVisited(true);
+    setSidebarOpen(false);
+    setShowReader(false);
+    s.filtersOpen = false;
     clearTimeout(v.searchTimer);
     s.view = next;
     s.search = '';
@@ -969,9 +1048,9 @@ export default function App() {
     s.page = emptyPage();
     void loadMail();
   }
-  function toggleSidebar() {
-    s.sidebarCollapsed = !s.sidebarCollapsed;
-    savePreference('sidebar-collapsed', String(s.sidebarCollapsed));
+  function setSidebarCollapsed(collapsed: boolean) {
+    s.sidebarCollapsed = collapsed;
+    savePreference('sidebar-collapsed', String(collapsed));
   }
   /** A click on an activity row opens the list or the settings page it belongs to. */
   function openActivity(activity: Activity) {
@@ -993,6 +1072,7 @@ export default function App() {
     }
   }
   function find(immediate = false) {
+    setShowReader(false);
     clearTimeout(v.searchTimer);
     ++v.listRequest;
     const run = () => {
@@ -1043,7 +1123,9 @@ export default function App() {
     if (s.remoteBusy || !s.search) return;
     s.remoteBusy = true;
     const activeQuery = s.search;
-    const cursor = more && s.remoteQuery === activeQuery && s.remoteAccount === s.accountId ? s.remoteNext : null;
+    const accountId = s.accountId;
+    const inScope = () => isMailView() && s.search === activeQuery && s.accountId === accountId;
+    const cursor = more && s.remoteQuery === activeQuery && s.remoteAccount === accountId ? s.remoteNext : null;
     try {
       const result = await call<{
         added: number;
@@ -1053,17 +1135,18 @@ export default function App() {
         notice: string | null;
       }>('search_remote_mail', {
         query: activeQuery,
-        accountId: s.accountId,
+        accountId,
         cursor,
       });
+      if (!inScope()) return;
       if (result.errors.length) notify(backendText(result.errors.join('\n')), true);
       if (result.local_only && result.notice) notify(backendText(result.notice));
       s.remoteQuery = activeQuery;
-      s.remoteAccount = s.accountId;
+      s.remoteAccount = accountId;
       s.remoteNext = result.next ?? null;
       await refresh();
     } catch (error) {
-      notify(errorText(error), true);
+      if (inScope()) notify(errorText(error), true);
     } finally {
       s.remoteBusy = false;
     }
@@ -1115,6 +1198,12 @@ export default function App() {
     );
   }
   const selectedInView = () => !s.selected || !shownOnly(s.selected.id);
+  // A pin holds the whole conversation (mail.rs, `list_mail`): the row of the list says so for a reply that came after
+  // the pinned message, the message itself does not.
+  const selectedPinned = () => {
+    const id = s.selected?.id;
+    return id !== undefined && s.page.items.some((item) => item.pinned && (item.id === id || item.message_ids.includes(id)));
+  };
   async function action(id: number, a: string, value?: string, ids: number[] = [id]) {
     if (ids.some((messageId) => s.busyIds.has(messageId) || shownOnly(messageId))) return;
     // The reader keeps a message that was just sent away until the next one arrives, with its
@@ -1206,46 +1295,48 @@ export default function App() {
       await refresh();
     }
   }
+  // The rows as the list holds them now, and the messages they stand for: a conversation row
+  // acts on every message of it the view holds, as its pin button does.
+  const listedRows = (rowIds: number[]) =>
+    rowIds
+      .map((rowId) => s.page.items.find((item) => item.id === rowId))
+      .filter((row): row is EmailSummary => !!row);
+  const messagesOf = (rows: EmailSummary[]) => rows.flatMap((row) => (s.threads ? row.message_ids : [row.id]));
   // The native menu of list rows (lib/row-menu.ts, docs/aspetto-nativo.md rule 33). `rowIds` are the
   // rows it is for: the one right-clicked, or every ticked one. It acts without opening the row,
   // through the paths the row and the reader use and with their locks; the focus is back on the row.
   async function openRowMenu(id: number, at: { x: number; y: number }, rowIds: number[]) {
-    // The rows as the list holds them now, and the messages they stand for: a conversation row
-    // acts on every message of it the view holds, as its pin button does.
-    const listedRows = () =>
-      rowIds
-        .map((rowId) => s.page.items.find((item) => item.id === rowId))
-        .filter((row): row is EmailSummary => !!row);
-    const messagesOf = (rows: EmailSummary[]) => rows.flatMap((row) => (s.threads ? row.message_ids : [row.id]));
-    const rows = listedRows();
+    const rows = listedRows(rowIds);
     if (!rows.length) return;
     const locked = messagesOf(rows).some((messageId) => s.busyIds.has(messageId) || shownOnly(messageId));
     const choice = await showRowMenu(rowMenuEntries(rows, s.view, locked, tr), at);
-    const rowButton = (rowId: number) =>
-      document.querySelector<HTMLElement>(`.mail-row[data-row-id="${rowId}"] .mail-open`);
-    rowButton(id)?.focus();
-    if (!choice) return;
+    mailRowButton(id)?.focus();
+    if (choice) await rowsChoice(id, rowIds, choice, true);
+  }
+  // What the row menu, or the bar of the ticked rows, chose for `rowIds`; `id` is the row it was asked
+  // from. `moveFocus`: rows sent away leave the focus on the next row, as triage does (the bar keeps it).
+  async function rowsChoice(id: number, rowIds: number[], choice: string, moveFocus: boolean) {
     if (choice === 'reply' || choice === 'reply-all' || choice === 'forward') {
       await compose(id, choice === 'forward', choice === 'reply-all');
       return;
     }
     const command = rowMenuAction(choice);
     // The list may have changed while the menu was open: a row that left is not acted on.
-    const messages = messagesOf(listedRows());
+    const messages = messagesOf(listedRows(rowIds));
     if (!command || !messages.length) return;
-    // Rows sent away leave the focus on the next row, as triage does; `action` moves it itself when
-    // the message on show is among them.
-    if (leavesList.includes(command.action) && !(s.selected && messages.includes(s.selected.id))) {
+    // `action` moves the focus itself when the message on show is among them.
+    if (moveFocus && leavesList.includes(command.action) && !(s.selected && messages.includes(s.selected.id))) {
       const listed = s.visibleOrder.filter((entry) => s.page.items.some((item) => item.id === entry));
       const from = listed.indexOf(id);
       const next = [...listed.slice(from + 1), ...listed.slice(0, Math.max(from, 0)).reverse()].find(
         (entry) => !rowIds.includes(entry),
       );
-      (next === undefined ? document.querySelector<HTMLElement>('.mail-list h1') : rowButton(next))?.focus();
+      (next === undefined ? document.querySelector<HTMLElement>('.mail-list h1') : mailRowButton(next))?.focus();
     }
     await action(id, command.action, command.value, messages);
   }
   async function restoreListFocus() {
+    if (mailPanes === 1) setShowReader(false);
     await tick();
     const active = document.activeElement;
     // A button of the reader belonged to the message that was sent away.
@@ -1253,17 +1344,21 @@ export default function App() {
       active &&
       active !== document.body &&
       !(active as HTMLButtonElement).disabled &&
+      !active.matches('[data-slot="content-split-aside"]') &&
       !active.closest('.reader')
     )
       return;
     (selectedRowButton() || document.querySelector<HTMLElement>('.mail-list h1'))?.focus();
   }
-  // The open button of the row on show in the list, a conversation's main row or one of its replies.
-  function selectedRowButton() {
-    return (
-      document.querySelector<HTMLElement>('.mail-row.selected .mail-open') ||
-      document.querySelector<HTMLElement>('.reply-row.selected .reply-open')
+  // An exit animation or a single-pane layout can leave a row mounted but unreachable.
+  function mailRowButton(id: number | null) {
+    if (id === null) return null;
+    return document.querySelector<HTMLElement>(
+      `:is([data-row-id="${id}"] [data-mail-open], [data-reply-id="${id}"] [data-reply-open]):not([hidden] *, [inert] *)`,
     );
+  }
+  function selectedRowButton() {
+    return mailRowButton(selectedListId());
   }
   function queued(pending: UndoAction) {
     ++v.workspaceRequest;
@@ -1300,24 +1395,37 @@ export default function App() {
   }
   async function compose(replyTo: number | null = null, forward = false, everyone = false) {
     // The control that asked for the composer, before the draft is made: that wait can move the focus.
-    const opener = document.activeElement;
+    const opener = commandsOpen ? paletteOpener.current : document.activeElement;
     try {
-      // A row's menu answers everyone without opening the message: its recipients are read first.
-      const message =
-        everyone && replyTo !== null && s.selected?.id !== replyTo ? await call<Email>('read_mail', { id: replyTo }) : null;
-      let draft = await call<Draft>('create_draft', { accountId: s.accountId, replyTo, forward });
-      const selected = message ?? s.selected;
-      if (everyone && selected && selected.id === replyTo) {
-        const own = new Set((s.workspace?.accounts ?? []).map((account) => account.email.trim().toLowerCase()));
-        draft = await call<Draft>('save_draft', {
-          draft: { ...draft, ...replyAllRecipients(selected, draft.to, own) },
-          importLeaseIds: [],
-        });
+      // Reply All keeps this source even if the reader moves on during the request.
+      const selected = s.selected;
+      const accountId = replyTo === null ? s.accountId : null;
+      const source = everyone && replyTo !== null
+        ? selected?.id === replyTo ? selected : await call<Email>('read_mail', { id: replyTo })
+        : null;
+      let draft = await call<Draft>('create_draft', { accountId, replyTo, forward });
+      if (source) {
+        const own = ownAddresses(s.workspace?.accounts ?? []);
+        try {
+          draft = await call<Draft>('save_draft', {
+            draft: { ...draft, ...replyAllRecipients(source, draft.to, own) },
+            importLeaseIds: [],
+          });
+        } catch (error) {
+          await call('discard_draft', { id: draft.id }).catch(() => {});
+          throw error;
+        }
+      }
+      if (commandsOpen) {
+        setCommandsOpen(false);
+        await tick();
       }
       openComposer(draft, opener);
-      await loadWorkspace();
+      await loadWorkspace().catch((error) => notify(errorText(error), true));
+      return true;
     } catch (e) {
       notify(errorText(e), true);
+      return false;
     }
   }
   // A mailto: link, of a message or of another program (lib/mailto.ts, rule 32): a new message from the
@@ -1383,15 +1491,15 @@ export default function App() {
   function placeFocusAfterComposer(id: number, opener: HTMLElement | undefined) {
     const active = document.activeElement;
     if (active && active !== document.body && !document.getElementById(`compose-panel-${id}`)?.contains(active)) return null;
-    const target =
-      selectedRowButton() ||
-      (opener?.isConnected ? opener : null) ||
-      document.querySelector<HTMLElement>('.mail-list h1, .drafts-page h1');
+    const target = selectedRowButton() ||
+      (opener?.isConnected && !opener.closest('[hidden], [inert]') ? opener : null) ||
+      document.querySelector<HTMLElement>(':is(.mail-list h1, .drafts-page h1):not([hidden] *, [inert] *)') ||
+      document.querySelector<HTMLElement>('[data-slot=app-shell-content]');
     target?.focus();
     return target;
   }
   async function sync() {
-    if (syncing()) return;
+    if (syncing()) return false;
     s.manualSyncError = '';
     s.manualSyncing = true;
     s.sectionLocks = {};
@@ -1410,8 +1518,10 @@ export default function App() {
               : tr('La posta in arrivo è aggiornata', 'Your inbox is up to date'),
           !!result.errors.length,
         );
+      return result.errors.length === 0;
     } catch (e) {
       s.manualSyncError = errorText(e);
+      return false;
     } finally {
       s.manualSyncing = false;
     }
@@ -1419,7 +1529,33 @@ export default function App() {
   function theme() {
     s.appearance = dark() === 'dark' ? 'light' : 'dark';
   }
+  function showCommands() {
+    paletteOpener.current = document.activeElement;
+    s.filtersOpen = false;
+    setCommandsOpen(true);
+  }
+
+  function searchMail() {
+    const focusSearch = () => {
+      setShowReader(false);
+      void tick().then(() => {
+        if (!searchElement.current) return;
+        searchElement.current.focus();
+        s.filtersOpen = true;
+      });
+    };
+    if (isMailView()) focusSearch();
+    else navigate('Inbox', undefined, focusSearch);
+  }
+
+  // Let the palette release focus before opening a search or the unsaved-settings dialog.
+  function leavePalette(action: () => void) {
+    setCommandsOpen(false);
+    void tick().then(action);
+  }
+
   function keyboard(e: KeyboardEvent) {
+    if (e.defaultPrevented) return;
     // The app's zoom replaces the browser's, in every field and dialog (docs/aspetto-nativo.md).
     const zoom = desktop ? zoomKey(e) : null;
     if (zoom) {
@@ -1427,7 +1563,7 @@ export default function App() {
       void zoomWindow(zoom);
       return;
     }
-    if (s.printPreview || shortcutCoveredByLayer(e.target)) return;
+    if (s.startup.phase !== 'ready' || s.printPreview || shortcutCoveredByLayer(e.target)) return;
     const inComposer = e.target instanceof HTMLElement && e.target.closest('.composer-panel,.composer-dock');
     const editing = shortcutIgnored(e.target);
     // AltGr is Ctrl+Alt on Windows: a typed character, never a chord (Ctrl+AltGr+K, Ctrl+AltGr+Z).
@@ -1443,35 +1579,44 @@ export default function App() {
       }
       return;
     }
-    if (chord && e.key.toLowerCase() === 'k') {
+    if (chord && e.key.toLowerCase() === 'k' && !imeComposing(e)) {
       e.preventDefault();
-      if (!isMailView()) navigate('Inbox');
-      void tick().then(() => {
-        searchElement.current?.focus();
-        s.filtersOpen = true;
-      });
+      if (e.shiftKey) {
+        if (!e.repeat) showCommands();
+      } else searchMail();
       return;
     }
     if (
       inComposer ||
       editing ||
       // An open attachment covers the message: shortcuts must not act on it.
-      document.querySelector('.attachment-panel')
+      attachmentOpen.current
     )
       return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key.toLowerCase() === 'n') {
+    // N, R and E act once per press: a held key repeats, and would archive message after message.
+    const once = !e.repeat;
+    const singleKeys = once && singleKeyShortcuts;
+    if (singleKeys && e.key.toLowerCase() === 'n') {
       e.preventDefault();
       void compose();
     }
     // While another message is being read the shortcuts wait for it, as they did when the reader
     // went blank: the target would be the one on screen, not the one just picked.
     const selected = s.selected;
-    if (selected && !openingOther() && e.key.toLowerCase() === 'r') {
+    // At narrow widths the list can browse ahead of the hidden reader.
+    const readerVisible = isMailView() && (mailPanes === 2 || showReader);
+    // Closing a row menu can focus a different message with the reader unchanged.
+    const focusedRow = e.target instanceof Element ? e.target.closest<HTMLElement>('[data-reply-id], [data-row-id]') : null;
+    const focusMatchesReader = !focusedRow || Number(focusedRow.dataset.replyId ?? focusedRow.dataset.rowId) === selected?.id;
+    if (singleKeys && readerVisible && focusMatchesReader && selected && !openingOther() && e.key.toLowerCase() === 'r') {
       e.preventDefault();
       void compose(selected.id);
     }
     if (
+      singleKeys &&
+      readerVisible &&
+      focusMatchesReader &&
       selected &&
       !openingOther() &&
       e.key.toLowerCase() === 'e' &&
@@ -1490,16 +1635,20 @@ export default function App() {
       s.visibleOrder.length
     ) {
       e.preventDefault();
-      const listed = selectedListId();
+      const inList = e.target instanceof Element && !!e.target.closest('.mail-list');
+      const browseWithoutOpening = mailPanes === 1 && (inList || !showReader);
+      const listed = browseWithoutOpening ? listCursor ?? selectedListId() : selectedListId();
       const at = listed === null ? -1 : s.visibleOrder.indexOf(listed);
       const next = Math.max(0, Math.min(s.visibleOrder.length - 1, at + (e.key === 'ArrowDown' ? 1 : -1)));
-      const inList = !!(e.target instanceof HTMLElement && e.target.closest('.mail-list'));
-      void open(s.visibleOrder[next]).then(async () => {
+      const id = s.visibleOrder[next];
+      if (browseWithoutOpening) {
+        setListCursor(id);
+        mailRowButton(id)?.focus();
+        return;
+      }
+      void open(id, !inList).then(async () => {
         await tick();
-        if (inList)
-          document
-            .querySelector<HTMLElement>('.mail-row.selected .mail-open, .reply-row.selected .reply-open')
-            ?.focus();
+        if (inList) mailRowButton(id)?.focus();
       });
     }
   }
@@ -1511,19 +1660,21 @@ export default function App() {
   const darkNow = dark();
   const italianNow = isItalian();
   useLayoutEffect(() => {
-    document.documentElement.dataset.scheme = darkNow;
+    applyLook(document.documentElement, s.look, darkNow);
     saveAppearance(s.appearance);
     void paintWindowBackground();
     void windowAppearance(s.appearance, italianNow);
-  }, [darkNow, s.appearance, italianNow]);
+  }, [darkNow, s.appearance, s.look, italianNow]);
 
   // Sorting/grouping in MailList supplies the actual visible row order.
   const mailView = isMailView();
   const orderKey = s.visibleOrder.join(',');
+  const workspaceReady = s.startup.phase === 'ready';
   useEffect(() => {
+    if (!workspaceReady) return;
     prefetch();
     return () => clearTimeout(v.prefetchTimer);
-  }, [orderKey, mailView]);
+  }, [orderKey, mailView, workspaceReady]);
 
   // Errors stay separate alerts (ADR-0007 decision 7): one per distinct error text, again after a
   // sync without errors cleared it. Progress and completion get no toast; the indicator has them.
@@ -1550,7 +1701,6 @@ export default function App() {
 
   useEffect(() => {
     void init();
-    void refreshActivity();
     const onKeyDown = (event: KeyboardEvent) => latest.current.keyboard(event);
     const onFocus = () => void latest.current.refreshRegional();
     window.addEventListener('keydown', onKeyDown);
@@ -1572,36 +1722,65 @@ export default function App() {
           const capture = await meetingCall<CaptureSnapshot>('meeting_capture_status');
           if (captureActive(capture) && !(await call<boolean>('meeting_confirm_close', { italian: isItalian() })))
             return false;
-          if (!(await flushMeetingDrafts())) {
-            notify(
-              tr(
-                'Gli appunti non sono ancora salvati. Apri Meeting per risolvere il conflitto.',
-                'Your notes aren’t saved yet. Open Meetings to resolve the conflict.',
-              ),
-              true,
-            );
-            navigate('Meetings');
-            return false;
-          }
+          await settleMeetingDeletions();
           if (captureActive(capture)) await meetingCall('meeting_stop');
           await call('meeting_cancel_all_jobs');
           return true;
         },
         {
           last: true,
-          // Session end: the notes first; the recording only once the session really ends. Unsaved
-          // notes answer false; a stop or cancel that fails throws, and endSession counts that too.
+          // Session end: the recording only once the session really ends. A stop or cancel that
+          // fails throws, and endSession counts that.
           sessionEnd: async (last) => {
-            const saved = await flushMeetingDrafts();
-            if (!last) return saved;
+            await settleMeetingDeletions();
+            if (!last) return true;
             if (captureActive(await meetingCall<CaptureSnapshot>('meeting_capture_status'))) await meetingCall('meeting_stop');
             await call('meeting_cancel_all_jobs');
-            return saved;
+            return true;
           },
         },
       ),
     );
     unsubscribers.push(installWindowShell());
+    void installWindowCloseHandler(notify)
+      .then((unsubscribe) => (disposed ? unsubscribe() : unsubscribers.push(unsubscribe)))
+      .catch((error) => notify(errorText(error), true));
+    unsubscribers.push(
+      registerCloseGuard(
+        'settings',
+        async () => {
+          if (s.view !== 'Settings' || !s.settingsDirty) return true;
+          // In view before the question («Esci» from the tray), and the close waits for the answer, as
+          // the other guards' questions do: after «Salva» it goes on, still the «Esci» or the update it was.
+          await call('restore_main_window');
+          return new Promise<boolean>((resolve) => {
+            v.closeAnswer = resolve;
+            s.leaveTarget = 'close';
+            v.leaveAccount = null;
+          });
+        },
+        // Session end: nobody can answer "Vuoi salvare?", so the changes are saved. Nothing to save
+        // counts as saved; a save that fails answers false.
+        {
+          sessionEnd: async () =>
+            s.view !== 'Settings' || !s.settingsDirty || (await settingsPanel.current?.save()) !== false,
+        },
+      ),
+    );
+    return () => {
+      disposed = true;
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('focus', onFocus);
+      colorScheme.removeEventListener('change', systemThemeChanged);
+      unsubscribers.forEach((fn) => fn());
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!workspaceReady) return;
+    let disposed = false;
+    const unsubscribers: (() => void)[] = [];
+    void refreshActivity();
     // A click on a Windows notification (lib/notification-open.ts): Rust brought the window back.
     unsubscribers.push(
       installNotificationOpen({
@@ -1619,26 +1798,6 @@ export default function App() {
         openAccounts: () => (navigate('Settings'), void tick().then(() => settingsPanel.current?.showSection('Accounts'))),
         openServer: () => (navigate('Settings'), void tick().then(() => settingsPanel.current?.showSection('Compute'))),
       }),
-    );
-    void installWindowCloseHandler(notify)
-      .then((unsubscribe) => (disposed ? unsubscribe() : unsubscribers.push(unsubscribe)))
-      .catch((error) => notify(errorText(error), true));
-    unsubscribers.push(
-      registerCloseGuard(
-        'settings',
-        async () => {
-          if (s.view !== 'Settings' || !s.settingsDirty) return true;
-          s.leaveTarget = 'close';
-          v.leaveAccount = null;
-          return false;
-        },
-        // Session end: nobody can answer "Vuoi salvare?", so the changes are saved. Nothing to save
-        // counts as saved; a save that fails answers false.
-        {
-          sessionEnd: async () =>
-            s.view !== 'Settings' || !s.settingsDirty || (await settingsPanel.current?.save()) !== false,
-        },
-      ),
     );
     // Mail links to the composer: a message's, and in the desktop app those Windows hands to Qamille.
     unsubscribers.push(
@@ -1698,33 +1857,75 @@ export default function App() {
     const calendarFirstSync = desktop ? window.setTimeout(syncCalendars, 3000) : 0;
     return () => {
       disposed = true;
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('focus', onFocus);
       window.clearInterval(calendarSync);
       window.clearTimeout(calendarFirstSync);
       window.removeEventListener('preview-workspace-changed', previewChanged);
       window.removeEventListener('app-event', previewAppEvent);
-      colorScheme.removeEventListener('change', systemThemeChanged);
       unsubscribers.forEach((fn) => fn());
       clearTimeout(v.rowsTimer);
       clearTimeout(v.searchTimer);
       clearTimeout(v.prefetchTimer);
     };
-  }, []);
+  }, [workspaceReady]);
 
-  const workspace = s.workspace;
+  const workspace = workspaceReady ? s.workspace : null;
   const view = s.view;
-  const drag = desktop ? '' : undefined;
   const listedId = selectedListId();
   const syncingNow = syncing();
+  const paletteLabel = tr('Palette comandi', 'Command palette');
+  useCommand({ id: 'mail.search', label: tr('Cerca nella posta', 'Search mail'), run: () => leavePalette(searchMail) });
+  useCommand({ id: 'mail.compose', label: tr('Nuovo messaggio', 'New message'), run: () => compose() });
+  useCommand({ id: 'mail.sync', label: tr('Sincronizza posta', 'Sync mail'), when: !syncingNow, run: sync });
+  const viewsInTitleBar = useMedia('(width >= 860px)');
+  const stackedViews = useMedia('(width < 620px)');
+  const viewsAtFoot = stackedViews && !desktop;
+  const lastFocused = useRef<EventTarget | null>(null);
+  useEffect(() => {
+    const followFocus = (event: FocusEvent) => { lastFocused.current = event.target; };
+    document.addEventListener('focusin', followFocus);
+    return () => document.removeEventListener('focusin', followFocus);
+  }, []);
+  useLayoutEffect(() => {
+    const previous = lastFocused.current;
+    if (document.activeElement === document.body && previous instanceof HTMLElement && !previous.isConnected && previous.dataset.slot === 'toolbar-tab') {
+      document.querySelector<HTMLElement>('[data-slot=toolbar-tab][aria-current=page]')?.focus({ preventScroll: true });
+    }
+  }, [viewsInTitleBar, viewsAtFoot]);
+  const viewLabel = tr('Navigazione principale', 'Main navigation');
+  const places = workspace && (
+    <ToolbarTabs
+      aria-label={viewLabel}
+      edge={viewsAtFoot ? 'top' : 'bottom'}
+      layout={stackedViews ? 'stacked' : 'inline'}
+      value={mailView || view === 'Drafts' ? 'Mail' : view}
+      onValueChange={(place) => navigate(place === 'Mail' ? 'Inbox' : (place as Folder))}
+    >
+      <ToolbarTab value="Mail" icon={stackedViews ? <Icon name="mail" /> : undefined}>
+        {tr('Posta', 'Mail')}
+      </ToolbarTab>
+      {PLACES.map(([place, icon]) => (
+        <ToolbarTab key={place} value={place} icon={stackedViews ? <Icon name={icon} /> : undefined}>
+          {folderLabel(place)}
+        </ToolbarTab>
+      ))}
+    </ToolbarTabs>
+  );
+  const viewBar = workspace && <Toolbar aria-label={viewLabel}>{places}</Toolbar>;
+  // The recording going on, on every page: the frame's status strip, there only while there is one.
+  const recording = useRecordingCapture(Boolean(workspace), notify);
+  // An update ready to install, said in the same strip until the person restarts.
+  const update = useUpdateReady();
 
   return (
     <>
-      {desktop && (s.fatal || !workspace) && (
-        <header className="startup-window-bar" data-tauri-drag-region="">
-          <span data-tauri-drag-region="">Qamille</span>
-          <WindowControls onerror={(message) => notify(message, true)} />
-        </header>
+      {desktop && s.startup.phase === 'checking' && (
+        <TitleBar
+          className="startup-window-bar"
+          dragProps={{ 'data-tauri-drag-region': '' }}
+          windowControls={<WindowControls onerror={(message) => notify(message, true)} />}
+        >
+          <QamilleBrand />
+        </TitleBar>
       )}
       {s.fatal ? (
         <main className="startup-state">
@@ -1735,61 +1936,60 @@ export default function App() {
             {tr('Riprova', 'Try again')}
           </Button>
         </main>
-      ) : workspace && s.onboarding ? (
+      ) : s.startup.phase === 'sign-in' ? (
         <Onboarding
-          edition={s.onboarding}
-          consented={workspace.settings.compute_consented_urls ?? []}
+          edition={s.startup.edition}
+          consented={s.workspace?.settings.compute_consented_urls ?? []}
           onerror={(message) => notify(message, true)}
-          onDone={() => {
-            s.onboarding = null;
-            void loadWorkspace();
-          }}
+          onDone={() => void init()}
         />
       ) : workspace ? (
         <div
-          className={cn('app-shell', s.sidebarCollapsed && 'sidebar-collapsed', s.composers.length > 0 && 'has-composers')}
+          className={cn('app-shell', s.composers.length > 0 && 'has-composers')}
           inert={s.closingWindow}
         >
-          <Sidebar
-            workspace={workspace}
-            view={view}
-            accountId={s.accountId}
-            navigate={navigate}
-            selectAccount={selectAccount}
-            compose={() => void compose()}
-            collapsed={s.sidebarCollapsed}
-            toggleCollapsed={toggleSidebar}
-            activities={s.backendActivities}
-            undoActions={workspace.undo_actions}
-            openActivity={openActivity}
-            showAllActivity={() => navigate('Activity')}
-          />
-          <main className="main-shell">
-            <header className={cn('topbar', desktop && 'desktop')} data-tauri-drag-region={drag}>
-              <div className={cn('workspace-name', mailView && 'path')} data-tauri-drag-region={drag}>
-                {mailView ? (
-                  <>
-                    {tr('Posta', 'Mail')}
-                    <span className="workspace-divider" data-tauri-drag-region={drag}>
-                      /
+          <AppShell
+            frame="line"
+            desktop={desktop}
+            status={
+              recording || update ? (
+                <Cluster gap="xl" wrap={false}>
+                  {recording && <MeetingRecordingIndicator capture={recording} onopen={() => navigate('Meetings')} />}
+                  {update && <UpdateNotice update={update} onerror={(message) => notify(message, true)} />}
+                </Cluster>
+              ) : undefined
+            }
+            contentLabel={folderLabel(view)}
+            titleBar={
+              <TitleBar
+                dragProps={desktop ? { 'data-tauri-drag-region': '' } : undefined}
+                windowControls={desktop ? <WindowControls onerror={(message) => notify(message, true)} /> : undefined}
+              >
+                <Toolbar aria-label="Qamille">
+                  <DrawerButton onOpen={() => setSidebarOpen(true)} />
+                  <QamilleBrand />
+                  {viewsInTitleBar && <nav aria-label={viewLabel} className="flex self-stretch">{places}</nav>}
+                  <ToolbarSpacer />
+                  {!desktop && (
+                    <span
+                      className="preview-badge"
+                      title={tr('Solo dati di esempio. L’invio è disattivato.', 'Sample data only. Sending is disabled.')}
+                    >
+                      {tr('Anteprima', 'Preview')}
                     </span>
-                    <span data-tauri-drag-region={drag}>
-                      {workspace.accounts.find((a) => a.id === s.accountId)?.name || tr('Tutti gli account', 'All accounts')}
-                    </span>
-                  </>
-                ) : (
-                  <span data-tauri-drag-region={drag}>{folderLabel(view)}</span>
-                )}
-              </div>
-              {mailView && (
-                <div className="global-search">
-                  <Icon name="search" size={18} />
-                  <Input
+                  )}
+                  {mailView && (
+                  <SearchField
+                    className="global-search w-48 shrink"
+                    variant="inset"
                     ref={searchElement}
                     value={s.searchInput}
-                    onChange={(event) => {
-                      s.searchInput = event.target.value;
-                      find();
+                    onValueChange={(value) => {
+                      if (value === '') applySearch('');
+                      else {
+                        s.searchInput = value;
+                        find();
+                      }
                     }}
                     onClick={() => (s.filtersOpen = true)}
                     onKeyDown={(event) => {
@@ -1800,9 +2000,10 @@ export default function App() {
                         rememberSearch(s.searchInput);
                         s.filtersOpen = false;
                         find(true);
-                      } else if (event.key === 'ArrowDown' && !s.filtersOpen) {
+                      } else if ((event.key === 'ArrowDown' || (event.key === 'Tab' && !event.shiftKey && s.filtersOpen)) && !imeComposing(event.nativeEvent)) {
                         event.preventDefault();
                         s.filtersOpen = true;
+                        void tick().then(() => document.getElementById('search-filters-popover')?.querySelector('button')?.focus());
                       } else if (event.key === 'Escape' && !imeComposing(event.nativeEvent)) {
                         // The first Esc closes the panel under the field; the next empties a field that has text, and
                         // the list goes back to the whole view; on an empty field it does what it did before: nothing.
@@ -1817,52 +2018,101 @@ export default function App() {
                     }}
                     aria-label={tr('Cerca email', 'Search mail')}
                     aria-keyshortcuts="Control+K"
+                    aria-haspopup="dialog"
                     aria-controls="search-filters-popover"
                     aria-expanded={s.filtersOpen}
-                    placeholder={tr('Cerca una persona, una parola o una data', 'Search a person, a word or a date')}
+                    aria-invalid={!!s.searchError}
+                    aria-describedby={s.searchError ? 'mail-search-error' : undefined}
+                    placeholder={tr('Cerca nella posta', 'Search mail')}
+                    title={tr('Cerca nella posta', 'Search mail') + ' (Ctrl+K)'}
                   />
-                  <Kbd>Ctrl K</Kbd>
-                </div>
-              )}
-              <div className="topbar-end">
-                <div className="topbar-actions">
-                  {!desktop && (
-                    <span
-                      className="preview-badge"
-                      title={tr('Solo dati di esempio. L’invio è disattivato.', 'Sample data only. Sending is disabled.')}
-                    >
-                      {tr('Anteprima', 'Preview')}
-                    </span>
                   )}
-                  <Button
-                    variant="icon"
-                    className={cn(!syncingNow && errors.length > 0 && 'sync-failed')}
-                    aria-label={tr('Sincronizza posta', 'Sync mail')}
+                  <ToolbarButton
+                    label={paletteLabel}
+                    aria-keyshortcuts="Control+Shift+K"
+                    title={`${paletteLabel} (Ctrl+Shift+K)`}
+                    icon={<Icon name="keyboard" size={18} />}
+                    onClick={showCommands}
+                  />
+                  <ToolbarButton
+                    label={tr('Sincronizza posta', 'Sync mail')}
+                    icon={<Icon name="refresh" size={18} />}
                     title={
                       errors.length
                         ? `${tr('Premi per riprovare la sincronizzazione', 'Click to retry sync')}\n${backendText(syncErrorText)}`
                         : tr('Sincronizza posta', 'Sync mail')
                     }
                     onClick={() => void sync()}
-                  >
-                    <Icon name="refresh" size={18} />
-                  </Button>
-                  <Button
-                    variant="icon"
-                    aria-label={tr('Attiva o disattiva l’aspetto scuro', 'Toggle dark appearance')}
-                    title={tr('Cambia aspetto', 'Toggle appearance')}
+                  />
+                  <ToolbarButton
+                    label={tr('Attiva o disattiva l’aspetto scuro', 'Toggle dark appearance')}
+                    icon={<Icon name={darkNow === 'dark' ? 'sun' : 'moon'} size={18} />}
                     onClick={theme}
+                  />
+                  <ToolbarButton
+                    data-compose-main=""
+                    label={tr('Nuovo messaggio', 'New message')}
+                    icon={<Icon name="edit" size={18} />}
+                    variant="default"
+                    keepWord
+                    shortcut={singleKeyShortcuts ? 'N' : undefined}
+                    aria-keyshortcuts={singleKeyShortcuts ? 'N' : undefined}
+                    onClick={() => void compose()}
                   >
-                    <Icon name={darkNow === 'dark' ? 'sun' : 'moon'} size={18} />
-                  </Button>
-                </div>
-                {desktop && <WindowControls onerror={(message) => notify(message, true)} />}
-              </div>
-            </header>
+                    {tr('Nuovo messaggio', 'New message')}
+                  </ToolbarButton>
+                </Toolbar>
+              </TitleBar>
+            }
+            footer={
+              <StatusBar>
+                {errors.length > 0 && !syncingNow && (
+                  <StatusCell tone="danger" title={backendText(syncErrorText)}>
+                    {tr('Sincronizzazione non riuscita', 'Sync failed')}
+                    <Button variant="text" onClick={() => void sync()}>{tr('Riprova', 'Retry')}</Button>
+                  </StatusCell>
+                )}
+                <StatusCell end>
+                  <KeyHints
+                    aria-label={tr('Tasti', 'Keys')}
+                    ids={[
+                      ...(singleKeyShortcuts ? [{ keys: 'N', label: tr('Nuovo', 'New') }] : []),
+                      ...(singleKeyShortcuts && mailView && s.selected
+                        ? [{ keys: 'R', label: tr('Rispondi', 'Reply') }, { keys: 'E', label: tr('Archivia', 'Archive') }]
+                        : []),
+                      ...(mailView ? [{ keys: 'Ctrl K', label: tr('Cerca', 'Search') }] : []),
+                      { keys: 'Ctrl Shift K', label: tr('Comandi', 'Commands') },
+                    ]}
+                  />
+                </StatusCell>
+              </StatusBar>
+            }
+            tabs={viewsInTitleBar || viewsAtFoot ? undefined : viewBar}
+            bottomBar={viewsAtFoot ? <nav aria-label={viewLabel} className="flex flex-1">{viewBar}</nav> : undefined}
+            sidebar={
+              <Sidebar
+                workspace={workspace}
+                view={view}
+                accountId={s.accountId}
+                open={sidebarOpen}
+                onOpenChange={setSidebarOpen}
+                navigate={navigate}
+                selectAccount={selectAccount}
+                collapsed={s.sidebarCollapsed}
+                onCollapsedChange={setSidebarCollapsed}
+                activities={s.backendActivities}
+                undoActions={workspace.undo_actions}
+                openActivity={openActivity}
+                showAllActivity={() => navigate('Activity')}
+              />
+            }
+          >
+          <div className="main-shell">
             {/* Under the title bar: above it, it would push the window buttons down and take the drag strip. */}
             <LegacyLocalNotice onerror={(message) => notify(message, true)} />
             {mailView && (
               <SearchBar
+                anchor={searchElement}
                 filtersOpen={s.filtersOpen}
                 onclosefilters={() => (s.filtersOpen = false)}
                 onopenfilters={() => (s.filtersOpen = true)}
@@ -1895,8 +2145,14 @@ export default function App() {
             )}
             <div className="workspace-content" ref={content}>
               {mailView ? (
-                <>
-                  <MailList
+                <div className="mail-workspace">
+                <ContentSplit
+                  asideLabel={tr('Posta', 'Mail')}
+                  width="lg"
+                  step={viewsInTitleBar ? undefined : Infinity}
+                  show={showReader && (s.selected || s.openingId !== null) ? 'main' : 'aside'}
+                  onPanesChange={setMailPanes}
+                  aside={<MailList
                     selectionScope={`${view}:${s.accountId}:${s.search}:${s.threads}`}
                     threads={s.threads}
                     busyIds={s.busyIds}
@@ -1916,23 +2172,28 @@ export default function App() {
                     loading={s.loading}
                     searchError={s.searchError}
                     accounts={workspace.accounts}
+                    emptyAction={mailPanes === 1 && workspace.accounts.length === 0 && (
+                      <Button variant="primary" onClick={() => navigate('Settings', undefined, () => {
+                        void tick().then(() => settingsPanel.current?.showSection('Accounts'));
+                      })}>
+                        {tr('Collega un account', 'Connect an account')}
+                      </Button>
+                    )}
                     people={s.people}
                     fetchingFolder={s.fetchingFolder.length > 0}
                     selected={listedId}
+                    listCursor={listCursor}
                     open={(id) => void open(id)}
                     prefetch={prefetch}
-                    action={(id, a) =>
-                      void action(
-                        id,
-                        a,
-                        undefined,
-                        s.threads ? s.page.items.find((item) => item.id === id)?.message_ids : undefined,
-                      )
-                    }
+                    action={(id, choice) => void rowsChoice(id, [id], choice, true)}
                     loadMore={() => void loadMail(true)}
                     rowMenu={(id, at, rows) => void openRowMenu(id, at, rows)}
-                  />
+                    rowsAction={(rows, choice) => void rowsChoice(rows[0], rows, choice, false)}
+                  />}
+                >
                   <Reader
+                    back={mailPanes === 1 ? () => void restoreListFocus() : undefined}
+                    singleKeyShortcuts={singleKeyShortcuts}
                     dark={darkNow === 'dark'}
                     opening={openingOther()}
                     outputBusy={s.outputBusy}
@@ -1942,6 +2203,7 @@ export default function App() {
                     conversation={s.threads ? s.threadEmails : []}
                     people={s.people}
                     inView={selectedInView()}
+                    pinned={selectedPinned()}
                     accounts={workspace.accounts}
                     busyIds={s.busyIds}
                     action={(id, a, value) => void action(id, a, value)}
@@ -1951,6 +2213,9 @@ export default function App() {
                     total={s.visibleOrder.length}
                     step={stepReader}
                     notify={notify}
+                    attachmentShown={(open) => {
+                      attachmentOpen.current = open;
+                    }}
                     connectMailbox={{
                       connected: () => {
                         notify(tr('Account Google collegato', 'Google account connected'));
@@ -1962,7 +2227,8 @@ export default function App() {
                       },
                     }}
                   />
-                </>
+                </ContentSplit>
+                </div>
               ) : view === 'Settings' ? (
                 <Settings
                   ref={settingsPanel}
@@ -1971,23 +2237,30 @@ export default function App() {
                     s.settingsDirty = dirty;
                   }}
                   workspace={workspace}
+                  singleKeyShortcuts={singleKeyShortcuts}
+                  singleKeyShortcutsChanged={(enabled) => {
+                    setSingleKeyShortcuts(enabled);
+                    savePreference('single-key-shortcuts', enabled ? 'on' : 'off');
+                  }}
                   changed={() => void refresh()}
                   appearance={s.appearance}
                   appearanceChanged={(value) => {
                     s.appearance = value;
                   }}
-                  notify={notify}
-                />
-              ) : view === 'Calendar' ? (
-                <Calendar
-                  notify={notify}
-                  openSettings={() => {
-                    navigate('Settings');
-                    void tick().then(() => settingsPanel.current?.showSection('Accounts'));
+                  scheme={darkNow}
+                  look={s.look}
+                  lookChanged={(look) => {
+                    s.look = look;
+                    saveLook(look);
                   }}
+                  notify={notify}
                 />
               ) : view === 'Contacts' ? (
-                <Contacts notify={notify} />
+                <Contacts
+                  notify={notify}
+                  // A message to a contact is a new message with its address in «A»: the path of a mailto: link.
+                  writeTo={(address) => void composeMailto({ to: [address], cc: [], bcc: [], subject: '', body: '' })}
+                />
               ) : view === 'Meetings' ? (
                 <Meetings
                   notify={notify}
@@ -1997,70 +2270,78 @@ export default function App() {
                     void tick().then(() => settingsPanel.current?.showSection(section));
                   }}
                 />
-              ) : view === 'Assistant' ? (
-                <Assistant
-                  openMeeting={(source) => {
-                    requestMeetingOpen(source);
-                    navigate('Meetings');
-                  }}
-                  openMail={(id) => {
-                    navigate('Inbox');
-                    void open(id);
-                  }}
-                />
               ) : view === 'Activity' ? (
                 <ActivityPage activities={s.backendActivities} accounts={workspace.accounts} />
               ) : view === 'Drafts' ? (
                 <section className="drafts-page">
-                  <div className="page-heading">
-                    <div>
-                      <span className="page-kicker">{tr('Riprendi da dove avevi lasciato', 'Pick up where you left off')}</span>
-                      <h1 tabIndex={-1}>{folderLabel('Drafts')}</h1>
-                      <p>
-                        {workspace.drafts.length}{' '}
-                        {workspace.drafts.length === 1
-                          ? tr('messaggio salvato', 'saved message')
-                          : tr('messaggi salvati', 'saved messages')}
-                      </p>
-                    </div>
-                    {/* The sidebar's New message is the window's one primary action. */}
-                    <Button variant="secondary" onClick={() => void compose()}>
-                      <Icon name="plus" size={17} />
-                      {tr('Nuovo messaggio', 'New message')}
-                    </Button>
-                  </div>
-                  <div className="drafts-list">
-                    {workspace.drafts.map((draft) => (
-                      <button key={draft.id} onClick={() => openComposer(draft)}>
-                        <span className="draft-icon">
-                          <Icon name="edit" />
-                        </span>
-                        <span>
-                          <strong>{draft.subject || tr('Messaggio senza oggetto', 'Untitled message')}</strong>
-                          <small>
-                            {draft.to || tr('Ancora nessun destinatario', 'No recipient yet')}
-                            {draft.send_at ? tr(' · Programmata', ' · Scheduled') : ''}
-                          </small>
-                        </span>
-                        <time>{shortDate(draft.updated)}</time>
-                        <Icon name="chevron" size={18} />
-                      </button>
-                    ))}
-                    {!workspace.drafts.length && (
-                      <div className="empty-list">
-                        <Icon name="edit" size={32} />
-                        <h3>{tr('Ancora nessuna bozza', 'No drafts yet')}</h3>
-                        <p>
-                          {tr(
-                            'Inizia un messaggio. Le modifiche vengono salvate automaticamente.',
-                            'Start a message. Your changes are saved automatically.',
-                          )}
-                        </p>
-                      </div>
-                    )}
-                  </div>
+                <Page
+                  fit
+                  header={
+                    // The head sits on the column of the list under it: one edge for the title and the rows.
+                    <Column width="prose">
+                      <Cluster gap="md">
+                        <Heading level={1} size="page" tabIndex={-1}>{folderLabel('Drafts')}</Heading>
+                        <Text variant="muted">{workspace.drafts.length}</Text>
+                      </Cluster>
+                    </Column>
+                  }
+                >
+                  {workspace.drafts.length > 0 ? (
+                    <Column width="prose">
+                      <ItemList aria-label={folderLabel('Drafts')}>
+                        {workspace.drafts.map((draft) => {
+                          const people = draftRecipients(s.people, draft);
+                          return (
+                            <ItemRow
+                              key={draft.id}
+                              title={draft.subject || tr('Messaggio senza oggetto', 'Untitled message')}
+                              description={draft.to || (draft.cc ? `Cc · ${draft.cc}` : tr('Ancora nessun destinatario', 'No recipient yet'))}
+                              leading={people.length > 1
+                                ? <AvatarGroup items={people} max={3} size="xs" label={tr('Destinatari', 'Recipients')} />
+                                : people.length ? <Avatar name={people[0].name} size="xs" decorative /> : <Icon name="edit" size={16} />}
+                              meta={<time>{shortDate(draft.updated)}</time>}
+                              facts={draft.send_at ? [{ text: tr('Programmata', 'Scheduled') }] : undefined}
+                              onClick={() => openComposer(draft)}
+                            />
+                          );
+                        })}
+                      </ItemList>
+                    </Column>
+                  ) : (
+                    <Empty
+                      fill
+                      icon={<Icon name="edit" size={32} />}
+                      title={tr('Ancora nessuna bozza', 'No drafts yet')}
+                      description={tr('Le modifiche ai messaggi vengono salvate automaticamente.', 'Message edits are saved automatically.')}
+                      action={<Button variant="primary" onClick={() => void compose()}>{tr('Nuovo messaggio', 'New message')}</Button>}
+                    />
+                  )}
+                </Page>
                 </section>
               ) : null}
+              {calendarVisited && (
+                <Calendar
+                  active={view === 'Calendar'}
+                  notify={notify}
+                  resume={() => navigate('Calendar')}
+                  openSettings={() => {
+                    navigate('Settings');
+                    void tick().then(() => settingsPanel.current?.showSection('Accounts'));
+                  }}
+                />
+              )}
+              {assistantVisited && (
+                <KeepMounted mode={view === 'Assistant' ? 'visible' : 'hidden'}>
+                  <Assistant
+                    dark={darkNow === 'dark'}
+                    notify={notify}
+                    openMeeting={(source) => {
+                      requestMeetingOpen(source);
+                      navigate('Meetings');
+                    }}
+                  />
+                </KeepMounted>
+              )}
             </div>
             {s.composers.length > 0 && (
               <Suspense fallback={null}>
@@ -2077,6 +2358,7 @@ export default function App() {
                   workspace={workspace}
                   close={closeComposer}
                   compose={() => void compose()}
+                  singleKeyShortcuts={singleKeyShortcuts}
                   changed={() => {
                     v.workspaceSettling = loadWorkspace().catch((e) => notify(errorText(e), true));
                   }}
@@ -2089,7 +2371,12 @@ export default function App() {
                 />
               </Suspense>
             )}
-          </main>
+          </div>
+          </AppShell>
+          {(['Inbox', ...PLACES.map(([place]) => place), 'Activity', 'Settings'] as Folder[]).map((place) => (
+            <NavigationCommand key={place} place={place} go={(next) => leavePalette(() => navigate(next))} />
+          ))}
+          <CommandPalette label={paletteLabel} />
         </div>
       ) : (
         <main className="startup-state" role="status">
@@ -2105,18 +2392,18 @@ export default function App() {
       {!!workspace?.undo_actions.length && (
         <UndoStack actions={workspace.undo_actions} undo={undoPending} dismiss={dismissPending} />
       )}
-      {workspace && <MeetingRecordingIndicator onopen={() => navigate('Meetings')} notify={notify} />}
-      {s.leaveTarget && (
+      {workspace && s.leaveTarget && (
         <UnsavedDialog
           save={() => void finishLeaving(true)}
           discard={() => void finishLeaving(false)}
           stay={() => {
             s.leaveTarget = null;
             v.afterLeave = null;
+            answerClose(false);
           }}
         />
       )}
-      {s.historyUnread && (
+      {workspace && s.historyUnread && (
         <HistoryUnreadDialog
           accountId={s.historyUnread.accountId}
           account={workspace?.accounts.find((a) => a.id === s.historyUnread?.accountId)?.email ?? ''}
@@ -2129,19 +2416,16 @@ export default function App() {
       )}
       <VaultNotice
         notify={notify}
-        setAside={workspace?.credentials_set_aside}
-        changed={() =>
-          void loadWorkspace().then(async () => {
-            // Credentials opened again may hold the server session the onboarding was asking for.
-            if (s.onboarding && (await call<{ connected: boolean }>('server_status').catch(() => null))?.connected)
-              s.onboarding = null;
-          })
-        }
+        setAside={s.workspace?.credentials_set_aside}
+        changed={() => {
+          // A recovered vault can hold the missing session. An open workspace keeps its current view.
+          if (s.startup.phase === 'ready') void refreshWorkspace();
+          else void init();
+        }}
       />
-      {s.printPreview && (
+      {workspace && s.printPreview && (
         <PrintPreview emails={s.printPreview.emails} title={s.printPreview.title} close={() => (s.printPreview = null)} />
       )}
-      <UpdateNotice onerror={(message) => notify(message, true)} />
       <Toaster label={tr('Notifiche', 'Notifications')} closeLabel={tr('Chiudi la notifica', 'Dismiss notification')} />
     </>
   );

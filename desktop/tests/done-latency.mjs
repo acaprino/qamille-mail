@@ -50,6 +50,20 @@ async function step(name, fn) {
   console.log(`PASS ${name}`);
 }
 try {
+  await step('Inbox rows can be completed and restored without opening them', async () => {
+    await ready();
+    const complete = (subject) => row(subject).getByRole('button', { name: /^Mark (thread|message) done/ });
+    await heading(subjects.a).hover();
+    await expect(complete(subjects.a)).toBeVisible();
+    await expect(complete(subjects.b)).toHaveCount(0);
+    await row(subjects.b).hover();
+    await complete(subjects.b).click();
+    await expect(row(subjects.b)).toHaveCount(0);
+    await expect(heading(subjects.a)).toBeVisible();
+    await undos.first().click();
+    await expect(row(subjects.b)).toHaveClass(/unread/);
+    await expect(heading(subjects.a)).toBeVisible();
+  });
   await step('Done does not blank or lock the reader while the next message loads', async () => {
     await ready();
     // Opening the next (unread) message needs read_mail and then mail_action markAsSeen, each
@@ -105,13 +119,15 @@ try {
     const acted = [
       done,
       archive,
-      reader.getByRole('button', { name: 'Snooze until tomorrow', exact: true }),
       reader.getByRole('button', { name: /^(Pin|Unpin) message$/ }),
-      reader.getByRole('button', { name: 'Mark message unread', exact: true }),
-      reader.getByRole('button', { name: 'Move message to trash', exact: true }),
       row(subjects.a).locator('.row-pin'),
     ];
     for (const control of acted) await expect(control).toBeDisabled({ timeout: 300 });
+    await reader.getByRole('button', { name: 'More message actions' }).click();
+    for (const name of ['Snooze until tomorrow', 'Mark message unread', 'Move message to trash']) {
+      await expect(page.getByRole('menuitem', { name, exact: true })).toBeDisabled({ timeout: 300 });
+    }
+    await page.keyboard.press('Escape');
     // Another message is untouched: its pin works now and queues its own action.
     const otherPin = row(subjects.c).locator('.row-pin');
     await expect(otherPin).toBeEnabled();
@@ -122,12 +138,11 @@ try {
     // The shortcut on the message being acted on queues nothing.
     await page.evaluate(() => document.activeElement?.blur());
     await page.keyboard.press('e');
-    // Neither does a click that gets past the disabled attribute (a stale DOM): action() itself
-    // refuses a message that already has an action waiting for the backend.
-    await done.evaluate((button) => (button.disabled = false));
-    await done.click();
-    await archive.evaluate((button) => (button.disabled = false));
-    await archive.click();
+    // Neither does a click that gets past the disabled state (dispatched straight to the button, as a stale DOM
+    // would): Sigrid's toolbar button ignores it, and action() itself refuses a message that already has an action
+    // waiting for the backend. (A plain click would wait for the button to come back, then act.)
+    await done.dispatchEvent('click');
+    await archive.dispatchEvent('click');
     await page.waitForTimeout(300);
     assert.equal(
       count(await calls(), 'queue_mail_action') - before,
@@ -151,19 +166,20 @@ try {
     await expect(undos).toHaveCount(2);
     await expect(row(subjects.a)).toHaveCount(0);
     await expect(row(subjects.b)).toHaveCount(0);
-    await expect(row(subjects.c)).toHaveClass(/selected/);
+    await expect(row(subjects.c)).toHaveClass(/(^|\s)selected(\s|$)/);
     // The first action's follow-up ends later: it must not reopen or skip anything.
     await page.waitForTimeout(2000);
     await expect(heading(subjects.c)).toBeVisible();
-    await expect(row(subjects.d)).not.toHaveClass(/selected/);
+    await expect(row(subjects.d)).not.toHaveClass(/(^|\s)selected(\s|$)/);
     assert.equal(count(await calls(), 'queue_mail_action') - before, 2);
   });
   await step('Done twice at the end of the list does not step back onto a message just sent away', async () => {
     await ready();
-    const last = 'Your flight to Berlin is confirmed';
-    const beforeLast = 'Photos from the trip';
-    const third = 'Invoice #2291 for October';
-    await row(last).locator('.mail-open').click();
+    // The last three rows in the order the list shows them (its groups decide it, not the date alone).
+    const shown = (await page.locator('.mail-row:visible .mail-subject-text').allInnerTexts()).map((text) => text.trim());
+    assert.ok(shown.length >= 3, `three rows at least (${shown.length})`);
+    const [third, beforeLast, last] = shown.slice(-3);
+    await row(last).locator('[data-mail-open]').click();
     await expect(heading(last)).toBeVisible();
     // The reload is slow, so the row that was just sent away is still listed when the second
     // Done picks the message to show next: it comes after the current one in the list.
@@ -227,7 +243,8 @@ try {
     await reader.getByRole('button', { name: 'Pin message', exact: true }).click();
     await expect(undos).toHaveCount(1);
     await expect(page.locator('[role="alert"], [data-scope="toast"][data-part="root"]').filter({ hasText: 'Synthetic read failure' }).first()).toBeVisible();
-    await expect(reader.getByRole('button', { name: 'Pin message', exact: true })).toBeEnabled();
+    // The pin was taken: the reloaded list holds it, so the reader offers Unpin, its buttons free again.
+    await expect(reader.getByRole('button', { name: 'Unpin message', exact: true })).toBeEnabled();
     // One reload for the action itself and one more for the failure.
     await expect.poll(passes).toBeGreaterThanOrEqual(passesBefore + 2);
     await page.evaluate(() => (window.__previewCommandFail = {}));
@@ -239,9 +256,9 @@ try {
     await expect(heading(subjects.b)).toBeVisible();
     // The Done button is gone: focus goes back to the row that is now open, once the list has
     // been rebuilt by the reload, and it stays there.
-    await expect(row(subjects.b).locator('.mail-open')).toBeFocused();
+    await expect(row(subjects.b).locator('[data-mail-open]')).toBeFocused();
     await page.waitForTimeout(500);
-    await expect(row(subjects.b).locator('.mail-open')).toBeFocused();
+    await expect(row(subjects.b).locator('[data-mail-open]')).toBeFocused();
   });
   await step('A slow re-read of an older action cannot overwrite a newer one', async () => {
     await ready();
@@ -294,7 +311,8 @@ try {
   );
   const tReader = tp.getByRole('region', { name: 'Reading pane' });
   const tReaderPin = tReader.getByRole('button', { name: /^(Pin|Unpin) message$/ });
-  const tRows = tp.locator('.mail-row');
+  // A pinned conversation moves to the Pinned group: the row it leaves is an inert copy while it goes.
+  const tRows = tp.locator('.mail-row:not([inert] *)');
   // The conversation row says how many messages it holds on its arrow (ADR-0010).
   const tThread = tRows.filter({ has: tp.locator('.thread-toggle', { hasText: '2' }) });
   const tThreadPin = tThread.locator('.row-pin');
@@ -308,8 +326,8 @@ try {
     await tp.goto(url);
     await tp.getByRole('button', { name: /^New message/ }).waitFor();
     await expect(tThread).toHaveCount(1);
-    await tThread.locator('.mail-open').click();
-    await expect(tThread).toHaveClass(/selected/);
+    await tThread.locator('[data-mail-open]').click();
+    await expect(tThread).toHaveClass(/(^|\s)selected(\s|$)/);
     await expect(tReaderPin).toBeEnabled();
   };
   await step('A conversation is locked as a whole until all its messages are accepted', async () => {

@@ -3,7 +3,7 @@ use crate::saved_files::SavedFile;
 use qamille::{
     application::{
         AppResult,
-        mail::{ConversationReply, ExportFormat, MailPage, MailQuery, RemoteSearchCursor, RemoteSearchReport, SyncReport},
+        mail::{ConversationReply, ExportFormat, MailPage, MailQuery, RemoteSearchCursor, RemoteSearchReport, SchedulePreset, SyncReport},
     },
     model::Email,
 };
@@ -81,6 +81,7 @@ pub struct ExportSaved {
     count: usize,
     /// Opens or shows the exported file afterwards (`saved_files.rs`).
     token: u64,
+    can_open: bool,
 }
 
 #[tauri::command]
@@ -119,12 +120,13 @@ pub async fn export_mail(
     };
     let path = file.path().to_path_buf();
     blocking(move || {
-        std::fs::write(&path, export.bytes)?;
-        let saved = SavedFile::remember(path);
+        let can_open = crate::zone::save_downloaded(&path, &export.bytes, None)?;
+        let saved = SavedFile::remember(path, can_open);
         Ok(Some(ExportSaved {
             path: saved.path,
             count: export.count,
             token: saved.token,
+            can_open,
         }))
     })
     .await
@@ -135,6 +137,13 @@ pub fn print_mail(window: tauri::WebviewWindow) -> AppResult<()> {
     // The Windows print dialog after the app's own preview, not Edge's preview on top (F8).
     crate::window_shell::print_with_system_dialog(&window)
         .map_err(|e| qamille::application::AppError::external(e.to_string()))
+}
+/// The presets of a schedule menu (`snooze`, `reminder`, `sendLater`) with the moment each lands at, in the
+/// person's zone: the menus of Snooze, Waiting and Tasks offer what the engine reads back (rules.rs, `Preset`).
+#[tauri::command]
+pub async fn schedule_presets(state: State<'_, DesktopState>, kind: String) -> AppResult<Vec<SchedulePreset>> {
+    let s = state.mail.clone();
+    blocking(move || s.schedule_presets(&kind)).await
 }
 #[tauri::command]
 pub async fn mail_action(

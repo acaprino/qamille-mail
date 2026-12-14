@@ -58,7 +58,7 @@ try {
   page = browser.contexts()[0].pages()[0];
   page.setDefaultTimeout(15000);
   page.on('pageerror', error => errors.push(error.message));
-  await page.locator('.compose-main').waitFor();
+  await page.locator('[data-compose-main]').waitFor();
   const invoke = (command, args = {}) => page.evaluate(({ command, args }) => window.__TAURI_INTERNALS__.invoke(command, args), { command, args });
   const workspace = await invoke('workspace_snapshot');
   assert.ok(workspace.accounts.length && workspace.accounts.every(account => account.kind === 'Sample'), 'Only synthetic accounts are allowed');
@@ -90,7 +90,7 @@ try {
   console.log('PASS native IPC and lightweight archive');
 
   // The page has no audio player and no notes field any more: only the composer draft is open at close.
-  await page.locator('.compose-main').click();
+  await page.locator('[data-compose-main]').click();
   const bodyName = /^(Message body|Corpo del messaggio|Corpo messaggio)$/;
   const panel = page.getByRole('tabpanel').filter({ has: page.getByRole('textbox', { name: bodyName }) });
   await panel.getByRole('textbox', { name: /^(Subject|Oggetto)$/ }).fill('Bozza sintetica chiusura');

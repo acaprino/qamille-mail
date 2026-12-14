@@ -1,0 +1,4 @@
+{
+  "ignore": ["theme/compatto.css"],
+  "rules": { "own-class": "error" }
+}

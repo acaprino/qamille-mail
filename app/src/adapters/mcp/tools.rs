@@ -691,6 +691,12 @@ fn mail(context: Arc<ServiceContext>) -> AppResult<MailService> {
 }
 
 pub fn call(context: Arc<ServiceContext>, name: &str, a: &Value) -> AppResult<Value> {
+    call_with_file_lease(context, name, a, None)
+}
+
+pub(super) fn call_with_file_lease(
+    context: Arc<ServiceContext>, name: &str, a: &Value, lease: Option<std::fs::File>,
+) -> AppResult<Value> {
     check_access(&context, name)?;
     if !handles(name) {
         return Err(AppError::new(
@@ -712,7 +718,7 @@ pub fn call(context: Arc<ServiceContext>, name: &str, a: &Value) -> AppResult<Va
       "save_signature"=>save_signature(context.clone(),a),
       "delete_signature"=>{let id=number(a,"id")?;context.update(|store|{let v=store.signatures.iter().find(|v|v.id==id).ok_or_else(||AppError::missing("Signature"))?;if v.modified.max(0) as u64!=revision(a)?{return Err(AppError::new("revision_conflict","Signature changed"));}store.remove_signature(id);Ok(())})?;Ok(output(json!({"id":id,"deleted":true})))}
       "list_emails"|"search_emails"=>search_mail(context.clone(), &mail, name, a),
-      "semantic_search"=>{let store=context.read()?;let gateway=crate::infrastructure::gateways::LocalSearch::new(context.compute.clone());let (hits,unavailable)=gateway.search_reported(&store,required(a,"query")?,100)?;let mut result=Vec::new();for hit in hits{let current=mail.read(hit.email_id)?;result.push(json!({"email_id":current.id,"account_id":current.account_id,"subject":current.subject,"score":hit.score,"passage":if current.remote_only{current.snippet(1800)}else{hit.passage},"source_verified":true}));}let mut out=page(result,a,name)?;out["meta"]["coverage"]=json!("indexed_content_only");if let Some(error)=unavailable{out["meta"]["semantic"]=json!("unavailable");out["meta"]["notice"]=json!(crate::application::compute::mcp_semantic_notice(error.code));}Ok(out)}
+      "semantic_search" => semantic_mail(&context, &mail, a),
       "read_email"=>read_email(&mail, a),
       "read_thread"=>{let id=number(a,"id")?;check_email_account(&mail.read(id)?,a)?;let members=if arg(a,"scope")==Some("local"){mail.conversation(id)?}else{mail.thread(id)?};page(members.into_iter().map(|e|json!({"id":e.id,"account_id":e.account_id,"date":e.date,"subject":e.subject,"from":e.from_addr,"snippet":e.snippet(500),"body_available":!e.remote_only})).collect(),a,name)}
       "list_attachments"|"read_attachment"|"download_attachment"=>{let id=number(a,"email_id")?;let email=mail.read(id)?;check_email_account(&email,a)?;if name=="list_attachments"{return page(email.attachments.into_iter().map(|v|serde_json::to_value(v).unwrap_or(Value::Null)).collect(),a,name);}let aid=number(a,"attachment_id")?;let attachment=email.attachments.iter().find(|v|v.id==aid).ok_or_else(||AppError::missing("Attachment"))?;if name=="read_attachment"{return Ok(output(text_page(&mail.attachment_text(id,aid)?,a)?));}let bytes=context.attachments.read_bytes(attachment)?;Ok(output(files::write_scoped(&attachment.name,"application/octet-stream",&bytes,&[email.account_id])?))}
@@ -730,7 +736,7 @@ pub fn call(context: Arc<ServiceContext>, name: &str, a: &Value) -> AppResult<Va
       "update_preferences"=>Ok(output(update_preferences(&context,a)?)),
       "register_file"=>Ok(output(files::register(Path::new(required(a,"path")?))?)),
       "read_file"=>{let visible:Vec<_>=context.read()?.accounts.iter().map(|a|a.id).collect();Ok(output(files::read_scoped(required(a,"handle")?,a["offset"].as_u64().unwrap_or(0),a["bytes"].as_u64().unwrap_or(49152) as usize,Some(&visible))?))},
-      "list_meetings"|"search_meetings"|"read_meeting"|"read_meeting_segments"|"update_meeting_notes"|"import_meeting"|"transcribe_meeting"|"summarize_meeting"|"export_meeting"|"get_meeting_job"|"cancel_meeting_job"=>meeting_call(context,name,a),
+      "list_meetings"|"search_meetings"|"read_meeting"|"read_meeting_segments"|"update_meeting_notes"|"import_meeting"|"transcribe_meeting"|"summarize_meeting"|"export_meeting"|"get_meeting_job"|"cancel_meeting_job"=>meeting_call(context,name,a,lease),
       "list_tasks"|"create_task_from_source"|"update_task"|"complete_task"|"list_activity"=>task_call(context,name,a),
       _=>Err(AppError::new("unknown_tool",name))
     }
@@ -742,6 +748,37 @@ fn check_email_account(e: &crate::model::Email, a: &Value) -> AppResult<()> {
         Ok(())
     }
 }
+fn semantic_workspace(mut store: Store, requested: Option<u32>) -> AppResult<Store> {
+    if let Some(id) = requested {
+        if store.account(id).is_none() {
+            return Err(AppError::missing("Account"));
+        }
+        store.accounts.retain(|account| account.id == id);
+        store.emails.retain(|email| email.account_id == id);
+    }
+    Ok(store)
+}
+
+fn semantic_mail(context: &ServiceContext, mail: &MailService, args: &Value) -> AppResult<Value> {
+    let store = semantic_workspace(context.read()?, account(args)?)?;
+    let gateway = crate::infrastructure::gateways::LocalSearch::new(context.compute.clone());
+    let (hits, unavailable) = gateway.search_reported(&store, required(args, "query")?, 100)?;
+    let mut rows = Vec::with_capacity(hits.len());
+    for hit in hits {
+        let current = mail.read(hit.email_id)?;
+        let passage = if hit.passage.is_empty() { current.snippet(1800) } else { hit.passage };
+        rows.push(json!({"email_id":current.id,"account_id":current.account_id,"subject":current.subject,
+            "score":hit.score,"source_verified":!passage.is_empty(),"passage":passage}));
+    }
+    let mut result = page(rows, args, "semantic_search")?;
+    result["meta"]["coverage"] = json!("indexed_content_only");
+    if let Some(error) = unavailable {
+        result["meta"]["semantic"] = json!(if error.code == crate::application::compute::INDEX_UNREADABLE { "partial" } else { "unavailable" });
+        result["meta"]["notice"] = json!(crate::application::compute::mcp_semantic_notice(error.code));
+    }
+    Ok(result)
+}
+
 fn search_mail(
     context: Arc<ServiceContext>,
     mail: &MailService,
@@ -1171,13 +1208,13 @@ fn save_signature(context: Arc<ServiceContext>, a: &Value) -> AppResult<Value> {
             }
         }
         let mut value = Signature {
-            id: if id == 0 { store.new_id() } else { id },
+            id: if id == 0 { store.new_signature_id() } else { id },
             name: name.into(),
             body: body.into(),
             html: a["html"].as_bool().unwrap_or(false),
             modified: context.clock.now(),
         };
-        if let Some(old) = store.signatures.iter_mut().find(|v| v.id == id) {
+        if let Some(old) = store.signature_mut(id) {
             value.modified = value.modified.max(old.modified + 1);
             *old = value.clone();
         } else {
@@ -1255,53 +1292,20 @@ fn create_draft(context: Arc<ServiceContext>, a: &Value) -> AppResult<Draft> {
                 ))
             };
         }
-        if store.account(account_id).is_none() {
-            return Err(AppError::missing("Account"));
-        }
-        let mut d = Draft {
-            id: store.new_id(),
-            account_id,
-            request_id: request_id.clone(),
-            signature_id: store.signature_for_new(account_id),
-            updated: context.clock.now(),
-            ..Default::default()
-        };
-        if let Some(e) = &source {
-            let prefix = if mode == "forward" { "Fwd:" } else { "Re:" };
-            d.subject = if e.subject.to_lowercase().starts_with(&prefix.to_lowercase()) {
-                e.subject.clone()
-            } else {
-                format!("{prefix} {}", e.subject)
-            };
-            d.quote = format!(
-                "On {}, {} wrote:\n{}",
-                crate::rules::fmt_full(e.date),
-                e.from_addr,
-                e.body
-            );
-            if mode != "forward" {
-                d.reply_to = Some(e.id);
-                d.to = e.from_addr.clone();
-                d.signature_id = store.signature_for_reply(e);
-                if mode == "reply_all" {
-                    let own: HashSet<_> = store
-                        .accounts
-                        .iter()
-                        .map(|a| a.email.to_lowercase())
-                        .collect();
-                    let mut seen = HashSet::new();
-                    seen.insert(e.from_addr.to_lowercase());
-                    d.cc =
-                        e.to.iter()
-                            .chain(&e.cc)
-                            .filter(|s| {
-                                !own.contains(&s.to_lowercase()) && seen.insert(s.to_lowercase())
-                            })
-                            .cloned()
-                            .collect::<Vec<_>>()
-                            .join(", ");
-                }
-            }
+        let mut d = crate::application::drafts::new_message(
+            store, account_id, source.as_ref(), mode == "forward", context.clock.now(),
+        )?;
+        d.id = store.new_id();
+        d.request_id = request_id.clone();
+        if let Some(e) = source.as_ref().filter(|_| mode == "reply_all") {
+            let mut seen: HashSet<_> = store.accounts.iter()
+                .flat_map(|account| std::iter::once(&account.email).chain(account.aliases.iter().map(|alias| &alias.email)))
+                .chain(e.reply_recipients().iter())
+                .map(|address| address.to_lowercase())
+                .collect();
+            d.cc = e.to.iter().chain(&e.cc)
+                .filter(|s| seen.insert(s.to_lowercase()))
+                .cloned().collect::<Vec<_>>().join(", ");
         }
         patch(&mut d, a)?;
         if d.signature_id
@@ -1719,7 +1723,7 @@ fn meetings(
         .1
         .clone())
 }
-fn meeting_call(context: Arc<ServiceContext>, name: &str, a: &Value) -> AppResult<Value> {
+fn meeting_call(context: Arc<ServiceContext>, name: &str, a: &Value, lease: Option<std::fs::File>) -> AppResult<Value> {
     let mut service = meetings(context.clone())?;
     if let Some(profile) = a["_source_profile"].as_str() {
         service = service.with_source_profile(profile.to_owned());
@@ -1854,10 +1858,9 @@ fn meeting_call(context: Arc<ServiceContext>, name: &str, a: &Value) -> AppResul
             }
             let d = if name == "import_meeting" {
                 let visible: Vec<_> = context.read()?.accounts.iter().map(|a| a.id).collect();
-                service.import(files::resolve_scoped(
-                    required(a, "handle")?,
-                    Some(&visible),
-                )?)?
+                let lease = match lease { Some(lease) => lease, None => files::use_lease()? };
+                let source = files::resolve_scoped(required(a, "handle")?, Some(&visible))?;
+                service.import_guarded(source, Some(Box::new(lease)))?
             } else {
                 let id = number(a, "id")?;
                 let d = service.read(id)?;
@@ -2029,6 +2032,18 @@ mod tests {
             attachments: Arc::new(AttachmentsTest),
         })
     }
+    #[test]
+    fn semantic_ranking_only_sees_messages_from_the_selected_authorized_account() {
+        let mut store = context().read().unwrap();
+        store.accounts.push(crate::model::Account { id: 2, ..Default::default() });
+        store.emails.push(crate::model::Email { id: 9, account_id: 2, ..Default::default() });
+        assert!(semantic_workspace(store.clone(), Some(99)).is_err());
+        let selected = semantic_workspace(store, Some(2)).unwrap();
+        assert_eq!(selected.accounts.len(), 1);
+        assert_eq!(selected.emails.len(), 1);
+        assert_eq!(selected.emails[0].id, 9);
+    }
+
     #[test]
     fn pagination_exposes_every_result_and_rejects_changed_scope() {
         let v: Vec<_> = (0..201).map(|id| json!({"id":id})).collect();

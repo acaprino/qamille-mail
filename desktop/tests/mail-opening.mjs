@@ -52,34 +52,38 @@ try {
   await expect(page.locator('.message-body')).toBeVisible();
   const rows = page.locator('.mail-row');
   const ids = await page.evaluate(async () => (await (await import('/src/lib/api.ts')).call('list_mail', { query: { folder: 'Inbox', search: '', offset: 0, limit: 60, threads: true } })).items.map(item => item.id));
-  assert.ok(ids.length >= 3);
+  assert.ok(ids.length >= 4);
   const idAt = async index => {
-    const text = await rows.nth(index).locator('.mail-subject').innerText();
+    const text = await rows.nth(index).locator('.mail-subject-text').innerText();
     return page.evaluate(async subject => (await (await import('/src/lib/api.ts')).call('list_mail', { query: { folder: 'Inbox', search: '', offset: 0, limit: 60, threads: true } })).items.find(item => item.subject === subject.trim()).id, text);
   };
-  const first = await idAt(1);
-  const second = await idAt(2);
+  // Two rows that are not the message open at the start (the first one that asks to be read, which need not be row 0):
+  // opening them has to wait for a read.
+  const open = await rows.evaluateAll((nodes) => nodes.findIndex((node) => node.classList.contains('selected')));
+  const [one, two] = [0, 1, 2, 3].filter((index) => index !== open);
+  const first = await idAt(one);
+  const second = await idAt(two);
   await expect.poll(() => page.evaluate(id => window.mailPrefetches.some(ids => ids.includes(id)), first), { timeout: 1500 }).toBe(true);
-  await rows.nth(2).locator('.mail-open').hover();
+  await rows.nth(two).locator('[data-mail-open]').hover();
   await expect.poll(() => page.evaluate(() => window.mailPrefetches.at(-1)?.[0]), { timeout: 1500 }).toBe(second);
   console.log('PASS Visible messages prefetch automatically; hovered message takes priority');
   await page.evaluate(() => { window.delayMail = true; });
-  await rows.nth(1).locator('.mail-open').click();
-  await expect(rows.nth(1)).toHaveClass(/selected/, { timeout: 1000 });
+  await rows.nth(one).locator('[data-mail-open]').click();
+  await expect(rows.nth(one)).toHaveClass(/(^|\s)selected(\s|$)/, { timeout: 1000 });
   const reader = page.getByRole('region', { name: 'Reading pane' });
   await expect(reader).toHaveAttribute('aria-busy', 'true');
   // A message is already open: it stays on screen, with a discreet mark instead of a blank page.
   await expect(reader.getByRole('status', { name: 'Opening message…' })).toBeVisible();
   await expect(page.locator('.message-body')).toBeVisible();
   await expect(page.locator('.reader-empty')).toHaveCount(0);
-  await rows.nth(1).locator('.mail-open').click();
+  await rows.nth(one).locator('[data-mail-open]').click();
   assert.equal(await page.evaluate(id => window.mailReads.filter(([command, value]) => command === 'read_mail' && value === id).length, first), 1, 'Repeated clicks share the pending read');
   await page.evaluate(id => window.mailGates.get('read_mail:' + id).resolve(), first);
   await expect(page.locator('.message-body')).toBeVisible({ timeout: 1000 });
   await expect(reader).toHaveAttribute('aria-busy', 'false');
   console.log('PASS Immediate selection and feedback; message appears without waiting for thread details');
 
-  await rows.nth(2).locator('.mail-open').click();
+  await rows.nth(two).locator('[data-mail-open]').click();
   await page.getByRole('list', { name: 'Folders' }).getByRole('button', { name: /^Sent\s*\d*$/ }).click();
   await page.evaluate(ids => { for (const id of ids) for (const command of ['read_mail', 'read_mail_thread']) window.mailGates.get(command + ':' + id)?.resolve(); }, [first, second]);
   await expect(page.locator('.message-body')).toHaveCount(0);
@@ -140,7 +144,7 @@ try {
   assert.ok(before >= 3, 'The fixture has several unread messages');
   const marks = await calls('mail_action');
   await page.evaluate(() => (window.__previewCommandDelay = { read_mail: 1000, mail_action: 1000 }));
-  await row(subjects.b).locator('.mail-open').click();
+  await row(subjects.b).locator('[data-mail-open]').click();
   // Neither the message nor its read mark has come back from the backend yet.
   await expect(row(subjects.b)).not.toHaveClass(/unread/, { timeout: 100 });
   await expect.poll(inboxCount, { timeout: 100 }).toBe(before - 1);
@@ -162,9 +166,9 @@ try {
   assert.equal(await inboxCount(), before - 1, 'The backend confirming does not change the counter');
   // Opening it again changes nothing: not read twice, not counted twice.
   await page.evaluate(() => (window.__previewCommandDelay = {}));
-  await row(subjects.c).locator('.mail-open').click();
+  await row(subjects.c).locator('[data-mail-open]').click();
   await expect(heading(subjects.c)).toBeVisible();
-  await row(subjects.b).locator('.mail-open').click();
+  await row(subjects.b).locator('[data-mail-open]').click();
   await expect(heading(subjects.b)).toBeVisible();
   await settle();
   assert.equal(await calls('mail_action'), marks + 2, 'Only the two unread messages were marked');
@@ -182,7 +186,7 @@ try {
     window.__previewCommandDelay = { read_mail: 1000 };
   });
   const clicked = Date.now();
-  await row(subjects.b).locator('.mail-open').click();
+  await row(subjects.b).locator('[data-mail-open]').click();
   await expect(reader.getByRole('status', { name: 'Opening message…' })).toBeVisible({ timeout: 300 });
   await expect(heading(subjects.a)).toBeVisible();
   await expect(page.locator('.message-body')).toBeVisible();
@@ -200,7 +204,7 @@ try {
     window.__previewCommandDelay = { mail_action: 800 };
     window.__previewCommandFail = { mail_action: 'Synthetic markAsSeen failure' };
   });
-  await row(subjects.b).locator('.mail-open').click();
+  await row(subjects.b).locator('[data-mail-open]').click();
   await expect(row(subjects.b)).not.toHaveClass(/unread/, { timeout: 500 });
   await expect.poll(inboxCount, { timeout: 500 }).toBe(intact - 1);
   await expect(page.locator('[role="alert"], [data-scope="toast"][data-part="root"]').filter({ hasText: 'Synthetic markAsSeen failure' }).first()).toBeVisible();
@@ -218,14 +222,14 @@ try {
   const sent = await calls('mail_action');
   // The first answer (the older click) is the slow one.
   await page.evaluate(() => (window.__previewCommandDelay = { read_mail: [1500, 0] }));
-  await row(subjects.b).locator('.mail-open').click();
-  await row(subjects.c).locator('.mail-open').click();
+  await row(subjects.b).locator('[data-mail-open]').click();
+  await row(subjects.c).locator('[data-mail-open]').click();
   await expect(heading(subjects.c)).toBeVisible({ timeout: 1000 });
-  await expect(row(subjects.c)).toHaveClass(/selected/);
+  await expect(row(subjects.c)).toHaveClass(/(^|\s)selected(\s|$)/);
   await page.waitForTimeout(1800);
   await expect(heading(subjects.c)).toBeVisible();
   await expect(heading(subjects.b)).toHaveCount(0);
-  await expect(row(subjects.b)).not.toHaveClass(/selected/);
+  await expect(row(subjects.b)).not.toHaveClass(/(^|\s)selected(\s|$)/);
   // The older message was never read: it is unread again, and only the newer one was marked.
   await expect(row(subjects.b)).toHaveClass(/unread/);
   await expect(row(subjects.c)).not.toHaveClass(/unread/);
@@ -242,8 +246,8 @@ try {
   const kept = await inboxCount();
   const noMarks = await calls('mail_action');
   await page.evaluate(() => (window.__previewCommandDelay = { read_mail: [1500, 0] }));
-  await row(statement).locator('.mail-open').click();
-  await row(typography).locator('.mail-open').click();
+  await row(statement).locator('[data-mail-open]').click();
+  await row(typography).locator('[data-mail-open]').click();
   await expect(heading(typography)).toBeVisible({ timeout: 1000 });
   await page.waitForTimeout(1800);
   assert.equal(await isUnread(statement), false, 'A message that was read stays read');
@@ -256,9 +260,9 @@ try {
   await ready();
   const twice = await inboxCount();
   await page.evaluate(() => (window.__previewCommandDelay = { read_mail: [1500, 0, 0], mail_action: 3000 }));
-  await row(subjects.b).locator('.mail-open').click();
-  await row(subjects.c).locator('.mail-open').click();
-  await row(subjects.b).locator('.mail-open').click();
+  await row(subjects.b).locator('[data-mail-open]').click();
+  await row(subjects.c).locator('[data-mail-open]').click();
+  await row(subjects.b).locator('[data-mail-open]').click();
   await expect(heading(subjects.b)).toBeVisible({ timeout: 1000 });
   await page.waitForTimeout(1700);
   assert.equal(await isUnread(subjects.b), false, 'The late first answer does not make it unread again');
@@ -270,9 +274,9 @@ try {
   // that read: the reader must not stay on the full-page placeholder.
   await ready();
   await page.evaluate(() => (window.__previewCommandDelay = { read_mail: [4000] }));
-  await row(subjects.b).locator('.mail-open').click();
+  await row(subjects.b).locator('[data-mail-open]').click();
   await expect(reader.getByRole('status', { name: 'Opening message…' })).toBeVisible({ timeout: 1000 });
-  await page.getByRole('textbox', { name: 'Search mail' }).fill('Dinner');
+  await page.getByRole('searchbox', { name: 'Search mail' }).fill('Dinner');
   await expect(heading(subjects.a)).toHaveCount(0, { timeout: 1500 });
   await expect(page.locator('.reader-empty', { hasText: 'Opening message' })).toHaveCount(0, { timeout: 1500 });
   await expect(reader).toHaveAttribute('aria-busy', 'false');
@@ -283,7 +287,7 @@ try {
   await ready();
   const scanOrder = await page.locator('.mail-row').evaluateAll((nodes) =>
     nodes.map((node) => ({
-      subject: node.querySelector('.mail-subject')?.textContent?.trim(),
+      subject: node.querySelector('.mail-subject-text')?.textContent?.trim(),
       unread: node.classList.contains('unread'),
       selected: node.classList.contains('selected'),
     })),
@@ -291,7 +295,10 @@ try {
   const scanFrom = scanOrder.findIndex((item) => item.selected);
   const scanned = scanOrder.slice(scanFrom + 1, scanFrom + 4);
   assert.equal(scanned.length, 3);
-  assert.ok(scanned.every((item) => item.unread), `Three unread rows follow the open one: ${JSON.stringify(scanned)}`);
+  // The two rows passed over have to be unread (they must stay so); the third, the one opened, may already be read:
+  // the list's groups decide what follows the open message.
+  assert.ok(scanned[0].unread && scanned[1].unread, `Two unread rows follow the open one: ${JSON.stringify(scanned)}`);
+  const openedUnread = scanned[2].unread;
   const scanBefore = await inboxCount();
   await page.evaluate(() => (window.__previewCommandDelay = { read_mail: [1500, 1500, 0] }));
   await page.locator('body').click({ position: { x: 700, y: 45 } });
@@ -300,7 +307,7 @@ try {
     samples.push({
       counter: await inboxCount(),
       unread: await page.locator('.mail-row.unread').evaluateAll((nodes) =>
-        nodes.map((node) => node.querySelector('.mail-subject')?.textContent?.trim()),
+        nodes.map((node) => node.querySelector('.mail-subject-text')?.textContent?.trim()),
       ),
     });
   for (let i = 0; i < 3; i++) {
@@ -321,7 +328,7 @@ try {
       item.unread.includes(passedA) && item.unread.includes(passedB),
       `Rows passed over looked read at sample ${index}: ${JSON.stringify(item)}`,
     );
-  assert.equal((await inboxCount()), scanBefore - 1, 'Only the opened message counts as read');
+  assert.equal((await inboxCount()), scanBefore - (openedUnread ? 1 : 0), 'Only the opened message counts as read');
   assert.equal(await isUnread(opened), false);
   assert.equal(await isUnread(passedA), true);
   assert.equal(await isUnread(passedB), true);
@@ -332,6 +339,7 @@ try {
   // conversation of two messages: the newer one is read, the older one is not.
   const fixture = JSON.parse(await fs.readFile(new URL('../src/lib/sample.json', import.meta.url), 'utf8'));
   const root = fixture.emails.find((email) => email.id === 4);
+  root.cc = ['colleague@example.net'];
   fixture.emails.push({
     ...structuredClone(root),
     id: 99001,
@@ -354,12 +362,12 @@ try {
   // The conversation row says how many messages it holds on its arrow; opened, the other messages
   // are rows under it (ADR-0010), where an older unread one can be read.
   const tThread = tp.locator('.mail-row', { has: tp.locator('.thread-toggle', { hasText: '2' }) });
-  const tUnreadMessage = tp.locator('.reply-row.unread');
+  const tUnreadMessage = tp.locator('[data-reply-id][data-unread-reply]');
   await expect(tThread).toHaveCount(1);
   await tThread.locator('.thread-toggle').click();
-  await tThread.locator('.mail-open').click();
-  await expect(tThread).toHaveClass(/selected/);
-  await expect(tp.locator('.reply-row')).toHaveCount(1);
+  await tThread.locator('[data-mail-open]').click();
+  await expect(tThread).toHaveClass(/(^|\s)selected(\s|$)/);
+  await expect(tp.locator('[data-reply-id]')).toHaveCount(1);
   // Opening the row shows the newer, read message: the older one keeps the conversation unread.
   await expect(tThread).toHaveClass(/unread/);
   await expect(tUnreadMessage).toHaveCount(1);
@@ -367,14 +375,14 @@ try {
   const unreadBefore = await inboxCount(tp);
   const sentBefore = await tp.evaluate(() => window.__previewCalls.filter((call) => call === 'mail_action').length);
   await tp.evaluate(() => (window.__previewCommandDelay = { mail_action: 1000 }));
-  await tUnreadMessage.locator('.reply-open').click();
+  await tUnreadMessage.locator('[data-reply-open]').click();
   await expect(tThread).not.toHaveClass(/unread/, { timeout: 100 });
   await expect.poll(() => inboxCount(tp), { timeout: 100 }).toBe(unreadBefore - 1);
-  await expect(tp.locator('.reply-row.unread')).toHaveCount(0, { timeout: 100 });
+  await expect(tp.locator('[data-reply-id][data-unread-reply]')).toHaveCount(0, { timeout: 100 });
   // The conversation stays on screen, and the list that comes with it does not undo the mark.
   await tp.waitForTimeout(300);
-  await expect(tp.locator('.reply-row')).toHaveCount(1);
-  await expect(tp.locator('.reply-row.unread')).toHaveCount(0);
+  await expect(tp.locator('[data-reply-id]')).toHaveCount(1);
+  await expect(tp.locator('[data-reply-id][data-unread-reply]')).toHaveCount(0);
   await expect.poll(() => reloadedAfterMark(tp)).toBe(true);
   await settle(tp);
   await expect(tThread).not.toHaveClass(/unread/);
@@ -384,6 +392,59 @@ try {
     1,
   );
   console.log('PASS A message of a conversation is marked read once it arrives; the row follows');
+
+  // Hold the draft operation while the reader changes messages.
+  await tp.evaluate(() => {
+    window.__previewCommandBarrier = {
+      create_draft: new Promise((resolve) => (window.finishReplyDraft = resolve)),
+    };
+  });
+  await tp.getByRole('button', { name: 'Reply all', exact: true }).click();
+  await expect.poll(() => tp.evaluate(() => window.__previewCalls.includes('create_draft'))).toBe(true);
+  await tp.locator('.mail-row').filter({ hasNot: tp.locator('.thread-toggle', { hasText: '2' }) })
+    .locator('[data-mail-open]').first().click();
+  await expect(tp.getByRole('region', { name: 'Reading pane' })).toHaveAttribute('aria-busy', 'false');
+  await tp.evaluate(() => window.finishReplyDraft());
+  await expect.poll(() => tp.evaluate(async (id) => {
+    const { call } = await import('/src/lib/api.ts');
+    const { drafts } = await call('workspace_snapshot');
+    return drafts.find((draft) => draft.reply_to === id)?.cc;
+  }, root.id)).toContain('colleague@example.net');
+  console.log('PASS Reply all keeps the original recipients after the reader moves');
+
+  const narrow = await browser.newPage({ locale: 'en-US', viewport: { width: 720, height: 850 } });
+  await narrow.goto(url);
+  const narrowReader = narrow.getByRole('region', { name: 'Reading pane' });
+  const narrowBack = narrowReader.getByRole('button', { name: 'Back to messages' });
+  const firstNarrowRow = narrow.locator('.mail-row [data-mail-open]').first();
+  await expect.poll(async () => await narrowBack.isVisible() || await firstNarrowRow.isVisible()).toBe(true);
+  if (!(await narrowBack.isVisible())) await firstNarrowRow.click();
+  await expect(narrowBack).toBeVisible();
+  const backHeight = await narrowBack.evaluate((button) => ({
+    toolbar: button.closest('[role="toolbar"]').getBoundingClientRect().height,
+    button: button.getBoundingClientRect().height,
+  }));
+  assert.ok(backHeight.toolbar < backHeight.button * 2, 'Back navigation takes a single toolbar row');
+  await expect(narrowReader.locator('h2').first()).toBeVisible();
+  const previous = await narrowReader.locator('h2').first().textContent();
+  await narrowBack.click();
+  const rowFocus = () => narrow.evaluate(() => document.activeElement?.closest('[data-row-id]')?.getAttribute('data-row-id') ?? null);
+  await expect.poll(rowFocus).not.toBeNull();
+  const previousRow = await rowFocus();
+  await narrow.keyboard.press('ArrowDown');
+  await expect.poll(async () => {
+    const focused = await rowFocus();
+    return focused !== null && focused !== previousRow;
+  }).toBe(true);
+  await narrow.keyboard.press('e');
+  await narrow.keyboard.press('r');
+  assert.deepEqual(await narrow.evaluate(() => window.__previewCalls.filter((command) =>
+    command === 'queue_mail_action' || command === 'create_draft')), []);
+  await narrow.keyboard.press('Enter');
+  await expect(narrowBack).toBeVisible();
+  await expect(narrowReader.locator('h2').first()).not.toHaveText(previous ?? '');
+  await narrow.close();
+  console.log('PASS Mail shortcuts never act on the hidden reader while browsing a narrow list');
 
   assert.deepEqual(errors, []);
 } finally {

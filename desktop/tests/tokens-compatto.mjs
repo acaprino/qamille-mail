@@ -12,13 +12,11 @@ const { light, dark } = readThemes();
 const OWN = [
   ['--radius-full', '999px'],
   ['--radius-sheet', '14px'],
-  ['--priority-mark', '#c46a0a'],
-  ['--scrim', '#0f183055'],
   ['--shadow-sm', 'none'],
 ];
 
 /** Tokens that were Qamille's and went to Sigrid's names or were deleted: nothing writes them any more. */
-const RETIRED = ['--sidebar-hover', '--on-accent-soft', '--on-accent-border'];
+const RETIRED = ['--sidebar-hover', '--on-accent-soft', '--on-accent-border', '--avatar', '--avatar-text', '--scrim', '--scrim-soft', '--sender-1', '--sender-2', '--sender-3', '--sender-4'];
 
 const problems = [];
 for (const [name, expected] of OWN) {

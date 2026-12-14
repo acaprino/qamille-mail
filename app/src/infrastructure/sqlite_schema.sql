@@ -1,4 +1,4 @@
--- Qamille mail store, schema version 3 (ADR-0007 decision 1).
+-- Qamille mail store, schema version 7 (ADR-0007 decision 1).
 -- Applied by `SqliteStoreRepository::open` inside one IMMEDIATE transaction; every
 -- statement is idempotent so two processes opening the same file cannot collide.
 -- Version 2 guarantees `undo_actions.retry_at_ms` / `attempts` (ADR-0007 decision 8):
@@ -52,7 +52,9 @@ CREATE TABLE IF NOT EXISTS accounts (
     storage_policy        TEXT NOT NULL,
     offline_sync_complete INTEGER NOT NULL,
     offline_sync_error    TEXT,
-    history               TEXT NOT NULL DEFAULT '{}'
+    history               TEXT NOT NULL DEFAULT '{}',
+    aliases               TEXT NOT NULL DEFAULT '[]',
+    signature_after_quote INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS emails (
@@ -99,7 +101,8 @@ CREATE TABLE IF NOT EXISTS emails (
     auto_submitted       INTEGER NOT NULL,
     calendar             INTEGER NOT NULL,
     search_index         TEXT NOT NULL,
-    in_reply_to          TEXT NOT NULL DEFAULT ''
+    in_reply_to          TEXT NOT NULL DEFAULT '',
+    reply_to_addresses   TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS emails_by_folder ON emails (account_id, folder, date);
 CREATE INDEX IF NOT EXISTS emails_by_thread ON emails (account_id, thread_id);
@@ -155,7 +158,9 @@ CREATE TABLE IF NOT EXISTS drafts (
     updated            INTEGER NOT NULL,
     format             TEXT NOT NULL,
     signature_id       INTEGER,
-    quote              TEXT NOT NULL
+    quote              TEXT NOT NULL,
+    from_alias         TEXT,
+    signature_after_quote INTEGER NOT NULL DEFAULT 0
 );
 
 -- Durable deliveries; the embedded draft is a JSON document (a snapshot, not a live row).
@@ -177,7 +182,8 @@ CREATE TABLE IF NOT EXISTS outbox (
     error             TEXT,
     owner_pid         INTEGER,
     requires_mcp_send INTEGER NOT NULL,
-    source_profile    TEXT
+    source_profile    TEXT,
+    receipt_message_id TEXT
 );
 CREATE INDEX IF NOT EXISTS outbox_by_status ON outbox (status, send_at);
 

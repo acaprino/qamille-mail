@@ -14,49 +14,28 @@
     outline: 2px solid Highlight;
     outline-offset: 2px;
   }
-  /* Fields whose page style draws the focus on their container with a tint or a shadow (the
-     search, the assistant's question) or hides the outline (the calendar title): the theme drops
-     both, so these get the ring too. */
-  .global-search:focus-within,
-  .ask-form:focus-within,
-  section.calendar-page .title-input:focus-visible {
+  /* Keep the toolbar search field visible when the Windows theme flattens shadows. */
+  .global-search:focus-within {
     outline: 2px solid Highlight;
     outline-offset: 2px;
   }
 
   /* The selected row, the active page and the current tab: a highlighted edge. */
   .mail-row.selected,
-  .reply-row.selected,
+  [data-current-reply],
   [data-slot='sidebar'] [aria-current='page'],
-  .settings-nav button.active,
-  .composer-tab.active,
-  .attachment.active,
-  .mail-display button.active {
+  .settings-nav [aria-current='page'],
+  .composer-tabs [role='tab'][aria-selected='true'],
+  :is(.mail-row, .reader-toolbar) button[aria-pressed='true'],
+  [data-slot='toggle-group-item'][aria-pressed='true'] {
     outline: 2px solid Highlight;
     outline-offset: -2px;
-  }
-
-  /* The calendar list: shown or hidden is only the dot's fill, a background in the calendar's own
-     colour, and the theme flattens it into the same ring. A shown calendar's dot is filled with
-     Highlight (as a checked box is), a hidden one stays an empty ring. */
-  section.calendar-page .cal-row .cal-dot {
-    border-color: ButtonText;
-  }
-  section.calendar-page .cal-row.active .cal-dot {
-    forced-color-adjust: none;
-    background: Highlight;
-    border-color: Highlight;
   }
 
   /* Chips, tags and counts are tinted pills: a border keeps their shape. */
   .tag,
   .nav-count {
     border: 1px solid CanvasText;
-  }
-
-  /* Borders that mean something: the priority edge is an inset shadow, which the theme drops. */
-  .mail-row[data-section='priority'] {
-    border-left: 3px solid Highlight;
   }
 
   /* Disabled stays visibly disabled when opacity is all that marks it. */
@@ -94,12 +73,11 @@
 
   /* Task 6: slider. No rule of its own. */
 
-  /* Task 8: checkbox (Sigrid's: a button with role=checkbox). Checked is a filled box. */
-  [role='checkbox'][data-slot='checkbox'] {
+  /* The native input is hidden. Ark draws the state on the visible control. */
+  [data-slot='checkbox-control'] {
     border-color: ButtonText;
   }
-  [role='checkbox'][data-slot='checkbox'][aria-checked='true'],
-  [role='checkbox'][data-slot='checkbox'][aria-checked='mixed'] {
+  [data-slot='checkbox-control']:is([data-state='checked'], [data-state='indeterminate']) {
     forced-color-adjust: none;
     background: Highlight;
     border-color: Highlight;
@@ -107,12 +85,12 @@
   }
 
   /* Task 10: toast. A notice floats over the page with a shadow: an edge separates it. */
-  [data-scope='toast'][data-part='root'] {
+  [data-toast-id] {
     border: 1px solid CanvasText;
   }
 
   /* Task 11: date-picker. The chosen day: a highlighted edge. */
-  [data-scope='date-picker'][data-part='table-cell-trigger'][data-selected] {
+  [data-slot='date-field-content'] [role='gridcell'][aria-selected='true'] {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
@@ -158,12 +136,11 @@
 
   /* Task 15: recipients. The suggestion the arrow keys are on, the chip reached from the box, and the chips'
      shape (tinted pills: a border keeps it). */
-  [data-scope='combobox'][data-part='item'][data-highlighted],
-  [data-scope='tags-input'][data-part='item-preview'][data-highlighted] {
+  :is([data-slot='combobox-content'] [role='option'], [data-slot='chips-suggestion'], [data-slot='chip'])[data-highlighted] {
     outline: 1px dashed Highlight;
     outline-offset: -1px;
   }
-  [data-scope='tags-input'][data-part='item-preview'] {
+  [data-slot='chip'] {
     border: 1px solid CanvasText;
   }
 

@@ -1,0 +1,145 @@
+# Changelog
+
+One section per release, newest first: `## <version>` and what changed for whoever uses the app. The section of the
+version the files hold is the release's notes on GitHub; the pull request into main is refused without it.
+
+## 0.0.3
+
+- Create signatures in the visual editor or edit the HTML directly. You can also view both side by side.
+- Import verified Gmail aliases or add an address you already use for sending. Choose a default signature for each
+  address. In replies and forwards, place it after your text or at the end of the conversation, and change that
+  choice for a single message.
+- Reply all leaves out your own aliases. Synced drafts reflect changes to signatures, and groups of avatars help
+  you recognize accounts and recipients at a glance.
+- Start a message from the title bar, mark inbox conversations as done and act on multiple messages at once.
+  The reader is more compact and spacing follows your chosen density.
+- The status bar shows available shortcuts and lets you retry a failed sync. Brief Gmail disconnects produce
+  fewer repeated alerts.
+
+## 0.0.2
+
+- Mail now has a separate selection mode for working with several messages. Keyboard focus stays on the active row.
+- On Windows, you can copy a verification code directly from the notification when Qamille recognizes one in an email.
+- Qamille uses Sigrid's Ashfall theme and keeps your saved appearance settings across windows.
+- Every word Sigrid's parts say by themselves (a date picker, a close button, a page count) now comes from Sigrid in
+  Italian and in English, and dates and numbers follow your regional format.
+- Settings → Meetings: the page has the look of the rest of the app: transcription, devices and reminders are rows
+  under their own headings, each with what it does under its name; the microphone and the computer audio each say
+  whom they record. A missing OpenAI-compatible provider for remote transcription is said in a warning under the
+  model. Deleting the audio of transcribed meetings asks first in the app's own question, which starts on «Cancel».
+- Settings → Search: each account is a section of its own, with its state, its progress as a bar that says the
+  percentage and the messages done, and its actions in one row; the server's search model and a removed part of the
+  index are said in notes.
+- Settings → Local storage: the page has the look of the rest of the app. The limit, the offline copy and the space
+  used are under their own headings; a limit that is not a positive number is said under its field. Applying a limit
+  that clears local copies is asked in the app's own question, which starts on «Cancel».
+- The Google sign-in window has the look of the rest of the app: its title at the top, its buttons at the foot, a
+  failure in a note.
+- The guide to setting up Google sign-in reads as one text: five numbered steps with their links, the scopes in a list,
+  and the window's buttons at its foot.
+- Settings → Compute: the page has the look of the rest of the app. The server account, its models, its devices and
+  the password change are under their own headings; the models are names beside their state, the devices a list
+  with «Disable» at the end of each row, and a paused subscription, a device no longer connected and a model that
+  differs from the index come in notes with the action that fixes them. Disabling another device asks first in the
+  app's own question, with the choice to revoke the mailboxes' access inside it.
+- Settings → Compute → Subscription: the month's usage is one bar for each quota under its name and what is left;
+  the plans are a list with «Subscribe» at the end of each row.
+- Signing in to a server, creating an account and resetting a password have the look of the rest of the app: each
+  field has its label above it, «or» between Google and the form is a line with the word in it, «Forgot password?»
+  stands under the password, the custom certificate opens under its own row, and the devices to disable when the
+  account is full are a list.
+- The sign-in screen of Qamille Professional lies on the app's quiet ground in the app's own frame, its card the same
+  width at every step.
+- With no mailbox yet, the empty reader says what is missing and offers the one way in, with the other ways under it.
+- What a revocation of the mailboxes' access did is said in a note, one line per mailbox, with «Try again» and the
+  link to your Google permissions while one is still to revoke.
+- A message attached to another opens with its sender, recipients and date as a list of facts, the same as the rest
+  of the app, and its text can still be selected and copied.
+- Meetings: the summary reads as a page, each part (in brief, key points, decisions, actions) under its own heading;
+  the actions are a list of tasks, ticked from the box or from the whole row. When there is no summary yet, the page
+  says so with «Generate summary»; without an assistant, a note leads to Settings.
+- Meetings: the transcript shows every passage with its moment at the end of the line; a search result opens on its
+  passage, marked and brought into view.
+- Meetings: while recording, the time is the one large figure of the page and each source has its own level meter;
+  «Record now» says why it waits while another recording goes on, and deleting a meeting's audio is asked once, in
+  plain words.
+- Settings → Meetings: «Keep the audio» keeps a meeting's recording once it is transcribed (off by default: the audio is
+  deleted then, as before). A meeting that keeps it offers «Listen to the recording»: the player sits above the summary
+  and the transcript, the passage being heard is marked in the transcript, and a time in the transcript takes the
+  recording there. «Delete audio» stays beside it.
+- Assistant: the conversation and the messages and attachments its answers point at are tabs of a dock: they can be
+  split side by side, moved, floated and closed, the conversation always stays.
+- Meetings: the list has the look of the app's other lists: the time at the end of each row, a tag for what is to do,
+  the progress of a transcription under its row. Renaming a meeting is a window with its field, deleting it asks first
+  in the app's own question. The page of a meeting keeps its name, its audio and its tabs in sight while the summary or
+  the transcript scrolls.
+- The recording going on, and an update ready to install, are said in a line under the title bar on every page (no
+  longer in a card floating over the window), with «Open Meeting» and «Restart and update» in it.
+- The activity of the sidebar has the look of its other rows: the work going on is a row with its account and how far
+  it is; its panel lists what is going on and the recent activity, each with its icon, a failure in red.
+- Calendar: the event's panel has the app's bar, body and foot; deleting an event asks first in the app's own question.
+- An HTML message with remote images blocked says so in a note with «Show images».
+- The window's page is opaque, as the window is: the ground no longer turns paler on a window with no glass behind it.
+- Settings → General: the page has the look of the rest of the app: every choice is a row, its name at the start and
+  its control at the end, and the Windows choices, which apply at once without «Save changes», are under their own
+  heading.
+- Settings → Assistant: the page has the look of the rest of the app; the server's request to confirm its new
+  provider comes in a note above the list of providers, and a saved key is said under the key field, where it stays
+  while you type.
+- Settings → Signatures: the page has the look of the rest of the app; the signatures are a list, the one open
+  below is marked in it, and the name field says it is required, since a signature is saved only with a name.
+- Settings → Accounts: the page has the look of the rest of the app. The connected accounts are a list; each
+  mailbox's sync switch is at the end of its row, beside «Remove the mailbox», whose question appears under the row
+  and starts on «Cancel»; when the two transfer passphrases differ, it is said under the second one. From the
+  keyboard, the focus no longer falls to the top of the page when the passphrase form or a question closes, and the
+  fields a form needs are marked as required.
+- Settings: in a short window the page scrolls again (in 0.0.1 the bottom of a section was cut off). The title and
+  «Save changes» stay in sight, the section's content scrolls under them, and each section opens at its top.
+- Calendar: the calendar fills the page edge to edge, without the frame it had inside the page, and has the look of
+  the rest of the app. The calendars are in the sidebar, where the mail has its folders: a press on one shows or hides
+  it, and an account that still needs Google says so there, with the one action that fixes it. A click on an empty
+  hour starts an event on that hour, and the new event shows in the grid while you write it; dragging across the
+  hours to draw an event's length is gone: the length is set in the event's panel. A day with more events than fit
+  in the month says how many more, and its number opens the day. The days' heads and the all-day band stay on the
+  columns of the hours under them, and «All day» lines up with the hours. In the event's panel the start and the end
+  take one row each: the day and, beside it, the time.
+
+## 0.0.1
+
+- The numbering starts again from 0.0.1: the earlier releases (1.x) were withdrawn and their downloads are gone.
+- Open drafts: the tabs at the foot of the window and the message being written are one piece. The open tab hangs
+  from the composer, a click on it puts the message away, and a long subject is cut instead of pushing the others.
+- The sidebar follows where you are: the address books in Contacts, the sections in Settings (in four groups), the
+  folders in Mail. Activity history and Settings are always its last rows.
+- Contacts: «Write» on a contact's card opens a new message to them; hide and delete are in the card's menu; the
+  kind of an address is said in your language («Work», not «work»).
+- Calendar: day, week and month are in sight in the toolbar; the event panel has its margins and its buttons at
+  the foot again.
+- Meetings: the tab is named «Riunioni» in Italian, and an open meeting's title no longer touches the edge.
+- Activity: an error, an undone action and one done by the assistant say so in a word.
+- The lists of mail, contacts and meetings open with the same header, and an empty detail pane looks the same in
+  the three.
+- «Quit» and «Restart and update» with unsaved settings: after «Save» Qamille quits (and updates) instead of staying
+  in the notification area.
+- Cc and Bcc: a row that holds an address no longer hides while the message would still go to it; its button takes
+  you there.
+- Holding N, R or E acts once: it no longer opens several drafts or archives one message after another.
+- A failure is said instead of passing in silence: compute that did not move to the server after a payment, a payment
+  the server cannot report on, the parts of Settings → Compute that cannot be read, «Show more replies».
+- Meetings: renaming a meeting while its transcript or summary is being written no longer throws that work away.
+- Search filters: changing, adding to or emptying the people in «From» or «To» replaces the people already there,
+  instead of adding a filter that finds nothing.
+- Calendar: «All events in the series» from an occurrence moved on its own sets the series to the times you see and
+  keeps it on its own days; «This and following» with only a new title no longer moves the later events to that
+  occurrence's time.
+- Calendar: when the list of calendars cannot be read, the accounts say so with «Try again» instead of offering to
+  connect Google Calendar again.
+- Said instead of silent: the subscription plans the server cannot give (with «Try again»), a meeting that changed
+  and could not be read again, a search that could not be copied, and where the old credentials went when the state
+  after «Sign in to the accounts again» cannot be read.
+- Attachments: an open attachment has the panel of the rest of the app, its name as the title and the way back to
+  the message it came from just under it; a document's pages are counted in its bar («2 of 6»).
+- Meeting reminders: when joining fails, the reason is under the meeting's name across the whole chip, instead of two
+  squeezed lines beside the buttons.
+- Settings → Agent access: the page has the look of the rest of the app; each assistant shows its state as a label
+  beside «Review installation», and the files an installation will write, its result and an error each come in a note.

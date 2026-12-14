@@ -1,0 +1,128 @@
+name: Release image
+
+# The server images of this app, in the GitHub Container Registry, built by the release once it is published. What they
+# are is in .github/release.json:
+#   imageBuild  the commands that build the images on Ubuntu and try them, from the repository's root, with VERSION (the
+#               version the files hold) and IMAGE_NOTES (a file: what a command writes there goes into the release's
+#               notes, under a heading of its own)
+#   images      "<image the commands built> -> ghcr.io/<owner>/<name>:{tag}<suffix>", one line for each image pushed
+# {tag} is the release's: the version, then latest, after the release of main; dev-<commit> for the pre-release of a
+# build started by hand on develop. The release's notes get the name and the digest of each image (## Images). A push to
+# develop builds no image. This file is the same in every app of the suite that has a server image.
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: The tag of the release just published (<tagPrefix><version>, or dev-<commit>)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    # A build that hangs stops here.
+    timeout-minutes: 120
+    permissions:
+      contents: write # the release's notes
+      packages: write
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      # release.mjs needs no particular Node: the runner's own is used.
+      - name: Version
+        run: |
+          version=$(node .github/scripts/release.mjs current)
+          case "$RELEASE_TAG" in
+            dev-*) tags="$RELEASE_TAG" ;;
+            "$(node .github/scripts/release.mjs config tagPrefix)$version") tags="$version latest" ;;
+            *) echo "::error::the release is $RELEASE_TAG and the files hold $version"; exit 1 ;;
+          esac
+          { echo "VERSION=$version"; echo "TAGS=$tags"; echo "IMAGE_NOTES=$RUNNER_TEMP/image-notes.md"; } >> "$GITHUB_ENV"
+
+      - name: Build and try
+        env:
+          # The commands may read the owner's public repositories (gh).
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mapfile -t commands < <(node .github/scripts/release.mjs config imageBuild)
+          : > "$IMAGE_NOTES"
+          ran=0
+          for command in "${commands[@]}"; do
+            [ -n "$command" ] || continue
+            echo "> $command"
+            bash -c "$command"
+            ran=1
+          done
+          [ "$ran" = 1 ] || { echo '::error::.github/release.json has no imageBuild'; exit 1; }
+
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push
+        run: |
+          mapfile -t lines < <(node .github/scripts/release.mjs config images)
+          {
+            echo '## Images'
+            echo
+          } > "$RUNNER_TEMP/images.md"
+          pushed=0
+          for line in "${lines[@]}"; do
+            [ -n "$line" ] || continue
+            built="${line%% -> *}"
+            name="${line#* -> }"
+            if [ "$built" = "$line" ] || [[ "$name" != ghcr.io/*:*'{tag}'* ]]; then
+              echo "::error::images: \"$line\" is not \"<image built> -> ghcr.io/<owner>/<name>:{tag}<suffix>\""
+              exit 1
+            fi
+            for tag in $TAGS; do
+              docker tag "$built" "${name//\{tag\}/$tag}"
+              docker push "${name//\{tag\}/$tag}"
+            done
+            first="${name//\{tag\}/${TAGS%% *}}"
+            digest=$(docker image inspect "$first" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep -F "${first%:*}@" | head -n 1 | cut -d@ -f2)
+            [[ "$digest" == sha256:* ]] || { echo "::error::no digest for $first"; exit 1; }
+            echo "- \`$first\`, digest \`$digest\`" >> "$RUNNER_TEMP/images.md"
+            pushed=1
+          done
+          [ "$pushed" = 1 ] || { echo '::error::.github/release.json has no images'; exit 1; }
+          echo >> "$RUNNER_TEMP/images.md"
+          cat "$IMAGE_NOTES" >> "$RUNNER_TEMP/images.md"
+          cat "$RUNNER_TEMP/images.md" >> "$GITHUB_STEP_SUMMARY"
+
+      # Each heading written here replaces a section of the same heading in the notes, or is added at their end: a run
+      # again leaves the notes as one run does.
+      - name: The release's notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json body -q .body > "$RUNNER_TEMP/notes.md"
+          python3 - "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP/images.md" <<'PY'
+          import re, sys
+          from pathlib import Path
+          notes_path, added_path = map(Path, sys.argv[1:])
+          notes = notes_path.read_text()
+          for section in re.split(r'(?m)^(?=## )', Path(added_path).read_text()):
+              section = section.strip()
+              if not section:
+                  continue
+              heading = section.splitlines()[0]
+              old = re.compile(r'(?ms)^' + re.escape(heading) + r'$.*?(?=^## |\Z)')
+              if old.search(notes):
+                  notes = old.sub(lambda _: section + '\n\n', notes, count=1)
+              else:
+                  notes = notes.rstrip() + '\n\n' + section + '\n'
+          notes_path.write_text(notes.rstrip() + '\n')
+          PY
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/notes.md"

@@ -338,8 +338,15 @@ async fn a_wrong_key_does_not_stop_the_server_and_answers_500_without_ids() {
     let list = client.list(0).await;
     assert_eq!((list.status.as_u16(), list.code()), (500, Some("internal")), "{}", list.text);
     assert!(!list.text.contains(&item_id(1)) && !list.text.contains("MARKER-SEGRETO"), "{}", list.text);
-    // Un elemento nuovo si scrive: non legge le altre righe.
-    assert_eq!(client.put(&item_id(2), 0, account_item("z")).await.status, 200);
+    // Anche un cursore già aggiornato, la creazione, l'aggiornamento e la
+    // cancellazione devono aspettare la chiave giusta.
+    assert_eq!(client.list(1).await.status, 500);
+    assert_eq!(client.put(&item_id(2), 0, account_item("z")).await.status, 500);
+    assert_eq!(client.put(&item_id(1), 1, account_item("z")).await.status, 500);
+    assert_eq!(client.delete(&item_id(1), Some(1)).await.status, 500);
+    let restored = SyncClient::new(&ts.public, &mario.device_key).list(0).await;
+    assert_eq!(restored.body["version"], 1);
+    assert!(restored.text.contains("MARKER-SEGRETO"));
     // Il rimedio da riga di comando: `sync reset`.
     other.accounts().db().blocking(|c| Ok(qamille_server::sync::store::reset(c).unwrap())).await.unwrap();
     assert_eq!(client.list(0).await.status, 200);

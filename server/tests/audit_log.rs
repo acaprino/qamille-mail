@@ -112,8 +112,10 @@ async fn the_audit_events_name_who_and_what_and_never_a_secret() {
     }
     // Who: the user id (the id of the account, never its name or address) and where from.
     assert!(joined.contains(&created.id), "{joined}");
-    assert!(joined.contains("203.0.113.7"), "origin of the failed sign-in:\n{joined}");
-    assert!(joined.contains("203.0.113.9"), "origin of the failed password check:\n{joined}");
+    assert!(joined.contains("origin_hash"), "pseudonym of the failed check origin:\n{joined}");
+    for ip in ["203.0.113.7", "203.0.113.8", "203.0.113.9"] {
+        assert!(!joined.contains(ip), "the audit log contains a raw IP");
+    }
     // A name nobody has shows as a short hash, never as it was written.
     assert!(joined.contains("identifier_hash"), "{joined}");
 

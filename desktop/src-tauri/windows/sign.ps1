@@ -1,7 +1,7 @@
 # The Authenticode signature of one file (docs/edizioni.md, "Firma e aggiornamenti"). Tauri's bundler
-# calls it (bundle.windows.signCommand in tauri.signing.conf.json, which build-release.bat adds with
+# calls it (bundle.windows.signCommand in tauri.signing.conf.json, which desktop\scripts\release-build.cmd adds with
 # QAMILLE_SIGNING_PFX) for the program it puts in the installer, the uninstaller and the installer, before
-# the updater signs the installer; build-release.bat calls it for the portable Qamille.exe.
+# the updater signs the installer; desktop\scripts\release-build.cmd calls it for the portable Qamille.exe.
 #
 #   QAMILLE_SIGNING_PFX            the certificate with its private key, a .pfx file
 #   QAMILLE_SIGNING_PFX_PASSWORD   its password (may be empty)

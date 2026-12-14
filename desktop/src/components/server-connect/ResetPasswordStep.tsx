@@ -3,7 +3,9 @@
 // password → back to «Sign in» with the email filled in. Every device of the account is signed out.
 import { useState } from 'react';
 import Button from '../../ui/Button';
-import Field from '../../ui/Field';
+import { FormField } from '../../ui/Field';
+import { Cluster, Column, Heading, Text } from '../../ui/Layout';
+import Note from '../../ui/Note';
 import { call, errorText } from '../../lib/api';
 import { tr } from '../../lib/i18n';
 import { Input } from '../../ui/Input';
@@ -33,14 +35,13 @@ export default function ResetPasswordStep({ url, onDone, onBack }: ResetPassword
     }
   }
   return (
-    <section className="server-reset" aria-label={tr('Password dimenticata', 'Forgot password')}>
-      <h3>{tr('Password dimenticata', 'Forgot password')}</h3>
-      <Field>
-        {tr('Email', 'Email')}
+    <Column as="section" gap="md" aria-label={tr('Password dimenticata', 'Forgot password')}>
+      <Heading level={3} size="small">{tr('Password dimenticata', 'Forgot password')}</Heading>
+      <FormField label={tr('Email', 'Email')}>
         <Input type="email" value={email} autoComplete="email" disabled={sent} onChange={(e) => setEmail(e.currentTarget.value)} />
-      </Field>
+      </FormField>
       {!sent ? (
-        <div className="button-row step-actions">
+        <Cluster>
           <Button
             variant="primary"
             disabled={busy || !email.includes('@')}
@@ -56,7 +57,7 @@ export default function ResetPasswordStep({ url, onDone, onBack }: ResetPassword
           <Button variant="text" onClick={onBack}>
             {tr('Indietro', 'Back')}
           </Button>
-        </div>
+        </Cluster>
       ) : (
         <form
           onSubmit={(e) => {
@@ -68,35 +69,31 @@ export default function ResetPasswordStep({ url, onDone, onBack }: ResetPassword
             });
           }}
         >
-          <p role="status" className="field-help">
-            {tr("Se l'email è di un account, ti ho scritto un codice.", 'If the email belongs to an account, I sent you a code.')}
-          </p>
-          <Field>
-            {tr('Codice', 'Code')}
-            <Input value={code} autoComplete="one-time-code" onChange={(e) => setCode(e.currentTarget.value)} />
-          </Field>
-          <Field>
-            {tr('Nuova password', 'New password')}
-            <Input type="password" value={password} autoComplete="new-password" onChange={(e) => setPassword(e.currentTarget.value)} />
-          </Field>
-          <p className="field-help">
-            {tr('Tutti i dispositivi dell’account verranno scollegati.', 'Every device of the account will be signed out.')}
-          </p>
-          <div className="button-row step-actions">
-            <Button variant="primary" type="submit" disabled={busy || !code.trim() || password.length < 10}>
-              {tr('Imposta la nuova password', 'Set the new password')}
-            </Button>
-            <Button variant="text" type="button" onClick={onBack}>
-              {tr('Indietro', 'Back')}
-            </Button>
-          </div>
+          <Column gap="md">
+            <Text as="p" variant="muted" role="status">
+              {tr("Se l'email è di un account, ti ho scritto un codice.", 'If the email belongs to an account, I sent you a code.')}
+            </Text>
+            <FormField label={tr('Codice', 'Code')}>
+              <Input value={code} autoComplete="one-time-code" onChange={(e) => setCode(e.currentTarget.value)} />
+            </FormField>
+            <FormField label={tr('Nuova password', 'New password')}>
+              <Input type="password" value={password} autoComplete="new-password" onChange={(e) => setPassword(e.currentTarget.value)} />
+            </FormField>
+            <Text as="p" variant="muted">
+              {tr('Tutti i dispositivi dell’account verranno scollegati.', 'Every device of the account will be signed out.')}
+            </Text>
+            <Cluster>
+              <Button variant="primary" type="submit" disabled={busy || !code.trim() || password.length < 10}>
+                {tr('Imposta la nuova password', 'Set the new password')}
+              </Button>
+              <Button variant="text" type="button" onClick={onBack}>
+                {tr('Indietro', 'Back')}
+              </Button>
+            </Cluster>
+          </Column>
         </form>
       )}
-      {error && (
-        <p role="alert" className="index-notice">
-          {error}
-        </p>
-      )}
-    </section>
+      {error && <Note tone="error" title={error} />}
+    </Column>
   );
 }

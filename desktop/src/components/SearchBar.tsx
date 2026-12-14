@@ -1,12 +1,17 @@
 // The search under the top bar: the chips of the applied filters, the operators, the errors, the recovery and the server
 // search. What narrows a search opens from the search field as one panel (SearchPanel): quick filters, recent searches,
 // people, and the form of every filter. The query is the one source of truth.
-import { useEffect, type KeyboardEvent } from 'react';
+import { useEffect, type RefObject } from 'react';
 import Button from '../ui/Button';
-import Tooltip from '../ui/Tooltip';
+import CopyButton from '../ui/CopyButton';
 import Icon from '../ui/Icon';
+import { Cluster, Text } from '../ui/Layout';
+import { AnchoredPopover, PopoverContent } from '../ui/Popover';
+import Note from '../ui/Note';
+import { notify } from '../ui/Toaster';
 import { backendText, isItalian, tr } from '../lib/i18n';
 import { regionalLocale, regionalTimeZone } from '../lib/regional';
+import { imeComposing } from '../lib/ime';
 import {
   aroundRange,
   calendarLabel,
@@ -21,10 +26,10 @@ import {
 } from '../lib/search';
 import { useReactive } from '../lib/store';
 import type { MailPage, Workspace } from '../lib/types';
-import { imeComposing } from '../lib/ime';
 import SearchPanel from './SearchPanel';
 
 export type SearchBarProps = {
+  anchor: RefObject<HTMLInputElement | null>;
   /** The filters panel (the five filters and their forms) is open, under the search field. */
   filtersOpen: boolean;
   onclosefilters: () => void;
@@ -55,6 +60,7 @@ const FORM_OPERATORS = ['from', 'to', 'cc', 'subject', 'body', 'account', 'label
 const t = tr;
 
 export default function SearchBar({
+  anchor,
   filtersOpen,
   onclosefilters,
   onopenfilters,
@@ -80,7 +86,6 @@ export default function SearchBar({
 }: SearchBarProps) {
   const s = useReactive(() => ({
     recovering: false,
-    copied: false,
     showOperators: false,
     advancedFirst: false,
   }));
@@ -99,18 +104,29 @@ export default function SearchBar({
   useEffect(() => {
     if (!filtersOpen) s.advancedFirst = false;
   }, [filtersOpen]);
-  // A press outside the panel (and outside the search field, or a list the panel opened) closes it.
   useEffect(() => {
     if (!filtersOpen) return;
-    const away = (event: MouseEvent) => {
-      const target = event.target instanceof Element ? event.target : null;
-      if (target?.closest('#search-filters-popover, .global-search, [data-slot="select-content"], [data-part="content"]')) return;
-      onclosefilters();
-    };
-    document.addEventListener('mousedown', away);
-    return () => document.removeEventListener('mousedown', away);
-    // onclosefilters only writes a flag.
-  }, [filtersOpen]);
+    function escape(event: KeyboardEvent) {
+      const { target } = event;
+      if (event.defaultPrevented || !(target instanceof Element)) return;
+      const field = target === anchor.current;
+      const panel = target.closest('#search-filters-popover');
+      if (!field && !panel) return;
+      // The popover handles Escape in document capture. Leave the key's default action to the IME.
+      if (event.key === 'Escape' && imeComposing(event)) {
+        event.stopPropagation();
+        return;
+      }
+      if (event.key === 'Escape' && !imeComposing(event) && !panel?.querySelector('[aria-haspopup][aria-expanded="true"]')) {
+        event.preventDefault();
+        event.stopPropagation();
+        onclosefilters();
+        focusSearch();
+      }
+    }
+    window.addEventListener('keydown', escape, true);
+    return () => window.removeEventListener('keydown', escape, true);
+  }, [anchor, filtersOpen, focusSearch, onclosefilters]);
 
   function editChip(index: number) {
     const chip = chips[index];
@@ -124,34 +140,22 @@ export default function SearchBar({
     onquery(value, true);
     s.recovering = false;
   }
-  async function copyQuery() {
-    try {
-      await navigator.clipboard.writeText(canonicalSearchQuery(query, locale));
-      s.copied = true;
-      setTimeout(() => (s.copied = false), 1800);
-    } catch {
-      focusSearch();
-    }
-  }
 
   if (!filtersOpen && !query.trim() && !error) return null;
   return (
-    <section className="search-workbench" aria-label={t('Filtri di ricerca', 'Search filters')}>
-      {filtersOpen && (
-        <div
-          id="search-filters-popover"
-          className="search-filter-popover"
-          role="group"
+    <>
+      <AnchoredPopover anchor={anchor} open={filtersOpen} onOpenChange={(open) => {
+        if (!open) onclosefilters();
+      }} restoreFocus={false}>
+        <PopoverContent
+          width="lg"
+          side="bottom"
+          align="end"
+          initialFocus={false}
           aria-label={t('Filtri di ricerca', 'Search filters')}
-          onKeyDown={(event: KeyboardEvent) => {
-            if (event.key === 'Escape' && !imeComposing(event.nativeEvent)) {
-              event.stopPropagation();
-              onclosefilters();
-              focusSearch();
-            }
-          }}
         >
-          <SearchPanel
+          <div id="search-filters-popover"><SearchPanel
+            key={String(s.advancedFirst)}
             query={query}
             locale={locale}
             zone={zone}
@@ -169,28 +173,30 @@ export default function SearchBar({
               focusSearch();
             }}
             onsort={onsort}
-          />
-        </div>
-      )}
+          /></div>
+        </PopoverContent>
+      </AnchoredPopover>
 
+      {(query.trim() || error) && (
+      <section className="search-workbench" aria-label={t('Filtri di ricerca', 'Search filters')}>
       {!!query.trim() && (
         <>
-          <div className="search-applied-filters" aria-label={t('Filtri applicati', 'Applied filters')}>
+          <Cluster gap="xs" role="group" aria-label={t('Filtri applicati', 'Applied filters')}>
             {chips.map((chip, index) => (
-              <span key={`${index}:${chip.text}`} className="search-chip">
-                <button onClick={() => editChip(index)} title={t('Modifica filtro', 'Edit filter')}>
-                  {chip.text}
-                </button>
-                <Tooltip text={`${t('Rimuovi', 'Remove')} ${chip.text}`}>
-                  <button
-                    className="search-chip-remove"
-                    aria-label={`${t('Rimuovi', 'Remove')} ${chip.text}`}
-                    onClick={() => onquery(removeSearchChip(query, index))}
-                  >
-                    <Icon name="close" size={13} />
-                  </button>
-                </Tooltip>
-              </span>
+              <Cluster key={`${index}:${chip.text}`} gap="xs" data-search-chip="">
+                <Button variant="secondary" onClick={() => editChip(index)} tip={t('Modifica filtro', 'Edit filter')}>
+                  <Text truncate>{chip.text}</Text>
+                </Button>
+                <Button
+                  data-search-chip-remove=""
+                  variant="icon"
+                  aria-label={`${t('Rimuovi', 'Remove')} ${chip.text}`}
+                  tip={`${t('Rimuovi', 'Remove')} ${chip.text}`}
+                  onClick={() => onquery(removeSearchChip(query, index))}
+                >
+                  <Icon name="close" size={13} />
+                </Button>
+              </Cluster>
             ))}{' '}
             <Button variant="text" onClick={() => onquery('')}>
               {t('Cancella ricerca', 'Clear search')}
@@ -198,13 +204,16 @@ export default function SearchBar({
             <Button variant="text" onClick={() => (s.showOperators = !s.showOperators)}>
               {s.showOperators ? t('Nascondi operatori', 'Hide operators') : t('Mostra operatori', 'Show operators')}
             </Button>
-          </div>
+          </Cluster>
           {s.showOperators && (
             <div className="search-query-code">
               <code>{canonicalSearchQuery(query, locale)}</code>
-              <Button variant="secondary" onClick={copyQuery}>
-                {s.copied ? t('Copiata', 'Copied') : t('Copia ricerca', 'Copy search')}
-              </Button>
+              <CopyButton value={canonicalSearchQuery(query, locale)} label={t('Copia ricerca', 'Copy search')} showLabel
+                onCopyError={() => {
+                  notify(t('Non sono riuscito a copiare.', 'Could not copy.'), true);
+                  focusSearch();
+                }}
+              />
             </div>
           )}
           <p className="search-scope">
@@ -220,17 +229,22 @@ export default function SearchBar({
       )}
 
       {error && (
-        <div className="search-error" role="alert">
-          <strong>{t('Correggi la ricerca', 'Check your search')}</strong>
-          <span>{searchErrorMessage(wordingLocale, error)}</span>
+        <Note
+          className="search-error"
+          tone="error"
+          title={t('Correggi la ricerca', 'Check your search')}
+          actions={
+            <Button variant="secondary" onClick={() => onquery(quoteSearch(query))}>
+              {t('Cerca come testo', 'Search as text')}
+            </Button>
+          }
+        >
+          <span id="mail-search-error">{searchErrorMessage(wordingLocale, error)}</span>
           <small>
             {t('Sono ancora visibili i risultati dell’ultima ricerca valida', 'Showing the last valid search results')}:{' '}
             {displayedQuery || t('elenco precedente', 'previous message list')}
           </small>
-          <Button variant="secondary" onClick={() => onquery(quoteSearch(query))}>
-            {t('Cerca come testo', 'Search as text')}
-          </Button>
-        </div>
+        </Note>
       )}
       {loading && !!query && (
         <p className="search-progress" role="status">
@@ -313,6 +327,8 @@ export default function SearchBar({
           )}
         </div>
       )}
-    </section>
+      </section>
+      )}
+    </>
   );
 }

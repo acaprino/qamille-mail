@@ -1,6 +1,9 @@
 import { useEffect, useRef } from 'react';
 import Button from '../ui/Button';
-import Field from '../ui/Field';
+import { Disclosure, FieldGroup, FieldRow } from '../ui/Field';
+import Icon from '../ui/Icon';
+import { Cluster, Column, Loading, Section, Skeleton, Text } from '../ui/Layout';
+import Note from '../ui/Note';
 import Select from '../ui/Select';
 import Switch from '../ui/Switch';
 import { call, desktop, errorText } from '../lib/api';
@@ -150,109 +153,112 @@ export default function McpSettings({ workspace, notify }: McpSettingsProps) {
   const { profile } = state;
   return (
     <>
-      <div className="mcp-settings">
-        <h3>{tr('Connessione MCP', 'MCP connection')}</h3>
-        <p className="field-help">
+      <Section level={3} icon={<Icon name="link" size={16} />} title={tr('Connessione MCP', 'MCP connection')} gap="md">
+        <Text as="p" variant="muted">
           {tr(
             'Collega un assistente alla posta, alle bozze e al calendario. Il livello di accesso generale qui sopra resta il limite massimo.',
             'Connect an assistant to mail, drafts and calendars. The general access level above remains the maximum permission.',
           )}
-        </p>
+        </Text>
         {state.ready ? (
           <>
-            <Field>
-              {tr('Profilo assistente', 'Assistant profile')}
-              <Input
-                value={state.profileName}
-                onChange={(e) => {
-                  state.profileName = e.currentTarget.value;
-                  selectProfile();
-                }}
-                placeholder="default"
-              />
-            </Field>
-            <Select
-              label={tr('Permesso del profilo', 'Profile permission')}
-              value={profile.access}
-              onChange={(value) => (state.profile.access = value as Profile['access'])}
-              items={[
-                { value: 'ReadOnly', label: tr('Solo lettura', 'Read only') },
-                { value: 'Triage', label: tr('Organizzazione e bozze', 'Organize and draft') },
-                {
-                  value: 'Send',
-                  label: tr('Invio e calendario remoto', 'Send and remote calendar'),
-                },
-              ]}
-            />
-            <div className="switch-list">
-              <Switch
-                checked={profile.account_ids === null}
-                onChange={(on) => (state.profile.account_ids = on ? null : [])}
-              >
-                {tr('Tutti gli account', 'All accounts')}
-              </Switch>
+            <FieldGroup variant="quiet" aria-label={tr('Permessi del profilo', 'Profile permissions')}>
+              <FieldRow label={tr('Profilo assistente', 'Assistant profile')}>
+                <Input
+                  value={state.profileName}
+                  onChange={(e) => {
+                    state.profileName = e.currentTarget.value;
+                    selectProfile();
+                  }}
+                  placeholder="default"
+                />
+              </FieldRow>
+              <FieldRow label={tr('Permesso del profilo', 'Profile permission')}>
+                <Select
+                  value={profile.access}
+                  onChange={(value) => (state.profile.access = value as Profile['access'])}
+                  items={[
+                    { value: 'ReadOnly', label: tr('Solo lettura', 'Read only') },
+                    { value: 'Triage', label: tr('Organizzazione e bozze', 'Organize and draft') },
+                    {
+                      value: 'Send',
+                      label: tr('Invio e calendario remoto', 'Send and remote calendar'),
+                    },
+                  ]}
+                />
+              </FieldRow>
+              <FieldRow label={tr('Tutti gli account', 'All accounts')}>
+                <Switch
+                  checked={profile.account_ids === null}
+                  onChange={(on) => (state.profile.account_ids = on ? null : [])}
+                />
+              </FieldRow>
               {profile.account_ids !== null &&
                 workspace.accounts.map((account) => (
-                  <Switch
-                    key={account.id}
-                    checked={profile.account_ids?.includes(account.id) ?? false}
-                    onChange={(on) => toggleAccount(account.id, on)}
-                  >
-                    {account.email}
-                  </Switch>
+                  <FieldRow key={account.id} label={account.email}>
+                    <Switch
+                      checked={profile.account_ids?.includes(account.id) ?? false}
+                      onChange={(on) => toggleAccount(account.id, on)}
+                    />
+                  </FieldRow>
                 ))}
-              <Switch
-                checked={profile.calendar_ids === null}
-                onChange={(on) => (state.profile.calendar_ids = on ? null : [])}
-              >
-                {tr('Tutti i calendari', 'All calendars')}
-              </Switch>
+              <FieldRow label={tr('Tutti i calendari', 'All calendars')}>
+                <Switch
+                  checked={profile.calendar_ids === null}
+                  onChange={(on) => (state.profile.calendar_ids = on ? null : [])}
+                />
+              </FieldRow>
               {profile.calendar_ids !== null && (
-                <Field>
-                  {tr(
-                    'Calendari consentiti (uno per riga; vuoto = nessuno)',
-                    'Allowed calendars (one per line; empty = none)',
-                  )}
+                <FieldRow
+                  layout="stack"
+                  label={tr('Calendari consentiti', 'Allowed calendars')}
+                  help={tr('Uno per riga; vuoto = nessuno.', 'One per line; empty = none.')}
+                >
                   <Textarea
                     rows={2}
                     value={state.calendars}
                     onChange={(e) => (state.calendars = e.currentTarget.value)}
                     placeholder={'local\nprimary'}
                   />
-                </Field>
+                </FieldRow>
               )}
-              <Switch
-                checked={profile.ai_execute}
-                onChange={(on) => (state.profile.ai_execute = on)}
-              >
-                {tr(
+              <FieldRow
+                label={tr(
                   'Consenti elaborazione AI di messaggi e meeting',
                   'Allow AI processing of messages and meetings',
                 )}
-              </Switch>
-              <Switch
-                checked={profile.permanent_delete}
-                onChange={(on) => (state.profile.permanent_delete = on)}
               >
-                {tr(
+                <Switch
+                  checked={profile.ai_execute}
+                  onChange={(on) => (state.profile.ai_execute = on)}
+                />
+              </FieldRow>
+              <FieldRow
+                label={tr(
                   'Consenti eliminazione definitiva delle bozze',
                   'Allow permanent deletion of drafts',
                 )}
-              </Switch>
-            </div>
+              >
+                <Switch
+                  checked={profile.permanent_delete}
+                  onChange={(on) => (state.profile.permanent_delete = on)}
+                />
+              </FieldRow>
+            </FieldGroup>
             {/* `worker_autostart` stays in the configuration, which saves it as loaded: it starts nothing. */}
-            <p className="field-help">
+            <Text as="p" variant="muted">
               {tr(
                 'Il worker non serve più all’accesso: con «Avvia Qamille all’accesso» (Impostazioni → Generali) Qamille parte nell’area di notifica e invia da sé.',
                 'The worker is no longer needed at sign-in: with “Start Qamille at Windows sign-in” (Settings → General) Qamille starts in the notification area and sends by itself.',
               )}
-            </p>
-            <p className="field-help" role="status">
+            </Text>
+            <Text as="p" variant="muted" role="status">
               {state.running
                 ? tr('Processo in background attivo', 'Background worker running')
                 : tr('Processo in background fermo', 'Background worker stopped')}
-            </p>
-            <div className="settings-actions">
+            </Text>
+            {/* Both outline: the page's one solid action is the Settings «Save changes» above (Sigrid R3). */}
+            <Cluster>
               <Button
                 variant="secondary"
                 disabled={state.busy || !desktop}
@@ -261,7 +267,7 @@ export default function McpSettings({ workspace, notify }: McpSettingsProps) {
                 {tr('Avvia background', 'Start background worker')}
               </Button>
               <Button
-                variant="primary"
+                variant="secondary"
                 disabled={
                   state.busy ||
                   !desktop ||
@@ -272,43 +278,54 @@ export default function McpSettings({ workspace, notify }: McpSettingsProps) {
               >
                 {tr('Salva permessi assistenti', 'Save assistant permissions')}
               </Button>
-            </div>
+            </Cluster>
             {state.clientConfig && (
-              <details>
-                <summary>
-                  {tr(
-                    'Configurazione da copiare nel client MCP',
-                    'Configuration to copy into the MCP client',
-                  )}
-                </summary>
-                <pre>{state.clientConfig}</pre>
-                <p className="field-help">
-                  {tr(
-                    'Per un profilo diverso da default aggiungi --mcp-profile e il nome del profilo agli argomenti.',
-                    'For a profile other than default, add --mcp-profile and the profile name to the arguments.',
-                  )}
-                </p>
-              </details>
+              <Disclosure
+                label={tr(
+                  'Configurazione da copiare nel client MCP',
+                  'Configuration to copy into the MCP client',
+                )}
+              >
+                <Column gap="sm">
+                  <Text as="div" pre mono>
+                    {state.clientConfig}
+                  </Text>
+                  <Text as="p" variant="muted">
+                    {tr(
+                      'Per un profilo diverso da default aggiungi --mcp-profile e il nome del profilo agli argomenti.',
+                      'For a profile other than default, add --mcp-profile and the profile name to the arguments.',
+                    )}
+                  </Text>
+                </Column>
+              </Disclosure>
             )}
           </>
         ) : (
           !state.loadError && (
-            <p role="status">{tr('Caricamento permessi…', 'Loading permissions…')}</p>
+            <Loading label={tr('Caricamento permessi…', 'Loading permissions…')}>
+              <Column gap="md">
+                <Skeleton width="70%" line />
+                <Skeleton width="45%" line />
+              </Column>
+            </Loading>
           )
         )}
         {state.loadError && (
-          <>
-            <p role="alert">{state.loadError}</p>
-            <Button
-              variant="secondary"
-              disabled={state.busy || !desktop}
-              onClick={() => void load()}
-            >
-              {tr('Ricarica permessi', 'Reload permissions')}
-            </Button>
-          </>
+          <Note
+            tone="error"
+            title={state.loadError}
+            actions={
+              <Button
+                variant="secondary"
+                disabled={state.busy || !desktop}
+                onClick={() => void load()}
+              >
+                {tr('Ricarica permessi', 'Reload permissions')}
+              </Button>
+            }
+          />
         )}
-      </div>
+      </Section>
       <AssistantInstallers profile={state.profileName} notify={notify} />
     </>
   );

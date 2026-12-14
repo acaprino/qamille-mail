@@ -95,6 +95,8 @@ pub enum Job {
     },
     /// `MailService::sync_account` for this worker's account.
     Sync,
+    /// Fetch verified Gmail aliases on this account's worker and return the number added.
+    ImportAliases { reply: mpsc::Sender<AppResult<usize>> },
     /// One batch of the history backfill (W3.1); the worker queues the next
     /// one itself while its queue is otherwise empty.
     Backfill,
@@ -121,6 +123,7 @@ fn job_label(job: &Job) -> &'static str {
     match job {
         Job::Act { .. } => "action",
         Job::Sync => "sync",
+        Job::ImportAliases { .. } => "import_aliases",
         Job::Backfill => "history",
         Job::ReadBody { .. } => "read",
         Job::Prefetch { .. } => "prefetch",
@@ -142,7 +145,7 @@ fn job_pending_ids(job: &Job) -> &[u64] {
         | Job::SendDraft { pending_ids, .. }
         | Job::DiscardDraft { pending_ids, .. }
         | Job::ScheduleDraft { pending_ids, .. } => pending_ids,
-        Job::Sync | Job::Backfill | Job::ReadBody { .. } | Job::Prefetch { .. } | Job::Index { .. } => &[],
+        Job::Sync | Job::ImportAliases { .. } | Job::Backfill | Job::ReadBody { .. } | Job::Prefetch { .. } | Job::Index { .. } => &[],
     }
 }
 
@@ -495,7 +498,7 @@ fn run(
         }));
         let where_ = account_label(account_id);
         // The next history batch waits behind any other work (EX-10).
-        if backfill && matches!(result, Ok(Ok(()))) && super::history::pending(&context, account_id).unwrap_or(false) {
+        if matches!(result, Ok(Ok(true))) {
             if !heap.iter().any(|Reverse(q)| matches!(q.job, Job::Backfill)) {
                 heap.push(Reverse(Queued { priority: Priority::History, seq: queued.seq, job: Job::Backfill }));
             }
@@ -511,7 +514,7 @@ fn run(
                     // them through its events; a guarded call, so a panicking
                     // handler cannot take the worker down either.
                     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        outcome.commit_finished(&pending, &result)
+                        outcome.commit_finished(&pending, &result.map(|_| ()))
                     }));
                 }
             }
@@ -568,14 +571,20 @@ fn run_job(
     drafts: &DraftService,
     context: &Arc<ServiceContext>,
     job: Job,
-) -> AppResult<()> {
+) -> AppResult<bool> {
     match job {
         // The sync writer (`MailService::sync_selected`) is the single emitter
         // of `SyncProgress` (ADR-0007 decision 5; controller seam fix
         // 2026-11-05): the worker adds nothing, so progress is never announced
         // twice per sync. Collected provider errors still surface as the job's
         // failure, which the loop announces once.
-        Job::Backfill => super::history::run_batch(context, account_id).map(|_| ()),
+        Job::Backfill => return super::history::run_batch(context, account_id),
+        Job::ImportAliases { reply } => {
+            let result = super::workspace::WorkspaceService::new(context.clone()).import_sender_aliases(account_id);
+            // The command reports errors to the caller, without a second failure notice.
+            let _ = reply.send(result);
+            Ok(())
+        }
         Job::Sync => mail.sync_account(account_id).and_then(|report| {
             if report.errors.is_empty() {
                 Ok(())
@@ -630,5 +639,6 @@ fn run_job(
             }
             committed
         }
-    }
+    }?;
+    Ok(false)
 }

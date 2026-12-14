@@ -1,33 +1,37 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react';
-import { useLand } from '../ui/motion';
+import Avatar from '../ui/Avatar';
 import Button from '../ui/Button';
-import Tooltip from '../ui/Tooltip';
-import DateField from '../ui/DateField';
 import Icon from '../ui/Icon';
+import { Disclosure, FieldGroup, FieldRow } from '../ui/Field';
+import { ItemList, ItemRow } from '../ui/ItemList';
+import { Heading } from '../ui/Layout';
+import SaveStatus from '../ui/SaveStatus';
+import Note from '../ui/Note';
 import Select from '../ui/Select';
 import { call, errorText } from '../lib/api';
-import { calendarWords as dateWords } from '../lib/calendar-words';
-import { copiedDraft, type ComposerHandle, type ComposerState } from '../lib/composer';
+import { accountHex } from '../lib/account-color';
+import { copiedDraft, senderChoices, senderKey, type ComposerHandle, type ComposerState } from '../lib/composer';
 import { isItalian, tr } from '../lib/i18n';
 import { carriesMail, droppedMailIds } from '../lib/mail-drag';
-import { parseLocalDateTime, regionalTimeZone } from '../lib/regional';
 import { useReactive } from '../lib/store';
 import { tick } from '../lib/tick';
 import type { Draft, UndoAction, Workspace } from '../lib/types';
 import { cn } from '../lib/utils';
-import RecipientInput, { splitRecipients } from './contacts/RecipientInput';
-import RichEditor, { type RichEditorHandle } from './RichEditor';
+import RecipientInput from './contacts/RecipientInput';
+import { splitRecipients } from '../lib/people';
+import { RichTextEditor, type RichTextEditorHandle } from '../ui/RichText';
+import SignaturePosition from './SignaturePosition';
 import { imeComposing } from '../lib/ime';
-import './Composer.css';
 import { Input } from '../ui/Input';
 
 // The status value is a stable key: the dock compares it, so only its label is translated.
-export function saveStatusLabel(status: string): string {
-  if (status === 'Saved to drafts') return tr('Salvato nelle bozze', status);
-  if (status === 'Unsaved changes') return tr('Modifiche non salvate', status);
-  if (status === 'Saving…') return tr('Salvataggio…', status);
-  if (status === 'Could not save') return tr('Salvataggio non riuscito', status);
-  return status;
+export function saveStatusLabel(status: ComposerState['status']): string {
+  switch (status) {
+    case 'saved': return tr('Salvato nelle bozze', 'Saved to drafts');
+    case 'unsaved': return tr('Modifiche non salvate', 'Unsaved changes');
+    case 'saving': return tr('Salvataggio…', 'Saving…');
+    case 'failed': return tr('Salvataggio non riuscito', 'Could not save');
+  }
 }
 
 export type ComposerProps = {
@@ -76,12 +80,9 @@ export default function Composer(props: ComposerProps) {
     ready: false,
     cc: !!initial.cc,
     bcc: !!initial.bcc,
-    schedule: false,
-    scheduleDay: '',
-    scheduleTime: '',
     revision: 0,
     savedRevision: 0,
-    status: 'Saved to drafts',
+    status: 'saved' as ComposerState['status'],
     sending: false,
     closing: false,
     attaching: false,
@@ -102,7 +103,9 @@ export default function Composer(props: ComposerProps) {
   }).current;
   const panel = useRef<HTMLDivElement>(null);
   const recipientInput = useRef<HTMLInputElement>(null);
-  const editor = useRef<RichEditorHandle>(null);
+  const ccInput = useRef<HTMLInputElement>(null);
+  const bccInput = useRef<HTMLInputElement>(null);
+  const editor = useRef<RichTextEditorHandle>(null);
 
   const draft = s.draft;
   const fullOf = () => ({
@@ -111,12 +114,10 @@ export default function Composer(props: ComposerProps) {
     bcc: withPending(s.draft.bcc, s.bcc ? s.bccPending : ''),
   });
   const fullTo = withPending(draft.to, s.toPending);
-  // The day (DateField, 'YYYY-MM-DD') and the time (native, 'HH:mm') make the local date-time the backend reads.
-  const scheduleDate = s.scheduleDay && s.scheduleTime ? `${s.scheduleDay}T${s.scheduleTime}` : '';
-  const accountItems = workspace.accounts.map((account) => ({
-    value: String(account.id),
-    label: `${account.name} <${account.email}>`,
-  }));
+  const senders = senderChoices(workspace.accounts, workspace.signatures,
+    draft.remote_id || draft.cloud_sync_pending ? draft.account_id : undefined);
+  const selectedSender = senderKey(draft.account_id, draft.from_alias);
+  const missingSender = !senders.some((sender) => sender.value === selectedSender);
   const signatureItems = [
     { value: 'none', label: tr('Nessuna firma', 'No signature') },
     ...workspace.signatures.map((signature) => ({
@@ -124,10 +125,13 @@ export default function Composer(props: ComposerProps) {
       label: signature.name,
     })),
   ];
-  const dateLocale = isItalian() ? 'it-IT' : 'en-US';
-  // The calendar's own words (Ark writes English); the field's placeholder and month names follow the locale.
-  const calendarWords = dateWords();
   const locked = s.sending || s.closing || s.attaching || windowClosing;
+  useEffect(() => {
+    // Deletion also cleared the stored draft, including drafts open in another tab.
+    if (s.draft.signature_id != null && !workspace.signatures.some((sig) => sig.id === s.draft.signature_id)) {
+      s.draft.signature_id = null;
+    }
+  }, [workspace.signatures, s]);
   const isLocked = () => s.sending || s.closing || s.attaching || p.current.windowClosing;
 
   useEffect(() => {
@@ -215,7 +219,7 @@ export default function Composer(props: ComposerProps) {
   }
   function dirty() {
     s.revision++;
-    s.status = 'Unsaved changes';
+    s.status = 'unsaved';
     clearTimeout(m.timer);
     m.timer = setTimeout(() => void persist(), 1200);
   }
@@ -231,7 +235,7 @@ export default function Composer(props: ComposerProps) {
     const captured = s.revision;
     const capturedImports = [...m.importLeaseIds];
     s.saving = true;
-    s.status = 'Saving…';
+    s.status = 'saving';
     m.pending = (async () => {
       try {
         const saved = await call<Draft>('save_draft', {
@@ -242,11 +246,11 @@ export default function Composer(props: ComposerProps) {
         s.draft.updated = saved.updated;
         s.savedRevision = captured;
         s.saveProblem = '';
-        s.status = s.revision === captured ? 'Saved to drafts' : 'Unsaved changes';
+        s.status = s.revision === captured ? 'saved' : 'unsaved';
         p.current.changed();
         return true;
       } catch (e) {
-        s.status = 'Could not save';
+        s.status = 'failed';
         s.saveProblem = errorText(e);
         p.current.notify(errorText(e), true);
         return false;
@@ -292,7 +296,7 @@ export default function Composer(props: ComposerProps) {
     }
   }
   async function queue(
-    action: 'send' | 'schedule' | 'discard',
+    action: 'send' | 'discard',
     sendAt: number | null,
     commit: boolean,
   ) {
@@ -316,26 +320,8 @@ export default function Composer(props: ComposerProps) {
     }
   }
   async function send() {
-    if (isLocked()) return;
+    if (isLocked() || missingSender) return;
     await queue('send', null, true);
-  }
-  async function later() {
-    if (isLocked()) return;
-    let time: number;
-    try {
-      time = parseLocalDateTime(scheduleDate);
-    } catch (error) {
-      p.current.notify(errorText(error), true);
-      return;
-    }
-    if (!Number.isFinite(time) || time <= Date.now() / 1000) {
-      p.current.notify(
-        tr('Scegli una data e un’ora future', 'Choose a future date and time'),
-        true,
-      );
-      return;
-    }
-    await queue('schedule', time, true);
   }
   /** Takes staged files into the draft; a reply after the composer closed only releases them. */
   function adoptImport(imported: Imported): boolean {
@@ -413,9 +399,6 @@ export default function Composer(props: ComposerProps) {
     await queue('discard', null, false);
   }
 
-  // Minimized, the panel is hidden at once; opened again it settles into place.
-  const hidden = !active;
-  useLand(panel, active, active);
   const fileName = (path: string) => path.split(/[\\/]/).pop();
 
   return (
@@ -425,7 +408,7 @@ export default function Composer(props: ComposerProps) {
       className={cn('composer-panel', s.dropDepth > 0 && 'mail-drop')}
       role="tabpanel"
       tabIndex={-1}
-      hidden={hidden}
+      hidden={!active}
       aria-labelledby={`compose-tab-${draft.id}`}
       onFocus={(event) => {
         if (
@@ -438,7 +421,7 @@ export default function Composer(props: ComposerProps) {
       onDragOverCapture={dragOver}
       onDragLeaveCapture={dragLeave}
       onDropCapture={(event) => void dropMail(event)}
-      onKeyDownCapture={(event) => {
+      onKeyDown={(event) => {
         // A layer that is open (a side panel, a dialog, a popover, a menu, a list) takes the Esc before the composer minimizes.
         if (event.key === 'Escape' && !event.defaultPrevented && !locked && !imeComposing(event.nativeEvent) && !openLayer()) {
           event.preventDefault();
@@ -455,14 +438,10 @@ export default function Composer(props: ComposerProps) {
       )}
       <header>
         <div>
-          <span className="compose-symbol">
-            <Icon name="edit" size={18} />
-          </span>
-          <h2>{draft.reply_to ? tr('Rispondi', 'Reply') : tr('Nuovo messaggio', 'New message')}</h2>
+          {/* The composer is named as its tab is: the subject, once there is one. */}
+          <Heading level={2} size="small">{draft.subject.trim() || (draft.reply_to ? tr('Rispondi', 'Reply') : tr('Nuovo messaggio', 'New message'))}</Heading>
         </div>
-        <span className="save-status" role="status">
-          {saveStatusLabel(s.status)}
-        </span>
+        <SaveStatus state={s.status} label={saveStatusLabel(s.status)} />
         <Button
           variant="icon"
           aria-label={tr('Riduci la bozza', 'Minimize draft')}
@@ -483,14 +462,7 @@ export default function Composer(props: ComposerProps) {
         </Button>
       </header>
       {s.saveProblem && (
-        <div className="draft-recovery" role="alert">
-          <p>{s.saveProblem}</p>
-          <p>
-            {tr(
-              'Le tue modifiche restano in questa scheda. Puoi salvarne una copia separata; la bozza già salvata resterà invariata.',
-              'Your edits remain in this tab. You can save a separate copy; the existing saved draft will stay unchanged.',
-            )}
-          </p>
+        <Note tone="error" title={s.saveProblem} actions={<>
           <Button variant="secondary" disabled={locked || s.saving} onClick={() => void saveCopy()}>
             {tr('Salva modifiche come nuova bozza', 'Save edits as a new draft')}
           </Button>
@@ -504,24 +476,44 @@ export default function Composer(props: ComposerProps) {
           >
             {tr('Scarta solo le modifiche locali e chiudi', 'Discard only local edits and close')}
           </Button>
-        </div>
+        </>}>
+          {tr('Puoi salvare le modifiche in una nuova bozza.', 'You can save your edits as a new draft.')}
+        </Note>
       )}
       <div className="compose-fields">
-        <div className="field-row">
-          <span>{tr('Da', 'From')}</span>
+        <FieldGroup variant="quiet" aria-label={tr('Intestazione del messaggio', 'Message header')}>
+        <FieldRow layout="fill" label={tr('Da', 'From')}>
           <Select
             aria-label={tr('Da', 'From')}
-            value={String(draft.account_id)}
-            items={accountItems}
+            value={missingSender ? '' : selectedSender}
+            placeholder={draft.from_alias || tr('Scegli un mittente', 'Choose a sender')}
+            aria-invalid={missingSender}
+            items={senders.map(({ value, label, name, color, via }) => ({
+              value, label, description: via && tr(`Tramite ${via}`, `Via ${via}`),
+              mark: <Avatar name={name} color={accountHex(color)} size="xs" decorative />,
+            }))}
             disabled={locked}
             onChange={(next) => {
-              s.draft.account_id = Number(next);
+              const sender = senders.find((item) => item.value === next);
+              if (!sender || next === selectedSender) return;
+              Object.assign(s.draft, sender.defaults);
               dirty();
             }}
           />
-        </div>
-        <div className="field-row">
-          <span>{tr('A', 'To')}</span>
+        </FieldRow>
+        {missingSender && (
+          <Note tone="error" title={tr('Scegli un mittente configurato o aggiungi l’alias nelle impostazioni.',
+            'Choose a configured sender or add the alias in Settings.')} />
+        )}
+        <FieldRow
+          layout="fill"
+          label={tr('A', 'To')}
+          end={<>
+            {/* A row that holds an address stays open: hidden, it would still send to it. Its button goes there. */}
+            <Button variant="text" disabled={locked} aria-expanded={s.cc} onClick={() => (s.draft.cc?.trim() ? ccInput.current?.focus() : (s.cc = !s.cc))}>Cc</Button>
+            <Button variant="text" disabled={locked} aria-expanded={s.bcc} onClick={() => (s.draft.bcc?.trim() ? bccInput.current?.focus() : (s.bcc = !s.bcc))}>{tr('Ccn', 'Bcc')}</Button>
+          </>}
+        >
           <RecipientInput
             label={tr('A', 'To')}
             input={recipientInput}
@@ -533,30 +525,12 @@ export default function Composer(props: ComposerProps) {
             placeholder="name@example.com"
             disabled={locked}
           />
-          <Button
-            variant="text"
-            className="cc-toggle"
-            disabled={locked}
-            aria-expanded={s.cc}
-            onClick={() => (s.cc = !s.cc)}
-          >
-            Cc
-          </Button>
-          <Button
-            variant="text"
-            className="cc-toggle"
-            disabled={locked}
-            aria-expanded={s.bcc}
-            onClick={() => (s.bcc = !s.bcc)}
-          >
-            {tr('Ccn', 'Bcc')}
-          </Button>
-        </div>
+        </FieldRow>
         {s.cc && (
-          <div className="field-row">
-            <span>Cc</span>
+          <FieldRow layout="fill" label="Cc">
             <RecipientInput
               label="Cc"
+              input={ccInput}
               pending={s.ccPending}
               onPendingChange={(text) => (s.ccPending = text)}
               value={draft.cc}
@@ -564,13 +538,13 @@ export default function Composer(props: ComposerProps) {
               oninput={dirty}
               disabled={locked}
             />
-          </div>
+          </FieldRow>
         )}
         {s.bcc && (
-          <div className="field-row">
-            <span>{tr('Ccn', 'Bcc')}</span>
+          <FieldRow layout="fill" label={tr('Ccn', 'Bcc')}>
             <RecipientInput
               label={tr('Ccn', 'Bcc')}
+              input={bccInput}
               pending={s.bccPending}
               onPendingChange={(text) => (s.bccPending = text)}
               value={draft.bcc}
@@ -578,10 +552,9 @@ export default function Composer(props: ComposerProps) {
               oninput={dirty}
               disabled={locked}
             />
-          </div>
+          </FieldRow>
         )}
-        <label className="field-row">
-          <span>{tr('Oggetto', 'Subject')}</span>
+        <FieldRow layout="fill" label={tr('Oggetto', 'Subject')}>
           <Input
             aria-label={tr('Oggetto', 'Subject')}
             value={draft.subject}
@@ -592,15 +565,23 @@ export default function Composer(props: ComposerProps) {
             placeholder={tr('Aggiungi un oggetto', 'Add a subject')}
             disabled={locked}
           />
-        </label>
+        </FieldRow>
+        </FieldGroup>
       </div>
       <div className="composer-body">
         {s.ready ? (
-          <RichEditor
+          <RichTextEditor
             ref={editor}
-            html={s.editorHtml}
+            aria-label={tr('Corpo del messaggio', 'Message body')}
+            defaultValue={s.editorHtml}
+            viewMode="visual"
+            sanitized
+            hideInlineToolbar
+            toolbarViewMode="multiRow"
+            toolbarItems={['bold', 'italic', 'underline', '|', 'unorderedList', 'orderedList', 'formats',
+              '|', 'hyperlink', 'clearFormat', '|', 'undo', 'redo']}
             disabled={locked}
-            onchange={(html) => {
+            onChange={(html) => {
               s.draft.body = html;
               s.draft.format = 'Html';
               dirty();
@@ -609,11 +590,22 @@ export default function Composer(props: ComposerProps) {
         ) : (
           <p className="muted">{tr('Apertura dell’editor…', 'Opening editor…')}</p>
         )}
+        {draft.quote && draft.signature_id !== null && (
+          <FieldGroup variant="quiet" aria-label={tr('Posizione della firma', 'Signature position')}>
+            <SignaturePosition
+              afterQuote={!!draft.signature_after_quote}
+              disabled={locked}
+              onChange={(afterQuote) => {
+                s.draft.signature_after_quote = afterQuote;
+                dirty();
+              }}
+            />
+          </FieldGroup>
+        )}
         {draft.quote ? (
-          <details className="quoted-message">
-            <summary>{tr('Messaggio citato', 'Quoted message')}</summary>
+          <Disclosure label={tr('Messaggio citato', 'Quoted message')}>
             <pre>{draft.quote}</pre>
-          </details>
+          </Disclosure>
         ) : null}
         {s.attachingMail > 0 && (
           <p className="compose-attaching" role="status">
@@ -629,79 +621,43 @@ export default function Composer(props: ComposerProps) {
           </p>
         )}
         {draft.attachments.length > 0 && (
-          <div className="compose-attachments">
+          <ItemList data-compose-attachments="" aria-label={tr('Allegati', 'Attachments')}>
             {draft.attachments.map((path) => (
-              <span key={path}>
-                <Icon name="clip" size={14} />
-                {fileName(path)}
-                <Tooltip text={`${tr('Rimuovi', 'Remove')} ${fileName(path)}`}>
-                  <button
+              <ItemRow
+                key={path}
+                plain
+                title={fileName(path)}
+                leading={<Icon name="clip" size={14} />}
+                actions={
+                  <Button
+                    variant="icon"
                     aria-label={`${tr('Rimuovi', 'Remove')} ${fileName(path)}`}
+                    tip={`${tr('Rimuovi', 'Remove')} ${fileName(path)}`}
                     disabled={locked}
                     onClick={() => {
                       s.draft.attachments = s.draft.attachments.filter((item) => item !== path);
                       dirty();
                     }}
                   >
-                    ×
-                  </button>
-                </Tooltip>
-              </span>
+                    <Icon name="close" size={14} />
+                  </Button>
+                }
+              />
             ))}
-          </div>
+          </ItemList>
         )}
       </div>
-      {s.schedule && (
-        <div className="schedule-row">
-          <span className="schedule-label">
-            {tr('Data e ora di invio', 'Send at')} ({regionalTimeZone()})
-          </span>
-          <DateField
-            aria-label={tr('Data di invio', 'Send date')}
-            locale={dateLocale}
-            translations={calendarWords}
-            disabled={locked}
-            value={s.scheduleDay}
-            onChange={(value) => (s.scheduleDay = value)}
-          />
-          <Input
-            className="time-field"
-            type="time"
-            aria-label={tr('Ora di invio', 'Send time')}
-            value={s.scheduleTime}
-            onChange={(event) => (s.scheduleTime = event.currentTarget.value)}
-            disabled={locked}
-          />
-          <Button variant="primary" disabled={locked} onClick={() => void later()}>
-            {tr('Programma', 'Schedule')}
-          </Button>
-          <small>
-            {tr('Per inviare, Qamille deve restare aperto.', 'Qamille must be open to send.')}
-          </small>
-        </div>
-      )}
       <footer>
         <div className="send-group">
           <Button
             variant="primary"
-            disabled={locked || !fullTo.trim() || !s.ready}
+            disabled={locked || missingSender || !fullTo.trim() || !s.ready}
             onClick={() => void send()}
           >
             <Icon name="send" size={16} />
             {s.sending ? tr('Invio…', 'Sending…') : tr('Invia', 'Send')}
           </Button>
-          {/* Beside Send, the two tools look alike and weigh less than it; scheduling says when it is on. */}
-          <Button
-            variant="icon"
-            className={cn(s.schedule && 'active')}
-            tip={tr('Programma invio', 'Schedule send')}
-            aria-label={tr('Programma invio', 'Schedule send')}
-            aria-pressed={s.schedule}
-            disabled={locked}
-            onClick={() => (s.schedule = !s.schedule)}
-          >
-            <Icon name="clock" size={18} />
-          </Button>
+          {/* Beside Send, the tools look alike and weigh less than it. */}
           <Button
             variant="icon"
             aria-label={tr('Allega file', 'Attach files')}

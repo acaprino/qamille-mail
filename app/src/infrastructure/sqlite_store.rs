@@ -69,7 +69,8 @@ const SCHEMA: &str = include_str!("sqlite_schema.sql");
 ///     purely by the idempotent schema script; version 2 databases gain the
 ///     table on the next open and record 3.
 /// 5 — `accounts.history` (W3.1), added in place with an empty JSON object.
-const SCHEMA_VERSION: u32 = 5;
+/// 6 — reply addresses. 7 — sender aliases and signature placement.
+const SCHEMA_VERSION: u32 = 7;
 /// Idle connections kept for reuse; more are opened on demand and dropped on return.
 const POOL_LIMIT: usize = 8;
 /// How long a write waits for a writer in *another process* (the MCP server).
@@ -328,6 +329,22 @@ fn apply_schema(connection: &mut Connection) -> AppResult<()> {
 /// script itself creates `change_feed` inside the same transaction that
 /// records the new version.
 fn migrate(connection: &Connection) -> AppResult<()> {
+    for (table, column, alter) in [
+        ("accounts", "aliases", "ALTER TABLE accounts ADD COLUMN aliases TEXT NOT NULL DEFAULT '[]'"),
+        ("accounts", "signature_after_quote", "ALTER TABLE accounts ADD COLUMN signature_after_quote INTEGER NOT NULL DEFAULT 0"),
+        ("drafts", "from_alias", "ALTER TABLE drafts ADD COLUMN from_alias TEXT"),
+        ("drafts", "signature_after_quote", "ALTER TABLE drafts ADD COLUMN signature_after_quote INTEGER NOT NULL DEFAULT 0"),
+    ] {
+        if !has_column(connection, table, column)? {
+            connection.execute(alter, []).map_err(db)?;
+        }
+    }
+    if !has_column(connection, "outbox", "receipt_message_id")? {
+        connection.execute("ALTER TABLE outbox ADD COLUMN receipt_message_id TEXT", []).map_err(db)?;
+    }
+    if !has_column(connection, "emails", "reply_to_addresses")? {
+        connection.execute("ALTER TABLE emails ADD COLUMN reply_to_addresses TEXT NOT NULL DEFAULT '[]'", []).map_err(db)?;
+    }
     // 4 → 5: the history backfill cursor (W3.1); `{}` reads as not started.
     if !has_column(connection, "accounts", "history")? {
         connection
@@ -1190,7 +1207,7 @@ impl StoreRepository for SqliteStoreRepository {
         let before_pending = store.storage_maintenance_pending;
         let before_rebuild = store.storage_index_rebuild_required;
         let had_removals = !store.cache_removals.is_empty();
-        let mut recovered = false;
+        let mut recovered = self.files.compact_delivery_receipts(&mut store)?;
         let mut intent_loaded = false;
         let result = (|| {
             let pending = self.files.read_cleanup_intent(&store)?;
@@ -1320,6 +1337,7 @@ static ACCOUNTS: Table = Table::new(
         "imap_port", "smtp_host", "smtp_port", "username", "oauth_client_id", "signature",
         "last_signature", "archive_folder", "trash_folder", "last_sync", "fetch_count",
         "storage_policy", "offline_sync_complete", "offline_sync_error", "history",
+        "aliases", "signature_after_quote",
     ],
 );
 static EMAILS: Table = Table::new(
@@ -1332,7 +1350,7 @@ static EMAILS: Table = Table::new(
         "date_missing", "read", "starred", "pinned", "done", "muted", "set_aside", "replied",
         "priority_thread", "category", "snoozed_until", "reminder_at", "due", "assigned_to",
         "classified", "returned_at", "bulk", "auto_submitted", "calendar", "search_index",
-        "in_reply_to",
+        "in_reply_to", "reply_to_addresses",
     ],
 );
 static DRAFTS: Table = Table::new(
@@ -1341,7 +1359,7 @@ static DRAFTS: Table = Table::new(
         "id", "account_id", "to_addrs", "cc_addrs", "bcc_addrs", "request_id", "remote_id",
         "remote_revision", "cloud_content_hash", "cloud_sync_key", "cloud_sync_pending",
         "subject", "body", "reply_to", "send_at", "attachments", "updated", "format",
-        "signature_id", "quote",
+        "signature_id", "quote", "from_alias", "signature_after_quote",
     ],
 );
 static OUTBOX: Table = Table::new(
@@ -1349,7 +1367,7 @@ static OUTBOX: Table = Table::new(
     &[
         "id", "delivery_key", "request_hash", "draft", "plain", "html", "sender_name",
         "attachment_bytes", "status", "created_at", "updated_at", "send_at",
-        "requested_send_at", "error", "owner_pid", "requires_mcp_send", "source_profile",
+        "requested_send_at", "error", "owner_pid", "requires_mcp_send", "source_profile", "receipt_message_id",
     ],
 );
 static UNDO_ACTIONS: Table = Table::new(
@@ -1448,7 +1466,7 @@ fn account_row(account: &Account) -> AppResult<Vec<Value>> {
         provider_id, search_index, id, name: account_name, email, color, kind, imap_host,
         imap_port, smtp_host, smtp_port, username, password: _, oauth_client_id, signature,
         last_signature, archive_folder, trash_folder, last_sync, fetch_count, storage_policy,
-        offline_sync_complete, offline_sync_error, history,
+        offline_sync_complete, offline_sync_error, history, aliases, signature_after_quote,
     } = account;
     Ok(vec![
         int(*id),
@@ -1474,6 +1492,8 @@ fn account_row(account: &Account) -> AppResult<Vec<Value>> {
         int(*offline_sync_complete),
         opt_text(offline_sync_error),
         json(history)?,
+        json(aliases)?,
+        int(*signature_after_quote),
     ])
 }
 fn account_from(c: &mut Cur) -> rusqlite::Result<Account> {
@@ -1502,6 +1522,8 @@ fn account_from(c: &mut Cur) -> rusqlite::Result<Account> {
         offline_sync_complete: c.get()?,
         offline_sync_error: c.get()?,
         history: c.json()?,
+        aliases: c.json()?,
+        signature_after_quote: c.get()?,
     })
 }
 
@@ -1515,7 +1537,7 @@ fn email_row(email: &Email) -> AppResult<Vec<Value>> {
         body_html: _, remote_only, storage_evicted, date, date_missing, received_at: _, read, starred, pinned,
         done, muted, set_aside, replied, priority_thread, category, labels: _, snoozed_until,
         reminder_at, due, assigned_to, attachments: _, classified, returned_at, bulk,
-        auto_submitted, calendar, in_reply_to,
+        auto_submitted, calendar, in_reply_to, reply_to_addresses,
     } = email;
     Ok(vec![
         big(*id),
@@ -1561,6 +1583,7 @@ fn email_row(email: &Email) -> AppResult<Vec<Value>> {
         int(*calendar),
         json(search_index)?,
         text(in_reply_to),
+        json(reply_to_addresses)?,
     ])
 }
 fn email_from(c: &mut Cur) -> rusqlite::Result<Email> {
@@ -1614,6 +1637,7 @@ fn email_from(c: &mut Cur) -> rusqlite::Result<Email> {
         calendar: c.get()?,
         search_index: c.json()?,
         in_reply_to: c.get()?,
+        reply_to_addresses: c.json()?,
     })
 }
 
@@ -1626,7 +1650,7 @@ fn draft_row(draft: &Draft) -> AppResult<Vec<Value>> {
     let Draft {
         id, account_id, to, cc, bcc, request_id, remote_id, remote_revision, cloud_content_hash,
         cloud_sync_key, cloud_sync_pending, subject, body, reply_to, send_at, attachments,
-        updated, format, signature_id, quote,
+        updated, format, signature_id, quote, from_alias, signature_after_quote,
     } = draft;
     Ok(vec![
         big(*id),
@@ -1649,6 +1673,8 @@ fn draft_row(draft: &Draft) -> AppResult<Vec<Value>> {
         name(format)?,
         opt_big(*signature_id),
         text(quote),
+        opt_text(from_alias),
+        int(*signature_after_quote),
     ])
 }
 fn draft_from(c: &mut Cur) -> rusqlite::Result<Draft> {
@@ -1673,6 +1699,8 @@ fn draft_from(c: &mut Cur) -> rusqlite::Result<Draft> {
         format: c.name()?,
         signature_id: c.opt_big()?,
         quote: c.get()?,
+        from_alias: c.get()?,
+        signature_after_quote: c.get()?,
     })
 }
 
@@ -1680,7 +1708,7 @@ fn delivery_row(delivery: &Delivery) -> AppResult<Vec<Value>> {
     let Delivery {
         id, key, request_hash, draft, plain, html, sender_name, attachment_bytes, status,
         created_at, updated_at, send_at, requested_send_at, error, owner_pid,
-        requires_mcp_send, source_profile,
+        requires_mcp_send, source_profile, receipt_message_id,
     } = delivery;
     Ok(vec![
         big(*id),
@@ -1700,6 +1728,7 @@ fn delivery_row(delivery: &Delivery) -> AppResult<Vec<Value>> {
         opt_int(*owner_pid),
         int(*requires_mcp_send),
         opt_text(source_profile),
+        opt_text(receipt_message_id),
     ])
 }
 fn delivery_from(c: &mut Cur) -> rusqlite::Result<Delivery> {
@@ -1721,6 +1750,7 @@ fn delivery_from(c: &mut Cur) -> rusqlite::Result<Delivery> {
         owner_pid: c.get()?,
         requires_mcp_send: c.get()?,
         source_profile: c.get()?,
+        receipt_message_id: c.get()?,
     })
 }
 

@@ -1,53 +1,47 @@
-// «Compatto» as Sigrid's parameters (src/theme/compatto.ts) and the stylesheet generated from them
-// (src/theme/compatto.css, scripts/theme-css.mjs): Qamille hands Sigrid one colour, the accent, and the engine gives the
-// grays, the sidebar, the surfaces and the corners; the density is Qamille's; and the committed file is what the script
-// writes now.
-//   node --test tests/theme-css.mjs        (needs `npm run sigrid:sync`)
+// The generated first paint and both windows must match the runtime Ashfall preset.
+import vm from 'node:vm';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
-import { OUTPUT, RETIRED_NAMES, compattoCss, loadParameters, loadSigrid } from '../scripts/theme-css.mjs';
+import { OUTPUT, RETIRED_NAMES, compattoCss, loadLook, loadParameters, loadSigrid } from '../scripts/theme-css.mjs';
 
 const sigrid = await loadSigrid();
 const parameters = await loadParameters();
-const { COMPATTO_PICK, COMPATTO_TONE, QAMILLE_DENSITY } = parameters;
-const COMPATTO = sigrid.colorTheme(COMPATTO_PICK);
+const look = await loadLook();
+const { preset, pickOf } = parameters.createLookEngine(sigrid);
 
-test('Qamille picks only the accent: the grays, the sidebar and the surfaces are Sigrid’s', () => {
-  assert.deepEqual(Object.keys(COMPATTO_PICK).sort(), ['color', 'id', 'label']);
-  assert.equal(COMPATTO_PICK.color, '#4f46e5');
+test('Ashfall provides the surfaces, typography and shape, with one ocean blue accent and distinct field edges', () => {
+  assert.equal(preset.id, 'ashfall');
+  assert.equal(preset.color, '#006c9c');
+  assert.equal(preset.look.spot, null);
+  assert.equal(preset.look.controls, 'strong');
+  assert.equal(preset.density.id, 'compact');
+  // The room around the panels follows the density.
+  assert.deepEqual(Object.fromEntries(Object.entries(parameters.createLookEngine(sigrid).presets).map(([id, p]) => [id, p.look.room])), { compact: 'compact', normal: 'regular', large: 'airy' });
+  assert.deepEqual(preset.look.surfaces, sigrid.ASHFALL_THEME.look.surfaces);
+  assert.deepEqual(preset.look.radii, sigrid.ASHFALL_THEME.look.radii);
+  assert.equal(preset.font, 'inter');
+  assert.equal(preset.iconPack, 'lucide');
 });
 
-for (const scheme of ['light', 'dark']) {
-  test(`in ${scheme} the engine keeps the text where it was designed and the sidebar a step below the page`, () => {
-    const tokens = sigrid.themeTokens(COMPATTO, scheme, null, COMPATTO_TONE);
-    for (const role of ['ink', 'inkSoft', 'inkMute']) assert.ok(!tokens.corrected.includes(role), `${scheme}: the engine moved ${role}`);
-    assert.ok(sigrid.luminance(tokens.colors['sidebar-paper']) < sigrid.luminance(tokens.colors.paper), `${scheme}: the sidebar is not below the page`);
-  });
-}
-
-test('in light the engine keeps the accent as picked, and corrects nothing', () => {
-  const tokens = sigrid.themeTokens(COMPATTO, 'light', null, COMPATTO_TONE);
-  assert.deepEqual(tokens.corrected, []);
-  assert.equal(tokens.colors.primary, COMPATTO_PICK.color);
-});
-
-test('without the tone «as designed» the indigo would move: the tone is part of the parameters', () => {
-  const vivid = sigrid.themeTokens(COMPATTO, 'light', null, null);
-  assert.notEqual(vivid.colors.primary, COMPATTO_PICK.color);
-  assert.deepEqual(COMPATTO_TONE, { intensity: 'theme', light: 'theme' });
-});
-
-test('the density is Sigrid’s compact as it is: 32, 28 and 24 px controls, under the app’s id', () => {
-  const density = sigrid.densityWith('compact', QAMILLE_DENSITY);
-  assert.deepEqual(density.control, sigrid.densityWith('compact', {}).control);
-  assert.deepEqual(density.control, { md: 32, sm: 28, xs: 24 });
-  assert.equal(density.id, 'compatto');
+test('every Qamille icon name resolves in the Ashfall pack', async () => {
+  const { ICON_MAP } = await import('../src/ui/icon-names.ts');
+  const { LUCIDE_ICONS } = await import('../vendor/sigrid/dist/icons-lucide.js');
+  for (const icon of Object.values(ICON_MAP)) assert.ok(Object.hasOwn(LUCIDE_ICONS.icons, icon), icon);
 });
 
 test('compatto.css is what scripts/theme-css.mjs writes now', () => {
   const committed = readFileSync(OUTPUT, 'utf8');
-  assert.equal(committed, compattoCss(sigrid, parameters), 'compatto.css is out of date: run `npm run theme:css` and read the diff');
+  const fresh = compattoCss(sigrid, parameters, look);
+  // When it is out of date the file the script writes now is left in QAMILLE_SHOTS_DIR (the «compatto-css» artifact of CI's desktop job), so it
+  // is taken from the run and committed: the check stays red until then, and nothing is generated on the owner's computer.
+  const shots = process.env.QAMILLE_SHOTS_DIR;
+  if (committed !== fresh && shots) {
+    mkdirSync(shots, { recursive: true });
+    writeFileSync(path.join(shots, 'compatto.css'), fresh);
+  }
+  assert.equal(committed, fresh, 'compatto.css is out of date: take compatto.css from the «compatto-css» artifact (or run `npm run theme:css`) and read the diff');
 });
 
 test('compatto.css writes the colours for both schemes, the density and the corners, the same in both', () => {
@@ -75,12 +69,52 @@ test('none of the token names Qamille used before Sigrid is written any more', (
 });
 
 test('the two windows carry the theme and density ids and the shape attributes the engine states', () => {
-  const tokens = sigrid.themeTokens(COMPATTO, 'light', null, COMPATTO_TONE);
-  const expected = { 'data-theme': COMPATTO.id, 'data-density': sigrid.densityWith('compact', QAMILLE_DENSITY).id, ...tokens.attributes };
+  const pick = pickOf(look.DEFAULT_LOOK, 'light');
+  const tokens = sigrid.themeTokens(pick.theme, pick.scheme, null, pick.tone);
+  const expected = {
+    'data-theme': preset.id,
+    'data-density': preset.density.id,
+    'data-font': preset.font,
+    'data-font-heading': preset.heading.font,
+    ...tokens.attributes,
+  };
   for (const file of ['../index.html', '../reminder.html']) {
     const html = readFileSync(new URL(file, import.meta.url), 'utf8');
     const root = html.match(/<html[^>]*>/)?.[0] ?? '';
     for (const [name, value] of Object.entries(expected)) assert.ok(root.includes(` ${name}="${value}"`), `${file}: <html> lacks ${name}="${value}"`);
     assert.ok(!root.includes('data-scheme'), `${file}: data-scheme is written by theme-boot.js, not in the file`);
+  }
+});
+
+test('first paint ignores Compatto, mismatched and malformed caches, and restores the chosen Ashfall scheme', () => {
+  const script = readFileSync(new URL('../public/theme-boot.js', import.meta.url), 'utf8');
+  const saved = JSON.stringify({ accent: '#2f9e6e', tone: 'calm', density: 'large' });
+  const cache = {
+    theme: preset.id, look: saved, sizes: { '--density-control-md': '40px' },
+    dark: { '--color-primary': '#123456', '--bad': 'url(bad)' },
+    light: { '--color-primary': '#abcdef' },
+  };
+  function boot(paint, dark) {
+    const props = {};
+    const dataset = { theme: preset.id, density: 'compact', tone: 'balanced' };
+    const storage = { 'qamille:look': saved, 'qamille:look-paint': paint };
+    vm.runInNewContext(script, {
+      document: { documentElement: { dataset, style: { setProperty: (key, value) => { props[key] = value; } } } },
+      window: { matchMedia: () => ({ matches: dark }) },
+      localStorage: { getItem: key => storage[key] ?? null },
+    });
+    return { dataset, props };
+  }
+  for (const bad of ['{', JSON.stringify({ dark: cache.dark }), JSON.stringify({ ...cache, theme: 'compatto' }), JSON.stringify({ ...cache, look: '{}' })]) {
+    const result = boot(bad, true);
+    assert.deepEqual(result.props, {});
+    assert.equal(result.dataset.density, 'compact');
+  }
+  for (const dark of [true, false]) {
+    const result = boot(JSON.stringify(cache), dark);
+    assert.deepEqual(result.props, { '--color-primary': dark ? '#123456' : '#abcdef', '--density-control-md': '40px' });
+    assert.equal(result.dataset.tone, 'calm');
+    assert.equal(result.dataset.density, 'large');
+    assert.equal(result.dataset.room, 'airy');
   }
 });

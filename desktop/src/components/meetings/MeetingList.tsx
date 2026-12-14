@@ -3,20 +3,22 @@
 // drawn) or, while there is something in the search field, the results in their place. It holds
 // no data of its own: the shell loads, selects and searches, this draws and reports.
 //
-// The rows of a group arrive and leave with Sigrid's motion (`Presence` and `Item` of ui/motion).
-import { Presence } from '../../ui/motion';
+// A group is Sigrid's ItemGroup over an ItemList: its rows arrive and leave with Sigrid's motion.
 import { Fragment, type ReactNode } from 'react';
 import Button from '../../ui/Button';
 import Icon from '../../ui/Icon';
+import Empty from '../../ui/Empty';
+import { ItemGroup, ItemList, ItemRow } from '../../ui/ItemList';
+import { Cluster, Column, Dot, Loading, Skeleton, Text } from '../../ui/Layout';
+import Note from '../../ui/Note';
+import Panel from '../../ui/Panel';
+import SearchField from '../../ui/SearchField';
 import { desktop } from '../../lib/api';
 import { tr } from '../../lib/i18n';
 import type { CaptureSnapshot, MeetingHit } from '../../lib/meetings';
 import { fragmentAround, markedParts, type MarkedPart } from '../../lib/meetings-highlight';
 import { GROUP_ORDER, clockLabel, type MeetingGroup, type MeetingRow } from '../../lib/meetings-view';
-import { cn } from '../../lib/utils';
 import MeetingRowItem from './MeetingRowItem';
-import './MeetingList.css';
-import { Input } from '../../ui/Input';
 
 export type MeetingListProps = {
   groups: Record<MeetingGroup, MeetingRow[]>;
@@ -37,6 +39,9 @@ export type MeetingListProps = {
   now: number;
   status?: 'loading' | 'ready' | 'failed';
   onretry?: () => void;
+  calendarError?: string;
+  calendarLoading?: boolean;
+  onCalendarRetry?: () => void;
   searchFailed?: boolean;
   /** The result the detail was opened from, to mark it as the current one. */
   openedHit?: MeetingHit | null;
@@ -74,6 +79,9 @@ export default function MeetingList({
   now,
   status = 'ready',
   onretry = undefined,
+  calendarError,
+  calendarLoading,
+  onCalendarRetry,
   searchFailed = false,
   openedHit = null,
   moreBusy = false,
@@ -120,128 +128,135 @@ export default function MeetingList({
   let content: ReactNode;
   if (searching) {
     content = (
-      <div role="group" aria-label={tr('Risultati della ricerca', 'Search results')} aria-busy={stale ? 'true' : undefined}>
-        <h2 className="group-label results">
-          <span role="status">{resultsHeading()}</span>
-        </h2>
+      <Column gap="xs" role="group" aria-label={tr('Risultati della ricerca', 'Search results')} aria-busy={stale ? 'true' : undefined}>
+        {/* The heading of the results repeats what was typed, in its case: a line of the list, said when it changes. */}
+        <Text as="p" variant="note" role="status" data-meeting="results">
+          {resultsHeading()}
+        </Text>
         {hits && hits.length > 0 && (
-          <ul className="hits">
+          <ItemList aria-label={tr('Risultati della ricerca', 'Search results')}>
             {hits.map((hit) => (
-              <li key={`${hit.meeting_id}:${hit.kind}:${hit.segment_id ?? ''}:${hit.version ?? ''}`}>
-                <button
-                  type="button"
-                  className={cn('hit-item', openedHit === hit && 'selected')}
-                  aria-current={openedHit === hit ? 'true' : undefined}
-                  onClick={() => onopenhit(hit)}
-                >
-                  <span className="hit-head">
-                    <span className="hit-title">{marked(titleParts(hit))}</span>
-                    <span className="hit-where">{where(hit)}</span>
-                  </span>
-                  {hit.kind !== 'title' && <span className="hit-fragment">{marked(fragmentParts(hit))}</span>}
-                </button>
-              </li>
+              <ItemRow
+                key={`${hit.meeting_id}:${hit.kind}:${hit.segment_id ?? ''}:${hit.version ?? ''}`}
+                data-hit=""
+                current={openedHit === hit}
+                title={marked(titleParts(hit))}
+                description={hit.kind === 'title' ? undefined : marked(fragmentParts(hit))}
+                meta={where(hit)}
+                onClick={() => onopenhit(hit)}
+              />
             ))}
-          </ul>
+          </ItemList>
         )}
-      </div>
+      </Column>
     );
   } else if (status === 'loading') {
-    content = <p className="list-note">{tr('Carico le riunioni…', 'Loading meetings…')}</p>;
+    content = (
+      <Loading label={tr('Carico le riunioni…', 'Loading meetings…')}>
+        <Column pad="md" gap="md"><Skeleton width="84%" line /><Skeleton width="62%" line /></Column>
+      </Loading>
+    );
   } else if (status === 'failed') {
     content = (
-      <div className="list-note">
-        <p>{tr('Non riesco a leggere le riunioni.', 'Meetings could not be read.')}</p>
-        {onretry && (
+      <Note
+        tone="error"
+        title={tr('Non riesco a leggere le riunioni.', 'Meetings could not be read.')}
+        actions={onretry && (
           <Button variant="secondary" onClick={onretry}>
             <Icon name="refresh" size={14} />
             {tr('Riprova', 'Try again')}
           </Button>
         )}
-      </div>
+      />
     );
   } else {
     content = (
       <>
+        {calendarError && (
+          <Note
+            tone="warning"
+            title={tr('Impossibile aggiornare il calendario delle riunioni.', 'Could not refresh the meetings calendar.')}
+            actions={<Button variant="secondary" loading={calendarLoading} onClick={onCalendarRetry}>{tr('Riprova', 'Try again')}</Button>}
+          >
+            {calendarError}
+          </Note>
+        )}
         {GROUP_ORDER.map((name) =>
           groups[name].length ? (
-            <div key={name} role="group" data-group={name} aria-labelledby={`meetings-group-${name}`}>
-              <h2 className="group-label" id={`meetings-group-${name}`}>
-                {name === 'live' && <span className="group-dot" aria-hidden="true"></span>}
-                {labels[name]}
-              </h2>
-              <ul className="items">
-                <Presence>
-                  {groups[name].map((row) => (
-                    <MeetingRowItem
-                      key={row.key}
-                      row={row}
-                      selected={row.key === selectedKey}
-                      live={live}
-                      now={now}
-                      canJoin={desktop}
-                      joinBusy={joinBusy}
-                      blocker={blocker}
-                      transcribeBusy={transcribeBusy}
-                      onselect={onselect}
-                      onjoin={onjoin}
-                      onsettings={onsettings}
-                      ontranscribe={ontranscribe}
-                    />
-                  ))}
-                </Presence>
-              </ul>
-            </div>
+            <ItemGroup
+              key={name}
+              data-group={name}
+              title={labels[name]}
+              // What is being recorded now asks for attention: the theme's second colour, before the name.
+              icon={name === 'live' ? <Dot tone="spot" /> : undefined}
+            >
+              <ItemList aria-label={labels[name]}>
+                {groups[name].map((row) => (
+                  <MeetingRowItem
+                    key={row.key}
+                    row={row}
+                    selected={row.key === selectedKey}
+                    live={live}
+                    now={now}
+                    canJoin={desktop}
+                    joinBusy={joinBusy}
+                    blocker={blocker}
+                    transcribeBusy={transcribeBusy}
+                    onselect={onselect}
+                    onjoin={onjoin}
+                    onsettings={onsettings}
+                    ontranscribe={ontranscribe}
+                  />
+                ))}
+              </ItemList>
+            </ItemGroup>
           ) : null,
         )}
         {empty && (
-          <p className="list-note">
-            {tr(
+          <Empty
+            title={tr('Nessuna riunione', 'No meetings')}
+            description={tr(
               'Qui compaiono le riunioni del calendario e le tue registrazioni. Per una riunione che non è in calendario, premi «Registra ora».',
               'Calendar meetings and your recordings show up here. For a meeting that is not in the calendar, press “Record now”.',
             )}
-          </p>
+          />
         )}
         {onmore && (
-          <div className="list-more">
+          <Cluster pad="sm">
             <Button variant="text" aria-disabled={moreBusy ? 'true' : undefined} onClick={onmore}>
               {moreBusy
                 ? tr('Carico altre riunioni…', 'Loading more meetings…')
                 : tr('Mostra altre riunioni', 'Show more meetings')}
             </Button>
-          </div>
+          </Cluster>
         )}
       </>
     );
   }
 
   return (
-    <section
-      className="meetings-column"
+    <Column
+      as="section"
+      fill
       aria-label={tr('Elenco riunioni', 'Meetings list')}
       data-list-ready={status === 'ready' ? '' : undefined}
     >
-      <header className="list-top">
-        <div className="list-top-row">
-          <h1>{tr('Riunioni', 'Meetings')}</h1>
-          {actions}
-        </div>
-        <div className="list-search">
-          <span className="list-search-icon">
-            <Icon name="search" size={15} />
-          </span>
-          <Input
-            type="search"
+      <h1 className="sr-only">{tr('Riunioni', 'Meetings')}</h1>
+      <Panel
+        title={tr('Riunioni', 'Meetings')}
+        actions={actions}
+        tools={
+          <SearchField
             value={query}
-            onChange={(event) => onquery(event.currentTarget.value)}
+            onValueChange={onquery}
             aria-label={tr('Cerca nelle trascrizioni', 'Search transcripts')}
             placeholder={tr('Cerca nelle trascrizioni', 'Search transcripts')}
             autoComplete="off"
           />
-        </div>
-      </header>
-
-      <div className="list-scroll">{content}</div>
-    </section>
+        }
+      >
+        {content}
+      </Panel>
+    </Column>
   );
 }

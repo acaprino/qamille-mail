@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub const SCHEMA: u32 = 1;
+pub const MAX_SIGNATURE_BYTES: usize = 20_000;
 pub const KIND: &str = "mail_account";
 /// A time further ahead than this, against the local clock, counts as «now» (a computer with a
 /// wrong clock must not win every conflict forever).
@@ -62,6 +63,8 @@ pub struct SyncItem {
     /// The text of the signature of the mailbox, not the local reference to it.
     #[serde(default)]
     pub mail_signature: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mail_signature_html: bool,
 }
 
 impl std::fmt::Debug for SyncItem {
@@ -133,7 +136,7 @@ impl SyncItem {
             || self.credential.value.trim().is_empty()
             || self.credential.value.len() > 4096
             || self.credential.client_secret.as_ref().is_some_and(|s| s.len() > 4096)
-            || self.mail_signature.len() > 20_000
+            || self.mail_signature.len() > MAX_SIGNATURE_BYTES
         {
             return Err("malformed credential");
         }
@@ -172,6 +175,7 @@ pub fn merge_changed(local: &SyncItem, remote: &SyncItem, now: i64, account_chan
         account,
         credential: cred.credential.clone(),
         mail_signature: rest.mail_signature.clone(),
+        mail_signature_html: rest.mail_signature_html,
     }
 }
 
@@ -201,6 +205,7 @@ mod tests {
             },
             credential: SyncCredential { kind: CREDENTIAL_GOOGLE.into(), value: "1//refresh-secret".into(), client_secret: Some("client-secret".into()) },
             mail_signature: "Giulia".into(),
+            mail_signature_html: false,
         }
     }
 

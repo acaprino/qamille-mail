@@ -4,7 +4,7 @@ use super::mail_sync_status::{MailSyncStatus, SyncPhase, SyncProgress};
 use crate::domain::activity::{ActivityKind, NewActivity, code};
 use crate::domain::conversation::{REPLY_CAP, ReplyNode, reply_nodes, reply_tree};
 use crate::domain::search;
-use crate::domain::{actions, model::Email, rules};
+use crate::domain::{actions, model::{Account, Email}, rules};
 use serde::{Deserialize, Serialize};
 use std::sync::{
     Arc, Mutex,
@@ -152,6 +152,14 @@ pub struct MailPage {
     /// mode, messages in the Email mode; `None` where `unread_total` is.
     pub priority_total: Option<usize>,
 }
+/// One preset of a schedule menu (rules.rs, `Preset`): its label, which the date actions take as their value, and when
+/// it lands. `someday` is the far date of Someday, which the menu names instead of showing it.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct SchedulePreset {
+    pub label: String,
+    pub at: i64,
+    pub someday: bool,
+}
 /// One row as `read_rows` answers it (controller contract for the merged UI of
 /// Task 2.3): the summary `list_mail` returns plus the three flags that decide
 /// Inbox, Tasks and Snoozed membership. They serialize as `null` / `false`
@@ -199,6 +207,8 @@ pub struct AccountCursor {
 /// Continues a provider search: one cursor per account that still has results.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct RemoteSearchCursor {
+    #[serde(default)]
+    scope: String,
     pub accounts: Vec<AccountCursor>,
 }
 #[derive(Default, Serialize)]
@@ -553,7 +563,10 @@ impl MailService {
                     return ranks.contains_key(&e.id);
                 }
                 match q.folder.as_str() {
-                    "" | "Inbox" => e.folder == "Inbox" && !e.done && !e.is_snoozed(now),
+                    "" | "Inbox" => {
+                        e.folder == "Inbox" && !e.done && !e.is_snoozed(now) && !e.waits_until_after(now)
+                    }
+                    "Waiting" => e.is_waiting(),
                     "Tasks" => {
                         e.is_task() && !e.done && !matches!(e.folder.as_str(), "Trash" | "Spam")
                     }
@@ -581,12 +594,33 @@ impl MailService {
         let end = q.offset.saturating_add(limit);
         let inbox_counts = search_ranks.is_none() && matches!(q.folder.as_str(), "" | "Inbox");
         let unread_total = inbox_counts.then(|| mails.iter().filter(|e| !e.read).count());
+        // A pin holds the whole conversation at the top: every message of a conversation with a pinned one
+        // is in Pins, also a reply that arrived after the pin.
+        let conversations = crate::domain::mail_export::conversation_ids(&store.emails);
+        let pinned_conversations: std::collections::HashSet<u64> = store
+            .emails
+            .iter()
+            .filter(|e| e.pinned && !matches!(e.folder.as_str(), "Trash" | "Spam"))
+            .map(|e| conversations[&e.id])
+            .collect();
+        let pinned_with_its_conversation = |mut summary: EmailSummary| {
+            if pinned_conversations.contains(&conversations[&summary.id]) {
+                summary.pinned = true;
+                summary.section = rules::Section::Pins.label().into();
+            }
+            summary
+        };
         if !q.threads {
             let total = mails.len();
             let priority_total = inbox_counts.then(|| {
                 mails
                     .iter()
-                    .filter(|e| rules::section_of(e) == rules::Section::Priority)
+                    .filter(|e| {
+                        // The headline counts what still asks to be read: a read priority mail stays in its card.
+                        !e.read
+                            && rules::section_of(e) == rules::Section::Priority
+                            && !pinned_conversations.contains(&conversations[&e.id])
+                    })
                     .count()
             });
             return Ok(MailPage {
@@ -595,6 +629,7 @@ impl MailService {
                     .skip(q.offset)
                     .take(limit)
                     .map(summarize)
+                    .map(pinned_with_its_conversation)
                     .collect(),
                 total,
                 next_offset: (end < total).then_some(end),
@@ -603,7 +638,6 @@ impl MailService {
                 priority_total,
             });
         }
-        let conversations = crate::domain::mail_export::conversation_ids(&store.emails);
         let mut summaries: Vec<EmailSummary> = Vec::new();
         if q.threads {
             let mut positions = std::collections::HashMap::new();
@@ -622,20 +656,15 @@ impl MailService {
                         }
                     }
                     let section = rules::section_of(email).label();
-                    let rank = |s: &str| match s {
-                        "Pins" => 0,
-                        "Priority" => 1,
-                        "New" => 2,
-                        "Notifications" => 3,
-                        "Newsletters" => 4,
-                        _ => 5,
+                    let rank = |s: &str| {
+                        rules::Section::ORDER.iter().position(|section| section.label() == s).unwrap_or(usize::MAX)
                     };
                     if rank(section) < rank(&summary.section) {
                         summary.section = section.into();
                     }
                 } else {
                     positions.insert(group, summaries.len());
-                    summaries.push(summarize(email));
+                    summaries.push(pinned_with_its_conversation(summarize(email)));
                 }
             }
         }
@@ -643,7 +672,7 @@ impl MailService {
         let priority_total = inbox_counts.then(|| {
             summaries
                 .iter()
-                .filter(|s| s.section == rules::Section::Priority.label())
+                .filter(|s| !s.read && s.section == rules::Section::Priority.label())
                 .count()
         });
         let mut items: Vec<EmailSummary> =
@@ -877,8 +906,13 @@ impl MailService {
         let parsed = search::ParsedQuery::parse_scoped(&store, text, now, account_id)
             .map_err(AppError::validation)?;
         let key = self.search_key(&store, text, account_id);
+        use sha2::{Digest, Sha256};
+        let scope = format!("{:x}", Sha256::digest(key.as_bytes()));
         let translated = crate::domain::search_remote::to_gmail_query(&parsed);
         let mut report = RemoteSearchReport::default();
+        if cursor.as_ref().is_some_and(|cursor| cursor.scope != scope) {
+            return Err(AppError::validation("Start a new server search for this query and account"));
+        }
         let Some(raw) = translated.raw.clone().filter(|_| !translated.local_only) else {
             // EX-4: nothing of this query exists on the server.
             report.local_only = true;
@@ -890,17 +924,23 @@ impl MailService {
             return Ok(report);
         };
         let allowed = parsed.accounts();
+        let account_allowed = |account: &Account| {
+            self.context.mail.capabilities(account).remote_search
+                && account_id.is_none_or(|id| id == account.id)
+                && allowed.as_ref().is_none_or(|ids| ids.contains(&account.id))
+        };
         let continuing = cursor.is_some();
         let mut cursors: std::collections::HashMap<u32, Option<RemoteCursor>> = match cursor {
-            Some(cursor) => cursor.accounts.into_iter().map(|a| (a.account_id, a.cursor)).collect(),
+            Some(cursor) => {
+                if cursor.accounts.iter().any(|entry| !store.account(entry.account_id).is_some_and(account_allowed)) {
+                    return Err(AppError::validation("Start a new server search for the available accounts"));
+                }
+                cursor.accounts.into_iter().map(|a| (a.account_id, a.cursor)).collect()
+            }
             None => store
                 .accounts
                 .iter()
-                .filter(|a| {
-                    self.context.mail.capabilities(a).remote_search
-                        && account_id.is_none_or(|id| id == a.id)
-                        && allowed.as_ref().is_none_or(|ids| ids.contains(&a.id))
-                })
+                .filter(|account| account_allowed(account))
                 .map(|a| (a.id, None))
                 .collect(),
         };
@@ -1016,7 +1056,7 @@ impl MailService {
         previous.local_filter = translated.needs_local_filter;
         report.ids = previous.ids.clone();
         report.total = previous.total;
-        report.next = (!next.is_empty()).then_some(RemoteSearchCursor { accounts: next });
+        report.next = (!next.is_empty()).then_some(RemoteSearchCursor { scope, accounts: next });
         report.notice = Some(Self::server_notice(it, &previous));
         {
             let mut results = self
@@ -1462,8 +1502,52 @@ impl MailService {
             .attachments
             .text_from_bytes(&document.name, &document.bytes)
     }
+    /// The presets of a schedule menu (`snooze`, `reminder`, `sendLater`), first those the menu shows, each with its
+    /// label (the value `snooze`, `changeReminder` and `setDue` take) and the moment it lands at in the person's zone.
+    pub fn schedule_presets(&self, kind: &str) -> AppResult<Vec<SchedulePreset>> {
+        let kind = match kind {
+            "snooze" => rules::ScheduleKind::Snooze,
+            "reminder" => rules::ScheduleKind::Reminder,
+            "sendLater" => rules::ScheduleKind::SendLater,
+            _ => return Err(AppError::validation(format!("Unknown schedule menu: {kind}"))),
+        };
+        let store = self.context.read_shared()?;
+        let now = self.context.clock.now();
+        let regional = self.context.clock.regional(&store.settings);
+        let presets = crate::domain::regional::presets(kind, now, &regional.time_zone).map_err(AppError::validation)?;
+        Ok(presets
+            .into_iter()
+            .map(|(preset, at)| SchedulePreset { label: preset.label().into(), at, someday: rules::is_someday(at, now) })
+            .collect())
+    }
     pub fn act(&self, id: u64, action: &str, value: Option<&str>) -> AppResult<()> {
-        self.apply_actions(id, &[(action, value)], &[])
+        self.apply_actions(id, &[(action, value)], &[])?;
+        if action == "unpin" {
+            self.unpin_the_rest_of_the_conversation(id)?;
+        }
+        Ok(())
+    }
+    /// A pin holds its whole conversation at the top of the inbox (`list`): taking the pin off one message
+    /// takes it off every other pinned message of the conversation, each as an action of its own, so the
+    /// provider's flag of each follows too. Pinning stays on the one message: that is enough to hold them all.
+    fn unpin_the_rest_of_the_conversation(&self, id: u64) -> AppResult<()> {
+        let others: Vec<u64> = {
+            let store = self.context.read_shared()?;
+            let conversations = crate::domain::mail_export::conversation_ids(&store.emails);
+            let Some(conversation) = conversations.get(&id).copied() else {
+                return Ok(());
+            };
+            store
+                .emails
+                .iter()
+                .filter(|e| e.id != id && e.pinned && conversations[&e.id] == conversation)
+                .map(|e| e.id)
+                .collect()
+        };
+        for other in others {
+            self.apply_actions(other, &[("unpin", None)], &[])?;
+        }
+        Ok(())
     }
     pub fn act_queued(&self, pending: &[crate::domain::undo::UndoAction]) -> AppResult<()> {
         use crate::domain::undo::UndoOperation;
@@ -1481,7 +1565,11 @@ impl MailService {
             })
             .collect();
         let ids: Vec<_> = pending.iter().map(|a| a.id).collect();
-        self.apply_actions(*email_id, &actions, &ids)
+        self.apply_actions(*email_id, &actions, &ids)?;
+        if actions.iter().any(|(action, _)| *action == "unpin") {
+            self.unpin_the_rest_of_the_conversation(*email_id)?;
+        }
+        Ok(())
     }
     /// A user action in three phases (ADR-0007 INV-001): `plan_actions` reads the
     /// store and validates under the account lock, the provider calls run with no
@@ -1941,6 +2029,10 @@ impl MailService {
                                     let seen = before.get(&old.id);
                                     let moved_since = seen.is_some_and(|b| b.folder != old.folder || b.uid != old.uid);
                                     let mut changed = false;
+                                    if !email.reply_to_addresses.is_empty() && old.reply_to_addresses != email.reply_to_addresses {
+                                        old.reply_to_addresses.clone_from(&email.reply_to_addresses);
+                                        changed = true;
+                                    }
                                     if seen.is_none_or(|b| b.read == old.read) {
                                         changed |= old.read != email.read;
                                         old.read = email.read;

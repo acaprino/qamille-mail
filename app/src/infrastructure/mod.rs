@@ -11,6 +11,7 @@ pub mod secret;
 #[cfg(windows)]
 pub mod dpapi;
 pub mod browser_sign_in;
+mod loopback_callback;
 pub mod server_account;
 pub mod sync_http;
 pub mod sync_state;
@@ -45,6 +46,7 @@ pub mod mail_index_source;
 pub mod rag_segments;
 pub mod lexical_index;
 pub mod mcp_config;
+pub mod mailbox_access;
 pub mod assistant_install;
 pub mod assistant_packages;
 pub mod google_calendar;

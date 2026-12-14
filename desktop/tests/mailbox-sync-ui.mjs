@@ -32,6 +32,14 @@ async function signIn(page, form) {
   await expect(page.getByText('User:')).toBeVisible();
 }
 
+async function checkRemovalScope(section) {
+  await section.getByRole('button', { name: 'Remove the mailbox' }).first().click();
+  await expect(section).toContainText('configuration is also removed from the Qamille server');
+  await expect(section).toContainText('other computers you can choose to keep it');
+  await expect(section).toContainText('Messages at your mail provider remain available');
+  await section.getByRole('button', { name: 'Cancel', exact: true }).click();
+}
+
 try {
   {
     // A server without sync says nothing about mailboxes.
@@ -56,14 +64,17 @@ try {
     await expect(general).toBeChecked();
     await general.uncheck({ force: true });
     await expect(section.getByRole('status')).toContainText(/Off: your mailboxes stay on this computer only/);
+    await checkRemovalScope(section);
     await general.click({ force: true });
     await expect(general).toBeChecked();
     await expect(section.getByText('alex@studio-example.com')).toBeVisible();
-    console.log('PASS consent line, status, removal notice and the switches');
+    await checkRemovalScope(section);
+    console.log('PASS consent line, status, removal scope and the switches');
     // Disabling another device offers to revoke the access.
     await page.locator('.settings-nav').getByRole('button', { name: 'Compute', exact: true }).click();
     await page.getByRole('listitem').filter({ hasText: 'Portatile di casa' }).getByRole('button', { name: 'Disable' }).click();
-    const group = page.getByRole('group', { name: 'Disable the device' });
+    // Sigrid's question, named by its title, with the choice to revoke inside it.
+    const group = page.getByRole('dialog', { name: 'Disable "Portatile di casa"?' });
     await expect(group.getByRole('checkbox', { name: "Revoke the mailboxes' access" })).toBeChecked();
     await group.getByRole('button', { name: 'Disable', exact: true }).click();
     await expect(page.getByText('Portatile di casa')).toHaveCount(0);
@@ -76,7 +87,7 @@ try {
     const form = await connect(page);
     await signIn(page, form);
     await page.getByRole('listitem').filter({ hasText: 'Portatile di casa' }).getByRole('button', { name: 'Disable' }).click();
-    await page.getByRole('group', { name: 'Disable the device' }).getByRole('button', { name: 'Disable', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Disable "Portatile di casa"?' }).getByRole('button', { name: 'Disable', exact: true }).click();
     await expect(page.getByText('Portatile di casa')).toHaveCount(0);
     await expect(page.getByText(/revocation not done/)).toBeVisible();
     await expect(page.getByRole('link', { name: 'Permissions of your Google account' })).toBeVisible();

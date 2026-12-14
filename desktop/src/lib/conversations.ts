@@ -34,7 +34,7 @@ export function conversationIds(emails: Email[]): Map<number, number> {
 export function groupConversations(items: EmailSummary[], emails: Email[]): EmailSummary[] {
   const ids = conversationIds(emails);
   const groups = new Map<number, EmailSummary>();
-  const order = ['Pins', 'Priority', 'New', 'Notifications', 'Newsletters', 'Seen'];
+  const order = ['Pins', 'Priority', 'New', 'Notifications', 'Newsletters'];
   for (const item of items) {
     const id = ids.get(item.id) ?? item.id;
     const existing = groups.get(id);

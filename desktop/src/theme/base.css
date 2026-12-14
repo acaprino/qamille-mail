@@ -1,7 +1,6 @@
 /* The base of Qamille (ADR-0011 v4): the element rules and the few rules for Sigrid's parts. Page rules stay in styles.css.
    The imports keep this order, and stay before every rule, as CSS asks. */
 @import './qamille-tokens.css';
-@import '../ui/parts.css';
 @import './tailwind.css';
 * {
   box-sizing: border-box;
@@ -18,6 +17,9 @@ body {
   height: 100%;
   overflow: hidden;
   overscroll-behavior: none;
+}
+#app {
+  height: 100%;
 }
 body {
   margin: 0;
@@ -44,18 +46,19 @@ input,
 textarea,
 [contenteditable]:not([contenteditable='false']),
 .selectable,
+/* Sigrid's own mark for a piece of content that is not a field (the attached message, the server's account). */
+[data-selectable],
 .reader-scroll,
-.attached-message,
-.chat-question,
-.chat-answer,
+[data-slot='message'],
+/* Sigrid's reading ground (a meeting's summary, a guide) and a spoken transcript: text to read and copy. */
+[data-slot='prose'],
+[data-slot='transcript'],
 .contact-detail,
-.inline-error,
 .toast,
 /* Configurations, scopes and paths to paste elsewhere, errors to quote, account values. */
 pre,
 code,
 [role='alert'],
-.compute-account strong,
 [data-subscription] {
   user-select: text;
   cursor: auto;
@@ -116,8 +119,8 @@ a {
 }
 @layer base {
   button:focus-visible,
-  input:focus-visible,
-  textarea:focus-visible,
+  input:where(:not([data-slot='chips-control'] *)):focus-visible,
+  textarea:where(:not([data-slot])):focus-visible,
   select:focus-visible,
   summary:focus-visible {
     outline: 2px solid var(--color-primary);
@@ -126,16 +129,30 @@ a {
 }
 /* The bare fields (the ones that are not Sigrid's Input) and the base of the page: in the base layer, so Sigrid's own
    classes on its fields win over them (the Sigrid plan, Task 9). */
+/* The text box inside Sigrid's ChipsInput (the recipients) is part of that field: the field has the surface and the ring. */
 @layer base {
-  input,
-  textarea,
+  input:where(:not([data-slot='chips-control'] *)),
+  textarea:where(:not([data-slot])),
   select {
     color: inherit;
     background: var(--color-raised);
     border: 1px solid var(--color-input);
     border-radius: var(--radius-md);
-    padding: 7px 9px;
+    padding: 8px 10px;
   }
+}
+/* The browser's own marks inside a field are not Sigrid's: the arrow that opens the list of a field with suggestions, and the spin
+   buttons of a number field. The list still opens as the person types; the number is typed or moved with the arrow keys. */
+input[list]::-webkit-calendar-picker-indicator {
+  display: none !important;
+}
+input[type='number']::-webkit-inner-spin-button,
+input[type='number']::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type='number'] {
+  appearance: textfield;
 }
 /* A disabled field looks like every disabled control (ds/README.md, "Stati e movimento"): without this
    rule the colours above replace the browser's own and a locked field looks ready to type in.
@@ -148,12 +165,7 @@ a {
     cursor: default;
   }
 }
-input[type='checkbox'] {
-  accent-color: var(--color-primary);
-  width: 17px;
-  height: 17px;
-}
-textarea {
+textarea:where(:not([data-slot])) {
   resize: vertical;
   line-height: 1.65;
 }
@@ -175,13 +187,13 @@ span svg {
     font-family: var(--font-sans);
     font-size: var(--text-2xl);
     font-weight: 600;
-    letter-spacing: -1px;
+    letter-spacing: var(--text-2xl--letter-spacing);
   }
   h2 {
     font-family: var(--font-sans);
     font-size: var(--text-xl);
     font-weight: 600;
-    letter-spacing: -0.4px;
+    letter-spacing: normal;
   }
   h3 {
     font-size: var(--text-sm);
@@ -194,23 +206,11 @@ span svg {
 .accent {
   color: var(--color-accent) !important;
 }
-/* A checkbox with its label: the box and the text on one line, and a click anywhere on it toggles (ui/Checkbox.tsx). */
-.checkbox-row {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--color-ink);
-  font-size: var(--text-sm);
-}
-.checkbox-row[data-disabled] {
-  opacity: 0.5;
-}
-
 /* Task 9: field (the Sigrid plan: only Task 9 touches this section, which ends at the next blank line) */
 /* The look of a field is Sigrid's (ui/Field.tsx, ui/Input.tsx); what is left is the space under it and the weight of what
    is typed (the label is medium). */
 .field {
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 .field input,
 .field textarea {
@@ -240,7 +240,7 @@ progress::-webkit-progress-value {
 summary {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   list-style: none;
 }
 summary::-webkit-details-marker {
@@ -270,8 +270,8 @@ details[open] > summary::before {
   font-size: var(--text-2xs);
   color: var(--color-ink-mute);
   line-height: 1.65;
-  margin-top: -7px;
-  margin-bottom: 14px;
+  margin-top: -4px;
+  margin-bottom: 12px;
 }
 /* Under a heading it describes the section: the pull toward a field above would lay it over the heading. */
 :is(h2, h3, h4) + .field-help {
@@ -295,4 +295,13 @@ details[open] > summary::before {
   background: var(--color-line);
 }
 
-/* Overlays (ADR-0008): the three containers (SidePanel, Modal, Popover) are styled by Sigrid; ui/parts.css holds the helpers for what goes inside them. */
+/* Overlays (ADR-0008): the three containers (SidePanel, Modal, Popover) and what goes inside them are Sigrid's. */
+
+/* A match of a search in the words around it (the Meetings results): Sigrid's highlight colour, in the ink of the line.
+   Sigrid has no part for a marked match yet: this rule goes when it has one. */
+mark {
+  padding: 0 1px;
+  color: inherit;
+  background: var(--color-highlight);
+  border-radius: var(--radius-sm);
+}

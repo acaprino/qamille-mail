@@ -16,6 +16,8 @@ mod background_rules;
 mod placement;
 
 // phase 3, Task 3: modules
+#[cfg(any(windows, test))]
+mod mail_otp;
 mod notifications;
 mod notify_rules;
 mod taskbar;
@@ -24,6 +26,7 @@ mod taskbar_rules;
 // phase 3, Task 4: modules
 mod launch_args;
 mod mail_handler;
+mod meeting_media;
 
 // phase 3, Task 5: modules
 mod saved_files;
@@ -109,7 +112,7 @@ fn main() {
         window_config.background_color = Some(native_feel::DARK_GROUND);
     }
     context.config_mut().app.windows[0].create = false;
-    let mut builder = tauri::Builder::default()
+    let mut builder = meeting_media::register(tauri::Builder::default())
         // Started again while it runs (also hidden in the tray or minimized): the window comes back.
         .plugin(tauri_plugin_single_instance::init(background::second_instance));
     // Updates: only in an installed Professional built with the updater's key and address (updates.rs).
@@ -159,11 +162,11 @@ fn main() {
             window_shell::window_appearance, window_shell::window_zoom,
             background::autostart_status, background::autostart_set, background::close_to_tray_get, background::close_to_tray_set,
             background::restore_main_window, undo_send_now, undo_quit_anyway,
-            meeting_devices, meeting_list, meeting_list_page, meeting_read, meeting_start, meeting_capture_status,
+            meeting_devices, meeting_list, meeting_list_page, meeting_read, meeting_start, meeting_capture_status, meeting_interrupted_capture,
             meeting_pause, meeting_resume, meeting_stop, meeting_recover, meeting_save_notes,
-            meeting_add_note, meeting_update, meeting_delete, meeting_import, meeting_transcribe,
-            meeting_summarize, meeting_cancel_job, meeting_retry_job, meeting_correct_segment,
-            meeting_toggle_action, meeting_search, meeting_audio_range, meeting_export,
+            meeting_update, meeting_delete, meeting_import, meeting_transcribe,
+            meeting_summarize, meeting_cancel_job, meeting_retry_job,
+            meeting_toggle_action, meeting_search, meeting_audio_range, meeting_audio, meeting_audio_release,
             meeting_models,
             meeting_confirm_close, meeting_cancel_all_jobs,
             meeting_readiness, meeting_transcribe_default, meeting_summarize_default, meeting_discard_audio,
@@ -232,6 +235,7 @@ fn main() {
             export_mail,
             print_mail,
             mail_action,
+            schedule_presets,
             queue_mail_action,
             row_menu::show_row_menu,
             queue_draft_action,
@@ -262,21 +266,17 @@ fn main() {
             list_events,
             save_event,
             delete_event,
-            list_meetings,
-            save_meeting_notes,
             save_signature,
             delete_signature,
+            import_sender_aliases,
+            save_sender_settings,
             open_link,
             launch_args::take_launch_mailto, mail_handler::mail_handler_status, mail_handler::mail_handler_register, mail_handler::mail_handler_unregister,
             summarize_mail,
-            suggest_reply,
             ask_assistant,
-            semantic_search,
-            index_mail,
             indexing_status,
             notifications::notifications_get, notifications::notifications_set,
             configure_indexing,
-            search_model_installed,
             search_model_status,
             connect_google,
             cancel_google_sign_in,
@@ -291,14 +291,14 @@ fn main() {
             assistant_installation_open,
             get_account_storage,
             update_account_storage,
-            contacts_list, contacts_get, contacts_books, contacts_similar, contacts_create,
+            contacts_list, contacts_books, contacts_similar, contacts_create,
             contacts_prefill, contacts_update_targets, contacts_update, contacts_delete,
             contacts_hide, contacts_suggest, contacts_duplicates, contacts_same_person,
-            contacts_unlink, contacts_different_people, contacts_merge_preview,
+            contacts_different_people, contacts_merge_preview,
             contacts_merge_apply, contacts_merge_undo, contacts_import_vcf,
-            contacts_export_vcf, contacts_save_vcf, contacts_sync, contacts_sync_book, contacts_set_sync,
-            contacts_authorize, contacts_resolve_conflict, contacts_promote_other,
-            contacts_flush, contacts_settings, contacts_save_settings
+            contacts_export_vcf, contacts_save_vcf, contacts_sync, contacts_set_sync,
+            contacts_authorize, contacts_resolve_conflict,
+            contacts_settings, contacts_save_settings
         ])
         .build(context);
     // Only `Builder::build` fails here (a plugin or the runtime could not start). A failure inside
@@ -446,6 +446,7 @@ fn setup_app(
     // user write (ADR-0007 decision 2). Errors surface like every other
     // background thread's, via `background-notice`.
     let maintenance = state.maintenance.clone();
+    let maintenance_repository = state.repository();
     let maintenance_handle = handle.clone();
     std::thread::Builder::new()
         .name("qamille-maintenance".into())
@@ -453,6 +454,9 @@ fn setup_app(
             maintenance.wait_until_due();
             if let Err(error) = maintenance.run_once() {
                 let _ = maintenance_handle.emit_to("main", "background-notice", error.message);
+            }
+            if let Err(error) = qamille::mcp::server::prune_managed_files(maintenance_repository.as_ref()) {
+                native_feel::report(&format!("MCP file cleanup: {}", error.code));
             }
         })?;
     let indexer = state.indexer.clone();

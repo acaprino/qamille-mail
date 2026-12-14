@@ -9,7 +9,7 @@ const page = await context.newPage();
 const errors = [];
 page.on('pageerror', (error) => errors.push(error.message));
 await page.goto(base);
-await page.locator('.compose-main').waitFor();
+await page.locator('[data-compose-main]').waitFor();
 
 const row = (name) => page.getByRole('list', { name: 'Contacts' }).getByRole('button', { name: new RegExp(name) });
 // The Ark Checkbox draws its own box and hides the input: a click goes to the visible row.
@@ -18,14 +18,26 @@ const tick = (scope, name) => scope.locator('[data-scope="checkbox"][data-part="
 const note = (text) => page.locator('[data-slot="note"]').filter({ hasText: text });
 // «Show hidden» is an item of the address book actions menu, a menu item that is checked or not.
 async function showHidden(on) {
-  await page.getByRole('button', { name: 'More address book actions' }).click();
+  const trigger = page.getByRole('button', { name: 'More address book actions' });
+  await trigger.click();
   const item = page.getByRole('menuitemcheckbox', { name: 'Show hidden' });
-  if (((await item.getAttribute('aria-checked')) === 'true') !== on) await item.click();
-  else await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'More address book actions' }).click();
-  await expect(page.getByRole('menuitemcheckbox', { name: 'Show hidden' })).toHaveAttribute('aria-checked', String(on));
-  await page.keyboard.press('Escape');
+  if ((await item.getAttribute('aria-checked') === 'true') !== on) await item.click();
+  else await item.press('Escape');
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByRole('menu', { name: 'Address book actions' })).toBeHidden();
 }
+// The rarer actions on the open contact (hide, show again, delete) are in its «More» menu.
+const contactMenu = () => page.getByRole('button', { name: 'More contact actions' });
+const contactAction = async (name) => {
+  await contactMenu().click();
+  await page.getByRole('menuitem', { name }).click();
+};
+const hasContactAction = async (name) => {
+  await contactMenu().click();
+  const count = await page.getByRole('menuitem', { name }).count();
+  await page.keyboard.press('Escape');
+  return count > 0;
+};
 const duplicatesButton = () => page.getByRole('button', { name: /^Duplicates/ });
 const results = [];
 async function step(name, work) {
@@ -36,7 +48,7 @@ async function step(name, work) {
 
 try {
   await step('Contacts opens from the sidebar with a heading and the unified list', async () => {
-    await page.getByRole('list', { name: 'Workspace' }).getByRole('button', { name: 'Contacts' }).click();
+    await page.locator('[data-slot="toolbar-tabs"]').getByRole('button', { name: 'Contacts' }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Contacts' })).toHaveCount(1);
     await expect(row('Ada Lovelace')).toHaveCount(1);
   });
@@ -60,12 +72,11 @@ try {
     await expect(row('Bea Verdi')).toHaveCount(1);
     await expect(row('Ada Lovelace')).toHaveCount(0);
     await page.getByRole('searchbox', { name: 'Search contacts' }).fill('');
-    await page.getByRole('combobox', { name: 'Filter by address book' }).click();
-    await page.getByRole('option', { name: 'Google · alex.home@example.org', exact: true }).click();
+    // The address books are rows of the sidebar while the contacts are in sight.
+    await page.locator('.contact-books').getByRole('button', { name: 'Google · alex.home@example.org', exact: true }).click();
     await expect(row('Mario Rossi')).toHaveCount(1);
     await expect(row('Bea Verdi')).toHaveCount(0);
-    await page.getByRole('combobox', { name: 'Filter by address book' }).click();
-    await page.getByRole('option', { name: 'All address books' }).click();
+    await page.locator('.contact-books').getByRole('button', { name: 'All address books', exact: true }).click();
   });
 
   await step('A new contact cannot be saved without choosing an address book', async () => {
@@ -133,7 +144,7 @@ try {
     const confirm = dialog.getByRole('button', { name: /^Merge/ }).last();
     await dialog.getByRole('button', { name: 'Only in one' }).click();
     await expect(dialog.getByRole('checkbox', { checked: true })).toHaveCount(1);
-    await dialog.locator('[data-slot="checkbox"][data-state="checked"]').click();
+    await dialog.locator('[data-scope="checkbox"][data-part="root"][data-state="checked"]').click();
     await expect(confirm).toBeDisabled();
     await tick(dialog, 'Local').click();
     await expect(dialog.getByRole('checkbox', { name: 'Local' })).toBeChecked();
@@ -160,14 +171,14 @@ try {
 
   await step('Delete asks per book and Hide removes a mail-only contact from the list', async () => {
     await row('Bea Verdi').click();
-    await page.getByRole('button', { name: 'Delete…' }).click();
+    await contactAction('Delete…');
     const dialog = page.getByRole('dialog', { name: 'Delete contact' });
     await tick(dialog, 'Local').click();
     await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
     await expect(row('Bea Verdi')).toHaveCount(0);
     await row('Sofia').click();
-    await expect(page.getByRole('button', { name: 'Delete…' })).toHaveCount(0);
-    await page.getByRole('button', { name: 'Hide' }).click();
+    assert.equal(await hasContactAction('Delete…'), false);
+    await contactAction('Hide');
     await expect(row('Sofia')).toHaveCount(0);
   });
 
@@ -175,10 +186,36 @@ try {
     await showHidden(true);
     await expect(row('Sofia')).toHaveCount(1);
     await row('Sofia').click();
-    await expect(page.getByRole('button', { name: 'Hide' })).toHaveCount(0);
-    await page.getByRole('button', { name: 'Show again' }).click();
+    assert.equal(await hasContactAction('Hide'), false);
+    await contactAction('Show again');
     await showHidden(false);
     await expect(row('Sofia')).toHaveCount(1);
+  });
+
+  await step('Later contact pages can be opened and a new search returns to the first page', async () => {
+    await page.evaluate(async () => {
+      const { previewCommand } = await import('/src/lib/preview.ts');
+      const { emptyContact } = await import('/src/lib/types.ts');
+      for (let i = 0; i <= 500; i++) {
+        const name = 'Page fixture ' + String(i).padStart(3, '0');
+        await previewCommand('contacts_create', { book: 'local', fields: { ...emptyContact(), name } });
+      }
+    });
+    const search = page.getByRole('searchbox', { name: 'Search contacts' });
+    await search.fill('Page fixture');
+    const more = page.getByRole('button', { name: 'Load more contacts' });
+    await expect(row('Page fixture 500')).toHaveCount(0);
+    await row('Page fixture 499').click();
+    await more.click();
+    await expect(row('Page fixture 500')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Page fixture 499' })).toBeVisible();
+    await row('Page fixture 500').click();
+    await expect(page.getByRole('heading', { name: 'Page fixture 500' })).toBeVisible();
+    await search.fill('Page fixture 000');
+    await expect(row('Page fixture 000')).toBeVisible();
+    await expect(row('Page fixture 500')).toHaveCount(0);
+    await expect(more).toHaveCount(0);
+    await search.fill('');
   });
 
   await step('The composer completes recipients from the unified book', async () => {
@@ -195,9 +232,9 @@ try {
 
   await step('Settings has a Contacts section that saves the priority order', async () => {
     await page.goto(base);
-    await page.locator('.compose-main').waitFor();
+    await page.locator('[data-compose-main]').waitFor();
     await page.getByRole('button', { name: /^Settings/ }).click();
-    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Contacts' }).click();
+    await page.locator('.settings-nav').getByRole('button', { name: 'Contacts', exact: true }).click();
     await expect(page.getByRole('heading', { level: 2, name: 'Contacts' })).toBeVisible();
     const order = page.getByRole('list', { name: 'Order of address books' });
     await expect(order.getByRole('listitem').first()).toContainText('Local');

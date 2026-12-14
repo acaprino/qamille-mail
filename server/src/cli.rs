@@ -42,6 +42,7 @@ Uso:
   qamille-server sync keygen
   qamille-server [--config <file>] sync rekey
   qamille-server [--config <file>] sync reset --yes
+  qamille-server [--config <file>] sync after-restore
   qamille-server --help | --version
 
 `user create` e `user reset-password` stampano sullo standard output solo la
@@ -83,6 +84,7 @@ pub enum ModelCommand {
 enum SyncCommand {
     Keygen,
     Rekey,
+    AfterRestore,
     Reset { yes: bool },
 }
 
@@ -285,12 +287,29 @@ pub fn run(args: Vec<String>, cli: Cli) -> ExitCode {
             std::panic::set_hook(Box::new(|_| {}));
             // Un lettore bloccato non legge più lo stdin: il processo finisce col server.
             if let Some(parent) = parent {
-                let _ = std::thread::Builder::new().name("parent-watch".to_owned()).spawn(move || {
+                #[cfg(target_os = "linux")]
+                let (ready, started) = std::sync::mpsc::sync_channel(0);
+                let watch = std::thread::Builder::new().name("parent-watch".to_owned()).spawn(move || {
+                    #[cfg(target_os = "linux")]
+                    if ready.send(()).is_err() {
+                        return;
+                    }
                     while crate::process::parent_alive(parent) {
                         std::thread::sleep(std::time::Duration::from_secs(2));
                     }
                     std::process::exit(0);
                 });
+                #[cfg(target_os = "linux")]
+                if watch.is_err() || started.recv().is_err() {
+                    return ExitCode::FAILURE;
+                }
+                #[cfg(not(target_os = "linux"))]
+                let _ = watch;
+            }
+            #[cfg(target_os = "linux")]
+            if let Err(error) = crate::compute::parser_sandbox::install() {
+                eprintln!("Cannot install the document reader's syscall filter: {error}");
+                return ExitCode::FAILURE;
             }
             qamille_compute::frames::serve(&mut std::io::stdin().lock(), &mut std::io::stdout().lock());
             ExitCode::SUCCESS
@@ -626,6 +645,7 @@ async fn user_command(accounts: &Accounts, command: UserCommand) -> Result<(), S
 
 fn parse_sync(words: &[&str]) -> Result<SyncCommand, Usage> {
     match words {
+        ["after-restore"] => Ok(SyncCommand::AfterRestore),
         ["keygen"] => Ok(SyncCommand::Keygen),
         ["keygen", ..] => Err(usage("uso: sync keygen")),
         ["rekey"] => Ok(SyncCommand::Rekey),
@@ -634,7 +654,7 @@ fn parse_sync(words: &[&str]) -> Result<SyncCommand, Usage> {
         ["reset"] => Ok(SyncCommand::Reset { yes: false }),
         ["reset", ..] => Err(usage("uso: sync reset --yes (cancella tutte le caselle salvate sul server)")),
         [other, ..] => Err(usage(format!("comando sync sconosciuto: {other}"))),
-        [] => Err(usage("manca il comando sync (keygen, rekey, reset)")),
+        [] => Err(usage("manca il comando sync (keygen, rekey, reset, after-restore)")),
     }
 }
 
@@ -687,6 +707,10 @@ fn run_sync_command(cli: &Cli, config_path: Option<PathBuf>, command: SyncComman
                 .map_err(|e| format!("{e}")),
             _ => Err("servono QAMILLE_SYNC_KEY (la nuova) e QAMILLE_SYNC_KEY_OLD (la vecchia)".to_owned()),
         },
+        SyncCommand::AfterRestore => runtime
+            .block_on(db.blocking(|conn| crate::sync::store::after_restore(conn).map_err(ServerError::from)))
+            .map(|n| format!("Nuova epoca di sincronizzazione per {n} utenti"))
+            .map_err(|e| format!("{e}")),
         SyncCommand::Reset { .. } => runtime
             .block_on(db.blocking(|conn| crate::sync::store::reset(conn).map_err(ServerError::from)))
             .map(|n| format!("{n} righe cancellate"))

@@ -38,6 +38,7 @@ fn item() -> SyncItem {
         },
         credential: SyncCredential { kind: CREDENTIAL_GOOGLE.into(), value: "1//refresh-secret".into(), client_secret: None },
         mail_signature: String::new(),
+        mail_signature_html: false,
     }
 }
 fn id() -> String {

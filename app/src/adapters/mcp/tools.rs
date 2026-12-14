@@ -1292,52 +1292,20 @@ fn create_draft(context: Arc<ServiceContext>, a: &Value) -> AppResult<Draft> {
                 ))
             };
         }
-        if store.account(account_id).is_none() {
-            return Err(AppError::missing("Account"));
-        }
-        let mut d = Draft {
-            id: store.new_id(),
-            account_id,
-            request_id: request_id.clone(),
-            signature_id: store.signature_for_new(account_id),
-            updated: context.clock.now(),
-            ..Default::default()
-        };
-        if let Some(e) = &source {
-            let prefix = if mode == "forward" { "Fwd:" } else { "Re:" };
-            d.subject = if e.subject.to_lowercase().starts_with(&prefix.to_lowercase()) {
-                e.subject.clone()
-            } else {
-                format!("{prefix} {}", e.subject)
-            };
-            d.quote = format!(
-                "On {}, {} wrote:\n{}",
-                crate::rules::fmt_full(e.date),
-                e.from_addr,
-                e.body
-            );
-            if mode != "forward" {
-                d.reply_to = Some(e.id);
-                d.to = e.reply_recipients().join(", ");
-                d.signature_id = store.signature_for_reply(e);
-                if mode == "reply_all" {
-                    let own: HashSet<_> = store
-                        .accounts
-                        .iter()
-                        .map(|a| a.email.to_lowercase())
-                        .collect();
-                    let mut seen: HashSet<_> = e.reply_recipients().iter().map(|address| address.to_lowercase()).collect();
-                    d.cc =
-                        e.to.iter()
-                            .chain(&e.cc)
-                            .filter(|s| {
-                                !own.contains(&s.to_lowercase()) && seen.insert(s.to_lowercase())
-                            })
-                            .cloned()
-                            .collect::<Vec<_>>()
-                            .join(", ");
-                }
-            }
+        let mut d = crate::application::drafts::new_message(
+            store, account_id, source.as_ref(), mode == "forward", context.clock.now(),
+        )?;
+        d.id = store.new_id();
+        d.request_id = request_id.clone();
+        if let Some(e) = source.as_ref().filter(|_| mode == "reply_all") {
+            let mut seen: HashSet<_> = store.accounts.iter()
+                .flat_map(|account| std::iter::once(&account.email).chain(account.aliases.iter().map(|alias| &alias.email)))
+                .chain(e.reply_recipients().iter())
+                .map(|address| address.to_lowercase())
+                .collect();
+            d.cc = e.to.iter().chain(&e.cc)
+                .filter(|s| seen.insert(s.to_lowercase()))
+                .cloned().collect::<Vec<_>>().join(", ");
         }
         patch(&mut d, a)?;
         if d.signature_id

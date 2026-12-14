@@ -10,8 +10,8 @@ import { cn } from './cn';
 
 export { SearchableSelect } from '@acaprino/sigrid/components';
 
-/** `mark` is drawn before the item's name in the open list (a coloured shape, for example). */
-export type SelectItem = { value: string; label: string; mark?: ReactNode };
+/** Sigrid shows the mark in the trigger and the list, the description only in the list. */
+export type SelectItem = { value: string; label: string; mark?: ReactNode; description?: string };
 
 export type SelectProps = {
   id?: string;
@@ -35,8 +35,8 @@ export default function Select({ id: controlId, value, onChange, items, label, p
   const select = (
     <SigridSelect
       id={id}
-      options={items.map(({ value: itemValue, label: itemLabel }) => ({ value: itemValue, label: itemLabel }))}
-      renderMark={(option) => items.find((item) => item.value === option.value)?.mark}
+      options={items}
+      renderMark={(option) => option.mark}
       value={value}
       onValueChange={(next) => onChange?.(next)}
       aria-label={label ?? ariaLabel}

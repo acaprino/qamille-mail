@@ -58,7 +58,7 @@ import type { Look } from './theme/look';
 import { configureRegional, configureRegionalWording, regionalLocale, regionalTimeZone } from './lib/regional';
 import { backendText, folderLabel, isItalian, setLanguageLocale, tr, useLanguage } from './lib/i18n';
 import { personIndex, type PersonIndex } from './lib/people';
-import { replyAllRecipients } from './lib/reply-all';
+import { ownAddresses, replyAllRecipients } from './lib/reply-all';
 import { installMailtoRouting, mailtoDraft, type MailtoFields } from './lib/mailto';
 import { savedFileActions, savedFileNotice } from './lib/saved-file';
 import { rowMenuAction, rowMenuEntries, showRowMenu } from './lib/row-menu';
@@ -1404,7 +1404,7 @@ function MainWindow() {
         : null;
       let draft = await call<Draft>('create_draft', { accountId, replyTo, forward });
       if (source) {
-        const own = new Set((s.workspace?.accounts ?? []).map((account) => account.email.trim().toLowerCase()));
+        const own = ownAddresses(s.workspace?.accounts ?? []);
         try {
           draft = await call<Draft>('save_draft', {
             draft: { ...draft, ...replyAllRecipients(source, draft.to, own) },

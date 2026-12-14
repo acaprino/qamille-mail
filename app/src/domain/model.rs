@@ -249,6 +249,18 @@ pub enum SignatureBinding {
     Id(u64),
 }
 
+/// An additional From address on the same authenticated mailbox.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+pub struct SenderAlias {
+    pub email: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub signature_id: Option<u64>,
+    #[serde(default)]
+    pub signature_after_quote: bool,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Draft {
     pub id: u64,
@@ -279,9 +291,14 @@ pub struct Draft {
     pub format: BodyFormat,
     #[serde(default)]
     pub signature_id: Option<u64>,
-    /// Quoted reply or forwarded text, kept apart so the signature goes between it and the message.
+    /// Quoted reply or forwarded text is kept separate from the editable message.
     #[serde(default)]
     pub quote: String,
+    // Omit defaults to preserve the serialized identity of already queued deliveries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_alias: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub signature_after_quote: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -361,6 +378,10 @@ pub struct Account {
     pub signature: SignatureBinding,
     #[serde(default)]
     pub last_signature: Option<u64>,
+    #[serde(default)]
+    pub signature_after_quote: bool,
+    #[serde(default)]
+    pub aliases: Vec<SenderAlias>,
     pub archive_folder: String,
     pub trash_folder: String,
     pub last_sync: Option<i64>,
@@ -408,6 +429,23 @@ impl std::fmt::Debug for Account {
 }
 
 impl Account {
+    pub fn alias(&self, email: &str) -> Option<&SenderAlias> {
+        self.aliases.iter().find(|alias| alias.email.eq_ignore_ascii_case(email))
+    }
+
+    /// Never substitute the main identity when an alias was removed.
+    pub fn sender_address(&self, alias: Option<&str>) -> Option<&str> {
+        match alias {
+            None => Some(&self.email),
+            Some(email) => self.alias(email).map(|a| a.email.as_str()),
+        }
+    }
+
+    pub fn sender_name<'a>(&'a self, alias: Option<&str>, fallback: &'a str) -> &'a str {
+        alias.and_then(|email| self.alias(email)).map(|a| a.name.as_str())
+            .filter(|name| !name.is_empty()).unwrap_or(fallback)
+    }
+
     pub fn resolved_provider_id(&self)->&str {
         if self.provider_id.trim().is_empty(){match self.kind{AccountKind::Sample=>"sample",AccountKind::Gmail=>"gmail"}}else{self.provider_id.trim()}
     }
@@ -729,6 +767,13 @@ impl Store {
     pub fn signature(&self, id: u64) -> Option<&Signature> {
         self.signatures.iter().find(|s| s.id == id)
     }
+    pub fn new_signature_id(&mut self) -> u64 {
+        // Earlier mailbox imports allocated signature IDs without advancing next_id.
+        while self.signature(self.next_id + 1).is_some() {
+            self.next_id += 1;
+        }
+        self.new_id()
+    }
     /// The signature a new message from this mailbox starts with.
     pub fn signature_for_new(&self, account_id: u32) -> Option<u64> {
         let a = self.account(account_id)?;
@@ -752,7 +797,7 @@ impl Store {
             .emails
             .iter()
             .filter(|m| m.id != e.id && m.account_id == e.account_id && !m.thread_id.is_empty() && m.thread_id == e.thread_id)
-            .filter(|m| m.folder == "Sent" || m.from_addr.to_lowercase() == own)
+            .filter(|m| m.from_addr.to_lowercase() == own || (m.folder == "Sent" && m.from_addr.is_empty()))
             .map(|m| flat(&m.body))
             .collect();
         for body in &mine {
@@ -772,10 +817,15 @@ impl Store {
         self.signatures.retain(|s| s.id != id);
         for a in &mut self.accounts {
             if a.signature == SignatureBinding::Id(id) {
-                a.signature = SignatureBinding::MostRecent;
+                a.signature = SignatureBinding::None;
             }
             if a.last_signature == Some(id) {
                 a.last_signature = None;
+            }
+            for alias in &mut a.aliases {
+                if alias.signature_id == Some(id) {
+                    alias.signature_id = None;
+                }
             }
         }
         for d in &mut self.drafts {
@@ -1127,9 +1177,11 @@ mod signature_tests {
         let mut s = store();
         s.accounts[0].signature = SignatureBinding::Id(10);
         s.accounts[0].last_signature = Some(10);
+        s.accounts[0].aliases.push(SenderAlias { signature_id: Some(10), ..Default::default() });
         s.drafts.push(Draft { signature_id: Some(10), ..Default::default() });
         s.remove_signature(10);
-        assert_eq!(s.accounts[0].signature, SignatureBinding::MostRecent);
+        assert_eq!(s.accounts[0].signature, SignatureBinding::None);
+        assert_eq!(s.accounts[0].aliases[0].signature_id, None);
         assert_eq!(s.accounts[0].last_signature, None);
         assert_eq!(s.drafts[0].signature_id, None);
     }

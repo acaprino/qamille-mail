@@ -69,7 +69,8 @@ const SCHEMA: &str = include_str!("sqlite_schema.sql");
 ///     purely by the idempotent schema script; version 2 databases gain the
 ///     table on the next open and record 3.
 /// 5 — `accounts.history` (W3.1), added in place with an empty JSON object.
-const SCHEMA_VERSION: u32 = 6;
+/// 6 — reply addresses. 7 — sender aliases and signature placement.
+const SCHEMA_VERSION: u32 = 7;
 /// Idle connections kept for reuse; more are opened on demand and dropped on return.
 const POOL_LIMIT: usize = 8;
 /// How long a write waits for a writer in *another process* (the MCP server).
@@ -328,6 +329,16 @@ fn apply_schema(connection: &mut Connection) -> AppResult<()> {
 /// script itself creates `change_feed` inside the same transaction that
 /// records the new version.
 fn migrate(connection: &Connection) -> AppResult<()> {
+    for (table, column, alter) in [
+        ("accounts", "aliases", "ALTER TABLE accounts ADD COLUMN aliases TEXT NOT NULL DEFAULT '[]'"),
+        ("accounts", "signature_after_quote", "ALTER TABLE accounts ADD COLUMN signature_after_quote INTEGER NOT NULL DEFAULT 0"),
+        ("drafts", "from_alias", "ALTER TABLE drafts ADD COLUMN from_alias TEXT"),
+        ("drafts", "signature_after_quote", "ALTER TABLE drafts ADD COLUMN signature_after_quote INTEGER NOT NULL DEFAULT 0"),
+    ] {
+        if !has_column(connection, table, column)? {
+            connection.execute(alter, []).map_err(db)?;
+        }
+    }
     if !has_column(connection, "outbox", "receipt_message_id")? {
         connection.execute("ALTER TABLE outbox ADD COLUMN receipt_message_id TEXT", []).map_err(db)?;
     }
@@ -1326,6 +1337,7 @@ static ACCOUNTS: Table = Table::new(
         "imap_port", "smtp_host", "smtp_port", "username", "oauth_client_id", "signature",
         "last_signature", "archive_folder", "trash_folder", "last_sync", "fetch_count",
         "storage_policy", "offline_sync_complete", "offline_sync_error", "history",
+        "aliases", "signature_after_quote",
     ],
 );
 static EMAILS: Table = Table::new(
@@ -1347,7 +1359,7 @@ static DRAFTS: Table = Table::new(
         "id", "account_id", "to_addrs", "cc_addrs", "bcc_addrs", "request_id", "remote_id",
         "remote_revision", "cloud_content_hash", "cloud_sync_key", "cloud_sync_pending",
         "subject", "body", "reply_to", "send_at", "attachments", "updated", "format",
-        "signature_id", "quote",
+        "signature_id", "quote", "from_alias", "signature_after_quote",
     ],
 );
 static OUTBOX: Table = Table::new(
@@ -1454,7 +1466,7 @@ fn account_row(account: &Account) -> AppResult<Vec<Value>> {
         provider_id, search_index, id, name: account_name, email, color, kind, imap_host,
         imap_port, smtp_host, smtp_port, username, password: _, oauth_client_id, signature,
         last_signature, archive_folder, trash_folder, last_sync, fetch_count, storage_policy,
-        offline_sync_complete, offline_sync_error, history,
+        offline_sync_complete, offline_sync_error, history, aliases, signature_after_quote,
     } = account;
     Ok(vec![
         int(*id),
@@ -1480,6 +1492,8 @@ fn account_row(account: &Account) -> AppResult<Vec<Value>> {
         int(*offline_sync_complete),
         opt_text(offline_sync_error),
         json(history)?,
+        json(aliases)?,
+        int(*signature_after_quote),
     ])
 }
 fn account_from(c: &mut Cur) -> rusqlite::Result<Account> {
@@ -1508,6 +1522,8 @@ fn account_from(c: &mut Cur) -> rusqlite::Result<Account> {
         offline_sync_complete: c.get()?,
         offline_sync_error: c.get()?,
         history: c.json()?,
+        aliases: c.json()?,
+        signature_after_quote: c.get()?,
     })
 }
 
@@ -1634,7 +1650,7 @@ fn draft_row(draft: &Draft) -> AppResult<Vec<Value>> {
     let Draft {
         id, account_id, to, cc, bcc, request_id, remote_id, remote_revision, cloud_content_hash,
         cloud_sync_key, cloud_sync_pending, subject, body, reply_to, send_at, attachments,
-        updated, format, signature_id, quote,
+        updated, format, signature_id, quote, from_alias, signature_after_quote,
     } = draft;
     Ok(vec![
         big(*id),
@@ -1657,6 +1673,8 @@ fn draft_row(draft: &Draft) -> AppResult<Vec<Value>> {
         name(format)?,
         opt_big(*signature_id),
         text(quote),
+        opt_text(from_alias),
+        int(*signature_after_quote),
     ])
 }
 fn draft_from(c: &mut Cur) -> rusqlite::Result<Draft> {
@@ -1681,6 +1699,8 @@ fn draft_from(c: &mut Cur) -> rusqlite::Result<Draft> {
         format: c.name()?,
         signature_id: c.opt_big()?,
         quote: c.get()?,
+        from_alias: c.get()?,
+        signature_after_quote: c.get()?,
     })
 }
 

@@ -95,6 +95,8 @@ pub enum Job {
     },
     /// `MailService::sync_account` for this worker's account.
     Sync,
+    /// Fetch verified Gmail aliases on this account's worker and return the number added.
+    ImportAliases { reply: mpsc::Sender<AppResult<usize>> },
     /// One batch of the history backfill (W3.1); the worker queues the next
     /// one itself while its queue is otherwise empty.
     Backfill,
@@ -121,6 +123,7 @@ fn job_label(job: &Job) -> &'static str {
     match job {
         Job::Act { .. } => "action",
         Job::Sync => "sync",
+        Job::ImportAliases { .. } => "import_aliases",
         Job::Backfill => "history",
         Job::ReadBody { .. } => "read",
         Job::Prefetch { .. } => "prefetch",
@@ -142,7 +145,7 @@ fn job_pending_ids(job: &Job) -> &[u64] {
         | Job::SendDraft { pending_ids, .. }
         | Job::DiscardDraft { pending_ids, .. }
         | Job::ScheduleDraft { pending_ids, .. } => pending_ids,
-        Job::Sync | Job::Backfill | Job::ReadBody { .. } | Job::Prefetch { .. } | Job::Index { .. } => &[],
+        Job::Sync | Job::ImportAliases { .. } | Job::Backfill | Job::ReadBody { .. } | Job::Prefetch { .. } | Job::Index { .. } => &[],
     }
 }
 
@@ -576,6 +579,12 @@ fn run_job(
         // twice per sync. Collected provider errors still surface as the job's
         // failure, which the loop announces once.
         Job::Backfill => return super::history::run_batch(context, account_id),
+        Job::ImportAliases { reply } => {
+            let result = super::workspace::WorkspaceService::new(context.clone()).import_sender_aliases(account_id);
+            // The command reports errors to the caller, without a second failure notice.
+            let _ = reply.send(result);
+            Ok(())
+        }
         Job::Sync => mail.sync_account(account_id).and_then(|report| {
             if report.errors.is_empty() {
                 Ok(())

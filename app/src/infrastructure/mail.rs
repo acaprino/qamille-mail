@@ -972,6 +972,7 @@ mod search_transport_tests {
 }
 
 pub struct Outgoing {
+    pub from_alias: Option<String>,
     pub message_id: Option<String>,
     pub to: Vec<String>,
     pub cc: Vec<String>,
@@ -990,7 +991,9 @@ pub fn split_addrs(s: &str) -> Vec<String> {
 
 pub fn build_message(a: &Account, from_name: &str, out: &Outgoing) -> Result<Message, String> {
     // Built from its two parts: a name like "Rossi, Mario" is not valid inside a typed-out address.
-    let address = a.email.parse().map_err(|e| format!("From: {e}"))?;
+    let address = a.sender_address(out.from_alias.as_deref())
+        .ok_or("Choose a sender configured for this account")?
+        .parse().map_err(|e| format!("From: {e}"))?;
     let from = Mailbox::new(Some(from_name.trim().to_string()).filter(|n| !n.is_empty()), address);
     let mut b = Message::builder().from(from).subject(out.subject.clone());
     if let Some(id)=&out.message_id { b=b.message_id(Some(id.clone())); }
@@ -1500,7 +1503,7 @@ mod tests {
         let report = dir.join("report.txt");
         std::fs::write(&report, b"plain").unwrap();
         let acc = gmail_account(1, "", "me@gmail.com", "x", [0, 0, 0]);
-        let out = Outgoing { message_id: None, to: vec!["a@example.com".into()], cc: vec![], bcc: vec![], subject: "S".into(), body: "ciao".into(), html: None, in_reply_to: None, attachments: [&clean, &binary, &report].iter().map(|p| p.to_string_lossy().into_owned()).collect() };
+        let out = Outgoing { from_alias: None, message_id: None, to: vec!["a@example.com".into()], cc: vec![], bcc: vec![], subject: "S".into(), body: "ciao".into(), html: None, in_reply_to: None, attachments: [&clean, &binary, &report].iter().map(|p| p.to_string_lossy().into_owned()).collect() };
         let raw = build_message(&acc, "Me", &out).unwrap().formatted();
         std::fs::remove_dir_all(&dir).unwrap();
         let parsed = mail_parser::MessageParser::default().parse(&raw).unwrap();
@@ -1519,7 +1522,7 @@ mod tests {
     #[test]
     fn a_sender_name_with_punctuation_still_sends() {
         let acc = gmail_account(1, "", "me@gmail.com", "x", [0, 0, 0]);
-        let out = Outgoing { message_id:None,to: vec!["a@example.com".into()], cc: vec![], bcc: vec![], subject: "S".into(), body: "ciao".into(), html: None, in_reply_to: None, attachments: vec![] };
+        let out = Outgoing { from_alias: None, message_id:None,to: vec!["a@example.com".into()], cc: vec![], bcc: vec![], subject: "S".into(), body: "ciao".into(), html: None, in_reply_to: None, attachments: vec![] };
         for name in ["Rossi, Mario", "Rossi; Mario", "Mario (Rossi)", "Mario <Rossi>", "Mario \"Il Capo\" Rossi", "Jörg Müller", ""] {
             let raw = String::from_utf8(build_message(&acc, name, &out).unwrap_or_else(|e| panic!("{name:?}: {e}")).formatted()).unwrap();
             let from = raw.lines().find(|l| l.starts_with("From:")).unwrap();
@@ -1531,12 +1534,21 @@ mod tests {
         let from = parsed.from().and_then(|f| f.first()).unwrap();
         assert_eq!(from.name(), Some("Rossi, Mario"));
         assert_eq!(from.address(), Some("me@gmail.com"));
+        let alias = "help@example.com";
+        let alias_out = Outgoing { from_alias: Some(alias.into()), ..out };
+        assert!(build_message(&acc, "Support", &alias_out).is_err());
+        let mut acc = acc;
+        acc.aliases.push(crate::model::SenderAlias { email: alias.into(), ..Default::default() });
+        let raw = build_message(&acc, "Support", &alias_out).unwrap().formatted();
+        let parsed = mail_parser::MessageParser::default().parse(&raw).unwrap();
+        assert_eq!(parsed.from().unwrap().first().unwrap().address(), Some(alias));
+        assert_eq!(acc.username, "me@gmail.com");
     }
 
     #[test]
     fn formatted_mail_carries_both_versions() {
         let acc = gmail_account(1, "", "me@gmail.com", "x", [0, 0, 0]);
-        let mut out = Outgoing { message_id:None,to: vec!["a@example.com".into()], cc: vec![], bcc: vec![], subject: "S".into(), body: "ciao".into(), html: Some("<b>ciao</b>".into()), in_reply_to: None, attachments: vec![] };
+        let mut out = Outgoing { from_alias: None, message_id:None,to: vec!["a@example.com".into()], cc: vec![], bcc: vec![], subject: "S".into(), body: "ciao".into(), html: Some("<b>ciao</b>".into()), in_reply_to: None, attachments: vec![] };
         let raw = String::from_utf8(build_message(&acc, "Me", &out).unwrap().formatted()).unwrap();
         assert!(raw.contains("multipart/alternative") && raw.contains("text/plain") && raw.contains("text/html"), "{raw}");
         out.html = None;

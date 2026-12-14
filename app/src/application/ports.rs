@@ -404,6 +404,7 @@ pub struct SyncRequest<'a> {
 }
 
 pub struct OutgoingMessage {
+    pub from_alias: Option<String>,
     pub message_id: Option<String>,
     pub to: Vec<String>,
     pub cc: Vec<String>,
@@ -421,6 +422,9 @@ pub trait MailWatch: Send {
 }
 
 pub trait MailGateway: Send + Sync {
+    fn list_sender_aliases(&self, _account: &Account) -> AppResult<Vec<crate::model::SenderAlias>> {
+        Err(AppError::new("unsupported_capability", "Sender import is unavailable for this account"))
+    }
     fn send_remote_draft(&self,_account:&Account,_sender_name:&str,_message:OutgoingMessage,_id:&str,_revision:&str)->AppResult<()> {
         Err(super::AppError::new("unsupported_capability","Sending synchronized cloud drafts is unavailable for this provider"))
     }

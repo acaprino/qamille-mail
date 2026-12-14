@@ -1,4 +1,4 @@
--- Qamille mail store, schema version 3 (ADR-0007 decision 1).
+-- Qamille mail store, schema version 7 (ADR-0007 decision 1).
 -- Applied by `SqliteStoreRepository::open` inside one IMMEDIATE transaction; every
 -- statement is idempotent so two processes opening the same file cannot collide.
 -- Version 2 guarantees `undo_actions.retry_at_ms` / `attempts` (ADR-0007 decision 8):
@@ -52,7 +52,9 @@ CREATE TABLE IF NOT EXISTS accounts (
     storage_policy        TEXT NOT NULL,
     offline_sync_complete INTEGER NOT NULL,
     offline_sync_error    TEXT,
-    history               TEXT NOT NULL DEFAULT '{}'
+    history               TEXT NOT NULL DEFAULT '{}',
+    aliases               TEXT NOT NULL DEFAULT '[]',
+    signature_after_quote INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS emails (
@@ -156,7 +158,9 @@ CREATE TABLE IF NOT EXISTS drafts (
     updated            INTEGER NOT NULL,
     format             TEXT NOT NULL,
     signature_id       INTEGER,
-    quote              TEXT NOT NULL
+    quote              TEXT NOT NULL,
+    from_alias         TEXT,
+    signature_after_quote INTEGER NOT NULL DEFAULT 0
 );
 
 -- Durable deliveries; the embedded draft is a JSON document (a snapshot, not a live row).

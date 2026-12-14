@@ -2,7 +2,7 @@
 // Its navigation groups hold Qamille's folders, labels and workspace shortcuts.
 import type { CSSProperties } from 'react';
 import { useAppShell } from '../ui/AppShell';
-import Avatar from '../ui/Avatar';
+import Avatar, { AvatarGroup } from '../ui/Avatar';
 import Button from '../ui/Button';
 import Count from '../ui/Count';
 import Icon from '../ui/Icon';
@@ -50,7 +50,7 @@ const primary: [Folder, string][] = [
 const iconSize = 16;
 const iconStroke = 1.8;
 
-/** A coloured dot: the colour of a label or of an account. */
+/** A coloured dot for a label. */
 const dot = (color: string) => <span className="label-dot" style={{ '--dot': color } as CSSProperties} />;
 
 export default function Sidebar({
@@ -81,6 +81,10 @@ export default function Sidebar({
     { value: 'history', label: tr('Cronologia delle attività', 'Activity history'), icon: 'history', onSelect: openHistory },
   ];
   const icon = (name: string) => <Icon name={name} size={iconSize} stroke={iconStroke} />;
+  const allAccounts = tr('Tutti gli account', 'All accounts');
+  const avatars = workspace.accounts.map((account) => ({
+    name: account.name || account.email, color: accountHex(account.color),
+  }));
   // The account chooser is the head of the sidebar: the brand and the places are in the title bar.
   const header = (
     <Select
@@ -88,8 +92,13 @@ export default function Sidebar({
       value={accountId === null ? 'all' : String(accountId)}
       onChange={(value) => selectAccount(value === 'all' ? null : Number(value))}
       items={[
-        { value: 'all', label: tr('Tutti gli account', 'All accounts') },
-        ...workspace.accounts.map((account) => ({ value: String(account.id), label: account.name, mark: dot(accountHex(account.color)) })),
+        { value: 'all', label: allAccounts, mark: avatars.length > 1
+          ? <AvatarGroup items={avatars} max={2} size="xs" surface="quiet" label={allAccounts} /> : undefined },
+        ...workspace.accounts.map((account, i) => ({
+          value: String(account.id), label: account.name || account.email,
+          description: account.name && account.name !== account.email ? account.email : undefined,
+          mark: <Avatar {...avatars[i]} size="xs" decorative />,
+        })),
       ]}
     />
   );

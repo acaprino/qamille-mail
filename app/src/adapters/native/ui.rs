@@ -665,10 +665,11 @@ impl App {
             return;
         }
         let reply_id = d.reply_to.and_then(|r| self.store.email(r)).map(|e| e.message_id.clone());
-        let name = self.store.settings.user_name.clone();
+        let name = acc.sender_name(d.from_alias.as_deref(), &self.store.settings.user_name).to_owned();
         let rendered = richtext::render_draft(&self.store, &d);
         self.spawn(move || {
             let out = mail::Outgoing {
+                from_alias: d.from_alias.clone(),
                 to: mail::split_addrs(&d.to),
                 cc: mail::split_addrs(&d.cc),
                 bcc: mail::split_addrs(&d.bcc),
@@ -904,14 +905,15 @@ impl App {
         let sent_text = richtext::render_draft(&self.store, &d).plain;
         // A reply stays in its conversation, so later replies can find the signature used.
         let thread = d.reply_to.and_then(|r| self.store.email(r)).map(|e| e.thread_id.clone());
-        if let Some(a) = self.store.accounts.iter_mut().find(|a| a.id == d.account_id) {
+        if let Some(a) = self.store.accounts.iter_mut().find(|a| a.id == d.account_id && d.from_alias.is_none()) {
             a.last_signature = d.signature_id;
         }
         let id = self.store.new_id();
         let (name, addr) = self
             .store
             .account(d.account_id)
-            .map(|a| (self.store.settings.user_name.clone(), a.email.clone()))
+            .map(|a| (a.sender_name(d.from_alias.as_deref(), &self.store.settings.user_name).to_owned(),
+                d.from_alias.clone().unwrap_or_else(|| a.email.clone())))
             .unwrap_or_default();
         self.store.emails.push(Email {
             id,

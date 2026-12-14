@@ -14,6 +14,18 @@ export type Folder =
   | 'Activity'
   | 'Settings'
   | `label:${string}`;
+export type SignatureBinding = 'MostRecent' | 'None' | { Id: number };
+export interface SenderAlias {
+  email: string;
+  name: string;
+  signature_id: number | null;
+  signature_after_quote: boolean;
+}
+export interface SenderSettings {
+  signature: SignatureBinding;
+  signature_after_quote: boolean;
+  aliases: SenderAlias[];
+}
 export interface Account {
   id: number;
   name: string;
@@ -22,7 +34,11 @@ export interface Account {
   kind: 'Sample' | 'Gmail';
   provider_id?: string;
   last_sync: number | null;
-  signature: unknown;
+  oauth_client_id?: string;
+  signature: SignatureBinding;
+  last_signature?: number | null;
+  signature_after_quote?: boolean;
+  aliases?: SenderAlias[];
   storage_policy: AccountStoragePolicy;
 }
 export type StorageLimit =
@@ -162,6 +178,10 @@ export interface Email extends Omit<
 export interface Draft {
   id: number;
   account_id: number;
+  from_alias?: string | null;
+  signature_after_quote?: boolean;
+  remote_id?: string | null;
+  cloud_sync_pending?: boolean;
   to: string;
   cc: string;
   bcc?: string;

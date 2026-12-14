@@ -9,7 +9,7 @@ use qamille::{
         model::{
             Access, Account, AccountKind, AiProvider, Attachment, BodyFormat, Category, Draft,
             Email, Event, Meeting, RemoteLocation, Rsvp, Settings, Signature, SignatureBinding,
-            Store, sample_store,
+            SenderAlias, Store, sample_store,
         },
         outbox::{Delivery, DeliveryStatus},
         storage::{AccountStoragePolicy, StorageLimit},
@@ -109,6 +109,8 @@ fn full_store(data: &Path) -> Store {
         updated: 1_800_000_002,
         format: BodyFormat::Html,
         signature_id: Some(7_001),
+        from_alias: Some("help@example.com".into()),
+        signature_after_quote: true,
         quote: format!("{tag} quote"),
     };
     let sparse_draft = Draft { id: 202, account_id: 2, ..Default::default() };
@@ -248,6 +250,11 @@ fn full_store(data: &Path) -> Store {
                 oauth_client_id: "oauth-client".into(),
                 signature: SignatureBinding::Id(7_001),
                 last_signature: Some(7_002),
+                signature_after_quote: true,
+                aliases: vec![SenderAlias {
+                    email: "help@example.com".into(), name: "Help".into(),
+                    signature_id: Some(7_001), signature_after_quote: true,
+                }],
                 archive_folder: "Archive".into(),
                 trash_folder: "Bin".into(),
                 last_sync: Some(1_800_000_020),
@@ -292,6 +299,8 @@ fn full_store(data: &Path) -> Store {
                 oauth_client_id: String::new(),
                 signature: SignatureBinding::None,
                 last_signature: None,
+                signature_after_quote: false,
+                aliases: vec![],
                 archive_folder: String::new(),
                 trash_folder: String::new(),
                 last_sync: None,
@@ -904,7 +913,7 @@ fn opening_applies_wal_pragmas_and_records_the_schema_version() {
     let version: String = raw
         .query_row("SELECT value FROM meta WHERE name = 'schema_version'", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, "6");
+    assert_eq!(version, "7");
     let tables: BTreeSet<String> = raw
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
         .unwrap()
@@ -1959,7 +1968,7 @@ fn a_v1_database_gains_the_undo_retry_columns() {
         .unwrap()
         .query_row("SELECT value FROM meta WHERE name = 'schema_version'", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, "6", "the migration records the new version");
+    assert_eq!(version, "7", "the migration records the new version");
 
     // Reopening a migrated database is a no-op and the data survives.
     drop(repo);
@@ -2002,7 +2011,7 @@ fn a_v1_database_that_already_has_the_columns_only_records_the_new_version() {
         .unwrap()
         .query_row("SELECT value FROM meta WHERE name = 'schema_version'", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, "6");
+    assert_eq!(version, "7");
 }
 
 #[test]
@@ -2061,7 +2070,7 @@ fn a_v3_database_gains_in_reply_to_for_received_mail_only() {
         .unwrap()
         .query_row("SELECT value FROM meta WHERE name = 'schema_version'", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, "6");
+    assert_eq!(version, "7");
 }
 
 #[test]
@@ -2160,6 +2169,29 @@ fn a_v4_database_gains_the_history_cursor_of_its_accounts() {
     assert!(store.accounts.iter().all(|a| a.history == Default::default()), "not started");
     repo.transaction(&mut |store| { store.accounts[0].history.fetched = 12; Ok(()) }).unwrap();
     assert_eq!(repo.read().unwrap().accounts[0].history.fetched, 12);
+}
+
+#[test]
+fn v6_keeps_existing_drafts_on_the_primary_address_with_the_signature_before_the_quote() {
+    let scratch = Scratch::new();
+    let repo = SqliteStoreRepository::open(scratch.db()).unwrap();
+    let sample = sample_store();
+    save(&repo, &sample);
+    drop(repo);
+    let raw = Connection::open(scratch.db()).unwrap();
+    raw.execute_batch(
+        "ALTER TABLE accounts DROP COLUMN aliases;
+         ALTER TABLE accounts DROP COLUMN signature_after_quote;
+         ALTER TABLE drafts DROP COLUMN from_alias;
+         ALTER TABLE drafts DROP COLUMN signature_after_quote;
+         UPDATE meta SET value = '6' WHERE name = 'schema_version';",
+    ).unwrap();
+    drop(raw);
+    let repo = SqliteStoreRepository::open(scratch.db()).unwrap();
+    let store = repo.read().unwrap();
+    assert_eq!(store.drafts, sample.drafts);
+    assert!(!store.drafts.is_empty());
+    assert!(store.accounts.iter().all(|a| a.aliases.is_empty() && !a.signature_after_quote));
 }
 
 fn stored_generation(scratch: &Scratch) -> i64 {

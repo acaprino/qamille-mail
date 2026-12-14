@@ -1,13 +1,13 @@
+import Avatar, { AvatarGroup } from '../ui/Avatar';
 import CopyButton from '../ui/CopyButton';
 import { Cell, Cluster, ScrollArea, Text } from '../ui/Layout';
 import { tr } from '../lib/i18n';
 import { displayName, mailboxAddress, type PersonIndex } from '../lib/people';
 
-export function Address({ address, name, label }: { address: string; name?: string; label?: string }) {
+export function Address({ address, name }: { address: string; name?: string }) {
   if (!address) return null;
   return (
     <Cluster gap="xs" wrap={false}>
-      {label && <Text variant="strong">{label}</Text>}
       <Cell>
         <Text variant="note" pre title={name}>{address}</Text>
       </Cell>
@@ -21,12 +21,17 @@ function RecipientLine({ label, addresses, index }: {
   addresses: string[];
   index: PersonIndex;
 }) {
-  const people = addresses.map((raw) => ({ raw, address: mailboxAddress(raw) })).filter(({ address }) => address);
+  const people = addresses.map((raw) => ({ name: displayName(index, raw), address: mailboxAddress(raw) })).filter(({ address }) => address);
   if (!people.length) return null;
   return (
     <Cluster role="group" aria-label={label} gap="sm">
-      {people.map(({ raw, address }, i) => (
-        <Address key={`${i}:${address}`} label={i === 0 ? label : undefined} address={address} name={displayName(index, raw)} />
+      <Cluster gap="xs" wrap={false}>
+        <Text variant="strong">{label}</Text>
+        {people.length === 1 ? <Avatar name={people[0].name} size="xs" decorative />
+          : <AvatarGroup items={people} size="xs" max={3} label={tr(`${people.length} destinatari in ${label}`, `${people.length} recipients in ${label}`)} />}
+      </Cluster>
+      {people.map(({ name, address }, i) => (
+        <Address key={`${i}:${address}`} address={address} name={name} />
       ))}
     </Cluster>
   );

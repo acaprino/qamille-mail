@@ -8,7 +8,7 @@ import Toaster, { notify as showNotice, type NoticeAction } from './ui/Toaster';
 import { listen } from '@tauri-apps/api/event';
 import Sidebar from './components/Sidebar';
 import { AppShell, DrawerButton, TitleBar, ToolbarBrand, ToolbarTab, ToolbarTabs, useMedia } from './ui/AppShell';
-import { Toolbar, ToolbarButton, ToolbarSpacer } from './ui/Toolbar';
+import { KeyHints, StatusBar, StatusCell, Toolbar, ToolbarButton, ToolbarSpacer } from './ui/Toolbar';
 import { ItemList, ItemRow } from './ui/ItemList';
 import ContentSplit from './ui/ContentSplit';
 import { Cluster, Column, Heading, Page, Text } from './ui/Layout';
@@ -1294,34 +1294,37 @@ function MainWindow() {
       await refresh();
     }
   }
+  // The rows as the list holds them now, and the messages they stand for: a conversation row
+  // acts on every message of it the view holds, as its pin button does.
+  const listedRows = (rowIds: number[]) =>
+    rowIds
+      .map((rowId) => s.page.items.find((item) => item.id === rowId))
+      .filter((row): row is EmailSummary => !!row);
+  const messagesOf = (rows: EmailSummary[]) => rows.flatMap((row) => (s.threads ? row.message_ids : [row.id]));
   // The native menu of list rows (lib/row-menu.ts, docs/aspetto-nativo.md rule 33). `rowIds` are the
   // rows it is for: the one right-clicked, or every ticked one. It acts without opening the row,
   // through the paths the row and the reader use and with their locks; the focus is back on the row.
   async function openRowMenu(id: number, at: { x: number; y: number }, rowIds: number[]) {
-    // The rows as the list holds them now, and the messages they stand for: a conversation row
-    // acts on every message of it the view holds, as its pin button does.
-    const listedRows = () =>
-      rowIds
-        .map((rowId) => s.page.items.find((item) => item.id === rowId))
-        .filter((row): row is EmailSummary => !!row);
-    const messagesOf = (rows: EmailSummary[]) => rows.flatMap((row) => (s.threads ? row.message_ids : [row.id]));
-    const rows = listedRows();
+    const rows = listedRows(rowIds);
     if (!rows.length) return;
     const locked = messagesOf(rows).some((messageId) => s.busyIds.has(messageId) || shownOnly(messageId));
     const choice = await showRowMenu(rowMenuEntries(rows, s.view, locked, tr), at);
     mailRowButton(id)?.focus();
-    if (!choice) return;
+    if (choice) await rowsChoice(id, rowIds, choice, true);
+  }
+  // What the row menu, or the bar of the ticked rows, chose for `rowIds`; `id` is the row it was asked
+  // from. `moveFocus`: rows sent away leave the focus on the next row, as triage does (the bar keeps it).
+  async function rowsChoice(id: number, rowIds: number[], choice: string, moveFocus: boolean) {
     if (choice === 'reply' || choice === 'reply-all' || choice === 'forward') {
       await compose(id, choice === 'forward', choice === 'reply-all');
       return;
     }
     const command = rowMenuAction(choice);
     // The list may have changed while the menu was open: a row that left is not acted on.
-    const messages = messagesOf(listedRows());
+    const messages = messagesOf(listedRows(rowIds));
     if (!command || !messages.length) return;
-    // Rows sent away leave the focus on the next row, as triage does; `action` moves it itself when
-    // the message on show is among them.
-    if (leavesList.includes(command.action) && !(s.selected && messages.includes(s.selected.id))) {
+    // `action` moves the focus itself when the message on show is among them.
+    if (moveFocus && leavesList.includes(command.action) && !(s.selected && messages.includes(s.selected.id))) {
       const listed = s.visibleOrder.filter((entry) => s.page.items.some((item) => item.id === entry));
       const from = listed.indexOf(id);
       const next = [...listed.slice(from + 1), ...listed.slice(0, Math.max(from, 0)).reverse()].find(
@@ -2033,7 +2036,6 @@ function MainWindow() {
                   <ToolbarButton
                     label={tr('Sincronizza posta', 'Sync mail')}
                     icon={<Icon name="refresh" size={18} />}
-                    className={cn(!syncingNow && errors.length > 0 && 'sync-failed')}
                     title={
                       errors.length
                         ? `${tr('Premi per riprovare la sincronizzazione', 'Click to retry sync')}\n${backendText(syncErrorText)}`
@@ -2046,8 +2048,43 @@ function MainWindow() {
                     icon={<Icon name={darkNow === 'dark' ? 'sun' : 'moon'} size={18} />}
                     onClick={theme}
                   />
+                  <ToolbarButton
+                    data-compose-main=""
+                    label={tr('Nuovo messaggio', 'New message')}
+                    icon={<Icon name="edit" size={18} />}
+                    variant="default"
+                    keepWord
+                    shortcut={singleKeyShortcuts ? 'N' : undefined}
+                    aria-keyshortcuts={singleKeyShortcuts ? 'N' : undefined}
+                    onClick={() => void compose()}
+                  >
+                    {tr('Nuovo messaggio', 'New message')}
+                  </ToolbarButton>
                 </Toolbar>
               </TitleBar>
+            }
+            footer={
+              <StatusBar>
+                {errors.length > 0 && !syncingNow && (
+                  <StatusCell tone="danger" title={backendText(syncErrorText)}>
+                    {tr('Sincronizzazione non riuscita', 'Sync failed')}
+                    <Button variant="text" onClick={() => void sync()}>{tr('Riprova', 'Retry')}</Button>
+                  </StatusCell>
+                )}
+                <StatusCell end>
+                  <KeyHints
+                    aria-label={tr('Tasti', 'Keys')}
+                    ids={[
+                      ...(singleKeyShortcuts ? [{ keys: 'N', label: tr('Nuovo', 'New') }] : []),
+                      ...(singleKeyShortcuts && mailView && s.selected
+                        ? [{ keys: 'R', label: tr('Rispondi', 'Reply') }, { keys: 'E', label: tr('Archivia', 'Archive') }]
+                        : []),
+                      ...(mailView ? [{ keys: 'Ctrl K', label: tr('Cerca', 'Search') }] : []),
+                      { keys: 'Ctrl Shift K', label: tr('Comandi', 'Commands') },
+                    ]}
+                  />
+                </StatusCell>
+              </StatusBar>
             }
             tabs={viewsInTitleBar || viewsAtFoot ? undefined : viewBar}
             bottomBar={viewsAtFoot ? <nav aria-label={viewLabel} className="flex flex-1">{viewBar}</nav> : undefined}
@@ -2060,8 +2097,6 @@ function MainWindow() {
                 onOpenChange={setSidebarOpen}
                 navigate={navigate}
                 selectAccount={selectAccount}
-                compose={() => void compose()}
-                singleKeyShortcuts={singleKeyShortcuts}
                 collapsed={s.sidebarCollapsed}
                 onCollapsedChange={setSidebarCollapsed}
                 activities={s.backendActivities}
@@ -2159,6 +2194,7 @@ function MainWindow() {
                     }
                     loadMore={() => void loadMail(true)}
                     rowMenu={(id, at, rows) => void openRowMenu(id, at, rows)}
+                    rowsAction={(rows, choice) => void rowsChoice(rows[0], rows, choice, false)}
                   />}
                 >
                   <Reader

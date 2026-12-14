@@ -52,7 +52,6 @@
   position: fixed;
   inset: 0 0 auto;
 }
-.sync-failed { color: var(--color-destructive); }
 .preview-badge {
   font-size: var(--text-2xs);
   color: var(--color-ink-mute);

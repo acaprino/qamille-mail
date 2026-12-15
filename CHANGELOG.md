@@ -3,6 +3,22 @@
 One section per release, newest first: `## <version>` and what changed for whoever uses the app. The section of the
 version the files hold is the release's notes on GitHub; the pull request into main is refused without it.
 
+## 0.0.4
+
+- Sending, scheduling and discarding a draft now check the version you reviewed. If a batch action
+  stops partway through, you can retry the remaining messages. Gmail drafts keep their attachments
+  when a download fails, and you can send to recipients in Cc or Bcc alone.
+- Excluded mailboxes stay excluded when the sync cache is rebuilt. Settings explain which copies
+  remain on the server when you pause sync. Review local drafts before removing a mailbox.
+- Changing AI services clears the previous key and separates conversations. Failed requests stay
+  out of the conversation, and private writing instructions stay out of draft replies.
+- Contacts preserve independent changes made on Google while you edit. Calendar and audio cleanup
+  check the version you confirmed. If opening a meeting link fails, recording does not start.
+- Search reports incomplete results more accurately. Server administrators can reinstall damaged
+  models, and failed transcriptions no longer consume audio seconds.
+- The sidebar and open drafts are more compact. The previous standalone egui client and its indexing
+  commands have been removed. The Windows desktop app and MCP continue to use your existing mail history.
+
 ## 0.0.3
 
 - Create signatures in the visual editor or edit the HTML directly. You can also view both side by side.

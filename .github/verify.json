@@ -4,6 +4,9 @@
       "runner": "ubuntu-latest",
       "cargo-workspace": "app",
       "env": { "CARGO_TARGET_DIR": "app/target", "QAMILLE_SHOTS_DIR": "screens" },
+      "sources": [
+        "git clone --depth 1 --branch develop https://github.com/acaprino/sigrid ../sigrid"
+      ],
       "prepare": [
         "sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libasound2-dev libwayland-dev",
         "cargo fetch --manifest-path server/Cargo.toml",
@@ -11,7 +14,8 @@
         "cargo fetch --manifest-path app/Cargo.toml",
         "cd desktop && npm ci",
         "cd desktop && npm run artcraft:sync",
-        "cd desktop && npm run sigrid:sync"
+        "cd ../sigrid && npm ci",
+        "cd desktop && SIGRID_DIR=../../sigrid npm run sigrid:sync"
       ],
       "checks": [
         "cargo test --manifest-path server/Cargo.toml --jobs 2 --locked --no-fail-fast",

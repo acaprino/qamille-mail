@@ -240,7 +240,7 @@ impl DraftService {
     pub fn send(&self, id: u64) -> AppResult<()> {
         let operation = super::mcp_outbox::enqueue(self.context.clone(), id, None, None, None, false, None)?;
         if operation.status == crate::domain::outbox::DeliveryStatus::Failed {
-            super::mcp_outbox::retry_failed(&self.context, operation.id)?;
+            super::mcp_outbox::retry_failed(&self.context, operation.id, false)?;
         }
         let delivery = super::mcp_outbox::execute(self.context.clone(), operation.id)?;
         let delivery = super::mcp_outbox::wait_for_delivery(&self.context, delivery)?;

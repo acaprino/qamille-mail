@@ -71,8 +71,8 @@ $env:QAMILLE_DATA = Join-Path $PWD 'checks/meetings/workspace-test'
 New-Item -ItemType Directory -Force -Path $env:QAMILLE_TEST_ROOT,$env:QAMILLE_DATA | Out-Null
 $env:TEMP = $env:QAMILLE_TEST_ROOT
 $env:TMP = $env:QAMILLE_TEST_ROOT
-cargo test --manifest-path app/Cargo.toml --no-default-features --lib meeting_ -- --test-threads=1
-cargo test --manifest-path app/Cargo.toml --no-default-features --test meetings --test meeting_storage --test meeting_mcp --test layers
+cargo test --manifest-path app/Cargo.toml --lib meeting_ -- --test-threads=1
+cargo test --manifest-path app/Cargo.toml --test meetings --test meeting_storage --test meeting_mcp --test layers
 npm --prefix desktop run test:meetings
 npm --prefix desktop run test:meetings:native
 ```

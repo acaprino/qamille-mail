@@ -564,8 +564,9 @@ try {
           if (window.cursors.length === 3) throw new Error('Temporary error');
           const before = args.beforeSeq ?? 202;
           return Array.from({ length: Math.min(args.limit, before - 1) }, (_, index) => ({
-            seq: before - 1 - index, at_ms: Date.now(), kind: 'event', code: 'sync',
-            account_id: null, source: 'user', outcome: 'done',
+            seq: before - 1 - index, at_ms: Date.now(), kind: 'event', code: 'syncComplete',
+            account_id: null, source: 'system', outcome: 'done', count: 1, subject: null,
+            detail: null, ref_kind: null, ref_id: null, undo_id: null,
           }));
         } };
         const { mount } = await import('/tests/support/react-mount.js');

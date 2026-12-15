@@ -1,4 +1,4 @@
-//! Keep the snapshot-based legacy UI separate from transactional MCP writers.
+//! Exclude engine migrations while MCP processes use the workspace.
 use crate::application::{AppError, AppResult, ports::StoreRepository};
 use crate::model::Store;
 use std::{
@@ -6,46 +6,45 @@ use std::{
     path::Path,
     sync::Arc,
 };
-pub fn legacy(root: &Path) -> AppResult<File> {
+
+fn engine_lock(root: &Path) -> AppResult<File> {
     std::fs::create_dir_all(root)?;
     let file = OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .open(root.join("legacy-writer.lock"))?;
-    file.try_lock().map_err(|_|AppError::new("workspace_busy","Close MCP clients/background worker before opening the legacy interface, or use the current desktop app"))?;
+        .open(root.join("workspace-engine.lock"))?;
     Ok(file)
 }
-pub fn modern(base: Arc<dyn StoreRepository>, root: &Path) -> AppResult<Arc<dyn StoreRepository>> {
-    Ok(hold_modern(base, modern_lock(root)?))
+
+pub(super) fn migration_lock(root: &Path) -> AppResult<File> {
+    let file = engine_lock(root)?;
+    file.try_lock().map_err(|_| {
+        AppError::new("workspace_busy", "Close MCP clients and background workers before migrating the workspace")
+    })?;
+    Ok(file)
 }
 
-pub(crate) fn modern_lock(root: &Path) -> AppResult<File> {
-    std::fs::create_dir_all(root)?;
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(root.join("legacy-writer.lock"))?;
+pub(crate) fn reader_lock(root: &Path) -> AppResult<File> {
+    let file = engine_lock(root)?;
     file.try_lock_shared().map_err(|_| {
         AppError::new(
             "workspace_busy",
-            "Close the legacy interface before connecting MCP",
+            "Wait for workspace migration to finish before connecting MCP",
         )
     })?;
     Ok(file)
 }
 
-pub(crate) fn hold_modern(base: Arc<dyn StoreRepository>, guard: File) -> Arc<dyn StoreRepository> {
-    Arc::new(Modern { base, _guard: guard })
+pub(crate) fn hold_reader(base: Arc<dyn StoreRepository>, guard: File) -> Arc<dyn StoreRepository> {
+    Arc::new(WorkspaceReader { base, _guard: guard })
 }
-struct Modern {
+struct WorkspaceReader {
     base: Arc<dyn StoreRepository>,
     _guard: File,
 }
-impl StoreRepository for Modern {
+impl StoreRepository for WorkspaceReader {
     fn includes_local_contacts(&self) -> bool {
         self.base.includes_local_contacts()
     }

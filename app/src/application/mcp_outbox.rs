@@ -107,7 +107,7 @@ fn enqueue_inner(
     }
     let queued = context.update_with_events(|store| {
         super::drafts::check_confirmation(store, id)?;
-        if requires_mcp_send && pending_draft_action(store, id) {
+        if (requires_mcp_send || consume_due) && pending_draft_action(store, id) {
             return Err(AppError::new("action_pending", "A desktop action is pending for this draft"));
         }
         let mut draft = store
@@ -383,17 +383,17 @@ pub(super) fn wait_for_delivery(context: &ServiceContext, mut operation: Deliver
     Ok(operation)
 }
 
-fn pending_draft_action(store: &crate::model::Store, id: u64) -> bool {
+pub(super) fn pending_draft_action(store: &crate::model::Store, id: u64) -> bool {
     store.undo_actions.iter().any(|a| a.status != crate::domain::undo::UndoStatus::Failed
         && a.operation.draft_id() == Some(id))
 }
 
-fn active_delivery(store: &crate::model::Store, id: u64) -> bool {
+pub(super) fn active_delivery(store: &crate::model::Store, id: u64) -> bool {
     store.outbox.iter().any(|o| o.draft.id == id && matches!(o.status,
         Status::Queued | Status::Scheduled | Status::Sending | Status::Unknown | Status::SentNotSaved | Status::NeedsReview))
 }
 
-pub(crate) fn retry_failed(context: &ServiceContext, id: u64) -> AppResult<Delivery> {
+pub(crate) fn retry_failed(context: &ServiceContext, id: u64, from_mcp: bool) -> AppResult<Delivery> {
     context.update(|store| {
         let operation = store.outbox.iter().find(|operation| operation.id == id)
             .ok_or_else(|| AppError::missing("Operation"))?;
@@ -409,6 +409,9 @@ pub(crate) fn retry_failed(context: &ServiceContext, id: u64) -> AppResult<Deliv
             return Err(AppError::new("delivery_pending", "This draft already has an active or uncertain delivery."));
         }
         super::drafts::check_confirmation(store, snapshot.id)?;
+        if from_mcp && pending_draft_action(store, snapshot.id) {
+            return Err(AppError::new("action_pending", "A desktop action is pending for this draft"));
+        }
         let operation = store.outbox.iter_mut().find(|o| o.id == id)
             .ok_or_else(|| AppError::missing("Operation"))?;
         operation.status = Status::Queued;
@@ -772,7 +775,7 @@ pub fn call(context: Arc<ServiceContext>, name: &str, args: &Value) -> AppResult
                 .find(|o| o.id == id)
                 .ok_or_else(|| AppError::missing("Operation"))?;
             visible(&context, &existing)?;
-            let o = retry_failed(&context, id)?;
+            let o = retry_failed(&context, id, true)?;
             // The retry is due immediately: the deadline moved (INV-005).
             super::scheduler::note_schedule_change();
             public(&o, context.attachments.as_ref())

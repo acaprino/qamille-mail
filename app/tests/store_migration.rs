@@ -355,3 +355,22 @@ fn real_store_json_migrates_losslessly() {
         "the original is untouched"
     );
 }
+
+#[test]
+fn the_engine_cannot_change_while_an_mcp_reader_owns_the_workspace() {
+    let scratch = Scratch::new("active-reader");
+    write_json(&scratch.json(), &ex006_store());
+    let reader = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(scratch.data().join("workspace-engine.lock"))
+        .unwrap();
+    reader.try_lock_shared().unwrap();
+    let result = store_migration::activate_sqlite(&scratch.data());
+    assert_eq!(result.err().unwrap().code, "workspace_busy");
+    assert!(!store_migration::sqlite_active(&scratch.data()).unwrap());
+    drop(reader);
+    assert!(store_migration::activate_sqlite(&scratch.data()).unwrap().activated);
+}

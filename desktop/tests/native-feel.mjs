@@ -468,7 +468,7 @@ check("17. the installer removes the start at sign-in, the old worker's startup 
   const written = launcher.match(/\.join\("(Microsoft\/Windows\/[^"]*\.vbs)"\)/);
   assert.ok(written, 'startup_launcher no longer joins a .vbs path: change this check and the hook together');
   const startupFile = written[1].replaceAll('/', '\\');
-  const dataDir = rustItem(read('../app/src/infrastructure/legacy_store.rs'), 'pub fn data_dir()');
+  const dataDir = rustItem(read('../app/src/infrastructure/workspace_store.rs'), 'pub fn data_dir()');
   assert.match(dataDir, /\.parent\(\)[\s\S]*\.join\("data"\)/, 'the data folder is still <executable folder>\\data');
 
   const before = nshMacro(hooks, 'NSIS_HOOK_PREUNINSTALL');

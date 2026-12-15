@@ -218,7 +218,7 @@ try {
   await state('contact-new', {}, async (page) => {
     await nav(page, 'Contacts');
     await page.getByRole('button', { name: 'New contact' }).click();
-    await page.locator('.contact-dialog').waitFor();
+    await page.getByRole('dialog', { name: 'New contact' }).waitFor();
   });
   await state('contact-duplicates', {}, async (page) => {
     await nav(page, 'Contacts');

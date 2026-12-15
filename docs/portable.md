@@ -1,9 +1,14 @@
 # Qamille portable
 
-Apri **Qamille.exe**. Al primo avvio l'archivio è vuoto: aggiungi il tuo account
-da **Impostazioni → Account**.
+Apri **Qamille.exe**. Se crei un nuovo archivio, aggiungi il tuo account da
+**Impostazioni → Account**.
 
-Tutti i dati dell'app sono nella cartella **data** accanto all'eseguibile:
+Per conservare lo storico della posta durante un aggiornamento, mantieni
+**l'intera cartella data**. Se usi `QAMILLE_DATA`, continua a indicare la
+stessa cartella. Copiare il solo `store.json` può lasciare fuori messaggi
+più recenti, allegati e credenziali.
+
+Per impostazione predefinita, i dati sono nella cartella **data** accanto all'eseguibile:
 posta, bozze, allegati copiati, registrazioni, indice di ricerca, preferenze,
 cache e credenziali. Non serve installare Qamille né copiare dati da AppData.
 

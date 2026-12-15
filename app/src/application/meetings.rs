@@ -884,11 +884,11 @@ impl MeetingService {
     /// verdict becomes Pending and `audio_removed` is never set. That is benign (there is no
     /// audio, `has_audio` is false), just not recorded. `revision` stays: removing audio is
     /// not a content edit.
-    fn drop_audio(&self, id: u64) -> AppResult<(u64, MeetingDetail)> {
+    fn drop_audio(&self, id: u64, preview_revision: Option<u64>) -> AppResult<(u64, MeetingDetail)> {
         const TRIES: u32 = 5;
         let mut tries = 1;
         let freed = loop {
-            match self.repository.discard_audio(id) {
+            match self.repository.discard_audio_checked(id, preview_revision) {
                 Ok(freed) => break freed,
                 Err(e) if e.code == "recording_busy" && tries < TRIES => {
                     tries += 1;
@@ -976,7 +976,7 @@ impl MeetingService {
                     // Another runtime changed the meeting between the read and the claim.
                     return Ok(0);
                 }
-                match self.drop_audio(id) {
+                match self.drop_audio(id, None) {
                     Ok((freed, _)) => Ok(freed),
                     // A recorder still owns the folder: leave the audio and the meeting as
                     // they are, the cleanup action finishes it.
@@ -998,7 +998,7 @@ impl MeetingService {
             Some(d) if wanted(&d) => {}
             _ => return Err(no_audio()),
         }
-        self.drop_audio(id).map(|(_, detail)| detail)
+        self.drop_audio(id, None).map(|(_, detail)| detail)
     }
     /// What `audio_cleanup` would free: meetings whose transcript made the audio useless.
     pub fn audio_cleanup_preview(&self) -> AppResult<AudioCleanup> {
@@ -1026,12 +1026,12 @@ impl MeetingService {
             if detail.revision != revision || audio_verdict(&detail) != AudioVerdict::Remove {
                 continue;
             }
-            match self.drop_audio(id) {
+            match self.drop_audio(id, Some(revision)) {
                 Ok((freed, _)) => {
                     total.meetings += 1;
                     total.bytes += freed;
                 }
-                Err(error) if error.code == "recording_busy" => continue,
+                Err(error) if matches!(error.code, "recording_busy" | "revision_conflict" | "not_found") => continue,
                 Err(error) => return Err(error),
             }
         }

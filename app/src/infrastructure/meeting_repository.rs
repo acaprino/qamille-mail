@@ -754,7 +754,7 @@ impl MeetingRepository for FileMeetingRepository {
         }
         Ok(())
     }
-    fn discard_audio(&self, id: u64) -> AppResult<u64> {
+    fn discard_audio_checked(&self, id: u64, preview_revision: Option<u64>) -> AppResult<u64> {
         // No claim_job: the lease is an exclusive OS lock and the caller already holds it.
         let _guard = self.lock(id)?;
         let detail = self
@@ -762,6 +762,11 @@ impl MeetingRepository for FileMeetingRepository {
             .ok_or_else(|| AppError::missing("Meeting"))?;
         if detail.deleted {
             return Err(AppError::missing("Meeting"));
+        }
+        if preview_revision.is_some_and(|revision| {
+            detail.revision != revision || audio_verdict(&detail) != AudioVerdict::Remove
+        }) {
+            return Err(AppError::new("revision_conflict", "La riunione è cambiata dopo l’anteprima."));
         }
         super::meeting_audio::discard_audio(&self.folder(id))
     }

@@ -27,6 +27,11 @@ await page.addInitScript(() => {
     { id: 'weekly-instance', recurringEventId: 'weekly-master', summary: 'Weekly review', revision: '2', start: { dateTime: `${day(0)}T12:00:00+01:00` }, end: { dateTime: `${day(0)}T12:30:00+01:00` } },
   ];
   window.fakeEvents = events;
+  const weekly = events.find((event) => event.id === 'weekly-instance');
+  window.fakeSeries = {
+    id: 'weekly-master', summary: weekly.summary, revision: 'series-v1',
+    start: weekly.start, end: weekly.end, recurrence: ['RRULE:FREQ=WEEKLY'],
+  };
   window.__TAURI_INTERNALS__ = {
     async invoke(command, args = {}) {
       if (command === 'workspace_snapshot')
@@ -53,10 +58,22 @@ await page.addInitScript(() => {
       }
       if (action === 'list_events') {
         if (args.args.calendar_id === window.failedCalendar) throw { message: 'Calendar offline' };
-        return { items: events };
+        // A recurring instance belongs only to the writable Google calendar.
+        return { items: events.filter((event) => !event.recurringEventId || args.args.calendar_id === 'ada@example.com') };
       }
       if (action === 'sync_calendar') return { status: 'complete' };
-      if (action === 'read_event' && args.args.id === 'weekly-master') return { id: 'weekly-master', revision: window.seriesRevision || 'series-v1' };
+      if (args.args.id === window.fakeSeries.id) {
+        if (args.args.account_id !== '1' || args.args.calendar_id !== 'ada@example.com')
+          throw new Error('Wrong calendar for the series');
+        const master = window.fakeSeries;
+        if (action === 'read_event') return structuredClone(master);
+        if ((action === 'update_event' || action === 'delete_event') && args.args.expected_revision !== master.revision)
+          throw { code: 'revision_conflict', message: `Event changed; read it again. Current revision: ${master.revision}` };
+        if (action === 'update_event') {
+          master.summary = args.args.title ?? master.summary;
+          return structuredClone(master);
+        }
+      }
       if (action === 'delete_event') {
         const at = events.findIndex((event) => event.id === args.args.id || event.recurringEventId === args.args.id);
         if (at >= 0) events.splice(at, 1);
@@ -261,17 +278,44 @@ try {
   await following.getByRole('button', { name: 'Cancel' }).click();
   await scope.click();
   await page.getByRole('option', { name: 'All events in the series', exact: true }).click();
-  await expect(edit.getByText(/Series · weekly-master/)).toBeVisible();
-  await page.evaluate(() => { window.seriesRevision = 'series-v2'; });
+  await expect(edit.getByText('Series · Weekly review')).toBeVisible();
+  await edit.getByLabel('Title').fill('Local title');
+  await page.evaluate(() => {
+    window.fakeSeries.revision = 'series-v2';
+    window.fakeSeries.summary = 'Updated weekly review';
+  });
+  await edit.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(edit.getByRole('alert')).toContainText('series-v2');
+  await expect(edit.getByLabel('Title')).toHaveValue('Local title');
+  assert.equal(await page.evaluate(() => window.fakeSeries.summary), 'Updated weekly review');
   await edit.getByRole('button', { name: 'Delete', exact: true }).click();
   const series = page.getByRole('dialog', { name: 'Delete the entire series “Weekly review”?' });
   await expect(series).toHaveAccessibleDescription(/Every occurrence in the series/);
   await series.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(series).toBeHidden();
+  await expect(edit.getByRole('alert')).toContainText('series-v2');
+  await expect(edit.getByLabel('Title')).toHaveValue('Local title');
+  await expect(block('Weekly review').first()).toBeVisible();
+  const seriesCalls = () => page.evaluate(() => window.calendarCalls
+    .filter(({ args }) => args.id === 'weekly-master')
+    .map(({ action, args }) => [action, args.scope ?? null, args.expected_revision ?? null]));
+  assert.deepEqual(await seriesCalls(), [
+    ['read_event', null, null],
+    ['update_event', 'series', 'series-v1'],
+    ['delete_event', 'series', 'series-v1'],
+  ]);
+  await scope.click();
+  await page.getByRole('option', { name: 'This event only', exact: true }).click();
+  await scope.click();
+  await page.getByRole('option', { name: 'All events in the series', exact: true }).click();
+  await expect(edit.getByText('Series · Updated weekly review')).toBeVisible();
+  await edit.getByRole('button', { name: 'Delete', exact: true }).click();
+  const updated = page.getByRole('dialog', { name: 'Delete the entire series “Updated weekly review”?' });
+  await updated.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(edit).toBeHidden();
   await expect(block('Weekly review')).toHaveCount(0);
-  const deletion = await page.evaluate(() => window.calendarCalls.filter((entry) => entry.action === 'delete_event').at(-1).args);
-  assert.deepEqual([deletion.id, deletion.scope, deletion.expected_revision], ['weekly-master', 'series', 'series-v1']);
-  assert.equal(await page.evaluate(() => window.calendarCalls.filter((entry) => entry.action === 'read_event').length), 1);
-  console.log('PASS the confirmation names the exact recurrence scope before sending the deletion');
+  assert.deepEqual((await seriesCalls()).slice(3), [['read_event', null, null], ['delete_event', 'series', 'series-v2']]);
+  console.log('PASS stale series edits and deletions keep the draft until a fresh series is selected and confirmed');
 
   // A line marks the current time in today's column.
   await expect(page.locator('[data-slot="schedule-day-column"][data-today] [data-slot="schedule-now-line"]')).toHaveCount(1);

@@ -1,6 +1,6 @@
 # Qamille desktop
 
-Tauri 2 + React 19 interface (the «Compatto» look, with unlumen UI components on Tailwind CSS v4, Motion and Ark UI) backed by the shared Rust engine in `../app`.
+Qamille's Windows desktop uses Tauri 2, React 19 and Sigrid. Its Rust commands and the standalone `qamille-mcp` server use the [shared Rust library](../app/ARCHITECTURE.md) in `../app`.
 
 Meeting recorder and transcription work uses [Meetily as an upstream reference](../reference/README.md). The reference register tracks the last reviewed revision, relevant modules and the update review procedure.
 
@@ -15,7 +15,7 @@ restarting the app can confirm a previously finished result without calling the
 provider again. Run `pwsh -NoProfile -File checks/meetings/verify-durability.ps1`
 from the project root; add `-Endurance` for the synthetic two-hour audio test.
 
-The [online mail and local index specification](../docs/posta-online-specifica.md) describes the storage roadmap. Per-account limits, explicit offline downloads and a text-free semantic index are implemented; the separate SQLite migration and provider-hosted draft workflow remain planned.
+The [online mail and local index specification](../docs/posta-online-specifica.md) describes the storage roadmap. Per-account limits, explicit offline downloads and a text-free semantic index are implemented.
 
 ## Language
 
@@ -72,10 +72,9 @@ installing the update does not silently remove their local mail.
 
 The quota counts serialized mail/account data, drafts, referenced attachments and
 semantic index records. The shared model is separate. Ten percent of a limited
-account's budget is reserved for pending commits. This remains accounting over the
-JSON compatibility repository, not an operating-system filesystem quota; shared
-JSON formatting and temporary replacement files are not charged precisely to each
-account. Windows disk-space checks protect writes, including Unlimited accounts.
+account's budget is reserved for pending commits. Actual disk use also includes
+shared storage overhead and temporary files. Windows disk-space checks protect
+writes, including Unlimited accounts.
 
 When space is required, the oldest replaceable mail in that account is removed
 locally. Other accounts and Gmail originals stay unchanged. Task references, local
@@ -144,17 +143,17 @@ build. Double-click `Preview-Qamille.cmd` for a separate sample workspace.
 
 Qamille is portable by default. All app-owned data lives in **data/** beside
 the executable: mail, drafts and copied attachments, meetings, search indexes,
-downloaded models, credentials and WebView preferences. Copy the entire Qamille
-folder to move it. The folder must be writable; the app never falls back to the
-Windows profile. Credentials use a local encrypted vault and its local key;
-anyone with the complete folder can use the saved credentials. Keep the folder
-private and include it in backups. `QAMILLE_DATA` remains an explicit workspace
+downloaded models, credentials and WebView preferences. Keep the entire **data/**
+folder when upgrading to preserve mail history. Follow the [portable storage
+guide](../docs/portable.md) when moving to another PC or Windows account. The
+folder must be writable. Keep it private and include it in backups.
+`QAMILLE_DATA` remains an explicit workspace
 override for tests and external tools. The normal launcher clears inherited
 workspace/demo overrides; the preview launcher uses **preview/data/** beside the
 executable. Existing Windows-profile workspaces are not imported automatically.
 
-Normal startup creates an empty workspace: connect an account in **Settings →
-Accounts** to load real mail. Synthetic accounts and mail are seeded only when
+For a new workspace, connect an account in **Settings → Accounts** to load
+real mail. Synthetic accounts and mail are seeded only when
 `QAMILLE_DEMO=1`, as set by `Preview-Qamille.cmd`. Preview and normal desktop
 windows have separate single-instance identities, so opening the normal app does
 not focus an already-open preview. Existing saved workspaces are preserved,
@@ -298,7 +297,7 @@ Checks: `npm run test:attachment-preview`, `npm run test:attachment-panel`,
 `npm run test:embedded-preview` (real engines under the app CSP), and in `app`:
 
 ```powershell
-cargo test --offline --no-default-features --test services document_preview
+cargo test --offline --test services document_preview
 ```
 ## Print and export email
 
@@ -326,33 +325,26 @@ an internet connection and All Mail access, and reports failures instead of sile
 printing only the inbox copy. Sample conversations use account-scoped local links.
 
 Checks: `node tests/mail-export.mjs` against the local preview server and
-`cargo test --no-default-features --test mail_export --test services --test layers`
+`cargo test --test mail_export --test services --test layers`
 in `app`. The browser test uses only synthetic mail and verifies downloads, selection,
 print CSS, thread membership and PDF generation. Gmail network behavior still needs
 a live-account integration check.
 
-## Migration boundaries
+## Desktop and MCP
 
-The old egui app remains available with `cargo run --manifest-path app/Cargo.toml`.
-Do not run the old UI and the Tauri UI against the same data simultaneously: the
-legacy UI still keeps a full in-memory snapshot. Tauri and MCP share transaction
-locking; the legacy UI does not yet merge concurrent edits.
+`Qamille.exe --mcp` starts the same MCP server as `qamille-mcp.exe`. Both
+use the desktop's [workspace storage rules](../app/ARCHITECTURE.md#workspace-files).
+When running a standalone server from a different directory, set `QAMILLE_DATA`
+to the desktop's data directory to share mail and permission profiles.
 
-Meeting recording/transcription controls are now in Tauri. Windows captures the
-selected microphone and output device separately; recording requires an explicit
+Windows captures the selected microphone and output device separately.
+Recording requires an explicit
 click. Remote transcription uses **Settings → Assistant → OpenAI-compatible**,
 its endpoint and API key, plus the transcription model selected in Meeting.
 The endpoint must expose `/audio/transcriptions`. Transcription with the Qamille server's Whisper engine
 runs on the server; without a server the recording is saved and waits.
 Both modes process saved audio after recording ends. Summary generation uses the
 separate AI text model already configured in Settings.
-
-The complete AI writing toolbar and some advanced mail actions remain in the native
-UI. Once the meeting archive exists, the updated legacy UI keeps meetings read-only.
-An operating-system lock prevents both UI processes opening the same workspace.
-Calendar is local, as before; this migration does not add Google Calendar sync.
-MCP retains its old tool dispatcher and permission checks; its persistence now uses
-the shared repository. It is not yet fully routed through the new use-case services.
 
 Scheduled sends are claimed on disk before SMTP is contacted. After a failed or
 interrupted attempt, the message remains a draft for explicit review instead of an
@@ -365,9 +357,8 @@ access local user data. Its behavior is only for visual interaction checks.
 
 ```powershell
 cd app
-cargo test --no-default-features --test services
-# Set QAMILLE_DATA to a scratch directory before running the existing suite.
-cargo test --no-default-features --lib
+cargo test --test services
+cargo test --lib
 cd ../desktop
 npm run build
 # Start npm run dev in another terminal first.

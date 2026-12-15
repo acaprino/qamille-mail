@@ -32,12 +32,12 @@
 
 - «In develop i test devono essere minimi, sia in termini di tempo che di risorse che di soldi, di costo.» Verify
   (`.github/verify.json`) ha due job:
-  - `linux` (Ubuntu): i test di `server/` e `compute/`, i test d'integrazione di `app/` (senza `native-ui`;
-    `libasound2-dev` e `libwayland-dev` da apt; i tre che presuppongono Windows sono saltati per nome, `--skip`), la
+  - `linux` (Ubuntu): i test di `server/` e `compute/`, i test d'integrazione di `app/`
+    (con `libasound2-dev` da apt, saltando con `--skip` i tre che richiedono Windows), la
     configurazione del compose, e in `desktop/` il typecheck,
     `only-sigrid`, `test:ui`, `test:unit`, `native-feel` e `sigrid-check`, contro Sigrid costruita dal suo ramo
     `develop` (vedi «Sigrid»);
-  - `windows`: solo `cargo clippy` dell'app desktop (`desktop/src-tauri`) e di `app/` con `native-ui`, il codice che su
+  - `windows`: solo `cargo clippy` dell'app desktop (`desktop/src-tauri`) e di `app/`, il codice che su
     Linux non si controlla. Niente test, build o installer.
 - I controlli pesanti non girano su develop. Stanno nella release (`.github/release.json`, sul runner `windows-2022`
   della release, dove l'automazione di WebView2 funziona): dopo la build i test di `desktop/src-tauri`, tutti i test di `app/`

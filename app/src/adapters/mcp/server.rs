@@ -25,7 +25,7 @@ const MAX_OUTPUT: usize = 256 * 1024;
 pub fn context() -> AppResult<Arc<ServiceContext>> {
     let data_dir = Store::data_dir();
     use crate::infrastructure::workspace_guard;
-    let guard = workspace_guard::modern_lock(&data_dir)?;
+    let guard = workspace_guard::reader_lock(&data_dir)?;
     // Task 4.3: import the JSON store on first use (idempotent), then follow
     // the same engine marker as the desktop process — two processes on two
     // engines would split the mail data.
@@ -37,7 +37,7 @@ pub fn context() -> AppResult<Arc<ServiceContext>> {
     } else {
         Arc::new(JsonStoreRepository::new(Store::path()))
     };
-    let repository = workspace_guard::hold_modern(base, guard);
+    let repository = workspace_guard::hold_reader(base, guard);
     repository.read()?;
     // The same factory as the window (D9, A11): the session is only read from the vault, and
     // only for the compute routes.
@@ -914,7 +914,9 @@ mod tests {
             std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         let base = Arc::new(MemoryRepository::new(fixture()));
         let scope = ScopedRepository {
-            base: crate::infrastructure::workspace_guard::modern(base.clone(), &root).unwrap(),
+            base: crate::infrastructure::workspace_guard::hold_reader(
+                base.clone(), crate::infrastructure::workspace_guard::reader_lock(&root).unwrap(),
+            ),
             name: None,
             profile: Profile { account_ids: Some(vec![1]), ..Default::default() },
         };

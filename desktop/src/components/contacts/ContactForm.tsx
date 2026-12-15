@@ -121,7 +121,7 @@ export default function ContactForm({
   );
 
   return (
-    <Modal className="contact-dialog" aria-label={title} onClose={() => { if (!busy) cancel(); }}>
+    <Modal aria-label={title} onClose={() => { if (!busy) cancel(); }}>
       <form onSubmit={(event) => void submit(event)}>
         <h2>{title}</h2>
         {mode === 'create' ? (

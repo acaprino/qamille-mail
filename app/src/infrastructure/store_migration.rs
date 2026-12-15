@@ -52,9 +52,9 @@ pub fn sqlite_active(data_dir: &Path) -> AppResult<bool> {
 /// the database opens and reads, and only then writes the marker. Fails
 /// without writing anything when the database cannot serve the store.
 pub fn activate_sqlite(data_dir: &Path) -> AppResult<MigrationReport> {
-    // Both UI executables and every MCP process must be closed before changing their engine.
+    // Desktop and MCP must both release the workspace before changing its engine.
     let _ui = super::meeting_repository::WorkspaceUiLock::acquire(data_dir)?;
-    let _processes = super::workspace_guard::legacy(data_dir)?;
+    let _processes = super::workspace_guard::migration_lock(data_dir)?;
     let json = super::repository::JsonStoreRepository::new(data_dir.join("store.json"));
     let _source = json.lock()?;
     if sqlite_active(data_dir)? {

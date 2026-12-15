@@ -298,6 +298,89 @@ fn concurrent_claim_and_key_replay_only_send_once() {
     );
 }
 #[test]
+fn a_desktop_action_started_during_scheduler_preparation_keeps_its_revision() -> AppResult<()> {
+    use qamille::application::{mail::MailService, scheduler::SchedulerService, undo::UndoService};
+    use qamille::domain::undo::UndoStatus;
+
+    struct Interrupt {
+        context: Arc<ServiceContext>,
+        claimed: bool,
+        fail_preparation: bool,
+    }
+    impl AttachmentGateway for Interrupt {
+        fn total_size(&self, _: &[String]) -> AppResult<u64> { Ok(0) }
+        fn read_text(&self, _: &Attachment) -> AppResult<String> { Ok(String::new()) }
+        fn snapshot_outgoing(&self, paths: &[String], _: &str) -> AppResult<Vec<String>> {
+            let undo = UndoService::new(self.context.clone(), MailService::new(self.context.clone()),
+                DraftService::new(self.context.clone()));
+            undo.queue_draft_revision(10, "discard", None, 100)?;
+            if self.claimed {
+                self.context.update(|s| {
+                    s.undo_actions[0].status = UndoStatus::Committing;
+                    Ok(())
+                })?;
+            }
+            if self.fail_preparation {
+                return Err(AppError::validation("Cannot stage the file"));
+            }
+            Ok(paths.to_vec())
+        }
+    }
+
+    for (claimed, fail_preparation) in [(false, false), (true, false), (false, true)] {
+        let (base, mail) = setup();
+        let due = Time.now() - 10;
+        base.update(|s| {
+            s.drafts[0].send_at = Some(due);
+            Ok(())
+        })?;
+        let context = Arc::new(ServiceContext {
+            compute: base.compute.clone(), events: base.events.clone(), repository: base.repository.clone(),
+            mail: base.mail.clone(), secrets: base.secrets.clone(), clock: base.clock.clone(),
+            attachments: Arc::new(Interrupt { context: base.clone(), claimed, fail_preparation }),
+        });
+        let scheduler = SchedulerService::new(context.clone(), DraftService::new(context));
+        assert!(scheduler.send_due()?.is_empty());
+        assert_eq!(scheduler.next_deadline()?, None, "no spin on a deadline blocked by a desktop action");
+        let store = base.read()?;
+        assert_eq!((store.drafts[0].updated, store.drafts[0].send_at), (100, Some(due)));
+        assert!(store.outbox.is_empty());
+        assert_eq!(mail.sent.load(Ordering::SeqCst), 0);
+        if !claimed {
+            let undo = UndoService::new(base.clone(), MailService::new(base.clone()), DraftService::new(base));
+            undo.undo(store.undo_actions[0].id)?;
+            assert_eq!(scheduler.next_deadline()?, Some(due * 1_000));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_scheduled_delivery_and_a_desktop_confirmation_cannot_own_the_same_draft() -> AppResult<()> {
+    use qamille::application::{mail::MailService, undo::UndoService};
+    let (context, mail) = setup();
+    let undo = UndoService::new(context.clone(), MailService::new(context.clone()), DraftService::new(context.clone()));
+    let delivery = mcp_outbox::enqueue(context.clone(), 10, Some(100), Some("mcp"), Some(Time.now() + 60), true, None)?;
+    for kind in ["schedule", "discard", "send"] {
+        assert_eq!(undo.queue_draft_revision(10, kind, Some(Time.now() + 120), 100).unwrap_err().code, "delivery_pending");
+    }
+    context.update(|s| {
+        s.outbox[0].status = DeliveryStatus::Failed;
+        Ok(())
+    })?;
+    undo.queue_draft_revision(10, "schedule", Some(Time.now() + 120), 100)?;
+    context.update(|s| {
+        s.undo_actions[0].status = qamille::domain::undo::UndoStatus::Committing;
+        Ok(())
+    })?;
+    let error = mcp_outbox::call(context.clone(), "retry_operation", &serde_json::json!({"id":delivery.id})).unwrap_err();
+    assert_eq!(error.code, "action_pending");
+    assert_eq!(context.read()?.outbox[0].status, DeliveryStatus::Failed);
+    assert_eq!(mail.sent.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[test]
 fn desktop_observes_the_schedulers_claim_instead_of_failing_or_resending() -> AppResult<()> {
     let (context, mail) = setup();
     let op = mcp_outbox::enqueue(context.clone(), 10, Some(100), None, None, false, None)?;

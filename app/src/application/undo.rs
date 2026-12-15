@@ -354,6 +354,9 @@ impl UndoService {
                             "This draft already has a pending action. Undo it first.",
                         ));
                     }
+                    if super::mcp_outbox::active_delivery(store, id) {
+                        return Err(AppError::new("delivery_pending", "Cancel or reconcile the delivery before changing this draft."));
+                    }
                     let draft = store.drafts.iter().find(|d| d.id == id)
                         .ok_or_else(|| AppError::missing("Draft"))?;
                     if Some(draft.updated) != operation.draft_revision() {
@@ -415,6 +418,9 @@ impl UndoService {
         })?;
         self.schedule_dirty.store(true, Ordering::SeqCst);
         self.notify();
+        if removed.operation.draft_id().is_some() {
+            super::scheduler::note_schedule_change();
+        }
         activity::set_undo_outcome(&self.context, removed.id, ActivityOutcome::Undone, None);
         Ok(removed)
     }
@@ -465,6 +471,7 @@ impl UndoService {
         // "Rinuncia" on a retrying confirmation: the action never reached the
         // provider and the user stops waiting, so its row becomes a failure.
         if let Some(error) = gave_up {
+            super::scheduler::note_schedule_change();
             activity::set_undo_outcome(&self.context, id, ActivityOutcome::Failed, error);
         }
         Ok(())
@@ -514,7 +521,8 @@ impl UndoService {
         for (id, error) in failed {
             activity::set_undo_outcome(&self.context, id, ActivityOutcome::Failed, error);
         }
-        // No notify: recovery only marks `Committing` rows `Failed`, and the
+        super::scheduler::note_schedule_change();
+        // No undo notify: recovery only marks `Committing` rows `Failed`, and the
         // deadline schedule counts `Pending` rows — nothing to rearm. The
         // deadline thread runs its recovery gate before its first read anyway.
         self.schedule_dirty.store(true, Ordering::SeqCst);
@@ -1048,6 +1056,9 @@ impl UndoService {
             }
             Ok((failed, events))
         })?;
+        if operation.draft_id().is_some() {
+            super::scheduler::note_schedule_change();
+        }
         for (id, error) in failed {
             activity::set_undo_outcome(&self.context, id, ActivityOutcome::Failed, error);
         }

@@ -1954,7 +1954,7 @@ mod audio_verdict {
         assert_eq!((cleanup.meetings, cleanup.bytes), (0, 0));
         assert_eq!(
             serde_json::to_value(&cleanup).unwrap(),
-            serde_json::json!({ "meetings": 0, "bytes": 0 })
+            serde_json::json!({ "meetings": 0, "bytes": 0, "candidates": [] })
         );
     }
 }
@@ -2781,6 +2781,11 @@ fn cleanup_counts_then_removes_only_clean_meetings() {
         assert!(!audio_files(folder).is_empty(), "a preview deletes nothing");
     }
 
+    assert_eq!(preview.candidates.len(), 2);
+    for id in [81, 85] {
+        assert!(preview.candidates.contains(&(id, f.repo.read(id).unwrap().unwrap().revision)));
+    }
+    assert_eq!(f.repo.discard_audio_checked(81, Some(u64::MAX)).unwrap_err().code, "revision_conflict");
     assert_eq!(f.service.audio_cleanup(&[(81, u64::MAX)]).unwrap().meetings, 0);
     assert!(!audio_files(&clean).is_empty());
     let swept = f.service.audio_cleanup(&preview.candidates).unwrap();

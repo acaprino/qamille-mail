@@ -116,6 +116,31 @@ function joined(parts: string[]): boolean {
   return parts.some((part) => part === 'OR' || part === 'AND');
 }
 
+// Quote adjacent free words for the existing phrase grammar. Keep the field and recent searches as typed.
+export function mailSearchQuery(query: string): string {
+  const parts = queryParts(query);
+  if (joined(parts)) return query.trim();
+  const result: string[] = [];
+  let words: string[] = [];
+  function flush() {
+    if (words.length) result.push(words.length === 1 ? words[0] : quoteSearch(words.join(' ')));
+    words = [];
+  }
+  for (const part of parts) {
+    if (part.startsWith('-') || /[()":]/.test(part)) {
+      flush();
+      result.push(part);
+    } else words.push(part);
+  }
+  flush();
+  return result.join(' ');
+}
+
+export function mailSearchSort(query: string, sort: string): string {
+  if (sort === 'date' || sort === 'relevance') return sort;
+  return filterValue(query, 'around') ? 'closest' : 'date';
+}
+
 export function withSearchFilter(query: string, operator: string, value: string): string {
   const token = value.trim() ? `${operator}:${quoteSearch(value.trim())}` : '';
   if (joined(queryParts(query)))
@@ -204,8 +229,10 @@ export function removeSearchChip(query: string, index: number): string {
     .join(' ');
 }
 
-export function searchChips(query: string, locale: string): { text: string; operator: string }[] {
-  if (hasBooleanGroup(query)) return [{ text: query, operator: 'query' }];
+type SearchChip = { text: string; operator: string; index: number };
+
+export function searchChips(query: string, locale: string): SearchChip[] {
+  if (hasBooleanGroup(query)) return [{ text: query, operator: 'query', index: 0 }];
   const labels: Record<string, [string, string]> = {
     from: ['Da', 'From'],
     to: ['A', 'To'],
@@ -227,16 +254,22 @@ export function searchChips(query: string, locale: string): { text: string; oper
     label: ['Etichetta', 'Label'],
     category: ['Categoria', 'Category'],
   };
-  return queryParts(query).map((part) => {
+  const chips: SearchChip[] = [];
+  queryParts(query).forEach((part, index) => {
     const match = /^([a-z_]+):(.*)$/i.exec(part);
-    if (!match) return { text: part, operator: '' };
+    if (!match) {
+      if (part.startsWith('-')) chips.push({ text: part, operator: '', index });
+      return;
+    }
     const label = labels[match[1]];
     const value = match[2].replace(/^"|"$/g, '');
-    return {
+    chips.push({
       text: `${label ? searchText(locale, ...label) : match[1]}: ${value}`,
       operator: match[1],
-    };
+      index,
+    });
   });
+  return chips;
 }
 
 export function todayISO(timeZone: string): string {
@@ -325,6 +358,7 @@ export function aroundRange(
 export interface RecoverySuggestion {
   label: string;
   query: string;
+  allAccounts?: boolean;
 }
 export function recoverySuggestions(
   query: string,
@@ -400,12 +434,15 @@ export function recoverySuggestions(
     suggestions.push({
       label: searchText(language, 'Cerca in tutti gli account', 'Search all accounts'),
       query: withSearchFilter(query, 'account', ''),
+      allAccounts: true,
     });
   return suggestions.slice(0, 3);
 }
 
 export function markedParts(text: string, terms: string[]): { text: string; match: boolean }[] {
-  const escaped = terms.filter(Boolean).map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const escaped = terms.filter(Boolean).map((term) =>
+    term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/['’‘]/g, "['’‘]"),
+  );
   if (!escaped.length) return [{ text, match: false }];
   const expression = new RegExp(`(${escaped.join('|')})`, 'giu');
   return text.split(expression).map((part, index) => ({ text: part, match: index % 2 === 1 }));

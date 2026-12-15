@@ -758,14 +758,16 @@ fn mailbox_search_uses_bm25_for_remote_bodies_before_pagination() {
             for uid in 1..=3 {
                 let mut email = message(1, uid);
                 email.id = store.new_id();
+                // Backfill can give older messages larger local ids.
+                email.date = 4 - i64::from(uid);
                 email.remote_content_hash = format!("hash-{uid}");
                 email.search_index.version = VERSION;
                 email.search_index.content_hash = email.remote_content_hash.clone();
                 let mut temporary = email.clone();
                 temporary.body = if uid < 3 {
-                    "needle only in online body"
+                    "needle only in online body Banca d’Italia"
                 } else {
-                    "unrelated"
+                    "Banca centrale d’Italia"
                 }
                 .into();
                 qamille::infrastructure::lexical_index::write(&root, &temporary, None)?;
@@ -787,6 +789,17 @@ fn mailbox_search_uses_bm25_for_remote_bodies_before_pagination() {
     assert_eq!(first.total, 2);
     assert_eq!(first.items.len(), 1);
     assert_eq!(first.next_offset, Some(1));
+    let phrase = mail
+        .list(MailQuery {
+            search: r#""banca d'italia""#.into(),
+            sort: "relevance".into(),
+            account_id: Some(1),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(phrase.total, 2);
+    assert_eq!(phrase.items[0].date, 3, "newest first on a BM25 tie");
+    assert_eq!(phrase.items[1].date, 2);
     let last = mail
         .list(MailQuery {
             search: "needle".into(),

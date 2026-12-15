@@ -7,6 +7,7 @@ registerHooks({
   },
 });
 const { sampleSearch } = await import('../src/lib/preview-search.ts');
+const { mailSearchQuery } = await import('../src/lib/search.ts');
 
 const email = (id, values = {}) => ({
   id,
@@ -36,6 +37,17 @@ const store = (emails) => ({
 });
 const ids = (data, query, account = null) =>
   sampleSearch(data, query, account).emails.map((email) => email.id);
+
+test('a typed name finds either apostrophe but not words scattered across the message', () => {
+  const data = store([
+    email(1, { subject: 'Banca d’Italia' }),
+    email(2, { subject: 'Banca', body: "d'Italia" }),
+    email(3, { subject: "Banca d'Italia" }),
+  ]);
+  const result = sampleSearch(data, mailSearchQuery("banca d'italia"), null, 'date');
+  assert.deepEqual(result.terms, ["banca d'italia"]);
+  assert.deepEqual(result.emails.map((m) => m.id), [3, 1]);
+});
 
 test('sample parser preserves exact addresses, phrases and OR/AND precedence', () => {
   const data = store([

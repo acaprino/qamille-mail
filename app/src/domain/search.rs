@@ -11,10 +11,20 @@ fn normalized(value: &str) -> String {
     }
 }
 
+// Typography may vary between the keyboard and the sender. Keep exact account and address keys intact.
+pub(crate) fn normalized_text(value: &str) -> String {
+    let text = normalized(value);
+    if !text.is_ascii() && text.contains(['’', '‘']) {
+        text.replace(['’', '‘'], "'")
+    } else {
+        text
+    }
+}
+
 fn normalized_contains(value: &str, needle: &str) -> bool {
     // ASCII has no composition boundaries, so a direct lowercase match is
     // already equivalent to normalized matching. Unicode still uses NFC.
-    (value.is_ascii() && value.contains(needle)) || normalized(value).contains(needle)
+    (value.is_ascii() && value.contains(needle)) || normalized_text(value).contains(needle)
 }
 
 #[derive(Clone, Debug)]
@@ -240,10 +250,10 @@ impl Parser<'_> {
         crate::domain::regional::day_start(date, &self.zone)
     }
     fn atom(&mut self, raw: &str, literal: bool, quoted: bool) -> Result<Atom, String> {
-        let text = normalized(raw);
-        if literal || !text.contains(':') {
-            return Ok(Atom::Text(text, quoted));
+        if literal || !raw.contains(':') {
+            return Ok(Atom::Text(normalized_text(raw), quoted));
         }
+        let text = normalized(raw);
         let (op, value) = text.split_once(':').unwrap();
         if value.is_empty() {
             return Err(format!("Enter a value after {op}:"));
@@ -265,9 +275,9 @@ impl Parser<'_> {
                     Ok(Atom::Person(op.into(), value.into()))
                 }
             }
-            "subject" => Ok(Atom::Subject(value.into())),
-            "body" => Ok(Atom::Body(value.into())),
-            "filename" => Ok(Atom::Filename(value.into())),
+            "subject" => Ok(Atom::Subject(value.replace(['’', '‘'], "'"))),
+            "body" => Ok(Atom::Body(value.replace(['’', '‘'], "'"))),
+            "filename" => Ok(Atom::Filename(value.replace(['’', '‘'], "'"))),
             "type" => {
                 if !value
                     .chars()

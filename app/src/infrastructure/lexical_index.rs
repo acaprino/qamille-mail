@@ -293,7 +293,12 @@ pub fn search_parsed(
     if readers.is_empty() {
         return Ok(None);
     }
-    ranked.sort_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)));
+    let known: HashMap<_, _> = store.emails.iter().map(|email| (email.id, email)).collect();
+    ranked.sort_by(|a, b| {
+        a.1.total_cmp(&b.1)
+            .then_with(|| known[&b.0].date.cmp(&known[&a.0].date))
+            .then(b.0.cmp(&a.0))
+    });
     let mut ids: Vec<_> = ranked.into_iter().map(|hit| hit.0).collect();
     let mut seen: std::collections::HashSet<_> = ids.iter().copied().collect();
     for email in store
@@ -309,7 +314,6 @@ pub fn search_parsed(
             ids.push(email.id);
         }
     }
-    let known: HashMap<_, _> = store.emails.iter().map(|email| (email.id, email)).collect();
     let nearest = matches!(sort, "nearest" | "closest")
         || (sort.is_empty() && parsed.words().is_empty() && parsed.around_center().is_some());
     if nearest {

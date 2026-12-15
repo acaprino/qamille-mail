@@ -534,43 +534,6 @@
   }
 }
 
-/* Search controls retain the current query while a single filter is edited. */
-.search-workbench {
-  position: relative;
-  z-index: var(--z-popover);
-  padding: 10px 12px;
-  flex-shrink: 0;
-  background: transparent;
-  font-size: var(--text-xs);
-}
-.search-recovery-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.search-query-code { margin-top: 8px; display: flex; gap: 10px; align-items: center; }
-.search-query-code code { overflow-wrap: anywhere; font-size: var(--text-2xs); }
-.search-query-code button { white-space: nowrap; }
-/* The search header's text starts on one edge, 8px in, where the text of its buttons starts. */
-.search-scope { margin: 8px 0 0; padding-left: 0; font-size: var(--text-2xs); color: var(--color-ink-mute); overflow-wrap: anywhere; }
-.search-scope > span { display: block; margin-top: 4px; color: var(--color-ink); }
-.search-progress { margin: 8px 0; color: var(--color-ink-mute); }
-.search-recovery { margin-top: 8px; }
-.search-recovery-actions { gap: 12px; }
-.search-coverage { margin: 0 0 8px; padding-left: 0; font-size: var(--text-2xs); color: var(--color-ink-mute); }
-.search-recovery-actions .text-button { padding-inline: 8px; }
-/* The words of the first text button start on the strip's left edge, as the chip and the scope line above it. */
-.search-recovery-actions > .text-button:first-child { margin-left: -8px; }
-.search-recovery-options { padding: 10px 0 4px; display: flex; flex-wrap: wrap; gap: 8px; }
-.search-recovery-options p { width: 100%; margin: 0 0 2px; color: var(--color-ink-mute); }
-.search-recovery-options button { padding: 8px 10px; font-size: var(--text-xs); }
-@media (max-width: 900px) {
-  .search-workbench { padding: 8px 10px; }
-  .search-scope { font-size: var(--text-2xs); }
-  .search-applied-filters { max-height: 80px; overflow: auto; }
-}
-
 /* The heading that takes the focus when no row is selected (restoreListFocus), or the Drafts page's when the
    draft that was open is gone, shows it like any control; a mouse click on it, which `:focus-visible`
    ignores, shows nothing. */

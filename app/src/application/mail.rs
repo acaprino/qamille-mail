@@ -258,24 +258,12 @@ fn normalized_person(value: &str) -> (String, String) {
 
 fn matching_snippet(email: &Email, words: &[String], it: bool) -> (String, String) {
     let excerpt = |text: &str| {
-        let lower = text.to_lowercase();
-        let pos = words
-            .iter()
-            .filter_map(|w| lower.find(&w.to_lowercase()))
-            .min()
-            .unwrap_or(0);
-        let char_pos = lower
-            .chars()
-            .scan(0usize, |offset, c| {
-                let start = *offset;
-                *offset += c.len_utf8();
-                Some(start)
-            })
-            .take_while(|offset| *offset < pos)
-            .count();
+        let lower = search::normalized_text(text);
+        let pos = words.iter().filter_map(|w| lower.find(w.as_str())).min()?;
+        let char_pos = lower[..pos].chars().count();
         let start = char_pos.saturating_sub(45);
         let fragment: String = text.chars().skip(start).take(180).collect();
-        format!(
+        Some(format!(
             "{}{}{}",
             if start > 0 { "…" } else { "" },
             fragment.split_whitespace().collect::<Vec<_>>().join(" "),
@@ -284,15 +272,11 @@ fn matching_snippet(email: &Email, words: &[String], it: bool) -> (String, Strin
             } else {
                 ""
             }
-        )
+        ))
     };
-    if !words.is_empty()
-        && words
-            .iter()
-            .any(|w| email.body.to_lowercase().contains(&w.to_lowercase()))
-    {
+    if !words.is_empty() && let Some(snippet) = excerpt(&email.body) {
         return (
-            excerpt(&email.body),
+            snippet,
             if it { "Nel testo" } else { "In message text" }.into(),
         );
     }
@@ -300,20 +284,15 @@ fn matching_snippet(email: &Email, words: &[String], it: bool) -> (String, Strin
         if words.is_empty() {
             break;
         }
-        if let Some(text) = &attachment.inline_text {
-            if words
-                .iter()
-                .any(|w| text.to_lowercase().contains(&w.to_lowercase()))
-            {
-                return (
-                    excerpt(&text),
-                    format!(
-                        "{}: {}",
-                        if it { "Allegato" } else { "Attachment" },
-                        attachment.name
-                    ),
-                );
-            }
+        if let Some(snippet) = attachment.inline_text.as_deref().and_then(excerpt) {
+            return (
+                snippet,
+                format!(
+                    "{}: {}",
+                    if it { "Allegato" } else { "Attachment" },
+                    attachment.name
+                ),
+            );
         }
     }
     (

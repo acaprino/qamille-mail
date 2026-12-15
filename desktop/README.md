@@ -338,8 +338,8 @@ When running a standalone server from a different directory, set `QAMILLE_DATA`
 to the desktop's data directory to share mail and permission profiles.
 
 Windows captures the selected microphone and output device separately.
-Recording requires an explicit
-click. Remote transcription uses **Settings → Assistant → OpenAI-compatible**,
+Recording requires an explicit click. Remote transcription uses
+**Settings → Assistant → OpenAI-compatible**,
 its endpoint and API key, plus the transcription model selected in Meeting.
 The endpoint must expose `/audio/transcriptions`. Transcription with the Qamille server's Whisper engine
 runs on the server; without a server the recording is saved and waits.
@@ -357,6 +357,7 @@ access local user data. Its behavior is only for visual interaction checks.
 
 ```powershell
 cd app
+# Set QAMILLE_DATA to a scratch directory before running the existing suite.
 cargo test --test services
 cargo test --lib
 cd ../desktop

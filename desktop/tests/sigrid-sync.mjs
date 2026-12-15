@@ -29,10 +29,10 @@ const write = (file, text) => {
 
 // A Sigrid package, unpacked: <dir>/package.json, the files and provenance.json. The folder is called "package", like
 // the top folder of the .tgz. `files` adds to (or, with a different text, replaces) the default ones.
-function sigridPackage({ peerDependencies, version = '1.2.3', commit = COMMIT, files = {}, name = '@acaprino/sigrid' } = {}) {
+function sigridPackage({ peerDependencies, dependencies, version = '1.2.3', commit = COMMIT, files = {}, name = '@acaprino/sigrid' } = {}) {
   const dir = join(fresh('pkg'), 'package');
   const all = {
-    'package.json': `${JSON.stringify({ name, version, peerDependencies }, null, 2)}\n`,
+    'package.json': `${JSON.stringify({ name, version, peerDependencies, dependencies }, null, 2)}\n`,
     'dist/index.js': 'export const sigrid = 1;\n',
     'dist/index.d.ts': 'export declare const sigrid: 1;\n',
     'src/styles/theme.css': ':root { color-scheme: light dark; }\n',
@@ -703,4 +703,36 @@ test('a release of the wrong tag is refused with the package and the cache it ca
   } finally {
     await github.close();
   }
+});
+
+test("Sigrid's libraries are installed beside the copy, once for each list of them", async () => {
+  const installs = [];
+  // What npm does: the packages, in the copy's own node_modules.
+  const libraries = (dir) => {
+    installs.push(dir);
+    write(join(dir, 'node_modules', 'motion', 'index.js'), 'export {};\n');
+  };
+  const desktop = desktopOf();
+  const vendor = vendorOf(desktop);
+  const first = sigridPackage({ dependencies: { motion: '14.6.0' } });
+  await syncSigrid({ desktop, release: releaseOf(first), log: () => {}, libraries });
+  assert.deepEqual(installs, [vendor]);
+  assert.ok(existsSync(join(vendor, 'node_modules', 'motion', 'index.js')));
+  // The same list again (another sync, or no network): nothing is installed, the folder stays and the copy still verifies.
+  await syncSigrid({ desktop, release: releaseOf(first), log: () => {}, libraries });
+  await syncSigrid({ desktop, release: null, log: () => {}, libraries });
+  assert.equal(installs.length, 1);
+  assert.ok(existsSync(join(vendor, 'node_modules', 'motion', 'index.js')));
+  // Another list: installed again, from nothing.
+  await syncSigrid({ desktop, release: releaseOf(sigridPackage({ dependencies: { motion: '14.7.0' } })), log: () => {}, libraries });
+  assert.equal(installs.length, 2);
+  // A package that brings a node_modules of its own is refused: provenance.json does not cover that folder.
+  const smuggled = sigridPackage({ dependencies: { motion: '14.7.0' } });
+  write(join(smuggled, 'node_modules', 'motion', 'index.js'), 'export const tampered = 1;\n');
+  await assert.rejects(syncSigrid({ desktop, release: releaseOf(smuggled), log: () => {}, libraries }), /brings a node_modules folder of its own/);
+  // An install that fails says so, and the next sync tries again.
+  const failing = sigridPackage({ dependencies: { motion: '15.0.0' } });
+  await assert.rejects(syncSigrid({ desktop, release: releaseOf(failing), log: () => {}, libraries: () => { throw new Error('offline'); } }), /its libraries could not be installed .*\(offline\)/);
+  await syncSigrid({ desktop, release: releaseOf(failing), log: () => {}, libraries });
+  assert.equal(installs.length, 3);
 });

@@ -12,11 +12,15 @@
 // the next one puts vendor/sigrid.old back.
 // Sigrid's LICENSE, THIRD_PARTY.md (which also lists what Sigrid bundles) and provenance.json are copied to
 // public/sigrid-licenses/ (generated, ignored by git), so they travel in the exe; a package without them is refused.
+// Sigrid's own files import the libraries it is built on (the `dependencies` of its package.json: Ark UI, Motion,
+// TipTap...) and leave them to the app's bundler. They are installed beside the copy, in vendor/sigrid/node_modules,
+// where Vite and TypeScript find them from Sigrid's files: Qamille itself names none of them. They are installed
+// again only when the list changes (a stamp in that folder holds its SHA-256).
 // The official repository is the only source. It runs in predev and prebuild, after artcraft:sync, and in CI: Qamille
 // reaches vendor/sigrid through an alias (vite.config.ts, tsconfig.json), and without it the build stops.
 import { execSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isPlainFileName, latestMainRelease, untar } from './github-release.mjs';
@@ -36,6 +40,9 @@ const bare = (spec) => String(spec).trim().replace(/^=?\s*v?/, '');
 const NPM = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 
 const sha256 = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
+// The folder of Sigrid's libraries inside the copy, and the stamp in it: the SHA-256 of the list they were installed from.
+const LIBRARIES = 'node_modules';
+const LIBRARIES_STAMP = '.sigrid-dependencies';
 const readJson = (file) => JSON.parse(readFileSync(file, 'utf8'));
 
 // Every file under `dir` as a forward-slash path relative to it. The package comes off the network, so anything
@@ -44,6 +51,8 @@ function filesOf(dir, prefix = '') {
   const found = [];
   for (const entry of readdirSync(join(dir, prefix), { withFileTypes: true })) {
     const path = prefix ? `${prefix}/${entry.name}` : entry.name;
+    // The libraries installed beside the copy are not part of the package (a new package that brings the folder is refused).
+    if (path === LIBRARIES) continue;
     if (entry.isDirectory()) found.push(...filesOf(dir, path));
     else if (entry.isFile()) found.push(path);
     else throw new Error(`${path} is not a plain file`);
@@ -84,6 +93,7 @@ function inspect(dir) {
 // came from (none for a package built in SIGRID_DIR): the release of tag v1.2.3 must hold version 1.2.3, or a package
 // uploaded to the wrong release would be synced under that tag.
 function verify(dir, tag) {
+  if (existsSync(join(dir, LIBRARIES))) throw new Error(`sigrid: the package brings a ${LIBRARIES} folder of its own, which provenance.json cannot vouch for.`);
   const { provenance, problems } = inspect(dir);
   if (problems.length) throw new Error(`sigrid: the package fails its checks against provenance.json. Rebuild or download it again.\n  ${problems.join('\n  ')}`);
   const version = typeof provenance.version === 'string' ? provenance.version : null;
@@ -145,8 +155,46 @@ function checkPeers(dir, desktop, log) {
   if (mismatches.length) throw new Error(`sigrid: ${mismatches.join('; ')}. Align desktop/package.json with Sigrid, or Sigrid with Qamille.`);
 }
 
+// The list of libraries the package in `dir` asks for, as one SHA-256; '' when it asks for none.
+function librariesWanted(dir) {
+  const wanted = Object.entries(readJson(join(dir, 'package.json')).dependencies ?? {}).sort(([a], [b]) => (a < b ? -1 : 1));
+  return wanted.length ? createHash('sha256').update(JSON.stringify(wanted)).digest('hex') : '';
+}
+const librariesInstalled = (dir) => {
+  const stamp = join(dir, LIBRARIES, LIBRARIES_STAMP);
+  return existsSync(stamp) ? readFileSync(stamp, 'utf8') : null;
+};
+
+// The libraries already installed for the same list go with the new copy, so a sync that changes nothing installs nothing.
 export function replaceVendor(dir, desktop, rename = renameRetrying) {
-  replaceGeneratedDirectory(join(desktop, 'vendor', 'sigrid'), (part) => cpSync(dir, part, { recursive: true }), { rename });
+  const target = join(desktop, 'vendor', 'sigrid');
+  replaceGeneratedDirectory(target, (part) => {
+    cpSync(dir, part, { recursive: true });
+    const wanted = librariesWanted(dir);
+    if (wanted && librariesInstalled(target) === wanted) renameRetrying(join(target, LIBRARIES), join(part, LIBRARIES));
+  }, { rename });
+}
+
+// Only what the package runs on: no development or peer packages (React is Qamille's one copy), no install scripts,
+// and no lockfile written into the copy, whose files are those of provenance.json.
+function npmInstall(dir) {
+  execSync(`${NPM} install --omit=dev --omit=peer --ignore-scripts --no-audit --no-fund --no-package-lock`, { cwd: dir, stdio: 'inherit' });
+}
+
+// Installs the libraries of the copy in vendor/sigrid, unless those of the same list are there already.
+function installLibraries(desktop, log, run) {
+  const dir = join(desktop, 'vendor', 'sigrid');
+  const wanted = librariesWanted(dir);
+  if (!wanted || librariesInstalled(dir) === wanted) return;
+  log(`sigrid: installing its libraries in vendor/sigrid/${LIBRARIES}`);
+  rmSync(join(dir, LIBRARIES), { recursive: true, force: true });
+  try {
+    run(dir);
+  } catch (error) {
+    const how = typeof error.status === 'number' ? `exit code ${error.status}` : error.message;
+    throw new Error(`sigrid: its libraries could not be installed in vendor/sigrid/${LIBRARIES} (${how}). Check the network and run npm run sigrid:sync again.`);
+  }
+  writeFileSync(join(dir, LIBRARIES, LIBRARIES_STAMP), wanted);
 }
 
 function restoreInterrupted(desktop, log) {
@@ -183,7 +231,7 @@ function buildLocal(source, into, log) {
 // Nothing is touched before the package and its peers are good. A cached release that fails its checks is removed from
 // the cache. Without a package the copy in vendor/sigrid stays, but only if it is whole: it is checked against its own
 // provenance.json, like a new one.
-function install(release, desktop, log) {
+function install(release, desktop, log, libraries) {
   const { dir, tag, cached } = release ?? {};
   if (!dir) {
     const advice = `Check the network (the latest release of ${SIGRID_REPO}'s main), or set SIGRID_DIR to a checkout of Sigrid.`;
@@ -192,6 +240,7 @@ function install(release, desktop, log) {
     const { provenance: keptProvenance, problems } = inspect(kept);
     if (problems.length) throw new Error(`sigrid: no release of ${SIGRID_REPO}'s main reachable, and the copy in vendor/sigrid fails its checks against provenance.json. ${advice}\n  ${problems.join('\n  ')}`);
     requireNotices(keptProvenance);
+    installLibraries(desktop, log, libraries);
     writeLicences(desktop);
     log("sigrid: no release of Sigrid's main reachable, keeping the existing copy");
     return;
@@ -205,6 +254,7 @@ function install(release, desktop, log) {
   }
   checkPeers(dir, desktop, log);
   replaceVendor(dir, desktop);
+  installLibraries(desktop, log, libraries);
   writeLicences(desktop);
   log(`sigrid: ${tag ?? `v${provenance.version}`} (${provenance.commit.slice(0, 7)}) synced`);
 }
@@ -212,15 +262,16 @@ function install(release, desktop, log) {
 // desktop: Qamille's desktop folder. release: { tag, dir, cached }, the latest release of Sigrid's main already
 // downloaded, `dir` being the unpacked package (null when there is none) and `cached` the cache folder of the release
 // (removed when the package fails its checks; optional). source: a checkout of Sigrid; it wins
-// over `release`: its package is built there and takes the release's place.
-export async function syncSigrid({ desktop, release = null, source = null, log = console.log }) {
+// over `release`: its package is built there and takes the release's place. libraries(dir): installs the package's
+// libraries in dir/node_modules (npm; the tests replace it).
+export async function syncSigrid({ desktop, release = null, source = null, log = console.log, libraries = npmInstall }) {
   restoreInterrupted(desktop, log);
-  if (!source) return install(release, desktop, log);
+  if (!source) return install(release, desktop, log, libraries);
   // The checkout's package is unpacked into a staging folder of its own, removed at the end.
   const staging = join(desktop, '.cache', 'sigrid-local');
   try {
     buildLocal(source, staging, log);
-    install({ dir: staging }, desktop, log);
+    install({ dir: staging }, desktop, log, libraries);
   } finally {
     rmSync(staging, { recursive: true, force: true });
   }

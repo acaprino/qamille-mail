@@ -43,6 +43,7 @@ export type MailListProps = {
   onVisibleOrderChange?: (value: number[]) => void;
   setThreads: (value: boolean) => void;
   search: string;
+  resultKey: string;
   loading: boolean;
   open: (id: number) => void;
   prefetch: (id: number) => void;
@@ -354,6 +355,7 @@ export default function MailList({
   onVisibleOrderChange,
   setThreads,
   search,
+  resultKey,
   loading,
   open,
   prefetch,
@@ -695,8 +697,9 @@ export default function MailList({
           </Checkbox>
         </Column>
       )}
-      {/* Positioned, so that a row on its way out stays in place inside the scrolled list. */}
+      {/* Only a different result set starts at the top. Refresh, pagination and invalid queries keep the scroll. */}
       <div
+        key={resultKey}
         className="mail-scroll"
         onFocus={(event) => {
           const item = openingRow(event.target);

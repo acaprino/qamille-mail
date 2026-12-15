@@ -2175,6 +2175,7 @@ function MainWindow() {
                     page={s.page}
                     view={view}
                     search={s.search}
+                    resultKey={`${s.displayedQuery}:${s.searchSort}`}
                     loading={s.loading}
                     searchError={s.searchError}
                     searchTools={

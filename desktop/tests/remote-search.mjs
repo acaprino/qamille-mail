@@ -17,6 +17,14 @@ const input = () => page.getByRole('searchbox', { name: 'Search mail', exact: tr
 const notice = () => page.locator('[data-search-coverage]');
 const settled = () => page.locator('.mail-list[aria-busy="false"]').waitFor();
 const details = () => page.getByRole('button', { name: 'Partial results', exact: true });
+const list = page.locator('.mail-scroll');
+async function scrollDown() {
+  const top = await list.evaluate((area) => {
+    area.scrollTop = area.scrollHeight / 2;
+    return area.scrollTop;
+  });
+  assert.ok(top > 0, 'the previous results are scrolled');
+}
 
 try {
   await page.goto(process.env.QAMILLE_PREVIEW_URL || 'http://127.0.0.1:1420');
@@ -42,6 +50,18 @@ try {
   console.log('PASS «More results from the server» brings the rest and then disappears');
 
   await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 1440, height: 720 });
+  await scrollDown();
+  await page.getByRole('combobox', { name: 'Order by' }).click();
+  await page.getByRole('option', { name: 'Relevance' }).click();
+  await settled();
+  assert.equal(await list.evaluate((area) => area.scrollTop), 0, 'changing sort reveals the first result');
+  await scrollDown();
+  await input().fill('server');
+  await input().press('Enter');
+  await settled();
+  assert.equal(await list.evaluate((area) => area.scrollTop), 0, 'a new search starts at the top');
+
   await input().fill('bolletta');
   await input().press('Enter');
   await settled();

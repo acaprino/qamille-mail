@@ -1,5 +1,4 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import Icon from '../ui/Icon';
 import { Separator } from '../ui/Layout';
 import { reportBottomRoom } from '../lib/bottom-room';
 import DraftTabs, { type DraftTab } from '../ui/DraftTabs';
@@ -20,8 +19,6 @@ export type ComposerDockProps = {
   onWindowClosingChange?: (value: boolean) => void;
   workspace: Workspace;
   close: (id: number) => void;
-  compose: () => void;
-  singleKeyShortcuts?: boolean;
   changed: () => void;
   notify: (message: string, error?: boolean) => void;
   queued: (action: UndoAction) => void;
@@ -35,8 +32,6 @@ export default function ComposerDock(props: ComposerDockProps) {
     windowClosing: windowClosingProp,
     workspace,
     close,
-    compose,
-    singleKeyShortcuts = true,
     changed,
     notify,
     queued,
@@ -257,27 +252,18 @@ export default function ComposerDock(props: ComposerDockProps) {
         })}
       </>
 
+      {/* The drafts open here, at the end of the window's foot: the composer rises over the reader, and the list
+          beside it stays free for the messages dragged into it. A new one starts from the title bar's button. */}
       <footer ref={dock} className="composer-dock" aria-label={tr('Bozze aperte', 'Open drafts')}>
-        {/* The drafts open here, not all the saved ones the sidebar counts: the two numbers say different things. */}
-        <span className="dock-label">
-          <Icon name="edit" size={16} />
-          <span>{tr('Bozze aperte', 'Open drafts')}</span>
-          <strong>{drafts.length}</strong>
-        </span>
-        <div className="composer-tabs">
-          <DraftTabs
-            value={activeId === null ? null : String(activeId)}
-            items={tabItems}
-            aria-label={tr('Schede delle bozze', 'Draft tabs')}
-            ids={{ trigger: (id) => `compose-tab-${id}`, content: (id) => `compose-panel-${id}` }}
-            flush={flush}
-            onPick={(value) => select(Number(value))}
-            onReselect={(value) => void minimize(Number(value))}
-            onAdd={compose}
-            addLabel={tr('Nuovo messaggio', 'New message')}
-            addShortcut={singleKeyShortcuts ? 'N' : undefined}
-          />
-        </div>
+        <DraftTabs
+          value={activeId === null ? null : String(activeId)}
+          items={tabItems}
+          aria-label={tr('Schede delle bozze', 'Draft tabs')}
+          ids={{ trigger: (id) => `compose-tab-${id}`, content: (id) => `compose-panel-${id}` }}
+          flush={flush}
+          onPick={(value) => select(Number(value))}
+          onReselect={(value) => void minimize(Number(value))}
+        />
       </footer>
     </>
   );

@@ -239,8 +239,8 @@ them open normally, evict nothing and drop the fields on the next save.
   use the existing Rust IMAP implementation. Provider failures remain visible.
 - Rich-text drafts with autosave, explicit save on close, signatures, attachments,
   reply/forward, sending and scheduling while the app is running.
-- Multiple draft tabs in the footer. Open several messages with **New message**
-  or the footer **+**; click a tab to switch, and use **−** or **Esc** to collapse
+- Multiple draft tabs at the foot of the window, shown only while a draft is open. Open several messages with
+  **New message**; click a tab to switch, and use **−** or **Esc** to collapse
   its editor. The inbox remains usable. **×** saves and closes just that tab.
   Each draft keeps its own text, formatting and autosave while collapsed. Closing
   the desktop waits for every open draft to save; a failed save keeps it open.

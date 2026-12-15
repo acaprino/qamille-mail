@@ -129,7 +129,8 @@ La domanda: che cosa resta di Qamille quando le primitive, i token, i caratteri,
   `Leaving` di Sigrid (`useMotion()`). Finché non è fatto, le eccezioni della v3 restano: le righe della lista sono markup
   semplice con la casella nativa, e `UndoStack` sta fuori da Toast.
 - **Chiuso: le schede delle bozze.** `DraftTabs` è `DocumentTabs` di Sigrid, unita al compositore che le sta sopra
-  (`edge="top"`, `surface="raised"`, `onReselect`): la forma, la croce e il `+` sono di Sigrid.
+  (`edge="top"`, `surface="raised"`, `onReselect`): la forma e la croce sono di Sigrid. Dal 2026-12-15 la fascia non ha
+  più l'etichetta «Bozze aperte» né il `+`, e la riga di stato in fondo alla finestra è tolta.
 - Gli strumenti `ds:export`, `scripts/ds-export*` e `scripts/doop-sync/` sono ritirati: erano costruiti su Svelte e non
   funzionavano più.
 - ADR-0005, ADR-0006, ADR-0007, ADR-0008 e ADR-0010 citano file `.svelte` o `ds/`: valgono per i `.tsx` omonimi e per `src/ui/`.

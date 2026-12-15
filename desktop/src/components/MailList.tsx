@@ -282,7 +282,7 @@ function MailRow({
             <ToolbarButton
               label={`${threads ? t('Completa conversazione', 'Mark thread done') : t('Completa messaggio', 'Mark message done')} · ${subject}`}
               icon={<Icon name="check" size={16} />}
-              variant={hovered ? 'default' : 'outline'}
+              variant="outline"
               absent={!isSelected && !hovered && !focused}
               tabIndex={tab}
               disabled={loading || outputBusy || email.message_ids.some((id) => busyIds.has(id))}

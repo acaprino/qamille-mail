@@ -139,9 +139,9 @@ export default function MeetingRowItem({
   })();
   const tag =
     row.status === 'interrupted'
-      ? { text: tr('Da recuperare', 'To recover'), tone: 'danger' }
+      ? { text: tr('Da recuperare', 'To recover'), tone: 'danger' as const }
       : row.status === 'to_transcribe'
-        ? { text: tr('Da trascrivere', 'To transcribe'), tone: 'warn' }
+        ? { text: tr('Da trascrivere', 'To transcribe'), tone: 'warning' as const }
         : null;
   const showJoin = canJoin && row.status === 'upcoming' && Boolean(row.meetingLink);
   const showSettings = row.status === 'to_transcribe' && Boolean(blocker);

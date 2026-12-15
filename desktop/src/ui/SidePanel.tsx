@@ -12,7 +12,7 @@ import { Sheet, SheetContent } from '@acaprino/sigrid/primitives';
 export { SheetBar, SheetBody, SheetFooter, SheetHeader } from '@acaprino/sigrid/primitives';
 import { useReturnFocus } from '../lib/focus-return';
 
-export type SidePanelProps = Omit<HTMLAttributes<HTMLDivElement>, 'className' | 'style'> & {
+export type SidePanelProps = Omit<HTMLAttributes<HTMLDivElement>, 'className' | 'style' | 'draggable'> & {
   narrow?: boolean;
   ref?: Ref<HTMLDivElement>;
   onScrim: () => void;

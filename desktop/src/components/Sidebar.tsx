@@ -1,16 +1,16 @@
-// Sigrid's sidebar puts the account and its collapse toggle in the header.
+// Sigrid's sidebar puts the chooser of the mail account and its collapse toggle in the header, and the person's row
+// (Sigrid's SidebarAccount, the button of their menu; the avatar alone on the rail) at the foot.
 // Its navigation groups hold Qamille's folders, labels and workspace shortcuts.
 import type { CSSProperties } from 'react';
 import { useAppShell } from '../ui/AppShell';
 import Avatar, { AvatarGroup } from '../ui/Avatar';
-import Button from '../ui/Button';
 import Count from '../ui/Count';
 import Icon from '../ui/Icon';
 import { Cluster } from '../ui/Layout';
 import Menu from '../ui/Menu';
 import { NavItem } from '../ui/NavList';
 import Select from '../ui/Select';
-import { Sidebar as ShellSidebar, SidebarGroup, SidebarRow } from '../ui/Sidebar';
+import { Sidebar as ShellSidebar, SidebarAccount, SidebarGroup } from '../ui/Sidebar';
 import { accountHex } from '../lib/account-color';
 import { desktop } from '../lib/api';
 import { activityCenter, toggleActivityPanel } from '../lib/activity-center';
@@ -83,6 +83,13 @@ export default function Sidebar({
   ];
   const icon = (name: string) => <Icon name={name} size={iconSize} stroke={iconStroke} />;
   const allAccounts = tr('Tutti gli account', 'All accounts');
+  // Under the person's name: the one mailbox, or how many there are.
+  const mailboxes =
+    workspace.accounts.length === 1
+      ? workspace.accounts[0].email
+      : workspace.accounts.length > 1
+        ? tr(`${workspace.accounts.length} account di posta`, `${workspace.accounts.length} mail accounts`)
+        : undefined;
   const avatars = workspace.accounts.map((account) => ({
     name: account.name || account.email, color: accountHex(account.color),
   }));
@@ -90,6 +97,7 @@ export default function Sidebar({
   const header = (
     <Select
       aria-label={tr('Account', 'Account')}
+      variant="soft"
       value={accountId === null ? 'all' : String(accountId)}
       onChange={(value) => selectAccount(value === 'all' ? null : Number(value))}
       items={[
@@ -112,6 +120,7 @@ export default function Sidebar({
       onOpenChange={onOpenChange}
       onCollapsedChange={onCollapsedChange}
       toggle="head"
+      animated
       header={header}
       footer={
         <>
@@ -122,23 +131,12 @@ export default function Sidebar({
             openActivity={openActivity}
             showAll={showAllActivity}
           />
-          <SidebarRow
-            leading={<Avatar name={userName} size="xs" decorative />}
-            end={
-              <Menu
-                label={tr('Menu utente', 'User menu')}
-                tip={tr('Menu utente', 'User menu')}
-                trigger={
-                  <Button variant="icon" aria-label={tr('Menu utente', 'User menu')}>
-                    <Icon name="more" size={16} />
-                  </Button>
-                }
-                items={userMenu}
-              />
-            }
-          >
-            {userName}
-          </SidebarRow>
+          {/* The person's row is the whole button of their menu; on the rail Sigrid keeps it as the avatar alone. */}
+          <Menu
+            label={tr('Menu utente', 'User menu')}
+            trigger={<SidebarAccount name={userName} description={mailboxes} />}
+            items={userMenu}
+          />
         </>
       }
     >
@@ -216,20 +214,6 @@ export default function Sidebar({
           </NavItem>
         </SidebarGroup>
       </div>
-      {collapsed && (
-        <div className="flex justify-center">
-          <Menu
-            label={tr('Menu utente', 'User menu')}
-            tip={userName}
-            trigger={
-              <Button variant="icon" aria-label={tr('Menu utente', 'User menu')}>
-                <Avatar name={userName} size="xs" decorative />
-              </Button>
-            }
-            items={userMenu}
-          />
-        </div>
-      )}
     </ShellSidebar>
   );
 }

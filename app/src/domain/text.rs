@@ -34,7 +34,7 @@ pub(crate) fn visible_html(html: &str) -> String {
     let mut hidden = None;
     for (pos, _) in lower.match_indices('<') {
         let tag = &lower[pos + 1..];
-        let name = tag.split(|ch: char| ch.is_ascii_whitespace() || ch == '>').next().unwrap_or("");
+        let name = tag.split(|ch: char| ch.is_ascii_whitespace() || matches!(ch, '<' | '>')).next().unwrap_or("");
         if let Some(end) = hidden {
             if end == "/head" && name == "body" {
                 start = pos;

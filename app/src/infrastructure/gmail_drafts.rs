@@ -6,6 +6,7 @@ use crate::{
         outbox::RemoteDraft,
     },
 };
+use mail_parser::MimeHeaders;
 use serde_json::{Value, json};
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()

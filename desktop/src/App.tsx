@@ -1788,7 +1788,7 @@ function MainWindow() {
         // counts as saved; a save that fails answers false.
         {
           sessionEnd: async () =>
-            s.view !== 'Settings' || !s.settingsDirty || (await settingsPanel.current?.save()) !== false,
+            s.view !== 'Settings' || !s.settingsDirty || (await settingsPanel.current?.save()) === true,
         },
       ),
     );
@@ -2246,10 +2246,7 @@ function MainWindow() {
               ) : view === 'Settings' ? (
                 <Settings
                   ref={settingsPanel}
-                  sessionChanged={() => {
-                    setServerSession((current) => current + 1);
-                    void refreshWorkspace();
-                  }}
+                  sessionChanged={() => setServerSession((current) => current + 1)}
                   openDrafts={() => navigate('Drafts')}
                   dirty={s.settingsDirty}
                   onDirtyChange={(dirty) => {

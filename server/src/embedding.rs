@@ -633,7 +633,6 @@ struct Record {
 /// Il contenuto di [`RECORDS_FILE`].
 #[derive(Default, Serialize, Deserialize)]
 struct Records {
-    #[serde(default)]
     models: BTreeMap<String, Record>,
     /// Fino a quando (secondi Unix) i vettori restano fermi dopo l'ultimo cambio di modello: la
     /// pausa continua dopo un riavvio.
@@ -877,9 +876,13 @@ impl EmbeddingAdmin {
     /// Il file dei modelli resta: i `#n` dei nomi servono anche al prossimo modello remoto.
     fn back_to_builtin(&self) -> Result<serde_json::Value, String> {
         let mut records = Records::load(&self.records_path);
+        let recovered = EmbeddingSettings::load(&self.path).is_some_and(|settings| records.adopt(&settings));
         let changes = self.begins_pause(None, &mut records);
-        // La pausa che non si scrive dura comunque fino al prossimo riavvio: non blocca il ritorno.
-        if changes && !self.pause.is_zero() && records.save(&self.records_path).is_err() {
+        if recovered {
+            // Prima di eliminare le impostazioni, salva l'ultima copia della sonda.
+            records.save(&self.records_path)?;
+        } else if changes && !self.pause.is_zero() && records.save(&self.records_path).is_err() {
+            // La pausa che non si scrive dura comunque fino al prossimo riavvio.
             tracing::warn!(file = RECORDS_FILE, "fine della pausa non scritta");
         }
         match std::fs::remove_file(&self.path) {

@@ -452,6 +452,8 @@ async fn damaged_model_history_never_reuses_an_incompatible_identity() {
     service.other_vectors.store(true, Ordering::SeqCst);
     let changed = admin(&ts, "PUT", Some(remote_settings(&url))).await;
     assert_eq!(changed.body["active"]["model"], format!("{REMOTE_MODEL}#1"), "{}", changed.text);
+    std::fs::write(records_file(&ts), b"{}").unwrap();
+    std::fs::remove_file(records_file(&ts).with_extension("json.bak")).unwrap();
     assert_eq!(admin(&ts, "DELETE", None).await.status, 200);
     std::fs::remove_file(records_file(&ts)).unwrap();
     service.other_vectors.store(false, Ordering::SeqCst);

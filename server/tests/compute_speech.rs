@@ -269,6 +269,20 @@ async fn a_missing_or_altered_model_or_runtime_is_model_missing() {
     assert_error(&response, 503, "model_missing");
     assert!(response.body["error"]["message"].as_str().unwrap().contains("Reinstall"), "{}", response.text);
     assert!(!altered.path().join("pid").exists(), "the recognizer never ran on an unchecked model");
+    assert_eq!(altered.speech.models()[0].state, "missing");
+    // A separate CLI process must see the failure and be able to repair the same file.
+    let hf = support::fake_hf::FakeHf::start(MODEL.to_vec());
+    let repair = WhisperBackend::with_catalog(altered.path(), &CATALOG)
+        .with_mirror(Some(qamille_compute::download::Mirror::parse(&hf.url).unwrap()));
+    assert_eq!(repair.models()[0].state, "missing");
+    repair.install("whisper-base").unwrap();
+    let start = Instant::now();
+    while repair.models()[0].state == "downloading" && start.elapsed() < Duration::from_secs(10) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(altered.speech.models()[0].state, "ready");
+    assert_eq!(std::fs::read(altered.path().join("ggml-base.bin")).unwrap(), MODEL);
+    assert_eq!(transcribe(&altered.router, VERBOSE, Some(&wav(1))).await.status, 200);
     let without_runtime = setup_with(false, Some(MODEL), 1, 1);
     let response = transcribe(&without_runtime.router, VERBOSE, Some(&wav(1))).await;
     // On this machine `whisper-cli` may be on PATH; only without one is the code checked.

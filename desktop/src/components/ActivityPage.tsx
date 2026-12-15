@@ -108,6 +108,8 @@ export default function ActivityPage({ activities, accounts }: ActivityPageProps
     const last = state.entries[state.entries.length - 1];
     if (!last || state.loading) return;
     const mine = ++sequence.current;
+    // Keep this cursor even if a new entry arrives while fetching or retrying the next page.
+    paged.current = true;
     state.loading = true;
     try {
       const rows = await call<ActivityEntry[]>('activity_page', {
@@ -118,7 +120,6 @@ export default function ActivityPage({ activities, accounts }: ActivityPageProps
       if (mine !== sequence.current) return;
       state.entries = [...state.entries, ...rows];
       state.more = rows.length === PAGE;
-      paged.current = true;
       state.moreError = false;
     } catch {
       // The rows already shown stay; the page says the next ones could not be read.

@@ -3202,8 +3202,15 @@ impl eframe::App for App {
         self.composer_window(ctx);
         self.attachment_window(ctx);
         self.event_window(ctx);
-        if now_ts() >= self.retry_save_at {
+        let closing = self.screenshot.is_none() && ctx.input(|i| i.viewport().close_requested());
+        if closing {
+            self.save_open_tabs();
+        }
+        if closing || now_ts() >= self.retry_save_at {
             self.save_if_needed();
+        }
+        if closing && self.dirty {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
         }
         ctx.request_repaint_after(std::time::Duration::from_secs(1));
 

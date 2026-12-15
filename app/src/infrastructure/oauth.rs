@@ -305,22 +305,26 @@ pub fn sign_in_with_scope(client_id: &str, client_secret: &str, cancel: &AtomicB
     })
 }
 
+// A synchronous Google call cannot be interrupted. Discard its result if cancelled during the wait.
+fn sign_in_step<T>(stopped: &dyn Fn() -> bool, work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    if stopped() { return Err("Sign-in stopped.".into()); }
+    let result = work()?;
+    if stopped() { return Err("Sign-in stopped.".into()); }
+    Ok(result)
+}
+
 fn sign_in_flow(client_id: &str, client_secret: &str, stopped: &dyn Fn() -> bool, scope: &str, login_hint: &str) -> Result<(String, Tokens), String> {
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
     let redirect = format!("http://127.0.0.1:{}", listener.local_addr().map_err(|e| e.to_string())?.port());
     let (state, verifier) = (random_text()?, random_text()?);
     open::that(auth_url_with_scope(client_id, &redirect, &state, &pkce_challenge(&verifier), scope, login_hint)).map_err(|e| format!("Couldn't open the browser: {e}"))?;
     let code = wait_for_code(&listener, &state, stopped)?;
-    if stopped() { return Err("Sign-in stopped.".into()); }
-    let tokens = exchange_code(TOKEN_URL, client_id, client_secret, &code, &verifier, &redirect)?;
-    if stopped() { return Err("Sign-in stopped.".into()); }
+    let tokens = sign_in_step(stopped, || exchange_code(TOKEN_URL, client_id, client_secret, &code, &verifier, &redirect))?;
     check_granted(scope, &tokens.scope)?;
     if tokens.refresh.is_empty() {
         return Err("Google didn't grant lasting access. Please try again.".into());
     }
-    let email = user_email(&tokens.access)?;
-    // Returning this pair hands it to the account transaction. Cancellation ends here.
-    if stopped() { return Err("Sign-in stopped.".into()); }
+    let email = sign_in_step(stopped, || user_email(&tokens.access))?;
     // A new authorization replaces the old one: an access token cached for this address belongs
     // to the previous refresh token.
     forget_access_token(&email);
@@ -614,6 +618,20 @@ Host: x
         });
         assert!(result.unwrap_err().contains("stopped"));
         assert!(!control.active.load(Ordering::Acquire), "the lock is free for the next sign-in");
+    }
+
+    #[test]
+    fn cancelling_during_token_exchange_discards_the_response_and_skips_profile_lookup() {
+        let control = SignInControl::new();
+        let result: Result<(), String> = control.run(|flag| {
+            let stopped = || flag.load(Ordering::Acquire);
+            sign_in_step(&stopped, || {
+                control.cancel();
+                Ok("token")
+            })?;
+            panic!("profile lookup must not start")
+        });
+        assert_eq!(result.unwrap_err(), "Sign-in stopped.");
     }
 
     #[test]

@@ -182,6 +182,8 @@ fn a_damaged_state_file_gives_back_the_previous_save_and_an_unreadable_one_is_an
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let store = FileSyncState::new(&dir);
+    assert!(store.load_with_switches(None, true).is_err());
+    assert!(store.load_with_switches(None, false).is_ok());
     let mut first = SyncState { url: "http://x".into(), since: 1, ..Default::default() };
     first.disabled.insert(id());
     store.save(&first).unwrap();
@@ -191,6 +193,9 @@ fn a_damaged_state_file_gives_back_the_previous_save_and_an_unreadable_one_is_an
     // The newest file is damaged: the switches of the person are not lost with it.
     std::fs::write(dir.join("mailbox-sync.json"), "{\"url\":").unwrap();
     assert_eq!(store.load().unwrap(), first);
+    assert!(store.load_with_switches(None, false).is_err());
+    let saved = std::collections::BTreeSet::from(["recent-exclusion".to_owned()]);
+    assert_eq!(store.load_with_switches(Some(&saved), true).unwrap().disabled, saved);
     // A file that cannot be read is an error, not «empty» (the next save would erase the switches).
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("mailbox-sync.json")).unwrap();

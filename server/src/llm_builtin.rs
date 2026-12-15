@@ -586,7 +586,13 @@ fn start(shared: &Arc<Shared>) -> Result<(Child, ChildGroup, Running), StartFail
             tracing::warn!(model = %settings.model_id, "llm-builtin: cannot lock the model");
             StartFailure::Failed
         })?;
-    let model = (settings.model)().map_err(|_| {
+    let checked = (settings.model)();
+    if let Some((dir, spec)) = &settings.catalog_model
+        && qamille_compute::llm_catalog::present(dir, spec)
+    {
+        crate::compute::record_model_check(&qamille_compute::llm_catalog::model_file(dir, spec), checked.is_ok());
+    }
+    let model = checked.map_err(|_| {
         tracing::warn!(model = %settings.model_id, "llm-builtin: the model failed its check");
         StartFailure::Failed
     })?;
@@ -793,7 +799,7 @@ pub fn settings_from_config(config: &crate::config::Config) -> Option<BuiltinSet
         let meta = std::fs::metadata(&path).map_err(|_| "The model is not installed.".to_owned())?;
         let stamp = (meta.len(), meta.modified().ok());
         let mut seen = lock(&verified);
-        if *seen != Some(stamp) {
+        if *seen != Some(stamp) || crate::compute::model_rejected(&path) {
             llm_catalog::verify(&path, spec, &AtomicBool::new(false))?;
             *seen = Some(stamp);
         }

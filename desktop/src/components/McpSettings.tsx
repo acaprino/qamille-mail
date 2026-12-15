@@ -56,7 +56,7 @@ export default function McpSettings({ workspace, notify }: McpSettingsProps) {
 
   const snapshot = () => JSON.stringify([state.profile, state.calendars]);
   const dirty = () => state.ready && !!state.initial && state.initial !== snapshot();
-  const validProfile = () => /^[A-Za-z0-9_-]{1,80}$/.test(state.profileName) && state.profileName !== '__proto__';
+  const validProfile = () => /^[A-Za-z0-9_-]{1,80}$/.test(state.profileName);
   async function load() {
     state.ready = false;
     state.loadedProfileName = null;
@@ -130,7 +130,7 @@ export default function McpSettings({ workspace, notify }: McpSettingsProps) {
               .split(/[\n,]+/)
               .map((v) => v.trim())
               .filter(Boolean);
-      next.profiles[state.profileName] = current;
+      next.profiles = { ...next.profiles, [state.profileName]: current };
       await call('save_mcp_configuration', { config: next });
       state.config = next;
       state.initial = sent;

@@ -1219,20 +1219,22 @@ impl Accounts {
     /// database conta come no.
     pub async fn device_active(&self, key_sha256: &str) -> bool {
         let hash = key_sha256.to_owned();
+        let now = self.now();
+        let days = self.device_inactive_days;
         self.db
             .blocking(move |conn| {
-                let found: Option<i64> = conn
+                let found: Option<(Option<String>, String)> = conn
                     .query_row(
-                        "SELECT 1 FROM device_keys k
+                        "SELECT d.last_seen_at, d.created_at FROM device_keys k
                          JOIN devices d ON d.id = k.device_id
                          JOIN users u ON u.id = d.user_id
                          WHERE k.key_sha256 = ?1 AND k.revoked_at IS NULL
                            AND d.revoked_at IS NULL AND u.disabled_at IS NULL",
                         [&hash],
-                        |r| r.get(0),
+                        |r| Ok((r.get(0)?, r.get(1)?)),
                     )
                     .optional()?;
-                Ok(found.is_some())
+                Ok(found.is_some_and(|(seen, created)| !inactive(seen.as_deref(), &created, now, days)))
             })
             .await
             .unwrap_or(false)

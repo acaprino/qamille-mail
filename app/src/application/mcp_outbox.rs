@@ -150,18 +150,7 @@ fn enqueue_inner(
             }
             return Ok((previous.clone(), Vec::new()));
         }
-        if store.outbox.iter().any(|o| {
-            o.draft.id == id
-                && matches!(
-                    o.status,
-                    Status::Queued
-                        | Status::Scheduled
-                        | Status::Sending
-                        | Status::Unknown
-                        | Status::SentNotSaved
-                        | Status::NeedsReview
-                )
-        }) {
+        if active_delivery(store, id) {
             return Err(AppError::new(
                 "delivery_pending",
                 "This draft already has an active or uncertain delivery. Check the outbox.",
@@ -821,18 +810,7 @@ fn sync_drafts(context: Arc<ServiceContext>, args: &Value) -> AppResult<Value> {
                         && d.cloud_sync_key == item.draft.cloud_sync_key))
         });
         if let Some(local) = existing {
-            if pending_draft_action(&snapshot, local.id) || snapshot.outbox.iter().any(|o| {
-                o.draft.id == local.id
-                    && matches!(
-                        o.status,
-                        Status::Queued
-                            | Status::Scheduled
-                            | Status::Sending
-                            | Status::Unknown
-                            | Status::SentNotSaved
-                            | Status::NeedsReview
-                    )
-            }) {
+            if pending_draft_action(&snapshot, local.id) || active_delivery(&snapshot, local.id) {
                 conflicts.push(json!({"draft_id":local.id.to_string(),"remote_id":item.id,"reason":"delivery_pending","message":"Cancel or reconcile delivery before synchronizing this draft"}));
                 continue;
             }
@@ -900,18 +878,8 @@ fn sync_drafts(context: Arc<ServiceContext>, args: &Value) -> AppResult<Value> {
             .into_iter()
             .filter(|d| d.account_id == id)
         {
-            if pending_draft_action(&context.read()?, draft.id) || context.read()?.outbox.iter().any(|o| {
-                o.draft.id == draft.id
-                    && matches!(
-                        o.status,
-                        Status::Queued
-                            | Status::Scheduled
-                            | Status::Sending
-                            | Status::Unknown
-                            | Status::SentNotSaved
-                            | Status::NeedsReview
-                    )
-            }) {
+            let store = context.read_shared()?;
+            if pending_draft_action(&store, draft.id) || active_delivery(&store, draft.id) {
                 conflicts.push(json!({"draft_id":draft.id.to_string(),"reason":"delivery_pending","message":"Cancel or reconcile delivery before synchronizing this draft"}));
                 continue;
             }
@@ -921,7 +889,6 @@ fn sync_drafts(context: Arc<ServiceContext>, args: &Value) -> AppResult<Value> {
             {
                 continue;
             }
-            let store = context.read_shared()?;
             let content_hash = draft_hash(&draft, &store.signatures, context.attachments.as_ref())?;
             let previous_content_hash = draft.cloud_baseline(&store.signatures);
             if draft.remote_id.is_some() && previous_content_hash == content_hash {

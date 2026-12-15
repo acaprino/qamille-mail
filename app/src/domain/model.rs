@@ -608,8 +608,8 @@ pub struct Settings {
     #[serde(default)]
     pub mailbox_sync_consent: Option<String>,
     /// Retain the exclusions even when the synchronization cache is rebuilt.
-    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
-    pub mailbox_sync_disabled: std::collections::BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mailbox_sync_disabled: Option<std::collections::BTreeSet<String>>,
     /// Allocated once per workspace, including reservations for interrupted syncs.
     #[serde(default)]
     pub mailbox_id_high_water: Option<u32>,
@@ -681,7 +681,7 @@ impl Default for Settings {
             legacy_local_notice_dismissed: false,
             mailbox_sync: false,
             mailbox_sync_consent: None,
-            mailbox_sync_disabled: Default::default(),
+            mailbox_sync_disabled: Some(Default::default()),
             mailbox_id_high_water: Some(0),
             pending_mailbox_cleanup: Default::default(),
         }

@@ -866,7 +866,7 @@ impl MailService {
         let text_missing = history_complete && parsed.needs_content() && indexed() < local;
         let notice = if let Some(warning) = regional.warning {
             Some(warning)
-        } else if let Some(result) = result.as_ref().filter(|r| remote && !r.failed) {
+        } else if let Some(result) = result.as_ref().filter(|_| remote) {
             Some(Self::server_notice(it, result))
         } else if history_complete {
             text_missing.then(|| {
@@ -2348,7 +2348,7 @@ mod activity_tests {
         for (index, row) in rows.iter().enumerate() {
             lookup.add(index, row);
         }
-        let mut candidates = 0;
+        let mut candidates = 0usize;
         for (index, row) in rows.iter().enumerate() {
             assert_eq!(lookup.find(&rows, row), Some(index));
             candidates += SyncLookup::keys(row).map(|key| lookup.0[&key].len()).sum::<usize>();

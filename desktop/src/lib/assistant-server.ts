@@ -8,7 +8,7 @@ import type { Settings } from './types';
 type Destination = Pick<Settings, 'ai_provider' | 'ai_base_url'>;
 
 export function assistantEndpoint(settings: Destination): string {
-  const custom = settings.ai_base_url.trim().replace(/\/+$/, '');
+  const custom = (settings.ai_base_url ?? '').trim().replace(/\/+$/, '');
   switch (settings.ai_provider) {
     case 'Anthropic': return custom || 'https://api.anthropic.com';
     case 'OpenAiCompatible': return custom || 'https://api.openai.com/v1';
@@ -63,7 +63,7 @@ export function providerItems(status: LlmStatus | null): ProviderItem[] {
     { value: 'Offline', label: { it: 'Regole integrate · offline', en: 'Built-in rules · offline' }, ownKey: false },
     { value: 'Anthropic', label: { it: 'Anthropic', en: 'Anthropic' }, ownKey: true },
     { value: 'OpenAiCompatible', label: { it: 'Compatibile con OpenAI', en: 'OpenAI-compatible' }, ownKey: true },
-    { value: 'Ollama', label: { it: 'Ollama · locale', en: 'Ollama · local' }, ownKey: true },
+    { value: 'Ollama', label: { it: 'Ollama', en: 'Ollama' }, ownKey: true },
   ];
 }
 

@@ -319,16 +319,19 @@ export default function Settings({
     if (form.busy) return false;
     const sent = copy(form.settings);
     const aiKey = form.aiKey;
+    const keyUpdate = aiKeyUpdate(baseline.current, sent, aiKey);
     const googleSecret = form.googleSecret;
     const saved = await run(
       async () => {
         const receipt = await call<string | null>('save_settings', {
           update: {
             settings: sent,
-            ai_key: aiKeyUpdate(baseline.current, sent, aiKey),
+            ai_key: keyUpdate,
             google_client_secret: googleSecret || null,
           },
         });
+        // A slow or failed workspace refresh must not expose the old chat to the new provider.
+        if (keyUpdate !== null) sessionChanged();
         if (receipt) sent.settings_credential_receipt = form.settings.settings_credential_receipt = receipt;
         else {
           delete form.settings.settings_credential_receipt;
@@ -688,6 +691,7 @@ export default function Settings({
                               const saved = await call<boolean>('server_record_llm_consent', {
                                 shown: { url, label, external, consent_id },
                               });
+                              if (saved) sessionChanged();
                               setLlmStatus(await call<LlmStatus>('server_llm_status'));
                               if (!saved) throw new Error(tr('Il provider è cambiato. Controlla il nuovo provider.', 'The provider changed. Review the new provider.'));
                             }, tr('Provider confermato.', 'Provider confirmed.'))
@@ -776,7 +780,10 @@ export default function Settings({
                 <SignatureSettings workspace={workspace} changed={changed} notify={notify} />
               </Suspense>
             ) : section === 'Compute' ? (
-              <ComputeSettings sessionChanged={sessionChanged} />
+              <ComputeSettings sessionChanged={() => {
+                sessionChanged();
+                props.current.changed();
+              }} />
             ) : section === 'Search' ? (
               <IndexingSettings />
             ) : section === 'Contacts' ? (

@@ -42,7 +42,17 @@ try {
     await expect(panel.getByText('Qamille Professional mensile')).toBeVisible();
     await expect(panel.getByText('€9.00 a month')).toBeVisible();
 
+    await page.evaluate(() => {
+      window.__previewCommandBarrier = { server_checkout_status: new Promise((resolve) => { window.completeCheckout = resolve; }) };
+      window.refreshDuringCheckout = setInterval(() => window.dispatchEvent(new CustomEvent('app-event', {
+        detail: { kind: 'counts-changed', account_id: 1 },
+      })), 500);
+    });
     await panel.getByRole('listitem').filter({ hasText: 'annuale' }).getByRole('button', { name: 'Subscribe' }).click();
+    await expect.poll(() => page.evaluate(() => window.__previewCalls.includes('server_checkout_status'))).toBe(true);
+    await page.waitForTimeout(2200);
+    assert.equal(await page.evaluate(() => window.__previewCalls.filter((c) => c === 'server_checkout_status').length), 1);
+    await page.evaluate(() => { clearInterval(window.refreshDuringCheckout); window.completeCheckout(); });
     await expect(page.getByText('Subscription active: compute moves to the server.')).toBeVisible();
     await expect(panel.getByText(/^Qamille Professional annuale: active, renews on/)).toBeVisible();
     await expect(panel.getByRole('button', { name: 'Manage subscription' })).toBeVisible();
@@ -57,9 +67,25 @@ try {
     await expect(dialog.getByText(/cancel it at once with the payment processor/)).toBeVisible();
     await expect(dialog.getByRole('button', { name: 'Manage subscription' })).toBeVisible();
     assert.equal(await dialog.getByLabel('Password').count(), 0);
+    await page.evaluate(async () => {
+      const { registerCloseGuard } = await import('/src/lib/window-close.ts');
+      window.removeGuard = registerCloseGuard('test-change', async () => false, { sessionEnd: async () => false });
+    });
+    await dialog.getByRole('button', { name: 'Confirm with Google and delete' }).click();
+    await expect(dialog.getByText(/Save open changes/)).toBeVisible();
+    assert.equal(await page.evaluate(() => window.__previewCalls.includes('server_delete_account_browser')), false);
+    await page.evaluate(() => {
+      window.removeGuard();
+      window.__previewCommandBarrier = { server_delete_account_browser: new Promise((resolve) => { window.confirmDelete = resolve; }) };
+    });
     // The page reloads at once (Professional): the notice of the deletion goes with it, the sign-in screen is what is seen.
     await page.evaluate(() => (window.__beforeReload = true));
     await dialog.getByRole('button', { name: 'Confirm with Google and delete' }).click();
+    await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeDisabled();
+    await expect(dialog.getByRole('button', { name: 'Stop Google sign-in' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeVisible();
+    await page.evaluate(() => { window.confirmDelete(); });
     await page.waitForFunction(() => !window.__beforeReload, null, { timeout: 15000 }).catch(() => {});
     await page.waitForLoadState('load');
     const signIn = page.getByText('Sign in to Qamille', { exact: true });

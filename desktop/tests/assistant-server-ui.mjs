@@ -4,7 +4,7 @@
 // shows no key fields for it.
 // Run against the browser preview: QAMILLE_PREVIEW_URL (default http://127.0.0.1:1420).
 import assert from 'node:assert/strict';
-import { chromium } from '@playwright/test';
+import { chromium, expect } from '@playwright/test';
 
 const browser = await chromium.launch({ channel: 'msedge', headless: true, args: ['--force-prefers-reduced-motion'] });
 const errors = [];
@@ -70,6 +70,29 @@ try {
     await page.getByRole('combobox', { name: 'Provider' }).click();
     const options = await page.getByRole('option').allTextContents();
     assert.ok(!options.includes('Qamille server'), options.join('|'));
+    await page.getByRole('option', { name: 'OpenAI-compatible' }).click();
+    const endpoint = page.getByLabel('Endpoint');
+    const key = page.getByLabel('API key');
+    await endpoint.fill('https://old.example/v1');
+    await key.fill('synthetic-key');
+    await page.getByRole('combobox', { name: 'Provider' }).click();
+    await page.getByRole('option', { name: 'Ollama' }).click();
+    await expect(endpoint).toHaveValue('');
+    await expect(key).toHaveValue('');
+    await expect(page.getByText('Destination: http://localhost:11434/v1')).toBeVisible();
+    await key.fill('first');
+    await page.evaluate(() => {
+      window.__previewCommandBarrier = { save_settings: new Promise((resolve) => { window.completeSave = resolve; }) };
+    });
+    const save = page.getByRole('button', { name: 'Save changes', exact: true });
+    await save.click();
+    await expect(page.getByRole('button', { name: 'Working…' })).toBeVisible();
+    await key.fill('second');
+    await page.evaluate(() => window.completeSave());
+    await expect(save).toBeEnabled();
+    await expect(key).toHaveValue('second');
+    await endpoint.fill('https://replacement.example/v1');
+    await expect(key).toHaveValue('');
     await context.close();
   }
   assert.deepEqual(errors, []);

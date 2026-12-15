@@ -56,7 +56,7 @@ await page.addInitScript(() => {
         return { items: events };
       }
       if (action === 'sync_calendar') return { status: 'complete' };
-      if (action === 'read_event' && args.args.id === 'weekly-master') return { id: 'weekly-master', revision: 'series-v1' };
+      if (action === 'read_event' && args.args.id === 'weekly-master') return { id: 'weekly-master', revision: window.seriesRevision || 'series-v1' };
       if (action === 'delete_event') {
         const at = events.findIndex((event) => event.id === args.args.id || event.recurringEventId === args.args.id);
         if (at >= 0) events.splice(at, 1);
@@ -261,6 +261,8 @@ try {
   await following.getByRole('button', { name: 'Cancel' }).click();
   await scope.click();
   await page.getByRole('option', { name: 'All events in the series', exact: true }).click();
+  await expect(edit.getByText(/Series · weekly-master/)).toBeVisible();
+  await page.evaluate(() => { window.seriesRevision = 'series-v2'; });
   await edit.getByRole('button', { name: 'Delete', exact: true }).click();
   const series = page.getByRole('dialog', { name: 'Delete the entire series “Weekly review”?' });
   await expect(series).toHaveAccessibleDescription(/Every occurrence in the series/);
@@ -268,6 +270,7 @@ try {
   await expect(block('Weekly review')).toHaveCount(0);
   const deletion = await page.evaluate(() => window.calendarCalls.filter((entry) => entry.action === 'delete_event').at(-1).args);
   assert.deepEqual([deletion.id, deletion.scope, deletion.expected_revision], ['weekly-master', 'series', 'series-v1']);
+  assert.equal(await page.evaluate(() => window.calendarCalls.filter((entry) => entry.action === 'read_event').length), 1);
   console.log('PASS the confirmation names the exact recurrence scope before sending the deletion');
 
   // A line marks the current time in today's column.

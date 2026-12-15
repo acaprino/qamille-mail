@@ -82,7 +82,8 @@ async fn rig_on(platform: Platform) -> Rig {
         if slow_model.load(std::sync::atomic::Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(800));
         }
-        if model_path.is_file() { Ok(model_path.clone()) } else { Err("The model is not installed.".to_owned()) }
+        llm_catalog::verify(&model_path, spec, &std::sync::atomic::AtomicBool::new(false))?;
+        Ok(model_path.clone())
     });
     let supervisor = LlmSupervisor::new(settings, Default::default());
     let models = Arc::new(
@@ -318,6 +319,21 @@ async fn the_windows_install_adds_the_runtime_bytes_to_the_total() {
     }
     assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 1, "the engine is downloaded first");
     assert_eq!(std::fs::read(llm_catalog::model_file(dir.path(), &catalog[0])).unwrap(), body);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_hash_check_allows_reinstalling_the_same_size_model() {
+    let rig = rig().await;
+    let file = rig.model_file();
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, vec![0u8; rig.spec.bytes as usize]).unwrap();
+    let supervisor = Arc::clone(&rig.supervisor);
+    assert!(tokio::task::spawn_blocking(move || supervisor.endpoint().is_err()).await.unwrap());
+    let rejected = rig.state_of("llm-medio").await;
+    assert_eq!(rejected["state"], "missing");
+    assert!(rejected["error"].as_str().unwrap().contains("Reinstall"));
+    rig.install_ready().await;
+    assert_eq!(std::fs::read(file).unwrap(), payload(20_000));
 }
 
 #[tokio::test(flavor = "multi_thread")]

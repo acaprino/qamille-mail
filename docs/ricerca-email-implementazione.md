@@ -27,7 +27,7 @@ Esito finale: 36 test dei servizi, 11 del motore/MCP, 2 di architettura, 5 dei f
 
 È riuscita anche una prova dell’eseguibile desktop, collegando l’automazione a un’istanza con soli account Sample e dati separati in `checks/native-search-smoke`: mittente esatto, intervallo di un giorno, fuso configurato, paginazione e validazione tramite i comandi Rust; errore di data invalida con risultati precedenti conservati nell’interfaccia. Lo script è `desktop/tests/search-native.mjs`. L’istanza di prova è stata chiusa al termine.
 
-Comandi principali: `cargo test --offline --no-default-features --test search --test services --test layers` dalla cartella `app`; `node tests/regional.mjs`, `node tests/preview-search.mjs` e `npm run build` dalla cartella `desktop`. I test browser sono in `desktop/tests/search.mjs` e richiedono l’anteprima già avviata.
+Dalla cartella `app` il comando per la suite Rust è `cargo test --offline --test search --test services --test layers`. Dalla cartella `desktop` i comandi sono `node tests/regional.mjs`, `node tests/preview-search.mjs` e `npm run build`. I test browser sono in `desktop/tests/search.mjs` e richiedono l’anteprima già avviata.
 
 In questo ambiente i test dei servizi usano `TEMP` e `TMP` dentro `checks/search-temp`, dopo un errore di accesso al percorso temporaneo esterno. I test con dati su disco richiedono `QAMILLE_DATA` separato dai dati dell’utente, per esempio `checks/search-test-data`.
 

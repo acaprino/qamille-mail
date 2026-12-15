@@ -5,6 +5,7 @@ import {
   applyRows,
   carriesFlags,
   coalescing,
+  enqueueHistoryNotice,
   parseAppEvent,
   readRowsMax,
   rowMatches,
@@ -212,6 +213,29 @@ test('applyRows replaces a row that still matches, keeping its place', () => {
   assert.equal(result.items[1].subject, 'Edited');
   assert.equal(result.total, 3);
   assert.equal(result.next_offset, 3);
+});
+
+test('a read on the last row of a partial page preserves its slot and adjusts whole-folder counts', () => {
+  const priority = { section: 'Priority' };
+  const page = deepFreeze(pageOf([row(1), row(2), row(3, priority)], {
+    next_offset: 3, total: 9, unread_total: 6, priority_total: 2,
+  }));
+  const read = applyRows(page, [3], [row(3, { ...priority, read: true })], inbox(), 0);
+  assert.deepEqual(ids(read), [1, 2, 3]);
+  assert.deepEqual([read.next_offset, read.total, read.unread_total, read.priority_total], [3, 9, 5, 1]);
+  const inserted = applyRows(read, [4], [row(4, { ...priority, date: 2000 })], inbox(), 0);
+  assert.deepEqual(ids(inserted), [4, 1, 2, 3]);
+  assert.deepEqual([inserted.next_offset, inserted.total, inserted.unread_total, inserted.priority_total], [4, 10, 6, 2]);
+});
+
+test('a delayed history decision cannot close a second account notice', () => {
+  const first = { accountId: 1, count: 100 }, second = { accountId: 2, count: 200 };
+  let queue = enqueueHistoryNotice([], first);
+  const pending = queue[0];
+  queue = enqueueHistoryNotice(queue, second);
+  queue = enqueueHistoryNotice(queue, first);
+  assert.deepEqual(queue, [first, second]);
+  assert.deepEqual(queue.filter((item) => item.accountId !== pending.accountId), [second]);
 });
 
 test('applyRows inserts a row that joins the list at its place in the order', () => {

@@ -1,7 +1,27 @@
 // The assistant «Server Qamille» (gateway LLM, wave 5): consent text, provider choice, new consent.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { consentText, llmModelName, needsReconsent, providerItems, reconsentText } from '../src/lib/assistant-server.ts';
+import { aiKeyUpdate, assistantEndpoint, assistantSession, consentText, llmModelName, needsReconsent, providerItems, reconsentText } from '../src/lib/assistant-server.ts';
+
+test('a provider or endpoint change never implicitly reuses a saved credential', () => {
+  const saved = { ai_provider: 'OpenAiCompatible', ai_base_url: 'https://proxy.example/v1' };
+  const local = { ai_provider: 'Ollama', ai_base_url: '' };
+  assert.equal(assistantEndpoint(local), 'http://localhost:11434/v1');
+  assert.equal(assistantEndpoint(saved), saved.ai_base_url);
+  assert.equal(aiKeyUpdate(saved, saved, ''), null);
+  assert.equal(aiKeyUpdate(saved, local, ''), '');
+  assert.equal(aiKeyUpdate(saved, { ...saved, ai_base_url: '' }, ''), '');
+  assert.equal(aiKeyUpdate(saved, local, 'new-key'), 'new-key');
+});
+
+test('chat identity changes across provider, server session, account and consent boundaries', () => {
+  const saved = { ai_provider: 'QamilleServer', ai_base_url: '', llm_consent: 'A' };
+  const before = assistantSession(saved, 1, [1]);
+  assert.notEqual(before, assistantSession(saved, 2, [1]));
+  assert.notEqual(before, assistantSession(saved, 1, [2]));
+  assert.notEqual(before, assistantSession({ ...saved, llm_consent: 'B' }, 1, [1]));
+  assert.notEqual(before, assistantSession({ ...saved, ai_provider: 'Ollama' }, 1, [1]));
+});
 
 const external = { model: 'gpt', models: ['gpt'], external: true, label: 'OpenAI', context_tokens: null };
 const internal = { model: 'llm-medio', models: ['llm-medio'], external: false, label: 'Server', context_tokens: 8192 };

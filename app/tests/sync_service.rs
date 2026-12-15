@@ -712,7 +712,9 @@ fn switching_a_mailbox_off_takes_its_credential_off_the_server_and_the_others_ar
     b.sync.sync_now().unwrap();
     let item = item_id("gmail", "giulia@gmail.com");
     a.sync.set_mailbox(id, false).unwrap();
+    assert!(a.sync.status().unwrap().mailboxes[0].removal_pending);
     a.sync.sync_now().unwrap();
+    assert!(!a.sync.status().unwrap().mailboxes[0].removal_pending);
     assert!(server.item(&item).is_none(), "«only on this computer»: the server no longer keeps it");
     assert_eq!((a.store().accounts.len(), a.token("giulia@gmail.com").as_str()), (1, "t"));
     // The other computer is asked, and the words say «removed or switched off», not just «removed».
@@ -808,6 +810,7 @@ fn a_disabled_mailbox_is_neither_uploaded_nor_updated_and_resumes_when_turned_on
     let (server, a, b) = pair();
     let id = a.add_gmail("giulia@gmail.com", "t", CLIENT);
     a.sync.set_mailbox(id, false).unwrap();
+    *a.state.0.lock().unwrap() = Default::default(); // missing cache or older backup
     a.sync.sync_now().unwrap();
     assert!(server.0.lock().unwrap().rows.is_empty(), "nothing is sent: {:?}", server.0.lock().unwrap().rows.keys().collect::<Vec<_>>());
     // A remote item for a disabled mailbox is ignored.
@@ -1037,4 +1040,17 @@ fn restore_keeps_a_known_tombstone_and_newer_local_edits() {
     let restored = server.item(&kept).unwrap().1;
     assert_eq!(restored.account.name, "Local edit");
     assert_eq!(restored.credential.value, "renewed-token");
+}
+
+#[test]
+fn disabling_this_mailbox_during_listing_blocks_the_outgoing_credential() {
+    let (server, a, _b) = pair();
+    let id = a.add_gmail("uno@gmail.com", "t", CLIENT);
+    let a = Arc::new(a);
+    let other = a.clone();
+    server.0.lock().unwrap().before_list = Some(Box::new(move || {
+        other.sync.set_mailbox(id, false).unwrap();
+    }));
+    a.sync.sync_now().unwrap();
+    assert!(server.0.lock().unwrap().bodies.is_empty());
 }

@@ -182,6 +182,8 @@ try {
     await expect(tab(titleB)).toBeFocused();
   });
   await step('Opening the same draft from Drafts reuses its existing tab', async () => {
+    // The step before left the Calendar open, whose sidebar lists calendars: the folders are the Mail's.
+    await page.locator('[data-slot="toolbar-tab"]').filter({ hasText: 'Mail' }).first().click();
     await page.getByRole('button', { name: /^Drafts\s*\d*$/ }).click();
     await page
       .getByRole('list', { name: 'Drafts' })

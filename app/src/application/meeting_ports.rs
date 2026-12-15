@@ -33,7 +33,11 @@ pub trait MeetingRepository: Send + Sync {
     /// Delete only the audio files of a live meeting and keep everything else; returns the
     /// bytes freed. It does NOT claim the job lease: the caller already holds it (a worker
     /// thread, or recovery). Fails with `recording_busy` while a recorder owns the folder.
-    fn discard_audio(&self, id: u64) -> AppResult<u64>;
+    fn discard_audio(&self, id: u64) -> AppResult<u64> {
+        self.discard_audio_checked(id, None)
+    }
+    /// Validate the preview again while holding the same record lock as the deletion.
+    fn discard_audio_checked(&self, id: u64, preview_revision: Option<u64>) -> AppResult<u64>;
     /// What `discard_audio` would free, without touching anything.
     fn audio_bytes(&self, id: u64) -> AppResult<u64>;
     fn save_job_result(&self, checkpoint: &MeetingJobCheckpoint) -> AppResult<()>;

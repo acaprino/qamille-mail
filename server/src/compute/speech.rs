@@ -94,13 +94,26 @@ pub struct WhisperBackend {
 /// Prefix of the folder of one transcription inside the work folder.
 const WORK_PREFIX: &str = "qamille-stt-";
 
-/// Creates `dir` readable only by this user, and removes what a killed server left in it.
+/// Creates `dir` readable only by this user. Model management must leave live work alone.
 fn prepare_work_dir(dir: &Path) {
     let _ = std::fs::create_dir_all(dir);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    }
+}
+
+fn work_lock(dir: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(dir.join(".work.lock"))
+}
+
+/// Only serve collects leftovers. A second server sharing the directory must skip cleanup
+/// while any transcription holds the shared lock, including work in another process.
+pub(crate) fn cleanup_work_dir(dir: &Path) {
+    let Ok(lock) = work_lock(dir) else { return };
+    if lock.try_lock().is_err() {
+        return;
     }
     if let Ok(entries) = std::fs::read_dir(dir) {
         for entry in entries.flatten() {
@@ -198,8 +211,7 @@ impl WhisperBackend {
         self
     }
 
-    /// With the work folder `work` (`serve`: `<data_dir>/compute-work`), made private and
-    /// emptied of what an earlier run left.
+    /// With the private work folder `work` (`serve`: `<data_dir>/compute-work`).
     pub fn with_work_dir(mut self, work: impl Into<PathBuf>) -> Self {
         self.work = work.into();
         prepare_work_dir(&self.work);
@@ -240,6 +252,8 @@ impl WhisperBackend {
         let present = whisper::model_present(&self.dir, spec);
         let (state, error) = if install.running {
             ("downloading", None)
+        } else if present && super::model_rejected(&whisper::model_file(&self.dir, spec)) {
+            ("missing", install.error.or_else(|| Some("The transcription model failed its check. Reinstall the model.".to_owned())))
         } else if present && runtime.is_ok() {
             ("ready", None)
         } else {
@@ -276,8 +290,12 @@ impl WhisperBackend {
         }
         let stamp = file_stamp(&path);
         let known = self.verified.lock().ok().and_then(|verified| verified.get(spec.size).copied());
-        if stamp.is_none() || known != stamp {
-            whisper::verify(&path, spec.bytes, spec.sha256, cancel).map_err(speech_error)?;
+        if stamp.is_none() || known != stamp || super::model_rejected(&path) {
+            let result = whisper::verify(&path, spec.bytes, spec.sha256, cancel);
+            if !matches!(&result, Err(SpeechError::Cancelled)) {
+                super::record_model_check(&path, result.is_ok());
+            }
+            result.map_err(speech_error)?;
             if let (Ok(mut verified), Some(stamp)) = (self.verified.lock(), stamp) {
                 verified.insert(spec.size, stamp);
             }
@@ -320,6 +338,9 @@ impl SpeechBackend for WhisperBackend {
                 }
             };
             let result = whisper::install_with(&dir, spec, &options, &AtomicBool::new(false), &progress);
+            if result.is_ok() {
+                super::record_model_check(&whisper::model_file(&dir, spec), true);
+            }
             if let Ok(mut installs) = installs.lock() {
                 let error = result.as_ref().err().cloned();
                 installs.insert(spec.size, Install { running: false, done: 0, total: 0, error });
@@ -357,7 +378,11 @@ impl SpeechBackend for WhisperBackend {
             return Err(ComputeError::PausedForMemory { retry_after_s: MEMORY_RETRY_S });
         };
         let unprepared = || ComputeError::Internal("Cannot prepare the speech recognizer.".to_owned());
-        let _ = std::fs::create_dir_all(&self.work);
+        if !self.work.is_dir() {
+            prepare_work_dir(&self.work);
+        }
+        let lock = work_lock(&self.work).map_err(|_| unprepared())?;
+        lock.lock_shared().map_err(|_| unprepared())?;
         let work = self.work.join(format!("{WORK_PREFIX}{}", uuid::Uuid::new_v4().simple()));
         private_dir(&work).map_err(|_| unprepared())?;
         let work = WorkFolder(work);
@@ -395,6 +420,13 @@ mod tests {
         std::fs::write(work.join("keep.txt"), b"not ours").unwrap();
         let backend = WhisperBackend::new(root.join("speech")).with_work_dir(&work);
         assert_eq!(backend.work_dir(), work.as_path());
+        assert!(left.exists(), "constructing the backend must not remove any work");
+        let active = work_lock(&work).unwrap();
+        active.lock_shared().unwrap();
+        cleanup_work_dir(&work);
+        assert!(left.join("input.wav").exists());
+        drop(active);
+        cleanup_work_dir(&work);
         assert!(!left.exists(), "the audio of a killed run is removed at start");
         assert!(work.join("keep.txt").exists(), "only our folders are removed");
         let request = work.join(format!("{WORK_PREFIX}new"));

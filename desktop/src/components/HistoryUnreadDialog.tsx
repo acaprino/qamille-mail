@@ -34,7 +34,7 @@ export default function HistoryUnreadDialog({ accountId, account, count, onClose
     <Modal
       size="sm"
       aria-labelledby="history-unread-title"
-      onClose={() => onClose()}
+      onClose={() => { if (!busy) onClose(); }}
       initialFocus={() => leave.current}
     >
       <h2 id="history-unread-title">{tr('Molta posta vecchia da leggere', 'Lots of old unread mail')}</h2>

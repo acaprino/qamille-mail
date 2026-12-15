@@ -468,7 +468,7 @@ check("17. the installer removes the start at sign-in, the old worker's startup 
   const written = launcher.match(/\.join\("(Microsoft\/Windows\/[^"]*\.vbs)"\)/);
   assert.ok(written, 'startup_launcher no longer joins a .vbs path: change this check and the hook together');
   const startupFile = written[1].replaceAll('/', '\\');
-  const dataDir = rustItem(read('../app/src/infrastructure/legacy_store.rs'), 'pub fn data_dir()');
+  const dataDir = rustItem(read('../app/src/infrastructure/workspace_store.rs'), 'pub fn data_dir()');
   assert.match(dataDir, /\.parent\(\)[\s\S]*\.join\("data"\)/, 'the data folder is still <executable folder>\\data');
 
   const before = nshMacro(hooks, 'NSIS_HOOK_PREUNINSTALL');
@@ -506,9 +506,10 @@ check("17. the installer removes the start at sign-in, the old worker's startup 
   // where Qamille keeps nothing: its data and credentials.key sit beside the program.
   assert.match(
     after,
-    /\$\{If\}\s+\$DeleteAppDataCheckboxState\s*=\s*1\s+\$\{AndIf\}\s+\$UpdateMode\s*<>\s*1\s+\$\{AndIf\}\s+\$INSTDIR\s*!=\s*""\s+RMDir\s+\/r\s+"\$INSTDIR\\data"/,
+    /\$\{If\}\s+\$DeleteAppDataCheckboxState\s*=\s*1\s+\$\{AndIf\}\s+\$UpdateMode\s*<>\s*1\s+\$\{AndIf\}\s+\$INSTDIR\s*!=\s*""\s+ReadEnvStr \$0 QAMILLE_DATA[\s\S]*?ReadEnvStr \$0 QEMILLE_DATA[\s\S]*?ReadEnvStr \$0 SPARKLONE_DATA[\s\S]*?\$\{If\} \$0 != ""[\s\S]*?\$\{ElseIf\} \$\{FileExists\} "\$INSTDIR\\data\\store\.sqlite"[\s\S]*?\/SD IDNO IDNO \+2\s+RMDir\s+\/r\s+"\$INSTDIR\\data"/,
     'the data folder must go only when the box is ticked, never on an /UPDATE, and never from an empty $INSTDIR',
   );
+  assert.equal((after.match(/RMDir\s+\/r\b/g) ?? []).length, 1, 'a custom data path must never be removed automatically');
   assert.ok(!/RMDir\s+\/r\s+"\$INSTDIR"/.test(after), 'only the data folder is removed recursively, never the install folder');
   // The worker's startup file is never written again: nothing in the app puts it back.
   assert.ok(!/refresh_autostart/.test(hooks), 'the hooks no longer point to refresh_autostart, which is gone');

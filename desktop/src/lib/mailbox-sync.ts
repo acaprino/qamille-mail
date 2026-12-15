@@ -17,6 +17,7 @@ export interface MailboxSwitch {
   account_id: number;
   enabled: boolean;
   needs_reconnect: boolean;
+  removal_pending?: boolean;
   /** Why the mailbox is not synchronized although it is switched on, in the backend's words. */
   problem?: string | null;
 }
@@ -64,8 +65,8 @@ export function statusText(status: SyncStatus | null, time: (seconds: number) =>
   switch (status.mode) {
     case 'off':
       return {
-        it: 'Spenta: le caselle restano solo su questo computer.',
-        en: 'Off: your mailboxes stay on this computer only.',
+        it: 'In pausa su questo computer. Le configurazioni e le credenziali già sincronizzate restano sul server.',
+        en: 'Paused on this computer. Previously synchronized settings and credentials remain on the server.',
       };
     case 'paused_for_subscription':
       return {

@@ -636,3 +636,35 @@ fn a_write_refused_for_missing_consent_forgets_the_grant_and_stays_pending() {
     assert_eq!(gateway.calls("authorize 1 write=true"), before + 1);
     assert!(state(&fx).settings.write_granted.contains(&"google:1".to_string()));
 }
+
+#[test]
+fn the_open_contact_form_merges_independent_google_edits_and_rejects_overlaps() {
+    for same_field in [false, true] {
+        let (fx, gateway) = online();
+        gateway.put(1, vec![person("people/1", "e1", "Ada", "ada@x.it")]);
+        fx.service.sync_book("google:1").unwrap();
+        let card = all(&fx).remove(0);
+        let keys: Vec<_> = card.origins.iter().filter(|o| o.writable).map(|o| o.key.clone()).collect();
+        let mut edited = card.fields.clone();
+        edited.name = "Ada L.".into();
+        let mut remote = person("people/1", "e2", "Ada", "ada@x.it");
+        remote.fields.org = "New Org".into();
+        if same_field {
+            remote.fields.name = "Ada Lovelace".into();
+        }
+        gateway.deltas.lock().unwrap().insert(1, vec![remote]);
+        fx.service.sync_book("google:1").unwrap();
+        assert_eq!(fx.service.update_from(&card.id, edited.clone(), &card.fields, &[]).unwrap_err().code, "contact_changed");
+        let result = fx.service.update_from(&card.id, edited, &card.fields, &keys);
+        if same_field {
+            assert_eq!(result.unwrap_err().code, "contact_changed");
+            assert!(state(&fx).queue.is_empty());
+            assert_eq!(all(&fx)[0].fields.name, "Ada Lovelace");
+        } else {
+            let saved = result.unwrap();
+            assert_eq!(saved.fields.name, "Ada L.");
+            assert_eq!(saved.fields.org, "New Org");
+            assert_eq!(state(&fx).queue.len(), 1);
+        }
+    }
+}

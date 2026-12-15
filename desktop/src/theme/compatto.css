@@ -17,6 +17,25 @@
 
 :root:not([data-scheme]),
 :root[data-scheme='light'] {
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+  --radius-nest: 6px;
+  --radius-button: 8px;
+  --radius-check: 9999px;
+  --radius-chip: 6px;
+  --radius-checkbox: 6px;
+  --icon-stroke: 1.5;
+  --icon-cap: round;
+  --icon-join: round;
+  --border-width: 1px;
+  --elevation-xs: var(--elevation-light-xs);
+  --elevation-sm: var(--elevation-light-sm);
+  --elevation-md: var(--elevation-light-md);
+  --elevation-lg: var(--elevation-light-lg);
+  --elevation-float: var(--elevation-light-float);
+  --primary-edge: 0 0 0 0 transparent;
   --color-paper: #ffffff;
   --color-paper-2: #f7f8fa;
   --color-sidebar-paper: #f7f8fa;
@@ -167,25 +186,6 @@
   --color-mark-16: #a445a3;
   --color-mark-17: #af457f;
   --color-mark-18: #b3466a;
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 10px;
-  --radius-xl: 12px;
-  --radius-nest: 6px;
-  --radius-button: 8px;
-  --radius-check: 9999px;
-  --radius-chip: 6px;
-  --radius-checkbox: 6px;
-  --icon-stroke: 1.5;
-  --icon-cap: round;
-  --icon-join: round;
-  --border-width: 1px;
-  --elevation-xs: var(--elevation-light-xs);
-  --elevation-sm: var(--elevation-light-sm);
-  --elevation-md: var(--elevation-light-md);
-  --elevation-lg: var(--elevation-light-lg);
-  --elevation-float: var(--elevation-light-float);
-  --primary-edge: 0 0 0 0 transparent;
   --hover: #f6f6f6;
   --summary-bg: #f0f6f9;
   --summary-border: #cce2eb;
@@ -206,6 +206,25 @@
 }
 
 :root[data-scheme='dark'] {
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+  --radius-nest: 6px;
+  --radius-button: 8px;
+  --radius-check: 9999px;
+  --radius-chip: 6px;
+  --radius-checkbox: 6px;
+  --icon-stroke: 1.5;
+  --icon-cap: round;
+  --icon-join: round;
+  --border-width: 1px;
+  --elevation-xs: var(--elevation-dark-xs);
+  --elevation-sm: var(--elevation-dark-sm);
+  --elevation-md: var(--elevation-dark-md);
+  --elevation-lg: var(--elevation-dark-lg);
+  --elevation-float: var(--elevation-dark-float);
+  --primary-edge: 0 0 0 0 transparent;
   --color-paper: #111214;
   --color-paper-2: #0c0d0f;
   --color-sidebar-paper: #0c0d0f;
@@ -356,25 +375,6 @@
   --color-mark-16: #d574d3;
   --color-mark-17: #e274ac;
   --color-mark-18: #e77497;
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 10px;
-  --radius-xl: 12px;
-  --radius-nest: 6px;
-  --radius-button: 8px;
-  --radius-check: 9999px;
-  --radius-chip: 6px;
-  --radius-checkbox: 6px;
-  --icon-stroke: 1.5;
-  --icon-cap: round;
-  --icon-join: round;
-  --border-width: 1px;
-  --elevation-xs: var(--elevation-dark-xs);
-  --elevation-sm: var(--elevation-dark-sm);
-  --elevation-md: var(--elevation-dark-md);
-  --elevation-lg: var(--elevation-dark-lg);
-  --elevation-float: var(--elevation-dark-float);
-  --primary-edge: 0 0 0 0 transparent;
   --hover: #212226;
   --summary-bg: #1a1e24;
   --summary-border: #1d2b36;

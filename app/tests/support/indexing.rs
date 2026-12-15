@@ -126,14 +126,13 @@ impl SearchGateway for Search {
     fn lexical_search(
         &self,
         store: &Store,
-        query: &str,
+        query: &qamille::domain::search::ParsedQuery,
         account: Option<u32>,
-        now: i64,
         sort: &str,
     ) -> AppResult<Option<Vec<u64>>> {
         match self.lexical_root.lock().unwrap().as_ref() {
-            Some(root) => qamille::infrastructure::lexical_index::search(
-                root, store, query, account, now, sort,
+            Some(root) => qamille::infrastructure::lexical_index::search_parsed(
+                root, store, query, account, sort,
             ),
             None => Ok(None),
         }

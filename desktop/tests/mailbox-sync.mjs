@@ -32,7 +32,7 @@ test('the status text says what is going on', () => {
   assert.equal(statusText(null).it, explain);
   assert.equal(statusText(status({ mode: 'no_server' })).it, explain);
   assert.equal(statusText(status({ mode: 'unavailable' })).it, explain);
-  assert.match(statusText(status({ mode: 'off', enabled: false })).it, /^Spenta/);
+  assert.match(statusText(status({ mode: 'off', enabled: false })).it, /credenziali già sincronizzate restano sul server/);
   assert.equal(statusText(status({ mode: 'paused_for_subscription' })).it.startsWith("La sincronizzazione riprende con l'abbonamento attivo."), true);
   assert.match(statusText(status({ mode: 'error' })).it, /Riprovo da solo/);
   assert.match(statusText(status({ last_sync: 1_800_000_000 }), (s) => `t${s}`).it, /Ultimo allineamento: t1800000000\./);

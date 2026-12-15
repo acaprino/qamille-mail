@@ -203,12 +203,12 @@ fn only_logged_mail_actions_map_to_entries() {
     assert!(log::for_undo_action(&undo_action(1, mail("markAsSeen"), "x")).is_none());
     assert!(log::for_undo_action(&undo_action(1, mail("pin"), "x")).is_none());
 
-    let send = log::for_undo_action(&undo_action(2, UndoOperation::SendDraft { draft_id: 8 }, "Re: invoice")).unwrap();
+    let send = log::for_undo_action(&undo_action(2, UndoOperation::SendDraft { draft_id: 8, revision: Some(1) }, "Re: invoice")).unwrap();
     assert_eq!((send.code.as_str(), send.ref_kind.as_deref(), send.ref_id), ("send", Some("draft"), Some(8)));
-    let discard = log::for_undo_action(&undo_action(3, UndoOperation::DiscardDraft { draft_id: 8 }, "")).unwrap();
+    let discard = log::for_undo_action(&undo_action(3, UndoOperation::DiscardDraft { draft_id: 8, revision: Some(1) }, "")).unwrap();
     assert_eq!(discard.code, "discardDraft");
     assert_eq!(discard.subject, None, "an empty subject is no subject");
-    let schedule = log::for_undo_action(&undo_action(4, UndoOperation::ScheduleDraft { draft_id: 8, send_at: 99 }, "x")).unwrap();
+    let schedule = log::for_undo_action(&undo_action(4, UndoOperation::ScheduleDraft { draft_id: 8, revision: Some(1), send_at: 99 }, "x")).unwrap();
     assert_eq!(schedule.code, "scheduleDraft");
 }
 

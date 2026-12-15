@@ -619,6 +619,7 @@ fn run_job(
             draft_id, send_at, ..
         } => {
             let committed = context.update_with_events(|store| {
+                super::drafts::check_confirmation(store, draft_id)?;
                 let draft = store
                     .drafts
                     .iter_mut()

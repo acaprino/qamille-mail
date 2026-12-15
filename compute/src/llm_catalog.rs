@@ -176,6 +176,25 @@ pub fn required_disk_bytes(spec: &LlmModelSpec) -> u64 {
     spec.bytes.saturating_add(download::PHYSICAL_RESERVE)
 }
 
+/// This lock must outlive removal and replacement of the model directory. Downloaders
+/// and running engines share it. Only removal needs exclusive ownership.
+fn usage_lock(models_dir: &Path, spec: &LlmModelSpec) -> Result<std::fs::File, String> {
+    let parent = models_dir.join("llm");
+    let failure = |e: std::io::Error| format!("Cannot lock the model: {}", e.kind());
+    std::fs::create_dir_all(&parent).map_err(failure)?;
+    std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true)
+        .open(parent.join(format!(".{}.lock", spec.id))).map_err(failure)
+}
+
+pub const MODEL_BUSY: &str = "The model is in use or being installed. Try again later.";
+
+/// Keep the returned file open from the first check until the engine or download stops.
+pub fn hold_model(models_dir: &Path, spec: &LlmModelSpec) -> Result<std::fs::File, String> {
+    let file = usage_lock(models_dir, spec)?;
+    file.lock_shared().map_err(|e| format!("Cannot lock the model: {}", e.kind()))?;
+    Ok(file)
+}
+
 /// Downloads and checks the model into `<models>/llm/<id>`. One installation at a time across
 /// threads and processes; the second finds the model installed. Never a half file under the final
 /// name. `options` brings the mirror and the token; `gated` is the entry's.
@@ -189,6 +208,7 @@ pub fn install(
     if !is_pinned(spec) {
         return Err("This model is not available yet: the catalog entry is not pinned.".to_owned());
     }
+    let _usage = hold_model(models_dir, spec)?;
     let dir = model_dir(models_dir, spec);
     std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot write the model: {}", e.kind()))?;
     let lock = std::fs::OpenOptions::new()
@@ -218,8 +238,13 @@ pub fn install(
     Ok(())
 }
 
-/// Deletes `<models>/llm/<id>` with its part files and lock. A model that is not there: `Ok`.
+/// Deletes the model directory and its part files, leaving the external lock in place.
 pub fn remove(models_dir: &Path, spec: &LlmModelSpec) -> Result<(), String> {
+    let usage = usage_lock(models_dir, spec)?;
+    usage.try_lock().map_err(|error| match error {
+        std::fs::TryLockError::WouldBlock => MODEL_BUSY.to_owned(),
+        std::fs::TryLockError::Error(e) => format!("Cannot lock the model: {}", e.kind()),
+    })?;
     match std::fs::remove_dir_all(model_dir(models_dir, spec)) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -580,6 +605,22 @@ mod tests {
         }
         assert_eq!(server.hits(), 1, "the second finds the model installed");
         assert!(present(&dir, s));
+    }
+
+    #[test]
+    fn remove_refuses_an_installation_even_from_an_independent_handle() {
+        let bytes = payload(50_000);
+        let s = test_spec("llm-test", &bytes);
+        let server = serve(bytes, usize::MAX);
+        let dir = temp_dir("busy-remove");
+        let checked = AtomicBool::new(false);
+        install(&dir, s, &server.options(), &AtomicBool::new(false), &|_, _| {
+            assert_eq!(remove(&dir, s).unwrap_err(), MODEL_BUSY);
+            checked.store(true, Ordering::SeqCst);
+        }).unwrap();
+        assert!(checked.load(Ordering::SeqCst));
+        assert!(present(&dir, s));
+        remove(&dir, s).unwrap();
     }
 
     #[test]

@@ -26,10 +26,12 @@ export type SelectProps = {
   'aria-required'?: 'true' | 'false' | boolean;
   'aria-invalid'?: 'true' | 'false' | boolean;
   disabled?: boolean;
+  /** Sigrid's weight of the field: `soft` (a light fill, no border) where the choice is not part of a form. */
+  variant?: 'outline' | 'soft' | 'quiet';
   className?: string;
 };
 
-export default function Select({ id: controlId, value, onChange, items, label, placeholder, 'aria-label': ariaLabel, 'aria-describedby': describedBy, 'aria-required': ariaRequired, 'aria-invalid': ariaInvalid, disabled = false, className }: SelectProps) {
+export default function Select({ id: controlId, value, onChange, items, label, placeholder, 'aria-label': ariaLabel, 'aria-describedby': describedBy, 'aria-required': ariaRequired, 'aria-invalid': ariaInvalid, disabled = false, variant, className }: SelectProps) {
   const generatedId = useId();
   const id = controlId ?? generatedId;
   const select = (
@@ -45,6 +47,7 @@ export default function Select({ id: controlId, value, onChange, items, label, p
       required={ariaRequired === true || ariaRequired === 'true'}
       placeholder={placeholder}
       disabled={disabled}
+      variant={variant}
       className={label ? undefined : className}
     />
   );

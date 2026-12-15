@@ -43,6 +43,28 @@ use tower_http::timeout::TimeoutLayer;
 pub use qamille_compute::embedder::{DIM, QUANTIZATION};
 pub use qamille_compute::models::MODEL_ID;
 
+// Keep a failed check visible to other processes (including "model install") without
+// hashing multi-GB weights on every health request. Only a verified repair clears it.
+pub(crate) fn model_rejected(path: &std::path::Path) -> bool {
+    path.with_added_extension("rejected").is_file()
+}
+
+pub(crate) fn record_model_check(path: &std::path::Path, valid: bool) {
+    use std::io::ErrorKind;
+    let marker = path.with_added_extension("rejected");
+    let result = if valid {
+        std::fs::remove_file(marker)
+    } else {
+        std::fs::File::create_new(marker).map(drop)
+    };
+    let expected = if valid { ErrorKind::NotFound } else { ErrorKind::AlreadyExists };
+    if let Err(error) = result
+        && error.kind() != expected
+    {
+        tracing::warn!(kind = ?error.kind(), "Cannot record the model integrity check");
+    }
+}
+
 /// Largest JSON body (a window of 200 000 characters to cut, or a batch of passages).
 pub const MAX_JSON_BYTES: usize = 8 * 1024 * 1024;
 /// Largest file for extraction and image embedding (D2: 25 MiB), plus room for multipart.
@@ -1459,9 +1481,6 @@ async fn transcriptions(State(state): State<ComputeState>, caller: Option<axum::
     // The duration the quota charges comes from the samples really present, not from the
     // header's byte rate; a header that gives none is refused before any quota or whisper.
     let duration = qamille_compute::speech::wav_seconds(&audio).ok_or_else(|| ComputeError::InvalidRequest("The WAV header is incomplete or unsupported: use PCM audio with a `fmt ` chunk before `data`.".to_owned()))?;
-    if let Some(axum::Extension(ticket)) = &ticket {
-        ticket.add(|usage| usage.audio_seconds += duration);
-    }
     let permit = admitted(&state, caller.as_ref().map(|c| &c.0), &state.speech_gate).await?;
     let input = speech::TranscriptionInput { audio: audio.to_vec(), model, language: language.clone(), threads: speech::threads(&state.speech_gate) };
     drop(audio);
@@ -1475,6 +1494,9 @@ async fn transcriptions(State(state): State<ComputeState>, caller: Option<axum::
         backend.transcribe(&input, &cancel)
     })
     .await?;
+    if let Some(axum::Extension(ticket)) = ticket {
+        ticket.add(|usage| usage.audio_seconds += duration);
+    }
     let text = segments.iter().map(|segment| segment.text.as_str()).collect::<Vec<_>>().join(" ");
     Ok(match format.as_str() {
         "text" => ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], text).into_response(),

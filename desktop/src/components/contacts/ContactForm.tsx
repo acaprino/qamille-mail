@@ -3,6 +3,7 @@ import Button from '../../ui/Button';
 import Modal, { ModalFooter } from '../../ui/Modal';
 import Select from '../../ui/Select';
 import { errorText } from '../../lib/api';
+import { contactPatch } from '../../lib/contact-edit';
 import { tr } from '../../lib/i18n';
 import type { BookView, ContactFields, ContactView } from '../../lib/types';
 import { useDirtyCloseGuard } from '../../lib/use-dirty-close-guard';
@@ -94,7 +95,10 @@ export default function ContactForm({
     setBusy(true);
     try {
       const fieldsToSave = clean();
-      await save(book, fieldsToSave);
+      // Trimming a field the user never touched must not turn it into an edit.
+      await save(book, mode === 'edit'
+        ? { ...copy(initial), ...contactPatch(tidy(initial), fieldsToSave) }
+        : fieldsToSave);
       saved.current = JSON.stringify(fieldsToSave);
       return true;
     } catch (e) {
@@ -117,7 +121,7 @@ export default function ContactForm({
   );
 
   return (
-    <Modal className="contact-dialog" aria-label={title} onClose={cancel}>
+    <Modal aria-label={title} onClose={() => { if (!busy) cancel(); }}>
       <form onSubmit={(event) => void submit(event)}>
         <h2>{title}</h2>
         {mode === 'create' ? (
@@ -126,6 +130,7 @@ export default function ContactForm({
               label={tr('Rubrica', 'Address book')}
               placeholder={tr('Scegli una rubrica…', 'Choose an address book…')}
               value={book}
+              disabled={busy}
               onChange={setBook}
               aria-required="true"
               items={choices.map((choice) => ({ value: choice.id, label: choice.label }))}
@@ -139,6 +144,7 @@ export default function ContactForm({
         ) : null}
         <div
           role="group"
+          inert={busy}
           aria-label={tr('Dati del contatto', 'Contact details')}
           onBlur={() => void checkSimilar()}
         >
@@ -161,7 +167,7 @@ export default function ContactForm({
           </p>
         )}
         <ModalFooter>
-          <Button type="button" variant="secondary" onClick={cancel}>
+          <Button type="button" variant="secondary" disabled={busy} onClick={cancel}>
             {tr('Annulla', 'Cancel')}
           </Button>
           <Button type="submit" variant="primary" disabled={busy}>

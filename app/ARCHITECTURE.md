@@ -1,12 +1,17 @@
 # Rust architecture
 
+The Windows app lives in `desktop/`. This crate provides the shared `qamille`
+library and a standalone MCP server, `qamille-mcp` (`src/bin/qamille-mcp.rs`).
+
 ```mermaid
 flowchart TD
-    UI[Svelte interface] --> Tauri[Tauri commands]
+    UI[React and Sigrid] --> Tauri[Tauri commands]
     Tauri --> Services[Application services]
+    MCP[Qamille.exe --mcp or qamille-mcp] --> Adapter[MCP adapter]
+    Adapter --> Services
     Services --> Domain[Domain models and rules]
     Services --> Ports[Repository and gateway traits]
-    Infra[JSON / Gmail / Keyring / AI / ONNX adapters] -. implements .-> Ports
+    Infra[JSON / SQLite / Mail / Vault / Compute adapters] -. implements .-> Ports
     Runtime[Desktop composition root] --> Services
     Runtime --> Infra
 ```
@@ -17,9 +22,9 @@ flowchart TD
 |---|---|---|
 | Domain | `src/domain` | Serializable entities, message rules, signatures and HTML/text transformations. No filesystem, network or UI dependencies. |
 | Application | `src/application` | Mail, draft, workspace, account, assistant and scheduler use cases. Coordinates ports and validates state transitions. |
-| Infrastructure | `src/infrastructure` | JSON repository, Gmail protocols, credentials, OAuth, AI providers, attachments, ONNX and audio implementation. |
-| Adapters | `src/adapters`, `desktop/src-tauri/src/commands` | Native UI, MCP and Tauri request/response translation. |
-| Composition | `desktop/src-tauri/src/runtime.rs` | Chooses concrete implementations and injects them into services. |
+| Infrastructure | `src/infrastructure` | JSON and SQLite repositories, mail protocols, credentials, OAuth, AI providers, attachments and audio. |
+| Adapters | `src/adapters/mcp`, `desktop/src-tauri/src/commands` | MCP and Tauri request/response translation. |
+| Composition | `src/adapters/mcp/server.rs`, `desktop/src-tauri/src/runtime.rs` | Choose concrete implementations and inject them into services. |
 
 `StoreRepository`, `MailGateway`, `SecretStore`, `AttachmentGateway`, `Clock`,
 `SearchGateway`, `AssistantGateway` and `GoogleIdentity` are object-safe ports.
@@ -47,16 +52,8 @@ cleanup failure leaves a retry marker instead of reporting a saved transaction
 as rolled back. An unreadable optional search index is preserved separately and
 marked for rebuilding; an unreadable mail store is never silently reset.
 
-The initial adapter intentionally preserves the old `store.json` format and data
-location. It still reads the aggregate as JSON; replacing it with a database is a
-separate change, not hidden inside the UI migration. Pagination limits the UI
-transfer, not the repository's internal memory usage.
-
-Long-running application-service operations execute outside repository transactions.
 Tauri uses blocking workers for synchronous providers, leaving the UI event loop
-available. The legacy MCP dispatcher is an exception during migration: mutating
-tools execute inside a repository transaction, including any provider work they
-perform. This is documented technical debt, not the pattern for new services.
+available. Keep long-running provider calls outside repository transactions.
 
 Draft saves use an optimistic version (`updated`) and reject stale changes. Draft
 sends are serialized per service instance and only remove the version that was
@@ -69,17 +66,18 @@ Secrets are held behind `SecretStore`, hydrate requests only when needed and are
 excluded from serialized account/settings types. Frontend requests never receive
 passwords, refresh tokens, AI keys or Google client secrets.
 
-## Compatibility
+## Workspace files
 
-`lib.rs` temporarily re-exports old module names so the native adapter can use the
-same implementations. `native-ui` enables egui; Tauri explicitly disables the
-default features of the shared crate. HTML parsing stays in the domain; egui text
-rendering is in `adapters/native/rendering.rs`.
+`Store::data_dir` in `src/infrastructure/workspace_store.rs` resolves the
+workspace, normally `data/` beside the executable. Keep the entire folder
+when upgrading. Set `QAMILLE_DATA` to the same directory for any standalone
+MCP process installed elsewhere that should share the desktop's mail history.
 
-`infrastructure/legacy_store.rs` retains old `Store` I/O entry points for the
-native UI and legacy integrations. New code uses repository ports instead.
-Native/MCP orchestration can now migrate one use case at a time without changing
-the Tauri UI or replacing provider code.
+Desktop and MCP use `src/infrastructure/store_migration.rs` to select the
+active store. Without `store-engine.txt` they read and write `store.json`,
+even if a SQLite import already exists. The marker `sqlite` selects
+`store.sqlite`. Activation keeps the JSON as a snapshot. An invalid or
+unreadable marker stops startup to avoid reopening stale mail.
 
 ## Test surface
 

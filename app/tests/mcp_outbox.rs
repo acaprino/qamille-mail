@@ -298,6 +298,139 @@ fn concurrent_claim_and_key_replay_only_send_once() {
     );
 }
 #[test]
+fn a_desktop_action_started_during_scheduler_preparation_keeps_its_revision() -> AppResult<()> {
+    use qamille::application::{mail::MailService, scheduler::SchedulerService, undo::UndoService};
+    use qamille::domain::undo::UndoStatus;
+
+    struct Interrupt {
+        context: Arc<ServiceContext>,
+        claimed: bool,
+        fail_preparation: bool,
+    }
+    impl AttachmentGateway for Interrupt {
+        fn total_size(&self, _: &[String]) -> AppResult<u64> { Ok(0) }
+        fn read_text(&self, _: &Attachment) -> AppResult<String> { Ok(String::new()) }
+        fn snapshot_outgoing(&self, paths: &[String], _: &str) -> AppResult<Vec<String>> {
+            let undo = UndoService::new(self.context.clone(), MailService::new(self.context.clone()),
+                DraftService::new(self.context.clone()));
+            undo.queue_draft_revision(10, "discard", None, 100)?;
+            if self.claimed {
+                self.context.update(|s| {
+                    s.undo_actions[0].status = UndoStatus::Committing;
+                    Ok(())
+                })?;
+            }
+            if self.fail_preparation {
+                return Err(AppError::validation("Cannot stage the file"));
+            }
+            Ok(paths.to_vec())
+        }
+    }
+
+    for (claimed, fail_preparation) in [(false, false), (true, false), (false, true)] {
+        let (base, mail) = setup();
+        let due = Time.now() - 10;
+        base.update(|s| {
+            s.drafts[0].send_at = Some(due);
+            Ok(())
+        })?;
+        let context = Arc::new(ServiceContext {
+            compute: base.compute.clone(), events: base.events.clone(), repository: base.repository.clone(),
+            mail: base.mail.clone(), secrets: base.secrets.clone(), clock: base.clock.clone(),
+            attachments: Arc::new(Interrupt { context: base.clone(), claimed, fail_preparation }),
+        });
+        let scheduler = SchedulerService::new(context.clone(), DraftService::new(context));
+        assert!(scheduler.send_due()?.is_empty());
+        assert_eq!(scheduler.next_deadline()?, None, "no spin on a deadline blocked by a desktop action");
+        let store = base.read()?;
+        assert_eq!((store.drafts[0].updated, store.drafts[0].send_at), (100, Some(due)));
+        assert!(store.outbox.is_empty());
+        assert_eq!(mail.sent.load(Ordering::SeqCst), 0);
+        if !claimed {
+            let undo = UndoService::new(base.clone(), MailService::new(base.clone()), DraftService::new(base));
+            undo.undo(store.undo_actions[0].id)?;
+            assert_eq!(scheduler.next_deadline()?, Some(due * 1_000));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_scheduled_delivery_and_a_desktop_confirmation_cannot_own_the_same_draft() -> AppResult<()> {
+    use qamille::application::{mail::MailService, undo::UndoService};
+    let (context, mail) = setup();
+    let undo = UndoService::new(context.clone(), MailService::new(context.clone()), DraftService::new(context.clone()));
+    let delivery = mcp_outbox::enqueue(context.clone(), 10, Some(100), Some("mcp"), Some(Time.now() + 60), true, None)?;
+    for kind in ["schedule", "discard", "send"] {
+        assert_eq!(undo.queue_draft_revision(10, kind, Some(Time.now() + 120), 100).unwrap_err().code, "delivery_pending");
+    }
+    context.update(|s| {
+        s.outbox[0].status = DeliveryStatus::Failed;
+        Ok(())
+    })?;
+    undo.queue_draft_revision(10, "schedule", Some(Time.now() + 120), 100)?;
+    context.update(|s| {
+        s.undo_actions[0].status = qamille::domain::undo::UndoStatus::Committing;
+        Ok(())
+    })?;
+    let error = mcp_outbox::call(context.clone(), "retry_operation", &serde_json::json!({"id":delivery.id})).unwrap_err();
+    assert_eq!(error.code, "action_pending");
+    assert_eq!(context.read()?.outbox[0].status, DeliveryStatus::Failed);
+    assert_eq!(mail.sent.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[test]
+fn desktop_observes_the_schedulers_claim_instead_of_failing_or_resending() -> AppResult<()> {
+    let (context, mail) = setup();
+    let op = mcp_outbox::enqueue(context.clone(), 10, Some(100), None, None, false, None)?;
+    context.update(|store| {
+        store.outbox[0].status = DeliveryStatus::Sending;
+        Ok(())
+    })?;
+    let scheduler = context.clone();
+    let finish = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        scheduler.update(|store| {
+            assert_eq!(store.outbox[0].id, op.id);
+            store.outbox[0].status = DeliveryStatus::Sent;
+            Ok(())
+        }).unwrap();
+    });
+    let outcome = DraftService::new(context.clone()).send(10);
+    finish.join().unwrap();
+    outcome?;
+    assert_eq!(mail.sent.load(Ordering::SeqCst), 0);
+    assert_eq!(context.read()?.outbox.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn retry_refuses_an_old_revision_and_a_second_live_delivery() -> AppResult<()> {
+    for edit in [false, true] {
+        let (context, mail) = setup();
+        mail.cannot_submit.store(true, Ordering::SeqCst);
+        let old = mcp_outbox::enqueue(context.clone(), 10, Some(100), Some("old"), None, true, None)?;
+        assert_eq!(mcp_outbox::execute(context.clone(), old.id).unwrap_err().code, "delivery_not_started");
+        let mut current = context.read()?.drafts[0].clone();
+        if edit {
+            current.to = "changed@example.test".into();
+            current = DraftService::new(context.clone()).save(current)?;
+        }
+        let retry = || mcp_outbox::call(context.clone(), "retry_operation", &serde_json::json!({"id":old.id}));
+        if edit {
+            assert_eq!(retry().unwrap_err().code, "revision_conflict");
+        }
+        mcp_outbox::enqueue(context.clone(), 10, Some(current.updated), Some("new"), None, true, None)?;
+        assert_eq!(retry().unwrap_err().code, if edit { "revision_conflict" } else { "delivery_pending" });
+        let store = context.read()?;
+        assert_eq!(store.outbox.iter().filter(|o| o.status == DeliveryStatus::Queued).count(), 1);
+        assert_eq!(mail.sent.load(Ordering::SeqCst), 0);
+    }
+    Ok(())
+}
+
+#[test]
 fn pre_submission_error_allows_an_explicit_retry_of_the_same_revision() {
     let (context, mail) = setup();
     let drafts = DraftService::new(context.clone());
@@ -426,6 +559,38 @@ impl MailGateway for RetryCloud {
     fn apply(&self, _: &Account, _: u32, _: RemoteAction) -> AppResult<()> { unreachable!() }
     fn send(&self, _: &Account, _: &str, _: OutgoingMessage) -> AppResult<()> { unreachable!() }
     fn check_login(&self, _: &Account) -> AppResult<()> { unreachable!() }
+}
+
+#[test]
+fn remote_draft_pull_cannot_change_recipients_during_undo() -> AppResult<()> {
+    let (base, _) = setup();
+    let cloud = Arc::new(RetryCloud {
+        attempts: AtomicU64::new(1), first_error: "unused", accept_first: true, remote: Mutex::default(),
+    });
+    let context = Arc::new(ServiceContext {
+        compute: base.compute.clone(), events: base.events.clone(), repository: base.repository.clone(),
+        mail: cloud.clone(), secrets: base.secrets.clone(), clock: base.clock.clone(), attachments: base.attachments.clone(),
+    });
+    let sync = |direction| mcp_outbox::call(context.clone(), "sync_drafts",
+        &serde_json::json!({"account_id":1,"direction":direction}));
+    sync("push")?;
+    let approved = context.read()?.drafts[0].clone();
+    let undo = qamille::application::undo::UndoService::new(
+        context.clone(), qamille::application::mail::MailService::new(context.clone()),
+        DraftService::new(context.clone()),
+    );
+    let pending = undo.queue_draft_revision(10, "send", None, approved.updated)?;
+    {
+        let mut remote = cloud.remote.lock().unwrap();
+        remote[0].revision = "revision-2".into();
+        remote[0].draft.to = "changed@example.test".into();
+    }
+    assert_eq!(sync("pull")?["pulled"], 0);
+    assert_eq!(context.read()?.drafts[0], approved);
+    undo.undo(pending.id)?;
+    assert_eq!(sync("pull")?["pulled"], 1);
+    assert_eq!(context.read()?.drafts[0].to, "changed@example.test");
+    Ok(())
 }
 
 #[test]

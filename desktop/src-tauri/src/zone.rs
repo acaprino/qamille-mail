@@ -40,7 +40,7 @@ fn save_downloaded_with(path: &Path, bytes: &[u8], zone: impl FnOnce(&Path) -> i
     Ok(can_open)
 }
 
-fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn replace_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let (temporary, mut file) = loop {
         let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -183,6 +183,16 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn replacement_publishes_all_bytes_and_leaves_no_temporary_copy() {
+        let scratch = Scratch::new("replace");
+        let file = scratch.0.join("contacts.vcf");
+        std::fs::write(&file, b"old content").unwrap();
+        replace_file(&file, b"new").unwrap();
+        assert_eq!(std::fs::read(file).unwrap(), b"new");
+        assert_eq!(std::fs::read_dir(&scratch.0).unwrap().count(), 1);
     }
 
     #[cfg(windows)]

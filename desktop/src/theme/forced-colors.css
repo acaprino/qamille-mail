@@ -25,7 +25,7 @@
   [data-current-reply],
   [data-slot='sidebar'] [aria-current='page'],
   .settings-nav [aria-current='page'],
-  .composer-tabs [role='tab'][aria-selected='true'],
+  .composer-dock [role='tab'][aria-selected='true'],
   :is(.mail-row, .reader-toolbar) button[aria-pressed='true'],
   [data-slot='toggle-group-item'][aria-pressed='true'] {
     outline: 2px solid Highlight;

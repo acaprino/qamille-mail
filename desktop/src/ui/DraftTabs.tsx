@@ -1,5 +1,6 @@
-// The strip of open drafts under the composer: a tab for each draft (the title, a dot while it has changes not
-// saved or a save that failed) with the cross that closes it, then the arrows of a row too long, a hairline and the `+`.
+// The strip of open drafts under the composer: a tab for each draft (the pencil of a draft, the title, a dot while it
+// has changes not saved or a save that failed) with the cross that closes it, then the arrows of a row too long. It has
+// no `+`: a new message starts from the title bar's button.
 // Drawn by Sigrid's `DocumentTabs`, joined to the panel above it (`edge="top"`, `surface="raised"`): the tab of the
 // open draft hangs from the composer as one piece with it, and the others are quiet text on the ground. `flush` says
 // whether the composer starts where that tab does (its side then drops straight from the composer's side). Activation is
@@ -8,6 +9,7 @@
 // press or Delete.
 import type { ComponentPropsWithoutRef } from 'react';
 import { DocumentTab, DocumentTabs } from '@acaprino/sigrid/layout';
+import Icon from './Icon';
 
 export type DraftTab = {
   value: string;
@@ -31,12 +33,9 @@ export type DraftTabsProps = {
   flush: boolean;
   onPick: (value: string) => void;
   onReselect: (value: string) => void;
-  onAdd: () => void;
-  addLabel: string;
-  addShortcut?: string;
 };
 
-export default function DraftTabs({ value, items, 'aria-label': ariaLabel, ids, flush, onPick, onReselect, onAdd, addLabel, addShortcut }: DraftTabsProps) {
+export default function DraftTabs({ value, items, 'aria-label': ariaLabel, ids, flush, onPick, onReselect }: DraftTabsProps) {
   return (
     <DocumentTabs
       aria-label={ariaLabel}
@@ -49,14 +48,12 @@ export default function DraftTabs({ value, items, 'aria-label': ariaLabel, ids, 
       edge="top"
       surface="raised"
       flush={flush ? 'chosen' : 'none'}
-      onAdd={onAdd}
-      addLabel={addLabel}
-      addShortcut={addShortcut}
     >
       {items.map((item) => (
         <DocumentTab
           key={item.value}
           value={item.value}
+          icon={<Icon name="edit" size={16} />}
           tone={item.tone}
           closeLabel={item.closeLabel}
           closeDisabled={item.closeDisabled}

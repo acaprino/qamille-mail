@@ -147,6 +147,8 @@
     byId('key-submit').removeAttribute('aria-busy');
     openDetails.clear();
     hideSecret();
+    byId('new-user-form').reset();
+    toggleNewUser(false);
     clear(byId('users-body'));
     byId('users-section').hidden = true;
     byId('models-section').hidden = true;
@@ -583,7 +585,7 @@
         el('span', { className: 'hint', text: percent + '%' }));
     }
     const cell = el('td', {}, box);
-    if (model.state === 'missing' && model.error) {
+    if ((model.state === 'missing' || model.state === 'downloading') && model.error) {
       cell.append(el('p', { className: 'note note-danger', text: model.error }));
     }
     return cell;
@@ -594,7 +596,7 @@
     const box = el('div', { className: 'model-actions' });
     const details = model.llm || null;
     if (model.state === 'downloading') {
-      box.append(el('span', { className: 'hint', text: 'Scaricamento in corso…' }));
+      box.append(el('span', { className: 'hint', text: model.error ? 'In attesa del prossimo tentativo automatico.' : 'Scaricamento in corso…' }));
       return box;
     }
     // Il servizio scelto in «Embedding» non è un file di questo server: non c'è nulla da installare.

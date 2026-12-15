@@ -221,6 +221,12 @@ impl MeetingReminderService {
     /// Start recording for a meeting identified by `key`; a repeated call with the
     /// same key in this session starts one recording.
     pub fn record_meeting(&self, key: &str, title: String, event_id: Option<u64>) -> AppResult<()> {
+        self.join_and_record(key, title, event_id, || Ok(()))
+    }
+
+    pub fn join_and_record(
+        &self, key: &str, title: String, event_id: Option<u64>, open: impl FnOnce() -> AppResult<()>,
+    ) -> AppResult<()> {
         // The devices chosen in Settings count here too, whichever way the recording starts.
         let settings = self.context.read_shared()?.settings.clone();
         let (microphone, system) = reminders::recording_devices_with(
@@ -231,13 +237,13 @@ impl MeetingReminderService {
         if microphone.is_none() && system.is_none() {
             return Err(AppError::validation("No audio device is available"));
         }
-        self.meetings.start(StartMeeting {
+        self.meetings.start_after(StartMeeting {
             request_id: reminders::start_request_id(&format!("{}:{}", self.session, key)),
             title,
             event_id,
             microphone,
             system,
-        })?;
+        }, open)?;
         self.lock()?.view.recording = true;
         Ok(())
     }

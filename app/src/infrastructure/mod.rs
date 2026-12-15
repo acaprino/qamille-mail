@@ -6,7 +6,6 @@ pub mod google_oauth_config;
 pub mod ai;
 pub mod attach;
 pub mod rag;
-pub mod recorder;
 pub mod secret;
 #[cfg(windows)]
 pub mod dpapi;
@@ -17,7 +16,7 @@ pub mod sync_http;
 pub mod sync_state;
 pub mod legacy_local;
 pub mod tls;
-mod legacy_store;
+mod workspace_store;
 pub mod activity_db;
 pub mod repository;
 pub mod sqlite_store;

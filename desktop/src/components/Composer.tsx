@@ -18,7 +18,7 @@ import { tick } from '../lib/tick';
 import type { Draft, UndoAction, Workspace } from '../lib/types';
 import { cn } from '../lib/utils';
 import RecipientInput from './contacts/RecipientInput';
-import { splitRecipients } from '../lib/people';
+import { hasRecipients, splitRecipients } from '../lib/people';
 import { RichTextEditor, type RichTextEditorHandle } from '../ui/RichText';
 import SignaturePosition from './SignaturePosition';
 import { imeComposing } from '../lib/ime';
@@ -113,7 +113,9 @@ export default function Composer(props: ComposerProps) {
     cc: withPending(s.draft.cc, s.cc ? s.ccPending : ''),
     bcc: withPending(s.draft.bcc, s.bcc ? s.bccPending : ''),
   });
-  const fullTo = withPending(draft.to, s.toPending);
+  const recipients = fullOf();
+  const fullTo = recipients.to;
+  const hasRecipient = hasRecipients(recipients);
   const senders = senderChoices(workspace.accounts, workspace.signatures,
     draft.remote_id || draft.cloud_sync_pending ? draft.account_id : undefined);
   const selectedSender = senderKey(draft.account_id, draft.from_alias);
@@ -307,6 +309,7 @@ export default function Composer(props: ComposerProps) {
       p.current.queued(
         await call<UndoAction>('queue_draft_action', {
           id: s.draft.id,
+          expectedRevision: s.draft.updated,
           action,
           sendAt,
         }),
@@ -320,7 +323,7 @@ export default function Composer(props: ComposerProps) {
     }
   }
   async function send() {
-    if (isLocked() || missingSender) return;
+    if (isLocked() || missingSender || !hasRecipient || !s.ready) return;
     await queue('send', null, true);
   }
   /** Takes staged files into the draft; a reply after the composer closed only releases them. */
@@ -423,7 +426,11 @@ export default function Composer(props: ComposerProps) {
       onDropCapture={(event) => void dropMail(event)}
       onKeyDown={(event) => {
         // A layer that is open (a side panel, a dialog, a popover, a menu, a list) takes the Esc before the composer minimizes.
-        if (event.key === 'Escape' && !event.defaultPrevented && !locked && !imeComposing(event.nativeEvent) && !openLayer()) {
+        // The text of the message cancels every Esc and does nothing with it (ProseMirror), unless the editor fills the
+        // window, which that Esc ends: there the key is still the composer's.
+        const text = event.target instanceof Element ? event.target.closest('[contenteditable="true"]') : null;
+        const idleInText = text !== null && !text.closest('[data-slot="rich-text-editor"][data-fullscreen]');
+        if (event.key === 'Escape' && (!event.defaultPrevented || idleInText) && !locked && !imeComposing(event.nativeEvent) && !openLayer()) {
           event.preventDefault();
           event.stopPropagation();
           minimize();
@@ -651,7 +658,7 @@ export default function Composer(props: ComposerProps) {
         <div className="send-group">
           <Button
             variant="primary"
-            disabled={locked || missingSender || !fullTo.trim() || !s.ready}
+            disabled={locked || missingSender || !hasRecipient || !s.ready}
             onClick={() => void send()}
           >
             <Icon name="send" size={16} />

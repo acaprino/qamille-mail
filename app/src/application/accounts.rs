@@ -1,6 +1,6 @@
 use super::{
     AppError, AppResult, ServiceContext,
-    ports::{GoogleIdentity, SecretStore, account_key},
+    ports::{GoogleIdentity, SecretStore, SettingsCredentials, account_key},
 };
 use crate::domain::model::{Account, AccountKind, SignatureBinding, Store};
 use std::sync::Arc;
@@ -140,8 +140,11 @@ impl AccountService {
         };
         self.context.mail.check_login(&account)?;
         account.password.clear();
-        self.context.update(|store| {
-            self.context.secrets.set(&account_key(&email), password)?;
+        let mut changes = SettingsCredentials::new(None, None)?;
+        changes.mailbox = Some((account_key(&email), password.to_owned()));
+        let saved = self.context.update(|store| {
+            self.context.secrets.stage_settings_credentials(&changes)?;
+            store.settings.settings_credential_receipt = Some(changes.receipt.clone());
             if let Some(old) = store.accounts.iter_mut().find(|a| {
                 a.email.eq_ignore_ascii_case(&email) && a.resolved_provider_id() == "gmail"
             }) {
@@ -155,7 +158,9 @@ impl AccountService {
                 store.accounts.push(account);
             }
             Ok(())
-        })
+        });
+        self.context.settle_settings_credentials(&changes, saved.is_ok());
+        saved
     }
 }
 

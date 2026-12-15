@@ -6,6 +6,7 @@ use crate::{
         outbox::RemoteDraft,
     },
 };
+use mail_parser::MimeHeaders;
 use serde_json::{Value, json};
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
@@ -112,7 +113,24 @@ fn verified_aliases(value: &Value) -> AppResult<Vec<SenderAlias>> {
         })).collect())
 }
 
+#[derive(Debug)]
+struct DraftImport {
+    root: std::path::PathBuf,
+    id: String,
+}
+impl Drop for DraftImport {
+    fn drop(&mut self) {
+        if let Err(error) = super::portable_files::release_draft_attachment_imports(&self.root, std::slice::from_ref(&self.id)) {
+            eprintln!("Cloud draft staging cleanup failed: {}", error.code);
+        }
+    }
+}
+
 fn parse(value: &Value, account: &Account) -> AppResult<RemoteDraft> {
+    parse_at(value, account, &Store::data_dir())
+}
+
+fn parse_at(value: &Value, account: &Account, root: &std::path::Path) -> AppResult<RemoteDraft> {
     let id = value["id"]
         .as_str()
         .ok_or_else(|| AppError::external("Draft id missing from Gmail response"))?
@@ -123,13 +141,22 @@ fn parse(value: &Value, account: &Account) -> AppResult<RemoteDraft> {
         .unwrap_or_default()
         .to_string();
     let bytes = decode(&raw)?;
-    let directory = Store::data_dir().join("draft-attachments").join(&id);
-    std::fs::create_dir_all(&directory)?;
-    let email = super::mail::parse_message(&bytes, 0, account.id, &directory)
+    let email = super::mail::parse_message_inner(&bytes, 0, account.id, None)
         .ok_or_else(|| AppError::external("Gmail draft contains invalid MIME"))?;
     let parsed = mail_parser::MessageParser::default()
         .parse(&bytes)
         .ok_or_else(|| AppError::external("Cannot parse cloud draft"))?;
+    // A draft is editable. Never import only the writable parts of one and
+    // later overwrite its complete provider copy. Keep the MIME name as basename.
+    let mut files = Vec::new();
+    for part in parsed.attachments() {
+        let name = part.attachment_name().unwrap_or("attachment");
+        if name.chars().any(|ch| ch.is_control() || r#"\/:*?"<>|"#.contains(ch)) {
+            return Err(AppError::validation("The cloud draft contains an invalid attachment name"));
+        }
+        files.push((std::ffi::OsString::from(name), part.contents().to_vec()));
+    }
+    let staged = super::portable_files::stage_draft_attachment_bytes(root, files)?;
     let bcc = parsed
         .bcc()
         .map(|a| {
@@ -154,11 +181,7 @@ fn parse(value: &Value, account: &Account) -> AppResult<RemoteDraft> {
         } else {
             BodyFormat::Plain
         },
-        attachments: email
-            .attachments
-            .into_iter()
-            .filter_map(|a| a.path)
-            .collect(),
+        attachments: staged.paths,
         cloud_sync_key: parsed
             .header_raw("X-Qamille-Draft-Id")
             // Drafts saved before the rebrandings carry an old header.
@@ -178,6 +201,10 @@ fn parse(value: &Value, account: &Account) -> AppResult<RemoteDraft> {
         raw,
         thread_id: value["message"]["threadId"].as_str().map(str::to_owned),
         draft,
+        attachment_lease: staged.lease_id.map(|id| {
+            std::sync::Arc::new(DraftImport { root: root.to_owned(), id })
+                as std::sync::Arc<dyn std::fmt::Debug + Send + Sync>
+        }),
     })
 }
 pub fn list(account: &Account) -> AppResult<Vec<RemoteDraft>> {
@@ -426,6 +453,47 @@ pub fn send_snapshot(
 #[cfg(test)]
 mod tests {
     #[test]
+    fn every_attachment_must_stage_and_its_name_survives_the_next_import() {
+        let root = std::env::temp_dir().join(format!(
+            "qamille-draft-import-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(),
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let account = super::super::mail::gmail_account(1, "", "me@example.com", "", [0, 0, 0]);
+        let parse = |raw: &[u8]| super::parse_at(
+            &serde_json::json!({"id":"cloud","message":{"id":"revision","raw":super::encode(raw)}}),
+            &account, &root,
+        );
+        let message = |second: &str| format!(concat!(
+            "From: me@example.com\r\nTo: a@example.com\r\nSubject: Files\r\n",
+            "MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=example\r\n\r\n",
+            "--example\r\nContent-Type: text/plain\r\n\r\nBody\r\n",
+            "--example\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"first.txt\"\r\n\r\none\r\n",
+            "--example\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"{}\"\r\n\r\ntwo\r\n--example--\r\n"
+        ), second);
+        let first = parse(message("second.txt").as_bytes()).unwrap();
+        assert_eq!(first.draft.attachments.len(), 2);
+        // A directory in place of the second file must not turn it into a missing attachment.
+        let second = std::path::Path::new(&first.draft.attachments[1]);
+        std::fs::create_dir(second.with_file_name("blocked.txt")).unwrap();
+        assert!(parse(message("blocked.txt").as_bytes()).is_err());
+        assert_eq!(std::fs::read(second).unwrap(), b"two");
+        let outgoing = super::super::mail::Outgoing {
+            from_alias: None, message_id: None, to: vec!["a@example.com".into()],
+            cc: vec![], bcc: vec![], subject: "Files".into(), body: "Body".into(), html: None,
+            in_reply_to: None, attachments: first.draft.attachments.clone(),
+        };
+        let raw = super::super::mail::build_message(&account, "Me", &outgoing).unwrap().formatted();
+        let again = parse(&raw).unwrap();
+        assert_eq!(again.draft.attachments, first.draft.attachments);
+        for (path, name) in again.draft.attachments.iter().zip(["first.txt", "second.txt"]) {
+            assert_eq!(std::path::Path::new(path).file_name().unwrap(), name);
+        }
+        drop((first, again));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn only_verified_secondary_senders_are_offered_for_import() {
         let aliases = super::verified_aliases(&serde_json::json!({"sendAs": [
             {"sendAsEmail":"main@example.com","isPrimary":true,"verificationStatus":"accepted"},
@@ -441,7 +509,7 @@ mod tests {
     #[test]
     fn cloud_preparation_errors_are_explicitly_safe_to_retry() {
         let account = crate::model::Account::default();
-        let draft = crate::domain::outbox::RemoteDraft { id: String::new(), revision: String::new(), raw: String::new(), thread_id: None, draft: crate::model::Draft::default() };
+        let draft = crate::domain::outbox::RemoteDraft { id: String::new(), revision: String::new(), raw: String::new(), thread_id: None, attachment_lease: None, draft: crate::model::Draft::default() };
         let error = super::save(&account, &draft).unwrap_err();
         assert_eq!(error.code, "cloud_save_not_started");
         assert!(error.message.contains("Reconnect"));

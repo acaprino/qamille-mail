@@ -140,6 +140,15 @@ impl Server {
         migrations: &[db::Migration],
     ) -> Result<Self, StartError> {
         config.validate()?;
+        // Child processes run in private working directories. Resolve the server's paths before
+        // passing them to a child, even for the default relative "data" directory.
+        let absolute = |path: &std::path::Path| std::path::absolute(path).map_err(|error| StartError::DataDir {
+            path: path.display().to_string(),
+            reason: error.to_string(),
+        });
+        config.data_dir = absolute(&config.data_dir)?;
+        config.models_dir = config.models_dir.as_deref().map(absolute).transpose()?;
+        config.speech_models_dir = config.speech_models_dir.as_deref().map(absolute).transpose()?;
         std::fs::create_dir_all(&config.data_dir).map_err(|e| StartError::DataDir {
             path: config.data_dir.display().to_string(),
             reason: e.to_string(),
@@ -318,17 +327,21 @@ impl Server {
         let parser = compute::parser::ParserCommand::current_exe()
             .map_err(|e| StartError::Serve(format!("non trovo il lettore dei documenti: {e}")))?;
         let backend: Arc<dyn compute::ComputeBackend> =
-            Arc::new(compute::engine::OnnxBackend::new(self.config.models_dir(), parser));
+            Arc::new(compute::engine::OnnxBackend::new(self.config.models_dir(), parser)
+                .with_mirror(self.config.models_mirror()));
         // Audio of a transcription lives only in a private folder of the data folder (INV-2).
         let speech = Arc::new(
             compute::speech::WhisperBackend::new(self.config.speech_models_dir())
-                .with_work_dir(self.config.data_dir.join("compute-work")),
+                .with_work_dir(self.config.data_dir.join("compute-work"))
+                .with_mirror(self.config.models_mirror()),
         );
         let parallelism = self
             .config
             .transcription_parallelism
             .unwrap_or_else(compute::speech::default_parallelism);
-        Ok(self.with_compute(backend, speech, parallelism))
+        let work = speech.work_dir().to_owned();
+        Ok(self.with_compute(backend, speech, parallelism)
+            .with_on_start(move || compute::speech::cleanup_work_dir(&work)))
     }
 
     /// Lo stato delle rotte di calcolo, se montate (per i test).

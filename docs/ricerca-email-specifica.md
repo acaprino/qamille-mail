@@ -281,7 +281,7 @@ Questi sono riscontri statici nei file, non una verifica del comportamento dell�
 | Persone | Non esistono rubrica né alias. I destinatari ricevuti sono salvati senza nome, quelli inviati come testo grezzo della bozza. | Normalizzare i destinatari prima di applicare la sezione 2.1. Alias e nomi dei destinatari restano estensioni. |
 | Altri percorsi | Interfaccia nativa, che `MIGRATION.md` mantiene disponibile durante la migrazione, e strumenti MCP `list_emails`, `search_emails` e `semantic_search`. | Usano lo stesso parser con limiti propri. `split_query` ha un elenco fisso di operatori: uno nuovo non aggiunto finirebbe tra le parole del modello semantico. Serve una sola grammatica per tutti i percorsi. |
 
-Riferimenti locali: [parser e filtri](../app/src/domain/rules.rs), [ricerca e ordinamento](../app/src/domain/actions.rs), [servizio elenco email](../app/src/application/mail.rs), [barra desktop](../desktop/src/App.svelte), [risultati desktop](../desktop/src/components/MailList.svelte). Il percorso ibrido è in [rag.rs](../app/src/infrastructure/rag.rs). Sincronizzazione: [mail.rs](../app/src/infrastructure/mail.rs). Interfaccia nativa: [ui.rs](../app/src/adapters/native/ui.rs). Strumenti MCP: [mcp.rs](../app/src/adapters/mcp.rs).
+La [ricerca](../app/src/domain/search.rs) e il [servizio di posta](../app/src/application/mail.rs) alimentano la [barra di ricerca](../desktop/src/components/SearchBar.tsx) e i [risultati sul desktop](../desktop/src/App.tsx). Il percorso ibrido è in [rag.rs](../app/src/infrastructure/rag.rs). Per la sincronizzazione vedi [mail.rs](../app/src/infrastructure/mail.rs) e per gli strumenti MCP vedi [tools.rs](../app/src/adapters/mcp/tools.rs).
 
 ### 5.2 Consegne proposte
 

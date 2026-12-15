@@ -721,7 +721,7 @@ pub(super) fn call_with_file_lease(
       "semantic_search" => semantic_mail(&context, &mail, a),
       "read_email"=>read_email(&mail, a),
       "read_thread"=>{let id=number(a,"id")?;check_email_account(&mail.read(id)?,a)?;let members=if arg(a,"scope")==Some("local"){mail.conversation(id)?}else{mail.thread(id)?};page(members.into_iter().map(|e|json!({"id":e.id,"account_id":e.account_id,"date":e.date,"subject":e.subject,"from":e.from_addr,"snippet":e.snippet(500),"body_available":!e.remote_only})).collect(),a,name)}
-      "list_attachments"|"read_attachment"|"download_attachment"=>{let id=number(a,"email_id")?;let email=mail.read(id)?;check_email_account(&email,a)?;if name=="list_attachments"{return page(email.attachments.into_iter().map(|v|serde_json::to_value(v).unwrap_or(Value::Null)).collect(),a,name);}let aid=number(a,"attachment_id")?;let attachment=email.attachments.iter().find(|v|v.id==aid).ok_or_else(||AppError::missing("Attachment"))?;if name=="read_attachment"{return Ok(output(text_page(&mail.attachment_text(id,aid)?,a)?));}let bytes=context.attachments.read_bytes(attachment)?;Ok(output(files::write_scoped(&attachment.name,"application/octet-stream",&bytes,&[email.account_id])?))}
+      "list_attachments"|"read_attachment"|"download_attachment"=>{let id=number(a,"email_id")?;let email=mail.read(id)?;check_email_account(&email,a)?;if name=="list_attachments"{return page(email.attachments.into_iter().map(|v|serde_json::to_value(v).unwrap_or(Value::Null)).collect(),a,name);}let aid=number(a,"attachment_id")?;if name=="read_attachment"{return Ok(output(text_page(&mail.attachment_text(id,aid)?,a)?));}let document=mail.attachment_document(id,aid)?;Ok(output(files::write_scoped(&document.name,"application/octet-stream",&document.bytes,&[email.account_id])?))}
       "export_emails"=>{let selected=ids(a)?;for id in &selected{check_email_account(&mail.read(*id)?,a)?;}let f=match required(a,"format")?{"eml"=>ExportFormat::Eml,"mbox"=>ExportFormat::Mbox,_=>return Err(AppError::validation("Use eml or mbox"))};let e=mail.export(&selected,f)?;let accounts:Vec<_>=context.read()?.emails.iter().filter(|e|selected.contains(&e.id)).map(|e|e.account_id).collect();let mut v=files::write_scoped(&e.filename,"application/octet-stream",&e.bytes,&accounts)?;v["count"]=json!(e.count);Ok(output(v))}
       "email_action"=>{let action=required(a,"action")?;if !crate::actions::ACTIONS.contains(&action){return Err(AppError::validation("Unknown email action"));}let mut selected=ids(a)?;for id in selected.clone(){let email=mail.read(id)?;check_email_account(&email,a)?;if arg(a,"scope")==Some("thread"){selected.extend(mail.conversation(id)?.into_iter().map(|e|e.id));}}selected.sort_unstable();selected.dedup();if selected.len()>100{return Err(AppError::validation("Expanded conversation exceeds 100 messages"));}let mut results=Vec::new();let mut succeeded=Vec::new();for id in selected{let info=mail.read(id).ok().map(|e|(e.account_id,e.subject.clone()));match mail.act(id,action,arg(a,"value")){Ok(())=>{if let Some((account,subject))=info{succeeded.push((id,account,subject));}results.push(json!({"id":id,"status":"succeeded"}))}Err(e)=>results.push(json!({"id":id,"status":"failed","error":e}))}}if let Some(entry)=assistant_mail_activity(action,&succeeded){crate::application::activity::record(&context,entry);}Ok(output(json!({"items":results})))}
       "undo_operation"=>{let undo=crate::application::undo::UndoService::new(context.clone(),mail,drafts);Ok(output(encode(undo.undo(number(a,"id")?)?)?))}
@@ -766,8 +766,8 @@ fn semantic_mail(context: &ServiceContext, mail: &MailService, args: &Value) -> 
     let mut rows = Vec::with_capacity(hits.len());
     for hit in hits {
         let current = mail.read(hit.email_id)?;
-        let passage = if hit.passage.is_empty() { current.snippet(1800) } else { hit.passage };
-        rows.push(json!({"email_id":current.id,"account_id":current.account_id,"subject":current.subject,
+        let passage = hit.passage;
+        rows.push(json!({"attachment":hit.attachment,"email_id":current.id,"account_id":current.account_id,"subject":current.subject,
             "score":hit.score,"source_verified":!passage.is_empty(),"passage":passage}));
     }
     let mut result = page(rows, args, "semantic_search")?;
@@ -1977,6 +1977,13 @@ mod tests {
     }
     struct MailTest;
     impl MailGateway for MailTest {
+        fn load_body_preview(&self, _: &crate::model::Account, email: &crate::model::Email) -> AppResult<crate::model::Email> {
+            Ok(email.clone())
+        }
+        fn attachment_bytes(&self, _: &crate::model::Account, email: &crate::model::Email, id: u64) -> AppResult<Vec<u8>> {
+            assert_eq!((email.id, id), (8, 41));
+            Ok(b"%PDF".to_vec())
+        }
         fn capabilities(
             &self,
             _: &crate::model::Account,
@@ -2249,6 +2256,21 @@ mod tests {
         let recovered = call(prefs_context.clone(), "get_preferences", &json!({})).unwrap();
         assert_eq!(recovered["data"]["locale"], "it-IT");
         assert!(state_read().unwrap().pending_preferences.is_none());
+        let online = context();
+        online.update(|store| {
+            let email = &mut store.emails[0];
+            email.remote_only = true;
+            email.attachments = vec![crate::model::Attachment {
+                id: 41, name: "remote.pdf".into(), size: 4, ..Default::default()
+            }];
+            Ok(())
+        }).unwrap();
+        let downloaded = call(online.clone(), "download_attachment",
+            &json!({"email_id":8, "attachment_id":41, "account_id":1})).unwrap();
+        let file = downloaded["data"]["handle"].as_str().unwrap();
+        assert_eq!(files::read_scoped(file, 0, 10, Some(&[1])).unwrap()["data"], "JVBERg==");
+        assert_eq!(files::read_scoped(file, 0, 10, Some(&[2])).unwrap_err().code, "permission_denied");
+        assert!(online.read().unwrap().emails[0].attachments[0].path.is_none());
         let handle = files::write_scoped("private.txt", "text/plain", b"private", &[1]).unwrap();
         let handle = handle["handle"].as_str().unwrap();
         assert_eq!(

@@ -4,6 +4,14 @@ import { createUndoQueueGuard, createUndoQueueSessionEnd, settleUndoQueue } from
 
 // One close listener owns destruction. Each editor can veto until its data is saved.
 const guards = createCloseGuards();
+let saving: Promise<unknown> = Promise.resolve();
+
+/** Serialize the native reload and the Professional sign-out with the session-end saves. */
+export function saveBeforeReload(): Promise<boolean> {
+  const saved = saving.then(() => guards.endSession(false));
+  saving = saved;
+  return saved;
+}
 // The undo queue (lib/undo-close.ts) is registered when this module loads, before any editor, and
 // installed by installWindowCloseHandler. Of the guards that run last it comes first: a «Resta aperto»
 // there must come before the meetings guard stops a recording, while a send that leaves early, before
@@ -24,7 +32,6 @@ export function registerCloseGuard(id: string, guard: CloseGuard, options?: Clos
  *  phase after the other; after the last one the backend lets Windows go on (at most ~8 s). */
 async function installSessionEndHandler(): Promise<() => void> {
   const { listen } = await import('@tauri-apps/api/event');
-  let saving: Promise<unknown> = Promise.resolve();
   const stopSession = await listen<{ last: boolean }>('session-ending', (event) => {
     const last = event.payload.last === true;
     saving = saving.then(() => guards.endSession(last));
@@ -34,8 +41,7 @@ async function installSessionEndHandler(): Promise<() => void> {
   // would save, without asking and without stopping a recording, then tell Rust whether everything
   // was saved: only then it reloads by itself, otherwise it asks.
   const stopReload = await listen<number>('reload-requested', (event) => {
-    const saved = saving.then(() => guards.endSession(false));
-    saving = saved;
+    const saved = saveBeforeReload();
     void saved.then((ok) => call('reload_ready', { token: event.payload, saved: ok })).catch(() => {});
   });
   return () => {

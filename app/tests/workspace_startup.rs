@@ -1,6 +1,8 @@
 use qamille::{
     application::ports::StoreRepository,
-    infrastructure::repository::JsonStoreRepository,
+    infrastructure::{
+        repository::JsonStoreRepository, sqlite_store::SqliteStoreRepository, store_migration,
+    },
     model::{Store, sample_store},
 };
 use std::path::PathBuf;
@@ -135,17 +137,23 @@ fn explicit_demo_seeds_only_new_workspaces() {
 }
 
 #[test]
-fn legacy_startup_does_not_create_demo_data() {
+fn reopening_the_active_workspace_reads_latest_mail_and_preserves_the_original_json() {
     let workspace = Workspace::new();
-    let previous = std::env::var_os("QAMILLE_DATA");
-    // This test binary has one environment-dependent test; all others use explicit paths.
-    unsafe { std::env::set_var("QAMILLE_DATA", &workspace.0) };
-    let store = Store::load_or_default();
-    unsafe {
-        match previous {
-            Some(value) => std::env::set_var("QAMILLE_DATA", value),
-            None => std::env::remove_var("QAMILLE_DATA"),
-        }
-    }
-    assert_empty(&store);
+    let store = sample_store();
+    let id = store.emails[0].id;
+    let original = serde_json::to_vec(&store).unwrap();
+    std::fs::write(workspace.path(), &original).unwrap();
+    store_migration::activate_sqlite(&workspace.0).unwrap();
+    SqliteStoreRepository::open(store_migration::sqlite_path(&workspace.0))
+        .unwrap()
+        .transaction(&mut |current| {
+            current.email_mut(id).unwrap().subject = "Updated after activation".into();
+            Ok(())
+        })
+        .unwrap();
+
+    let reopened = store_migration::read_active_store(&workspace.0).unwrap();
+    assert_eq!(reopened.emails.len(), store.emails.len());
+    assert_eq!(reopened.email(id).unwrap().subject, "Updated after activation");
+    assert_eq!(std::fs::read(workspace.path()).unwrap(), original);
 }

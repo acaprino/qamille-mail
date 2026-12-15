@@ -1176,6 +1176,27 @@ async fn a_device_key_unused_for_the_inactivity_period_stops_working() {
 }
 
 #[tokio::test]
+async fn inactive_devices_release_slots_without_reusing_the_old_key() {
+    let mut config = test_config();
+    config.device_inactive_days = 1;
+    config.default_max_devices = 1;
+    let ts = TestServer::new(config);
+    let first = user_with_device(&ts, "mario", PASSWORD).await;
+    let other = user_with_device(&ts, "anna", PASSWORD).await;
+    let queued = ts.accounts().authenticate(&other.device_key).await.unwrap();
+    ts.clock.advance(chrono::TimeDelta::days(1));
+    assert!(!ts.accounts().device_active(queued.key_sha256()).await);
+    let second = ts.accounts().login(origin(), "mario", PASSWORD, "Secondo").await.unwrap();
+    let devices = ts.accounts().list_devices(&first.user_id).await.unwrap();
+    assert_eq!(devices.len(), 1);
+    assert_eq!(devices[0].id, second.device_id);
+    assert!(matches!(ts.accounts().authenticate(&first.device_key).await, Err(ServerError::Unauthorized)));
+    let users = ts.accounts().list_users().await.unwrap();
+    assert_eq!(users.iter().find(|u| u.id == other.user_id).unwrap().active_devices, 0);
+    assert!(ts.accounts().list_devices(&other.user_id).await.unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn zero_inactive_days_means_a_key_never_expires() {
     let mut config = test_config();
     config.device_inactive_days = 0;

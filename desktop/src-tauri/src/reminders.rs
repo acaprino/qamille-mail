@@ -270,10 +270,9 @@ pub async fn event_join_record(
             (Some(account), Some(google_event)) => qamille::mcp::calendar::local_event_id_for(account, &google_event),
             _ => None,
         });
-        // Recording first: with no audio device or a recording already running,
-        // the meeting must not open as if it were being recorded.
-        s.record_meeting(&key, title, event_id)?;
-        open::that(&url).map_err(|e| AppError::external(e.to_string()))
+        s.join_and_record(&key, title, event_id, || {
+            open::that(&url).map_err(|e| AppError::external(e.to_string()))
+        })
     })
     .await
 }

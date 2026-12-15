@@ -55,7 +55,13 @@ pub async fn server_probe(state: State<'_, DesktopState>, url: String) -> AppRes
 #[tauri::command]
 pub async fn server_record_consent(state: State<'_, DesktopState>, url: String, shown: ServerInfo) -> AppResult<Option<ServerInfo>> {
     let server = state.server.clone();
-    blocking(move || server.confirm_connection(&url, &shown)).await
+    let sync = state.sync.clone();
+    blocking(move || {
+        if shown.sync.as_ref().is_some_and(|s| s.available) {
+            sync.prepare_consent()?;
+        }
+        server.confirm_connection(&url, &shown)
+    }).await
 }
 /// Compare the provider the person saw with the fresh server declaration.
 #[tauri::command]

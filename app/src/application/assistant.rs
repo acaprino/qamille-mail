@@ -161,20 +161,18 @@ impl AssistantService {
             return Err(AppError::validation("Enter a question"));
         }
         let store = self.context.read_shared()?;
-        let mut sources = self.search.search(&store, question, 8)?;
+        let sources = self.search.search(&store, question, 8)?;
         let mut context = String::new();
         let reader = super::mail::MailService::new(self.context.clone());
-        for hit in &mut sources {
+        for hit in &sources {
             if let Some(e) = store.email(hit.email_id) {
-                // Never turn an embedding or old stored excerpt into a quotation.
-                // Retrieve the current source when it is no longer on this device.
-                let source = if e.remote_only {
-                    reader.read(e.id)?
-                } else {
-                    e.clone()
-                };
-                if hit.passage.is_empty() || e.remote_only {
-                    hit.passage = source.snippet(1800);
+                if hit.passage.is_empty() {
+                    // A keyword match can supply current message context, never a verified quotation.
+                    if hit.attachment.is_none() && hit.score == 0.0 {
+                        let body = if e.remote_only { reader.read(e.id)?.snippet(1800) } else { e.snippet(1800) };
+                        context.push_str(&format!("Message body [{}] {} from {}: {}\n", e.id, e.subject, e.from_addr, body));
+                    }
+                    continue;
                 }
                 context.push_str(&format!(
                     "Message [{}] {} from {}: {}\n",

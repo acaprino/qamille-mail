@@ -64,6 +64,13 @@ pub trait SyncServer: Send + Sync {
 /// What this computer remembers of the synchronization (no secret in it).
 pub trait SyncStateStore: Send + Sync {
     fn load(&self) -> AppResult<SyncState>;
+    fn load_with_switches(&self, saved: Option<&BTreeSet<String>>, _consented: bool) -> AppResult<SyncState> {
+        let mut state = self.load()?;
+        if let Some(disabled) = saved {
+            state.disabled.extend(disabled.iter().cloned());
+        }
+        Ok(state)
+    }
     fn save(&self, state: &SyncState) -> AppResult<()>;
 }
 
@@ -211,6 +218,7 @@ pub struct MailboxSwitch {
     pub enabled: bool,
     /// The token was revoked here: the mailbox must be signed in again.
     pub needs_reconnect: bool,
+    pub removal_pending: bool,
     /// Why this mailbox is not synchronized although it is switched on, if it is not.
     pub problem: Option<String>,
 }
@@ -351,9 +359,17 @@ impl SyncService {
     /// failed save is an error, and a change that changes nothing writes nothing.
     fn with_state<R>(&self, change: impl FnOnce(&mut SyncState) -> AppResult<R>) -> AppResult<R> {
         let _held = lock(&self.state_lock);
-        let mut state = self.state.load()?;
+        let store = self.context.read_shared()?;
+        let disabled = store.settings.mailbox_sync_disabled.as_ref();
+        let mut state = self.state.load_with_switches(disabled, store.settings.mailbox_sync_consent.is_some())?;
         let before = state.clone();
         let result = change(&mut state)?;
+        if Some(&state.disabled) != disabled {
+            self.context.update(|store| {
+                store.settings.mailbox_sync_disabled = Some(state.disabled.clone());
+                Ok(())
+            })?;
+        }
         if state != before {
             self.state.save(&state)?;
         }
@@ -361,7 +377,13 @@ impl SyncService {
     }
     fn read_state(&self) -> AppResult<SyncState> {
         let _held = lock(&self.state_lock);
-        self.state.load()
+        let store = self.context.read_shared()?;
+        self.state.load_with_switches(store.settings.mailbox_sync_disabled.as_ref(), store.settings.mailbox_sync_consent.is_some())
+    }
+
+    /// Migrate any legacy exclusions before recording the first consent.
+    pub fn prepare_consent(&self) -> AppResult<()> {
+        self.with_state(|_| Ok(()))
     }
 
     // ---- consent and switches -------------------------------------------------------------
@@ -370,6 +392,7 @@ impl SyncService {
     /// only if the server itself declares the synchronization now.
     pub fn record_consent(&self, url: &str) -> AppResult<()> {
         let Some(address) = self.accounts.sync_declared(url)? else { return Ok(()) };
+        self.prepare_consent()?;
         self.context.update(|store| {
             store.settings.mailbox_sync_consent = Some(address.clone());
             store.settings.mailbox_sync = true;
@@ -378,6 +401,7 @@ impl SyncService {
     }
     /// The general switch. Turning it on needs the consent for the address of the session.
     pub fn set_enabled(&self, enabled: bool) -> AppResult<()> {
+        let _held = lock(&self.state_lock);
         if enabled {
             let session = self.accounts.session()?.ok_or_else(|| AppError::new("not_connected", "This computer is not connected to a Qamille server"))?;
             if self.context.read_shared()?.settings.mailbox_sync_consent.as_deref() != Some(session.url.as_str()) {
@@ -408,9 +432,7 @@ impl SyncService {
             }
             Ok(())
         })?;
-        if enabled {
-            self.nudge();
-        }
+        self.nudge();
         Ok(())
     }
 
@@ -816,8 +838,18 @@ impl SyncService {
     ) -> AppResult<()> {
         let mut base = tracked.as_ref().map_or(0, |t| t.version);
         for _ in 0..MAX_ATTEMPTS {
-            self.check_session(endpoint)?;
-            match self.server.put(endpoint, &local.id, base, &local.item)? {
+            let outcome = {
+                // A switch made during the listing must take effect before this upload.
+                let _held = lock(&self.state_lock);
+                self.check_session(endpoint)?;
+                let store = self.context.read_shared()?;
+                if store.settings.mailbox_sync_disabled.as_ref().is_none_or(|ids| ids.contains(&local.id))
+                    || store.account(local.account_id).is_none() {
+                    return Ok(());
+                }
+                self.server.put(endpoint, &local.id, base, &local.item)?
+            };
+            match outcome {
                 PutOutcome::Written { version } => {
                     state.items.insert(local.id.clone(), self.track(version, &local.item, local.shared_signature)?);
                     report.uploaded += 1;
@@ -945,6 +977,9 @@ impl SyncService {
         let key = if provider == "gmail" { account_key(&item.account.email) } else { provider_account_key(provider, id) };
         let mut settings_credentials = None;
         let saved = self.context.update(|store| {
+            if store.settings.mailbox_sync_disabled.as_ref().is_some_and(|ids| ids.contains(&item.id())) {
+                return Err(AppError::new("sync_session_changed", "Mailbox synchronization settings changed"));
+            }
             let mut touched = false;
             let position = store.accounts.iter().position(|a| a.resolved_provider_id() == provider && a.email.eq_ignore_ascii_case(&item.account.email));
             let index = match position {
@@ -967,23 +1002,21 @@ impl SyncService {
                     store.accounts.len() - 1
                 }
             };
-            // Under the mailbox writer lock, a retirement cannot mistake this credential for its own.
-            if self.context.secrets.get(&key)? != item.credential.value {
-                self.context.secrets.set(&key, &item.credential.value)?;
-                if provider == "gmail" || !item.account.oauth_client_id.is_empty() {
-                    forget_access_hook(&item.account.email);
-                }
-                touched = true;
-            }
-            if let Some(secret) = item.credential.client_secret.as_deref().filter(|secret| !secret.trim().is_empty())
+            let mailbox_changed = self.context.secrets.get(&key)? != item.credential.value;
+            let google = item.credential.client_secret.as_deref().filter(|secret| !secret.trim().is_empty())
                 .filter(|_| store.settings.google_client_id.trim().is_empty())
-                .filter(|_| !item.account.oauth_client_id.is_empty() && !self.clients.is_app_client(&item.account.oauth_client_id))
-            {
-                let changes = SettingsCredentials::new(None, Some(secret.to_string()))?;
+                .filter(|_| !item.account.oauth_client_id.is_empty() && !self.clients.is_app_client(&item.account.oauth_client_id));
+            if mailbox_changed || google.is_some() {
+                let mut changes = SettingsCredentials::new(None, google.map(str::to_owned))?;
+                if mailbox_changed {
+                    changes.mailbox = Some((key.clone(), item.credential.value.clone()));
+                }
                 self.context.secrets.stage_settings_credentials(&changes)?;
                 store.settings.settings_credential_receipt = Some(changes.receipt.clone());
                 settings_credentials = Some(changes);
-                store.settings.google_client_id = item.account.oauth_client_id.clone();
+                if google.is_some() {
+                    store.settings.google_client_id = item.account.oauth_client_id.clone();
+                }
                 touched = true;
             }
             let a = &mut store.accounts[index];
@@ -1027,6 +1060,9 @@ impl SyncService {
         });
         if let Some(changes) = settings_credentials {
             self.context.settle_settings_credentials(&changes, saved.is_ok());
+            if saved.is_ok() && changes.mailbox.is_some() && (provider == "gmail" || !item.account.oauth_client_id.is_empty()) {
+                forget_access_hook(&item.account.email);
+            }
         }
         saved
     }
@@ -1151,11 +1187,16 @@ impl SyncService {
             .accounts
             .iter()
             .filter(|a| a.kind != AccountKind::Sample)
-            .map(|a| MailboxSwitch {
-                account_id: a.id,
-                enabled: !state.disabled.contains(&item_id(a.resolved_provider_id(), &a.email)),
-                needs_reconnect: state.needs_reconnect.contains(&item_id(a.resolved_provider_id(), &a.email)),
-                problem: state.rejected.get(&item_id(a.resolved_provider_id(), &a.email)).map(|r| r.reason.clone()),
+            .map(|a| {
+                let id = item_id(a.resolved_provider_id(), &a.email);
+                let enabled = !state.disabled.contains(&id);
+                MailboxSwitch {
+                    account_id: a.id,
+                    enabled,
+                    needs_reconnect: state.needs_reconnect.contains(&id),
+                    removal_pending: !enabled && (state.items.contains_key(&id) || state.pending_deletes.iter().any(|d| d.item_id == id)),
+                    problem: state.rejected.get(&id).map(|r| r.reason.clone()),
+                }
             })
             .collect();
         Ok(SyncStatus {

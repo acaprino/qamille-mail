@@ -20,7 +20,7 @@ await page.addInitScript(() => {
       window.signInCalls.push({ command, args: structuredClone(args) });
       if (command === 'open_link') return Promise.resolve(null);
       if (command === 'cancel_google_sign_in') {
-        window.finishGoogleSignIn?.('Sign-in stopped.');
+        window.finishGoogleSignIn?.(window.location.search.includes('late') ? null : 'Sign-in stopped.');
         return Promise.resolve(null);
       }
       if (command !== 'connect_google') return Promise.reject(new Error(`Unexpected command: ${command}`));
@@ -164,6 +164,13 @@ try {
   await page.evaluate(() => window.finishGoogleSignIn());
   await expect(dialog()).toBeHidden();
   console.log('PASS cancelling a waiting sign-in closes it quietly and a new one can start');
+
+  await openAccounts('?late');
+  await signIn().click();
+  await dialog().getByRole('button', { name: 'Cancel sign-in', exact: true }).click();
+  await expect(dialog()).toBeHidden();
+  assert.equal(await page.evaluate(() => window.workspaceChanges), 1);
+  assert.match(await page.evaluate(() => window.signInNotices.at(-1).message), /already confirmed/);
 
   await openAccounts('?italian');
   await page.evaluate(async () => {

@@ -1,4 +1,5 @@
 import { useRef } from 'react';
+import { useDirtyCloseGuard } from '../lib/use-dirty-close-guard';
 import { call, errorText } from '../lib/api';
 import { accountHex } from '../lib/account-color';
 import { tr } from '../lib/i18n';
@@ -74,6 +75,12 @@ export default function SignatureSettings({ workspace, changed, notify }: Props)
   }));
   const account = accounts.find((item) => item.id === state.accountId) ?? accounts[0];
   const { edit, removal, busy } = state;
+  useDirtyCloseGuard(
+    'signature-editor',
+    !!edit && (busy || JSON.stringify(edit) !== state.initial),
+    () => notify(tr('Salva o scarta le modifiche a firme e mittenti prima di uscire.', 'Save or discard your signature and sender changes before quitting.'), true),
+    async () => false,
+  );
   const addAlias = tr('Aggiungi alias', 'Add alias');
   const newSignature = tr('Nuova firma', 'New signature');
   const editSender = tr('Modifica mittente', 'Edit sender');

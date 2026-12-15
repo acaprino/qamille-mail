@@ -64,8 +64,8 @@ export default function GoogleSignInDialog({ pending, error, hide, cancel, retry
           </Text>
           <Text as="p" variant="muted">
             {tr(
-              'Puoi nascondere questa finestra: il collegamento continua. L’attesa termina dopo 5 minuti.',
-              'You can hide this window while sign-in continues. The request times out after 5 minutes.',
+              'Nascondendo la finestra l’accesso continua. Puoi annullarlo fino alla verifica dell’indirizzo Google. L’attesa del browser termina dopo 5 minuti.',
+              'Hiding this window keeps sign-in running. You can cancel until Google verifies your address. The browser wait ends after 5 minutes.',
             )}
           </Text>
         </Column>

@@ -483,7 +483,7 @@ struct Reader {
 }
 
 fn attr(tag: &str, name: &str) -> Option<String> {
-    let lower = tag.to_lowercase();
+    let lower = tag.to_ascii_lowercase();
     let at = lower.find(&format!("{name}="))?;
     let rest = &tag[at + name.len() + 1..];
     let quote = rest.chars().next()?;
@@ -618,7 +618,8 @@ impl Reader {
     }
 
     fn read(mut self, html: &str) -> RichDoc {
-        let mut rest = html;
+        let visible = crate::domain::text::visible_html(html);
+        let mut rest = visible.as_str();
         while !rest.is_empty() {
             let Some(lt) = rest.find('<') else {
                 self.add_text(rest);
@@ -636,18 +637,6 @@ impl Reader {
             rest = &rest[gt + 1..];
             let closing = tag.starts_with('/');
             let name = tag.trim_start_matches('/').split(|c: char| c.is_whitespace() || c == '/').next().unwrap_or("").to_lowercase();
-            // Code and page parts never become text.
-            if !closing && matches!(name.as_str(), "style" | "script" | "head" | "title") {
-                let end = format!("</{name}");
-                match rest.to_lowercase().find(&end) {
-                    Some(p) => {
-                        let tail = &rest[p..];
-                        rest = tail.find('>').map(|g| &tail[g + 1..]).unwrap_or("");
-                    }
-                    None => rest = "",
-                }
-                continue;
-            }
             match (name.as_str(), closing) {
                 ("br", _) => {
                     // A line break ends the line; in an empty block it makes a blank line.
@@ -845,6 +834,12 @@ mod tests {
         assert_eq!(d.text, "a");
         assert_eq!(d.chars[0], Style::default());
         assert_eq!(d.lines, vec![LineKind::Normal]);
+    }
+
+    #[test]
+    fn visible_header_and_unicode_do_not_change_html_offsets() {
+        let doc = doc("<header>Hello</header><script>\u{130}hidden</script><a title='\u{130}' href='https://example.test'>body</a>");
+        assert!(doc.text.contains("Hello") && doc.text.contains("body") && !doc.text.contains("hidden"));
     }
 
     #[test]

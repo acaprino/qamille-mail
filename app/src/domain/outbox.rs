@@ -116,4 +116,7 @@ pub struct RemoteDraft {
     pub raw: String,
     pub thread_id: Option<String>,
     pub draft: Draft,
+    /// Keeps staged files alive until the provider result has been applied or discarded.
+    #[serde(skip)]
+    pub attachment_lease: Option<std::sync::Arc<dyn std::fmt::Debug + Send + Sync>>,
 }

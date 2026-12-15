@@ -1,5 +1,5 @@
 //! Detach account-scoped permissions and pending writes outside the mail database.
-use crate::application::{AppError, AppResult, contact_ports::ContactStore};
+use crate::application::{AppResult, contact_ports::ContactStore};
 use crate::model::Store;
 
 pub fn revoke(id: u32, detach: &mut dyn FnMut() -> AppResult<()>) -> AppResult<()> {
@@ -15,54 +15,10 @@ fn revoke_in(root: &std::path::Path, id: u32, detach: &mut dyn FnMut() -> AppRes
     contacts.discard_detached_writes(id)
 }
 
-fn clear_legacy_credentials(id: u32) -> AppResult<()> {
-    Store::with_persisted_store(&mut |store| {
-        crate::application::accounts::clear_retired_credentials(store, id, &super::gateways::KeyringSecrets)
-    })
-}
-
-fn settle_legacy(store: &mut Store, id: u32, result: AppResult<()>) {
-    let result = result.and_then(|()| Store::with_persisted_store(&mut |current| {
-        current.settings.pending_mailbox_cleanup.remove(&id);
-        Ok(())
-    }));
-    match result {
-        Ok(()) => { store.settings.pending_mailbox_cleanup.remove(&id); }
-        Err(error) => eprintln!("Mailbox {id} cleanup will resume after restart: {error}"),
-    }
-}
-
-pub fn retry_legacy(store: &mut Store) {
-    let ids: Vec<_> = store.settings.pending_mailbox_cleanup.keys().copied().collect();
-    for id in ids {
-        let result = revoke(id, &mut || clear_legacy_credentials(id));
-        settle_legacy(store, id, result);
-    }
-}
-
-pub fn retire_legacy(store: &mut Store, id: u32) -> Result<(), String> {
-    let account = store.account(id).cloned().ok_or_else(|| "Mailbox no longer exists".to_string())?;
-    let primary = crate::application::accounts::retirement_key(&account);
-    let mut committed = false;
-    let result = revoke(id, &mut || {
-        if !primary.is_empty() { super::secret::get_result(&primary).map_err(AppError::storage)?; }
-        let mut detached = store.clone();
-        detached.detach_mailbox(id, crate::model::now_ts());
-        detached.save_snapshot(Some(&account))?;
-        detached.settings.pending_mailbox_cleanup.insert(id, primary.clone());
-        *store = detached;
-        committed = true;
-        if let Some(email) = primary.strip_prefix("gmail:") { super::oauth::forget_access(email); }
-        clear_legacy_credentials(id)
-    });
-    if !committed { return result.map_err(|error| error.message); }
-    settle_legacy(store, id, result);
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::application::AppError;
     use crate::domain::contacts::{BookId, QueuedWrite, SourceContact, WriteOp};
     use crate::infrastructure::{contact_repository::FileContactStore, mcp_config::Config};
 

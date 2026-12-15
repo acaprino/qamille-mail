@@ -58,10 +58,19 @@ try {
 
   await page.goto(`${base}/__mcp-settings-test?case=switch`);
   await expect(save()).toBeEnabled();
+  await flip('All accounts');
+  await expect(page.getByRole('textbox', { name: 'Assistant profile', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Start background worker' })).toBeDisabled();
+  await expect(assistant('Codex')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Discard permission changes' }).click();
+  await expect(option('All accounts')).toBeChecked();
+  await expect(page.getByRole('button', { name: 'Start background worker' })).toBeEnabled();
   await page.getByRole('textbox', { name: 'Assistant profile', exact: true }).fill('limited');
   await expect(permission()).toContainText('Read only');
   await flip('Allow AI processing of messages and meetings');
+  await expect(assistant('Codex')).toHaveCount(0);
   await save().click();
+  await expect(assistant('Codex')).toBeVisible();
   assert.deepEqual(await savedProfile('limited'), { access: 'ReadOnly', account_ids: [], calendar_ids: [], ai_execute: true, permanent_delete: false });
   console.log('PASS switching from Send/all to a limited profile cannot retain the previous grants');
 

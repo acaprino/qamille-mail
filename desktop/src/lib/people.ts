@@ -5,15 +5,29 @@
 /** Lowercase address -> the name known for it. */
 export type PersonIndex = Map<string, string>;
 
+export function recipientEntry({ email, name }: { email: string; name?: string }) {
+  const clean = name?.replace(/[\r\n]/g, ' ').trim();
+  if (!clean || clean === email) return email;
+  const display = /[,;"\\<>]/.test(clean) ? JSON.stringify(clean) : clean;
+  return display + ' <' + email + '>';
+}
+
+export function hasRecipients(fields: { to: string; cc: string; bcc: string }) {
+  return [fields.to, fields.cc, fields.bcc].some((value) => splitRecipients(value).length > 0);
+}
+
 // "Ann <a@x.it>, b@y.it; c@z.it" to its entries: a comma or semicolon outside quotes and angle
 // brackets ends one. The text of a draft is kept this way (the backend reads it as is).
 export function splitRecipients(text: string): string[] {
   const entries: string[] = [];
   let current = '';
   let quoted = false;
+  let escaped = false;
   let angle = false;
   for (const char of text) {
-    if (char === '"') quoted = !quoted;
+    if (escaped) escaped = false;
+    else if (quoted && char === '\\') escaped = true;
+    else if (char === '"') quoted = !quoted;
     else if (!quoted && char === '<') angle = true;
     else if (!quoted && char === '>') angle = false;
     if ((char === ',' || char === ';') && !quoted && !angle) {

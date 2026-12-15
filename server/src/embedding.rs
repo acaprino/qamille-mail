@@ -633,7 +633,6 @@ struct Record {
 /// Il contenuto di [`RECORDS_FILE`].
 #[derive(Default, Serialize, Deserialize)]
 struct Records {
-    #[serde(default)]
     models: BTreeMap<String, Record>,
     /// Fino a quando (secondi Unix) i vettori restano fermi dopo l'ultimo cambio di modello: la
     /// pausa continua dopo un riavvio.
@@ -646,34 +645,38 @@ fn now_unix() -> u64 {
 }
 
 impl Records {
-    /// Nessun file: vuoto. Un file illeggibile vale come vuoto, con un avviso: i `#n` ripartono da
-    /// capo, e le app che vedono un nome senza numero reindicizzano se i vettori non coincidono.
+    /// La seconda copia conserva anche le generazioni dei modelli non più attivi.
     fn load(path: &Path) -> Records {
-        match std::fs::read(path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|_| {
-                tracing::warn!(file = RECORDS_FILE, "file dei modelli di embedding non valido: si riparte da capo");
-                Records::default()
-            }),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Records::default(),
-            Err(_) => {
-                tracing::warn!(file = RECORDS_FILE, "file dei modelli di embedding illeggibile: si riparte da capo");
-                Records::default()
+        for candidate in [path.to_owned(), path.with_extension("json.bak")] {
+            match std::fs::read(&candidate) {
+                Ok(bytes) => {
+                    if let Ok(records) = serde_json::from_slice(&bytes) {
+                        return records;
+                    }
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(_) => {}
             }
+            tracing::warn!(file = RECORDS_FILE, "storico dei modelli illeggibile: recupero dalla copia disponibile");
         }
+        Records::default()
     }
 
     fn save(&self, path: &Path) -> Result<(), String> {
         let body = serde_json::to_vec_pretty(self).map_err(|_| "Il file dei modelli non si può salvare.".to_owned())?;
-        save_private(path, &body).map_err(|_| "Il file dei modelli non si scrive nella cartella dei dati.".to_owned())
+        save_private(&path.with_extension("json.bak"), &body)
+            .and_then(|()| save_private(path, &body))
+            .map_err(|_| "Il file dei modelli non si scrive nella cartella dei dati.".to_owned())
     }
 
-    /// Un file di impostazioni di una versione che teneva qui il vettore di prova: il suo nome
-    /// passa nel file dei modelli con il suo numero. Vero se è cambiato qualcosa.
+    /// Se manca la sonda nelle impostazioni di una versione precedente, un vettore vuoto
+    /// non coincide con nessuna prova valida. Al primo salvataggio il numero avanza.
     fn adopt(&mut self, settings: &EmbeddingSettings) -> bool {
-        let (Some(model), Some(probe)) = (trimmed(settings.model.as_deref()), settings.probe.clone()) else { return false };
-        if self.models.contains_key(&model) {
+        let Some(model) = trimmed(settings.model.as_deref()) else { return false };
+        if self.models.get(&model).is_some_and(|record| record.generation >= settings.generation) {
             return false;
         }
+        let probe = settings.probe.clone().unwrap_or_default();
         self.models.insert(model, Record { generation: settings.generation, probe });
         true
     }
@@ -850,6 +853,7 @@ impl EmbeddingAdmin {
             records.adopt(previous);
         }
         settings.generation = records.generation_for(&model, &probe);
+        settings.probe = Some(probe.clone());
         records.models.insert(model, Record { generation: settings.generation, probe });
         let remote = settings.embedder(TIMEOUT)?;
         let changes = self.begins_pause(Some(&remote), &mut records);
@@ -872,9 +876,13 @@ impl EmbeddingAdmin {
     /// Il file dei modelli resta: i `#n` dei nomi servono anche al prossimo modello remoto.
     fn back_to_builtin(&self) -> Result<serde_json::Value, String> {
         let mut records = Records::load(&self.records_path);
+        let recovered = EmbeddingSettings::load(&self.path).is_some_and(|settings| records.adopt(&settings));
         let changes = self.begins_pause(None, &mut records);
-        // La pausa che non si scrive dura comunque fino al prossimo riavvio: non blocca il ritorno.
-        if changes && !self.pause.is_zero() && records.save(&self.records_path).is_err() {
+        if recovered {
+            // Prima di eliminare le impostazioni, salva l'ultima copia della sonda.
+            records.save(&self.records_path)?;
+        } else if changes && !self.pause.is_zero() && records.save(&self.records_path).is_err() {
+            // La pausa che non si scrive dura comunque fino al prossimo riavvio.
             tracing::warn!(file = RECORDS_FILE, "fine della pausa non scritta");
         }
         match std::fs::remove_file(&self.path) {
@@ -1018,6 +1026,9 @@ mod tests {
         assert!(legacy.adopt(&old));
         assert_eq!(legacy.generation_for("y", &a), 2);
         assert!(!legacy.adopt(&old), "una volta sola");
+        let mut no_history = Records::default();
+        assert!(no_history.adopt(&EmbeddingSettings { probe: None, ..old }));
+        assert_eq!(no_history.generation_for("y", &a), 3);
         // La pausa salvata non dura più di quella impostata, e quella passata non c'è più.
         legacy.quiet_until = Some(now_unix() + 10_000);
         assert_eq!(legacy.quiet_left(Duration::from_secs(660)), Some(Duration::from_secs(660)));

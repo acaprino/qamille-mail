@@ -80,7 +80,13 @@ impl SpeechBackend for Speech {
     fn install(&self, _: &str) -> Result<ModelStatus, ComputeError> {
         Err(ComputeError::ModelMissing("none".to_owned()))
     }
-    fn transcribe(&self, _: &TranscriptionInput, _: &AtomicBool) -> Result<Vec<Segment>, ComputeError> {
+    fn transcribe(&self, input: &TranscriptionInput, _: &AtomicBool) -> Result<Vec<Segment>, ComputeError> {
+        if input.model.ends_with("busy") {
+            return Err(ComputeError::RateLimited { retry_after_s: 2 });
+        }
+        if input.model.ends_with("tiny") {
+            return Err(ComputeError::ModelMissing("not installed".to_owned()));
+        }
         Ok(vec![Segment { start_ms: 0, end_ms: 2000, text: "ciao".to_owned() }])
     }
 }
@@ -242,31 +248,36 @@ async fn per_user_counters_hold_numbers_only() {
     body.extend_from_slice(&wav);
     body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
     let content_type = format!("multipart/form-data; boundary={boundary}");
-    let mut spoken = axum::http::Request::builder()
-        .method("POST")
-        .uri("/v1/audio/transcriptions")
-        .header("authorization", &key)
-        .header("content-type", &content_type)
-        .body(axum::body::Body::from(body))
-        .unwrap();
-    spoken.extensions_mut().insert(axum::extract::ConnectInfo(remote([10, 0, 0, 9])));
-    let spoken = tower::ServiceExt::oneshot(ts.public.clone(), spoken).await.unwrap();
-    assert_eq!(spoken.status(), 200);
+    // Both failed attempts count as requests, but only the successful retry consumes seconds.
+    let offset = body.windows(4).position(|part| part == b"base").unwrap();
+    for (model, expected) in [(b"busy", 429), (b"tiny", 503), (b"base", 200)] {
+        body[offset..offset + 4].copy_from_slice(model);
+        let mut spoken = axum::http::Request::builder()
+            .method("POST")
+            .uri("/v1/audio/transcriptions")
+            .header("authorization", &key)
+            .header("content-type", &content_type)
+            .body(axum::body::Body::from(body.clone()))
+            .unwrap();
+        spoken.extensions_mut().insert(axum::extract::ConnectInfo(remote([10, 0, 0, 9])));
+        let spoken = tower::ServiceExt::oneshot(ts.public.clone(), spoken).await.unwrap();
+        assert_eq!(spoken.status().as_u16(), expected);
+    }
     // The counters are written outside the request.
     let mut usage = ts.accounts().usage(&login.user_id).await.unwrap();
     for _ in 0..50 {
-        if usage.requests >= 3 {
+        if usage.requests >= 5 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
         usage = ts.accounts().usage(&login.user_id).await.unwrap();
     }
-    assert_eq!(usage.requests, 3);
+    assert_eq!(usage.requests, 5);
     assert_eq!(usage.embedded_tokens, 3 + 3);
     assert!((usage.audio_seconds - 2.0).abs() < 0.01, "{usage:?}");
     let users = ts.accounts().list_users().await.unwrap();
     let mario = users.iter().find(|u| u.username == "mario").unwrap();
-    assert_eq!(mario.usage.requests, 3);
+    assert_eq!(mario.usage.requests, 5);
     // Only numbers: the table has no column for a text.
     let columns: Vec<String> = {
         let conn = rusqlite::Connection::open(ts.dir.path().join("server.db")).unwrap();

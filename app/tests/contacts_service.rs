@@ -82,6 +82,7 @@ fn update_writes_every_writable_origin_and_queues_google_writes() {
     let mut edited = all(&fx)[0].fields.clone();
     edited.org = "Acme".into();
     edited.emails.retain(|e| e.value != "old@x.it");
+    edited.emails[0].label = "personal".into();
     edited.emails.push(Labeled { label: "work".into(), value: "new@x.it".into() });
     fx.service.update(&id, edited).unwrap();
     let state = fx.contacts.read().unwrap();
@@ -89,6 +90,7 @@ fn update_writes_every_writable_origin_and_queues_google_writes() {
         assert_eq!(s.fields.org, "Acme", "{}", s.key);
         assert_eq!(s.modified, 2_000_000_000);
         assert!(s.fields.emails.iter().any(|e| e.value == "new@x.it"));
+        assert!(s.fields.emails.iter().any(|e| e.value == "ada@x.it" && e.label == "personal"));
         assert!(!s.fields.emails.iter().any(|e| e.value == "old@x.it"));
     }
     assert_eq!(state.queue, vec![QueuedWrite { key: "c1".into(), op: WriteOp::Update }]);

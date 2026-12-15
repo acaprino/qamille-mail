@@ -270,9 +270,31 @@ fn model_remove_of_a_model_in_use_exits_1() {
 }
 
 #[test]
+fn cli_cannot_remove_a_model_leased_by_another_process() {
+    use qamille_compute::llm_catalog;
+    let dir = TempDir::new();
+    let models = dir.path().join("models");
+    let spec = llm_catalog::spec("llm-medio").unwrap();
+    let guard = llm_catalog::hold_model(&models, spec).unwrap();
+    let folder = llm_catalog::model_dir(&models, spec);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("download.part"), b"partial").unwrap();
+    let remove = || binary(&dir, &["model", "remove", spec.id, "--yes"]);
+    assert_eq!(remove().status.code(), Some(1));
+    assert!(folder.join("download.part").is_file());
+    drop(guard);
+    assert_eq!(remove().status.code(), Some(0));
+    assert!(!folder.exists());
+}
+
+#[test]
 fn model_commands_open_no_listener() {
     let dir = TempDir::new();
+    let active = dir.path().join("compute-work/qamille-stt-running");
+    std::fs::create_dir_all(&active).unwrap();
+    std::fs::write(active.join("input.wav"), b"active").unwrap();
     let first = binary(&dir, &["model", "list"]);
+    assert_eq!(std::fs::read(active.join("input.wav")).unwrap(), b"active");
     assert_eq!(first.status.code(), Some(0), "{}", String::from_utf8_lossy(&first.stderr));
     let text = String::from_utf8_lossy(&first.stdout).into_owned();
     for id in ["llm-piccolo", "llm-medio", "llm-grande"] {

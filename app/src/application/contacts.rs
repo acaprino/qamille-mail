@@ -2,6 +2,7 @@
 use super::{AppError, AppResult, ServiceContext, contact_ports::*};
 use crate::domain::{
     contact_match::{MatchContext, certain_groups},
+    contact_merge::{Merge3, three_way},
     contact_norm::{normalize_email, normalize_name, phone_tail, region_of},
     contact_view::{ObservedPerson, UnifiedContact, observed_people, unify},
     vcard::{VCardVersion, parse_vcards, write_vcard},
@@ -142,6 +143,16 @@ fn apply_edit(old: &ContactFields, new: &ContactFields, target: &mut ContactFiel
         let (old_keys, new_keys) = (keys(old), keys(new));
         let removed: Vec<&String> = old_keys.iter().filter(|k| !new_keys.contains(k)).collect();
         target.retain(|item| !removed.contains(&&key(&item.value)));
+        for current in target.iter_mut() {
+            let id = key(&current.value);
+            if let (Some(before), Some(after)) = (
+                old.iter().find(|i| key(&i.value) == id),
+                new.iter().find(|i| key(&i.value) == id),
+            ) {
+                if before.label != after.label { current.label.clone_from(&after.label); }
+                if before.value != after.value { current.value.clone_from(&after.value); }
+            }
+        }
         for item in new.iter().filter(|i| !old_keys.contains(&key(&i.value))) {
             if !target.iter().any(|t| key(&t.value) == key(&item.value)) {
                 target.push(item.clone());
@@ -411,13 +422,33 @@ impl ContactService {
     }
 
     pub fn update(&self, id: &str, fields: ContactFields) -> AppResult<ContactView> {
+        self.update_inner(id, fields, None)
+    }
+
+    pub fn update_from(&self, id: &str, fields: ContactFields, base: &ContactFields, origin_keys: &[String]) -> AppResult<ContactView> {
+        self.update_inner(id, fields, Some((base, origin_keys)))
+    }
+
+    fn update_inner(&self, id: &str, fields: ContactFields, edit: Option<(&ContactFields, &[String])>) -> AppResult<ContactView> {
+        let changed = || AppError::new("contact_changed", "This contact has changed. Check the latest card before saving your edits.");
         let snapshot = self.snapshot()?;
         let contact = Self::find(&snapshot, id)?;
         let keys: Vec<String> = contact.origins.iter().filter(|o| o.writable).map(|o| o.key.clone()).collect();
         if keys.is_empty() {
             return Err(AppError::validation("This contact is only seen in mail. Add it to an address book first"));
         }
-        let (old, anchor) = (contact.fields.clone(), contact.id.clone());
+        let (old, anchor) = (&contact.fields, &contact.id);
+        let fields = if let Some((base, expected)) = edit {
+            if keys.len() != expected.len() || keys.iter().any(|key| !expected.contains(key)) {
+                return Err(changed());
+            }
+            match three_way(base, &fields, old) {
+                Merge3::Clean(merged) => merged,
+                Merge3::Conflict(_) => return Err(changed()),
+            }
+        } else {
+            fields
+        };
         if let Some(origin) = contact.origins.iter().find(|o| o.writable && o.sync == SyncState::Conflict) {
             return Err(AppError::new(
                 "conflict_pending",
@@ -428,10 +459,17 @@ impl ContactService {
         self.ensure_write(&books)?;
         let now = self.context.clock.now();
         self.update_state(|state| {
+            // Authorization may have yielded to a sync or a merge. Never apply a stale projection.
+            let prior = &snapshot.state;
+            if state.sources != prior.sources || state.links != prior.links || state.rejected != prior.rejected
+                || state.settings.roles != prior.settings.roles || state.settings.priority != prior.settings.priority
+            {
+                return Err(changed());
+            }
             for key in &keys {
-                let Some(position) = state.sources.iter().position(|s| &s.key == key) else { continue };
+                let position = state.sources.iter().position(|s| &s.key == key).ok_or_else(changed)?;
                 let remote = state.sources[position].book.kind() == BookKind::Google;
-                apply_edit(&old, &fields, &mut state.sources[position].fields);
+                apply_edit(old, &fields, &mut state.sources[position].fields);
                 state.sources[position].modified = now;
                 if remote {
                     state.sources[position].sync = SyncState::Pending;
@@ -440,7 +478,7 @@ impl ContactService {
             }
             Ok(())
         })?;
-        self.get(&anchor)
+        self.get(anchor)
     }
 
     pub fn delete(&self, id: &str, books: Vec<String>) -> AppResult<()> {

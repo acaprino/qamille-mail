@@ -121,6 +121,8 @@ impl Drop for BuiltinLlmModels {
 struct Job {
     spec: &'static LlmModelSpec,
     models_dir: PathBuf,
+    /// Also protect resumable parts while an automatic download waits for its next attempt.
+    lease: Option<std::fs::File>,
     options: Options,
     platform: Platform,
     runtime_dir: PathBuf,
@@ -130,12 +132,18 @@ struct Job {
 
 impl Job {
     /// The engine bundle first (Windows), then the model; `report` gets the bytes done of both.
-    fn run(&self, cancel: &AtomicBool, report: &(dyn Fn(u64) + Sync)) -> Result<(), String> {
+    fn run(&mut self, cancel: &AtomicBool, report: &(dyn Fn(u64) + Sync)) -> Result<(), String> {
+        if self.lease.is_none() {
+            self.lease = Some(llm_catalog::hold_model(&self.models_dir, self.spec)?);
+        }
         if self.platform == Platform::WindowsX64 {
             (*self.installer)(&self.runtime_dir, &self.options, cancel, report)?;
         }
         let runtime_bytes = self.runtime_bytes;
-        llm_catalog::install(&self.models_dir, self.spec, &self.options, cancel, &|got, _| report(runtime_bytes + got))
+        llm_catalog::install(&self.models_dir, self.spec, &self.options, cancel, &|got, _| report(runtime_bytes + got))?;
+        super::record_model_check(&llm_catalog::model_file(&self.models_dir, self.spec), true);
+        self.lease = None;
+        Ok(())
     }
 }
 
@@ -227,6 +235,7 @@ impl BuiltinLlmModels {
         Job {
             spec,
             models_dir: self.models_dir.clone(),
+            lease: None,
             options: self.options.clone(),
             platform: self.platform,
             runtime_dir: self.runtime_dir(),
@@ -261,11 +270,14 @@ impl BuiltinLlmModels {
             installs.insert(spec.id, Install { running: true, total: spec.bytes + self.runtime_bytes(), ..Install::default() });
         }
         self.preparing.store(true, Ordering::SeqCst);
-        let (job, installs, cancel, preparing) = (self.job(spec), Arc::clone(&self.installs), Arc::clone(&self.cancel), Arc::clone(&self.preparing));
+        let (mut job, installs, cancel, preparing) = (self.job(spec), Arc::clone(&self.installs), Arc::clone(&self.cancel), Arc::clone(&self.preparing));
         let waits = if self.retry_waits.is_empty() { vec![Duration::from_secs(60)] } else { self.retry_waits.clone() };
         let spawned = std::thread::Builder::new().name("llm-model-autoinstall".to_owned()).spawn(move || {
             let mut failures = 0usize;
             loop {
+                if let Some(state) = lock(&installs).get_mut(spec.id) {
+                    state.error = None;
+                }
                 let report = |done: u64| {
                     if let Some(state) = lock(&installs).get_mut(spec.id) {
                         state.done = done;
@@ -370,6 +382,8 @@ impl BuiltinLlmModels {
             ("downloading", install.error)
         } else if !llm_catalog::is_pinned(spec) {
             ("missing", Some("This model is not available yet.".to_owned()))
+        } else if present && super::model_rejected(&llm_catalog::model_file(&self.models_dir, spec)) {
+            ("missing", install.error.or_else(|| Some("The model failed its integrity check. Reinstall the model.".to_owned())))
         } else if present && engine.is_ok() {
             ("ready", None)
         } else {
@@ -437,7 +451,7 @@ impl LlmModels for BuiltinLlmModels {
             }
             installs.insert(spec.id, Install { running: true, removing: false, done: 0, total: spec.bytes + self.runtime_bytes(), error: None });
         }
-        let job = self.job(spec);
+        let mut job = self.job(spec);
         let installs = Arc::clone(&self.installs);
         let spawned = std::thread::Builder::new().name("llm-model-install".to_owned()).spawn(move || {
             let report = |done: u64| {
@@ -447,6 +461,7 @@ impl LlmModels for BuiltinLlmModels {
             };
             let cancel = AtomicBool::new(false);
             let result = job.run(&cancel, &report);
+            drop(job);
             let error = result.as_ref().err().cloned();
             lock(&installs).insert(spec.id, Install { running: false, removing: false, done: 0, total: 0, error });
             match result {
@@ -480,7 +495,11 @@ impl LlmModels for BuiltinLlmModels {
             }
         }
         let _done = Done(&self.installs, spec.id);
-        let internal = |error: String| ComputeError::Internal(error);
+        let internal = |error: String| if error == llm_catalog::MODEL_BUSY {
+            ComputeError::InvalidRequest(error)
+        } else {
+            ComputeError::Internal(error)
+        };
         match (&self.supervisor, self.configured_model.as_deref() == Some(spec.id)) {
             (Some(supervisor), true) => {
                 supervisor.with_stopped(|| llm_catalog::remove(&self.models_dir, spec)).map_err(|_| busy())?.map_err(internal)?;

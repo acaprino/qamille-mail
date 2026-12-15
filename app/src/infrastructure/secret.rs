@@ -605,7 +605,7 @@ impl Vault {
         let _lock = self.lock()?;
         match self.load()? {
             Loaded::Open(mut contents) => {
-                if matches!(name, AI_KEY | crate::application::ports::GOOGLE_SECRET) {
+                if name != crate::application::ports::STAGED_SETTINGS_CREDENTIALS {
                     if let Some(changes) = pending_settings(&contents)? {
                         if let Some((_, value)) = changes.values().find(|(key, _)| *key == name) {
                             if self.settings_committed(&changes)? {
@@ -683,6 +683,16 @@ impl Vault {
             // Owner ruling R1: without a transfer passphrase, the credentials of another user or
             // computer give way when the person signs in again. Set aside, never deleted.
             Loaded::Locked { transfer: None } => {
+                // A staged deletion is non-empty JSON, but it is not a new sign-in.
+                for (name, value) in updates {
+                    if *name == crate::application::ports::STAGED_SETTINGS_CREDENTIALS && !value.is_empty() {
+                        let changes: crate::application::ports::SettingsCredentials =
+                            serde_json::from_str(value).map_err(|_| VAULT_CONTENT_INVALID.to_string())?;
+                        if changes.values().all(|(_, secret)| secret.trim().is_empty()) {
+                            return Err(FOREIGN_KEY.into());
+                        }
+                    }
+                }
                 let folder = self.set_aside()?;
                 // For the interface to tell the person where the old credentials went; losing
                 // this note loses only the notice.
@@ -692,7 +702,8 @@ impl Vault {
         };
         use crate::application::ports::{GOOGLE_SECRET, STAGED_SETTINGS_CREDENTIALS};
         let mut promoted = false;
-        if updates.iter().any(|(name, _)| matches!(*name, AI_KEY | GOOGLE_SECRET | STAGED_SETTINGS_CREDENTIALS)) {
+        if updates.iter().any(|(name, _)| matches!(*name, AI_KEY | GOOGLE_SECRET | STAGED_SETTINGS_CREDENTIALS)
+            || name.starts_with("gmail:") || name.starts_with("provider:")) {
             if let Some(changes) = pending_settings(&contents)? {
                 if self.settings_committed(&changes)? {
                     promote_settings(&mut contents, &changes);
@@ -1273,6 +1284,7 @@ mod tests {
                     receipt: receipt.to_string(),
                     ai_key: Some(ai_key.to_string()),
                     google_client_secret: Some(String::new()),
+                    mailbox: Some(("gmail:test@example.com".into(), "next-login".into())),
                 };
                 let staged = Zeroizing::new(serde_json::to_string(&credentials).unwrap());
                 workspace.vault().set(STAGED_SETTINGS_CREDENTIALS, &staged).unwrap();
@@ -1283,6 +1295,7 @@ mod tests {
             stage("uncommitted", "aborted-settings-key");
             let reopened = workspace.vault();
             assert_eq!(reopened.get(AI_KEY).unwrap(), "previous-ai-key");
+            assert!(reopened.get("gmail:test@example.com").unwrap().is_empty());
             assert_eq!(reopened.get(GOOGLE_SECRET).unwrap(), "previous-google-key");
             assert_eq!(reopened.settings_credentials(None).unwrap(), ("previous-ai-key".to_string(), "previous-google-key".to_string()));
             assert_eq!(reopened.settings_credentials(Some("uncommitted")).unwrap_err(), SETTINGS_CHANGED);
@@ -1299,6 +1312,7 @@ mod tests {
             assert_eq!(reopened.settings_credentials(None).unwrap_err(), SETTINGS_CHANGED);
             assert_eq!(reopened.settings_credentials(Some("committed")).unwrap(), ("new-settings-key".to_string(), String::new()));
             assert_eq!(reopened.get(AI_KEY).unwrap(), "new-settings-key");
+            assert_eq!(reopened.get("gmail:test@example.com").unwrap(), "next-login");
             assert!(reopened.get(GOOGLE_SECRET).unwrap().is_empty());
             assert!(reopened.get(STAGED_SETTINGS_CREDENTIALS).unwrap().is_empty());
             assert_eq!(reopened.settings_credentials(None).unwrap_err(), SETTINGS_CHANGED);
@@ -1525,6 +1539,10 @@ mod tests {
         assert_eq!(protected.status(), VaultStatus::Locked { transfer: false });
         // Signing out of an account that cannot be read here changes nothing.
         protected.set("gmail:old@example.test", "").unwrap();
+        let clear = crate::application::ports::SettingsCredentials::new(Some(String::new()), None).unwrap();
+        let encoded = serde_json::to_string(&clear).unwrap();
+        assert_eq!(protected.set(crate::application::ports::STAGED_SETTINGS_CREDENTIALS, &encoded).unwrap_err(), FOREIGN_KEY);
+        assert!(workspace.set_aside_folders().is_empty());
         assert_eq!(protected.unlock_with_transfer_passphrase("any passphrase").unwrap_err(), NO_TRANSFER);
         assert_eq!(workspace.files(), before);
         assert_other_data_kept(&workspace);

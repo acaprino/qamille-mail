@@ -194,6 +194,11 @@ function installLibraries(desktop, log, run) {
     const how = typeof error.status === 'number' ? `exit code ${error.status}` : error.message;
     throw new Error(`sigrid: its libraries could not be installed in vendor/sigrid/${LIBRARIES} (${how}). Check the network and run npm run sigrid:sync again.`);
   }
+  // npm also brings what those libraries ask of the app (React, with its types): Qamille has its own copy of each, one
+  // step up, and a second one beside Sigrid would be another React for TypeScript and for the bundler.
+  for (const name of [...Object.keys(readJson(join(dir, 'package.json')).peerDependencies ?? {}), 'csstype']) {
+    for (const copy of [name, `@types/${name}`]) rmSync(join(dir, LIBRARIES, copy), { recursive: true, force: true });
+  }
   writeFileSync(join(dir, LIBRARIES, LIBRARIES_STAMP), wanted);
 }
 

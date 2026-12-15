@@ -711,13 +711,16 @@ test("Sigrid's libraries are installed beside the copy, once for each list of th
   const libraries = (dir) => {
     installs.push(dir);
     write(join(dir, 'node_modules', 'motion', 'index.js'), 'export {};\n');
+    for (const peer of ['react', '@types/react', 'csstype']) write(join(dir, 'node_modules', peer, 'index.js'), 'export {};\n');
   };
   const desktop = desktopOf();
   const vendor = vendorOf(desktop);
-  const first = sigridPackage({ dependencies: { motion: '14.6.0' } });
+  const first = sigridPackage({ dependencies: { motion: '14.6.0' }, peerDependencies: { react: '^19.0.0' } });
   await syncSigrid({ desktop, release: releaseOf(first), log: () => {}, libraries });
   assert.deepEqual(installs, [vendor]);
   assert.ok(existsSync(join(vendor, 'node_modules', 'motion', 'index.js')));
+  // What Sigrid asks of the app (React, its types) is Qamille's one copy: none stays beside Sigrid.
+  for (const peer of ['react', '@types/react', 'csstype']) assert.equal(existsSync(join(vendor, 'node_modules', peer)), false, peer);
   // The same list again (another sync, or no network): nothing is installed, the folder stays and the copy still verifies.
   await syncSigrid({ desktop, release: releaseOf(first), log: () => {}, libraries });
   await syncSigrid({ desktop, release: null, log: () => {}, libraries });

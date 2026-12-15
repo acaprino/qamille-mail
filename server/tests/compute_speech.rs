@@ -288,6 +288,30 @@ fn install_without_the_runtime_is_model_missing() {
 }
 
 #[test]
+fn real_backends_use_the_configured_mirror_for_both_downloads() {
+    let mirror = support::fake_hf::FakeHf::start(Vec::new());
+    mirror.fail_with(503);
+    let dir = TempDir::new();
+    let mut config = qamille_server::Config::with_data_dir(dir.path());
+    config.models_mirror_url = Some(mirror.url.clone());
+    let server = qamille_server::Server::open(config).unwrap().with_real_compute().unwrap();
+    let speech_dir = server.config().speech_models_dir();
+    let program = speech_dir.join("whisper-cli");
+    std::fs::write(&program, SCRIPT).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let state = server.compute_state().unwrap();
+    state.backend.install(qamille_server::compute::MODEL_ID).unwrap();
+    state.speech.install("whisper-tiny").unwrap();
+    let start = Instant::now();
+    while state.all_models().iter().any(|m| m.state == "downloading") && start.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let requests = mirror.seen();
+    assert!(requests.iter().any(|r| r.path.contains("/embeddinggemma-2-ONNX/")), "{requests:?}");
+    assert!(requests.iter().any(|r| r.path.contains("/whisper.cpp/")), "{requests:?}");
+}
+
+#[test]
 fn an_installed_speech_model_is_not_downloaded_again() {
     let ready = setup();
     let status = ready.speech.install("whisper-base").expect("an installed model answers at once");

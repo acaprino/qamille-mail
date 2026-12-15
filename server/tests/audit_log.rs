@@ -60,6 +60,31 @@ fn origin(n: u8) -> IpAddr {
 }
 
 #[tokio::test]
+async fn deletion_names_the_actual_actor_for_both_reauthentication_methods() {
+    let log = capture();
+    let ts = TestServer::standard();
+    let admin = support::user_with_device(&ts, "admincase", PASSWORD).await;
+    let password = support::user_with_device(&ts, "pwdcase", PASSWORD).await;
+    let external = support::user_with_device(&ts, "codecase", PASSWORD).await;
+    ts.accounts().delete_user(&admin.user_id).await.unwrap();
+    let auth = ts.accounts().authenticate(&password.device_key).await.unwrap();
+    ts.accounts().delete_account(ip(loopback()), &auth, PASSWORD).await.unwrap();
+    let id = external.user_id.clone();
+    let app = ts.server.with_reauth(Arc::new(move |_, _, _| Ok(id.clone()))).public_router();
+    let response = support::request(
+        &app, "DELETE", "/v1/account",
+        Some(serde_json::json!({"login_code":"code","code_verifier":"verifier"})), loopback(),
+        &[("authorization", &support::bearer(&external.device_key))],
+    ).await;
+    assert_eq!(response.status, 204, "{}", response.text);
+    let text = log.text();
+    for (id, actor) in [(&admin.user_id, "admin"), (&password.user_id, "user"), (&external.user_id, "user")] {
+        let entry = text.lines().find(|line| line.contains("user_deleted") && line.contains(id.as_str())).unwrap();
+        assert!(entry.contains(&format!("by=\"{actor}\"")) || entry.contains(&format!("by={actor}")), "{entry}");
+    }
+}
+
+#[tokio::test]
 async fn the_audit_events_name_who_and_what_and_never_a_secret() {
     let log = capture();
     let ts = TestServer::new(test_config());

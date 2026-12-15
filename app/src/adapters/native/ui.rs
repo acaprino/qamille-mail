@@ -46,7 +46,7 @@ enum Msg {
     Note(String),
     LoginChecked { account: Account, is_new: bool, result: Result<(), String> },
     Synced { account: u32, result: Result<Vec<Email>, String>, folders: Option<(Option<String>, Option<String>)> },
-    Reply { email: u64, text: String },
+    Reply { email: u64, text: Result<String, String> },
     Classified { email: u64, category: Category, labels: Vec<String> },
     AiOutput { email: u64, title: String, text: String },
     Writing { draft: u64, text: String },
@@ -54,7 +54,7 @@ enum Msg {
     ModelChecked(bool),
     IndexDone(Result<(Index, IndexReport), String>),
     Search { query: String, hits: Vec<Hit>, note: Option<String> },
-    Answer { question: String, answer: String, sources: Vec<u64> },
+    Answer { question: String, answer: Result<String, String>, sources: Vec<u64> },
     Transcribed { meeting: u64, result: Result<String, String> },
     MeetingNotes { meeting: u64, summary: String, key_points: Vec<String>, action_items: Vec<String> },
     AttachmentText { name: String, result: Result<String, String> },
@@ -129,6 +129,7 @@ pub struct App {
     store: Store,
     last_mtime: Option<std::time::SystemTime>,
     dirty: bool,
+    retry_save_at: i64,
     view: View,
     account_filter: Option<u32>,
     selected: Option<u64>,
@@ -197,12 +198,12 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, screenshot: Option<PathBuf>) -> App {
+    pub fn new(cc: &eframe::CreationContext<'_>, screenshot: Option<PathBuf>) -> crate::application::AppResult<App> {
         // Screenshots always show sample mail, so real mail never ends up in a picture.
         let store = if screenshot.is_some() {
             crate::model::sample_store()
         } else {
-            let mut store = Store::load_or_default();
+            let mut store = Store::load_or_default()?;
             crate::infrastructure::mailbox_access::retry_legacy(&mut store);
             store
         };
@@ -211,6 +212,7 @@ impl App {
             selected: None,
             last_mtime: Store::mtime(),
             dirty: false,
+            retry_save_at: 0,
             view: View::Inbox,
             account_filter: None,
             search: String::new(),
@@ -318,7 +320,7 @@ impl App {
             app.spawn(move || Msg::ModelChecked(rag::model_installed(&*compute)));
             app.sync_all();
         }
-        app
+        Ok(app)
     }
 
     fn pal(&self) -> Palette {
@@ -804,7 +806,11 @@ impl App {
                         Err(e) => self.status = format!("Gmail sync failed: {e}"),
                     }
                 }
-                Msg::Reply { email, text } => {
+                Msg::Reply { text: Err(error), .. } => {
+                    self.ai_busy = false;
+                    self.status = error;
+                }
+                Msg::Reply { email, text: Ok(text) } => {
                     self.ai_busy = false;
                     if let Some(t) = self.tabs.items.iter_mut().rev().find(|t| t.draft.reply_to == Some(email)) {
                         t.draft.body = if t.draft.format == BodyFormat::Plain { text } else { richtext::plain_to_html(&text) };
@@ -866,7 +872,10 @@ impl App {
                 }
                 Msg::Answer { question, answer, sources } => {
                     self.asking = false;
-                    self.chat.push((question, answer, sources));
+                    match answer {
+                        Ok(text) => self.chat.push((question, text, sources)),
+                        Err(error) => self.status = error,
+                    }
                 }
                 Msg::Transcribed { meeting, result } => match result {
                     Ok(t) => {
@@ -974,8 +983,13 @@ impl App {
         if !self.dirty {
             let m = Store::mtime();
             if m != self.last_mtime {
-                self.store = Store::load_or_default();
-                self.last_mtime = m;
+                match Store::load_or_default() {
+                    Ok(store) => {
+                        self.store = store;
+                        self.last_mtime = m;
+                    }
+                    Err(error) => self.status = format!("Cannot reload mail: {error}"),
+                }
             }
         }
         if now - self.last_sync >= AUTO_SYNC_SECS {
@@ -1001,9 +1015,14 @@ impl App {
                     let _ = crate::infrastructure::repository::JsonStoreRepository::new(Store::path()).reconcile_storage();
                     self.last_mtime = Store::mtime();
                 }
-                Err(e) => self.status = format!("Couldn't save: {e}"),
+                Err(e) => {
+                    self.status = format!("Couldn't save: {e}");
+                    self.retry_save_at = now_ts() + 5;
+                    return;
+                }
             }
         }
+        self.retry_save_at = 0;
         self.dirty = false;
     }
 
@@ -2822,7 +2841,17 @@ impl App {
         let s = &mut self.store.settings;
         egui::ComboBox::from_label("Who writes the answers").selected_text(s.ai_provider.label()).show_ui(ui, |ui| {
             for v in [AiProvider::Offline, AiProvider::Anthropic, AiProvider::OpenAiCompatible, AiProvider::Ollama] {
-                if ui.selectable_value(&mut s.ai_provider, v, v.label()).clicked() {
+                if v == s.ai_provider {
+                    ui.selectable_value(&mut s.ai_provider, v, v.label());
+                } else if ui.selectable_label(false, v.label()).clicked() {
+                    if let Err(error) = secret::set(secret::AI_KEY, "") {
+                        self.status = error;
+                        continue;
+                    }
+                    s.ai_provider = v;
+                    s.ai_key.clear();
+                    self.ai_key_input.clear();
+                    s.ai_base_url.clear();
                     self.dirty = true;
                 }
             }
@@ -2833,13 +2862,24 @@ impl App {
                 self.dirty |= ui.add(TextEdit::singleline(&mut s.ai_model).hint_text(ai::default_model(s.ai_provider)).desired_width(280.0)).changed();
                 ui.end_row();
                 ui.label("Web address");
-                self.dirty |= ui.add(TextEdit::singleline(&mut s.ai_base_url).hint_text("Leave empty for the default").desired_width(280.0)).changed();
+                let mut address = s.ai_base_url.clone();
+                if ui.add(TextEdit::singleline(&mut address).hint_text("Leave empty for the default").desired_width(280.0)).changed() {
+                    match secret::set(secret::AI_KEY, "") {
+                        Ok(()) => {
+                            s.ai_base_url = address;
+                            s.ai_key.clear();
+                            self.ai_key_input.clear();
+                            self.dirty = true;
+                        }
+                        Err(error) => self.status = error,
+                    }
+                }
                 ui.end_row();
                 if s.ai_provider != AiProvider::Ollama {
                     ui.label("Key");
                     ui.horizontal(|ui| {
                         ui.add(TextEdit::singleline(&mut self.ai_key_input).password(true).hint_text(if s.ai_key.is_empty() { "Paste your key" } else { "Saved. Paste to replace" }).desired_width(200.0));
-                        if ui.button("Save key").clicked() {
+                        if ui.add_enabled(!self.dirty, egui::Button::new("Save key")).clicked() {
                             match secret::set(secret::AI_KEY, self.ai_key_input.trim()) {
                                 Ok(()) => {
                                     s.ai_key = self.ai_key_input.trim().to_string();
@@ -2852,7 +2892,7 @@ impl App {
                     ui.end_row();
                 }
             });
-            ui.label(RichText::new("Mail you ask about is sent to this service, unless you choose Ollama.").size(12.0).color(p.muted));
+            ui.label(RichText::new("Mail you ask about is sent to the configured address. Ollama defaults to localhost.").size(12.0).color(p.muted));
         } else {
             ui.label(RichText::new("Replies, summaries and labels use simple built-in rules until you choose an AI.").size(12.0).color(p.muted));
         }
@@ -3162,7 +3202,9 @@ impl eframe::App for App {
         self.composer_window(ctx);
         self.attachment_window(ctx);
         self.event_window(ctx);
-        self.save_if_needed();
+        if now_ts() >= self.retry_save_at {
+            self.save_if_needed();
+        }
         ctx.request_repaint_after(std::time::Duration::from_secs(1));
 
         if let Some(path) = self.screenshot.clone() {

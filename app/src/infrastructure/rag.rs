@@ -507,11 +507,8 @@ pub fn update_index(
     progress: &(dyn Fn(usize, usize) + Sync),
     compute: &dyn ComputeGateway,
 ) -> Result<(Index, IndexReport), String> {
-    let mut persisted: Store = serde_json::from_slice(
-        &std::fs::read(Store::path()).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| format!("Mail data cannot be read; the semantic index is unchanged: {e}"))?;
-    super::portable_files::resolve_store_paths(&mut persisted, &Store::data_dir()).map_err(|error| error.message)?;
+    let persisted = super::store_migration::read_active_store(&Store::data_dir())
+        .map_err(|error| format!("Mail data cannot be read, the semantic index is unchanged: {error}"))?;
     update_index_for_store(&persisted, emails, cancel, progress, compute)
 }
 

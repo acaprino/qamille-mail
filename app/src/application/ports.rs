@@ -240,6 +240,8 @@ pub struct SettingsCredentials {
     pub receipt: String,
     pub ai_key: Option<String>,
     pub google_client_secret: Option<String>,
+    #[serde(default)]
+    pub(crate) mailbox: Option<(String, String)>,
 }
 
 impl SettingsCredentials {
@@ -250,12 +252,14 @@ impl SettingsCredentials {
             receipt: receipt.iter().map(|byte| format!("{byte:02x}")).collect(),
             ai_key,
             google_client_secret,
+            mailbox: None,
         })
     }
 
-    pub(crate) fn values(&self) -> impl Iterator<Item = (&'static str, &str)> {
+    pub(crate) fn values(&self) -> impl Iterator<Item = (&str, &str)> {
         [(AI_KEY, self.ai_key.as_deref()), (GOOGLE_SECRET, self.google_client_secret.as_deref())]
             .into_iter().filter_map(|(name, value)| value.map(|value| (name, value)))
+            .chain(self.mailbox.iter().map(|(key, value)| (key.as_str(), value.as_str())))
     }
 }
 
@@ -264,6 +268,7 @@ impl Drop for SettingsCredentials {
         use zeroize::Zeroize;
         self.ai_key.zeroize();
         self.google_client_secret.zeroize();
+        if let Some((_, secret)) = &mut self.mailbox { secret.zeroize(); }
     }
 }
 
@@ -531,7 +536,7 @@ pub struct SearchHit {
     pub attachment: Option<SearchAttachment>,
 }
 pub trait SearchGateway: Send + Sync {
-    fn lexical_search(&self, _store:&Store, _query:&str, _account:Option<u32>, _now:i64, _sort:&str)->AppResult<Option<Vec<u64>>> {Ok(None)}
+    fn lexical_search(&self, _store:&Store, _query:&crate::domain::search::ParsedQuery, _account:Option<u32>, _sort:&str)->AppResult<Option<Vec<u64>>> {Ok(None)}
     fn index_document(&self, store: &Store, content: &super::indexing_ports::IndexContent, cancel: &std::sync::atomic::AtomicBool) -> AppResult<super::indexing_ports::DocumentIndexReport> {
         if cancel.load(std::sync::atomic::Ordering::Relaxed) { return Err(super::AppError::external("Indexing paused")); }
         self.index_with_content(store, std::slice::from_ref(&content.email))?;

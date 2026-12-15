@@ -14,6 +14,11 @@ import type {
 /** `read_rows` answers at most this many rows per call, like `list_mail` (mail.rs clamps to 100). */
 export const readRowsMax = 100;
 
+export type HistoryNotice = { accountId: number; count: number };
+export function enqueueHistoryNotice(queue: HistoryNotice[], notice: HistoryNotice): HistoryNotice[] {
+  return queue.some((item) => item.accountId === notice.accountId) ? queue : [...queue, notice];
+}
+
 export interface EventEffects {
   /** The page after the event; the very same object when the event changes nothing in it. */
   page: MailPage;
@@ -244,6 +249,19 @@ function slotOf(items: EmailSummary[], row: EmailSummary, complete: boolean): nu
   return at >= 0 ? at : complete ? items.length : -1;
 }
 
+/** Adjust whole-folder counts by the difference in the loaded rows, including optimistic reads. */
+export function withPageRows(page: MailPage, items: EmailSummary[]): MailPage {
+  const updated = { ...page, items };
+  if (page.unread_total == null && page.priority_total == null) return updated;
+  const unread = (row: EmailSummary) => !row.read;
+  const priority = (row: EmailSummary) => !row.read && row.section === 'Priority';
+  const count = (total: number, matches: (row: EmailSummary) => boolean) =>
+    Math.max(0, total - page.items.filter(matches).length + items.filter(matches).length);
+  if (page.unread_total != null) updated.unread_total = count(page.unread_total, unread);
+  if (page.priority_total != null) updated.priority_total = count(page.priority_total, priority);
+  return updated;
+}
+
 /**
  * Applies the rows `read_rows` answered for `requested` ids to a list that is not a search nor
  * grouped into conversations. A row that still matches the filter replaces the one on the page
@@ -263,6 +281,7 @@ export function applyRows(
   let items = page.items;
   let total = page.total;
   let next = page.next_offset;
+  const movedBeyondPage: EmailSummary[] = [];
   let changed = false;
   for (const id of new Set(requested)) {
     const at = items.findIndex((item) => item.id === id);
@@ -270,11 +289,12 @@ export function applyRows(
     const belongs = !!row && rowMatches(row, filter, now);
     const rest = at >= 0 ? items.filter((_, index) => index !== at) : items;
     if (at >= 0 && row && belongs) {
-      const to = slotOf(rest, row, next === null);
+      const to = items[at].date === row.date ? at : slotOf(rest, row, next === null);
       if (to === at) items = items.map((item, index) => (index === at ? row : item));
       else if (to >= 0) items = [...rest.slice(0, to), row, ...rest.slice(to)];
       else {
         // It now sorts past the loaded rows: it leaves the page and comes back with "Load more".
+        movedBeyondPage.push(row);
         items = rest;
         next = next === null ? null : Math.max(0, next - 1);
       }
@@ -294,7 +314,9 @@ export function applyRows(
       changed = true;
     }
   }
-  return changed ? { ...page, items, total, next_offset: next } : page;
+  if (!changed) return page;
+  const updated = withPageRows(page, movedBeyondPage.length ? [...items, ...movedBeyondPage] : items);
+  return { ...updated, items, total, next_offset: next };
 }
 
 /**

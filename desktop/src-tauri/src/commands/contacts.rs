@@ -156,7 +156,7 @@ pub async fn contacts_save_vcf(
     let path = file.path().to_path_buf();
     let count = vcf.matches("BEGIN:VCARD").count();
     blocking(move || {
-        std::fs::write(&path, vcf)?;
+        crate::zone::replace_file(&path, vcf.as_bytes())?;
         Ok(VcfExport::Saved { path: path.to_string_lossy().into_owned(), count })
     })
     .await

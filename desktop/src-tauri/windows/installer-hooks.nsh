@@ -78,7 +78,22 @@
   ${If} $DeleteAppDataCheckboxState = 1
   ${AndIf} $UpdateMode <> 1
   ${AndIf} $INSTDIR != ""
-    RMDir /r "$INSTDIR\data"
+    ReadEnvStr $0 QAMILLE_DATA
+    ${If} $0 == ""
+      ReadEnvStr $0 QEMILLE_DATA
+    ${EndIf}
+    ${If} $0 == ""
+      ReadEnvStr $0 SPARKLONE_DATA
+    ${EndIf}
+    ${If} $0 != ""
+      MessageBox MB_OK|MB_ICONINFORMATION "Qamille uses a custom data folder. No workspace was removed. Review this folder separately:$\r$\n$0" /SD IDOK
+    ${ElseIf} ${FileExists} "$INSTDIR\data\store.sqlite"
+    ${OrIf} ${FileExists} "$INSTDIR\data\store.json"
+      MessageBox MB_YESNO|MB_ICONEXCLAMATION|MB_DEFBUTTON2 "Permanently delete all Qamille mail, drafts and credentials in this folder?$\r$\n$INSTDIR\data" /SD IDNO IDNO +2
+      RMDir /r "$INSTDIR\data"
+    ${ElseIf} ${FileExists} "$INSTDIR\data\*.*"
+      MessageBox MB_OK|MB_ICONINFORMATION "The data folder could not be verified and was kept:$\r$\n$INSTDIR\data" /SD IDOK
+    ${EndIf}
     ; The template's RMDir "$INSTDIR" came before this, while data was still there. Only an empty
     ; install folder goes: a folder the user chose and shares with other files stays as it is.
     RMDir "$INSTDIR"

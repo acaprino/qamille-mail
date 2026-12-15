@@ -743,7 +743,7 @@ async fn delete_account(
             if user_id != auth.user_id {
                 return Err(crate::ext::invalid_code());
             }
-            state.accounts.delete_user(&auth.user_id).await?;
+            state.accounts.delete_after_reauth(&auth).await?;
         }
         _ => {
             return Err(ServerError::InvalidRequest(

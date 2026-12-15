@@ -147,6 +147,7 @@ export interface MeetingReadiness {
   summary_ready: boolean;
 }
 export interface AudioCleanup {
+  candidates: [number, number][];
   meetings: number;
   bytes: number;
 }
@@ -818,14 +819,17 @@ function settleDemoAudio(detail: MeetingDetail) {
   else if (verdict === 'remove') removeDemoAudio(detail);
   else if (verdict !== 'pending') detail.audio_kept = verdict;
 }
-function demoAudioCleanup(apply: boolean): AudioCleanup {
-  const total: AudioCleanup = { meetings: 0, bytes: 0 };
+function demoAudioCleanup(confirmed?: AudioCleanup['candidates']): AudioCleanup {
+  const total: AudioCleanup = { meetings: 0, bytes: 0, candidates: [] };
   for (const detail of demoMeetings) {
     // A meeting a job holds is left to the next sweep, as in the service.
-    if (demoAudioVerdict(detail) !== 'remove' || (apply && activeJob(detail))) continue;
+    if (demoAudioVerdict(detail) !== 'remove') continue;
+    if (confirmed && (activeJob(detail) || !confirmed.some(([id, revision]) =>
+      id === detail.meeting.id && revision === detail.revision))) continue;
+    total.candidates.push([detail.meeting.id, detail.revision]);
     total.meetings++;
     total.bytes += demoAudioBytes(detail);
-    if (apply) removeDemoAudio(detail);
+    if (confirmed) removeDemoAudio(detail);
   }
   return total;
 }
@@ -870,9 +874,9 @@ async function previewMeeting(command: string, args: Record<string, unknown>): P
       longNextTranscript = true;
       return;
     case 'meeting_audio_cleanup_preview':
-      return demoAudioCleanup(false);
+      return demoAudioCleanup();
     case 'meeting_audio_cleanup':
-      return demoAudioCleanup(true);
+      return demoAudioCleanup((args.candidates as AudioCleanup['candidates']) ?? []);
     case 'meeting_devices':
       return [
         {

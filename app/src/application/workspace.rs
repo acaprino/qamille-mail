@@ -171,14 +171,17 @@ impl WorkspaceService {
             return Err(AppError::validation("Enter your name"));
         }
         let _settings_write = SETTINGS_WRITE.lock().map_err(|_| AppError::storage("Settings could not be saved"))?;
-        let credentials = if update.ai_key.is_some() || update.google_client_secret.is_some() {
-            Some(SettingsCredentials::new(update.ai_key.take(), update.google_client_secret.take())?)
-        } else {
-            None
-        };
+        let mut credentials = None;
         let saved = self.context.update(|store| {
             if update.settings.settings_credential_receipt != store.settings.settings_credential_receipt {
                 return Err(AppError::new("settings_changed", "The provider settings changed. Retry with the updated configuration."));
+            }
+            if update.ai_key.is_none() && (store.settings.ai_provider != update.settings.ai_provider
+                || store.settings.ai_base_url.trim() != update.settings.ai_base_url.trim()) {
+                update.ai_key = Some(String::new());
+            }
+            if update.ai_key.is_some() || update.google_client_secret.is_some() {
+                credentials = Some(SettingsCredentials::new(update.ai_key.take(), update.google_client_secret.take())?);
             }
             if let Some(changes) = &credentials {
                 self.context.secrets.stage_settings_credentials(changes)?;
@@ -194,6 +197,7 @@ impl WorkspaceService {
             settings.llm_consent = store.settings.llm_consent.clone();
             settings.mailbox_sync = store.settings.mailbox_sync;
             settings.mailbox_sync_consent = store.settings.mailbox_sync_consent.clone();
+            settings.mailbox_sync_disabled = store.settings.mailbox_sync_disabled.clone();
             settings.mailbox_id_high_water = store.settings.mailbox_id_high_water;
             settings.pending_mailbox_cleanup = store.settings.pending_mailbox_cleanup.clone();
             settings.settings_credential_receipt = credentials.as_ref().map(|changes| changes.receipt.clone())

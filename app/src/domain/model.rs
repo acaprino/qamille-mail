@@ -607,6 +607,9 @@ pub struct Settings {
     /// The server address the person agreed to store the mailboxes' credentials on (INV-35).
     #[serde(default)]
     pub mailbox_sync_consent: Option<String>,
+    /// Retain the exclusions even when the synchronization cache is rebuilt.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub mailbox_sync_disabled: std::collections::BTreeSet<String>,
     /// Allocated once per workspace, including reservations for interrupted syncs.
     #[serde(default)]
     pub mailbox_id_high_water: Option<u32>,
@@ -678,6 +681,7 @@ impl Default for Settings {
             legacy_local_notice_dismissed: false,
             mailbox_sync: false,
             mailbox_sync_consent: None,
+            mailbox_sync_disabled: Default::default(),
             mailbox_id_high_water: Some(0),
             pending_mailbox_cleanup: Default::default(),
         }
@@ -750,6 +754,10 @@ impl Store {
             UndoOperation::Mail { email_id, .. } => !email_ids.contains(email_id),
             other => !other.draft_id().is_some_and(|draft| draft_ids.contains(&draft)),
         });
+        let retired = self.emails.iter().filter(|e| e.account_id == id)
+            .flat_map(|e| e.attachments.iter().filter_map(|file| file.path.as_ref()))
+            .chain(self.drafts.iter().filter(|d| d.account_id == id).flat_map(|d| d.attachments.iter()));
+        self.cache_removals.extend(retired.cloned());
         self.accounts.retain(|a| a.id != id);
         self.emails.retain(|e| e.account_id != id);
         self.drafts.retain(|d| d.account_id != id);

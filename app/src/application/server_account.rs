@@ -875,6 +875,10 @@ impl ServerAccountService {
         let address = ServerAddress { url: endpoint.url.clone(), ca_pem: endpoint.ca_pem.clone() };
         self.browser_cancel.store(false, std::sync::atomic::Ordering::Release);
         let ticket = self.account.browser_sign_in(&address, provider, true, None, &self.browser_cancel)?;
+        // The browser may have just returned when the person stopped the sign-in.
+        if self.browser_cancel.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(AppError::new("cancelled", "Sign-in stopped."));
+        }
         self.account.delete_account_reauthenticated(&endpoint, &ticket)?;
         self.forget_session()
     }

@@ -2,7 +2,22 @@
 // address, the reader first, and a short list with the rest counted.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addressOf, displayName, draftRecipients, mailboxAddress, personIndex, recipientView } from '../src/lib/people.ts';
+import { addressOf, displayName, draftRecipients, hasRecipients, recipientEntry, splitRecipients, mailboxAddress, personIndex, recipientView } from '../src/lib/people.ts';
+
+test('a contact containing a comma, semicolon or quoted name stays one address', () => {
+  for (const name of ['Rossi, Mario', 'Rossi; Mario', 'Rossi, "Mario"']) {
+    const first = recipientEntry({ email: 'm@example.test', name });
+    assert.deepEqual(splitRecipients(first + ', a@example.test'), [first, 'a@example.test']);
+  }
+});
+
+test('one recipient in any field permits sending', () => {
+  const empty = { to: '', cc: '', bcc: '' };
+  assert.equal(hasRecipients(empty), false);
+  for (const field of Object.keys(empty)) {
+    assert.equal(hasRecipients({ ...empty, [field]: 'a@example.test' }), true);
+  }
+});
 
 const index = personIndex([
   { name: 'Ada Lovelace', address: 'Ada@Example.test' },

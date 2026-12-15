@@ -19,10 +19,12 @@ import {
   type MailboxRevoke,
   type SyncStatus,
 } from '../lib/mailbox-sync';
-import type { Account } from '../lib/types';
+import type { Account, Draft } from '../lib/types';
 
 export type MailboxSyncProps = {
   accounts: Account[];
+  drafts: Draft[];
+  openDrafts: () => void;
   changed: () => void;
   notify: (message: string, error?: boolean) => void;
 };
@@ -33,20 +35,23 @@ function lastTime(seconds: number): string {
 
 /** Settings → Accounts → «Sincronizzazione delle caselle» (sync spec S9): the state, the general
  *  switch, the mailboxes removed on another computer and the switch of each mailbox. */
-export default function MailboxSync({ accounts, changed, notify }: MailboxSyncProps) {
+export default function MailboxSync({ accounts, drafts = [], openDrafts, changed, notify }: MailboxSyncProps) {
   const [status, setStatus] = useState<SyncStatus | null>(null);
   const [busy, setBusy] = useState(false);
-  const [removing, setRemoving] = useState<number | null>(null);
+  const [removing, setRemoving] = useState<{ email: string; accountId?: number; itemId?: string } | null>(null);
+  const latest = useRef(0);
   // The «Remove the mailbox» button whose question is open: «Cancel» gives the focus back to it.
   const asker = useRef<HTMLButtonElement | null>(null);
   const props = useRef({ changed, notify });
   props.current = { changed, notify };
 
   async function load() {
+    const request = ++latest.current;
     try {
-      setStatus(await call<SyncStatus>('sync_status'));
+      const next = await call<SyncStatus>('sync_status');
+      if (request === latest.current) setStatus(next);
     } catch {
-      setStatus(null);
+      if (request === latest.current) setStatus(null);
     }
   }
   useEffect(() => {
@@ -68,6 +73,10 @@ export default function MailboxSync({ accounts, changed, notify }: MailboxSyncPr
   }
 
   const real = accounts.filter((account) => account.kind !== 'Sample');
+  const affected = removing ? drafts.filter((draft) => removing.accountId !== undefined
+    ? draft.account_id === removing.accountId
+    : real.some((account) => account.id === draft.account_id && account.email.toLowerCase() === removing.email.toLowerCase())) : [];
+  const scheduled = affected.filter((draft) => draft.send_at != null).length;
   const text = statusText(status, lastTime);
   const switches = new Map((status?.mailboxes ?? []).map((box) => [box.account_id, box]));
   const active = !!status && status.mode !== 'no_server' && status.mode !== 'unavailable';
@@ -83,8 +92,8 @@ export default function MailboxSync({ accounts, changed, notify }: MailboxSyncPr
           <SettingRow
             label={everywhere}
             description={tr(
-              'Le caselle, con le loro credenziali, stanno sul server per ritrovarle sugli altri tuoi computer.',
-              'Your mailboxes, with their credentials, are kept on the server so you find them on your other computers.',
+              'Il comando generale mette in pausa gli scambi su questo computer. Per rimuovere una casella e le sue credenziali dal server, lascia attivo il comando generale e disattiva la singola casella. La rimozione richiede un successivo allineamento riuscito.',
+              'The main switch pauses sync on this computer. To remove a mailbox and its credentials from the server, keep sync on and switch off that mailbox. Removal requires a subsequent successful sync.',
             )}
             control={
               <Switch
@@ -110,12 +119,10 @@ export default function MailboxSync({ accounts, changed, notify }: MailboxSyncPr
                     variant="secondary"
                     aria-label={tr(`Rimuovi anche qui: casella ${notice.email}`, `Remove here too: mailbox ${notice.email}`)}
                     disabled={busy}
-                    onClick={() =>
-                      void run(async () => {
-                        await call('sync_resolve_removal', { itemId: notice.item_id, removeHere: true });
-                        props.current.changed();
-                      })
-                    }
+                    onClick={(event) => {
+                      asker.current = event.currentTarget;
+                      setRemoving({ email: notice.email, itemId: notice.item_id });
+                    }}
                   >
                     {tr('Rimuovi anche qui', 'Remove here too')}
                   </Button>
@@ -132,8 +139,7 @@ export default function MailboxSync({ accounts, changed, notify }: MailboxSyncPr
             />
           );
         })}
-        {active &&
-          real.map((account) => {
+        {real.map((account) => {
             const box = switches.get(account.id);
             const said = [
               box?.needs_reconnect &&
@@ -156,62 +162,62 @@ export default function MailboxSync({ accounts, changed, notify }: MailboxSyncPr
                         disabled={busy}
                         onClick={(event) => {
                           asker.current = event.currentTarget;
-                          setRemoving(account.id);
+                          setRemoving({ email: account.email, accountId: account.id });
                         }}
                       >
                         {tr('Rimuovi la casella', 'Remove the mailbox')}
                       </Button>
-                      <Switch
+                      {active && <Switch
                         aria-label={tr(`Sincronizza ${account.email}`, `Sync ${account.email}`)}
                         checked={box?.enabled ?? true}
                         disabled={busy || !status?.enabled}
                         onChange={(on) => void run(() => call('sync_set_mailbox', { accountId: account.id, enabled: on }))}
-                      />
+                      />}
                     </Cluster>
                   }
                 />
-                {removing === account.id && (
-                  <Note
-                    tone="warning"
-                    title={tr('Rimuovere la casella e la posta scaricata da questo computer?', 'Remove the mailbox and its downloaded mail from this computer?')}
-                    actions={
-                      <>
-                        <Button
-                          variant="secondary"
-                          disabled={busy}
-                          onClick={() =>
-                            void run(async () => {
-                              await call('account_remove', { accountId: account.id });
-                              setRemoving(null);
-                              props.current.changed();
-                            })
-                          }
-                        >
-                          {tr('Rimuovi', 'Remove')}
-                        </Button>
-                        {/* The question starts on Cancel, so a stray Enter removes nothing. */}
-                        <Button
-                          variant="text"
-                          autoFocus
-                          onClick={() => {
-                            asker.current?.focus();
-                            setRemoving(null);
-                          }}
-                        >
-                          {tr('Annulla', 'Cancel')}
-                        </Button>
-                      </>
-                    }
-                  >
-                    {tr(
-                      'Se la casella è sincronizzata, la configurazione viene rimossa anche dal server Qamille. Sugli altri computer potrai scegliere se tenerla. I messaggi presso il fornitore restano disponibili.',
-                      'If this mailbox is synchronized, its configuration is also removed from the Qamille server. On your other computers you can choose to keep it. Messages at your mail provider remain available.',
-                    )}
-                  </Note>
-                )}
               </Fragment>
             );
           })}
+        {removing && (
+          <Note
+            tone="warning"
+            title={tr(`Rimuovere ${removing.email} da questo computer?`, `Remove ${removing.email} from this computer?`)}
+            actions={
+              <>
+                <Button variant="secondary" disabled={busy} onClick={() =>
+                  void run(async () => {
+                    if (removing.itemId) await call('sync_resolve_removal', { itemId: removing.itemId, removeHere: true });
+                    else await call('account_remove', { accountId: removing.accountId });
+                    setRemoving(null);
+                    props.current.changed();
+                  })}>
+                  {tr('Rimuovi', 'Remove')}
+                </Button>
+                {affected.length > 0 && (
+                  <Button variant="secondary" disabled={busy} onClick={openDrafts}>
+                    {tr('Controlla le bozze', 'Review drafts')}
+                  </Button>
+                )}
+                <Button variant="text" autoFocus disabled={busy} onClick={() => {
+                  asker.current?.focus();
+                  setRemoving(null);
+                }}>
+                  {tr('Annulla', 'Cancel')}
+                </Button>
+              </>
+            }
+          >
+            {tr(
+              `Verranno eliminati la posta scaricata, le azioni annullabili e le bozze locali (${affected.length}, di cui ${scheduled} programmate). Gli invii in attesa saranno annullati. Salva altrove le bozze che vuoi conservare. I messaggi presso il fornitore restano disponibili.`,
+              `Downloaded mail, undoable actions and local drafts (${affected.length}, including ${scheduled} scheduled) will be removed. Pending deliveries will be cancelled. Save drafts you want to keep elsewhere. Messages at your mail provider remain available.`,
+            )}
+            {!removing.itemId && tr(
+              ' Se la casella è sincronizzata, la configurazione viene rimossa anche dal server Qamille al prossimo allineamento riuscito. Sugli altri computer potrai scegliere se tenerla.',
+              ' If this mailbox is synchronized, its configuration is also removed from the Qamille server on the next successful sync. On your other computers you can choose to keep it.',
+            )}
+          </Note>
+        )}
       </Column>
     </Section>
   );

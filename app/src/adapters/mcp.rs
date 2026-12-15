@@ -311,7 +311,7 @@ pub fn call(store: &mut Store, name: &str, a: &Value) -> Result<(String, bool), 
             need(Access::Triage, access)?;
             let id = a["id"].as_u64().ok_or("id is required")?;
             let e = store.email(id).ok_or("No such email")?.clone();
-            let body = ai::generate_reply(&store.settings, &e, arg_str(a, "instruction").unwrap_or(""));
+            let body = ai::generate_reply(&store.settings, &e, arg_str(a, "instruction").unwrap_or(""))?;
             let did = store.new_id();
             let signature_id = store.signature_for_reply(&e);
             store.drafts.push(Draft {

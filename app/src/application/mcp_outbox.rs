@@ -106,6 +106,10 @@ fn enqueue_inner(
         return Err(AppError::validation("Choose a future time within 180 days"));
     }
     let queued = context.update_with_events(|store| {
+        super::drafts::check_confirmation(store, id)?;
+        if requires_mcp_send && pending_draft_action(store, id) {
+            return Err(AppError::new("action_pending", "A desktop action is pending for this draft"));
+        }
         let mut draft = store
             .drafts
             .iter()
@@ -372,13 +376,52 @@ pub fn execute(context: Arc<ServiceContext>, operation_id: u64) -> AppResult<Del
         .ok_or_else(|| AppError::missing("Operation"))
 }
 
+/// A second executor may have claimed this delivery between enqueue and execute.
+/// Observe that one durable operation only. Never submit the snapshot a second time.
+pub(super) fn wait_for_delivery(context: &ServiceContext, mut operation: Delivery) -> AppResult<Delivery> {
+    let started = std::time::Instant::now();
+    let mut delay_ms = 25;
+    while operation.status == Status::Sending {
+        if context.clock.now() >= recovery_deadline(operation.updated_at)
+            || started.elapsed().as_secs() >= 601 {
+            return Err(AppError::new("delivery_unknown", "Delivery is uncertain. Check the outbox before sending again."));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+        delay_ms = (delay_ms * 2).min(1000);
+        operation = context.read_shared()?.outbox.iter().find(|o| o.id == operation.id)
+            .cloned().ok_or_else(|| AppError::missing("Operation"))?;
+    }
+    Ok(operation)
+}
+
+fn pending_draft_action(store: &crate::model::Store, id: u64) -> bool {
+    store.undo_actions.iter().any(|a| a.status != crate::domain::undo::UndoStatus::Failed
+        && a.operation.draft_id() == Some(id))
+}
+
+fn active_delivery(store: &crate::model::Store, id: u64) -> bool {
+    store.outbox.iter().any(|o| o.draft.id == id && matches!(o.status,
+        Status::Queued | Status::Scheduled | Status::Sending | Status::Unknown | Status::SentNotSaved | Status::NeedsReview))
+}
+
 pub(crate) fn retry_failed(context: &ServiceContext, id: u64) -> AppResult<Delivery> {
     context.update(|store| {
-        let operation = store.outbox.iter_mut().find(|operation| operation.id == id)
+        let operation = store.outbox.iter().find(|operation| operation.id == id)
             .ok_or_else(|| AppError::missing("Operation"))?;
         if operation.status != Status::Failed {
             return Err(AppError::new("review_required", "Only a delivery that did not start may be retried."));
         }
+        let snapshot = &operation.draft;
+        if !store.drafts.iter().any(|d| d.id == snapshot.id && d.account_id == snapshot.account_id
+            && d.updated == snapshot.updated) {
+            return Err(AppError::new("revision_conflict", "This draft changed. Review the current revision before sending."));
+        }
+        if active_delivery(store, snapshot.id) {
+            return Err(AppError::new("delivery_pending", "This draft already has an active or uncertain delivery."));
+        }
+        super::drafts::check_confirmation(store, snapshot.id)?;
+        let operation = store.outbox.iter_mut().find(|o| o.id == id)
+            .ok_or_else(|| AppError::missing("Operation"))?;
         operation.status = Status::Queued;
         operation.send_at = context.clock.now();
         operation.updated_at = operation.send_at;
@@ -778,7 +821,7 @@ fn sync_drafts(context: Arc<ServiceContext>, args: &Value) -> AppResult<Value> {
                         && d.cloud_sync_key == item.draft.cloud_sync_key))
         });
         if let Some(local) = existing {
-            if snapshot.outbox.iter().any(|o| {
+            if pending_draft_action(&snapshot, local.id) || snapshot.outbox.iter().any(|o| {
                 o.draft.id == local.id
                     && matches!(
                         o.status,
@@ -805,6 +848,9 @@ fn sync_drafts(context: Arc<ServiceContext>, args: &Value) -> AppResult<Value> {
                 }
                 if direction != "push" {
                     context.update(|store| {
+                        if pending_draft_action(store, local.id) || active_delivery(store, local.id) {
+                            return Err(AppError::new("delivery_pending", "A draft action started during synchronization"));
+                        }
                         let mut d = item.draft.clone();
                         d.id = local.id;
                         d.request_id = local.request_id.clone();
@@ -854,7 +900,7 @@ fn sync_drafts(context: Arc<ServiceContext>, args: &Value) -> AppResult<Value> {
             .into_iter()
             .filter(|d| d.account_id == id)
         {
-            if context.read()?.outbox.iter().any(|o| {
+            if pending_draft_action(&context.read()?, draft.id) || context.read()?.outbox.iter().any(|o| {
                 o.draft.id == draft.id
                     && matches!(
                         o.status,
@@ -886,6 +932,9 @@ fn sync_drafts(context: Arc<ServiceContext>, args: &Value) -> AppResult<Value> {
             let rendered = crate::domain::richtext::render_draft(&store, &draft);
             drop(store);
             let draft = context.update(|store| {
+                if pending_draft_action(store, draft.id) || active_delivery(store, draft.id) {
+                    return Err(AppError::new("delivery_pending", "A draft action started during synchronization"));
+                }
                 let current = store.drafts.iter_mut().find(|d| d.id == draft.id)
                     .ok_or_else(|| AppError::missing("Draft"))?;
                 if current.updated != draft.updated {
@@ -922,6 +971,7 @@ fn sync_drafts(context: Arc<ServiceContext>, args: &Value) -> AppResult<Value> {
                 raw: String::new(),
                 thread_id: None,
                 draft: remote_content,
+                attachment_lease: None,
             };
             let saved = match context.mail.save_remote_draft(&account, &remote_draft) {
                 Ok(saved) => saved,

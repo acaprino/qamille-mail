@@ -353,7 +353,15 @@ impl SyncService {
         let _held = lock(&self.state_lock);
         let mut state = self.state.load()?;
         let before = state.clone();
+        let disabled = self.context.read_shared()?.settings.mailbox_sync_disabled.clone();
+        state.disabled.extend(disabled.iter().cloned());
         let result = change(&mut state)?;
+        if state.disabled != disabled {
+            self.context.update(|store| {
+                store.settings.mailbox_sync_disabled = state.disabled.clone();
+                Ok(())
+            })?;
+        }
         if state != before {
             self.state.save(&state)?;
         }
@@ -361,7 +369,9 @@ impl SyncService {
     }
     fn read_state(&self) -> AppResult<SyncState> {
         let _held = lock(&self.state_lock);
-        self.state.load()
+        let mut state = self.state.load()?;
+        state.disabled.extend(self.context.read_shared()?.settings.mailbox_sync_disabled.iter().cloned());
+        Ok(state)
     }
 
     // ---- consent and switches -------------------------------------------------------------
@@ -817,7 +827,16 @@ impl SyncService {
         let mut base = tracked.as_ref().map_or(0, |t| t.version);
         for _ in 0..MAX_ATTEMPTS {
             self.check_session(endpoint)?;
-            match self.server.put(endpoint, &local.id, base, &local.item)? {
+            let outcome = {
+                // A switch made during the listing must take effect before this upload.
+                let _held = lock(&self.state_lock);
+                if self.context.read_shared()?.settings.mailbox_sync_disabled.contains(&local.id)
+                    || self.state.load()?.disabled.contains(&local.id) {
+                    return Ok(());
+                }
+                self.server.put(endpoint, &local.id, base, &local.item)?
+            };
+            match outcome {
                 PutOutcome::Written { version } => {
                     state.items.insert(local.id.clone(), self.track(version, &local.item, local.shared_signature)?);
                     report.uploaded += 1;
@@ -967,23 +986,21 @@ impl SyncService {
                     store.accounts.len() - 1
                 }
             };
-            // Under the mailbox writer lock, a retirement cannot mistake this credential for its own.
-            if self.context.secrets.get(&key)? != item.credential.value {
-                self.context.secrets.set(&key, &item.credential.value)?;
-                if provider == "gmail" || !item.account.oauth_client_id.is_empty() {
-                    forget_access_hook(&item.account.email);
-                }
-                touched = true;
-            }
-            if let Some(secret) = item.credential.client_secret.as_deref().filter(|secret| !secret.trim().is_empty())
+            let mailbox_changed = self.context.secrets.get(&key)? != item.credential.value;
+            let google = item.credential.client_secret.as_deref().filter(|secret| !secret.trim().is_empty())
                 .filter(|_| store.settings.google_client_id.trim().is_empty())
-                .filter(|_| !item.account.oauth_client_id.is_empty() && !self.clients.is_app_client(&item.account.oauth_client_id))
-            {
-                let changes = SettingsCredentials::new(None, Some(secret.to_string()))?;
+                .filter(|_| !item.account.oauth_client_id.is_empty() && !self.clients.is_app_client(&item.account.oauth_client_id));
+            if mailbox_changed || google.is_some() {
+                let mut changes = SettingsCredentials::new(None, google.map(str::to_owned))?;
+                if mailbox_changed {
+                    changes.mailbox = Some((key.clone(), item.credential.value.clone()));
+                }
                 self.context.secrets.stage_settings_credentials(&changes)?;
                 store.settings.settings_credential_receipt = Some(changes.receipt.clone());
                 settings_credentials = Some(changes);
-                store.settings.google_client_id = item.account.oauth_client_id.clone();
+                if google.is_some() {
+                    store.settings.google_client_id = item.account.oauth_client_id.clone();
+                }
                 touched = true;
             }
             let a = &mut store.accounts[index];
@@ -1027,6 +1044,9 @@ impl SyncService {
         });
         if let Some(changes) = settings_credentials {
             self.context.settle_settings_credentials(&changes, saved.is_ok());
+            if saved.is_ok() && changes.mailbox.is_some() && (provider == "gmail" || !item.account.oauth_client_id.is_empty()) {
+                forget_access_hook(&item.account.email);
+            }
         }
         saved
     }

@@ -1459,9 +1459,6 @@ async fn transcriptions(State(state): State<ComputeState>, caller: Option<axum::
     // The duration the quota charges comes from the samples really present, not from the
     // header's byte rate; a header that gives none is refused before any quota or whisper.
     let duration = qamille_compute::speech::wav_seconds(&audio).ok_or_else(|| ComputeError::InvalidRequest("The WAV header is incomplete or unsupported: use PCM audio with a `fmt ` chunk before `data`.".to_owned()))?;
-    if let Some(axum::Extension(ticket)) = &ticket {
-        ticket.add(|usage| usage.audio_seconds += duration);
-    }
     let permit = admitted(&state, caller.as_ref().map(|c| &c.0), &state.speech_gate).await?;
     let input = speech::TranscriptionInput { audio: audio.to_vec(), model, language: language.clone(), threads: speech::threads(&state.speech_gate) };
     drop(audio);
@@ -1475,6 +1472,9 @@ async fn transcriptions(State(state): State<ComputeState>, caller: Option<axum::
         backend.transcribe(&input, &cancel)
     })
     .await?;
+    if let Some(axum::Extension(ticket)) = ticket {
+        ticket.add(|usage| usage.audio_seconds += duration);
+    }
     let text = segments.iter().map(|segment| segment.text.as_str()).collect::<Vec<_>>().join(" ");
     Ok(match format.as_str() {
         "text" => ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], text).into_response(),

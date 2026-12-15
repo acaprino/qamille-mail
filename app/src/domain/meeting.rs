@@ -363,6 +363,7 @@ pub struct MeetingReadiness {
 /// Result of deleting the audio of old meetings in one sweep.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct AudioCleanup {
+    pub candidates: Vec<(u64, u64)>,
     pub meetings: usize,
     pub bytes: u64,
 }

@@ -140,7 +140,11 @@ fn legacy_startup_does_not_create_demo_data() {
     let previous = std::env::var_os("QAMILLE_DATA");
     // This test binary has one environment-dependent test; all others use explicit paths.
     unsafe { std::env::set_var("QAMILLE_DATA", &workspace.0) };
-    let store = Store::load_or_default();
+    let store = Store::load_or_default().unwrap();
+    let path = workspace.0.join("store.json");
+    std::fs::write(&path, b"incomplete").unwrap();
+    assert!(Store::load_or_default().is_err());
+    assert_eq!(std::fs::read(path).unwrap(), b"incomplete");
     unsafe {
         match previous {
             Some(value) => std::env::set_var("QAMILLE_DATA", value),

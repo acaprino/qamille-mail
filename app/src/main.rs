@@ -38,12 +38,15 @@ fn main() -> eframe::Result<()> {
             .with_title("Qamille"),
         ..Default::default()
     };
-    eframe::run_native("Qamille", options, Box::new(move |cc| Ok(Box::new(ui::App::new(cc, screenshot)))))
+    eframe::run_native("Qamille", options, Box::new(move |cc| Ok(Box::new(ui::App::new(cc, screenshot)?))))
 }
 
 /// Brings the semantic index up to date from a terminal.
 fn rag_index() {
-    let store = model::Store::load_or_default();
+    let store = model::Store::load_or_default().unwrap_or_else(|error| {
+        eprintln!("Cannot read mail: {error}");
+        std::process::exit(1)
+    });
     let stop = std::sync::atomic::AtomicBool::new(false);
     let t = std::time::Instant::now();
     let compute = qamille::infrastructure::compute_factory::current();
@@ -63,7 +66,10 @@ fn rag_index() {
 
 /// Runs one search from a terminal.
 fn rag_search(query: &str) {
-    let store = model::Store::load_or_default();
+    let store = model::Store::load_or_default().unwrap_or_else(|error| {
+        eprintln!("Cannot read mail: {error}");
+        std::process::exit(1)
+    });
     let idx = rag::Index::load();
     let compute = qamille::infrastructure::compute_factory::current();
     let (hits, note) = rag::hybrid_search(&store, &idx, query, rules::SEARCH_LIMIT, &*compute);

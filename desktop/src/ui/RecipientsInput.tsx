@@ -11,6 +11,7 @@
 import { useEffect, useId, useMemo, type Ref } from 'react';
 import { WordsProvider } from '@acaprino/sigrid';
 import { ChipsInput } from '@acaprino/sigrid/components';
+import { recipientEntry as entryOf } from '../lib/people';
 import { useLanguage } from '../lib/i18n';
 import { recipientWords } from './words';
 
@@ -40,10 +41,8 @@ export type RecipientsInputProps = {
 // "Ann Rossi <ann@x.it>" to its parts; a bare address has no name.
 const split = (entry: string) => {
   const found = /^(.*?)\s*<([^<>]+)>\s*$/.exec(entry);
-  return found ? { name: found[1].trim().replace(/^"|"$/g, ''), email: found[2].trim() } : { name: '', email: entry.trim() };
+  return found ? { name: found[1].trim().replace(/^"|"$/g, '').replace(/\\(["\\])/g, '$1'), email: found[2].trim() } : { name: '', email: entry.trim() };
 };
-const entryOf = (s: Suggestion) => (s.name && s.name !== s.email ? `${s.name} <${s.email}>` : s.email);
-
 // The same address is never in the list twice (case does not matter): the first stays.
 function unique(entries: string[]) {
   const seen = new Set<string>();

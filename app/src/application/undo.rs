@@ -281,12 +281,20 @@ impl UndoService {
         kind: &str,
         send_at: Option<i64>,
     ) -> AppResult<UndoAction> {
+        let revision = self.context.read_shared()?.drafts.iter().find(|d| d.id == draft_id)
+            .ok_or_else(|| AppError::missing("Draft"))?.updated;
+        self.queue_draft_revision(draft_id, kind, send_at, revision)
+    }
+    pub fn queue_draft_revision(
+        &self, draft_id: u64, kind: &str, send_at: Option<i64>, expected_revision: i64,
+    ) -> AppResult<UndoAction> {
+        let revision = Some(expected_revision);
         let operation = match kind {
             "send" => {
                 self.drafts.validate_send(draft_id)?;
-                UndoOperation::SendDraft { draft_id }
+                UndoOperation::SendDraft { draft_id, revision }
             }
-            "discard" => UndoOperation::DiscardDraft { draft_id },
+            "discard" => UndoOperation::DiscardDraft { draft_id, revision },
             "schedule" => {
                 self.drafts.validate_send(draft_id)?;
                 let time = send_at.ok_or_else(|| AppError::validation("Choose a send time"))?;
@@ -300,6 +308,7 @@ impl UndoService {
                 UndoOperation::ScheduleDraft {
                     draft_id,
                     send_at: time,
+                    revision,
                 }
             }
             _ => return Err(AppError::validation("Unknown draft action")),
@@ -345,13 +354,12 @@ impl UndoService {
                             "This draft already has a pending action. Undo it first.",
                         ));
                     }
-                    store
-                        .drafts
-                        .iter()
-                        .find(|d| d.id == id)
-                        .ok_or_else(|| AppError::missing("Draft"))?
-                        .subject
-                        .clone()
+                    let draft = store.drafts.iter().find(|d| d.id == id)
+                        .ok_or_else(|| AppError::missing("Draft"))?;
+                    if Some(draft.updated) != operation.draft_revision() {
+                        return Err(AppError::new("revision_conflict", "This draft changed. Reopen it before confirming."));
+                    }
+                    draft.subject.clone()
                 }
             };
             let created_at_ms = self.context.clock.now_ms();
@@ -690,7 +698,7 @@ impl UndoService {
             .iter()
             .filter(|action| matches!(action.status, UndoStatus::Pending | UndoStatus::Committing))
             .filter_map(|action| match action.operation {
-                UndoOperation::SendDraft { draft_id } => Some(draft_id),
+                UndoOperation::SendDraft { draft_id, .. } => Some(draft_id),
                 _ => None,
             })
             .collect();
@@ -841,10 +849,10 @@ impl UndoService {
                     action: action.clone(),
                 })
                 .collect();
-            if let UndoOperation::SendDraft { draft_id } = pending.operation {
-                if let Some(draft) = store.drafts.iter_mut().find(|d| d.id == draft_id) {
+            if let UndoOperation::SendDraft { draft_id, revision } = pending.operation {
+                if let Some(draft) = store.drafts.iter_mut().find(|d| d.id == draft_id && Some(d.updated) == revision && d.send_at.is_some()) {
+                    // Consuming a due time does not create a new content revision.
                     draft.send_at = None;
-                    draft.updated = self.context.clock.now().max(draft.updated + 1);
                     events.push(AppEvent::DraftsChanged {
                         ids: vec![draft_id],
                     });
@@ -857,10 +865,11 @@ impl UndoService {
     fn execute(&self, pending: &UndoAction, claimed: &[UndoAction]) -> AppResult<()> {
         match &pending.operation {
             UndoOperation::Mail { .. } => self.mail.act_queued(claimed),
-            UndoOperation::SendDraft { draft_id } => self.drafts.send(*draft_id),
-            UndoOperation::DiscardDraft { draft_id } => self.drafts.discard(*draft_id),
-            UndoOperation::ScheduleDraft { draft_id, send_at } => {
+            UndoOperation::SendDraft { draft_id, .. } => self.drafts.send(*draft_id),
+            UndoOperation::DiscardDraft { draft_id, .. } => self.drafts.discard(*draft_id),
+            UndoOperation::ScheduleDraft { draft_id, send_at, .. } => {
                 let committed = self.context.update_with_events(|store| {
+                    super::drafts::check_confirmation(store, *draft_id)?;
                     let draft = store
                         .drafts
                         .iter_mut()
@@ -921,7 +930,7 @@ impl UndoService {
                         )
                     })
             }
-            UndoOperation::SendDraft { draft_id } => registry.submit(
+            UndoOperation::SendDraft { draft_id, .. } => registry.submit(
                 DRAFTS_ACCOUNT,
                 Priority::UserAction,
                 Job::SendDraft {
@@ -929,7 +938,7 @@ impl UndoService {
                     pending_ids: ids.clone(),
                 },
             ),
-            UndoOperation::DiscardDraft { draft_id } => registry.submit(
+            UndoOperation::DiscardDraft { draft_id, .. } => registry.submit(
                 DRAFTS_ACCOUNT,
                 Priority::UserAction,
                 Job::DiscardDraft {
@@ -937,7 +946,7 @@ impl UndoService {
                     pending_ids: ids.clone(),
                 },
             ),
-            UndoOperation::ScheduleDraft { draft_id, send_at } => registry.submit(
+            UndoOperation::ScheduleDraft { draft_id, send_at, .. } => registry.submit(
                 DRAFTS_ACCOUNT,
                 Priority::UserAction,
                 Job::ScheduleDraft {
@@ -1129,7 +1138,7 @@ mod tests {
             action: "archive".into(),
             value: None,
         };
-        let send = UndoOperation::SendDraft { draft_id: 2 };
+        let send = UndoOperation::SendDraft { draft_id: 2, revision: Some(1) };
         let offline = AppError::external("IMAP connect: os error 10060");
         assert!(is_retryable(&mail, &offline));
         // A delivery is reconciled by the outbox, never replayed by this queue.
@@ -1164,15 +1173,15 @@ mod tests {
             let refusal = AppError::new(code, "The credentials key belongs to another Windows user or another computer.");
             for operation in [
                 UndoOperation::Mail { email_id: 1, action: "archive".into(), value: None },
-                UndoOperation::SendDraft { draft_id: 2 },
-                UndoOperation::DiscardDraft { draft_id: 3 },
-                UndoOperation::ScheduleDraft { draft_id: 4, send_at: 5 },
+                UndoOperation::SendDraft { draft_id: 2, revision: Some(1) },
+                UndoOperation::DiscardDraft { draft_id: 3, revision: Some(1) },
+                UndoOperation::ScheduleDraft { draft_id: 4, revision: Some(1), send_at: 5 },
             ] {
                 assert!(is_retryable(&operation, &refusal), "{code} {operation:?}");
             }
         }
         // Not a code that merely mentions the vault.
-        let send = UndoOperation::SendDraft { draft_id: 2 };
+        let send = UndoOperation::SendDraft { draft_id: 2, revision: Some(1) };
         assert!(!is_retryable(&send, &AppError::external("vault_locked")));
     }
 
@@ -1404,13 +1413,13 @@ mod tests {
                 row(1, 10, UndoStatus::Pending, NOW + 20_000),
                 row(2, 11, UndoStatus::Committing, NOW - 1),
                 row(3, 12, UndoStatus::Failed, NOW - 1),
-                draft(4, UndoOperation::SendDraft { draft_id: 20 }, UndoStatus::Pending),
-                draft(5, UndoOperation::SendDraft { draft_id: 21 }, UndoStatus::Pending),
-                draft(6, UndoOperation::SendDraft { draft_id: 22 }, UndoStatus::Committing),
-                draft(7, UndoOperation::SendDraft { draft_id: 23 }, UndoStatus::Failed),
+                draft(4, UndoOperation::SendDraft { draft_id: 20, revision: Some(1) }, UndoStatus::Pending),
+                draft(5, UndoOperation::SendDraft { draft_id: 21, revision: Some(1) }, UndoStatus::Pending),
+                draft(6, UndoOperation::SendDraft { draft_id: 22, revision: Some(1) }, UndoStatus::Committing),
+                draft(7, UndoOperation::SendDraft { draft_id: 23, revision: Some(1) }, UndoStatus::Failed),
                 // Scheduling and discarding a draft send nothing: they are actions like an archive.
-                draft(8, UndoOperation::ScheduleDraft { draft_id: 24, send_at: NOW }, UndoStatus::Pending),
-                draft(9, UndoOperation::DiscardDraft { draft_id: 25 }, UndoStatus::Committing),
+                draft(8, UndoOperation::ScheduleDraft { draft_id: 24, revision: Some(1), send_at: NOW }, UndoStatus::Pending),
+                draft(9, UndoOperation::DiscardDraft { draft_id: 25, revision: Some(1) }, UndoStatus::Committing),
             ]);
             let left = undo.unsettled().unwrap();
             // Queued rows stay for the next start; rows on their way are cut off by a quit and
@@ -1426,7 +1435,7 @@ mod tests {
             // «Esci» with the network off: the wait makes the sends due, one fails (its draft stays in
             // Drafts), one leaves (a sent draft leaves Drafts), one is still queued. A send that had
             // failed before «Esci» was asked is not this quit's: the person was told then.
-            let send = |id, draft_id, status| UndoAction { operation: UndoOperation::SendDraft { draft_id }, ..row(id, 0, status, NOW + 20_000) };
+            let send = |id, draft_id, status| UndoAction { operation: UndoOperation::SendDraft { draft_id, revision: Some(1) }, ..row(id, 0, status, NOW + 20_000) };
             let (undo, context, _) = service(vec![
                 send(1, 20, UndoStatus::Pending),
                 send(2, 21, UndoStatus::Pending),
@@ -1485,12 +1494,12 @@ mod tests {
         };
         assert_eq!(account_of(&store, &mail(5)), Some(2));
         assert_eq!(
-            account_of(&store, &UndoOperation::SendDraft { draft_id: 6 }),
+            account_of(&store, &UndoOperation::SendDraft { draft_id: 6, revision: Some(1) }),
             Some(3)
         );
         assert_eq!(account_of(&store, &mail(99)), None);
         assert_eq!(
-            account_of(&store, &UndoOperation::DiscardDraft { draft_id: 99 }),
+            account_of(&store, &UndoOperation::DiscardDraft { draft_id: 99, revision: Some(1) }),
             None,
             "A vanished target cannot be woken"
         );

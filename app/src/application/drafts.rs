@@ -6,11 +6,40 @@ use crate::domain::{
 use std::sync::{Arc, Mutex};
 
 pub fn addresses(s: &str) -> Vec<String> {
-    s.split([',', ';'])
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(String::from)
-        .collect()
+    let (mut quoted, mut escaped, mut angle) = (false, false, false);
+    s.split(|ch| {
+        if escaped {
+            escaped = false;
+        } else if quoted && ch == '\\' {
+            escaped = true;
+        } else if ch == '"' {
+            quoted = !quoted;
+        } else if !quoted {
+            match ch {
+                '<' => angle = true,
+                '>' => angle = false,
+                ',' | ';' if !angle => return true,
+                _ => {}
+            }
+        }
+        false
+    }).map(str::trim).filter(|s| !s.is_empty()).map(String::from).collect()
+}
+
+/// The worker rechecks the exact version the compose window approved, under the write lock.
+/// Entries from older versions without a revision require a fresh user confirmation.
+pub(super) fn check_confirmation(store: &Store, id: u64) -> AppResult<()> {
+    for action in store.undo_actions.iter().filter(|a| a.operation.draft_id() == Some(id)
+        && a.status != crate::domain::undo::UndoStatus::Failed) {
+        let draft = store.drafts.iter().find(|d| d.id == id).ok_or_else(|| AppError::missing("Draft"))?;
+        if action.operation.draft_revision() != Some(draft.updated) {
+            return Err(AppError::new("revision_conflict", "This draft changed. Reopen it before confirming."));
+        }
+        if action.status == crate::domain::undo::UndoStatus::Pending {
+            return Err(AppError::new("action_pending", "Undo the pending draft action first"));
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn validate_sender(store: &Store, draft: &Draft) -> AppResult<()> {
@@ -190,6 +219,7 @@ impl DraftService {
         let snapshot=self.context.read()?;
         let draft=snapshot.drafts.iter().find(|d|d.id==id).cloned().ok_or_else(||AppError::missing("Draft"))?;
         let check=|store:&crate::model::Store|->AppResult<()>{
+            check_confirmation(store, id)?;
             let d=store.drafts.iter().find(|d|d.id==id).ok_or_else(||AppError::missing("Draft"))?;
             if revision.is_some_and(|r|r!=d.updated)||d.updated!=draft.updated {return Err(AppError::new("revision_conflict","Draft changed before deletion"));}
             if store.outbox.iter().any(|o|o.draft.id==id&&matches!(o.status,crate::domain::outbox::DeliveryStatus::Queued|crate::domain::outbox::DeliveryStatus::Scheduled|crate::domain::outbox::DeliveryStatus::Sending|crate::domain::outbox::DeliveryStatus::Unknown|crate::domain::outbox::DeliveryStatus::SentNotSaved)){return Err(AppError::new("delivery_pending","Cancel or reconcile the delivery before deleting this draft"));}
@@ -213,6 +243,7 @@ impl DraftService {
             super::mcp_outbox::retry_failed(&self.context, operation.id)?;
         }
         let delivery = super::mcp_outbox::execute(self.context.clone(), operation.id)?;
+        let delivery = super::mcp_outbox::wait_for_delivery(&self.context, delivery)?;
         use crate::domain::outbox::DeliveryStatus;
         match delivery.status {
             DeliveryStatus::Sent => Ok(()),

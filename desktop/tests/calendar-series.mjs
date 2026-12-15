@@ -1,12 +1,23 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { calendarFormChanges, calendarTimeChanges } from '../src/lib/calendar-edit.ts';
+import { calendarFormChanges, calendarTimeChanges, selectedSeries } from '../src/lib/calendar-edit.ts';
 import { configureRegional } from '../src/lib/regional.ts';
 import { copiedDraft } from '../src/lib/composer.ts';
 
 const form = { title: 'Weekly', start: '2026-04-03T09:00', end: '2026-04-03T10:00', allDay: false, location: '', description: '', attendees: 'one@example.test', recurrence: '', link: '' };
 const occurrence = { start: { dateTime: '2026-04-03T09:00:00+02:00', timeZone: 'Europe/Rome' }, end: { dateTime: '2026-04-03T10:00:00+02:00', timeZone: 'Europe/Rome' } };
 const master = { start: { dateTime: '2026-03-20T09:00:00+01:00', timeZone: 'Europe/Rome' }, end: { dateTime: '2026-03-20T10:00:00+01:00', timeZone: 'Europe/Rome' } };
+
+test('series writes use the captured revision and block an absent or unrelated master', () => {
+  const shown = { id: 'm', revision: 'r1' };
+  const newer = { ...shown, revision: 'r2' };
+  assert.equal(selectedSeries('series', 'm', shown).revision, 'r1');
+  assert.notDeepEqual(selectedSeries('series', 'm', shown), newer);
+  assert.equal(selectedSeries('series', 'm', null), undefined);
+  assert.equal(selectedSeries('series', 'other', shown), undefined);
+  assert.equal(selectedSeries('series', 'm', { ...shown, revision: '' }), undefined);
+  assert.equal(selectedSeries('instance', 'm', shown), undefined);
+});
 
 test('title-only series edits do not change dates, attendees, recurrence or time zone', () => {
   configureRegional({ time_zone: 'Europe/Rome', locale: 'en-US' });

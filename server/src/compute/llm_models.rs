@@ -131,6 +131,7 @@ struct Job {
 impl Job {
     /// The engine bundle first (Windows), then the model; `report` gets the bytes done of both.
     fn run(&self, cancel: &AtomicBool, report: &(dyn Fn(u64) + Sync)) -> Result<(), String> {
+        let _usage = llm_catalog::hold_model(&self.models_dir, self.spec)?;
         if self.platform == Platform::WindowsX64 {
             (*self.installer)(&self.runtime_dir, &self.options, cancel, report)?;
         }
@@ -480,7 +481,11 @@ impl LlmModels for BuiltinLlmModels {
             }
         }
         let _done = Done(&self.installs, spec.id);
-        let internal = |error: String| ComputeError::Internal(error);
+        let internal = |error: String| if error == llm_catalog::MODEL_BUSY {
+            ComputeError::InvalidRequest(error)
+        } else {
+            ComputeError::Internal(error)
+        };
         match (&self.supervisor, self.configured_model.as_deref() == Some(spec.id)) {
             (Some(supervisor), true) => {
                 supervisor.with_stopped(|| llm_catalog::remove(&self.models_dir, spec)).map_err(|_| busy())?.map_err(internal)?;

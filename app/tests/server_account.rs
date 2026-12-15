@@ -80,6 +80,7 @@ enum Answer {
     Wrong,
 }
 struct FakeServer {
+    cancel_confirmation: Mutex<bool>,
     answer: Mutex<Answer>,
     api: u32,
     offline: Mutex<bool>,
@@ -95,6 +96,7 @@ struct FakeServer {
 impl FakeServer {
     fn new() -> Arc<Self> {
         Arc::new(Self {
+            cancel_confirmation: Mutex::new(false),
             answer: Mutex::new(Answer::Grant),
             api: 1,
             offline: Mutex::new(false),
@@ -186,7 +188,10 @@ impl ServerAccount for FakeServer {
     fn reset_confirm(&self, address: &ServerAddress, _: &str, _: &str, _: &str) -> AppResult<()> {
         self.log("reset_confirm", &address.url)
     }
-    fn browser_sign_in(&self, address: &ServerAddress, provider: &str, reauth: bool, _: Option<&str>, _: &std::sync::atomic::AtomicBool) -> AppResult<BrowserTicket> {
+    fn browser_sign_in(&self, address: &ServerAddress, provider: &str, reauth: bool, _: Option<&str>, cancel: &std::sync::atomic::AtomicBool) -> AppResult<BrowserTicket> {
+        if reauth && *self.cancel_confirmation.lock().unwrap() {
+            cancel.store(true, std::sync::atomic::Ordering::Release);
+        }
         let kind = if reauth { "confirm" } else { "browser_sign_in" };
         self.log(&format!("{kind}({provider})"), &address.url)?;
         Ok(BrowserTicket { code: "c".repeat(64), verifier: "v".repeat(43) })
@@ -703,6 +708,17 @@ fn billing_pages_open_only_on_safe_addresses() {
     assert!(browser_url("http://localhost/x").is_ok());
     assert!(browser_url("https://checkout.processor.example:443/c/1?x=1").is_ok());
     assert_eq!(service.checkout_status("../admin").unwrap_err().code, "validation");
+}
+
+#[test]
+fn cancelling_as_the_browser_returns_prevents_account_deletion() {
+    let (service, server, vault, _) = setup(professional());
+    service.record_consent(SERVER).unwrap();
+    service.connect_with_browser(SERVER, "google", "PC", false, None).unwrap();
+    *server.cancel_confirmation.lock().unwrap() = true;
+    assert_eq!(service.delete_account_with_browser("google").unwrap_err().code, "cancelled");
+    assert_eq!(server.calls().last().unwrap(), &format!("confirm(google) {SERVER}"));
+    assert!(!vault.get(SERVER_SESSION).unwrap().is_empty());
 }
 
 #[test]

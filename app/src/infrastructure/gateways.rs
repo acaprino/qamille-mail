@@ -357,8 +357,8 @@ impl Default for LocalSearch {
 }
 const SEMANTIC_NOTICE: &str = "semantic-unavailable";
 impl SearchGateway for LocalSearch {
-    fn lexical_search(&self,store:&Store,query:&str,account:Option<u32>,now:i64,sort:&str)->AppResult<Option<Vec<u64>>> {
-        super::lexical_index::search(&Store::data_dir(),store,query,account,now,sort)
+    fn lexical_search(&self,store:&Store,query:&crate::domain::search::ParsedQuery,account:Option<u32>,sort:&str)->AppResult<Option<Vec<u64>>> {
+        super::lexical_index::search_parsed(&Store::data_dir(),store,query,account,sort)
     }
     fn index_document(&self, store: &Store, content: &crate::application::indexing_ports::IndexContent, cancel: &AtomicBool) -> AppResult<crate::application::indexing_ports::DocumentIndexReport> {
         super::rag_segments::index_document(store, content, cancel, &*self.gateway())
@@ -447,10 +447,10 @@ impl AssistantGateway for ConfiguredAssistant {
         Ok(ai::summarize(s, kind, text))
     }
     fn reply(&self, s: &Settings, e: &Email, instruction: &str) -> AppResult<String> {
-        Ok(ai::generate_reply(s, e, instruction))
+        ai::generate_reply(s, e, instruction).map_err(AppError::external)
     }
     fn ask(&self, s: &Settings, q: &str, context: &str) -> AppResult<String> {
-        Ok(ai::ask_assistant(s, q, context))
+        ai::ask_assistant(s, q, context).map_err(AppError::external)
     }
     fn classify(
         &self,

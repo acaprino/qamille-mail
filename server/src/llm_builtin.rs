@@ -173,6 +173,8 @@ pub type ModelCheck = Arc<dyn Fn() -> Result<PathBuf, String> + Send + Sync>;
 pub struct BuiltinSettings {
     pub program: ProgramCheck,
     pub model: ModelCheck,
+    /// Models managed by the catalog need a cross-process lease before the file is checked.
+    pub catalog_model: Option<(PathBuf, &'static qamille_compute::llm_catalog::LlmModelSpec)>,
     pub model_id: String,
     pub context: u32,
     pub slots: u32,
@@ -197,6 +199,7 @@ impl BuiltinSettings {
         BuiltinSettings {
             program,
             model,
+            catalog_model: None,
             model_id,
             context,
             slots,
@@ -245,6 +248,7 @@ enum Phase {
 struct Running {
     port: u16,
     key: ChildKey,
+    _model_lease: Option<std::fs::File>,
 }
 
 struct Inner {
@@ -492,8 +496,8 @@ fn run(shared: &Arc<Shared>) {
         let outcome = start(shared);
         let mut inner = lock(&shared.inner);
         match outcome {
-            Ok((child, group, port, key)) => {
-                inner.running = Some(Running { port, key });
+            Ok((child, group, running)) => {
+                inner.running = Some(running);
                 inner.phase = Phase::Ready;
                 inner.last_activity = Instant::now();
                 shared.cv.notify_all();
@@ -570,12 +574,18 @@ fn interrupted(shared: &Shared) -> bool {
 }
 
 /// Checks program and model, creates the child and waits for it to be ready.
-fn start(shared: &Arc<Shared>) -> Result<(Child, ChildGroup, u16, ChildKey), StartFailure> {
+fn start(shared: &Arc<Shared>) -> Result<(Child, ChildGroup, Running), StartFailure> {
     let settings = &shared.settings;
     let program = (settings.program)().map_err(|_| {
         tracing::warn!(model = %settings.model_id, "llm-builtin: the engine program failed its check");
         StartFailure::Failed
     })?;
+    let lease = settings.catalog_model.as_ref()
+        .map(|(dir, spec)| qamille_compute::llm_catalog::hold_model(dir, spec))
+        .transpose().map_err(|_| {
+            tracing::warn!(model = %settings.model_id, "llm-builtin: cannot lock the model");
+            StartFailure::Failed
+        })?;
     let model = (settings.model)().map_err(|_| {
         tracing::warn!(model = %settings.model_id, "llm-builtin: the model failed its check");
         StartFailure::Failed
@@ -618,7 +628,7 @@ fn start(shared: &Arc<Shared>) -> Result<(Child, ChildGroup, u16, ChildKey), Sta
             Waited::Ready => {
                 ready.store(true, Ordering::SeqCst);
                 tracing::info!(model = %settings.model_id, "llm-builtin: the model is ready");
-                return Ok((child, group, port, key));
+                return Ok((child, group, Running { port, key, _model_lease: lease }));
             }
             Waited::Exited => {
                 // Most likely the port: another listener took it. Another port, another key.
@@ -790,7 +800,7 @@ pub fn settings_from_config(config: &crate::config::Config) -> Option<BuiltinSet
         Ok(path)
     });
     let context_total = llm.builtin_context.saturating_mul(llm.builtin_slots);
-    Some(BuiltinSettings::new(
+    let mut settings = BuiltinSettings::new(
         program,
         model,
         spec.id.to_owned(),
@@ -798,5 +808,7 @@ pub fn settings_from_config(config: &crate::config::Config) -> Option<BuiltinSet
         llm.builtin_slots,
         Duration::from_secs(llm.builtin_idle_secs),
         llm_catalog::required_ram_mb(spec, context_total),
-    ))
+    );
+    settings.catalog_model = Some((models_dir, spec));
+    Some(settings)
 }

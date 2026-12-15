@@ -300,7 +300,7 @@ pub fn cancel_sign_in() {
 
 pub fn sign_in_with_scope(client_id: &str, client_secret: &str, cancel: &AtomicBool, scope: &str, login_hint: &str) -> Result<(String, Tokens), String> {
     SIGN_IN.run(|cancelled| {
-        let stopped = || cancel.load(Ordering::Relaxed) || cancelled.load(Ordering::Relaxed);
+        let stopped = || cancel.load(Ordering::Acquire) || cancelled.load(Ordering::Acquire);
         sign_in_flow(client_id, client_secret, &stopped, scope, login_hint)
     })
 }
@@ -311,12 +311,16 @@ fn sign_in_flow(client_id: &str, client_secret: &str, stopped: &dyn Fn() -> bool
     let (state, verifier) = (random_text()?, random_text()?);
     open::that(auth_url_with_scope(client_id, &redirect, &state, &pkce_challenge(&verifier), scope, login_hint)).map_err(|e| format!("Couldn't open the browser: {e}"))?;
     let code = wait_for_code(&listener, &state, stopped)?;
+    if stopped() { return Err("Sign-in stopped.".into()); }
     let tokens = exchange_code(TOKEN_URL, client_id, client_secret, &code, &verifier, &redirect)?;
+    if stopped() { return Err("Sign-in stopped.".into()); }
     check_granted(scope, &tokens.scope)?;
     if tokens.refresh.is_empty() {
         return Err("Google didn't grant lasting access. Please try again.".into());
     }
     let email = user_email(&tokens.access)?;
+    // Returning this pair hands it to the account transaction. Cancellation ends here.
+    if stopped() { return Err("Sign-in stopped.".into()); }
     // A new authorization replaces the old one: an access token cached for this address belongs
     // to the previous refresh token.
     forget_access_token(&email);

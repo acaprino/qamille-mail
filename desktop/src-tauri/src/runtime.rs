@@ -278,9 +278,9 @@ impl DesktopState {
         if let Err(error) = self.accounts.retry_mailbox_cleanup() {
             eprintln!("Could not read pending mailbox cleanup: {error}");
         }
-        self.undo
-            .recover_interrupted()
-            .and_then(|()| self.meetings.recover_interrupted())
+        let undo = self.undo.recover_interrupted();
+        let meetings = self.meetings.recover_interrupted();
+        recovery_result(undo, meetings)
     }
     /// True once `run_startup_recovery` has finished (success or failure).
     /// Non-blocking peek for commands that refuse instead of waiting.
@@ -306,6 +306,13 @@ impl DesktopState {
         }
     }
 }
+fn recovery_result(undo: AppResult<()>, meetings: AppResult<()>) -> AppResult<()> {
+    match (undo, meetings) {
+        (Err(first), Err(second)) => Err(AppError::new(first.code, format!("{first}. {second}"))),
+        (result, Ok(())) | (Ok(()), result) => result,
+    }
+}
+
 /// Ends the meetings' recovery phase when dropped, also when recovery fails or unwinds.
 struct RecoveringOff<'a>(&'a application::meetings::MeetingService);
 impl Drop for RecoveringOff<'_> {
@@ -340,6 +347,12 @@ pub async fn blocking<T: Send + 'static>(
 mod tests {
     use super::demo_requested;
     use std::ffi::OsStr;
+
+    #[test]
+    fn recovery_reports_both_failures() {
+        let result = super::recovery_result(Err(super::AppError::storage("undo")), Err(super::AppError::storage("meetings")));
+        assert_eq!(result.unwrap_err().message, "undo. meetings");
+    }
 
     #[test]
     fn demo_requires_an_explicit_one() {

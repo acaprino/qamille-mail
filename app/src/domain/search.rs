@@ -1103,12 +1103,16 @@ pub fn execute(
     now: i64,
     sort: &str,
 ) -> Result<Vec<u64>, String> {
+    let query = ParsedQuery::parse_scoped(store, text, now, account_id)?;
+    Ok(execute_parsed(store, &query, account_id, sort))
+}
+
+pub fn execute_parsed(store: &Store, query: &ParsedQuery, account_id: Option<u32>, sort: &str) -> Vec<u64> {
     let sort = match sort {
         "date" => "newest",
         "closest" => "nearest",
         other => other,
     };
-    let query = ParsedQuery::parse_scoped(store, text, now, account_id)?;
     let nearby =
         sort == "nearest" || (sort.is_empty() && query.words.is_empty() && query.center.is_some());
     let relevance = sort != "newest" && sort != "oldest" && !nearby && !query.words.is_empty();
@@ -1149,7 +1153,7 @@ pub fn execute(
         })
         .then(b.0.id.cmp(&a.0.id))
     });
-    Ok(matches.into_iter().map(|(e, _, _)| e.id).collect())
+    matches.into_iter().map(|(e, _, _)| e.id).collect()
 }
 
 #[cfg(test)]

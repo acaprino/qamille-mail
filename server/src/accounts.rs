@@ -90,6 +90,11 @@ fn parse_timestamp(value: &str) -> Option<DateTime<Utc>> {
         .map(|t| t.with_timezone(&Utc))
 }
 
+fn inactive(last_seen: Option<&str>, created: &str, now: DateTime<Utc>, days: u32) -> bool {
+    days > 0 && last_seen.and_then(parse_timestamp).or_else(|| parse_timestamp(created))
+        .is_none_or(|since| (now - since).num_days() >= i64::from(days))
+}
+
 /// Un dispositivo attivo, come lo vedono l'utente e l'amministratore.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct DeviceInfo {
@@ -1000,6 +1005,59 @@ impl Accounts {
         })
     }
 
+    /// Also expire keys whose owners never use them again. Extensions issuing keys with
+    /// `insert_device` can do this before opening their transaction.
+    pub async fn expire_inactive_devices(&self, user: Option<&str>) -> Result<(), ServerError> {
+        let days = self.device_inactive_days;
+        if days == 0 {
+            return Ok(());
+        }
+        let now = self.now();
+        let user = user.map(str::to_owned);
+        let expired = self.db.blocking(move |conn| {
+            let mut candidates = Vec::new();
+            {
+                let mut stmt = conn.prepare(match user {
+                    Some(_) => "SELECT user_id, id, last_seen_at, created_at FROM devices WHERE revoked_at IS NULL AND user_id = ?1",
+                    None => "SELECT user_id, id, last_seen_at, created_at FROM devices WHERE revoked_at IS NULL",
+                })?;
+                let mut rows = stmt.query(rusqlite::params_from_iter(user.iter()))?;
+                while let Some(row) = rows.next()? {
+                    let seen = row.get::<_, Option<String>>(2)?;
+                    if inactive(seen.as_deref(), &row.get::<_, String>(3)?, now, days) {
+                        candidates.push((row.get::<_, String>(0)?, row.get::<_, String>(1)?, seen));
+                    }
+                }
+            }
+            let mut expired = Vec::new();
+            if !candidates.is_empty() {
+                let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                let at = timestamp(now);
+                for (owner, id, seen) in candidates {
+                    // A concurrent request may have refreshed the device since the read.
+                    let unchanged: bool = tx.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM devices WHERE id = ?1 AND last_seen_at IS ?2 AND revoked_at IS NULL)",
+                        params![id, seen], |row| row.get(0),
+                    )?;
+                    if unchanged && revoke_device_rows(&tx, &owner, &id, &at)? {
+                        expired.push(id);
+                    }
+                }
+                tx.commit()?;
+            }
+            Ok(expired)
+        }).await?;
+        self.notify_expired(&expired);
+        Ok(())
+    }
+
+    fn notify_expired(&self, expired: &[String]) {
+        for id in expired {
+            tracing::info!(target: "audit", event = "device_revoked", device_id = %id, by = "inactivity");
+        }
+        self.notify_devices_revoked(expired);
+    }
+
     /// Registra dispositivo e chiave, con il controllo del massimo nella stessa
     /// transazione del chiamante.
     pub fn insert_device(
@@ -1046,6 +1104,7 @@ impl Accounts {
         if user.temporary {
             return Err(ServerError::PasswordChangeRequired);
         }
+        self.expire_inactive_devices(Some(&user.id)).await?;
         let default_max = self.default_max_devices;
         let now = timestamp(self.now());
         self.db
@@ -1109,6 +1168,7 @@ impl Accounts {
                 (user, Some(self.argon2_hash(new_password).await?))
             }
         };
+        self.expire_inactive_devices(Some(&user.id)).await?;
         let default_max = self.default_max_devices;
         let now = timestamp(self.now());
         self.db
@@ -1231,18 +1291,11 @@ impl Accounts {
                 };
                 // Una chiave non usata da troppo tempo non vale più: il dispositivo si
                 // revoca e si accede di nuovo.
-                if inactive_days > 0 {
-                    let since = last_seen
-                        .as_deref()
-                        .and_then(parse_timestamp)
-                        .or_else(|| parse_timestamp(&created));
-                    let limit = chrono::TimeDelta::days(i64::from(inactive_days));
-                    if since.is_none_or(|since| now - since >= limit) {
-                        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-                        revoke_device_rows(&tx, &user_id, &device_id, &timestamp(now))?;
-                        tx.commit()?;
-                        return Ok((Err(ServerError::Unauthorized), Some(device_id)));
-                    }
+                if inactive(last_seen.as_deref(), &created, now, inactive_days) {
+                    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                    let revoked = revoke_device_rows(&tx, &user_id, &device_id, &timestamp(now))?;
+                    tx.commit()?;
+                    return Ok((Err(ServerError::Unauthorized), revoked.then_some(device_id)));
                 }
                 let stale = last_seen
                     .as_deref()
@@ -1265,8 +1318,7 @@ impl Accounts {
             })
             .await?;
         if let Some(device_id) = expired {
-            tracing::info!(target: "audit", event = "device_revoked", device_id = %device_id, by = "inactivity");
-            self.notify_devices_revoked(&[device_id]);
+            self.notify_expired(&[device_id]);
         }
         result
     }
@@ -1525,6 +1577,7 @@ impl Accounts {
 
     /// Dispositivi attivi dell'utente.
     pub async fn list_devices(&self, user_id: &str) -> Result<Vec<DeviceInfo>, ServerError> {
+        self.expire_inactive_devices(Some(user_id)).await?;
         let user_id = user_id.to_owned();
         self.db
             .blocking(move |conn| {
@@ -1546,25 +1599,32 @@ impl Accounts {
         let (user, slot) = self
             .verify_current_password(origin, auth, password, None)
             .await?;
-        if let Err(refused) = self.check_deletion(&auth.user_id).await {
-            // Niente è stato applicato: il posto nella serie della chiave torna libero.
-            drop(slot);
-            return Err(refused);
-        }
+        let applied = self.delete_own_account(auth, Some(user)).await;
+        drop(slot);
+        applied
+    }
+
+    pub(crate) async fn delete_after_reauth(&self, auth: &AuthContext) -> Result<(), ServerError> {
+        self.delete_own_account(auth, None).await
+    }
+
+    async fn delete_own_account(&self, auth: &AuthContext, user: Option<UserRow>) -> Result<(), ServerError> {
+        self.check_deletion(&auth.user_id).await?;
         let auth = auth.clone();
         let user_id = auth.user_id.clone();
         let applied = self
             .db
             .blocking(move |conn| {
                 let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-                Self::lock_user(&tx, &user)?;
+                if let Some(user) = &user {
+                    Self::lock_user(&tx, user)?;
+                }
                 Self::lock_key(&tx, &auth)?;
                 tx.execute("DELETE FROM users WHERE id = ?1", [&auth.user_id])?;
                 tx.commit()?;
                 Ok(())
             })
             .await;
-        drop(slot);
         if applied.is_ok() {
             tracing::info!(target: "audit", event = "user_deleted", user_id = %user_id, by = "user");
             self.notify(|o| o.user_deleted(&user_id));
@@ -1904,6 +1964,7 @@ impl Accounts {
     }
 
     pub async fn list_users(&self) -> Result<Vec<UserSummary>, ServerError> {
+        self.expire_inactive_devices(None).await?;
         self.db
             .blocking(|conn| {
                 let mut stmt = conn.prepare(

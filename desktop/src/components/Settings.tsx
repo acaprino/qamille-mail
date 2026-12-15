@@ -11,7 +11,7 @@ import Select, { SearchableSelect } from '../ui/Select';
 import Switch from '../ui/Switch';
 import { accountHex } from '../lib/account-color';
 import { call, desktop, errorText } from '../lib/api';
-import { providerItems as serverProviderItems, reconsentText, type LlmStatus } from '../lib/assistant-server';
+import { aiKeyUpdate, assistantEndpoint, providerItems as serverProviderItems, reconsentText, type LlmStatus } from '../lib/assistant-server';
 import type { Appearance } from '../lib/appearance';
 import type { Look } from '../theme/look';
 import LookSettings from '../ui/LookSettings';
@@ -47,6 +47,8 @@ export type SettingsHandle = {
 };
 
 export type SettingsProps = {
+  sessionChanged: () => void;
+  openDrafts: () => void;
   workspace: Workspace;
   changed: () => void;
   notify: (message: string, error?: boolean) => void;
@@ -104,6 +106,8 @@ function zoneOffset(zone: string): string {
 }
 
 export default function Settings({
+  sessionChanged,
+  openDrafts,
   workspace,
   changed,
   notify,
@@ -137,6 +141,7 @@ export default function Settings({
     password: '',
   }));
   const { settings } = form;
+  const keepKey = workspace.has_ai_key && aiKeyUpdate(workspace.settings, settings, '') === null;
   const googleCancelled = useRef(false);
   const disposed = useRef(false);
   const googleClientInput = useRef<HTMLInputElement>(null);
@@ -266,7 +271,9 @@ export default function Settings({
       await connectGoogle(form.email);
       if (disposed.current) return;
       form.googleDialog = false;
-      props.current.notify(tr('Account Google collegato', 'Google account connected'));
+      props.current.notify(googleCancelled.current
+        ? tr('Google aveva già confermato il collegamento. Puoi rimuovere la casella da Account.', 'Google had already confirmed the connection. You can remove the mailbox in Accounts.')
+        : tr('Account Google collegato', 'Google account connected'));
       props.current.changed();
     } catch (error) {
       if (disposed.current) return;
@@ -282,7 +289,10 @@ export default function Settings({
   }
   function cancelGoogleSignIn() {
     googleCancelled.current = true;
-    cancelGoogle().catch(() => {});
+    cancelGoogle().catch((e) => {
+      googleCancelled.current = false;
+      props.current.notify(errorText(e), true);
+    });
   }
   function showGoogleGuide() {
     form.googleDialog = false;
@@ -306,24 +316,33 @@ export default function Settings({
     form.googleSecret = '';
   }
   async function save(): Promise<boolean> {
+    if (form.busy) return false;
+    const sent = copy(form.settings);
+    const aiKey = form.aiKey;
+    const googleSecret = form.googleSecret;
     const saved = await run(
       async () => {
         const receipt = await call<string | null>('save_settings', {
           update: {
-            settings: copy(form.settings),
-            ai_key: form.aiKey || null,
-            google_client_secret: form.googleSecret || null,
+            settings: sent,
+            ai_key: aiKeyUpdate(baseline.current, sent, aiKey),
+            google_client_secret: googleSecret || null,
           },
         });
-        if (receipt) form.settings.settings_credential_receipt = receipt;
-        else delete form.settings.settings_credential_receipt;
+        if (receipt) sent.settings_credential_receipt = form.settings.settings_credential_receipt = receipt;
+        else {
+          delete form.settings.settings_credential_receipt;
+          delete sent.settings_credential_receipt;
+        }
       },
       tr('Impostazioni salvate', 'Settings saved'),
     );
     if (saved) {
-      form.aiKey = '';
-      form.googleSecret = '';
-      baseline.current = copy(form.settings);
+      if (form.aiKey === aiKey) form.aiKey = '';
+      if (form.googleSecret === googleSecret) form.googleSecret = '';
+      baseline.current = sent;
+      // Leaving and reloading must wait for edits made during the write as well.
+      return !form.aiKey && !form.googleSecret && JSON.stringify(form.settings) === JSON.stringify(sent);
     }
     return saved;
   }
@@ -509,7 +528,7 @@ export default function Settings({
                       ))}
                     </ItemList>
                   )}
-                  <MailboxSync accounts={workspace.accounts} changed={changed} notify={notify} />
+                  <MailboxSync accounts={workspace.accounts} drafts={workspace.drafts} openDrafts={openDrafts} changed={changed} notify={notify} />
                   {/* With a Gmail mailbox already here, Google is for adding another one, not for signing in again. */}
                   <Section
                     level={3}
@@ -698,7 +717,13 @@ export default function Settings({
                     >
                       <Select
                         value={settings.ai_provider}
-                        onChange={(value) => (form.settings.ai_provider = value as WorkspaceSettings['ai_provider'])}
+                        onChange={(value) => {
+                          if (value === settings.ai_provider) return;
+                          settings.ai_provider = value as WorkspaceSettings['ai_provider'];
+                          settings.ai_base_url = '';
+                          settings.ai_model = '';
+                          form.aiKey = '';
+                        }}
                         items={providerItems}
                       />
                     </FieldRow>
@@ -711,10 +736,14 @@ export default function Settings({
                             placeholder={tr('Nome del modello', 'Model name')}
                           />
                         </FieldRow>
-                        <FieldRow label="Endpoint" layout="stack">
+                        <FieldRow label="Endpoint" layout="stack"
+                          help={tr(`Destinazione: ${assistantEndpoint(settings)}`, `Destination: ${assistantEndpoint(settings)}`)}>
                           <Input
                             value={settings.ai_base_url}
-                            onChange={(e) => (form.settings.ai_base_url = e.currentTarget.value)}
+                            onChange={(e) => {
+                              form.settings.ai_base_url = e.currentTarget.value;
+                              form.aiKey = '';
+                            }}
                             placeholder="https://…"
                           />
                         </FieldRow>
@@ -723,9 +752,11 @@ export default function Settings({
                           label={tr('Chiave API', 'API key')}
                           layout="stack"
                           help={
-                            workspace.has_ai_key
+                            keepKey
                               ? tr('Salvata in modo sicuro: lascia vuoto per mantenerla.', 'Saved securely: leave it blank to keep it.')
-                              : undefined
+                              : workspace.has_ai_key
+                                ? tr('Salvando la nuova destinazione rimuovi la chiave precedente. Inserisci una nuova chiave se necessaria.', 'Saving the new destination removes the previous key. Enter a new key if needed.')
+                                : undefined
                           }
                         >
                           <Input
@@ -745,7 +776,7 @@ export default function Settings({
                 <SignatureSettings workspace={workspace} changed={changed} notify={notify} />
               </Suspense>
             ) : section === 'Compute' ? (
-              <ComputeSettings />
+              <ComputeSettings sessionChanged={sessionChanged} />
             ) : section === 'Search' ? (
               <IndexingSettings />
             ) : section === 'Contacts' ? (

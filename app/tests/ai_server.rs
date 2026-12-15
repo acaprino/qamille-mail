@@ -313,6 +313,8 @@ fn mail_question_sends_only_its_mail_context_to_the_configured_provider() {
                 score: 1.0,
                 subject: None,
                 attachment: None,
+            }, SearchHit { email_id: 8, passage: String::new(), score: 0.9, subject: None,
+                attachment: Some(qamille::application::ports::SearchAttachment { id: 1, name: "invoice.pdf".into() }),
             }])
         }
         fn index(&self, _: &Store) -> AppResult<String> { unreachable!() }
@@ -324,6 +326,7 @@ fn mail_question_sends_only_its_mail_context_to_the_configured_provider() {
     let mut store = Store::default();
     store.settings = settings();
     store.emails.push(Email { id: 7, subject: "Invoice".into(), ..Default::default() });
+    store.emails.push(Email { id: 8, body: "unrelated email body".into(), ..Default::default() });
     let tomorrow = chrono::Utc::now().timestamp() + 86_400;
     store.events.push(qamille::model::Event { title: "private calendar entry".into(),
         notes: "private calendar note".into(), start: tomorrow, end: tomorrow + 1800, ..Default::default() });
@@ -334,10 +337,12 @@ fn mail_question_sends_only_its_mail_context_to_the_configured_provider() {
         secrets: Arc::new(Vault::default()), clock: Arc::new(SystemClock), attachments: Arc::new(LocalAttachments),
     });
     let assistant = AssistantService::new(context, Arc::new(ConfiguredAssistant), Arc::new(MailHit));
-    assistant.ask("What does the invoice email say?").unwrap();
+    let result = assistant.ask("What does the invoice email say?").unwrap();
+    assert!(result.sources[1].passage.is_empty());
     let chats = fake.chats();
     assert_eq!(chats.len(), 1);
     assert!(chats[0].body.contains("The invoice was paid"));
+    assert!(!chats[0].body.contains("unrelated email body"));
     assert!(!chats[0].body.contains("private calendar"));
 
     use qamille::application::assistant::ConversationTurn;
@@ -353,4 +358,16 @@ fn mail_question_sends_only_its_mail_context_to_the_configured_provider() {
     assert!(!prompt.contains("Prior answer 0"));
     assert!(prompt.contains("What was the second point in that email?"));
     assert!(!prompt.contains("private calendar"));
+}
+
+#[test]
+fn offline_reply_never_copies_an_instruction_or_treats_provider_errors_as_answers() {
+    let _guard = serial();
+    let mut settings = Settings { ai_provider: AiProvider::Offline, ..Default::default() };
+    let email = Email::default();
+    assert!(ai::generate_reply(&settings, &email, "private note").is_err());
+    assert!(ai::generate_reply(&settings, &email, "").is_ok());
+    let _fake = gateway(|_| answer(""));
+    settings.ai_provider = AiProvider::QamilleServer;
+    assert!(ai::ask_assistant(&settings, "question", "context").is_err());
 }

@@ -17,6 +17,19 @@ fn env_of(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
 }
 
 #[test]
+fn server_resolves_relative_model_paths_before_starting_any_children() {
+    let dir = TempDir::new();
+    let mut config = Config::with_data_dir(dir.path());
+    config.models_dir = Some("relative-models".into());
+    config.speech_models_dir = Some("relative-speech".into());
+    let server = qamille_server::Server::open(config).unwrap();
+    let cwd = std::env::current_dir().unwrap();
+    assert_eq!(server.config().data_dir, dir.path());
+    assert_eq!(server.config().models_dir(), cwd.join("relative-models"));
+    assert_eq!(server.config().speech_models_dir(), cwd.join("relative-speech"));
+}
+
+#[test]
 fn defaults_without_file_or_environment() {
     let dir = TempDir::new();
     let data = dir.path().to_str().unwrap().to_owned();

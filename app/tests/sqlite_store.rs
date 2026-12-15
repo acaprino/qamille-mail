@@ -175,7 +175,7 @@ fn full_store(data: &Path) -> Store {
             },
             UndoAction {
                 id: 402,
-                operation: UndoOperation::SendDraft { draft_id: 5_001 },
+                operation: UndoOperation::SendDraft { draft_id: 5_001, revision: Some(1) },
                 subject: "Send".into(),
                 created_at_ms: 1,
                 expires_at_ms: 2,
@@ -186,7 +186,7 @@ fn full_store(data: &Path) -> Store {
             },
             UndoAction {
                 id: 403,
-                operation: UndoOperation::DiscardDraft { draft_id: 5_002 },
+                operation: UndoOperation::DiscardDraft { draft_id: 5_002, revision: Some(1) },
                 subject: "Discard".into(),
                 created_at_ms: 3,
                 expires_at_ms: 4,
@@ -197,7 +197,7 @@ fn full_store(data: &Path) -> Store {
             },
             UndoAction {
                 id: 404,
-                operation: UndoOperation::ScheduleDraft { draft_id: 5_003, send_at: 1_800_000_099 },
+                operation: UndoOperation::ScheduleDraft { draft_id: 5_003, revision: Some(1), send_at: 1_800_000_099 },
                 subject: "Schedule".into(),
                 created_at_ms: 5,
                 expires_at_ms: 6,
@@ -1947,7 +1947,7 @@ fn a_v1_database_gains_the_undo_retry_columns() {
         queued.attempts = 3;
         s.undo_actions.push(UndoAction {
             id: 402,
-            operation: UndoOperation::SendDraft { draft_id: 7 },
+            operation: UndoOperation::SendDraft { draft_id: 7, revision: Some(1) },
             subject: "Send".into(),
             created_at_ms: 2,
             expires_at_ms: 3,
@@ -1994,7 +1994,7 @@ fn a_v1_database_that_already_has_the_columns_only_records_the_new_version() {
         .transaction(&mut |s| {
             s.undo_actions.push(UndoAction {
                 id: 1,
-                operation: UndoOperation::DiscardDraft { draft_id: 2 },
+                operation: UndoOperation::DiscardDraft { draft_id: 2, revision: Some(1) },
                 subject: "Discard".into(),
                 created_at_ms: 0,
                 expires_at_ms: 0,

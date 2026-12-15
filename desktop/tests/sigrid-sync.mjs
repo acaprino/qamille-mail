@@ -717,7 +717,9 @@ test("Sigrid's libraries are installed beside the copy, once for each list of th
   const vendor = vendorOf(desktop);
   const first = sigridPackage({ dependencies: { motion: '14.6.0' }, peerDependencies: { react: '^19.0.0' } });
   await syncSigrid({ desktop, release: releaseOf(first), log: () => {}, libraries });
-  assert.deepEqual(installs, [vendor]);
+  assert.deepEqual(installs, [`${vendor}.part`]);
+  assert.throws(() => replaceVendor(first, desktop, failingRename((from) => from === 'sigrid.part')), /EPERM/);
+  assert.ok(existsSync(join(vendor, 'node_modules', 'motion', 'index.js')));
   assert.ok(existsSync(join(vendor, 'node_modules', 'motion', 'index.js')));
   // What Sigrid asks of the app (React, its types) is Qamille's one copy: none stays beside Sigrid.
   for (const peer of ['react', '@types/react', 'csstype']) assert.equal(existsSync(join(vendor, 'node_modules', peer)), false, peer);
@@ -736,6 +738,8 @@ test("Sigrid's libraries are installed beside the copy, once for each list of th
   // An install that fails says so, and the next sync tries again.
   const failing = sigridPackage({ dependencies: { motion: '15.0.0' } });
   await assert.rejects(syncSigrid({ desktop, release: releaseOf(failing), log: () => {}, libraries: () => { throw new Error('offline'); } }), /its libraries could not be installed .*\(offline\)/);
+  assert.equal(JSON.parse(readFileSync(join(vendor, 'package.json'), 'utf8')).dependencies.motion, '14.7.0');
+  assert.ok(existsSync(join(vendor, 'node_modules', 'motion', 'index.js')));
   await syncSigrid({ desktop, release: releaseOf(failing), log: () => {}, libraries });
   assert.equal(installs.length, 3);
 });

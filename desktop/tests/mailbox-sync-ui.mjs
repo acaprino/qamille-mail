@@ -34,6 +34,7 @@ async function signIn(page, form) {
 
 async function checkRemovalScope(section) {
   await section.getByRole('button', { name: 'Remove the mailbox' }).first().click();
+  await expect(section).toContainText('Pending deliveries will be cancelled');
   await expect(section).toContainText('configuration is also removed from the Qamille server');
   await expect(section).toContainText('other computers you can choose to keep it');
   await expect(section).toContainText('Messages at your mail provider remain available');
@@ -44,6 +45,8 @@ try {
   {
     // A server without sync says nothing about mailboxes.
     const { page, context } = await open({});
+    await page.locator('.settings-nav').getByRole('button', { name: 'Accounts', exact: true }).click();
+    await checkRemovalScope(page.getByRole('region', { name: 'Mailbox synchronization' }));
     const form = await connect(page);
     await expect(form.getByText(/mailboxes you connect/)).toHaveCount(0);
     console.log('PASS a server without sync adds no line to the consent');
@@ -58,12 +61,16 @@ try {
     const section = page.getByRole('region', { name: 'Mailbox synchronization' });
     await expect(section.getByRole('status')).toContainText(/On\./);
     await expect(section.getByRole('alert')).toContainText('old@gmail.com was removed or switched off on another computer');
+    await section.getByRole('button', { name: 'Remove here too' }).click();
+    await expect(section).toContainText('local drafts');
+    expect(await page.evaluate(() => window.__previewCalls.includes('sync_resolve_removal'))).toBe(false);
+    await section.getByRole('button', { name: 'Cancel', exact: true }).click();
     await section.getByRole('button', { name: 'Keep it only here' }).click();
     await expect(section.getByRole('alert')).toHaveCount(0);
     const general = section.getByRole('switch', { name: /Sync my mailboxes between my computers/ });
     await expect(general).toBeChecked();
     await general.uncheck({ force: true });
-    await expect(section.getByRole('status')).toContainText(/Off: your mailboxes stay on this computer only/);
+    await expect(section.getByRole('status')).toContainText('credentials remain on the server');
     await checkRemovalScope(section);
     await general.click({ force: true });
     await expect(general).toBeChecked();

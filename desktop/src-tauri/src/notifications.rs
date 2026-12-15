@@ -85,24 +85,27 @@ fn preferences_path() -> PathBuf {
     qamille::model::Store::data_dir().join(PREFERENCES_FILE)
 }
 
-fn saved() -> Saved {
-    let mut cached = SAVED.lock().unwrap_or_else(|e| e.into_inner());
-    *cached.get_or_insert_with(|| {
-        std::fs::read_to_string(preferences_path())
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
-    })
+fn read_saved(path: &std::path::Path) -> Saved {
+    match std::fs::read(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Saved::default(),
+        result => result.ok().and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_else(|| {
+                crate::native_feel::report("Notification settings cannot be read. Notifications are off.");
+                Saved { enabled: Some(false), ..Saved::default() }
+            }),
+    }
 }
 
-fn save(next: Saved) {
+fn saved() -> Saved {
     let mut cached = SAVED.lock().unwrap_or_else(|e| e.into_inner());
-    // Tolerant, like the other window preferences: a file that cannot be written means the defaults
-    // next time.
-    if let Ok(text) = serde_json::to_string(&next) {
-        let _ = std::fs::write(preferences_path(), text);
-    }
+    *cached.get_or_insert_with(|| read_saved(&preferences_path()))
+}
+
+fn save(next: Saved) -> AppResult<()> {
+    let mut cached = SAVED.lock().unwrap_or_else(|e| e.into_inner());
+    crate::zone::replace_file(&preferences_path(), &serde_json::to_vec(&next)?)?;
     *cached = Some(next);
+    Ok(())
 }
 
 fn current() -> Prefs {
@@ -579,23 +582,39 @@ pub async fn notifications_set(app: AppHandle, prefs: NotificationPrefs) -> AppR
             words("Il workspace di esempio non mostra notifiche.", "The sample workspace shows no notifications."),
         ));
     }
-    if prefs.enabled != current().enabled {
+    let before = current().enabled;
+    if prefs.enabled != before {
         apply_identity(&app, prefs.enabled).map_err(|error| {
             AppError::external(format!("{} {error}", words("Windows non ha accettato la modifica:", "Windows did not accept the change:")))
         })?;
     }
-    save(Saved {
+    if let Err(error) = save(Saved {
         enabled: Some(prefs.enabled),
         new_mail: prefs.new_mail,
         scheduled_send: prefs.scheduled_send,
         sign_in: prefs.sign_in,
-    });
+    }) {
+        if prefs.enabled != before {
+            if let Err(restore) = apply_identity(&app, before) {
+                crate::native_feel::report(&format!("Notification identity rollback failed: {restore}"));
+            }
+        }
+        return Err(error);
+    }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_settings_do_not_restore_professional_notifications() {
+        let path = std::env::temp_dir().join(format!("qamille-notifications-{}.json", std::process::id()));
+        crate::zone::replace_file(&path, b"{").unwrap();
+        assert!(!resolve(read_saved(&path), true).enabled);
+        std::fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn notifications_are_on_by_default_only_in_the_professional() {

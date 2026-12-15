@@ -166,12 +166,15 @@ const librariesInstalled = (dir) => {
 };
 
 // The libraries already installed for the same list go with the new copy, so a sync that changes nothing installs nothing.
-export function replaceVendor(dir, desktop, rename = renameRetrying) {
+export function replaceVendor(dir, desktop, rename = renameRetrying, log = console.log, libraries = npmInstall) {
   const target = join(desktop, 'vendor', 'sigrid');
   replaceGeneratedDirectory(target, (part) => {
     cpSync(dir, part, { recursive: true });
     const wanted = librariesWanted(dir);
-    if (wanted && librariesInstalled(target) === wanted) renameRetrying(join(target, LIBRARIES), join(part, LIBRARIES));
+    if (wanted && librariesInstalled(target) === wanted) {
+      cpSync(join(target, LIBRARIES), join(part, LIBRARIES), { recursive: true, verbatimSymlinks: true });
+    }
+    installLibraries(part, log, libraries);
   }, { rename });
 }
 
@@ -182,8 +185,7 @@ function npmInstall(dir) {
 }
 
 // Installs the libraries of the copy in vendor/sigrid, unless those of the same list are there already.
-function installLibraries(desktop, log, run) {
-  const dir = join(desktop, 'vendor', 'sigrid');
+function installLibraries(dir, log, run) {
   const wanted = librariesWanted(dir);
   if (!wanted || librariesInstalled(dir) === wanted) return;
   log(`sigrid: installing its libraries in vendor/sigrid/${LIBRARIES}`);
@@ -245,7 +247,8 @@ function install(release, desktop, log, libraries) {
     const { provenance: keptProvenance, problems } = inspect(kept);
     if (problems.length) throw new Error(`sigrid: no release of ${SIGRID_REPO}'s main reachable, and the copy in vendor/sigrid fails its checks against provenance.json. ${advice}\n  ${problems.join('\n  ')}`);
     requireNotices(keptProvenance);
-    installLibraries(desktop, log, libraries);
+    const wanted = librariesWanted(kept);
+    if (wanted && librariesInstalled(kept) !== wanted) replaceVendor(kept, desktop, renameRetrying, log, libraries);
     writeLicences(desktop);
     log("sigrid: no release of Sigrid's main reachable, keeping the existing copy");
     return;
@@ -258,8 +261,7 @@ function install(release, desktop, log, libraries) {
     throw error;
   }
   checkPeers(dir, desktop, log);
-  replaceVendor(dir, desktop);
-  installLibraries(desktop, log, libraries);
+  replaceVendor(dir, desktop, renameRetrying, log, libraries);
   writeLicences(desktop);
   log(`sigrid: ${tag ?? `v${provenance.version}`} (${provenance.commit.slice(0, 7)}) synced`);
 }

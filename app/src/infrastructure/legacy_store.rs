@@ -43,44 +43,16 @@ impl Store {
     pub fn path() -> PathBuf {
         Self::data_dir().join("store.json")
     }
-    pub fn load_or_default() -> Store {
+    pub fn load_or_default() -> crate::application::AppResult<Store> {
         let data_dir = Self::data_dir();
-        let active = match super::store_migration::sqlite_active(&data_dir) {
-            Ok(active) => active,
-            Err(error) => {
-                eprintln!("Cannot read the active mail store: {error}");
-                return Store::default();
-            }
+        let mut store = if !super::store_migration::sqlite_active(&data_dir)? && !Self::path().try_exists()? {
+            Store::default()
+        } else {
+            super::store_migration::read_active_store(&data_dir)?
         };
-        if active {
-            // The SQLite engine is active: `store.json` is the pre-migration
-            // backup and must not be served as current data. Any failure
-            // falls back to an empty store, exactly like the damaged-JSON
-            // path below — never to the stale JSON copy.
-            let loaded = super::store_migration::active_repository(&data_dir).and_then(|repository| {
-                use crate::application::ports::StoreRepository;
-                repository.read()
-            });
-            let mut store = loaded.unwrap_or_default();
-            store.load_secrets();
-            return store;
-        }
-        let mut store = match std::fs::read_to_string(Self::path()) {
-            Ok(s) => match serde_json::from_str(&s) {
-                Ok(v) => v,
-                Err(_) => {
-                    // Keep the unreadable file before starting an empty workspace.
-                    let _ = std::fs::rename(Self::path(), Self::path().with_extension("damaged.json"));
-                    Store::default()
-                }
-            },
-            Err(_) => Store::default(),
-        };
-        super::portable_files::resolve_store_paths(&mut store, &Self::data_dir())
-            .expect("Portable data paths could not be read");
         store.load_secrets();
         store.adopt_old_signature();
-        store
+        Ok(store)
     }
     pub(crate) fn load_secrets(&mut self) {
         (self.settings.ai_key, self.settings.google_client_secret) =

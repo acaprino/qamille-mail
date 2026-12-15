@@ -27,6 +27,7 @@ import SearchBar from './components/SearchBar';
 import Reader from './components/Reader';
 import PrintPreview from './components/PrintPreview';
 import HistoryUnreadDialog from './components/HistoryUnreadDialog';
+import { queueSelection } from './lib/undo-notices';
 import Onboarding from './components/Onboarding';
 import LegacyLocalNotice from './components/LegacyLocalNotice';
 import VaultNotice from './components/VaultNotice';
@@ -35,6 +36,7 @@ import type { AppEdition } from './components/ComputeSettings';
 import Settings, { type SettingsHandle } from './components/Settings';
 import UnsavedDialog from './components/UnsavedDialog';
 import Assistant from './components/Assistant';
+import { assistantSession } from './lib/assistant-server';
 import Calendar from './components/Calendar';
 import Contacts from './components/Contacts';
 import Meetings from './components/Meetings';
@@ -72,9 +74,12 @@ import {
   applyRows,
   carriesFlags,
   coalescing,
+  enqueueHistoryNotice,
+  type HistoryNotice,
   parseAppEvent,
   readRowsMax,
   sameFilter,
+  withPageRows,
 } from './lib/events';
 import type {
   Draft,
@@ -157,7 +162,7 @@ interface AppState {
   outputBusy: boolean;
   printPreview: { emails: Email[]; title: string } | null;
   /** The history brought many unread messages into an account's Inbox (EX-9): asked once. */
-  historyUnread: { accountId: number; count: number } | null;
+  historyUnread: HistoryNotice[];
   /** Accounts whose Spam or Trash, open now, is being fetched from the server (W3.1). */
   fetchingFolder: number[];
   /** The Professional build's first start (spec A8): shown before the main window. */
@@ -260,7 +265,7 @@ function MainWindow() {
     backendActivities: [],
     outputBusy: false,
     printPreview: null,
-    historyUnread: null,
+    historyUnread: [],
     fetchingFolder: [],
     startup: { phase: 'checking' },
     fatal: '',
@@ -330,6 +335,7 @@ function MainWindow() {
   const [listCursor, setListCursor] = useState<number | null>(null);
   const [calendarVisited, setCalendarVisited] = useState(false);
   const [assistantVisited, setAssistantVisited] = useState(false);
+  const [serverSession, setServerSession] = useState(0);
   const [singleKeyShortcuts, setSingleKeyShortcuts] = useState(() => readPreference('single-key-shortcuts') !== 'off');
   useEffect(() => setListCursor(null), [s.view, s.accountId, s.search, s.threads, mailPanes]);
 
@@ -465,6 +471,8 @@ function MainWindow() {
         // The local counter already accounts for the marks waiting for the backend.
         if (s.workspace && [...v.shownRead.values()].some(Boolean))
           result = { ...result, counts: { ...result.counts, Inbox: s.workspace.counts.Inbox } };
+        if (s.accountId !== null && !result.accounts.some((account) => account.id === s.accountId))
+          s.accountId = null;
         s.workspace = result;
       }
     } finally {
@@ -518,7 +526,7 @@ function MainWindow() {
               query: { ...query, offset: append ? s.page.next_offset || 0 : 0, limit: pageSize },
             });
       if (!result || request !== v.listRequest) return;
-      const shown = { ...result, items: result.items.map(rowShownAsRead) };
+      const shown = withPageRows(result, result.items.map(rowShownAsRead));
       s.page = append ? { ...shown, items: [...s.page.items, ...shown.items] } : shown;
       const selected = s.selected;
       if (
@@ -627,6 +635,8 @@ function MainWindow() {
       void refresh();
       return;
     }
+    const unknownCounts = s.page.next_offset !== null && s.page.unread_total != null &&
+      mine.some((id) => !s.page.items.some((item) => item.id === id));
     s.page = applyRows(
       s.page,
       mine,
@@ -634,6 +644,8 @@ function MainWindow() {
       filter,
       Date.now() / 1000,
     );
+    // An unseen row may have already contributed to the totals before the change.
+    if (unknownCounts) void refresh();
   }
   // The backend's typed events (ADR-0007 decision 5, INV-004): each one changes what it names and
   // nothing else. Undo events are applied here; a changed message is one read_rows; the counters
@@ -653,7 +665,7 @@ function MainWindow() {
     // The synchronization changed the mailboxes: take the snapshot again.
     if (event.kind === 'accounts-changed') return void refreshWorkspace();
     if (event.kind === 'history-unread')
-      return void (s.historyUnread = { accountId: event.account_id, count: event.count });
+      return void (s.historyUnread = enqueueHistoryNotice(s.historyUnread, { accountId: event.account_id, count: event.count }));
     // The first batch after a request is written: the folder shows what the server has.
     if (event.kind === 'history-progress' && s.fetchingFolder.includes(event.account_id))
       s.fetchingFolder = s.fetchingFolder.filter((id) => id !== event.account_id);
@@ -825,9 +837,9 @@ function MainWindow() {
     if (s.threadEmails.some((email) => email.id === id && email.read !== read))
       s.threadEmails = s.threadEmails.map((email) => (email.id === id ? { ...email, read } : email));
     if (s.page.items.some((item) => item.message_ids.includes(id)))
-      s.page = {
-        ...s.page,
-        items: s.page.items.map((item) =>
+      s.page = withPageRows(
+        s.page,
+        s.page.items.map((item) =>
           !item.message_ids.includes(id)
             ? item
             : read
@@ -836,7 +848,7 @@ function MainWindow() {
                 ? { ...item, read: false }
                 : item,
         ),
-      };
+      );
     // A reply under a row is a message of its own: its dot and the blue mark of the arrow follow.
     if (s.page.items.some((item) => item.replies?.some((reply) => reply.id === id && reply.read !== read)))
       s.page = {
@@ -1226,18 +1238,31 @@ function MainWindow() {
     const positionBefore = leftEntry === null ? -1 : orderBefore.indexOf(leftEntry);
     setBusy(ids, true);
     try {
-      for (const messageId of ids) {
+      const failure = await queueSelection(ids, async (messageId) => {
         const pending = await call<UndoAction>('queue_mail_action', {
           id: messageId,
           action: a,
           value: value || null,
         });
         queued(pending);
+      });
+      if (failure) {
+        const { accepted, remaining, error } = failure;
+        if (ids.length === 1) notify(errorText(error), true);
+        else notify(tr(
+          `Accodati in locale ${accepted} di ${ids.length}. Errore sul messaggio #${remaining[0]}, saltati ${remaining.length - 1}. L’esito sul server è separato. ${errorText(error)}`,
+          `Queued locally ${accepted} of ${ids.length}. Error on message #${remaining[0]}, skipped ${remaining.length - 1}. Server processing is separate. ${errorText(error)}`,
+        ), true, [{
+          label: tr(`Riprova i restanti (${remaining.length})`, `Retry remaining (${remaining.length})`),
+          run: () => void action(remaining[0], a, value, remaining),
+        }]);
+        void refresh();
+        return;
       }
-    } catch (e) {
-      notify(errorText(e), true);
-      void refresh();
-      return;
+      if (ids.length > 1) notify(tr(
+        `${ids.length} messaggi accodati in locale. L’esito sul server è separato.`,
+        `${ids.length} messages queued locally. Server processing is separate.`,
+      ));
     } finally {
       setBusy(ids, false);
     }
@@ -1870,6 +1895,7 @@ function MainWindow() {
 
   const workspace = workspaceReady ? s.workspace : null;
   const view = s.view;
+  const unreadNotice = s.historyUnread[0];
   const listedId = selectedListId();
   const syncingNow = syncing();
   const paletteLabel = tr('Palette comandi', 'Command palette');
@@ -2220,6 +2246,11 @@ function MainWindow() {
               ) : view === 'Settings' ? (
                 <Settings
                   ref={settingsPanel}
+                  sessionChanged={() => {
+                    setServerSession((current) => current + 1);
+                    void refreshWorkspace();
+                  }}
+                  openDrafts={() => navigate('Drafts')}
                   dirty={s.settingsDirty}
                   onDirtyChange={(dirty) => {
                     s.settingsDirty = dirty;
@@ -2321,6 +2352,7 @@ function MainWindow() {
               {assistantVisited && (
                 <KeepMounted mode={view === 'Assistant' ? 'visible' : 'hidden'}>
                   <Assistant
+                    key={assistantSession(workspace.settings, serverSession, workspace.accounts.map((account) => account.id))}
                     dark={darkNow === 'dark'}
                     notify={notify}
                     openMeeting={(source) => {
@@ -2389,13 +2421,14 @@ function MainWindow() {
           }}
         />
       )}
-      {workspace && s.historyUnread && (
+      {workspace && unreadNotice && (
         <HistoryUnreadDialog
-          accountId={s.historyUnread.accountId}
-          account={workspace?.accounts.find((a) => a.id === s.historyUnread?.accountId)?.email ?? ''}
-          count={s.historyUnread.count}
+          key={unreadNotice.accountId}
+          accountId={unreadNotice.accountId}
+          account={workspace.accounts.find((a) => a.id === unreadNotice.accountId)?.email ?? ''}
+          count={unreadNotice.count}
           onClose={(message, error) => {
-            s.historyUnread = null;
+            s.historyUnread = s.historyUnread.filter((notice) => notice.accountId !== unreadNotice.accountId);
             if (message) notify(message, error);
           }}
         />

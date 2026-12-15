@@ -148,12 +148,19 @@ export default function MeetingSettings({ settings, onSettingsChange, notify }: 
     }
   }
   async function confirmCleanup() {
-    if (s.cleaning) return;
+    if (s.cleaning || !s.preview) return;
+    const { candidates } = s.preview;
     s.cleaning = true;
     try {
-      const done = await meetingCall<AudioCleanup>('meeting_audio_cleanup');
+      const done = await meetingCall<AudioCleanup>('meeting_audio_cleanup', { candidates });
       s.preview = null;
-      if (done.meetings > 0)
+      const skipped = candidates.length - done.meetings;
+      if (skipped > 0)
+        latest.current.notify(tr(
+          `Eliminati ${done.meetings}. Ignorati ${skipped} perché modificati o in uso.`,
+          `Deleted ${done.meetings}. Skipped ${skipped} changed or busy recordings.`,
+        ));
+      else if (done.meetings > 0)
         latest.current.notify(
           tr(`Audio eliminato: ${megabytes(done.bytes)} liberati`, `Audio deleted: ${megabytes(done.bytes)} freed`),
         );

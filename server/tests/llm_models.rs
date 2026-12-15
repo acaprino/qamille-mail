@@ -75,6 +75,7 @@ async fn rig_on(platform: Platform) -> Rig {
     // The child starts from the model of the catalog: a removed model is a failed start.
     let model_path = llm_catalog::model_file(dir.path(), spec);
     let mut settings = fixture.settings(&[]);
+    settings.catalog_model = Some((dir.path().to_path_buf(), spec));
     let slow = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let slow_model = Arc::clone(&slow);
     settings.model = Arc::new(move || {
@@ -342,6 +343,7 @@ async fn remove_is_refused_while_a_request_runs() {
     let supervisor = Arc::clone(&rig.supervisor);
     let held = tokio::task::spawn_blocking(move || supervisor.endpoint().unwrap()).await.unwrap();
     assert_eq!(rig.state_of("llm-medio").await["llm"]["in_use"], true);
+    assert_eq!(llm_catalog::remove(rig.dir.path(), rig.spec).unwrap_err(), llm_catalog::MODEL_BUSY);
     let refused = rig.admin("DELETE", "/admin/api/models/llm-medio").await;
     assert_eq!(refused.status, 400, "{}", refused.text);
     assert_eq!(refused.code(), Some("invalid_request"));

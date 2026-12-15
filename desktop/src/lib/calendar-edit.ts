@@ -6,6 +6,16 @@ export interface EventTime {
   timeZone?: string;
 }
 export interface EventSchedule { start: EventTime; end: EventTime; originalStartTime?: EventTime }
+
+/** Both save and delete must use the master revision shown when choosing the scope. */
+export function selectedSeries<T extends { id: string; revision: string }>(
+  scope: string,
+  seriesId: string | undefined,
+  master: T | null,
+): T | undefined {
+  if (scope !== 'series' || !seriesId) return undefined;
+  return master?.id === seriesId && master.revision ? master : undefined;
+}
 export interface CalendarForm {
   title: string;
   start: string;

@@ -303,6 +303,21 @@ fn function_text<'a>(script: &'a str, name: &str) -> &'a str {
 }
 
 #[test]
+fn locking_discards_the_new_user_draft_and_collapses_the_form() {
+    let lock = function_text(page_script(), "lock");
+    assert!(lock.contains("byId('new-user-form').reset()"));
+    assert!(lock.contains("toggleNewUser(false)"));
+}
+
+#[test]
+fn the_page_explains_a_failed_automatic_download_before_retry() {
+    let cell = function_text(page_script(), "stateCell");
+    assert!(cell.contains("model.state === 'downloading') && model.error"));
+    assert!(cell.contains("text: model.error"));
+    assert!(function_text(page_script(), "modelActions").contains("In attesa del prossimo tentativo automatico"));
+}
+
+#[test]
 fn the_page_has_a_models_section_hidden_until_the_key_is_given() {
     let html = page_html();
     for id in MODELS_IDS {

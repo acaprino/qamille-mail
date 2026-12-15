@@ -218,6 +218,7 @@ pub struct MailboxSwitch {
     pub enabled: bool,
     /// The token was revoked here: the mailbox must be signed in again.
     pub needs_reconnect: bool,
+    pub removal_pending: bool,
     /// Why this mailbox is not synchronized although it is switched on, if it is not.
     pub problem: Option<String>,
 }
@@ -431,9 +432,7 @@ impl SyncService {
             }
             Ok(())
         })?;
-        if enabled {
-            self.nudge();
-        }
+        self.nudge();
         Ok(())
     }
 
@@ -1188,11 +1187,16 @@ impl SyncService {
             .accounts
             .iter()
             .filter(|a| a.kind != AccountKind::Sample)
-            .map(|a| MailboxSwitch {
-                account_id: a.id,
-                enabled: !state.disabled.contains(&item_id(a.resolved_provider_id(), &a.email)),
-                needs_reconnect: state.needs_reconnect.contains(&item_id(a.resolved_provider_id(), &a.email)),
-                problem: state.rejected.get(&item_id(a.resolved_provider_id(), &a.email)).map(|r| r.reason.clone()),
+            .map(|a| {
+                let id = item_id(a.resolved_provider_id(), &a.email);
+                let enabled = !state.disabled.contains(&id);
+                MailboxSwitch {
+                    account_id: a.id,
+                    enabled,
+                    needs_reconnect: state.needs_reconnect.contains(&id),
+                    removal_pending: !enabled && (state.items.contains_key(&id) || state.pending_deletes.iter().any(|d| d.item_id == id)),
+                    problem: state.rejected.get(&id).map(|r| r.reason.clone()),
+                }
             })
             .collect();
         Ok(SyncStatus {

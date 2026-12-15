@@ -13,7 +13,6 @@ use crate::richtext;
 use crate::rag::{self, Hit, Index, IndexReport, Progress, RagStatus};
 use crate::recorder::Recorder;
 use crate::rules::{self, Preset, ScheduleKind, Section};
-use crate::secret;
 use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone, Timelike};
 use eframe::egui::{self, Align, Align2, Color32, CornerRadius, FontId, Layout, Margin, RichText, Sense, Stroke, TextEdit, Vec2, pos2, vec2};
 use std::collections::HashSet;
@@ -130,6 +129,8 @@ pub struct App {
     last_mtime: Option<std::time::SystemTime>,
     dirty: bool,
     retry_save_at: i64,
+    confirm_discard: bool,
+    discard_on_exit: bool,
     view: View,
     account_filter: Option<u32>,
     selected: Option<u64>,
@@ -213,6 +214,8 @@ impl App {
             last_mtime: Store::mtime(),
             dirty: false,
             retry_save_at: 0,
+            confirm_discard: false,
+            discard_on_exit: false,
             view: View::Inbox,
             account_filter: None,
             search: String::new(),
@@ -985,6 +988,12 @@ impl App {
             if m != self.last_mtime {
                 match Store::load_or_default() {
                     Ok(store) => {
+                        if self.store.settings.settings_credential_receipt != store.settings.settings_credential_receipt
+                            || self.store.settings.ai_provider != store.settings.ai_provider
+                            || self.store.settings.ai_base_url != store.settings.ai_base_url {
+                            self.ai_key_input.clear();
+                            self.client_secret_input.clear();
+                        }
                         self.store = store;
                         self.last_mtime = m;
                     }
@@ -2591,12 +2600,9 @@ impl App {
                 let hint = if self.store.settings.google_client_secret.is_empty() { "Paste the secret" } else { "Saved. Paste to replace" };
                 ui.horizontal(|ui| {
                     ui.add(TextEdit::singleline(&mut self.client_secret_input).password(true).hint_text(hint).desired_width(230.0));
-                    if ui.button("Save").clicked() {
-                        match secret::set(oauth::CLIENT_SECRET_KEY, self.client_secret_input.trim()) {
-                            Ok(()) => {
-                                self.store.settings.google_client_secret = self.client_secret_input.trim().to_string();
-                                self.client_secret_input.clear();
-                            }
+                    if ui.add_enabled(self.screenshot.is_none(), egui::Button::new("Save")).clicked() {
+                        match self.store.save_google_secret(self.client_secret_input.trim().to_owned()) {
+                            Ok(()) => self.client_secret_input.clear(),
                             Err(e) => self.login_result = Some(Err(format!("Couldn't store the secret safely: {e}"))),
                         }
                     }
@@ -2838,21 +2844,14 @@ impl App {
     }
 
     fn settings_ai(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        let mut update = None;
         let s = &mut self.store.settings;
         egui::ComboBox::from_label("Who writes the answers").selected_text(s.ai_provider.label()).show_ui(ui, |ui| {
             for v in [AiProvider::Offline, AiProvider::Anthropic, AiProvider::OpenAiCompatible, AiProvider::Ollama] {
                 if v == s.ai_provider {
                     ui.selectable_value(&mut s.ai_provider, v, v.label());
                 } else if ui.selectable_label(false, v.label()).clicked() {
-                    if let Err(error) = secret::set(secret::AI_KEY, "") {
-                        self.status = error;
-                        continue;
-                    }
-                    s.ai_provider = v;
-                    s.ai_key.clear();
-                    self.ai_key_input.clear();
-                    s.ai_base_url.clear();
-                    self.dirty = true;
+                    update = Some((v, String::new(), String::new()));
                 }
             }
         });
@@ -2864,29 +2863,15 @@ impl App {
                 ui.label("Web address");
                 let mut address = s.ai_base_url.clone();
                 if ui.add(TextEdit::singleline(&mut address).hint_text("Leave empty for the default").desired_width(280.0)).changed() {
-                    match secret::set(secret::AI_KEY, "") {
-                        Ok(()) => {
-                            s.ai_base_url = address;
-                            s.ai_key.clear();
-                            self.ai_key_input.clear();
-                            self.dirty = true;
-                        }
-                        Err(error) => self.status = error,
-                    }
+                    update = Some((s.ai_provider, address, String::new()));
                 }
                 ui.end_row();
                 if s.ai_provider != AiProvider::Ollama {
                     ui.label("Key");
                     ui.horizontal(|ui| {
                         ui.add(TextEdit::singleline(&mut self.ai_key_input).password(true).hint_text(if s.ai_key.is_empty() { "Paste your key" } else { "Saved. Paste to replace" }).desired_width(200.0));
-                        if ui.add_enabled(!self.dirty, egui::Button::new("Save key")).clicked() {
-                            match secret::set(secret::AI_KEY, self.ai_key_input.trim()) {
-                                Ok(()) => {
-                                    s.ai_key = self.ai_key_input.trim().to_string();
-                                    self.ai_key_input.clear();
-                                }
-                                Err(e) => self.status = format!("Couldn't store the key safely: {e}"),
-                            }
+                        if ui.add_enabled(!self.dirty && update.is_none() && self.screenshot.is_none(), egui::Button::new("Save key")).clicked() {
+                            update = Some((s.ai_provider, s.ai_base_url.clone(), self.ai_key_input.trim().to_owned()));
                         }
                     });
                     ui.end_row();
@@ -2899,6 +2884,12 @@ impl App {
         self.dirty |= ui.checkbox(&mut s.auto_classify, "Sort new mail automatically").changed();
         self.dirty |= ui.checkbox(&mut s.auto_tag, "Label new mail automatically").changed();
         self.dirty |= ui.checkbox(&mut s.push_labels, "Also add these labels in Gmail").changed();
+        if let Some((provider, address, key)) = update.filter(|_| self.screenshot.is_none()) {
+            match self.store.save_ai_settings(provider, address, key) {
+                Ok(()) => self.ai_key_input.clear(),
+                Err(error) => self.status = format!("Couldn't store the AI settings safely: {error}"),
+            }
+        }
     }
 
     fn settings_mcp(&mut self, ui: &mut egui::Ui, p: &Palette) {
@@ -3203,7 +3194,13 @@ impl eframe::App for App {
         self.attachment_window(ctx);
         self.event_window(ctx);
         let closing = self.screenshot.is_none() && ctx.input(|i| i.viewport().close_requested());
+        if self.discard_on_exit {
+            return;
+        }
         if closing {
+            if self.recorder.is_some() {
+                self.finish_recording();
+            }
             self.save_open_tabs();
         }
         if closing || now_ts() >= self.retry_save_at {
@@ -3211,6 +3208,24 @@ impl eframe::App for App {
         }
         if closing && self.dirty {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.confirm_discard = true;
+        }
+        if !self.dirty {
+            self.confirm_discard = false;
+        }
+        if self.confirm_discard {
+            egui::Window::new("Changes could not be saved").collapsible(false).show(ctx, |ui| {
+                ui.label("Closing now will discard unsaved changes. Qamille will keep trying while this window is open.");
+                ui.horizontal(|ui| {
+                    if ui.button("Keep working").clicked() {
+                        self.confirm_discard = false;
+                    }
+                    if ui.button("Close without saving").clicked() {
+                        self.discard_on_exit = true;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                });
+            });
         }
         ctx.request_repaint_after(std::time::Duration::from_secs(1));
 
@@ -3242,7 +3257,7 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.rag_stop.store(true, Ordering::Relaxed);
-        if self.screenshot.is_none() {
+        if self.screenshot.is_none() && !self.discard_on_exit {
             if self.recorder.is_some() {
                 self.finish_recording();
             }

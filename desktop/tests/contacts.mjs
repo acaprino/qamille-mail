@@ -93,6 +93,38 @@ try {
     await expect(row('Carla Neri')).toHaveCount(1);
   });
 
+  await step('Saving a name preserves a company changed during editing and keeps a conflicting draft open', async () => {
+    const changeElsewhere = (patch) => page.evaluate(async (update) => {
+      const { previewCommand } = await import('/src/lib/preview.ts');
+      const { items } = await previewCommand('contacts_list', { query: { text: 'Carla' } });
+      const card = items[0];
+      await previewCommand('contacts_update', {
+        id: card.id, base: card.fields, fields: { ...card.fields, ...update },
+        originKeys: card.origins.filter((origin) => origin.writable).map((origin) => origin.key),
+      });
+    }, patch);
+    await row('Carla Neri').click();
+    const edit = page.getByRole('button', { name: 'Edit', exact: true });
+    const dialog = page.getByRole('dialog', { name: 'Edit contact' });
+    const name = dialog.getByLabel('Name', { exact: true });
+    const save = dialog.getByRole('button', { name: 'Save', exact: true });
+    await edit.click();
+    await name.fill('Carla Nuova');
+    await changeElsewhere({ org: 'Changed elsewhere' });
+    await save.click();
+    await expect(dialog).toHaveCount(0);
+    await expect(row('Carla Nuova')).toBeVisible();
+    await edit.click();
+    await expect(dialog.getByLabel('Company', { exact: true })).toHaveValue('Changed elsewhere');
+    await name.fill('Carla Draft');
+    await changeElsewhere({ name: 'Carla Remote' });
+    await save.click();
+    await expect(dialog.getByRole('alert')).toContainText('This contact changed');
+    await expect(name).toHaveValue('Carla Draft');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(row('Carla Remote')).toBeVisible();
+  });
+
   await step('The form warns about a similar contact before saving', async () => {
     await page.getByRole('button', { name: 'New contact' }).click();
     const dialog = page.getByRole('dialog', { name: 'New contact' });

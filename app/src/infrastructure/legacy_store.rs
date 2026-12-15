@@ -1,5 +1,6 @@
 //! Compatibility entry points for the native UI and CLI.
-use crate::domain::model::{Store, AccountKind};
+use crate::application::{AppError, AppResult, ports::{SecretStore, SettingsCredentials}};
+use crate::domain::model::{Account, AccountKind, AiProvider, Store};
 use std::path::PathBuf;
 
 impl Store {
@@ -67,46 +68,101 @@ impl Store {
         self.save_snapshot(None).map_err(std::io::Error::other)
     }
 
-    pub(crate) fn save_snapshot(&self, retirement: Option<&crate::model::Account>) -> crate::application::AppResult<()> {
-        self.replace_snapshot(retirement, || Ok(()))
+    pub(crate) fn save_snapshot(&self, retirement: Option<&Account>) -> AppResult<()> {
+        Self::with_persisted_store(&mut |current| self.replace_snapshot(current, retirement))
     }
 
-    pub(crate) fn save_signed_in(&self, account: &crate::model::Account) -> crate::application::AppResult<()> {
-        self.replace_snapshot(None, || super::secret::set(&super::secret::account_key(&account.email), &account.password)
-            .map_err(super::gateways::vault_error))
+    pub(crate) fn save_signed_in(&mut self, account: &Account) -> AppResult<()> {
+        let mut changes = SettingsCredentials::new(None, None)?;
+        changes.mailbox = Some((super::secret::account_key(&account.email), account.password.clone()));
+        self.commit_credentials(changes, |snapshot, current| snapshot.replace_snapshot(current, None))
     }
 
-    fn replace_snapshot(&self, retirement: Option<&crate::model::Account>, save_credential: impl Fn() -> crate::application::AppResult<()>) -> crate::application::AppResult<()> {
-        Self::with_persisted_store(&mut |current| {
-            // Another process can detach a mailbox while this whole-store editor is open.
-            // Never restore a retired number or replace its owner's address from a stale copy.
-            let watermark = current.settings.mailbox_id_high_water;
-            for mailbox in &self.accounts {
-                let conflict = match current.account(mailbox.id) {
-                    Some(other) => !other.email.eq_ignore_ascii_case(&mailbox.email)
-                        || other.resolved_provider_id() != mailbox.resolved_provider_id(),
-                    None => watermark.is_some_and(|last| mailbox.id <= last),
-                };
-                if conflict {
-                    return Err(crate::application::AppError::new("identity_changed", "Mailboxes changed in another process; reload before saving"));
-                }
-            }
-            if let Some(account) = retirement {
-                let original = current.account(account.id).ok_or_else(|| crate::application::AppError::missing("Account"))?;
-                if !original.email.eq_ignore_ascii_case(&account.email) || original.resolved_provider_id() != account.resolved_provider_id() {
-                    return Err(crate::application::AppError::new("identity_changed", "Mailbox changed; reload before removing it"));
-                }
-            }
-            save_credential()?;
-            let mut cleanup = std::mem::take(&mut current.settings.pending_mailbox_cleanup);
-            if let Some(account) = retirement {
-                cleanup.insert(account.id, crate::application::accounts::retirement_key(account));
-            }
-            *current = self.clone();
-            current.settings.pending_mailbox_cleanup = cleanup;
-            current.settings.mailbox_id_high_water = current.settings.mailbox_id_high_water.max(watermark);
+    pub(crate) fn save_ai_settings(&mut self, provider: AiProvider, address: String, key: String) -> AppResult<()> {
+        let changes = SettingsCredentials::new(Some(key), None)?;
+        self.commit_credentials(changes, |_, current| {
+            current.settings.ai_provider = provider;
+            current.settings.ai_base_url.clone_from(&address);
+            Ok(())
+        })?;
+        self.settings.ai_provider = provider;
+        self.settings.ai_base_url = address;
+        Ok(())
+    }
+
+    pub(crate) fn save_google_secret(&mut self, secret: String) -> AppResult<()> {
+        let changes = SettingsCredentials::new(None, Some(secret))?;
+        self.commit_credentials(changes, |snapshot, current| {
+            current.settings.google_client_id.clone_from(&snapshot.settings.google_client_id);
             Ok(())
         })
+    }
+
+    fn check_receipt(&self, current: &Store) -> AppResult<()> {
+        if current.settings.settings_credential_receipt != self.settings.settings_credential_receipt {
+            return Err(AppError::new("settings_changed", super::secret::SETTINGS_CHANGED));
+        }
+        Ok(())
+    }
+
+    fn commit_credentials(&mut self, mut changes: SettingsCredentials, change: impl Fn(&Self, &mut Store) -> AppResult<()>) -> AppResult<()> {
+        let vault = super::gateways::KeyringSecrets;
+        let saved = Self::with_persisted_store(&mut |current| {
+            self.check_receipt(current)?;
+            change(self, current)?;
+            vault.stage_settings_credentials(&changes)?;
+            current.settings.settings_credential_receipt = Some(changes.receipt.clone());
+            Ok(())
+        });
+        if let Err(error) = vault.settle_settings_credentials(&changes.receipt, saved.is_ok()) {
+            eprintln!("Credential finalization will retry: {}", error.code);
+        }
+        saved?;
+        self.settings.settings_credential_receipt = Some(changes.receipt.clone());
+        if let Some(key) = changes.ai_key.take() { self.settings.ai_key = key; }
+        if let Some(secret) = changes.google_client_secret.take() { self.settings.google_client_secret = secret; }
+        Ok(())
+    }
+
+    fn replace_snapshot(&self, current: &mut Store, retirement: Option<&Account>) -> AppResult<()> {
+        self.check_receipt(current)?;
+        // Another process can detach a mailbox while this whole-store editor is open.
+        // Never restore a retired number or replace its owner's address from a stale copy.
+        let watermark = current.settings.mailbox_id_high_water;
+        for mailbox in &self.accounts {
+            let conflict = match current.account(mailbox.id) {
+                Some(other) => !other.email.eq_ignore_ascii_case(&mailbox.email)
+                    || other.resolved_provider_id() != mailbox.resolved_provider_id(),
+                None => watermark.is_some_and(|last| mailbox.id <= last),
+            };
+            if conflict {
+                return Err(crate::application::AppError::new("identity_changed", "Mailboxes changed in another process; reload before saving"));
+            }
+        }
+        if let Some(account) = retirement {
+            let original = current.account(account.id).ok_or_else(|| crate::application::AppError::missing("Account"))?;
+            if !original.email.eq_ignore_ascii_case(&account.email) || original.resolved_provider_id() != account.resolved_provider_id() {
+                return Err(crate::application::AppError::new("identity_changed", "Mailbox changed; reload before removing it"));
+            }
+        }
+        let mut persisted = std::mem::replace(current, self.clone()).settings;
+        if let Some(account) = retirement {
+            persisted.pending_mailbox_cleanup.insert(account.id, crate::application::accounts::retirement_key(account));
+        }
+        let settings = &mut current.settings;
+        settings.pending_mailbox_cleanup = persisted.pending_mailbox_cleanup;
+        settings.mailbox_id_high_water = settings.mailbox_id_high_water.max(watermark);
+        // Only the server and sync commands can give consent or share a mailbox.
+        settings.mailbox_sync = persisted.mailbox_sync;
+        settings.mailbox_sync_consent = persisted.mailbox_sync_consent;
+        settings.mailbox_sync_disabled = persisted.mailbox_sync_disabled;
+        settings.compute_mode = persisted.compute_mode;
+        settings.compute_consented_urls = persisted.compute_consented_urls;
+        settings.compute_ca_pem = persisted.compute_ca_pem;
+        settings.compute_ca_url = persisted.compute_ca_url;
+        settings.llm_consent = persisted.llm_consent;
+        settings.onboarding_done = persisted.onboarding_done;
+        Ok(())
     }
 
     pub(crate) fn with_persisted_store(operation: &mut dyn FnMut(&mut Store) -> crate::application::AppResult<()>) -> crate::application::AppResult<()> {
@@ -167,6 +223,74 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         root
+    }
+
+    #[test]
+    fn native_credentials_follow_the_last_committed_snapshot() {
+        use super::{AiProvider, Store};
+        const CHILD: &str = "QAMILLE_NATIVE_CREDENTIAL_TEST";
+        if std::env::var_os(CHILD).is_none() {
+            let root = root("credentials");
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "infrastructure::legacy_store::tests::native_credentials_follow_the_last_committed_snapshot"])
+                .env(CHILD, &root)
+                .env("QAMILLE_DATA", &root)
+                .status().unwrap();
+            assert!(status.success());
+            assert!(root.join("store.json").is_file());
+            fs::remove_dir_all(root).unwrap();
+            return;
+        }
+        assert_eq!(std::env::var_os(CHILD), std::env::var_os("QAMILLE_DATA"));
+        let mut editor = Store::default();
+        let mut account = crate::mail::gmail_account(1, "Test", "test@example.com", "first-login", [0; 3]);
+        editor.accounts.push(account.clone());
+        editor.save_signed_in(&account).unwrap();
+        editor.settings.google_client_id = "client".into();
+        editor.save_google_secret("project-secret".into()).unwrap();
+        editor.save_ai_settings(AiProvider::OpenAiCompatible, "https://first.example".into(), "first-key".into()).unwrap();
+        let receipt = editor.settings.settings_credential_receipt.clone();
+        let blocked = Store::path().with_extension(format!("{}.tmp", std::process::id()));
+        fs::create_dir(&blocked).unwrap();
+        account.oauth_client_id = "another-client".into();
+        account.password = "another-token".into();
+        let mut reconnect = editor.clone();
+        reconnect.accounts[0] = account.clone();
+        assert!(reconnect.save_signed_in(&account).is_err());
+        assert!(editor.save_ai_settings(AiProvider::Ollama, String::new(), String::new()).is_err());
+        let reopened = Store::load_or_default().unwrap();
+        assert_eq!(reopened.settings.settings_credential_receipt, receipt);
+        assert!(reopened.accounts[0].oauth_client_id.is_empty());
+        assert_eq!(reopened.accounts[0].password, "first-login");
+        assert_eq!(reopened.settings.ai_base_url, "https://first.example");
+        assert_eq!(reopened.settings.ai_key, "first-key");
+        assert_eq!(reopened.settings.google_client_secret, "project-secret");
+        fs::remove_dir(blocked).unwrap();
+        editor.save_ai_settings(AiProvider::Ollama, String::new(), String::new()).unwrap();
+        let reopened = Store::load_or_default().unwrap();
+        assert_eq!(reopened.settings.ai_provider, AiProvider::Ollama);
+        assert!(reopened.settings.ai_key.is_empty());
+        assert_eq!(reopened.accounts[0].password, "first-login");
+    }
+
+    #[test]
+    fn native_saves_preserve_sync_choices_and_refuse_stale_credential_snapshots() {
+        let mut current = super::Store::default();
+        let mut editor = current.clone();
+        editor.settings.mailbox_sync = true;
+        editor.settings.mailbox_sync_consent = Some("old-server".into());
+        current.settings.mailbox_sync_disabled = Some(["excluded".to_string()].into());
+        current.settings.compute_consented_urls = vec!["approved".into()];
+        editor.replace_snapshot(&mut current, None).unwrap();
+        assert!(!current.settings.mailbox_sync);
+        assert!(current.settings.mailbox_sync_consent.is_none());
+        assert!(current.settings.mailbox_sync_disabled.as_ref().unwrap().contains("excluded"));
+        assert_eq!(current.settings.compute_consented_urls, ["approved"]);
+        current.settings.settings_credential_receipt = Some("another-login".into());
+        current.settings.ai_base_url = "new-address".into();
+        assert_eq!(editor.replace_snapshot(&mut current, None).unwrap_err().code, "settings_changed");
+        assert_eq!(current.settings.ai_base_url, "new-address");
+        assert_eq!(current.settings.settings_credential_receipt.as_deref(), Some("another-login"));
     }
 
     #[test]

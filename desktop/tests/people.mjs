@@ -3,6 +3,41 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { addressOf, displayName, draftRecipients, hasRecipients, recipientEntry, splitRecipients, mailboxAddress, personIndex, recipientView } from '../src/lib/people.ts';
+import { previewContacts } from '../src/lib/preview-contacts.ts';
+import { contactPatch } from '../src/lib/contact-edit.ts';
+import { emptyContact } from '../src/lib/types.ts';
+
+test('a contact edit preserves independent updates and rejects conflicting fields or changed sources', () => {
+  const command = (name, args) => previewContacts(name, args, [{ id: 1, email: 'alex@example.test' }], []).value;
+  const initial = { ...emptyContact(), name: 'Initial', org: 'Before', emails: [{ label: 'work', value: 'edit@example.test' }] };
+  const card = command('contacts_create', { book: 'local', fields: initial });
+  const edit = (patch) => command('contacts_update', {
+    id: card.id, base: card.fields, fields: { ...card.fields, ...patch }, originKeys: [card.id],
+  });
+  edit({ org: 'Changed elsewhere' });
+  assert.deepEqual(edit({ name: 'Changed here' }).fields, { ...initial, name: 'Changed here', org: 'Changed elsewhere' });
+  assert.throws(() => edit({ name: 'Stale', title: 'Must not apply' }), { code: 'contact_changed' });
+  assert.equal(command('contacts_prefill', { id: card.id }).title, '');
+  command('contacts_create', { book: 'google:1', fields: initial });
+  assert.throws(() => edit({ title: 'Unexpected target' }), { code: 'contact_changed' });
+  assert.equal(command('contacts_prefill', { id: card.id }).title, '');
+  assert.deepEqual(contactPatch(initial, { ...initial, name: 'New', hidden: 'ignored' }), { name: 'New' });
+});
+
+test('editing one address on a unified contact does not copy another book’s private addresses', () => {
+  const command = (name, args) => previewContacts(name, args, [{ id: 1, email: 'alex@example.test' }], []).value;
+  const common = { label: 'work', value: 'shared-origin@example.test' };
+  const local = { label: 'private', value: 'only-local@example.test' };
+  command('contacts_create', { book: 'local', fields: { ...emptyContact(), emails: [common, local] } });
+  const card = command('contacts_create', { book: 'google:1', fields: { ...emptyContact(), emails: [common] } });
+  const revised = { ...common, label: 'home' };
+  command('contacts_update', {
+    id: card.id, base: card.fields, fields: { ...card.fields, emails: [revised, local] },
+    originKeys: card.origins.map((origin) => origin.key).reverse(),
+  });
+  const group = command('contacts_duplicates', {}).find((item) => item.members.some((m) => m.key === card.id));
+  assert.deepEqual(group.members.find((m) => m.book === 'google:1').fields.emails, [revised]);
+});
 
 test('a contact containing a comma, semicolon or quoted name stays one address', () => {
   for (const name of ['Rossi, Mario', 'Rossi; Mario', 'Rossi, "Mario"']) {

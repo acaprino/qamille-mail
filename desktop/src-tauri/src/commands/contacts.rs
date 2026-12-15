@@ -52,9 +52,9 @@ pub async fn contacts_update_targets(state: State<'_, DesktopState>, id: String)
     blocking(move || s.update_targets(&id)).await
 }
 #[tauri::command]
-pub async fn contacts_update(state: State<'_, DesktopState>, app: AppHandle, id: String, fields: ContactFields) -> AppResult<ContactView> {
+pub async fn contacts_update(state: State<'_, DesktopState>, app: AppHandle, id: String, fields: ContactFields, base: ContactFields, origin_keys: Vec<String>) -> AppResult<ContactView> {
     let s = state.contacts.clone();
-    let updated = blocking(move || s.update(&id, fields)).await?;
+    let updated = blocking(move || s.update_from(&id, fields, &base, &origin_keys)).await?;
     flush_in_background(&state, &app);
     Ok(updated)
 }

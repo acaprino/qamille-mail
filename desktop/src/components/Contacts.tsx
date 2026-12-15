@@ -14,7 +14,7 @@ import Modal, { ModalFooter } from '../ui/Modal';
 import Note from '../ui/Note';
 import Panel from '../ui/Panel';
 import SearchField from '../ui/SearchField';
-import { call, desktop, errorText, initials } from '../lib/api';
+import { call, CommandError, desktop, errorText, initials } from '../lib/api';
 import { bookLabel, folderLabel, isItalian, tr } from '../lib/i18n';
 import { useViewSidebar } from '../lib/view-sidebar';
 import { useReactive } from '../lib/store';
@@ -44,12 +44,10 @@ export type ContactsProps = {
 };
 
 type FormState = {
-  mode: 'create' | 'edit';
   initial: ContactFields;
   book: string;
-  id?: string;
   targets: BookView[];
-};
+} & ({ mode: 'create' } | { mode: 'edit'; id: string; originKeys: string[] });
 
 // A plain copy (store values are proxies, which structuredClone refuses).
 const copy = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
@@ -205,8 +203,10 @@ export default function Contacts({ notify, writeTo }: ContactsProps) {
   }
   async function editContact(c: ContactView) {
     await run(async () => {
+      const initial = copy(c.fields);
+      const originKeys = writableOrigins(c).map((origin) => origin.key);
       const targets = await call<BookView[]>('contacts_update_targets', { id: c.id });
-      s.form = { mode: 'edit', initial: copy(c.fields), book: '', id: c.id, targets };
+      s.form = { mode: 'edit', initial, originKeys, book: '', id: c.id, targets };
     });
   }
   async function saveForm(book: string, fields: ContactFields) {
@@ -215,7 +215,19 @@ export default function Contacts({ notify, writeTo }: ContactsProps) {
     const result =
       current.mode === 'create'
         ? await call<ContactView>('contacts_create', { book, fields })
-        : await call<ContactView>('contacts_update', { id: current.id, fields });
+        : await call<ContactView>('contacts_update', {
+            id: current.id, fields, base: copy(current.initial), originKeys: [...current.originKeys],
+          }).catch((error: unknown) => {
+            if (error instanceof CommandError && error.code === 'contact_changed') {
+              // Refresh the list behind the dialog, never the draft or its opening snapshot.
+              void load();
+              throw new Error(tr(
+                'Il contatto è cambiato. Le tue modifiche sono ancora qui. Copiale prima di chiudere e riaprire la scheda aggiornata.',
+                'This contact changed. Your edits are still here. Copy them before closing and reopening the updated contact.',
+              ));
+            }
+            throw error;
+          });
     s.form = null;
     s.selectedId = result.id;
     await load();

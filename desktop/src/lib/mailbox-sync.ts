@@ -17,6 +17,7 @@ export interface MailboxSwitch {
   account_id: number;
   enabled: boolean;
   needs_reconnect: boolean;
+  removal_pending?: boolean;
   /** Why the mailbox is not synchronized although it is switched on, in the backend's words. */
   problem?: string | null;
 }

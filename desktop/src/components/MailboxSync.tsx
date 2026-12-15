@@ -142,6 +142,10 @@ export default function MailboxSync({ accounts, drafts = [], openDrafts, changed
         {real.map((account) => {
             const box = switches.get(account.id);
             const said = [
+              box?.removal_pending && tr(
+                'Rimozione dal server in attesa di conferma. Lascia attiva la sincronizzazione generale.',
+                'Server removal is awaiting confirmation. Keep the main sync switch on.',
+              ),
               box?.needs_reconnect &&
                 tr('Accesso revocato: ricollega la casella con Google.', 'Access revoked: connect the mailbox again with Google.'),
               box?.problem && backendText(box.problem),

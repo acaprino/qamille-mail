@@ -712,7 +712,9 @@ fn switching_a_mailbox_off_takes_its_credential_off_the_server_and_the_others_ar
     b.sync.sync_now().unwrap();
     let item = item_id("gmail", "giulia@gmail.com");
     a.sync.set_mailbox(id, false).unwrap();
+    assert!(a.sync.status().unwrap().mailboxes[0].removal_pending);
     a.sync.sync_now().unwrap();
+    assert!(!a.sync.status().unwrap().mailboxes[0].removal_pending);
     assert!(server.item(&item).is_none(), "«only on this computer»: the server no longer keeps it");
     assert_eq!((a.store().accounts.len(), a.token("giulia@gmail.com").as_str()), (1, "t"));
     // The other computer is asked, and the words say «removed or switched off», not just «removed».

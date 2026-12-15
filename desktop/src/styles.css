@@ -242,16 +242,16 @@
   min-width: 0;
   min-height: 0;
 }
-/* Sigrid's Page fit (Settings.tsx) keeps the heading in sight and scrolls the section's content. The padding leaves room
-   for the fields' focus rings inside that scroll. */
+/* Sigrid's Page fit (Settings.tsx) keeps the heading in sight and scrolls the section's content. The content starts on
+   the page title's own edge; the page's padding leaves the room for the fields' focus rings. */
 .settings-content {
-  padding: var(--pad-sm) var(--pad-md);
+  padding: var(--pad-sm) 0;
 }
 .settings-content > * {
   max-width: 560px;
 }
 .settings-content > h2 {
-  margin-bottom: 8px;
+  margin-bottom: 16px;
 }
 .settings-content > p {
   font-size: var(--text-xs);
@@ -363,41 +363,17 @@
   background: none;
   font-size: var(--text-2xs);
 }
-/* The strip of open drafts. Its tabs hang from its top edge, where the composer stands (`DraftTabs`): the label before
-   them keeps the height of a tab, so its words lie on the tabs' line. */
+/* The strip of open drafts. Its tabs hang from its top edge, where the composer stands (`DraftTabs`), at its end. */
 .composer-dock {
   position: relative;
   display: flex;
   align-items: flex-start;
-  gap: 12px;
+  justify-content: flex-end;
   height: calc(var(--control-md) + 8px);
   padding: 0 12px;
   flex-shrink: 0;
   min-width: 0;
   z-index: var(--z-composer);
-}
-.dock-label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  block-size: var(--control-md);
-  /* A tab lies 1px over the composer's bottom line, and its title a hair above its middle: the words share one line. */
-  margin-block-start: -2px;
-  /* The words of the strip are the size and weight of its tabs' titles: one line of text. */
-  color: var(--color-ink-mute);
-  font-size: var(--text-sm);
-  font-weight: 500;
-  flex-shrink: 0;
-}
-.dock-label strong {
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  color: var(--color-accent);
-}
-.composer-tabs {
-  display: flex;
-  flex: 1;
-  min-width: 0;
 }
 .app-shell.has-composers ~ .undo-stack {
   bottom: 62px;

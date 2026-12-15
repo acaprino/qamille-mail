@@ -423,7 +423,11 @@ export default function Composer(props: ComposerProps) {
       onDropCapture={(event) => void dropMail(event)}
       onKeyDown={(event) => {
         // A layer that is open (a side panel, a dialog, a popover, a menu, a list) takes the Esc before the composer minimizes.
-        if (event.key === 'Escape' && !event.defaultPrevented && !locked && !imeComposing(event.nativeEvent) && !openLayer()) {
+        // The text of the message cancels every Esc and does nothing with it (ProseMirror), unless the editor fills the
+        // window, which that Esc ends: there the key is still the composer's.
+        const text = event.target instanceof Element ? event.target.closest('[contenteditable="true"]') : null;
+        const idleInText = text !== null && !text.closest('[data-slot="rich-text-editor"][data-fullscreen]');
+        if (event.key === 'Escape' && (!event.defaultPrevented || idleInText) && !locked && !imeComposing(event.nativeEvent) && !openLayer()) {
           event.preventDefault();
           event.stopPropagation();
           minimize();

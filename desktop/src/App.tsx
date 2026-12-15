@@ -8,7 +8,7 @@ import Toaster, { notify as showNotice, type NoticeAction } from './ui/Toaster';
 import { listen } from '@tauri-apps/api/event';
 import Sidebar from './components/Sidebar';
 import { AppShell, DrawerButton, QamilleBrand, TitleBar, ToolbarTab, ToolbarTabs, useMedia } from './ui/AppShell';
-import { KeyHints, StatusBar, StatusCell, Toolbar, ToolbarButton, ToolbarSpacer } from './ui/Toolbar';
+import { Toolbar, ToolbarButton, ToolbarSpacer } from './ui/Toolbar';
 import { ItemList, ItemRow } from './ui/ItemList';
 import ContentSplit from './ui/ContentSplit';
 import { Cluster, Column, Heading, Page, Text } from './ui/Layout';
@@ -1911,7 +1911,9 @@ function MainWindow() {
     </ToolbarTabs>
   );
   const viewBar = workspace && <Toolbar aria-label={viewLabel}>{places}</Toolbar>;
-  // The recording going on, on every page: the frame's status strip, there only while there is one.
+  // A sync that failed stays said in the frame's status strip, with the way to try again, until one goes through.
+  const syncFailed = errors.length > 0 && !syncingNow;
+  // The recording going on, on every page: the same strip, there only while there is one.
   const recording = useRecordingCapture(Boolean(workspace), notify);
   // An update ready to install, said in the same strip until the person restarts.
   const update = useUpdateReady();
@@ -1949,13 +1951,21 @@ function MainWindow() {
           inert={s.closingWindow}
         >
           <AppShell
-            frame="line"
+            frame="sheet"
             desktop={desktop}
             status={
-              recording || update ? (
+              recording || update || syncFailed ? (
                 <Cluster gap="xl" wrap={false}>
                   {recording && <MeetingRecordingIndicator capture={recording} onopen={() => navigate('Meetings')} />}
                   {update && <UpdateNotice update={update} onerror={(message) => notify(message, true)} />}
+                  {syncFailed && (
+                    <Cluster gap="sm" wrap={false}>
+                      <Text variant="strong" title={backendText(syncErrorText)}>
+                        {tr('Sincronizzazione non riuscita', 'Sync failed')}
+                      </Text>
+                      <Button variant="text" onClick={() => void sync()}>{tr('Riprova', 'Retry')}</Button>
+                    </Cluster>
+                  )}
                 </Cluster>
               ) : undefined
             }
@@ -2053,7 +2063,8 @@ function MainWindow() {
                     data-compose-main=""
                     label={tr('Nuovo messaggio', 'New message')}
                     icon={<Icon name="edit" size={18} />}
-                    variant="default"
+                    // One solid button in sight (Sigrid's R3) is the page's own: Done, New event, Record, Send.
+                    variant="outline"
                     keepWord
                     shortcut={singleKeyShortcuts ? 'N' : undefined}
                     aria-keyshortcuts={singleKeyShortcuts ? 'N' : undefined}
@@ -2063,29 +2074,6 @@ function MainWindow() {
                   </ToolbarButton>
                 </Toolbar>
               </TitleBar>
-            }
-            footer={
-              <StatusBar>
-                {errors.length > 0 && !syncingNow && (
-                  <StatusCell tone="danger" title={backendText(syncErrorText)}>
-                    {tr('Sincronizzazione non riuscita', 'Sync failed')}
-                    <Button variant="text" onClick={() => void sync()}>{tr('Riprova', 'Retry')}</Button>
-                  </StatusCell>
-                )}
-                <StatusCell end>
-                  <KeyHints
-                    aria-label={tr('Tasti', 'Keys')}
-                    ids={[
-                      ...(singleKeyShortcuts ? [{ keys: 'N', label: tr('Nuovo', 'New') }] : []),
-                      ...(singleKeyShortcuts && mailView && s.selected
-                        ? [{ keys: 'R', label: tr('Rispondi', 'Reply') }, { keys: 'E', label: tr('Archivia', 'Archive') }]
-                        : []),
-                      ...(mailView ? [{ keys: 'Ctrl K', label: tr('Cerca', 'Search') }] : []),
-                      { keys: 'Ctrl Shift K', label: tr('Comandi', 'Commands') },
-                    ]}
-                  />
-                </StatusCell>
-              </StatusBar>
             }
             tabs={viewsInTitleBar || viewsAtFoot ? undefined : viewBar}
             bottomBar={viewsAtFoot ? <nav aria-label={viewLabel} className="flex flex-1">{viewBar}</nav> : undefined}
@@ -2357,8 +2345,6 @@ function MainWindow() {
                   }}
                   workspace={workspace}
                   close={closeComposer}
-                  compose={() => void compose()}
-                  singleKeyShortcuts={singleKeyShortcuts}
                   changed={() => {
                     v.workspaceSettling = loadWorkspace().catch((e) => notify(errorText(e), true));
                   }}

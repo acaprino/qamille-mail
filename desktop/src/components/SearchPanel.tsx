@@ -24,15 +24,15 @@ export type SearchPanelProps = {
   labels: string[];
   sort: string;
   closest: boolean;
-  /** Open the form of every filter from the start (a chip of the query was pressed). */
+  /** The disclosure and the applied filters both open the same form. */
   advanced: boolean;
+  onadvanced: (open: boolean) => void;
   /** `keepOpen`: a quick filter leaves the panel open, to press another. */
   onapply: (query: string, keepOpen?: boolean) => void;
   onsort: (sort: string) => void;
 };
 
-export default function SearchPanel({ query, locale, zone, accountId, accounts, labels, sort, closest, advanced, onapply, onsort }: SearchPanelProps) {
-  const [more, setMore] = useState(advanced);
+export default function SearchPanel({ query, locale, zone, accountId, accounts, labels, sort, closest, advanced, onadvanced, onapply, onsort }: SearchPanelProps) {
   const [people, setPeople] = useState<Person[]>([]);
   const t = tr;
   const recent = recentSearches();
@@ -132,8 +132,8 @@ export default function SearchPanel({ query, locale, zone, accountId, accounts, 
           </Cluster>
         </Section>
       )}
-      <Disclosure open={more} onOpenChange={setMore} label={t('Filtri avanzati', 'Advanced filters')}>
-        {more && <SearchFilters query={query} locale={locale} zone={zone} people={people} accounts={accounts} labels={labels} sort={sort} closest={closest} onapply={onapply} onsort={onsort} />}
+      <Disclosure open={advanced} onOpenChange={onadvanced} label={t('Filtri avanzati', 'Advanced filters')}>
+        {advanced && <SearchFilters query={query} locale={locale} zone={zone} people={people} accounts={accounts} labels={labels} sort={sort} closest={closest} onapply={onapply} onsort={onsort} />}
       </Disclosure>
     </Column>
   );

@@ -1252,8 +1252,8 @@ impl LlmSettings {
 
     /// Le impostazioni salvate in `path`; nessun file: `None`. Un file illeggibile o non valido
     /// vale come assente, con un avviso (mai il suo contenuto nel log).
-    pub fn load(path: &Path) -> Option<LlmSettings> {
-        let bytes = match std::fs::read(path) {
+    pub(crate) fn load(file: &crate::settings::File) -> Option<LlmSettings> {
+        let bytes = match file.read() {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
             Err(_) => {
@@ -1272,9 +1272,9 @@ impl LlmSettings {
 
     /// Scritte in `path` per intero o per niente: un file temporaneo (0600 su Unix), poi lo
     /// spostamento al suo posto.
-    pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        let body = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
-        save_private(path, &body)
+    fn save(&self, file: &crate::settings::File) -> std::io::Result<()> {
+        let body = zeroize::Zeroizing::new(serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?);
+        file.save(&body, self.api_key.is_some())
     }
 
     /// `base` con queste impostazioni sopra, validata come la configurazione all'avvio.
@@ -1349,7 +1349,7 @@ pub struct LlmAdmin {
     holder: LlmHolder,
     /// La configurazione del file e dell'ambiente, prima delle impostazioni salvate.
     base: LlmConfig,
-    path: PathBuf,
+    file: crate::settings::File,
     accounts: Arc<Accounts>,
     sink: Arc<dyn UsageSink>,
     /// Il modello locale con cui il server è partito e il suo supervisore: un modello locale si
@@ -1363,7 +1363,7 @@ pub struct LlmAdmin {
 
 impl fmt::Debug for LlmAdmin {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("LlmAdmin").field("path", &self.path).finish_non_exhaustive()
+        f.debug_struct("LlmAdmin").field("path", &self.file.path).finish_non_exhaustive()
     }
 }
 
@@ -1377,21 +1377,21 @@ pub(crate) fn key_hint(key: &ApiKey) -> String {
 }
 
 impl LlmAdmin {
-    pub fn new(
+    pub(crate) fn new(
         holder: LlmHolder,
         base: LlmConfig,
-        path: PathBuf,
+        file: crate::settings::File,
         accounts: Arc<Accounts>,
         sink: Arc<dyn UsageSink>,
         builtin: Option<(String, Arc<LlmSupervisor>)>,
     ) -> LlmAdmin {
-        LlmAdmin { holder, base, path, accounts, sink, builtin, lock: Mutex::new(()), restart_required: AtomicBool::new(false) }
+        LlmAdmin { holder, base, file, accounts, sink, builtin, lock: Mutex::new(()), restart_required: AtomicBool::new(false) }
     }
 
     /// Ciò che mostra `GET /admin/api/llm`: della chiave solo da dove viene e le sue ultime
     /// quattro lettere, mai il valore.
     pub fn view(&self) -> serde_json::Value {
-        let saved = LlmSettings::load(&self.path);
+        let saved = LlmSettings::load(&self.file);
         let source = if saved.is_some() { "admin" } else { "config" };
         let settings = saved.unwrap_or_else(|| LlmSettings::from_config(&self.base));
         let key = settings.effective_key(&self.base);
@@ -1417,7 +1417,7 @@ impl LlmAdmin {
     /// Salva le impostazioni e le applica: un errore di validazione non salva né cambia nulla.
     pub fn update(&self, input: LlmSettingsInput) -> Result<serde_json::Value, ConfigError> {
         let _one_at_a_time = self.lock.lock().unwrap_or_else(|p| p.into_inner());
-        let previous = LlmSettings::load(&self.path);
+        let previous = LlmSettings::load(&self.file);
         let provider = input.provider.trim();
         let api_key = if input.remove_api_key || provider != "openai-compatible" {
             None
@@ -1438,7 +1438,7 @@ impl LlmAdmin {
         let config = settings.applied_to(&self.base)?;
         let next = self.next_for(&config)?;
         settings
-            .save(&self.path)
+            .save(&self.file)
             .map_err(|_| invalid("llm_settings", "il file delle impostazioni non si scrive nella cartella dei dati"))?;
         self.switch(next);
         tracing::info!(provider = config.provider.as_str(), "impostazioni dell'assistente salvate dal pannello");
@@ -1449,7 +1449,7 @@ impl LlmAdmin {
     pub fn reset(&self) -> Result<serde_json::Value, ConfigError> {
         let _one_at_a_time = self.lock.lock().unwrap_or_else(|p| p.into_inner());
         let next = self.next_for(&self.base)?;
-        match std::fs::remove_file(&self.path) {
+        match std::fs::remove_file(&self.file.path) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(_) => return Err(invalid("llm_settings", "il file delle impostazioni non si cancella")),

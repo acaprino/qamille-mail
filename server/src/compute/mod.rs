@@ -14,6 +14,9 @@
 //! texts, file names, vectors or credentials (INV-2).
 
 mod chat;
+mod gate;
+mod uploads;
+pub use gate::Gate;
 pub mod engine;
 pub mod parser;
 #[cfg(target_os = "linux")]
@@ -22,7 +25,7 @@ pub mod llm_models;
 pub mod speech;
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use axum::Json;
@@ -36,7 +39,7 @@ use axum::routing::{get, post};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::Semaphore;
 use tokio::time::Instant;
 use tower_http::timeout::TimeoutLayer;
 
@@ -78,7 +81,7 @@ pub const QUEUE: usize = 16;
 pub const QUEUE_RETRY_S: u64 = 2;
 /// Pause suggested when one device key already has its requests in flight (remote mode).
 pub const DEVICE_RETRY_S: u64 = 1;
-/// Uploads read or held at once (each up to 25 MiB): about 100 MiB of request bodies at most.
+/// Simultaneous reads. The resident file budget is separate (twice this many files).
 pub const UPLOADS: usize = 4;
 /// An upload must arrive within this time once its slot is free (a slow client is refused
 /// instead of holding a slot).
@@ -373,66 +376,6 @@ pub trait ComputeBackend: Send + Sync + 'static {
     fn shutdown(&self) {}
 }
 
-/// At most `permits` running requests per gate, at most `queue` waiting.
-///
-/// The permit is owned: the handler moves it into its blocking work, so a request whose client
-/// went away keeps its slot until the work really ends. The waiting count is held by a guard,
-/// so a request dropped while it waits (a timeout, a closed connection) leaves the queue.
-pub struct Gate {
-    running: Arc<Semaphore>,
-    permits: usize,
-    waiting: AtomicUsize,
-    queue: usize,
-}
-
-struct Waiting<'a>(&'a AtomicUsize);
-
-impl Drop for Waiting<'_> {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
-impl Gate {
-    pub fn new(queue: usize) -> Self {
-        Self::with_permits(1, queue)
-    }
-
-    pub fn with_permits(permits: usize, queue: usize) -> Self {
-        let permits = permits.max(1);
-        Gate { running: Arc::new(Semaphore::new(permits)), permits, waiting: AtomicUsize::new(0), queue }
-    }
-
-    pub fn permits(&self) -> usize {
-        self.permits
-    }
-
-    /// Requests holding a permit now.
-    pub fn running(&self) -> usize {
-        self.permits.saturating_sub(self.running.available_permits())
-    }
-
-    /// Requests waiting for a permit now.
-    pub fn waiting(&self) -> usize {
-        self.waiting.load(Ordering::SeqCst)
-    }
-
-    pub async fn enter(&self) -> Result<OwnedSemaphorePermit, ComputeError> {
-        if let Ok(permit) = Arc::clone(&self.running).try_acquire_owned() {
-            return Ok(permit);
-        }
-        if self.waiting.fetch_add(1, Ordering::SeqCst) >= self.queue {
-            self.waiting.fetch_sub(1, Ordering::SeqCst);
-            return Err(ComputeError::RateLimited { retry_after_s: QUEUE_RETRY_S });
-        }
-        let _waiting = Waiting(&self.waiting);
-        Arc::clone(&self.running)
-            .acquire_owned()
-            .await
-            .map_err(|_| ComputeError::Internal("The compute server is stopping.".to_owned()))
-    }
-}
-
 /// Who may call the compute routes. `serve`: the key of an active device of an active user,
 /// verified like the account routes ([`crate::http::DeviceAuth`]). Models are installed only
 /// on the administrative listener (A1, D2). `Fixed` is a hidden fixed credential, only for
@@ -575,14 +518,24 @@ impl ComputeAuth {
                 match gate.accounts.authenticate_from(&gate.failures, origin.ip, Some(token)).await {
                     Ok(auth) => Ok(Some(Caller::Device { key_sha256: auth.key_sha256().to_owned(), user_id: auth.user_id })),
                     Err(crate::error::ServerError::Unauthorized) => Ok(None),
-                    Err(crate::error::ServerError::RateLimited { retry_after_s }
-                        | crate::error::ServerError::ServerBusy { retry_after_s }) => {
+                    Err(error @ crate::error::ServerError::ServerBusy { .. }) => Err(device_unavailable(error)),
+                    Err(crate::error::ServerError::RateLimited { retry_after_s }) => {
                         Err(ComputeError::RateLimited { retry_after_s })
                     }
                     Err(error) => Err(ComputeError::Internal(format!("Device authentication failed: {error}"))),
                 }
             }
         }
+    }
+}
+
+fn device_unavailable(error: crate::error::ServerError) -> ComputeError {
+    ComputeError::Entitlement {
+        status: StatusCode::SERVICE_UNAVAILABLE,
+        code: "server_busy",
+        message: RATE_LIMITED.to_owned(),
+        retry_after_s: Some(error.retry_after_s().unwrap_or(1)),
+        extra: None,
     }
 }
 
@@ -593,10 +546,14 @@ fn socket_of(request: &Request) -> Option<std::net::SocketAddr> {
 
 /// The permit of `gate` for this request, once its caller is checked again: a device revoked
 /// (or a user disabled) while the request waited in the queue is dropped with `401` (EX-15).
-async fn admitted(state: &ComputeState, caller: Option<&Caller>, gate: &Gate) -> Result<OwnedSemaphorePermit, ComputeError> {
-    let permit = gate.enter().await?;
+async fn admitted(state: &ComputeState, caller: Option<&Caller>, gate: &Gate) -> Result<gate::Permit, ComputeError> {
+    let user = match caller {
+        Some(Caller::Device { user_id, .. }) => user_id.as_str(),
+        _ => "",
+    };
+    let permit = gate.enter_for(user).await?;
     if let (ComputeAuth::Devices(devices), Some(Caller::Device { key_sha256, .. })) = (&state.auth, caller)
-        && !devices.accounts.device_active(key_sha256).await
+        && !devices.accounts.device_active(key_sha256).await.map_err(device_unavailable)?
     {
         return Err(ComputeError::Unauthorized);
     }
@@ -642,15 +599,27 @@ pub trait UsageSink: Send + Sync + 'static {
     fn record(&self, user_id: &str, usage: Usage);
 }
 
-/// The cost of the request in progress, filled by the handlers and recorded once at the end.
-#[derive(Clone, Default)]
-struct UsageTicket(Arc<std::sync::Mutex<Usage>>);
+/// The last holder can be a blocking task whose client disconnected.
+struct UsageTicket {
+    sink: Arc<dyn UsageSink>,
+    user: String,
+    cost: std::sync::Mutex<Usage>,
+}
 
 impl UsageTicket {
+    fn new(sink: &Arc<dyn UsageSink>, user: &str) -> Self {
+        Self { sink: sink.clone(), user: user.to_owned(), cost: std::sync::Mutex::new(Usage::new(1, 0.0, 0)) }
+    }
+
     fn add(&self, change: impl FnOnce(&mut Usage)) {
-        if let Ok(mut usage) = self.0.lock() {
-            change(&mut usage);
-        }
+        change(&mut self.cost.lock().unwrap_or_else(|e| e.into_inner()));
+    }
+}
+
+impl Drop for UsageTicket {
+    fn drop(&mut self) {
+        let cost = *self.cost.get_mut().unwrap_or_else(|e| e.into_inner());
+        self.sink.record(&self.user, cost);
     }
 }
 
@@ -676,8 +645,8 @@ pub struct ComputeState {
     model_gate: Arc<Gate>,
     parser_gate: Arc<Gate>,
     speech_gate: Arc<Gate>,
-    /// Uploads being read or held in memory (images, documents, audio), whatever route: a slow
-    /// client holds one of these, never a model's permit. Per user, the in-flight limit applies.
+    uploads: Arc<uploads::Budget>,
+    json_bodies: Arc<Semaphore>,
     upload_gate: Arc<Gate>,
     upload_deadline: Duration,
 }
@@ -702,6 +671,8 @@ impl ComputeState {
             model_gate: Arc::new(Gate::new(queue)),
             parser_gate: Arc::new(Gate::new(queue)),
             speech_gate: Arc::new(Gate::with_permits(speech::default_parallelism(), speech::SPEECH_QUEUE)),
+            uploads: Arc::default(),
+            json_bodies: Arc::new(Semaphore::new(QUEUE)),
             upload_gate: Arc::new(Gate::with_permits(UPLOADS, queue.max(UPLOADS))),
             upload_deadline: UPLOAD_DEADLINE,
         }
@@ -891,7 +862,7 @@ async fn recheck_caller(
     resource: crate::ext::Resource,
 ) -> Result<(), ComputeError> {
     if let (ComputeAuth::Devices(gate), Caller::Device { key_sha256, .. }) = (&state.auth, caller)
-        && !gate.accounts.device_active(key_sha256).await
+        && !gate.accounts.device_active(key_sha256).await.map_err(device_unavailable)?
     {
         return Err(ComputeError::Unauthorized);
     }
@@ -938,16 +909,24 @@ async fn require_auth(State(state): State<ComputeState>, mut request: Request, n
             None => return ComputeError::RateLimited { retry_after_s: DEVICE_RETRY_S }.into_response(),
         }
     }
-    let ticket = UsageTicket::default();
-    request.extensions_mut().insert(caller.clone());
-    request.extensions_mut().insert(ticket.clone());
-    let response = next.run(request).await;
-    if let (Some(sink), Caller::Device { user_id, .. }) = (&state.usage, &caller) {
-        let mut usage = ticket.0.lock().map(|usage| *usage).unwrap_or_default();
-        usage.requests = 1;
-        sink.record(user_id, usage);
-    }
-    response
+    let path = request.uri().path();
+    let _json = if path == "/v1/embeddings" || path.ends_with("/chunks") {
+        let Ok(permit) = state.json_bodies.try_acquire() else {
+            return ComputeError::RateLimited { retry_after_s: QUEUE_RETRY_S }.into_response();
+        };
+        Some(permit)
+    } else {
+        None
+    };
+    let _ticket = if let (Some(sink), Caller::Device { user_id, .. }) = (&state.usage, &caller) {
+        let ticket = Arc::new(UsageTicket::new(sink, user_id));
+        request.extensions_mut().insert(ticket.clone());
+        Some(ticket)
+    } else {
+        None
+    };
+    request.extensions_mut().insert(caller);
+    next.run(request).await
 }
 
 async fn fallback() -> ComputeError {
@@ -1151,7 +1130,7 @@ struct EmbeddingsRequest {
     dimensions: Option<usize>,
 }
 
-async fn embeddings(State(state): State<ComputeState>, caller: Option<axum::Extension<Caller>>, ticket: Option<axum::Extension<UsageTicket>>, headers: HeaderMap, body: Bytes) -> Result<Response, ComputeError> {
+async fn embeddings(State(state): State<ComputeState>, caller: Option<axum::Extension<Caller>>, ticket: Option<axum::Extension<Arc<UsageTicket>>>, headers: HeaderMap, body: Bytes) -> Result<Response, ComputeError> {
     let expected = expected_of(&headers);
     let request: EmbeddingsRequest = parse_json(&body)?;
     drop(body);
@@ -1178,12 +1157,13 @@ async fn embeddings(State(state): State<ComputeState>, caller: Option<axum::Exte
     // the panel changes it meanwhile.
     let (vectors, tokens, active) = blocking(move || {
         let _permit = permit;
-        backend.embed_as(&inputs, expected.as_deref())
+        let result = backend.embed_as(&inputs, expected.as_deref())?;
+        if let Some(axum::Extension(ticket)) = ticket {
+            ticket.add(|usage| usage.embedded_tokens += result.1);
+        }
+        Ok(result)
     })
     .await?;
-    if let Some(axum::Extension(ticket)) = ticket {
-        ticket.add(|usage| usage.embedded_tokens += tokens);
-    }
     let data: Vec<_> = vectors
         .into_iter()
         .enumerate()
@@ -1230,8 +1210,9 @@ async fn embed_image(State(state): State<ComputeState>, caller: Option<axum::Ext
     }
     // The body is read (capped, within its deadline) before the model's permit, so a slow
     // upload holds only one of the few upload slots, never the model.
-    let upload = state.upload_gate.enter().await?;
+    let mut upload = state.uploads.begin(&state.upload_gate, caller.as_ref().map(|c| &c.0)).await?;
     let body = within_upload_deadline(state.upload_deadline, read_limited(body, MAX_FILE_BYTES)).await??;
+    upload.finish_read();
     if body.is_empty() {
         return Err(ComputeError::InvalidRequest("The image is empty.".to_owned()));
     }
@@ -1259,7 +1240,7 @@ async fn extract(State(state): State<ComputeState>, caller: Option<axum::Extensi
         return Err(ComputeError::PayloadTooLarge);
     }
     // The body first (an upload slot, its deadline), then the parser's permit.
-    let upload = state.upload_gate.enter().await?;
+    let mut upload = state.uploads.begin(&state.upload_gate, caller.as_ref().map(|c| &c.0)).await?;
     let read = async {
         let mut name: Option<String> = None;
         let mut file: Option<(Option<String>, Bytes)> = None;
@@ -1281,6 +1262,7 @@ async fn extract(State(state): State<ComputeState>, caller: Option<axum::Extensi
         Ok::<_, ComputeError>((name, file))
     };
     let (name, file) = within_upload_deadline(state.upload_deadline, read).await??;
+    upload.finish_read();
     let (file_name, bytes) = file.ok_or_else(invalid)?;
     let name = name.or(file_name).ok_or_else(invalid)?;
     if bytes.len() > MAX_FILE_BYTES {
@@ -1420,7 +1402,11 @@ async fn admin_models(_admin: crate::http::AdminAuth, axum::Extension(state): ax
             value
         })
         .collect();
-    Ok(Json(serde_json::json!({"models": models, "host": host})).into_response())
+    #[cfg(target_os = "linux")]
+    let sandbox = parser_sandbox::status();
+    #[cfg(not(target_os = "linux"))]
+    let sandbox = "unsupported";
+    Ok(Json(serde_json::json!({"models": models, "host": host, "parser_sandbox": sandbox})).into_response())
 }
 
 async fn admin_remove(_admin: crate::http::AdminAuth, axum::Extension(state): axum::Extension<ComputeState>, Path(id): Path<String>) -> Result<Response, crate::error::ServerError> {
@@ -1437,13 +1423,13 @@ async fn admin_install(_admin: crate::http::AdminAuth, axum::Extension(state): a
 /// `POST /v1/audio/transcriptions`: multipart `file` (WAV), `model` (`whisper-<size>`),
 /// `language` (a code or `auto`, optional), `response_format` (`json` by default as in the
 /// OpenAI API, `verbose_json` with segments in seconds, or `text`).
-async fn transcriptions(State(state): State<ComputeState>, caller: Option<axum::Extension<Caller>>, ticket: Option<axum::Extension<UsageTicket>>, headers: HeaderMap, mut multipart: Multipart) -> Result<Response, ComputeError> {
+async fn transcriptions(State(state): State<ComputeState>, caller: Option<axum::Extension<Caller>>, ticket: Option<axum::Extension<Arc<UsageTicket>>>, headers: HeaderMap, mut multipart: Multipart) -> Result<Response, ComputeError> {
     let invalid = || ComputeError::InvalidRequest("Send a multipart body with `file` and `model`.".to_owned());
     if declared_length(&headers).is_some_and(|length| length > MAX_UPLOAD_BODY as u64) {
         return Err(ComputeError::PayloadTooLarge);
     }
     // The body first (an upload slot, its deadline), then the recognizer's permit.
-    let upload = state.upload_gate.enter().await?;
+    let mut upload = state.uploads.begin(&state.upload_gate, caller.as_ref().map(|c| &c.0)).await?;
     let too_large = |error: axum::extract::multipart::MultipartError| {
         if error.status() == StatusCode::PAYLOAD_TOO_LARGE { ComputeError::PayloadTooLarge } else { invalid() }
     };
@@ -1462,6 +1448,7 @@ async fn transcriptions(State(state): State<ComputeState>, caller: Option<axum::
         Ok::<_, ComputeError>((file, model, language, format))
     };
     let (file, model, language, format) = within_upload_deadline(state.upload_deadline, read).await??;
+    upload.finish_read();
     let audio = file.filter(|bytes| !bytes.is_empty()).ok_or_else(invalid)?;
     if audio.len() > MAX_FILE_BYTES {
         return Err(ComputeError::PayloadTooLarge);
@@ -1491,12 +1478,13 @@ async fn transcriptions(State(state): State<ComputeState>, caller: Option<axum::
     let segments = blocking(move || {
         let _permit = permit;
         let _upload = upload;
-        backend.transcribe(&input, &cancel)
+        let result = backend.transcribe(&input, &cancel)?;
+        if let Some(axum::Extension(ticket)) = ticket {
+            ticket.add(|usage| usage.audio_seconds += duration);
+        }
+        Ok(result)
     })
     .await?;
-    if let Some(axum::Extension(ticket)) = ticket {
-        ticket.add(|usage| usage.audio_seconds += duration);
-    }
     let text = segments.iter().map(|segment| segment.text.as_str()).collect::<Vec<_>>().join(" ");
     Ok(match format.as_str() {
         "text" => ([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], text).into_response(),

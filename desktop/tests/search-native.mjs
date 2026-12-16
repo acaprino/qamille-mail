@@ -36,12 +36,12 @@ try {
   const input = page.locator('.global-search input');
   await input.fill(`from:${address}`);
   await input.press('Enter');
-  await page.locator('.search-progress').waitFor({ state: 'hidden' });
+  await page.locator('.mail-list[aria-busy="false"]').waitFor();
   await page.waitForFunction(() => document.querySelectorAll('[data-mail-open]').length > 0);
   const count = await page.locator('[data-mail-open]').count();
   await input.fill('around:2026-02-31');
   await input.press('Enter');
-  await page.locator('.search-error').waitFor();
+  await page.locator('[data-search-error]').waitFor();
   assert.equal(await page.locator('[data-mail-open]').count(), count);
   console.log('PASS native UI: shared backend rejects invalid date and preserves prior results');
 } finally {

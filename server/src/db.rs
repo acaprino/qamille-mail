@@ -1,7 +1,8 @@
 //! `server.db`: apertura, migrazioni con nome e accesso dalla parte asincrona.
 //!
-//! Una sola connessione dietro un mutex; ogni uso passa da [`Db::blocking`], che
-//! la presta a una chiusura eseguita su `spawn_blocking`.
+//! Letture e scritture hanno connessioni e code separate in WAL.
+
+mod usage;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -30,6 +31,8 @@ pub const CORE_MIGRATIONS: &[Migration] = &[
     Migration { name: "core-003-llm-usage", sql: SCHEMA_V6_LLM },
     Migration { name: "core-004-sync", sql: SCHEMA_V7_SYNC },
     Migration { name: "core-005-sync-key-check", sql: SCHEMA_SYNC_KEY_CHECK },
+    Migration { name: "core-006-device-expiry", sql:
+        "CREATE INDEX devices_expiry ON devices(coalesce(last_seen_at, created_at)) WHERE revoked_at IS NULL;" },
 ];
 
 /// I nomi delle versioni 1..5 dei file di prima delle migrazioni con nome, in ordine.
@@ -42,7 +45,7 @@ const LEGACY_ORDER: [&str; 5] = [
 ];
 
 /// Nomi enterprise che un file può contenere: il core li tollera, così lo stesso file si apre a turno con il core e con l'enterprise.
-const TOLERATED: [&str; 8] = [
+const TOLERATED: [&str; 9] = [
     "ent-001-email-codes",
     "ent-002-code-probe",
     "ent-003-identities-billing",
@@ -51,6 +54,7 @@ const TOLERATED: [&str; 8] = [
     "ent-006-terms",
     "ent-007-alert-kinds",
     "ent-008-identity-providers",
+    "ent-009-maintenance",
 ];
 
 /// Schema v1 (wave 1). Pubblico per le prove di migrazione.
@@ -169,6 +173,8 @@ pub enum DbError {
 #[derive(Clone)]
 pub struct Db {
     conn: Arc<Mutex<Connection>>,
+    usage: Arc<usage::Buffer>,
+    reader: Option<Arc<tokio::sync::Mutex<Connection>>>,
     admission: Arc<tokio::sync::Mutex<()>>,
 }
 
@@ -255,10 +261,30 @@ impl Db {
         tx.pragma_update(None, "user_version", SCHEMA_FORMAT)
             .map_err(fail)?;
         tx.commit().map_err(fail)?;
+        let reader = if path == Path::new(":memory:") || path.as_os_str().is_empty() {
+            None
+        } else {
+            let read = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(fail)?;
+            read.busy_timeout(Duration::from_secs(5)).map_err(fail)?;
+            Some(Arc::new(tokio::sync::Mutex::new(read)))
+        };
         Ok(Db {
+            reader,
+            usage: Arc::default(),
             conn: Arc::new(Mutex::new(conn)),
             admission: Arc::new(tokio::sync::Mutex::new(())),
         })
+    }
+
+    /// Lettura indipendente dallo scrittore. Un database in memoria ha una sola connessione.
+    pub async fn read<F, T>(&self, f: F) -> Result<T, ServerError>
+    where
+        F: FnOnce(&mut Connection) -> Result<T, ServerError> + Send + 'static,
+        T: Send + 'static,
+    {
+        let Some(reader) = &self.reader else { return self.blocking(f).await };
+        let mut read = reader.clone().lock_owned().await;
+        tokio::task::spawn_blocking(move || f(&mut read)).await.map_err(ServerError::internal)?
     }
 
     /// Esegue `f` con la connessione su un thread bloccante.

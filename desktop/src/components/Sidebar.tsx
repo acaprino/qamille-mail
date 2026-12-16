@@ -1,6 +1,4 @@
-// Sigrid's sidebar puts the chooser of the mail account in the header and the person's row (Sigrid's SidebarAccount,
-// the button of their menu; the avatar alone on the rail) at the foot, with the button that shrinks and widens the
-// sidebar under it (`toggle="foot"`, Sigrid's own place for it beside an account).
+// Sigrid keeps the toggle at the same spot in the header on the rail and beside the account chooser.
 // Its navigation groups hold Qamille's folders, labels and workspace shortcuts.
 import type { CSSProperties } from 'react';
 import { useAppShell } from '../ui/AppShell';
@@ -120,7 +118,7 @@ export default function Sidebar({
       open={open}
       onOpenChange={onOpenChange}
       onCollapsedChange={onCollapsedChange}
-      toggle="foot"
+      toggle="head-start"
       animated
       header={header}
       footer={

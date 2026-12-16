@@ -87,7 +87,8 @@ async fn a_new_key_applies_without_a_restart() {
     let again = admin(&ts, "PUT", Some(openai_settings(&fake.url, None))).await;
     assert_eq!(again.body["api_key"]["from"], "admin", "{}", again.text);
     let stored = std::fs::read_to_string(ts.dir.path().join("llm-settings.json")).unwrap();
-    assert!(stored.contains(PANEL_KEY));
+    assert!(!stored.contains(PANEL_KEY));
+    assert!(stored.starts_with("qamille-settings-v1:"));
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -212,4 +213,24 @@ async fn switching_endpoint_never_sends_the_previous_provider_key() {
         assert_eq!(response.status, 200, "{}", response.text);
         assert_eq!(last_authorization(&other), "");
     }
+}
+
+#[test]
+fn legacy_keys_are_sealed_and_the_wrong_key_does_not_replace_them() {
+    let dir = support::TempDir::new();
+    let mut config = support::test_config();
+    config.data_dir = dir.path().to_owned();
+    let file = config.data_dir.join("llm-settings.json");
+    std::fs::write(&file, json!({"provider":"none", "api_key":PANEL_KEY}).to_string()).unwrap();
+    drop(qamille_server::Server::open(config.clone()).unwrap());
+    let sealed = std::fs::read_to_string(&file).unwrap();
+    assert!(sealed.starts_with("qamille-settings-v1:"));
+    assert!(!sealed.contains(PANEL_KEY));
+    config.admin_key = None;
+    assert!(qamille_server::Server::open(config.clone()).is_err());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), sealed);
+    config.settings_key = qamille_server::AdminKey::new(ADMIN_KEY).ok();
+    drop(qamille_server::Server::open(config.clone()).unwrap());
+    std::fs::write(config.data_dir.join("embedding-settings.json"), sealed).unwrap();
+    assert!(qamille_server::Server::open(config).is_err());
 }

@@ -448,3 +448,13 @@ fn the_readme_lists_the_sync_routes_and_errors() {
         assert!(text.contains(needle), "{needle}");
     }
 }
+
+#[test]
+fn containers_check_the_http_listener_and_bound_memory() {
+    for file in ["server/compose.yaml", "server/compose.local.yaml"] {
+        let compose = read(file);
+        assert!(compose.lines().any(|l| l.trim().starts_with("mem_limit: ")));
+        assert!(compose.contains("healthcheck:") && compose.contains("GET /health HTTP/1.1"));
+    }
+    assert!(read("server/Dockerfile").contains("HEALTHCHECK "));
+}

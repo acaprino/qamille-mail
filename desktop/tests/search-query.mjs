@@ -1,7 +1,42 @@
 // The people of a search (src/lib/search.ts): what the form of the filters reads from a query and writes back into it.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { filterValues, withPeople, withSearchDates } from '../src/lib/search.ts';
+import {
+  filterValues, mailSearchQuery, mailSearchSort, markedParts, removeSearchChip, searchChips,
+  withPeople, withSearchDates,
+} from '../src/lib/search.ts';
+
+test('a name stays one phrase in mail search, including beside real filters', () => {
+  const phrase = "banca d'italia";
+  assert.equal(mailSearchQuery(phrase), `"${phrase}"`);
+  assert.equal(mailSearchQuery(`  from:maria  ${phrase}   has:attachment`), `from:maria "${phrase}" has:attachment`);
+  assert.equal(mailSearchQuery(`${phrase} (from:a OR from:b)`), `"${phrase}" (from:a OR from:b)`);
+  for (const raw of ['maria', 'a AND b', 'a OR b', 'a -b', '"a b" c', 'subject:"a b" in:inbox', '(a OR b) -c', '"open quote']) {
+    assert.equal(mailSearchQuery(raw), raw);
+  }
+  assert.deepEqual(searchChips(phrase, 'it'), []);
+  const query = `${phrase} has:attachment`;
+  const chips = searchChips(query, 'it');
+  assert.equal(chips.length, 1);
+  assert.equal(chips[0].operator, 'has');
+  assert.equal(removeSearchChip(query, chips[0].index), phrase);
+});
+
+test('highlight one whole phrase, preserving the original apostrophe and punctuation', () => {
+  const hits = (text, term) => markedParts(text, [term]).filter((p) => p.match).map((p) => p.text);
+  assert.deepEqual(hits("Re: Banca d’Italia / BANCA D'ITALIA", "banca d'italia"), ['Banca d’Italia', "BANCA D'ITALIA"]);
+  assert.deepEqual(hits("Banca d'Italia", 'banca d’Italia'), ["Banca d'Italia"]);
+  assert.deepEqual(hits("Banca centrale d'Italia", "banca d'italia"), []);
+  assert.deepEqual(hits('A+B (1)', 'a+b (1)'), ['A+B (1)']);
+});
+
+test('show newest mail first unless the user chooses relevance or searches around a date', () => {
+  assert.equal(mailSearchSort('a b', ''), 'date');
+  assert.equal(mailSearchSort('a b', 'relevance'), 'relevance');
+  assert.equal(mailSearchSort('around:2026-10-15', ''), 'closest');
+  assert.equal(mailSearchSort('around:2026-10-15', 'date'), 'date');
+  assert.equal(mailSearchSort('a b', 'closest'), 'date');
+});
 
 test('the form reads every person of an operator, its OR group included', () => {
   assert.deepEqual(filterValues('(from:a OR from:"b c") has:attachment', 'from'), ['a', 'b c']);

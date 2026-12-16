@@ -5,7 +5,7 @@ import Checkbox from '../ui/Checkbox';
 import Count from '../ui/Count';
 import Empty from '../ui/Empty';
 import Icon from '../ui/Icon';
-import { Cluster, Column, Dot, Heading, Loading, Skeleton, ToggleGroup, ToggleGroupItem } from '../ui/Layout';
+import { Cluster, Column, Dot, Heading, Loading, Skeleton, Text, ToggleGroup, ToggleGroupItem } from '../ui/Layout';
 import { SelectionToolbar, ToolbarButton } from '../ui/Toolbar';
 import Tabs from '../ui/Tabs';
 import { AttachmentMarks, ItemGroup, ItemList, ItemRow, type ItemFact } from '../ui/ItemList';
@@ -43,6 +43,7 @@ export type MailListProps = {
   onVisibleOrderChange?: (value: number[]) => void;
   setThreads: (value: boolean) => void;
   search: string;
+  resultKey: string;
   loading: boolean;
   open: (id: number) => void;
   prefetch: (id: number) => void;
@@ -55,6 +56,7 @@ export type MailListProps = {
   threads: boolean;
   busyIds: Set<number>;
   searchError?: string;
+  searchTools?: ReactNode;
   accounts?: Account[];
   emptyAction?: ReactNode;
   /** The name known for each address, for the "to ..." beside a reply's sender. */
@@ -159,7 +161,7 @@ function MailRow({
 }: RowProps) {
   useStore(threadState);
   // In «Da fare» a row with a date shows its date, the day it is due, not the day the message came.
-  const due = view === 'Tasks' && email.due != null ? email.due : null;
+  const due = !search && view === 'Tasks' && email.due != null ? email.due : null;
   const when = due !== null ? presetWhen(due) : whenText(email);
   const isSelected = selected === email.id;
   const threadOpen = threads && isThreadOpen(email);
@@ -214,7 +216,15 @@ function MailRow({
 
   const subject = email.subject || t('(Senza oggetto)', '(No subject)');
   const sender = email.from_name || email.from_addr;
-  const snippet = marked(fixedBackendText(email.snippet), terms);
+  const account = search && accounts.length > 1 ? accounts.find((item) => item.id === email.account_id)?.email : '';
+  const context = search ? [email.folder && folderLabel(email.folder), account].filter(Boolean).join(' · ') : '';
+  const senderLine = (
+    <span data-mail-sender="" title={[email.from_addr || sender, context].filter(Boolean).join(' · ')}>
+      {marked(sender, terms)}{context && ` · ${context}`}
+    </span>
+  );
+  const snippet = fixedBackendText(email.snippet);
+  const excerpt = terms.length > 0 && snippet !== subject && markedParts(snippet, terms).some((part) => part.match);
   const matchedCount = threads && email.message_ids.length > 1 && !email.replies?.length ? email.message_ids.length : 0;
   const replies = email.replies?.length ?? 0;
   const threadTotal = 1 + replies + (email.replies_more ?? 0);
@@ -222,13 +232,8 @@ function MailRow({
   const threadHint = `${threadTotal} ${t('messaggi nella conversazione', 'messages in this thread')}${unreadReplies ? t(', con messaggi non letti', ', with unread messages') : ''}`;
   const ids = dragIds(email);
   const facts: ItemFact[] = [];
-  if (showPriority && email.category === 'Priority') facts.push({ text: sectionLabel('Priority'), tone: 'strong' });
-  if (search) {
-    const address = accounts.find((account) => account.id === email.account_id)?.email;
-    if (address) facts.push({ text: address });
-    if (email.folder) facts.push({ text: folderLabel(email.folder) });
-    if (email.match_reason) facts.push({ text: backendText(email.match_reason) });
-  } else {
+  if (!search) {
+    if (showPriority && email.category === 'Priority') facts.push({ text: sectionLabel('Priority'), tone: 'strong' });
     for (const label of email.labels.slice(0, 2)) facts.push({ text: label });
   }
 
@@ -245,7 +250,7 @@ function MailRow({
         } else open(email.id);
       }}
       leading={!selecting && <Avatar name={sender} size="xs" decorative />}
-      wrapTitle
+      wrapTitle={!search}
       title={
         <>
           <span ref={describeOpeningButton} hidden className="visually-hidden" id={descriptionId}>{rowDescription(email)}</span>
@@ -253,10 +258,12 @@ function MailRow({
           <span className="mail-subject-text" title={subject}>{marked(subject, terms)}</span>
         </>
       }
-      description={<span data-mail-sender="" title={email.from_addr || sender}>{marked(sender, terms)}</span>}
+      description={search && !excerpt ? undefined : senderLine}
       ledger={{
         start: <time title={due === null ? rowDescription(email) : t(`Da fare entro ${fullDate(due)}`, `To do by ${fullDate(due)}`)}>{when}</time>,
-        text: email.section !== 'Seen' && email.snippet ? snippet : undefined,
+        text: search
+          ? excerpt ? <span title={email.match_reason && backendText(email.match_reason)}>{marked(snippet, terms)}</span> : senderLine
+          : email.section !== 'Seen' && snippet ? snippet : undefined,
         end: email.attachment_count > 0 ? <AttachmentMarks kinds={[]} count={email.attachment_count} /> : undefined,
       }}
       facts={facts}
@@ -348,6 +355,7 @@ export default function MailList({
   onVisibleOrderChange,
   setThreads,
   search,
+  resultKey,
   loading,
   open,
   prefetch,
@@ -360,6 +368,7 @@ export default function MailList({
   threads,
   busyIds,
   searchError = '',
+  searchTools,
   accounts = noAccounts,
   emptyAction,
   people = noPeople,
@@ -542,12 +551,6 @@ export default function MailList({
     : page.total === 1
       ? t('messaggio', 'message')
       : t('messaggi', 'messages');
-  const available =
-    search && page.search?.coverage !== 'complete'
-      ? page.total === 1
-        ? t(' disponibile', ' available')
-        : t(' disponibili', ' available')
-      : '';
 
   // «All caught up» is the news of the views that ask for work (the inbox, the to-do list); elsewhere an empty view
   // simply holds no messages.
@@ -587,15 +590,19 @@ export default function MailList({
                   <b>{headline.unread}</b> {t('da leggere', 'to read')}
                 </>
               )
-            ) : (
-              `${search ? `${page.items.length} / ` : ''}${page.total} ${word}${available}`
-            )}
+            ) : search ? (
+              <>
+                {page.items.length < page.total && `${page.items.length} / `}{page.total}
+                <Text srOnly> {word}</Text>
+              </>
+            ) : `${page.total} ${word}`}
           </span>
         </div>{' '}
-        <Cluster gap="xs" justify="end">
+        <Cluster gap="xs" justify="end" wrap={false}>
           <Button
             ref={selectButton}
-            variant="text"
+            variant="icon"
+            tip={t('Seleziona messaggi', 'Select messages')}
             aria-label={t('Seleziona messaggi', 'Select messages')}
             aria-pressed={selecting}
             disabled={outputBusy || (!selecting && !items.length)}
@@ -605,7 +612,6 @@ export default function MailList({
             }}
           >
             <Icon name="check" size={16} />
-            {t('Seleziona', 'Select')}
           </Button>
           <ToggleGroup
             value={threads ? 'threads' : 'emails'}
@@ -631,14 +637,16 @@ export default function MailList({
           )}
         </p>
       )}
-      {view === 'Inbox' && !search && (
+      {(view === 'Inbox' || search) && (
         <div className="mail-tabs">
-          <Tabs
-            value={mode}
-            onChange={setMode}
-            aria-label={t('Vista di Posta in arrivo', 'Inbox view')}
-            items={['Smart', 'All', 'Unread'].map((tab) => ({ value: tab, label: tabLabel(tab) }))}
-          />
+          {search ? searchTools : (
+            <Tabs
+              value={mode}
+              onChange={setMode}
+              aria-label={t('Vista di Posta in arrivo', 'Inbox view')}
+              items={['Smart', 'All', 'Unread'].map((tab) => ({ value: tab, label: tabLabel(tab) }))}
+            />
+          )}
         </div>
       )}
       {selecting && (
@@ -689,8 +697,9 @@ export default function MailList({
           </Checkbox>
         </Column>
       )}
-      {/* Positioned, so that a row on its way out stays in place inside the scrolled list. */}
+      {/* Only a different result set starts at the top. Refresh, pagination and invalid queries keep the scroll. */}
       <div
+        key={resultKey}
         className="mail-scroll"
         onFocus={(event) => {
           const item = openingRow(event.target);
@@ -724,7 +733,7 @@ export default function MailList({
                     : t('Nessuna email corrisponde ai filtri', 'No email matches these filters')
                   : caughtUp ? t('Sei in pari', 'You’re all caught up') : t('Nessun messaggio', 'No messages')
               }
-              description={search ? t('Premi “Non la trovo” per provare una modifica.', 'Choose “I can’t find it” to try one change.') : undefined}
+              description={search ? t('Apri i filtri per modificare la ricerca.', 'Open the filters to adjust your search.') : undefined}
               action={emptyAction}
             />
         )}

@@ -396,3 +396,73 @@ async fn a_device_key_over_a_connection_that_is_not_secure_is_refused() {
     let listed = request_raw(&ts.public, "POST", "/v1/embeddings", Some(embedding("a")), remote([10, 0, 0, 9]), &[("authorization", &key)]).await;
     assert_eq!(listed.status, 200);
 }
+
+#[tokio::test]
+async fn device_database_failure_is_retryable_and_never_looks_like_revocation() {
+    let ts = server(Arc::default(), 2);
+    let login = user_with_device(&ts, "mario", "una password lunga").await;
+    let auth = ts.accounts().authenticate(&login.device_key).await.unwrap();
+    ts.accounts().db().blocking(|conn| {
+        conn.execute_batch("ALTER TABLE device_keys RENAME TO inaccessible")?;
+        Ok(())
+    }).await.unwrap();
+    assert!(matches!(ts.accounts().device_active(auth.key_sha256()).await,
+        Err(qamille_server::ServerError::ServerBusy { .. })));
+    let response = request_raw(&ts.public, "POST", "/v1/embeddings", Some(embedding("a")), loopback(),
+        &[("authorization", &bearer(&login.device_key))]).await;
+    assert_eq!(response.status, 503);
+    assert_eq!(response.code(), Some("server_busy"));
+    assert_eq!(response.headers["retry-after"], "1");
+    assert!(!response.text.contains("device_keys"));
+}
+
+#[tokio::test]
+async fn a_failed_usage_commit_can_be_flushed_once_without_losing_or_doubling_charges() {
+    let ts = server(Arc::default(), 2);
+    let login = user_with_device(&ts, "mario", "una password lunga").await;
+    let db = ts.accounts().db();
+    db.blocking(|conn| {
+        conn.execute_batch("CREATE TRIGGER reject_batch BEFORE INSERT ON compute_usage
+                            BEGIN SELECT RAISE(ABORT, 'retry'); END;")?;
+        Ok(())
+    }).await.unwrap();
+    for _ in 0..2 {
+        let response = request_raw(&ts.public, "POST", "/v1/embeddings", Some(embedding("a")), loopback(),
+            &[("authorization", &bearer(&login.device_key))]).await;
+        assert_eq!(response.status, 200);
+    }
+    assert!(db.flush_usage().await.is_err());
+    db.blocking(|conn| {
+        conn.execute_batch("DROP TRIGGER reject_batch")?;
+        Ok(())
+    }).await.unwrap();
+    db.flush_usage().await.unwrap();
+    db.flush_usage().await.unwrap();
+    assert_eq!(ts.accounts().usage(&login.user_id).await.unwrap().requests, 2);
+    assert_eq!(db.lost_usage(), 0);
+}
+
+#[tokio::test]
+async fn the_reader_is_read_only_and_progresses_while_the_writer_is_held() {
+    let ts = server(Arc::default(), 2);
+    let db = ts.accounts().db();
+    let reader = db.clone();
+    let (release, wait) = tokio::sync::oneshot::channel();
+    let (locked, ready) = tokio::sync::oneshot::channel();
+    let writer = db.blocking(move |_| {
+        locked.send(()).unwrap();
+        let _ = wait.blocking_recv();
+        Ok(())
+    });
+    let read = async move {
+        ready.await.unwrap();
+        let result = tokio::time::timeout(Duration::from_secs(3), reader.read(|conn| {
+            assert!(conn.execute_batch("CREATE TABLE forbidden (id INTEGER)").is_err());
+            Ok(conn.query_row("SELECT COUNT(*) FROM users", [], |row| row.get::<_, i64>(0))?)
+        })).await;
+        release.send(()).unwrap();
+        assert_eq!(result.unwrap().unwrap(), 0);
+    };
+    let (writer, ()) = tokio::join!(writer, read);
+    writer.unwrap();
+}

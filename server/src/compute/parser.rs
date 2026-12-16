@@ -202,6 +202,15 @@ impl ParserPool {
         let mut command = Command::new(&self.command.program);
         command.args(&self.command.args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         command.env_clear();
+        #[cfg(target_os = "linux")]
+        let report = self.command.args.first().is_some_and(|arg| arg == "--parser-worker");
+        #[cfg(target_os = "linux")]
+        if report {
+            command.env(super::parser_sandbox::REPORT, "1");
+            if super::parser_sandbox::allow_unsandboxed() {
+                command.env(super::parser_sandbox::OVERRIDE, "1");
+            }
+        }
         #[cfg(windows)]
         if let Some(root) = std::env::var_os("SystemRoot") {
             command.env("SystemRoot", root);
@@ -210,15 +219,21 @@ impl ParserPool {
         let input = child.child.stdin.take().ok_or_else(|| std::io::Error::other("Embedding input unavailable"))?;
         let mut output = child.child.stdout.take().ok_or_else(|| std::io::Error::other("Embedding output unavailable"))?;
         let (sender, replies) = mpsc::sync_channel(1);
-        std::thread::Builder::new().name("parser-replies".to_owned()).spawn(move || loop {
-            let reply = frames::read_frame(&mut output).and_then(|bytes| {
-                let response: Response = serde_json::from_slice(&bytes).map_err(std::io::Error::other)?;
-                let payload = frames::read_payload(&mut output, response.bytes)?;
-                Ok((response, payload))
-            });
-            let failed = reply.is_err();
-            if sender.send(reply).is_err() || failed {
-                break;
+        std::thread::Builder::new().name("parser-replies".to_owned()).spawn(move || {
+            #[cfg(target_os = "linux")]
+            if report && !super::parser_sandbox::read_report(&mut output) {
+                return;
+            }
+            loop {
+                let reply = frames::read_frame(&mut output).and_then(|bytes| {
+                    let response: Response = serde_json::from_slice(&bytes).map_err(std::io::Error::other)?;
+                    let payload = frames::read_payload(&mut output, response.bytes)?;
+                    Ok((response, payload))
+                });
+                let failed = reply.is_err();
+                if sender.send(reply).is_err() || failed {
+                    break;
+                }
             }
         })?;
         let child = Arc::new(Mutex::new(child));

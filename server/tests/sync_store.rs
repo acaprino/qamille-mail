@@ -92,7 +92,7 @@ async fn the_migration_is_named_and_creates_the_sync_tables() {
             stmt.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
         })
         .await;
-    assert_eq!(names, ["core-001-users", "core-002-usage", "core-003-llm-usage", "core-004-sync", "core-005-sync-key-check"]);
+    assert_eq!(names, ["core-001-users", "core-002-usage", "core-003-llm-usage", "core-004-sync", "core-005-sync-key-check", "core-006-device-expiry"]);
     let tables: i64 = fx
         .run(|c| c.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('sync_state', 'sync_items')", [], |r| r.get(0)).unwrap())
         .await;
@@ -117,7 +117,7 @@ fn an_old_file_gets_the_sync_tables_and_keeps_its_users() {
     drop(db);
     let users: i64 = conn.query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0)).unwrap();
     let last: String = conn.query_row("SELECT name FROM schema_migrations ORDER BY name DESC LIMIT 1", [], |r| r.get(0)).unwrap();
-    assert_eq!((users, last.as_str()), (1, "core-005-sync-key-check"));
+    assert_eq!((users, last.as_str()), (1, "core-006-device-expiry"));
     conn.execute("INSERT INTO sync_state (user_id) VALUES ('u1')", []).unwrap();
 }
 

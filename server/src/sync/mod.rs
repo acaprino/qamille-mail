@@ -209,13 +209,13 @@ impl SyncService {
 
     pub async fn list(&self, who: &AuthContext, since: u64) -> Result<Listing, ServerError> {
         let (key, user, device, dk) = (Arc::clone(&self.key), who.user_id.clone(), who.device_id.clone(), who.key_sha256().to_owned());
-        self.accounts
-            .db()
-            .blocking(move |conn| {
-                store::list(conn, &key, &Who { user_id: &user, device_id: &device, key_sha256: &dk }, since)
-                    .map_err(ServerError::from)
-            })
-            .await
+        let (decrypt, owner) = (key.clone(), user.clone());
+        let snapshot = self.accounts.db().read(move |conn| {
+            store::snapshot(conn, &key, &Who { user_id: &user, device_id: &device, key_sha256: &dk }, since)
+                .map_err(ServerError::from)
+        }).await?;
+        tokio::task::spawn_blocking(move || snapshot.open(&decrypt, &owner))
+            .await.map_err(ServerError::internal)?.map_err(ServerError::from)
     }
 
     pub async fn put(

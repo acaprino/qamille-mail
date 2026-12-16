@@ -1185,7 +1185,7 @@ async fn inactive_devices_release_slots_without_reusing_the_old_key() {
     let other = user_with_device(&ts, "anna", PASSWORD).await;
     let queued = ts.accounts().authenticate(&other.device_key).await.unwrap();
     ts.clock.advance(chrono::TimeDelta::days(1));
-    assert!(!ts.accounts().device_active(queued.key_sha256()).await);
+    assert!(!ts.accounts().device_active(queued.key_sha256()).await.unwrap());
     let second = ts.accounts().login(origin(), "mario", PASSWORD, "Secondo").await.unwrap();
     let devices = ts.accounts().list_devices(&first.user_id).await.unwrap();
     assert_eq!(devices.len(), 1);

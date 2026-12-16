@@ -90,6 +90,23 @@ fn parse_timestamp(value: &str) -> Option<DateTime<Utc>> {
         .map(|t| t.with_timezone(&Utc))
 }
 
+fn device_db_error(error: ServerError) -> ServerError {
+    tracing::error!(code = error.code(), "database non disponibile durante la verifica del dispositivo");
+    ServerError::ServerBusy { retry_after_s: 1 }
+}
+
+type DeviceRow = (String, String, Option<String>, String);
+
+fn device_row(conn: &rusqlite::Connection, hash: &str) -> rusqlite::Result<Option<DeviceRow>> {
+    conn.prepare_cached(
+        "SELECT d.id, d.user_id, d.last_seen_at, d.created_at
+         FROM device_keys k JOIN devices d ON d.id = k.device_id
+         JOIN users u ON u.id = d.user_id
+         WHERE k.key_sha256 = ?1 AND k.revoked_at IS NULL
+           AND d.revoked_at IS NULL AND u.disabled_at IS NULL",
+    )?.query_row([hash], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional()
+}
+
 fn inactive(last_seen: Option<&str>, created: &str, now: DateTime<Utc>, days: u32) -> bool {
     days > 0 && last_seen.and_then(parse_timestamp).or_else(|| parse_timestamp(created))
         .is_none_or(|since| (now - since).num_days() >= i64::from(days))
@@ -1019,9 +1036,12 @@ impl Accounts {
             {
                 let mut stmt = conn.prepare(match user {
                     Some(_) => "SELECT user_id, id, last_seen_at, created_at FROM devices WHERE revoked_at IS NULL AND user_id = ?1",
-                    None => "SELECT user_id, id, last_seen_at, created_at FROM devices WHERE revoked_at IS NULL",
+                    None => "SELECT user_id, id, last_seen_at, created_at FROM devices
+                             WHERE revoked_at IS NULL AND coalesce(last_seen_at, created_at) <= ?1",
                 })?;
-                let mut rows = stmt.query(rusqlite::params_from_iter(user.iter()))?;
+                let cutoff = now.checked_sub_signed(chrono::TimeDelta::days(i64::from(days)))
+                    .unwrap_or(DateTime::<Utc>::MIN_UTC);
+                let mut rows = stmt.query([user.unwrap_or_else(|| timestamp(cutoff))])?;
                 while let Some(row) = rows.next()? {
                     let seen = row.get::<_, Option<String>>(2)?;
                     if inactive(seen.as_deref(), &row.get::<_, String>(3)?, now, days) {
@@ -1212,24 +1232,20 @@ impl Accounts {
         self.revoke_user_device(&user.id, device_id, "user_password").await
     }
 
-    /// Autentica la chiave di un dispositivo: chiave e dispositivo non revocati,
-    /// utente non disattivato.
-    /// La chiave con questo SHA-256 è ancora di un dispositivo attivo di un utente attivo
-    /// (richieste rimaste in coda mentre l'amministratore la revocava, EX-15). Un errore del
-    /// database conta come no.
-    pub async fn device_active(&self, key_sha256: &str) -> bool {
+    /// Controlla di nuovo la chiave dopo la coda. Solo una revoca o scadenza vale come rifiuto.
+    pub async fn device_active(&self, key_sha256: &str) -> Result<bool, ServerError> {
         let hash = key_sha256.to_owned();
         let now = self.now();
         let days = self.device_inactive_days;
         self.db
-            .blocking(move |conn| {
+            .read(move |conn| {
                 let found: Option<(Option<String>, String)> = conn
-                    .query_row(
+                    .prepare_cached(
                         "SELECT d.last_seen_at, d.created_at FROM device_keys k
                          JOIN devices d ON d.id = k.device_id
                          JOIN users u ON u.id = d.user_id
                          WHERE k.key_sha256 = ?1 AND k.revoked_at IS NULL
-                           AND d.revoked_at IS NULL AND u.disabled_at IS NULL",
+                           AND d.revoked_at IS NULL AND u.disabled_at IS NULL")?.query_row(
                         [&hash],
                         |r| Ok((r.get(0)?, r.get(1)?)),
                     )
@@ -1237,7 +1253,7 @@ impl Accounts {
                 Ok(found.is_some_and(|(seen, created)| !inactive(seen.as_deref(), &created, now, days)))
             })
             .await
-            .unwrap_or(false)
+            .map_err(device_db_error)
     }
 
     /// Prenota il tentativo prima della lettura della chiave. Le richieste
@@ -1272,22 +1288,22 @@ impl Accounts {
         let hash = key_sha256(key);
         let now = self.now();
         let inactive_days = self.device_inactive_days;
+        let lookup = hash.clone();
+        let row = self.db.read(move |conn| Ok(device_row(conn, &lookup)?)).await.map_err(device_db_error)?;
+        let Some((device_id, user_id, last_seen, created)) = row else {
+            return Err(ServerError::Unauthorized);
+        };
+        if !inactive(last_seen.as_deref(), &created, now, inactive_days)
+            && last_seen.as_deref().and_then(parse_timestamp).is_some_and(|seen| now - seen < LAST_SEEN_INTERVAL)
+        {
+            return Ok(AuthContext { user_id, device_id, key_sha256: hash });
+        }
+        // While waiting for the writer a concurrent request may have refreshed or revoked the key.
         let (result, expired) = self
             .db
             .blocking(move |conn| {
                 let _permit = permit;
-                let row: Option<(String, String, Option<String>, String)> = conn
-                    .query_row(
-                        "SELECT d.id, d.user_id, d.last_seen_at, d.created_at
-                         FROM device_keys k
-                         JOIN devices d ON d.id = k.device_id
-                         JOIN users u ON u.id = d.user_id
-                         WHERE k.key_sha256 = ?1 AND k.revoked_at IS NULL
-                           AND d.revoked_at IS NULL AND u.disabled_at IS NULL",
-                        [&hash],
-                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-                    )
-                    .optional()?;
+                let row = device_row(conn, &hash)?;
                 let Some((device_id, user_id, last_seen, created)) = row else {
                     return Ok((Err(ServerError::Unauthorized), None));
                 };
@@ -1318,7 +1334,7 @@ impl Accounts {
                     None,
                 ))
             })
-            .await?;
+            .await.map_err(device_db_error)?;
         if let Some(device_id) = expired {
             self.notify_expired(&[device_id]);
         }
@@ -1863,62 +1879,78 @@ impl Accounts {
         usage: ComputeUsage,
         at: DateTime<Utc>,
     ) -> impl FnOnce(&mut Connection) -> Result<(), ServerError> + Send + 'static {
+        move |conn| {
+            let tx = conn.transaction()?;
+            Self::write_usage(&tx, &user_id, usage, at)?;
+            tx.commit()?;
+            Ok(())
+        }
+    }
+
+    pub(crate) fn buffer_usage(&self, user: &str, usage: crate::compute::Usage) {
+        self.db.buffer_usage("core", user, usage, self.now(), |conn, user, usage, at| {
+            Self::write_usage(conn, user, ComputeUsage {
+                requests: usage.requests,
+                audio_seconds: usage.audio_seconds,
+                embedded_tokens: usage.embedded_tokens,
+                ..ComputeUsage::default()
+            }, at)
+        });
+    }
+
+    fn write_usage(tx: &Connection, user_id: &str, usage: ComputeUsage, at: DateTime<Utc>) -> Result<(), ServerError> {
         let now = timestamp(at);
         let day = at.format("%Y-%m-%d").to_string();
         let oldest = (at - chrono::TimeDelta::days(7)).format("%Y-%m-%d").to_string();
-        move |conn| {
-                let clamp = |n: u64| n.min(i64::MAX as u64) as i64;
-                let tx = conn.transaction()?;
-                tx.execute(
-                    "INSERT INTO compute_usage (user_id, requests, audio_seconds, embedded_tokens, updated_at,
-                                                llm_prompt_tokens, llm_completion_tokens)
-                     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE EXISTS (SELECT 1 FROM users WHERE id = ?1)
-                     ON CONFLICT(user_id) DO UPDATE SET
-                        requests = CASE WHEN excluded.requests > 9223372036854775807 - requests
-                            THEN 9223372036854775807 ELSE requests + excluded.requests END,
-                        audio_seconds = audio_seconds + excluded.audio_seconds,
-                        embedded_tokens = CASE WHEN excluded.embedded_tokens > 9223372036854775807 - embedded_tokens
-                            THEN 9223372036854775807 ELSE embedded_tokens + excluded.embedded_tokens END,
-                        llm_prompt_tokens = CASE WHEN excluded.llm_prompt_tokens > 9223372036854775807 - llm_prompt_tokens
-                            THEN 9223372036854775807 ELSE llm_prompt_tokens + excluded.llm_prompt_tokens END,
-                        llm_completion_tokens = CASE WHEN excluded.llm_completion_tokens > 9223372036854775807 - llm_completion_tokens
-                            THEN 9223372036854775807 ELSE llm_completion_tokens + excluded.llm_completion_tokens END,
-                        updated_at = excluded.updated_at",
-                    params![
-                        user_id,
-                        clamp(usage.requests),
-                        usage.audio_seconds,
-                        clamp(usage.embedded_tokens),
-                        now,
-                        clamp(usage.llm_prompt_tokens),
-                        clamp(usage.llm_completion_tokens)
-                    ],
-                )?;
-                let tokens = usage.llm_prompt_tokens.saturating_add(usage.llm_completion_tokens);
-                if tokens > 0 {
-                    tx.execute(
-                        "INSERT INTO llm_usage_day (user_id, day, tokens)
-                         SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM users WHERE id = ?1)
-                         ON CONFLICT(user_id, day) DO UPDATE SET tokens = CASE
-                            WHEN excluded.tokens > 9223372036854775807 - tokens THEN 9223372036854775807
-                            ELSE tokens + excluded.tokens END",
-                        params![user_id, day, clamp(tokens)],
-                    )?;
-                    tx.execute(
-                        "DELETE FROM llm_usage_day WHERE user_id = ?1 AND day < ?2",
-                        params![user_id, oldest],
-                    )?;
-                }
-                tx.commit()?;
-                Ok(())
+        let clamp = |n: u64| n.min(i64::MAX as u64) as i64;
+        tx.prepare_cached(
+            "INSERT INTO compute_usage (user_id, requests, audio_seconds, embedded_tokens, updated_at,
+                                        llm_prompt_tokens, llm_completion_tokens)
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE EXISTS (SELECT 1 FROM users WHERE id = ?1)
+             ON CONFLICT(user_id) DO UPDATE SET
+                requests = CASE WHEN excluded.requests > 9223372036854775807 - requests
+                    THEN 9223372036854775807 ELSE requests + excluded.requests END,
+                audio_seconds = audio_seconds + excluded.audio_seconds,
+                embedded_tokens = CASE WHEN excluded.embedded_tokens > 9223372036854775807 - embedded_tokens
+                    THEN 9223372036854775807 ELSE embedded_tokens + excluded.embedded_tokens END,
+                llm_prompt_tokens = CASE WHEN excluded.llm_prompt_tokens > 9223372036854775807 - llm_prompt_tokens
+                    THEN 9223372036854775807 ELSE llm_prompt_tokens + excluded.llm_prompt_tokens END,
+                llm_completion_tokens = CASE WHEN excluded.llm_completion_tokens > 9223372036854775807 - llm_completion_tokens
+                    THEN 9223372036854775807 ELSE llm_completion_tokens + excluded.llm_completion_tokens END,
+                updated_at = max(updated_at, excluded.updated_at)")?.execute(
+            params![
+                user_id,
+                clamp(usage.requests),
+                usage.audio_seconds,
+                clamp(usage.embedded_tokens),
+                now,
+                clamp(usage.llm_prompt_tokens),
+                clamp(usage.llm_completion_tokens)
+            ],
+        )?;
+        let tokens = usage.llm_prompt_tokens.saturating_add(usage.llm_completion_tokens);
+        if tokens > 0 {
+            tx.execute(
+                "INSERT INTO llm_usage_day (user_id, day, tokens)
+                 SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM users WHERE id = ?1)
+                 ON CONFLICT(user_id, day) DO UPDATE SET tokens = CASE
+                    WHEN excluded.tokens > 9223372036854775807 - tokens THEN 9223372036854775807
+                    ELSE tokens + excluded.tokens END",
+                params![user_id, day, clamp(tokens)],
+            )?;
+            tx.execute(
+                "DELETE FROM llm_usage_day WHERE user_id = ?1 AND day < ?2",
+                params![user_id, oldest],
+            )?;
         }
+        Ok(())
     }
 
     /// I contatori di calcolo di un utente (zero se non ha ancora fatto richieste).
     pub async fn usage(&self, user_id: &str) -> Result<ComputeUsage, ServerError> {
         let user_id = user_id.to_owned();
         self.db
-            .blocking(move |conn| {
+            .read(move |conn| {
                 let row = conn
                     .query_row(
                         "SELECT requests, audio_seconds, embedded_tokens, llm_prompt_tokens, llm_completion_tokens
@@ -1952,7 +1984,7 @@ impl Accounts {
     pub async fn llm_tokens_on(&self, user_id: &str, day: &str) -> Result<u64, ServerError> {
         let (user_id, day) = (user_id.to_owned(), day.to_owned());
         self.db
-            .blocking(move |conn| {
+            .read(move |conn| {
                 let tokens: Option<i64> = conn
                     .query_row(
                         "SELECT tokens FROM llm_usage_day WHERE user_id = ?1 AND day = ?2",

@@ -1,7 +1,7 @@
 import { Activity as KeepMounted, Suspense, lazy, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { CommandPalette, CommandsProvider, useCommand, useCommandPalette } from './ui/Commands';
 import Empty from './ui/Empty';
-import { rememberSearch } from './lib/search';
+import { mailSearchQuery, mailSearchSort, rememberSearch } from './lib/search';
 import { useLand } from './ui/motion';
 import Button from './ui/Button';
 import Toaster, { notify as showNotice, type NoticeAction } from './ui/Toaster';
@@ -23,7 +23,7 @@ import {
   zoomKey,
 } from './lib/shortcut-guard';
 import { syncErrors, type MailSyncStatus } from './lib/mail-sync';
-import SearchBar from './components/SearchBar';
+import SearchBar, { SearchResults } from './components/SearchBar';
 import Reader from './components/Reader';
 import PrintPreview from './components/PrintPreview';
 import HistoryUnreadDialog from './components/HistoryUnreadDialog';
@@ -512,7 +512,10 @@ function MainWindow() {
     s.loading = true;
     const pageSize = s.search ? 20 : 60;
     const search = s.search;
-    const query = { folder: s.view, account_id: s.accountId, search, threads: s.threads, sort: s.searchSort };
+    const query = {
+      folder: s.view, account_id: s.accountId, search: mailSearchQuery(search), threads: s.threads,
+      sort: search ? mailSearchSort(search, s.searchSort) : '',
+    };
     try {
       const result =
         keepLoaded && !append
@@ -1089,12 +1092,17 @@ function MainWindow() {
     ++v.listRequest;
     const run = () => {
       s.search = s.searchInput.trim();
+      if (!s.search) s.searchSort = '';
       void loadMail();
     };
     if (immediate) run();
     else v.searchTimer = setTimeout(run, 250);
   }
-  function applySearch(query: string, recovery = false) {
+  function sortSearch(value: string) {
+    s.searchSort = value;
+    void loadMail();
+  }
+  function applySearch(query: string, recovery?: 'broaden' | 'allAccounts') {
     if (recovery) {
       // The values are replaced, never edited in place, so keeping them is a snapshot.
       s.searchUndo = {
@@ -1106,7 +1114,8 @@ function MainWindow() {
         threadEmails: s.threadEmails,
         scroll: document.querySelector('.mail-scroll')?.scrollTop || 0,
       };
-    }
+      if (recovery === 'allAccounts') s.accountId = null;
+    } else s.searchUndo = null;
     s.searchInput = query;
     find(true);
   }
@@ -1132,7 +1141,7 @@ function MainWindow() {
     });
   }
   async function searchRemote(more = false) {
-    if (s.remoteBusy || !s.search) return;
+    if (s.remoteBusy || !s.search || s.search !== s.searchInput.trim()) return;
     s.remoteBusy = true;
     const activeQuery = s.search;
     const accountId = s.accountId;
@@ -1146,7 +1155,7 @@ function MainWindow() {
         local_only: boolean;
         notice: string | null;
       }>('search_remote_mail', {
-        query: activeQuery,
+        query: mailSearchQuery(activeQuery),
         accountId,
         cursor,
       });
@@ -2023,6 +2032,7 @@ function MainWindow() {
                     onValueChange={(value) => {
                       if (value === '') applySearch('');
                       else {
+                        s.searchUndo = null;
                         s.searchInput = value;
                         find();
                       }
@@ -2129,31 +2139,13 @@ function MainWindow() {
                 anchor={searchElement}
                 filtersOpen={s.filtersOpen}
                 onclosefilters={() => (s.filtersOpen = false)}
-                onopenfilters={() => (s.filtersOpen = true)}
                 query={s.searchInput}
                 workspace={workspace}
                 accountId={s.accountId}
                 page={s.page}
-                loading={s.loading}
-                error={s.searchError}
-                displayedQuery={s.displayedQuery}
                 sort={s.searchSort}
-                remoteBusy={s.remoteBusy}
-                remoteMore={!!s.remoteNext && s.remoteQuery === s.search && s.remoteAccount === s.accountId}
-                canUndo={!!s.searchUndo}
                 onquery={applySearch}
-                onsort={(value) => {
-                  s.searchSort = value;
-                  void loadMail();
-                }}
-                onremote={() => void searchRemote()}
-                onremotemore={() => void searchRemote(true)}
-                oncancel={() => void cancelRemote()}
-                onundo={undoSearch}
-                onallaccounts={() => {
-                  s.accountId = null;
-                  void loadMail();
-                }}
+                onsort={sortSearch}
                 focusSearch={() => searchElement.current?.focus()}
               />
             )}
@@ -2183,8 +2175,31 @@ function MainWindow() {
                     page={s.page}
                     view={view}
                     search={s.search}
+                    resultKey={`${s.displayedQuery}:${s.searchSort}`}
                     loading={s.loading}
                     searchError={s.searchError}
+                    searchTools={
+                      <SearchResults
+                        query={s.search}
+                        workspace={workspace}
+                        accountId={s.accountId}
+                        page={s.page}
+                        loading={s.loading || s.search !== s.searchInput.trim()}
+                        error={s.searchError}
+                        displayedQuery={s.displayedQuery}
+                        sort={s.searchSort}
+                        remoteBusy={s.remoteBusy}
+                        remoteMore={!!s.remoteNext && s.remoteQuery === s.search && s.remoteAccount === s.accountId}
+                        canUndo={!!s.searchUndo}
+                        onopenfilters={searchMail}
+                        onquery={applySearch}
+                        onsort={sortSearch}
+                        onremote={() => void searchRemote()}
+                        onremotemore={() => void searchRemote(true)}
+                        oncancel={() => void cancelRemote()}
+                        onundo={undoSearch}
+                      />
+                    }
                     accounts={workspace.accounts}
                     emptyAction={mailPanes === 1 && workspace.accounts.length === 0 && (
                       <Button variant="primary" onClick={() => navigate('Settings', undefined, () => {

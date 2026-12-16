@@ -272,7 +272,7 @@ async fn a_good_model_is_saved_declared_used_and_removed() {
     assert_eq!(saved.body["api_key"], json!({"hint": "…9876"}));
     assert_eq!(saved.body["active"], json!({"model": REMOTE_MODEL, "dimensions": 256}));
     assert!(!saved.text.contains(SERVICE_KEY), "{}", saved.text);
-    assert!(std::fs::read_to_string(settings_file(&ts)).unwrap().contains(SERVICE_KEY));
+    assert!(!std::fs::read_to_string(settings_file(&ts)).unwrap().contains(SERVICE_KEY));
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

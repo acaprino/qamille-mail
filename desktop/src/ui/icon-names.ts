@@ -36,6 +36,8 @@ export const ICON_MAP = {
   keyboard: 'keyboard',
   account: 'account',
   search: 'search',
+  filter: 'filter',
+  sort: 'sort',
   plus: 'plus',
   chevron: 'chevron',
   down: 'chevronDown',

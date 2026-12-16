@@ -25,17 +25,26 @@ QAMILLE_DATA_DIR=server/data cargo run --jobs 2 --manifest-path server/Cargo.tom
 - chiavi sbagliate (anche su `/health`) contano per origine, insieme alle verifiche in corso. Raggiunto `compute_max_auth_failures_per_origin` al minuto (predefinito 120) le richieste con chiave di quell'origine ricevono `429 rate_limited` prima del database, e `/health` risponde come senza chiave. Le verifiche di chiavi in corso sono al massimo 32 per server;
 - una richiesta rimasta in coda mentre l'amministratore revocava il dispositivo (o disattivava l'utente) riceve `401` quando esce dalla coda, prima di arrivare al modello;
 - ogni testo da embeddare è al massimo 32 KiB (rifiutato prima del permesso del modello) e 2048 token del modello (contati sotto il permesso, prima dell'inferenza): oltre, `413 payload_too_large`, senza mettere in pausa il modello per gli altri;
-- immagini, documenti e audio si leggono **prima** di prendere il permesso del modello, del lettore o del riconoscitore: al massimo 4 caricamenti letti o tenuti in memoria insieme, ognuno entro 60 s (oltre, `400 invalid_request` «The upload did not arrive in time.»);
+- il server legge fino a 4 file contemporaneamente, uno per utente, con una scadenza di 60 secondi. Dopo 3 letture interrotte nella stessa finestra di 5 minuti, quell'utente riceve `429` fino alla fine della finestra. Il posto di lettura si libera appena il file è arrivato. Fino a 8 file da 25 MiB possono restare in elaborazione o in coda, al massimo 2 per utente. Il modello e il lettore alternano gli utenti in attesa. Le richieste JSON di embedding e suddivisione del testo hanno 16 posti complessivi.
+- se il database non risponde durante la verifica del dispositivo, il server scrive l'errore nel log e risponde `503 server_busy` con `Retry-After`. Una revoca confermata dà ancora `401`.
 - i **contatori** di ciascun utente sono visibili in `GET /admin/api/users` (`usage`). Il server conta i secondi di audio solo quando la trascrizione riesce. Un tentativo fallito può aumentare il numero di richieste. La tabella `compute_usage` contiene solo numeri, senza testi, audio o vettori.
 - l'audio di una trascrizione e il suo risultato stanno solo in `<data_dir>/compute-work/` (cartella 0700, file 0600), cancellati alla fine della richiesta e, se il server è stato ucciso, al suo avvio successivo; mai nella cartella temporanea comune;
 - il modello si carica alla prima richiesta e si scarica dopo 60 s senza richieste. I lettori dei documenti girano nel figlio `--parser-worker`, con un massimo di 1 GiB su Linux e Windows, una scadenza complessiva per ogni file e 4 MiB di testo PDF in uscita. Le immagini rilasciano il lettore prima di occupare il modello. I file di EmbeddingGemma 2 stanno in `models_dir` (predefinito `<data_dir>/models/embeddinggemma-2/`). Il server verifica gli hash prima di caricare il modello. «Installa» riscarica i file mancanti o danneggiati. I file di Whisper stanno in `speech_models_dir`.
-- su Linux x86-64 e ARM64 con seccomp, il lettore lavora in memoria e comunica attraverso i descrittori standard. Il filtro del kernel blocca l'apertura di file e socket e la creazione di processi. Se il kernel o l'architettura non offrono il filtro, il server lo segnala e applica i limiti di risorse della piattaforma. Se il kernel offre il filtro ma l'installazione fallisce, il lettore si arresta prima di leggere i documenti. Per diagnosticare il rifiuto, esegui `qamille-server --parser-worker </dev/null` nello stesso ambiente. Su Windows e per il processo Whisper valgono i limiti di risorse esistenti.
+- su Linux x86-64 e ARM64 con seccomp, il lettore lavora in memoria e comunica attraverso i descrittori standard. Il filtro del kernel blocca l'apertura di file e socket e la creazione di processi. Se seccomp manca o l'installazione fallisce, il lettore si ferma prima di elaborare qualsiasi file. La sezione «Modelli» di `/admin` mostra la politica all'avvio e poi lo stato comunicato dal processo figlio. Solo `QAMILLE_ALLOW_UNSANDBOXED_PARSER=1` autorizza il funzionamento senza filtro su Linux, con i relativi rischi per i file non affidabili. Per diagnosticare il rifiuto, esegui `qamille-server --parser-worker </dev/null` nello stesso ambiente. Su Windows e per il processo Whisper valgono i limiti di risorse esistenti.
 
 Per installare il modello di embedding come amministratore, sul computer del server (nel compose l'ascolto amministrativo è pubblicato su `127.0.0.1:8788`):
 
 ```sh
 curl -X POST -H "Authorization: Bearer $QAMILLE_ADMIN_KEY" http://127.0.0.1:8788/admin/api/models/embeddinggemma-2/install
 ```
+
+### Chiavi dei fornitori
+
+Prima del primo avvio imposta `QAMILLE_SETTINGS_KEY` nell'ambiente con il risultato di `openssl rand -hex 32`. Conservala separatamente dal volume e dai backup. Se manca, il server deriva la chiave da `QAMILLE_ADMIN_KEY`. La chiave di sincronizzazione rimane indipendente.
+
+Quando contengono una chiave API, `llm-settings.json` ed `embedding-settings.json` vengono cifrati per intero con XChaCha20-Poly1305. Alla prima apertura il server sostituisce i vecchi file in chiaro con copie cifrate. Conserva una copia protetta prima di aggiornare. L'aggiornamento lascia invariati i backup precedenti. Una chiave mancante o errata impedisce l'avvio e lascia intatto il file cifrato.
+
+Per cambiare la chiave amministrativa quando il server la usa anche per questi file, imposta prima `QAMILLE_SETTINGS_KEY` al valore amministrativo precedente. Per passare a un segreto del tutto nuovo, con le chiavi API disponibili e il vecchio segreto ancora attivo, ripristina le impostazioni di entrambe le sezioni dal pannello. Imposta il nuovo segreto, riavvia e reinserisci le impostazioni.
 
 ### Assistente (gateway LLM)
 
@@ -60,13 +69,13 @@ docker compose exec ollama ollama pull qwen2.5:14b   # una volta, prima del prim
 
 Esempio con OpenAI: `QAMILLE_LLM_PROVIDER=openai-compatible`, `QAMILLE_LLM_BASE_URL=https://api.openai.com/v1`, `QAMILLE_LLM_MODEL=gpt-4.1-mini`, `QAMILLE_LLM_MAX_TOKENS_PER_DAY_PER_USER=200000` e la chiave in `QAMILLE_LLM_API_KEY`.
 
-**Dal pannello `/admin`, sezione «Assistente».** Si sceglie chi risponde (nessuno, un'API compatibile OpenAI con indirizzo, chiave, modello predefinito, altri modelli ammessi e token al giorno per utente, oppure un modello locale scaricato dalla sezione «Modelli») e il server lo applica subito, senza riavvio: le richieste già partite finiscono con il provider di prima. Le impostazioni si salvano in `llm-settings.json` nella cartella dei dati (permessi 0600: può contenere la chiave) e all'avvio valgono sopra il file di configurazione e l'ambiente; «Torna alla configurazione del server» le cancella. La chiave non torna mai indietro: il pannello ne mostra solo la provenienza (pannello o configurazione) e le ultime quattro lettere; lasciando il campo vuoto resta quella che c'è. Un modello locale diverso da quello con cui il server è partito si applica al riavvio successivo (il pannello lo dice). API: `GET`, `PUT` e `DELETE` su `/admin/api/llm`, dietro la chiave amministratore come le altre rotte `/admin/api`.
+**Dal pannello `/admin`, sezione «Assistente».** Si sceglie chi risponde (nessuno, un'API compatibile OpenAI con indirizzo, chiave, modello predefinito, altri modelli ammessi e token al giorno per utente, oppure un modello locale scaricato dalla sezione «Modelli») e il server lo applica subito, senza riavvio: le richieste già partite finiscono con il provider di prima. Le impostazioni si salvano in `llm-settings.json` nella cartella dei dati (permessi 0600, cifrato se contiene la chiave) e all'avvio valgono sopra il file di configurazione e l'ambiente; «Torna alla configurazione del server» le cancella. La chiave non torna mai indietro: il pannello ne mostra solo la provenienza (pannello o configurazione) e le ultime quattro lettere; lasciando il campo vuoto resta quella che c'è. Un modello locale diverso da quello con cui il server è partito si applica al riavvio successivo (il pannello lo dice). API: `GET`, `PUT` e `DELETE` su `/admin/api/llm`, dietro la chiave amministratore come le altre rotte `/admin/api`.
 
 Per fermare il server: Ctrl+C o `SIGTERM`.
 
 ### Modello di embedding
 
-I vettori della ricerca per significato li calcola EmbeddingGemma 2 dentro il server (il predefinito: non c'è nulla da impostare). Dal pannello `/admin` si può scegliere al suo posto un **servizio compatibile con OpenAI** (`POST <indirizzo>/embeddings`: Ollama, vLLM, un altro server di embedding), con indirizzo, nome del modello e chiave facoltativa; il server lo applica senza riavvio e lo salva in `embedding-settings.json` nella cartella dei dati (permessi 0600: può contenere la chiave, che non torna mai indietro: il pannello ne mostra le ultime quattro lettere, o solo «…» se è più corta di 16). Le regole:
+I vettori della ricerca per significato li calcola EmbeddingGemma 2 dentro il server (il predefinito: non c'è nulla da impostare). Dal pannello `/admin` si può scegliere al suo posto un **servizio compatibile con OpenAI** (`POST <indirizzo>/embeddings`: Ollama, vLLM, un altro server di embedding), con indirizzo, nome del modello e chiave facoltativa; il server lo applica senza riavvio e lo salva in `embedding-settings.json` nella cartella dei dati (permessi 0600, cifrato se contiene la chiave. Il pannello ne mostra le ultime quattro lettere, o solo «…» se è più corta di 16). Le regole:
 
 - **Sempre 256 valori per vettore**, la lunghezza degli indici delle app. Il server chiede al servizio `dimensions: 256` e prima di salvare lo prova con una chiamata, che ha 20 secondi per rispondere: un modello che restituisce un'altra lunghezza, o un servizio che non risponde in tempo, è rifiutato e nulla cambia (un secondo salvataggio mentre il primo prova è rifiutato subito). Anche dopo, un vettore di un'altra lunghezza non raggiunge mai un'app (`503 paused_after_failure`, una pausa che non costa tentativi); il server non taglia i vettori più lunghi.
 - **Solo indirizzi interni** (questo server, la rete privata, un servizio di compose): con un servizio esterno il testo della posta uscirebbe dal server e l'app non può ancora chiedere il consenso degli utenti, quindi il pannello lo rifiuta. Un nome vale per gli indirizzi in cui si risolve da questo server, non per come è scritto, e il controllo si ripete a ogni connessione (la prova, l'avvio, ogni richiesta dopo): un nome che non si risolve, o che ha anche un solo indirizzo pubblico, è rifiutato al salvataggio e, se il DNS cambia più tardi, nessun testo parte verso quell'indirizzo (le app ricevono una pausa e il pannello mostra l'errore). La chiave salvata vale per l'indirizzo per cui è stata scritta: cambiando indirizzo senza scriverla di nuovo, non viene mandata.
@@ -288,6 +297,9 @@ Gli errori hanno la forma `{"error":{"code","message","retry_after_s"}}`; `409 d
 
 ## Cosa conserva `server.db`
 
+SQLite usa WAL con una connessione separata in sola lettura. Il server raggruppa le scritture dei consumi per utente e giorno UTC ogni 100 ms. Solo questi salvataggi usano `synchronous=NORMAL`. Il conteggio giornaliero dell'assistente resta immediato. Se una scrittura del gruppo fallisce, il server la ritenta dopo un secondo. La coda contiene fino a 4.096 aggregati. Il log riporta eventuali scarti. Allo spegnimento il server tenta un ultimo salvataggio. Un arresto improvviso può perdere consumi recenti.
+
+
 `server.db` (SQLite) nella cartella dei dati contiene solo (INV-2 della specifica):
 
 - **utenti**: username, email facoltativa, hash argon2id della password, se è provvisoria e fino a quando, massimo di dispositivi, data di disattivazione e di creazione;
@@ -296,11 +308,15 @@ Gli errori hanno la forma `{"error":{"code","message","retry_after_s"}}`; `409 d
 - **elementi di sincronizzazione** per utente (solo con `QAMILLE_SYNC_KEY`): un identificativo hash, la versione, la data e il dispositivo dell'ultima modifica e il contenuto **cifrato** (nonce e testo cifrato), oppure un segnaposto di cancellazione senza contenuto. Ogni utente ha un contatore e un'epoca. Il database conserva anche un autenticatore cifrato che permette di controllare la chiave prima di usare la sincronizzazione;
 - **contatori di calcolo** per utente (schema v4): richieste, secondi di audio, token embeddati, token dell'assistente (entrata e uscita, anche per giorno: solo numeri), data dell'ultimo aggiornamento;
 
-Un `server.db` più vecchio si aggiorna da sé alla prima apertura (migrazioni con nome: `core-001-users`, `core-002-usage`, `core-003-llm-usage`, `core-004-sync`, `core-005-sync-key-check`). Le migrazioni `core-003-llm-usage`, `core-004-sync` e `core-005-sync-key-check` sono a senso unico. Un binario precedente rifiuta un database con una migrazione sconosciuta (`UnknownMigration`), quindi fai una copia di `server.db` prima dell'aggiornamento. Le tabelle dell'enterprise (codici per posta, identità esterne, abbonamenti) sono nella documentazione di quell'edizione.
+Un `server.db` più vecchio si aggiorna da sé alla prima apertura (migrazioni con nome: `core-001-users`, `core-002-usage`, `core-003-llm-usage`, `core-004-sync`, `core-005-sync-key-check`, `core-006-device-expiry`). Le migrazioni `core-003-llm-usage`, `core-004-sync` e `core-005-sync-key-check` sono a senso unico. Un binario precedente rifiuta un database con una migrazione sconosciuta (`UnknownMigration`), quindi fai una copia di `server.db` prima dell'aggiornamento. Le tabelle dell'enterprise (codici per posta, identità esterne, abbonamenti) sono nella documentazione di quell'edizione.
 
 Mai password in chiaro, codici in chiaro, chiavi in chiaro, testo, audio, allegati o vettori. Gli indirizzi di rete stanno solo in memoria, per il limite per origine, e non vanno nei log: il log di accesso registra metodo, rotta, esito e durata.
 
 ## Distribuzione con Docker Compose
+
+Il limite di memoria del server è `8g`. Imposta `QAMILLE_MEM_LIMIT` in base alla RAM disponibile e ai modelli. Docker interroga `/health` ogni 30 secondi e segnala `unhealthy` dopo tre errori consecutivi. Il controllo segnala un blocco del servizio HTTP. Per un riavvio automatico dopo un controllo fallito serve un supervisore esterno.
+
+Ogni ascolto accetta fino a 256 connessioni e concede 10 secondi per ricevere le intestazioni HTTP. Il server attende fino a 25 secondi per le connessioni in corso prima di interromperle. Il comando `serve` ha una scadenza di 30 secondi più un secondo di chiusura del runtime. Compose attende 35 secondi.
 
 In `server/` ci sono `Dockerfile` (multi-stage, `linux/amd64`; il contesto è la radice del repository perché il server dipende da `compute/`, con i file ammessi in `Dockerfile.dockerignore`), `compose.yaml`, `Caddyfile` e `.env.example`:
 
@@ -360,7 +376,7 @@ Il `down` del vecchio progetto libera anche le porte e la sottorete fissa `172.3
 
 ### Backup
 
-Tutto lo stato del server è `server.db` nel volume `qamille_data` (montato su `/data`). Il modo semplice e sicuro è fermare il server per qualche secondo, così il WAL è già dentro il file:
+Il database e le impostazioni dei fornitori si trovano nel volume `qamille_data` (montato su `/data`). Il modo semplice e sicuro è fermare il server per qualche secondo, così il WAL è già dentro il file:
 
 ```sh
 docker compose stop server
@@ -369,6 +385,6 @@ docker run --rm -v qamille_data:/data:ro -v "$PWD":/backup debian:bookworm-slim 
 docker compose start server
 ```
 
-La chiave `QAMILLE_SYNC_KEY` **non** è in questo backup (sta nel `.env`): conservala a parte, e dalla copia di `server.db` da sola le caselle non si leggono.
+Conserva a parte anche il segreto usato per le [chiavi dei fornitori](#chiavi-dei-fornitori). La chiave `QAMILLE_SYNC_KEY` **non** è in questo backup (sta nel `.env`): conservala a parte, e dalla copia di `server.db` da sola le caselle non si leggono.
 
 Per ripristinare, a server fermo, svuota il volume e decomprimi l'archivio con lo stesso comando al contrario (`tar -C /data -xzf …`, senza `:ro`). Prima di riaprire il servizio esegui `docker compose run --rm server sync after-restore`. I desktop rileggeranno tutte le caselle anche se il backup contiene numeri di versione già visti. Il backup contiene email e hash delle password: conservalo cifrato e fuori dal server.

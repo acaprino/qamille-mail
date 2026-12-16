@@ -20,6 +20,7 @@ type Node =
   | { kind: 'not'; child: Node };
 type Token = { value: string; literal: boolean; symbol?: boolean };
 const normalize = (value: string) => value.normalize('NFC').toLowerCase();
+const foldedText = (value: string) => normalize(value).replace(/[’‘]/g, "'");
 const error = (it: string, en: string): never => {
   throw new Error(regionalLocale().startsWith('it') ? it : en);
 };
@@ -296,7 +297,8 @@ function evaluate(
       : [a[0] || b[0], (a[0] && a[1]) || (b[0] && b[1])];
   }
   const needle = normalize(tree.value);
-  const has = (value: string) => normalize(value).includes(needle);
+  const phrase = foldedText(tree.value);
+  const has = (value: string) => foldedText(value).includes(phrase);
   const metadata = email as Email & { starred?: boolean; replied?: boolean };
   let match = false;
   switch (tree.op) {
@@ -447,9 +449,9 @@ export function sampleSearch(
     terms.reduce(
       (sum, term) =>
         sum +
-        (normalize(email.subject).includes(normalize(term)) ? 5 : 0) +
-        (normalize(email.body).includes(normalize(term)) ? 1 : 0) +
-        (normalize(email.from_name).includes(normalize(term)) ? 3 : 0),
+        (foldedText(email.subject).includes(foldedText(term)) ? 5 : 0) +
+        (foldedText(email.body).includes(foldedText(term)) ? 1 : 0) +
+        (foldedText(email.from_name).includes(foldedText(term)) ? 3 : 0),
       0,
     );
   emails.sort((a, b) => {
@@ -471,9 +473,9 @@ export function sampleSnippet(
     { text: email.subject, name: 'Oggetto / Subject' },
   ];
   for (const source of textSources) {
-    const term = terms.find((term) => normalize(source.text).includes(normalize(term)));
+    const term = terms.find((term) => foldedText(source.text).includes(foldedText(term)));
     if (!term) continue;
-    const index = normalize(source.text).indexOf(normalize(term));
+    const index = foldedText(source.text).indexOf(foldedText(term));
     return {
       snippet: source.text
         .slice(Math.max(0, index - 45), index + term.length + 95)

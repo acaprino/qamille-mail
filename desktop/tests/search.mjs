@@ -63,7 +63,7 @@ const screenshots = new URL('../../checks/search-ui/', import.meta.url);
 fs.mkdirSync(screenshots, { recursive: true });
 
 async function settled() {
-  await page.locator('.search-progress').waitFor({ state: 'hidden' });
+  await expect(page.locator('.mail-list')).toHaveAttribute('aria-busy', 'false');
 }
 async function query(text) {
   const input = page.getByRole('searchbox', { name: 'Search mail', exact: true });
@@ -88,6 +88,19 @@ try {
   );
 
   const search = page.getByRole('searchbox', { name: 'Search mail', exact: true });
+  const head = page.locator('[data-slot="sidebar-head"]');
+  await expect(head.locator('[data-slot="sidebar-collapse"]')).toBeVisible();
+  await expect(head.getByRole('combobox', { name: 'Account' })).toBeVisible();
+  const reader = page.locator('[data-slot="content-split-main"]');
+  const original = await reader.boundingBox();
+  assert.ok(original);
+  await query('Dinner on');
+  await expect(search).toHaveValue('Dinner on');
+  await expect(page.locator('[data-slot="item-row-title"] mark').filter({ hasText: /^Dinner on$/ }).first()).toBeVisible();
+  await expect(page.locator('[data-search-chip]')).toHaveCount(0);
+  await expect(page.getByRole('combobox', { name: 'Order by' })).toContainText('Newest first');
+  assert.deepEqual(await reader.boundingBox(), original, 'search must not move or shrink the reader');
+  await query('');
   await search.click();
   await panel.getByRole('button', { name: 'With attachment', exact: true }).click();
   await panel.getByRole('button', { name: 'Advanced filters', exact: true }).click();
@@ -157,13 +170,13 @@ try {
   await page.locator('[data-mail-open]', { hasText: 'Dinner on Saturday?' }).waitFor();
   const before = await page.locator('[data-mail-open]').count();
   await query('around:2026-02-31');
-  await page.locator('.search-error').waitFor();
+  await page.locator('[data-search-error]').waitFor();
   assert.equal(
     await page.locator('[data-mail-open]').count(),
     before,
     'Invalid queries keep the last valid results',
   );
-  assert.match(await page.locator('.search-error').innerText(), /Dinner/);
+  assert.match(await page.locator('[data-search-error]').innerText(), /Dinner/);
   await page.getByRole('button', { name: 'Search as text', exact: true }).click();
   assert.equal(
     await page.getByRole('searchbox', { name: 'Search mail', exact: true }).inputValue(),
@@ -199,6 +212,8 @@ try {
   console.log('PASS exact sender filtering and Escape restores search focus');
 
   await query('(from:maria@client-example.com OR from:alex.home@example.org)');
+  await search.click();
+  await panel.waitFor();
   assert.equal(await page.locator('[data-search-chip]').count(), 1);
   await page.locator('[data-search-chip-remove]').click();
   assert.equal(
@@ -206,6 +221,7 @@ try {
     '',
   );
   console.log('PASS boolean query chips preserve grouping and clear safely');
+  await search.press('Escape');
 
   await page.getByRole('button', { name: /^Settings/ }).click();
   await page.getByRole('combobox', { name: 'Regional format', exact: true }).click();

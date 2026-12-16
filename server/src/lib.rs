@@ -607,6 +607,10 @@ const CONNECTIONS: usize = 256;
 const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(25);
 
+async fn wait_for_shutdown(stop: &mut tokio::sync::watch::Receiver<bool>) {
+    let _ = stop.wait_for(|stopped| *stopped).await;
+}
+
 async fn run(
     listener: tokio::net::TcpListener,
     router: Router,
@@ -616,7 +620,7 @@ async fn run(
     loop {
         tokio::select! {
             biased;
-            _ = stop.wait_for(|stopped| *stopped) => break,
+            _ = wait_for_shutdown(&mut stop) => break,
             Some(result) = connections.join_next(), if !connections.is_empty() => {
                 if let Err(error) = result {
                     tracing::error!(panic = error.is_panic(), "connessione HTTP interrotta");
@@ -668,7 +672,7 @@ async fn serve_connection(
     tokio::pin!(connection);
     tokio::select! {
         _ = &mut connection => {}
-        _ = stop.wait_for(|stopped| *stopped) => {
+        _ = wait_for_shutdown(&mut stop) => {
             connection.as_mut().graceful_shutdown();
             let _ = connection.await;
         }

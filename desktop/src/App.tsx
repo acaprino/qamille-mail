@@ -1268,10 +1268,8 @@ function MainWindow() {
         void refresh();
         return;
       }
-      if (ids.length > 1) notify(tr(
-        `${ids.length} messaggi accodati in locale. L’esito sul server è separato.`,
-        `${ids.length} messages queued locally. Server processing is separate.`,
-      ));
+      // UndoStack shows the local queue count alongside the actions. A second toast here
+      // would cover the very Undo button the user has only a few seconds to press.
     } finally {
       setBusy(ids, false);
     }

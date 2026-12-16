@@ -453,8 +453,8 @@ export default function Settings({
                     <FieldRow
                       label={tr('Tempo per annullare', 'Undo time')}
                       help={tr(
-                        "Tempo per annullare le azioni sulla posta, compresi il completamento e l'invio. I messaggi partono al termine del conto alla rovescia. Tieni aperto Qamille per completare le azioni in sospeso.",
-                        'Time to undo email actions, including Done and Send. Messages are sent after this countdown. Keep Qamille open to finish pending actions.',
+                        'Puoi annullare le azioni sulla posta, compreso l’invio, fino alla fine del conto alla rovescia. «Esci» interrompe il conto e prova subito a inviare i messaggi in attesa.',
+                        'You can undo email actions, including Send, until the countdown ends. “Quit” ends the countdown and immediately tries to send pending messages.',
                       )}
                     >
                       <Select

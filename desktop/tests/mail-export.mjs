@@ -122,6 +122,7 @@ try {
   await expect(master).toHaveAttribute('aria-checked', 'mixed');
   await master.press('Space');
   await expect(master).toBeChecked();
+  await expect(page.getByRole('status').filter({ hasText: /[1-9]\d* in collapsed groups/ })).toBeVisible();
   assert.equal(await checkboxes.count(), await rows.getByRole('checkbox', { checked: true }).count());
   await page.getByRole('tab', { name: 'Unread', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Download .mbox' })).toHaveCount(0);
@@ -147,6 +148,25 @@ try {
   await page.screenshot({ path: '../checks/email-export-inbox.png' });
   assert.deepEqual(errors, []);
   console.log('PASS folder selection reset and zero browser errors');
+
+  // A separate toast used to hide the bottom Undo until its countdown expired.
+  await page.reload();
+  await page.getByRole('tab', { name: 'All', exact: true }).click();
+  await select.click();
+  await checkboxes.first().press('Space');
+  await checkboxes.nth(1).press('Space');
+  await bar.getByRole('button', { name: 'Archive', exact: true }).click();
+  const recent = page.getByRole('region', { name: 'Recent email actions' });
+  await expect(recent.getByText(/2 messages queued locally/)).toBeVisible();
+  const buttons = recent.getByRole('button', { name: /^Undo:/ });
+  await expect(buttons).toHaveCount(2);
+  for (const button of await buttons.all()) await button.click({ trial: true, timeout: 1500 });
+  await buttons.first().click();
+  await expect(buttons).toHaveCount(1);
+  await expect(recent.getByText(/messages queued locally/)).toHaveCount(0);
+  await buttons.first().click();
+  await expect(recent).toHaveCount(0);
+  assert.deepEqual(errors, []);
 
   // The desktop answers an export with a token for the saved file, and the notice offers Open and Show in
   // folder. The preview only downloads, so its export module is made to answer like the desktop; the

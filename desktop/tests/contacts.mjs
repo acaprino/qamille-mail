@@ -56,8 +56,14 @@ try {
   await step('A Google book without read consent shows a bar that asks for it', async () => {
     const bar = note('needs your permission');
     await expect(bar).toContainText('alex@studio-example.com');
+    await page.getByRole('button', { name: 'More address book actions' }).click();
+    await page.getByRole('menuitem', { name: 'Refresh now' }).click();
+    await expect(bar).toContainText('Address books not updated.');
+    await expect(page.getByText('Address books updated', { exact: true })).toHaveCount(0);
     await bar.getByRole('button', { name: 'Allow reading' }).click();
     await expect(note('needs your permission')).toHaveCount(0);
+    await expect(page.getByText('Address books not updated.')).toHaveCount(0);
+    await expect(page.getByText('Address books updated', { exact: true })).toBeVisible();
   });
 
   await step('A person in two books is one row that shows both origins', async () => {

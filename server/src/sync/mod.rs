@@ -19,7 +19,7 @@ use crate::accounts::{Accounts, AuthContext};
 use crate::config::{Config, ConfigError};
 use crate::error::ServerError;
 use crate::limiter::FailureLimiter;
-use store::{DeleteOutcome, Limits, Listing, Probe, PutOutcome, Who};
+use store::{DeleteOutcome, Limits, Listing, Probe, PutOutcome, StoredItem, Who};
 
 /// Elementi non cancellati per utente (predefinito) e tetto del limite configurabile.
 pub const DEFAULT_MAX_ITEMS: u32 = 200;
@@ -274,6 +274,52 @@ impl SyncService {
                 .map_err(ServerError::from)
             })
             .await
+    }
+
+    /// Un elemento di un utente aperto con la chiave del server, per un'estensione che agisce per
+    /// conto suo senza un dispositivo (vedi [`store::open_for_user`]): `None` se non c'è o è
+    /// cancellato, `401` se l'utente non c'è più o è disattivato.
+    pub async fn open_for_user(
+        &self,
+        user_id: &str,
+        item_id: &str,
+    ) -> Result<Option<StoredItem>, ServerError> {
+        if !store::valid_item_id(item_id) {
+            return Err(invalid_id());
+        }
+        let (key, user, item) = (Arc::clone(&self.key), user_id.to_owned(), item_id.to_owned());
+        self.accounts
+            .db()
+            .read(move |conn| store::open_for_user(conn, &key, &user, &item).map_err(ServerError::from))
+            .await
+    }
+
+    /// Riscrive un elemento che c'è già a nome del server (vedi [`store::replace_for_user`]): per
+    /// esempio una credenziale rinnovata dal provider durante un invio.
+    pub async fn replace_for_user(
+        &self,
+        user_id: &str,
+        item_id: &str,
+        base_version: u64,
+        item: Box<RawValue>,
+    ) -> Result<PutOutcome, ServerError> {
+        if !store::valid_item_id(item_id) {
+            return Err(invalid_id());
+        }
+        let (key, user, item_id) = (Arc::clone(&self.key), user_id.to_owned(), item_id.to_owned());
+        let (limits, now) = (self.limits, self.accounts.now());
+        self.accounts
+            .db()
+            .blocking(move |conn| {
+                store::replace_for_user(conn, &key, &user, &item_id, base_version, &item, limits, now)
+                    .map_err(ServerError::from)
+            })
+            .await
+    }
+
+    /// Una chiave per un altro uso, derivata da quella del server (vedi [`SyncKey::derive`]).
+    pub fn derived_key(&self, label: &str) -> SyncKey {
+        self.key.derive(label)
     }
 
     /// Toglie i segnaposto scaduti di tutti gli utenti.

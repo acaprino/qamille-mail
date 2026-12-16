@@ -1,0 +1,701 @@
+// Mail: the list, the reader and the actions on messages.
+const category = 'Posta: leggere e organizzare';
+const row = (page, subject) => page.locator('.mail-row', { hasText: subject }).locator('[data-slot=item-row-button]');
+const more = (page) => page.getByRole('button', { name: 'Altre azioni sul messaggio' });
+
+export default [
+  {
+    id: 'posta-cartelle',
+    title: 'Passare tra cartelle, etichette e account',
+    category,
+    page: 'Posta',
+    summary: 'Sceglie una cartella o un’etichetta nella barra laterale e limita la posta a un account.',
+    goal: 'La barra laterale porta alle otto cartelle della posta e alle etichette; il selettore in testa limita tutto a un solo account. L’elenco e i conteggi cambiano di conseguenza.',
+    diagram: `
+flowchart TD
+  A[Posta in arrivo] -->|clic su una cartella| B[Elenco della cartella]
+  A -->|apre «Etichette» e ne sceglie una| C[Messaggi con quell’etichetta]
+  A -->|selettore «Account»| D{Quale account?}
+  D -->|uno| E[Posta e conteggi di quell’account]
+  D -->|Tutti gli account| A
+  B -->|cartella vuota| F[Stato vuoto]`,
+    steps: [
+      {
+        user: 'Apre Qamille',
+        see: 'Posta in arrivo è la cartella attiva: a sinistra le cartelle con i conteggi, al centro l’elenco, a destra il pannello di lettura.',
+        shot: 'posta-in-arrivo',
+        run: async (page) => {
+          await page.getByRole('heading', { name: 'Posta in arrivo', level: 1 }).waitFor();
+        },
+      },
+      {
+        user: 'Fa clic su «Da fare» nella barra laterale',
+        see: 'L’elenco mostra i messaggi con una scadenza; il titolo e la voce attiva della barra cambiano.',
+        shot: 'da-fare',
+        run: async (page) => {
+          await page.getByRole('navigation', { name: 'Barra laterale' }).getByRole('button', { name: /^Da fare/ }).click();
+          await page.getByRole('heading', { name: 'Da fare', level: 1 }).waitFor();
+        },
+      },
+      {
+        user: 'Fa clic su «Posticipati», che è vuota',
+        see: 'Una cartella senza messaggi mostra uno stato vuoto al posto dell’elenco.',
+        shot: 'cartella-vuota',
+        run: async (page) => {
+          await page.getByRole('navigation', { name: 'Barra laterale' }).getByRole('button', { name: /^Posticipati/ }).click();
+          await page.getByRole('heading', { name: 'Posticipati', level: 1 }).waitFor();
+        },
+      },
+      {
+        user: 'Apre il gruppo «Etichette» e sceglie «Projects»',
+        see: 'Il gruppo delle etichette è chiuso all’avvio. Scelta un’etichetta, l’elenco mostra i messaggi che la portano, di qualsiasi cartella.',
+        shot: 'etichetta',
+        run: async (page) => {
+          const sidebar = page.getByRole('navigation', { name: 'Barra laterale' });
+          await sidebar.getByRole('button', { name: 'Etichette' }).click();
+          await sidebar.getByRole('button', { name: 'Projects' }).click();
+          await page.getByRole('heading', { name: 'Projects', level: 1 }).waitFor();
+        },
+      },
+      {
+        user: 'Apre il selettore «Account» in testa alla barra laterale',
+        see: 'L’elenco offre «Tutti gli account» e ogni casella collegata, con nome e indirizzo.',
+        shot: 'selettore-account',
+        run: async (page) => {
+          await page.getByRole('navigation', { name: 'Barra laterale' }).getByRole('button', { name: /^Posta in arrivo/ }).click();
+          await page.getByRole('combobox', { name: 'Account' }).click();
+          await page.getByRole('option', { name: /Personal/ }).waitFor();
+        },
+      },
+      {
+        user: 'Sceglie l’account «Personal»',
+        see: 'L’elenco e il conteggio in testa all’elenco si riferiscono solo a quella casella; i conteggi della barra laterale restano quelli di tutti gli account.',
+        shot: 'un-solo-account',
+        run: async (page) => {
+          await page.getByRole('option', { name: /Personal/ }).click();
+          await page.locator('.mail-row').first().waitFor();
+        },
+      },
+    ],
+    variants: [
+      'Con una sola casella il selettore resta, con «Tutti gli account» e quella casella.',
+      'Solo nell’anteprima, sotto la larghezza minima dell’app, la barra laterale diventa un menu: vedi [Finestra piccola e disposizioni strette](finestra-stretta.md).',
+      'Cambiare cartella con una bozza delle impostazioni non salvata apre prima la domanda «Vuoi salvare le modifiche?» (vedi [Impostazioni generali](impostazioni-generali.md)).',
+    ],
+    sources: ['desktop/src/components/Sidebar.tsx', 'desktop/src/App.tsx', 'desktop/src/components/MailList.tsx'],
+  },
+  {
+    id: 'posta-viste',
+    title: 'Scegliere la vista di Posta in arrivo',
+    category,
+    page: 'Posta in arrivo',
+    summary: 'Passa tra Intelligente, Tutti e Non letti, chiude una sezione, raggruppa per conversazione.',
+    goal: 'Posta in arrivo ha tre viste. «Intelligente» divide i messaggi in sezioni (Fissati, Priorità, Nuovi, Notifiche, Newsletter) che si aprono e si chiudono; «Tutti» e «Non letti» sono elenchi semplici. Il selettore Email/Conversazioni raggruppa le risposte sotto il primo messaggio.',
+    diagram: `
+flowchart TD
+  A[Intelligente: sezioni] -->|clic sul titolo di una sezione| B[Sezione aperta o chiusa]
+  A -->|scheda «Tutti»| C[Elenco per data]
+  A -->|scheda «Non letti»| D[Solo i non letti]
+  A -->|«Conversazioni»| E[Una riga per conversazione]
+  E -->|«Email»| A`,
+    steps: [
+      {
+        user: 'Guarda la vista «Intelligente»',
+        see: 'Le sezioni Fissati, Priorità e Nuovi sono aperte; Notifiche e Newsletter sono chiuse e mostrano solo il conteggio.',
+        shot: 'intelligente',
+        run: async (page) => {
+          await page.getByRole('tab', { name: 'Intelligente' }).waitFor();
+        },
+      },
+      {
+        user: 'Fa clic sul titolo della sezione «Notifiche»',
+        see: 'La sezione si apre e mostra i suoi messaggi.',
+        shot: 'sezione-aperta',
+        run: async (page) => {
+          await page.getByRole('button', { name: /^Notifiche/ }).click();
+          await page.getByRole('list', { name: 'Notifiche' }).waitFor();
+        },
+      },
+      {
+        user: 'Sceglie la scheda «Tutti»',
+        see: 'Un solo elenco, senza sezioni, dal più recente.',
+        shot: 'tutti',
+        run: async (page) => {
+          await page.getByRole('tab', { name: 'Tutti' }).click();
+        },
+      },
+      {
+        user: 'Sceglie la scheda «Non letti»',
+        see: 'Restano i messaggi ancora da leggere, più quello aperto, che resta al suo posto anche ora che è letto.',
+        shot: 'non-letti',
+        run: async (page) => {
+          await page.getByRole('tab', { name: 'Non letti' }).click();
+        },
+      },
+      {
+        user: 'Torna a «Tutti» e preme «Conversazioni»',
+        see: 'Ogni conversazione sta in una riga sola; una riga con risposte ha il pulsante «Conversazione» con il loro numero, che le mostra sotto la riga, nell’elenco. Nei dati d’esempio nessun messaggio ha risposte, quindi l’elenco resta come in «Tutti».',
+        shot: 'conversazioni',
+        run: async (page) => {
+          await page.getByRole('tab', { name: 'Tutti' }).click();
+          await page.getByRole('group', { name: 'Visualizzazione della posta' }).getByRole('button', { name: 'Conversazioni' }).click();
+        },
+      },
+    ],
+    variants: [
+      'Le schede Intelligente/Tutti/Non letti ci sono solo in Posta in arrivo; le altre cartelle hanno l’elenco semplice.',
+      'La scelta Email/Conversazioni resta salvata tra un avvio e l’altro.',
+    ],
+    sources: ['desktop/src/components/MailList.tsx', 'desktop/src/lib/conversations.ts'],
+  },
+  {
+    id: 'posta-leggere',
+    title: 'Leggere un messaggio',
+    category,
+    page: 'Posta in arrivo',
+    summary: 'Apre un messaggio, ne guarda i dettagli, copia un indirizzo, passa al successivo.',
+    goal: 'Un clic su una riga apre il messaggio nel pannello di lettura e lo segna come letto. Dal pannello si vedono i dettagli, si copiano oggetto e indirizzi e si passa al messaggio precedente o successivo senza tornare all’elenco.',
+    diagram: `
+flowchart TD
+  A[Elenco] -->|clic su una riga, o freccia giù| B[Messaggio aperto e letto]
+  B -->|«Altre azioni» → «Dettagli del messaggio»| C[Riga dei dettagli: casella, cartella, data, categoria]
+  C -->|«Chiudi dettagli»| B
+  B -->|«Copia» accanto a oggetto o indirizzo| D[Negli appunti, con conferma]
+  B -->|«Messaggio successivo» / «precedente»| B`,
+    steps: [
+      {
+        user: 'Fa clic sulla riga «Design review moved to 3 pm»',
+        see: 'Il messaggio si apre a destra; la riga perde il pallino del non letto e il conteggio di Posta in arrivo scende.',
+        shot: 'messaggio-aperto',
+        run: async (page) => {
+          await row(page, 'Design review moved to 3 pm').click();
+          await page.getByRole('heading', { name: 'Design review moved to 3 pm', level: 2 }).waitFor();
+        },
+      },
+      {
+        user: 'Apre «Altre azioni sul messaggio»',
+        see: 'Il menu raccoglie dettagli, posticipi, stampa, esportazione e cestino.',
+        shot: 'altre-azioni',
+        run: async (page) => {
+          await more(page).click();
+          await page.getByRole('menu', { name: 'Altre azioni sul messaggio' }).waitFor();
+        },
+      },
+      {
+        user: 'Sceglie «Dettagli del messaggio»',
+        see: 'Sotto gli indirizzi compare una riga con casella, cartella, data completa e categoria, e il pulsante «Aggiungi ai contatti».',
+        shot: 'dettagli',
+        run: async (page) => {
+          await page.getByRole('menuitem', { name: 'Dettagli del messaggio' }).click();
+          await page.getByRole('button', { name: 'Chiudi dettagli' }).waitFor();
+        },
+      },
+      {
+        user: 'Preme «Messaggio successivo»',
+        see: 'Il pannello passa al messaggio seguente dell’elenco; il contatore «n di m» avanza e la riga selezionata segue.',
+        shot: 'successivo',
+        run: async (page) => {
+          await page.getByRole('button', { name: 'Messaggio successivo' }).click();
+          await page.getByRole('heading', { name: 'Dinner on Saturday?', level: 2 }).waitFor();
+        },
+      },
+    ],
+    variants: [
+      'Tastiera: freccia su e freccia giù passano da un messaggio all’altro quando il fuoco è nell’elenco o nel pannello.',
+      '«Copia l’oggetto» e «Copia <indirizzo>» scrivono negli appunti e lo confermano accanto al pulsante.',
+      'Un messaggio con HTML remoto si apre con le immagini bloccate finché la persona non le consente.',
+      'A finestra stretta l’elenco e il pannello non stanno affiancati: il messaggio prende tutta la pagina e «Torna ai messaggi» riporta all’elenco.',
+    ],
+    sources: ['desktop/src/components/Reader.tsx', 'desktop/src/components/MessageHtml.tsx', 'desktop/src/App.tsx'],
+  },
+  {
+    id: 'posta-completare-archiviare',
+    title: 'Completare, archiviare o cestinare un messaggio',
+    category,
+    page: 'Posta in arrivo',
+    summary: 'Toglie un messaggio da Posta in arrivo e, se ha sbagliato, lo riporta con «Annulla».',
+    goal: 'Le azioni che tolgono un messaggio dalla vista (Completa, Archivia, Sposta nel cestino) si applicano subito all’elenco e restano annullabili per qualche secondo: un avviso in basso mostra l’azione, il tempo rimasto e «Annulla».',
+    diagram: `
+flowchart TD
+  A[Messaggio aperto] -->|«Completa»| B[La riga esce dall’elenco]
+  A -->|«Archivia messaggio»| B
+  A -->|«Altre azioni» → «Sposta il messaggio nel cestino»| B
+  B --> C[Avviso con «Annulla» e tempo rimasto]
+  C -->|«Annulla»| D[Il messaggio torna dov’era]
+  C -->|il tempo scade| E[Azione confermata: è in Cronologia delle attività]
+  B --> F[Il pannello passa al messaggio successivo]`,
+    steps: [
+      {
+        user: 'Apre «Q4 proposal» e preme «Completa»',
+        see: 'La riga lascia Posta in arrivo, il pannello passa al messaggio successivo e in basso compare l’avviso «Segnato come fatto» con «Annulla» e la barra del tempo.',
+        shot: 'completato',
+        run: async (page) => {
+          await row(page, 'Q4 proposal').click();
+          await page.getByRole('toolbar', { name: 'Azioni sul messaggio' }).getByRole('button', { name: 'Completa', exact: true }).click();
+          await page.getByRole('region', { name: 'Azioni recenti sulle email' }).getByRole('button', { name: /^Annulla/ }).waitFor();
+        },
+      },
+      {
+        user: 'Preme «Annulla» nell’avviso',
+        see: 'Il messaggio torna in Posta in arrivo, nella sua sezione.',
+        shot: 'annullato',
+        run: async (page) => {
+          await page.getByRole('region', { name: 'Azioni recenti sulle email' }).getByRole('button', { name: /^Annulla/ }).click();
+          await row(page, 'Q4 proposal').waitFor();
+        },
+      },
+      {
+        user: 'Apre «Photos from the trip» e preme «Archivia messaggio»',
+        see: 'Il messaggio va in Archivio; l’avviso dice che cosa è stato archiviato.',
+        shot: 'archiviato',
+        run: async (page) => {
+          await row(page, 'Photos from the trip').click();
+          await page.getByRole('heading', { name: 'Photos from the trip', level: 2 }).waitFor();
+          await page.getByRole('button', { name: 'Archivia messaggio' }).click();
+          await page.getByRole('region', { name: 'Azioni recenti sulle email' }).getByRole('button', { name: /^Annulla/ }).waitFor();
+        },
+      },
+      {
+        user: 'Lascia scadere il tempo e apre «Archivio»',
+        see: 'Passato il tempo per annullare l’avviso sparisce; il messaggio è nella cartella Archivio.',
+        shot: 'in-archivio',
+        run: async (page) => {
+          await page.clock.fastForward(15000);
+          await page.getByRole('navigation', { name: 'Barra laterale' }).getByRole('button', { name: /^Archivio/ }).click();
+          await row(page, 'Photos from the trip').waitFor();
+        },
+      },
+      {
+        user: 'Apre il messaggio archiviato e sceglie «Altre azioni» → «Sposta il messaggio nel cestino»',
+        see: 'Stesso schema: la riga esce dalla cartella e l’avviso offre «Annulla».',
+        shot: 'cestinato',
+        run: async (page) => {
+          await row(page, 'Photos from the trip').click();
+          await more(page).click();
+          await page.getByRole('menuitem', { name: 'Sposta il messaggio nel cestino' }).click();
+          await page.getByRole('region', { name: 'Azioni recenti sulle email' }).getByRole('button', { name: /^Annulla/ }).waitFor();
+        },
+      },
+    ],
+    variants: [
+      'Tastiera, con «Scorciatoie a un tasto» attive: `E` archivia il messaggio aperto.',
+      'Sulla riga, senza aprirla: il pulsante «Completa messaggio» compare su ogni riga di Posta in arrivo quando ci passa il puntatore, quando ha il fuoco o quando è la riga selezionata (non durante una ricerca o la selezione multipla).',
+      'Il tempo per annullare si sceglie in Impostazioni → Generali → «Tempo per annullare».',
+      'Più azioni vicine si impilano, un avviso ciascuna; due o più conferme non riuscite diventano un solo avviso «n azioni non confermate», e «Ignora tutte» le toglie tutte.',
+      'Se la conferma fallisce (rete, Gmail), l’avviso resta con l’errore e «Ignora l’azione non riuscita»; l’errore va anche in Cronologia delle attività.',
+      'Un messaggio fuori da Posta in arrivo ha in più, in «Altre azioni sul messaggio», la voce «Sposta in Posta in arrivo».',
+    ],
+    sources: ['desktop/src/components/Reader.tsx', 'desktop/src/components/UndoStack.tsx', 'desktop/src/lib/undo-notices.ts', 'desktop/src/App.tsx'],
+  },
+  {
+    id: 'posta-fissare-non-letto',
+    title: 'Fissare un messaggio e segnarlo come non letto',
+    category,
+    page: 'Posta in arrivo',
+    summary: 'Fissa un messaggio in cima e rimette il pallino del non letto.',
+    goal: 'Fissare tiene un messaggio nella sezione «Fissati» in testa a Posta in arrivo. «Segna il messaggio come non letto» rimette il pallino e il conteggio.',
+    diagram: `
+flowchart TD
+  A[Riga o messaggio aperto] -->|«Fissa messaggio»| B[Il messaggio sale in «Fissati»]
+  B -->|«Rimuovi fissaggio dal messaggio»| A
+  A -->|«Altre azioni» → «Segna il messaggio come non letto»| C[Pallino e conteggio tornano]`,
+    steps: [
+      {
+        user: 'Preme la puntina sulla riga «Dinner on Saturday?»',
+        see: 'Il messaggio passa nella sezione «Fissati», che ora ne conta due; la puntina resta premuta.',
+        shot: 'fissato',
+        run: async (page) => {
+          await page.locator('.mail-row', { hasText: 'Dinner on Saturday?' }).getByRole('button', { name: 'Fissa messaggio' }).click();
+          await page.getByRole('list', { name: 'Fissati' }).getByText('Dinner on Saturday?').waitFor();
+        },
+      },
+      {
+        user: 'Apre «Design review moved to 3 pm»',
+        see: 'Aprendolo, il messaggio diventa letto.',
+        shot: 'letto',
+        run: async (page) => {
+          await row(page, 'Design review moved to 3 pm').click();
+          await page.getByRole('heading', { name: 'Design review moved to 3 pm', level: 2 }).waitFor();
+        },
+      },
+      {
+        user: 'Sceglie «Altre azioni» → «Segna il messaggio come non letto»',
+        see: 'La riga riprende il pallino e il grassetto, e il conteggio di Posta in arrivo risale.',
+        shot: 'non-letto',
+        run: async (page) => {
+          await more(page).click();
+          await page.getByRole('menuitem', { name: 'Segna il messaggio come non letto' }).click();
+          await page.getByRole('button', { name: /^Non letto, Apri Design review/ }).waitFor();
+        },
+      },
+    ],
+    variants: ['«Fissa messaggio» è anche nella barra del pannello di lettura.', 'Anche fissare e segnare come non letto aprono l’avviso con «Annulla»; si annullano pure ripetendo il gesto.'],
+    sources: ['desktop/src/components/MailList.tsx', 'desktop/src/components/Reader.tsx'],
+  },
+  {
+    id: 'posta-posticipare',
+    title: 'Posticipare, dare una scadenza, aspettare una risposta',
+    category,
+    page: 'Posta in arrivo',
+    summary: 'Manda un messaggio in Posticipati, in Da fare o in In attesa con una data.',
+    goal: 'Tre modi di rimandare un messaggio, tutti da «Altre azioni sul messaggio»: «Posticipa a…» lo toglie da Posta in arrivo fino a una data, «Da fare entro…» gli dà una scadenza e lo mostra in Da fare, «Aspetto una risposta…» lo mette in In attesa. Ogni voce apre un sottomenu con i momenti proposti.',
+    diagram: `
+flowchart TD
+  A[Messaggio aperto] --> B[«Altre azioni sul messaggio»]
+  B -->|«Posticipa a domani»| P[Posticipati]
+  B -->|«Posticipa a…» → un momento| P
+  B -->|«Da fare entro…» → un momento| T[Da fare, con la scadenza]
+  B -->|«Aspetto una risposta…» → un momento| W[In attesa]
+  P -->|«Annulla posticipo»| A
+  T -->|«Togli la scadenza»| A
+  W -->|«Non aspetto più una risposta»| A`,
+    steps: [
+      {
+        user: 'Apre «Dinner on Saturday?», poi «Altre azioni» e porta il puntatore su «Posticipa a…»',
+        see: 'Il sottomenu elenca i momenti proposti con giorno e ora: Più tardi oggi, Stasera, Domani, Nel fine settimana…',
+        shot: 'sottomenu-posticipa',
+        keepPointer: true,
+        run: async (page) => {
+          await row(page, 'Dinner on Saturday?').click();
+          await page.getByRole('heading', { name: 'Dinner on Saturday?', level: 2 }).waitFor();
+          await more(page).click();
+          await page.getByRole('menuitem', { name: 'Posticipa a…' }).hover();
+          await page.getByRole('menu', { name: 'Posticipa a…' }).waitFor();
+        },
+      },
+      {
+        user: 'Sceglie «Domani»',
+        see: 'Il messaggio lascia Posta in arrivo; l’avviso «Posticipato» in basso offre «Annulla».',
+        shot: 'posticipato',
+        run: async (page) => {
+          await page.getByRole('menu', { name: 'Posticipa a…' }).getByRole('menuitem', { name: /^Domani / }).first().click();
+          await page.getByRole('region', { name: 'Azioni recenti sulle email' }).waitFor();
+        },
+      },
+      {
+        user: 'Apre la cartella «Posticipati»',
+        see: 'Il messaggio è lì, e la cartella Posticipati ora conta 1.',
+        shot: 'in-posticipati',
+        run: async (page) => {
+          await page.clock.fastForward(15000);
+          await page.getByRole('navigation', { name: 'Barra laterale' }).getByRole('button', { name: /^Posticipati/ }).click();
+          await row(page, 'Dinner on Saturday?').waitFor();
+        },
+      },
+      {
+        user: 'Torna in Posta in arrivo, apre «Photos from the trip» e sceglie «Altre azioni» → «Da fare entro…»',
+        see: 'Lo stesso sottomenu, per la scadenza.',
+        shot: 'sottomenu-da-fare',
+        keepPointer: true,
+        run: async (page) => {
+          await page.getByRole('navigation', { name: 'Barra laterale' }).getByRole('button', { name: /^Posta in arrivo/ }).click();
+          await row(page, 'Photos from the trip').click();
+          await page.getByRole('heading', { name: 'Photos from the trip', level: 2 }).waitFor();
+          await more(page).click();
+          await page.getByRole('menuitem', { name: 'Da fare entro…' }).hover();
+          await page.getByRole('menu', { name: 'Da fare entro…' }).waitFor();
+        },
+      },
+      {
+        user: 'Sceglie «La settimana prossima» e apre «Da fare»',
+        see: 'Il messaggio compare in Da fare con la sua scadenza; il conteggio della cartella sale.',
+        shot: 'in-da-fare',
+        run: async (page) => {
+          await page.getByRole('menu', { name: 'Da fare entro…' }).getByRole('menuitem', { name: /^La settimana prossima/ }).click();
+          await page.getByRole('navigation', { name: 'Barra laterale' }).getByRole('button', { name: /^Da fare/ }).click();
+          await row(page, 'Photos from the trip').waitFor();
+        },
+      },
+      {
+        user: 'Apre «In attesa»',
+        see: 'Qui stanno i messaggi per cui si aspetta una risposta: ci arrivano da «Aspetto una risposta» o «Aspetto una risposta…».',
+        shot: 'in-attesa',
+        run: async (page) => {
+          await page.getByRole('navigation', { name: 'Barra laterale' }).getByRole('button', { name: /^In attesa/ }).click();
+          await page.getByRole('heading', { name: 'In attesa', level: 1 }).waitFor();
+          await page.locator('.mail-row').first().locator('[data-slot=item-row-button]').click();
+        },
+      },
+    ],
+    variants: [
+      '«Posticipa a domani» e «Aspetto una risposta» in cima al menu sono le scelte a un clic, senza sottomenu.',
+      'Su un messaggio già posticipato il menu offre «Annulla posticipo»; con una scadenza «Togli la scadenza»; in attesa «Non aspetto più una risposta».',
+      '«Metti da parte» è una voce con la spunta: mette il messaggio in Da fare, nel gruppo «Un giorno», senza una data; in Posta in arrivo resta dov’era.',
+      'Gli orari proposti seguono il fuso e il formato scelti in Impostazioni → Generali.',
+    ],
+    sources: ['desktop/src/components/Reader.tsx', 'desktop/src/lib/schedule.ts'],
+  },
+  {
+    id: 'posta-selezione-multipla',
+    title: 'Agire su più messaggi insieme',
+    category,
+    page: 'Posta in arrivo',
+    summary: 'Entra nella selezione, spunta più righe e le archivia, completa, stampa o esporta.',
+    goal: 'Il pulsante «Seleziona messaggi» mette una casella su ogni riga e una barra di azioni sopra l’elenco: archivia, cestina, completa, segna come letto o non letto, stampa, scarica in .mbox.',
+    diagram: `
+flowchart TD
+  A[Elenco] -->|«Seleziona messaggi»| B[Caselle sulle righe, barra delle azioni spenta]
+  B -->|spunta una o più righe| C[«n selezionati», azioni accese]
+  B -->|«Seleziona i messaggi caricati»| C
+  C -->|Archivia / Sposta nel cestino / Completa| D[Righe fuori dall’elenco, avviso con «Annulla»]
+  C -->|Segna come letto / non letto| E[Righe lette o non lette]
+  C -->|Stampa selezionati| F[Anteprima di stampa]
+  C -->|Scarica .mbox| G[File salvato]
+  C -->|«Annulla selezione»| A`,
+    steps: [
+      {
+        user: 'Preme «Seleziona messaggi»',
+        see: 'Ogni riga ha una casella; sopra l’elenco la barra «0 selezionati» ha le azioni spente e la casella «Seleziona i messaggi caricati».',
+        shot: 'selezione-vuota',
+        run: async (page) => {
+          await page.getByRole('button', { name: 'Seleziona messaggi' }).click();
+          await page.getByRole('toolbar', { name: 'Azioni sui messaggi selezionati' }).waitFor();
+        },
+      },
+      {
+        user: 'Spunta «Design review moved to 3 pm» e «Dinner on Saturday?»',
+        see: 'La barra dice «2 selezionati» e le azioni si accendono.',
+        shot: 'due-selezionati',
+        run: async (page) => {
+          // Sigrid's checkbox: the <input> is visually hidden, the click goes on [data-slot=checkbox].
+          await page.locator('.mail-row', { hasText: 'Design review moved to 3 pm' }).locator('[data-slot=checkbox]').click();
+          await page.locator('.mail-row', { hasText: 'Dinner on Saturday?' }).locator('[data-slot=checkbox]').click();
+          await page.getByRole('status').filter({ hasText: '2 selezionati' }).waitFor();
+        },
+      },
+      {
+        user: 'Preme «Archivia» nella barra',
+        see: 'Le due righe escono dall’elenco; in basso compare un avviso «Archiviato» con «Annulla» per ciascun messaggio, e una notifica dice «2 messaggi accodati in locale. L’esito sul server è separato.»',
+        shot: 'archiviati',
+        run: async (page) => {
+          await page.getByRole('toolbar', { name: 'Azioni sui messaggi selezionati' }).getByRole('button', { name: 'Archivia' }).click();
+          await page.getByRole('region', { name: 'Azioni recenti sulle email' }).waitFor();
+        },
+      },
+    ],
+    variants: [
+      'Ogni clic su una casella spunta o toglie solo quella riga; per prenderle tutte c’è «Seleziona i messaggi caricati».',
+      '«Seleziona i messaggi caricati» prende solo le righe già in elenco, non quelle ancora da caricare.',
+      'Tasto destro su una riga spuntata: il menu agisce su tutte le righe selezionate (vedi [Menu del tasto destro](posta-menu-riga.md)).',
+      'Cambiare cartella, account o ricerca svuota la selezione.',
+    ],
+    sources: ['desktop/src/components/MailList.tsx', 'desktop/src/App.tsx'],
+  },
+  {
+    id: 'posta-menu-riga',
+    title: 'Usare il menu del tasto destro su una riga',
+    category,
+    page: 'Posta in arrivo',
+    summary: 'Tasto destro su un messaggio: rispondi, archivia, completa, posticipa, fissa.',
+    goal: 'Il tasto destro su una riga apre un menu nativo di Windows con le azioni del messaggio. Il menu non è disegnato nella pagina: lo disegna Tauri, e l’anteprima nel browser non lo mostra.',
+    before: 'Posta in arrivo. L’anteprima non ha il menu nativo: l’agente dichiara in `window.__previewRowMenu.choice` la voce che il menu «risponde».',
+    diagram: `
+flowchart TD
+  A[Tasto destro su una riga] --> B{La riga è tra quelle spuntate?}
+  B -->|no| C[Menu per quel messaggio]
+  B -->|sì| D[Menu per tutti i selezionati, senza Rispondi/Inoltra]
+  C --> E[Rispondi · Rispondi a tutti · Inoltra]
+  C --> F[Archivia · Sposta nel cestino · Completa · Posticipa a domani]
+  C --> G[Segna come letto / non letto · Fissa / Rimuovi fissaggio]
+  F --> H[Avviso con «Annulla»]`,
+    steps: [
+      {
+        user: 'Fa clic con il tasto destro su «Photos from the trip» e sceglie «Archivia»',
+        see: 'Nell’app il menu compare sotto il puntatore. Scelta «Archivia», la riga esce dall’elenco e compare l’avviso con «Annulla», come dal pannello di lettura.',
+        shot: 'archiviato-dal-menu',
+        run: async (page) => {
+          // The entry the native menu answers: reply, reply-all, forward, archive, moveToTrash, markAsDone, snooze,
+          // markAsSeen, markAsUnseen, pin, unpin, moveToInbox (lib/row-menu.ts).
+          await page.evaluate(() => { window.__previewRowMenu = { calls: [], choice: 'archive' }; });
+          await row(page, 'Photos from the trip').click({ button: 'right' });
+          await page.getByRole('region', { name: 'Azioni recenti sulle email' }).waitFor();
+        },
+      },
+    ],
+    variants: [
+      'Le voci, in ordine: Rispondi, Rispondi a tutti, Inoltra · Archivia, Sposta nel cestino, Completa, Posticipa a domani · Segna come letto e/o Segna come non letto · Fissa o Rimuovi fissaggio · Sposta in Posta in arrivo (solo fuori da Posta in arrivo).',
+      'Con più righe spuntate mancano le tre voci di risposta e le altre agiscono su tutte.',
+      'Mentre un messaggio aspetta il backend le voci che lo cambiano sono spente.',
+      'Le voci chieste al menu restano in `window.__previewRowMenu.calls`: un agente le legge da lì per controllarle.',
+    ],
+    native: ['Il menu è un menu di Windows (`desktop/src-tauri/src/row_menu.rs`), sotto il puntatore: nell’anteprima non c’è niente da fotografare.'],
+    sources: ['desktop/src/lib/row-menu.ts', 'desktop/src/App.tsx', 'desktop/tests/row-menu.mjs'],
+  },
+  {
+    id: 'posta-allegati',
+    title: 'Aprire e salvare un allegato',
+    category,
+    page: 'Posta in arrivo',
+    summary: 'Apre l’anteprima di un allegato accanto al messaggio e lo salva.',
+    goal: 'Gli allegati stanno in fondo al messaggio. Un clic apre l’anteprima in un pannello laterale, senza lasciare la posta; dal pannello si salva il file.',
+    diagram: `
+flowchart TD
+  A[Messaggio con allegati] -->|clic sull’allegato| B[Pannello dell’anteprima]
+  B -->|«Scarica l’allegato»| C[File salvato: avviso con «Apri» e «Mostra nella cartella»]
+  B -->|«Chiudi l’allegato» o Esc| A
+  B -->|tipo non mostrabile| D[Solo nome, dimensione e «Scarica l’allegato»]`,
+    steps: [
+      {
+        user: 'Apre «Q4 proposal» e guarda in fondo al messaggio',
+        see: 'La sezione «Allegati» elenca i file con nome, tipo di anteprima e dimensione.',
+        shot: 'messaggio-con-allegato',
+        run: async (page) => {
+          await row(page, 'Q4 proposal').click();
+          await page.getByRole('list', { name: 'Allegati' }).waitFor();
+        },
+      },
+      {
+        user: 'Fa clic su «Q4-proposal.txt»',
+        see: 'Il pannello dell’anteprima scorre da destra con il contenuto del file, il pulsante per salvarlo e la X per chiudere.',
+        shot: 'anteprima',
+        settle: 800,
+        run: async (page) => {
+          await page.getByRole('list', { name: 'Allegati' }).getByRole('button', { name: /Q4-proposal\.txt/ }).click();
+          await page.getByRole('button', { name: 'Chiudi l’allegato' }).waitFor();
+        },
+      },
+      {
+        user: 'Chiude il pannello',
+        see: 'Si torna al messaggio, con il fuoco sull’allegato.',
+        shot: 'chiuso',
+        run: async (page) => {
+          await page.getByRole('button', { name: 'Chiudi l’allegato' }).click();
+          await page.getByRole('button', { name: 'Chiudi l’allegato' }).waitFor({ state: 'hidden' });
+        },
+      },
+    ],
+    variants: [
+      'Testo, immagini e PDF si vedono nel pannello; i documenti di Office passano dai motori ArtCraft; un’email allegata (.eml) si apre come messaggio.',
+      'Un allegato troppo grande o di tipo sconosciuto mostra solo i suoi dati e il salvataggio.',
+      'Dopo il salvataggio un avviso offre «Apri» e «Mostra nella cartella».',
+    ],
+    native: ['Il salvataggio apre la finestra «Salva con nome» di Windows; nell’anteprima il browser scarica il file.'],
+    sources: ['desktop/src/components/AttachmentPanel.tsx', 'desktop/src/components/AttachmentPreview.tsx', 'desktop/src/components/AttachedMessageView.tsx', 'desktop/src/lib/saved-file.ts'],
+  },
+  {
+    id: 'posta-riassunto',
+    title: 'Riassumere un messaggio con l’IA',
+    category,
+    page: 'Posta in arrivo',
+    summary: 'Chiede il riassunto del messaggio aperto e lo nasconde.',
+    goal: '«Riassumi con l’IA» mette un riassunto sopra il testo del messaggio aperto. Lo scrive il provider scelto in Impostazioni → Assistente.',
+    diagram: `
+flowchart TD
+  A[Messaggio aperto] -->|«Riassumi con l’IA»| B[«Preparazione del riassunto…»]
+  B --> C[Riassunto sopra il testo]
+  B -->|provider non raggiungibile| E[Avviso d’errore]
+  C -->|«Nascondi riassunto»| A`,
+    steps: [
+      {
+        user: 'Apre «Q4 proposal» e preme «Riassumi con l’IA»',
+        see: 'Sopra il testo compare il blocco «Riassunto del messaggio»; il pulsante diventa «Nascondi riassunto».',
+        shot: 'riassunto',
+        settle: 1200,
+        run: async (page) => {
+          await row(page, 'Q4 proposal').click();
+          await page.getByRole('button', { name: 'Riassumi con l’IA' }).click();
+          await page.getByRole('heading', { name: 'Riassunto del messaggio' }).waitFor();
+        },
+      },
+      {
+        user: 'Preme «Nascondi riassunto»',
+        see: 'Il blocco sparisce e il messaggio torna com’era.',
+        shot: 'nascosto',
+        run: async (page) => {
+          await page.getByRole('button', { name: 'Nascondi riassunto' }).click();
+          await page.getByRole('button', { name: 'Riassumi con l’IA' }).waitFor();
+        },
+      },
+    ],
+    variants: ['Con il provider «Regole integrate · offline» il riassunto è locale e breve, come nell’anteprima.', 'Se il provider chiede un consenso o una chiave che manca, l’errore rimanda alle impostazioni.'],
+    sources: ['desktop/src/components/Reader.tsx', 'desktop/src/components/Settings.tsx'],
+  },
+  {
+    id: 'posta-stampa-esporta',
+    title: 'Stampare ed esportare un messaggio',
+    category,
+    page: 'Posta in arrivo',
+    summary: 'Apre l’anteprima di stampa di un’email o di una conversazione e scarica il .eml.',
+    goal: 'Da «Altre azioni sul messaggio» si stampa l’email o tutta la conversazione, passando da un’anteprima, e si scarica il messaggio in .eml. Dalla selezione multipla si stampano più messaggi e si scarica un .mbox.',
+    diagram: `
+flowchart TD
+  A[«Altre azioni sul messaggio»] -->|«Stampa email»| B[Anteprima di stampa]
+  A -->|«Stampa conversazione»| B
+  B -->|«Stampa / Salva PDF»| C[Finestra di stampa del sistema]
+  B -->|«Chiudi l’anteprima»| D[Messaggio]
+  A -->|«Scarica .eml»| E[File salvato: avviso con «Apri» e «Mostra nella cartella»]`,
+    steps: [
+      {
+        user: 'Apre «Design review moved to 3 pm» e sceglie «Altre azioni» → «Stampa email»',
+        see: 'Una finestra grande mostra il messaggio come verrà stampato: intestazioni, data completa, testo e il contatore dei messaggi (1 / 1).',
+        shot: 'anteprima-di-stampa',
+        settle: 700,
+        run: async (page) => {
+          await row(page, 'Design review moved to 3 pm').click();
+          await more(page).click();
+          await page.getByRole('menuitem', { name: 'Stampa email' }).click();
+          await page.getByRole('dialog', { name: 'Anteprima di stampa dell’email' }).waitFor();
+        },
+      },
+      {
+        user: 'Preme «Chiudi»',
+        see: 'Si torna al messaggio.',
+        shot: 'chiusa',
+        run: async (page) => {
+          await page.getByRole('button', { name: 'Chiudi l’anteprima di stampa' }).click();
+          await page.getByRole('dialog', { name: 'Anteprima di stampa dell’email' }).waitFor({ state: 'hidden' });
+        },
+      },
+    ],
+    variants: [
+      '«Stampa / Salva PDF» apre la finestra di stampa del sistema: da lì si sceglie la stampante o «Salva come PDF».',
+      '«Stampa conversazione» mette nell’anteprima tutti i messaggi della conversazione, uno per pagina.',
+      '«Scarica .eml» salva il messaggio originale; dalla selezione multipla «Scarica .mbox» ne salva più d’uno in un file.',
+      'Mentre un’esportazione è in corso le voci di stampa ed esportazione sono spente.',
+    ],
+    native: ['Il salvataggio di .eml e .mbox passa dalla finestra «Salva con nome» di Windows; nell’anteprima il browser scarica il file.'],
+    sources: ['desktop/src/components/PrintPreview.tsx', 'desktop/src/print.css', 'desktop/src/lib/preview-export.ts', 'desktop/src/App.tsx'],
+  },
+  {
+    id: 'posta-sincronizzare',
+    title: 'Sincronizzare la posta',
+    category,
+    page: 'Posta',
+    summary: 'Chiede subito la posta nuova e vede l’esito.',
+    goal: 'Qamille sincronizza da sé; il pulsante nella barra del titolo lo chiede subito. L’avanzamento sta nel pannello delle attività della barra laterale, non in un avviso; un errore invece resta scritto nella striscia di stato sotto la barra del titolo, con «Riprova».',
+    diagram: `
+flowchart TD
+  A[«Sincronizza posta»] --> B[Attività «in corso» nella barra laterale]
+  B -->|riuscita| C[Elenco aggiornato, attività tra le recenti]
+  B -->|fallita| D[Striscia «Sincronizzazione non riuscita» con «Riprova»]
+  D -->|«Riprova»| B`,
+    steps: [
+      {
+        user: 'Preme «Sincronizza posta» nella barra del titolo',
+        see: 'La sincronizzazione parte per tutti gli account; nell’anteprima finisce subito.',
+        shot: 'sincronizzata',
+        run: async (page) => {
+          await page.getByRole('button', { name: 'Sincronizza posta' }).click();
+        },
+      },
+      {
+        user: 'Apre «Cronologia delle attività» nella barra laterale',
+        see: 'Il pannello «Attività» elenca ciò che è in corso e, sotto «Recenti», le attività appena finite, con «Vedi tutta l’attività»; nell’app vi compare anche la sincronizzazione, che nell’anteprima finisce subito e non compare: l’esito è l’avviso «La posta in arrivo è aggiornata».',
+        shot: 'pannello-attivita',
+        settle: 600,
+        run: async (page) => {
+          await page.locator('[data-activity=toggle]').click();
+          await page.locator('#activity-panel').waitFor();
+        },
+      },
+    ],
+    variants: [
+      'Palette dei comandi: «Sincronizza posta» (assente mentre una sincronizzazione è in corso).',
+      'Se fallisce: un avviso per ogni errore diverso, la striscia di stato sotto la barra del titolo con «Riprova» e il conteggio rosso su «Cronologia delle attività».',
+    ],
+    sources: ['desktop/src/App.tsx', 'desktop/src/lib/mail-sync.ts', 'desktop/src/components/ActivityCenter.tsx'],
+  },
+];
+
+// What the steps call: the flow's page prints the ones it uses before its steps.
+export const helpers = { row, more };

@@ -3,6 +3,20 @@
 One section per release, newest first: `## <version>` and what changed for whoever uses the app. The section of the
 version the files hold is the release's notes on GitHub; the pull request into main is refused without it.
 
+## 0.0.5
+
+- Search results stay in the mail list. You can match a whole phrase and change filters or sorting
+  there. A new search or sort starts at the first result. Refreshing keeps your scroll position.
+- File uploads release their slot as soon as the transfer finishes. Document reading and model
+  requests take turns across accounts. A temporary database error now asks the app to retry
+  instead of treating a valid session as expired.
+- The server batches usage counters, reads sync data on a separate connection and limits how
+  long connections can hold up shutdown. Compose checks server health and defaults to an 8 GiB
+  memory limit. On Linux, document reading requires seccomp by default.
+- Before upgrading a self-hosted server, back up the database and provider settings. Set
+  `QAMILLE_SETTINGS_KEY` outside the data volume. Otherwise the server uses the admin key to
+  encrypt saved provider credentials. Older servers cannot open the upgraded database.
+
 ## 0.0.4
 
 - Sending, scheduling and discarding a draft now check the version you reviewed. If a batch action

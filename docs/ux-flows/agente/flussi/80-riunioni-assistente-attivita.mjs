@@ -67,7 +67,7 @@ flowchart TD
       'Una riunione senza trascrizione mostra «Questa riunione non ha ancora una trascrizione» con «Trascrivi»; se il motore non è configurato, «Apri Impostazioni › Riunioni».',
       'Mentre lavora, il dettaglio mostra «Sto trascrivendo la riunione» o «Sto scrivendo la sintesi», con «Annulla»: si può lasciare la pagina, il lavoro continua.',
       'Senza un assistente configurato la sintesi rimanda a «Apri Impostazioni».',
-      'Una registrazione interrotta è «Da recuperare»: «Recupera audio» la ripristina e la trascrizione riparte da sola.',
+      'Per una registrazione interrotta «Da recuperare», usa «Recupera audio». Se la trascrizione manca, controlla il motore e le azioni disponibili nel dettaglio.',
       'L’assistente può aprire una riunione da una sua risposta: si arriva qui con la riunione già aperta.',
     ],
     sources: meetingSources,
@@ -78,16 +78,16 @@ flowchart TD
     category: 'Riunioni',
     page: 'Riunioni',
     summary: 'Avvia una registrazione, la vede in corso da ogni pagina, la termina.',
-    goal: '«Registra ora» registra il microfono e l’audio del computer. Mentre la registrazione è in corso un indicatore resta nella striscia di stato di ogni pagina; alla fine partono da sole la trascrizione e la sintesi.',
+    goal: '«Registra ora» apre le opzioni. «Registra» avvia la registrazione. Passando alla Posta resta visibile un indicatore. Dopo «Termina», la trascrizione e la sintesi dipendono dai motori disponibili.',
     diagram: `
 flowchart TD
   A[Riunioni] -->|«Registra ora»| B[Nome facoltativo e dispositivi]
   B -->|«Registra»| C[In registrazione: tempo, livelli, Pausa, Termina]
   C -->|cambia pagina| D[Indicatore nella striscia di stato: clic per tornare]
   C -->|«Pausa» / «Riprendi»| C
-  C -->|«Termina»| E[In elaborazione: trascrizione, poi sintesi]
+  C -->|«Termina»| E[Elaborazione con i motori disponibili]
   E --> F[Riunione tra le passate]
-  A -->|evento del calendario → «Partecipa e registra»| C`,
+  H[Evento con collegamento nell’app installata] -->|«Partecipa e registra»| C`,
     steps: [
       {
         user: 'Apre Riunioni e preme «Registra ora»',
@@ -114,31 +114,33 @@ flowchart TD
       },
       {
         user: 'Passa alla Posta mentre registra',
-        see: 'Sotto la barra del titolo una striscia di stato dice «Registrazione in corso», con il tempo trascorso e quanto audio è già salvato («Su disco»), e «Apri Meeting» riporta alla riunione.',
+        see: 'Sotto la barra del titolo una striscia di stato dice «Registrazione in corso», con il tempo trascorso e quanto audio è già salvato («Su disco»), e «Apri Meeting» riporta alla riunione. Il nome usato dal lettore di schermo è «Apri registrazione».',
         shot: 'indicatore',
         settle: 700,
         run: async (page) => {
           await place(page, 'Posta').click();
           await page.getByRole('heading', { name: 'Posta in arrivo', level: 1 }).waitFor();
+          await page.getByRole('button', { name: 'Apri registrazione', exact: true }).waitFor();
         },
       },
       {
         user: 'Torna alla riunione e preme «Termina»',
-        see: 'La registrazione si chiude e passa «In elaborazione»: prima la trascrizione, poi la sintesi.',
+        see: 'La riunione passa sotto «In elaborazione». Il dettaglio mostra «Sto trascrivendo la riunione», qui al 25%, e «Annulla». Si può lasciare la pagina mentre il lavoro continua.',
         shot: 'terminata',
         settle: 1200,
         run: async (page) => {
           await place(page, 'Riunioni').click();
           await page.getByRole('list', { name: 'In corso' }).getByRole('button', { name: /^Chiamata con il fornitore/ }).click();
           await page.getByRole('button', { name: 'Termina' }).click();
+          await page.getByText('Sto trascrivendo la riunione', { exact: true }).waitFor();
         },
       },
     ],
     variants: [
-      'Da un evento del Calendario con collegamento: «Partecipa e registra» apre la chiamata e avvia la registrazione con il nome dell’evento.',
+      'Nell’app installata, da un evento del Calendario con collegamento, «Partecipa e registra» apre la chiamata e avvia la registrazione con il nome dell’evento.',
       'Con una registrazione già in corso «Registra ora» è spento («Una registrazione è già in corso»).',
-      'Chiudere Qamille mentre registra chiede conferma; se si conferma la registrazione viene terminata e salvata.',
-      'Prima di una riunione in calendario compare un promemoria in una finestra a parte (Impostazioni → Riunioni → Promemoria).',
+      'Per uscire mentre registri, scegli «Esci» dal menu dell’icona e rispondi alla richiesta di conferma. Nascondere la finestra con la X non termina la registrazione.',
+      'Nell’app installata, con i promemoria attivi, una finestra avvisa prima delle riunioni con collegamento supportato. Vedi Impostazioni → Riunioni.',
       'Microfono, audio del computer, lingua e motore di trascrizione si scelgono in Impostazioni → Riunioni.',
     ],
     native: ['La registrazione vera usa i dispositivi audio di Windows; l’anteprima la simula senza catturare audio.', 'Il promemoria delle riunioni è una seconda finestra Tauri (`desktop/reminder.html`).'],
@@ -149,13 +151,14 @@ flowchart TD
     title: 'Rinominare o eliminare una riunione',
     category: 'Riunioni',
     page: 'Riunioni',
-    summary: 'Dal menu della riunione: cambia il nome, elimina l’audio o tutta la riunione.',
-    goal: 'Ogni riunione ha un menu «Altre azioni» in testa al dettaglio. L’audio si può eliminare da solo, tenendo trascrizione e sintesi.',
+    summary: 'Rinomina una riunione passata, apre la conferma di eliminazione e annulla.',
+    goal: 'La riunione passata dell’esempio ha un menu «Altre azioni» in testa al dettaglio. L’audio si può eliminare da solo, tenendo trascrizione e sintesi.',
     diagram: `
 flowchart TD
   A[Dettaglio della riunione] -->|«Altre azioni»| B[Menu: Rinomina, Elimina]
   B -->|«Rinomina»| C[Finestra con il nome] -->|«Salva»| A
   B -->|«Elimina»| D[Conferma «Eliminare «…»?»] -->|«Elimina»| D2[La riunione esce dall’elenco]
+  D -->|«Annulla»| A
   A -->|«Elimina audio»| E[Conferma] --> F[Restano trascrizione e sintesi]`,
     steps: [
       {
@@ -190,6 +193,27 @@ flowchart TD
           await page.getByRole('list', { name: 'Passate' }).getByRole('button', { name: /^Revisione dei prezzi/ }).waitFor();
         },
       },
+      {
+        user: 'Torna in «Altre azioni» e sceglie «Elimina»',
+        see: 'La conferma avverte che si perdono sia la registrazione sia il testo. Non si può annullare una volta confermato.',
+        shot: 'conferma', recapture: true,
+        run: async (page) => {
+          await page.getByRole('region', { name: 'Dettaglio riunione' }).getByRole('button', { name: 'Altre azioni' }).click();
+          await page.getByRole('menuitem', { name: 'Elimina', exact: true }).click();
+          await page.getByRole('dialog', { name: 'Eliminare «Revisione dei prezzi»?' }).getByText(/Non si può annullare/).waitFor();
+        },
+      },
+      {
+        user: 'Preme «Annulla»',
+        see: 'La finestra si chiude. La riunione conserva il nuovo nome.',
+        shot: 'conservata', recapture: true,
+        run: async (page) => {
+          const dialog = page.getByRole('dialog', { name: 'Eliminare «Revisione dei prezzi»?' });
+          await dialog.getByRole('button', { name: 'Annulla', exact: true }).click();
+          await dialog.waitFor({ state: 'hidden' });
+          await page.getByRole('heading', { name: 'Revisione dei prezzi', level: 2 }).waitFor();
+        },
+      },
     ],
     variants: [
       '«Elimina» chiede conferma («Eliminare «…»?»: la registrazione e il testo vengono rimossi e non si può annullare); confermando, la riunione esce dall’elenco.',
@@ -203,8 +227,8 @@ flowchart TD
     title: 'Chiedere all’assistente',
     category: 'Assistente',
     page: 'Assistente',
-    summary: 'Fa una domanda sulla propria posta, legge la risposta e apre le fonti.',
-    goal: 'L’assistente risponde a domande sulla posta, sugli eventi e sugli appunti delle riunioni. Ogni risposta porta le sue fonti: un clic apre l’email o l’allegato in una scheda accanto alla chat, oppure la riunione da cui viene.',
+    summary: 'Sceglie una domanda suggerita e la invia. L’anteprima mostra l’errore con «Riprova».',
+    goal: 'L’assistente risponde a domande sulla posta, sugli eventi e sugli appunti delle riunioni. Quando una risposta ha fonti, un clic apre l’email o l’allegato in una scheda accanto alla chat, oppure la riunione da cui viene.',
     diagram: `
 flowchart TD
   A[«Assistente» nella barra del titolo] --> B[Chat vuota con tre suggerimenti]
@@ -234,12 +258,12 @@ flowchart TD
         shot: 'domanda-pronta',
         run: async (page) => {
           await page.getByRole('button', { name: 'Riassumi la proposta del Q4' }).click();
-          await page.getByRole('button', { name: 'Invia', exact: true }).waitFor();
+          await page.getByRole('main', { name: 'Assistente' }).getByRole('button', { name: 'Invia', exact: true, disabled: false }).waitFor();
         },
       },
       {
         user: 'Preme «Invia»',
-        see: 'La domanda entra nella conversazione. Nell’app, sotto compare «Sto leggendo i messaggi pertinenti…» e poi la risposta con le sue fonti. L’anteprima non ha un assistente: qui si vede lo stato d’errore di una risposta, con «Riprova».',
+        see: 'La domanda entra nella conversazione. In questa anteprima la richiesta fallisce. Compare «Riprova».',
         shot: 'risposta-non-riuscita',
         settle: 1200,
         run: async (page) => {
@@ -249,9 +273,8 @@ flowchart TD
       },
     ],
     variants: [
-      'Chi risponde dipende da Impostazioni → Assistente: un modello locale, un provider con la propria chiave, o il server.',
+      'Per una risposta vera controlla la configurazione in Impostazioni → Assistente e la disponibilità del servizio di calcolo.',
       'La conversazione resta mentre si visitano le altre pagine; riparte da capo se cambia il server o l’elenco degli account.',
-      '«Rendi mobile» stacca la scheda della chat dal suo posto nella pagina.',
       'Una fonte aperta è una scheda con oggetto, mittente, data, testo e allegati del messaggio; un allegato aperto ha «Email di origine».',
     ],
     native: ['Il comando `ask_assistant` non esiste nell’anteprima: una risposta vera, con le fonti, si vede solo nell’app installata con un assistente configurato.'],
@@ -263,11 +286,11 @@ flowchart TD
     category: 'Attività',
     page: 'Attività',
     summary: 'Apre il pannello delle attività nella barra laterale e la cronologia completa, e la filtra.',
-    goal: 'Tutto ciò che Qamille fa da sé o su richiesta (azioni sulla posta, sincronizzazioni, indicizzazione, errori) finisce nella cronologia. Il pannello nella barra laterale mostra ciò che è in corso e le ultime cose; la pagina le mostra tutte, con i filtri. Un numero accanto alla voce segnala errori non ancora visti.',
+    goal: 'La cronologia raccoglie azioni sulla posta, sincronizzazioni, indicizzazione ed errori. Il pannello mostra i lavori in corso e quelli recenti. Nella pagina puoi filtrarli e caricarne altri. Un numero accanto alla voce segnala errori non ancora visti.',
     diagram: `
 flowchart TD
   A[Barra laterale → «Cronologia delle attività»] --> B[Pannello: In corso, Recenti]
-  B -->|clic su un’attività| C[Il posto a cui si riferisce]
+  B -->|clic su un’attività con destinazione| C[Il posto a cui si riferisce]
   B -->|«Vedi tutta l’attività»| D[Pagina «Attività»]
   D -->|Tutto / Azioni / Eventi / Errori| E[Elenco filtrato]
   D -->|«Carica altri»| F[Attività più vecchie]
@@ -295,11 +318,12 @@ flowchart TD
       },
       {
         user: 'Sceglie il filtro «Errori»',
-        see: 'Restano solo gli errori, ognuno con ciò che non è riuscito e perché.',
+        see: 'Resta un errore delle 06:30 per Work. Sotto «Invio non riuscito» si legge «Server unreachable».',
         shot: 'errori',
         settle: 600,
         run: async (page) => {
           await page.getByRole('group', { name: 'Filtra l’attività' }).getByRole('button', { name: 'Errori' }).click();
+          await page.locator('[data-activity-seq]').filter({ hasText: 'Invio non riuscito' }).filter({ hasText: 'Server unreachable' }).waitFor();
         },
       },
     ],

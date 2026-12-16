@@ -10,7 +10,7 @@ export default [
     title: 'Cercare nella posta',
     category,
     page: 'Posta',
-    summary: 'Scrive nel campo di ricerca, legge i risultati, li ordina e torna all’elenco.',
+    summary: 'Scrive nel campo di ricerca, legge il risultato, apre l’elenco degli ordinamenti e torna all’elenco.',
     goal: 'Il campo «Cerca nella posta» sta nella barra del titolo di ogni cartella della posta, tranne Bozze. I risultati prendono il posto dell’elenco mentre si scrive, con le parole trovate evidenziate, la cartella e la casella di ogni messaggio.',
     diagram: `
 flowchart TD
@@ -33,7 +33,7 @@ flowchart TD
       },
       {
         user: 'Scrive «proposal»',
-        see: 'L’elenco diventa «Risultati di ricerca»: un messaggio, con la parola evidenziata nell’oggetto e nel testo, la cartella e la casella. Il pannello resta aperto e copre gli strumenti sopra i risultati («Ordina per», «Non la trovo», «Filtri di ricerca»), che si vedono al passo dopo.',
+        see: 'L’elenco diventa «Risultati di ricerca»: un messaggio, con «proposal» evidenziato nell’oggetto. «Più recenti» resta visibile a sinistra. Il pannello copre parte della riga e indica «Tutti gli account · Tutta la posta, esclusi Spam e Cestino · Europe/Rome».',
         shot: 'risultati',
         settle: 900,
         run: async (page) => {
@@ -43,17 +43,17 @@ flowchart TD
       },
       {
         user: 'Preme Invio e apre il risultato',
-        see: 'Il pannello sotto il campo si chiude; il messaggio si apre a destra come da qualsiasi cartella.',
+        see: 'Il pannello si chiude. A destra resta aperto «Q4 proposal», già selezionato all’avvio. Ora si vedono «Non la trovo» e il pulsante dei filtri.',
         shot: 'risultato-aperto',
         run: async (page) => {
           await field(page).press('Enter');
-          await page.locator('.mail-row').first().locator('[data-slot=item-row-button]').click();
+          await page.locator('[data-mail-open]', { hasText: 'Q4 proposal' }).click();
           await page.getByRole('heading', { name: /Q4 proposal/, level: 2 }).waitFor();
         },
       },
       {
         user: 'Apre «Ordina per»',
-        see: 'I risultati si ordinano per data («Più recenti») o per «Pertinenza».',
+        see: 'I risultati si ordinano per data («Più recenti») o per «Pertinenza». Qui resta selezionato «Più recenti». Con l’operatore `around:` compare anche «Più vicine».',
         shot: 'ordina',
         run: async (page) => {
           await page.getByRole('combobox', { name: 'Ordina per' }).click();
@@ -76,7 +76,7 @@ flowchart TD
       'Palette dei comandi: «Cerca nella posta».',
       'La ricerca vale per l’account scelto nella barra laterale; con «Tutti gli account» cerca in tutte le caselle.',
       'Il campo accetta operatori (`from:`, `has:attachment`, `before:`…): il pannello li mostra sotto «Mostra operatori». Una ricerca scritta male mostra «Correggi la ricerca» con «Cerca come testo».',
-      'Il campo c’è solo nelle cartelle della posta: Calendario, Rubrica e le altre pagine hanno la loro ricerca.',
+      'Fuori dalla posta, Ctrl+K richiama la ricerca della posta. Il campo «Cerca nei contatti» della Rubrica serve invece a cercare persone.',
     ],
     sources,
   },
@@ -85,7 +85,7 @@ flowchart TD
     title: 'Filtrare la ricerca',
     category,
     page: 'Posta',
-    summary: 'Usa i filtri rapidi, le persone e i filtri avanzati al posto degli operatori.',
+    summary: 'Combina «Con allegato» con il filtro di cartella.',
     goal: 'Il pannello sotto il campo scrive la ricerca per la persona: un filtro rapido o una persona aggiungono il loro operatore al campo; «Filtri avanzati» apre un modulo con mittente, destinatario, periodo, allegato, cartella e stato.',
     diagram: `
 flowchart TD
@@ -93,7 +93,7 @@ flowchart TD
   A -->|una persona| B
   A -->|«Filtri avanzati»| C[Modulo: Da, A, Quando, Allegato, Cartella, Stato, Ordina per]
   C -->|«Applica»| B
-  C -->|«Azzera»: campi vuoti| C
+  C -->|«Azzera» svuota i criteri del modulo| C
   B -->|icona «Filtri di ricerca» sopra i risultati| A`,
     steps: [
       {
@@ -109,7 +109,7 @@ flowchart TD
       },
       {
         user: 'Nel pannello, rimasto aperto, apre «Filtri avanzati»',
-        see: 'In cima il pannello elenca i «Filtri applicati», ognuno con la sua X. Il modulo ha un campo per ogni criterio.',
+        see: 'In cima resta «Con allegato» con una X per toglierlo. Il modulo mostra i criteri principali. «Altri filtri» ne apre altri.',
         shot: 'filtri-avanzati',
         run: async (page) => {
           await panel(page).getByRole('button', { name: 'Filtri avanzati' }).click();
@@ -122,7 +122,7 @@ flowchart TD
         shot: 'filtro-cartella',
         run: async (page) => {
           await panel(page).getByRole('combobox', { name: 'Cartella' }).click();
-          await page.getByRole('option').first().waitFor();
+          await page.getByRole('option', { name: 'Posta in arrivo', exact: true }).waitFor();
         },
       },
       {
@@ -133,12 +133,14 @@ flowchart TD
         run: async (page) => {
           await page.getByRole('option', { name: 'Posta in arrivo' }).click();
           await panel(page).getByRole('button', { name: 'Applica' }).click();
+          await panel(page).waitFor({ state: 'hidden' });
+          await page.locator('[data-mail-open]', { hasText: 'Invoice #2291' }).waitFor();
         },
       },
     ],
     variants: [
       'I filtri rapidi sono: Non letti, Con allegato, Oggi, Ultimi 7 giorni, Fissati, Da fare.',
-      '«Altri filtri» nel modulo aggiunge i criteri meno usati.',
+      '«Altri filtri» aggiunge oggetto, testo, Cc, account, etichetta e categoria. «Azzera» svuota i criteri del modulo e lascia invariato l’ordinamento. Conferma con «Applica».',
       'Dopo una proposta scelta in «Non la trovo», sopra i risultati compare «Annulla modifica», che rimette la ricerca di prima.',
       'Tastiera: freccia giù dal campo porta il fuoco nel pannello.',
     ],
@@ -156,12 +158,12 @@ flowchart TD
   A[Ricerca senza risultati] --> B[«Nessuna email corrisponde ai filtri»]
   B -->|«Non la trovo»| C[Proposte per allargare]
   C -->|una proposta| D[Nuova ricerca]
-  C -->|«Cerca sul server»| E[Ricerca nella casella remota]
-  E -->|«Annulla ricerca sul server»| C
+  P[«Parziali»] -->|se disponibile, «Cerca sul server»| E[Ricerca nella casella remota]
+  E -->|«Annulla ricerca sul server»| P
   E --> F[«Altri risultati dal server»]`,
     steps: [
       {
-        user: 'Cerca «fattura» con il filtro «Non letti»',
+        user: 'Scrive «fattura is:unread» nel campo di ricerca',
         see: 'Nessun messaggio: l’elenco mostra «Nessuna email corrisponde ai filtri» e invita ad aprire i filtri.',
         shot: 'nessun-risultato',
         settle: 900,
@@ -172,19 +174,67 @@ flowchart TD
       },
       {
         user: 'Preme «Non la trovo»',
-        see: 'Un riquadro propone come allargare la ricerca.',
+        see: 'Nel riquadro «Amplia la ricerca» l’unica proposta è «Includi Spam e Cestino». La ricerca resta invariata finché non si sceglie la proposta.',
         shot: 'non-la-trovo',
         run: async (page) => {
           await page.getByRole('button', { name: 'Non la trovo' }).click();
-          await page.getByText(/Amplia la ricerca|Modifica i gruppi/).waitFor();
+          await page.getByRole('button', { name: 'Includi Spam e Cestino' }).waitFor();
         },
       },
     ],
     variants: [
-      'Se l’indice della posta non è ancora completo il pulsante diventa «Parziali», con un’icona d’avviso: il riquadro spiega la copertura e offre «Cerca sul server».',
+      'Se la copertura è incompleta o non verificata compare «Parziali» (nome accessibile «Risultati parziali»). «Cerca sul server» appare solo se la ricerca remota è disponibile. Vedi [Risultati parziali](cerca-risultati-parziali.md).',
       'Durante la ricerca sul server il riquadro offre «Annulla ricerca sul server»; se ce ne sono altri, «Altri risultati dal server».',
     ],
     sources: [...sources, 'desktop/tests/remote-search.mjs'],
+  },
+  {
+    id: 'cerca-risultati-parziali',
+    title: 'Completare una ricerca sul server',
+    category,
+    page: 'Posta',
+    summary: 'Controlla la copertura e carica due pagine di risultati dal server.',
+    goal: 'Quando compare «Parziali», controlla quanta posta è stata esaminata prima di concludere che un messaggio manca.',
+    before: 'L’anteprima simula 70 messaggi remoti. La prima richiesta ne restituisce 50.',
+    init: (data) => { window.__previewRemote = data; },
+    initArg: { total: 70 },
+    diagram: `flowchart TD
+  A[«Parziali»] -->|«Cerca sul server»| B[50 di 70]
+  B -->|«Altri risultati dal server»| C[70 di 70]`,
+    steps: [
+      {
+        user: 'Cerca «fattura», preme Invio e apre «Parziali»',
+        see: 'Il riquadro spiega la copertura e offre «Cerca sul server».',
+        shot: 'copertura', recapture: true,
+        run: async (page) => {
+          await field(page).fill('fattura');
+          await field(page).press('Enter');
+          await page.getByRole('button', { name: 'Risultati parziali', exact: true }).click();
+          await page.getByRole('button', { name: 'Cerca sul server' }).waitFor();
+        },
+      },
+      {
+        user: 'Preme «Cerca sul server»',
+        see: 'Il riquadro indica 50 di 70. Il pulsante propone di caricare gli altri risultati.',
+        shot: 'prima-pagina', recapture: true,
+        run: async (page) => {
+          await page.getByRole('button', { name: 'Cerca sul server' }).click();
+          await page.locator('[data-search-coverage]').filter({ hasText: '50 di 70' }).waitFor();
+        },
+      },
+      {
+        user: 'Preme «Altri risultati dal server»',
+        see: 'Il totale sale a 70 di 70 e il pulsante scompare.',
+        shot: 'completa', recapture: true,
+        run: async (page) => {
+          const more = page.getByRole('button', { name: 'Altri risultati dal server' });
+          await more.click();
+          await page.locator('[data-search-coverage]').filter({ hasText: '70 di 70' }).waitFor();
+          await more.waitFor({ state: 'hidden' });
+        },
+      },
+    ],
+    sources: [...sources, 'desktop/tests/remote-search.mjs', 'desktop/src/lib/preview.ts'],
   },
 ];
 

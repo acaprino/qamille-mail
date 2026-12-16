@@ -396,10 +396,12 @@ export default function MailList({
       ? stableItems.filter((e) => !e.read || sectionLocks[e.id])
       : stableItems;
   const checkedItems = checked.filter((id) => items.some((e) => e.id === id));
+  const selectedIds = new Set(checkedItems);
+  const checkedRows = items.filter((item) => selectedIds.has(item.id));
   const allChecked = items.length > 0 && checkedItems.length === items.length;
-  const checkedMessageIds = items.filter((item) => checkedItems.includes(item.id)).flatMap((item) => item.message_ids);
+  const checkedMessageIds = checkedRows.flatMap((item) => item.message_ids);
   function dragIds(item: EmailSummary) {
-    return checkedItems.includes(item.id) ? checkedMessageIds : item.message_ids;
+    return selectedIds.has(item.id) ? checkedMessageIds : item.message_ids;
   }
   // Drop the ticks of rows that left the list. An updater, so that it works on the latest list: the
   // reset above (a new scope or tab) runs in the same commit, and a stale `checkedItems` written after
@@ -429,7 +431,7 @@ export default function MailList({
     const fromKeyboard = !pointer.pointerType || pointer.button < 0;
     const box = row.getBoundingClientRect();
     const at = fromKeyboard ? { x: box.left + 16, y: box.bottom } : { x: event.clientX, y: event.clientY };
-    rowMenu(item.id, at, checkedItems.includes(item.id) ? [...checkedItems] : [item.id]);
+    rowMenu(item.id, at, selectedIds.has(item.id) ? [...checkedItems] : [item.id]);
   }
   const tasks = view === 'Tasks' && !search;
   const grouped = (view === 'Inbox' && mode === 'Smart' && !search) || tasks;
@@ -521,7 +523,7 @@ export default function MailList({
     const list = (
       <ItemList aria-label={title} animated divided currentMark="ink">
         {group.items.map((email) => (
-          <MailRow key={rowKey(email)} email={email} checked={checkedItems.includes(email.id)} {...rowProps} />
+          <MailRow key={rowKey(email)} email={email} checked={selectedIds.has(email.id)} {...rowProps} />
         ))}
       </ItemList>
     );
@@ -559,7 +561,9 @@ export default function MailList({
   const messageCount = `${checkedMessageIds.length} ${checkedMessageIds.length === 1 ? 'email' : t('email', 'emails')}`;
   // The row menu's group actions for the ticked rows (its locks and its folder rules), with one of read and unread:
   // read while any of them is unread.
-  const checkedRows = items.filter((item) => checkedItems.includes(item.id));
+  const hiddenChecked = checkedRows.length && grouped
+    ? checkedRows.length - shownItems.filter((item) => selectedIds.has(item.id)).length
+    : 0;
   const lockedRows = checkedMessageIds.some((id) => busyIds.has(id));
   const bulkEntries = rowMenuEntries(checkedRows.length ? checkedRows : items.slice(0, 1), view, lockedRows, t)
     .filter((entry): entry is RowMenuEntry & { value: string } => entry.value !== null && Object.hasOwn(BULK, entry.value))
@@ -655,8 +659,11 @@ export default function MailList({
             size="sm"
             wrap
             aria-label={t('Azioni sui messaggi selezionati', 'Selected message actions')}
-            summary={outputBusy ? t('Preparazione messaggi…', 'Preparing messages…') :
-              threads && checkedItems.length > 0 ? `${selectionCount} · ${messageCount}` : selectionCount}
+            summary={outputBusy ? t('Preparazione messaggi…', 'Preparing messages…') : [
+              selectionCount,
+              threads && checkedItems.length > 0 && messageCount,
+              hiddenChecked > 0 && t(`${hiddenChecked} in gruppi chiusi`, `${hiddenChecked} in collapsed groups`),
+            ].filter(Boolean).join(' · ')}
             clearLabel={t('Annulla selezione', 'Cancel selection')}
             onClear={() => {
               setSelecting(false);

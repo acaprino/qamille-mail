@@ -263,8 +263,8 @@ export default function McpSettings({ workspace, notify }: McpSettingsProps) {
             )}
             {dirty() && (
               <Note title={tr(
-                'Salva o scarta i permessi prima di cambiare profilo, avviare il processo o installare un assistente.',
-                'Save or discard permissions before switching profiles, starting the worker or installing an assistant.',
+                'Usa «Salva permessi assistenti» o scarta i permessi prima di cambiare profilo, avviare il processo o installare un assistente. «Salva modifiche» riguarda le altre impostazioni.',
+                'Use “Save assistant permissions” or discard permissions before switching profiles, starting the worker or installing an assistant. “Save changes” applies to other settings.',
               )} actions={
                 <Button variant="secondary" disabled={state.busy} onClick={selectProfile}>
                   {tr('Scarta modifiche ai permessi', 'Discard permission changes')}

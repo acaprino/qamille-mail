@@ -1,19 +1,60 @@
 <!-- Pagina generata da docs/ux-flows/agente: si cambia la definizione del flusso, non questo file. -->
 
-# Creare, modificare ed eliminare un evento
+# Creare, riaprire ed eliminare un evento
 
 | | |
 |---|---|
 | Categoria | Calendario |
 | Pagina | Calendario |
 | Id | `calendario-evento` |
-| Riproduzione | `node docs/ux-flows/agente/run.mjs calendario-evento` |
+| Riproduzione su una macchina autorizzata | `node docs/ux-flows/agente/run.mjs calendario-evento` |
 
 Un evento si crea da «Nuovo evento» o con un clic su una casella della griglia. Il modulo si apre in un pannello a destra, con il calendario ancora visibile dietro e l’evento già disegnato al suo posto.
 
 ## Punto di partenza
 
 L’anteprima appena aperta: Posta in arrivo, con i dati di esempio.
+
+Con Chromium già aperto come `browser` ([guida](../riprodurre.md)), esegui questi blocchi in ordine nello stesso modulo. Ogni passo usa lo stato lasciato dal precedente.
+
+```js
+const context = await browser.newContext({
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "deviceScaleFactor": 1,
+  "locale": "it-IT",
+  "timezoneId": "Europe/Rome",
+  "colorScheme": "light",
+  "reducedMotion": "reduce"
+});
+const page = await context.newPage();
+const prepare = async function prepare(page, url, start, init, initArg, ready) {
+  page.setDefaultTimeout(8000);
+  await page.clock.install({ time: new Date(start) });
+  if (init) await page.addInitScript(init, initArg);
+  const response = await page.goto(url);
+  if (!response?.ok()) throw new Error('Preview HTTP ' + response?.status());
+  if (ready) {
+    await page.locator('.app-shell').waitFor({ timeout: 20000 });
+    await page.locator('.message-title').filter({ hasText: 'Q4 proposal' }).waitFor({ timeout: 20000 });
+  }
+  await page.waitForFunction(() => Array.isArray(window.__previewCalls));
+};
+const finish = async function finish(page, keepPointer, settle) {
+  if (!keepPointer) await page.mouse.move(0, 0);
+  if (settle) await page.waitForTimeout(settle);
+};
+const init = undefined;
+const initArg = undefined;
+await prepare(page, process.env.QAMILLE_PREVIEW_URL || 'http://127.0.0.1:1420', '2026-11-03T09:30:00+01:00', init, initArg, true);
+const place = (page, name) => page.getByRole('navigation', { name: 'Navigazione principale' }).getByRole('button', { name });
+const calendar = async (page) => {
+  await place(page, 'Calendario').click();
+  await page.getByRole('group', { name: 'Vista del calendario' }).waitFor();
+};
+```
 
 ## Mappa del flusso
 
@@ -32,31 +73,22 @@ flowchart TD
 
 ## Passi
 
-I passi usano questi aiuti, da definire una volta:
-
-```js
-const place = (page, name) => page.getByRole('navigation', { name: 'Navigazione principale' }).getByRole('button', { name });
-const calendar = async (page) => {
-  await place(page, 'Calendario').click();
-  await page.getByRole('group', { name: 'Vista del calendario' }).waitFor();
-};
-```
-
 ### 1. Apre il Calendario e preme «Nuovo evento»
 
 A destra si apre il pannello «Nuovo evento»; nella griglia compare già un segnaposto alla prossima mezz’ora di oggi (qui le 10:00, accanto a «Partnership kickoff»).
 
 ![Apre il Calendario e preme «Nuovo evento»](../screenshot/calendario-evento/01-nuovo-evento.png)
 
-Per un agente:
+Per un agente
 
 ```js
-await calendar(page);
-await page.getByRole('button', { name: 'Nuovo evento' }).first().click();
-await page.getByRole('dialog', { name: 'Nuovo evento' }).waitFor();
+await (async (page) => {
+          await calendar(page);
+          await page.getByRole('button', { name: 'Nuovo evento', exact: true }).click();
+          await page.getByRole('dialog', { name: 'Nuovo evento' }).waitFor();
+        })(page);
+await finish(page, false, 700);
 ```
-
-Comandi al backend: `search_suggestions`, `read_mail`, `mail_action`, `contacts_list`, `prefetch_mail`, `workspace_snapshot`, `list_events`.
 
 ### 2. Scrive il titolo e il luogo
 
@@ -64,12 +96,15 @@ Il segnaposto nella griglia prende il titolo mentre lo si scrive.
 
 ![Scrive il titolo e il luogo](../screenshot/calendario-evento/02-modulo-compilato.png)
 
-Per un agente:
+Per un agente
 
 ```js
-const form = page.getByRole('dialog', { name: 'Nuovo evento' });
-await form.getByPlaceholder('Aggiungi un titolo').fill('Revisione del budget');
-await form.getByPlaceholder('Aggiungi un luogo').fill('Sala piccola');
+await (async (page) => {
+          const form = page.getByRole('dialog', { name: 'Nuovo evento' });
+          await form.getByPlaceholder('Aggiungi un titolo').fill('Revisione del budget');
+          await form.getByPlaceholder('Aggiungi un luogo').fill('Sala piccola');
+        })(page);
+await finish(page, false, 300);
 ```
 
 ### 3. Preme «Salva»
@@ -78,14 +113,16 @@ Il pannello si chiude, l’evento resta nella griglia e un avviso conferma «Eve
 
 ![Preme «Salva»](../screenshot/calendario-evento/03-evento-salvato.png)
 
-Per un agente:
+Per un agente
 
 ```js
-await page.getByRole('dialog', { name: 'Nuovo evento' }).getByRole('button', { name: 'Salva' }).click();
-await page.getByRole('button', { name: /^Revisione del budget/ }).waitFor();
+await (async (page) => {
+          await page.getByRole('dialog', { name: 'Nuovo evento' }).getByRole('button', { name: 'Salva' }).click();
+          await page.getByRole('button', { name: /^Revisione del budget/ }).waitFor();
+          await page.getByText('Evento salvato', { exact: true }).waitFor();
+        })(page);
+await finish(page, false, 300);
 ```
-
-Comandi al backend: `save_event`, `list_events`.
 
 ### 4. Fa clic sull’evento nella griglia
 
@@ -93,27 +130,32 @@ Il pannello «Modifica evento» ha gli stessi campi, già compilati, e in fondo 
 
 ![Fa clic sull’evento nella griglia](../screenshot/calendario-evento/04-modifica-evento.png)
 
-Per un agente:
+Per un agente
 
 ```js
-await page.clock.fastForward(8000);
-await page.getByRole('button', { name: /^Revisione del budget/ }).click();
-await page.getByRole('dialog', { name: 'Modifica evento' }).waitFor();
+await (async (page) => {
+          await page.getByRole('button', { name: /^Revisione del budget/ }).click();
+          await page.getByRole('dialog', { name: 'Modifica evento' }).waitFor();
+        })(page);
+await finish(page, false, 700);
 ```
 
-Comandi al backend: `list_events`.
-
-### 5. Preme «Elimina»
+### 5. Aspetta che sparisca l’avviso e preme «Elimina»
 
 Una domanda di conferma avverte che l’eliminazione non si può annullare.
 
-![Preme «Elimina»](../screenshot/calendario-evento/05-conferma-eliminazione.png)
+![Aspetta che sparisca l’avviso e preme «Elimina»](../screenshot/calendario-evento/05-conferma-eliminazione.png)
 
-Per un agente:
+Per un agente
 
 ```js
-await page.getByRole('dialog', { name: 'Modifica evento' }).getByRole('button', { name: 'Elimina' }).click();
-await page.getByText('Non si può annullare').waitFor();
+await (async (page) => {
+          await page.clock.fastForward(11000);
+          await page.getByText('Evento salvato', { exact: true }).waitFor({ state: 'hidden' });
+          await page.getByRole('dialog', { name: 'Modifica evento' }).getByRole('button', { name: 'Elimina' }).click();
+          await page.getByText('Non si può annullare').waitFor();
+        })(page);
+await finish(page, false, 300);
 ```
 
 ### 6. Conferma con «Elimina»
@@ -122,21 +164,25 @@ L’evento sparisce dalla griglia; un avviso conferma «Evento eliminato».
 
 ![Conferma con «Elimina»](../screenshot/calendario-evento/06-evento-eliminato.png)
 
-Per un agente:
+Per un agente
 
 ```js
-await page.getByRole('dialog', { name: /^Eliminare/ }).getByRole('button', { name: 'Elimina' }).click();
-await page.getByRole('button', { name: /^Revisione del budget/ }).waitFor({ state: 'hidden' });
+await (async (page) => {
+          await page.getByRole('dialog', { name: /^Eliminare/ }).getByRole('button', { name: 'Elimina' }).click();
+          await page.getByRole('button', { name: /^Revisione del budget/ }).waitFor({ state: 'hidden' });
+          await page.getByText('Evento eliminato', { exact: true }).waitFor();
+        })(page);
+await finish(page, false, 300);
 ```
 
-Comandi al backend: `delete_event`, `list_events`.
+Alla fine del flusso chiudi il contesto con `await context.close()`.
 
 ## Varianti e casi limite
 
-- Un clic su un’ora della griglia («Aggiungi un evento: 3 nov 14:00») apre lo stesso pannello con data e ora già messe; il «+» in «Tutto il giorno» apre un evento di quel giorno dalle 9:00 alle 10:00.
-- «Ripeti» crea una serie. Modificando o eliminando un evento di una serie il pannello chiede a che cosa applicare: «Solo questo evento», «Questo e i successivi», «Tutta la serie».
-- «Invitati» accetta più indirizzi separati da virgola; «Avvisa» sceglie chi riceve l’invito (tutti, solo esterni, nessuno).
-- «Aggiungi videochiamata Google Meet» c’è solo sui calendari Google. Un evento con collegamento ha «Partecipa» e «Partecipa e registra» (apre Riunioni).
+- Un clic su un’ora della griglia apre il pannello con data e ora già impostate. Per cambiare un evento, aprilo, modifica un campo e premi «Salva».
+- Su un calendario Google, «Ripeti» crea una serie. Questo campo manca nel calendario locale. Modificando o eliminando un evento di una serie il pannello chiede a che cosa applicare: «Solo questo evento», «Questo e i successivi», «Tutta la serie».
+- «Invitati» accetta indirizzi separati da virgole. Il calendario locale li conserva senza spedire inviti. Su Google, con invitati presenti o già elencati nell’evento, «Avvisa» sceglie a chi mandare gli aggiornamenti.
+- Su Google si può scegliere «Aggiungi videochiamata Google Meet» se manca il collegamento. In locale il link si scrive in «Meeting». Riaprendo un evento con collegamento si trova «Partecipa». Solo nell’app installata c’è anche «Partecipa e registra».
 - Con modifiche non salvate «Annulla» diventa «Scarta modifiche», che chiude senza chiedere; la X (o Esc) nasconde il pannello e tiene la bozza, e «Nuovo evento» diventa «Riprendi la bozza».
 - La fine prima dell’inizio blocca «Salva» con «La fine deve essere dopo l’inizio».
 

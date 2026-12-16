@@ -7,13 +7,56 @@
 | Categoria | Impostazioni |
 | Pagina | Impostazioni › Account |
 | Id | `impostazioni-account` |
-| Riproduzione | `node docs/ux-flows/agente/run.mjs impostazioni-account` |
+| Riproduzione su una macchina autorizzata | `node docs/ux-flows/agente/run.mjs impostazioni-account` |
 
 La sezione «Account» elenca le caselle collegate e collega quelle nuove. La via normale è «Accedi con Google», che passa dal browser; in alternativa una password per le app. In fondo, la frase di trasferimento che permette di portare le credenziali su un altro computer.
 
 ## Punto di partenza
 
 L’anteprima appena aperta: Posta in arrivo, con i dati di esempio.
+
+Con Chromium già aperto come `browser` ([guida](../riprodurre.md)), esegui questi blocchi in ordine nello stesso modulo. Ogni passo usa lo stato lasciato dal precedente.
+
+```js
+const context = await browser.newContext({
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "deviceScaleFactor": 1,
+  "locale": "it-IT",
+  "timezoneId": "Europe/Rome",
+  "colorScheme": "light",
+  "reducedMotion": "reduce"
+});
+const page = await context.newPage();
+const prepare = async function prepare(page, url, start, init, initArg, ready) {
+  page.setDefaultTimeout(8000);
+  await page.clock.install({ time: new Date(start) });
+  if (init) await page.addInitScript(init, initArg);
+  const response = await page.goto(url);
+  if (!response?.ok()) throw new Error('Preview HTTP ' + response?.status());
+  if (ready) {
+    await page.locator('.app-shell').waitFor({ timeout: 20000 });
+    await page.locator('.message-title').filter({ hasText: 'Q4 proposal' }).waitFor({ timeout: 20000 });
+  }
+  await page.waitForFunction(() => Array.isArray(window.__previewCalls));
+};
+const finish = async function finish(page, keepPointer, settle) {
+  if (!keepPointer) await page.mouse.move(0, 0);
+  if (settle) await page.waitForTimeout(settle);
+};
+const init = undefined;
+const initArg = undefined;
+await prepare(page, process.env.QAMILLE_PREVIEW_URL || 'http://127.0.0.1:1420', '2026-11-03T09:30:00+01:00', init, initArg, true);
+const sidebar = (page) => page.getByRole('navigation', { name: 'Barra laterale' });
+const settings = async (page, section) => {
+  await sidebar(page).getByRole('button', { name: 'Impostazioni' }).click();
+  await page.getByRole('heading', { name: 'Impostazioni', level: 1 }).waitFor();
+  if (section) await sidebar(page).getByRole('button', { name: section, exact: true }).click();
+};
+const main = (page) => page.getByRole('main', { name: 'Impostazioni' });
+```
 
 ## Mappa del flusso
 
@@ -31,32 +74,21 @@ flowchart TD
 
 ## Passi
 
-I passi usano questi aiuti, da definire una volta:
-
-```js
-const sidebar = (page) => page.getByRole('navigation', { name: 'Barra laterale' });
-const settings = async (page, section) => {
-  await sidebar(page).getByRole('button', { name: 'Impostazioni' }).click();
-  await page.getByRole('heading', { name: 'Impostazioni', level: 1 }).waitFor();
-  if (section) await sidebar(page).getByRole('button', { name: section, exact: true }).click();
-};
-const main = (page) => page.getByRole('main', { name: 'Impostazioni' });
-```
-
 ### 1. Apre Impostazioni → «Account»
 
-Le caselle collegate (nell’anteprima sono due, di esempio), la sincronizzazione delle caselle tra computer, «Accedi con Google» e, in fondo, «Credenziali».
+«Account collegati» elenca due caselle di esempio. Scorri la pagina per raggiungere le opzioni di accesso e «Credenziali».
 
 ![Apre Impostazioni → «Account»](../screenshot/impostazioni-account/01-account.png)
 
-Per un agente:
+Per un agente
 
 ```js
-await settings(page, 'Account');
-await main(page).getByRole('list', { name: 'Account collegati' }).waitFor();
+await (async (page) => {
+          await settings(page, 'Account');
+          await main(page).getByRole('list', { name: 'Account collegati' }).waitFor();
+        })(page);
+await finish(page, false, 600);
 ```
-
-Comandi al backend: `read_mail`, `prefetch_mail`, `mail_action`, `contacts_list`, `workspace_snapshot`, `app_edition`, `server_llm_status`, `sync_status`, `vault_status`.
 
 ### 2. Apre «Come attivare l’accesso Google»
 
@@ -64,24 +96,30 @@ Una finestra spiega i passi da fare una volta sola nella console di Google (circ
 
 ![Apre «Come attivare l’accesso Google»](../screenshot/impostazioni-account/02-guida-google.png)
 
-Per un agente:
+Per un agente
 
 ```js
-await main(page).getByRole('button', { name: /Come attivare l.accesso Google/ }).click();
+await (async (page) => {
+          await main(page).getByRole('button', { name: /Come attivare l.accesso Google/ }).click();
+        })(page);
+await finish(page, false, 600);
 ```
 
-### 3. Apre «Usa una password per le app di Google»
+### 3. Chiude la guida con Esc e apre «Usa una password per le app di Google»
 
 Il modulo alternativo: indirizzo, password per le app e «Collega account».
 
-![Apre «Usa una password per le app di Google»](../screenshot/impostazioni-account/03-password-per-le-app.png)
+![Chiude la guida con Esc e apre «Usa una password per le app di Google»](../screenshot/impostazioni-account/03-password-per-le-app.png)
 
-Per un agente:
+Per un agente
 
 ```js
-await page.keyboard.press('Escape');
-await main(page).getByRole('button', { name: 'Usa una password per le app di Google' }).click();
-await main(page).getByRole('button', { name: 'Collega account' }).scrollIntoViewIfNeeded();
+await (async (page) => {
+          await page.keyboard.press('Escape');
+          await main(page).getByRole('button', { name: 'Usa una password per le app di Google' }).click();
+          await main(page).getByRole('button', { name: 'Collega account' }).scrollIntoViewIfNeeded();
+        })(page);
+await finish(page, false, 500);
 ```
 
 ### 4. Scorre fino a «Credenziali» e preme «Imposta una frase di trasferimento»
@@ -90,12 +128,17 @@ Due campi per la frase e la sua ripetizione, «Salva la frase» e «Annulla».
 
 ![Scorre fino a «Credenziali» e preme «Imposta una frase di trasferimento»](../screenshot/impostazioni-account/04-frase-di-trasferimento.png)
 
-Per un agente:
+Per un agente
 
 ```js
-await main(page).getByRole('button', { name: 'Imposta una frase di trasferimento' }).click();
-await main(page).getByRole('button', { name: 'Salva la frase' }).scrollIntoViewIfNeeded();
+await (async (page) => {
+          await main(page).getByRole('button', { name: 'Imposta una frase di trasferimento' }).click();
+          await main(page).getByRole('button', { name: 'Salva la frase' }).scrollIntoViewIfNeeded();
+        })(page);
+await finish(page, false, 500);
 ```
+
+Alla fine del flusso chiudi il contesto con `await context.close()`.
 
 ## Varianti e casi limite
 
@@ -103,7 +146,7 @@ await main(page).getByRole('button', { name: 'Salva la frase' }).scrollIntoViewI
 - Senza account la Posta mostra «Collega un account», che porta qui.
 - Con un server Qamille collegato, «Sincronizza le caselle tra i miei computer» porta le stesse caselle sugli altri computer; una casella rimossa altrove chiede «Rimuovi anche qui» o «Tienila solo qui».
 - Un accesso revocato da Google lo dice sulla casella: «Accesso revocato: ricollega la casella con Google».
-- Rimuovere una casella con bozze aperte chiede prima di controllarle («Controlla le bozze»).
+- [Rimuovere la casella](impostazioni-rimuovere-account.md) elimina la posta scaricata, le azioni annullabili e le bozze locali, comprese quelle programmate. Annulla gli invii in attesa. «Controlla le bozze» compare se ci sono bozze interessate ed è facoltativo. Salva altrove quelle da conservare.
 
 ## Nell’app installata
 

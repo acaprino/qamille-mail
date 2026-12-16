@@ -2,11 +2,12 @@
 
 # Flussi UX di Qamille
 
-Ogni funzione di Qamille come la vede chi la usa: i passi, uno screenshot vero per ogni passo e le istruzioni con cui un agente li ripete.
+Percorsi in Qamille con i passi, le immagini disponibili e le istruzioni per ripeterli. Le varianti descrivono anche casi che le immagini non mostrano.
 
 - [Come riprodurre i flussi](riprodurre.md): avviare l’anteprima, lanciare un flusso, scriverne uno nuovo.
 - [Mappa delle schermate](mappa-schermate.md): le pagine dell’app e come si passa dall’una all’altra.
-- 52 flussi, 186 screenshot, presi dall’anteprima con i dati di esempio (`desktop/src/lib/sample.json`).
+- 60 flussi, 180 screenshot pubblicati dall’anteprima con i dati di esempio (`desktop/src/lib/sample.json`).
+- Restano da acquisire 30 immagini. I passi interessati lo indicano. Le richieste al backend verranno rilevate alla prossima acquisizione.
 
 ## Per categoria
 
@@ -18,10 +19,11 @@ Che cosa si vede prima della posta: l’apertura, l’accesso dell’edizione Pr
 |---|---|---|---|
 | [Accedere a Qamille Professional](flussi/avvio-accedere.md) | Accesso | Sceglie «Accedi», acconsente all’invio dei dati al server, scrive username e password ed entra nella posta. | 5 |
 | [Il server non risponde](flussi/avvio-server-non-risponde.md) | Accesso | Vede che il server non risponde, aspetta e preme «Riprova». | 2 |
-| [Creare un account](flussi/avvio-creare-account.md) | Accesso | Sceglie «Crea account», riceve un codice per email, sceglie la password ed entra. | 4 |
-| [Reimpostare la password](flussi/avvio-password-dimenticata.md) | Accesso | Da «Password dimenticata?» riceve un codice per email, sceglie una password nuova e torna al modulo di accesso. | 3 |
+| [Creare un account](flussi/avvio-creare-account.md) | Accesso | Sceglie «Crea account», inserisce il codice e la password ed entra. | 4 |
+| [Reimpostare la password](flussi/avvio-password-dimenticata.md) | Accesso | Chiede un codice con «Password dimenticata?», sceglie la nuova password e torna al modulo di accesso. | 3 |
 | [L’avvio non riesce](flussi/avvio-spazio-di-lavoro.md) | Avvio | Legge perché Qamille non ha aperto lo spazio di lavoro e preme «Riprova». | 2 |
 | [Aprire le credenziali di un altro computer](flussi/avvio-credenziali-altro-computer.md) | Avvio | Scrive la frase di trasferimento per aprire le credenziali di una cartella portata da un altro computer. | 3 |
+| [Superare un errore di accesso e cambiare la password provvisoria](flussi/avvio-password-provvisoria.md) | Accesso | Aspetta il controllo iniziale, corregge una password rifiutata e ne sceglie una personale. | 4 |
 
 ### Finestra e navigazione
 
@@ -43,16 +45,18 @@ L’elenco, il pannello di lettura e le azioni sui messaggi.
 |---|---|---|---|
 | [Passare tra cartelle, etichette e account](flussi/posta-cartelle.md) | Posta | Sceglie una cartella o un’etichetta nella barra laterale e limita la posta a un account. | 6 |
 | [Scegliere la vista di Posta in arrivo](flussi/posta-viste.md) | Posta in arrivo | Passa tra Intelligente, Tutti e Non letti, chiude una sezione, raggruppa per conversazione. | 5 |
-| [Leggere un messaggio](flussi/posta-leggere.md) | Posta in arrivo | Apre un messaggio, ne guarda i dettagli, copia un indirizzo, passa al successivo. | 4 |
+| [Leggere un messaggio](flussi/posta-leggere.md) | Posta in arrivo | Apre un messaggio, ne guarda i dettagli e passa al successivo. | 4 |
 | [Completare, archiviare o cestinare un messaggio](flussi/posta-completare-archiviare.md) | Posta in arrivo | Toglie un messaggio da Posta in arrivo e, se ha sbagliato, lo riporta con «Annulla». | 5 |
 | [Fissare un messaggio e segnarlo come non letto](flussi/posta-fissare-non-letto.md) | Posta in arrivo | Fissa un messaggio in cima e rimette il pallino del non letto. | 3 |
 | [Posticipare, dare una scadenza, aspettare una risposta](flussi/posta-posticipare.md) | Posta in arrivo | Manda un messaggio in Posticipati, in Da fare o in In attesa con una data. | 6 |
 | [Agire su più messaggi insieme](flussi/posta-selezione-multipla.md) | Posta in arrivo | Entra nella selezione, spunta più righe e le archivia, completa, stampa o esporta. | 3 |
 | [Usare il menu del tasto destro su una riga](flussi/posta-menu-riga.md) | Posta in arrivo | Tasto destro su un messaggio: rispondi, archivia, completa, posticipa, fissa. | 1 |
-| [Aprire e salvare un allegato](flussi/posta-allegati.md) | Posta in arrivo | Apre l’anteprima di un allegato accanto al messaggio e lo salva. | 3 |
+| [Aprire e salvare un allegato](flussi/posta-allegati.md) | Posta in arrivo | Apre l’anteprima di un allegato e torna al messaggio. | 3 |
 | [Riassumere un messaggio con l’IA](flussi/posta-riassunto.md) | Posta in arrivo | Chiede il riassunto del messaggio aperto e lo nasconde. | 2 |
-| [Stampare ed esportare un messaggio](flussi/posta-stampa-esporta.md) | Posta in arrivo | Apre l’anteprima di stampa di un’email o di una conversazione e scarica il .eml. | 2 |
+| [Stampare ed esportare un messaggio](flussi/posta-stampa-esporta.md) | Posta in arrivo | Apre e chiude l’anteprima di stampa di una singola email. | 2 |
 | [Sincronizzare la posta](flussi/posta-sincronizzare.md) | Posta | Chiede subito la posta nuova e vede l’esito. | 2 |
+| [Aprire un messaggio di una conversazione](flussi/posta-conversazione.md) | Posta in arrivo | Raggruppa due messaggi di prova, espande la conversazione e ne legge uno. | 2 |
+| [Controllare la selezione nei gruppi chiusi](flussi/posta-selezione-gruppi.md) | Posta in arrivo | Seleziona i messaggi caricati, controlla quanti sono nascosti e annulla la selezione. | 2 |
 
 ### Posta: cercare
 
@@ -60,9 +64,10 @@ La ricerca nella posta, i filtri e l’ordinamento.
 
 | Flusso | Pagina | Che cosa fa la persona | Passi |
 |---|---|---|---|
-| [Cercare nella posta](flussi/cerca-posta.md) | Posta | Scrive nel campo di ricerca, legge i risultati, li ordina e torna all’elenco. | 5 |
-| [Filtrare la ricerca](flussi/cerca-filtri.md) | Posta | Usa i filtri rapidi, le persone e i filtri avanzati al posto degli operatori. | 4 |
+| [Cercare nella posta](flussi/cerca-posta.md) | Posta | Scrive nel campo di ricerca, legge il risultato, apre l’elenco degli ordinamenti e torna all’elenco. | 5 |
+| [Filtrare la ricerca](flussi/cerca-filtri.md) | Posta | Combina «Con allegato» con il filtro di cartella. | 4 |
 | [Allargare una ricerca che non trova](flussi/cerca-non-trovo.md) | Posta | Davanti a zero risultati apre «Non la trovo» e allarga la ricerca. | 2 |
+| [Completare una ricerca sul server](flussi/cerca-risultati-parziali.md) | Posta | Controlla la copertura e carica due pagine di risultati dal server. | 3 |
 
 ### Posta: scrivere
 
@@ -70,10 +75,11 @@ Il compositore: nuovo messaggio, risposte, bozze, invio.
 
 | Flusso | Pagina | Che cosa fa la persona | Passi |
 |---|---|---|---|
-| [Scrivere e inviare un nuovo messaggio](flussi/scrivere-nuovo.md) | Posta | Apre il compositore, mette destinatario, oggetto e testo, invia e può ancora annullare. | 5 |
+| [Scrivere e inviare un nuovo messaggio](flussi/scrivere-nuovo.md) | Posta | Apre il compositore, compila il messaggio e vede che cosa succede se l’invio fallisce. | 5 |
+| [Annullare un invio prima della consegna](flussi/scrivere-annullare-invio.md) | Posta | Ferma un invio in attesa e ritrova il testo nella bozza. | 2 |
 | [Rispondere e inoltrare](flussi/scrivere-rispondere.md) | Posta in arrivo | Risponde al mittente, a tutti, oppure inoltra il messaggio aperto. | 3 |
 | [Tenere più bozze aperte e riprenderle](flussi/scrivere-bozze.md) | Bozze | Riduce una bozza a scheda, ne apre un’altra, le chiude e le ritrova nella pagina Bozze. | 7 |
-| [Formattare, allegare e scegliere la firma](flussi/scrivere-formato-allegati.md) | Posta | Usa la barra di formattazione, aggiunge Cc e Ccn, allega un file e cambia la firma. | 4 |
+| [Formattare, allegare e scegliere la firma](flussi/scrivere-formato-allegati.md) | Posta | Usa la barra di formattazione, aggiunge Cc e Ccn, allega un’email e apre l’elenco delle firme. | 4 |
 
 ### Calendario
 
@@ -81,8 +87,8 @@ Le viste del calendario e gli eventi.
 
 | Flusso | Pagina | Che cosa fa la persona | Passi |
 |---|---|---|---|
-| [Sfogliare il calendario](flussi/calendario-viste.md) | Calendario | Passa tra settimana, mese e giorno, si sposta nel tempo e torna a oggi. | 4 |
-| [Creare, modificare ed eliminare un evento](flussi/calendario-evento.md) | Calendario | Crea un evento, lo riapre per cambiarlo e lo elimina. | 6 |
+| [Sfogliare il calendario](flussi/calendario-viste.md) | Calendario | Passa dalla settimana al mese e al giorno, poi apre la settimana successiva. | 4 |
+| [Creare, riaprire ed eliminare un evento](flussi/calendario-evento.md) | Calendario | Crea un evento locale, lo riapre senza cambiarlo e lo elimina. | 6 |
 
 ### Rubrica
 
@@ -91,9 +97,11 @@ I contatti e le rubriche.
 | Flusso | Pagina | Che cosa fa la persona | Passi |
 |---|---|---|---|
 | [Trovare un contatto e scrivergli](flussi/rubrica-sfogliare.md) | Rubrica | Sfoglia le rubriche, cerca una persona, ne apre la scheda e le scrive. | 5 |
-| [Aggiungere, modificare ed eliminare un contatto](flussi/rubrica-contatto.md) | Rubrica | Crea un contatto in una rubrica, lo modifica, lo nasconde o lo elimina. | 6 |
-| [Unire i contatti duplicati](flussi/rubrica-duplicati.md) | Rubrica | Apre i duplicati proposti, confronta due schede e le unisce. | 2 |
-| [Aggiornare, importare ed esportare la rubrica](flussi/rubrica-importa-esporta.md) | Rubrica | Dal menu della rubrica: aggiorna da Google, mostra i nascosti, importa ed esporta .vcf. | 2 |
+| [Aggiungere, modificare ed eliminare un contatto](flussi/rubrica-contatto.md) | Rubrica | Crea un contatto locale, apre il menu e ne conferma l’eliminazione. | 6 |
+| [Unire i contatti duplicati](flussi/rubrica-duplicati.md) | Rubrica | Apre i duplicati proposti e confronta le schede prima della conferma. | 2 |
+| [Aggiornare, importare ed esportare la rubrica](flussi/rubrica-importa-esporta.md) | Rubrica | Controlla il menu di importazione ed esportazione e aggiorna la rubrica prima e dopo il consenso. | 3 |
+| [Unire due schede e annullare l’unione](flussi/rubrica-unire-annullare.md) | Rubrica | Legge quali copie verranno rimosse e annulla l’unione sui dati di esempio. | 3 |
+| [Nascondere e ritrovare un contatto](flussi/rubrica-nascondere.md) | Rubrica | Nasconde un contatto trovato nella posta, lo ritrova con «Mostra nascosti» e lo rende di nuovo visibile. | 3 |
 
 ### Riunioni
 
@@ -103,7 +111,7 @@ Registrazioni, trascrizioni e riassunti delle riunioni.
 |---|---|---|---|
 | [Rileggere una riunione](flussi/riunioni-leggere.md) | Riunioni | Apre una riunione registrata, legge la sintesi e la trascrizione, cerca nelle trascrizioni. | 4 |
 | [Registrare una riunione](flussi/riunioni-registrare.md) | Riunioni | Avvia una registrazione, la vede in corso da ogni pagina, la termina. | 4 |
-| [Rinominare o eliminare una riunione](flussi/riunioni-gestire.md) | Riunioni | Dal menu della riunione: cambia il nome, elimina l’audio o tutta la riunione. | 3 |
+| [Rinominare o eliminare una riunione](flussi/riunioni-gestire.md) | Riunioni | Rinomina una riunione passata, apre la conferma di eliminazione e annulla. | 5 |
 
 ### Assistente
 
@@ -111,7 +119,7 @@ Le domande sulla propria posta.
 
 | Flusso | Pagina | Che cosa fa la persona | Passi |
 |---|---|---|---|
-| [Chiedere all’assistente](flussi/assistente-domanda.md) | Assistente | Fa una domanda sulla propria posta, legge la risposta e apre le fonti. | 3 |
+| [Chiedere all’assistente](flussi/assistente-domanda.md) | Assistente | Sceglie una domanda suggerita e la invia. L’anteprima mostra l’errore con «Riprova». | 3 |
 
 ### Attività
 
@@ -123,25 +131,26 @@ Che cosa sta facendo e che cosa ha fatto Qamille, e come si annulla.
 
 ### Impostazioni
 
-Una sezione per flusso.
+Preferenze dell’app, account, servizi e moduli.
 
 | Flusso | Pagina | Che cosa fa la persona | Passi |
 |---|---|---|---|
-| [Impostazioni generali: nome, lingua, posta e interfaccia](flussi/impostazioni-generali.md) | Impostazioni › Generali | Cambia nome, fuso, lingua, tempo per annullare, aspetto e scorciatoie, e salva. | 5 |
-| [Impostazioni: colori e densità](flussi/impostazioni-colori.md) | Impostazioni › Colori e densità | Sceglie il colore di accento, il tono e la densità dell’interfaccia. | 3 |
-| [Impostazioni: collegare un account di posta](flussi/impostazioni-account.md) | Impostazioni › Account | Vede le caselle collegate, ne aggiunge una con Google e protegge le credenziali. | 4 |
-| [Impostazioni: firme e alias](flussi/impostazioni-firme.md) | Impostazioni › Firme e alias | Crea una firma, la assegna a un indirizzo e aggiunge un alias mittente. | 3 |
-| [Impostazioni: archivio locale](flussi/impostazioni-archivio.md) | Impostazioni › Archivio locale | Decide quanta posta tenere sul computer per ogni account e vede lo spazio usato. | 2 |
-| [Impostazioni: indice della ricerca](flussi/impostazioni-ricerca.md) | Impostazioni › Ricerca | Segue l’indicizzazione della posta per account, la mette in pausa e la riprende. | 1 |
-| [Impostazioni: assistente](flussi/impostazioni-assistente.md) | Impostazioni › Assistente | Sceglie chi scrive riassunti e risposte: regole offline, un provider con chiave, il server. | 3 |
-| [Impostazioni: collegarsi a un server di calcolo](flussi/impostazioni-calcolo.md) | Impostazioni › Calcolo | Collega Qamille a un server: indirizzo, verifica, consenso, accesso. | 3 |
-| [Impostazioni: accesso degli agenti (MCP)](flussi/impostazioni-agenti.md) | Impostazioni › Accesso agenti | Decide che cosa può fare un assistente esterno e lo installa in Codex o Claude. | 3 |
-| [Impostazioni: rubriche](flussi/impostazioni-rubrica.md) | Impostazioni › Rubrica | Sceglie quali rubriche usare, in che ordine, e quali indirizzi non unire. | 2 |
-| [Impostazioni: riunioni](flussi/impostazioni-riunioni.md) | Impostazioni › Riunioni | Sceglie lingua e motore di trascrizione, i dispositivi audio, i promemoria e se tenere l’audio. | 2 |
+| [Impostazioni generali: nome, lingua, posta e interfaccia](flussi/impostazioni-generali.md) | Impostazioni › Generali | Cambia il nome, salva uscendo dalla pagina e consulta i tempi per annullare. | 5 |
+| [Impostazioni: colori e densità](flussi/impostazioni-colori.md) | Impostazioni › Colori e densità | Sceglie l’accento «Smeraldo» e la densità «Ampia». | 3 |
+| [Impostazioni: collegare un account di posta](flussi/impostazioni-account.md) | Impostazioni › Account | Consulta la guida Google, apre il modulo per la password per le app e quello per la frase di trasferimento. | 4 |
+| [Impostazioni: firme e alias](flussi/impostazioni-firme.md) | Impostazioni › Firme e alias | Apre la firma «Work» e consulta la firma e la posizione dell’indirizzo principale. | 3 |
+| [Impostazioni: archivio locale](flussi/impostazioni-archivio.md) | Impostazioni › Archivio locale | Consulta lo spazio usato e apre le opzioni del limite per account. | 2 |
+| [Impostazioni: indice della ricerca](flussi/impostazioni-ricerca.md) | Impostazioni › Ricerca | Legge lo stato dell’indice e individua «Pausa» per ciascuna casella. | 1 |
+| [Impostazioni: assistente](flussi/impostazioni-assistente.md) | Impostazioni › Assistente | Passa dalle regole offline al modulo per un provider compatibile con OpenAI. | 3 |
+| [Impostazioni: collegarsi a un server di calcolo](flussi/impostazioni-calcolo.md) | Impostazioni › Calcolo | Inserisce l’indirizzo di esempio e arriva alla richiesta di consenso. | 3 |
+| [Impostazioni: accesso degli agenti (MCP)](flussi/impostazioni-agenti.md) | Impostazioni › Accesso agenti | Consulta il limite generale, i permessi del profilo e le opzioni di installazione. | 3 |
+| [Impostazioni: rubriche](flussi/impostazioni-rubrica.md) | Impostazioni › Rubrica | Consulta le rubriche e sposta Locale nell’ordine di priorità. | 2 |
+| [Impostazioni: riunioni](flussi/impostazioni-riunioni.md) | Impostazioni › Riunioni | Consulta le preferenze per le riunioni e apre la scelta del motore di trascrizione. | 2 |
+| [Controllare cosa si perde rimuovendo una casella](flussi/impostazioni-rimuovere-account.md) | Impostazioni › Account | Apre la conferma di rimozione, legge le conseguenze e annulla. | 2 |
 
 ## Per pagina
 
-La pagina è il posto dell’app in cui il flusso comincia.
+La pagina indica dove si svolge la funzione. Il punto di partenza e i passi per arrivarci sono nella scheda del flusso.
 
 ### Accesso
 
@@ -149,6 +158,7 @@ La pagina è il posto dell’app in cui il flusso comincia.
 - [Il server non risponde](flussi/avvio-server-non-risponde.md) · Avvio e accesso
 - [Creare un account](flussi/avvio-creare-account.md) · Avvio e accesso
 - [Reimpostare la password](flussi/avvio-password-dimenticata.md) · Avvio e accesso
+- [Superare un errore di accesso e cambiare la password provvisoria](flussi/avvio-password-provvisoria.md) · Avvio e accesso
 
 ### Avvio
 
@@ -170,7 +180,9 @@ La pagina è il posto dell’app in cui il flusso comincia.
 - [Cercare nella posta](flussi/cerca-posta.md) · Posta: cercare
 - [Filtrare la ricerca](flussi/cerca-filtri.md) · Posta: cercare
 - [Allargare una ricerca che non trova](flussi/cerca-non-trovo.md) · Posta: cercare
+- [Completare una ricerca sul server](flussi/cerca-risultati-parziali.md) · Posta: cercare
 - [Scrivere e inviare un nuovo messaggio](flussi/scrivere-nuovo.md) · Posta: scrivere
+- [Annullare un invio prima della consegna](flussi/scrivere-annullare-invio.md) · Posta: scrivere
 - [Formattare, allegare e scegliere la firma](flussi/scrivere-formato-allegati.md) · Posta: scrivere
 
 ### Posta in arrivo
@@ -185,6 +197,8 @@ La pagina è il posto dell’app in cui il flusso comincia.
 - [Aprire e salvare un allegato](flussi/posta-allegati.md) · Posta: leggere e organizzare
 - [Riassumere un messaggio con l’IA](flussi/posta-riassunto.md) · Posta: leggere e organizzare
 - [Stampare ed esportare un messaggio](flussi/posta-stampa-esporta.md) · Posta: leggere e organizzare
+- [Aprire un messaggio di una conversazione](flussi/posta-conversazione.md) · Posta: leggere e organizzare
+- [Controllare la selezione nei gruppi chiusi](flussi/posta-selezione-gruppi.md) · Posta: leggere e organizzare
 - [Rispondere e inoltrare](flussi/scrivere-rispondere.md) · Posta: scrivere
 
 ### Bozze
@@ -194,7 +208,7 @@ La pagina è il posto dell’app in cui il flusso comincia.
 ### Calendario
 
 - [Sfogliare il calendario](flussi/calendario-viste.md) · Calendario
-- [Creare, modificare ed eliminare un evento](flussi/calendario-evento.md) · Calendario
+- [Creare, riaprire ed eliminare un evento](flussi/calendario-evento.md) · Calendario
 
 ### Rubrica
 
@@ -202,6 +216,8 @@ La pagina è il posto dell’app in cui il flusso comincia.
 - [Aggiungere, modificare ed eliminare un contatto](flussi/rubrica-contatto.md) · Rubrica
 - [Unire i contatti duplicati](flussi/rubrica-duplicati.md) · Rubrica
 - [Aggiornare, importare ed esportare la rubrica](flussi/rubrica-importa-esporta.md) · Rubrica
+- [Unire due schede e annullare l’unione](flussi/rubrica-unire-annullare.md) · Rubrica
+- [Nascondere e ritrovare un contatto](flussi/rubrica-nascondere.md) · Rubrica
 
 ### Riunioni
 
@@ -228,6 +244,7 @@ La pagina è il posto dell’app in cui il flusso comincia.
 ### Impostazioni › Account
 
 - [Impostazioni: collegare un account di posta](flussi/impostazioni-account.md) · Impostazioni
+- [Controllare cosa si perde rimuovendo una casella](flussi/impostazioni-rimuovere-account.md) · Impostazioni
 
 ### Impostazioni › Firme e alias
 

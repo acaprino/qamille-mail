@@ -7,20 +7,63 @@
 | Categoria | Impostazioni |
 | Pagina | Impostazioni › Generali |
 | Id | `impostazioni-generali` |
-| Riproduzione | `node docs/ux-flows/agente/run.mjs impostazioni-generali` |
+| Riproduzione su una macchina autorizzata | `node docs/ux-flows/agente/run.mjs impostazioni-generali` |
 
-Le Impostazioni hanno le loro sezioni nella barra laterale, al posto delle cartelle. «Generali» raccoglie identità e lingua, posta e interfaccia e, nell’app installata, le opzioni di Windows. Le modifiche di un modulo restano in sospeso finché non si preme «Salva modifiche»; uscire prima apre la domanda «Vuoi salvare le modifiche?».
+Le Impostazioni hanno le loro sezioni nella barra laterale, al posto delle cartelle. «Generali» raccoglie identità e lingua, posta e interfaccia e, nell’app installata, le opzioni di Windows. Per il nome serve «Salva modifiche». Se cambi pagina prima di salvare, Qamille chiede «Vuoi salvare le modifiche?». Alcune preferenze hanno effetto immediato.
 
 ## Punto di partenza
 
 L’anteprima appena aperta: Posta in arrivo, con i dati di esempio.
+
+Con Chromium già aperto come `browser` ([guida](../riprodurre.md)), esegui questi blocchi in ordine nello stesso modulo. Ogni passo usa lo stato lasciato dal precedente.
+
+```js
+const context = await browser.newContext({
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "deviceScaleFactor": 1,
+  "locale": "it-IT",
+  "timezoneId": "Europe/Rome",
+  "colorScheme": "light",
+  "reducedMotion": "reduce"
+});
+const page = await context.newPage();
+const prepare = async function prepare(page, url, start, init, initArg, ready) {
+  page.setDefaultTimeout(8000);
+  await page.clock.install({ time: new Date(start) });
+  if (init) await page.addInitScript(init, initArg);
+  const response = await page.goto(url);
+  if (!response?.ok()) throw new Error('Preview HTTP ' + response?.status());
+  if (ready) {
+    await page.locator('.app-shell').waitFor({ timeout: 20000 });
+    await page.locator('.message-title').filter({ hasText: 'Q4 proposal' }).waitFor({ timeout: 20000 });
+  }
+  await page.waitForFunction(() => Array.isArray(window.__previewCalls));
+};
+const finish = async function finish(page, keepPointer, settle) {
+  if (!keepPointer) await page.mouse.move(0, 0);
+  if (settle) await page.waitForTimeout(settle);
+};
+const init = undefined;
+const initArg = undefined;
+await prepare(page, process.env.QAMILLE_PREVIEW_URL || 'http://127.0.0.1:1420', '2026-11-03T09:30:00+01:00', init, initArg, true);
+const sidebar = (page) => page.getByRole('navigation', { name: 'Barra laterale' });
+const settings = async (page, section) => {
+  await sidebar(page).getByRole('button', { name: 'Impostazioni' }).click();
+  await page.getByRole('heading', { name: 'Impostazioni', level: 1 }).waitFor();
+  if (section) await sidebar(page).getByRole('button', { name: section, exact: true }).click();
+};
+const main = (page) => page.getByRole('main', { name: 'Impostazioni' });
+```
 
 ## Mappa del flusso
 
 ```mermaid
 flowchart TD
   A[Barra laterale → «Impostazioni»] --> B[Sezione «Generali»]
-  B -->|cambia un campo| C[«Salva modifiche» acceso]
+  B -->|cambia «Il tuo nome»| C[«Salva modifiche» acceso]
   C -->|«Salva modifiche»| D[«Impostazioni salvate»]
   C -->|«Annulla modifiche»| B
   C -->|va in un’altra pagina| E{«Vuoi salvare le modifiche?»}
@@ -32,57 +75,54 @@ flowchart TD
 
 ## Passi
 
-I passi usano questi aiuti, da definire una volta:
-
-```js
-const sidebar = (page) => page.getByRole('navigation', { name: 'Barra laterale' });
-const settings = async (page, section) => {
-  await sidebar(page).getByRole('button', { name: 'Impostazioni' }).click();
-  await page.getByRole('heading', { name: 'Impostazioni', level: 1 }).waitFor();
-  if (section) await sidebar(page).getByRole('button', { name: section, exact: true }).click();
-};
-const main = (page) => page.getByRole('main', { name: 'Impostazioni' });
-```
-
 ### 1. Fa clic su «Impostazioni» in fondo alla barra laterale
 
 La barra laterale mostra le sezioni in quattro gruppi (Generale, Posta, Intelligenza, Moduli). Si apre «Generali»: «Identità e lingua» e «Posta e interfaccia». «Salva modifiche» è spento.
 
-![Fa clic su «Impostazioni» in fondo alla barra laterale](../screenshot/impostazioni-generali/01-generali.png)
+_Immagine da aggiornare alla prossima acquisizione._
 
-Per un agente:
+Per un agente
 
 ```js
-await settings(page);
-await main(page).getByRole('group', { name: 'Identità e lingua' }).waitFor();
+await (async (page) => {
+          await settings(page);
+          await main(page).getByRole('group', { name: 'Identità e lingua' }).waitFor();
+          await main(page).getByRole('button', { name: 'Salva modifiche', disabled: true }).waitFor();
+        })(page);
+await finish(page, false, 600);
 ```
-
-Comandi al backend: `search_suggestions`, `read_mail`, `mail_action`, `contacts_list`, `prefetch_mail`, `workspace_snapshot`, `app_edition`, `server_llm_status`.
 
 ### 2. Cambia «Il tuo nome»
 
-«Salva modifiche» si accende e accanto compare «Annulla modifiche».
+«Salva modifiche» si accende. Accanto compaiono «Modifiche non salvate» e «Annulla modifiche».
 
-![Cambia «Il tuo nome»](../screenshot/impostazioni-generali/02-modifica-in-sospeso.png)
+_Immagine da aggiornare alla prossima acquisizione._
 
-Per un agente:
+Per un agente
 
 ```js
-await main(page).getByRole('textbox', { name: 'Il tuo nome' }).fill('Alex Conti');
-await main(page).getByRole('button', { name: 'Salva modifiche' }).waitFor();
+await (async (page) => {
+          await main(page).getByRole('textbox', { name: 'Il tuo nome' }).fill('Alex Conti');
+          await main(page).getByRole('button', { name: 'Salva modifiche', disabled: false }).waitFor();
+          await main(page).getByRole('button', { name: 'Annulla modifiche' }).waitFor();
+        })(page);
+await finish(page, false, 300);
 ```
 
 ### 3. Fa clic su «Posta» nella barra del titolo senza salvare
 
 La finestra «Vuoi salvare le modifiche?» offre tre scelte: «Annulla modifiche», «Continua a modificare» e «Salva».
 
-![Fa clic su «Posta» nella barra del titolo senza salvare](../screenshot/impostazioni-generali/03-modifiche-non-salvate.png)
+_Immagine da aggiornare alla prossima acquisizione._
 
-Per un agente:
+Per un agente
 
 ```js
-await page.getByRole('navigation', { name: 'Navigazione principale' }).getByRole('button', { name: 'Posta' }).click();
-await page.getByRole('dialog', { name: 'Vuoi salvare le modifiche?' }).waitFor();
+await (async (page) => {
+          await page.getByRole('navigation', { name: 'Navigazione principale' }).getByRole('button', { name: 'Posta' }).click();
+          await page.getByRole('dialog', { name: 'Vuoi salvare le modifiche?' }).waitFor();
+        })(page);
+await finish(page, false, 300);
 ```
 
 ### 4. Preme «Salva»
@@ -91,31 +131,35 @@ Le impostazioni vengono salvate, un avviso lo conferma e si arriva alla pagina s
 
 ![Preme «Salva»](../screenshot/impostazioni-generali/04-salvate.png)
 
-Per un agente:
+Per un agente
 
 ```js
-await page.getByRole('dialog', { name: 'Vuoi salvare le modifiche?' }).getByRole('button', { name: 'Salva', exact: true }).click();
-await page.getByRole('heading', { name: 'Posta in arrivo', level: 1 }).waitFor();
+await (async (page) => {
+          await page.getByRole('dialog', { name: 'Vuoi salvare le modifiche?' }).getByRole('button', { name: 'Salva', exact: true }).click();
+          await page.getByRole('heading', { name: 'Posta in arrivo', level: 1 }).waitFor();
+        })(page);
+await finish(page, false, 700);
 ```
-
-Comandi al backend: `save_settings`, `workspace_snapshot`, `list_mail`, `prefetch_mail`.
 
 ### 5. Torna in Impostazioni e apre «Tempo per annullare»
 
-I tempi possibili per annullare un’azione o un invio: 5, 10, 15, 20 o 30 secondi.
+Puoi scegliere 5, 10, 15, 20 o 30 secondi. Il testo avverte che «Esci» interrompe il conto alla rovescia e tenta subito l’invio.
 
-![Torna in Impostazioni e apre «Tempo per annullare»](../screenshot/impostazioni-generali/05-tempo-per-annullare.png)
+_Immagine da aggiornare alla prossima acquisizione._
 
-Per un agente:
+Per un agente
 
 ```js
-await page.clock.fastForward(8000);
-await settings(page);
-await main(page).getByRole('combobox', { name: 'Tempo per annullare' }).click();
-await page.getByRole('option').first().waitFor();
+await (async (page) => {
+          await page.clock.fastForward(11000);
+          await settings(page);
+          await main(page).getByRole('combobox', { name: 'Tempo per annullare' }).click();
+          await page.getByRole('option', { name: '10 secondi', exact: true }).waitFor();
+        })(page);
+await finish(page, false, 300);
 ```
 
-Comandi al backend: `app_edition`, `server_llm_status`, `prefetch_mail`.
+Alla fine del flusso chiudi il contesto con `await context.close()`.
 
 ## Varianti e casi limite
 
@@ -123,7 +167,7 @@ Comandi al backend: `app_edition`, `server_llm_status`, `prefetch_mail`.
 - «Lingua», «Aspetto» e «Scorciatoie a un tasto» si applicano subito, senza «Salva modifiche».
 - «Fuso orario» apre una ricerca per città o fuso; «Formato regionale» decide come si scrivono date e numeri.
 - «Aspetto»: Automatico (come Windows), Chiaro, Scuro. Il pulsante «Attiva o disattiva l’aspetto scuro» nella barra del titolo passa da chiaro a scuro e viceversa.
-- Chiudere la finestra con modifiche in sospeso apre la stessa domanda.
+- Se la X nasconde la finestra, le modifiche restano in sospeso. Prima di uscire salva il modulo. «Esci» tenta subito anche gli invii in coda.
 
 ## Nell’app installata
 

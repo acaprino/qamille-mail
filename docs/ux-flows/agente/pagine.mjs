@@ -1,3 +1,5 @@
+import { DEFAULT_URL, NOW, finish, options, prepare, slug } from './recipe.mjs';
+
 // Writes the Markdown of docs/ux-flows from the flow definitions: one page per flow and the index.
 // The pages are generated: change the definition in flussi/*.mjs and run run.mjs, not the .md.
 
@@ -13,78 +15,83 @@ export const CATEGORIES = [
   ['Riunioni', 'Registrazioni, trascrizioni e riassunti delle riunioni.'],
   ['Assistente', 'Le domande sulla propria posta.'],
   ['Attività', 'Che cosa sta facendo e che cosa ha fatto Qamille, e come si annulla.'],
-  ['Impostazioni', 'Una sezione per flusso.'],
+  ['Impostazioni', 'Preferenze dell’app, account, servizi e moduli.'],
 ];
 
 const GENERATED = '<!-- Pagina generata da docs/ux-flows/agente: si cambia la definizione del flusso, non questo file. -->';
 
-/** The body of a step's `run` as the lines an agent types: without the function around it. */
-function code(run) {
-  const source = run.toString();
-  const block = source.match(/^async \(page\) => \{\n([\s\S]*)\n\s*\}$/);
-  if (!block) return `await ${source.replace(/^async \(page\) => /, '')};`;
-  const lines = block[1].split('\n');
-  const indent = Math.min(...lines.filter((line) => line.trim()).map((line) => line.match(/^ */)[0].length));
-  return lines.map((line) => line.slice(indent)).join('\n');
-}
+// Keep the original function, including its scope, strings and return value. Cutting
+// out its body with a regexp also cut out braces on one-line and CRLF definitions.
+const literal = (value) => {
+  if (value === undefined) return 'undefined';
+  if (typeof value !== 'function') {
+    // The example must get exactly the same data as addInitScript.
+    return JSON.stringify(value, function (key, item) {
+      if (typeof item === 'undefined' || typeof item === 'function' || typeof item === 'symbol' ||
+          (typeof item === 'number' && !Number.isFinite(item)) ||
+          (item && typeof item === 'object' && !Array.isArray(item) && Object.getPrototypeOf(item) !== Object.prototype) ||
+          this[key] !== item) throw new Error('Recipe data must be plain JSON');
+      return item;
+    });
+  }
+  const source = value.toString().replaceAll('\r\n', '\n');
+  if (!/^(?:async\s+)?(?:function\b|\(|[\w$]+\s*=>)/.test(source) || source.includes('[native code]')) {
+    throw new Error('Use an arrow or a standalone function in the recipe');
+  }
+  return source;
+};
 
-/** The helpers of the flow's file that its steps call (and those they call), as the lines to define first. */
-function helpersUsed(flow) {
-  const all = flow.helpers ?? {};
-  const text = (value) => (typeof value === 'function' ? value.toString() : JSON.stringify(value));
-  const used = new Set();
-  const scan = (source) => {
-    for (const name of Object.keys(all)) {
-      if (used.has(name) || !new RegExp(`\\b${name}\\(`).test(source)) continue;
-      used.add(name);
-      scan(text(all[name]));
-    }
-  };
-  for (const step of flow.steps) scan(code(step.run));
-  return Object.keys(all).filter((name) => used.has(name)).map((name) => `const ${name} = ${text(all[name])};`);
+function setup(flow) {
+  return [
+    `const context = await browser.newContext(${JSON.stringify(options(flow), null, 2)});`,
+    'const page = await context.newPage();',
+    `const prepare = ${literal(prepare)};`,
+    `const finish = ${literal(finish)};`,
+    `const init = ${literal(flow.init)};`,
+    `const initArg = ${literal(flow.initArg)};`,
+    `await prepare(page, process.env.QAMILLE_PREVIEW_URL || '${DEFAULT_URL}', '${NOW}', init, initArg, ${flow.ready !== false});`,
+    // Include data and indirect helpers as well as direct calls. No parsing of JS identifiers.
+    ...Object.entries(flow.helpers ?? {}).map(([name, value]) => `const ${name} = ${literal(value)};`),
+  ];
 }
 
 const list = (items) => items.map((item) => `- ${item}`).join('\n');
 const source = (file) => `[\`${file}\`](../../../${file})`;
 
-export function flowPage(flow, asked, slug) {
+export function flowPage(flow, asked) {
   const out = [GENERATED, '', `# ${flow.title}`, ''];
   out.push('| | |', '|---|---|');
   out.push(`| Categoria | ${flow.category} |`, `| Pagina | ${flow.page} |`, `| Id | \`${flow.id}\` |`);
-  out.push(`| Riproduzione | \`node docs/ux-flows/agente/run.mjs ${flow.id}\` |`, '');
+  out.push(`| Riproduzione su una macchina autorizzata | \`node docs/ux-flows/agente/run.mjs ${flow.id}\` |`, '');
   out.push(flow.goal, '');
   out.push('## Punto di partenza', '', flow.before ?? 'L’anteprima appena aperta: Posta in arrivo, con i dati di esempio.', '');
-  if (flow.init) {
-    out.push('Prima che l’app parta, l’agente prepara l’anteprima (`page.addInitScript`):', '', '```js', flow.init.toString(), '```', '');
-    if (flow.initArg !== undefined) out.push(`con argomento \`${JSON.stringify(flow.initArg)}\`.`, '');
-  }
-  if (flow.viewport) out.push(`Finestra di ${flow.viewport.width}×${flow.viewport.height} px.`, '');
-  if (flow.dark) out.push('Aspetto scuro del sistema (`colorScheme: \'dark\'`).', '');
+  out.push('Con Chromium già aperto come `browser` ([guida](../riprodurre.md)), esegui questi blocchi in ordine nello stesso modulo. Ogni passo usa lo stato lasciato dal precedente.', '', '```js', ...setup(flow), '```', '');
   if (flow.diagram) out.push('## Mappa del flusso', '', '```mermaid', flow.diagram.trim(), '```', '');
   out.push('## Passi', '');
-  const helpers = helpersUsed(flow);
-  if (helpers.length) out.push('I passi usano questi aiuti, da definire una volta:', '', '```js', ...helpers, '```', '');
   for (const [index, step] of flow.steps.entries()) {
     out.push(`### ${index + 1}. ${step.user}`, '');
     if (step.see) out.push(step.see, '');
-    if (step.shot) out.push(`![${step.user}](../screenshot/${flow.id}/${slug(index, step)})`, '');
-    out.push('Per un agente:', '', '```js', code(step.run), '```', '');
-    if (asked[index]?.length) out.push(`Comandi al backend: ${asked[index].map((name) => `\`${name}\``).join(', ')}.`, '');
+    if (step.shot && (asked || !step.recapture)) out.push(`![${step.user}](../screenshot/${flow.id}/${slug(index, step)})`, '');
+    if (!asked && step.recapture) out.push('_Immagine da aggiornare alla prossima acquisizione._', '');
+    out.push('Per un agente', '', '```js', `await (${literal(step.run)})(page);`, `await finish(page, ${!!step.keepPointer}, ${step.settle ?? 300});`, '```', '');
+    if (asked?.[index]?.length) out.push(`Richieste osservate durante il passo, anche in background: ${asked[index].map((name) => `\`${name}\``).join(', ')}.`, '');
   }
+  out.push('Alla fine del flusso chiudi il contesto con `await context.close()`.', '');
   if (flow.variants?.length) out.push('## Varianti e casi limite', '', list(flow.variants), '');
   if (flow.native?.length) out.push('## Nell’app installata', '', 'L’anteprima nel browser non mostra tutto ciò che fa l’app su Windows:', '', list(flow.native), '');
   if (flow.sources?.length) out.push('## Codice', '', list(flow.sources.map(source)), '');
   return out.join('\n');
 }
 
-export function indexPage(flows) {
+export function indexPage(flows, captured = true) {
   const out = [GENERATED, '', '# Flussi UX di Qamille', ''];
   out.push(
-    'Ogni funzione di Qamille come la vede chi la usa: i passi, uno screenshot vero per ogni passo e le istruzioni con cui un agente li ripete.',
+    'Percorsi in Qamille con i passi, le immagini disponibili e le istruzioni per ripeterli. Le varianti descrivono anche casi che le immagini non mostrano.',
     '',
     '- [Come riprodurre i flussi](riprodurre.md): avviare l’anteprima, lanciare un flusso, scriverne uno nuovo.',
     '- [Mappa delle schermate](mappa-schermate.md): le pagine dell’app e come si passa dall’una all’altra.',
-    `- ${flows.length} flussi, ${flows.reduce((sum, flow) => sum + flow.steps.filter((step) => step.shot).length, 0)} screenshot, presi dall’anteprima con i dati di esempio (\`desktop/src/lib/sample.json\`).`,
+    `- ${flows.length} flussi, ${flows.reduce((sum, flow) => sum + flow.steps.filter((step) => step.shot && (captured || !step.recapture)).length, 0)} screenshot pubblicati dall’anteprima con i dati di esempio (\`desktop/src/lib/sample.json\`).`,
+    ...(!captured ? [`- Restano da acquisire ${flows.reduce((sum, flow) => sum + flow.steps.filter((step) => step.shot && step.recapture).length, 0)} immagini. I passi interessati lo indicano. Le richieste al backend verranno rilevate alla prossima acquisizione.`] : []),
     '',
     '## Per categoria',
     '',
@@ -98,7 +105,7 @@ export function indexPage(flows) {
     for (const flow of mine) out.push(`| [${flow.title}](flussi/${flow.id}.md) | ${flow.page} | ${flow.summary} | ${flow.steps.length} |`);
     out.push('');
   }
-  out.push('## Per pagina', '', 'La pagina è il posto dell’app in cui il flusso comincia.', '');
+  out.push('## Per pagina', '', 'La pagina indica dove si svolge la funzione. Il punto di partenza e i passi per arrivarci sono nella scheda del flusso.', '');
   const pages = [...new Set(flows.map((flow) => flow.page))];
   for (const page of pages) {
     out.push(`### ${page}`, '');

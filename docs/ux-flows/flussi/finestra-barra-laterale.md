@@ -7,13 +7,52 @@
 | Categoria | Finestra e navigazione |
 | Pagina | Finestra |
 | Id | `finestra-barra-laterale` |
-| Riproduzione | `node docs/ux-flows/agente/run.mjs finestra-barra-laterale` |
+| Riproduzione su una macchina autorizzata | `node docs/ux-flows/agente/run.mjs finestra-barra-laterale` |
 
 La barra laterale della posta sceglie di quale account si vede la posta, porta alle cartelle e alle etichette e, in fondo, ad attività, impostazioni e al menu dell’utente. Compressa lascia solo le icone.
 
 ## Punto di partenza
 
 L’anteprima appena aperta: Posta in arrivo, con i dati di esempio.
+
+Con Chromium già aperto come `browser` ([guida](../riprodurre.md)), esegui questi blocchi in ordine nello stesso modulo. Ogni passo usa lo stato lasciato dal precedente.
+
+```js
+const context = await browser.newContext({
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "deviceScaleFactor": 1,
+  "locale": "it-IT",
+  "timezoneId": "Europe/Rome",
+  "colorScheme": "light",
+  "reducedMotion": "reduce"
+});
+const page = await context.newPage();
+const prepare = async function prepare(page, url, start, init, initArg, ready) {
+  page.setDefaultTimeout(8000);
+  await page.clock.install({ time: new Date(start) });
+  if (init) await page.addInitScript(init, initArg);
+  const response = await page.goto(url);
+  if (!response?.ok()) throw new Error('Preview HTTP ' + response?.status());
+  if (ready) {
+    await page.locator('.app-shell').waitFor({ timeout: 20000 });
+    await page.locator('.message-title').filter({ hasText: 'Q4 proposal' }).waitFor({ timeout: 20000 });
+  }
+  await page.waitForFunction(() => Array.isArray(window.__previewCalls));
+};
+const finish = async function finish(page, keepPointer, settle) {
+  if (!keepPointer) await page.mouse.move(0, 0);
+  if (settle) await page.waitForTimeout(settle);
+};
+const init = undefined;
+const initArg = undefined;
+await prepare(page, process.env.QAMILLE_PREVIEW_URL || 'http://127.0.0.1:1420', '2026-11-03T09:30:00+01:00', init, initArg, true);
+const place = (page, name) => page.getByRole('navigation', { name: 'Navigazione principale' }).getByRole('button', { name });
+const sidebar = (page) => page.getByRole('navigation', { name: 'Barra laterale' });
+const palette = (page) => page.getByRole('dialog', { name: 'Palette comandi' });
+```
 
 ## Mappa del flusso
 
@@ -28,26 +67,21 @@ flowchart TD
 
 ## Passi
 
-I passi usano questi aiuti, da definire una volta:
-
-```js
-const sidebar = (page) => page.getByRole('navigation', { name: 'Barra laterale' });
-```
-
 ### 1. Apre «Account» in cima alla barra laterale
 
 L’elenco: «Tutti gli account» e ogni account con il suo indirizzo.
 
 ![Apre «Account» in cima alla barra laterale](../screenshot/finestra-barra-laterale/01-account.png)
 
-Per un agente:
+Per un agente
 
 ```js
-await page.getByRole('combobox', { name: 'Account' }).click();
-await page.getByRole('option', { name: /^Work/ }).waitFor();
+await (async (page) => {
+          await page.getByRole('combobox', { name: 'Account' }).click();
+          await page.getByRole('option', { name: /^Work/ }).waitFor();
+        })(page);
+await finish(page, false, 300);
 ```
-
-Comandi al backend: `search_suggestions`, `read_mail`, `mail_action`, `contacts_list`, `prefetch_mail`, `workspace_snapshot`, `list_mail`.
 
 ### 2. Sceglie «Work»
 
@@ -55,14 +89,15 @@ L’elenco mostra solo la posta di Work («2 da leggere») e il pannello di lett
 
 ![Sceglie «Work»](../screenshot/finestra-barra-laterale/02-un-account.png)
 
-Per un agente:
+Per un agente
 
 ```js
-await page.getByRole('option', { name: /^Work/ }).click();
-await page.getByRole('combobox', { name: 'Account' }).filter({ hasText: 'Work' }).waitFor();
+await (async (page) => {
+          await page.getByRole('option', { name: /^Work/ }).click();
+          await page.getByRole('combobox', { name: 'Account' }).filter({ hasText: 'Work' }).waitFor();
+        })(page);
+await finish(page, false, 300);
 ```
-
-Comandi al backend: `list_mail`, `prefetch_mail`.
 
 ### 3. Preme «Comprimi la barra laterale»
 
@@ -70,11 +105,14 @@ La barra si riduce a una colonna di icone; l’elenco e il pannello di lettura p
 
 ![Preme «Comprimi la barra laterale»](../screenshot/finestra-barra-laterale/03-compressa.png)
 
-Per un agente:
+Per un agente
 
 ```js
-await page.getByRole('button', { name: 'Comprimi la barra laterale' }).click();
-await page.getByRole('button', { name: 'Espandi la barra laterale' }).waitFor();
+await (async (page) => {
+          await page.getByRole('button', { name: 'Comprimi la barra laterale' }).click();
+          await page.getByRole('button', { name: 'Espandi la barra laterale' }).waitFor();
+        })(page);
+await finish(page, false, 300);
 ```
 
 ### 4. La espande di nuovo e apre «Etichette»
@@ -83,12 +121,15 @@ Sotto le cartelle si aprono le etichette, ognuna con il suo colore: un clic most
 
 ![La espande di nuovo e apre «Etichette»](../screenshot/finestra-barra-laterale/04-etichette.png)
 
-Per un agente:
+Per un agente
 
 ```js
-await page.getByRole('button', { name: 'Espandi la barra laterale' }).click();
-await sidebar(page).getByRole('button', { name: 'Etichette' }).click();
-await sidebar(page).getByRole('button', { name: 'Projects' }).waitFor();
+await (async (page) => {
+          await page.getByRole('button', { name: 'Espandi la barra laterale' }).click();
+          await sidebar(page).getByRole('button', { name: 'Etichette' }).click();
+          await sidebar(page).getByRole('button', { name: 'Projects' }).waitFor();
+        })(page);
+await finish(page, false, 300);
 ```
 
 ### 5. Preme il proprio nome in fondo alla barra
@@ -97,18 +138,23 @@ Il menu dell’utente: «Impostazioni» e «Cronologia delle attività».
 
 ![Preme il proprio nome in fondo alla barra](../screenshot/finestra-barra-laterale/05-menu-utente.png)
 
-Per un agente:
+Per un agente
 
 ```js
-await page.getByRole('complementary').getByRole('button', { name: /^Alex/ }).click();
-await page.getByRole('menu', { name: 'Alex' }).waitFor();
+await (async (page) => {
+          await page.getByRole('complementary').getByRole('button', { name: /^Alex/ }).click();
+          await page.getByRole('menu', { name: 'Alex' }).waitFor();
+        })(page);
+await finish(page, false, 300);
 ```
+
+Alla fine del flusso chiudi il contesto con `await context.close()`.
 
 ## Varianti e casi limite
 
 - Il numero accanto a una cartella conta ciò che aspetta lì: i non letti in Posta in arrivo, le cose da fare, le bozze.
 - Il numero accanto a «Cronologia delle attività» conta gli errori da vedere ([Attività](attivita-cronologia.md)).
-- Le altre pagine hanno la loro barra laterale: i calendari, le rubriche, le sezioni delle impostazioni.
+- Calendario, Rubrica e Impostazioni hanno ciascuna la propria barra laterale. Riunioni e Assistente mantengono quella della posta.
 - La barra compressa resta al prossimo avvio; la scelta dell’account no: si riparte da «Tutti gli account».
 
 ## Codice

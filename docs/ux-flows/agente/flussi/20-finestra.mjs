@@ -12,7 +12,7 @@ export default [
     category,
     page: 'Finestra',
     summary: 'Usa la navigazione nella barra del titolo per andare a Calendario, Rubrica, Riunioni, Assistente e tornare alla Posta.',
-    goal: 'Le cinque pagine di Qamille stanno nella barra del titolo, sempre visibili. Calendario e Rubrica hanno la loro barra laterale, Riunioni e Assistente tengono quella della posta; la barra del titolo, con la sincronizzazione e «Nuovo messaggio», resta la stessa, mentre la ricerca della posta c’è solo nella Posta.',
+    goal: 'Da 860 px in su le cinque pagine di Qamille stanno nella barra del titolo. Tra 620 e 859 px occupano una riga a parte. Calendario e Rubrica hanno la loro barra laterale, Riunioni e Assistente tengono quella della posta; la barra del titolo, con la sincronizzazione e «Nuovo messaggio», resta la stessa, mentre la ricerca della posta c’è solo nella Posta.',
     diagram: `
 flowchart LR
   P[Posta] <--> C[Calendario]
@@ -24,7 +24,7 @@ flowchart LR
     steps: [
       {
         user: 'Guarda la finestra appena aperta',
-        see: 'In alto la barra del titolo: il nome dell’app, le cinque pagine con «Posta» segnata, la ricerca, la palette dei comandi, la sincronizzazione, l’aspetto scuro e «Nuovo messaggio». A sinistra la barra laterale, poi l’elenco e il pannello di lettura.',
+        see: 'In alto la barra del titolo: il nome dell’app, le cinque pagine con «Posta» segnata, la ricerca, la palette dei comandi, la sincronizzazione, il pulsante per passare all’aspetto scuro e «Nuovo messaggio». A sinistra la barra laterale, poi l’elenco e il pannello di lettura.',
         shot: 'posta',
         run: async (page) => {
           await page.getByRole('heading', { name: 'Posta in arrivo', level: 1 }).waitFor();
@@ -82,7 +82,7 @@ flowchart LR
       'Sotto i 620 px, cioè solo nell’anteprima, le cinque pagine scendono in una barra in fondo ([Finestra piccola e disposizioni strette](finestra-stretta.md)).',
       'L’etichetta «Anteprima» nella barra del titolo c’è solo nel browser: dice che i dati sono di esempio.',
     ],
-    native: ['Nell’app la barra del titolo è anche la maniglia per spostare la finestra e porta a destra i comandi riduci, ingrandisci e chiudi. La X nasconde la finestra nell’area di notifica: si esce con «Esci» dal menu dell’icona.'],
+    native: ['Nell’app la barra del titolo è anche la maniglia per spostare la finestra e porta a destra i comandi riduci, ingrandisci e chiudi. Quando la X nasconde la finestra, si esce con «Esci» dal menu dell’icona nell’area di notifica.'],
     sources,
   },
   {
@@ -150,7 +150,7 @@ flowchart TD
     variants: [
       'Il numero accanto a una cartella conta ciò che aspetta lì: i non letti in Posta in arrivo, le cose da fare, le bozze.',
       'Il numero accanto a «Cronologia delle attività» conta gli errori da vedere ([Attività](attivita-cronologia.md)).',
-      'Le altre pagine hanno la loro barra laterale: i calendari, le rubriche, le sezioni delle impostazioni.',
+      'Calendario, Rubrica e Impostazioni hanno ciascuna la propria barra laterale. Riunioni e Assistente mantengono quella della posta.',
       'La barra compressa resta al prossimo avvio; la scelta dell’account no: si riparte da «Tutti gli account».',
     ],
     sources: [...sources, 'desktop/src/ui/Sidebar.tsx'],
@@ -161,7 +161,7 @@ flowchart TD
     category,
     page: 'Finestra',
     summary: 'Apre la palette, scrive qualche lettera e con Invio va alla pagina o lancia il comando.',
-    goal: 'La palette dei comandi raggiunge dalla tastiera le pagine e i comandi principali, da qualsiasi punto dell’app.',
+    goal: 'La palette dei comandi raggiunge dalla tastiera le pagine e i comandi principali della finestra.',
     diagram: `
 flowchart TD
   A[Qualsiasi pagina] -->|pulsante «Palette comandi», o Ctrl+Maiusc+K| B[Palette: comandi e navigazione]
@@ -198,8 +198,8 @@ flowchart TD
       },
     ],
     variants: [
-      'Tastiera: Ctrl+Maiusc+K apre la palette da qualsiasi pagina.',
-      'Le voci: «Cerca nella posta», «Nuovo messaggio», «Sincronizza posta» e, sotto «Navigazione», Posta in arrivo, Calendario, Rubrica, Riunioni, Assistente, Attività, Impostazioni.',
+      'Ctrl+Maiusc+K apre la palette quando lo spazio di lavoro è pronto. Prima chiudi eventuali finestre di dialogo o l’anteprima di stampa.',
+      'Le voci: «Cerca nella posta», «Nuovo messaggio», «Sincronizza posta» (quando non sta già sincronizzando) e, sotto «Navigazione», Posta in arrivo, Calendario, Rubrica, Riunioni, Assistente, Attività, Impostazioni.',
       'Un testo che non trova nulla lascia l’elenco vuoto: Esc chiude senza fare niente.',
     ],
     sources,
@@ -313,7 +313,7 @@ flowchart TD
       },
     ],
     variants: [
-      'A larghezze di mezzo (per esempio 720 px) la barra laterale resta come colonna di icone e le pagine restano in alto; l’elenco e il messaggio si alternano allo stesso modo.',
+      'A larghezze di mezzo (per esempio 720 px) la barra laterale resta come colonna di icone e le pagine stanno su una riga separata in alto. l’elenco e il messaggio si alternano allo stesso modo.',
       'Allargando la finestra tornano le tre colonne, senza perdere la cartella né il messaggio aperto.',
     ],
     native: ['`minWidth: 1000` e `minHeight: 640` in `desktop/src-tauri/tauri.conf.json`: nell’app installata si vede solo il primo passo.'],

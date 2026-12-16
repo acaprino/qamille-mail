@@ -10,7 +10,7 @@ export default [
     category,
     page: 'Posta',
     summary: 'Sceglie una cartella o un’etichetta nella barra laterale e limita la posta a un account.',
-    goal: 'La barra laterale porta alle otto cartelle della posta e alle etichette; il selettore in testa limita tutto a un solo account. L’elenco e i conteggi cambiano di conseguenza.',
+    goal: 'La barra laterale porta alle otto cartelle della posta e alle etichette; il selettore in testa filtra l’elenco e il suo conteggio. I numeri accanto alle cartelle restano complessivi.',
     diagram: `
 flowchart TD
   A[Posta in arrivo] -->|clic su una cartella| B[Elenco della cartella]
@@ -30,7 +30,7 @@ flowchart TD
       },
       {
         user: 'Fa clic su «Da fare» nella barra laterale',
-        see: 'L’elenco mostra i messaggi con una scadenza; il titolo e la voce attiva della barra cambiano.',
+        see: 'La voce «Da fare» è attiva. Qui si trovano anche i messaggi messi da parte senza data.',
         shot: 'da-fare',
         run: async (page) => {
           await page.getByRole('navigation', { name: 'Barra laterale' }).getByRole('button', { name: /^Da fare/ }).click();
@@ -58,7 +58,7 @@ flowchart TD
         },
       },
       {
-        user: 'Apre il selettore «Account» in testa alla barra laterale',
+        user: 'Torna a «Posta in arrivo» e apre il selettore «Account» in testa alla barra laterale',
         see: 'L’elenco offre «Tutti gli account» e ogni casella collegata, con nome e indirizzo.',
         shot: 'selettore-account',
         run: async (page) => {
@@ -69,11 +69,12 @@ flowchart TD
       },
       {
         user: 'Sceglie l’account «Personal»',
-        see: 'L’elenco e il conteggio in testa all’elenco si riferiscono solo a quella casella; i conteggi della barra laterale restano quelli di tutti gli account.',
+        see: '«Personal» ha 2 messaggi da leggere. La barra laterale ne conta 4 in tutto. A destra compare «Seleziona un messaggio».',
         shot: 'un-solo-account',
         run: async (page) => {
           await page.getByRole('option', { name: /Personal/ }).click();
-          await page.locator('.mail-row').first().waitFor();
+          await row(page, 'Dinner on Saturday?').waitFor();
+          await row(page, 'Q4 proposal').waitFor({ state: 'hidden' });
         },
       },
     ],
@@ -126,7 +127,7 @@ flowchart TD
       },
       {
         user: 'Sceglie la scheda «Non letti»',
-        see: 'Restano i messaggi ancora da leggere, più quello aperto, che resta al suo posto anche ora che è letto.',
+        see: 'Il contatore indica 4 da leggere. Le righe sono 5 perché «Q4 proposal» resta aperto anche dopo la lettura.',
         shot: 'non-letti',
         run: async (page) => {
           await page.getByRole('tab', { name: 'Non letti' }).click();
@@ -134,17 +135,17 @@ flowchart TD
       },
       {
         user: 'Torna a «Tutti» e preme «Conversazioni»',
-        see: 'Ogni conversazione sta in una riga sola; una riga con risposte ha il pulsante «Conversazione» con il loro numero, che le mostra sotto la riga, nell’elenco. Nei dati d’esempio nessun messaggio ha risposte, quindi l’elenco resta come in «Tutti».',
+        see: 'Ogni conversazione sta in una riga sola; una riga con risposte ha il pulsante «Conversazione» con il numero totale dei messaggi, che le mostra sotto la riga, nell’elenco. Nei dati d’esempio nessun messaggio ha risposte, quindi l’elenco resta come in «Tutti».',
         shot: 'conversazioni',
         run: async (page) => {
           await page.getByRole('tab', { name: 'Tutti' }).click();
-          await page.getByRole('group', { name: 'Visualizzazione della posta' }).getByRole('button', { name: 'Conversazioni' }).click();
+          await page.getByRole('button', { name: 'Conversazioni', exact: true }).click();
         },
       },
     ],
     variants: [
-      'Le schede Intelligente/Tutti/Non letti ci sono solo in Posta in arrivo; le altre cartelle hanno l’elenco semplice.',
-      'La scelta Email/Conversazioni resta salvata tra un avvio e l’altro.',
+      'Le schede Intelligente/Tutti/Non letti ci sono solo in Posta in arrivo; «Da fare» raggruppa i messaggi per scadenza.',
+      'La scelta Email/Conversazioni resta salvata tra un avvio e l’altro. Vedi [Aprire un messaggio di una conversazione](posta-conversazione.md) per provare una riga con risposte.',
     ],
     sources: ['desktop/src/components/MailList.tsx', 'desktop/src/lib/conversations.ts'],
   },
@@ -153,12 +154,12 @@ flowchart TD
     title: 'Leggere un messaggio',
     category,
     page: 'Posta in arrivo',
-    summary: 'Apre un messaggio, ne guarda i dettagli, copia un indirizzo, passa al successivo.',
+    summary: 'Apre un messaggio, ne guarda i dettagli e passa al successivo.',
     goal: 'Un clic su una riga apre il messaggio nel pannello di lettura e lo segna come letto. Dal pannello si vedono i dettagli, si copiano oggetto e indirizzi e si passa al messaggio precedente o successivo senza tornare all’elenco.',
     diagram: `
 flowchart TD
   A[Elenco] -->|clic su una riga, o freccia giù| B[Messaggio aperto e letto]
-  B -->|«Altre azioni» → «Dettagli del messaggio»| C[Riga dei dettagli: casella, cartella, data, categoria]
+  B -->|«Altre azioni sul messaggio» → «Dettagli del messaggio»| C[Riga dei dettagli: casella, cartella, data, categoria]
   C -->|«Chiudi dettagli»| B
   B -->|«Copia» accanto a oggetto o indirizzo| D[Negli appunti, con conferma]
   B -->|«Messaggio successivo» / «precedente»| B`,
@@ -203,7 +204,7 @@ flowchart TD
     variants: [
       'Tastiera: freccia su e freccia giù passano da un messaggio all’altro quando il fuoco è nell’elenco o nel pannello.',
       '«Copia l’oggetto» e «Copia <indirizzo>» scrivono negli appunti e lo confermano accanto al pulsante.',
-      'Un messaggio con HTML remoto si apre con le immagini bloccate finché la persona non le consente.',
+      'Le immagini remote possono essere bloccate. Verifica le opzioni del messaggio prima di caricare contenuti esterni.',
       'A finestra stretta l’elenco e il pannello non stanno affiancati: il messaggio prende tutta la pagina e «Torna ai messaggi» riporta all’elenco.',
     ],
     sources: ['desktop/src/components/Reader.tsx', 'desktop/src/components/MessageHtml.tsx', 'desktop/src/App.tsx'],
@@ -219,7 +220,7 @@ flowchart TD
 flowchart TD
   A[Messaggio aperto] -->|«Completa»| B[La riga esce dall’elenco]
   A -->|«Archivia messaggio»| B
-  A -->|«Altre azioni» → «Sposta il messaggio nel cestino»| B
+  A -->|«Altre azioni sul messaggio» → «Sposta il messaggio nel cestino»| B
   B --> C[Avviso con «Annulla» e tempo rimasto]
   C -->|«Annulla»| D[Il messaggio torna dov’era]
   C -->|il tempo scade| E[Azione confermata: è in Cronologia delle attività]
@@ -266,7 +267,7 @@ flowchart TD
         },
       },
       {
-        user: 'Apre il messaggio archiviato e sceglie «Altre azioni» → «Sposta il messaggio nel cestino»',
+        user: 'Apre il messaggio archiviato e sceglie «Altre azioni sul messaggio» → «Sposta il messaggio nel cestino»',
         see: 'Stesso schema: la riga esce dalla cartella e l’avviso offre «Annulla».',
         shot: 'cestinato',
         run: async (page) => {
@@ -282,8 +283,8 @@ flowchart TD
       'Sulla riga, senza aprirla: il pulsante «Completa messaggio» compare su ogni riga di Posta in arrivo quando ci passa il puntatore, quando ha il fuoco o quando è la riga selezionata (non durante una ricerca o la selezione multipla).',
       'Il tempo per annullare si sceglie in Impostazioni → Generali → «Tempo per annullare».',
       'Più azioni vicine si impilano, un avviso ciascuna; due o più conferme non riuscite diventano un solo avviso «n azioni non confermate», e «Ignora tutte» le toglie tutte.',
-      'Se la conferma fallisce (rete, Gmail), l’avviso resta con l’errore e «Ignora l’azione non riuscita»; l’errore va anche in Cronologia delle attività.',
-      'Un messaggio fuori da Posta in arrivo ha in più, in «Altre azioni sul messaggio», la voce «Sposta in Posta in arrivo».',
+      'Durante un nuovo tentativo l’avviso indica l’attesa e offre «Rinuncia». Un errore definitivo offre «Ignora l’azione non riuscita». Ignorare l’avviso non ripete l’azione.',
+      'Se il messaggio appartiene a una cartella diversa da Posta in arrivo ha in più, in «Altre azioni sul messaggio», la voce «Sposta in Posta in arrivo».',
     ],
     sources: ['desktop/src/components/Reader.tsx', 'desktop/src/components/UndoStack.tsx', 'desktop/src/lib/undo-notices.ts', 'desktop/src/App.tsx'],
   },
@@ -298,7 +299,7 @@ flowchart TD
 flowchart TD
   A[Riga o messaggio aperto] -->|«Fissa messaggio»| B[Il messaggio sale in «Fissati»]
   B -->|«Rimuovi fissaggio dal messaggio»| A
-  A -->|«Altre azioni» → «Segna il messaggio come non letto»| C[Pallino e conteggio tornano]`,
+  A -->|«Altre azioni sul messaggio» → «Segna il messaggio come non letto»| C[Pallino e conteggio tornano]`,
     steps: [
       {
         user: 'Preme la puntina sulla riga «Dinner on Saturday?»',
@@ -319,7 +320,7 @@ flowchart TD
         },
       },
       {
-        user: 'Sceglie «Altre azioni» → «Segna il messaggio come non letto»',
+        user: 'Sceglie «Altre azioni sul messaggio» → «Segna il messaggio come non letto»',
         see: 'La riga riprende il pallino e il grassetto, e il conteggio di Posta in arrivo risale.',
         shot: 'non-letto',
         run: async (page) => {
@@ -329,7 +330,7 @@ flowchart TD
         },
       },
     ],
-    variants: ['«Fissa messaggio» è anche nella barra del pannello di lettura.', 'Anche fissare e segnare come non letto aprono l’avviso con «Annulla»; si annullano pure ripetendo il gesto.'],
+    variants: ['«Fissa messaggio» è anche nella barra del pannello di lettura.', 'Usa «Annulla» nell’avviso. Per togliere la puntina c’è anche «Rimuovi fissaggio dal messaggio». Ripetere «Segna il messaggio come non letto» non lo segna come letto. Nel menu della riga scegli «Segna come letto».'],
     sources: ['desktop/src/components/MailList.tsx', 'desktop/src/components/Reader.tsx'],
   },
   {
@@ -351,7 +352,7 @@ flowchart TD
   W -->|«Non aspetto più una risposta»| A`,
     steps: [
       {
-        user: 'Apre «Dinner on Saturday?», poi «Altre azioni» e porta il puntatore su «Posticipa a…»',
+        user: 'Apre «Dinner on Saturday?», poi «Altre azioni sul messaggio» e porta il puntatore su «Posticipa a…»',
         see: 'Il sottomenu elenca i momenti proposti con giorno e ora: Più tardi oggi, Stasera, Domani, Nel fine settimana…',
         shot: 'sottomenu-posticipa',
         keepPointer: true,
@@ -364,11 +365,11 @@ flowchart TD
         },
       },
       {
-        user: 'Sceglie «Domani»',
+        user: 'Sceglie «Domani» alle 9, distinto da «Domani sera»',
         see: 'Il messaggio lascia Posta in arrivo; l’avviso «Posticipato» in basso offre «Annulla».',
         shot: 'posticipato',
         run: async (page) => {
-          await page.getByRole('menu', { name: 'Posticipa a…' }).getByRole('menuitem', { name: /^Domani / }).first().click();
+          await page.getByRole('menu', { name: 'Posticipa a…' }).getByRole('menuitem', { name: /^Domani (?!sera\b)/i }).click();
           await page.getByRole('region', { name: 'Azioni recenti sulle email' }).waitFor();
         },
       },
@@ -383,7 +384,7 @@ flowchart TD
         },
       },
       {
-        user: 'Torna in Posta in arrivo, apre «Photos from the trip» e sceglie «Altre azioni» → «Da fare entro…»',
+        user: 'Torna in Posta in arrivo, apre «Photos from the trip» e sceglie «Altre azioni sul messaggio» → «Da fare entro…»',
         see: 'Lo stesso sottomenu, per la scadenza.',
         shot: 'sottomenu-da-fare',
         keepPointer: true,
@@ -407,13 +408,14 @@ flowchart TD
         },
       },
       {
-        user: 'Apre «In attesa»',
-        see: 'Qui stanno i messaggi per cui si aspetta una risposta: ci arrivano da «Aspetto una risposta» o «Aspetto una risposta…».',
+        user: 'Apre «In attesa» e seleziona «Invoice #2291 for October»',
+        see: 'C’è già una fattura in attesa di risposta nei dati di esempio. L’avviso «Scadenza aggiornata» riguarda ancora «Photos from the trip».',
         shot: 'in-attesa',
         run: async (page) => {
           await page.getByRole('navigation', { name: 'Barra laterale' }).getByRole('button', { name: /^In attesa/ }).click();
           await page.getByRole('heading', { name: 'In attesa', level: 1 }).waitFor();
-          await page.locator('.mail-row').first().locator('[data-slot=item-row-button]').click();
+          await row(page, 'Invoice #2291 for October').click();
+          await page.getByRole('heading', { name: 'Invoice #2291 for October', level: 2 }).waitFor();
         },
       },
     ],
@@ -465,17 +467,21 @@ flowchart TD
       },
       {
         user: 'Preme «Archivia» nella barra',
-        see: 'Le due righe escono dall’elenco; in basso compare un avviso «Archiviato» con «Annulla» per ciascun messaggio, e una notifica dice «2 messaggi accodati in locale. L’esito sul server è separato.»',
+        see: 'La selezione torna a zero. In basso ci sono due avvisi «Archiviato», ognuno con il suo «Annulla». Il riepilogo conferma solo la coda locale. Il server può ancora restituire un errore.',
         shot: 'archiviati',
+        recapture: true,
         run: async (page) => {
           await page.getByRole('toolbar', { name: 'Azioni sui messaggi selezionati' }).getByRole('button', { name: 'Archivia' }).click();
-          await page.getByRole('region', { name: 'Azioni recenti sulle email' }).waitFor();
+          const stack = page.getByRole('region', { name: 'Azioni recenti sulle email' });
+          for (const subject of [/Design review moved/, /Dinner on Saturday/]) {
+            await stack.getByRole('button', { name: subject }).click({ trial: true, timeout: 1500 });
+          }
         },
       },
     ],
     variants: [
       'Ogni clic su una casella spunta o toglie solo quella riga; per prenderle tutte c’è «Seleziona i messaggi caricati».',
-      '«Seleziona i messaggi caricati» prende solo le righe già in elenco, non quelle ancora da caricare.',
+      '«Seleziona i messaggi caricati» include anche le [righe dei gruppi chiusi](posta-selezione-gruppi.md). Controlla il totale prima di agire. In «Conversazioni» l’azione riguarda tutti i messaggi della riga presenti nella vista. La barra distingue righe ed email.',
       'Tasto destro su una riga spuntata: il menu agisce su tutte le righe selezionate (vedi [Menu del tasto destro](posta-menu-riga.md)).',
       'Cambiare cartella, account o ricerca svuota la selezione.',
     ],
@@ -514,7 +520,7 @@ flowchart TD
     ],
     variants: [
       'Le voci, in ordine: Rispondi, Rispondi a tutti, Inoltra · Archivia, Sposta nel cestino, Completa, Posticipa a domani · Segna come letto e/o Segna come non letto · Fissa o Rimuovi fissaggio · Sposta in Posta in arrivo (solo fuori da Posta in arrivo).',
-      'Con più righe spuntate mancano le tre voci di risposta e le altre agiscono su tutte.',
+      'Con più righe spuntate il menu di una di quelle righe agisce su tutte e omette le risposte. Su una riga non spuntata agisce soltanto su quella.',
       'Mentre un messaggio aspetta il backend le voci che lo cambiano sono spente.',
       'Le voci chieste al menu restano in `window.__previewRowMenu.calls`: un agente le legge da lì per controllarle.',
     ],
@@ -526,7 +532,7 @@ flowchart TD
     title: 'Aprire e salvare un allegato',
     category,
     page: 'Posta in arrivo',
-    summary: 'Apre l’anteprima di un allegato accanto al messaggio e lo salva.',
+    summary: 'Apre l’anteprima di un allegato e torna al messaggio.',
     goal: 'Gli allegati stanno in fondo al messaggio. Un clic apre l’anteprima in un pannello laterale, senza lasciare la posta; dal pannello si salva il file.',
     diagram: `
 flowchart TD
@@ -567,9 +573,9 @@ flowchart TD
     variants: [
       'Testo, immagini e PDF si vedono nel pannello; i documenti di Office passano dai motori ArtCraft; un’email allegata (.eml) si apre come messaggio.',
       'Un allegato troppo grande o di tipo sconosciuto mostra solo i suoi dati e il salvataggio.',
-      'Dopo il salvataggio un avviso offre «Apri» e «Mostra nella cartella».',
+      'Nell’app, dopo il salvataggio, i comandi disponibili dipendono dal file e dai permessi di apertura.',
     ],
-    native: ['Il salvataggio apre la finestra «Salva con nome» di Windows; nell’anteprima il browser scarica il file.'],
+    native: ['Il salvataggio degli allegati richiede l’app installata. L’anteprima mostra il pulsante ma non gestisce `att_save`. Il download di .eml e .mbox è un’operazione diversa.'],
     sources: ['desktop/src/components/AttachmentPanel.tsx', 'desktop/src/components/AttachmentPreview.tsx', 'desktop/src/components/AttachedMessageView.tsx', 'desktop/src/lib/saved-file.ts'],
   },
   {
@@ -607,7 +613,7 @@ flowchart TD
         },
       },
     ],
-    variants: ['Con il provider «Regole integrate · offline» il riassunto è locale e breve, come nell’anteprima.', 'Se il provider chiede un consenso o una chiave che manca, l’errore rimanda alle impostazioni.'],
+    variants: ['Nell’anteprima `summarize_mail` estrae la seconda e la terza riga non vuota del testo. Non interroga il provider.', 'Se il provider chiede un consenso o una chiave che manca, l’errore rimanda alle impostazioni.'],
     sources: ['desktop/src/components/Reader.tsx', 'desktop/src/components/Settings.tsx'],
   },
   {
@@ -615,7 +621,7 @@ flowchart TD
     title: 'Stampare ed esportare un messaggio',
     category,
     page: 'Posta in arrivo',
-    summary: 'Apre l’anteprima di stampa di un’email o di una conversazione e scarica il .eml.',
+    summary: 'Apre e chiude l’anteprima di stampa di una singola email.',
     goal: 'Da «Altre azioni sul messaggio» si stampa l’email o tutta la conversazione, passando da un’anteprima, e si scarica il messaggio in .eml. Dalla selezione multipla si stampano più messaggi e si scarica un .mbox.',
     diagram: `
 flowchart TD
@@ -626,7 +632,7 @@ flowchart TD
   A -->|«Scarica .eml»| E[File salvato: avviso con «Apri» e «Mostra nella cartella»]`,
     steps: [
       {
-        user: 'Apre «Design review moved to 3 pm» e sceglie «Altre azioni» → «Stampa email»',
+        user: 'Apre «Design review moved to 3 pm» e sceglie «Altre azioni sul messaggio» → «Stampa email»',
         see: 'Una finestra grande mostra il messaggio come verrà stampato: intestazioni, data completa, testo e il contatore dei messaggi (1 / 1).',
         shot: 'anteprima-di-stampa',
         settle: 700,
@@ -649,7 +655,7 @@ flowchart TD
     ],
     variants: [
       '«Stampa / Salva PDF» apre la finestra di stampa del sistema: da lì si sceglie la stampante o «Salva come PDF».',
-      '«Stampa conversazione» mette nell’anteprima tutti i messaggi della conversazione, uno per pagina.',
+      '«Stampa conversazione», quando disponibile, apre l’anteprima con i messaggi della conversazione. La paginazione dipende anche dalla lunghezza del testo.',
       '«Scarica .eml» salva il messaggio originale; dalla selezione multipla «Scarica .mbox» ne salva più d’uno in un file.',
       'Mentre un’esportazione è in corso le voci di stampa ed esportazione sono spente.',
     ],
@@ -672,10 +678,11 @@ flowchart TD
     steps: [
       {
         user: 'Preme «Sincronizza posta» nella barra del titolo',
-        see: 'La sincronizzazione parte per tutti gli account; nell’anteprima finisce subito.',
+        see: 'L’anteprima simula la richiesta e mostra «La posta in arrivo è aggiornata». Non interroga le caselle reali.',
         shot: 'sincronizzata',
         run: async (page) => {
           await page.getByRole('button', { name: 'Sincronizza posta' }).click();
+          await page.getByText('La posta in arrivo è aggiornata', { exact: true }).waitFor();
         },
       },
       {
@@ -691,9 +698,83 @@ flowchart TD
     ],
     variants: [
       'Palette dei comandi: «Sincronizza posta» (assente mentre una sincronizzazione è in corso).',
-      'Se fallisce: un avviso per ogni errore diverso, la striscia di stato sotto la barra del titolo con «Riprova» e il conteggio rosso su «Cronologia delle attività».',
+      'Se fallisce: un avviso per ogni errore diverso, la striscia di stato sotto la barra del titolo con «Riprova» e la cronologia per consultare i dettagli disponibili.',
     ],
     sources: ['desktop/src/App.tsx', 'desktop/src/lib/mail-sync.ts', 'desktop/src/components/ActivityCenter.tsx'],
+  },
+  {
+    id: 'posta-conversazione',
+    title: 'Aprire un messaggio di una conversazione',
+    category,
+    page: 'Posta in arrivo',
+    summary: 'Raggruppa due messaggi di prova, espande la conversazione e ne legge uno.',
+    goal: 'La freccia della conversazione apre i singoli messaggi direttamente nell’elenco.',
+    before: 'I messaggi di esempio 3 e 4 appartengono alla stessa casella. Il primo passo li collega solo in memoria con il gancio di prova dell’anteprima.',
+    diagram: `flowchart TD
+  A[Email] -->|«Conversazioni»| B[Riga con il totale]
+  B -->|«Conversazione»| C[Messaggi]
+  C -->|clic su una riga| D[Messaggio scelto nel pannello]`,
+    steps: [
+      {
+        user: 'Passa da «Email» a «Conversazioni»',
+        see: 'La riga «Q4 proposal» ha una freccia e indica due messaggi.',
+        shot: 'gruppo', recapture: true,
+        run: async (page) => {
+          await page.evaluate(() => window.__previewEdit(4, { thread_id: '<sample-3@qamille.local>', subject: 'Re: Q4 proposal' }));
+          await page.getByRole('group', { name: 'Visualizzazione della posta' }).getByRole('button', { name: 'Conversazioni' }).click();
+          await page.getByRole('button', { name: 'Conversazione', exact: true }).filter({ hasText: '2' }).waitFor();
+        },
+      },
+      {
+        user: 'Espande la conversazione e sceglie l’altro messaggio',
+        see: 'Il pannello di lettura mostra «Re: Q4 proposal». La riga scelta resta sotto la conversazione.',
+        shot: 'risposta', recapture: true,
+        run: async (page) => {
+          const toggle = page.getByRole('button', { name: 'Conversazione', exact: true });
+          if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
+          await page.locator('[data-reply-id="4"]').click();
+          await page.getByRole('heading', { name: 'Re: Q4 proposal', exact: true }).waitFor();
+        },
+      },
+    ],
+    variants: ['Con il fuoco sulla conversazione, freccia destra e freccia sinistra aprono e chiudono le risposte. La ricerca presenta i risultati senza questo albero.'],
+    sources: ['desktop/src/components/MailList.tsx', 'desktop/src/components/ThreadReplies.tsx', 'desktop/src/lib/conversations.ts', 'desktop/tests/thread-rows.mjs'],
+  },
+  {
+    id: 'posta-selezione-gruppi',
+    title: 'Controllare la selezione nei gruppi chiusi',
+    category,
+    page: 'Posta in arrivo',
+    summary: 'Seleziona i messaggi caricati, controlla quanti sono nascosti e annulla la selezione.',
+    goal: 'Una selezione può includere messaggi che non vedi. Prima di archiviarli o cestinarli controlla il totale.',
+    before: 'Posta in arrivo nella vista Intelligente dei dati di esempio, con Notifiche e Newsletter chiusi.',
+    diagram: `flowchart TD
+  A[Vista Intelligente] -->|«Seleziona messaggi»| B[Caselle di selezione]
+  B -->|«Seleziona i messaggi caricati»| C[Totale e righe nei gruppi chiusi]
+  C -->|«Annulla selezione»| A`,
+    steps: [
+      {
+        user: 'Preme «Seleziona messaggi» e spunta «Seleziona i messaggi caricati»',
+        see: 'Il totale comprende anche le righe nei gruppi chiusi. La barra indica quante sono.',
+        shot: 'nascosti', recapture: true,
+        run: async (page) => {
+          await page.getByRole('button', { name: 'Seleziona messaggi', exact: true }).click();
+          await page.getByRole('checkbox', { name: 'Seleziona i messaggi caricati' }).press('Space');
+          await page.getByRole('status').filter({ hasText: /[1-9]\d* in gruppi chiusi/ }).waitFor();
+        },
+      },
+      {
+        user: 'Preme «Annulla selezione»',
+        see: 'La barra di selezione si chiude. I messaggi restano nella cartella.',
+        shot: 'annullata', recapture: true,
+        run: async (page) => {
+          await page.getByRole('button', { name: 'Annulla selezione' }).click();
+          await page.getByRole('toolbar', { name: 'Azioni sui messaggi selezionati' }).waitFor({ state: 'hidden' });
+          await row(page, 'Dinner on Saturday?').waitFor();
+        },
+      },
+    ],
+    sources: ['desktop/src/components/MailList.tsx', 'desktop/tests/mail-export.mjs'],
   },
 ];
 

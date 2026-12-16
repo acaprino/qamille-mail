@@ -1,4 +1,4 @@
-// Settings: one flow per section of the settings' sidebar.
+// Settings: section overviews and individual actions.
 const category = 'Impostazioni';
 const sidebar = (page) => page.getByRole('navigation', { name: 'Barra laterale' });
 const settings = async (page, section) => {
@@ -15,12 +15,12 @@ export default [
     title: 'Impostazioni generali: nome, lingua, posta e interfaccia',
     category,
     page: 'Impostazioni › Generali',
-    summary: 'Cambia nome, fuso, lingua, tempo per annullare, aspetto e scorciatoie, e salva.',
-    goal: 'Le Impostazioni hanno le loro sezioni nella barra laterale, al posto delle cartelle. «Generali» raccoglie identità e lingua, posta e interfaccia e, nell’app installata, le opzioni di Windows. Le modifiche di un modulo restano in sospeso finché non si preme «Salva modifiche»; uscire prima apre la domanda «Vuoi salvare le modifiche?».',
+    summary: 'Cambia il nome, salva uscendo dalla pagina e consulta i tempi per annullare.',
+    goal: 'Le Impostazioni hanno le loro sezioni nella barra laterale, al posto delle cartelle. «Generali» raccoglie identità e lingua, posta e interfaccia e, nell’app installata, le opzioni di Windows. Per il nome serve «Salva modifiche». Se cambi pagina prima di salvare, Qamille chiede «Vuoi salvare le modifiche?». Alcune preferenze hanno effetto immediato.',
     diagram: `
 flowchart TD
   A[Barra laterale → «Impostazioni»] --> B[Sezione «Generali»]
-  B -->|cambia un campo| C[«Salva modifiche» acceso]
+  B -->|cambia «Il tuo nome»| C[«Salva modifiche» acceso]
   C -->|«Salva modifiche»| D[«Impostazioni salvate»]
   C -->|«Annulla modifiche»| B
   C -->|va in un’altra pagina| E{«Vuoi salvare le modifiche?»}
@@ -32,26 +32,28 @@ flowchart TD
       {
         user: 'Fa clic su «Impostazioni» in fondo alla barra laterale',
         see: 'La barra laterale mostra le sezioni in quattro gruppi (Generale, Posta, Intelligenza, Moduli). Si apre «Generali»: «Identità e lingua» e «Posta e interfaccia». «Salva modifiche» è spento.',
-        shot: 'generali',
+        shot: 'generali', recapture: true,
         settle: 600,
         run: async (page) => {
           await settings(page);
           await main(page).getByRole('group', { name: 'Identità e lingua' }).waitFor();
+          await main(page).getByRole('button', { name: 'Salva modifiche', disabled: true }).waitFor();
         },
       },
       {
         user: 'Cambia «Il tuo nome»',
-        see: '«Salva modifiche» si accende e accanto compare «Annulla modifiche».',
-        shot: 'modifica-in-sospeso',
+        see: '«Salva modifiche» si accende. Accanto compaiono «Modifiche non salvate» e «Annulla modifiche».',
+        shot: 'modifica-in-sospeso', recapture: true,
         run: async (page) => {
           await main(page).getByRole('textbox', { name: 'Il tuo nome' }).fill('Alex Conti');
-          await main(page).getByRole('button', { name: 'Salva modifiche' }).waitFor();
+          await main(page).getByRole('button', { name: 'Salva modifiche', disabled: false }).waitFor();
+          await main(page).getByRole('button', { name: 'Annulla modifiche' }).waitFor();
         },
       },
       {
         user: 'Fa clic su «Posta» nella barra del titolo senza salvare',
         see: 'La finestra «Vuoi salvare le modifiche?» offre tre scelte: «Annulla modifiche», «Continua a modificare» e «Salva».',
-        shot: 'modifiche-non-salvate',
+        shot: 'modifiche-non-salvate', recapture: true,
         run: async (page) => {
           await page.getByRole('navigation', { name: 'Navigazione principale' }).getByRole('button', { name: 'Posta' }).click();
           await page.getByRole('dialog', { name: 'Vuoi salvare le modifiche?' }).waitFor();
@@ -69,13 +71,13 @@ flowchart TD
       },
       {
         user: 'Torna in Impostazioni e apre «Tempo per annullare»',
-        see: 'I tempi possibili per annullare un’azione o un invio: 5, 10, 15, 20 o 30 secondi.',
-        shot: 'tempo-per-annullare',
+        see: 'Puoi scegliere 5, 10, 15, 20 o 30 secondi. Il testo avverte che «Esci» interrompe il conto alla rovescia e tenta subito l’invio.',
+        shot: 'tempo-per-annullare', recapture: true,
         run: async (page) => {
-          await page.clock.fastForward(8000);
+          await page.clock.fastForward(11000);
           await settings(page);
           await main(page).getByRole('combobox', { name: 'Tempo per annullare' }).click();
-          await page.getByRole('option').first().waitFor();
+          await page.getByRole('option', { name: '10 secondi', exact: true }).waitFor();
         },
       },
     ],
@@ -84,7 +86,7 @@ flowchart TD
       '«Lingua», «Aspetto» e «Scorciatoie a un tasto» si applicano subito, senza «Salva modifiche».',
       '«Fuso orario» apre una ricerca per città o fuso; «Formato regionale» decide come si scrivono date e numeri.',
       '«Aspetto»: Automatico (come Windows), Chiaro, Scuro. Il pulsante «Attiva o disattiva l’aspetto scuro» nella barra del titolo passa da chiaro a scuro e viceversa.',
-      'Chiudere la finestra con modifiche in sospeso apre la stessa domanda.',
+      'Se la X nasconde la finestra, le modifiche restano in sospeso. Prima di uscire salva il modulo. «Esci» tenta subito anche gli invii in coda.',
     ],
     native: [
       'Nell’app installata «Generali» ha anche: «Chiudendo la finestra, Qamille resta nell’area di notifica», «Avvia Qamille all’accesso a Windows», le «Notifiche di Windows» (posta nuova, invii programmati non riusciti, accessi da rinnovare) e «Link mailto degli altri programmi».',
@@ -96,7 +98,7 @@ flowchart TD
     title: 'Impostazioni: colori e densità',
     category,
     page: 'Impostazioni › Colori e densità',
-    summary: 'Sceglie il colore di accento, il tono e la densità dell’interfaccia.',
+    summary: 'Sceglie l’accento «Smeraldo» e la densità «Ampia».',
     goal: 'L’aspetto è di Sigrid; di Qamille si scelgono l’accento, il tono dei colori e la densità. Ogni scelta si applica subito a tutta l’app, senza salvare.',
     diagram: `
 flowchart TD
@@ -146,7 +148,7 @@ flowchart TD
     title: 'Impostazioni: collegare un account di posta',
     category,
     page: 'Impostazioni › Account',
-    summary: 'Vede le caselle collegate, ne aggiunge una con Google e protegge le credenziali.',
+    summary: 'Consulta la guida Google, apre il modulo per la password per le app e quello per la frase di trasferimento.',
     goal: 'La sezione «Account» elenca le caselle collegate e collega quelle nuove. La via normale è «Accedi con Google», che passa dal browser; in alternativa una password per le app. In fondo, la frase di trasferimento che permette di portare le credenziali su un altro computer.',
     diagram: `
 flowchart TD
@@ -161,7 +163,7 @@ flowchart TD
     steps: [
       {
         user: 'Apre Impostazioni → «Account»',
-        see: 'Le caselle collegate (nell’anteprima sono due, di esempio), la sincronizzazione delle caselle tra computer, «Accedi con Google» e, in fondo, «Credenziali».',
+        see: '«Account collegati» elenca due caselle di esempio. Scorri la pagina per raggiungere le opzioni di accesso e «Credenziali».',
         shot: 'account',
         settle: 600,
         run: async (page) => {
@@ -179,7 +181,7 @@ flowchart TD
         },
       },
       {
-        user: 'Apre «Usa una password per le app di Google»',
+        user: 'Chiude la guida con Esc e apre «Usa una password per le app di Google»',
         see: 'Il modulo alternativo: indirizzo, password per le app e «Collega account».',
         shot: 'password-per-le-app',
         settle: 500,
@@ -205,7 +207,7 @@ flowchart TD
       'Senza account la Posta mostra «Collega un account», che porta qui.',
       'Con un server Qamille collegato, «Sincronizza le caselle tra i miei computer» porta le stesse caselle sugli altri computer; una casella rimossa altrove chiede «Rimuovi anche qui» o «Tienila solo qui».',
       'Un accesso revocato da Google lo dice sulla casella: «Accesso revocato: ricollega la casella con Google».',
-      'Rimuovere una casella con bozze aperte chiede prima di controllarle («Controlla le bozze»).',
+      '[Rimuovere la casella](impostazioni-rimuovere-account.md) elimina la posta scaricata, le azioni annullabili e le bozze locali, comprese quelle programmate. Annulla gli invii in attesa. «Controlla le bozze» compare se ci sono bozze interessate ed è facoltativo. Salva altrove quelle da conservare.',
     ],
     native: ['«Accedi con Google» apre il browser di sistema e aspetta il ritorno: nell’anteprima non si può completare.'],
     sources: [...base, 'desktop/src/components/GoogleSignInDialog.tsx', 'desktop/src/components/GoogleSetupGuide.tsx', 'desktop/src/components/MailboxSync.tsx', 'desktop/src/components/VaultSettings.tsx', 'docs/oauth-google.md'],
@@ -215,7 +217,7 @@ flowchart TD
     title: 'Impostazioni: firme e alias',
     category,
     page: 'Impostazioni › Firme e alias',
-    summary: 'Crea una firma, la assegna a un indirizzo e aggiunge un alias mittente.',
+    summary: 'Apre la firma «Work» e consulta la firma e la posizione dell’indirizzo principale.',
     goal: 'Le firme sono un elenco a parte; ogni indirizzo mittente sceglie quale usare e se metterla prima o dopo il testo citato. Gli alias sono altri indirizzi «Da» della stessa casella.',
     diagram: `
 flowchart TD
@@ -247,13 +249,14 @@ flowchart TD
         },
       },
       {
-        user: 'Seleziona l’indirizzo nell’elenco «Mittenti»',
+        user: 'Chiude la firma con Esc e seleziona il mittente di lavoro',
         see: 'La finestra «Modifica mittente»: la firma predefinita di quell’indirizzo e la posizione («Dopo il mio testo» o «In fondo alla conversazione»), con «Salva mittente».',
         shot: 'firma-per-indirizzo',
         settle: 600,
         run: async (page) => {
           await page.keyboard.press('Escape');
-          await main(page).getByRole('list', { name: 'Mittenti' }).getByRole('button').first().click();
+          await main(page).getByRole('list', { name: 'Mittenti' }).getByRole('button', { name: /alex@studio-example\.com/ }).click();
+          await page.getByRole('dialog', { name: 'Modifica mittente' }).waitFor();
         },
       },
     ],
@@ -269,7 +272,7 @@ flowchart TD
     title: 'Impostazioni: archivio locale',
     category,
     page: 'Impostazioni › Archivio locale',
-    summary: 'Decide quanta posta tenere sul computer per ogni account e vede lo spazio usato.',
+    summary: 'Consulta lo spazio usato e apre le opzioni del limite per account.',
     goal: 'Per ogni account si sceglie un limite all’archivio locale e se tenere tutta la posta offline. La sezione mostra lo spazio usato, quanto è protetto e quanto si può liberare.',
     diagram: `
 flowchart TD
@@ -296,7 +299,7 @@ flowchart TD
         shot: 'limite',
         run: async (page) => {
           await main(page).getByRole('combobox', { name: 'Archivio locale' }).click();
-          await page.getByRole('option').first().waitFor();
+          await page.getByRole('option', { name: 'Limitato', exact: true }).waitFor();
         },
       },
     ],
@@ -311,20 +314,20 @@ flowchart TD
     title: 'Impostazioni: indice della ricerca',
     category,
     page: 'Impostazioni › Ricerca',
-    summary: 'Segue l’indicizzazione della posta per account, la mette in pausa e la riprende.',
-    goal: 'La ricerca per parole funziona sempre; quella per significato ha bisogno di un indice costruito da un server di calcolo. La sezione mostra, per ogni casella, a che punto sono il censimento delle email e l’indice, e permette di metterli in pausa.',
+    summary: 'Legge lo stato dell’indice e individua «Pausa» per ciascuna casella.',
+    goal: 'La ricerca per parole dipende dal contenuto già disponibile. La ricerca per significato richiede un server di calcolo. Qui si vede l’avanzamento per casella.',
     diagram: `
 flowchart TD
   A[Impostazioni → «Ricerca»] --> B[Una scheda per casella]
   B --> C{Server di calcolo?}
   C -->|no| D[«Ricerca per significato: serve un server»]
   C -->|sì| E[Avanzamento dell’indice]
-  B -->|«Pausa» / «Riprendi»| F[Censimento fermo o ripartito]
+  B -->|nell’app, «Pausa» o «Riprendi»| F[Indicizzazione sospesa o ripresa]
   E -->|il server ha cambiato modello| G[«Reindicizza»]`,
     steps: [
       {
         user: 'Apre Impostazioni → «Ricerca»',
-        see: 'Per ogni casella: lo stato della ricerca per significato, la barra del censimento delle email e «Pausa».',
+        see: 'Entrambe le caselle indicano che serve un server. Il conteggio del totale è in corso e le email indicizzate completamente sono zero. Si vede «Pausa».',
         shot: 'ricerca',
         settle: 700,
         run: async (page) => {
@@ -335,18 +338,19 @@ flowchart TD
     ],
     variants: [
       'Senza server ogni casella dice «Ricerca per significato: serve un server»; il server si collega in Impostazioni → «Calcolo».',
-      'L’opzione per includere Spam e Cestino nell’indice sta qui, per casella.',
+      '«Includi Spam e Cestino» compare nella sezione di recupero dello storico di Gmail, quando disponibile. Per mostrarla nell’anteprima imposta `window.__previewHistory = { state: "running", total: 100 }` prima dell’avvio.',
       'L’avanzamento dell’indicizzazione compare anche in Cronologia delle attività.',
     ],
-    sources: [...base, 'desktop/src/components/IndexingSettings.tsx', 'docs/indicizzazione-completa.md'],
+    native: ['«Pausa» e «Riprendi» configurano l’indicizzazione. L’anteprima rifiuta `configure_indexing` e non cambia lo stato.'],
+    sources: [...base, 'desktop/src/lib/preview.ts', 'desktop/src/components/IndexingSettings.tsx', 'docs/indicizzazione-completa.md'],
   },
   {
     id: 'impostazioni-assistente',
     title: 'Impostazioni: assistente',
     category,
     page: 'Impostazioni › Assistente',
-    summary: 'Sceglie chi scrive riassunti e risposte: regole offline, un provider con chiave, il server.',
-    goal: 'La sezione «Scrittura e risposte» decide quale modello serve i riassunti dei messaggi, le sintesi delle riunioni e l’Assistente. Di base lavora offline con regole integrate; un provider esterno chiede modello e chiave.',
+    summary: 'Passa dalle regole offline al modulo per un provider compatibile con OpenAI.',
+    goal: 'In «Scrittura e risposte» scegli dove elaborare i testi. Le regole integrate non equivalgono a un assistente configurato. La trascrizione audio si imposta a parte, in Riunioni.',
     diagram: `
 flowchart TD
   A[Impostazioni → «Assistente»] --> B[«Provider»]
@@ -368,11 +372,11 @@ flowchart TD
       },
       {
         user: 'Apre «Provider»',
-        see: 'L’elenco dei provider disponibili.',
+        see: 'Le regole integrate sono selezionate. Sono disponibili anche Anthropic, «Compatibile con OpenAI» e Ollama.',
         shot: 'provider',
         run: async (page) => {
           await main(page).getByRole('combobox', { name: 'Provider' }).click();
-          await page.getByRole('option').first().waitFor();
+          await page.getByRole('option', { name: 'Compatibile con OpenAI', exact: true }).waitFor();
         },
       },
       {
@@ -381,12 +385,13 @@ flowchart TD
         shot: 'provider-con-chiave',
         settle: 500,
         run: async (page) => {
-          await page.getByRole('option', { name: /OpenAI/ }).first().click();
+          await page.getByRole('option', { name: 'Compatibile con OpenAI', exact: true }).click();
+          await main(page).getByText('Chiave API', { exact: true }).waitFor();
         },
       },
     ],
     variants: [
-      'La chiave API è salvata in modo sicuro: lasciando vuoto il campo resta quella di prima. Cambiando destinazione la chiave precedente viene rimossa.',
+      'Se la destinazione resta la stessa, lascia il campo vuoto per mantenere la chiave. Salvando una nuova destinazione rimuovi la precedente. Non inserire chiavi vere nell’anteprima.',
       'Con un server collegato che offre un assistente compare il provider «Server Qamille», senza chiave.',
       'Se il server cambia il provider a cui inoltra, la sezione lo dice e chiede «Conferma» prima di continuare.',
     ],
@@ -397,7 +402,7 @@ flowchart TD
     title: 'Impostazioni: collegarsi a un server di calcolo',
     category,
     page: 'Impostazioni › Calcolo',
-    summary: 'Collega Qamille a un server: indirizzo, verifica, consenso, accesso.',
+    summary: 'Inserisce l’indirizzo di esempio e arriva alla richiesta di consenso.',
     goal: 'Indicizzazione, ricerca per significato e trascrizione girano su un server Qamille. Una procedura guidata lo collega: si scrive l’indirizzo, Qamille lo verifica, si leggono le condizioni e si accede con il proprio account.',
     diagram: `
 flowchart TD
@@ -434,7 +439,7 @@ flowchart TD
       },
       {
         user: 'Preme «Avanti»',
-        see: '«Prima di collegarti»: il testo dice che cosa verrà inviato al server (mail, allegati, audio delle riunioni) e che non viene conservato. Si prosegue con «Acconsento, continua».',
+        see: '«Prima di collegarti» descrive i dati usati per il calcolo. Controlla anche le condizioni per la sincronizzazione delle caselle e l’eventuale inoltro a un provider esterno. La prova si ferma prima di «Acconsento, continua».',
         shot: 'consenso',
         settle: 700,
         run: async (page) => {
@@ -456,11 +461,12 @@ flowchart TD
     title: 'Impostazioni: accesso degli agenti (MCP)',
     category,
     page: 'Impostazioni › Accesso agenti',
-    summary: 'Decide che cosa può fare un assistente esterno e lo installa in Codex o Claude.',
+    summary: 'Consulta il limite generale, i permessi del profilo e le opzioni di installazione.',
     goal: 'Qamille espone la posta, il calendario e le riunioni agli assistenti esterni tramite MCP. Qui si sceglie il livello di accesso, i permessi di ogni profilo e in quali assistenti installare il collegamento e la skill.',
     diagram: `
 flowchart TD
   A[Impostazioni → «Accesso agenti»] --> B[«Livello di accesso»]
+  B -->|«Salva modifiche»| L[Limite generale salvato]
   B --> B1[Solo lettura]
   B --> B2[Lettura e organizzazione]
   B --> B3[Lettura, organizzazione e invio]
@@ -471,7 +477,7 @@ flowchart TD
     steps: [
       {
         user: 'Apre Impostazioni → «Accesso agenti»',
-        see: 'In alto il livello di accesso; sotto i permessi del profilo e lo stato del processo in background; poi «Installa negli assistenti».',
+        see: 'Il limite generale è «Lettura e organizzazione». Il profilo default include tutti gli account e i calendari. Elaborazione AI ed eliminazione definitiva delle bozze sono spente. Il processo è fermo.',
         shot: 'accesso-agenti',
         settle: 700,
         run: async (page) => {
@@ -501,8 +507,8 @@ flowchart TD
       },
     ],
     variants: [
-      'Il profilo «default» vale per ogni assistente che non ne dichiara uno.',
-      '«Consenti elaborazione AI di messaggi e meeting» e «Consenti eliminazione definitiva delle bozze» sono spenti finché la persona non li accende.',
+      'Ci sono due salvataggi. «Salva modifiche» registra il livello generale, che è il limite massimo. Nell’app «Salva permessi assistenti» registra i permessi del profilo. Nell’anteprima questo secondo pulsante è disabilitato.',
+      'Controlla «Consenti elaborazione AI di messaggi e meeting» e «Consenti eliminazione definitiva delle bozze» per ciascun profilo prima di usarlo.',
       'Le azioni fatte dagli assistenti portano l’etichetta «Assistente» in Cronologia delle attività.',
     ],
     native: ['L’installazione negli assistenti scrive nei loro file di configurazione sul computer: nell’anteprima i pulsanti sono spenti («Anteprima web»).', 'Il processo in background dell’MCP esiste solo nell’app installata.'],
@@ -513,14 +519,14 @@ flowchart TD
     title: 'Impostazioni: rubriche',
     category,
     page: 'Impostazioni › Rubrica',
-    summary: 'Sceglie quali rubriche usare, in che ordine, e quali indirizzi non unire.',
+    summary: 'Consulta le rubriche e sposta Locale nell’ordine di priorità.',
     goal: 'Le rubriche collegate si accendono e si spengono una per una. L’ordine di priorità decide quale scheda vince quando la stessa persona è in più rubriche. Gli «indirizzi condivisi» (info@, vendite@…) non vengono trattati come la stessa persona.',
     diagram: `
 flowchart TD
   A[Impostazioni → «Rubrica»] --> B[«Rubriche collegate»: una casella per rubrica]
   A -->|«Aggiorna ora»| C[Sincronizzazione delle rubriche]
   A --> D[«Ordine di priorità»: «Sposta su» / «Sposta giù»] --> F[«Salva»]
-  A --> E[«Indirizzi condivisi»] --> F[«Salva»]`,
+  A --> E[«Indirizzi condivisi»] --> F`,
     steps: [
       {
         user: 'Apre Impostazioni → «Rubrica»',
@@ -534,7 +540,7 @@ flowchart TD
       },
       {
         user: 'Preme «Sposta giù: Locale»',
-        see: 'La rubrica locale scende di un posto; premuto «Salva» in fondo, vince quella di Google quando le schede coincidono.',
+        see: 'Locale scende di un posto. Il passo non salva l’ordine. Per conservarlo usa «Salva» nella sezione Rubrica.',
         shot: 'ordine',
         settle: 500,
         run: async (page) => {
@@ -550,7 +556,7 @@ flowchart TD
     title: 'Impostazioni: riunioni',
     category,
     page: 'Impostazioni › Riunioni',
-    summary: 'Sceglie lingua e motore di trascrizione, i dispositivi audio, i promemoria e se tenere l’audio.',
+    summary: 'Consulta le preferenze per le riunioni e apre la scelta del motore di trascrizione.',
     goal: 'Tutto ciò che serve a registrare e trascrivere: la lingua, il motore (server di calcolo o servizio esterno compatibile con OpenAI) e il modello, microfono e audio del computer, il promemoria prima delle riunioni e la conservazione dell’audio.',
     diagram: `
 flowchart TD
@@ -558,14 +564,15 @@ flowchart TD
   A --> C[Dispositivi: microfono, audio del computer]
   A --> D[Promemoria: acceso/spento, anticipo]
   A --> E[Audio delle riunioni: «Conserva l’audio»]
+  E --> G[«Salva modifiche»]
   E -->|«Elimina l’audio…»| F[Conferma: elimina l’audio già salvato]
-  B --> G[«Salva modifiche»]
+  B --> G
   C --> G
   D --> G`,
     steps: [
       {
         user: 'Apre Impostazioni → «Riunioni»',
-        see: 'Quattro gruppi: Trascrizione, Dispositivi, Promemoria, Audio delle riunioni.',
+        see: 'Si vedono Trascrizione, Dispositivi e Promemoria. Il promemoria è attivo un minuto prima. Per «Audio delle riunioni» occorre scorrere.',
         shot: 'riunioni',
         settle: 700,
         run: async (page) => {
@@ -579,17 +586,62 @@ flowchart TD
         shot: 'motore',
         run: async (page) => {
           await main(page).getByRole('combobox', { name: 'Motore di trascrizione' }).click();
-          await page.getByRole('option').first().waitFor();
+          await page.getByRole('option', { name: 'Server di calcolo', exact: true }).waitFor();
         },
       },
     ],
     variants: [
-      'L’elenco «Modello» dice per ogni modello lingua e dimensione, e «installato» se è già sul server.',
-      'Il motore esterno chiede un modello audio e avvisa se manca il provider compatibile con OpenAI (sezione Assistente).',
+      '«Modello» mostra il nome e la dimensione in MB oppure «installato». La lingua della trascrizione si sceglie separatamente.',
+      'Il motore esterno invia l’audio al provider compatibile con OpenAI impostato in Assistente. Richiede «Modello remoto». Con il server di calcolo l’audio va invece a quel server.',
       'Un dispositivo scelto e poi scollegato è segnalato come «Dispositivo non collegato».',
-      'Dalla pagina Riunioni si arriva qui con «Apri Impostazioni › Riunioni».',
+      '«Conserva l’audio» riguarda le nuove registrazioni. La pulizia dell’audio già salvato è separata e chiede conferma per le riunioni già trascritte. Le trascrizioni restano.',
     ],
     sources: [...base, 'desktop/src/components/MeetingSettings.tsx', 'docs/meetings-specifica.md'],
+  },
+  {
+    id: 'impostazioni-rimuovere-account',
+    title: 'Controllare cosa si perde rimuovendo una casella',
+    category,
+    page: 'Impostazioni › Account',
+    summary: 'Apre la conferma di rimozione, legge le conseguenze e annulla.',
+    goal: 'Controlla le bozze e gli invii in attesa prima di togliere la casella. La prova si ferma prima della cancellazione.',
+    before: 'La prima casella di esempio è configurata come Gmail. La sincronizzazione tra computer non è disponibile.',
+    init: (server) => { window.__previewServer = server; },
+    initArg: { sync: { available: false, gmail: true } },
+    diagram: `flowchart TD
+  A[Account] -->|«Rimuovi la casella»| B[Avviso con il numero di bozze]
+  B -->|«Annulla»| A
+  B -->|se ci sono bozze, «Controlla le bozze»| C[Bozze]
+  B -->|«Rimuovi»| D[Casella rimossa dal computer]`,
+    steps: [
+      {
+        user: 'Apre Account e preme «Rimuovi la casella» per la casella di lavoro',
+        see: 'L’avviso conta le bozze locali e quelle programmate. Gli invii in attesa saranno annullati. I messaggi presso il fornitore restano disponibili.',
+        shot: 'conseguenze', recapture: true,
+        run: async (page) => {
+          await settings(page, 'Account');
+          const section = page.getByRole('region', { name: 'Sincronizzazione delle caselle' });
+          await section.getByRole('button', { name: 'Rimuovi la casella alex@studio-example.com' }).click();
+          await section.getByText(/Gli invii in attesa saranno annullati/).scrollIntoViewIfNeeded();
+        },
+      },
+      {
+        user: 'Sceglie «Annulla»',
+        see: 'L’avviso scompare e la casella resta disponibile.',
+        shot: 'annullata', recapture: true,
+        run: async (page) => {
+          const section = page.getByRole('region', { name: 'Sincronizzazione delle caselle' });
+          await section.getByRole('button', { name: 'Annulla', exact: true }).click();
+          await section.getByText(/Gli invii in attesa saranno annullati/).waitFor({ state: 'hidden' });
+          await section.getByRole('button', { name: 'Rimuovi la casella alex@studio-example.com' }).waitFor();
+        },
+      },
+    ],
+    variants: [
+      'Se confermi, perdi anche le azioni annullabili e tutte le bozze locali della casella. Salva prima quelle da conservare.',
+      'Per una casella sincronizzata l’allineamento successivo riuscito rimuove anche la configurazione dal server Qamille. Sugli altri computer puoi scegliere se tenerla.',
+    ],
+    sources: [...base, 'desktop/src/components/MailboxSync.tsx', 'desktop/tests/mailbox-sync-ui.mjs'],
   },
 ];
 

@@ -1,7 +1,7 @@
 # Mappa delle schermate
 
-Le schermate di Qamille e come si passa dall’una all’altra. Ogni riquadro rimanda ai flussi che la mostrano; l’elenco
-completo dei flussi è nel [README](README.md), la guida per riprodurli in [riprodurre.md](riprodurre.md).
+Segui le frecce per passare da una schermata all’altra. Apri i flussi dai collegamenti nelle tabelle.
+L’elenco completo è nel [README](README.md) e la [guida](riprodurre.md) spiega come ripeterli.
 
 ## Dall’avvio alla posta
 
@@ -13,19 +13,24 @@ flowchart TD
   opening -->|Professional senza sessione| signin[«Accedi a Qamille»]
   opening -->|edizione da ospitare in proprio, o sessione salvata| shell[Finestra principale: Posta]
   signin -->|server giù| down[«Il server non risponde.» + «Riprova»]
-  down -->|«Riprova»| signin
+  down -->|«Riprova»| probe{Il server risponde?}
+  probe -->|sì| signin
+  probe -->|no| down
   signin -->|«Accedi»| consent[«Prima di collegarti»]
-  signin -->|«Crea account»| consent
+  signin -->|«Crea account» se ammesso| consent
   consent -->|«Annulla»| signin
   consent -->|«Acconsento, continua»| form[Modulo di accesso]
   consent -->|«Acconsento, continua» dopo «Crea account»| signup[«Crea il tuo account»]
   form -->|«Password dimenticata?»| reset[«Password dimenticata»]
   reset -->|«Imposta la nuova password»| form
   form -->|«Crea account»| signup
-  form -->|«Accedi»| shell
-  signup -->|«Crea account ed entra»| shell
+  form -->|«Accedi» con credenziali valide| shell
+  form -->|accesso rifiutato| form
+  form -->|password provvisoria| change[Nuova password] -->|«Cambia ed entra»| shell
+  signup -->|«Crea account ed entra» con codice valido| shell
   shell -.->|cartella di un altro computer| vault[«Credenziali di un altro computer»]
-  vault -->|«Apri le credenziali» o «Più tardi»| shell
+  signin -.->|cartella di un altro computer| vault
+  vault -->|«Apri le credenziali» o «Più tardi»| previous[Schermata sottostante]
 ```
 
 | Schermata | Flussi |
@@ -34,11 +39,13 @@ flowchart TD
 | Accedi a Qamille, consenso, modulo | [Accedere a Qamille Professional](flussi/avvio-accedere.md), [Il server non risponde](flussi/avvio-server-non-risponde.md) |
 | Crea il tuo account | [Creare un account](flussi/avvio-creare-account.md) |
 | Password dimenticata | [Reimpostare la password](flussi/avvio-password-dimenticata.md) |
+| Attesa, accesso rifiutato, nuova password | [Cambiare la password provvisoria](flussi/avvio-password-provvisoria.md) |
 | Credenziali di un altro computer | [Aprire le credenziali di un altro computer](flussi/avvio-credenziali-altro-computer.md) |
 
 ## La finestra principale
 
-Ogni pagina sta nella stessa cornice: la barra del titolo in alto, la barra laterale a sinistra, il contenuto.
+Nella finestra larga la navigazione è nella barra del titolo. La ricerca della posta si vede nella Posta.
+A larghezze inferiori a 860 px la navigazione si sposta, sotto i 620 px va in fondo.
 
 ```mermaid
 flowchart LR
@@ -60,8 +67,12 @@ flowchart LR
   nav --> mail[Posta] & cal[Calendario] & contacts[Rubrica] & meetings[Riunioni] & assistant[Assistente]
   search --> results[Risultati di ricerca]
   palette --> mail & cal & contacts & meetings & assistant & activitypage[Attività] & settingspage[Impostazioni]
+  palette -->|«Nuovo messaggio»| compose
+  palette -->|«Cerca nella posta»| search
+  palette -->|se non è già in corso| sync
   compose --> composer[Compositore]
-  activity --> panel[Pannello Attività] --> activitypage
+  activity -->|barra estesa| panel[Pannello Attività] -->|«Vedi tutta l’attività»| activitypage
+  activity -->|barra compressa o a cassetto| activitypage
   settings --> settingspage
   user --> activitypage & settingspage
 ```
@@ -81,61 +92,82 @@ flowchart LR
 flowchart TD
   list[Elenco della cartella] -->|clic su una riga| reader[Pannello di lettura]
   list -->|«Seleziona messaggi»| multi[Selezione multipla]
+  multi -->|«Seleziona i messaggi caricati»| selected[Incluse le righe nei gruppi chiusi] -->|«Annulla selezione»| list
   list -->|tasto destro| rowmenu[Menu della riga]
   list -->|Intelligente / Tutti / Non letti| list
+  list -->|«Conversazioni»| threads[Conversazioni] -->|espandi e scegli un messaggio| reader
   reader -->|Rispondi, Inoltra| composer[Compositore]
-  reader -->|Completa, Archivia, Fissa| undo[Avviso con «Annulla»]
-  reader -->|«Altre azioni sul messaggio»| more[Posticipa, scadenza, stampa, esporta…]
+  reader -->|«Completa», «Archivia messaggio» o «Fissa messaggio»| undo[Avviso con «Annulla»]
+  reader -->|«Altre azioni sul messaggio»| more[Posticipa a…, Da fare entro…, Stampa email, Scarica .eml]
+  more -->|posticipo o scadenza| undo
   reader -->|allegato| attachment[Anteprima dell’allegato]
   reader -->|«Riassumi con l’IA»| summary[Riassunto]
   search[Cerca nella posta] --> filters[Pannello dei filtri] --> results[Risultati di ricerca] --> reader
   results -->|«Non la trovo»| wider[Ricerca allargata]
+  results -->|«Parziali»| coverage[Copertura]
+  coverage -->|«Cerca sul server» se disponibile| results
   composer -->|«Riduci la bozza»| dock[Bozze aperte in basso]
   dock --> composer
-  composer -->|«Invia»| sent[Inviati]
+  composer -->|«Invia»| pending[Invio in attesa]
+  pending -->|«Annulla»| composer
+  pending -->|tempo scaduto| sending{Invio riuscito?}
+  sending -->|sì| sent[Inviati]
+  sending -->|no, anche nell’anteprima| unsent[Errore e bozza disponibile]
 ```
 
 | Schermata | Flussi |
 |---|---|
-| Elenco, viste, cartelle | [Scegliere la vista](flussi/posta-viste.md), [Passare tra cartelle](flussi/posta-cartelle.md) |
+| Elenco, viste, cartelle | [Scegliere la vista](flussi/posta-viste.md), [Passare tra cartelle](flussi/posta-cartelle.md), [Conversazioni](flussi/posta-conversazione.md) |
+| Selezione nei gruppi chiusi | [Controllare la selezione](flussi/posta-selezione-gruppi.md) |
 | Pannello di lettura | [Leggere un messaggio](flussi/posta-leggere.md), [Allegati](flussi/posta-allegati.md), [Riassunto](flussi/posta-riassunto.md), [Stampare ed esportare](flussi/posta-stampa-esporta.md) |
 | Azioni su un messaggio | [Completare, archiviare, cestinare](flussi/posta-completare-archiviare.md), [Fissare e non letto](flussi/posta-fissare-non-letto.md), [Posticipare](flussi/posta-posticipare.md), [Menu della riga](flussi/posta-menu-riga.md), [Più messaggi](flussi/posta-selezione-multipla.md) |
-| Ricerca | [Cercare](flussi/cerca-posta.md), [Filtrare](flussi/cerca-filtri.md), [Non la trovo](flussi/cerca-non-trovo.md) |
-| Compositore e bozze | [Nuovo messaggio](flussi/scrivere-nuovo.md), [Rispondere e inoltrare](flussi/scrivere-rispondere.md), [Più bozze](flussi/scrivere-bozze.md), [Formato, allegati, firma](flussi/scrivere-formato-allegati.md) |
+| Ricerca | [Cercare](flussi/cerca-posta.md), [Filtrare](flussi/cerca-filtri.md), [Non la trovo](flussi/cerca-non-trovo.md), [Risultati parziali](flussi/cerca-risultati-parziali.md) |
+| Compositore e bozze | [Nuovo messaggio](flussi/scrivere-nuovo.md), [Annullare l’invio](flussi/scrivere-annullare-invio.md), [Rispondere e inoltrare](flussi/scrivere-rispondere.md), [Più bozze](flussi/scrivere-bozze.md), [Formato, allegati, firma](flussi/scrivere-formato-allegati.md) |
 
 ## Le altre pagine
 
 ```mermaid
 flowchart TD
   cal[Calendario: Mese · Settimana · Giorno] -->|«Nuovo evento», o clic su un’ora| event[Evento]
-  event -->|«Elimina»| confirmEvent[«Eliminare…?»]
+  event -->|«Salva»| cal
+  cal -->|apri un evento modificabile| edit[Modifica evento]
+  edit -->|«Elimina»| confirmEvent[«Eliminare…?»]
   contacts[Rubrica] --> contact[Contatto] -->|«Modifica»| contactForm[Modulo del contatto]
   contacts -->|«Duplicati»| dupes[Potenziali duplicati] -->|«Unisci…»| merge[Unione]
-  contacts -->|menu della rubrica| io[Aggiorna, importa, esporta]
-  meetings[Riunioni] --> meeting[Dettaglio: trascrizione, riassunto]
-  meetings -->|«Registra»| recording[Registrazione in corso] -->|«Termina»| meeting
-  assistant[Assistente] -->|domanda| answer[Risposta]
+  merge -->|conferma| merged[Contatti uniti] -->|«Annulla unione»| contacts
+  contacts -->|«Altre azioni sulla rubrica»| io[Aggiorna ora, Mostra nascosti, Importa .vcf, Esporta .vcf]
+  contact -->|«Nascondi»| hidden[Contatto nascosto]
+  hidden -->|«Mostra nascosti», poi «Mostra di nuovo»| contacts
+  meetings[Riunioni] --> meeting[Dettaglio della riunione]
+  meetings -->|«Registra ora»| devices[Nome e dispositivi] -->|«Registra»| recording[Registrazione in corso]
+  recording -->|«Termina»| processing[Elaborazione secondo i motori disponibili] --> meeting
+  assistant[Assistente] -->|«Invia»| waiting[Domanda inviata]
+  waiting -->|servizio disponibile| answer[Risposta]
+  waiting -->|errore, anche nell’anteprima| failed[Richiesta non riuscita]
+  failed -->|«Riprova»| waiting
   activity[Attività] -->|Tutto / Azioni / Eventi / Errori| activity
 ```
 
 | Pagina | Flussi |
 |---|---|
 | Calendario | [Sfogliare](flussi/calendario-viste.md), [Eventi](flussi/calendario-evento.md) |
-| Rubrica | [Trovare e scrivere](flussi/rubrica-sfogliare.md), [Contatti](flussi/rubrica-contatto.md), [Duplicati](flussi/rubrica-duplicati.md), [Importare ed esportare](flussi/rubrica-importa-esporta.md) |
+| Contatti nascosti | [Nascondere e ritrovare un contatto](flussi/rubrica-nascondere.md) |
+| Rubrica | [Trovare e scrivere](flussi/rubrica-sfogliare.md), [Contatti](flussi/rubrica-contatto.md), [Duplicati](flussi/rubrica-duplicati.md), [Unire e annullare](flussi/rubrica-unire-annullare.md), [Importare ed esportare](flussi/rubrica-importa-esporta.md) |
 | Riunioni | [Rileggere](flussi/riunioni-leggere.md), [Registrare](flussi/riunioni-registrare.md), [Rinominare o eliminare](flussi/riunioni-gestire.md) |
 | Assistente | [Chiedere all’assistente](flussi/assistente-domanda.md) |
 | Attività | [Vedere che cosa ha fatto Qamille](flussi/attivita-cronologia.md) |
 
 ## Impostazioni
 
-Le sezioni sono nella barra laterale della pagina. Lasciando le Impostazioni con modifiche non salvate compare «Vuoi salvare
-le modifiche?» con «Annulla modifiche», «Continua a modificare» e «Salva».
+Le sezioni sono nella barra laterale. Se cambi il nome e lasci la pagina senza salvare, compare «Vuoi salvare
+le modifiche?» con «Annulla modifiche», «Continua a modificare» e «Salva». Alcune preferenze si applicano subito.
+In Accesso agenti i permessi hanno un pulsante separato, «Salva permessi assistenti».
 
 | Sezione | Flusso |
 |---|---|
 | Generali | [Nome, lingua, posta e interfaccia](flussi/impostazioni-generali.md) |
 | Colori e densità | [Colori e densità](flussi/impostazioni-colori.md) |
-| Account | [Collegare un account di posta](flussi/impostazioni-account.md) |
+| Account | [Collegare un account di posta](flussi/impostazioni-account.md), [Controllare la rimozione](flussi/impostazioni-rimuovere-account.md) |
 | Firme e alias | [Firme e alias](flussi/impostazioni-firme.md) |
 | Archivio locale | [Archivio locale](flussi/impostazioni-archivio.md) |
 | Ricerca | [Indice della ricerca](flussi/impostazioni-ricerca.md) |

@@ -7,7 +7,7 @@
 | Categoria | Impostazioni |
 | Pagina | Impostazioni › Riunioni |
 | Id | `impostazioni-riunioni` |
-| Riproduzione | `node docs/ux-flows/agente/run.mjs impostazioni-riunioni` |
+| Riproduzione su una macchina autorizzata | `node docs/ux-flows/agente/run.mjs impostazioni-riunioni` |
 
 Tutto ciò che serve a registrare e trascrivere: la lingua, il motore (server di calcolo o servizio esterno compatibile con OpenAI) e il modello, microfono e audio del computer, il promemoria prima delle riunioni e la conservazione dell’audio.
 
@@ -15,25 +15,40 @@ Tutto ciò che serve a registrare e trascrivere: la lingua, il motore (server di
 
 L’anteprima appena aperta: Posta in arrivo, con i dati di esempio.
 
-## Mappa del flusso
-
-```mermaid
-flowchart TD
-  A[Impostazioni → «Riunioni»] --> B[Trascrizione: lingua, motore, modello]
-  A --> C[Dispositivi: microfono, audio del computer]
-  A --> D[Promemoria: acceso/spento, anticipo]
-  A --> E[Audio delle riunioni: «Conserva l’audio»]
-  E -->|«Elimina l’audio…»| F[Conferma: elimina l’audio già salvato]
-  B --> G[«Salva modifiche»]
-  C --> G
-  D --> G
-```
-
-## Passi
-
-I passi usano questi aiuti, da definire una volta:
+Con Chromium già aperto come `browser` ([guida](../riprodurre.md)), esegui questi blocchi in ordine nello stesso modulo. Ogni passo usa lo stato lasciato dal precedente.
 
 ```js
+const context = await browser.newContext({
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "deviceScaleFactor": 1,
+  "locale": "it-IT",
+  "timezoneId": "Europe/Rome",
+  "colorScheme": "light",
+  "reducedMotion": "reduce"
+});
+const page = await context.newPage();
+const prepare = async function prepare(page, url, start, init, initArg, ready) {
+  page.setDefaultTimeout(8000);
+  await page.clock.install({ time: new Date(start) });
+  if (init) await page.addInitScript(init, initArg);
+  const response = await page.goto(url);
+  if (!response?.ok()) throw new Error('Preview HTTP ' + response?.status());
+  if (ready) {
+    await page.locator('.app-shell').waitFor({ timeout: 20000 });
+    await page.locator('.message-title').filter({ hasText: 'Q4 proposal' }).waitFor({ timeout: 20000 });
+  }
+  await page.waitForFunction(() => Array.isArray(window.__previewCalls));
+};
+const finish = async function finish(page, keepPointer, settle) {
+  if (!keepPointer) await page.mouse.move(0, 0);
+  if (settle) await page.waitForTimeout(settle);
+};
+const init = undefined;
+const initArg = undefined;
+await prepare(page, process.env.QAMILLE_PREVIEW_URL || 'http://127.0.0.1:1420', '2026-11-03T09:30:00+01:00', init, initArg, true);
 const sidebar = (page) => page.getByRole('navigation', { name: 'Barra laterale' });
 const settings = async (page, section) => {
   await sidebar(page).getByRole('button', { name: 'Impostazioni' }).click();
@@ -43,20 +58,38 @@ const settings = async (page, section) => {
 const main = (page) => page.getByRole('main', { name: 'Impostazioni' });
 ```
 
+## Mappa del flusso
+
+```mermaid
+flowchart TD
+  A[Impostazioni → «Riunioni»] --> B[Trascrizione: lingua, motore, modello]
+  A --> C[Dispositivi: microfono, audio del computer]
+  A --> D[Promemoria: acceso/spento, anticipo]
+  A --> E[Audio delle riunioni: «Conserva l’audio»]
+  E --> G[«Salva modifiche»]
+  E -->|«Elimina l’audio…»| F[Conferma: elimina l’audio già salvato]
+  B --> G
+  C --> G
+  D --> G
+```
+
+## Passi
+
 ### 1. Apre Impostazioni → «Riunioni»
 
-Quattro gruppi: Trascrizione, Dispositivi, Promemoria, Audio delle riunioni.
+Si vedono Trascrizione, Dispositivi e Promemoria. Il promemoria è attivo un minuto prima. Per «Audio delle riunioni» occorre scorrere.
 
 ![Apre Impostazioni → «Riunioni»](../screenshot/impostazioni-riunioni/01-riunioni.png)
 
-Per un agente:
+Per un agente
 
 ```js
-await settings(page, 'Riunioni');
-await main(page).getByRole('combobox', { name: 'Motore di trascrizione' }).waitFor();
+await (async (page) => {
+          await settings(page, 'Riunioni');
+          await main(page).getByRole('combobox', { name: 'Motore di trascrizione' }).waitFor();
+        })(page);
+await finish(page, false, 700);
 ```
-
-Comandi al backend: `search_suggestions`, `read_mail`, `mail_action`, `contacts_list`, `prefetch_mail`, `workspace_snapshot`, `list_mail`, `app_edition`, `server_llm_status`.
 
 ### 2. Apre «Motore di trascrizione»
 
@@ -64,19 +97,24 @@ I motori disponibili: «Server di calcolo» ed «Esterno compatibile OpenAI».
 
 ![Apre «Motore di trascrizione»](../screenshot/impostazioni-riunioni/02-motore.png)
 
-Per un agente:
+Per un agente
 
 ```js
-await main(page).getByRole('combobox', { name: 'Motore di trascrizione' }).click();
-await page.getByRole('option').first().waitFor();
+await (async (page) => {
+          await main(page).getByRole('combobox', { name: 'Motore di trascrizione' }).click();
+          await page.getByRole('option', { name: 'Server di calcolo', exact: true }).waitFor();
+        })(page);
+await finish(page, false, 300);
 ```
+
+Alla fine del flusso chiudi il contesto con `await context.close()`.
 
 ## Varianti e casi limite
 
-- L’elenco «Modello» dice per ogni modello lingua e dimensione, e «installato» se è già sul server.
-- Il motore esterno chiede un modello audio e avvisa se manca il provider compatibile con OpenAI (sezione Assistente).
+- «Modello» mostra il nome e la dimensione in MB oppure «installato». La lingua della trascrizione si sceglie separatamente.
+- Il motore esterno invia l’audio al provider compatibile con OpenAI impostato in Assistente. Richiede «Modello remoto». Con il server di calcolo l’audio va invece a quel server.
 - Un dispositivo scelto e poi scollegato è segnalato come «Dispositivo non collegato».
-- Dalla pagina Riunioni si arriva qui con «Apri Impostazioni › Riunioni».
+- «Conserva l’audio» riguarda le nuove registrazioni. La pulizia dell’audio già salvato è separata e chiede conferma per le riunioni già trascritte. Le trascrizioni restano.
 
 ## Codice
 

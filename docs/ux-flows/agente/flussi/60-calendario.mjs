@@ -13,7 +13,7 @@ export default [
     title: 'Sfogliare il calendario',
     category,
     page: 'Calendario',
-    summary: 'Passa tra settimana, mese e giorno, si sposta nel tempo e torna a oggi.',
+    summary: 'Passa dalla settimana al mese e al giorno, poi apre la settimana successiva.',
     goal: 'Il calendario si apre sulla settimana in corso. Tre viste (Mese, Settimana, Giorno), le frecce per il periodo precedente e successivo, «Oggi» per tornare. La barra laterale elenca i calendari, uno per riga: un clic li mostra o li nasconde.',
     diagram: `
 flowchart TD
@@ -54,12 +54,13 @@ flowchart TD
       },
       {
         user: 'Torna a «Settimana» e preme «Periodo successivo»',
-        see: 'Il titolo passa alla settimana dopo; «Oggi» riporta a quella in corso.',
+        see: 'Il titolo mostra la settimana dal 9 al 15 novembre 2026. Per tornare alla settimana in corso c’è «Oggi».',
         shot: 'settimana-dopo',
         settle: 500,
         run: async (page) => {
           await page.getByRole('group', { name: 'Vista del calendario' }).getByRole('button', { name: 'Settimana' }).click();
           await page.getByRole('button', { name: 'Periodo successivo' }).click();
+          await page.getByText(/0?9[–-]15 nov 2026/).waitFor();
         },
       },
     ],
@@ -73,10 +74,10 @@ flowchart TD
   },
   {
     id: 'calendario-evento',
-    title: 'Creare, modificare ed eliminare un evento',
+    title: 'Creare, riaprire ed eliminare un evento',
     category,
     page: 'Calendario',
-    summary: 'Crea un evento, lo riapre per cambiarlo e lo elimina.',
+    summary: 'Crea un evento locale, lo riapre senza cambiarlo e lo elimina.',
     goal: 'Un evento si crea da «Nuovo evento» o con un clic su una casella della griglia. Il modulo si apre in un pannello a destra, con il calendario ancora visibile dietro e l’evento già disegnato al suo posto.',
     diagram: `
 flowchart TD
@@ -97,7 +98,7 @@ flowchart TD
         settle: 700,
         run: async (page) => {
           await calendar(page);
-          await page.getByRole('button', { name: 'Nuovo evento' }).first().click();
+          await page.getByRole('button', { name: 'Nuovo evento', exact: true }).click();
           await page.getByRole('dialog', { name: 'Nuovo evento' }).waitFor();
         },
       },
@@ -118,6 +119,7 @@ flowchart TD
         run: async (page) => {
           await page.getByRole('dialog', { name: 'Nuovo evento' }).getByRole('button', { name: 'Salva' }).click();
           await page.getByRole('button', { name: /^Revisione del budget/ }).waitFor();
+          await page.getByText('Evento salvato', { exact: true }).waitFor();
         },
       },
       {
@@ -126,16 +128,17 @@ flowchart TD
         shot: 'modifica-evento',
         settle: 700,
         run: async (page) => {
-          await page.clock.fastForward(8000);
           await page.getByRole('button', { name: /^Revisione del budget/ }).click();
           await page.getByRole('dialog', { name: 'Modifica evento' }).waitFor();
         },
       },
       {
-        user: 'Preme «Elimina»',
+        user: 'Aspetta che sparisca l’avviso e preme «Elimina»',
         see: 'Una domanda di conferma avverte che l’eliminazione non si può annullare.',
         shot: 'conferma-eliminazione',
         run: async (page) => {
+          await page.clock.fastForward(11000);
+          await page.getByText('Evento salvato', { exact: true }).waitFor({ state: 'hidden' });
           await page.getByRole('dialog', { name: 'Modifica evento' }).getByRole('button', { name: 'Elimina' }).click();
           await page.getByText('Non si può annullare').waitFor();
         },
@@ -147,14 +150,15 @@ flowchart TD
         run: async (page) => {
           await page.getByRole('dialog', { name: /^Eliminare/ }).getByRole('button', { name: 'Elimina' }).click();
           await page.getByRole('button', { name: /^Revisione del budget/ }).waitFor({ state: 'hidden' });
+          await page.getByText('Evento eliminato', { exact: true }).waitFor();
         },
       },
     ],
     variants: [
-      'Un clic su un’ora della griglia («Aggiungi un evento: 3 nov 14:00») apre lo stesso pannello con data e ora già messe; il «+» in «Tutto il giorno» apre un evento di quel giorno dalle 9:00 alle 10:00.',
-      '«Ripeti» crea una serie. Modificando o eliminando un evento di una serie il pannello chiede a che cosa applicare: «Solo questo evento», «Questo e i successivi», «Tutta la serie».',
-      '«Invitati» accetta più indirizzi separati da virgola; «Avvisa» sceglie chi riceve l’invito (tutti, solo esterni, nessuno).',
-      '«Aggiungi videochiamata Google Meet» c’è solo sui calendari Google. Un evento con collegamento ha «Partecipa» e «Partecipa e registra» (apre Riunioni).',
+      'Un clic su un’ora della griglia apre il pannello con data e ora già impostate. Per cambiare un evento, aprilo, modifica un campo e premi «Salva».',
+      'Su un calendario Google, «Ripeti» crea una serie. Questo campo manca nel calendario locale. Modificando o eliminando un evento di una serie il pannello chiede a che cosa applicare: «Solo questo evento», «Questo e i successivi», «Tutta la serie».',
+      '«Invitati» accetta indirizzi separati da virgole. Il calendario locale li conserva senza spedire inviti. Su Google, con invitati presenti o già elencati nell’evento, «Avvisa» sceglie a chi mandare gli aggiornamenti.',
+      'Su Google si può scegliere «Aggiungi videochiamata Google Meet» se manca il collegamento. In locale il link si scrive in «Meeting». Riaprendo un evento con collegamento si trova «Partecipa». Solo nell’app installata c’è anche «Partecipa e registra».',
       'Con modifiche non salvate «Annulla» diventa «Scarta modifiche», che chiude senza chiedere; la X (o Esc) nasconde il pannello e tiene la bozza, e «Nuovo evento» diventa «Riprendi la bozza».',
       'La fine prima dell’inizio blocca «Salva» con «La fine deve essere dopo l’inizio».',
     ],

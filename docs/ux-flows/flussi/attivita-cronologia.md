@@ -7,20 +7,61 @@
 | Categoria | Attività |
 | Pagina | Attività |
 | Id | `attivita-cronologia` |
-| Riproduzione | `node docs/ux-flows/agente/run.mjs attivita-cronologia` |
+| Riproduzione su una macchina autorizzata | `node docs/ux-flows/agente/run.mjs attivita-cronologia` |
 
-Tutto ciò che Qamille fa da sé o su richiesta (azioni sulla posta, sincronizzazioni, indicizzazione, errori) finisce nella cronologia. Il pannello nella barra laterale mostra ciò che è in corso e le ultime cose; la pagina le mostra tutte, con i filtri. Un numero accanto alla voce segnala errori non ancora visti.
+La cronologia raccoglie azioni sulla posta, sincronizzazioni, indicizzazione ed errori. Il pannello mostra i lavori in corso e quelli recenti. Nella pagina puoi filtrarli e caricarne altri. Un numero accanto alla voce segnala errori non ancora visti.
 
 ## Punto di partenza
 
 L’anteprima appena aperta: Posta in arrivo, con i dati di esempio.
+
+Con Chromium già aperto come `browser` ([guida](../riprodurre.md)), esegui questi blocchi in ordine nello stesso modulo. Ogni passo usa lo stato lasciato dal precedente.
+
+```js
+const context = await browser.newContext({
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "deviceScaleFactor": 1,
+  "locale": "it-IT",
+  "timezoneId": "Europe/Rome",
+  "colorScheme": "light",
+  "reducedMotion": "reduce"
+});
+const page = await context.newPage();
+const prepare = async function prepare(page, url, start, init, initArg, ready) {
+  page.setDefaultTimeout(8000);
+  await page.clock.install({ time: new Date(start) });
+  if (init) await page.addInitScript(init, initArg);
+  const response = await page.goto(url);
+  if (!response?.ok()) throw new Error('Preview HTTP ' + response?.status());
+  if (ready) {
+    await page.locator('.app-shell').waitFor({ timeout: 20000 });
+    await page.locator('.message-title').filter({ hasText: 'Q4 proposal' }).waitFor({ timeout: 20000 });
+  }
+  await page.waitForFunction(() => Array.isArray(window.__previewCalls));
+};
+const finish = async function finish(page, keepPointer, settle) {
+  if (!keepPointer) await page.mouse.move(0, 0);
+  if (settle) await page.waitForTimeout(settle);
+};
+const init = undefined;
+const initArg = undefined;
+await prepare(page, process.env.QAMILLE_PREVIEW_URL || 'http://127.0.0.1:1420', '2026-11-03T09:30:00+01:00', init, initArg, true);
+const place = (page, name) => page.getByRole('navigation', { name: 'Navigazione principale' }).getByRole('button', { name });
+const meetings = async (page) => {
+  await place(page, 'Riunioni').click();
+  await page.getByRole('button', { name: 'Registra ora' }).waitFor();
+};
+```
 
 ## Mappa del flusso
 
 ```mermaid
 flowchart TD
   A[Barra laterale → «Cronologia delle attività»] --> B[Pannello: In corso, Recenti]
-  B -->|clic su un’attività| C[Il posto a cui si riferisce]
+  B -->|clic su un’attività con destinazione| C[Il posto a cui si riferisce]
   B -->|«Vedi tutta l’attività»| D[Pagina «Attività»]
   D -->|Tutto / Azioni / Eventi / Errori| E[Elenco filtrato]
   D -->|«Carica altri»| F[Attività più vecchie]
@@ -35,14 +76,15 @@ In fondo alla barra laterale si apre il pannello «Attività»: ciò che è in c
 
 ![Fa clic su «Cronologia delle attività» nella barra laterale](../screenshot/attivita-cronologia/01-pannello.png)
 
-Per un agente:
+Per un agente
 
 ```js
-await page.locator('[data-activity=toggle]').click();
-await page.locator('#activity-panel').waitFor();
+await (async (page) => {
+          await page.locator('[data-activity=toggle]').click();
+          await page.locator('#activity-panel').waitFor();
+        })(page);
+await finish(page, false, 600);
 ```
-
-Comandi al backend: `search_suggestions`, `read_mail`, `mail_action`, `contacts_list`, `prefetch_mail`, `workspace_snapshot`, `activity_mark_seen`, `list_mail`, `activity_available`, `activity_recent`, `activity_unseen_errors`.
 
 ### 2. Preme «Vedi tutta l’attività»
 
@@ -50,28 +92,33 @@ La pagina «Attività» elenca tutta la cronologia per giorno, dal più recente,
 
 ![Preme «Vedi tutta l’attività»](../screenshot/attivita-cronologia/02-pagina.png)
 
-Per un agente:
+Per un agente
 
 ```js
-await page.getByRole('button', { name: 'Vedi tutta l’attività' }).click();
-await page.getByRole('group', { name: 'Filtra l’attività' }).waitFor();
+await (async (page) => {
+          await page.getByRole('button', { name: 'Vedi tutta l’attività' }).click();
+          await page.getByRole('group', { name: 'Filtra l’attività' }).waitFor();
+        })(page);
+await finish(page, false, 700);
 ```
-
-Comandi al backend: `activity_page`, `activity_mark_seen`, `prefetch_mail`.
 
 ### 3. Sceglie il filtro «Errori»
 
-Restano solo gli errori, ognuno con ciò che non è riuscito e perché.
+Resta un errore delle 06:30 per Work. Sotto «Invio non riuscito» si legge «Server unreachable».
 
 ![Sceglie il filtro «Errori»](../screenshot/attivita-cronologia/03-errori.png)
 
-Per un agente:
+Per un agente
 
 ```js
-await page.getByRole('group', { name: 'Filtra l’attività' }).getByRole('button', { name: 'Errori' }).click();
+await (async (page) => {
+          await page.getByRole('group', { name: 'Filtra l’attività' }).getByRole('button', { name: 'Errori' }).click();
+          await page.locator('[data-activity-seq]').filter({ hasText: 'Invio non riuscito' }).filter({ hasText: 'Server unreachable' }).waitFor();
+        })(page);
+await finish(page, false, 600);
 ```
 
-Comandi al backend: `activity_page`, `activity_mark_seen`.
+Alla fine del flusso chiudi il contesto con `await context.close()`.
 
 ## Varianti e casi limite
 

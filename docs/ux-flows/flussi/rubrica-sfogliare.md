@@ -7,13 +7,54 @@
 | Categoria | Rubrica |
 | Pagina | Rubrica |
 | Id | `rubrica-sfogliare` |
-| Riproduzione | `node docs/ux-flows/agente/run.mjs rubrica-sfogliare` |
+| Riproduzione su una macchina autorizzata | `node docs/ux-flows/agente/run.mjs rubrica-sfogliare` |
 
 La Rubrica mette insieme più rubriche: quella locale, quelle di Google di ogni account e le persone incontrate nella posta. Si filtra per rubrica dalla barra laterale, si cerca per nome, email o telefono, e dalla scheda si scrive al contatto.
 
 ## Punto di partenza
 
 L’anteprima appena aperta: Posta in arrivo, con i dati di esempio.
+
+Con Chromium già aperto come `browser` ([guida](../riprodurre.md)), esegui questi blocchi in ordine nello stesso modulo. Ogni passo usa lo stato lasciato dal precedente.
+
+```js
+const context = await browser.newContext({
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "deviceScaleFactor": 1,
+  "locale": "it-IT",
+  "timezoneId": "Europe/Rome",
+  "colorScheme": "light",
+  "reducedMotion": "reduce"
+});
+const page = await context.newPage();
+const prepare = async function prepare(page, url, start, init, initArg, ready) {
+  page.setDefaultTimeout(8000);
+  await page.clock.install({ time: new Date(start) });
+  if (init) await page.addInitScript(init, initArg);
+  const response = await page.goto(url);
+  if (!response?.ok()) throw new Error('Preview HTTP ' + response?.status());
+  if (ready) {
+    await page.locator('.app-shell').waitFor({ timeout: 20000 });
+    await page.locator('.message-title').filter({ hasText: 'Q4 proposal' }).waitFor({ timeout: 20000 });
+  }
+  await page.waitForFunction(() => Array.isArray(window.__previewCalls));
+};
+const finish = async function finish(page, keepPointer, settle) {
+  if (!keepPointer) await page.mouse.move(0, 0);
+  if (settle) await page.waitForTimeout(settle);
+};
+const init = undefined;
+const initArg = undefined;
+await prepare(page, process.env.QAMILLE_PREVIEW_URL || 'http://127.0.0.1:1420', '2026-11-03T09:30:00+01:00', init, initArg, true);
+const contacts = async (page) => {
+  await page.getByRole('navigation', { name: 'Navigazione principale' }).getByRole('button', { name: 'Rubrica' }).click();
+  await page.getByRole('list', { name: 'Contatti' }).waitFor();
+};
+const sidebar = (page) => page.getByRole('navigation', { name: 'Barra laterale' });
+```
 
 ## Mappa del flusso
 
@@ -30,56 +71,51 @@ flowchart TD
 
 ## Passi
 
-I passi usano questi aiuti, da definire una volta:
-
-```js
-const contacts = async (page) => {
-  await page.getByRole('navigation', { name: 'Navigazione principale' }).getByRole('button', { name: 'Rubrica' }).click();
-  await page.getByRole('list', { name: 'Contatti' }).waitFor();
-};
-const sidebar = (page) => page.getByRole('navigation', { name: 'Barra laterale' });
-```
-
 ### 1. Fa clic su «Rubrica» nella barra del titolo
 
 A sinistra le rubriche, al centro l’elenco dei contatti con la rubrica di provenienza, a destra il posto della scheda. Un avviso chiede il permesso di leggere i contatti di Google.
 
 ![Fa clic su «Rubrica» nella barra del titolo](../screenshot/rubrica-sfogliare/01-rubrica.png)
 
-Per un agente:
+Per un agente
 
 ```js
-await contacts(page);
+await (async (page) => {
+          await contacts(page);
+        })(page);
+await finish(page, false, 700);
 ```
-
-Comandi al backend: `search_suggestions`, `read_mail`, `mail_action`, `contacts_list`, `prefetch_mail`, `workspace_snapshot`, `contacts_sync`, `contacts_books`, `contacts_duplicates`, `contacts_settings`.
 
 ### 2. Scrive «rossi» in «Cerca nei contatti»
 
-L’elenco si restringe mentre si scrive.
+Restano tre righe, una per Maria Rossi e due per Mario Rossi, in rubriche diverse.
 
 ![Scrive «rossi» in «Cerca nei contatti»](../screenshot/rubrica-sfogliare/02-ricerca.png)
 
-Per un agente:
+Per un agente
 
 ```js
-await page.getByRole('searchbox', { name: 'Cerca nei contatti' }).fill('rossi');
-await page.getByRole('list', { name: 'Contatti' }).getByRole('button', { name: /^Maria Rossi/ }).waitFor();
+await (async (page) => {
+          await page.getByRole('searchbox', { name: 'Cerca nei contatti' }).fill('rossi');
+          await page.getByRole('list', { name: 'Contatti' }).getByRole('button', { name: /^Maria Rossi/ }).waitFor();
+        })(page);
+await finish(page, false, 700);
 ```
-
-Comandi al backend: `contacts_books`, `contacts_list`, `contacts_duplicates`, `contacts_settings`.
 
 ### 3. Fa clic su «Maria Rossi»
 
-La scheda mostra nome, recapiti con «Copia», i dettagli e le rubriche da cui il contatto viene. In testa: «Scrivi», «Modifica» o «Aggiungi ai contatti», e «Altre azioni sul contatto».
+Maria viene dalla posta ed è in sola lettura. La scheda mostra il recapito, l’origine e «Aggiungi ai contatti». Per inviarle un’email c’è «Scrivi».
 
 ![Fa clic su «Maria Rossi»](../screenshot/rubrica-sfogliare/03-scheda.png)
 
-Per un agente:
+Per un agente
 
 ```js
-await page.getByRole('list', { name: 'Contatti' }).getByRole('button', { name: /^Maria Rossi/ }).click();
-await page.getByRole('button', { name: 'Scrivi' }).waitFor();
+await (async (page) => {
+          await page.getByRole('list', { name: 'Contatti' }).getByRole('button', { name: /^Maria Rossi/ }).click();
+          await page.getByRole('button', { name: 'Scrivi' }).waitFor();
+        })(page);
+await finish(page, false, 500);
 ```
 
 ### 4. Preme «Scrivi»
@@ -88,30 +124,35 @@ Si apre il compositore con l’indirizzo del contatto già in «A».
 
 ![Preme «Scrivi»](../screenshot/rubrica-sfogliare/04-scrivi.png)
 
-Per un agente:
+Per un agente
 
 ```js
-await page.getByRole('button', { name: 'Scrivi' }).click();
-await page.locator('.composer-panel').getByRole('textbox', { name: 'Corpo del messaggio' }).waitFor();
+await (async (page) => {
+          await page.getByRole('button', { name: 'Scrivi' }).click();
+          await page.locator('.composer-panel').getByRole('textbox', { name: 'Corpo del messaggio' }).waitFor();
+        })(page);
+await finish(page, false, 900);
 ```
 
-Comandi al backend: `create_draft`, `save_draft`, `workspace_snapshot`.
+### 5. Elimina la bozza di prova con «Elimina bozza», svuota la ricerca e sceglie la rubrica «Locale» nella barra laterale
 
-### 5. Chiude la bozza, svuota la ricerca e sceglie la rubrica «Locale» nella barra laterale
+Restano i contatti della rubrica locale. «Bozza eliminata» offre «Annulla». Per conservare invece una bozza usa «Salva e chiudi la bozza».
 
-Restano solo i contatti salvati su questo computer.
+![Elimina la bozza di prova con «Elimina bozza», svuota la ricerca e sceglie la rubrica «Locale» nella barra laterale](../screenshot/rubrica-sfogliare/05-una-rubrica.png)
 
-![Chiude la bozza, svuota la ricerca e sceglie la rubrica «Locale» nella barra laterale](../screenshot/rubrica-sfogliare/05-una-rubrica.png)
-
-Per un agente:
+Per un agente
 
 ```js
-await page.locator('.composer-panel').getByRole('button', { name: 'Elimina bozza' }).click();
-await page.getByRole('searchbox', { name: 'Cerca nei contatti' }).fill('');
-await sidebar(page).getByRole('button', { name: 'Locale', exact: true }).click();
+await (async (page) => {
+          await page.locator('.composer-panel').getByRole('button', { name: 'Elimina bozza' }).click();
+          await page.getByText('Bozza eliminata', { exact: true }).waitFor();
+          await page.getByRole('searchbox', { name: 'Cerca nei contatti' }).fill('');
+          await sidebar(page).getByRole('button', { name: 'Locale', exact: true }).click();
+        })(page);
+await finish(page, false, 600);
 ```
 
-Comandi al backend: `queue_draft_action`, `workspace_snapshot`, `contacts_books`, `contacts_list`, `contacts_duplicates`, `contacts_settings`.
+Alla fine del flusso chiudi il contesto con `await context.close()`.
 
 ## Varianti e casi limite
 

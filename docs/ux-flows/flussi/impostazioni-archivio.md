@@ -7,13 +7,56 @@
 | Categoria | Impostazioni |
 | Pagina | Impostazioni › Archivio locale |
 | Id | `impostazioni-archivio` |
-| Riproduzione | `node docs/ux-flows/agente/run.mjs impostazioni-archivio` |
+| Riproduzione su una macchina autorizzata | `node docs/ux-flows/agente/run.mjs impostazioni-archivio` |
 
 Per ogni account si sceglie un limite all’archivio locale e se tenere tutta la posta offline. La sezione mostra lo spazio usato, quanto è protetto e quanto si può liberare.
 
 ## Punto di partenza
 
 L’anteprima appena aperta: Posta in arrivo, con i dati di esempio.
+
+Con Chromium già aperto come `browser` ([guida](../riprodurre.md)), esegui questi blocchi in ordine nello stesso modulo. Ogni passo usa lo stato lasciato dal precedente.
+
+```js
+const context = await browser.newContext({
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "deviceScaleFactor": 1,
+  "locale": "it-IT",
+  "timezoneId": "Europe/Rome",
+  "colorScheme": "light",
+  "reducedMotion": "reduce"
+});
+const page = await context.newPage();
+const prepare = async function prepare(page, url, start, init, initArg, ready) {
+  page.setDefaultTimeout(8000);
+  await page.clock.install({ time: new Date(start) });
+  if (init) await page.addInitScript(init, initArg);
+  const response = await page.goto(url);
+  if (!response?.ok()) throw new Error('Preview HTTP ' + response?.status());
+  if (ready) {
+    await page.locator('.app-shell').waitFor({ timeout: 20000 });
+    await page.locator('.message-title').filter({ hasText: 'Q4 proposal' }).waitFor({ timeout: 20000 });
+  }
+  await page.waitForFunction(() => Array.isArray(window.__previewCalls));
+};
+const finish = async function finish(page, keepPointer, settle) {
+  if (!keepPointer) await page.mouse.move(0, 0);
+  if (settle) await page.waitForTimeout(settle);
+};
+const init = undefined;
+const initArg = undefined;
+await prepare(page, process.env.QAMILLE_PREVIEW_URL || 'http://127.0.0.1:1420', '2026-11-03T09:30:00+01:00', init, initArg, true);
+const sidebar = (page) => page.getByRole('navigation', { name: 'Barra laterale' });
+const settings = async (page, section) => {
+  await sidebar(page).getByRole('button', { name: 'Impostazioni' }).click();
+  await page.getByRole('heading', { name: 'Impostazioni', level: 1 }).waitFor();
+  if (section) await sidebar(page).getByRole('button', { name: section, exact: true }).click();
+};
+const main = (page) => page.getByRole('main', { name: 'Impostazioni' });
+```
 
 ## Mappa del flusso
 
@@ -29,32 +72,21 @@ flowchart TD
 
 ## Passi
 
-I passi usano questi aiuti, da definire una volta:
-
-```js
-const sidebar = (page) => page.getByRole('navigation', { name: 'Barra laterale' });
-const settings = async (page, section) => {
-  await sidebar(page).getByRole('button', { name: 'Impostazioni' }).click();
-  await page.getByRole('heading', { name: 'Impostazioni', level: 1 }).waitFor();
-  if (section) await sidebar(page).getByRole('button', { name: section, exact: true }).click();
-};
-const main = (page) => page.getByRole('main', { name: 'Impostazioni' });
-```
-
 ### 1. Apre Impostazioni → «Archivio locale»
 
 L’account scelto, il limite, l’interruttore per la copia offline e lo spazio usato.
 
 ![Apre Impostazioni → «Archivio locale»](../screenshot/impostazioni-archivio/01-archivio.png)
 
-Per un agente:
+Per un agente
 
 ```js
-await settings(page, 'Archivio locale');
-await main(page).getByRole('combobox', { name: 'Archivio locale' }).waitFor();
+await (async (page) => {
+          await settings(page, 'Archivio locale');
+          await main(page).getByRole('combobox', { name: 'Archivio locale' }).waitFor();
+        })(page);
+await finish(page, false, 700);
 ```
-
-Comandi al backend: `search_suggestions`, `read_mail`, `mail_action`, `contacts_list`, `prefetch_mail`, `workspace_snapshot`, `app_edition`, `server_llm_status`, `get_account_storage`.
 
 ### 2. Apre «Archivio locale»
 
@@ -62,12 +94,17 @@ Due scelte: «Limitato», che chiede il tetto, e «Illimitato».
 
 ![Apre «Archivio locale»](../screenshot/impostazioni-archivio/02-limite.png)
 
-Per un agente:
+Per un agente
 
 ```js
-await main(page).getByRole('combobox', { name: 'Archivio locale' }).click();
-await page.getByRole('option').first().waitFor();
+await (async (page) => {
+          await main(page).getByRole('combobox', { name: 'Archivio locale' }).click();
+          await page.getByRole('option', { name: 'Limitato', exact: true }).waitFor();
+        })(page);
+await finish(page, false, 300);
 ```
+
+Alla fine del flusso chiudi il contesto con `await context.close()`.
 
 ## Varianti e casi limite
 

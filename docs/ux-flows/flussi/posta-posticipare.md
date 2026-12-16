@@ -7,13 +7,51 @@
 | Categoria | Posta: leggere e organizzare |
 | Pagina | Posta in arrivo |
 | Id | `posta-posticipare` |
-| Riproduzione | `node docs/ux-flows/agente/run.mjs posta-posticipare` |
+| Riproduzione su una macchina autorizzata | `node docs/ux-flows/agente/run.mjs posta-posticipare` |
 
 Tre modi di rimandare un messaggio, tutti da «Altre azioni sul messaggio»: «Posticipa a…» lo toglie da Posta in arrivo fino a una data, «Da fare entro…» gli dà una scadenza e lo mostra in Da fare, «Aspetto una risposta…» lo mette in In attesa. Ogni voce apre un sottomenu con i momenti proposti.
 
 ## Punto di partenza
 
 L’anteprima appena aperta: Posta in arrivo, con i dati di esempio.
+
+Con Chromium già aperto come `browser` ([guida](../riprodurre.md)), esegui questi blocchi in ordine nello stesso modulo. Ogni passo usa lo stato lasciato dal precedente.
+
+```js
+const context = await browser.newContext({
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "deviceScaleFactor": 1,
+  "locale": "it-IT",
+  "timezoneId": "Europe/Rome",
+  "colorScheme": "light",
+  "reducedMotion": "reduce"
+});
+const page = await context.newPage();
+const prepare = async function prepare(page, url, start, init, initArg, ready) {
+  page.setDefaultTimeout(8000);
+  await page.clock.install({ time: new Date(start) });
+  if (init) await page.addInitScript(init, initArg);
+  const response = await page.goto(url);
+  if (!response?.ok()) throw new Error('Preview HTTP ' + response?.status());
+  if (ready) {
+    await page.locator('.app-shell').waitFor({ timeout: 20000 });
+    await page.locator('.message-title').filter({ hasText: 'Q4 proposal' }).waitFor({ timeout: 20000 });
+  }
+  await page.waitForFunction(() => Array.isArray(window.__previewCalls));
+};
+const finish = async function finish(page, keepPointer, settle) {
+  if (!keepPointer) await page.mouse.move(0, 0);
+  if (settle) await page.waitForTimeout(settle);
+};
+const init = undefined;
+const initArg = undefined;
+await prepare(page, process.env.QAMILLE_PREVIEW_URL || 'http://127.0.0.1:1420', '2026-11-03T09:30:00+01:00', init, initArg, true);
+const row = (page, subject) => page.locator('.mail-row', { hasText: subject }).locator('[data-slot=item-row-button]');
+const more = (page) => page.getByRole('button', { name: 'Altre azioni sul messaggio' });
+```
 
 ## Mappa del flusso
 
@@ -31,45 +69,40 @@ flowchart TD
 
 ## Passi
 
-I passi usano questi aiuti, da definire una volta:
-
-```js
-const row = (page, subject) => page.locator('.mail-row', { hasText: subject }).locator('[data-slot=item-row-button]');
-const more = (page) => page.getByRole('button', { name: 'Altre azioni sul messaggio' });
-```
-
-### 1. Apre «Dinner on Saturday?», poi «Altre azioni» e porta il puntatore su «Posticipa a…»
+### 1. Apre «Dinner on Saturday?», poi «Altre azioni sul messaggio» e porta il puntatore su «Posticipa a…»
 
 Il sottomenu elenca i momenti proposti con giorno e ora: Più tardi oggi, Stasera, Domani, Nel fine settimana…
 
-![Apre «Dinner on Saturday?», poi «Altre azioni» e porta il puntatore su «Posticipa a…»](../screenshot/posta-posticipare/01-sottomenu-posticipa.png)
+![Apre «Dinner on Saturday?», poi «Altre azioni sul messaggio» e porta il puntatore su «Posticipa a…»](../screenshot/posta-posticipare/01-sottomenu-posticipa.png)
 
-Per un agente:
+Per un agente
 
 ```js
-await row(page, 'Dinner on Saturday?').click();
-await page.getByRole('heading', { name: 'Dinner on Saturday?', level: 2 }).waitFor();
-await more(page).click();
-await page.getByRole('menuitem', { name: 'Posticipa a…' }).hover();
-await page.getByRole('menu', { name: 'Posticipa a…' }).waitFor();
+await (async (page) => {
+          await row(page, 'Dinner on Saturday?').click();
+          await page.getByRole('heading', { name: 'Dinner on Saturday?', level: 2 }).waitFor();
+          await more(page).click();
+          await page.getByRole('menuitem', { name: 'Posticipa a…' }).hover();
+          await page.getByRole('menu', { name: 'Posticipa a…' }).waitFor();
+        })(page);
+await finish(page, true, 300);
 ```
 
-Comandi al backend: `read_mail`, `prefetch_mail`, `mail_action`, `contacts_list`, `workspace_snapshot`, `list_mail`, `schedule_presets`.
-
-### 2. Sceglie «Domani»
+### 2. Sceglie «Domani» alle 9, distinto da «Domani sera»
 
 Il messaggio lascia Posta in arrivo; l’avviso «Posticipato» in basso offre «Annulla».
 
-![Sceglie «Domani»](../screenshot/posta-posticipare/02-posticipato.png)
+![Sceglie «Domani» alle 9, distinto da «Domani sera»](../screenshot/posta-posticipare/02-posticipato.png)
 
-Per un agente:
+Per un agente
 
 ```js
-await page.getByRole('menu', { name: 'Posticipa a…' }).getByRole('menuitem', { name: /^Domani / }).first().click();
-await page.getByRole('region', { name: 'Azioni recenti sulle email' }).waitFor();
+await (async (page) => {
+          await page.getByRole('menu', { name: 'Posticipa a…' }).getByRole('menuitem', { name: /^Domani (?!sera\b)/i }).click();
+          await page.getByRole('region', { name: 'Azioni recenti sulle email' }).waitFor();
+        })(page);
+await finish(page, false, 300);
 ```
-
-Comandi al backend: `queue_mail_action`, `workspace_snapshot`, `read_mail`, `list_mail`, `contacts_list`.
 
 ### 3. Apre la cartella «Posticipati»
 
@@ -77,34 +110,36 @@ Il messaggio è lì, e la cartella Posticipati ora conta 1.
 
 ![Apre la cartella «Posticipati»](../screenshot/posta-posticipare/03-in-posticipati.png)
 
-Per un agente:
+Per un agente
 
 ```js
-await page.clock.fastForward(15000);
-await page.getByRole('navigation', { name: 'Barra laterale' }).getByRole('button', { name: /^Posticipati/ }).click();
-await row(page, 'Dinner on Saturday?').waitFor();
+await (async (page) => {
+          await page.clock.fastForward(15000);
+          await page.getByRole('navigation', { name: 'Barra laterale' }).getByRole('button', { name: /^Posticipati/ }).click();
+          await row(page, 'Dinner on Saturday?').waitFor();
+        })(page);
+await finish(page, false, 300);
 ```
 
-Comandi al backend: `workspace_snapshot`, `prefetch_mail`, `read_rows`, `list_mail`.
-
-### 4. Torna in Posta in arrivo, apre «Photos from the trip» e sceglie «Altre azioni» → «Da fare entro…»
+### 4. Torna in Posta in arrivo, apre «Photos from the trip» e sceglie «Altre azioni sul messaggio» → «Da fare entro…»
 
 Lo stesso sottomenu, per la scadenza.
 
-![Torna in Posta in arrivo, apre «Photos from the trip» e sceglie «Altre azioni» → «Da fare entro…»](../screenshot/posta-posticipare/04-sottomenu-da-fare.png)
+![Torna in Posta in arrivo, apre «Photos from the trip» e sceglie «Altre azioni sul messaggio» → «Da fare entro…»](../screenshot/posta-posticipare/04-sottomenu-da-fare.png)
 
-Per un agente:
+Per un agente
 
 ```js
-await page.getByRole('navigation', { name: 'Barra laterale' }).getByRole('button', { name: /^Posta in arrivo/ }).click();
-await row(page, 'Photos from the trip').click();
-await page.getByRole('heading', { name: 'Photos from the trip', level: 2 }).waitFor();
-await more(page).click();
-await page.getByRole('menuitem', { name: 'Da fare entro…' }).hover();
-await page.getByRole('menu', { name: 'Da fare entro…' }).waitFor();
+await (async (page) => {
+          await page.getByRole('navigation', { name: 'Barra laterale' }).getByRole('button', { name: /^Posta in arrivo/ }).click();
+          await row(page, 'Photos from the trip').click();
+          await page.getByRole('heading', { name: 'Photos from the trip', level: 2 }).waitFor();
+          await more(page).click();
+          await page.getByRole('menuitem', { name: 'Da fare entro…' }).hover();
+          await page.getByRole('menu', { name: 'Da fare entro…' }).waitFor();
+        })(page);
+await finish(page, true, 300);
 ```
-
-Comandi al backend: `list_mail`, `read_mail`, `contacts_list`, `schedule_presets`, `prefetch_mail`.
 
 ### 5. Sceglie «La settimana prossima» e apre «Da fare»
 
@@ -112,31 +147,36 @@ Il messaggio compare in Da fare con la sua scadenza; il conteggio della cartella
 
 ![Sceglie «La settimana prossima» e apre «Da fare»](../screenshot/posta-posticipare/05-in-da-fare.png)
 
-Per un agente:
+Per un agente
 
 ```js
-await page.getByRole('menu', { name: 'Da fare entro…' }).getByRole('menuitem', { name: /^La settimana prossima/ }).click();
-await page.getByRole('navigation', { name: 'Barra laterale' }).getByRole('button', { name: /^Da fare/ }).click();
-await row(page, 'Photos from the trip').waitFor();
+await (async (page) => {
+          await page.getByRole('menu', { name: 'Da fare entro…' }).getByRole('menuitem', { name: /^La settimana prossima/ }).click();
+          await page.getByRole('navigation', { name: 'Barra laterale' }).getByRole('button', { name: /^Da fare/ }).click();
+          await row(page, 'Photos from the trip').waitFor();
+        })(page);
+await finish(page, false, 300);
 ```
 
-Comandi al backend: `queue_mail_action`, `workspace_snapshot`, `read_mail`, `list_mail`, `prefetch_mail`.
+### 6. Apre «In attesa» e seleziona «Invoice #2291 for October»
 
-### 6. Apre «In attesa»
+C’è già una fattura in attesa di risposta nei dati di esempio. L’avviso «Scadenza aggiornata» riguarda ancora «Photos from the trip».
 
-Qui stanno i messaggi per cui si aspetta una risposta: ci arrivano da «Aspetto una risposta» o «Aspetto una risposta…».
+![Apre «In attesa» e seleziona «Invoice #2291 for October»](../screenshot/posta-posticipare/06-in-attesa.png)
 
-![Apre «In attesa»](../screenshot/posta-posticipare/06-in-attesa.png)
-
-Per un agente:
+Per un agente
 
 ```js
-await page.getByRole('navigation', { name: 'Barra laterale' }).getByRole('button', { name: /^In attesa/ }).click();
-await page.getByRole('heading', { name: 'In attesa', level: 1 }).waitFor();
-await page.locator('.mail-row').first().locator('[data-slot=item-row-button]').click();
+await (async (page) => {
+          await page.getByRole('navigation', { name: 'Barra laterale' }).getByRole('button', { name: /^In attesa/ }).click();
+          await page.getByRole('heading', { name: 'In attesa', level: 1 }).waitFor();
+          await row(page, 'Invoice #2291 for October').click();
+          await page.getByRole('heading', { name: 'Invoice #2291 for October', level: 2 }).waitFor();
+        })(page);
+await finish(page, false, 300);
 ```
 
-Comandi al backend: `list_mail`, `read_mail`, `contacts_list`, `prefetch_mail`.
+Alla fine del flusso chiudi il contesto con `await context.close()`.
 
 ## Varianti e casi limite
 

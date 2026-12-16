@@ -9,31 +9,25 @@ Rust, non c’è posta vera.
 
 ## 1. Avviare l’anteprima
 
-L’anteprima è `vite dev`. Dove vale la regola del proprietario «niente si compila su questa macchina» (CLAUDE.md), un
-agente la avvia solo se il proprietario l’ha chiesto o permesso in quel lavoro: `vite dev` e la build di Sigrid sono
-compilazioni.
+**Usa una macchina autorizzata.** Sulla macchina del proprietario [AGENTS.md](../../AGENTS.md) vieta le compilazioni,
+compresi Vite e la preparazione di Sigrid. L’unica eccezione richiede che il proprietario chieda esplicitamente
+la compilazione o il test locale nella richiesta corrente. La richiesta di aggiornare la guida non basta.
 
-In `desktop/`:
-
-```sh
-npm ci                     # una volta: le dipendenze di desktop/, Playwright compreso
-npm run dev                # predev: artcraft:sync e sigrid:sync, poi Vite su http://127.0.0.1:1420
-```
-
-Il `develop` di Qamille segue il `develop` di Sigrid (AGENTS.md, «Sigrid»): per lavorare su `develop` serve un checkout
-di Sigrid su `develop`, passato al sync con `SIGRID_DIR`:
+Su una macchina di sviluppo autorizzata, usa Node 22.12 o successivo e una shell POSIX. Parti da `desktop/`.
+Su `develop` serve anche Sigrid su `develop`. Se il checkout accanto a Qamille esiste già, riusalo e salta il clone.
 
 ```sh
 git clone --depth 1 --branch develop https://github.com/acaprino/sigrid ../../sigrid
 (cd ../../sigrid && npm ci)
-SIGRID_DIR=../../sigrid npm run sigrid:sync
-npx vite --host 127.0.0.1  # come npm run dev, senza rifare i sync
+npm ci
+# Fuori da Windows, se manca Chromium e non si usa QAMILLE_BROWSER
+npx playwright install chromium
+SIGRID_DIR="$(cd ../../sigrid && pwd)" npm run dev
 ```
 
-La porta è fissa (`strictPort`, 1420). Senza la copia di Sigrid, Vite si ferma con «Sigrid manca».
-
-Se `artcraft:sync` non raggiunge GitHub, l’anteprima funziona lo stesso: i motori di ArtCraft servono solo all’anteprima
-degli allegati. Se `sigrid:sync` non raggiunge le release di Sigrid, resta la strada di `SIGRID_DIR`.
+`predev` esegue prima `artcraft:sync` e `sigrid:sync`. Senza rete verifica di avere già i motori e le dipendenze
+necessarie. Se un passaggio fallisce, controlla il suo errore prima di proseguire. Senza Sigrid, Vite si ferma
+con «Sigrid manca». Lascia l’anteprima aperta su `http://127.0.0.1:1420` (porta fissa).
 
 ## 2. Lanciare i flussi
 
@@ -43,40 +37,74 @@ Dalla radice del repository, con l’anteprima avviata:
 node docs/ux-flows/agente/run.mjs                  # tutti i flussi
 node docs/ux-flows/agente/run.mjs posta-leggere    # uno (l’id è nella tabella in testa alla sua pagina)
 node docs/ux-flows/agente/run.mjs impostazioni-    # tutti quelli il cui id comincia così
-node docs/ux-flows/agente/run.mjs --no-docs avvio- # solo gli screenshot, senza riscrivere le pagine
+node docs/ux-flows/agente/run.mjs --no-docs avvio- # solo immagini di prova nella cartella temporanea
 ```
 
-Per ogni flusso il runner apre un contesto nuovo del browser (dati di esempio intatti), esegue i passi, salva uno
-screenshot per passo in `screenshot/<id>/`, annota i comandi che ogni passo ha chiesto al backend e riscrive
-`flussi/<id>.md`. Alla fine riscrive `README.md`, tranne con `--no-docs`. Se un passo non trova ciò che aspetta, il flusso fallisce, la sua
-pagina non si riscrive e il runner esce con 1.
+Un id esatto sceglie un solo flusso. Un prefisso sceglie tutti quelli che iniziano così. Un argomento sconosciuto
+ferma il comando. Ogni flusso ha un contesto nuovo. I passi con `shot` producono un PNG in `screenshot/<id>/`.
+
+1. La prima acquisizione completa prepara immagini, pagine e indice in `.ux-staging/`. Solo se riescono tutti
+   i flussi sostituisce i file, salvando in `agente/catture.json` le impronte delle definizioni usate.
+2. Un giro parziale aggiorna il catalogo solo se i flussi esclusi hanno ancora le stesse impronte e i rispettivi
+   file esistono. Altrimenti scrive una prova nella cartella temporanea indicata a video. Anche `--no-docs`
+   scrive sempre lì. Dopo modifiche all’interfaccia ripeti tutti i flussi, anche se le definizioni sono identiche.
+3. In caso di errore il comando fallisce. Se una sostituzione fallisce, tenta di ripristinare i file precedenti.
+   Se l’esecuzione è stata interrotta e `.ux-staging/` esiste ancora, controlla prima le copie in `previous/`
+   e gli originali. Non scartare la cartella prima di aver recuperato i file. Per un flusso rimosso controlla
+   a mano la vecchia pagina e le sue immagini prima della prossima acquisizione completa.
+
+Le pagine preparate dai soli testi possono indicare immagini da aggiornare. Le richieste osservate durante
+i passi si pubblicano solo dopo una vera acquisizione.
 
 | Variabile | A che cosa serve |
 |---|---|
 | `QAMILLE_PREVIEW_URL` | Un’anteprima su un altro indirizzo (predefinito `http://127.0.0.1:1420`). |
-| `QAMILLE_BROWSER` | Il percorso di un Chromium da usare. Senza: Edge su Windows, il Chromium di Playwright altrove. Nei container cloud di Claude Code: `/opt/pw-browsers/chromium`. |
-| `QAMILLE_FLOW_DEBUG` | Un selettore (per esempio `body`): quando un flusso fallisce salva `screenshot/<id>/FAILED.png` e stampa l’albero di accessibilità di quel selettore. |
+| `QAMILLE_BROWSER` | Percorso dell’eseguibile di Chromium. In sua assenza si usa Edge su Windows e il Chromium di Playwright altrove. |
+| `QAMILLE_FLOW_DEBUG` | Con un selettore come `body`, se un passo fallisce a pagina aperta, tenta di salvare un PNG nella cartella temporanea e di stampare parte dell’albero di accessibilità. Usa solo dati di esempio. |
 
-Gli screenshot sono 1280×800 a densità 1, PNG pieni. Prima di un commit si riducono a 256 colori, circa un terzo del
-peso: `python docs/ux-flows/agente/riduci-png.py` (serve Pillow). Il runner li riscrive pieni a ogni giro.
+Le immagini sono PNG a densità 1, normalmente 1280×800. Il flusso della finestra stretta cambia dimensioni.
+Per ridurre i PNG appena acquisiti usa `python docs/ux-flows/agente/riduci-png.py <id>` con Python 3.9 o successivo
+e Pillow recente. Senza id considera tutte le cartelle. La conversione a 256 colori perde sfumature. Salta le
+immagini già a palette o trasparenti e sostituisce il file solo se la copia si riapre ed è più piccola.
 
-I flussi non sono test di Verify e non entrano in CI: sono documentazione che si rigenera quando l’interfaccia cambia.
+Verify non esegue i flussi. La ripresa delle schermate è manuale.
+
+### Ripetere una pagina senza il comando completo
+
+Nell’ambiente autorizzato prepara un modulo `.mjs` in `desktop/`, con l’anteprima già disponibile.
+Inserisci la preparazione e tutti i blocchi «Per un agente» della stessa pagina nel punto indicato.
+Eseguili una volta, in ordine e nello stesso modulo. Se un passo fallisce, riparti con un contesto nuovo.
+
+```js
+import { chromium } from '@playwright/test';
+const executablePath = process.env.QAMILLE_BROWSER || undefined;
+const channel = !executablePath && process.platform === 'win32' ? 'msedge' : undefined;
+const browser = await chromium.launch({ executablePath, channel, args: ['--force-prefers-reduced-motion'] });
+try {
+  // Inserisci qui la preparazione della pagina e i passi, inclusi gli await finish(...).
+  // Per conservare una schermata, subito dopo il relativo finish:
+  // await page.screenshot({ path: 'passo-01.png' });
+  await context.close();
+} finally {
+  await browser.close();
+}
+```
 
 ## 3. Che cosa resta uguale a ogni giro
 
-- **L’orologio parte** dal 3 novembre 2026, 9:30 ora di Roma (`NOW` e `page.clock.install` in `agente/harness.mjs`),
-  poi scorre: i messaggi di esempio sono del 2 novembre, così le date si leggono uguali. Per far avanzare il tempo di
+- **L’orologio parte** dal 3 novembre 2026, 9:30 ora di Roma (`NOW` e `page.clock.install` in `agente/recipe.mjs`),
+  poi scorre. I messaggi di esempio hanno date diverse. Per far avanzare il tempo di
   colpo dentro un passo:
   `await page.clock.fastForward(15000)` (serve, per esempio, a chiudere la finestra di 5 secondi di «Annulla»).
 - **Lingua e fuso**: `it-IT`, `Europe/Rome`. L’interfaccia è in italiano; i dati di esempio sono in inglese.
-- **Movimento ridotto** (`reducedMotion: 'reduce'`): niente transizioni a metà negli screenshot.
-- **Il puntatore** esce dalla pagina prima di ogni screenshot, così non resta un suggerimento aperto. Un passo che apre un
+- **Movimento ridotto** (`reducedMotion: 'reduce'`) limita le animazioni. Aspetta comunque lo stato finale.
+- **Il puntatore** si sposta nell’angolo in alto a sinistra prima dello screenshot. Un passo che apre un
   sottomenu passandoci sopra dichiara `keepPointer: true`.
 - **Ogni flusso parte da zero**: Posta in arrivo con «Q4 proposal: can you review by Thursday?» aperto, a meno che `before` dica altro.
 
 ## 4. Com’è fatto un flusso
 
-I flussi stanno in `agente/flussi/*.mjs`, un file per categoria; ogni file esporta un array di flussi e `helpers`, gli
+I flussi stanno in `agente/flussi/*.mjs`. Un file può contenere più categorie. Ogni file esporta un array e `helpers`, gli
 aiuti che i suoi passi chiamano (la pagina del flusso li stampa prima dei passi). Le pagine `.md` si generano da lì: si
 cambia la definizione, non la pagina.
 
@@ -85,12 +113,12 @@ cambia la definizione, non la pagina.
   id: 'posta-leggere',              // unico; nome della pagina e della cartella degli screenshot
   title: 'Leggere un messaggio',
   category: 'Posta: leggere e organizzare', // una di CATEGORIES in agente/pagine.mjs, che dà l’ordine dell’indice
-  page: 'Posta in arrivo',          // dove comincia: il raggruppamento «Per pagina» dell’indice
+  page: 'Posta in arrivo',          // dove si usa la funzione, per l’indice
   summary: '…',                     // una riga per l’indice
   goal: '…',                        // il paragrafo in testa alla pagina
   before: '…',                      // facoltativo: il punto di partenza, se non è la Posta in arrivo appena aperta
   init: (arg) => { … },             // facoltativo: eseguito nella pagina prima dell’app (page.addInitScript)
-  initArg: { … },                   // facoltativo: l’argomento di init
+  initArg: { … },                   // facoltativo, dati JSON per init
   ready: false,                     // facoltativo: non aspettare la posta (le schermate di accesso)
   viewport: { width, height },      // facoltativo: un’altra finestra
   dark: true,                       // facoltativo: aspetto scuro del sistema
@@ -100,6 +128,7 @@ cambia la definizione, non la pagina.
       user: 'Apre il messaggio',    // che cosa fa la persona: il titolo del passo
       see: 'Il messaggio si apre…', // che cosa vede dopo
       shot: 'aperto',               // nome dello screenshot (senza: nessuno screenshot)
+      recapture: true,              // solo se il testo precede la nuova foto
       settle: 800,                  // facoltativo: millisecondi di attesa prima dello screenshot (predefinito 300)
       keepPointer: true,            // facoltativo: il puntatore resta dov’è
       run: async (page) => { … },   // il passo, con Playwright: ogni passo aspetta ciò che deve vedere
@@ -115,7 +144,8 @@ Per aggiungere un flusso: scegli il file della sua categoria, scrivi la definizi
 `node docs/ux-flows/agente/run.mjs <id>`, guarda gli screenshot, riduci i PNG. Una categoria nuova si aggiunge a
 `CATEGORIES` in `agente/pagine.mjs`.
 
-Il corpo di `run` è ciò che la pagina mostra come «Per un agente»: scrivilo come lo scriverebbe chi lo ripete a mano,
+La pagina mostra la funzione `run` intera e la chiama con `page`. Esporta in `helpers` anche gli aiuti indiretti.
+Scrivi ogni passo come lo scriverebbe chi lo ripete a mano,
 con ruoli e nomi accessibili (`getByRole`, `getByLabel`), un’attesa esplicita alla fine e un commento in inglese solo per
 il perché.
 
@@ -130,8 +160,11 @@ cambiano le risposte. Le più usate:
 | `window.__previewVault` | Le credenziali: `{ state: 'locked', transfer: true, passphrase }` simula una cartella portata da un altro computer; anche `'damaged'`, `'unavailable'`, `'storage'`. |
 | `window.__previewRowMenu` | Il menu nativo del tasto destro su una riga: `{ calls: [], choice: 'archive' }` registra le chiamate e sceglie la voce. |
 | `window.__previewCommandFail` | `{ comando: 'messaggio' }`: quel comando fallisce con quel messaggio (si toglie con `delete`). |
-| `window.__previewCommandDelay`, `__previewCommandBarrier` | Rallentano un comando o lo tengono fermo fino a una promessa: per fotografare uno stato di attesa. |
-| `window.__previewCalls` | Solo lettura: i comandi a cui l’anteprima ha risposto, in ordine. Il runner ne ricava «Comandi al backend». |
+| `window.__previewCommandDelay`, `__previewCommandBarrier` | Il primo accetta millisecondi o una lista per comando. Il secondo aspetta una Promise per comando, da creare in `init` e risolvere nella pagina. |
+| `window.__previewRemote` | `{ total: 70 }` aggiunge risultati remoti, 50 alla volta. |
+| `window.__previewHistory` | `{ state: 'running', total: 100 }` imposta lo storico restituito da `indexing_status` per ogni account dell’anteprima. Altri stati sono `complete` e `space`. |
+| `window.__previewEdit` | Funzione disponibile dopo l’avvio. Cambia in memoria i campi di un messaggio per id. Ricarica l’elenco nell’app per vedere l’effetto. |
+| `window.__previewCalls` | Registra i tentativi prima delle attese e degli errori. Le richieste elencate nella pagina includono quelle in background, senza duplicati nel singolo passo. Non provano che un comando sia riuscito. |
 
 L’elenco completo, con il significato di ogni campo, è nei commenti di `declare global` in `preview.ts`, `preview-vault.ts` e `row-menu.ts` (tutti in `desktop/src/lib/`).
 
@@ -150,7 +183,7 @@ L’interfaccia è fatta solo di componenti di Sigrid. Qualche cosa da sapere pe
   `#search-filters-popover`.
 - **Attività**: la voce «Cronologia delle attività» in fondo alla barra laterale è `[data-activity=toggle]` e apre il
   pannello `#activity-panel`.
-- **Annulla**: l’avviso dopo un’azione sulla posta è in `region "Azioni recenti sulle email"` e resta 5 secondi.
+- **Annulla** è nella regione «Azioni recenti sulle email». Nei dati di esempio il tempo è 5 secondi. Dipende da Impostazioni → Generali → «Tempo per annullare». Un errore può rimanere visibile più a lungo.
 - **Finestre di dialogo**: le conferme di eliminazione sono `dialog` (non `alertdialog`) con il nome che comincia con la
   domanda, per esempio `/^Eliminare/`.
 - **Testi**: si cerca per nome accessibile esatto quando un testo è anche parte di un altro (`{ exact: true }`: «Accedi»
@@ -169,6 +202,7 @@ Lì dove l’anteprima si ferma, la pagina del flusso mostra ciò che si vede da
   sceglie la voce.
 - **La finestra**: cornice, comandi riduci/ingrandisci/chiudi, icona nell’area di notifica, larghezza minima (1000×640).
 - **Registrare**: microfono e audio di sistema; la registrazione di una riunione nell’anteprima è simulata.
+- **File e indice**. L’anteprima può scaricare .eml e .mbox nel browser. Il salvataggio degli allegati con `att_save` e la configurazione dell’indice con `configure_indexing` richiedono l’app. L’importazione .vcf di prova salta le schede e l’esportazione restituisce un contenuto vuoto.
 - **I comandi assenti** rispondono «This feature needs the desktop app. The browser shows sample mail only.»
 
 ## 8. Altre fonti

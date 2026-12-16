@@ -2,6 +2,11 @@
 const category = 'Posta: scrivere';
 const row = (page, subject) => page.locator('.mail-row', { hasText: subject }).locator('[data-slot=item-row-button]');
 const composer = (page) => page.locator('.composer-panel');
+const checkSubject = async (page, expected) => {
+  const field = composer(page).getByRole('textbox', { name: 'Oggetto' });
+  await field.waitFor();
+  if (await field.inputValue() !== expected) throw new Error('Unexpected draft subject');
+};
 const sources = ['desktop/src/components/Composer.tsx', 'desktop/src/components/ComposerDock.tsx', 'desktop/src/ui/DraftTabs.tsx', 'desktop/src/lib/composer.ts', 'desktop/src/App.tsx'];
 
 export default [
@@ -10,16 +15,17 @@ export default [
     title: 'Scrivere e inviare un nuovo messaggio',
     category,
     page: 'Posta',
-    summary: 'Apre il compositore, mette destinatario, oggetto e testo, invia e può ancora annullare.',
-    goal: 'Il compositore si apre in basso, sopra la pagina, da qualsiasi punto dell’app. Ogni modifica si salva da sola nelle bozze. «Invia» si accende quando c’è almeno un destinatario; dopo l’invio resta qualche secondo per annullare.',
+    summary: 'Apre il compositore, compila il messaggio e vede che cosa succede se l’invio fallisce.',
+    goal: 'Il compositore si apre in basso, sopra la pagina, da qualsiasi punto dell’app. Le modifiche si salvano automaticamente nelle bozze. Dopo «Invia» c’è tempo per annullare prima del tentativo di consegna.',
     diagram: `
 flowchart TD
   A[Qualsiasi pagina] -->|«Nuovo messaggio», o N| B[Compositore vuoto: «Salvato nelle bozze»]
   B -->|scrive destinatari, oggetto, testo| C[Bozza salvata a ogni modifica]
   C -->|«Invia»| D[Compositore chiuso, avviso con «Annulla»]
   D -->|«Annulla»| C
-  D -->|il tempo scade| E[Messaggio in Inviati]
-  D -->|l’invio fallisce| H[Avviso con l’errore e «Ignora l’azione non riuscita»]
+  D -->|scade il tempo| T[Tentativo di invio]
+  T -->|invio riuscito| E[Messaggio in Inviati]
+  T -->|l’invio fallisce| H[Avviso con l’errore e «Ignora l’azione non riuscita»]
   C -->|«Elimina bozza»| F[Bozza scartata]
   C -->|«Salva e chiudi la bozza»| G[Bozza in Bozze]`,
     steps: [
@@ -67,7 +73,7 @@ flowchart TD
       },
       {
         user: 'Lascia scadere il tempo per annullare',
-        see: 'Nell’app il messaggio parte e si ritrova in Inviati. L’anteprima non può inviare: l’avviso resta, con l’errore e «Ignora l’azione non riuscita». È lo stesso stato che l’app mostra quando un invio fallisce (rete assente, Gmail che rifiuta).',
+        see: 'L’anteprima non invia. L’avviso rosso dice «Impossibile confermare: Invio del messaggio» e spiega in inglese che serve l’app. La X ha il nome «Ignora l’azione non riuscita». La bozza resta disponibile.',
         shot: 'invio-non-riuscito',
         run: async (page) => {
           await page.clock.fastForward(15000);
@@ -81,8 +87,47 @@ flowchart TD
       '«Annulla» nell’avviso riapre il compositore con il messaggio com’era.',
       'Un invio non riuscito resta nell’avviso e in Cronologia delle attività; la bozza non va persa.',
       'Un collegamento `mailto:` (dal sistema o da «Scrivi» nella Rubrica) apre il compositore già compilato.',
-      'Chiudere la finestra con un invio in attesa chiede conferma.',
-      
+      'La X normalmente nasconde la finestra. «Esci» interrompe il conto alla rovescia e prova subito a inviare. Se non resta nulla in sospeso, Qamille esce senza chiedere conferma. Per fermare il messaggio premi [Annulla](scrivere-annullare-invio.md) prima di uscire.',
+    ],
+    sources: [...sources, 'desktop/src/lib/window-close.ts', 'desktop/src/lib/undo-close.ts', 'desktop/src/lib/preview.ts'],
+  },
+  {
+    id: 'scrivere-annullare-invio',
+    title: 'Annullare un invio prima della consegna',
+    category,
+    page: 'Posta',
+    summary: 'Ferma un invio in attesa e ritrova il testo nella bozza.',
+    goal: 'Usa «Annulla» mentre il conto alla rovescia è ancora visibile. Nell’anteprima dura cinque secondi.',
+    diagram: `flowchart TD
+  A[Bozza] -->|«Invia»| B[Invio in attesa]
+  B -->|«Annulla»| A
+  B -->|tempo scaduto| C[Tentativo di invio]`,
+    steps: [
+      {
+        user: 'Scrive un messaggio di prova',
+        see: 'La bozza ha un destinatario, un oggetto e il testo da recuperare.',
+        shot: 'bozza', recapture: true,
+        run: async (page) => {
+          await page.getByRole('button', { name: 'Nuovo messaggio' }).click();
+          const to = composer(page).getByRole('combobox', { name: 'A', exact: true });
+          await to.fill('prova@example.test');
+          await to.press('Enter');
+          await composer(page).getByRole('textbox', { name: 'Oggetto' }).fill('Prova annullamento');
+          await composer(page).getByRole('textbox', { name: 'Corpo del messaggio' }).click();
+          await page.keyboard.type('Testo da recuperare');
+          await composer(page).getByText('Salvato nelle bozze').waitFor();
+        },
+      },
+      {
+        user: 'Preme «Invia» e subito «Annulla» nell’avviso con lo stesso oggetto',
+        see: 'Il compositore si riapre e contiene ancora «Testo da recuperare».',
+        shot: 'ripresa', recapture: true,
+        run: async (page) => {
+          await composer(page).getByRole('button', { name: 'Invia', exact: true }).click();
+          await page.getByRole('button', { name: /^Annulla: .*Prova annullamento/ }).click({ timeout: 4000 });
+          await composer(page).getByText('Testo da recuperare').waitFor();
+        },
+      },
     ],
     sources,
   },
@@ -92,16 +137,16 @@ flowchart TD
     category,
     page: 'Posta in arrivo',
     summary: 'Risponde al mittente, a tutti, oppure inoltra il messaggio aperto.',
-    goal: 'Le tre risposte stanno in testa al pannello di lettura. Aprono il compositore con destinatari, oggetto («Re:», «Fwd:») e messaggio citato già pronti; la firma sta sopra o sotto la citazione secondo le impostazioni.',
+    goal: 'Le tre risposte stanno in testa al pannello di lettura. Aprono il compositore con destinatari, oggetto e messaggio citato già pronti; la firma sta sopra o sotto la citazione secondo le impostazioni.',
     diagram: `
 flowchart TD
-  A[Messaggio aperto] -->|«Rispondi», o R| B[Compositore: A = mittente, oggetto «Re:»]
-  A -->|«Rispondi a tutti»| C[Compositore: A = mittente e destinatari, Cc = chi era in copia]
+  A[Messaggio aperto] -->|«Rispondi», o R| B[Compositore: A = Reply-To o mittente, oggetto «Re:»]
+  A -->|«Rispondi a tutti»| C[Compositore: A = indirizzi di risposta e destinatari, Cc = copie]
   A -->|«Inoltra»| D[Compositore: A vuoto, oggetto «Fwd:», messaggio citato senza allegati]
   B --> E[Testo sopra il messaggio citato]
   C --> E
   D --> E
-  E -->|«Invia»| F[Avviso con «Annulla»; il messaggio risulta risposto]`,
+  E -->|«Invia»| F[Avviso con «Annulla», prima dell’invio]`,
     steps: [
       {
         user: 'Apre «Q4 proposal» e preme «Rispondi»',
@@ -139,11 +184,11 @@ flowchart TD
     ],
     variants: [
       'Tastiera, con «Scorciatoie a un tasto» attive: `R` risponde al messaggio aperto.',
-      '«Rispondi a tutti» mette in «A» il mittente e gli altri destinatari del messaggio, e in «Cc» chi era in copia, senza i propri indirizzi.',
+      '«Rispondi» usa gli indirizzi Reply-To, se presenti, altrimenti il mittente. «Rispondi a tutti» aggiunge i destinatari e le copie eliminando doppioni e indirizzi propri. Se «A» resterebbe vuoto, ripristina gli indirizzi di risposta.',
       'Le stesse tre voci sono nel menu del tasto destro della riga.',
       'In una conversazione ogni risposta ha i suoi pulsanti: si risponde a quel messaggio, non all’ultimo.',
     ],
-    sources: [...sources, 'desktop/src/lib/reply-all.ts', 'desktop/src/components/Reader.tsx'],
+    sources: [...sources, 'desktop/src/lib/reply-all.ts', 'app/src/domain/model.rs', 'desktop/src/components/Reader.tsx'],
   },
   {
     id: 'scrivere-bozze',
@@ -183,60 +228,66 @@ flowchart TD
         },
       },
       {
-        user: 'Apre un secondo «Nuovo messaggio»',
+        user: 'Apre un secondo «Nuovo messaggio» e scrive «Preventivo» come oggetto',
         see: 'Le schede sono due; quella attiva è il messaggio aperto.',
         shot: 'due-schede',
         settle: 900,
         run: async (page) => {
           await page.getByRole('button', { name: 'Nuovo messaggio', exact: true }).click();
           await composer(page).getByRole('textbox', { name: 'Oggetto' }).fill('Preventivo');
-          await page.getByRole('tablist', { name: 'Schede delle bozze' }).getByRole('tab').nth(1).waitFor();
+          await page.getByRole('tablist', { name: 'Schede delle bozze' }).getByRole('tab', { name: /Preventivo/ }).waitFor();
         },
       },
       {
-        user: 'Fa clic sulla prima scheda',
+        user: 'Fa clic sulla scheda «Ordine del giorno di lunedì»',
         see: 'Il compositore passa all’altra bozza, com’era stata lasciata.',
         shot: 'cambio-scheda',
         settle: 700,
         run: async (page) => {
           await page.getByRole('tablist', { name: 'Schede delle bozze' }).getByRole('tab', { name: /Ordine del giorno/ }).click();
-          await composer(page).getByRole('textbox', { name: 'Oggetto' }).waitFor();
+          await checkSubject(page, 'Ordine del giorno di lunedì');
         },
       },
       {
         user: 'Preme «Salva e chiudi la bozza» e apre «Bozze» nella barra laterale',
-        see: 'La pagina Bozze elenca tutte le bozze salvate, con destinatari, oggetto e data; le programmate hanno l’etichetta «Programmata».',
+        see: 'La pagina Bozze elenca anche «Ordine del giorno di lunedì» e «Preventivo». In fondo resta la scheda «Preventivo».',
         shot: 'pagina-bozze',
         settle: 700,
         run: async (page) => {
           await composer(page).getByRole('button', { name: 'Salva e chiudi la bozza' }).click();
           await page.getByRole('navigation', { name: 'Barra laterale' }).getByRole('button', { name: /^Bozze/ }).click();
           await page.getByRole('heading', { name: 'Bozze', level: 1 }).waitFor();
+          const list = page.getByRole('list', { name: 'Bozze' });
+          await list.getByRole('button', { name: /Ordine del giorno/ }).waitFor();
+          await list.getByRole('button', { name: /Preventivo/ }).waitFor();
         },
       },
       {
-        user: 'Fa clic su una bozza dell’elenco',
+        user: 'Fa clic su «Ordine del giorno di lunedì» nell’elenco',
         see: 'La bozza si riapre nel compositore, in una scheda.',
         shot: 'bozza-ripresa',
         settle: 900,
         run: async (page) => {
           await page.getByRole('list', { name: 'Bozze' }).getByRole('button', { name: /Ordine del giorno/ }).click();
-          await composer(page).getByRole('textbox', { name: 'Oggetto' }).waitFor();
+          await checkSubject(page, 'Ordine del giorno di lunedì');
         },
       },
       {
         user: 'Preme «Elimina bozza»',
-        see: 'La bozza sparisce dalle schede e dall’elenco; un avviso permette di annullare.',
+        see: '«Ordine del giorno di lunedì» sparisce dall’elenco e dalle schede. Restano due bozze e la scheda «Preventivo». L’avviso «Bozza eliminata» offre «Annulla».',
         shot: 'bozza-eliminata',
         run: async (page) => {
           await composer(page).getByRole('button', { name: 'Elimina bozza' }).click();
-          await composer(page).getByRole('textbox', { name: 'Oggetto', exact: true }).filter({ hasText: 'Ordine' }).waitFor({ state: 'hidden' });
+          await page.getByRole('button', { name: /^Annulla: .*Ordine del giorno/ }).waitFor();
+          await page.getByRole('list', { name: 'Bozze' }).getByRole('button', { name: /Ordine del giorno/ }).waitFor({ state: 'hidden' });
+          await page.getByRole('tab', { name: /Ordine del giorno/ }).waitFor({ state: 'hidden' });
+          await page.getByRole('tab', { name: /Preventivo/ }).waitFor();
         },
       },
     ],
     variants: [
-      'Con molte schede la striscia scorre: «Scorri le schede indietro» e «in avanti».',
-      'Ogni scheda ha la sua X: «Salva e chiudi <oggetto>».',
+      'Con molte schede la striscia scorre: «Scorri le schede indietro» e «Scorri le schede in avanti».',
+      'Ogni scheda ha la sua X: «Salva e chiudi» seguito dall’oggetto.',
       'Se la stessa bozza è stata cambiata altrove (un altro computer), il compositore offre «Salva modifiche come nuova bozza» o «Scarta solo le modifiche locali e chiudi».',
       'Anche una bozza lasciata vuota resta in elenco dopo la chiusura: si toglie con «Elimina bozza».',
       'Senza bozze la pagina mostra «Ancora nessuna bozza» con «Nuovo messaggio».',
@@ -248,7 +299,7 @@ flowchart TD
     title: 'Formattare, allegare e scegliere la firma',
     category,
     page: 'Posta',
-    summary: 'Usa la barra di formattazione, aggiunge Cc e Ccn, allega un file e cambia la firma.',
+    summary: 'Usa la barra di formattazione, aggiunge Cc e Ccn, allega un’email e apre l’elenco delle firme.',
     goal: 'Il corpo del messaggio è un editor con grassetto, corsivo, elenchi, titoli e collegamenti. In fondo al compositore si allegano file e si sceglie quale firma mettere.',
     diagram: `
 flowchart TD
@@ -314,4 +365,4 @@ flowchart TD
 ];
 
 // What the steps call: the flow's page prints the ones it uses before its steps.
-export const helpers = { row, composer };
+export const helpers = { row, composer, checkSubject };

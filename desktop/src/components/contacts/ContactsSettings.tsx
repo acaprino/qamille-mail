@@ -5,6 +5,7 @@ import Field from '../../ui/Field';
 import Icon from '../../ui/Icon';
 import { call, errorText } from '../../lib/api';
 import { bookLabel, tr } from '../../lib/i18n';
+import { contactSyncNotice } from '../../lib/contact-sync-notice';
 import { formatDateTime } from '../../lib/regional';
 import { useReactive } from '../../lib/store';
 import type { BookView, ContactSettings, ContactSyncReport } from '../../lib/types';
@@ -71,10 +72,8 @@ export default function ContactsSettings({ notify }: ContactsSettingsProps) {
     guard(async () => {
       const report = await call<ContactSyncReport>('contacts_sync');
       await load();
-      const failed = report.books.filter((b) => b.error);
-      if (failed.length)
-        notify(failed.map((b) => `${labelOf(b.book)}: ${b.error}`).join('; '), true);
-      else notify(tr('Rubriche aggiornate', 'Address books updated'));
+      const notice = contactSyncNotice(report, labelOf);
+      notify(notice.text, notice.error);
     });
   function move(index: number, delta: number) {
     const target = index + delta;

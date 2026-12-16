@@ -7,7 +7,7 @@
 | Categoria | Avvio e accesso |
 | Pagina | Accesso |
 | Id | `avvio-accedere` |
-| Riproduzione | `node docs/ux-flows/agente/run.mjs avvio-accedere` |
+| Riproduzione su una macchina autorizzata | `node docs/ux-flows/agente/run.mjs avvio-accedere` |
 
 L’edizione Professional chiede un account a ogni avvio senza sessione e dopo l’uscita: senza accedere non si entra nella posta. L’edizione da ospitare in proprio non ha questa schermata.
 
@@ -15,15 +15,44 @@ L’edizione Professional chiede un account a ogni avvio senza sessione e dopo l
 
 L’anteprima aperta come edizione Professional senza una sessione: la schermata «Accedi a Qamille» al posto della posta.
 
-Prima che l’app parta, l’agente prepara l’anteprima (`page.addInitScript`):
+Con Chromium già aperto come `browser` ([guida](../riprodurre.md)), esegui questi blocchi in ordine nello stesso modulo. Ogni passo usa lo stato lasciato dal precedente.
 
 ```js
-(server) => {
+const context = await browser.newContext({
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "deviceScaleFactor": 1,
+  "locale": "it-IT",
+  "timezoneId": "Europe/Rome",
+  "colorScheme": "light",
+  "reducedMotion": "reduce"
+});
+const page = await context.newPage();
+const prepare = async function prepare(page, url, start, init, initArg, ready) {
+  page.setDefaultTimeout(8000);
+  await page.clock.install({ time: new Date(start) });
+  if (init) await page.addInitScript(init, initArg);
+  const response = await page.goto(url);
+  if (!response?.ok()) throw new Error('Preview HTTP ' + response?.status());
+  if (ready) {
+    await page.locator('.app-shell').waitFor({ timeout: 20000 });
+    await page.locator('.message-title').filter({ hasText: 'Q4 proposal' }).waitFor({ timeout: 20000 });
+  }
+  await page.waitForFunction(() => Array.isArray(window.__previewCalls));
+};
+const finish = async function finish(page, keepPointer, settle) {
+  if (!keepPointer) await page.mouse.move(0, 0);
+  if (settle) await page.waitForTimeout(settle);
+};
+const init = (server) => {
   window.__previewServer = server;
-}
+};
+const initArg = {"edition":"professional","signup":true,"password_reset":true,"google":true};
+await prepare(page, process.env.QAMILLE_PREVIEW_URL || 'http://127.0.0.1:1420', '2026-11-03T09:30:00+01:00', init, initArg, false);
+const connection = (page) => page.getByRole('region', { name: 'Collegamento al server' });
 ```
-
-con argomento `{"edition":"professional","signup":true,"password_reset":true,"google":true}`.
 
 ## Mappa del flusso
 
@@ -44,26 +73,21 @@ flowchart TD
 
 ## Passi
 
-I passi usano questi aiuti, da definire una volta:
-
-```js
-const connection = (page) => page.getByRole('region', { name: 'Collegamento al server' });
-```
-
 ### 1. Apre Qamille Professional
 
 La finestra mostra solo «Accedi a Qamille». Qamille prova il server da sé: «Il server è pronto.», con «Accedi» e «Crea account».
 
 ![Apre Qamille Professional](../screenshot/avvio-accedere/01-schermata.png)
 
-Per un agente:
+Per un agente
 
 ```js
-await page.getByRole('heading', { name: 'Accedi a Qamille', level: 1 }).waitFor();
-await page.getByText('Il server è pronto.').waitFor();
+await (async (page) => {
+          await page.getByRole('heading', { name: 'Accedi a Qamille', level: 1 }).waitFor();
+          await page.getByText('Il server è pronto.').waitFor();
+        })(page);
+await finish(page, false, 300);
 ```
-
-Comandi al backend: `vault_status`, `app_edition`, `server_startup_check`, `server_status`, `workspace_snapshot`, `server_probe`.
 
 ### 2. Preme «Accedi»
 
@@ -71,14 +95,15 @@ Comandi al backend: `vault_status`, `app_edition`, `server_startup_check`, `serv
 
 ![Preme «Accedi»](../screenshot/avvio-accedere/02-consenso.png)
 
-Per un agente:
+Per un agente
 
 ```js
-await page.getByRole('button', { name: 'Accedi', exact: true }).click();
-await connection(page).getByRole('heading', { name: 'Prima di collegarti' }).waitFor();
+await (async (page) => {
+          await page.getByRole('button', { name: 'Accedi', exact: true }).click();
+          await connection(page).getByRole('heading', { name: 'Prima di collegarti' }).waitFor();
+        })(page);
+await finish(page, false, 300);
 ```
-
-Comandi al backend: `server_probe`.
 
 ### 3. Preme «Acconsento, continua»
 
@@ -86,14 +111,16 @@ Il modulo: «Continua con Google» se il server lo offre, username o email, pass
 
 ![Preme «Acconsento, continua»](../screenshot/avvio-accedere/03-modulo.png)
 
-Per un agente:
+Per un agente
 
 ```js
-await connection(page).getByRole('button', { name: 'Acconsento, continua', exact: true }).click();
-await connection(page).getByLabel('Username o email').waitFor();
+await (async (page) => {
+          await connection(page).getByRole('button', { name: 'Acconsento, continua', exact: true }).click();
+          await connection(page).getByLabel('Username o email').waitFor();
+          await connection(page).getByRole('button', { name: 'Accedi', exact: true, disabled: true }).waitFor();
+        })(page);
+await finish(page, false, 300);
 ```
-
-Comandi al backend: `server_record_consent`.
 
 ### 4. Scrive username e password
 
@@ -101,34 +128,42 @@ Comandi al backend: `server_record_consent`.
 
 ![Scrive username e password](../screenshot/avvio-accedere/04-modulo-compilato.png)
 
-Per un agente:
+Per un agente
 
 ```js
-await connection(page).getByLabel('Username o email').fill('mario');
-await connection(page).getByLabel('Password', { exact: true }).fill('una password lunga');
+await (async (page) => {
+          await connection(page).getByLabel('Username o email').fill('mario');
+          await connection(page).getByLabel('Password', { exact: true }).fill('una password lunga');
+          await connection(page).getByRole('button', { name: 'Accedi', exact: true, disabled: false }).waitFor();
+        })(page);
+await finish(page, false, 300);
 ```
 
 ### 5. Preme «Accedi»
 
-La schermata lascia il posto alla posta: La schermata lascia il posto alla posta: Posta in arrivo, con le cartelle e aperto il primo messaggio da leggere.
+Si apre Posta in arrivo. A sinistra ci sono le cartelle, a destra il messaggio «Q4 proposal: can you review by Thursday?».
 
 ![Preme «Accedi»](../screenshot/avvio-accedere/05-posta.png)
 
-Per un agente:
+Per un agente
 
 ```js
-await connection(page).getByRole('button', { name: 'Accedi', exact: true }).click();
-await page.getByRole('heading', { name: 'Posta in arrivo', level: 1 }).waitFor();
+await (async (page) => {
+          await connection(page).getByRole('button', { name: 'Accedi', exact: true }).click();
+          await page.getByRole('heading', { name: 'Posta in arrivo', level: 1 }).waitFor();
+          await page.getByRole('heading', { name: /^Q4 proposal:/, level: 2 }).waitFor();
+        })(page);
+await finish(page, false, 800);
 ```
 
-Comandi al backend: `server_connect`, `server_finish_onboarding`, `app_edition`, `compute_forget_pending_ca`, `server_cancel_browser_sign_in`, `server_startup_check`, `server_status`, `workspace_snapshot`, `list_mail`, `legacy_local_status`, `activity_available`, `activity_recent`, `activity_unseen_errors`, `search_suggestions`, `read_mail`, `mail_action`, `contacts_list`, `prefetch_mail`.
+Alla fine del flusso chiudi il contesto con `await context.close()`.
 
 ## Varianti e casi limite
 
-- Credenziali sbagliate (`login: 'wrong'` nel gancio): sotto il modulo «Errore: Username, email o password non corretti.», i campi restano compilati.
+- Con credenziali sbagliate il modulo resta aperto. Vedi [Errore di accesso e password provvisoria](avvio-password-provvisoria.md).
 - Con una sessione già salvata (`connected: true`) l’avvio va dritto alla posta.
 - «Cambia» accanto a «Questo computer» rinomina il dispositivo che il server vedrà.
-- Il pulsante di Google c’è solo se il server lo offre (`google: true`): si chiama «Continua con Google» se il server accetta anche registrazioni con Google (nel gancio `google` e `signup` insieme), altrimenti «Accedi con Google»; apre l’accesso nel browser del sistema.
+- Il pulsante di Google c’è solo se il server lo offre (`google: true`): si chiama «Continua con Google» se il server accetta anche registrazioni con Google (nel gancio `google` e `signup` insieme), altrimenti «Accedi con Google». Nell’app installata apre il browser del sistema.
 - Per uscire: Impostazioni → Calcolo → «Esci da questo dispositivo»; l’app torna a questa schermata ([Impostazioni: calcolo](impostazioni-calcolo.md)).
 - Il server non risponde: vedi [Il server non risponde](avvio-server-non-risponde.md).
 

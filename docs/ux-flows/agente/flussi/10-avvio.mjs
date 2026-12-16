@@ -65,6 +65,7 @@ flowchart TD
         run: async (page) => {
           await connection(page).getByRole('button', { name: 'Acconsento, continua', exact: true }).click();
           await connection(page).getByLabel('Username o email').waitFor();
+          await connection(page).getByRole('button', { name: 'Accedi', exact: true, disabled: true }).waitFor();
         },
       },
       {
@@ -74,24 +75,26 @@ flowchart TD
         run: async (page) => {
           await connection(page).getByLabel('Username o email').fill('mario');
           await connection(page).getByLabel('Password', { exact: true }).fill('una password lunga');
+          await connection(page).getByRole('button', { name: 'Accedi', exact: true, disabled: false }).waitFor();
         },
       },
       {
         user: 'Preme «Accedi»',
-        see: 'La schermata lascia il posto alla posta: La schermata lascia il posto alla posta: Posta in arrivo, con le cartelle e aperto il primo messaggio da leggere.',
+        see: 'Si apre Posta in arrivo. A sinistra ci sono le cartelle, a destra il messaggio «Q4 proposal: can you review by Thursday?».',
         shot: 'posta',
         settle: 800,
         run: async (page) => {
           await connection(page).getByRole('button', { name: 'Accedi', exact: true }).click();
           await page.getByRole('heading', { name: 'Posta in arrivo', level: 1 }).waitFor();
+          await page.getByRole('heading', { name: /^Q4 proposal:/, level: 2 }).waitFor();
         },
       },
     ],
     variants: [
-      'Credenziali sbagliate (`login: \'wrong\'` nel gancio): sotto il modulo «Errore: Username, email o password non corretti.», i campi restano compilati.',
+      'Con credenziali sbagliate il modulo resta aperto. Vedi [Errore di accesso e password provvisoria](avvio-password-provvisoria.md).',
       'Con una sessione già salvata (`connected: true`) l’avvio va dritto alla posta.',
       '«Cambia» accanto a «Questo computer» rinomina il dispositivo che il server vedrà.',
-      'Il pulsante di Google c’è solo se il server lo offre (`google: true`): si chiama «Continua con Google» se il server accetta anche registrazioni con Google (nel gancio `google` e `signup` insieme), altrimenti «Accedi con Google»; apre l’accesso nel browser del sistema.',
+      'Il pulsante di Google c’è solo se il server lo offre (`google: true`): si chiama «Continua con Google» se il server accetta anche registrazioni con Google (nel gancio `google` e `signup` insieme), altrimenti «Accedi con Google». Nell’app installata apre il browser del sistema.',
       'Per uscire: Impostazioni → Calcolo → «Esci da questo dispositivo»; l’app torna a questa schermata ([Impostazioni: calcolo](impostazioni-calcolo.md)).',
       'Il server non risponde: vedi [Il server non risponde](avvio-server-non-risponde.md).',
     ],
@@ -104,7 +107,7 @@ flowchart TD
     category,
     page: 'Accesso',
     summary: 'Vede che il server non risponde, aspetta e preme «Riprova».',
-    goal: 'Senza il server l’edizione Professional non lascia entrare: la schermata resta, «Accedi» è spento e l’unica azione è «Riprova».',
+    goal: 'Senza una sessione salvata bisogna aspettare che il server risponda per accedere. Finché non risponde, «Accedi» è spento.',
     before: 'L’anteprima aperta come edizione Professional, con un server che non risponde.',
     init: server,
     initArg: { edition: 'professional', probe: 'unreachable' },
@@ -112,7 +115,7 @@ flowchart TD
     diagram: `
 flowchart TD
   A[Avvio senza sessione] --> B{Qamille prova il server}
-  B -->|risponde| C[«Il server è pronto.»: «Accedi», «Crea account»]
+  B -->|risponde| C[«Il server è pronto.» e «Accedi». «Crea account» se consentito]
   B -->|non risponde| D[«Il server non risponde.»: «Accedi» spento, «Riprova»]
   D -->|«Riprova»| B`,
     steps: [
@@ -122,6 +125,7 @@ flowchart TD
         shot: 'non-risponde',
         run: async (page) => {
           await page.getByText('Il server non risponde.').waitFor();
+          await page.getByRole('button', { name: 'Accedi', exact: true, disabled: true }).waitFor();
           await page.getByRole('button', { name: 'Riprova', exact: true }).waitFor();
         },
       },
@@ -134,6 +138,8 @@ flowchart TD
           await page.evaluate(() => { window.__previewServer.probe = 'found'; });
           await page.getByRole('button', { name: 'Riprova', exact: true }).click();
           await page.getByText('Il server è pronto.').waitFor();
+          await page.getByRole('button', { name: 'Accedi', exact: true, disabled: false }).waitFor();
+          await page.getByRole('button', { name: 'Riprova', exact: true }).waitFor({ state: 'hidden' });
         },
       },
     ],
@@ -148,7 +154,7 @@ flowchart TD
     title: 'Creare un account',
     category,
     page: 'Accesso',
-    summary: 'Sceglie «Crea account», riceve un codice per email, sceglie la password ed entra.',
+    summary: 'Sceglie «Crea account», inserisce il codice e la password ed entra.',
     goal: 'Dove il server accetta registrazioni, l’account si crea dalla stessa schermata: l’email si conferma con un codice, poi l’app entra da sola.',
     before: professional,
     init: server,
@@ -187,13 +193,14 @@ flowchart TD
       },
       {
         user: 'Scrive il codice e la password due volte',
-        see: '«Crea account ed entra» si accende.',
+        see: '«Crea account ed entra» si accende con un codice e una password di almeno 10 caratteri. Il modulo confronta le due password quando si preme il pulsante.',
         shot: 'compilato',
         run: async (page) => {
           // The preview's code is always 12345678.
           await connection(page).getByLabel('Codice').fill('12345678');
           await connection(page).getByLabel('Password', { exact: true }).fill('una password lunga');
           await connection(page).getByLabel('Ripeti la password').fill('una password lunga');
+          await connection(page).getByRole('button', { name: 'Crea account ed entra', disabled: false }).waitFor();
         },
       },
       {
@@ -209,9 +216,9 @@ flowchart TD
     ],
     variants: [
       '«Crea account» c’è solo se il server accetta registrazioni (`signup: true` nel gancio).',
-      'Un codice sbagliato o scaduto lascia il modulo com’è, con l’errore sotto.',
+      'Nell’anteprima non parte nessuna email. Il codice di prova è `12345678`. Se è sbagliato, il modulo resta aperto con l’errore.',
       'Se il server dichiara i suoi Termini (`legal`), prima di creare l’account vanno accettati.',
-      'Dal modulo di accesso, «Non hai un account? Crea account» porta allo stesso punto.',
+      'Nel modulo di accesso, accanto a «Non hai un account?», premi «Crea account».',
     ],
     sources: [...sources, 'desktop/src/components/server-connect/SignUpStep.tsx', 'desktop/src/components/server-connect/TermsBox.tsx'],
   },
@@ -220,8 +227,8 @@ flowchart TD
     title: 'Reimpostare la password',
     category,
     page: 'Accesso',
-    summary: 'Da «Password dimenticata?» riceve un codice per email, sceglie una password nuova e torna al modulo di accesso.',
-    goal: 'La password si reimposta senza uscire dall’app, con un codice mandato all’email dell’account. Tutti i dispositivi dell’account vengono scollegati.',
+    summary: 'Chiede un codice con «Password dimenticata?», sceglie la nuova password e torna al modulo di accesso.',
+    goal: 'La password si reimposta senza uscire dall’app, con un codice mandato all’email dell’account. Il modulo avverte che verranno scollegati tutti i dispositivi. L’anteprima simula la conferma, senza scollegare dispositivi.',
     before: professional,
     init: server,
     initArg: { edition: 'professional', signup: true, password_reset: true },
@@ -235,7 +242,7 @@ flowchart TD
   C -->|«Indietro»| A`,
     steps: [
       {
-        user: 'Dal modulo di accesso preme «Password dimenticata?»',
+        user: 'Preme «Accedi», «Acconsento, continua» e poi «Password dimenticata?»',
         see: '«Password dimenticata»: un campo per l’email dell’account.',
         shot: 'email',
         run: async (page) => {
@@ -256,14 +263,16 @@ flowchart TD
         },
       },
       {
-        user: 'Scrive il codice e la nuova password, poi «Imposta la nuova password»',
+        user: 'Scrive il codice (nell’anteprima 12345678) e la nuova password di almeno 10 caratteri, poi preme «Imposta la nuova password»',
         see: 'Torna il modulo di accesso con l’email già scritta: manca solo la password nuova.',
         shot: 'modulo-di-accesso',
         run: async (page) => {
           await connection(page).getByLabel('Codice').fill('12345678');
           await connection(page).getByLabel('Nuova password').fill('una password nuova');
           await connection(page).getByRole('button', { name: 'Imposta la nuova password' }).click();
-          await connection(page).getByLabel('Username o email').waitFor();
+          const login = connection(page).getByLabel('Username o email');
+          await login.waitFor();
+          if (await login.inputValue() !== 'anna@example.com') throw new Error('Missing reset email');
         },
       },
     ],
@@ -280,7 +289,7 @@ flowchart TD
     page: 'Avvio',
     summary: 'Legge perché Qamille non ha aperto lo spazio di lavoro e preme «Riprova».',
     goal: 'Se all’avvio un comando al backend fallisce, Qamille non mostra una posta a metà: una schermata dice che cosa è andato storto e offre «Riprova».',
-    before: 'L’anteprima con il primo comando dell’avvio che fallisce.',
+    before: 'L’anteprima simula un errore di `workspace_snapshot`. Prima di riprovare, il passo 2 toglie l’errore.',
     init: () => {
       window.__previewCommandFail = { workspace_snapshot: 'Il database della posta è occupato' };
     },
@@ -314,7 +323,7 @@ flowchart TD
       },
     ],
     variants: [
-      'Vale per ogni comando dell’avvio (`app_edition`, `server_startup_check`, `server_status`, `workspace_snapshot`): nell’edizione Professional senza una sessione «Riprova» porta alla schermata di accesso; con una sessione apre la posta.',
+      'Se il nuovo tentativo riesce, l’edizione Professional senza sessione mostra la schermata di accesso. Con una sessione apre la posta.',
       'Mentre l’avvio è in corso la finestra mostra «Apertura del tuo spazio di lavoro» e nessun tasto raggiunge la posta.',
     ],
     sources: ['desktop/src/App.tsx', 'desktop/tests/onboarding-professional.mjs'],
@@ -344,6 +353,7 @@ flowchart TD
         shot: 'finestra',
         run: async (page) => {
           await page.getByRole('dialog', { name: 'Credenziali di un altro computer' }).waitFor();
+          await page.getByRole('button', { name: 'Apri le credenziali', disabled: true }).waitFor();
         },
       },
       {
@@ -352,6 +362,7 @@ flowchart TD
         shot: 'frase',
         run: async (page) => {
           await page.getByRole('dialog', { name: 'Credenziali di un altro computer' }).getByLabel('Frase di trasferimento').fill('frase di prova lunga');
+          await page.getByRole('button', { name: 'Apri le credenziali', disabled: false }).waitFor();
         },
       },
       {
@@ -360,17 +371,96 @@ flowchart TD
         shot: 'aperte',
         run: async (page) => {
           await page.getByRole('dialog', { name: 'Credenziali di un altro computer' }).getByRole('button', { name: 'Apri le credenziali' }).click();
-          await page.getByText('Credenziali aperte').first().waitFor();
+          await page.getByText('Credenziali aperte: ora le protegge Windows per questo utente.', { exact: true }).waitFor();
         },
       },
     ],
     variants: [
-      'Senza frase di trasferimento (`transfer: false`) la finestra si chiama «Le credenziali non si aprono» e offre solo «Accedi di nuovo agli account».',
+      'Con le credenziali di un altro computer e `transfer: false` il titolo resta «Credenziali di un altro computer». Al posto della frase c’è «Accedi di nuovo agli account». Si può anche scegliere «Più tardi».',
       'Chiave danneggiata (`state: \'damaged\'`): la finestra «Le credenziali non si aprono» lo dice e offre «Accedi di nuovo agli account». Windows che non riesce ad aprirla o file che ora non si leggono (`\'unavailable\'`, `\'storage\'`): la finestra dice quale caso è e offre «Riprova»; con `\'unavailable\'`, se riprovare non basta, compare anche «Accedi di nuovo agli account».',
       '«Più tardi» chiude la finestra: le credenziali si aprono poi da Impostazioni → Account.',
       'La frase di trasferimento si sceglie in Impostazioni → Account, sul computer di partenza ([Account di posta](impostazioni-account.md)).',
     ],
     sources: ['desktop/src/components/VaultNotice.tsx', 'desktop/src/components/VaultUnlock.tsx', 'desktop/src/components/VaultSettings.tsx', 'desktop/src/lib/vault.ts', 'desktop/src/lib/preview-vault.ts'],
+  },
+  {
+    id: 'avvio-password-provvisoria',
+    title: 'Superare un errore di accesso e cambiare la password provvisoria',
+    category,
+    page: 'Accesso',
+    summary: 'Aspetta il controllo iniziale, corregge una password rifiutata e ne sceglie una personale.',
+    goal: 'Quando il server riconosce una password provvisoria, bisogna sceglierne una nuova prima di entrare.',
+    before: 'Edizione Professional senza sessione. L’anteprima trattiene la risposta iniziale, rifiuta il primo accesso e al secondo simula una password provvisoria. Le password di prova non appartengono ad alcun account.',
+    ready: false,
+    init: (server) => {
+      window.__previewServer = server;
+      window.__previewCommandBarrier = {
+        server_status: new Promise((resolve) => { window.releaseStartup = resolve; }),
+      };
+    },
+    initArg: { edition: 'professional', login: 'wrong' },
+    diagram: `flowchart TD
+  A[Apertura] -->|senza sessione| B[Accesso e consenso]
+  B --> C[Modulo di accesso]
+  C -->|password errata| C
+  C -->|password provvisoria| D[Nuova password]
+  D -->|le password non coincidono| D
+  D -->|«Cambia ed entra»| E[Posta in arrivo]`,
+    steps: [
+      {
+        user: 'Aspetta che Qamille controlli la sessione',
+        see: 'Compare «Apertura del tuo spazio di lavoro». Non si può ancora scrivere un messaggio.',
+        shot: 'attesa', recapture: true,
+        run: async (page) => {
+          await page.waitForFunction(() => window.__previewCalls.includes('server_status'));
+          await page.getByRole('heading', { name: 'Apertura del tuo spazio di lavoro' }).waitFor();
+          await page.getByRole('button', { name: /^Nuovo messaggio/ }).waitFor({ state: 'hidden' });
+        },
+      },
+      {
+        user: 'Preme «Accedi», dà il consenso e prova una password errata',
+        see: 'Il modulo resta aperto con «Username, email o password non corretti.»',
+        shot: 'rifiutata', recapture: true,
+        run: async (page) => {
+          await page.evaluate(() => window.releaseStartup());
+          await page.getByRole('button', { name: 'Accedi', exact: true }).click();
+          const form = connection(page);
+          await form.getByRole('button', { name: 'Acconsento, continua' }).click();
+          await form.getByLabel('Username o email').fill('mario');
+          await form.getByLabel('Password', { exact: true }).fill('errata');
+          await form.getByRole('button', { name: 'Accedi', exact: true }).click();
+          await form.getByText('Username, email o password non corretti.').waitFor();
+        },
+      },
+      {
+        user: 'Riprova con la password provvisoria',
+        see: '«Nuova password» chiede una password personale di almeno 10 caratteri, da scrivere due volte.',
+        shot: 'provvisoria', recapture: true,
+        run: async (page) => {
+          await page.evaluate(() => { window.__previewServer.login = 'temporary'; });
+          await connection(page).getByLabel('Password', { exact: true }).fill('provvisoria di esempio');
+          await connection(page).getByRole('button', { name: 'Accedi', exact: true }).click();
+          await connection(page).getByLabel('Ripeti la nuova password').waitFor();
+        },
+      },
+      {
+        user: 'Scrive due volte la nuova password e preme «Cambia ed entra»',
+        see: 'Si apre Posta in arrivo.',
+        shot: 'posta', recapture: true,
+        run: async (page) => {
+          const form = connection(page);
+          await form.getByLabel('Nuova password', { exact: true }).fill('solo una prova');
+          await form.getByLabel('Ripeti la nuova password').fill('solo una prova');
+          await form.getByRole('button', { name: 'Cambia ed entra' }).click();
+          await page.getByRole('heading', { name: 'Posta in arrivo', level: 1 }).waitFor();
+        },
+      },
+    ],
+    variants: [
+      'Se la conferma è diversa, «Le due password non coincidono.» lascia aperto il modulo.',
+      'Con il valore `limit` al posto di `temporary` compare «Troppi dispositivi». «Annulla» evita di disattivare un altro dispositivo.',
+    ],
+    sources: [...sources, 'desktop/src/App.tsx'],
   },
 ];
 

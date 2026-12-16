@@ -14,6 +14,7 @@ import Modal, { ModalFooter } from '../ui/Modal';
 import Note from '../ui/Note';
 import Select from '../ui/Select';
 import { call, CommandError, errorText } from '../lib/api';
+import { saveBeforeReload } from '../lib/window-close';
 import { backendText, tr } from '../lib/i18n';
 import type { AccountInfo, DeviceInfo } from '../lib/server-connect';
 import { revokeChoice, type MailboxRevoke, type SyncStatus } from '../lib/mailbox-sync';
@@ -67,7 +68,7 @@ function modelState(model: ServerModel): string {
   }
 }
 
-export default function ComputeSettings() {
+export default function ComputeSettings({ sessionChanged }: { sessionChanged: () => void }) {
   const [edition, setEdition] = useState<AppEdition | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
   const [connecting, setConnecting] = useState<'connect' | 'change' | 'reconnect' | null>(null);
@@ -86,15 +87,23 @@ export default function ComputeSettings() {
   const [revokeMailboxes, setRevokeMailboxes] = useState(true);
   const [revoked, setRevoked] = useState<MailboxRevoke[]>([]);
   const [mailboxSync, setMailboxSync] = useState<SyncStatus | null>(null);
+  const [readingSync, setReadingSync] = useState(true);
+  const [retryRevoke, setRetryRevoke] = useState('');
+  const [browserPending, setBrowserPending] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const loadId = useRef(0);
   // `GET /v1/account`: subscription, password or Google only. Absent on older servers.
   const [account, setAccount] = useState<AccountInfo | null>(null);
   const professional = edition?.kind === 'professional';
   const passwordless = account !== null && !account.has_password;
 
   async function load() {
+    const request = ++loadId.current;
+    setReadingSync(true);
     setError('');
     try {
       const [e, s] = await Promise.all([call<AppEdition>('app_edition'), call<Status>('server_status')]);
+      if (request !== loadId.current) return;
       setEdition(e);
       setStatus(s);
       // A part that cannot be read is said, never shown as empty, and the page keeps the rest. A server
@@ -105,14 +114,23 @@ export default function ComputeSettings() {
           if (!(error instanceof CommandError && error.code === 'not_available')) failed ||= errorText(error);
           return fallback;
         });
-      setRemote(s.connected && s.compute_mode === 'server' ? await part(call<RemoteStatus | null>('compute_status'), null) : null);
-      if (s.connected) setDevices(await part(call<DeviceInfo[]>('server_devices'), []));
-      setAccount(s.connected ? await part(call<AccountInfo | null>('server_account_info'), null) : null);
-      setMailboxSync(s.connected ? await part(call<SyncStatus | null>('sync_status'), null) : null);
+      const [remote, devices, account, sync] = await Promise.all([
+        s.connected && s.compute_mode === 'server' ? part(call<RemoteStatus | null>('compute_status'), null) : null,
+        s.connected ? part(call<DeviceInfo[]>('server_devices'), []) : [],
+        s.connected ? part(call<AccountInfo | null>('server_account_info'), null) : null,
+        s.connected ? part(call<SyncStatus | null>('sync_status'), null) : null,
+      ]);
+      if (request !== loadId.current) return;
+      setRemote(remote);
+      setDevices(devices);
+      setAccount(account);
+      setMailboxSync(sync);
       // Only a failure is written: an action's error set while the parts were read stays.
       if (failed) setError(failed);
     } catch (e) {
-      setError(errorText(e));
+      if (request === loadId.current) setError(errorText(e));
+    } finally {
+      if (request === loadId.current) setReadingSync(false);
     }
   }
   useEffect(() => {
@@ -128,6 +146,37 @@ export default function ComputeSettings() {
     } finally {
       setBusy(false);
     }
+  }
+  async function revoke() {
+    try {
+      setRevoked(await call<MailboxRevoke[]>('sync_revoke_all'));
+      setRetryRevoke('');
+    } catch (e) {
+      setRetryRevoke(errorText(e));
+    }
+  }
+  async function disable(device: DeviceInfo, revokeAccess: boolean) {
+    await call('server_revoke_device', { deviceId: device.id });
+    setDisabling(null);
+    setDevices((old) => old.filter((d) => d.id !== device.id));
+    notify(tr('Dispositivo disattivato', 'Device disabled'));
+    if (revokeAccess) await revoke();
+    setDevices(await call<DeviceInfo[]>('server_devices'));
+  }
+  async function beforeDisconnect() {
+    if (professional && !(await saveBeforeReload())) {
+      throw new Error(tr('Salva le modifiche aperte prima di uscire o eliminare l’account.', 'Save open changes before signing out or deleting the account.'));
+    }
+  }
+  async function disconnected() {
+    setRevoked([]);
+    setRetryRevoke('');
+    sessionChanged();
+    if (professional) {
+      if (await saveBeforeReload()) return window.location.reload();
+      notify(tr('Sessione terminata. Salva le modifiche prima di ricaricare la finestra.', 'Signed out. Save your changes before reloading the window.'), true);
+    }
+    await load();
   }
   if (!edition || !status) return (
     <Column gap="md" aria-busy={!error}>
@@ -146,7 +195,11 @@ export default function ComputeSettings() {
     </Column>
   );
   const serverLabel = tr('Un server Qamille', 'A Qamille server');
-  const closeDelete = () => (setDeleting(false), setDeletePassword(''));
+  const closeDelete = () => {
+    if (busy) return;
+    setDeleting(false);
+    setDeletePassword('');
+  };
   const deleteNotice = deleteWarning(account?.subscription);
 
   return (
@@ -197,6 +250,9 @@ export default function ComputeSettings() {
             changeServer={connecting === 'change'}
             reconnect={connecting === 'reconnect' ? status.url : null}
             onDone={() => {
+              setRevoked([]);
+              setRetryRevoke('');
+              sessionChanged();
               setConnecting(null);
               void load();
             }}
@@ -314,18 +370,15 @@ export default function ComputeSettings() {
                       !device.current && (
                         <Button
                           variant="secondary"
-                          disabled={busy}
+                          disabled={busy || readingSync}
                           onClick={() => {
-                            // The mailboxes' access can be revoked only where the synchronization shares them.
-                            if (mailboxSync?.consented) {
+                            // Unknown status must never silently skip the revocation choice.
+                            if (!mailboxSync || mailboxSync.consented) {
                               setRevokeMailboxes(revokeChoice(device).checked);
                               setDisabling(device);
                               return;
                             }
-                            void run(async () => {
-                              await call('server_revoke_device', { deviceId: device.id });
-                              setDevices(await call<DeviceInfo[]>('server_devices'));
-                            });
+                            void run(() => disable(device, false));
                           }}
                         >
                           {tr('Disattiva', 'Disable')}
@@ -335,6 +388,12 @@ export default function ComputeSettings() {
                   />
                 ))}
               </ItemList>
+              {retryRevoke && (
+                <Note tone="error" title={tr('Dispositivo disattivato. Revoca delle caselle da verificare.', 'Device disabled. Mailbox revocation unconfirmed.')}
+                  actions={<Button variant="secondary" disabled={busy} onClick={() => void run(revoke)}>{tr('Riprova la revoca', 'Retry revocation')}</Button>}>
+                  {retryRevoke}
+                </Note>
+              )}
               <RevokeReport
                 results={revoked}
                 busy={busy}
@@ -401,6 +460,7 @@ export default function ComputeSettings() {
                 disabled={busy}
                 onClick={() =>
                   void run(async () => {
+                    await beforeDisconnect();
                     const outcome = await call<'signed_out' | 'signed_out_offline'>('server_sign_out');
                     notify(
                       outcome === 'signed_out_offline'
@@ -411,8 +471,7 @@ export default function ComputeSettings() {
                         : tr('Sei uscito da questo dispositivo', 'Signed out of this device'),
                     );
                     // Professional needs an account: back to its sign-in screen.
-                    if (professional) return window.location.reload();
-                    await load();
+                    await disconnected();
                   })
                 }
               >
@@ -451,16 +510,12 @@ export default function ComputeSettings() {
           void run(async () => {
             const device = disabling;
             if (!device) return;
-            // The device goes first: a failed revocation never undoes it.
-            await call('server_revoke_device', { deviceId: device.id });
-            setDisabling(null);
-            setDevices(await call<DeviceInfo[]>('server_devices'));
-            if (revokeMailboxes) setRevoked(await call<MailboxRevoke[]>('sync_revoke_all'));
+            await disable(device, revokeMailboxes);
           })
         }
       >
         {disabling && revokeChoice(disabling).shown && (
-          <Checkbox checked={revokeMailboxes} onChange={() => setRevokeMailboxes(!revokeMailboxes)}>
+          <Checkbox disabled={busy} checked={revokeMailboxes} onChange={() => setRevokeMailboxes(!revokeMailboxes)}>
             {tr('Revoca gli accessi alle caselle', "Revoke the mailboxes' access")}
           </Checkbox>
         )}
@@ -509,15 +564,27 @@ export default function ComputeSettings() {
             ) : (
               <FieldGroup variant="quiet" aria-label={tr('Conferma', 'Confirmation')}>
                 <FieldRow label={tr('Password', 'Password')} layout="stack">
-                  <Input type="password" value={deletePassword} autoComplete="current-password" onChange={(e) => setDeletePassword(e.currentTarget.value)} />
+                  <Input disabled={busy} type="password" value={deletePassword} autoComplete="current-password" onChange={(e) => setDeletePassword(e.currentTarget.value)} />
                 </FieldRow>
               </FieldGroup>
             )}
             {/* The error belongs here while the dialog is open: outside, it is under the inert veil. */}
             {error && <Note tone="error" title={error} />}
+            {busy && <Text role="status">{browserPending
+              ? tr('Puoi interrompere l’accesso finché Google non conferma. Poi l’eliminazione è definitiva.', 'You can stop sign-in until Google confirms. After that deletion is final.')
+              : tr('Operazione in corso. Attendi l’esito.', 'Working. Wait for the result.')}</Text>}
           </Column>
           <ModalFooter>
-            <Button ref={keepAccount} variant="secondary" onClick={closeDelete}>
+            {browserPending && (
+              <Button variant="secondary" disabled={stopping} onClick={() => {
+                setStopping(true);
+                void call('server_cancel_browser_sign_in').catch((e) => {
+                  setStopping(false);
+                  setError(errorText(e));
+                });
+              }}>{tr('Interrompi accesso Google', 'Stop Google sign-in')}</Button>
+            )}
+            <Button ref={keepAccount} variant="secondary" disabled={busy} onClick={closeDelete}>
               {tr('Annulla', 'Cancel')}
             </Button>
             {passwordless ? (
@@ -527,11 +594,17 @@ export default function ComputeSettings() {
                 disabled={busy}
                 onClick={() =>
                   void run(async () => {
-                    await call('server_delete_account_browser', { provider: 'google' });
+                    await beforeDisconnect();
+                    setStopping(false);
+                    setBrowserPending(true);
+                    try {
+                      await call('server_delete_account_browser', { provider: 'google' });
+                    } finally {
+                      setBrowserPending(false);
+                    }
                     setDeleting(false);
                     notify(tr('Account eliminato', 'Account deleted'));
-                    if (professional) return window.location.reload();
-                    await load();
+                    await disconnected();
                   })
                 }
               >
@@ -544,12 +617,12 @@ export default function ComputeSettings() {
                 disabled={busy || !deletePassword}
                 onClick={() =>
                   void run(async () => {
+                    await beforeDisconnect();
                     await call('server_delete_account', { password: deletePassword });
                     setDeleting(false);
                     setDeletePassword('');
                     notify(tr('Account eliminato', 'Account deleted'));
-                    if (professional) return window.location.reload();
-                    await load();
+                    await disconnected();
                   })
                 }
               >

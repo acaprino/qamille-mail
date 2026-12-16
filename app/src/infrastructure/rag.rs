@@ -11,7 +11,6 @@ use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 
 /// Vector length of the index (D2, D4): EmbeddingGemma 2 truncated to 256 and normalized.
 pub const DIM: usize = crate::application::compute::EMBEDDING_DIMENSIONS;
@@ -189,16 +188,6 @@ fn index_read_error(error: std::io::Error) -> std::io::Error {
 }
 
 impl Index {
-    pub fn path() -> PathBuf {
-        Store::data_dir().join("rag_index.bin")
-    }
-
-    pub fn load() -> Index {
-        Self::read_at(&Self::path())
-            .map(|decoded| decoded.index)
-            .unwrap_or_default()
-    }
-
     pub(super) fn read_at(path: &Path) -> std::io::Result<DecodedIndex> {
         let bytes = match std::fs::read(path) {
             Ok(bytes) => bytes,
@@ -298,10 +287,6 @@ impl Index {
             index: Index { passages },
             message_bytes,
         })
-    }
-
-    pub fn save(&self) -> std::io::Result<()> {
-        self.save_at(&Store::data_dir())
     }
 
     fn save_at(&self, root: &Path) -> std::io::Result<()> {
@@ -498,21 +483,6 @@ pub struct IndexReport {
     pub removed_emails: usize,
     pub unreadable_attachments: usize,
     pub skipped_emails: usize,
-}
-
-/// Brings the index up to date: drops mail that changed or left, embeds what's new.
-pub fn update_index(
-    emails: &[Email],
-    cancel: &AtomicBool,
-    progress: &(dyn Fn(usize, usize) + Sync),
-    compute: &dyn ComputeGateway,
-) -> Result<(Index, IndexReport), String> {
-    let mut persisted: Store = serde_json::from_slice(
-        &std::fs::read(Store::path()).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| format!("Mail data cannot be read; the semantic index is unchanged: {e}"))?;
-    super::portable_files::resolve_store_paths(&mut persisted, &Store::data_dir()).map_err(|error| error.message)?;
-    update_index_for_store(&persisted, emails, cancel, progress, compute)
 }
 
 fn current_message_bytes(index: &Index) -> HashMap<u64, u64> {
@@ -809,68 +779,6 @@ pub fn fuse(semantic: &[Hit], keyword: &[u64], limit: usize) -> Vec<Hit> {
         .collect()
 }
 
-/// Full search over a store. Falls back to exact words when the model isn't usable.
-pub fn hybrid_search(
-    store: &Store,
-    index: &Index,
-    query: &str,
-    limit: usize,
-    compute: &dyn ComputeGateway,
-) -> (Vec<Hit>, Option<String>) {
-    let mut prepared = store.clone();
-    if let Err(error) =
-        super::search_support::prepare(&mut prepared, query, None, crate::model::now_ts())
-    {
-        return (Vec::new(), Some(error));
-    }
-    let store = &prepared;
-    let parsed =
-        match crate::domain::search::ParsedQuery::parse(store, query, crate::model::now_ts()) {
-            Ok(parsed) => parsed,
-            Err(error) => return (Vec::new(), Some(error)),
-        };
-    let keyword =
-        match crate::domain::search::execute(store, query, None, crate::model::now_ts(), "") {
-            Ok(ids) => ids,
-            Err(error) => return (Vec::new(), Some(error)),
-        };
-    let words = parsed.semantic_words();
-    let keyword_hits = |ids: &[u64]| -> Vec<Hit> {
-        ids.iter()
-            .take(limit)
-            .map(|id| Hit {
-                email_id: *id,
-                attachment_id: 0,
-                score: 0.0,
-                passage: String::new(),
-                reference: None,
-            })
-            .collect()
-    };
-    if words.trim().is_empty() {
-        return (keyword_hits(&keyword), None);
-    }
-    if index.passages.is_empty() {
-        return (
-            keyword_hits(&keyword),
-            Some("Semantic index is empty, so only exact words were matched.".into()),
-        );
-    }
-    let qv = match compute.embed_query(&words) {
-        Ok(v) => v,
-        Err(e) => return (keyword_hits(&keyword), Some(e.message)),
-    };
-    let allow = |id: u64| -> bool {
-        store
-            .email(id)
-            .is_some_and(|e| parsed.semantic_matches(e, store))
-    };
-    let sem = semantic_hits(index, &qv, limit, &allow);
-    let mut hits = fuse(&sem, &keyword, limit);
-    hydrate_hits(store, &mut hits);
-    (hits, None)
-}
-
 /// Visit one vector at a time, including legacy indexes. Large indexes do not
 /// have to fit in the UI process merely to rank a query.
 pub(super) fn visit_records(path: &Path, visit: &mut dyn FnMut(Passage)) -> std::io::Result<()> {
@@ -1102,15 +1010,6 @@ pub fn context_from_hits(store: &Store, hits: &[Hit]) -> String {
         ));
     }
     out
-}
-
-pub type Progress = Arc<Mutex<RagStatus>>;
-
-#[derive(Clone, Default)]
-pub struct RagStatus {
-    pub message: String,
-    pub busy: bool,
-    pub fraction: f32,
 }
 
 #[cfg(test)]

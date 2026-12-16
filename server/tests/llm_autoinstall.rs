@@ -140,6 +140,7 @@ fn a_failure_waits_and_tries_again_until_the_model_is_there() {
     }
     let shown = shown.expect("the last error is shown while waiting");
     assert!(!shown.contains("http") && !shown.contains("127.0.0.1"), "{shown}");
+    assert_eq!(llm_catalog::remove(rig.dir.path(), rig.spec).unwrap_err(), llm_catalog::MODEL_BUSY);
     assert!(rig.preparing.load(Ordering::SeqCst));
     let before = rig.hf.seen().len();
     rig.hf.fail_with(0);

@@ -47,7 +47,7 @@ Un riavvio identifica lavori interrotti, verifica WAV completi e recupera anche 
 
 I risultati AI già terminati vengono salvati in checkpoint separati e applicati una sola volta anche dopo un commit fallito o un riavvio. Annullamenti, revisioni e checksum restano verificati. Il [rapporto di recupero](meetings-recupero-crash.md) include prove e comandi aggiornati.
 
-I meeting legacy vengono convertiti solo quando necessario, mantenendo una copia `legacy.json`. Testo storico privo di tempi resta tale. Trascrizioni e sintesi hanno versioni; gli appunti modificati conservano le revisioni citate. La proiezione nello store precedente viene ricostruita dalla versione autorevole. Un blocco del sistema operativo impedisce accessi incompatibili delle due UI aggiornate; eseguibili storici anteriori a questo controllo restano esclusi dal flusso supportato.
+I meeting storici vengono convertiti solo quando necessario, mantenendo una copia `legacy.json`. Il testo storico privo di tempi resta tale. Trascrizioni e sintesi hanno versioni e gli appunti modificati conservano le revisioni citate. La proiezione nell'archivio della posta viene ricostruita dalla versione autorevole del meeting.
 
 La cancellazione scrive prima una tombstone; elimina contenuto, versioni, cache STT e audio nell'archivio, senza rimuovere il file importato esterno. Il riavvio riprende un'eventuale pulizia incompleta. I lavori ancora attivi ricevono annullamento e devono terminare prima della rimozione.
 
@@ -70,8 +70,8 @@ $env:QAMILLE_DATA = Join-Path $PWD 'checks/meetings/workspace-test'
 New-Item -ItemType Directory -Force -Path $env:QAMILLE_TEST_ROOT,$env:QAMILLE_DATA | Out-Null
 $env:TEMP = $env:QAMILLE_TEST_ROOT
 $env:TMP = $env:QAMILLE_TEST_ROOT
-cargo test --manifest-path app/Cargo.toml --no-default-features --test meetings --test meeting_storage --test meeting_mcp --test services --test layers
-cargo test --manifest-path app/Cargo.toml --no-default-features --lib meeting_
+cargo test --manifest-path app/Cargo.toml --test meetings --test meeting_storage --test meeting_mcp --test services --test layers
+cargo test --manifest-path app/Cargo.toml --lib meeting_
 npm --prefix desktop run build
 npm --prefix desktop run test:meetings
 # Dalla directory desktop, così viene usata la configurazione Cargo del progetto:

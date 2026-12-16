@@ -3,6 +3,55 @@
 One section per release, newest first: `## <version>` and what changed for whoever uses the app. The section of the
 version the files hold is the release's notes on GitHub; the pull request into main is refused without it.
 
+## 0.0.8
+
+- Desktop and server builds now run in parallel. Each release waits for both builds to succeed.
+- The server image is checked against its SHA-256 checksum before publication.
+
+## 0.0.7
+
+- A small arrow marks messages and activities you can open, even before you hover.
+- When you resize the window, the sidebar keeps your place. Keyboard focus follows the folder
+  you were on or moves to the menu button when the sidebar folds away.
+
+## 0.0.6
+
+- In messages and signatures, open **Paste format** to keep the original formatting, remove styles
+  such as fonts and colors while keeping bold text and links, or paste plain text.
+- Choose **Ask every time** to decide when you paste formatted content. Press Escape to cancel
+  and return to your text without replacing the selection.
+
+## 0.0.5
+
+- Search results stay in the mail list. You can match a whole phrase and change filters or sorting
+  there. A new search or sort starts at the first result. Refreshing keeps your scroll position.
+- Activity Center shows a new error even when it arrives in the same millisecond you open the panel.
+- File uploads release their slot as soon as the transfer finishes. Document reading and model
+  requests take turns across accounts. A temporary database error now asks the app to retry
+  instead of treating a valid session as expired.
+- The server batches usage counters, reads sync data on a separate connection and limits how
+  long connections can hold up shutdown. Compose checks server health and defaults to an 8 GiB
+  memory limit. On Linux, document reading requires seccomp by default.
+- Before upgrading a self-hosted server, back up the database and provider settings. Set
+  `QAMILLE_SETTINGS_KEY` outside the data volume. Otherwise the server uses the admin key to
+  encrypt saved provider credentials. Older servers cannot open the upgraded database.
+
+## 0.0.4
+
+- Sending, scheduling and discarding a draft now check the version you reviewed. If a batch action
+  stops partway through, you can retry the remaining messages. Gmail drafts keep their attachments
+  when a download fails, and you can send to recipients in Cc or Bcc alone.
+- Excluded mailboxes stay excluded when the sync cache is rebuilt. Settings explain which copies
+  remain on the server when you pause sync. Review local drafts before removing a mailbox.
+- Changing AI services clears the previous key and separates conversations. Failed requests stay
+  out of the conversation, and private writing instructions stay out of draft replies.
+- Contacts preserve independent changes made on Google while you edit. Calendar and audio cleanup
+  check the version you confirmed. If opening a meeting link fails, recording does not start.
+- Search reports incomplete results more accurately. Server administrators can reinstall damaged
+  models, and failed transcriptions no longer consume audio seconds.
+- The sidebar and open drafts are more compact. The previous standalone egui client and its indexing
+  commands have been removed. The Windows desktop app and MCP continue to use your existing mail history.
+
 ## 0.0.3
 
 - Create signatures in the visual editor or edit the HTML directly. You can also view both side by side.

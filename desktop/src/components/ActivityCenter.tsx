@@ -201,8 +201,6 @@ export default function ActivityCenter({
   /** One live activity as a row: it opens its page, except a confirmation, which only counts down. */
   const liveRow = (activity: Activity) => {
     const quiet = isStale(activity, now);
-    const percent =
-      activity.percent !== null && activity.kind !== 'index' && activity.kind !== 'model' ? activity.percent : null;
     return (
       <ItemRow
         key={activity.id}
@@ -214,7 +212,6 @@ export default function ActivityCenter({
         title={labelOf(activity)}
         description={accountOf(activity)}
         meta={durationOf(activity)}
-        end={percent !== null ? <Text variant="muted"><Count value={percent} />%</Text> : undefined}
       />
     );
   };
@@ -287,7 +284,7 @@ export default function ActivityCenter({
         </Card>
       )}
       {visibleList && visibleList.length > 0 && primary && (
-        // The card: one line for the live work, its account under it, how far it is (or how many more) at its end.
+        // The label already includes progress. The count is only for other activities.
         <SidebarGroup>
         <NavItem
           data-activity="card"
@@ -297,13 +294,7 @@ export default function ActivityCenter({
           onClick={toggleActivityPanel}
           icon={primaryQuiet ? <Text variant="muted"><Icon name={icons[primary.kind]} size={14} /></Text> : <Icon name={icons[primary.kind]} size={14} />}
           description={accountOf(primary)}
-          end={
-            visibleList.length > 1 ? (
-              <Count value={visibleList.length - 1} />
-            ) : primary.percent !== null ? (
-              <Text variant="muted"><Count value={primary.percent} />%</Text>
-            ) : undefined
-          }
+          end={visibleList.length > 1 && <Count value={visibleList.length - 1} />}
         >
           <span role="status">
             {labelOf(primary)}

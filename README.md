@@ -75,7 +75,7 @@ npm ci
 npm run desktop
 ```
 
-Stack: **Rust · Tauri 2 · React 19 · TypeScript · Tailwind CSS · Motion (unlumen UI) · ONNX Runtime · SQLite FTS5**.
+The Windows app in `desktop/` uses Tauri 2, React 19, TypeScript and Sigrid. The [shared Rust crate](app/ARCHITECTURE.md) in `app/` provides the mail engine and the standalone `qamille-mcp` server.
 
 See the [desktop guide](desktop/README.md) for manual builds and tests. Standalone builds must include `--features custom-protocol`.
 

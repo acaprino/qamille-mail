@@ -3,6 +3,31 @@
 // `tr`. The consent text names the provider the server declares in `GET /v1/info` (INV-34);
 // the provider list puts the server first and the keys of the person under «Use your own key».
 import type { LlmInfo } from './server-connect';
+import type { Settings } from './types';
+
+type Destination = Pick<Settings, 'ai_provider' | 'ai_base_url'>;
+
+export function assistantEndpoint(settings: Destination): string {
+  const custom = (settings.ai_base_url ?? '').trim().replace(/\/+$/, '');
+  switch (settings.ai_provider) {
+    case 'Anthropic': return custom || 'https://api.anthropic.com';
+    case 'OpenAiCompatible': return custom || 'https://api.openai.com/v1';
+    case 'Ollama': return custom || 'http://localhost:11434/v1';
+    default: return '';
+  }
+}
+
+/** An empty replacement clears the old credential. Only null asks the vault to retain it. */
+export function aiKeyUpdate(saved: Destination, next: Destination, input: string): string | null {
+  if (input.trim()) return input.trim();
+  return saved.ai_provider === next.ai_provider && saved.ai_base_url === next.ai_base_url ? null : '';
+}
+
+/** Remount the chat (including outstanding replies) across provider and account boundaries. */
+export function assistantSession(settings: Settings, session: number, accounts: number[]): string {
+  return JSON.stringify([session, settings.ai_provider, assistantEndpoint(settings),
+    settings.settings_credential_receipt, settings.llm_consent, accounts]);
+}
 
 export type Text = { it: string; en: string };
 
@@ -38,7 +63,7 @@ export function providerItems(status: LlmStatus | null): ProviderItem[] {
     { value: 'Offline', label: { it: 'Regole integrate · offline', en: 'Built-in rules · offline' }, ownKey: false },
     { value: 'Anthropic', label: { it: 'Anthropic', en: 'Anthropic' }, ownKey: true },
     { value: 'OpenAiCompatible', label: { it: 'Compatibile con OpenAI', en: 'OpenAI-compatible' }, ownKey: true },
-    { value: 'Ollama', label: { it: 'Ollama · locale', en: 'Ollama · local' }, ownKey: true },
+    { value: 'Ollama', label: { it: 'Ollama', en: 'Ollama' }, ownKey: true },
   ];
 }
 

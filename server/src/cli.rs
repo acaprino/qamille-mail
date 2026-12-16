@@ -307,7 +307,7 @@ pub fn run(args: Vec<String>, cli: Cli) -> ExitCode {
                 let _ = watch;
             }
             #[cfg(target_os = "linux")]
-            if let Err(error) = crate::compute::parser_sandbox::install() {
+            if let Err(error) = crate::compute::parser_sandbox::start_worker() {
                 eprintln!("Cannot install the document reader's syscall filter: {error}");
                 return ExitCode::FAILURE;
             }
@@ -464,8 +464,21 @@ fn serve(cli: &Cli, config_path: Option<PathBuf>) -> ExitCode {
     let result: Result<(), String> = runtime.block_on(async {
         let server = (cli.open)(config_path.as_deref())?;
         let server = server.with_real_compute().map_err(|e| format!("errore: {e}"))?;
-        server.serve(shutdown_signal()).await.map_err(|e| format!("errore: {e}"))
+        let (started, stopping) = tokio::sync::oneshot::channel();
+        let serve = server.serve(async move {
+            shutdown_signal().await;
+            let _ = started.send(());
+        });
+        tokio::select! {
+            result = serve => result.map_err(|e| format!("errore: {e}")),
+            _ = async {
+                let _ = stopping.await;
+                tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+            } => Err("scadenza di spegnimento, potrebbero esserci consumi non salvati".to_owned()),
+        }
     });
+    // Dropping a runtime otherwise waits indefinitely for outstanding blocking tasks.
+    runtime.shutdown_timeout(std::time::Duration::from_secs(1));
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {

@@ -1,15 +1,15 @@
-// The search under the top bar: the chips of the applied filters, the operators, the errors, the recovery and the server
-// search. What narrows a search opens from the search field as one panel (SearchPanel): quick filters, recent searches,
-// people, and the form of every filter. The query is the one source of truth.
-import { useEffect, type RefObject } from 'react';
+// The field owns the filter popover. Only the list changes while searching, so its reader keeps its full height.
+import { useEffect, useState, type RefObject } from 'react';
 import Button from '../ui/Button';
 import CopyButton from '../ui/CopyButton';
+import { Disclosure } from '../ui/Field';
 import Icon from '../ui/Icon';
-import { Cluster, Text } from '../ui/Layout';
-import { AnchoredPopover, PopoverContent } from '../ui/Popover';
+import { Cluster, Column, Text } from '../ui/Layout';
+import Popover, { AnchoredPopover, PopoverContent } from '../ui/Popover';
 import Note from '../ui/Note';
+import Select from '../ui/Select';
 import { notify } from '../ui/Toaster';
-import { backendText, isItalian, tr } from '../lib/i18n';
+import { backendText, isItalian, tr as t } from '../lib/i18n';
 import { regionalLocale, regionalTimeZone } from '../lib/regional';
 import { imeComposing } from '../lib/ime';
 import {
@@ -17,6 +17,8 @@ import {
   calendarLabel,
   canonicalSearchQuery,
   filterValue,
+  mailSearchQuery,
+  mailSearchSort,
   quoteSearch,
   recoverySuggestions,
   rememberSearch,
@@ -24,85 +26,32 @@ import {
   searchChips,
   searchErrorMessage,
 } from '../lib/search';
-import { useReactive } from '../lib/store';
 import type { MailPage, Workspace } from '../lib/types';
 import SearchPanel from './SearchPanel';
 
-export type SearchBarProps = {
-  anchor: RefObject<HTMLInputElement | null>;
-  /** The filters panel (the five filters and their forms) is open, under the search field. */
-  filtersOpen: boolean;
-  onclosefilters: () => void;
-  onopenfilters: () => void;
+type SearchProps = {
   query: string;
   workspace: Workspace;
   accountId: number | null;
   page: MailPage;
-  loading: boolean;
-  error: string;
-  displayedQuery: string;
   sort: string;
-  remoteBusy: boolean;
-  /** The server has more results for this search. */
-  remoteMore: boolean;
-  canUndo: boolean;
-  onquery: (query: string, recovery?: boolean) => void;
+  onquery: (query: string, recovery?: 'broaden' | 'allAccounts') => void;
   onsort: (sort: string) => void;
-  onremote: () => void;
-  onremotemore: () => void;
-  oncancel: () => void;
-  onundo: () => void;
-  onallaccounts: () => void;
+};
+
+export type SearchBarProps = SearchProps & {
+  anchor: RefObject<HTMLInputElement | null>;
+  filtersOpen: boolean;
+  onclosefilters: () => void;
   focusSearch: () => void;
 };
 
-const FORM_OPERATORS = ['from', 'to', 'cc', 'subject', 'body', 'account', 'label', 'category', 'around', 'on', 'between', 'filename', 'type', 'has', 'in', 'is'];
-const t = tr;
-
 export default function SearchBar({
-  anchor,
-  filtersOpen,
-  onclosefilters,
-  onopenfilters,
-  query,
-  workspace,
-  accountId,
-  page,
-  loading,
-  error,
-  displayedQuery,
-  sort,
-  remoteBusy,
-  remoteMore,
-  canUndo,
-  onquery,
-  onsort,
-  onremote,
-  onremotemore,
-  oncancel,
-  onundo,
-  onallaccounts,
-  focusSearch,
+  anchor, filtersOpen, onclosefilters, query, workspace, accountId, page, sort, onquery, onsort, focusSearch,
 }: SearchBarProps) {
-  const s = useReactive(() => ({
-    recovering: false,
-    showOperators: false,
-    advancedFirst: false,
-  }));
-  const locale = workspace.settings.locale || regionalLocale();
-  const zone = page.search?.timezone || regionalTimeZone();
-  // Chip and error wording follow the interface language. Dates still follow the regional format.
-  const wordingLocale = isItalian() ? 'it-IT' : 'en-US';
-  const accounts = workspace.accounts.map((item) => ({ value: item.email, label: `${item.name} · ${item.email}` }));
-  const chips = searchChips(query, wordingLocale);
-  const around = aroundRange(query, locale);
-  const alternatives = recoverySuggestions(query, locale, accountId !== null, isItalian() ? 'it-IT' : 'en-US');
-  const scope = filterValue(query, 'in');
-  const account = workspace.accounts.find((item) => item.id === accountId);
-  const coverageIncomplete = !!page.search && page.search.coverage !== 'complete';
-
+  const [advanced, setAdvanced] = useState(false);
   useEffect(() => {
-    if (!filtersOpen) s.advancedFirst = false;
+    if (!filtersOpen) setAdvanced(false);
   }, [filtersOpen]);
   useEffect(() => {
     if (!filtersOpen) return;
@@ -128,207 +77,204 @@ export default function SearchBar({
     return () => window.removeEventListener('keydown', escape, true);
   }, [anchor, filtersOpen, focusSearch, onclosefilters]);
 
-  function editChip(index: number) {
-    const chip = chips[index];
-    // A filter of the form opens the form; a word or another operator stays in the search field.
-    if (FORM_OPERATORS.includes(chip.operator)) {
-      s.advancedFirst = true;
-      onopenfilters();
-    } else focusSearch();
-  }
-  function recover(value: string) {
-    onquery(value, true);
-    s.recovering = false;
-  }
-
-  if (!filtersOpen && !query.trim() && !error) return null;
+  if (!filtersOpen) return null;
+  const locale = workspace.settings.locale || regionalLocale();
+  const zone = page.search?.timezone || regionalTimeZone();
+  const chips = searchChips(query, isItalian() ? 'it-IT' : 'en-US');
+  const around = aroundRange(query, locale);
+  const account = workspace.accounts.find((item) => item.id === accountId);
+  const operators = canonicalSearchQuery(mailSearchQuery(query), locale);
   return (
-    <>
-      <AnchoredPopover anchor={anchor} open={filtersOpen} onOpenChange={(open) => {
-        if (!open) onclosefilters();
-      }} restoreFocus={false}>
-        <PopoverContent
-          width="lg"
-          side="bottom"
-          align="end"
-          initialFocus={false}
-          aria-label={t('Filtri di ricerca', 'Search filters')}
-        >
-          <div id="search-filters-popover"><SearchPanel
-            key={String(s.advancedFirst)}
+    <AnchoredPopover anchor={anchor} open={filtersOpen} onOpenChange={(open) => {
+      if (!open) onclosefilters();
+    }} restoreFocus={false}>
+      <PopoverContent width="lg" side="bottom" align="end" initialFocus={false} aria-label={t('Filtri di ricerca', 'Search filters')}>
+        <Column id="search-filters-popover" gap="lg">
+          {!!chips.length && (
+            <Cluster gap="xs" role="group" aria-label={t('Filtri applicati', 'Applied filters')}>
+              {chips.map(({ index, text, operator }) => (
+                <Cluster key={`${index}:${text}`} gap="xs" wrap={false} data-search-chip="">
+                  <Button variant="secondary" onClick={() => {
+                    if (operator && operator !== 'query') setAdvanced(true);
+                    else focusSearch();
+                  }} tip={t('Modifica filtro', 'Edit filter')}>
+                    <Text truncate>{text}</Text>
+                  </Button>
+                  <Button
+                    data-search-chip-remove=""
+                    variant="icon"
+                    aria-label={`${t('Rimuovi', 'Remove')} ${text}`}
+                    onClick={() => {
+                      setAdvanced(false);
+                      onquery(removeSearchChip(query, index));
+                      focusSearch();
+                    }}
+                  >
+                    <Icon name="close" size={14} />
+                  </Button>
+                </Cluster>
+              ))}
+            </Cluster>
+          )}
+          <SearchPanel
             query={query}
             locale={locale}
             zone={zone}
             accountId={accountId}
-            accounts={accounts}
+            accounts={workspace.accounts.map((item) => ({ value: item.email, label: `${item.name} · ${item.email}` }))}
             labels={workspace.labels}
             sort={sort}
             closest={!!around}
-            advanced={s.advancedFirst}
+            advanced={advanced}
+            onadvanced={setAdvanced}
             onapply={(value, keepOpen) => {
               onquery(value);
-              if (keepOpen) return;
+              if (keepOpen) {
+                setAdvanced(false);
+                return;
+              }
               rememberSearch(value);
               onclosefilters();
               focusSearch();
             }}
             onsort={onsort}
-          /></div>
-        </PopoverContent>
-      </AnchoredPopover>
-
-      {(query.trim() || error) && (
-      <section className="search-workbench" aria-label={t('Filtri di ricerca', 'Search filters')}>
-      {!!query.trim() && (
-        <>
-          <Cluster gap="xs" role="group" aria-label={t('Filtri applicati', 'Applied filters')}>
-            {chips.map((chip, index) => (
-              <Cluster key={`${index}:${chip.text}`} gap="xs" data-search-chip="">
-                <Button variant="secondary" onClick={() => editChip(index)} tip={t('Modifica filtro', 'Edit filter')}>
-                  <Text truncate>{chip.text}</Text>
-                </Button>
-                <Button
-                  data-search-chip-remove=""
-                  variant="icon"
-                  aria-label={`${t('Rimuovi', 'Remove')} ${chip.text}`}
-                  tip={`${t('Rimuovi', 'Remove')} ${chip.text}`}
-                  onClick={() => onquery(removeSearchChip(query, index))}
-                >
-                  <Icon name="close" size={13} />
-                </Button>
-              </Cluster>
-            ))}{' '}
-            <Button variant="text" onClick={() => onquery('')}>
-              {t('Cancella ricerca', 'Clear search')}
-            </Button>{' '}
-            <Button variant="text" onClick={() => (s.showOperators = !s.showOperators)}>
-              {s.showOperators ? t('Nascondi operatori', 'Hide operators') : t('Mostra operatori', 'Show operators')}
-            </Button>
-          </Cluster>
-          {s.showOperators && (
-            <div className="search-query-code">
-              <code>{canonicalSearchQuery(query, locale)}</code>
-              <CopyButton value={canonicalSearchQuery(query, locale)} label={t('Copia ricerca', 'Copy search')} showLabel
-                onCopyError={() => {
-                  notify(t('Non sono riuscito a copiare.', 'Could not copy.'), true);
-                  focusSearch();
-                }}
-              />
-            </div>
+          />
+          {!!query.trim() && (
+            <Column gap="sm">
+              <Text variant="note" as="p">
+                {filterValue(query, 'account') || account?.name || t('Tutti gli account', 'All accounts')}
+                {' · '}{filterValue(query, 'in') || t('Tutta la posta, esclusi Spam e Cestino', 'All mail except Spam and Trash')}
+                {around && ` · ${calendarLabel(around.start, locale)} — ${calendarLabel(around.end, locale)}`}
+                {' · '}{zone}
+              </Text>
+              <Disclosure label={t('Mostra operatori', 'Show operators')}>
+                <Column gap="sm" align="start">
+                  <Text mono pre>{operators}</Text>
+                  <CopyButton value={operators} label={t('Copia ricerca', 'Copy search')} showLabel
+                    onCopyError={() => {
+                      notify(t('Non sono riuscito a copiare.', 'Could not copy.'), true);
+                      focusSearch();
+                    }}
+                  />
+                </Column>
+              </Disclosure>
+            </Column>
           )}
-          <p className="search-scope">
-            {t('Ambito', 'Scope')}: {filterValue(query, 'account') || account?.name || t('tutti gli account', 'all accounts')}{' '}
-            · {scope || t('tutta la posta, esclusi Spam e Cestino', 'all mail, except Spam and Trash')} · {zone}
-            {around && (
-              <span>
-                {calendarLabel(around.start, locale)} — {calendarLabel(around.end, locale)}
-              </span>
-            )}
-          </p>
-        </>
-      )}
+        </Column>
+      </PopoverContent>
+    </AnchoredPopover>
+  );
+}
 
-      {error && (
-        <Note
-          className="search-error"
-          tone="error"
-          title={t('Correggi la ricerca', 'Check your search')}
-          actions={
-            <Button variant="secondary" onClick={() => onquery(quoteSearch(query))}>
-              {t('Cerca come testo', 'Search as text')}
+type SearchResultsProps = SearchProps & {
+  loading: boolean;
+  error: string;
+  displayedQuery: string;
+  remoteBusy: boolean;
+  remoteMore: boolean;
+  canUndo: boolean;
+  onopenfilters: () => void;
+  onremote: () => void;
+  onremotemore: () => void;
+  oncancel: () => void;
+  onundo: () => void;
+};
+
+export function SearchResults({
+  query, workspace, accountId, page, loading, error, displayedQuery, sort, remoteBusy, remoteMore,
+  canUndo, onopenfilters, onquery, onsort, onremote, onremotemore, oncancel, onundo,
+}: SearchResultsProps) {
+  const [details, setDetails] = useState(false);
+  const language = isItalian() ? 'it-IT' : 'en-US';
+  const locale = workspace.settings.locale || regionalLocale();
+  const partial = !!page.search && page.search.coverage !== 'complete';
+  const notice = page.search?.notice || (partial && t('La copertura della posta non è ancora verificata.', 'Mail coverage has not been verified yet.'));
+  const help = t('Non la trovo', 'I can’t find it');
+  const label = partial ? t('Risultati parziali', 'Partial results') : help;
+  const filters = t('Filtri di ricerca', 'Search filters');
+  const alternatives = recoverySuggestions(query, locale, accountId !== null, language);
+  if (error) return (
+    <Column data-search-error="">
+      <Note
+        tone="error"
+        title={t('Correggi la ricerca', 'Check your search')}
+        actions={
+          <Button variant="secondary" onClick={() => onquery(quoteSearch(query))}>
+            {t('Cerca come testo', 'Search as text')}
+          </Button>
+        }
+      >
+        <Text id="mail-search-error">{searchErrorMessage(language, error)}</Text>
+        <Text as="p" variant="note">
+          {t('Ultima ricerca valida', 'Last valid search')}: {displayedQuery || t('elenco precedente', 'previous message list')}
+        </Text>
+      </Note>
+    </Column>
+  );
+  return (
+    <Cluster gap="xs" justify="between" wrap={false}>
+      <Select
+        aria-label={t('Ordina per', 'Order by')}
+        variant="quiet"
+        size="sm"
+        edge="start"
+        value={mailSearchSort(query, sort)}
+        onChange={onsort}
+        items={[
+          { value: 'date', label: t('Più recenti', 'Newest first'), mark: <Icon name="clock" size={16} /> },
+          { value: 'relevance', label: t('Pertinenza', 'Relevance'), mark: <Icon name="sort" size={16} /> },
+          ...(filterValue(query, 'around')
+            ? [{ value: 'closest', label: t('Più vicine', 'Closest'), mark: <Icon name="calendar" size={16} /> }]
+            : []),
+        ]}
+      />
+      <Cluster gap="xs" wrap={false}>
+        {loading && <Text srOnly role="status">{t('Sto cercando…', 'Searching…')}</Text>}
+        {canUndo && (
+          <Button variant="icon" aria-label={t('Annulla modifica', 'Undo change')} tip={t('Annulla modifica', 'Undo change')} onClick={onundo}>
+            <Icon name="undo" size={16} />
+          </Button>
+        )}
+        <Popover
+          open={details}
+          onOpenChange={setDetails}
+          label={label}
+          trigger={
+            <Button variant="text" aria-label={label}>
+              {partial && <Icon name="alert" size={16} />}
+              {partial ? t('Parziali', 'Partial') : help}
             </Button>
           }
         >
-          <span id="mail-search-error">{searchErrorMessage(wordingLocale, error)}</span>
-          <small>
-            {t('Sono ancora visibili i risultati dell’ultima ricerca valida', 'Showing the last valid search results')}:{' '}
-            {displayedQuery || t('elenco precedente', 'previous message list')}
-          </small>
-        </Note>
-      )}
-      {loading && !!query && (
-        <p className="search-progress" role="status">
-          {t('Sto cercando…', 'Searching…')}
-        </p>
-      )}
-
-      {!!query.trim() && !error && (
-        <div className="search-recovery">
-          {coverageIncomplete && (
-            <p className="search-coverage" role="status">
-              <strong>{t('Risultati parziali', 'Partial results')}</strong> ·{' '}
-              {backendText(
-                page.search?.notice ||
-                  t('La copertura della posta non è ancora verificata.', 'Mail coverage has not been verified yet.'),
-              )}
-            </p>
-          )}
-          {!coverageIncomplete && page.search?.notice && (
-            <p className="search-coverage" role="status">
-              {backendText(page.search.notice)}
-            </p>
-          )}
-          <div className="search-recovery-actions">
-            {coverageIncomplete && page.search?.remote_available && !remoteMore && (
-              <Button variant="secondary" disabled={remoteBusy || loading} onClick={onremote}>
-                {remoteBusy ? t('Ricerca sul server…', 'Searching server…') : t('Cerca sul server', 'Search server')}
-              </Button>
-            )}
-            {remoteMore && page.search?.remote_available && (
-              <Button variant="secondary" disabled={remoteBusy || loading} onClick={onremotemore}>
-                {remoteBusy
-                  ? t('Ricerca sul server…', 'Searching server…')
-                  : t('Altri risultati dal server', 'More results from the server')}
-              </Button>
-            )}
-            {remoteBusy && (
-              <Button variant="text" onClick={oncancel}>
+          <Column gap="md">
+            {notice && <Text data-search-coverage="" role="status" variant="note">{backendText(notice)}</Text>}
+            {remoteBusy ? (
+              <Button variant="secondary" onClick={oncancel}>
                 {t('Annulla ricerca sul server', 'Cancel server search')}
               </Button>
-            )}{' '}
-            <Button variant="text" aria-expanded={s.recovering} onClick={() => (s.recovering = !s.recovering)}>
-              {t('Non la trovo', 'I can’t find it')}
-            </Button>{' '}
-            {canUndo && (
-              <Button variant="text" onClick={onundo}>
-                {t('Annulla modifica', 'Undo change')}
+            ) : page.search?.remote_available && (partial || remoteMore) ? (
+              <Button variant="secondary" disabled={loading} onClick={remoteMore ? onremotemore : onremote}>
+                <Icon name="search" size={16} />
+                {remoteMore ? t('Altri risultati dal server', 'More results from the server') : t('Cerca sul server', 'Search server')}
               </Button>
-            )}
-          </div>
-          {s.recovering && (
-            <div className="search-recovery-options">
-              <p>
-                {!alternatives.length
-                  ? t(
-                      'Questa ricerca contiene gruppi: modifica una data o un filtro nella barra per mantenere le alternative.',
-                      'This search contains groups: edit a date or filter in the search box to preserve its alternatives.',
-                    )
-                  : coverageIncomplete
-                    ? t(
-                        'Prima controlla la posta non ancora cercata. Oppure modifica un solo criterio:',
-                        'First check mail that has not been searched. Or change one criterion:',
-                      )
-                    : t('Prova una modifica. Puoi annullarla.', 'Try one change. You can undo it.')}
-              </p>
-              {alternatives.map((alternative, index) => (
-                <Button
-                  key={`${index}:${alternative.query}`}
-                  variant={index === 0 && !coverageIncomplete ? 'primary' : 'secondary'}
-                  onClick={() => {
-                    recover(alternative.query);
-                    // Recovery labels are built with the regional locale, so compare in that language.
-                    if (alternative.label === t('Cerca in tutti gli account', 'Search all accounts')) onallaccounts();
-                  }}
-                >
-                  {alternative.label}
-                </Button>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-      </section>
-      )}
-    </>
+            ) : null}
+            <Text variant="strong">
+              {alternatives.length ? t('Amplia la ricerca', 'Broaden your search') : t('Modifica i gruppi nel campo di ricerca', 'Edit groups in the search field')}
+            </Text>
+            {alternatives.map((alternative) => (
+              <Button key={alternative.query} variant="text" onClick={() => {
+                setDetails(false);
+                onquery(alternative.query, alternative.allAccounts ? 'allAccounts' : 'broaden');
+              }}>
+                {alternative.label}
+              </Button>
+            ))}
+          </Column>
+        </Popover>
+        <Button variant="icon" aria-label={filters} tip={filters} aria-haspopup="dialog" onClick={onopenfilters}>
+          <Icon name="filter" size={16} />
+        </Button>
+      </Cluster>
+    </Cluster>
   );
 }

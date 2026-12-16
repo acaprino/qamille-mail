@@ -54,6 +54,7 @@ export default function ActivityPage({ activities, accounts }: ActivityPageProps
     loaded: false,
     // The last read failed: an unreadable history must not look like an empty one.
     failed: false,
+    moreError: false,
     now: Date.now(),
   }));
   // Whether the user loaded past the first page: new rows then wait, the list stays where they read.
@@ -88,6 +89,7 @@ export default function ActivityPage({ activities, accounts }: ActivityPageProps
       state.entries = rows;
       state.more = rows.length === PAGE;
       paged.current = false;
+      state.moreError = false;
       state.failed = false;
       // Looking at the page is the "seen".
       activityCenter.unseen = 0;
@@ -106,6 +108,8 @@ export default function ActivityPage({ activities, accounts }: ActivityPageProps
     const last = state.entries[state.entries.length - 1];
     if (!last || state.loading) return;
     const mine = ++sequence.current;
+    // Keep this cursor even if a new entry arrives while fetching or retrying the next page.
+    paged.current = true;
     state.loading = true;
     try {
       const rows = await call<ActivityEntry[]>('activity_page', {
@@ -116,11 +120,10 @@ export default function ActivityPage({ activities, accounts }: ActivityPageProps
       if (mine !== sequence.current) return;
       state.entries = [...state.entries, ...rows];
       state.more = rows.length === PAGE;
-      paged.current = true;
-      state.failed = false;
+      state.moreError = false;
     } catch {
       // The rows already shown stay; the page says the next ones could not be read.
-      if (mine === sequence.current) state.failed = true;
+      if (mine === sequence.current) state.moreError = true;
     } finally {
       if (mine === sequence.current) state.loading = false;
     }
@@ -248,6 +251,9 @@ export default function ActivityPage({ activities, accounts }: ActivityPageProps
                 </ItemList>
               </ItemGroup>
             ))}
+            {state.moreError && (
+              <Note tone="error" title={tr('Impossibile caricare le attività precedenti.', 'Could not load earlier activity.')} />
+            )}
             {state.more && (
               <Cluster justify="center">
                 <Button
@@ -255,7 +261,7 @@ export default function ActivityPage({ activities, accounts }: ActivityPageProps
                   onClick={() => void loadMore()}
                   disabled={state.loading}
                 >
-                  {tr('Carica altri', 'Load more')}
+                  {state.moreError ? tr('Riprova', 'Retry') : tr('Carica altri', 'Load more')}
                 </Button>
               </Cluster>
             )}

@@ -1,14 +1,14 @@
 import { Activity as KeepMounted, Suspense, lazy, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { CommandPalette, CommandsProvider, useCommand, useCommandPalette } from './ui/Commands';
 import Empty from './ui/Empty';
-import { rememberSearch } from './lib/search';
+import { mailSearchQuery, mailSearchSort, rememberSearch } from './lib/search';
 import { useLand } from './ui/motion';
 import Button from './ui/Button';
 import Toaster, { notify as showNotice, type NoticeAction } from './ui/Toaster';
 import { listen } from '@tauri-apps/api/event';
 import Sidebar from './components/Sidebar';
 import { AppShell, DrawerButton, QamilleBrand, TitleBar, ToolbarTab, ToolbarTabs, useMedia } from './ui/AppShell';
-import { KeyHints, StatusBar, StatusCell, Toolbar, ToolbarButton, ToolbarSpacer } from './ui/Toolbar';
+import { Toolbar, ToolbarButton, ToolbarSpacer } from './ui/Toolbar';
 import { ItemList, ItemRow } from './ui/ItemList';
 import ContentSplit from './ui/ContentSplit';
 import { Cluster, Column, Heading, Page, Text } from './ui/Layout';
@@ -23,10 +23,11 @@ import {
   zoomKey,
 } from './lib/shortcut-guard';
 import { syncErrors, type MailSyncStatus } from './lib/mail-sync';
-import SearchBar from './components/SearchBar';
+import SearchBar, { SearchResults } from './components/SearchBar';
 import Reader from './components/Reader';
 import PrintPreview from './components/PrintPreview';
 import HistoryUnreadDialog from './components/HistoryUnreadDialog';
+import { queueSelection } from './lib/undo-notices';
 import Onboarding from './components/Onboarding';
 import LegacyLocalNotice from './components/LegacyLocalNotice';
 import VaultNotice from './components/VaultNotice';
@@ -35,6 +36,7 @@ import type { AppEdition } from './components/ComputeSettings';
 import Settings, { type SettingsHandle } from './components/Settings';
 import UnsavedDialog from './components/UnsavedDialog';
 import Assistant from './components/Assistant';
+import { assistantSession } from './lib/assistant-server';
 import Calendar from './components/Calendar';
 import Contacts from './components/Contacts';
 import Meetings from './components/Meetings';
@@ -72,9 +74,12 @@ import {
   applyRows,
   carriesFlags,
   coalescing,
+  enqueueHistoryNotice,
+  type HistoryNotice,
   parseAppEvent,
   readRowsMax,
   sameFilter,
+  withPageRows,
 } from './lib/events';
 import type {
   Draft,
@@ -157,7 +162,7 @@ interface AppState {
   outputBusy: boolean;
   printPreview: { emails: Email[]; title: string } | null;
   /** The history brought many unread messages into an account's Inbox (EX-9): asked once. */
-  historyUnread: { accountId: number; count: number } | null;
+  historyUnread: HistoryNotice[];
   /** Accounts whose Spam or Trash, open now, is being fetched from the server (W3.1). */
   fetchingFolder: number[];
   /** The Professional build's first start (spec A8): shown before the main window. */
@@ -260,7 +265,7 @@ function MainWindow() {
     backendActivities: [],
     outputBusy: false,
     printPreview: null,
-    historyUnread: null,
+    historyUnread: [],
     fetchingFolder: [],
     startup: { phase: 'checking' },
     fatal: '',
@@ -330,6 +335,7 @@ function MainWindow() {
   const [listCursor, setListCursor] = useState<number | null>(null);
   const [calendarVisited, setCalendarVisited] = useState(false);
   const [assistantVisited, setAssistantVisited] = useState(false);
+  const [serverSession, setServerSession] = useState(0);
   const [singleKeyShortcuts, setSingleKeyShortcuts] = useState(() => readPreference('single-key-shortcuts') !== 'off');
   useEffect(() => setListCursor(null), [s.view, s.accountId, s.search, s.threads, mailPanes]);
 
@@ -465,6 +471,8 @@ function MainWindow() {
         // The local counter already accounts for the marks waiting for the backend.
         if (s.workspace && [...v.shownRead.values()].some(Boolean))
           result = { ...result, counts: { ...result.counts, Inbox: s.workspace.counts.Inbox } };
+        if (s.accountId !== null && !result.accounts.some((account) => account.id === s.accountId))
+          s.accountId = null;
         s.workspace = result;
       }
     } finally {
@@ -504,7 +512,10 @@ function MainWindow() {
     s.loading = true;
     const pageSize = s.search ? 20 : 60;
     const search = s.search;
-    const query = { folder: s.view, account_id: s.accountId, search, threads: s.threads, sort: s.searchSort };
+    const query = {
+      folder: s.view, account_id: s.accountId, search: mailSearchQuery(search), threads: s.threads,
+      sort: search ? mailSearchSort(search, s.searchSort) : '',
+    };
     try {
       const result =
         keepLoaded && !append
@@ -518,7 +529,7 @@ function MainWindow() {
               query: { ...query, offset: append ? s.page.next_offset || 0 : 0, limit: pageSize },
             });
       if (!result || request !== v.listRequest) return;
-      const shown = { ...result, items: result.items.map(rowShownAsRead) };
+      const shown = withPageRows(result, result.items.map(rowShownAsRead));
       s.page = append ? { ...shown, items: [...s.page.items, ...shown.items] } : shown;
       const selected = s.selected;
       if (
@@ -627,6 +638,8 @@ function MainWindow() {
       void refresh();
       return;
     }
+    const unknownCounts = s.page.next_offset !== null && s.page.unread_total != null &&
+      mine.some((id) => !s.page.items.some((item) => item.id === id));
     s.page = applyRows(
       s.page,
       mine,
@@ -634,6 +647,8 @@ function MainWindow() {
       filter,
       Date.now() / 1000,
     );
+    // An unseen row may have already contributed to the totals before the change.
+    if (unknownCounts) void refresh();
   }
   // The backend's typed events (ADR-0007 decision 5, INV-004): each one changes what it names and
   // nothing else. Undo events are applied here; a changed message is one read_rows; the counters
@@ -653,7 +668,7 @@ function MainWindow() {
     // The synchronization changed the mailboxes: take the snapshot again.
     if (event.kind === 'accounts-changed') return void refreshWorkspace();
     if (event.kind === 'history-unread')
-      return void (s.historyUnread = { accountId: event.account_id, count: event.count });
+      return void (s.historyUnread = enqueueHistoryNotice(s.historyUnread, { accountId: event.account_id, count: event.count }));
     // The first batch after a request is written: the folder shows what the server has.
     if (event.kind === 'history-progress' && s.fetchingFolder.includes(event.account_id))
       s.fetchingFolder = s.fetchingFolder.filter((id) => id !== event.account_id);
@@ -825,9 +840,9 @@ function MainWindow() {
     if (s.threadEmails.some((email) => email.id === id && email.read !== read))
       s.threadEmails = s.threadEmails.map((email) => (email.id === id ? { ...email, read } : email));
     if (s.page.items.some((item) => item.message_ids.includes(id)))
-      s.page = {
-        ...s.page,
-        items: s.page.items.map((item) =>
+      s.page = withPageRows(
+        s.page,
+        s.page.items.map((item) =>
           !item.message_ids.includes(id)
             ? item
             : read
@@ -836,7 +851,7 @@ function MainWindow() {
                 ? { ...item, read: false }
                 : item,
         ),
-      };
+      );
     // A reply under a row is a message of its own: its dot and the blue mark of the arrow follow.
     if (s.page.items.some((item) => item.replies?.some((reply) => reply.id === id && reply.read !== read)))
       s.page = {
@@ -1077,12 +1092,17 @@ function MainWindow() {
     ++v.listRequest;
     const run = () => {
       s.search = s.searchInput.trim();
+      if (!s.search) s.searchSort = '';
       void loadMail();
     };
     if (immediate) run();
     else v.searchTimer = setTimeout(run, 250);
   }
-  function applySearch(query: string, recovery = false) {
+  function sortSearch(value: string) {
+    s.searchSort = value;
+    void loadMail();
+  }
+  function applySearch(query: string, recovery?: 'broaden' | 'allAccounts') {
     if (recovery) {
       // The values are replaced, never edited in place, so keeping them is a snapshot.
       s.searchUndo = {
@@ -1094,7 +1114,8 @@ function MainWindow() {
         threadEmails: s.threadEmails,
         scroll: document.querySelector('.mail-scroll')?.scrollTop || 0,
       };
-    }
+      if (recovery === 'allAccounts') s.accountId = null;
+    } else s.searchUndo = null;
     s.searchInput = query;
     find(true);
   }
@@ -1120,7 +1141,7 @@ function MainWindow() {
     });
   }
   async function searchRemote(more = false) {
-    if (s.remoteBusy || !s.search) return;
+    if (s.remoteBusy || !s.search || s.search !== s.searchInput.trim()) return;
     s.remoteBusy = true;
     const activeQuery = s.search;
     const accountId = s.accountId;
@@ -1134,7 +1155,7 @@ function MainWindow() {
         local_only: boolean;
         notice: string | null;
       }>('search_remote_mail', {
-        query: activeQuery,
+        query: mailSearchQuery(activeQuery),
         accountId,
         cursor,
       });
@@ -1226,18 +1247,29 @@ function MainWindow() {
     const positionBefore = leftEntry === null ? -1 : orderBefore.indexOf(leftEntry);
     setBusy(ids, true);
     try {
-      for (const messageId of ids) {
+      const failure = await queueSelection(ids, async (messageId) => {
         const pending = await call<UndoAction>('queue_mail_action', {
           id: messageId,
           action: a,
           value: value || null,
         });
         queued(pending);
+      });
+      if (failure) {
+        const { accepted, remaining, error } = failure;
+        if (ids.length === 1) notify(errorText(error), true);
+        else notify(tr(
+          `Accodati in locale ${accepted} di ${ids.length}. Errore sul messaggio #${remaining[0]}, saltati ${remaining.length - 1}. L’esito sul server è separato. ${errorText(error)}`,
+          `Queued locally ${accepted} of ${ids.length}. Error on message #${remaining[0]}, skipped ${remaining.length - 1}. Server processing is separate. ${errorText(error)}`,
+        ), true, [{
+          label: tr(`Riprova i restanti (${remaining.length})`, `Retry remaining (${remaining.length})`),
+          run: () => void action(remaining[0], a, value, remaining),
+        }]);
+        void refresh();
+        return;
       }
-    } catch (e) {
-      notify(errorText(e), true);
-      void refresh();
-      return;
+      // UndoStack shows the local queue count alongside the actions. A second toast here
+      // would cover the very Undo button the user has only a few seconds to press.
     } finally {
       setBusy(ids, false);
     }
@@ -1763,7 +1795,7 @@ function MainWindow() {
         // counts as saved; a save that fails answers false.
         {
           sessionEnd: async () =>
-            s.view !== 'Settings' || !s.settingsDirty || (await settingsPanel.current?.save()) !== false,
+            s.view !== 'Settings' || !s.settingsDirty || (await settingsPanel.current?.save()) === true,
         },
       ),
     );
@@ -1870,6 +1902,7 @@ function MainWindow() {
 
   const workspace = workspaceReady ? s.workspace : null;
   const view = s.view;
+  const unreadNotice = s.historyUnread[0];
   const listedId = selectedListId();
   const syncingNow = syncing();
   const paletteLabel = tr('Palette comandi', 'Command palette');
@@ -1911,7 +1944,9 @@ function MainWindow() {
     </ToolbarTabs>
   );
   const viewBar = workspace && <Toolbar aria-label={viewLabel}>{places}</Toolbar>;
-  // The recording going on, on every page: the frame's status strip, there only while there is one.
+  // A sync that failed stays said in the frame's status strip, with the way to try again, until one goes through.
+  const syncFailed = errors.length > 0 && !syncingNow;
+  // The recording going on, on every page: the same strip, there only while there is one.
   const recording = useRecordingCapture(Boolean(workspace), notify);
   // An update ready to install, said in the same strip until the person restarts.
   const update = useUpdateReady();
@@ -1949,13 +1984,21 @@ function MainWindow() {
           inert={s.closingWindow}
         >
           <AppShell
-            frame="line"
+            frame="sheet"
             desktop={desktop}
             status={
-              recording || update ? (
+              recording || update || syncFailed ? (
                 <Cluster gap="xl" wrap={false}>
                   {recording && <MeetingRecordingIndicator capture={recording} onopen={() => navigate('Meetings')} />}
                   {update && <UpdateNotice update={update} onerror={(message) => notify(message, true)} />}
+                  {syncFailed && (
+                    <Cluster gap="sm" wrap={false}>
+                      <Text variant="strong" title={backendText(syncErrorText)}>
+                        {tr('Sincronizzazione non riuscita', 'Sync failed')}
+                      </Text>
+                      <Button variant="text" onClick={() => void sync()}>{tr('Riprova', 'Retry')}</Button>
+                    </Cluster>
+                  )}
                 </Cluster>
               ) : undefined
             }
@@ -1987,6 +2030,7 @@ function MainWindow() {
                     onValueChange={(value) => {
                       if (value === '') applySearch('');
                       else {
+                        s.searchUndo = null;
                         s.searchInput = value;
                         find();
                       }
@@ -2053,7 +2097,8 @@ function MainWindow() {
                     data-compose-main=""
                     label={tr('Nuovo messaggio', 'New message')}
                     icon={<Icon name="edit" size={18} />}
-                    variant="default"
+                    // One solid button in sight (Sigrid's R3) is the page's own: Done, New event, Record, Send.
+                    variant="outline"
                     keepWord
                     shortcut={singleKeyShortcuts ? 'N' : undefined}
                     aria-keyshortcuts={singleKeyShortcuts ? 'N' : undefined}
@@ -2063,29 +2108,6 @@ function MainWindow() {
                   </ToolbarButton>
                 </Toolbar>
               </TitleBar>
-            }
-            footer={
-              <StatusBar>
-                {errors.length > 0 && !syncingNow && (
-                  <StatusCell tone="danger" title={backendText(syncErrorText)}>
-                    {tr('Sincronizzazione non riuscita', 'Sync failed')}
-                    <Button variant="text" onClick={() => void sync()}>{tr('Riprova', 'Retry')}</Button>
-                  </StatusCell>
-                )}
-                <StatusCell end>
-                  <KeyHints
-                    aria-label={tr('Tasti', 'Keys')}
-                    ids={[
-                      ...(singleKeyShortcuts ? [{ keys: 'N', label: tr('Nuovo', 'New') }] : []),
-                      ...(singleKeyShortcuts && mailView && s.selected
-                        ? [{ keys: 'R', label: tr('Rispondi', 'Reply') }, { keys: 'E', label: tr('Archivia', 'Archive') }]
-                        : []),
-                      ...(mailView ? [{ keys: 'Ctrl K', label: tr('Cerca', 'Search') }] : []),
-                      { keys: 'Ctrl Shift K', label: tr('Comandi', 'Commands') },
-                    ]}
-                  />
-                </StatusCell>
-              </StatusBar>
             }
             tabs={viewsInTitleBar || viewsAtFoot ? undefined : viewBar}
             bottomBar={viewsAtFoot ? <nav aria-label={viewLabel} className="flex flex-1">{viewBar}</nav> : undefined}
@@ -2115,31 +2137,13 @@ function MainWindow() {
                 anchor={searchElement}
                 filtersOpen={s.filtersOpen}
                 onclosefilters={() => (s.filtersOpen = false)}
-                onopenfilters={() => (s.filtersOpen = true)}
                 query={s.searchInput}
                 workspace={workspace}
                 accountId={s.accountId}
                 page={s.page}
-                loading={s.loading}
-                error={s.searchError}
-                displayedQuery={s.displayedQuery}
                 sort={s.searchSort}
-                remoteBusy={s.remoteBusy}
-                remoteMore={!!s.remoteNext && s.remoteQuery === s.search && s.remoteAccount === s.accountId}
-                canUndo={!!s.searchUndo}
                 onquery={applySearch}
-                onsort={(value) => {
-                  s.searchSort = value;
-                  void loadMail();
-                }}
-                onremote={() => void searchRemote()}
-                onremotemore={() => void searchRemote(true)}
-                oncancel={() => void cancelRemote()}
-                onundo={undoSearch}
-                onallaccounts={() => {
-                  s.accountId = null;
-                  void loadMail();
-                }}
+                onsort={sortSearch}
                 focusSearch={() => searchElement.current?.focus()}
               />
             )}
@@ -2169,8 +2173,31 @@ function MainWindow() {
                     page={s.page}
                     view={view}
                     search={s.search}
+                    resultKey={`${s.displayedQuery}:${s.searchSort}`}
                     loading={s.loading}
                     searchError={s.searchError}
+                    searchTools={
+                      <SearchResults
+                        query={s.search}
+                        workspace={workspace}
+                        accountId={s.accountId}
+                        page={s.page}
+                        loading={s.loading || s.search !== s.searchInput.trim()}
+                        error={s.searchError}
+                        displayedQuery={s.displayedQuery}
+                        sort={s.searchSort}
+                        remoteBusy={s.remoteBusy}
+                        remoteMore={!!s.remoteNext && s.remoteQuery === s.search && s.remoteAccount === s.accountId}
+                        canUndo={!!s.searchUndo}
+                        onopenfilters={searchMail}
+                        onquery={applySearch}
+                        onsort={sortSearch}
+                        onremote={() => void searchRemote()}
+                        onremotemore={() => void searchRemote(true)}
+                        oncancel={() => void cancelRemote()}
+                        onundo={undoSearch}
+                      />
+                    }
                     accounts={workspace.accounts}
                     emptyAction={mailPanes === 1 && workspace.accounts.length === 0 && (
                       <Button variant="primary" onClick={() => navigate('Settings', undefined, () => {
@@ -2232,6 +2259,8 @@ function MainWindow() {
               ) : view === 'Settings' ? (
                 <Settings
                   ref={settingsPanel}
+                  sessionChanged={() => setServerSession((current) => current + 1)}
+                  openDrafts={() => navigate('Drafts')}
                   dirty={s.settingsDirty}
                   onDirtyChange={(dirty) => {
                     s.settingsDirty = dirty;
@@ -2333,6 +2362,7 @@ function MainWindow() {
               {assistantVisited && (
                 <KeepMounted mode={view === 'Assistant' ? 'visible' : 'hidden'}>
                   <Assistant
+                    key={assistantSession(workspace.settings, serverSession, workspace.accounts.map((account) => account.id))}
                     dark={darkNow === 'dark'}
                     notify={notify}
                     openMeeting={(source) => {
@@ -2357,8 +2387,6 @@ function MainWindow() {
                   }}
                   workspace={workspace}
                   close={closeComposer}
-                  compose={() => void compose()}
-                  singleKeyShortcuts={singleKeyShortcuts}
                   changed={() => {
                     v.workspaceSettling = loadWorkspace().catch((e) => notify(errorText(e), true));
                   }}
@@ -2403,13 +2431,14 @@ function MainWindow() {
           }}
         />
       )}
-      {workspace && s.historyUnread && (
+      {workspace && unreadNotice && (
         <HistoryUnreadDialog
-          accountId={s.historyUnread.accountId}
-          account={workspace?.accounts.find((a) => a.id === s.historyUnread?.accountId)?.email ?? ''}
-          count={s.historyUnread.count}
+          key={unreadNotice.accountId}
+          accountId={unreadNotice.accountId}
+          account={workspace.accounts.find((a) => a.id === unreadNotice.accountId)?.email ?? ''}
+          count={unreadNotice.count}
           onClose={(message, error) => {
-            s.historyUnread = null;
+            s.historyUnread = s.historyUnread.filter((notice) => notice.accountId !== unreadNotice.accountId);
             if (message) notify(message, error);
           }}
         />

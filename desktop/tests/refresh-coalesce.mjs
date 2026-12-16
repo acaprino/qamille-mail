@@ -537,6 +537,58 @@ try {
       'The commit costs one row read and one snapshot, and no list reload',
     );
   });
+  await step('Unread history stays with the correct account during a delayed confirmation', async () => {
+    await ready();
+    await page.evaluate(() => {
+      window.__previewCommandBarrier = { mark_old_unread_read: new Promise((resolve) => { window.completeRead = resolve; }) };
+    });
+    const dialog = page.getByRole('dialog', { name: 'Lots of old unread mail' });
+    await announce({ kind: 'history-unread', account_id: 1, count: 101 });
+    await dialog.getByRole('button', { name: /Mark as read/ }).click();
+    await announce({ kind: 'history-unread', account_id: 2, count: 222 });
+    await expect(dialog).toContainText('101 unread');
+    await page.evaluate(() => { window.completeRead(); });
+    await expect(dialog).toContainText('222 unread');
+    await dialog.getByRole('button', { name: 'Leave as is' }).click();
+    await expect(dialog).toHaveCount(0);
+  });
+  await step('Activity pagination preserves two pages and retries the failed cursor', async () => {
+    await page.route('**/__activity-test', (route) => route.fulfill({
+      contentType: 'text/html',
+      body: `<!doctype html><div id="fixture"></div><script type="module">
+        window.isTauri = true;
+        window.cursors = [];
+        window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
+          if (command !== 'activity_page') return;
+          window.cursors.push(args.beforeSeq);
+          if (window.cursors.length === 3) throw new Error('Temporary error');
+          const before = args.beforeSeq ?? 202;
+          return Array.from({ length: Math.min(args.limit, before - 1) }, (_, index) => ({
+            seq: before - 1 - index, at_ms: Date.now(), kind: 'event', code: 'syncComplete',
+            account_id: null, source: 'system', outcome: 'done', count: 1, subject: null,
+            detail: null, ref_kind: null, ref_id: null, undo_id: null,
+          }));
+        } };
+        const { mount } = await import('/tests/support/react-mount.js');
+        const { setLanguageChoice } = await import('/src/lib/i18n.ts');
+        const { default: ActivityPage } = await import('/src/components/ActivityPage.tsx');
+        setLanguageChoice('en');
+        mount(ActivityPage, { target: document.querySelector('#fixture'), props: { accounts: [], activities: [] } });
+      </script>`,
+    }));
+    await page.goto(new URL('/__activity-test', url).href);
+    const entries = page.locator('[data-activity-seq]');
+    const more = page.getByRole('button', { name: 'Load more' });
+    await expect(entries).toHaveCount(100);
+    await more.click();
+    await expect(entries).toHaveCount(200);
+    await more.click();
+    await expect(page.getByText('Could not load earlier activity.')).toBeVisible();
+    await expect(entries).toHaveCount(200);
+    await page.getByRole('button', { name: 'Retry' }).click();
+    await expect(entries).toHaveCount(201);
+    assert.deepEqual(await page.evaluate(() => window.cursors), [null, 102, 2, 2]);
+  });
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ passed: results.length, errors }));
 } catch (error) {

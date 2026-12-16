@@ -68,7 +68,7 @@ pub async fn meeting_discard_audio(id: u64, state: State<'_, DesktopState>) -> A
 #[tauri::command]
 pub async fn meeting_audio_cleanup_preview(state: State<'_, DesktopState>) -> AppResult<AudioCleanup> { let s = state.meetings.clone(); blocking(move || s.audio_cleanup_preview()).await }
 #[tauri::command]
-pub async fn meeting_audio_cleanup(state: State<'_, DesktopState>) -> AppResult<AudioCleanup> { let s = state.meetings.clone(); blocking(move || s.audio_cleanup()).await }
+pub async fn meeting_audio_cleanup(candidates: Vec<(u64, u64)>, state: State<'_, DesktopState>) -> AppResult<AudioCleanup> { let s = state.meetings.clone(); blocking(move || s.audio_cleanup(&candidates)).await }
 #[tauri::command]
 pub async fn meeting_cancel_job(id: u64, job_id: String, state: State<'_, DesktopState>) -> AppResult<MeetingDetail> { let s = state.meetings.clone(); blocking(move || s.cancel_job(id, &job_id)).await }
 #[tauri::command]

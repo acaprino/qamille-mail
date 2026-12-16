@@ -11,12 +11,18 @@ pub enum UndoOperation {
     },
     SendDraft {
         draft_id: u64,
+        #[serde(default)]
+        revision: Option<i64>,
     },
     DiscardDraft {
         draft_id: u64,
+        #[serde(default)]
+        revision: Option<i64>,
     },
     ScheduleDraft {
         draft_id: u64,
+        #[serde(default)]
+        revision: Option<i64>,
         send_at: i64,
     },
 }
@@ -24,9 +30,18 @@ impl UndoOperation {
     pub fn draft_id(&self) -> Option<u64> {
         match self {
             Self::Mail { .. } => None,
-            Self::SendDraft { draft_id }
-            | Self::DiscardDraft { draft_id }
+            Self::SendDraft { draft_id, .. }
+            | Self::DiscardDraft { draft_id, .. }
             | Self::ScheduleDraft { draft_id, .. } => Some(*draft_id),
+        }
+    }
+    /// Old queue entries without a revision need a fresh confirmation.
+    pub fn draft_revision(&self) -> Option<i64> {
+        match self {
+            Self::Mail { .. } => None,
+            Self::SendDraft { revision, .. }
+            | Self::DiscardDraft { revision, .. }
+            | Self::ScheduleDraft { revision, .. } => *revision,
         }
     }
     pub fn same_target(&self, other: &Self) -> bool {

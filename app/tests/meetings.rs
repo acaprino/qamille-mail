@@ -412,6 +412,8 @@ fn native_retry_after_restart_preserves_the_mcp_job_authorization_origin() {
     let job = failed.jobs.last().unwrap();
     assert_eq!(job.source_profile.as_deref(), Some("review-profile"));
     assert_eq!(job.state, "failed");
+    // The failed state is persisted before the worker releases its lease. A restart implies both have happened.
+    wait(|| f.repo.claim_job(id).is_ok());
     let reopened = MeetingService::new(f.context.clone(), f.repo.clone(), f.audio.clone(), f.processor.clone());
     reopened.recover_interrupted().unwrap();
     f.processor.ai_allowed.store(false, Ordering::SeqCst);
@@ -1633,6 +1635,20 @@ fn join_and_record_starts_one_linked_recording_with_default_devices() {
     assert!(service.tick().unwrap().view.recording, "Join and record is unavailable while recording");
 }
 
+#[test]
+fn failed_launch_does_not_start_capture() {
+    let f = Fixture::new();
+    two_microphones_and_two_outputs(&f);
+    let calendars = Arc::new(Calendars::default());
+    let service = reminders(&f, &calendars);
+    let result = service.join_and_record("design", "Design".into(), None, || {
+        Err(qamille::application::AppError::external("launch failed"))
+    });
+    assert!(result.is_err());
+    assert_eq!(f.audio.starts.load(Ordering::SeqCst), 0);
+    assert!(f.service.list().unwrap().is_empty());
+}
+
 fn two_microphones_and_two_outputs(f: &Fixture) {
     let device = |id: &str, kind: &str, is_default: bool| AudioDevice {
         id: id.into(),
@@ -1940,7 +1956,7 @@ mod audio_verdict {
         assert_eq!((cleanup.meetings, cleanup.bytes), (0, 0));
         assert_eq!(
             serde_json::to_value(&cleanup).unwrap(),
-            serde_json::json!({ "meetings": 0, "bytes": 0 })
+            serde_json::json!({ "meetings": 0, "bytes": 0, "candidates": [] })
         );
     }
 }
@@ -2665,7 +2681,7 @@ fn a_job_holding_the_meeting_leaves_the_audio_for_the_cleanup() {
     assert!(!opened.audio_removed && opened.has_audio);
     assert!(!audio_files(&folder).is_empty());
     drop(lease);
-    let swept = f.service.audio_cleanup().unwrap();
+    let swept = f.service.audio_cleanup(&f.service.audio_cleanup_preview().unwrap().candidates).unwrap();
     assert_eq!(swept.meetings, 1);
     assert!(swept.bytes > 0);
     assert!(f.service.read(id).unwrap().audio_removed);
@@ -2695,7 +2711,7 @@ fn a_busy_recorder_leaves_the_audio_and_the_commit_stands() {
     assert_eq!(opened.capture.chunks.len(), 2);
     assert_eq!(audio_files(&folder).len(), 4);
     drop(lock);
-    assert_eq!(f.service.audio_cleanup().unwrap().meetings, 1);
+    assert_eq!(f.service.audio_cleanup(&f.service.audio_cleanup_preview().unwrap().candidates).unwrap().meetings, 1);
     assert!(f.service.read(id).unwrap().audio_removed);
 }
 
@@ -2758,6 +2774,7 @@ fn cleanup_counts_then_removes_only_clean_meetings() {
         preview,
         AudioCleanup {
             meetings: 2,
+            candidates: preview.candidates.clone(),
             bytes: clean_bytes + busy_bytes
         },
         "the clean meeting and the one a job holds"
@@ -2766,12 +2783,20 @@ fn cleanup_counts_then_removes_only_clean_meetings() {
         assert!(!audio_files(folder).is_empty(), "a preview deletes nothing");
     }
 
-    let swept = f.service.audio_cleanup().unwrap();
+    assert_eq!(preview.candidates.len(), 2);
+    for id in [81, 85] {
+        assert!(preview.candidates.contains(&(id, f.repo.read(id).unwrap().unwrap().revision)));
+    }
+    assert_eq!(f.repo.discard_audio_checked(81, Some(u64::MAX)).unwrap_err().code, "revision_conflict");
+    assert_eq!(f.service.audio_cleanup(&[(81, u64::MAX)]).unwrap().meetings, 0);
+    assert!(!audio_files(&clean).is_empty());
+    let swept = f.service.audio_cleanup(&preview.candidates).unwrap();
     assert_eq!(
         swept,
         AudioCleanup {
             meetings: 1,
-            bytes: clean_bytes
+            bytes: clean_bytes,
+            ..Default::default()
         },
         "the busy meeting is skipped"
     );
@@ -2791,10 +2816,11 @@ fn cleanup_counts_then_removes_only_clean_meetings() {
 
     drop(lease);
     assert_eq!(
-        f.service.audio_cleanup().unwrap(),
+        f.service.audio_cleanup(&f.service.audio_cleanup_preview().unwrap().candidates).unwrap(),
         AudioCleanup {
             meetings: 1,
-            bytes: busy_bytes
+            bytes: busy_bytes,
+            ..Default::default()
         }
     );
     assert!(audio_files(&busy).is_empty());
@@ -2802,7 +2828,7 @@ fn cleanup_counts_then_removes_only_clean_meetings() {
         f.service.audio_cleanup_preview().unwrap(),
         AudioCleanup::default()
     );
-    assert_eq!(f.service.audio_cleanup().unwrap(), AudioCleanup::default());
+    assert_eq!(f.service.audio_cleanup(&f.service.audio_cleanup_preview().unwrap().candidates).unwrap(), AudioCleanup::default());
 }
 
 #[test]

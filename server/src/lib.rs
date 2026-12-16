@@ -20,6 +20,7 @@ pub mod llm_builtin;
 pub mod origin;
 pub mod password;
 pub mod process;
+mod settings;
 pub mod sync;
 
 use std::future::Future;
@@ -96,21 +97,7 @@ impl compute::UsageSink for AccountsUsage {
         if usage.requests == 0 && usage.audio_seconds == 0.0 && usage.embedded_tokens == 0 {
             return;
         }
-        let accounts = Arc::clone(&self.0);
-        let user_id = user_id.to_owned();
-        let usage = accounts::ComputeUsage {
-            requests: usage.requests,
-            audio_seconds: usage.audio_seconds,
-            embedded_tokens: usage.embedded_tokens,
-            ..accounts::ComputeUsage::default()
-        };
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            runtime.spawn(async move {
-                if let Err(error) = accounts.record_usage(&user_id, usage).await {
-                    tracing::warn!(code = error.code(), "contatori di calcolo non salvati");
-                }
-            });
-        }
+        self.0.buffer_usage(user_id, usage);
     }
 }
 
@@ -140,13 +127,25 @@ impl Server {
         migrations: &[db::Migration],
     ) -> Result<Self, StartError> {
         config.validate()?;
+        // Child processes run in private working directories. Resolve the server's paths before
+        // passing them to a child, even for the default relative "data" directory.
+        let absolute = |path: &std::path::Path| std::path::absolute(path).map_err(|error| StartError::DataDir {
+            path: path.display().to_string(),
+            reason: error.to_string(),
+        });
+        config.data_dir = absolute(&config.data_dir)?;
+        config.models_dir = config.models_dir.as_deref().map(absolute).transpose()?;
+        config.speech_models_dir = config.speech_models_dir.as_deref().map(absolute).transpose()?;
         std::fs::create_dir_all(&config.data_dir).map_err(|e| StartError::DataDir {
             path: config.data_dir.display().to_string(),
             reason: e.to_string(),
         })?;
         // Le impostazioni dell'assistente salvate dal pannello valgono sopra il file e l'ambiente.
         let llm_base = config.llm.clone();
-        if let Some(settings) = llm::LlmSettings::load(&config.data_dir.join(llm::SETTINGS_FILE)) {
+        let llm_file = settings::File::new(&config, llm::SETTINGS_FILE);
+        llm_file.prepare()?;
+        settings::File::new(&config, embedding::SETTINGS_FILE).prepare()?;
+        if let Some(settings) = llm::LlmSettings::load(&llm_file) {
             match settings.applied_to(&config.llm) {
                 Ok(llm) => config.llm = llm,
                 Err(error) => tracing::error!(%error, "impostazioni dell'assistente del pannello non valide: vale la configurazione"),
@@ -318,17 +317,21 @@ impl Server {
         let parser = compute::parser::ParserCommand::current_exe()
             .map_err(|e| StartError::Serve(format!("non trovo il lettore dei documenti: {e}")))?;
         let backend: Arc<dyn compute::ComputeBackend> =
-            Arc::new(compute::engine::OnnxBackend::new(self.config.models_dir(), parser));
+            Arc::new(compute::engine::OnnxBackend::new(self.config.models_dir(), parser)
+                .with_mirror(self.config.models_mirror()));
         // Audio of a transcription lives only in a private folder of the data folder (INV-2).
         let speech = Arc::new(
             compute::speech::WhisperBackend::new(self.config.speech_models_dir())
-                .with_work_dir(self.config.data_dir.join("compute-work")),
+                .with_work_dir(self.config.data_dir.join("compute-work"))
+                .with_mirror(self.config.models_mirror()),
         );
         let parallelism = self
             .config
             .transcription_parallelism
             .unwrap_or_else(compute::speech::default_parallelism);
-        Ok(self.with_compute(backend, speech, parallelism))
+        let work = speech.work_dir().to_owned();
+        Ok(self.with_compute(backend, speech, parallelism)
+            .with_on_start(move || compute::speech::cleanup_work_dir(&work)))
     }
 
     /// Lo stato delle rotte di calcolo, se montate (per i test).
@@ -359,7 +362,7 @@ impl Server {
             let embedding_admin = embedding::EmbeddingAdmin::new(
                 remote_embedding.clone(),
                 Arc::clone(&parts.backend),
-                self.config.data_dir.join(embedding::SETTINGS_FILE),
+                settings::File::new(&self.config, embedding::SETTINGS_FILE),
                 std::time::Duration::from_secs(self.config.embedding_switch_pause_secs),
             );
             let state = compute::ComputeState::new(
@@ -398,7 +401,7 @@ impl Server {
             let admin = llm::LlmAdmin::new(
                 holder.clone(),
                 self.llm_base.clone(),
-                self.config.data_dir.join(llm::SETTINGS_FILE),
+                settings::File::new(&self.config, llm::SETTINGS_FILE),
                 Arc::clone(&accounts),
                 Arc::clone(&sink),
                 supervisor.clone().zip(self.config.llm.builtin_model.clone()).map(|(supervisor, model)| (model, supervisor)),
@@ -566,7 +569,8 @@ impl Server {
         let public_result = joined(public_task.await);
         // I figli dei lettori finiscono qui, anche se un'inferenza è ancora in corso.
         if let Some(backend) = backend {
-            backend.shutdown();
+            tokio::task::spawn_blocking(move || backend.shutdown()).await
+                .map_err(|e| StartError::Serve(e.to_string()))?;
         }
         let admin_result = match admin_task {
             Some(task) if public_result.is_ok() => joined(task.await),
@@ -574,8 +578,15 @@ impl Server {
         };
         // Dopo gli ascolti: nessuna richiesta nuova può più chiedere il figlio interno.
         if let Some(gateway) = self.compute_state_ref().and_then(|compute| compute.llm_gateway()) {
-            gateway.shutdown();
+            tokio::task::spawn_blocking(move || gateway.shutdown()).await
+                .map_err(|e| StartError::Serve(e.to_string()))?;
         }
+        tokio::time::timeout(Duration::from_secs(4), self.state.accounts.db().flush_usage())
+            .await.map_err(|_| StartError::Serve("tempo esaurito salvando i consumi".to_owned()))?
+            .map_err(|error| {
+                tracing::error!(code = error.code(), "consumi non salvati allo spegnimento");
+                StartError::Serve(error.to_string())
+            })?;
         public_result?;
         admin_result?;
         tracing::info!("server fermato");
@@ -592,20 +603,80 @@ async fn bind(addr: SocketAddr) -> Result<tokio::net::TcpListener, StartError> {
         })
 }
 
+const CONNECTIONS: usize = 256;
+const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(25);
+
+async fn wait_for_shutdown(stop: &mut tokio::sync::watch::Receiver<bool>) {
+    let _ = stop.wait_for(|stopped| *stopped).await;
+}
+
 async fn run(
     listener: tokio::net::TcpListener,
     router: Router,
     mut stop: tokio::sync::watch::Receiver<bool>,
 ) -> Result<(), StartError> {
-    axum::serve(
-        listener,
-        router.into_make_service_with_connect_info::<SocketAddr>(),
-    )
-    .with_graceful_shutdown(async move {
-        let _ = stop.wait_for(|stopped| *stopped).await;
-    })
-    .await
-    .map_err(|e| StartError::Serve(e.to_string()))
+    let mut connections = tokio::task::JoinSet::new();
+    loop {
+        tokio::select! {
+            biased;
+            _ = wait_for_shutdown(&mut stop) => break,
+            Some(result) = connections.join_next(), if !connections.is_empty() => {
+                if let Err(error) = result {
+                    tracing::error!(panic = error.is_panic(), "connessione HTTP interrotta");
+                }
+            }
+            accepted = listener.accept(), if connections.len() < CONNECTIONS => {
+                match accepted {
+                    Ok((socket, peer)) => {
+                        connections.spawn(serve_connection(socket, peer, router.clone(), stop.clone()));
+                    }
+                    Err(error) => {
+                        tracing::warn!(kind = ?error.kind(), "connessione non accettata");
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                }
+            }
+        }
+    }
+    drop(listener);
+    let drain = async {
+        while let Some(result) = connections.join_next().await {
+            if let Err(error) = result {
+                tracing::error!(panic = error.is_panic(), "connessione interrotta allo spegnimento");
+            }
+        }
+    };
+    if tokio::time::timeout(DRAIN_TIMEOUT, drain).await.is_err() {
+        tracing::warn!("tempo di attesa terminato, chiudo le connessioni rimaste");
+    }
+    Ok(())
+}
+
+async fn serve_connection(
+    socket: tokio::net::TcpStream,
+    peer: SocketAddr,
+    router: Router,
+    mut stop: tokio::sync::watch::Receiver<bool>,
+) {
+    use hyper_util::rt::{TokioIo, TokioTimer};
+    use tower::ServiceExt;
+    let service = hyper::service::service_fn(move |mut request: hyper::Request<hyper::body::Incoming>| {
+        request.extensions_mut().insert(axum::extract::ConnectInfo(peer));
+        router.clone().oneshot(request)
+    });
+    let connection = hyper::server::conn::http1::Builder::new()
+        .timer(TokioTimer::new())
+        .header_read_timeout(HEADER_TIMEOUT)
+        .serve_connection(TokioIo::new(socket), service);
+    tokio::pin!(connection);
+    tokio::select! {
+        _ = &mut connection => {}
+        _ = wait_for_shutdown(&mut stop) => {
+            connection.as_mut().graceful_shutdown();
+            let _ = connection.await;
+        }
+    }
 }
 
 /// `Router::merge` va in panico su una rotta doppia: qui diventa un errore di avvio leggibile.
@@ -618,4 +689,28 @@ fn catch_duplicate_route(build: impl FnOnce() -> Router) -> Result<Router, Start
             .unwrap_or_else(|| "panico sconosciuto".to_owned());
         StartError::DuplicateRoute(text)
     })
+}
+
+#[cfg(test)]
+mod connection_tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn unfinished_headers_expire_before_a_handler_runs() {
+        let listener = bind(([127, 0, 0, 1], 0).into()).await.unwrap();
+        let mut client = tokio::net::TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+        let (socket, peer) = listener.accept().await.unwrap();
+        let (_stop, rx) = tokio::sync::watch::channel(false);
+        client.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n").await.unwrap();
+        tokio::time::pause();
+        let task = tokio::spawn(serve_connection(socket, peer, Router::new(), rx));
+        tokio::task::yield_now().await;
+        assert!(!task.is_finished());
+        tokio::time::advance(HEADER_TIMEOUT + Duration::from_secs(1)).await;
+        tokio::time::timeout(Duration::from_secs(1), task).await.unwrap().unwrap();
+        let mut received = Vec::new();
+        let _ = client.read_to_end(&mut received).await;
+        assert!(!received.starts_with(b"HTTP/1.1 200"));
+    }
 }

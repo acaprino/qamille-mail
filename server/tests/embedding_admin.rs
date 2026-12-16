@@ -272,7 +272,7 @@ async fn a_good_model_is_saved_declared_used_and_removed() {
     assert_eq!(saved.body["api_key"], json!({"hint": "…9876"}));
     assert_eq!(saved.body["active"], json!({"model": REMOTE_MODEL, "dimensions": 256}));
     assert!(!saved.text.contains(SERVICE_KEY), "{}", saved.text);
-    assert!(std::fs::read_to_string(settings_file(&ts)).unwrap().contains(SERVICE_KEY));
+    assert!(!std::fs::read_to_string(settings_file(&ts)).unwrap().contains(SERVICE_KEY));
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -438,6 +438,27 @@ async fn the_same_name_with_other_vectors_is_another_model() {
     assert_eq!(health(&ts, &login.device_key).await.body["embedding"]["model"], declared.as_str());
     // Il vettore di prova sta nel file, non nelle risposte.
     assert!(admin(&ts, "GET", None).await.body.get("probe").is_none());
+}
+
+#[tokio::test]
+async fn damaged_model_history_never_reuses_an_incompatible_identity() {
+    let ts = server(Local::new(true));
+    let (service, url) = upstream(DIM).await;
+    assert_eq!(admin(&ts, "PUT", Some(remote_settings(&url))).await.body["active"]["model"], REMOTE_MODEL);
+    std::fs::write(records_file(&ts), b"{").unwrap();
+    std::fs::remove_file(records_file(&ts).with_extension("json.bak")).unwrap();
+    let restarted = ts_server(&ts).with_compute(Local::new(true), Arc::new(Speech), 1);
+    let ts = rebuild(restarted, ts);
+    service.other_vectors.store(true, Ordering::SeqCst);
+    let changed = admin(&ts, "PUT", Some(remote_settings(&url))).await;
+    assert_eq!(changed.body["active"]["model"], format!("{REMOTE_MODEL}#1"), "{}", changed.text);
+    std::fs::write(records_file(&ts), b"{}").unwrap();
+    std::fs::remove_file(records_file(&ts).with_extension("json.bak")).unwrap();
+    assert_eq!(admin(&ts, "DELETE", None).await.status, 200);
+    std::fs::remove_file(records_file(&ts)).unwrap();
+    service.other_vectors.store(false, Ordering::SeqCst);
+    let changed = admin(&ts, "PUT", Some(remote_settings(&url))).await;
+    assert_eq!(changed.body["active"]["model"], format!("{REMOTE_MODEL}#2"), "{}", changed.text);
 }
 
 #[tokio::test]

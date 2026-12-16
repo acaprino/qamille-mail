@@ -87,8 +87,8 @@ pub fn for_undo_action(action: &UndoAction) -> Option<NewActivity> {
             }
             (name.clone(), "email", *email_id)
         }
-        UndoOperation::SendDraft { draft_id } => (code::SEND.to_string(), "draft", *draft_id),
-        UndoOperation::DiscardDraft { draft_id } => (code::DISCARD_DRAFT.to_string(), "draft", *draft_id),
+        UndoOperation::SendDraft { draft_id, .. } => (code::SEND.to_string(), "draft", *draft_id),
+        UndoOperation::DiscardDraft { draft_id, .. } => (code::DISCARD_DRAFT.to_string(), "draft", *draft_id),
         UndoOperation::ScheduleDraft { draft_id, .. } => {
             (code::SCHEDULE_DRAFT.to_string(), "draft", *draft_id)
         }

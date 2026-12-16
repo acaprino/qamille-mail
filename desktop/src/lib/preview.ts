@@ -719,6 +719,8 @@ export async function previewCommand(
     }
     case 'queue_draft_action': {
       const draft_id = Number(args.id);
+      if (store.drafts.find((d) => d.id === draft_id)?.updated !== args.expectedRevision)
+        throw new Error('This draft changed. Reopen it before confirming.');
       if (args.action === 'send') return queue({ kind: 'send_draft', draft_id });
       if (args.action === 'discard') return queue({ kind: 'discard_draft', draft_id });
       return queue({ kind: 'schedule_draft', draft_id, send_at: Number(args.sendAt) });

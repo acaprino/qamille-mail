@@ -29,7 +29,7 @@ import {
   type VisibleCalendarEvent,
 } from '../lib/calendar';
 import { LoadGate } from '../lib/load-gate';
-import { calendarFormChanges, calendarTimeChanges, type CalendarForm } from '../lib/calendar-edit';
+import { calendarFormChanges, calendarTimeChanges, selectedSeries, type CalendarForm } from '../lib/calendar-edit';
 import { scheduleItem, type ScheduleItem } from '../lib/calendar-schedule';
 import { folderLabel, tr } from '../lib/i18n';
 import { readPreference, savePreference } from '../lib/preferences';
@@ -61,7 +61,6 @@ type View = 'day' | 'week' | 'month';
 type CalendarDeletion = {
   id: string;
   title: string;
-  seriesId?: string;
   revision?: string;
   calendar: CalendarChoice;
   scope: string;
@@ -169,6 +168,8 @@ export default function Calendar({ active = true, notify, openSettings, resume }
       description: '',
       recurrence: '',
       scope: 'instance',
+      master: null as ProviderEvent | null,
+      loadingSeries: false,
       online: false,
       sendUpdates: 'all',
       targetKey: calendarKey(localCalendar),
@@ -187,6 +188,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
   const formId = useId();
   const creationKey = useRef('');
   const editGeneration = useRef(0);
+  const seriesRequest = useRef(0);
   const titleInput = useRef<HTMLInputElement>(null);
   const newEventButton = useRef<HTMLButtonElement>(null);
   const closeEventButton = useRef<HTMLButtonElement>(null);
@@ -267,6 +269,8 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     };
   }
   const D = derive();
+  const needsMaster = () => s.scope === 'series' && !!s.selected?.raw?.recurringEventId &&
+    !selectedSeries(s.scope, s.selected.raw.recurringEventId, s.master);
   const {
     shown,
     allShown,
@@ -442,6 +446,9 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     s.description = event?.notes || '';
     s.recurrence = event?.raw?.recurrence?.[0] || '';
     s.scope = 'instance';
+    ++seriesRequest.current;
+    s.master = null;
+    s.loadingSeries = false;
     s.online = false;
     s.sendUpdates = 'all';
     creationKey.current = crypto.randomUUID();
@@ -456,6 +463,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     void tick().then(() => titleInput.current?.focus());
   }
   function closeEditor() {
+    ++seriesRequest.current;
     s.form = false;
     s.sheetVisible = false;
     s.selected = null;
@@ -587,11 +595,35 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     }
   }
 
+  async function selectScope(scope: string) {
+    if (s.busy || scope === s.scope) return;
+    const request = ++seriesRequest.current;
+    const seriesId = s.selected?.raw?.recurringEventId;
+    s.scope = scope;
+    s.sheetError = '';
+    s.master = null;
+    s.loadingSeries = scope === 'series' && !!seriesId;
+    if (!s.loadingSeries) return;
+    try {
+      const master = await calendarCall<ProviderEvent>('read_event', {
+        ...calendarArgs(derive().selectedCalendar), id: seriesId,
+      });
+      if (request !== seriesRequest.current) return;
+      if (!selectedSeries(scope, seriesId, master))
+        throw new Error(tr('Riapri la serie per verificarne la versione.', 'Reopen the series to check its version.'));
+      s.master = master;
+    } catch (e) {
+      if (request === seriesRequest.current) s.sheetError = errorText(e);
+    } finally {
+      if (request === seriesRequest.current) s.loadingSeries = false;
+    }
+  }
+
   // True when the event was saved; false when nothing was sent (invalid times, read-only, a save
   // already running) or the save failed.
   async function save(): Promise<boolean> {
     const { timeError, readOnly, formCalendar } = derive();
-    if (s.busy || timeError || readOnly) return false;
+    if (s.busy || timeError || readOnly || needsMaster()) return false;
     const generation = editGeneration.current;
     const event = s.selected;
     const edited = formValues();
@@ -613,9 +645,8 @@ export default function Calendar({ active = true, notify, openSettings, resume }
         };
         if (s.online) args.online = true;
         if (event?.raw) {
-          let master: ProviderEvent | undefined;
-          if (event.raw.recurringEventId && editScope === 'series') {
-            master = await calendarCall<ProviderEvent>('read_event', { ...calendarArgs(calendar), id: event.raw.recurringEventId });
+          const master = selectedSeries(editScope, event.raw.recurringEventId, s.master);
+          if (master) {
             args.id = master.id;
             args.expected_revision = master.revision;
           }
@@ -688,12 +719,12 @@ export default function Calendar({ active = true, notify, openSettings, resume }
   function askDelete() {
     const event = s.selected;
     const { selectedCalendar, readOnly } = derive();
-    if (!event || s.busy || readOnly) return;
+    if (!event || s.busy || readOnly || needsMaster()) return;
+    const master = selectedSeries(s.scope, event.raw?.recurringEventId, s.master);
     s.deleteTarget = {
-      id: event.id,
-      title: event.title.trim(),
-      seriesId: event.raw?.recurringEventId,
-      revision: event.raw?.revision,
+      id: master?.id ?? event.id,
+      title: (master?.summary ?? master?.title ?? event.title).trim(),
+      revision: master?.revision ?? event.raw?.revision,
       calendar: { ...selectedCalendar },
       scope: s.scope,
       updates: s.sendUpdates,
@@ -703,23 +734,14 @@ export default function Calendar({ active = true, notify, openSettings, resume }
   async function remove() {
     const target = s.deleteTarget;
     if (!target || s.busy) return;
-    const { calendar, scope, updates, seriesId } = target;
+    const { calendar, scope, updates } = target;
     s.busy = true;
     try {
       if (desktop) {
-        let { id, revision } = target;
-        if (seriesId && scope === 'series') {
-          const master = await calendarCall<{ id: string; revision: string }>('read_event', {
-            ...calendarArgs(calendar),
-            id: seriesId,
-          });
-          id = master.id;
-          revision = master.revision;
-        }
         await calendarCall('delete_event', {
           ...calendarArgs(calendar),
-          id,
-          expected_revision: revision,
+          id: target.id,
+          expected_revision: target.revision,
           scope,
           send_updates: updates,
         });
@@ -1198,13 +1220,15 @@ export default function Calendar({ active = true, notify, openSettings, resume }
             {s.sheetError && <Note tone="error" title={s.sheetError} />}
             {isRecurring && !readOnly && (
               <FieldRow label={tr('Applica a', 'Apply to')}>
-                <Select value={s.scope} onChange={(value) => (s.scope = value)} items={scopeItems} aria-label={tr('Applica a', 'Apply to')} disabled={s.busy} />
+                <Select value={s.scope} onChange={(value) => void selectScope(value)} items={scopeItems} aria-label={tr('Applica a', 'Apply to')} disabled={s.busy} />
               </FieldRow>
             )}
+            {s.loadingSeries && <Text role="status">{tr('Lettura della serie…', 'Loading series…')}</Text>}
+            {s.master && <Text role="status">{tr('Serie', 'Series')} · {s.master.summary || s.master.title || s.master.id}</Text>}
             <Cluster justify="between">
               <Cluster>
                 {selected && !readOnly && (
-                  <Button type="button" variant="text" disabled={s.busy} onClick={askDelete}>
+                  <Button type="button" variant="text" disabled={s.busy || needsMaster()} onClick={askDelete}>
                     <Icon name="trash" size={14} />
                     {tr('Elimina', 'Delete')}
                   </Button>
@@ -1215,7 +1239,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
                   {D.dirty ? tr('Scarta modifiche', 'Discard changes') : readOnly ? tr('Chiudi', 'Close') : tr('Annulla', 'Cancel')}
                 </Button>
                 {!readOnly && (
-                  <Button type="submit" form={formId} variant="primary" disabled={s.busy || timeError}>
+                  <Button type="submit" form={formId} variant="primary" disabled={s.busy || timeError || needsMaster()}>
                     {s.busy ? tr('Salvataggio…', 'Saving…') : tr('Salva', 'Save')}
                   </Button>
                 )}

@@ -422,7 +422,9 @@ mod staging_tests {
         drop(ACTIVE_IMPORTS.lock().unwrap().remove(&record).unwrap());
         cleanup_draft_attachments_at(&root, &Store::default(), crate::model::now_ts()).unwrap();
         assert!(Path::new(&staged.paths[0]).exists());
-        cleanup_draft_attachments_at(&root, &Store::default(), future).unwrap();
+        let mut detached = Store::default();
+        detached.cache_removals.push(staged.paths[0].clone());
+        cleanup_draft_attachments_at(&root, &detached, future).unwrap();
         assert!(!Path::new(&staged.paths[0]).exists());
         assert!(!record.exists());
         assert_eq!(std::fs::read(source).unwrap(), b"long editor session");
@@ -458,6 +460,7 @@ fn cleanup_draft_attachments_at(root: &Path, store: &Store, now: i64) -> AppResu
     let _lock = import_lock(&managed)?;
     let mut keep = HashSet::new();
     let mut referenced = store.clone();
+    referenced.cache_removals.clear();
     visit_paths(&mut referenced, |path| {
         let path = resolve_path(path, root)?;
         if let Ok(path) = Path::new(&path).canonicalize() {

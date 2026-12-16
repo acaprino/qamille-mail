@@ -269,6 +269,15 @@ pub fn search(
 ) -> AppResult<Option<Vec<u64>>> {
     let parsed =
         ParsedQuery::parse_scoped(store, query, now, account).map_err(AppError::validation)?;
+    search_parsed(root, store, &parsed, account, sort)
+}
+pub fn search_parsed(
+    root: &Path,
+    store: &Store,
+    parsed: &ParsedQuery,
+    account: Option<u32>,
+    sort: &str,
+) -> AppResult<Option<Vec<u64>>> {
     let mut readers = HashMap::new();
     let mut ranked = Vec::new();
     for owner in store
@@ -277,14 +286,19 @@ pub fn search(
         .filter(|owner| account.is_none_or(|id| id == owner.id))
     {
         if let Some(reader) = Reader::open(root, owner.id)? {
-            ranked.extend(reader.rank(store, &parsed, store.emails.len())?);
+            ranked.extend(reader.rank(store, parsed, store.emails.len())?);
             readers.insert(owner.id, reader);
         }
     }
     if readers.is_empty() {
         return Ok(None);
     }
-    ranked.sort_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)));
+    let known: HashMap<_, _> = store.emails.iter().map(|email| (email.id, email)).collect();
+    ranked.sort_by(|a, b| {
+        a.1.total_cmp(&b.1)
+            .then_with(|| known[&b.0].date.cmp(&known[&a.0].date))
+            .then(b.0.cmp(&a.0))
+    });
     let mut ids: Vec<_> = ranked.into_iter().map(|hit| hit.0).collect();
     let mut seen: std::collections::HashSet<_> = ids.iter().copied().collect();
     for email in store
@@ -293,14 +307,13 @@ pub fn search(
         .filter(|email| account.is_none_or(|id| id == email.account_id))
     {
         let matched = match readers.get(&email.account_id) {
-            Some(reader) if reader.current(email)? => reader.matches(email, &parsed, false)?,
+            Some(reader) if reader.current(email)? => reader.matches(email, parsed, false)?,
             _ => parsed.matches(email, store),
         };
         if matched && seen.insert(email.id) {
             ids.push(email.id);
         }
     }
-    let known: HashMap<_, _> = store.emails.iter().map(|email| (email.id, email)).collect();
     let nearest = matches!(sort, "nearest" | "closest")
         || (sort.is_empty() && parsed.words().is_empty() && parsed.around_center().is_some());
     if nearest {

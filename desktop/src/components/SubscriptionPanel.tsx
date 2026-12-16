@@ -78,6 +78,8 @@ export default function SubscriptionPanel({ url, account, computeMode, onChanged
   const heading = useRef<HTMLHeadingElement>(null);
   useFocusAfterStep(heading, waiting?.id ?? null);
   const live = useRef(true);
+  const latest = useRef({ onChanged, computeMode });
+  latest.current = { onChanged, computeMode };
   useEffect(() => () => void (live.current = false), []);
   // The plans come from the server's description: one that cannot be read is said, with «Riprova».
   const [plansError, setPlansError] = useState('');
@@ -98,7 +100,8 @@ export default function SubscriptionPanel({ url, account, computeMode, onChanged
     let stopped = false;
     // A look that failed is said under the panel until a later one gets an answer.
     let lookFailed = false;
-    const timer = setInterval(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    const check = () => {
       void call<CheckoutStatus>('server_checkout_status', { id: waiting.id })
         .then(async (status) => {
           if (stopped || !live.current) return;
@@ -111,7 +114,7 @@ export default function SubscriptionPanel({ url, account, computeMode, onChanged
           setWaiting(null);
           if (status.status === 'completed') {
             try {
-              if (computeMode === 'off') await call('compute_set_mode', { mode: 'server' });
+              if (latest.current.computeMode === 'off') await call('compute_set_mode', { mode: 'server' });
               notify(tr('Abbonamento attivo: il calcolo passa al server.', 'Subscription active: compute moves to the server.'));
             } catch (e) {
               // Paid all the same: only the switch failed, and the Compute choice above makes it.
@@ -129,7 +132,7 @@ export default function SubscriptionPanel({ url, account, computeMode, onChanged
                 : tr('Pagamento non completato.', 'Payment not completed.'),
             );
           }
-          await onChanged();
+          await latest.current.onChanged();
         })
         // No answer (no connection, the server down): said, and the next look tries again.
         .catch((e) => {
@@ -141,13 +144,17 @@ export default function SubscriptionPanel({ url, account, computeMode, onChanged
               `Qamille cannot learn how the payment went: ${errorText(e)}`,
             ),
           );
+        })
+        .finally(() => {
+          if (!stopped && live.current) timer = setTimeout(check, POLL_MS);
         });
-    }, POLL_MS);
+    };
+    timer = setTimeout(check, POLL_MS);
     return () => {
       stopped = true;
-      clearInterval(timer);
+      clearTimeout(timer);
     };
-  }, [waiting, computeMode, onChanged]);
+  }, [waiting]);
 
   async function run(work: () => Promise<void>) {
     setBusy(true);

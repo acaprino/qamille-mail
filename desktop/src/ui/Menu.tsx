@@ -152,7 +152,7 @@ function Entry({ item, choose }: { item: MenuItem; choose: (item: MenuItem) => v
       {inside}
     </DropdownMenuItem>
   ) : (
-    <DropdownMenuCheckboxItem {...common} checked={item.checked} closeOnClick onCheckedChange={() => choose(item)}>
+    <DropdownMenuCheckboxItem {...common} checked={item.checked} closeOnSelect onCheckedChange={() => choose(item)}>
       {inside}
     </DropdownMenuCheckboxItem>
   );

@@ -1,14 +1,14 @@
 name: Release image
 
-# The server images of this app, in the GitHub Container Registry, built by the release once it is published. What they
-# are is in .github/release.json:
+# Publish server images to the GitHub Container Registry after the release. A caller can hand over the images built
+# earlier in this run. Without an artifact, build them here as before. The configuration is in .github/release.json:
 #   imageBuild  the commands that build the images on Ubuntu and try them, from the repository's root, with VERSION (the
 #               version the files hold) and IMAGE_NOTES (a file: what a command writes there goes into the release's
 #               notes, under a heading of its own)
 #   images      "<image the commands built> -> ghcr.io/<owner>/<name>:{tag}<suffix>", one line for each image pushed
 # {tag} is the release's: the version, then latest, after the release of main; dev-<commit> for the pre-release of a
 # build started by hand on develop. The release's notes get the name and the digest of each image (## Images). A push to
-# develop builds no image. This file is the same in every app of the suite that has a server image.
+# develop builds no image.
 
 on:
   workflow_call:
@@ -17,6 +17,12 @@ on:
         description: The tag of the release just published (<tagPrefix><version>, or dev-<commit>)
         type: string
         required: true
+      artifact-id:
+        description: ID of this run's artifact containing images.tar and image-notes.md
+        type: string
+      archive-sha256:
+        description: SHA-256 of images.tar from the build job
+        type: string
 
 permissions:
   contents: read
@@ -48,7 +54,25 @@ jobs:
           esac
           { echo "VERSION=$version"; echo "TAGS=$tags"; echo "IMAGE_NOTES=$RUNNER_TEMP/image-notes.md"; } >> "$GITHUB_ENV"
 
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: inputs.artifact-id != ''
+        with:
+          artifact-ids: ${{ inputs.artifact-id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/server
+
+      - name: Verify and load the built images
+        if: inputs.artifact-id != '' || inputs.archive-sha256 != ''
+        env:
+          EXPECTED_SHA256: ${{ inputs.archive-sha256 }}
+        run: |
+          cd "$RUNNER_TEMP/server"
+          echo "$EXPECTED_SHA256  images.tar" | sha256sum --check --strict
+          docker load --input images.tar
+          mv image-notes.md "$IMAGE_NOTES"
+
       - name: Build and try
+        if: inputs.artifact-id == '' && inputs.archive-sha256 == ''
         env:
           # The commands may read the owner's public repositories (gh).
           GH_TOKEN: ${{ github.token }}

@@ -1,4 +1,5 @@
 import { useRef } from 'react';
+import { useDirtyCloseGuard } from '../lib/use-dirty-close-guard';
 import { call, errorText } from '../lib/api';
 import { accountHex } from '../lib/account-color';
 import { tr } from '../lib/i18n';
@@ -74,6 +75,12 @@ export default function SignatureSettings({ workspace, changed, notify }: Props)
   }));
   const account = accounts.find((item) => item.id === state.accountId) ?? accounts[0];
   const { edit, removal, busy } = state;
+  useDirtyCloseGuard(
+    'signature-editor',
+    !!edit && (busy || JSON.stringify(edit) !== state.initial),
+    () => notify(tr('Salva o scarta le modifiche a firme e mittenti prima di uscire.', 'Save or discard your signature and sender changes before quitting.'), true),
+    async () => false,
+  );
   const addAlias = tr('Aggiungi alias', 'Add alias');
   const newSignature = tr('Nuova firma', 'New signature');
   const editSender = tr('Modifica mittente', 'Edit sender');
@@ -302,7 +309,7 @@ export default function SignatureSettings({ workspace, changed, notify }: Props)
                   value={edit.signature.body} disabled={busy} sanitized viewMode={state.mode}
                   onViewModeChange={(mode) => (state.mode = mode)}
                   toolbarViewMode="multiRow" toolbarItems={['bold', 'italic', 'underline', '|', 'fontName', 'fontSize',
-                    'fontColor', 'alignment', '|', 'hyperlink', 'image', 'table', '|', 'clearFormat', 'undo', 'redo']}
+                    'fontColor', 'alignment', '|', 'hyperlink', 'image', 'table', '|', 'clearFormat', 'pasteFormat', 'undo', 'redo']}
                   onChange={(html) => (edit.signature.body = html)} />
                 {edit.signature.body.length > 5_000 && new TextEncoder().encode(edit.signature.body).length > 20_000 && (
                   <Text variant="muted">{tr('Oltre 20.000 byte la firma viene salvata solo su questo dispositivo.',

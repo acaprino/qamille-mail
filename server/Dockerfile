@@ -100,6 +100,7 @@ USER qamille:qamille
 WORKDIR /data
 VOLUME ["/data"]
 EXPOSE 8787 8788
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 CMD ["bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/8787; printf 'GET /health HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3; read -r proto code rest <&3; test \"$code\" = 200"]
 STOPSIGNAL SIGTERM
 ENTRYPOINT ["qamille-server"]
 CMD ["serve"]

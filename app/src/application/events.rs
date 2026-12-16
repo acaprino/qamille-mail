@@ -316,7 +316,7 @@ mod tests {
         use crate::application::mail_sync_status::SyncPhase;
         let undo = UndoAction {
             id: 4,
-            operation: UndoOperation::DiscardDraft { draft_id: 8 },
+            operation: UndoOperation::DiscardDraft { draft_id: 8, revision: Some(1) },
             subject: "Draft".into(),
             created_at_ms: 1,
             expires_at_ms: 2,

@@ -80,7 +80,13 @@ impl SpeechBackend for Speech {
     fn install(&self, _: &str) -> Result<ModelStatus, ComputeError> {
         Err(ComputeError::ModelMissing("none".to_owned()))
     }
-    fn transcribe(&self, _: &TranscriptionInput, _: &AtomicBool) -> Result<Vec<Segment>, ComputeError> {
+    fn transcribe(&self, input: &TranscriptionInput, _: &AtomicBool) -> Result<Vec<Segment>, ComputeError> {
+        if input.model.ends_with("busy") {
+            return Err(ComputeError::RateLimited { retry_after_s: 2 });
+        }
+        if input.model.ends_with("tiny") {
+            return Err(ComputeError::ModelMissing("not installed".to_owned()));
+        }
         Ok(vec![Segment { start_ms: 0, end_ms: 2000, text: "ciao".to_owned() }])
     }
 }
@@ -242,31 +248,36 @@ async fn per_user_counters_hold_numbers_only() {
     body.extend_from_slice(&wav);
     body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
     let content_type = format!("multipart/form-data; boundary={boundary}");
-    let mut spoken = axum::http::Request::builder()
-        .method("POST")
-        .uri("/v1/audio/transcriptions")
-        .header("authorization", &key)
-        .header("content-type", &content_type)
-        .body(axum::body::Body::from(body))
-        .unwrap();
-    spoken.extensions_mut().insert(axum::extract::ConnectInfo(remote([10, 0, 0, 9])));
-    let spoken = tower::ServiceExt::oneshot(ts.public.clone(), spoken).await.unwrap();
-    assert_eq!(spoken.status(), 200);
+    // Both failed attempts count as requests, but only the successful retry consumes seconds.
+    let offset = body.windows(4).position(|part| part == b"base").unwrap();
+    for (model, expected) in [(b"busy", 429), (b"tiny", 503), (b"base", 200)] {
+        body[offset..offset + 4].copy_from_slice(model);
+        let mut spoken = axum::http::Request::builder()
+            .method("POST")
+            .uri("/v1/audio/transcriptions")
+            .header("authorization", &key)
+            .header("content-type", &content_type)
+            .body(axum::body::Body::from(body.clone()))
+            .unwrap();
+        spoken.extensions_mut().insert(axum::extract::ConnectInfo(remote([10, 0, 0, 9])));
+        let spoken = tower::ServiceExt::oneshot(ts.public.clone(), spoken).await.unwrap();
+        assert_eq!(spoken.status().as_u16(), expected);
+    }
     // The counters are written outside the request.
     let mut usage = ts.accounts().usage(&login.user_id).await.unwrap();
     for _ in 0..50 {
-        if usage.requests >= 3 {
+        if usage.requests >= 5 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
         usage = ts.accounts().usage(&login.user_id).await.unwrap();
     }
-    assert_eq!(usage.requests, 3);
+    assert_eq!(usage.requests, 5);
     assert_eq!(usage.embedded_tokens, 3 + 3);
     assert!((usage.audio_seconds - 2.0).abs() < 0.01, "{usage:?}");
     let users = ts.accounts().list_users().await.unwrap();
     let mario = users.iter().find(|u| u.username == "mario").unwrap();
-    assert_eq!(mario.usage.requests, 3);
+    assert_eq!(mario.usage.requests, 5);
     // Only numbers: the table has no column for a text.
     let columns: Vec<String> = {
         let conn = rusqlite::Connection::open(ts.dir.path().join("server.db")).unwrap();
@@ -384,4 +395,74 @@ async fn a_device_key_over_a_connection_that_is_not_secure_is_refused() {
     assert_eq!(loop_ok.status, 200);
     let listed = request_raw(&ts.public, "POST", "/v1/embeddings", Some(embedding("a")), remote([10, 0, 0, 9]), &[("authorization", &key)]).await;
     assert_eq!(listed.status, 200);
+}
+
+#[tokio::test]
+async fn device_database_failure_is_retryable_and_never_looks_like_revocation() {
+    let ts = server(Arc::default(), 2);
+    let login = user_with_device(&ts, "mario", "una password lunga").await;
+    let auth = ts.accounts().authenticate(&login.device_key).await.unwrap();
+    ts.accounts().db().blocking(|conn| {
+        conn.execute_batch("ALTER TABLE device_keys RENAME TO inaccessible")?;
+        Ok(())
+    }).await.unwrap();
+    assert!(matches!(ts.accounts().device_active(auth.key_sha256()).await,
+        Err(qamille_server::ServerError::ServerBusy { .. })));
+    let response = request_raw(&ts.public, "POST", "/v1/embeddings", Some(embedding("a")), loopback(),
+        &[("authorization", &bearer(&login.device_key))]).await;
+    assert_eq!(response.status, 503);
+    assert_eq!(response.code(), Some("server_busy"));
+    assert_eq!(response.headers["retry-after"], "1");
+    assert!(!response.text.contains("device_keys"));
+}
+
+#[tokio::test]
+async fn a_failed_usage_commit_can_be_flushed_once_without_losing_or_doubling_charges() {
+    let ts = server(Arc::default(), 2);
+    let login = user_with_device(&ts, "mario", "una password lunga").await;
+    let db = ts.accounts().db();
+    db.blocking(|conn| {
+        conn.execute_batch("CREATE TRIGGER reject_batch BEFORE INSERT ON compute_usage
+                            BEGIN SELECT RAISE(ABORT, 'retry'); END;")?;
+        Ok(())
+    }).await.unwrap();
+    for _ in 0..2 {
+        let response = request_raw(&ts.public, "POST", "/v1/embeddings", Some(embedding("a")), loopback(),
+            &[("authorization", &bearer(&login.device_key))]).await;
+        assert_eq!(response.status, 200);
+    }
+    assert!(db.flush_usage().await.is_err());
+    db.blocking(|conn| {
+        conn.execute_batch("DROP TRIGGER reject_batch")?;
+        Ok(())
+    }).await.unwrap();
+    db.flush_usage().await.unwrap();
+    db.flush_usage().await.unwrap();
+    assert_eq!(ts.accounts().usage(&login.user_id).await.unwrap().requests, 2);
+    assert_eq!(db.lost_usage(), 0);
+}
+
+#[tokio::test]
+async fn the_reader_is_read_only_and_progresses_while_the_writer_is_held() {
+    let ts = server(Arc::default(), 2);
+    let db = ts.accounts().db();
+    let reader = db.clone();
+    let (release, wait) = tokio::sync::oneshot::channel();
+    let (locked, ready) = tokio::sync::oneshot::channel();
+    let writer = db.blocking(move |_| {
+        locked.send(()).unwrap();
+        let _ = wait.blocking_recv();
+        Ok(())
+    });
+    let read = async move {
+        ready.await.unwrap();
+        let result = tokio::time::timeout(Duration::from_secs(3), reader.read(|conn| {
+            assert!(conn.execute_batch("CREATE TABLE forbidden (id INTEGER)").is_err());
+            Ok(conn.query_row("SELECT COUNT(*) FROM users", [], |row| row.get::<_, i64>(0))?)
+        })).await;
+        release.send(()).unwrap();
+        assert_eq!(result.unwrap().unwrap(), 0);
+    };
+    let (writer, ()) = tokio::join!(writer, read);
+    writer.unwrap();
 }

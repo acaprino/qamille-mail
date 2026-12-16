@@ -213,7 +213,9 @@ fn eligible(store: &Store, email: &Email, protected: &HashSet<u64>) -> bool {
 }
 
 fn has_local_state(email: &Email) -> bool {
-    email.pinned
+    !email.labels.is_empty()
+        || email.category != crate::model::Category::Personal
+        || email.pinned
         || email.done
         || email.muted
         || email.set_aside
@@ -558,6 +560,18 @@ fn enforce_accounted_limit(
     store
         .emails
         .retain(|email| email.account_id != account_id || !removed.contains(&email.id));
+    if !removed.is_empty() {
+        let oldest = store.emails.iter().filter(|e| e.account_id == account_id).map(|e| e.date).min().unwrap_or(0);
+        if let Some(account) = store.accounts.iter_mut().find(|a| a.id == account_id) {
+            // Eviction can remove any UID, even above the previous history cursor.
+            // Pause the repeat walk until a limit change makes space again.
+            account.history.complete = false;
+            account.history.before_uid = 0;
+            account.history.highest_seen = 0;
+            account.history.fetched = 0;
+            account.history.stopped_for_space = Some(oldest);
+        }
+    }
     if !report.evicted_ids.is_empty() {
         if let Some(account) = store.accounts.iter_mut().find(|a| a.id == account_id) {
             account.search_index.storage_limited = true;
@@ -639,6 +653,22 @@ mod tests {
         }
         assert_eq!(store.emails.len(), 4);
         assert!(store.emails.iter().all(|email| !email.remote_only));
+    }
+
+    #[test]
+    fn quota_retains_local_labels_and_reopens_a_history_with_missing_metadata() {
+        let mut store = mailbox();
+        store.accounts[0].history.complete = true;
+        store.accounts[0].history.before_uid = 1;
+        store.emails[0].labels.push("Local".into());
+        require_reclaim(&mut store, 1, 15_000, &HashMap::new());
+        enforce_account(&mut store, 1);
+        assert_eq!(store.email(1).unwrap().labels, ["Local"]);
+        assert!(store.email(1).unwrap().remote_only);
+        assert!(store.email(2).is_none());
+        let history = &store.accounts[0].history;
+        assert!(!history.complete && history.stopped_for_space.is_some());
+        assert_eq!(history.before_uid, 0);
     }
 
     #[test]

@@ -13,9 +13,9 @@ pub async fn queue_mail_action(state: State<'_, DesktopState>, id: u64, action: 
     blocking(move || s.queue_mail(id, action, value)).await
 }
 #[tauri::command]
-pub async fn queue_draft_action(state: State<'_, DesktopState>, id: u64, action: String, send_at: Option<i64>) -> AppResult<UndoAction> {
+pub async fn queue_draft_action(state: State<'_, DesktopState>, id: u64, action: String, send_at: Option<i64>, expected_revision: i64) -> AppResult<UndoAction> {
     let s = state.undo.clone();
-    blocking(move || s.queue_draft(id, &action, send_at)).await
+    blocking(move || s.queue_draft_revision(id, &action, send_at, expected_revision)).await
 }
 #[tauri::command]
 pub async fn undo_action(state: State<'_, DesktopState>, id: u64) -> AppResult<UndoAction> {

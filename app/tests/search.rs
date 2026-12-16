@@ -77,6 +77,18 @@ fn ids(store: &Store, query: &str) -> Vec<u64> {
 }
 
 #[test]
+fn a_phrase_matches_curly_or_straight_apostrophes_even_before_indexing() {
+    let mut store = fixture();
+    store.emails[0].subject = "Banca d’Italia".into();
+    store.emails[1].subject = "Banca centrale d'Italia".into();
+    assert_eq!(ids(&store, r#""banca d'italia""#), vec![1]);
+    store.emails[0].subject = "Banca d'Italia".into();
+    assert_eq!(ids(&store, r#""banca d’Italia""#), vec![1]);
+    assert_eq!(ids(&store, r#"subject:"Banca d’Italia""#), vec![1]);
+    assert_eq!(ids(&store, "banca AND d'italia"), vec![1, 2]);
+}
+
+#[test]
 fn calendar_ranges_include_boundaries_and_use_the_configured_zone() {
     let mut store = fixture();
     assert_eq!(ids(&store, "around:2026-10-15 in:anywhere"), vec![1, 3, 2]);

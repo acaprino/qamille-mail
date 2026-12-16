@@ -242,16 +242,17 @@
   min-width: 0;
   min-height: 0;
 }
-/* Sigrid's Page fit (Settings.tsx) keeps the heading in sight and scrolls the section's content. The padding leaves room
-   for the fields' focus rings inside that scroll. */
+/* Sigrid's Page fit (Settings.tsx) keeps the heading in sight and scrolls the section's content. The body that scrolls
+   clips at its edge: 4px at the sides is the room of a focus ring (2px, 2px away), so the content starts as near the
+   page title's edge as a whole ring allows. */
 .settings-content {
-  padding: var(--pad-sm) var(--pad-md);
+  padding: var(--pad-sm) 4px;
 }
 .settings-content > * {
   max-width: 560px;
 }
 .settings-content > h2 {
-  margin-bottom: 8px;
+  margin-bottom: 16px;
 }
 .settings-content > p {
   font-size: var(--text-xs);
@@ -363,41 +364,17 @@
   background: none;
   font-size: var(--text-2xs);
 }
-/* The strip of open drafts. Its tabs hang from its top edge, where the composer stands (`DraftTabs`): the label before
-   them keeps the height of a tab, so its words lie on the tabs' line. */
+/* The strip of open drafts. Its tabs hang from its top edge, where the composer stands (`DraftTabs`), at its end. */
 .composer-dock {
   position: relative;
   display: flex;
   align-items: flex-start;
-  gap: 12px;
+  justify-content: flex-end;
   height: calc(var(--control-md) + 8px);
   padding: 0 12px;
   flex-shrink: 0;
   min-width: 0;
   z-index: var(--z-composer);
-}
-.dock-label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  block-size: var(--control-md);
-  /* A tab lies 1px over the composer's bottom line, and its title a hair above its middle: the words share one line. */
-  margin-block-start: -2px;
-  /* The words of the strip are the size and weight of its tabs' titles: one line of text. */
-  color: var(--color-ink-mute);
-  font-size: var(--text-sm);
-  font-weight: 500;
-  flex-shrink: 0;
-}
-.dock-label strong {
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  color: var(--color-accent);
-}
-.composer-tabs {
-  display: flex;
-  flex: 1;
-  min-width: 0;
 }
 .app-shell.has-composers ~ .undo-stack {
   bottom: 62px;
@@ -557,43 +534,6 @@
   }
 }
 
-/* Search controls retain the current query while a single filter is edited. */
-.search-workbench {
-  position: relative;
-  z-index: var(--z-popover);
-  padding: 10px 12px;
-  flex-shrink: 0;
-  background: transparent;
-  font-size: var(--text-xs);
-}
-.search-recovery-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.search-query-code { margin-top: 8px; display: flex; gap: 10px; align-items: center; }
-.search-query-code code { overflow-wrap: anywhere; font-size: var(--text-2xs); }
-.search-query-code button { white-space: nowrap; }
-/* The search header's text starts on one edge, 8px in, where the text of its buttons starts. */
-.search-scope { margin: 8px 0 0; padding-left: 0; font-size: var(--text-2xs); color: var(--color-ink-mute); overflow-wrap: anywhere; }
-.search-scope > span { display: block; margin-top: 4px; color: var(--color-ink); }
-.search-progress { margin: 8px 0; color: var(--color-ink-mute); }
-.search-recovery { margin-top: 8px; }
-.search-recovery-actions { gap: 12px; }
-.search-coverage { margin: 0 0 8px; padding-left: 0; font-size: var(--text-2xs); color: var(--color-ink-mute); }
-.search-recovery-actions .text-button { padding-inline: 8px; }
-/* The words of the first text button start on the strip's left edge, as the chip and the scope line above it. */
-.search-recovery-actions > .text-button:first-child { margin-left: -8px; }
-.search-recovery-options { padding: 10px 0 4px; display: flex; flex-wrap: wrap; gap: 8px; }
-.search-recovery-options p { width: 100%; margin: 0 0 2px; color: var(--color-ink-mute); }
-.search-recovery-options button { padding: 8px 10px; font-size: var(--text-xs); }
-@media (max-width: 900px) {
-  .search-workbench { padding: 8px 10px; }
-  .search-scope { font-size: var(--text-2xs); }
-  .search-applied-filters { max-height: 80px; overflow: auto; }
-}
-
 /* The heading that takes the focus when no row is selected (restoreListFocus), or the Drafts page's when the
    draft that was open is gone, shows it like any control; a mouse click on it, which `:focus-visible`
    ignores, shows nothing. */
@@ -704,12 +644,13 @@
   gap: 4px;
 }
 
-/* The box of the recipients' field: no border or room of the fieldset it sits in (it only carries `disabled`), and it grows
-   to --recipients-max and then scrolls. */
+/* The box of the recipients' field: no border of the fieldset it sits in (it only carries `disabled`), and it grows
+   to --recipients-max and then scrolls. A box that scrolls clips what is outside it: 1px of room, taken back by the
+   margin, keeps Sigrid's focus ring whole (it sits on the field's border, 1px of it outside). */
 .recipients-box {
   min-width: 0;
-  margin: 0;
-  padding: 0;
+  margin: -1px;
+  padding: 1px;
   border: 0;
   max-height: var(--recipients-max, 96px);
   overflow-y: auto;

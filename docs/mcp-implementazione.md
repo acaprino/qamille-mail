@@ -6,13 +6,13 @@ Riferimento: [specifica approvata come ambito](mcp-specifica.md). Data: 2 novemb
 
 Per aggiungere server e skill ai client AI dall’app, vedere [Installare Qamille negli assistenti](assistenti-installazione.md).
 
-1. Chiudere eventuali versioni già aperte e avviare `artifacts/mcp/qamille-desktop.exe`; aprire **Impostazioni → Accesso agenti**.
+1. Avviare `Qamille.exe` e aprire **Impostazioni → Accesso agenti**.
 2. Impostare il livello generale e salvare. Definire il profilo dell'assistente, gli account/calendari consentiti e le capacità aggiuntive; salvare i permessi del profilo.
 3. Copiare la configurazione mostrata nella sezione MCP nel proprio client. Il desktop supporta `--mcp`; il binario separato `qamille-mcp.exe` avvia direttamente il trasporto stdio. Per selezionare un profilo aggiungere `--mcp-profile nome` agli argomenti.
 4. Per gli invii con client e finestra chiusi, avviare il processo background. L'avvio all'accesso Windows si abilita esplicitamente nelle impostazioni; non è stato attivato durante l'implementazione.
 5. Per Google Calendar aprire **Calendario → Collega calendario** con un account Google OAuth. Il consenso calendario è distinto da quello della posta. Le bozze cloud richiedono anch'esse OAuth e le API Google abilitate nel progetto del client.
 
-Gli eseguibili consegnati sono in `artifacts/mcp/`: `qamille-desktop.exe` e `qamille-mcp.exe`. È pronta una [configurazione del client per questo PC](mcp-client.json); il [catalogo JSON](mcp-tools.json) contiene gli 81 strumenti esposti dall'eseguibile verificato. Nessuna porta HTTP viene esposta dal server MCP. La compilazione di collaudo usa `checks/mcp-target/debug/`; la sua cache fisica è stata spostata sul disco C: e collegata al percorso originale per non saturare D:.
+Per usare lo stesso archivio da un `qamille-mcp.exe` installato altrove, impostare `QAMILLE_DATA` sulla cartella dati del desktop. L'installazione guidata negli assistenti lo fa automaticamente. Il server MCP comunica tramite stdio senza aprire porte HTTP.
 
 ## Funzioni implementate
 
@@ -40,7 +40,7 @@ Gli esiti `unknown` e `sent_not_saved` non vengono rispediti automaticamente. Le
 
 I risultati generici delle operazioni lente si leggono con `get_operation` usando l'ID `job:…`; lo stato degli invii è nell'outbox. Le operazioni di separazione di una serie calendario hanno anche `get_calendar_operation`. Un job interrotto durante un effetto remoto richiede verifica dello stato prima di ripetere la richiesta.
 
-La UI nativa legacy usa snapshot completi: un lock di compatibilità impedisce di aprirla insieme ai nuovi processi MCP/background. La UI desktop corrente usa invece i servizi transazionali condivisi.
+Il desktop Tauri, il server MCP e il processo in background condividono i servizi transazionali e le [regole di accesso all'archivio](../app/ARCHITECTURE.md#workspace-files).
 
 ## Limiti dichiarati
 
@@ -50,7 +50,7 @@ La UI nativa legacy usa snapshot completi: un lock di compatibilità impedisce d
 | Ricorrenze | Google gestisce le ricorrenze. La separazione «questa e successive» supporta una singola RRULE; insiemi avanzati con più regole/eccezioni vengono rifiutati esplicitamente. Il calendario locale dichiara l'assenza di ricorrenze native. |
 | Bozze Gmail concorrenti | Il confronto della revisione avviene prima della sostituzione remota; Gmail non fornisce qui una transazione atomica con l'archivio locale. Conflitti e risultati incerti restano visibili. |
 | Annullamento | È disponibile prima dell'effetto remoto, per gli invii in coda e per i job meeting controllabili. Un job generico con operazione remota già iniziata dichiara `can_cancel: false`. Una mail già accettata dal server non può essere richiamata da questo flusso. |
-| Archiviazione | Resta il repository JSON di compatibilità. La migrazione completa SQLite, l'accesso HTTP remoto e i connettori aggiuntivi non sono inclusi. Gli snapshot delle consegne e le chiavi sono mantenuti; la crescita dell'outbox rientra nella quota dell'account. |
+| Archiviazione | Nella stessa cartella dati il desktop e MCP usano lo stesso archivio, JSON o SQLite. L'outbox conserva gli snapshot delle consegne e le chiavi e rientra nella quota dell'account. |
 
 ## Verifiche
 
@@ -68,6 +68,6 @@ Il test non riuscito è `background_indexing::failed_content_keeps_retry_state_w
 
 Sono passati anche i tre scenari nuovi di `desktop/tests/mcp-ui.mjs` e i sette scenari di `desktop/tests/composer-tabs.mjs`, usando l'anteprima sintetica. La configurazione e i cataloghi sono inclusi anche in `artifacts/mcp/`; le impronte degli eseguibili sono in `artifacts/mcp/SHA256.txt`.
 
-Il controllo di compilazione della UI precedente (`native-ui`) è riuscito; log in `checks/mcp-native-check.log`. Conserva gli avvisi numerici già presenti nel rendering legacy. Entrambi gli eseguibili consegnati sono stati ricompilati dopo l'introduzione dei nuovi campi dell'indice, per mantenere il modello dati allineato al progetto.
+La [configurazione del client](mcp-client.json) e il [catalogo JSON](mcp-tools.json) documentano il collaudo originale. Entrambi gli eseguibili consegnati sono stati ricompilati dopo l'introduzione dei nuovi campi dell'indice, per mantenere il modello dati allineato al progetto.
 
 Per riprodurre i controlli Rust su questo PC, indicare la cartella della libreria ONNX già installata con `ORT_LIB_LOCATION` e usare `QAMILLE_DATA` per una cartella di prova. È stata usata una cartella di compilazione separata per evitare le altre compilazioni presenti nel progetto, con un solo compilatore attivo dopo gli errori di memoria del sistema.

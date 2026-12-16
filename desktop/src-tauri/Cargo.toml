@@ -1,6 +1,6 @@
 [package]
 name = "qamille-desktop"
-version = "0.0.3"
+version = "0.0.8"
 edition = "2024"
 
 [features]
@@ -10,7 +10,7 @@ custom-protocol = ["tauri/custom-protocol"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-qamille = { path = "../../app", default-features = false }
+qamille = { path = "../../app" }
 regex = "1"
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-single-instance = "2"

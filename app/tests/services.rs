@@ -42,6 +42,22 @@ fn messages_for_a_draft_are_one_eml_each_within_the_size_budget() {
 }
 
 #[test]
+fn attaching_remote_messages_checks_the_budget_before_reading_any_payload() {
+    let gateway = Arc::new(TestMail::default());
+    let mut store = fixture();
+    let account = store.accounts[0].id;
+    store.emails = (1..=3).map(|id| Email { id, ..remote_mail(account, id) }).collect();
+    let mail = MailService::new(context(store, gateway.clone()));
+    assert!(mail.export_eml_each(&[1, 2, 3], 0).is_err());
+    assert_eq!(gateway.originals_read.load(Ordering::SeqCst), 0);
+    assert!(mail.export_eml_each(&[1, 2, 3], 5).is_err());
+    assert_eq!(gateway.originals_read.load(Ordering::SeqCst), 1);
+    assert_eq!(mail.export_eml_each(&[1, 2, 1], 4096).unwrap().len(), 2);
+    assert_eq!(gateway.originals_read.load(Ordering::SeqCst), 3);
+    assert_eq!(gateway.body_loads.load(Ordering::SeqCst), 0);
+}
+
+#[test]
 fn failed_download_attaches_nothing() {
     let gateway = Arc::new(TestMail::default());
     gateway.fail.store(true, Ordering::SeqCst);
@@ -143,6 +159,8 @@ struct TestMail {
     sent: Mutex<Vec<OutgoingMessage>>,
     batch: Mutex<Vec<Email>>,
     search_requests: Mutex<Vec<RemoteSearchRequest>>,
+    unavailable_account: AtomicU64,
+    originals_read: AtomicU64,
     sends: AtomicU64,
     during_send: Mutex<Option<Box<dyn Fn() + Send>>>,
     during_sync: Mutex<Option<Box<dyn Fn() + Send>>>,
@@ -167,7 +185,10 @@ impl MailGateway for TestMail {
         for attachment in &mut loaded.attachments { attachment.inline_text = None; }
         Ok(loaded)
     }
-    fn search(&self, _: &Account, request: &RemoteSearchRequest, cancel: &AtomicBool) -> AppResult<RemoteSearchPage> {
+    fn search(&self, account: &Account, request: &RemoteSearchRequest, cancel: &AtomicBool) -> AppResult<RemoteSearchPage> {
+        if self.unavailable_account.load(Ordering::SeqCst) == u64::from(account.id) {
+            return Err(AppError::external("Account unavailable"));
+        }
         if self.fail.load(Ordering::SeqCst) || cancel.load(Ordering::Relaxed) { return Err(AppError::external("Server search failed")); }
         self.search_requests.lock().unwrap().push(request.clone());
         // The fake's cursor is an offset in `batch`.
@@ -182,6 +203,7 @@ impl MailGateway for TestMail {
         })
     }
     fn originals(&self, _: &Account, emails: &[Email]) -> AppResult<Vec<Vec<u8>>> {
+        self.originals_read.fetch_add(emails.len() as u64, Ordering::SeqCst);
         if self.fail.load(Ordering::SeqCst) { return Err(AppError::external("Download failed")); }
         Ok(emails.iter().map(|e| format!("Subject: original-{}\r\nX-Original: preserved\r\n\r\nOriginal body\r\n", e.id).into_bytes()).collect())
     }
@@ -447,6 +469,54 @@ fn server_results_are_rows_that_keep_their_local_state() {
 
 fn remote_mail(account_id: u32, n: u64) -> Email {
     Email { account_id, message_id: format!("remote-{n}@example.com"), remote_global_id: Some(10_000 + n), uid: Some(n as u32), remote_folder: Some("[Gmail]/All Mail".into()), remote_uid_validity: Some(1), remote_only: true, folder: "Archive".into(), from_addr: "anna@example.com".into(), from_name: "Anna".into(), subject: format!("Fattura {n}"), date: 1_500_000_000 - n as i64, ..Default::default() }
+}
+
+#[test]
+fn the_first_failed_account_remains_pending_across_other_accounts_pages() {
+    let gateway = Arc::new(TestMail::default());
+    let mut store = fixture();
+    store.accounts.truncate(1);
+    let account = store.accounts[0].clone();
+    store.accounts.push(Account { id: 99, email: "other@example.test".into(), ..account.clone() });
+    store.emails.clear();
+    *gateway.batch.lock().unwrap() = (1..=51).map(|n| remote_mail(account.id, n)).collect();
+    gateway.unavailable_account.store(99, Ordering::SeqCst);
+    let mail = MailService::new(context(store, gateway.clone()));
+    let first = mail.search_remote("enel", None, None).unwrap();
+    assert_eq!(first.next.as_ref().unwrap().accounts.len(), 2);
+    let second = mail.search_remote("enel", None, first.next).unwrap();
+    assert_eq!(second.total, 51);
+    assert_eq!(second.next.as_ref().unwrap().accounts[0].account_id, 99);
+    let coverage = || mail.list(MailQuery { search: "enel".into(), ..Default::default() }).unwrap().search.unwrap().coverage;
+    assert_eq!(coverage(), "partial");
+    gateway.unavailable_account.store(0, Ordering::SeqCst);
+    let third = mail.search_remote("enel", None, second.next).unwrap();
+    assert_eq!(third.total, 102);
+    let fourth = mail.search_remote("enel", None, third.next).unwrap();
+    assert!(fourth.next.is_none());
+    assert_eq!(fourth.total, 102);
+    assert_eq!(coverage(), "complete");
+}
+
+#[test]
+fn the_clock_supplies_the_search_day_even_without_an_undo_projection() {
+    struct Rome;
+    impl Clock for Rome {
+        fn now(&self) -> i64 { 2_000_000_000 }
+        fn regional(&self, _: &Settings) -> RegionalSettings {
+            RegionalSettings { time_zone: "Europe/Rome".into(), locale: "it-IT".into(), warning: None }
+        }
+    }
+    let mut store = fixture();
+    store.settings.time_zone.clear();
+    store.settings.locale.clear();
+    store.emails.truncate(1);
+    store.emails[0].date = chrono::DateTime::parse_from_rfc3339("2026-03-12T00:30:00+01:00").unwrap().timestamp();
+    let mail = MailService::new(context_with_clock(store, Arc::new(TestMail::default()), Arc::new(Rome)));
+    for (day, count) in [("2026-03-12", 1), ("2026-03-11", 0)] {
+        let page = mail.list(MailQuery { search: format!("on:{day}"), ..Default::default() }).unwrap();
+        assert_eq!(page.total, count);
+    }
 }
 
 #[test]
@@ -1351,6 +1421,36 @@ fn failure_restores_the_visible_mail_and_is_not_retried() {
 }
 
 #[test]
+fn draft_actions_refuse_both_a_stale_editor_and_a_change_before_confirmation() -> AppResult<()> {
+    for action in ["send", "discard", "schedule"] {
+        let (context, gateway, clock, undo, _workers) = undo_fixture();
+        let drafts = DraftService::new(context.clone());
+        let mut draft = drafts.create(Some(1), None, false)?;
+        draft.to = "first@example.com".into();
+        let original = drafts.save(draft)?;
+        let changed = drafts.save(Draft { to: "other@example.com".into(), ..original.clone() })?;
+        let when = Some(clock.now() + 3600);
+        assert_eq!(undo.queue_draft_revision(original.id, action, when, original.updated).unwrap_err().code, "revision_conflict");
+        undo.queue_draft_revision(changed.id, action, when, changed.updated)?;
+        context.update(|store| {
+            let d = store.drafts.iter_mut().find(|d| d.id == changed.id).unwrap();
+            d.updated += 1;
+            d.to = "third@example.com".into();
+            Ok(())
+        })?;
+        clock.advance(5_001);
+        undo.process_due()?;
+        let store = context.read()?;
+        let current = store.drafts.iter().find(|d| d.id == changed.id).unwrap();
+        assert_eq!(current.to, "third@example.com");
+        assert!(current.send_at.is_none());
+        assert_eq!(store.undo_actions[0].status, UndoStatus::Failed);
+        assert_eq!(gateway.sends.load(Ordering::SeqCst), 0);
+    }
+    Ok(())
+}
+
+#[test]
 fn undo_send_keeps_the_full_draft_and_never_contacts_smtp() {
     let (context, gateway, clock, undo, workers) = undo_fixture();
     let drafts = DraftService::new(context.clone());
@@ -1558,6 +1658,13 @@ fn stale_settings_save_cannot_pair_the_new_key_with_the_old_endpoint() {
     let settings = ctx.settings(&ctx.read().unwrap()).unwrap();
     assert_eq!(settings.ai_base_url, "https://new-provider.example/v1");
     assert_eq!(settings.ai_key, "new-key");
+
+    let mut changed = workspace.snapshot().unwrap().settings;
+    changed.ai_base_url = "https://another-provider.example/v1".into();
+    workspace.save_settings(SettingsUpdate {
+        settings: changed, ai_key: None, google_client_secret: None,
+    }).unwrap();
+    assert!(ctx.settings(&ctx.read().unwrap()).unwrap().ai_key.is_empty());
 }
 
 #[test]

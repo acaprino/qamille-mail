@@ -147,6 +147,8 @@
     byId('key-submit').removeAttribute('aria-busy');
     openDetails.clear();
     hideSecret();
+    byId('new-user-form').reset();
+    toggleNewUser(false);
     clear(byId('users-body'));
     byId('users-section').hidden = true;
     byId('models-section').hidden = true;
@@ -583,7 +585,7 @@
         el('span', { className: 'hint', text: percent + '%' }));
     }
     const cell = el('td', {}, box);
-    if (model.state === 'missing' && model.error) {
+    if ((model.state === 'missing' || model.state === 'downloading') && model.error) {
       cell.append(el('p', { className: 'note note-danger', text: model.error }));
     }
     return cell;
@@ -594,7 +596,7 @@
     const box = el('div', { className: 'model-actions' });
     const details = model.llm || null;
     if (model.state === 'downloading') {
-      box.append(el('span', { className: 'hint', text: 'Scaricamento in corso…' }));
+      box.append(el('span', { className: 'hint', text: model.error ? 'In attesa del prossimo tentativo automatico.' : 'Scaricamento in corso…' }));
       return box;
     }
     // Il servizio scelto in «Embedding» non è un file di questo server: non c'è nulla da installare.
@@ -702,6 +704,15 @@
     const parts = [];
     if (typeof host.available_memory_mb === 'number') parts.push('Memoria libera: ' + formatMemory(host.available_memory_mb));
     if (typeof host.available_disk_bytes === 'number') parts.push('Spazio libero: ' + formatBytes(host.available_disk_bytes));
+    const reader = {
+      required: 'Lettore documenti con seccomp obbligatorio',
+      seccomp: 'Lettore documenti protetto da seccomp',
+      blocked: 'Lettore documenti bloccato perché seccomp non è disponibile',
+      override: 'Lettore documenti autorizzato anche senza seccomp',
+      unconfined: 'Attenzione, lettore documenti attivo senza seccomp',
+      unsupported: 'Lettore documenti su sistema senza seccomp'
+    }[data.parser_sandbox];
+    if (reader) parts.push(reader);
     byId('models-host').textContent = parts.join(' · ');
     const drawn = renderModels(data.models, host);
     // Anche quando il disegno è saltato: uno scaricamento finito intanto deve comparire.

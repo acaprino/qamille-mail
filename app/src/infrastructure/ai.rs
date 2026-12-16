@@ -316,7 +316,7 @@ fn sentences(text: &str) -> Vec<String> {
 }
 
 // ---------- Reply ----------
-pub fn generate_reply(s: &Settings, e: &Email, instruction: &str) -> String {
+pub fn generate_reply(s: &Settings, e: &Email, instruction: &str) -> Result<String, String> {
     let sys = format!(
         "You write email replies for {}. Reply in the same language as the email. Be concise and friendly. \
          Return only the reply body, no subject line, no signature.",
@@ -328,23 +328,21 @@ pub fn generate_reply(s: &Settings, e: &Email, instruction: &str) -> String {
         email_block(e)
     );
     match complete_fitted(s, &sys, &prompt) {
-        Ok(t) if !t.is_empty() => t,
-        Ok(_) | Err(_) => offline_reply(s, e, instruction),
+        Ok(t) if !t.trim().is_empty() => Ok(t),
+        Err(error) if error == "offline" && instruction.trim().is_empty() => Ok(offline_reply(s, e)),
+        Err(e) if e == "offline" => Err("Choose an AI service to write a reply with instructions.".into()),
+        Err(e) => Err(e),
+        Ok(_) => Err("The AI service returned an empty reply.".into()),
     }
 }
 
-fn offline_reply(s: &Settings, e: &Email, instruction: &str) -> String {
+fn offline_reply(s: &Settings, e: &Email) -> String {
     let asks: Vec<String> = sentences(&e.body)
         .into_iter()
         .filter(|x| x.contains('?') || x.to_lowercase().contains("could you") || x.to_lowercase().contains("please"))
         .collect();
     let mut r = format!("Hi {},\n\nThanks for your message about \"{}\".", first_name(&e.from_name), e.subject);
-    if !instruction.trim().is_empty() {
-        r.push_str(&format!(" {}", capitalise(instruction.trim())));
-        if !r.ends_with('.') {
-            r.push('.');
-        }
-    } else if !asks.is_empty() {
+    if !asks.is_empty() {
         r.push_str(" I'll look into it and get back to you shortly.");
     } else {
         r.push_str(" Noted, thank you!");
@@ -469,7 +467,7 @@ impl PipeIfEmpty for String {
 }
 
 // ---------- Assistant ----------
-pub fn ask_assistant(s: &Settings, question: &str, context: &str) -> String {
+pub fn ask_assistant(s: &Settings, question: &str, context: &str) -> Result<String, String> {
     let sys = format!(
         "You are the mail assistant inside Qamille for {}. Answer using the emails, events and meeting notes \
          given as context. Use quoted earlier exchanges to interpret follow-up questions. Cite subjects and senders. If the answer isn't in the context, say so. \
@@ -477,13 +475,13 @@ pub fn ask_assistant(s: &Settings, question: &str, context: &str) -> String {
         s.settings_name()
     );
     match complete_fitted(s, &sys, &format!("Context:\n{context}\n\nQuestion: {question}")) {
-        Ok(t) if !t.is_empty() => t,
-        Ok(_) => "No answer.".into(),
-        Err(e) if e == "offline" => format!(
+        Ok(t) if !t.trim().is_empty() => Ok(t),
+        Ok(_) => Err("The AI service returned an empty answer.".into()),
+        Err(e) if e == "offline" => Ok(format!(
             "(Built-in rules: add an AI key in Settings for real answers.) These items match your question:\n\n{}",
             context.chars().take(1500).collect::<String>()
-        ),
-        Err(e) => format!("AI error: {e}"),
+        )),
+        Err(e) => Err(e),
     }
 }
 

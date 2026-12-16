@@ -245,10 +245,10 @@ pub fn matches(e: &Email, query: &str, now: i64, _attachment_text: &dyn Fn(&Emai
 
 /// Relevance: subject hits weigh more than body hits; newer mail wins ties.
 pub fn score(e: &Email, words: &[String]) -> i64 {
-    let lower = |value: &str| if value.is_ascii() { value.to_ascii_lowercase() } else { value.to_lowercase() };
-    let s = lower(&e.subject);
-    let b = lower(&e.body);
-    let from = lower(&e.from_name);
+    use super::search::normalized_text;
+    let s = normalized_text(&e.subject);
+    let b = normalized_text(&e.body);
+    let from = normalized_text(&e.from_name);
     let mut sc = 0i64;
     for w in words {
         sc += 5 * s.matches(w.as_str()).count() as i64 + b.matches(w.as_str()).count() as i64;

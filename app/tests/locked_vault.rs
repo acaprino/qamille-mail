@@ -216,17 +216,24 @@ fn failed_mail_commit_leaves_all_three_credentials_for_retry() {
     let vault = LockedVault::new(false);
     let keys = ["gmail:moved@example.test", "contacts:900", "calendar:900"];
     for key in keys { vault.set(key, "value-before-detach").unwrap(); }
-    let mut context = context(moved_store(), vault.clone());
+    let mut store = moved_store();
+    store.drafts.push(Draft { account_id: 900, attachments: vec!["gmail-draft.bin".into()], ..Default::default() });
+    let mut context = context(store, vault.clone());
     let writable = Arc::get_mut(&mut context).unwrap();
-    writable.repository = Arc::new(RejectFirstCommit {
+    let repository = Arc::new(RejectFirstCommit {
         inner: writable.repository.clone(), reject: std::sync::atomic::AtomicBool::new(true),
     });
+    writable.repository = repository.clone();
     let service = AccountService::new(context.clone(), Arc::new(Google::default()));
+    assert!(service.connect_password("New name", "moved@example.test", "new-value").is_err());
+    assert_eq!(vault.get(keys[0]).unwrap(), "value-before-detach");
+    repository.reject.store(true, std::sync::atomic::Ordering::SeqCst);
     assert!(service.remove_account(900).is_err());
     assert!(context.read().unwrap().account(900).is_some());
     assert!(context.read().unwrap().settings.pending_mailbox_cleanup.is_empty());
     for key in keys { assert_eq!(vault.get(key).unwrap(), "value-before-detach"); }
     service.remove_account(900).unwrap();
+    assert!(context.read().unwrap().cache_removals.iter().any(|path| path == "gmail-draft.bin"));
     for key in keys { assert!(vault.get(key).unwrap().is_empty()); }
     assert!(context.read().unwrap().settings.pending_mailbox_cleanup.is_empty());
 }
@@ -258,7 +265,7 @@ fn vault_key_of_another_user_gives_way_to_a_google_sign_in() {
     AccountService::new(context.clone(), google.clone()).connect_google("").unwrap();
     // The saved client secret counted as none, and the new token was saved.
     assert_eq!(*google.secrets_seen.lock().unwrap(), [String::new()]);
-    assert_eq!(vault.saved(), ["gmail:moved@example.test"]);
+    assert!(vault.saved().contains(&"gmail:moved@example.test".to_owned()));
     let snapshot = serde_json::to_value(WorkspaceService::new(context).snapshot().unwrap()).unwrap();
     assert_eq!(snapshot["credentials_set_aside"], "credentials-set-aside-20261121-101500");
 }

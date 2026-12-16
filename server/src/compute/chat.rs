@@ -71,11 +71,11 @@ async fn require_llm(State(state): State<ComputeState>, mut request: Request, ne
     };
     request.extensions_mut().insert(caller.clone());
     request.extensions_mut().insert(Arc::new(slot));
-    let response = next.run(request).await;
-    if let (Some(sink), Caller::Device { user_id, .. }) = (&state.usage, &caller) {
-        sink.record(user_id, super::Usage::new(1, 0.0, 0));
-    }
-    response
+    let _ticket = match (&state.usage, &caller) {
+        (Some(sink), Caller::Device { user_id, .. }) => Some(super::UsageTicket::new(sink, user_id)),
+        _ => None,
+    };
+    next.run(request).await
 }
 
 async fn chat_completions(

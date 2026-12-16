@@ -20,23 +20,27 @@
   voci nei `Cargo.lock`: una sola versione), e `CHANGELOG.md` riceve la sezione `## <versione>`: che cosa cambia per
   chi usa l'app. La pull request ha un testo. Il controllo «version and changelog» la rifiuta senza; si unisce quando
   quel controllo e Verify (`.github/workflows/verify.yml`, che esegue i controlli di `.github/verify.json`) sono verdi.
-- Il merge costruisce il programma con il profilo release di `Cargo.toml` e pubblica il tag `v<versione>` e la sua
-  GitHub Release, con la sezione di `CHANGELOG.md` come note; dopo, `release-image.yml` (lo stesso file nelle app con
-  un'immagine; `imageBuild` e `images` di `.github/release.json`) pubblica l'immagine del server
-  `ghcr.io/acaprino/qamille-server:<versione>` e `latest` e la nomina nelle note; la pre-release di `develop` ha la sua,
-  `:dev-<commit>`. Un push in `develop` non costruisce l'immagine. In `main` non si committa nulla. Una
-  versione pubblicata non si sostituisce e il suo tag non si sposta; se la build fallisce non si pubblica nulla.
+- Sia al merge in `main` sia all'avvio manuale su `develop`, `desktop` su Windows e `server` su Linux partono insieme
+  dopo `plan`. In `main` il programma usa il profilo release di `Cargo.toml`. Il job `server` esegue `imageBuild`
+  di `.github/release.json` e salva l'immagine come artifact di Actions `server-image-<tentativo>` per 30 giorni.
+  Se una build o un controllo fallisce, non si pubblica nulla. La GitHub Release allega solo i file degli artifact `release-*`.
+- Dopo la pubblicazione della GitHub Release (`v<versione>` con le note di `CHANGELOG.md` o `dev-<commit>`),
+  `release-image.yml` scarica l'artifact della stessa esecuzione per ID, verifica lo SHA-256 e carica l'immagine
+  senza ricostruirla. Pubblica i tag di `images` su `ghcr.io/acaprino/qamille-server` (`<versione>` e `latest` su
+  `main`, solo `dev-<commit>` su `develop`) e riporta il digest nelle note. Se fallisce solo questa fase, ripetere
+  solo il job `image`. In `main` non si committa nulla. Una versione pubblicata non si sostituisce e il suo tag non si sposta.
 - Mai creare un tag o una release a mano, e mai cambiare una versione se non con `release.mjs bump` su `develop`.
 
 ## Verify su develop: test minimi (la regola del proprietario, 2026-12-04)
 
 - «In develop i test devono essere minimi, sia in termini di tempo che di risorse che di soldi, di costo.» Verify
   (`.github/verify.json`) ha due job:
-  - `linux` (Ubuntu): i test di `server/` e `compute/`, i test d'integrazione di `app/` (senza `native-ui`;
-    `libasound2-dev` e `libwayland-dev` da apt; i tre che presuppongono Windows sono saltati per nome, `--skip`), la
+  - `linux` (Ubuntu): i test di `server/` e `compute/`, i test d'integrazione di `app/`
+    (con `libasound2-dev` da apt, saltando con `--skip` i tre che richiedono Windows), la
     configurazione del compose, e in `desktop/` il typecheck,
-    `only-sigrid`, `test:ui`, `test:unit`, `native-feel` e `sigrid-check`;
-  - `windows`: solo `cargo clippy` dell'app desktop (`desktop/src-tauri`) e di `app/` con `native-ui`, il codice che su
+    `only-sigrid`, `test:ui`, `test:unit`, `native-feel` e `sigrid-check`, contro Sigrid costruita dal suo ramo
+    `develop` (vedi «Sigrid»);
+  - `windows`: solo `cargo clippy` dell'app desktop (`desktop/src-tauri`) e di `app/`, il codice che su
     Linux non si controlla. Niente test, build o installer.
 - I controlli pesanti non girano su develop. Stanno nella release (`.github/release.json`, sul runner `windows-2022`
   della release, dove l'automazione di WebView2 funziona): dopo la build i test di `desktop/src-tauri`, tutti i test di `app/`
@@ -97,6 +101,16 @@ lo stesso bisogno. Di Qamille sono solo il layout, che segue le sue funzioni, l'
 - `SIGRID_DIR` forza un checkout locale di Sigrid (modifiche non ancora rilasciate): lo script esegue lì
   `npm run release -- --skip-test` e prende il pacchetto da `release/`. Quel comando ha bisogno delle dipendenze del
   checkout: `npm ci` una volta lì dentro, prima del primo `sigrid:sync` con `SIGRID_DIR`.
+- Il `develop` di Qamille segue il `develop` di Sigrid (il proprietario, 2026-12-15): Verify clona
+  `acaprino/sigrid` sul ramo `develop` accanto al repository e lo passa al sync con `SIGRID_DIR`
+  (`sources` ed `env` del job `linux` in `.github/verify.json`). Per lavorare qui su `develop` serve lo stesso: un
+  checkout di Sigrid su `develop` in `SIGRID_DIR`. La release prende ancora l'ultima release del `main` di Sigrid:
+  prima di rilasciare Qamille, ciò che il suo `develop` usa di Sigrid deve essere in una release di Sigrid.
+- Il pacchetto di Sigrid non contiene più le sue librerie (Ark UI, Motion, TipTap…): le dichiara in `dependencies`, e
+  il sync le installa in `desktop/vendor/sigrid/node_modules` (`npm install --omit=dev --omit=peer --ignore-scripts`,
+  una volta per ogni elenco: l'impronta sta in `.sigrid-dependencies`), poi toglie da lì React e i suoi tipi, che
+  restano quelli di Qamille. Il pacchetto non ha un lockfile: le versioni indirette sono quelle che npm sceglie quel
+  giorno.
 - L'unica fonte è il repository ufficiale `acaprino/sigrid`: niente fork, copie a mano o pacchetti di altra
   origine in `desktop/vendor/sigrid/`.
 

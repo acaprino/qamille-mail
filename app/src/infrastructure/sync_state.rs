@@ -1,8 +1,7 @@
 //! What this computer remembers of the mailbox synchronization: `mailbox-sync.json` in the data
 //! folder, written atomically. It holds ids, versions, times and HMACs, never a credential. The save
-//! before the last one stays in `mailbox-sync.json.bak`: a damaged file gives that one back (the
-//! switches of the person survive, and an old copy only costs a merge), and with neither the next
-//! pass starts over (nothing is lost, the server holds it).
+//! before the last one stays in mailbox-sync.json.bak. Only the settings in the
+//! workspace can authorize sharing after falling back to an older cache.
 use crate::application::{
     AppError, AppResult,
     sync::{GoogleClients, SyncState, SyncStateStore},
@@ -46,6 +45,19 @@ impl SyncStateStore for FileSyncState {
             return Ok(state);
         }
         Ok(Self::read(&self.backup()).ok().flatten().unwrap_or_default())
+    }
+    fn load_with_switches(&self, saved: Option<&std::collections::BTreeSet<String>>, consented: bool) -> AppResult<SyncState> {
+        let mut state = match Self::read(&self.path)? {
+            Some(state) => state,
+            None if saved.is_none() && (consented || self.path.try_exists()? || self.backup().try_exists()?) => {
+                return Err(AppError::storage("Cannot verify mailbox exclusions. Restore mailbox-sync.json before syncing."));
+            }
+            None => Self::read(&self.backup())?.unwrap_or_default(),
+        };
+        if let Some(disabled) = saved {
+            state.disabled.clone_from(disabled);
+        }
+        Ok(state)
     }
     fn save(&self, state: &SyncState) -> AppResult<()> {
         let text = serde_json::to_string(state).map_err(|_| AppError::storage("The synchronization state could not be saved"))?;

@@ -12,7 +12,8 @@ import type {
   MergeOutcome,
   MergePreview,
 } from './types';
-import { emptyContact } from './types';
+import { emptyContact } from './types.ts';
+import { contactPatch } from './contact-edit.ts';
 
 type Source = {
   key: string;
@@ -50,6 +51,11 @@ let readAllowed = false;
 
 const ROLE = ['info', 'sales', 'support', 'noreply', 'no-reply', 'admin'];
 const lower = (v: string) => v.trim().toLowerCase();
+const listKey = {
+  emails: lower,
+  phones: (v: string) => v.replace(/\D+/g, '').slice(-9),
+  addresses: (v: string) => v.trim().replace(/\s+/g, ' ').toLowerCase(),
+};
 const nameKey = (v: string) =>
   v
     .normalize('NFD')
@@ -128,9 +134,9 @@ function mergeFields(members: Source[]): ContactFields {
     org: first((f) => f.org),
     title: first((f) => f.title),
     birthday: first((f) => f.birthday),
-    emails: unite((f) => f.emails, lower),
-    phones: unite((f) => f.phones, (v) => v.replace(/\D+/g, '').slice(-9)),
-    addresses: unite((f) => f.addresses, (v) => v.trim().replace(/\s+/g, ' ').toLowerCase()),
+    emails: unite((f) => f.emails, listKey.emails),
+    phones: unite((f) => f.phones, listKey.phones),
+    addresses: unite((f) => f.addresses, listKey.addresses),
     notes: [...new Set(ordered.map((s) => s.fields.notes.trim()).filter(Boolean))].join('\n\n'),
   };
 }
@@ -198,8 +204,10 @@ const matches = (f: ContactFields, text: string) => {
   if (!needle) return true;
   return [f.name, f.org, f.title, f.notes, ...f.emails.map((e) => e.value), ...f.phones.map((p) => p.value)].some((v) => v.toLowerCase().includes(needle));
 };
+const lookup = (views: ContactView[], id: string) =>
+  views.find((c) => c.id === id || c.origins.some((o) => o.key === id));
 const find = (views: ContactView[], id: string) => {
-  const found = views.find((c) => c.id === id || c.origins.some((o) => o.key === id));
+  const found = lookup(views, id);
   if (!found) throw new Error('Contact not found');
   return found;
 };
@@ -271,11 +279,32 @@ export function previewContacts(
       return done(books(accounts).filter((b) => writableBooks.includes(b.id)));
     }
     case 'contacts_update': {
-      const view = find(views(), String(args.id));
+      const view = lookup(views(), String(args.id));
+      const changed = () => Object.assign(new Error('This contact changed.'), { code: 'contact_changed' });
+      if (!view || !args.base) throw changed();
       const targets = view.origins.filter((o) => o.writable).map((o) => o.key);
+      const expected = strings(args.originKeys).sort();
+      if (targets.length !== expected.length || targets.sort().some((key, i) => key !== expected[i])) throw changed();
       if (!targets.length) throw new Error('This contact is only seen in mail. Add it to an address book first');
+      const base = args.base as ContactFields;
+      const fields = args.fields as ContactFields;
+      const edits = contactPatch(base, fields);
+      const concurrent = contactPatch(base, view.fields);
+      const different = contactPatch(view.fields, fields);
+      if (Object.keys(edits).some((key) => Object.hasOwn(concurrent, key) && Object.hasOwn(different, key))) throw changed();
+      const patch = contactPatch(view.fields, { ...view.fields, ...edits });
+      if (!Object.keys(patch).length) return done(view);
       for (const s of sources.filter((x) => targets.includes(x.key))) {
-        s.fields = structuredClone(args.fields as ContactFields);
+        const next = { ...s.fields, ...structuredClone(patch) };
+        // A unified card can include addresses that belong only to another book.
+        for (const list of ['emails', 'phones', 'addresses'] as const) {
+          if (!patch[list]) continue;
+          const key = listKey[list];
+          const own = new Set(s.fields[list].map((item) => key(item.value)));
+          const prior = new Set(view.fields[list].map((item) => key(item.value)));
+          next[list] = next[list].filter((item) => own.has(key(item.value)) || !prior.has(key(item.value)));
+        }
+        s.fields = next;
         s.modified = now();
         if (s.book !== 'local') s.sync = 'Pending';
       }
@@ -396,11 +425,16 @@ export function previewContacts(
     case 'contacts_export_vcf':
       return done('');
     case 'contacts_sync': {
-      const missing = !readAllowed && accounts.length > 0;
+      const account = accounts[0];
+      if (!account) return done({ books: [], writes: [] });
+      const book = `google:${account.id}`;
+      const skipped = syncOff.includes(book);
+      const missing = !readAllowed && !skipped;
       return done({
-        books: missing
-          ? [{ book: `google:${accounts[0].id}`, added: 0, updated: 0, removed: 0, full: false, skipped: false, error: 'Allow access to Google Contacts for this account first', consent_required: true }]
-          : [],
+        books: [{
+          book, added: 0, updated: 0, removed: 0, full: false, skipped,
+          error: missing ? 'Allow access to Google Contacts for this account first' : null, consent_required: missing,
+        }],
         writes: [],
       });
     }

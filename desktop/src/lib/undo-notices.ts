@@ -1,5 +1,17 @@
 import type { UndoAction } from './types';
 
+/** Only the unconfirmed message and the untouched tail can be retried. */
+export async function queueSelection(ids: number[], enqueue: (id: number) => Promise<void>) {
+  for (const [accepted, id] of ids.entries()) {
+    try {
+      await enqueue(id);
+    } catch (error) {
+      return { accepted, remaining: ids.slice(accepted), error };
+    }
+  }
+  return null;
+}
+
 export function canUndo(action: UndoAction, now: number): boolean {
   return action.status === 'pending' && action.expires_at_ms > now;
 }

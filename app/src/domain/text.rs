@@ -25,17 +25,52 @@ pub fn strip_xml(s: &str) -> String {
     out.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&nbsp;", " ")
 }
 
-pub fn html_to_text(html: &str) -> String {
-    // Drop <style> and <script> blocks first.
-    let mut s = html.to_string();
-    for tag in ["style", "script", "head"] {
-        while let Some(a) = s.to_lowercase().find(&format!("<{tag}")) {
-            let lower = s.to_lowercase();
-            let end = lower[a..].find(&format!("</{tag}>")).map(|i| a + i + tag.len() + 3).unwrap_or(s.len());
-            s.replace_range(a..end, "");
+/// Compare complete ASCII tag names, retaining offsets into the original UTF-8.
+/// A visible <header> must never be treated as the beginning of <head>.
+pub(crate) fn visible_html(html: &str) -> String {
+    let lower = html.to_ascii_lowercase();
+    let mut out = String::with_capacity(html.len());
+    let mut start = 0;
+    let mut hidden = None;
+    for (pos, _) in lower.match_indices('<') {
+        let tag = &lower[pos + 1..];
+        let name = tag.split(|ch: char| ch.is_ascii_whitespace() || matches!(ch, '<' | '>')).next().unwrap_or("");
+        if let Some(end) = hidden {
+            if end == "/head" && name == "body" {
+                start = pos;
+                hidden = None;
+            } else if name == end {
+                let Some(close) = tag.find('>') else { break };
+                start = pos + close + 2;
+                hidden = None;
+            }
+        } else if pos >= start {
+            hidden = match name {
+                "head" => Some("/head"),
+                "style" => Some("/style"),
+                "script" => Some("/script"),
+                "title" => Some("/title"),
+                _ => None,
+            };
+            if hidden.is_some() {
+                out.push_str(&html[start..pos]);
+            }
         }
     }
-    let t = strip_xml(&s);
+    if hidden.is_none() {
+        out.push_str(&html[start..]);
+    }
+    out
+}
+
+#[test]
+fn html_keeps_visible_headers_after_unicode_and_ignores_hidden_parts() {
+    let text = html_to_text("<HEAD><title>hidden</title></HEAD><header>Testata</header><p>\u{130}A<script>\u{130}hidden</script>\u{20ac}B</p>");
+    assert!(text.contains("Testata") && text.contains("\u{130}A\u{20ac}B") && !text.contains("hidden"));
+}
+
+pub fn html_to_text(html: &str) -> String {
+    let t = strip_xml(&visible_html(html));
     let mut out = String::new();
     let mut blank = 0;
     for line in t.lines() {

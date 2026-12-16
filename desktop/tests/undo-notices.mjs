@@ -6,9 +6,23 @@ import {
   confirmingUndoActions,
   hasOpenUndoWindow,
   isRetryNotice,
+  queueSelection,
   retrySeconds,
   visibleUndoActions,
 } from '../src/lib/undo-notices.ts';
+
+test('partial local queue failure retries only the failed message and the unattempted tail', async () => {
+  const attempted = [];
+  const failed = await queueSelection([7, 9, 11], async (id) => {
+    attempted.push(id);
+    if (id === 9) throw new Error('refused');
+  });
+  assert.equal(failed.accepted, 1);
+  assert.deepEqual(failed.remaining, [9, 11]);
+  assert.equal(failed.error.message, 'refused');
+  assert.equal(await queueSelection(failed.remaining, async (id) => attempted.push(id)), null);
+  assert.deepEqual(attempted, [7, 9, 9, 11]);
+});
 
 const action = (id, overrides = {}) => ({
   id,

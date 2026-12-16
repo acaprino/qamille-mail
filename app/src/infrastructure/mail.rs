@@ -986,7 +986,7 @@ pub struct Outgoing {
 }
 
 pub fn split_addrs(s: &str) -> Vec<String> {
-    s.split([',', ';']).map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()
+    crate::application::drafts::addresses(s)
 }
 
 pub fn build_message(a: &Account, from_name: &str, out: &Outgoing) -> Result<Message, String> {
@@ -1517,6 +1517,24 @@ mod tests {
         assert_eq!(types, ["message/rfc822", "application/octet-stream", "application/octet-stream"]);
         let forwarded = parsed.attachment(0).unwrap().message().expect("parsed as a nested message");
         assert_eq!(forwarded.subject(), Some("Avviso"));
+    }
+
+    #[test]
+    fn recipient_names_round_trip_and_cc_or_bcc_can_be_the_only_recipient() {
+        let acc = gmail_account(1, "", "me@gmail.com", "x", [0, 0, 0]);
+        let entry = r#""Rossi, Mario" <m@example.com>"#;
+        assert_eq!(split_addrs(&format!("{entry}; a@example.com")), [entry, "a@example.com"]);
+        for field in ["to", "cc", "bcc"] {
+            let recipients = |name| if field == name { split_addrs(entry) } else { vec![] };
+            let out = Outgoing {
+                from_alias: None, message_id: None, to: recipients("to"), cc: recipients("cc"),
+                bcc: recipients("bcc"), subject: "S".into(), body: "ciao".into(), html: None,
+                in_reply_to: None, attachments: vec![],
+            };
+            let message = build_message(&acc, "Me", &out).unwrap();
+            assert_eq!(message.envelope().to().len(), 1);
+            assert_eq!(message.envelope().to()[0].to_string(), "m@example.com");
+        }
     }
 
     #[test]

@@ -86,6 +86,10 @@ impl SchedulerService {
         }
         for draft in &store.drafts {
             if let Some(at) = draft.send_at {
+                // Undo or settlement wakes us when this draft can become due again.
+                if super::mcp_outbox::pending_draft_action(&store, draft.id) {
+                    continue;
+                }
                 // A send the vault holds back is due at its recheck, never at its past time.
                 consider_ms(held.get(&draft.id).map_or(ms(at), |&recheck| recheck.max(ms(at))));
             }
@@ -197,12 +201,7 @@ impl SchedulerService {
             .drafts
             .iter()
             .filter(|d| d.send_at.is_some_and(|t| t <= now))
-            .filter(|d| {
-                !snapshot.undo_actions.iter().any(|a| {
-                    a.status != crate::domain::undo::UndoStatus::Failed
-                        && a.operation.draft_id() == Some(d.id)
-                })
-            })
+            .filter(|d| !super::mcp_outbox::pending_draft_action(&snapshot, d.id))
         {
             if self.held().get(&draft.id).is_some_and(|&recheck| recheck > now_ms) {
                 continue;
@@ -213,10 +212,13 @@ impl SchedulerService {
                     self.held().insert(draft.id, now_ms + VAULT_RECHECK_MS);
                     continue;
                 }
-                Err(error) if matches!(error.code, "revision_conflict" | "not_found") => continue,
+                Err(error) if matches!(error.code, "revision_conflict" | "not_found" | "action_pending") => continue,
                 Err(error) => {
                     // Validation can fail before an operation exists. Retire only this revision.
                     let cleared = self.context.update_with_events(|store| {
+                        if super::mcp_outbox::pending_draft_action(store, draft.id) {
+                            return Ok((false, Vec::new()));
+                        }
                         let Some(current) = store.drafts.iter_mut().find(|d| d.id == draft.id
                             && d.updated == draft.updated && d.send_at == draft.send_at) else {
                             return Ok((false, Vec::new()));

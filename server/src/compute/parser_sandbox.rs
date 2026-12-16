@@ -114,7 +114,7 @@ mod filters {
 
     pub(super) fn install() -> io::Result<()> {
         if !available()? {
-            return Ok(());
+            return Err(io::Error::other("seccomp unavailable"));
         }
         let mut filter = allowlist();
         let program = libc::sock_fprog {
@@ -155,7 +155,7 @@ mod filters {
     }
 
     pub(super) fn install() -> io::Result<()> {
-        Ok(())
+        Err(io::Error::other("unsupported architecture"))
     }
 }
 
@@ -165,6 +165,73 @@ pub(crate) fn available() -> io::Result<bool> {
 
 pub(crate) fn install() -> io::Result<()> {
     filters::install()
+}
+
+pub(super) const REPORT: &str = "QAMILLE_PARSER_REPORT";
+pub(super) const OVERRIDE: &str = "QAMILLE_ALLOW_UNSANDBOXED_PARSER";
+static LAST: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub(super) fn allow_unsandboxed() -> bool {
+    std::env::var(OVERRIDE).as_deref() == Ok("1")
+}
+
+fn decision(result: io::Result<()>, allow: bool) -> u8 {
+    match result {
+        Ok(()) => b'S',
+        Err(_) if allow => b'U',
+        Err(_) => b'X',
+    }
+}
+
+/// The one-byte status precedes the first frame only on a server-owned pipe.
+pub(crate) fn start_worker() -> io::Result<()> {
+    use std::io::Write;
+    let report = std::env::var_os(REPORT).is_some();
+    let allow = allow_unsandboxed();
+    let status = decision(install(), allow);
+    if report {
+        let mut out = io::stdout().lock();
+        out.write_all(&[status])?;
+        out.flush()?;
+    }
+    if status == b'X' {
+        return Err(io::Error::other("seccomp required"));
+    }
+    Ok(())
+}
+
+pub(super) fn read_report(output: &mut impl io::Read) -> bool {
+    let mut status = [0];
+    if output.read_exact(&mut status).is_err() { status[0] = b'X'; }
+    LAST.store(status[0], std::sync::atomic::Ordering::Release);
+    match status[0] {
+        b'S' => true,
+        b'U' if allow_unsandboxed() => {
+            tracing::warn!("lettore attivo senza seccomp per eccezione esplicita");
+            true
+        }
+        _ => {
+            tracing::error!("lettore bloccato, installazione di seccomp non riuscita");
+            false
+        }
+    }
+}
+
+pub(super) fn status() -> &'static str {
+    match LAST.load(std::sync::atomic::Ordering::Acquire) {
+        b'S' => "seccomp",
+        b'U' => "unconfined",
+        0 if allow_unsandboxed() => "override",
+        0 if matches!(available(), Ok(true)) => "required",
+        _ => "blocked",
+    }
+}
+
+#[test]
+fn unavailable_requires_explicit_override() {
+    assert_eq!(decision(Err(io::Error::other("missing")), false), b'X');
+    assert_eq!(decision(Err(io::Error::other("missing")), true), b'U');
+    assert_eq!(decision(Ok(()), true), b'S');
 }
 
 #[cfg(all(

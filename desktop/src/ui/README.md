@@ -17,7 +17,11 @@ dirette su nessuna libreria che Sigrid porta (`desktop/tests/only-sigrid.mjs`, A
 - `src/ui/icon-names.ts` — i nomi delle icone di Qamille sui significati di Sigrid (`ICON_MAP`). Il disegno è di Sigrid.
 - `src/ui/DraftTabs.tsx` — le schede delle bozze aperte, sotto il compositore: `DocumentTabs` di Sigrid, unita al riquadro
   che le sta sopra (`edge="top"`, `surface="raised"`). La scheda della bozza aperta pende dal compositore come un pezzo
-  solo; premuta di nuovo lo riduce (`onReselect`).
+  solo; premuta di nuovo lo riduce (`onReselect`). Ogni scheda ha la matita delle bozze; la fascia c'è solo quando una
+  bozza è aperta, allineata alla fine come il compositore, senza etichetta e senza `+` (un messaggio nuovo si apre
+  da «Nuovo messaggio» nella barra del titolo).
+- La finestra non ha una riga di stato in fondo: i tasti stanno sui controlli e nei loro suggerimenti, e una
+  sincronizzazione non riuscita compare nella fascia di stato di `AppShell` (`status`) con «Riprova».
 - `src/ui/motion.tsx` — **provvisorio**: finché ogni posto non usa `ListItem`, `Presence` e `Leaving` di Sigrid, le
   animazioni di Qamille sono disegnate ferme.
 - `src/theme/compatto.ts` estende il preset Ashfall di Sigrid con il blu oceano, densità compatta e bordi dei campi strong.

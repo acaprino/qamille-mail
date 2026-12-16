@@ -176,6 +176,7 @@ test('live work is worded with its percent when it is known', () => {
   });
   assert.equal(liveLabel(live('sync'), italian), 'Sincronizzazione…');
   assert.equal(liveLabel(live('sync'), english), 'Syncing…');
+  assert.equal(liveLabel(live('index', 0), italian), 'Indicizzazione 0%');
   assert.equal(liveLabel(live('index', 40), italian), 'Indicizzazione 40%');
   assert.equal(liveLabel(live('index'), english), 'Indexing…');
   assert.equal(liveLabel(live('model', 7), english), 'Installing model 7%');

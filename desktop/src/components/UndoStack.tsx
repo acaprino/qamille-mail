@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import Button from '../ui/Button';
 import Count from '../ui/Count';
 import Icon from '../ui/Icon';
+import Note from '../ui/Note';
 import Progress from '../ui/Progress';
 import { cn } from '../lib/utils';
 import { undoLabel } from '../lib/undo';
@@ -57,6 +58,9 @@ export default function UndoStack({ actions, undo, dismiss }: UndoStackProps) {
   const failed = visible.filter((action) => action.status === 'failed');
   const grouped = failed.length > 1;
   const shown = grouped ? visible.filter((action) => action.status !== 'failed') : visible;
+  const pendingMessages = new Set(visible.flatMap((action) =>
+    action.operation.kind === 'mail' && canUndo(action, now) ? [action.operation.email_id] : [],
+  )).size;
   return (
     <section
       className="undo-stack"
@@ -82,6 +86,12 @@ export default function UndoStack({ actions, undo, dismiss }: UndoStackProps) {
           />
         ))}
       </Presence>
+      {pendingMessages > 1 && (
+        <Note title={tr(
+          `${pendingMessages} messaggi accodati in locale. L’esito sul server è separato.`,
+          `${pendingMessages} messages queued locally. Server processing is separate.`,
+        )} />
+      )}
     </section>
   );
 }

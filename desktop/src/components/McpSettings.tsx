@@ -41,6 +41,7 @@ export default function McpSettings({ workspace, notify }: McpSettingsProps) {
     busy: false,
     ready: false,
     loadError: '',
+    initial: '',
     loadedProfileName: null as string | null,
     profileName: 'default',
     calendars: '',
@@ -53,6 +54,9 @@ export default function McpSettings({ workspace, notify }: McpSettingsProps) {
     } as Profile,
   }));
 
+  const snapshot = () => JSON.stringify([state.profile, state.calendars]);
+  const dirty = () => state.ready && !!state.initial && state.initial !== snapshot();
+  const validProfile = () => /^[A-Za-z0-9_-]{1,80}$/.test(state.profileName);
   async function load() {
     state.ready = false;
     state.loadedProfileName = null;
@@ -82,7 +86,7 @@ export default function McpSettings({ workspace, notify }: McpSettingsProps) {
     state.loadedProfileName = null;
     try {
       state.profile = copy(
-        state.config.profiles[state.profileName] || {
+        Object.hasOwn(state.config.profiles, state.profileName) ? state.config.profiles[state.profileName] : {
           access: props.current.workspace.settings.mcp_access,
           account_ids: null,
           calendar_ids: null,
@@ -92,6 +96,7 @@ export default function McpSettings({ workspace, notify }: McpSettingsProps) {
       );
       state.calendars = state.profile.calendar_ids?.join('\n') || '';
       state.loadedProfileName = state.profileName;
+      state.initial = snapshot();
       state.loadError = '';
     } catch (e) {
       state.loadError = errorText(e);
@@ -110,11 +115,12 @@ export default function McpSettings({ workspace, notify }: McpSettingsProps) {
       !state.ready ||
       state.busy ||
       state.loadedProfileName !== state.profileName ||
-      !state.profileName.trim()
+      !validProfile()
     )
       return;
     state.busy = true;
     try {
+      const sent = snapshot();
       const next = copy(state.config);
       const current = copy(state.profile);
       current.calendar_ids =
@@ -124,9 +130,10 @@ export default function McpSettings({ workspace, notify }: McpSettingsProps) {
               .split(/[\n,]+/)
               .map((v) => v.trim())
               .filter(Boolean);
-      next.profiles[state.profileName] = current;
+      next.profiles = { ...next.profiles, [state.profileName]: current };
       await call('save_mcp_configuration', { config: next });
       state.config = next;
+      state.initial = sent;
       props.current.notify(tr('Permessi assistenti salvati', 'Assistant permissions saved'));
     } catch (e) {
       props.current.notify(errorText(e), true);
@@ -135,10 +142,11 @@ export default function McpSettings({ workspace, notify }: McpSettingsProps) {
     }
   }
   async function start() {
+    if (!desktop || !state.ready || state.busy || dirty() || state.loadError) return;
     state.busy = true;
     try {
       await call('start_mcp_worker');
-      await load();
+      state.running = true;
       props.current.notify(tr('Processo in background avviato', 'Background worker started'));
     } catch (e) {
       props.current.notify(errorText(e), true);
@@ -166,7 +174,9 @@ export default function McpSettings({ workspace, notify }: McpSettingsProps) {
               <FieldRow label={tr('Profilo assistente', 'Assistant profile')}>
                 <Input
                   value={state.profileName}
+                  disabled={state.busy || dirty()}
                   onChange={(e) => {
+                    if (state.busy || dirty()) return;
                     state.profileName = e.currentTarget.value;
                     selectProfile();
                   }}
@@ -245,6 +255,22 @@ export default function McpSettings({ workspace, notify }: McpSettingsProps) {
                 />
               </FieldRow>
             </FieldGroup>
+            {!validProfile() && (
+              <Note tone="error" title={tr(
+                'Scegli un nome di 1–80 caratteri con lettere latine, numeri, trattini o trattini bassi.',
+                'Use 1–80 letters A–Z, digits, hyphens or underscores for the profile name.',
+              )} />
+            )}
+            {dirty() && (
+              <Note title={tr(
+                'Usa «Salva permessi assistenti» o scarta i permessi prima di cambiare profilo, avviare il processo o installare un assistente. «Salva modifiche» riguarda le altre impostazioni.',
+                'Use “Save assistant permissions” or discard permissions before switching profiles, starting the worker or installing an assistant. “Save changes” applies to other settings.',
+              )} actions={
+                <Button variant="secondary" disabled={state.busy} onClick={selectProfile}>
+                  {tr('Scarta modifiche ai permessi', 'Discard permission changes')}
+                </Button>
+              } />
+            )}
             {/* `worker_autostart` stays in the configuration, which saves it as loaded: it starts nothing. */}
             <Text as="p" variant="muted">
               {tr(
@@ -261,7 +287,7 @@ export default function McpSettings({ workspace, notify }: McpSettingsProps) {
             <Cluster>
               <Button
                 variant="secondary"
-                disabled={state.busy || !desktop}
+                disabled={state.busy || !desktop || dirty() || !!state.loadError}
                 onClick={() => void start()}
               >
                 {tr('Avvia background', 'Start background worker')}
@@ -272,7 +298,7 @@ export default function McpSettings({ workspace, notify }: McpSettingsProps) {
                   state.busy ||
                   !desktop ||
                   state.loadedProfileName !== state.profileName ||
-                  !state.profileName.trim()
+                  !validProfile()
                 }
                 onClick={() => void save()}
               >
@@ -326,7 +352,9 @@ export default function McpSettings({ workspace, notify }: McpSettingsProps) {
           />
         )}
       </Section>
-      <AssistantInstallers profile={state.profileName} notify={notify} />
+      {state.ready && !state.busy && !state.loadError && !dirty() && validProfile() && (
+        <AssistantInstallers key={state.profileName} profile={state.profileName} notify={notify} />
+      )}
     </>
   );
 }

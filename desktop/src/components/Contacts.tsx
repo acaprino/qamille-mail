@@ -14,8 +14,9 @@ import Modal, { ModalFooter } from '../ui/Modal';
 import Note from '../ui/Note';
 import Panel from '../ui/Panel';
 import SearchField from '../ui/SearchField';
-import { call, desktop, errorText, initials } from '../lib/api';
+import { call, CommandError, desktop, errorText, initials } from '../lib/api';
 import { bookLabel, folderLabel, isItalian, tr } from '../lib/i18n';
+import { contactSyncNotice } from '../lib/contact-sync-notice';
 import { useViewSidebar } from '../lib/view-sidebar';
 import { useReactive } from '../lib/store';
 import { cn } from '../lib/utils';
@@ -44,12 +45,10 @@ export type ContactsProps = {
 };
 
 type FormState = {
-  mode: 'create' | 'edit';
   initial: ContactFields;
   book: string;
-  id?: string;
   targets: BookView[];
-};
+} & ({ mode: 'create' } | { mode: 'edit'; id: string; originKeys: string[] });
 
 // A plain copy (store values are proxies, which structuredClone refuses).
 const copy = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
@@ -78,6 +77,7 @@ export default function Contacts({ notify, writeTo }: ContactsProps) {
     deleting: null as ContactView | null,
     deleteBooks: [] as string[],
     consent: [] as string[],
+    consentTitle: '',
     undoId: null as number | null,
     // The split shows two panes side by side or one at a time (a narrow window): with one, the detail has a way back.
     panes: 2 as 1 | 2,
@@ -160,10 +160,12 @@ export default function Contacts({ notify, writeTo }: ContactsProps) {
             .map((b) => b.book.replace('google-other:', 'google:')),
         ),
       ];
-      const failed = report.books.filter((b) => b.error && !b.consent_required);
+      s.consentTitle = '';
       if (announce) {
-        if (failed.length) say(failed.map((b) => `${b.book}: ${b.error}`).join('; '), true);
-        else say(tr('Rubriche aggiornate', 'Address books updated'));
+        const notice = contactSyncNotice(report, (id) => bookLabel(bookName(id)));
+        // Keep permission feedback on the request itself so it disappears as soon as access is granted.
+        if (notice.consentTitle) s.consentTitle = notice.consentTitle;
+        else say(notice.text, notice.error);
       }
       await load();
     } catch (e) {
@@ -205,8 +207,10 @@ export default function Contacts({ notify, writeTo }: ContactsProps) {
   }
   async function editContact(c: ContactView) {
     await run(async () => {
+      const initial = copy(c.fields);
+      const originKeys = writableOrigins(c).map((origin) => origin.key);
       const targets = await call<BookView[]>('contacts_update_targets', { id: c.id });
-      s.form = { mode: 'edit', initial: copy(c.fields), book: '', id: c.id, targets };
+      s.form = { mode: 'edit', initial, originKeys, book: '', id: c.id, targets };
     });
   }
   async function saveForm(book: string, fields: ContactFields) {
@@ -215,7 +219,19 @@ export default function Contacts({ notify, writeTo }: ContactsProps) {
     const result =
       current.mode === 'create'
         ? await call<ContactView>('contacts_create', { book, fields })
-        : await call<ContactView>('contacts_update', { id: current.id, fields });
+        : await call<ContactView>('contacts_update', {
+            id: current.id, fields, base: copy(current.initial), originKeys: [...current.originKeys],
+          }).catch((error: unknown) => {
+            if (error instanceof CommandError && error.code === 'contact_changed') {
+              // Refresh the list behind the dialog, never the draft or its opening snapshot.
+              void load();
+              throw new Error(tr(
+                'Il contatto è cambiato. Le tue modifiche sono ancora qui. Copiale prima di chiudere e riaprire la scheda aggiornata.',
+                'This contact changed. Your edits are still here. Copy them before closing and reopening the updated contact.',
+              ));
+            }
+            throw error;
+          });
     s.form = null;
     s.selectedId = result.id;
     await load();
@@ -498,7 +514,7 @@ export default function Contacts({ notify, writeTo }: ContactsProps) {
               {s.consent.map((book) => (
                 <Note
                   key={book}
-                  title={tr('Serve il tuo permesso', 'Permission needed')}
+                  title={s.consentTitle || tr('Serve il tuo permesso', 'Permission needed')}
                   actions={
                     <Button variant="secondary" disabled={s.busy} onClick={() => void allowRead(book)}>
                       {tr('Consenti la lettura', 'Allow reading')}

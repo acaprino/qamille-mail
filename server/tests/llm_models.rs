@@ -75,13 +75,15 @@ async fn rig_on(platform: Platform) -> Rig {
     // The child starts from the model of the catalog: a removed model is a failed start.
     let model_path = llm_catalog::model_file(dir.path(), spec);
     let mut settings = fixture.settings(&[]);
+    settings.catalog_model = Some((dir.path().to_path_buf(), spec));
     let slow = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let slow_model = Arc::clone(&slow);
     settings.model = Arc::new(move || {
         if slow_model.load(std::sync::atomic::Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(800));
         }
-        if model_path.is_file() { Ok(model_path.clone()) } else { Err("The model is not installed.".to_owned()) }
+        llm_catalog::verify(&model_path, spec, &std::sync::atomic::AtomicBool::new(false))?;
+        Ok(model_path.clone())
     });
     let supervisor = LlmSupervisor::new(settings, Default::default());
     let models = Arc::new(
@@ -320,6 +322,21 @@ async fn the_windows_install_adds_the_runtime_bytes_to_the_total() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_failed_hash_check_allows_reinstalling_the_same_size_model() {
+    let rig = rig().await;
+    let file = rig.model_file();
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, vec![0u8; rig.spec.bytes as usize]).unwrap();
+    let supervisor = Arc::clone(&rig.supervisor);
+    assert!(tokio::task::spawn_blocking(move || supervisor.endpoint().is_err()).await.unwrap());
+    let rejected = rig.state_of("llm-medio").await;
+    assert_eq!(rejected["state"], "missing");
+    assert!(rejected["error"].as_str().unwrap().contains("Reinstall"));
+    rig.install_ready().await;
+    assert_eq!(std::fs::read(file).unwrap(), payload(20_000));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn remove_deletes_the_files_and_the_status_goes_missing() {
     let rig = rig().await;
     rig.install_ready().await;
@@ -342,6 +359,7 @@ async fn remove_is_refused_while_a_request_runs() {
     let supervisor = Arc::clone(&rig.supervisor);
     let held = tokio::task::spawn_blocking(move || supervisor.endpoint().unwrap()).await.unwrap();
     assert_eq!(rig.state_of("llm-medio").await["llm"]["in_use"], true);
+    assert_eq!(llm_catalog::remove(rig.dir.path(), rig.spec).unwrap_err(), llm_catalog::MODEL_BUSY);
     let refused = rig.admin("DELETE", "/admin/api/models/llm-medio").await;
     assert_eq!(refused.status, 400, "{}", refused.text);
     assert_eq!(refused.code(), Some("invalid_request"));

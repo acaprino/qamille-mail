@@ -364,6 +364,10 @@ impl MeetingService {
         Ok(snapshot)
     }
     pub fn start(&self, request: StartMeeting) -> AppResult<MeetingDetail> {
+        self.start_after(request, || Ok(()))
+    }
+
+    pub(super) fn start_after(&self, request: StartMeeting, open: impl FnOnce() -> AppResult<()>) -> AppResult<MeetingDetail> {
         if request.request_id.trim().is_empty() || request.request_id.len() > 200 {
             return Err(AppError::validation("Identificativo di avvio non valido."));
         }
@@ -380,6 +384,7 @@ impl MeetingService {
             .into_iter()
             .find(|d| d.request_id == request.request_id && !d.deleted)
         {
+            open()?;
             return Ok(existing);
         }
         if matches!(
@@ -394,6 +399,8 @@ impl MeetingService {
                 "Una registrazione è già in corso.",
             ));
         }
+        // Keep the device check and launch under the same gate. A failed launch never starts capture.
+        open()?;
         let title = if request.title.trim().is_empty() {
             format!(
                 "Riunione del {}",
@@ -877,11 +884,11 @@ impl MeetingService {
     /// verdict becomes Pending and `audio_removed` is never set. That is benign (there is no
     /// audio, `has_audio` is false), just not recorded. `revision` stays: removing audio is
     /// not a content edit.
-    fn drop_audio(&self, id: u64) -> AppResult<(u64, MeetingDetail)> {
+    fn drop_audio(&self, id: u64, preview_revision: Option<u64>) -> AppResult<(u64, MeetingDetail)> {
         const TRIES: u32 = 5;
         let mut tries = 1;
         let freed = loop {
-            match self.repository.discard_audio(id) {
+            match self.repository.discard_audio_checked(id, preview_revision) {
                 Ok(freed) => break freed,
                 Err(e) if e.code == "recording_busy" && tries < TRIES => {
                     tries += 1;
@@ -969,7 +976,7 @@ impl MeetingService {
                     // Another runtime changed the meeting between the read and the claim.
                     return Ok(0);
                 }
-                match self.drop_audio(id) {
+                match self.drop_audio(id, None) {
                     Ok((freed, _)) => Ok(freed),
                     // A recorder still owns the folder: leave the audio and the meeting as
                     // they are, the cleanup action finishes it.
@@ -991,7 +998,7 @@ impl MeetingService {
             Some(d) if wanted(&d) => {}
             _ => return Err(no_audio()),
         }
-        self.drop_audio(id).map(|(_, detail)| detail)
+        self.drop_audio(id, None).map(|(_, detail)| detail)
     }
     /// What `audio_cleanup` would free: meetings whose transcript made the audio useless.
     pub fn audio_cleanup_preview(&self) -> AppResult<AudioCleanup> {
@@ -1001,31 +1008,31 @@ impl MeetingService {
                 continue;
             }
             total.meetings += 1;
-            total.bytes += self.repository.audio_bytes(detail.meeting.id).unwrap_or(0);
+            total.bytes += self.repository.audio_bytes(detail.meeting.id)?;
+            total.candidates.push((detail.meeting.id, detail.revision));
         }
         Ok(total)
     }
-    /// Deletes the audio of every meeting that could have lost it already. A meeting a job
-    /// holds, or whose recorder is busy, is skipped: the next sweep takes it.
-    pub fn audio_cleanup(&self) -> AppResult<AudioCleanup> {
+    /// Only the exact meeting revisions shown when the user confirmed are eligible.
+    pub fn audio_cleanup(&self, candidates: &[(u64, u64)]) -> AppResult<AudioCleanup> {
         let mut total = AudioCleanup::default();
-        for listed in self.repository.list()? {
-            if audio_verdict(&listed) != AudioVerdict::Remove {
-                continue;
-            }
-            let id = listed.meeting.id;
-            let Ok(_lease) = self.repository.claim_job(id) else {
-                continue;
+        for &(id, revision) in candidates {
+            let _lease = match self.repository.claim_job(id) {
+                Ok(lease) => lease,
+                Err(error) if error.code == "job_running" => continue,
+                Err(error) => return Err(error),
             };
-            if !matches!(
-                self.repository.read(id),
-                Ok(Some(d)) if audio_verdict(&d) == AudioVerdict::Remove
-            ) {
+            let Some(detail) = self.repository.read(id)? else { continue };
+            if detail.revision != revision || audio_verdict(&detail) != AudioVerdict::Remove {
                 continue;
             }
-            if let Ok((freed, _)) = self.drop_audio(id) {
-                total.meetings += 1;
-                total.bytes += freed;
+            match self.drop_audio(id, Some(revision)) {
+                Ok((freed, _)) => {
+                    total.meetings += 1;
+                    total.bytes += freed;
+                }
+                Err(error) if matches!(error.code, "recording_busy" | "revision_conflict" | "not_found") => continue,
+                Err(error) => return Err(error),
             }
         }
         Ok(total)

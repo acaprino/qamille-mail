@@ -3,6 +3,11 @@
 One section per release, newest first: `## <version>` and what changed for whoever uses the app. The section of the
 version the files hold is the release's notes on GitHub; the pull request into main is refused without it.
 
+## 0.0.8
+
+- Desktop and server builds now run in parallel. Each release waits for both builds to succeed.
+- The server image is checked against its SHA-256 checksum before publication.
+
 ## 0.0.7
 
 - A small arrow marks messages and activities you can open, even before you hover.

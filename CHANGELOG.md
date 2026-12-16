@@ -3,6 +3,13 @@
 One section per release, newest first: `## <version>` and what changed for whoever uses the app. The section of the
 version the files hold is the release's notes on GitHub; the pull request into main is refused without it.
 
+## 0.0.6
+
+- In messages and signatures, open **Paste format** to keep the original formatting, remove styles
+  such as fonts and colors while keeping bold text and links, or paste plain text.
+- Choose **Ask every time** to decide when you paste formatted content. Press Escape to cancel
+  and return to your text without replacing the selection.
+
 ## 0.0.5
 
 - Search results stay in the mail list. You can match a whole phrase and change filters or sorting

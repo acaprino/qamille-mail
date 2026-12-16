@@ -94,7 +94,19 @@ async function takeBackSend(title) {
 }
 try {
   await step('Two drafts keep separate recipients, formatting and text', async () => {
-    await create(titleA, 'First draft content.');
+    await create(titleA, 'Replace this selection.');
+    await panel.getByRole('button', { name: 'Paste format' }).click();
+    await page.getByRole('menuitemradio', { name: 'Ask every time' }).click();
+    await expect(body()).toBeFocused();
+    await body().press('Control+a');
+    await body().evaluate((node) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData('text/plain', 'First draft content.');
+      clipboardData.setData('text/html', '<em>Styled</em>');
+      node.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+    });
+    await panel.getByRole('button', { name: 'Plain text' }).click();
+    await expect(body()).toHaveText('First draft content.');
     await body().press('Control+a');
     await panel.getByRole('button', { name: 'Bold', exact: true }).click();
     await create(titleB, 'Second draft content.');

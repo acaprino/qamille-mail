@@ -20,10 +20,20 @@ try {
   await dialog.getByRole('textbox', { name: /Signature name/ }).fill('Studio test');
   await expect.poll(canReload).toBe(false);
   const visual = dialog.getByRole('textbox', { name: 'Signature text' });
-  await visual.fill('Studio');
+  await dialog.getByRole('button', { name: 'Paste format' }).click();
+  await page.getByRole('menuitemradio', { name: 'Clean format' }).click();
+  await expect(visual).toBeFocused();
+  await visual.evaluate((node) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', 'Studio');
+    clipboardData.setData('text/html', '<strong style="color:red">Studio</strong>');
+    node.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+  });
+  await expect(visual.locator('strong')).toHaveText('Studio');
   await dialog.getByText('HTML', { exact: true }).click();
   const source = dialog.locator('[data-slot="rich-text-editor-source"]');
-  await expect(source).toHaveValue(/Studio/);
+  await expect(source).toHaveValue(/<strong>Studio<\/strong>/);
+  await expect(source).not.toHaveValue(/color:/);
   await source.fill('<p><strong>Studio test</strong></p><script>void 0</script>');
   await dialog.getByText('Split', { exact: true }).click();
   await expect(visual.locator('strong')).toHaveText('Studio test');

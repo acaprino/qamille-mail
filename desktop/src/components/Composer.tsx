@@ -19,7 +19,7 @@ import type { Draft, UndoAction, Workspace } from '../lib/types';
 import { cn } from '../lib/utils';
 import RecipientInput from './contacts/RecipientInput';
 import { hasRecipients, splitRecipients } from '../lib/people';
-import { RichTextEditor, type RichTextEditorHandle } from '../ui/RichText';
+import { EMAIL_EDITOR_TOOLBAR, RichTextEditor, type RichTextEditorHandle } from '../ui/RichText';
 import SignaturePosition from './SignaturePosition';
 import { imeComposing } from '../lib/ime';
 import { Input } from '../ui/Input';
@@ -585,8 +585,7 @@ export default function Composer(props: ComposerProps) {
             sanitized
             hideInlineToolbar
             toolbarViewMode="multiRow"
-            toolbarItems={['bold', 'italic', 'underline', '|', 'unorderedList', 'orderedList', 'formats',
-              '|', 'hyperlink', 'clearFormat', '|', 'undo', 'redo']}
+            toolbarItems={EMAIL_EDITOR_TOOLBAR}
             disabled={locked}
             onChange={(html) => {
               s.draft.body = html;

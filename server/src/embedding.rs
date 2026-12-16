@@ -573,8 +573,8 @@ struct EmbeddingSettings {
 impl EmbeddingSettings {
     /// Nessun file: `None`. Un file illeggibile o non valido vale come assente, con un avviso
     /// (mai il suo contenuto nel log).
-    fn load(path: &Path) -> Option<EmbeddingSettings> {
-        let bytes = match std::fs::read(path) {
+    fn load(file: &crate::settings::File) -> Option<EmbeddingSettings> {
+        let bytes = match file.read() {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
             Err(_) => {
@@ -717,7 +717,7 @@ pub struct EmbeddingSettingsInput {
 pub struct EmbeddingAdmin {
     holder: EmbeddingHolder,
     local: Arc<dyn ComputeBackend>,
-    path: PathBuf,
+    file: crate::settings::File,
     /// [`RECORDS_FILE`], accanto alle impostazioni.
     records_path: PathBuf,
     /// Quanto restano fermi i vettori dopo un cambio di modello ([`EmbeddingHolder::switch`]).
@@ -728,17 +728,17 @@ pub struct EmbeddingAdmin {
 
 impl fmt::Debug for EmbeddingAdmin {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("EmbeddingAdmin").field("path", &self.path).finish_non_exhaustive()
+        f.debug_struct("EmbeddingAdmin").field("path", &self.file.path).finish_non_exhaustive()
     }
 }
 
 impl EmbeddingAdmin {
     /// Con le impostazioni salvate in `path` già applicate, senza chiamata di prova: il servizio
     /// può non essere ancora partito. Impostazioni non più valide: vale il modello locale.
-    pub fn new(holder: EmbeddingHolder, local: Arc<dyn ComputeBackend>, path: PathBuf, pause: Duration) -> EmbeddingAdmin {
-        let records_path = path.with_file_name(RECORDS_FILE);
+    pub(crate) fn new(holder: EmbeddingHolder, local: Arc<dyn ComputeBackend>, file: crate::settings::File, pause: Duration) -> EmbeddingAdmin {
+        let records_path = file.path.with_file_name(RECORDS_FILE);
         let mut records = Records::load(&records_path);
-        if let Some(settings) = EmbeddingSettings::load(&path) {
+        if let Some(settings) = EmbeddingSettings::load(&file) {
             if records.adopt(&settings) && records.save(&records_path).is_err() {
                 tracing::warn!(file = RECORDS_FILE, "file dei modelli di embedding non scritto");
             }
@@ -754,7 +754,7 @@ impl EmbeddingAdmin {
         if let Some(left) = records.quiet_left(pause) {
             holder.quiet_for(left);
         }
-        EmbeddingAdmin { holder, local, path, records_path, pause, lock: Mutex::new(()) }
+        EmbeddingAdmin { holder, local, file, records_path, pause, lock: Mutex::new(()) }
     }
 
     /// Un salvataggio alla volta; il secondo non aspetta il primo (la sua prova può durare 20 s).
@@ -798,7 +798,7 @@ impl EmbeddingAdmin {
     pub fn view(&self) -> serde_json::Value {
         // Impostazioni salvate ma non applicate (non più valide) non si mostrano: gira il modello locale.
         let active = self.holder.get();
-        let saved = EmbeddingSettings::load(&self.path).filter(|_| active.is_some());
+        let saved = EmbeddingSettings::load(&self.file).filter(|_| active.is_some());
         let key = saved.as_ref().and_then(|settings| settings.api_key.as_deref()).and_then(ApiKey::new);
         serde_json::json!({
             "provider": if saved.is_some() { PROVIDER_OPENAI } else { PROVIDER_BUILTIN },
@@ -823,7 +823,7 @@ impl EmbeddingAdmin {
         if provider == PROVIDER_BUILTIN {
             return self.back_to_builtin();
         }
-        let previous = EmbeddingSettings::load(&self.path);
+        let previous = EmbeddingSettings::load(&self.file);
         let base_url = trimmed(input.base_url.as_deref());
         let api_key = if input.remove_api_key {
             None
@@ -861,7 +861,7 @@ impl EmbeddingAdmin {
         // è già quello nuovo e il salvataggio seguente non lo perde.
         records.save(&self.records_path)?;
         let body = serde_json::to_vec_pretty(&settings).map_err(|_| "Le impostazioni non si possono salvare.".to_owned())?;
-        save_private(&self.path, &body).map_err(|_| "Il file delle impostazioni non si scrive nella cartella dei dati.".to_owned())?;
+        self.file.save(&zeroize::Zeroizing::new(body), settings.api_key.is_some()).map_err(|_| "Il file delle impostazioni non si scrive nella cartella dei dati.".to_owned())?;
         tracing::info!(model = remote.identity(), "modello di embedding remoto salvato dal pannello");
         self.put_in_use(Some(Arc::new(remote)), changes);
         Ok(self.view())
@@ -876,7 +876,7 @@ impl EmbeddingAdmin {
     /// Il file dei modelli resta: i `#n` dei nomi servono anche al prossimo modello remoto.
     fn back_to_builtin(&self) -> Result<serde_json::Value, String> {
         let mut records = Records::load(&self.records_path);
-        let recovered = EmbeddingSettings::load(&self.path).is_some_and(|settings| records.adopt(&settings));
+        let recovered = EmbeddingSettings::load(&self.file).is_some_and(|settings| records.adopt(&settings));
         let changes = self.begins_pause(None, &mut records);
         if recovered {
             // Prima di eliminare le impostazioni, salva l'ultima copia della sonda.
@@ -885,7 +885,7 @@ impl EmbeddingAdmin {
             // La pausa che non si scrive dura comunque fino al prossimo riavvio.
             tracing::warn!(file = RECORDS_FILE, "fine della pausa non scritta");
         }
-        match std::fs::remove_file(&self.path) {
+        match std::fs::remove_file(&self.file.path) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(_) => return Err("Il file delle impostazioni non si cancella.".to_owned()),

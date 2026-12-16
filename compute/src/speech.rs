@@ -301,6 +301,7 @@ pub fn install_with(
 fn download(url: &str, destination: &Path, size: u64, hash: &str, options: &crate::download::Options, cancel: &AtomicBool, progress: &dyn Fn(u64)) -> Result<(), String> {
     use crate::download::{DownloadError, Target};
     let agent: ureq::Agent = ureq::Agent::config_builder()
+        .proxy(None)
         .timeout_global(Some(Duration::from_secs(1800)))
         .timeout_recv_body(Some(Duration::from_secs(30)))
         // `download::fetch` follows the redirects by hand (mirror and token rules).

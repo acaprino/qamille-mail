@@ -23,12 +23,20 @@ services:
     init: true
     # Assistente interno (QAMILLE_LLM_PROVIDER=builtin, QAMILLE_LLM_BUILTIN_MODEL=llm-piccolo): il modello
     # gira in questo container. Dai a Docker la memoria che serve (docs/server-sul-pc.md): con
-    # `mem_limit` il limite di questo servizio, altrimenti quello di Docker Desktop. Il server
-    # rifiuta di avviare il modello se la memoria libera non basta (503), non si blocca.
-    # mem_limit: 8g
+    # QAMILLE_MEM_LIMIT adatta il tetto alla memoria della macchina e ai modelli scelti.
+    mem_limit: ${QAMILLE_MEM_LIMIT:-8g}
+    stop_grace_period: 35s
+    healthcheck:
+      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/8787; printf 'GET /health HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3; read -r proto code rest <&3; test \"$$code\" = 200"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
     environment:
       QAMILLE_DATA_DIR: /data
       QAMILLE_BIND: 0.0.0.0:8787
+      QAMILLE_SETTINGS_KEY: ${QAMILLE_SETTINGS_KEY:-}
+      QAMILLE_ALLOW_UNSANDBOXED_PARSER: ${QAMILLE_ALLOW_UNSANDBOXED_PARSER:-0}
       QAMILLE_ADMIN_BIND: 172.30.88.2:8788
       QAMILLE_PLAINTEXT_FROM: 172.30.88.1
       QAMILLE_ADMIN_PLAINTEXT_FROM: 172.30.88.1

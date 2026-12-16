@@ -119,6 +119,8 @@ pub struct Config {
     pub device_inactive_days: u32,
     /// Solo da `QAMILLE_ADMIN_KEY`. Vuota: nessun ascolto amministrativo.
     pub admin_key: Option<AdminKey>,
+    /// Segreto indipendente per i file dei fornitori, solo da ambiente.
+    pub settings_key: Option<AdminKey>,
     pub edition: Edition,
     /// Indirizzi da cui l'ascolto amministrativo accetta connessioni in chiaro
     /// oltre al loopback (per esempio il gateway della rete Docker, da cui arriva
@@ -175,6 +177,7 @@ impl Config {
             temporary_password_days: 7,
             device_inactive_days: 180,
             admin_key: None,
+            settings_key: None,
             edition: Edition::SelfHosted,
             admin_plaintext_from: Vec::new(),
             plaintext_from: Vec::new(),
@@ -444,6 +447,12 @@ impl Config {
         }
         if let Some(v) = env("QAMILLE_ADMIN_KEY").filter(|v| !v.is_empty()) {
             config.admin_key = Some(AdminKey::new(&v)?);
+        }
+        if let Some(v) = env("QAMILLE_SETTINGS_KEY").filter(|v| !v.is_empty()) {
+            config.settings_key = Some(AdminKey::new(&v).map_err(|_| ConfigError::Invalid {
+                key: "QAMILLE_SETTINGS_KEY",
+                reason: "usa un segreto casuale di almeno 32 caratteri",
+            })?);
         }
         if let Some(v) = env("QAMILLE_ADMIN_PLAINTEXT_FROM") {
             config.admin_plaintext_from = parse_ip_list(&v)?;

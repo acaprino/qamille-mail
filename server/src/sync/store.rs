@@ -315,6 +315,21 @@ pub fn list(
     who: &Who<'_>,
     since: u64,
 ) -> Result<Listing, StoreError> {
+    snapshot(conn, key, who, since)?.open(key, who.user_id)
+}
+
+pub(super) struct Snapshot {
+    version: i64,
+    epoch: i64,
+    rows: Vec<Row>,
+}
+
+pub(super) fn snapshot(
+    conn: &mut Connection,
+    key: &SyncKey,
+    who: &Who<'_>,
+    since: u64,
+) -> Result<Snapshot, StoreError> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Deferred)?;
     require_active(&tx, who)?;
     require_key(&tx, key)?;
@@ -327,11 +342,14 @@ pub fn list(
         stmt.query_map(params![who.user_id, since], row_of)?
             .collect::<Result<_, _>>()?
     };
-    let items = rows
-        .into_iter()
-        .map(|row| open_row(key, who.user_id, row))
-        .collect::<Result<Vec<_>, _>>()?;
-    Ok(Listing { version: version.max(0) as u64, epoch: epoch.max(0) as u64, items })
+    Ok(Snapshot { version, epoch, rows })
+}
+
+impl Snapshot {
+    pub(super) fn open(self, key: &SyncKey, user: &str) -> Result<Listing, StoreError> {
+        let items = self.rows.into_iter().map(|row| open_row(key, user, row)).collect::<Result<_, _>>()?;
+        Ok(Listing { version: self.version.max(0) as u64, epoch: self.epoch.max(0) as u64, items })
+    }
 }
 
 /// Crea o aggiorna un elemento. `base_version` è la versione da cui parte il chiamante (0 per
@@ -516,11 +534,17 @@ pub fn reset(conn: &mut Connection) -> Result<usize, StoreError> {
 /// Restituisce le righe cancellate.
 pub fn purge_user(conn: &mut Connection, user_id: &str) -> Result<usize, StoreError> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let removed = purge_user_in(&tx, user_id)?;
+    tx.commit()?;
+    Ok(removed)
+}
+
+/// Come purge_user, per un controllo del diritto nella stessa transazione della cancellazione.
+pub fn purge_user_in(tx: &Transaction<'_>, user_id: &str) -> rusqlite::Result<usize> {
     let removed = tx.execute("DELETE FROM sync_items WHERE user_id = ?1", [user_id])?;
     if removed > 0 {
         tx.execute("UPDATE sync_state SET epoch = epoch + 1 WHERE user_id = ?1", [user_id])?;
     }
-    tx.commit()?;
     Ok(removed)
 }
 

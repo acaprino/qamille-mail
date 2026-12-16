@@ -150,6 +150,23 @@ fn a_failure_after_the_panel_was_seen_is_unseen_again() {
 }
 
 #[test]
+fn a_seen_marker_orders_writes_even_when_the_clock_does_not_advance() {
+    let scratch = Scratch::new();
+    let panel = ActivityDb::in_dir(&scratch.0);
+    let worker = ActivityDb::in_dir(&scratch.0);
+    let tick = now_ms() + 60_000;
+    worker.append(&action(code::SEND, Some(3)), tick - 1).unwrap();
+    panel.set_seen_ms(tick).unwrap();
+    worker.set_outcome(3, ActivityOutcome::Failed, None).unwrap();
+    worker.append(&error(code::SYNC_FAILED), tick).unwrap();
+    assert_eq!(panel.unseen_errors().unwrap(), 2);
+    panel.set_seen_ms(tick).unwrap();
+    assert_eq!(worker.unseen_errors().unwrap(), 0);
+    worker.append(&error(code::SYNC_FAILED), tick).unwrap();
+    assert_eq!(panel.unseen_errors().unwrap(), 1);
+}
+
+#[test]
 fn last_matches_the_family_and_the_null_account() {
     let scratch = Scratch::new();
     let log = ActivityDb::in_dir(&scratch.0);

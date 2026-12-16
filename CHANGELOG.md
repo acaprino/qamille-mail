@@ -7,6 +7,7 @@ version the files hold is the release's notes on GitHub; the pull request into m
 
 - Search results stay in the mail list. You can match a whole phrase and change filters or sorting
   there. A new search or sort starts at the first result. Refreshing keeps your scroll position.
+- Activity Center shows a new error even when it arrives in the same millisecond you open the panel.
 - File uploads release their slot as soon as the transfer finishes. Document reading and model
   requests take turns across accounts. A temporary database error now asks the app to retry
   instead of treating a valid session as expired.

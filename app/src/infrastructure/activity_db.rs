@@ -154,6 +154,11 @@ fn seen(connection: &Connection) -> AppResult<i64> {
     Ok(value.and_then(|value| value.parse().ok()).unwrap_or(0))
 }
 
+// Order writes and panel visits even on the same clock tick. Keep the displayed at_ms unchanged.
+fn after_seen(connection: &Connection, at_ms: i64) -> AppResult<i64> {
+    Ok(at_ms.max(seen(connection)?.saturating_add(1)))
+}
+
 impl ActivityStore for ActivityDb {
     fn append(&self, new: &NewActivity, at_ms: i64) -> AppResult<i64> {
         self.with(|connection| {
@@ -163,9 +168,10 @@ impl ActivityStore for ActivityDb {
             tx.execute(
                 "INSERT INTO activity_log (at_ms, changed_ms, kind, code, source, account_id, \
                  subject, detail, count, ref_kind, ref_id, undo_id, outcome) \
-                 VALUES (?1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
                 rusqlite::params![
                     at_ms,
+                    after_seen(&tx, at_ms)?,
                     new.kind.as_str(),
                     new.code,
                     new.source.as_str(),
@@ -212,7 +218,7 @@ impl ActivityStore for ActivityDb {
             tx.execute(
                 "UPDATE activity_log SET outcome = ?2, detail = COALESCE(?3, detail), \
                  changed_ms = ?4 WHERE seq = ?1",
-                rusqlite::params![seq, outcome.as_str(), detail, now_ms()],
+                rusqlite::params![seq, outcome.as_str(), detail, after_seen(&tx, now_ms())?],
             )
             .map_err(db)?;
             feed(&tx, seq)?;
@@ -278,14 +284,16 @@ impl ActivityStore for ActivityDb {
 
     fn set_seen_ms(&self, at_ms: i64) -> AppResult<()> {
         self.with(|connection| {
-            connection
-                .execute(
-                    "INSERT INTO activity_meta (name, value) VALUES ('seen_ms', ?1) \
-                     ON CONFLICT (name) DO UPDATE SET value = excluded.value",
-                    [at_ms.to_string()],
-                )
+            let tx = connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(db)?;
-            Ok(())
+            tx.execute(
+                "INSERT INTO activity_meta (name, value) VALUES ('seen_ms', ?1) \
+                 ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+                [after_seen(&tx, at_ms)?.to_string()],
+            )
+            .map_err(db)?;
+            tx.commit().map_err(db)
         })
     }
 

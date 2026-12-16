@@ -39,6 +39,8 @@ await page.addInitScript(() => {
           { id: 1, email: 'ada@example.com', kind: 'Gmail', provider_id: 'gmail' },
           { id: 2, email: 'grace@example.com', kind: 'Gmail', provider_id: 'gmail' },
         ] };
+      if (command === 'cancel_google_sign_in') return window.stopConsent?.();
+      if (command === 'google_sign_in_page') return window.stopConsent ? 'https://accounts.google.com/o/oauth2/v2/auth?state=fake' : null;
       if (command !== 'calendar_mcp') throw new Error(`Unexpected command: ${command}`);
       window.calendarCalls.push({ action: args.action, args: structuredClone(args.args) });
       const { action } = args;
@@ -53,6 +55,11 @@ await page.addInitScript(() => {
         return { items, errors };
       }
       if (action === 'authorize_calendar') {
+        // The first consent never comes back from the browser, as when Google shows an error page.
+        if (!window.consentAsked) {
+          window.consentAsked = true;
+          await new Promise((_, reject) => (window.stopConsent = () => reject({ message: 'Sign-in stopped.' })));
+        }
         consented = true;
         return { status: 'authorized' };
       }
@@ -112,6 +119,23 @@ try {
   await shot('1-calendar-rows');
   await press('account-2', 'signin');
   assert.equal(await page.evaluate(() => window.notices.at(-1).message), 'settings');
+  await press('account-1', 'connect');
+  // A consent the browser never returns can be stopped from the same row, without an error.
+  await expect
+    .poll(async () => (await section('account-1'))?.entries.map((e) => [e.label, e.description]))
+    .toEqual([
+      ['Connecting…', 'Allow access in the browser, or press here to cancel'],
+      ['Copy the Google link', 'If no browser opened, paste it there'],
+    ]);
+  // No browser window: Google's page goes to the clipboard, to paste by hand.
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await press('account-1', 'copy-link');
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('https://accounts.google.com/o/oauth2/v2/auth?state=fake');
+  assert.equal(await page.evaluate(() => window.notices.at(-1).message), 'Link copied: paste it into your browser’s address bar');
+  await press('account-1', 'connect');
+  await expect.poll(async () => (await section('account-1'))?.entries.map((e) => e.label)).toEqual(['Connect Google Calendar']);
+  assert.ok(!(await page.evaluate(() => window.notices.some((n) => n.error))));
+  console.log('PASS a stuck calendar consent can be cancelled');
   await press('account-1', 'connect');
   await expect
     .poll(async () => (await section('account-1'))?.entries.map((e) => [e.label, e.pressed, e.description ?? '']))

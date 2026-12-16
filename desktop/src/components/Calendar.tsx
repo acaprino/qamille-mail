@@ -13,7 +13,7 @@ import DateField from '../ui/DateField';
 import Icon from '../ui/Icon';
 import { COLORS } from '../ui/colors';
 import { call, desktop, errorText } from '../lib/api';
-import { cancelGoogle } from '../lib/google-sign-in';
+import { cancelGoogle, googleSignInPage } from '../lib/google-sign-in';
 import {
   calendarArgs,
   calendarCall,
@@ -588,6 +588,17 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     s.connectCancelled = true;
     void cancelGoogle().catch((e) => say(errorText(e), true));
   }
+  // When no browser window appeared, the person pastes Google's page into a browser themselves.
+  async function copyConsentPage() {
+    try {
+      const page = await googleSignInPage();
+      if (!page) return;
+      await navigator.clipboard.writeText(page);
+      say(tr('Link copiato: incollalo nella barra degli indirizzi del browser', 'Link copied: paste it into your browser’s address bar'));
+    } catch {
+      say(tr('Non sono riuscito a copiare il link.', 'Couldn’t copy the link.'), true);
+    }
+  }
   async function sync() {
     const { hasGoogle, shown } = derive();
     if (!hasGoogle || s.syncing) return;
@@ -824,18 +835,30 @@ export default function Calendar({ active = true, notify, openSettings, resume }
       case 'loading':
         return [];
       case 'connecting':
+        return [
+          {
+            id: 'connect',
+            label: tr('Collegamento…', 'Connecting…'),
+            icon: 'link',
+            description: tr('Concedi l’accesso nel browser, o premi qui per annullare', 'Allow access in the browser, or press here to cancel'),
+            onSelect: cancelConnect,
+          },
+          {
+            id: 'copy-link',
+            label: tr('Copia il link di Google', 'Copy the Google link'),
+            icon: 'copy',
+            description: tr('Se il browser non si è aperto, incollalo lì', 'If no browser opened, paste it there'),
+            onSelect: () => void copyConsentPage(),
+          },
+        ];
       case 'consent':
         return [
           {
             id: 'connect',
-            label:
-              group.state === 'connecting' ? tr('Collegamento…', 'Connecting…') : tr('Collega Google Calendar', 'Connect Google Calendar'),
+            label: tr('Collega Google Calendar', 'Connect Google Calendar'),
             icon: 'link',
-            description:
-              group.state === 'connecting'
-                ? tr('Concedi l’accesso nel browser, o premi qui per annullare', 'Allow access in the browser, or press here to cancel')
-                : tr('Non ancora collegato a questo account', 'Not connected to this account yet'),
-            onSelect: group.state === 'connecting' ? cancelConnect : () => void connect(group.id),
+            description: tr('Non ancora collegato a questo account', 'Not connected to this account yet'),
+            onSelect: () => void connect(group.id),
           },
         ];
       case 'signin':

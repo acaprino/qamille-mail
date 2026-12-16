@@ -26,6 +26,11 @@ pub(crate) fn back_from_browser(window: &tauri::WebviewWindow) {
 pub fn cancel_google_sign_in(state: State<'_, DesktopState>) {
     state.accounts.cancel_google();
 }
+/// The Google page a sign-in waits on, so the person can open it when no browser window appeared.
+#[tauri::command]
+pub fn google_sign_in_page(state: State<'_, DesktopState>) -> Option<String> {
+    state.accounts.google_sign_in_page()
+}
 #[tauri::command]
 pub async fn connect_password(
     state: State<'_, DesktopState>,

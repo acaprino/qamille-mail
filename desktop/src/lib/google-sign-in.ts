@@ -18,3 +18,8 @@ export function connectGoogle(loginHint = ''): Promise<void> {
 export function cancelGoogle(): Promise<void> {
   return call<void>('cancel_google_sign_in');
 }
+
+// The Google page the sign-in waits on (null when none waits): for a browser window that never appeared.
+export function googleSignInPage(): Promise<string | null> {
+  return call<string | null>('google_sign_in_page');
+}

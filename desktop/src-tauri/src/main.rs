@@ -280,6 +280,7 @@ fn main() {
             search_model_status,
             connect_google,
             cancel_google_sign_in,
+            google_sign_in_page,
             connect_password,
             calendar_mcp,
             mcp_configuration,

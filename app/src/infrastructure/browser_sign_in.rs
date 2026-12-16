@@ -147,7 +147,7 @@ pub fn wait_for_return(listener: &TcpListener, state: &str, cancel: &AtomicBool,
 
 /// The whole wait: a local address, the browser on the server's start page, the code back.
 pub fn sign_in(address: &ServerAddress, provider: &str, reauth: bool, terms: Option<&str>, cancel: &AtomicBool) -> AppResult<BrowserTicket> {
-    sign_in_with(address, provider, reauth, terms, cancel, |url| open::that(url).map_err(|_| AppError::new("browser", "The browser could not be opened")))
+    sign_in_with(address, provider, reauth, terms, cancel, |url| open::that_detached(url).map_err(|_| AppError::new("browser", "The browser could not be opened")))
 }
 
 /// As [`sign_in`], with the browser injected (tests).

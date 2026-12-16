@@ -104,6 +104,10 @@ impl AccountService {
     pub fn cancel_google(&self) {
         self.identity.cancel_sign_in();
     }
+    /// The Google page a sign-in waits on, to open by hand when no browser window appeared.
+    pub fn google_sign_in_page(&self) -> Option<String> {
+        self.identity.sign_in_page()
+    }
     pub fn connect_password(&self, name: &str, email: &str, password: &str) -> AppResult<()> {
         self.connect(Some(name), email, password, "")
     }

@@ -172,6 +172,7 @@ permissions = [
   "allow-search-model-status",
   "allow-connect-google",
   "allow-cancel-google-sign-in",
+  "allow-google-sign-in-page",
   "allow-connect-password",
   "allow-calendar-mcp",
   "allow-mcp-configuration",

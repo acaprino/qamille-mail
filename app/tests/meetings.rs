@@ -412,6 +412,8 @@ fn native_retry_after_restart_preserves_the_mcp_job_authorization_origin() {
     let job = failed.jobs.last().unwrap();
     assert_eq!(job.source_profile.as_deref(), Some("review-profile"));
     assert_eq!(job.state, "failed");
+    // The failed state is persisted before the worker releases its lease. A restart implies both have happened.
+    wait(|| f.repo.claim_job(id).is_ok());
     let reopened = MeetingService::new(f.context.clone(), f.repo.clone(), f.audio.clone(), f.processor.clone());
     reopened.recover_interrupted().unwrap();
     f.processor.ai_allowed.store(false, Ordering::SeqCst);

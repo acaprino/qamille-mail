@@ -1,15 +1,13 @@
 name: Release
 
-# The suite's release flow: plan says what this run is, the builds below run side by side, and publish makes one
-# release with the files of them all; nothing is published when one of them fails. This file lists this app's
-# builds; release-plan.yml, release-desktop.yml and release-publish.yml, beside it, are the same in every app.
+# The desktop and server build side by side. Both must succeed before the desktop release can be published.
+# Only after publication does the server image go to GHCR.
 #   the pull request into main   plan is the check "version and changelog"; nothing is built
 #   the merge into main          the release <tagPrefix><version>, built with the release profile of Cargo.toml
 #   started by hand on develop   the pre-release dev-<commit>, built with a quick profile (gh workflow run
 #                                release.yml --ref develop, or "Run workflow" on GitHub); a push to develop builds
 #                                nothing
-# A build of this app's own (Android, a web page, a server) is one more job like desktop: it needs plan, has the same
-# if, hands its files over as an artifact named release-<what it built>, and is added to the needs of publish.
+# Only artifacts named release-* become GitHub Release assets.
 # What is this app's own is in .github/release.json; how a version is raised and noted in CHANGELOG.md is in AGENTS.md.
 
 on:
@@ -40,11 +38,49 @@ jobs:
       runner: ${{ needs.plan.outputs.runner }}
     secrets: inherit
 
+  server:
+    needs: plan
+    if: needs.plan.outputs.mode != 'pull-request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      archive-sha256: ${{ steps.build.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Build the server image
+        id: build
+        env:
+          IMAGE_NOTES: ${{ runner.temp }}/image-notes.md
+        run: |
+          version=$(node .github/scripts/release.mjs current)
+          commands=$(node .github/scripts/release.mjs config imageBuild)
+          : > "$IMAGE_NOTES"
+          VERSION="$version" bash -eo pipefail -c "$commands"
+          docker save --output "$RUNNER_TEMP/images.tar" qamille-server
+          sum=$(sha256sum "$RUNNER_TEMP/images.tar")
+          echo "sha256=${sum%% *}" >> "$GITHUB_OUTPUT"
+
+      # A retry of image alone uses the original ID. Rebuilding server always hands over a new artifact.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: server-image-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/images.tar
+            ${{ runner.temp }}/image-notes.md
+          if-no-files-found: error
+          compression-level: 1
+          # A failed registry push can be retried throughout the rerun window without publishing the release again.
+          retention-days: 30
+
   publish:
-    needs: [plan, desktop]
-    # Also when a build of this app that some runs skip was skipped; never when one failed.
-    if: ${{ !failure() && !cancelled() && needs.plan.outputs.mode != 'pull-request' }}
-    # The only job that writes.
+    needs: [plan, desktop, server]
+    if: needs.plan.outputs.mode != 'pull-request'
     permissions:
       contents: write
     uses: ./.github/workflows/release-publish.yml
@@ -55,9 +91,8 @@ jobs:
   # release.json), named in the release's notes: ghcr.io/acaprino/qamille-server:<version> and latest after the release
   # of main, :dev-<commit> after a pre-release of develop.
   image:
-    needs: [plan, publish]
-    # Once the release is published, also when a build some runs skip was skipped.
-    if: ${{ !failure() && !cancelled() && needs.plan.outputs.mode != 'pull-request' }}
+    needs: [plan, server, publish]
+    if: needs.plan.outputs.mode != 'pull-request' && needs.publish.result == 'success'
     # It writes the image and the release's notes.
     permissions:
       contents: write
@@ -65,3 +100,5 @@ jobs:
     uses: ./.github/workflows/release-image.yml
     with:
       tag: ${{ fromJSON(needs.plan.outputs.release).tag }}
+      artifact-id: ${{ needs.server.outputs.artifact-id }}
+      archive-sha256: ${{ needs.server.outputs.archive-sha256 }}

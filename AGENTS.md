@@ -20,12 +20,15 @@
   voci nei `Cargo.lock`: una sola versione), e `CHANGELOG.md` riceve la sezione `## <versione>`: che cosa cambia per
   chi usa l'app. La pull request ha un testo. Il controllo «version and changelog» la rifiuta senza; si unisce quando
   quel controllo e Verify (`.github/workflows/verify.yml`, che esegue i controlli di `.github/verify.json`) sono verdi.
-- Il merge costruisce il programma con il profilo release di `Cargo.toml` e pubblica il tag `v<versione>` e la sua
-  GitHub Release, con la sezione di `CHANGELOG.md` come note; dopo, `release-image.yml` (lo stesso file nelle app con
-  un'immagine; `imageBuild` e `images` di `.github/release.json`) pubblica l'immagine del server
-  `ghcr.io/acaprino/qamille-server:<versione>` e `latest` e la nomina nelle note; la pre-release di `develop` ha la sua,
-  `:dev-<commit>`. Un push in `develop` non costruisce l'immagine. In `main` non si committa nulla. Una
-  versione pubblicata non si sostituisce e il suo tag non si sposta; se la build fallisce non si pubblica nulla.
+- Sia al merge in `main` sia all'avvio manuale su `develop`, `desktop` su Windows e `server` su Linux partono insieme
+  dopo `plan`. In `main` il programma usa il profilo release di `Cargo.toml`. Il job `server` esegue `imageBuild`
+  di `.github/release.json` e salva l'immagine come artifact di Actions `server-image-<tentativo>` per 30 giorni.
+  Se una build o un controllo fallisce, non si pubblica nulla. La GitHub Release allega solo i file degli artifact `release-*`.
+- Dopo la pubblicazione della GitHub Release (`v<versione>` con le note di `CHANGELOG.md` o `dev-<commit>`),
+  `release-image.yml` scarica l'artifact della stessa esecuzione per ID, verifica lo SHA-256 e carica l'immagine
+  senza ricostruirla. Pubblica i tag di `images` su `ghcr.io/acaprino/qamille-server` (`<versione>` e `latest` su
+  `main`, solo `dev-<commit>` su `develop`) e riporta il digest nelle note. Se fallisce solo questa fase, ripetere
+  solo il job `image`. In `main` non si committa nulla. Una versione pubblicata non si sostituisce e il suo tag non si sposta.
 - Mai creare un tag o una release a mano, e mai cambiare una versione se non con `release.mjs bump` su `develop`.
 
 ## Verify su develop: test minimi (la regola del proprietario, 2026-12-04)

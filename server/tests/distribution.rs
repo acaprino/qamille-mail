@@ -66,31 +66,57 @@ fn compose_local_pins_the_image_by_digest() {
 }
 
 #[test]
-fn the_image_workflow_follows_the_release() {
-    let w = read(".github/workflows/release-image.yml");
-    for needle in ["workflow_call", "packages: write"] {
-        assert!(w.contains(needle), "{needle}");
+fn both_builds_start_after_plan_and_gate_publication() {
+    let workflow = read(".github/workflows/release.yml");
+    let (_, jobs) = workflow.split_once("\n  desktop:\n").expect("desktop job");
+    let (desktop, jobs) = jobs.split_once("\n  server:\n").expect("server job");
+    let (server, jobs) = jobs.split_once("\n  publish:\n").expect("publish job");
+    let (publish, _) = jobs.split_once("\n  image:\n").expect("image job");
+    for build in [desktop, server] {
+        assert!(build.contains("needs: plan\n") && build.contains("if: needs.plan.outputs.mode != 'pull-request'"));
+        assert!(!build.contains(": write"));
     }
-    // What the image is: release.json, read by release-image.yml.
+    assert!(server.contains("config imageBuild") && server.contains("docker save") && !server.contains("docker push"));
+    assert!(server.contains("name: server-image-${{ github.run_attempt }}"));
+    assert!(publish.contains("needs: [plan, desktop, server]"));
+    assert!(publish.contains("if: needs.plan.outputs.mode != 'pull-request'\n"));
+    assert!(read(".github/workflows/release-publish.yml").contains("pattern: release-*"));
+}
+
+#[test]
+fn the_image_workflow_follows_the_release() {
     let r = read(".github/release.json");
     for needle in ["linux/amd64", "server/Dockerfile", "ghcr.io/acaprino/qamille-server:{tag}"] {
         assert!(r.contains(needle), "{needle}");
     }
-    // The release calls it with its tag, once the release is published.
     let r = read(".github/workflows/release.yml");
     let image = r.split("\n  image:\n").nth(1).expect("release.yml has an image job");
-    for needle in ["needs: [plan, publish]", "needs.plan.outputs.mode != 'pull-request'", "packages: write", "uses: ./.github/workflows/release-image.yml", "tag: ${{ fromJSON(needs.plan.outputs.release).tag }}"] {
+    for needle in [
+        "needs: [plan, server, publish]", "needs.publish.result == 'success'", "packages: write",
+        "uses: ./.github/workflows/release-image.yml", "tag: ${{ fromJSON(needs.plan.outputs.release).tag }}",
+        "artifact-id: ${{ needs.server.outputs.artifact-id }}", "archive-sha256: ${{ needs.server.outputs.archive-sha256 }}",
+    ] {
         assert!(image.contains(needle), "{needle}");
     }
+    let w = read(".github/workflows/release-image.yml");
+    assert!(w.contains("workflow_call") && w.contains("packages: write"));
+    assert!(w.contains("if: inputs.artifact-id == '' && inputs.archive-sha256 == ''"));
+    let (_, verify) = w.split_once("artifact-ids: ${{ inputs.artifact-id }}").expect("same-run artifact by ID");
+    let (before_load, after_load) = verify.split_once("docker load --input images.tar").expect("load the built image");
+    assert!(before_load.contains("inputs.archive-sha256") && before_load.contains("sha256sum --check"));
+    assert!(after_load.contains("docker/login-action") && after_load.contains("docker push"));
 }
 
 #[test]
 fn every_action_in_the_image_workflow_is_pinned_by_commit() {
-    let w = read(".github/workflows/release-image.yml");
-    let uses: Vec<&str> = w.lines().filter(|l| l.trim_start().trim_start_matches("- ").starts_with("uses:")).collect();
-    assert!(uses.len() >= 2, "{uses:?}");
+    let w = [read(".github/workflows/release.yml"), read(".github/workflows/release-image.yml")].join("\n");
+    let uses: Vec<&str> = w.lines()
+        .filter_map(|line| line.trim_start().trim_start_matches("- ").strip_prefix("uses: "))
+        .filter(|spec| !spec.starts_with("./"))
+        .collect();
+    assert!(uses.len() >= 5, "{uses:?}");
     for l in uses {
-        let spec = l.split("uses:").nth(1).unwrap().split('#').next().unwrap().trim();
+        let spec = l.split('#').next().unwrap().trim();
         let sha = spec.split('@').nth(1).unwrap_or("");
         assert!(sha.len() == 40 && sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')), "not pinned: {l}");
     }

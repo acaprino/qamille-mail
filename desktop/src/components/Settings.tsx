@@ -475,7 +475,7 @@ export default function Settings({
                     {/* Kept with «Save changes», as the rest of the group: FieldRows (a SettingRow applies at once). */}
                     <FieldRow
                       label={tr('Organizza la posta in arrivo', 'Organize incoming mail')}
-                      help={tr('Smista i messaggi nelle categorie della Smart Inbox.', 'Sort messages into Smart Inbox categories.')}
+                      help={tr('Riconosce i messaggi urgenti, le notifiche e le newsletter.', 'Recognizes urgent messages, notifications and newsletters.')}
                     >
                       <Switch checked={settings.auto_classify} onChange={(on) => (form.settings.auto_classify = on)} />
                     </FieldRow>

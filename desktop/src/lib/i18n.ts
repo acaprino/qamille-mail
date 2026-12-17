@@ -87,7 +87,7 @@ const FOLDERS: Record<string, [string, string]> = {
   Settings: ['Impostazioni', 'Settings'],
 };
 const SECTIONS: Record<string, [string, string]> = {
-  Priority: ['Priorità', 'Priority'],
+  Priority: ['Urgenti', 'Urgent'],
   New: ['Nuovi', 'New'],
   Notifications: ['Notifiche', 'Notifications'],
   Newsletters: ['Newsletter', 'Newsletters'],
@@ -97,7 +97,7 @@ const SECTIONS: Record<string, [string, string]> = {
   Someday: ['Un giorno', 'Someday'],
 };
 const CATEGORIES: Record<string, [string, string]> = {
-  Priority: ['Priorità', 'Priority'],
+  Priority: ['Urgente', 'Urgent'],
   Personal: ['Personale', 'Personal'],
   Notification: ['Notifica', 'Notification'],
   Newsletter: ['Newsletter', 'Newsletter'],

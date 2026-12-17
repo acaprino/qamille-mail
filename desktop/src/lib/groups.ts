@@ -1,11 +1,11 @@
 import { reactive } from './store';
 import type { ConversationReply, EmailSummary } from './types';
 
-// Which inbox groups are closed. It lives here, not in the list component, so what the reader
+// Which groups of «Da fare» are closed. It lives here, not in the list component, so what the reader
 // opened or closed survives leaving the mail and coming back, and a change of folder or page.
-// The quiet groups start closed; a closed group still shows if it holds something unread.
+// Every group starts open; a closed group still shows if it holds something unread.
 export const groupState = reactive<{ collapsed: string[] }>({
-  collapsed: ['Notifications', 'Newsletters'],
+  collapsed: [],
 });
 
 // What the reader did with the conversations in the list, keyed by `conversation_id` so that new

@@ -92,9 +92,9 @@ flowchart LR
 flowchart TD
   list[Elenco della cartella] -->|clic su una riga| reader[Pannello di lettura]
   list -->|«Seleziona messaggi»| multi[Selezione multipla]
-  multi -->|«Seleziona i messaggi caricati»| selected[Incluse le righe nei gruppi chiusi] -->|«Annulla selezione»| list
+  multi -->|«Seleziona i messaggi caricati»| selected[Tutte le righe caricate] -->|«Annulla selezione»| list
   list -->|tasto destro| rowmenu[Menu della riga]
-  list -->|Intelligente / Tutti / Non letti| list
+  list -->|chip Tutte / Urgenti / Notifiche / Newsletter| list
   list -->|«Conversazioni»| threads[Conversazioni] -->|espandi e scegli un messaggio| reader
   reader -->|Rispondi, Inoltra| composer[Compositore]
   reader -->|«Completa», «Archivia messaggio» o «Fissa messaggio»| undo[Avviso con «Annulla»]
@@ -118,7 +118,6 @@ flowchart TD
 | Schermata | Flussi |
 |---|---|
 | Elenco, viste, cartelle | [Scegliere la vista](flussi/posta-viste.md), [Passare tra cartelle](flussi/posta-cartelle.md), [Conversazioni](flussi/posta-conversazione.md) |
-| Selezione nei gruppi chiusi | [Controllare la selezione](flussi/posta-selezione-gruppi.md) |
 | Pannello di lettura | [Leggere un messaggio](flussi/posta-leggere.md), [Allegati](flussi/posta-allegati.md), [Riassunto](flussi/posta-riassunto.md), [Stampare ed esportare](flussi/posta-stampa-esporta.md) |
 | Azioni su un messaggio | [Completare, archiviare, cestinare](flussi/posta-completare-archiviare.md), [Fissare e non letto](flussi/posta-fissare-non-letto.md), [Posticipare](flussi/posta-posticipare.md), [Menu della riga](flussi/posta-menu-riga.md), [Più messaggi](flussi/posta-selezione-multipla.md) |
 | Ricerca | [Cercare](flussi/cerca-posta.md), [Filtrare](flussi/cerca-filtri.md), [Non la trovo](flussi/cerca-non-trovo.md), [Risultati parziali](flussi/cerca-risultati-parziali.md) |

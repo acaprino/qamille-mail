@@ -90,61 +90,53 @@ flowchart TD
     title: 'Scegliere la vista di Posta in arrivo',
     category,
     page: 'Posta in arrivo',
-    summary: 'Passa tra Intelligente, Tutti e Non letti, chiude una sezione, raggruppa per conversazione.',
-    goal: 'Posta in arrivo ha tre viste. «Intelligente» divide i messaggi in sezioni (Fissati, Priorità, Nuovi, Notifiche, Newsletter) che si aprono e si chiudono; «Tutti» e «Non letti» sono elenchi semplici. Il selettore Email/Conversazioni raggruppa le risposte sotto il primo messaggio.',
+    summary: 'Restringe l’elenco a Urgenti, Notifiche o Newsletter, torna a Tutte, raggruppa per conversazione.',
+    goal: 'Posta in arrivo è un solo elenco per data, dal più recente: niente resta in un gruppo chiuso. I chip sopra l’elenco lo restringono a un tipo di posta (Urgenti, Notifiche, Newsletter); «Tutte» lo riporta intero. Il selettore Email/Conversazioni raggruppa le risposte sotto il primo messaggio.',
     diagram: `
 flowchart TD
-  A[Intelligente: sezioni] -->|clic sul titolo di una sezione| B[Sezione aperta o chiusa]
-  A -->|scheda «Tutti»| C[Elenco per data]
-  A -->|scheda «Non letti»| D[Solo i non letti]
+  A[Tutte: elenco per data] -->|chip «Urgenti», «Notifiche» o «Newsletter»| B[Solo quel tipo]
+  B -->|chip «Tutte», o di nuovo lo stesso chip| A
   A -->|«Conversazioni»| E[Una riga per conversazione]
   E -->|«Email»| A`,
     steps: [
       {
-        user: 'Guarda la vista «Intelligente»',
-        see: 'Le sezioni Fissati, Priorità e Nuovi sono aperte; Notifiche e Newsletter sono chiuse e mostrano solo il conteggio.',
-        shot: 'intelligente',
+        user: 'Guarda Posta in arrivo',
+        see: 'Un solo elenco, dal più recente. Il chip «Tutte» è premuto. Le notifiche e le newsletter hanno il pallino del loro colore, lo stesso del chip; una riga urgente porta anche la parola «Urgente».',
+        shot: 'tutte',
         run: async (page) => {
-          await page.getByRole('tab', { name: 'Intelligente' }).waitFor();
+          await page.getByRole('group', { name: 'Tipo di posta' }).getByRole('button', { name: 'Tutte', exact: true }).waitFor();
         },
       },
       {
-        user: 'Fa clic sul titolo della sezione «Notifiche»',
-        see: 'La sezione si apre e mostra i suoi messaggi.',
-        shot: 'sezione-aperta',
+        user: 'Preme il chip «Notifiche»',
+        see: 'Restano solo le notifiche, sempre per data. L’intestazione e i chip non si spostano.',
+        shot: 'notifiche',
         run: async (page) => {
-          await page.getByRole('button', { name: /^Notifiche/ }).click();
-          await page.getByRole('list', { name: 'Notifiche' }).waitFor();
+          await page.getByRole('group', { name: 'Tipo di posta' }).getByRole('button', { name: 'Notifiche', exact: true }).click();
         },
       },
       {
-        user: 'Sceglie la scheda «Tutti»',
-        see: 'Un solo elenco, senza sezioni, dal più recente.',
-        shot: 'tutti',
+        user: 'Preme il chip «Urgenti»',
+        see: 'Restano solo i messaggi urgenti. Il contatore in alto continua a dire quanti sono da leggere in tutta la Posta in arrivo.',
+        shot: 'urgenti',
         run: async (page) => {
-          await page.getByRole('tab', { name: 'Tutti' }).click();
+          await page.getByRole('group', { name: 'Tipo di posta' }).getByRole('button', { name: 'Urgenti', exact: true }).click();
         },
       },
       {
-        user: 'Sceglie la scheda «Non letti»',
-        see: 'Il contatore indica 4 da leggere. Le righe sono 5 perché «Q4 proposal» resta aperto anche dopo la lettura.',
-        shot: 'non-letti',
-        run: async (page) => {
-          await page.getByRole('tab', { name: 'Non letti' }).click();
-        },
-      },
-      {
-        user: 'Torna a «Tutti» e preme «Conversazioni»',
-        see: 'Ogni conversazione sta in una riga sola; una riga con risposte ha il pulsante «Conversazione» con il numero totale dei messaggi, che le mostra sotto la riga, nell’elenco. Nei dati d’esempio nessun messaggio ha risposte, quindi l’elenco resta come in «Tutti».',
+        user: 'Torna a «Tutte» e preme «Conversazioni»',
+        see: 'Ogni conversazione sta in una riga sola; una riga con risposte ha il pulsante «Conversazione» con il numero totale dei messaggi, che le mostra sotto la riga, nell’elenco. Nei dati d’esempio nessun messaggio ha risposte, quindi l’elenco resta com’era.',
         shot: 'conversazioni',
         run: async (page) => {
-          await page.getByRole('tab', { name: 'Tutti' }).click();
+          await page.getByRole('group', { name: 'Tipo di posta' }).getByRole('button', { name: 'Tutte', exact: true }).click();
           await page.getByRole('button', { name: 'Conversazioni', exact: true }).click();
         },
       },
     ],
     variants: [
-      'Le schede Intelligente/Tutti/Non letti ci sono solo in Posta in arrivo; «Da fare» raggruppa i messaggi per scadenza.',
+      'I chip ci sono solo in Posta in arrivo; «Da fare» raggruppa i messaggi per scadenza.',
+      'Un chip restringe i messaggi già caricati: con «Mostra altri messaggi» se ne caricano altri, e il chip vale anche per quelli.',
+      'Un messaggio fissato resta al posto della sua data, con la puntina accesa; il filtro rapido «Fissati» della ricerca li raccoglie.',
       'La scelta Email/Conversazioni resta salvata tra un avvio e l’altro. Vedi [Aprire un messaggio di una conversazione](posta-conversazione.md) per provare una riga con risposte.',
     ],
     sources: ['desktop/src/components/MailList.tsx', 'desktop/src/lib/conversations.ts'],
@@ -481,7 +473,7 @@ flowchart TD
     ],
     variants: [
       'Ogni clic su una casella spunta o toglie solo quella riga; per prenderle tutte c’è «Seleziona i messaggi caricati».',
-      '«Seleziona i messaggi caricati» include anche le [righe dei gruppi chiusi](posta-selezione-gruppi.md). Controlla il totale prima di agire. In «Conversazioni» l’azione riguarda tutti i messaggi della riga presenti nella vista. La barra distingue righe ed email.',
+      '«Seleziona i messaggi caricati» prende tutte le righe caricate; in «Da fare» include anche quelle di un gruppo chiuso, e la barra dice quante sono. Controlla il totale prima di agire. In «Conversazioni» l’azione riguarda tutti i messaggi della riga presenti nella vista. La barra distingue righe ed email.',
       'Tasto destro su una riga spuntata: il menu agisce su tutte le righe selezionate (vedi [Menu del tasto destro](posta-menu-riga.md)).',
       'Cambiare cartella, account o ricerca svuota la selezione.',
     ],
@@ -739,42 +731,6 @@ flowchart TD
     ],
     variants: ['Con il fuoco sulla conversazione, freccia destra e freccia sinistra aprono e chiudono le risposte. La ricerca presenta i risultati senza questo albero.'],
     sources: ['desktop/src/components/MailList.tsx', 'desktop/src/components/ThreadReplies.tsx', 'desktop/src/lib/conversations.ts', 'desktop/tests/thread-rows.mjs'],
-  },
-  {
-    id: 'posta-selezione-gruppi',
-    title: 'Controllare la selezione nei gruppi chiusi',
-    category,
-    page: 'Posta in arrivo',
-    summary: 'Seleziona i messaggi caricati, controlla quanti sono nascosti e annulla la selezione.',
-    goal: 'Una selezione può includere messaggi che non vedi. Prima di archiviarli o cestinarli controlla il totale.',
-    before: 'Posta in arrivo nella vista Intelligente dei dati di esempio, con Notifiche e Newsletter chiusi.',
-    diagram: `flowchart TD
-  A[Vista Intelligente] -->|«Seleziona messaggi»| B[Caselle di selezione]
-  B -->|«Seleziona i messaggi caricati»| C[Totale e righe nei gruppi chiusi]
-  C -->|«Annulla selezione»| A`,
-    steps: [
-      {
-        user: 'Preme «Seleziona messaggi» e spunta «Seleziona i messaggi caricati»',
-        see: 'Il totale comprende anche le righe nei gruppi chiusi. La barra indica quante sono.',
-        shot: 'nascosti', recapture: true,
-        run: async (page) => {
-          await page.getByRole('button', { name: 'Seleziona messaggi', exact: true }).click();
-          await page.getByRole('checkbox', { name: 'Seleziona i messaggi caricati' }).press('Space');
-          await page.getByRole('status').filter({ hasText: /[1-9]\d* in gruppi chiusi/ }).waitFor();
-        },
-      },
-      {
-        user: 'Preme «Annulla selezione»',
-        see: 'La barra di selezione si chiude. I messaggi restano nella cartella.',
-        shot: 'annullata', recapture: true,
-        run: async (page) => {
-          await page.getByRole('button', { name: 'Annulla selezione' }).click();
-          await page.getByRole('toolbar', { name: 'Azioni sui messaggi selezionati' }).waitFor({ state: 'hidden' });
-          await row(page, 'Dinner on Saturday?').waitFor();
-        },
-      },
-    ],
-    sources: ['desktop/src/components/MailList.tsx', 'desktop/tests/mail-export.mjs'],
   },
 ];
 

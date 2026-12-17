@@ -100,6 +100,8 @@ try {
   const rows = page.locator('.mail-row');
   const checkboxes = rows.getByRole('checkbox');
   const select = page.getByRole('button', { name: 'Select messages', exact: true });
+  // The chips over the inbox: all the mail, or one kind of it.
+  const kinds = page.getByRole('group', { name: 'Kind of mail' });
   await expect(checkboxes).toHaveCount(0);
   await expect(rows.first().locator('[data-slot=avatar]')).toBeVisible();
   const reading = await page.locator('.message-title').innerText();
@@ -122,9 +124,10 @@ try {
   await expect(master).toHaveAttribute('aria-checked', 'mixed');
   await master.press('Space');
   await expect(master).toBeChecked();
-  await expect(page.getByRole('status').filter({ hasText: /[1-9]\d* in collapsed groups/ })).toBeVisible();
+  // The inbox is one list: every loaded row is on screen, none in a closed group.
+  await expect(page.getByRole('status').filter({ hasText: /in collapsed groups/ })).toHaveCount(0);
   assert.equal(await checkboxes.count(), await rows.getByRole('checkbox', { checked: true }).count());
-  await page.getByRole('tab', { name: 'Unread', exact: true }).click();
+  await kinds.getByRole('button', { name: 'Notifications', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Download .mbox' })).toHaveCount(0);
   await select.click();
   await checkboxes.first().press('Space');
@@ -133,7 +136,7 @@ try {
   console.log('PASS MBOX download, batch print, select loaded, selection reset on filter/search');
 
   await page.getByRole('searchbox', { name: 'Search mail' }).fill('');
-  await page.getByRole('tab', { name: 'All', exact: true }).click();
+  await kinds.getByRole('button', { name: 'All', exact: true }).click();
   await expect(checkboxes).toHaveCount(0);
   await select.click();
   await checkboxes.first().press('Space');
@@ -151,7 +154,6 @@ try {
 
   // A separate toast used to hide the bottom Undo until its countdown expired.
   await page.reload();
-  await page.getByRole('tab', { name: 'All', exact: true }).click();
   await select.click();
   await checkboxes.first().press('Space');
   await checkboxes.nth(1).press('Space');

@@ -48,6 +48,14 @@ pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Versione dell'API dichiarata da `GET /v1/info`.
 pub const API_VERSION: u32 = 1;
 
+/// Il limite del corpo e la durata di un gruppo di rotte montato fuori dagli strati comuni
+/// ([`MAX_BODY_BYTES`], [`REQUEST_TIMEOUT`]), con [`crate::Server::with_public_limited`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RouteLimits {
+    pub max_body_bytes: usize,
+    pub timeout: Duration,
+}
+
 /// Stato condiviso dei router.
 #[derive(Clone)]
 pub struct AppState {
@@ -519,6 +527,19 @@ fn finish(routes: Router) -> Router {
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,
             REQUEST_TIMEOUT,
+        ))
+        .layer(middleware::from_fn(finish_response))
+}
+
+/// Le rotte di un'estensione con i loro limiti e gli stessi strati delle altre: forma degli errori,
+/// `Cache-Control: no-store`, log di accesso. Senza fallback: lo ha il router pubblico.
+pub(crate) fn limited(routes: Router, limits: RouteLimits) -> Router {
+    routes
+        .layer(DefaultBodyLimit::max(limits.max_body_bytes))
+        .layer(RequestBodyLimitLayer::new(limits.max_body_bytes))
+        .layer(TimeoutLayer::with_status_code(
+            StatusCode::REQUEST_TIMEOUT,
+            limits.timeout,
         ))
         .layer(middleware::from_fn(finish_response))
 }

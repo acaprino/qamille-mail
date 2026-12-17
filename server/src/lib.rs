@@ -66,6 +66,10 @@ pub struct Server {
     compute: OnceLock<compute::ComputeState>,
     /// Rotte delle estensioni, con il loro stato già applicato, senza fallback né strati.
     public: Vec<Router>,
+    /// Rotte delle estensioni con limite del corpo e durata propri, fuori dagli strati comuni.
+    public_limited: Vec<(Router, http::RouteLimits)>,
+    /// I passi delle estensioni in `sync rekey` e `sync reset --yes`.
+    sync_maintenance: Vec<Arc<dyn ext::SyncMaintenance>>,
     admin: Vec<Router>,
     admin_page: ext::AdminPage,
     on_start: Vec<Box<dyn Fn() + Send + Sync>>,
@@ -183,6 +187,8 @@ impl Server {
             usage_sinks: Vec::new(),
             compute: OnceLock::new(),
             public: Vec::new(),
+            public_limited: Vec::new(),
+            sync_maintenance: Vec::new(),
             admin: Vec::new(),
             admin_page: ext::AdminPage::Core,
             on_start: Vec::new(),
@@ -256,6 +262,28 @@ impl Server {
     pub fn with_public(mut self, routes: Router) -> Self {
         self.public.push(routes);
         self
+    }
+
+    /// Rotte pubbliche in più con un limite del corpo e una durata propri, al posto dei 64 KiB e
+    /// dei 30 secondi delle altre (per esempio il caricamento di un messaggio con gli allegati). Il
+    /// core mette gli stessi strati delle sue rotte con questi valori: forma degli errori,
+    /// `Cache-Control: no-store`, log di accesso. Una rotta che il core ha già è un
+    /// [`StartError::DuplicateRoute`].
+    pub fn with_public_limited(mut self, routes: Router, limits: http::RouteLimits) -> Self {
+        self.public_limited.push((routes, limits));
+        self
+    }
+
+    /// Un passo in più di `sync rekey` e `sync reset --yes`, nella stessa transazione del core
+    /// (vedi [`ext::SyncMaintenance`]). Si può chiamare più volte.
+    pub fn with_sync_maintenance(mut self, step: Arc<dyn ext::SyncMaintenance>) -> Self {
+        self.sync_maintenance.push(step);
+        self
+    }
+
+    /// I passi delle estensioni per `sync rekey` e `sync reset --yes`.
+    pub fn sync_maintenance(&self) -> &[Arc<dyn ext::SyncMaintenance>] {
+        &self.sync_maintenance
     }
 
     /// Rotte amministrative in più, come [`Server::with_public`].
@@ -467,6 +495,10 @@ impl Server {
             // da 64 KiB non sta nei 64 KiB del core); il fallback è quello del core.
             if let Some(sync) = &self.sync {
                 core = core.merge(sync::routes::routes(self.state.clone(), Arc::clone(sync)));
+            }
+            // Come la sincronizzazione: i loro strati, il fallback del core.
+            for (routes, limits) in &self.public_limited {
+                core = core.merge(http::limited(routes.clone(), *limits));
             }
             match compute {
                 Some(compute) => core.merge(compute::remote_router(compute)),

@@ -7,6 +7,8 @@ use std::fmt;
 
 use chacha20poly1305::aead::{Aead, AeadCore, KeyInit, OsRng, Payload, rand_core::RngCore};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
+use hkdf::Hkdf;
+use sha2::Sha256;
 use zeroize::Zeroize;
 
 /// Cifre esadecimali di una chiave (32 byte).
@@ -109,6 +111,14 @@ impl SyncKey {
         self.0.ct_eq(&other.0).into()
     }
 
+    /// Una chiave per un altro uso, derivata da questa con HKDF-SHA256 (RFC 5869: senza sale,
+    /// `label` come info). Stessa chiave e stessa etichetta danno sempre la stessa chiave; etichette
+    /// diverse danno chiavi indipendenti. Così un'estensione cifra i suoi dati senza un secondo
+    /// segreto, e ciò che è cifrato per un uso non si apre con la chiave di un altro.
+    pub fn derive(&self, label: &str) -> SyncKey {
+        SyncKey(hkdf_sha256(&self.0, label.as_bytes()))
+    }
+
     /// Le 64 cifre, solo per `sync keygen`.
     pub fn to_hex(&self) -> String {
         hex::encode(self.0)
@@ -147,6 +157,47 @@ impl SyncKey {
         self.cipher()
             .decrypt(Nonce::from_slice(nonce), Payload { msg: ciphertext, aad: &aad })
             .map_err(|_| OpenError)
+    }
+}
+
+/// HKDF-SHA256 con 32 byte d'uscita e senza sale.
+fn hkdf_sha256(ikm: &[u8], info: &[u8]) -> [u8; 32] {
+    let mut okm = [0u8; 32];
+    Hkdf::<Sha256>::new(None, ikm)
+        .expand(info, &mut okm)
+        // 32 byte sono molto meno del massimo di HKDF-SHA256 (255 volte 32).
+        .expect("lunghezza valida per HKDF-SHA256");
+    okm
+}
+
+#[cfg(test)]
+mod derive_tests {
+    use super::*;
+
+    #[test]
+    fn hkdf_matches_the_rfc_5869_vector_without_salt() {
+        // RFC 5869, A.3: IKM di 22 byte 0x0b, sale e info vuoti. I primi 32 byte dell'OKM non
+        // dipendono dalla lunghezza chiesta.
+        let okm = hkdf_sha256(&[0x0b; 22], b"");
+        assert_eq!(
+            hex::encode(okm),
+            "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d"
+        );
+    }
+
+    #[test]
+    fn a_derived_key_is_stable_and_separate_from_its_parent_and_other_labels() {
+        let parent = SyncKey::parse(&"0123456789abcdef".repeat(4)).unwrap();
+        let outbox = parent.derive("qamille-outbox-v1");
+        assert!(outbox.same_as(&parent.derive("qamille-outbox-v1")));
+        assert!(!outbox.same_as(&parent));
+        assert!(!outbox.same_as(&parent.derive("qamille-outbox-v2")));
+        let sealed = outbox.seal("u", "i", b"segreto");
+        assert!(parent.derive("qamille-outbox-v1").open("u", "i", &sealed.nonce, &sealed.ciphertext).is_ok());
+        assert!(parent.open("u", "i", &sealed.nonce, &sealed.ciphertext).is_err());
+        let other = SyncKey::parse(&"fedcba9876543210".repeat(4)).unwrap();
+        assert!(!other.derive("qamille-outbox-v1").same_as(&outbox));
+        assert_eq!(format!("{outbox:?}"), "SyncKey(<nascosta>)");
     }
 }
 

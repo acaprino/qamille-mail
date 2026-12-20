@@ -28,8 +28,9 @@ async function composer() {
         const captured = structuredClone(args);
         window.attachmentCalls.push({ command, args: captured });
         if (command === 'pick_attachments') return Promise.resolve(structuredClone(window.nextAttachmentImport));
-        if (command === 'save_draft') return new Promise(resolve => {
-          window.pendingAttachmentSaves.push(() => resolve({ ...captured.draft, updated: captured.draft.updated + 1 }));
+        if (command === 'save_draft') return new Promise((resolve, reject) => {
+          window.pendingAttachmentSaves.push(error => error ? reject(new Error(error))
+            : resolve({ ...captured.draft, updated: captured.draft.updated + 1 }));
         });
         if (command === 'release_attachment_imports') return Promise.resolve(null);
         throw new Error(`Unexpected desktop command: ${command}`);
@@ -87,6 +88,9 @@ try {
   const race = await composer();
   const leaseA = 'a'.repeat(32);
   const pathA = 'D:\\Synthetic\\data\\draft-attachments\\first\\race.txt';
+  await race.getByRole('button', { name: 'Attach files', exact: true }).click();
+  await autosave(race, 0);
+  assert.deepEqual(await releases(race), [], 'Cancelling the picker leaves a clean draft untouched');
   await race.getByRole('textbox', { name: 'Subject', exact: true }).fill('Older autosave snapshot');
   await autosave(race, 1);
   assert.deepEqual((await saves(race))[0].draft.attachments, []);
@@ -101,16 +105,42 @@ try {
   assert.deepEqual(raceSaves[0].importLeaseIds || [], [], 'The older snapshot cannot acknowledge a later import');
   assert.deepEqual(raceSaves[1].draft.attachments, [pathA]);
   assert.deepEqual(raceSaves[1].importLeaseIds, [leaseA], 'The snapshot containing the import acknowledges its own lease');
+  const duplicateLease = 'c'.repeat(32);
+  await importAttachment(race, pathA, duplicateLease);
+  await importAttachment(race, pathA, leaseA);
+  assert.deepEqual(await releases(race), [{ importLeaseIds: [duplicateLease] }],
+    'Only the redundant import may be released while the original save is pending');
+  assert.deepEqual(await race.evaluate(() => window.attachmentCalls
+    .filter(call => call.command === 'pick_attachments').at(-1).args.existing), [pathA]);
   await finishSave(race, 1);
-  await expect(race.getByRole('status')).toHaveText('Saved to drafts');
+  await autosave(race, 2);
+  await expect(race.getByRole('status').filter({ hasText: 'Saved to drafts' })).toBeVisible();
+  await expect(race.getByRole('status').filter({ hasText: '1 attachment' })).toBeVisible();
   await race.getByRole('textbox', { name: 'Subject', exact: true }).fill('Saved attachment stays referenced');
   await autosave(race, 3);
   assert.deepEqual((await saves(race))[2].importLeaseIds || [], [], 'A completed import is acknowledged only once');
   await finishSave(race, 2);
-  await expect(race.getByRole('status')).toHaveText('Saved to drafts');
+  await expect(race.getByRole('status').filter({ hasText: 'Saved to drafts' })).toBeVisible();
   assert.deepEqual(await race.evaluate(() => window.attachmentNotices), []);
   console.log('PASS an older autosave preserves a later import lease until the matching draft snapshot is saved');
   await race.close();
+
+  const retry = await composer();
+  await importAttachment(retry, pathA, leaseA);
+  await autosave(retry, 1);
+  await retry.evaluate(() => window.pendingAttachmentSaves[0]('Synthetic save failure'));
+  await expect(retry.getByRole('status').filter({ hasText: 'Could not save' })).toBeVisible();
+  await importAttachment(retry, pathA, duplicateLease);
+  await autosave(retry, 1);
+  assert.deepEqual(await releases(retry), [{ importLeaseIds: [duplicateLease] }]);
+  await retry.getByRole('button', { name: 'Save and close draft', exact: true }).click();
+  await expect.poll(async () => (await saves(retry)).length).toBe(2);
+  assert.deepEqual((await saves(retry))[1].importLeaseIds, [leaseA]);
+  assert.deepEqual((await saves(retry))[1].draft.attachments, [pathA]);
+  await finishSave(retry, 1);
+  await expect(retry.getByRole('status').filter({ hasText: 'Saved to drafts' })).toBeVisible();
+  console.log('PASS repeating a pick after a failed save keeps the original attachment available for retry');
+  await retry.close();
 
   const removed = await composer();
   const leaseB = 'b'.repeat(32);

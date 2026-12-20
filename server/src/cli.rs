@@ -705,6 +705,8 @@ fn run_sync_command(cli: &Cli, config_path: Option<PathBuf>, command: SyncComman
     };
     let db = server.accounts().db().clone();
     let sync = server.sync_config().clone();
+    // I passi delle estensioni girano nella transazione del core: tutto riesce o niente cambia.
+    let steps = server.sync_maintenance().to_vec();
     let result: Result<String, String> = match command {
         SyncCommand::Rekey => match (sync.key, sync.old_key) {
             (Some(new), Some(old)) if new.same_as(&old) => {
@@ -712,11 +714,17 @@ fn run_sync_command(cli: &Cli, config_path: Option<PathBuf>, command: SyncComman
             }
             (Some(new), Some(old)) => runtime
                 .block_on(db.blocking(move |conn| {
-                    crate::sync::store::rekey(conn, &old, &new).map_err(ServerError::from)
+                    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                    let n = crate::sync::store::rekey_in(&tx, &old, &new).map_err(ServerError::from)?;
+                    let mut lines = vec![format!(
+                        "{n} elementi ricifrati con la nuova chiave. Togli QAMILLE_SYNC_KEY_OLD."
+                    )];
+                    for step in &steps {
+                        lines.push(step.rekey(&tx, &old, &new)?);
+                    }
+                    tx.commit()?;
+                    Ok(lines.join("\n"))
                 }))
-                .map(|n| {
-                    format!("{n} elementi ricifrati con la nuova chiave. Togli QAMILLE_SYNC_KEY_OLD.")
-                })
                 .map_err(|e| format!("{e}")),
             _ => Err("servono QAMILLE_SYNC_KEY (la nuova) e QAMILLE_SYNC_KEY_OLD (la vecchia)".to_owned()),
         },
@@ -724,10 +732,27 @@ fn run_sync_command(cli: &Cli, config_path: Option<PathBuf>, command: SyncComman
             .block_on(db.blocking(|conn| crate::sync::store::after_restore(conn).map_err(ServerError::from)))
             .map(|n| format!("Nuova epoca di sincronizzazione per {n} utenti"))
             .map_err(|e| format!("{e}")),
-        SyncCommand::Reset { .. } => runtime
-            .block_on(db.blocking(|conn| crate::sync::store::reset(conn).map_err(ServerError::from)))
-            .map(|n| format!("{n} righe cancellate"))
-            .map_err(|e| format!("{e}")),
+        SyncCommand::Reset { .. } => {
+            let in_tx = steps.clone();
+            let done = runtime
+                .block_on(db.blocking(move |conn| {
+                    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                    let n = crate::sync::store::reset_in(&tx)?;
+                    let mut lines = vec![format!("{n} righe cancellate")];
+                    for step in &in_tx {
+                        lines.push(step.reset(&tx)?);
+                    }
+                    tx.commit()?;
+                    Ok(lines.join("\n"))
+                }))
+                .map_err(|e| format!("{e}"));
+            if done.is_ok() {
+                for step in &steps {
+                    step.after_reset();
+                }
+            }
+            done
+        }
         SyncCommand::Keygen => unreachable!("gestito sopra"),
     };
     match result {

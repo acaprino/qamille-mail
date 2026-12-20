@@ -1,7 +1,7 @@
 // Browser-only adapter. It never connects to Gmail or reads local user data.
 // Its sample fixture is exported from the Rust domain, not a second product store.
 import fixture from './sample.json';
-import { senderChoices, senderKey } from './composer';
+import { copiedDraft, senderChoices, senderKey } from './composer';
 import { addressOf } from './people';
 import { downloadSample, sampleThread } from './preview-export';
 import { REPLY_CAP, conversationIds, groupConversations, replyRows } from './conversations';
@@ -812,6 +812,16 @@ export async function previewCommand(
       return;
     case 'save_draft': {
       const draft = structuredClone(args.draft) as Draft;
+      if (args.asCopy) {
+        const choices = senderChoices(store.accounts, store.signatures, draft.account_id);
+        if (!choices.some(c => c.value === senderKey(draft.account_id, draft.from_alias)))
+          throw new Error('Choose a sender configured for this account');
+        if (draft.signature_id != null && !store.signatures.some(s => s.id === draft.signature_id))
+          throw new Error('Signature not found');
+        const saved = copiedDraft(draft, { id: ++store.next_id, updated: now() });
+        store.drafts.push(saved);
+        return structuredClone(saved);
+      }
       const i = store.drafts.findIndex((d) => d.id === draft.id);
       if (i < 0) throw new Error('Draft not found');
       if (store.drafts[i].updated !== draft.updated)

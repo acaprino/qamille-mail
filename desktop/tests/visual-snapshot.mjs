@@ -150,8 +150,8 @@ try {
   await state('inbox', {}, async () => {});
   await state('inbox-narrow', narrow, async () => {});
   await state('inbox-dark', dark, async () => {});
-  await state('groups-open', {}, async (page) => {
-    for (const name of ['Notifications', 'Newsletters']) await page.locator('[data-slot=item-group-heading] button', { hasText: name }).click();
+  await state('kind-notifications', {}, async (page) => {
+    await page.getByRole('group', { name: 'Kind of mail' }).getByRole('button', { name: 'Notifications', exact: true }).click();
   });
   await state('selection-bar', {}, async (page) => {
     await page.getByRole('button', { name: 'Select messages', exact: true }).click();

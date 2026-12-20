@@ -3,7 +3,13 @@
 // and that the words are all of one language. Rust only draws the entries; they are decided here.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { rowMenuAction, rowMenuEntries } from '../src/lib/row-menu.ts';
+import { rowMenuAction, rowMenuEntries, showRowMenu } from '../src/lib/row-menu.ts';
+
+test('an empty or separator-only menu never calls the native window', async () => {
+  const at = { x: 8, y: 12 };
+  assert.equal(await showRowMenu([], at), null);
+  assert.equal(await showRowMenu([{ value: null, label: '', enabled: false, checked: null }], at), null);
+});
 
 const italian = (it) => it;
 const english = (_it, en) => en;

@@ -8,7 +8,7 @@ name: Release image
 #   images      "<image the commands built> -> ghcr.io/<owner>/<name>:{tag}<suffix>", one line for each image pushed
 # {tag} is the release's: the version, then latest, after the release of main; dev-<commit> for the pre-release of a
 # build started by hand on develop. The release's notes get the name and the digest of each image (## Images). A push to
-# develop builds no image.
+# develop builds no image. This file is the same in every app of the suite that has a server image.
 
 on:
   workflow_call:

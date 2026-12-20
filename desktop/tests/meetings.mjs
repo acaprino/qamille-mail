@@ -96,7 +96,7 @@ async function __meetingCallInner(command, args = {}) {`,
 });
 // The browser is not the desktop, so the list offers no "Partecipa e registra". A scenario that
 // needs the button sets `joinOffered` before it loads the page: the list is then served as if it
-// were on the desktop (and the join itself fails in the preview, which has no desktop to open it).
+// were on the desktop. Only the end-to-end Meet case supplies a successful synthetic join.
 let joinOffered = false;
 await page.route(/\/src\/components\/meetings\/MeetingList\.tsx(\?t=\d+)?$/, async (route) => {
   if (!joinOffered) return route.continue();
@@ -432,7 +432,7 @@ try {
     await expect(detailPane()).toContainText('Seleziona una riunione');
     await expect(detailPane()).toHaveAttribute('data-key', '');
     // Grey: the title is not the colour of the title of a row that opens.
-    const colour = (row) => row.locator('[data-slot="item-row-title"]').evaluate((el) => getComputedStyle(el).color);
+    const colour = (row) => row.locator('[data-slot="item-row-title"]').evaluate((el) => getComputedStyle(el.firstElementChild ?? el).color);
     assert.notEqual(await colour(lunch), await colour(rowOf('Weekly sync')));
     // An event still to come does not open either.
     await rowOf('Sprint planning').locator('[data-slot="item-row-title"]').click();
@@ -517,7 +517,7 @@ try {
     await expect(results).toHaveCount(2);
     // The list is gone: only the results, under their own heading.
     await expect(page.locator('[data-page="meetings"] [data-group]')).toHaveCount(0);
-    assert.deepEqual(await groupLabels(), ['2 risultati per «Prototipo»']);
+    await expect(page.locator('[data-page="meetings"] [data-meeting="results"]')).toHaveText('2 risultati per «Prototipo»');
     // Meeting, the moment (mm:ss) and the fragment with the match marked, whatever the case.
     await expect(results.nth(0).locator('[data-slot="item-row-title"]')).toHaveText('Revisione budget Q4');
     await expect(results.nth(0).locator('[data-slot="item-row-meta"]')).toHaveText('00:00');
@@ -531,8 +531,8 @@ try {
 
     // A click opens the meeting: the transcript at that line, or the summary.
     await results.nth(0).click();
-    await expect(results.nth(0)).toHaveAttribute('aria-current', 'true');
-    await expect(results.nth(1)).not.toHaveAttribute('aria-current', 'true');
+    await expect(results.nth(0).getByRole('button')).toHaveAttribute('aria-current', 'true');
+    await expect(results.nth(1).getByRole('button')).not.toHaveAttribute('aria-current', 'true');
     await expect(detailPane()).toHaveAttribute('data-key', `m:${budgetId}`);
     await expect(detailPane()).toHaveAttribute('data-tab', 'transcript');
     await expect(detailPane()).toHaveAttribute('data-segment', 'segment-1');
@@ -729,7 +729,7 @@ try {
     // The line is marked, and the transcript was scrolled to it (40 lines do not fit).
     const line = pane.locator('[data-segment="segment-31"]');
     await expect(line).toHaveAttribute('aria-current', 'true');
-    await expect(line.locator('time')).toHaveText('10:00');
+    await expect(line.locator('[data-slot="transcript-time"]')).toHaveText('10:00');
     await expect(line).toBeInViewport();
     await expect(pane.locator('[data-segment="segment-1"]')).not.toBeInViewport();
     await expect(pane.locator('[data-segment][aria-current="true"]')).toHaveCount(1);
@@ -850,6 +850,41 @@ try {
     await expect(group('live')).toHaveCount(0);
   });
 
+  await step('pause_survives_navigation_and_does_not_count_time_away', async () => {
+    await fresh();
+    const { meeting } = await startRecording('Pausa durante la chiamata');
+    const banner = page.locator('[data-meeting="recording"]');
+    const open = banner.getByRole('button', { name: 'Apri registrazione', exact: true });
+    await open.click();
+    const pane = detailPane();
+    const mark = await callMark();
+    await page.clock.setFixedTime(at(20));
+    await pane.getByRole('button', { name: 'Pausa', exact: true }).click();
+    await expect(banner).toContainText('In pausa');
+    await expect(banner).toContainText('Su disco: 00:20');
+
+    await leaveMeetings();
+    await page.clock.setFixedTime(at(320));
+    await workspaceNav().getByRole('button', { name: 'Calendario', exact: true }).click();
+    await expect(banner).toContainText('In pausa');
+    await open.press('Enter');
+    await expect(pane).toHaveAttribute('data-key', 'm:' + meeting.id);
+    await expect(recordNow()).toBeDisabled();
+    await expect(pane.getByRole('region', { name: 'Tempo trascorso' })).toContainText('00:20');
+    await pane.getByRole('button', { name: 'Riprendi', exact: true }).press('Enter');
+    await expect(banner).toContainText('Registrazione in corso');
+    await page.clock.setFixedTime(at(330));
+    await pane.getByRole('button', { name: 'Termina', exact: true }).click();
+    await expect(banner).toHaveCount(0);
+    const saved = await readMeeting(meeting.id);
+    assert.equal(saved.capture.saved_ms, 30_000);
+    assert.equal(saved.meeting.duration_secs, 30);
+    const calls = await pageCalls(mark);
+    assert.equal(countOf(calls, 'meeting_start'), 0);
+    for (const command of ['meeting_pause', 'meeting_resume', 'meeting_stop'])
+      assert.equal(countOf(calls, command), 1, command);
+  });
+
   await step('processing_shows_only_progress_and_cancel', async () => {
     await fresh();
     const { id, stopAt } = await recordFor('Revisione budget Q4', 120);
@@ -895,6 +930,46 @@ try {
     assert.deepEqual(await titlesIn('processing'), ['Chiamata fornitore imballaggi']);
   });
 
+  await step('recovery_from_mail_keeps_the_audio_and_starts_one_job_chain', async () => {
+    await fresh();
+    await previewApi('meeting_preview_readiness', { transcription_blocker: NO_ENGINE });
+    const title = 'Recupero da Posta';
+    const { id } = await recordFor(title, 60);
+    await previewApi('meeting_preview_interrupt', { id });
+    await previewApi('meeting_preview_restart'); // idle recorder, interrupted session on disk
+    await previewApi('meeting_preview_readiness', { transcription_blocker: null });
+    await page.clock.setFixedTime(at(70));
+    const recover = page.getByRole('button', { name: 'Apri recupero registrazione', exact: true });
+    await expect(recover).toBeVisible();
+    await expect(page.locator('[data-meeting="recording"]')).toContainText('Su disco: 00:50');
+    await recover.click();
+    const pane = detailPane();
+    await expect(pane).toHaveAttribute('data-key', 'm:' + id);
+    await page.evaluate(() => { window.__meetingDelay = { meeting_recover: 600 }; });
+    const mark = await callMark();
+    await pane.getByRole('button', { name: 'Recupera audio', exact: true }).evaluate(button => {
+      button.click();
+      button.click();
+    });
+    await expect(pane).toContainText('Sto trascrivendo la riunione');
+    assert.equal(countOf(await pageCalls(mark), 'meeting_recover'), 1);
+    await leaveMeetings();
+    await page.clock.setFixedTime(at(80));
+    await expect(recover).toHaveCount(0);
+    await openMeetings();
+    await expect(rowOf(title)).toHaveCount(1);
+    await openRow(title);
+    await expect(pane.getByRole('tabpanel')).toContainText(SUMMARY);
+    await expect(pane).toContainText("Registrazione con interruzioni: l'audio è conservato.");
+    await expect(pane.getByRole('button', { name: 'Ascolta la registrazione' })).toBeVisible();
+    const saved = await readMeeting(id);
+    assert.equal(saved.has_audio, true);
+    assert.equal(saved.capture.incomplete, true);
+    assert.deepEqual(saved.jobs.map(job => [job.kind, job.state]), [
+      ['transcribe', 'completed'], ['summarize', 'completed'],
+    ]);
+  });
+
   await step('blocked_engine_shows_the_reason_and_a_transcribe_button', async () => {
     await fresh();
     await previewApi('meeting_preview_readiness', { transcription_blocker: NO_ENGINE });
@@ -916,7 +991,7 @@ try {
     // The link goes to Settings, on the Meetings section.
     await state.getByRole('button', { name: 'Apri Impostazioni › Riunioni' }).click();
     await expect(page.locator('section.settings-page')).toBeVisible();
-    await expect(page.locator('.settings-page [aria-current="page"]')).toHaveText('Riunioni');
+    await expect(page.locator('.settings-page').getByRole('heading', { name: 'Riunioni', exact: true })).toBeVisible();
 
     // Back with the engine installed: the same button starts the transcription.
     await previewApi('meeting_preview_readiness', { transcription_blocker: null });
@@ -976,7 +1051,7 @@ try {
     await expect(waiting.locator('[data-slot="badge"]')).toHaveText('Da trascrivere');
     await waiting.getByRole('button', { name: /^Apri Impostazioni › Riunioni/ }).click();
     await expect(page.locator('section.settings-page')).toBeVisible();
-    await expect(page.locator('.settings-page [aria-current="page"]')).toHaveText('Riunioni');
+    await expect(page.locator('.settings-page').getByRole('heading', { name: 'Riunioni', exact: true })).toBeVisible();
     // Back with the engine installed: the page asks the engine again, the row is the usual one.
     await previewApi('meeting_preview_readiness', { transcription_blocker: null });
     await workspaceNav().getByRole('button', { name: 'Riunioni', exact: true }).click();
@@ -1521,7 +1596,7 @@ try {
     await expect(group('past')).toHaveAttribute('role', 'group');
     await expect(page.getByRole('group', { name: 'Passate', exact: true })).toHaveCount(1);
     await expect(page.getByRole('region', { name: 'Passate', exact: true })).toHaveCount(0);
-    await expect(page.locator('[data-page="meetings"] section[data-group]')).toHaveCount(0);
+    await expect(page.locator('[data-page="meetings"] [data-group]:not([role="group"])')).toHaveCount(0);
 
     const hits = page.locator('[data-page="meetings"] [data-hit]');
     const heading = page.locator('[data-page="meetings"] [data-meeting="results"]');
@@ -1605,6 +1680,101 @@ try {
       await expect(join).toBeFocused();
     } finally {
       joinOffered = false;
+    }
+  });
+
+  await step('meet_record_pause_transcribe_listen_and_find_again', async () => {
+    // Replace just the native link opener and recorder. No URL is opened and no device is used.
+    const preview = /\/src\/lib\/preview\.ts(?:\?|$)/;
+    const simulateJoin = async (route) => {
+      const response = await route.fetch();
+      const source = await response.text();
+      assert.match(source, /export async function previewCommand\(/);
+      await route.fulfill({ response, body: source.replace('export async function previewCommand(', 'async function originalPreviewCommand(') + `
+        export async function previewCommand(command, args = {}) {
+          if (command !== 'event_join_record') return originalPreviewCommand(command, args);
+          const api = await import('/src/lib/meetings.ts');
+          if (!api.meetingPreview) throw new Error('Synthetic preview required.');
+          (window.joined ??= []).push(args);
+          await api.meetingCall('meeting_start', { request: {
+            request_id: args.key, title: args.title, event_id: args.eventId,
+            microphone: 'demo-mic', system: 'demo-system'
+          } });
+        }
+      ` });
+    };
+    await page.route(preview, simulateJoin);
+    joinOffered = true;
+    try {
+      await fresh();
+      const { settings } = await appCall('workspace_snapshot');
+      await appCall('save_settings', { update: { settings: { ...settings, meeting_keep_audio: true } } });
+      const title = 'Meet revisione';
+      const event = await saveEvent({
+        title, start: T0, end: T0 + HOUR, attendees: people(2), meeting_link: MEET,
+      });
+      await openMeetings();
+      await rowOf(title).getByRole('button', { name: 'Partecipa e registra: ' + title }).click();
+      await expect(rowOf(title)).toHaveAttribute('data-status', 'recording');
+      const joins = await page.evaluate(() => window.joined);
+      assert.equal(joins.length, 1);
+      assert.equal(joins[0].url, MEET);
+      assert.equal(joins[0].eventId, event.id);
+      assert.ok(joins[0].key.startsWith('event::' + event.id + ':' + event.start + ':'));
+      const id = (await previewApi('meeting_capture_status')).meeting_id;
+      assert.equal((await readMeeting(id)).meeting.event_id, event.id);
+
+      await leaveMeetings();
+      await page.getByRole('button', { name: 'Apri registrazione', exact: true }).click();
+      const pane = detailPane();
+      await expect(pane).toHaveAttribute('data-key', 'm:' + id);
+      await page.clock.setFixedTime(at(15));
+      await pane.getByRole('button', { name: 'Pausa', exact: true }).click();
+      await expect(pane).toContainText('In pausa');
+      await page.clock.setFixedTime(at(25));
+      await pane.getByRole('button', { name: 'Riprendi', exact: true }).click();
+      await expect(pane).toContainText('In registrazione');
+      await page.clock.setFixedTime(at(40));
+      await pane.getByRole('button', { name: 'Termina', exact: true }).click();
+      await expect(pane).toContainText('Sto trascrivendo la riunione');
+      await page.clock.setFixedTime(at(43.5));
+      await expect(pane).toContainText('Sto scrivendo la sintesi');
+      await tabOf('Trascrizione').click();
+      await expect(pane.getByRole('tabpanel')).toContainText(SPOKEN);
+      await page.clock.setFixedTime(at(50));
+      await tabOf('Sintesi').click();
+      await expect(pane.getByRole('tabpanel')).toContainText(SUMMARY);
+      const saved = await readMeeting(id);
+      assert.equal(saved.meeting.duration_secs, 30, 'pause excluded');
+      assert.deepEqual(saved.jobs.map(job => [job.kind, job.state]), [
+        ['transcribe', 'completed'], ['summarize', 'completed'],
+      ]);
+      assert.equal(saved.summaries[0].transcript_version, saved.active_transcript);
+      await pane.getByText(ACTION, { exact: true }).click();
+      await expect.poll(async () => (await readMeeting(id)).summaries[0].actions[0].done).toBe(true);
+
+      await pane.getByRole('button', { name: 'Ascolta la registrazione' }).click();
+      const track = pane.getByRole('slider');
+      await expect(pane.locator('audio')).toHaveJSProperty('duration', 30);
+      await expect(track).toHaveAttribute('aria-valuemax', '30');
+      await track.press('ArrowRight');
+      await expect(track).toHaveAttribute('aria-valuenow', '5');
+      await tabOf('Trascrizione').click();
+      await pane.locator('[data-segment="segment-1"]').getByRole('button').click();
+      await expect(pane.locator('audio')).toHaveJSProperty('paused', false);
+      await pane.locator('[data-slot="audio-player-button"]').click();
+      await expect(pane.locator('audio')).toHaveJSProperty('paused', true);
+      await reopenMeetings();
+      await expect(rowOf(title)).toHaveCount(1);
+      await searchBox().fill('Confermiamo');
+      await page.locator('[data-page="meetings"] [data-hit]').filter({ hasText: title }).click();
+      await expect(pane).toHaveAttribute('data-key', 'm:' + id);
+      await expect(pane.locator('[data-segment="segment-1"]')).toHaveAttribute('aria-current', 'true');
+      await tabOf('Sintesi').click();
+      await expect(pane.getByRole('checkbox', { name: 'Fatta: ' + ACTION })).toBeChecked();
+    } finally {
+      joinOffered = false;
+      await page.unroute(preview, simulateJoin);
     }
   });
 

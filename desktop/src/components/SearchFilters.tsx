@@ -165,7 +165,7 @@ export default function SearchFilters({ query, locale, zone, people, accounts, l
   const categories = [
     { value: ANY, label: t('Qualsiasi', 'Any') },
     { value: 'personal', label: t('Personale', 'Personal') },
-    { value: 'priority', label: t('Priorità', 'Priority') },
+    { value: 'priority', label: t('Urgente', 'Urgent') },
     { value: 'notification', label: t('Notifica', 'Notification') },
     { value: 'newsletter', label: 'Newsletter' },
     { value: 'invitation', label: t('Invito', 'Invitation') },

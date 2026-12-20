@@ -413,7 +413,6 @@ try {
 
   // Shift+F10 on the row with the focus: the menu opens below the row, and the focus comes back to it.
   page = await open(fixture);
-  await page.getByRole('tab', { name: 'All', exact: true }).click();
   const focused = page.locator('.mail-row').first();
   const wasUnread = /\bunread\b/.test(await focused.getAttribute('class'));
   await rowMenu(wasUnread ? 'markAsSeen' : 'markAsUnseen');

@@ -589,6 +589,82 @@ try {
     await expect(entries).toHaveCount(201);
     assert.deepEqual(await page.evaluate(() => window.cursors), [null, 102, 2, 2]);
   });
+  await step('Windows switches block repeated input, recover from a refusal and read back a late OS change', async () => {
+    await page.route('**/__desktop-settings-test', (route) => route.fulfill({
+      contentType: 'text/html',
+      body: `<!doctype html><link rel="stylesheet" href="/src/styles.css"><div id="fixture"></div><script type="module">
+        window.isTauri = true;
+        window.writes = [];
+        let autostart = false;
+        window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
+          if (command === 'close_to_tray_get') return new Promise(resolve => {
+            window.finishRead = () => resolve(false);
+          });
+          if (command === 'autostart_status') return { supported: true, enabled: autostart };
+          if (command === 'notifications_get' || command === 'mail_handler_status') return { supported: false };
+          if (command === 'close_to_tray_set') {
+            window.writes.push([command, args.on]);
+            return new Promise((resolve, reject) => {
+              window.finishWrite = fail => fail ? reject(new Error('Synthetic write failure')) : resolve();
+            });
+          }
+          if (command === 'autostart_set') {
+            window.writes.push([command, args.enabled]);
+            autostart = args.enabled;
+            throw new Error('Synthetic late autostart error');
+          }
+          throw new Error('Unexpected command ' + command);
+        } };
+        const { mount } = await import('/tests/support/react-mount.js');
+        const { setLanguageChoice } = await import('/src/lib/i18n.ts');
+        const { default: DesktopSettings } = await import('/src/components/DesktopSettings.tsx');
+        setLanguageChoice('en');
+        mount(DesktopSettings, { target: document.querySelector('#fixture') });
+      </script>`,
+    }));
+    await page.goto(new URL('/__desktop-settings-test', url).href);
+    const tray = page.getByRole('switch', { name: /Closing the window keeps/ });
+    const start = page.getByRole('switch', { name: /Start Qamille at Windows sign-in/ });
+    const failure = page.getByText('Synthetic write failure');
+    const writes = () => page.evaluate(() => window.writes);
+    await page.waitForFunction(() => !!window.finishRead);
+    await expect(tray).toBeDisabled();
+    await page.evaluate(() => window.finishRead());
+    await expect(tray).toBeEnabled();
+    await expect(tray).not.toBeChecked();
+    await expect(start).not.toBeChecked();
+    await tray.press('Space');
+    await expect(tray).toBeDisabled();
+    await expect(start).toBeDisabled();
+    await page.keyboard.press('Space');
+    // Locator.click waits for a disabled switch to become enabled. Hit its visible track while the write is pending.
+    for (const input of [tray, start]) {
+      const track = page.locator('[data-slot="switch"]', { has: input }).locator('[data-part="control"]');
+      await expect(track).toBeInViewport({ ratio: 1 });
+      const box = await track.boundingBox();
+      assert.ok(box && box.width > 0 && box.height > 0);
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    }
+    await expect(tray).toBeChecked();
+    await expect(start).not.toBeChecked();
+    assert.deepEqual(await writes(), [['close_to_tray_set', true]]);
+    await page.evaluate(() => window.finishWrite(true));
+    await expect(failure).toBeVisible();
+    await expect(tray).not.toBeChecked();
+    await expect(tray).toBeEnabled();
+    await tray.press('Space');
+    await expect(tray).toBeDisabled();
+    await page.evaluate(() => window.finishWrite(false));
+    await expect(tray).toBeEnabled();
+    await expect(tray).toBeChecked();
+    await expect(failure).toHaveCount(0);
+    await start.press('Space');
+    await expect(page.getByText('Synthetic late autostart error')).toBeVisible();
+    await expect(start).toBeEnabled();
+    await expect(start).toBeChecked();
+    await expect(tray).toBeChecked();
+    assert.deepEqual(await writes(), [['close_to_tray_set', true], ['close_to_tray_set', true], ['autostart_set', true]]);
+  });
   assert.deepEqual(errors, []);
   console.log(JSON.stringify({ passed: results.length, errors }));
 } catch (error) {

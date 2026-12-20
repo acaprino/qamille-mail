@@ -1,6 +1,6 @@
 [package]
 name = "qamille-server"
-version = "0.0.8"
+version = "0.0.9"
 edition = "2024"
 description = "Server di Qamille: utenti, dispositivi, accesso con password e calcolo"
 publish = false
@@ -25,6 +25,8 @@ tower-http = { version = "0.6", features = ["timeout", "limit"] }
 rusqlite = { version = "0.41", features = ["bundled"] }
 argon2 = { version = "0.5", features = ["std"] }
 sha2 = "0.10"
+# Chiavi derivate da QAMILLE_SYNC_KEY per i dati delle estensioni (`SyncKey::derive`).
+hkdf = "0.12"
 hex = "0.4"
 subtle = "2"
 uuid = { version = "1", features = ["v4"] }

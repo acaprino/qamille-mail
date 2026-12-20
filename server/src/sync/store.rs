@@ -185,8 +185,10 @@ fn open_row(key: &SyncKey, user_id: &str, row: Row) -> Result<StoredItem, StoreE
     })
 }
 
-/// Il dispositivo e l'utente sono ancora attivi, con una chiave non revocata.
-fn require_active(conn: &Connection, who: &Who<'_>) -> Result<(), StoreError> {
+/// Il dispositivo e l'utente di `who` sono ancora attivi, con la stessa chiave non revocata: il
+/// controllo che queste funzioni rifanno dentro ogni transazione (INV-37), per le estensioni che
+/// fanno lo stesso con i loro dati.
+pub fn is_active(conn: &Connection, who: &Who<'_>) -> rusqlite::Result<bool> {
     let found: Option<i64> = conn
         .query_row(
             "SELECT 1 FROM devices d JOIN users u ON u.id = d.user_id
@@ -197,8 +199,24 @@ fn require_active(conn: &Connection, who: &Who<'_>) -> Result<(), StoreError> {
             |r| r.get(0),
         )
         .optional()?;
+    Ok(found.is_some())
+}
+
+/// Il dispositivo e l'utente sono ancora attivi, con una chiave non revocata.
+fn require_active(conn: &Connection, who: &Who<'_>) -> Result<(), StoreError> {
+    if is_active(conn, who)? { Ok(()) } else { Err(StoreError::Inactive) }
+}
+
+/// L'utente esiste e non è disattivato (per ciò che il server fa senza un dispositivo).
+fn require_user(conn: &Connection, user_id: &str) -> Result<(), StoreError> {
+    let found: Option<i64> = conn
+        .query_row("SELECT 1 FROM users WHERE id = ?1 AND disabled_at IS NULL", [user_id], |r| r.get(0))
+        .optional()?;
     found.map(|_| ()).ok_or(StoreError::Inactive)
 }
+
+/// Chi ha scritto un elemento quando è il server, non un dispositivo (`updated_by_device`).
+pub const SERVER_WRITER: &str = "server";
 
 // A key change and the ciphertext changes it authorizes share one SQLite transaction.
 // The marker has its own associated-data domain, distinct from mailbox identifiers.
@@ -414,6 +432,80 @@ pub fn put(
     Ok(PutOutcome::Written { version: version.max(0) as u64, updated_at })
 }
 
+/// Un elemento di un utente attivo aperto con la chiave del server, per un'estensione che agisce
+/// per conto suo (l'invio programmato usa la credenziale della casella): `None` se non c'è o è
+/// cancellato. Non passa da un dispositivo: chi chiama ha già deciso chi agisce e perché.
+pub fn open_for_user(
+    conn: &mut Connection,
+    key: &SyncKey,
+    user_id: &str,
+    item_id: &str,
+) -> Result<Option<StoredItem>, StoreError> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Deferred)?;
+    require_user(&tx, user_id)?;
+    require_key(&tx, key)?;
+    match load_row(&tx, user_id, item_id)? {
+        Some(row) if !row.deleted => open_row(key, user_id, row).map(Some),
+        _ => Ok(None),
+    }
+}
+
+/// Riscrive un elemento che c'è già a nome del server ([`SERVER_WRITER`]), con la regola delle
+/// versioni dei dispositivi: `base_version` dev'essere quella attuale, altrimenti
+/// [`PutOutcome::Conflict`] con l'elemento attuale (`None` se non c'è o è cancellato). Non crea
+/// elementi: le caselle le aggiungono i computer.
+#[allow(clippy::too_many_arguments)]
+pub fn replace_for_user(
+    conn: &mut Connection,
+    key: &SyncKey,
+    user_id: &str,
+    item_id: &str,
+    base_version: u64,
+    item: &RawValue,
+    limits: Limits,
+    now: DateTime<Utc>,
+) -> Result<PutOutcome, StoreError> {
+    let text = item.get();
+    if !text.trim_start().starts_with('{') {
+        return Err(StoreError::NotObject);
+    }
+    if text.len() > limits.max_item_bytes {
+        return Err(StoreError::TooLarge);
+    }
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    require_user(&tx, user_id)?;
+    let key_check = require_key(&tx, key)?;
+    let current = match load_row(&tx, user_id, item_id)? {
+        Some(row) if !row.deleted => row,
+        _ => return Ok(PutOutcome::Conflict(None)),
+    };
+    if base_version != current.version.max(0) as u64 {
+        return Ok(PutOutcome::Conflict(Some(open_row(key, user_id, current)?)));
+    }
+    if key_check != KeyCheck::Verified {
+        write_key_check(&tx, key)?;
+    }
+    let version = bump(&tx, user_id)?;
+    let sealed = key.seal(user_id, item_id, text.as_bytes());
+    let updated_at = timestamp(now);
+    tx.execute(
+        "UPDATE sync_items SET version = ?3, nonce = ?4, ciphertext = ?5, updated_at = ?6,
+           updated_by_device = ?7
+         WHERE user_id = ?1 AND item_id = ?2",
+        params![
+            user_id,
+            item_id,
+            version,
+            &sealed.nonce[..],
+            &sealed.ciphertext,
+            updated_at,
+            SERVER_WRITER
+        ],
+    )?;
+    tx.commit()?;
+    Ok(PutOutcome::Written { version: version.max(0) as u64, updated_at })
+}
+
 /// Cancella un elemento lasciando un segnaposto. Con `base_version` la cancellazione è
 /// condizionata, senza è incondizionata; una cancellazione già fatta non scrive di nuovo.
 pub fn delete(
@@ -469,7 +561,15 @@ const REKEY_BATCH: usize = 100;
 /// dispositivo restano come sono; i nonce sono nuovi.
 pub fn rekey(conn: &mut Connection, old: &SyncKey, new: &SyncKey) -> Result<usize, StoreError> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    require_key(&tx, old)?;
+    let done = rekey_in(&tx, old, new)?;
+    tx.commit()?;
+    Ok(done)
+}
+
+/// Come [`rekey`], nella transazione di chi chiama, che fa il commit: la riga di comando ci
+/// aggiunge i passi delle estensioni, che riescono o si annullano insieme a questo.
+pub fn rekey_in(tx: &Transaction<'_>, old: &SyncKey, new: &SyncKey) -> Result<usize, StoreError> {
+    require_key(tx, old)?;
     let mut done = 0;
     let mut after: (String, String) = (String::new(), String::new());
     loop {
@@ -499,8 +599,7 @@ pub fn rekey(conn: &mut Connection, old: &SyncKey, new: &SyncKey) -> Result<usiz
             done += 1;
         }
     }
-    write_key_check(&tx, new)?;
-    tx.commit()?;
+    write_key_check(tx, new)?;
     Ok(done)
 }
 
@@ -520,10 +619,16 @@ pub fn after_restore(conn: &mut Connection) -> Result<usize, StoreError> {
 /// contatore delle versioni non si azzera mai. Restituisce le righe cancellate.
 pub fn reset(conn: &mut Connection) -> Result<usize, StoreError> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let removed = reset_in(&tx)?;
+    tx.commit()?;
+    Ok(removed)
+}
+
+/// Come [`reset`], nella transazione di chi chiama, che fa il commit (vedi [`rekey_in`]).
+pub fn reset_in(tx: &Transaction<'_>) -> rusqlite::Result<usize> {
     let removed = tx.execute("DELETE FROM sync_items", [])?;
     tx.execute("DELETE FROM sync_key_check", [])?;
     tx.execute("UPDATE sync_state SET epoch = epoch + 1", [])?;
-    tx.commit()?;
     Ok(removed)
 }
 

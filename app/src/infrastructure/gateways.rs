@@ -303,6 +303,9 @@ impl GoogleIdentity for GoogleOAuth {
     fn cancel_sign_in(&self) {
         oauth::cancel_sign_in();
     }
+    fn sign_in_page(&self) -> Option<String> {
+        oauth::sign_in_page()
+    }
 }
 
 /// Search over the local index; vectors and passages come from the compute gateway.

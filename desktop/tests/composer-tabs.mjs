@@ -93,6 +93,47 @@ async function takeBackSend(title) {
   await expect(tab(title)).toHaveCount(0);
 }
 try {
+  if (!native) {
+    await step('Repeated New while waiting creates one draft, failed recovery leaves no empty copy', async () => {
+      const before = (await snapshot()).drafts.length;
+      await page.evaluate(() => {
+        window.__previewCommandBarrier = {
+          create_draft: new Promise(resolve => { window.resumeCreate = resolve; }),
+        };
+      });
+      await composeMain.dblclick();
+      assert.equal(await page.evaluate(() => window.__previewCalls.filter(c => c === 'create_draft').length), 1);
+      await page.evaluate(() => window.resumeCreate());
+      await expect(subject()).toBeVisible();
+      await subject().fill('Recovery original');
+      const to = panel.getByRole('combobox', { name: 'To', exact: true });
+      await to.fill('one@example.invalid');
+      await to.press('Enter');
+      await expect(to).toHaveValue('');
+      await to.fill('ONE@example.invalid');
+      const original = async () => (await snapshot()).drafts.find(d => d.subject === 'Recovery original');
+      await expect.poll(async () => (await original())?.to).toBe('one@example.invalid');
+      await expect(to).toBeFocused();
+      await page.evaluate(() => { window.__previewCommandFail = { save_draft: 'No space left' }; });
+      await subject().fill('Only in the editor');
+      await panel.getByRole('button', { name: 'Save and close draft' }).click();
+      const copy = panel.getByRole('button', { name: 'Save edits as a new draft' });
+      await copy.click();
+      await expect(copy).toBeEnabled();
+      await expect(subject()).toHaveValue('Only in the editor');
+      assert.equal((await snapshot()).drafts.length, before + 1);
+      await page.evaluate(() => { delete window.__previewCommandFail.save_draft; });
+      await copy.click();
+      await expect(copy).toHaveCount(0);
+      await expect(subject()).toHaveValue('Only in the editor');
+      const all = (await snapshot()).drafts;
+      assert.equal(all.length, before + 2);
+      assert.equal(all.filter(d => d.subject === 'Only in the editor').length, 1);
+      assert.equal((await original()).to, 'one@example.invalid');
+      await page.reload();
+      await expect(composeMain).toBeVisible();
+    });
+  }
   await step('Two drafts keep separate recipients, formatting and text', async () => {
     await create(titleA, 'Replace this selection.');
     await panel.getByRole('button', { name: 'Paste format' }).click();

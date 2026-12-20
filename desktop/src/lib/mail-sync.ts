@@ -3,7 +3,7 @@ import type { Account } from './types';
 /** Mirror of `MailSyncStatus` in app/src/application/mail_sync_status.rs: the retained last result per account. */
 export interface MailSyncStatus {
   revision: number;
-  accounts: { account_id: number; phase: 'syncing' | 'complete' | 'error'; added: number; errors: string[] }[];
+  accounts: { account_id: number; phase: 'syncing' | 'complete' | 'error'; added: number; errors: string[]; needs_reconnect: boolean }[];
 }
 
 /**

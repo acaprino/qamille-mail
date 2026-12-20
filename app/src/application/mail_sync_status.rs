@@ -16,6 +16,8 @@ pub struct AccountSyncStatus {
     pub phase: SyncPhase,
     pub added: usize,
     pub errors: Vec<String>,
+    /// An expired or missing credential, retained until the provider accepts the account again.
+    pub needs_reconnect: bool,
 }
 
 #[derive(Clone, Default, Serialize)]
@@ -36,10 +38,10 @@ impl SyncProgress {
 
     /// The caller emits the typed `SyncProgress` event after this returns, so a
     /// snapshot pulled on that event already holds the errors it announces.
-    pub fn update(&self, account_id: u32, phase: SyncPhase, added: usize, errors: Vec<String>) {
+    pub fn update(&self, account_id: u32, phase: SyncPhase, added: usize, errors: Vec<String>, needs_reconnect: bool) {
         let mut status = self.status.lock().unwrap_or_else(|e| e.into_inner());
         status.revision += 1;
         status.accounts.retain(|account| account.account_id != account_id);
-        status.accounts.push(AccountSyncStatus { account_id, phase, added, errors });
+        status.accounts.push(AccountSyncStatus { account_id, phase, added, errors, needs_reconnect });
     }
 }

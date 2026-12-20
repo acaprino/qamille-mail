@@ -425,11 +425,16 @@ export function previewContacts(
     case 'contacts_export_vcf':
       return done('');
     case 'contacts_sync': {
-      const missing = !readAllowed && accounts.length > 0;
+      const account = accounts[0];
+      if (!account) return done({ books: [], writes: [] });
+      const book = `google:${account.id}`;
+      const skipped = syncOff.includes(book);
+      const missing = !readAllowed && !skipped;
       return done({
-        books: missing
-          ? [{ book: `google:${accounts[0].id}`, added: 0, updated: 0, removed: 0, full: false, skipped: false, error: 'Allow access to Google Contacts for this account first', consent_required: true }]
-          : [],
+        books: [{
+          book, added: 0, updated: 0, removed: 0, full: false, skipped,
+          error: missing ? 'Allow access to Google Contacts for this account first' : null, consent_required: missing,
+        }],
         writes: [],
       });
     }

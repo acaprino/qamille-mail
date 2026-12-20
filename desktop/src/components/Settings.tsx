@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import Badge from '../ui/Badge';
 import Button from '../ui/Button';
 import { Disclosure, FieldGroup, FieldRow, FormField } from '../ui/Field';
@@ -17,6 +17,7 @@ import type { Look } from '../theme/look';
 import LookSettings from '../ui/LookSettings';
 import { cancelGoogle, connectGoogle } from '../lib/google-sign-in';
 import { languageChoice, setLanguageChoice, tr, type LanguageChoice } from '../lib/i18n';
+import type { MailSyncStatus } from '../lib/mail-sync';
 import { timeZoneChoices } from '../lib/regional';
 import { useViewSidebar } from '../lib/view-sidebar';
 import { useReactive } from '../lib/store';
@@ -34,8 +35,7 @@ import ComputeSettings from './ComputeSettings';
 import DesktopSettings from './DesktopSettings';
 import VaultSettings from './VaultSettings';
 import { Input } from '../ui/Input';
-
-const SignatureSettings = lazy(() => import('./SignatureSettings'));
+import SignatureSettings from './SignatureSettings';
 
 export type SettingsHandle = {
   /** Opens a section by its key ('General', 'Accounts', 'Local storage', 'Search', 'Meetings'…); unknown keys are ignored. */
@@ -50,6 +50,7 @@ export type SettingsProps = {
   sessionChanged: () => void;
   openDrafts: () => void;
   workspace: Workspace;
+  syncStatus: MailSyncStatus;
   changed: () => void;
   notify: (message: string, error?: boolean) => void;
   appearance: Appearance;
@@ -109,6 +110,7 @@ export default function Settings({
   sessionChanged,
   openDrafts,
   workspace,
+  syncStatus,
   changed,
   notify,
   appearance,
@@ -134,6 +136,7 @@ export default function Settings({
     googlePending: false,
     googleDialog: false,
     googleError: '',
+    googleHint: '',
     googleGuide: false,
     developerSettings: false,
     email: '',
@@ -261,14 +264,15 @@ export default function Settings({
       form.busy = false;
     }
   }
-  async function signInWithGoogle() {
+  async function signInWithGoogle(loginHint = form.email) {
     form.googleDialog = true;
     if (form.googlePending) return;
     form.googlePending = true;
+    form.googleHint = loginHint;
     form.googleError = '';
     googleCancelled.current = false;
     try {
-      await connectGoogle(form.email);
+      await connectGoogle(loginHint);
       if (disposed.current) return;
       form.googleDialog = false;
       props.current.notify(googleCancelled.current
@@ -453,8 +457,8 @@ export default function Settings({
                     <FieldRow
                       label={tr('Tempo per annullare', 'Undo time')}
                       help={tr(
-                        "Tempo per annullare le azioni sulla posta, compresi il completamento e l'invio. I messaggi partono al termine del conto alla rovescia. Tieni aperto Qamille per completare le azioni in sospeso.",
-                        'Time to undo email actions, including Done and Send. Messages are sent after this countdown. Keep Qamille open to finish pending actions.',
+                        'Puoi annullare le azioni sulla posta, compreso l’invio, fino alla fine del conto alla rovescia. «Esci» interrompe il conto e prova subito a inviare i messaggi in attesa.',
+                        'You can undo email actions, including Send, until the countdown ends. “Quit” ends the countdown and immediately tries to send pending messages.',
                       )}
                     >
                       <Select
@@ -475,7 +479,7 @@ export default function Settings({
                     {/* Kept with «Save changes», as the rest of the group: FieldRows (a SettingRow applies at once). */}
                     <FieldRow
                       label={tr('Organizza la posta in arrivo', 'Organize incoming mail')}
-                      help={tr('Smista i messaggi nelle categorie della Smart Inbox.', 'Sort messages into Smart Inbox categories.')}
+                      help={tr('Riconosce i messaggi urgenti, le notifiche e le newsletter.', 'Recognizes urgent messages, notifications and newsletters.')}
                     >
                       <Switch checked={settings.auto_classify} onChange={(on) => (form.settings.auto_classify = on)} />
                     </FieldRow>
@@ -497,14 +501,16 @@ export default function Settings({
               </>
             ) : section === 'Look' ? (
               <>
-                <h2>{tr('Il colore e la densità di Qamille', 'Qamille’s colour and density')}</h2>
-                <p className="muted">
-                  {tr(
-                    'Ogni scelta si applica subito, su questo computer. Chiaro, scuro o automatico si sceglie in Generali, alla voce Aspetto.',
-                    'Every choice applies right away, on this computer. Light, dark or automatic is chosen in General, under Appearance.',
-                  )}
-                </p>
-                <LookSettings look={look} scheme={scheme} onChange={lookChanged} />
+                <Heading level={2}>{tr('Il colore, la densità e il movimento di Qamille', 'Qamille’s colour, density and motion')}</Heading>
+                <Column gap="xl">
+                  <Text as="p" variant="muted">
+                    {tr(
+                      'Ogni scelta si applica subito, su questo computer. Chiaro, scuro o automatico si sceglie in Generali, alla voce Aspetto.',
+                      'Every choice applies right away, on this computer. Light, dark or automatic is chosen in General, under Appearance.',
+                    )}
+                  </Text>
+                  <LookSettings look={look} scheme={scheme} onChange={lookChanged} />
+                </Column>
               </>
             ) : section === 'Accounts' ? (
               <>
@@ -514,21 +520,39 @@ export default function Settings({
                     {tr('Sono supportati gli account Gmail e Google Workspace.', 'Gmail and Google Workspace accounts are supported.')}
                   </Text>
                   {workspace.accounts.length > 0 && (
-                    <ItemList aria-label={tr('Account collegati', 'Connected accounts')}>
-                      {workspace.accounts.map((account) => (
-                        <ItemRow
-                          key={account.id}
-                          plain
-                          title={account.name}
-                          description={account.email}
-                          leading={<Avatar name={account.name || account.email} color={accountHex(account.color)} size="sm" decorative />}
-                          end={
-                            <Badge variant="secondary">
-                              {account.kind === 'Sample' ? tr('Esempio', 'Sample') : tr('Collegato', 'Connected')}
-                            </Badge>
-                          }
-                        />
-                      ))}
+                    <ItemList aria-label={tr('Account configurati', 'Configured accounts')}>
+                      {workspace.accounts.map((account) => {
+                        const state = account.kind === 'Gmail' ? syncStatus.accounts.find((row) => row.account_id === account.id) : undefined;
+                        return (
+                          <ItemRow
+                            key={account.id}
+                            plain
+                            title={account.name}
+                            description={account.email}
+                            leading={<Avatar name={account.name || account.email} color={accountHex(account.color)} size="sm" decorative />}
+                            end={
+                              state?.needs_reconnect ? (
+                                <Button
+                                  variant="secondary"
+                                  disabled={form.busy || form.googlePending}
+                                  aria-label={tr(`Ricollega ${account.email}`, `Reconnect ${account.email}`)}
+                                  onClick={() => void signInWithGoogle(account.email)}
+                                >
+                                  {tr('Ricollega', 'Reconnect')}
+                                </Button>
+                              ) : (
+                                <Badge variant="secondary">
+                                  {account.kind === 'Sample'
+                                    ? tr('Esempio', 'Sample')
+                                    : state?.errors.length
+                                      ? tr('Sincronizzazione incompleta', 'Sync incomplete')
+                                      : tr('Configurato', 'Configured')}
+                                </Badge>
+                              )
+                            }
+                          />
+                        );
+                      })}
                     </ItemList>
                   )}
                   <MailboxSync accounts={workspace.accounts} drafts={workspace.drafts} openDrafts={openDrafts} changed={changed} notify={notify} />
@@ -776,9 +800,7 @@ export default function Settings({
                 </Column>
               </>
             ) : section === 'Signatures' ? (
-              <Suspense fallback={<Text variant="muted">{tr('Apertura delle firme…', 'Opening signatures…')}</Text>}>
-                <SignatureSettings workspace={workspace} changed={changed} notify={notify} />
-              </Suspense>
+              <SignatureSettings workspace={workspace} changed={changed} notify={notify} />
             ) : section === 'Compute' ? (
               <ComputeSettings sessionChanged={() => {
                 sessionChanged();
@@ -840,7 +862,7 @@ export default function Settings({
           error={form.googleError}
           hide={() => (form.googleDialog = false)}
           cancel={cancelGoogleSignIn}
-          retry={() => void signInWithGoogle()}
+          retry={() => void signInWithGoogle(form.googleHint)}
           setup={showGoogleGuide}
         />
       )}

@@ -8,10 +8,11 @@ import { call, desktop } from './lib/api';
 import { installBrowserGuards } from './lib/browser-guards';
 import { initializeLook } from './theme/apply-look';
 import { startMotion } from './ui/motion';
-import { SigridRoot } from './ui/SigridRoot';
+import { SigridRoot, applyMotionChoice } from './ui/SigridRoot';
 
 // The person's look (accent, tone, density) in the scheme, before React renders: Sigrid's engine computes it.
 initializeLook(document.documentElement, resolvedAppearance(appearancePreference(), systemPrefersDark()));
+applyMotionChoice();
 installBrowserGuards();
 
 // With no error boundary, an error while rendering or in an effect makes React remove the whole

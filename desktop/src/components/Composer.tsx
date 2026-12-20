@@ -4,13 +4,13 @@ import Button from '../ui/Button';
 import Icon from '../ui/Icon';
 import { Disclosure, FieldGroup, FieldRow } from '../ui/Field';
 import { ItemList, ItemRow } from '../ui/ItemList';
-import { Heading } from '../ui/Layout';
+import { Heading, Text } from '../ui/Layout';
 import SaveStatus from '../ui/SaveStatus';
 import Note from '../ui/Note';
 import Select from '../ui/Select';
 import { call, errorText } from '../lib/api';
 import { accountHex } from '../lib/account-color';
-import { copiedDraft, senderChoices, senderKey, type ComposerHandle, type ComposerState } from '../lib/composer';
+import { senderChoices, senderKey, type ComposerHandle, type ComposerState } from '../lib/composer';
 import { isItalian, tr } from '../lib/i18n';
 import { carriesMail, droppedMailIds } from '../lib/mail-drag';
 import { useReactive } from '../lib/store';
@@ -18,7 +18,7 @@ import { tick } from '../lib/tick';
 import type { Draft, UndoAction, Workspace } from '../lib/types';
 import { cn } from '../lib/utils';
 import RecipientInput from './contacts/RecipientInput';
-import { hasRecipients, splitRecipients } from '../lib/people';
+import { hasRecipients, splitRecipients, uniqueRecipients } from '../lib/people';
 import { EMAIL_EDITOR_TOOLBAR, RichTextEditor, type RichTextEditorHandle } from '../ui/RichText';
 import SignaturePosition from './SignaturePosition';
 import { imeComposing } from '../lib/ime';
@@ -56,7 +56,7 @@ const copy = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 const plainHtml = (text: string) =>
   `<p>${text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>')}</p>`;
 const withPending = (list: string | undefined, typed: string) =>
-  [(list ?? '').trim(), ...splitRecipients(typed)].filter(Boolean).join(', ');
+  typed.trim() ? uniqueRecipients([...splitRecipients(list ?? ''), ...splitRecipients(typed)]).join(', ') : (list ?? '').trim();
 
 const OPEN_LAYER =
   ':is([data-slot="sheet-content"], [data-slot="dialog-content"], [data-slot="popover-content"]):is([data-open], [data-state="open"]), [role="menu"], [role="listbox"]';
@@ -93,7 +93,6 @@ export default function Composer(props: ComposerProps) {
   }));
   // Not drawn: plain mutable values.
   const m = useRef({
-    recoveryCopy: null as Draft | null,
     timer: undefined as ReturnType<typeof setTimeout> | undefined,
     pending: null as Promise<boolean> | null,
     importLeaseIds: [] as string[],
@@ -278,13 +277,9 @@ export default function Composer(props: ComposerProps) {
     s.closing = true;
     clearTimeout(m.timer);
     try {
-      m.recoveryCopy ??= await call<Draft>('create_draft', {
-        accountId: s.draft.account_id,
-        replyTo: null,
-        forward: false,
-      });
       const saved = await call<Draft>('save_draft', {
-        draft: copiedDraft(current(), m.recoveryCopy),
+        draft: current(),
+        asCopy: true,
         importLeaseIds: [...m.importLeaseIds],
       });
       m.importLeaseIds = [];
@@ -327,24 +322,29 @@ export default function Composer(props: ComposerProps) {
     await queue('send', null, true);
   }
   /** Takes staged files into the draft; a reply after the composer closed only releases them. */
-  function adoptImport(imported: Imported): boolean {
-    if (m.unmounted) {
-      if (imported.lease_id)
-        void call('release_attachment_imports', { importLeaseIds: [imported.lease_id] }).catch(
-          () => {},
-        );
-      return false;
+  function adoptImport(imported: Imported) {
+    const lease = imported.lease_id;
+    const newLease = lease && !m.importLeaseIds.includes(lease) ? lease : null;
+    if (m.unmounted || imported.paths.every((path) => s.draft.attachments.includes(path))) {
+      // A repeated pick may have its own lease. An earlier save still owns the original.
+      if (newLease)
+        void call('release_attachment_imports', { importLeaseIds: [newLease] }).catch((e) => {
+          if (!m.unmounted) p.current.notify(errorText(e), true);
+        });
+      return;
     }
-    if (imported.lease_id) m.importLeaseIds.push(imported.lease_id);
+    if (newLease) m.importLeaseIds.push(newLease);
     s.draft.attachments = [...new Set([...s.draft.attachments, ...imported.paths])];
     dirty();
-    return true;
   }
   async function attach() {
     if (isLocked()) return;
     s.attaching = true;
     try {
-      adoptImport(await call<Imported>('pick_attachments', { italian: isItalian() }));
+      adoptImport(await call<Imported>('pick_attachments', {
+        italian: isItalian(),
+        existing: [...s.draft.attachments],
+      }));
     } catch (e) {
       p.current.notify(errorText(e), true);
     } finally {
@@ -381,15 +381,7 @@ export default function Composer(props: ComposerProps) {
         ids,
         existing: [...s.draft.attachments],
       });
-      if (!adoptImport(imported)) return;
-      p.current.notify(
-        imported.paths.length === 1
-          ? tr('1 email allegata come .eml', '1 email attached as .eml')
-          : tr(
-              `${imported.paths.length} email allegate come .eml`,
-              `${imported.paths.length} emails attached as .eml`,
-            ),
-      );
+      adoptImport(imported);
     } catch (e) {
       p.current.notify(errorText(e), true);
     } finally {
@@ -625,6 +617,13 @@ export default function Composer(props: ComposerProps) {
                   `Preparing ${s.attachingMail} emails as attachments…`,
                 )}
           </p>
+        )}
+        {draft.attachments.length > 0 && (
+          <Text as="p" variant="muted" role="status">
+            {draft.attachments.length === 1
+              ? tr('1 allegato', '1 attachment')
+              : tr(`${draft.attachments.length} allegati`, `${draft.attachments.length} attachments`)}
+          </Text>
         )}
         {draft.attachments.length > 0 && (
           <ItemList data-compose-attachments="" aria-label={tr('Allegati', 'Attachments')}>

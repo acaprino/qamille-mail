@@ -1,7 +1,3 @@
-// A number that changes in place (unread counts, totals): Sigrid's Count. The text and the accessible name are the plain
-// number; it does not roll its digits. `className` goes on the number (the app's own spacing around it).
-import { Count as SigridCount } from '@acaprino/sigrid/primitives';
-
-export default function Count({ value, className }: { value: number | string; className?: string }) {
-  return <SigridCount value={value} className={className} />;
-}
+// A number that changes in place (unread counts, totals): Sigrid's Count, as it is. Re-exported and not wrapped, so a
+// sidebar row recognises its count (`NavItem railIndicator`: the dot on the rail, and the number in the row's hint).
+export { Count as default } from '@acaprino/sigrid/primitives';

@@ -59,6 +59,10 @@ export async function launchNative(name, { store, browserArgs = '', language = '
   const seed = structuredClone(store ?? JSON.parse(await fs.readFile(path.join(root, 'desktop/src/lib/sample.json'), 'utf8')));
   seed.settings = { ...seed.settings, locale: language === 'en' ? 'en-US' : 'it-IT' };
   await fs.writeFile(path.join(data, 'store.json'), JSON.stringify(seed));
+  return openNativeWorkspace(exe, data, browserArgs, language, args);
+}
+
+async function openNativeWorkspace(exe, data, browserArgs, language, args) {
   const port = await freePort();
   const dead = 'http://127.0.0.1:9';
   const child = spawn(exe, args, {
@@ -119,6 +123,14 @@ export async function launchNative(name, { store, browserArgs = '', language = '
   // The workspace must be a Sample one: this helper never works on anything else.
   const workspace = await session.invoke('workspace_snapshot');
   assert.ok(workspace.accounts.length && workspace.accounts.every((a) => a.kind === 'Sample'), 'Sample accounts only');
+  // Only this launch's disposable workspace can be reopened. Never accept a path or reseed its files.
+  session.relaunch = async () => {
+    assert.equal(child.exitCode, 0, 'Quit the previous Qamille process cleanly before relaunching');
+    await session.browser.close().catch(() => {});
+    await assertNoQamilleWindow();
+    assert.ok((await fs.lstat(data)).isDirectory(), 'The Sample workspace must still exist');
+    return openNativeWorkspace(exe, data, browserArgs, language, args);
+  };
   return session;
 }
 

@@ -6,14 +6,21 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { assertNoQamilleWindow, executable, freePort, root } from './support/native-app.mjs';
 
-const root = path.resolve(import.meta.dirname, '../..');
-const data = path.join(root, 'checks/meetings/test-data', `native-${Date.now()}`);
+await fs.access(executable());
+await assertNoQamilleWindow();
+const data = path.join(root, 'checks/meetings/test-data', `native-${Date.now()}-${process.pid}`);
 const folder = path.join(data, 'meetings/9001');
 await fs.mkdir(folder, { recursive: true });
 // The X closes Qamille here, as before the tray (src-tauri/src/background.rs).
 await fs.writeFile(path.join(data, 'background.json'), JSON.stringify({ close_to_tray: false, tray_notice_shown: true }));
 const sample = JSON.parse(await fs.readFile(path.join(root, 'desktop/src/lib/sample.json'), 'utf8'));
+assert.ok(sample.accounts.length && sample.accounts.every(account => account.kind === 'Sample'));
+// Recovery applies the completed transcript before checking the broken capture index.
+// The WAV must still be there when the test asks to recover it.
+sample.settings = { ...sample.settings, locale: 'it-IT', meeting_keep_audio: true };
+await fs.writeFile(path.join(data, 'store.json'), JSON.stringify(sample));
 const meeting = { ...sample.meetings[0], id: 9001, title: 'Meeting sintetico nativo', date: Math.floor(Date.now() / 1000), duration_secs: 2, event_id: null, audio_path: null, notes: 'Originale sintetico', transcript: '', summary: '', key_points: [], action_items: [] };
 const capture = { meeting_id: 9001, state: 'saved', requires_receipts: true, elapsed_ms: 2000, saved_ms: 2000, microphone_level: 0, system_level: 0, error: null, chunks: [{ source: 'microphone', sequence: 0, path: 'synthetic.wav', start_ms: 0, end_ms: 2000, sample_rate: 16000, channels: 1 }] };
 const detail = { schema_version: 2, revision: 0, meeting, request_id: 'synthetic-native', capture, transcripts: [], active_transcript: null, notes: [{ id: 'free', text: meeting.notes, at_ms: null, revision: 1 }], note_history: [], summaries: [], active_summary: null, jobs: [], included_in_search: true, deleted: false };
@@ -37,10 +44,16 @@ await fs.writeFile(path.join(folder, 'capture.json'), JSON.stringify(capture));
 await fs.writeFile(path.join(folder, 'session.json.prev'), JSON.stringify(detail));
 await fs.writeFile(path.join(folder, 'session.json'), '{interrupted session write');
 await fs.writeFile(path.join(folder, 'capture.json'), '{interrupted capture write');
-const port = 40000 + Math.floor(Math.random() * 10000);
-const processHandle = spawn(path.join(root, 'app/target/debug/qamille-desktop.exe'), [], {
+const port = await freePort();
+const dead = 'http://127.0.0.1:9';
+const processHandle = spawn(executable(), [], {
   cwd: root, windowsHide: true, stdio: 'pipe',
-  env: { ...process.env, QAMILLE_DATA: data, QAMILLE_DEMO: '1', WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`, WEBVIEW2_USER_DATA_FOLDER: path.join(data, 'webview') },
+  env: {
+    ...process.env, QAMILLE_DATA: data, QAMILLE_DEMO: '1',
+    HTTP_PROXY: dead, HTTPS_PROXY: dead, ALL_PROXY: dead, NO_PROXY: '',
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --lang=it-IT`,
+    WEBVIEW2_USER_DATA_FOLDER: path.join(data, 'webview'),
+  },
 });
 let output = '';
 processHandle.stderr.on('data', (bytes) => { output += bytes; });
@@ -50,18 +63,21 @@ const errors = [];
 try {
   for (let attempt = 0; attempt < 80; attempt++) {
     if (processHandle.exitCode !== null) throw new Error(`Test instance exited (another app may already be open): ${output}`);
-    try { if ((await fetch(`http://127.0.0.1:${port}/json/version`)).ok) break; } catch { /* Startup only. */ }
+    try { if ((await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(1000) })).ok) break; } catch { /* Startup only. */ }
     if (attempt === 79) throw new Error(`Native test window unavailable: ${output}`);
     await new Promise(resolve => setTimeout(resolve, 250));
   }
   browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
-  page = browser.contexts()[0].pages()[0];
+  const context = browser.contexts()[0];
+  page = context.pages()[0] || await context.waitForEvent('page', { timeout: 15000 });
   page.setDefaultTimeout(15000);
   page.on('pageerror', error => errors.push(error.message));
   await page.locator('[data-compose-main]').waitFor();
+  assert.equal(new URL(page.url()).origin, 'http://tauri.localhost');
   const invoke = (command, args = {}) => page.evaluate(({ command, args }) => window.__TAURI_INTERNALS__.invoke(command, args), { command, args });
   const workspace = await invoke('workspace_snapshot');
   assert.ok(workspace.accounts.length && workspace.accounts.every(account => account.kind === 'Sample'), 'Only synthetic accounts are allowed');
+  assert.equal(workspace.settings.meeting_keep_audio, true);
   const archive = await invoke('meeting_list_page', { offset: 0, limit: 50 });
   assert.ok(archive.items.some(item => item.meeting.id === 9001));
   assert.ok(archive.items.every(item => !item.meeting.notes && !item.capture.chunks.length));
@@ -77,8 +93,8 @@ try {
   const bytes = await invoke('meeting_audio_range', { id: 9001, startMs: 0, durationMs: 2000 });
   assert.equal(Buffer.from(bytes).subarray(0, 4).toString(), 'RIFF');
   await page.getByRole('button', { name: /^(Meetings?|Riunioni)$/ }).click();
-  await page.getByRole('button', { name: /Meeting sintetico nativo/ }).click();
-  await page.getByRole('button', { name: 'Recupera audio', exact: true }).click();
+  await page.locator('[data-row-key="m:9001"]').getByRole('button', { name: /Meeting sintetico nativo/ }).click();
+  await page.getByRole('button', { name: /^(Recupera audio|Recover audio)$/ }).click();
   await expect.poll(async () => (await invoke('meeting_read', { id: 9001 })).capture.state).toBe('saved');
   const recovered = await invoke('meeting_read', { id: 9001 });
   assert.equal(recovered.capture.incomplete, true);
@@ -89,7 +105,10 @@ try {
   console.log('PASS native startup recovers damaged indexes without changing saved audio');
   console.log('PASS native IPC and lightweight archive');
 
-  // The page has no audio player and no notes field any more: only the composer draft is open at close.
+  await page.getByRole('button', { name: /^(Ascolta la registrazione|Listen to the recording)$/ }).click();
+  await expect(page.locator('[data-meeting="pane"] audio')).toHaveJSProperty('duration', 2);
+
+  // Closing with a recovered meeting and a new draft must keep both.
   await page.locator('[data-compose-main]').click();
   const bodyName = /^(Message body|Corpo del messaggio|Corpo messaggio)$/;
   const panel = page.getByRole('tabpanel').filter({ has: page.getByRole('textbox', { name: bodyName }) });

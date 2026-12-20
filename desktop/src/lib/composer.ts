@@ -59,7 +59,7 @@ export function senderChoices(accounts: Account[], signatures: Signature[], lock
 }
 
 // Copy message content into a fresh identity without copying provider/sync metadata.
-export function copiedDraft(source: Draft, created: Draft): Draft {
+export function copiedDraft(source: Draft, created: Pick<Draft, 'id' | 'updated'>): Draft {
   return {
     ...created,
     account_id: source.account_id,

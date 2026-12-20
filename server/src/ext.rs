@@ -14,6 +14,9 @@ pub enum Resource {
     Transcription,
     Llm,
     Sync,
+    /// L'invio programmato sul server (un'estensione): solo ciò che fa partire posta, non leggere
+    /// la propria coda né fermarla.
+    ScheduledSend,
 }
 
 /// Il diritto di un utente a una risorsa. Senza diritto: `ServerError::SubscriptionRequired`
@@ -32,6 +35,29 @@ pub trait Entitlement: Send + Sync + 'static {
 pub trait AccountObserver: Send + Sync + 'static {
     fn user_deleted(&self, user_id: &str);
     fn device_revoked(&self, device_id: &str);
+}
+
+/// Un passo in più di `sync rekey` e `sync reset --yes` per i dati che un'estensione cifra con una
+/// chiave derivata da `QAMILLE_SYNC_KEY` ([`crate::sync::SyncKey::derive`]). La riga di comando lo
+/// chiama nella **stessa transazione** del suo passo, dopo di esso: un errore annulla anche quello,
+/// così il database non resta mai cifrato con due chiavi. Ogni metodo restituisce una riga per chi
+/// ha lanciato il comando, senza chiavi né contenuti.
+pub trait SyncMaintenance: Send + Sync + 'static {
+    /// Ricifra con `new` ciò che oggi si apre con `old`.
+    fn rekey(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        old: &crate::sync::SyncKey,
+        new: &crate::sync::SyncKey,
+    ) -> Result<String, ServerError>;
+
+    /// Toglie ciò che senza gli elementi di sincronizzazione non può più servire. Non riceve
+    /// chiavi: `sync reset --yes` è il rimedio a una chiave persa.
+    fn reset(&self, tx: &rusqlite::Transaction<'_>) -> Result<String, ServerError>;
+
+    /// Dopo il commit di `reset`: ciò che sta fuori dal database (file). Non deve fallire né
+    /// bloccare a lungo.
+    fn after_reset(&self) {}
 }
 
 /// Chi può opporsi alla cancellazione di un utente (per esempio perché ha un abbonamento che

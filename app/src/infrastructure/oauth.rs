@@ -298,10 +298,30 @@ pub fn cancel_sign_in() {
     SIGN_IN.cancel();
 }
 
+/// The Google page of the sign-in that waits for the browser: the person can open it by hand
+/// when no browser window appeared.
+static SIGN_IN_PAGE: Mutex<Option<String>> = Mutex::new(None);
+
+fn set_sign_in_page(page: Option<String>) {
+    *SIGN_IN_PAGE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = page;
+}
+
+/// The address of the Google page the running sign-in waits on, if one is waiting.
+pub fn sign_in_page() -> Option<String> {
+    SIGN_IN_PAGE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
+}
+
 pub fn sign_in_with_scope(client_id: &str, client_secret: &str, cancel: &AtomicBool, scope: &str, login_hint: &str) -> Result<(String, Tokens), String> {
+    sign_in_opening(client_id, client_secret, cancel, scope, login_hint, &|url| open::that_detached(url))
+}
+
+/// [`sign_in_with_scope`] with the browser launch injected (tests).
+fn sign_in_opening(client_id: &str, client_secret: &str, cancel: &AtomicBool, scope: &str, login_hint: &str, open: &dyn Fn(&str) -> std::io::Result<()>) -> Result<(String, Tokens), String> {
     SIGN_IN.run(|cancelled| {
         let stopped = || cancel.load(Ordering::Acquire) || cancelled.load(Ordering::Acquire);
-        sign_in_flow(client_id, client_secret, &stopped, scope, login_hint)
+        let result = sign_in_flow(client_id, client_secret, &stopped, scope, login_hint, open);
+        set_sign_in_page(None);
+        result
     })
 }
 
@@ -313,11 +333,15 @@ fn sign_in_step<T>(stopped: &dyn Fn() -> bool, work: impl FnOnce() -> Result<T, 
     Ok(result)
 }
 
-fn sign_in_flow(client_id: &str, client_secret: &str, stopped: &dyn Fn() -> bool, scope: &str, login_hint: &str) -> Result<(String, Tokens), String> {
+fn sign_in_flow(client_id: &str, client_secret: &str, stopped: &dyn Fn() -> bool, scope: &str, login_hint: &str, open: &dyn Fn(&str) -> std::io::Result<()>) -> Result<(String, Tokens), String> {
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
     let redirect = format!("http://127.0.0.1:{}", listener.local_addr().map_err(|e| e.to_string())?.port());
     let (state, verifier) = (random_text()?, random_text()?);
-    open::that(auth_url_with_scope(client_id, &redirect, &state, &pkce_challenge(&verifier), scope, login_hint)).map_err(|e| format!("Couldn't open the browser: {e}"))?;
+    let page = auth_url_with_scope(client_id, &redirect, &state, &pkce_challenge(&verifier), scope, login_hint);
+    set_sign_in_page(Some(page.clone()));
+    // Detached: a launcher that never returns must not hold the sign-in before its wait, where
+    // the timeout and "Cancel" work.
+    open(&page).map_err(|e| format!("Couldn't open the browser: {e}"))?;
     let code = wait_for_code(&listener, &state, stopped)?;
     let tokens = sign_in_step(stopped, || exchange_code(TOKEN_URL, client_id, client_secret, &code, &verifier, &redirect))?;
     check_granted(scope, &tokens.scope)?;
@@ -504,6 +528,19 @@ mod tests {
         assert!(sent.contains("grant_type=authorization_code"));
         assert!(sent.contains("code_verifier=verif"));
         assert!(sent.contains("client_secret=sec"));
+    }
+
+    #[test]
+    fn the_waiting_google_page_can_be_read_until_the_sign_in_ends() {
+        let seen = Mutex::new(None);
+        let result = sign_in_opening("cid", "sec", &AtomicBool::new(false), CALENDAR_SCOPE, "ada@example.com", &|url| {
+            *seen.lock().unwrap() = sign_in_page();
+            assert!(url.starts_with(AUTH_URL) && url.contains("login_hint=ada%40example.com"));
+            Err(std::io::Error::other("no browser"))
+        });
+        assert_eq!(result.unwrap_err(), "Couldn't open the browser: no browser");
+        assert!(seen.lock().unwrap().as_deref().is_some_and(|page| page.starts_with(AUTH_URL)), "the page is readable while the browser opens");
+        assert_eq!(sign_in_page(), None, "an ended sign-in leaves no page behind");
     }
 
     #[test]

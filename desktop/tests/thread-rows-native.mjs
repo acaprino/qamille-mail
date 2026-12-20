@@ -97,21 +97,22 @@ try {
     const unread = all.filter((m) => !m.read);
     return { unread: unread.length, priority: unread.filter((m) => !m.pinned && m.category === 'priority').length };
   };
-  const sentence = ({ unread, priority }) => (unread === 0 ? 'All read' : priority > 0 ? `${priority} priority · ${unread} to read` : `${unread} to read`);
+  const sentence = ({ unread, priority }) => (unread === 0 ? 'All read' : priority > 0 ? `${priority} urgent · ${unread} to read` : `${unread} to read`);
   const start = await expected();
   assert.ok(start.unread >= 5 && start.unread <= 7, `a sample inbox with a few unread messages (${start.unread})`);
   await expect.poll(headline, { timeout: 15000 }).toBe(sentence(await expected()));
   assert.ok(!/messages?$/.test(await headline()), 'no total of messages in the headline');
   console.log(`PASS The Inbox headline in Email mode: "${await headline()}", from the unread and priority messages, not a total`);
 
-  // ---- 4. Quiet groups start closed and keep a trace of their unread mail ----
-  for (const name of ['Notifications', 'Newsletters']) {
-    await expect(page.locator('[data-slot=item-group-heading] button', { hasText: name })).toHaveAttribute('aria-expanded', 'false');
-  }
-  const notifications = page.locator('[data-slot=item-group-heading] button', { hasText: 'Notifications' });
-  assert.equal(await notifications.locator('.group-count').evaluate((el) => getComputedStyle(el).color), await colorOf(page, '--color-accent'),
-    'a closed group with unread mail counts in blue');
-  console.log('PASS Notifications, Newsletters and Seen start closed; the unread one is marked blue');
+  // ---- 4. The inbox is one list: no group is closed, and the chips narrow it to a kind ----
+  await expect(page.locator('[data-slot=item-group-heading] button[aria-expanded="false"]')).toHaveCount(0);
+  const kinds = page.getByRole('group', { name: 'Kind of mail' });
+  await expect(kinds.getByRole('button', { name: 'All', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await kinds.getByRole('button', { name: 'Notifications', exact: true }).click();
+  assert.equal(await page.locator('.mail-row:not([data-section="notifications"])').count(), 0,
+    '«Notifications» shows only notifications');
+  await kinds.getByRole('button', { name: 'All', exact: true }).click();
+  console.log('PASS The inbox has no closed group; the Notifications chip narrows the list and All brings it back');
 
   // ---- 5. Conversations mode ----
   const modeButton = page.getByRole('button', { name: 'Threads', exact: true });

@@ -2,8 +2,14 @@
 // address, the reader first, and a short list with the rest counted.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addressOf, displayName, draftRecipients, hasRecipients, recipientEntry, splitRecipients, mailboxAddress, personIndex, recipientView } from '../src/lib/people.ts';
+import { addressOf, displayName, draftRecipients, hasRecipients, recipientEntry, splitRecipients, mailboxAddress, personIndex, recipientView, uniqueRecipients } from '../src/lib/people.ts';
 import { previewContacts } from '../src/lib/preview-contacts.ts';
+
+test('autosave and chips keep the same first recipient, including a quoted name', () => {
+  const first = '"Doe, Jane" <Jane@example.invalid>';
+  assert.deepEqual(uniqueRecipients([first, ...splitRecipients('JANE@example.invalid; other@example.invalid')]),
+    [first, 'other@example.invalid']);
+});
 import { contactPatch } from '../src/lib/contact-edit.ts';
 import { emptyContact } from '../src/lib/types.ts';
 

@@ -103,15 +103,64 @@ fn read_only_profile_rejects_writes_and_credential_overrides() {
     let mut req = legacy();
     req.push(json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"create_draft","arguments":{"account_id":1,"body":"Synthetic","idempotency_key":"test"}}}));
     req.push(json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_accounts","arguments":{"password":"must-reject"}}}));
+    req.push(json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"cancel_meeting_job","arguments":{"id":90001,"job_id":"missing"}}}));
     let results = fixture.run(req);
     assert_eq!(
         results[1]["result"]["structuredContent"]["error"]["code"],
         "permission_denied"
     );
     assert_eq!(results[2]["error"]["code"], -32602);
+    assert_eq!(
+        results[3]["result"]["structuredContent"]["error"]["code"],
+        "permission_denied"
+    );
     let store: qamille::model::Store =
         serde_json::from_slice(&std::fs::read(fixture.0.join("store.json")).unwrap()).unwrap();
     assert!(store.drafts.is_empty());
+}
+#[test]
+fn meeting_job_cancellation_distinguishes_missing_from_another_runtime() {
+    use qamille::{
+        application::meeting_ports::MeetingRepository,
+        domain::meeting::{MeetingDetail, MeetingJob},
+        infrastructure::meeting_repository::FileMeetingRepository,
+        model::{Access, Meeting},
+    };
+
+    let fixture = Fixture::new(Access::Triage);
+    let repository = FileMeetingRepository::new(fixture.0.join("meetings"));
+    let id = 90001;
+    let mut detail = MeetingDetail::legacy(Meeting { id, ..Default::default() });
+    detail.jobs.push(MeetingJob {
+        id: "desktop".into(),
+        kind: "transcribe".into(),
+        state: "running".into(),
+        ..Default::default()
+    });
+    repository.create(&detail).unwrap();
+    let lease = repository.claim_job(id).unwrap();
+    let mut req = legacy();
+    for (name, meeting_id, job_id) in [
+        ("get_meeting_job", id, "missing"),
+        ("cancel_meeting_job", id, "missing"),
+        ("get_meeting_job", id + 1, "desktop"),
+        ("cancel_meeting_job", id + 1, "desktop"),
+        ("cancel_meeting_job", id, "desktop"),
+    ] {
+        req.push(json!({"jsonrpc":"2.0", "id":req.len(), "method":"tools/call",
+            "params":{"name":name, "arguments":{"id":meeting_id, "job_id":job_id}}}));
+    }
+    let results = fixture.run(req);
+    assert_eq!(results.len(), 6);
+    for response in &results[1..5] {
+        assert_eq!(response["result"]["structuredContent"]["error"]["code"], "not_found");
+    }
+    assert_eq!(
+        results[5]["result"]["structuredContent"]["error"]["code"],
+        "operation_pending"
+    );
+    assert!(!lease.cancellation_requested("desktop").unwrap());
+    assert_eq!(repository.read(id).unwrap().unwrap().jobs[0].state, "running");
 }
 #[test]
 fn modern_requests_require_metadata_and_reject_unknown_versions() {

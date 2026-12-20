@@ -607,6 +607,10 @@ pub trait GoogleIdentity: Send + Sync {
     fn sign_in(&self, client_id: &str, client_secret: &str, login_hint: &str) -> AppResult<(String, String)>;
     /// Ends a sign-in that is waiting for the browser; does nothing when none is.
     fn cancel_sign_in(&self);
+    /// The address of the Google page a sign-in waits on, for a browser window that never appeared.
+    fn sign_in_page(&self) -> Option<String> {
+        None
+    }
 }
 
 pub const AI_KEY: &str = "ai-key";

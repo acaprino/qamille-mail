@@ -81,6 +81,17 @@ export function addressOf(value: string): string {
   return mailboxAddress(value).toLowerCase();
 }
 
+// Keep the first spelling in both committed chips and pending autosave text.
+export function uniqueRecipients(entries: string[]) {
+  const seen = new Set<string>();
+  return entries.filter((entry) => {
+    const email = addressOf(entry);
+    if (seen.has(email)) return false;
+    seen.add(email);
+    return true;
+  });
+}
+
 function nameWrittenIn(value: string): string {
   const angle = /^\s*"?([^"<]*?)"?\s*<[^<>]*>\s*$/.exec(value);
   return angle ? angle[1].trim() : '';

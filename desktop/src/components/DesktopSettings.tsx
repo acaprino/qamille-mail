@@ -19,7 +19,7 @@ export default function DesktopSettings() {
   const state = useReactive(() => ({
     closeToTray: true,
     autostart: { enabled: false, supported: false } as AutostartStatus,
-    busy: false,
+    busy: true,
     error: '',
   }));
 
@@ -30,6 +30,7 @@ export default function DesktopSettings() {
         if (!current) return;
         state.closeToTray = closeToTray;
         state.autostart = autostart;
+        state.busy = false;
       })
       .catch((error) => current && (state.error = errorText(error)));
     return () => {
@@ -38,13 +39,17 @@ export default function DesktopSettings() {
   }, []);
 
   async function setCloseToTray(on: boolean) {
+    const previous = state.closeToTray;
     state.error = '';
+    state.busy = true;
     state.closeToTray = on;
     try {
       await call('close_to_tray_set', { on });
     } catch (error) {
-      state.closeToTray = !on;
+      state.closeToTray = previous;
       state.error = errorText(error);
+    } finally {
+      state.busy = false;
     }
   }
   async function setAutostart(enabled: boolean) {
@@ -74,7 +79,7 @@ export default function DesktopSettings() {
             'Così invia i messaggi programmati, mostra i promemoria e riceve la posta anche a finestra chiusa. Per uscire usa Esci dal menu dell’icona o dal menu della finestra (Alt+Spazio).',
             'It keeps sending scheduled messages, showing reminders and receiving mail with the window closed. To quit, use Quit in the icon’s menu or in the window menu (Alt+Space).',
           )}
-          control={<Switch aria-label={closeLabel} checked={state.closeToTray} onChange={(on) => void setCloseToTray(on)} />}
+          control={<Switch aria-label={closeLabel} checked={state.closeToTray} disabled={state.busy} onChange={(on) => void setCloseToTray(on)} />}
         />
         <NotificationSettings />
         {state.autostart.supported && (

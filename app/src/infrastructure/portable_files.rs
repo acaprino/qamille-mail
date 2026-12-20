@@ -201,20 +201,108 @@ fn import_lock(root: &Path) -> AppResult<File> {
     Ok(lock)
 }
 
+/// A missing attachment takes no room here. Sending checks that every file is available.
+pub fn draft_attachment_budget(root: &Path, existing: &[String]) -> AppResult<u64> {
+    let mut remaining = crate::rules::ATTACHMENT_CAP_BYTES;
+    for path in existing {
+        match std::fs::metadata(resolve_path(path, root)?) {
+            Ok(metadata) if metadata.is_file() => {
+                remaining = remaining.saturating_sub(metadata.len());
+            }
+            Ok(_) => return Err(AppError::validation("Attachments must be files")),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(remaining)
+}
+
+const ATTACHMENTS_TOO_LARGE: &str = "Attachments exceed the 25 MB limit";
+
+fn read_draft_attachment(source: &Path, limit: u64) -> AppResult<(std::ffi::OsString, Vec<u8>)> {
+    let name = source
+        .file_name()
+        .ok_or_else(|| AppError::validation("Invalid attachment name"))?;
+    let file = File::open(source)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(AppError::validation("Attachments must be files"));
+    }
+    if metadata.len() > crate::rules::ATTACHMENT_CAP_BYTES {
+        return Err(AppError::validation("File is larger than 25 MB."));
+    }
+    if metadata.len() > limit {
+        return Err(AppError::validation(ATTACHMENTS_TOO_LARGE));
+    }
+    let mut bytes = Vec::new();
+    file.take(limit + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(AppError::validation(ATTACHMENTS_TOO_LARGE));
+    }
+    Ok((name.to_os_string(), bytes))
+}
+
 pub fn stage_draft_attachments(root: &Path, paths: &[PathBuf]) -> AppResult<StagedAttachments> {
+    let files = paths
+        .iter()
+        .map(|path| read_draft_attachment(path, crate::rules::ATTACHMENT_CAP_BYTES))
+        .collect::<AppResult<_>>()?;
+    stage_draft_attachment_bytes(root, files)
+}
+
+fn check_managed_attachment(folder: &Path, target: &Path, bytes: &[u8]) -> AppResult<()> {
+    if !plain_metadata(folder)?.is_dir()
+        || !plain_metadata(target)?.is_file()
+        || target.metadata()?.len() != bytes.len() as u64
+        || std::fs::read(target)? != bytes
+    {
+        return Err(AppError::storage("A managed attachment has changed"));
+    }
+    Ok(())
+}
+
+/// Check the entire selection before writing any file or publishing an import lease.
+pub fn stage_picked_draft_attachments(
+    root: &Path,
+    paths: &[PathBuf],
+    existing: &[String],
+) -> AppResult<StagedAttachments> {
+    use sha2::{Digest, Sha256};
+    if paths.is_empty() {
+        return stage_draft_attachment_bytes(root, Vec::new());
+    }
+    let mut remaining = draft_attachment_budget(root, existing)?;
+    let managed = root.join("draft-attachments");
+    let managed = managed.canonicalize().unwrap_or(managed);
+    let mut seen = BTreeMap::<std::ffi::OsString, HashSet<PathBuf>>::new();
+    for path in existing {
+        if let Ok(path) = Path::new(&resolve_path(path, root)?).canonicalize()
+            && let Some(name) = path.file_name()
+        {
+            seen.entry(name.to_owned()).or_default().insert(path);
+        }
+    }
     let mut files = Vec::with_capacity(paths.len());
     for source in paths {
-        let name = source
-            .file_name()
-            .ok_or_else(|| AppError::validation("Invalid attachment name"))?;
-        let file = File::open(source)?;
-        if !file.metadata()?.is_file() {
-            return Err(AppError::validation("Attachments must be files"));
+        // Even a full draft may reselect the same file. Its name alone cannot identify it.
+        let limit = if source.file_name().is_some_and(|name| seen.contains_key(name)) {
+            crate::rules::ATTACHMENT_CAP_BYTES
+        } else {
+            remaining
+        };
+        let (name, bytes) = read_draft_attachment(source, limit)?;
+        let folder = managed.join(format!("{:x}", Sha256::digest(&bytes)));
+        let target = folder.join(&name);
+        if !seen.entry(name.clone()).or_default().insert(target.clone()) {
+            if target.exists() {
+                check_managed_attachment(&folder, &target, &bytes)?;
+            }
+            continue;
         }
-        let mut bytes = Vec::new();
-        file.take(crate::rules::ATTACHMENT_CAP_BYTES + 1)
-            .read_to_end(&mut bytes)?;
-        files.push((name.to_os_string(), bytes));
+        remaining = remaining
+            .checked_sub(bytes.len() as u64)
+            .ok_or_else(|| AppError::validation(ATTACHMENTS_TOO_LARGE))?;
+        files.push((name, bytes));
     }
     stage_draft_attachment_bytes(root, files)
 }
@@ -261,13 +349,7 @@ pub fn stage_draft_attachment_bytes(
             let folder = root.join(format!("{:x}", Sha256::digest(&bytes)));
             let target = folder.join(name);
             if target.exists() {
-                if !plain_metadata(&folder)?.is_dir()
-                    || !plain_metadata(&target)?.is_file()
-                    || target.metadata()?.len() != bytes.len() as u64
-                    || std::fs::read(&target)? != *bytes
-                {
-                    return Err(AppError::storage("A managed attachment has changed"));
-                }
+                check_managed_attachment(&folder, &target, bytes)?;
             } else {
                 let _space = super::storage_fs::reserve(&root, bytes.len() as u64)?;
                 directory(&folder)?;

@@ -85,6 +85,8 @@ The optional server with user accounts and password sign-in lives in `server/` (
 
 ## Guides
 
+[Test playbook · Flussi, comandi e prove end-to-end](docs/playbook/README.md)
+
 [Meetings](docs/meetings-implementazione.md) · [Search and indexing](docs/indicizzazione-completa.md) · [AI agents and MCP](docs/assistenti-installazione.md) · [Portable storage](docs/portable.md)
 
 **In active development for Windows and Gmail.** Some real-device and provider checks remain open; see the [verification reports](docs/verification/) and limitations in the guides. The desktop composer sends immediately. Deliveries scheduled through MCP, older scheduled drafts and background work require Qamille to be running on an awake computer. Detailed guides are currently mostly in Italian.

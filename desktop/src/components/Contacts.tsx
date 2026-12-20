@@ -16,6 +16,7 @@ import Panel from '../ui/Panel';
 import SearchField from '../ui/SearchField';
 import { call, CommandError, desktop, errorText, initials } from '../lib/api';
 import { bookLabel, folderLabel, isItalian, tr } from '../lib/i18n';
+import { contactSyncNotice } from '../lib/contact-sync-notice';
 import { useViewSidebar } from '../lib/view-sidebar';
 import { useReactive } from '../lib/store';
 import { cn } from '../lib/utils';
@@ -76,6 +77,7 @@ export default function Contacts({ notify, writeTo }: ContactsProps) {
     deleting: null as ContactView | null,
     deleteBooks: [] as string[],
     consent: [] as string[],
+    consentTitle: '',
     undoId: null as number | null,
     // The split shows two panes side by side or one at a time (a narrow window): with one, the detail has a way back.
     panes: 2 as 1 | 2,
@@ -158,10 +160,12 @@ export default function Contacts({ notify, writeTo }: ContactsProps) {
             .map((b) => b.book.replace('google-other:', 'google:')),
         ),
       ];
-      const failed = report.books.filter((b) => b.error && !b.consent_required);
+      s.consentTitle = '';
       if (announce) {
-        if (failed.length) say(failed.map((b) => `${b.book}: ${b.error}`).join('; '), true);
-        else say(tr('Rubriche aggiornate', 'Address books updated'));
+        const notice = contactSyncNotice(report, (id) => bookLabel(bookName(id)));
+        // Keep permission feedback on the request itself so it disappears as soon as access is granted.
+        if (notice.consentTitle) s.consentTitle = notice.consentTitle;
+        else say(notice.text, notice.error);
       }
       await load();
     } catch (e) {
@@ -510,7 +514,7 @@ export default function Contacts({ notify, writeTo }: ContactsProps) {
               {s.consent.map((book) => (
                 <Note
                   key={book}
-                  title={tr('Serve il tuo permesso', 'Permission needed')}
+                  title={s.consentTitle || tr('Serve il tuo permesso', 'Permission needed')}
                   actions={
                     <Button variant="secondary" disabled={s.busy} onClick={() => void allowRead(book)}>
                       {tr('Consenti la lettura', 'Allow reading')}

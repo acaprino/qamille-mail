@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import Button from '../ui/Button';
+import Note from '../ui/Note';
 import Avatar from '../ui/Avatar';
 import Checkbox from '../ui/Checkbox';
 import Count from '../ui/Count';
@@ -7,8 +8,8 @@ import Empty from '../ui/Empty';
 import Icon from '../ui/Icon';
 import { Cluster, Column, Dot, Heading, Loading, Skeleton, Text, ToggleGroup, ToggleGroupItem } from '../ui/Layout';
 import { SelectionToolbar, ToolbarButton } from '../ui/Toolbar';
-import Tabs from '../ui/Tabs';
-import { AttachmentMarks, ItemGroup, ItemList, ItemRow, type ItemFact } from '../ui/ItemList';
+import { AttachmentMarks, ChipStrip, ItemGroup, ItemList, ItemRow, type ItemFact } from '../ui/ItemList';
+import { COLORS } from '../ui/colors';
 import ThreadReplies from './ThreadReplies';
 import { call, fullDate } from '../lib/api';
 import { dateKey, formatDateTime } from '../lib/regional';
@@ -28,7 +29,7 @@ import {
 import type { PersonIndex } from '../lib/people';
 import { useStore } from '../lib/store';
 import { visibleReplies } from '../lib/thread-tree';
-import { backendText, fixedBackendText, folderLabel, sectionLabel, tr as t } from '../lib/i18n';
+import { backendText, categoryLabel, fixedBackendText, folderLabel, sectionLabel, tr as t } from '../lib/i18n';
 import { cn } from '../lib/utils';
 import type { Account, ConversationReply, EmailSummary, Folder, MailPage } from '../lib/types';
 
@@ -56,6 +57,8 @@ export type MailListProps = {
   threads: boolean;
   busyIds: Set<number>;
   searchError?: string;
+  listError: string;
+  retryList: () => void;
   searchTools?: ReactNode;
   accounts?: Account[];
   emptyAction?: ReactNode;
@@ -75,8 +78,15 @@ export type MailListProps = {
 // The row menu's group actions the bar of the ticked rows offers, with their icons, in its order.
 const BULK: Record<string, string> = { archive: 'archive', markAsDone: 'check', markAsSeen: 'mail', markAsUnseen: 'mail', moveToTrash: 'trash' };
 
-// The inbox in the order it is cleared: what the person pinned, then what the classifier found, the quiet kinds last.
-const order = ['Pins', 'Priority', 'New', 'Notifications', 'Newsletters'];
+// The kinds of mail the inbox narrows to: the classifier's categories by their key, each with its dot (R10) and the
+// name its label is filed under. Amber is the urgent one's colour everywhere (the headline, the reader's badge).
+const KINDS: Record<string, { color: string; name: string }> = {
+  priority: { color: COLORS[4], name: 'Priority' },
+  notification: { color: COLORS[10], name: 'Notification' },
+  newsletter: { color: COLORS[13], name: 'Newsletter' },
+};
+// The core sends a row's category as its key («priority»), the browser preview as its name («Priority»).
+const kindOf = (email: EmailSummary) => email.category.toLowerCase();
 // «Da fare» in two groups: what has a date, the nearest first, then «Un giorno», what was set aside without one.
 const taskGroups = (items: EmailSummary[]) => [
   { title: 'Dated', items: items.filter((e) => e.due != null).sort((a, b) => (a.due ?? 0) - (b.due ?? 0) || b.date - a.date) },
@@ -98,6 +108,8 @@ function rowDescription(email: EmailSummary) {
   const parts = [date];
   if (!email.read) parts.push(t('Non letto', 'Unread'));
   if (email.pinned) parts.push(t('Fissato', 'Pinned'));
+  // The kind's dot on the row is a colour only: its word is here.
+  if (Object.hasOwn(KINDS, kindOf(email))) parts.push(categoryLabel(KINDS[kindOf(email)].name));
   if (email.attachment_count)
     parts.push(
       `${email.attachment_count} ${email.attachment_count === 1 ? t('allegato', 'attachment') : t('allegati', 'attachments')}`,
@@ -107,8 +119,10 @@ function rowDescription(email: EmailSummary) {
 // A conversation keeps its row when new mail makes another message its main one: the row is the
 // conversation, not the message, and it changes in place instead of leaving and coming back.
 const rowKey = (email: EmailSummary) => (email.conversation_id ? `c${email.conversation_id}` : `m${email.id}`);
-function tabLabel(tab: string) {
-  return tab === 'Smart' ? t('Intelligente', 'Smart') : tab === 'All' ? t('Tutti', 'All') : t('Non letti', 'Unread');
+function kindLabel(kind: string) {
+  return kind === 'priority'
+    ? t('Urgenti', 'Urgent')
+    : kind === 'notification' ? t('Notifiche', 'Notifications') : kind === 'newsletter' ? 'Newsletter' : t('Tutte', 'All');
 }
 function marked(text: string, terms: string[]) {
   return markedParts(text, terms).map((part, i) => (
@@ -124,7 +138,7 @@ type RowProps = {
   tabRow: number | null;
   threads: boolean;
   search: string;
-  showPriority: boolean;
+  showKind: boolean;
   loading: boolean;
   outputBusy: boolean;
   busyIds: Set<number>;
@@ -146,7 +160,7 @@ function MailRow({
   tabRow,
   threads,
   search,
-  showPriority,
+  showKind,
   loading,
   outputBusy,
   busyIds,
@@ -231,9 +245,11 @@ function MailRow({
   const unreadReplies = threads && replies > 0 && !threadOpen && hasUnreadReplies(email);
   const threadHint = `${threadTotal} ${t('messaggi nella conversazione', 'messages in this thread')}${unreadReplies ? t(', con messaggi non letti', ', with unread messages') : ''}`;
   const ids = dragIds(email);
+  // The row's kind, where the inbox shows every kind: its dot on the row's second line, and the word for an urgent one.
+  const kind = showKind && !search && Object.hasOwn(KINDS, kindOf(email)) ? KINDS[kindOf(email)] : undefined;
   const facts: ItemFact[] = [];
   if (!search) {
-    if (showPriority && email.category === 'Priority') facts.push({ text: sectionLabel('Priority'), tone: 'strong' });
+    if (showKind && kind?.name === 'Priority') facts.push({ text: categoryLabel('Priority'), tone: 'strong' });
     for (const label of email.labels.slice(0, 2)) facts.push({ text: label });
   }
 
@@ -264,6 +280,7 @@ function MailRow({
         text: search
           ? excerpt ? <span title={email.match_reason && backendText(email.match_reason)}>{marked(snippet, terms)}</span> : senderLine
           : email.section !== 'Seen' && snippet ? snippet : undefined,
+        color: kind?.color,
         end: email.attachment_count > 0 ? <AttachmentMarks kinds={[]} count={email.attachment_count} /> : undefined,
       }}
       facts={facts}
@@ -368,6 +385,8 @@ export default function MailList({
   threads,
   busyIds,
   searchError = '',
+  listError,
+  retryList,
   searchTools,
   accounts = noAccounts,
   emptyAction,
@@ -380,7 +399,8 @@ export default function MailList({
   useStore(threadState);
   // The reader's own addresses: one person, named "you".
   const self = new Set(accounts.map((account) => account.email.trim().toLowerCase()));
-  const [mode, setMode] = useState('Smart');
+  // The kind of mail the inbox shows: a key of KINDS, or 'all'.
+  const [mode, setMode] = useState('all');
   const [checked, setChecked] = useState<number[]>([]);
   const [selecting, setSelecting] = useState(false);
   const selectButton = useRef<HTMLButtonElement>(null);
@@ -391,15 +411,16 @@ export default function MailList({
   const stableItems = page.items.map((e) =>
     sectionLocks[e.id] && !e.pinned ? { ...e, section: sectionLocks[e.id] } : e,
   );
-  const items =
-    view === 'Inbox' && !search && mode === 'Unread'
-      ? stableItems.filter((e) => !e.read || sectionLocks[e.id])
-      : stableItems;
+  const narrowed = view === 'Inbox' && !search && mode !== 'all';
+  // shortcut: a chip narrows the rows already loaded (60 a page, more with «Mostra altri messaggi»), ask the server by category when a kind is routinely deeper than that
+  const items = narrowed ? stableItems.filter((e) => kindOf(e) === mode) : stableItems;
   const checkedItems = checked.filter((id) => items.some((e) => e.id === id));
+  const selectedIds = new Set(checkedItems);
+  const checkedRows = items.filter((item) => selectedIds.has(item.id));
   const allChecked = items.length > 0 && checkedItems.length === items.length;
-  const checkedMessageIds = items.filter((item) => checkedItems.includes(item.id)).flatMap((item) => item.message_ids);
+  const checkedMessageIds = checkedRows.flatMap((item) => item.message_ids);
   function dragIds(item: EmailSummary) {
-    return checkedItems.includes(item.id) ? checkedMessageIds : item.message_ids;
+    return selectedIds.has(item.id) ? checkedMessageIds : item.message_ids;
   }
   // Drop the ticks of rows that left the list. An updater, so that it works on the latest list: the
   // reset above (a new scope or tab) runs in the same commit, and a stale `checkedItems` written after
@@ -429,15 +450,14 @@ export default function MailList({
     const fromKeyboard = !pointer.pointerType || pointer.button < 0;
     const box = row.getBoundingClientRect();
     const at = fromKeyboard ? { x: box.left + 16, y: box.bottom } : { x: event.clientX, y: event.clientY };
-    rowMenu(item.id, at, checkedItems.includes(item.id) ? [...checkedItems] : [item.id]);
+    rowMenu(item.id, at, selectedIds.has(item.id) ? [...checkedItems] : [item.id]);
   }
   const tasks = view === 'Tasks' && !search;
-  const grouped = (view === 'Inbox' && mode === 'Smart' && !search) || tasks;
+  // Only «Da fare» has groups: the inbox is one list by date, so nothing that arrives is out of sight.
+  const grouped = tasks;
   const groups = tasks
     ? taskGroups(items).filter((g) => g.items.length)
-    : grouped
-      ? order.map((title) => ({ title, items: items.filter((e) => e.section === title) })).filter((g) => g.items.length)
-      : [{ title: search ? 'Search results' : 'Messages', items }];
+    : [{ title: search ? 'Search results' : 'Messages', items }];
   const shownItems = groups.flatMap((g) => (groupState.collapsed.includes(g.title) ? [] : g.items));
   // What the reader needs, not how much mail there is. Only the Inbox carries the counts.
   const headline =
@@ -488,7 +508,7 @@ export default function MailList({
     tabRow,
     threads,
     search,
-    showPriority: !grouped,
+    showKind: !grouped && !narrowed,
     loading,
     outputBusy,
     busyIds,
@@ -521,7 +541,7 @@ export default function MailList({
     const list = (
       <ItemList aria-label={title} animated divided currentMark="ink">
         {group.items.map((email) => (
-          <MailRow key={rowKey(email)} email={email} checked={checkedItems.includes(email.id)} {...rowProps} />
+          <MailRow key={rowKey(email)} email={email} checked={selectedIds.has(email.id)} {...rowProps} />
         ))}
       </ItemList>
     );
@@ -533,7 +553,7 @@ export default function MailList({
         key={group.title}
         title={title}
         count={group.items.length}
-        icon={unread ? <Dot tone="spot" /> : group.title === 'Priority' ? <Dot tone="warning" /> : undefined}
+        icon={unread ? <Dot tone="spot" /> : undefined}
         aria-description={unread ? t('Contiene messaggi non letti', 'Contains unread messages') : undefined}
         collapsible
         open={!collapsed}
@@ -559,7 +579,9 @@ export default function MailList({
   const messageCount = `${checkedMessageIds.length} ${checkedMessageIds.length === 1 ? 'email' : t('email', 'emails')}`;
   // The row menu's group actions for the ticked rows (its locks and its folder rules), with one of read and unread:
   // read while any of them is unread.
-  const checkedRows = items.filter((item) => checkedItems.includes(item.id));
+  const hiddenChecked = checkedRows.length && grouped
+    ? checkedRows.length - shownItems.filter((item) => selectedIds.has(item.id)).length
+    : 0;
   const lockedRows = checkedMessageIds.some((id) => busyIds.has(id));
   const bulkEntries = rowMenuEntries(checkedRows.length ? checkedRows : items.slice(0, 1), view, lockedRows, t)
     .filter((entry): entry is RowMenuEntry & { value: string } => entry.value !== null && Object.hasOwn(BULK, entry.value))
@@ -574,7 +596,7 @@ export default function MailList({
         <div className="list-title">
           <Heading level={1} size="small" tabIndex={-1}>{search ? t('Risultati di ricerca', 'Search results') : folderLabel(view)}</Heading>{' '}
           <span className="muted" aria-live="polite">
-            {headline ? (
+            {(loading || listError || searchError) && !page.items.length ? null : headline ? (
               headline.unread === 0 ? (
                 t('Tutto letto', 'All read')
               ) : (
@@ -582,7 +604,7 @@ export default function MailList({
                   {headline.priority > 0 && (
                     <>
                       <b className="glance-priority">
-                        {headline.priority} {t('priorità', 'priority')}
+                        {headline.priority} {t(headline.priority === 1 ? 'urgente' : 'urgenti', 'urgent')}
                       </b>
                       {' · '}
                     </>
@@ -640,11 +662,11 @@ export default function MailList({
       {(view === 'Inbox' || search) && (
         <div className="mail-tabs">
           {search ? searchTools : (
-            <Tabs
-              value={mode}
-              onChange={setMode}
-              aria-label={t('Vista di Posta in arrivo', 'Inbox view')}
-              items={['Smart', 'All', 'Unread'].map((tab) => ({ value: tab, label: tabLabel(tab) }))}
+            <ChipStrip
+              aria-label={t('Tipo di posta', 'Kind of mail')}
+              surface="sheet"
+              items={['all', ...Object.keys(KINDS)].map((kind) => ({ value: kind, label: kindLabel(kind), color: KINDS[kind]?.color, pressed: mode === kind }))}
+              onToggle={(kind) => setMode(kind === mode ? 'all' : kind)}
             />
           )}
         </div>
@@ -655,8 +677,11 @@ export default function MailList({
             size="sm"
             wrap
             aria-label={t('Azioni sui messaggi selezionati', 'Selected message actions')}
-            summary={outputBusy ? t('Preparazione messaggi…', 'Preparing messages…') :
-              threads && checkedItems.length > 0 ? `${selectionCount} · ${messageCount}` : selectionCount}
+            summary={outputBusy ? t('Preparazione messaggi…', 'Preparing messages…') : [
+              selectionCount,
+              threads && checkedItems.length > 0 && messageCount,
+              hiddenChecked > 0 && t(`${hiddenChecked} in gruppi chiusi`, `${hiddenChecked} in collapsed groups`),
+            ].filter(Boolean).join(' · ')}
             clearLabel={t('Annulla selezione', 'Cancel selection')}
             onClear={() => {
               setSelecting(false);
@@ -723,17 +748,28 @@ export default function MailList({
         )}
         {/* A change of view, account, mode or display is a new list: it starts over, without motion. */}
         <Column key={`${selectionScope}:${mode}`} gap="xs" pad="xs">{rows}</Column>
-        {!loading && !items.length && !searchError && (
+        {!loading && listError && (
+          <Note tone="error" title={listError} actions={
+            <Button variant="secondary" onClick={retryList}>{t('Riprova', 'Retry')}</Button>
+          } />
+        )}
+        {!loading && !items.length && !searchError && !listError && (
             <Empty
-              icon={<Icon name={search ? 'search' : caughtUp ? 'check' : 'mail'} size={30} />}
+              icon={<Icon name={search ? 'search' : caughtUp && !narrowed ? 'check' : 'mail'} size={30} />}
               title={
                 search
                   ? page.search?.coverage !== 'complete'
                     ? t('Nessun risultato nella posta disponibile', 'No results in available mail')
                     : t('Nessuna email corrisponde ai filtri', 'No email matches these filters')
-                  : caughtUp ? t('Sei in pari', 'You’re all caught up') : t('Nessun messaggio', 'No messages')
+                  : narrowed
+                    ? t('Nessun messaggio di questo tipo', 'No messages of this kind')
+                    : caughtUp ? t('Sei in pari', 'You’re all caught up') : t('Nessun messaggio', 'No messages')
               }
-              description={search ? t('Apri i filtri per modificare la ricerca.', 'Open the filters to adjust your search.') : undefined}
+              description={
+                search
+                  ? t('Apri i filtri per modificare la ricerca.', 'Open the filters to adjust your search.')
+                  : narrowed && page.next_offset !== null ? t('Tra i messaggi caricati finora.', 'Among the messages loaded so far.') : undefined
+              }
               action={emptyAction}
             />
         )}

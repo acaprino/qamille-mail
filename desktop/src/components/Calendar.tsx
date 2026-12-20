@@ -13,6 +13,7 @@ import DateField from '../ui/DateField';
 import Icon from '../ui/Icon';
 import { COLORS } from '../ui/colors';
 import { call, desktop, errorText } from '../lib/api';
+import { cancelGoogle, googleSignInPage } from '../lib/google-sign-in';
 import {
   calendarArgs,
   calendarCall,
@@ -50,7 +51,7 @@ import { Input, Textarea } from '../ui/Input';
 
 export type CalendarProps = {
   active?: boolean;
-  notify: (message: string, error?: boolean) => void;
+  notify: (message: string, error?: boolean) => (() => void) | undefined;
   openSettings?: () => void;
   resume?: () => void;
 };
@@ -126,6 +127,7 @@ function minuteOfDay(timestamp: number) {
 export default function Calendar({ active = true, notify, openSettings, resume }: CalendarProps) {
   // Timers and async continuations read the newest callback, as Svelte's live props did.
   const notifyRef = useRef(notify);
+  const dismissResult = useRef<(() => void) | undefined>(undefined);
   notifyRef.current = notify;
   const say = (message: string, error?: boolean) => notifyRef.current(message, error);
 
@@ -151,6 +153,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
       colorIndex: withColors(colors, [localCalendar]) ?? colors,
       accounts: [] as Account[],
       connectingId: null as number | null,
+      connectCancelled: false,
       syncing: false,
       syncedAt: null as number | null,
       // Event editor
@@ -189,6 +192,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
   const creationKey = useRef('');
   const editGeneration = useRef(0);
   const seriesRequest = useRef(0);
+  const choicesRequest = useRef(0);
   const titleInput = useRef<HTMLInputElement>(null);
   const newEventButton = useRef<HTMLButtonElement>(null);
   const closeEventButton = useRef<HTMLButtonElement>(null);
@@ -236,11 +240,11 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     const writableCalendars = s.calendars.filter((c) => c.writable);
     // An existing event stays in its calendar; a new one goes where the person picks.
     const selectedCalendar = s.selected?.calendar ?? defaultTarget;
-    const formCalendar = s.selected
-      ? selectedCalendar
-      : writableCalendars.find((c) => calendarKey(c) === s.targetKey) || localCalendar;
-    const formLocal = formCalendar.id === 'local';
-    const readOnly = Boolean(s.selected) && !selectedCalendar.writable;
+    // A vanished Google destination must never turn an invitation into a local event.
+    const formCalendar = s.selected ? selectedCalendar : writableCalendars.find((c) => calendarKey(c) === s.targetKey);
+    const formLocal = formCalendar?.provider_id === 'local';
+    const readOnly = Boolean(s.selected) &&
+      (!selectedCalendar.writable || !writableCalendars.some((c) => calendarKey(c) === calendarKey(selectedCalendar)));
     const isInstance = Boolean(s.selected?.raw?.recurringEventId);
     const isRecurring = isInstance || Boolean(s.selected?.raw?.recurrence?.length);
     const dirty = s.form && s.initialForm !== null && (
@@ -286,6 +290,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     isRecurring,
     timeError,
   } = D;
+  const formGoogle = formCalendar?.provider_id === 'google';
 
   // Derived editor state
   const durationLabel = (() => {
@@ -426,6 +431,9 @@ export default function Calendar({ active = true, notify, openSettings, resume }
   }
 
   function openEditor(event: VisibleCalendarEvent | null, slot?: [string, number, number]) {
+    // The last save/delete status would cover the new editor's footer. Keep unrelated notices.
+    dismissResult.current?.();
+    dismissResult.current = undefined;
     editGeneration.current++;
     s.selected = event;
     s.deleteTarget = null;
@@ -551,32 +559,69 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     }
   }
   async function choices() {
+    const request = ++choicesRequest.current;
     try {
       const result = await loadCalendarChoices();
+      if (request !== choicesRequest.current) return;
       assignColors(result.items);
       s.calendars = result.items;
       s.calendarErrors = result.errors;
       s.calendarsFailed = false;
+      return { ...result, request };
     } catch (e) {
+      if (request !== choicesRequest.current) return;
       s.calendarsFailed = true;
       say(errorText(e), true);
     } finally {
-      s.calendarsLoaded = true;
+      if (request === choicesRequest.current) s.calendarsLoaded = true;
     }
   }
   async function connect(id: number) {
     if (s.connectingId !== null) return;
     s.connectingId = id;
+    const request = choicesRequest.current;
     try {
       await calendarCall('authorize_calendar', { account_id: String(id) });
-      await choices();
-      const own = s.calendars.filter((c) => c.account_id === id);
-      void syncGoogleCalendars(own).then(() => load(true));
-      say(tr('Google Calendar collegato', 'Google Calendar connected'));
+      if (request !== choicesRequest.current) return;
+      const result = await choices();
+      if (!result || result.request !== choicesRequest.current) return;
+      const own = result.items.filter((c) => c.account_id === id);
+      const failure = result.errors.find((error) => error.account_id === id);
+      const checkAccess = tr('Verifica l’accesso a Google Calendar.', 'Check access to Google Calendar.');
+      if (failure || !own.length) {
+        const needsAccess = failure?.code === 'calendar_consent_required' || failure?.code === 'sign_in_required';
+        say(failure && !needsAccess ? errorText(failure.message) : checkAccess, true);
+        return;
+      }
+      void syncGoogleCalendars(own).then(({ synced, errors }) => {
+        if (result.request !== choicesRequest.current) return;
+        if (errors.length) say(errorText(errors[0]), true);
+        else if (synced !== own.length) say(checkAccess, true);
+        else say(tr('Google Calendar collegato', 'Google Calendar connected'));
+        if (synced) void load(true);
+      });
     } catch (e) {
-      say(errorText(e), true);
+      // The person stopped it from the row: nothing went wrong.
+      if (request === choicesRequest.current && !s.connectCancelled) say(errorText(e), true);
     } finally {
       s.connectingId = null;
+      s.connectCancelled = false;
+    }
+  }
+  // Google may never return to Qamille (the tab was closed, or Google showed an error page): the row stops the wait.
+  function cancelConnect() {
+    s.connectCancelled = true;
+    void cancelGoogle().catch((e) => say(errorText(e), true));
+  }
+  // When no browser window appeared, the person pastes Google's page into a browser themselves.
+  async function copyConsentPage() {
+    try {
+      const page = await googleSignInPage();
+      if (!page) return;
+      await navigator.clipboard.writeText(page);
+      say(tr('Link copiato: incollalo nella barra degli indirizzi del browser', 'Link copied: paste it into your browser’s address bar'));
+    } catch {
+      say(tr('Non sono riuscito a copiare il link.', 'Couldn’t copy the link.'), true);
     }
   }
   async function sync() {
@@ -623,7 +668,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
   // already running) or the save failed.
   async function save(): Promise<boolean> {
     const { timeError, readOnly, formCalendar } = derive();
-    if (s.busy || timeError || readOnly || needsMaster()) return false;
+    if (s.busy || !formCalendar || timeError || readOnly || needsMaster()) return false;
     const generation = editGeneration.current;
     const event = s.selected;
     const edited = formValues();
@@ -643,7 +688,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
             ? { id: event.id, expected_revision: event.raw?.revision, scope: editScope }
             : { idempotency_key: creationKey.current }),
         };
-        if (s.online) args.online = true;
+        if (calendar.provider_id === 'google' && s.online) args.online = true;
         if (event?.raw) {
           const master = selectedSeries(editScope, event.raw.recurringEventId, s.master);
           if (master) {
@@ -695,7 +740,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
       // Show the calendar the new event went to, so it never seems to vanish.
       if (!event && s.hidden.includes(calendarKey(calendar))) s.hidden = s.hidden.filter((k) => k !== calendarKey(calendar));
       else await load();
-      say(tr('Evento salvato', 'Event saved'));
+      if (!s.form) dismissResult.current = say(tr('Evento salvato', 'Event saved'));
       return true;
     } catch (e) {
       s.sheetError = errorText(e);
@@ -752,7 +797,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
       // calendar's own action instead of <body>.
       await tick();
       if (document.activeElement === document.body) newEventButton.current?.focus();
-      say(tr('Evento eliminato', 'Event deleted'));
+      if (!s.form) dismissResult.current = say(tr('Evento eliminato', 'Event deleted'));
     } catch (e) {
       s.sheetError = errorText(e);
     } finally {
@@ -776,14 +821,16 @@ export default function Calendar({ active = true, notify, openSettings, resume }
 
   useEffect(() => {
     if (!active) return;
+    let live = true;
     s.now = Date.now();
     if (desktop) {
       void choices();
       void call<{ accounts: Account[] }>('workspace_snapshot')
         .then((snapshot) => {
+          if (!live) return;
           s.accounts = snapshot.accounts.filter((a) => a.kind === 'Gmail' && (!a.provider_id || a.provider_id === 'gmail'));
         })
-        .catch((e) => say(errorText(e), true));
+        .catch((e) => { if (live) say(errorText(e), true); });
     }
     const poll = window.setInterval(() => {
       if (!s.sheetVisible && !s.syncing && s.connectingId === null && document.visibilityState === 'visible') void load(true);
@@ -792,6 +839,8 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     const changed = () => s.regionalRevision++;
     window.addEventListener('regionalchange', changed);
     return () => {
+      live = false;
+      ++choicesRequest.current;
       window.clearInterval(poll);
       window.clearInterval(clock);
       window.removeEventListener('regionalchange', changed);
@@ -815,17 +864,29 @@ export default function Calendar({ active = true, notify, openSettings, resume }
       case 'loading':
         return [];
       case 'connecting':
+        return [
+          {
+            id: 'connect',
+            label: tr('Collegamento…', 'Connecting…'),
+            icon: 'link',
+            description: tr('Concedi l’accesso nel browser, o premi qui per annullare', 'Allow access in the browser, or press here to cancel'),
+            onSelect: cancelConnect,
+          },
+          {
+            id: 'copy-link',
+            label: tr('Copia il link di Google', 'Copy the Google link'),
+            icon: 'copy',
+            description: tr('Se il browser non si è aperto, incollalo lì', 'If no browser opened, paste it there'),
+            onSelect: () => void copyConsentPage(),
+          },
+        ];
       case 'consent':
         return [
           {
             id: 'connect',
-            label:
-              group.state === 'connecting' ? tr('Collegamento…', 'Connecting…') : tr('Collega Google Calendar', 'Connect Google Calendar'),
+            label: tr('Collega Google Calendar', 'Connect Google Calendar'),
             icon: 'link',
-            description:
-              group.state === 'connecting'
-                ? tr('Concedi l’accesso nella finestra del browser', 'Allow access in the browser window')
-                : tr('Non ancora collegato a questo account', 'Not connected to this account yet'),
+            description: tr('Non ancora collegato a questo account', 'Not connected to this account yet'),
             onSelect: () => void connect(group.id),
           },
         ];
@@ -965,7 +1026,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
         // Three hours before now on today's grid; the working morning on the other days.
         scrollToHour={rangeDays.includes(todayKey) ? Math.max(0, Math.floor(nowMinute / 60) - 3) : 8}
         selectedEventId={s.form ? (selected ? eventKey(selected) : DRAFT) : null}
-        onEventSelect={(item) => (item.source ? requestEvent(item.source) : titleInput.current?.focus())}
+        onEventSelect={(item) => (item.source ? requestEvent(item.source) : resumeEditor())}
         onSlotSelect={selectSlot}
         actions={
           <>
@@ -1041,10 +1102,17 @@ export default function Calendar({ active = true, notify, openSettings, resume }
                 )}
 
                 <FieldGroup label={tr('Data e ora', 'Date and time')} variant="quiet">
-                  {!selected && writableCalendars.length > 1 ? (
+                  {!formCalendar && (
+                    <Note tone="error" title={tr(
+                      'Il calendario scelto non è disponibile. Scegli un altro calendario per salvare.',
+                      'The selected calendar is unavailable. Choose another calendar to save.',
+                    )} />
+                  )}
+                  {!formCalendar || (!selected && writableCalendars.length > 1) ? (
                     <FieldRow label={tr('Calendario', 'Calendar')}>
                       <Select
-                        value={s.targetKey}
+                        value={formCalendar ? s.targetKey : ''}
+                        placeholder={tr('Scegli un calendario', 'Choose a calendar')}
                         onChange={(value) => (s.targetKey = value)}
                         items={calendarItems}
                         aria-label={tr('Calendario', 'Calendar')}
@@ -1114,7 +1182,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
                     )}
                   </Cluster>
 
-                  {!formLocal && !isInstance && (
+                  {formGoogle && !isInstance && (
                     <FieldRow label={tr('Ripeti', 'Repeat')}>
                       <Select
                         value={s.recurrence || NO_REPEAT}
@@ -1151,7 +1219,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
                         placeholder="https://…"
                       />
                     </FieldRow>
-                  ) : !selected?.meeting_link ? (
+                  ) : formGoogle && !selected?.meeting_link ? (
                         <Checkbox checked={s.online} onChange={(value) => (s.online = value)}>
                           {tr('Aggiungi videochiamata Google Meet', 'Add Google Meet video call')}
                         </Checkbox>
@@ -1192,7 +1260,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
                     </Cluster>
                   )}
 
-                  {!formLocal && (guestCount || selected?.attendees.length) ? (
+                  {formGoogle && (guestCount || selected?.attendees.length) ? (
                     <FieldRow label={tr('Avvisa', 'Notify')}>
                       <Select
                         value={s.sendUpdates}
@@ -1239,7 +1307,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
                   {D.dirty ? tr('Scarta modifiche', 'Discard changes') : readOnly ? tr('Chiudi', 'Close') : tr('Annulla', 'Cancel')}
                 </Button>
                 {!readOnly && (
-                  <Button type="submit" form={formId} variant="primary" disabled={s.busy || timeError || needsMaster()}>
+                  <Button type="submit" form={formId} variant="primary" disabled={s.busy || !formCalendar || timeError || needsMaster()}>
                     {s.busy ? tr('Salvataggio…', 'Saving…') : tr('Salva', 'Save')}
                   </Button>
                 )}

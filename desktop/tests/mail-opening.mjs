@@ -139,6 +139,147 @@ try {
     await settle();
   };
 
+  // R5/R6: a paused list must not announce an empty folder. Returning to Mail must
+  // revalidate the previous message without silently marking it read again.
+  await ready();
+  const place = (name) => page.locator('[data-slot="toolbar-tabs"]').getByRole('button', { name, exact: true }).click();
+  const folders = page.getByRole('list', { name: 'Folders' });
+  await folders.getByRole('button', { name: /^To do\s*\d*$/ }).click();
+  await row(subjects.a).locator('[data-mail-open]').click();
+  await expect(heading(subjects.a)).toBeVisible();
+  const sentBeforeReturn = await calls('mail_action');
+  await place('Contacts');
+  await place('Calendar');
+  await page.evaluate(() => {
+    window.__previewEdit(3, { read: false });
+    window.__previewCommandBarrier = {
+      list_mail: new Promise(resolve => { window.resumeList = resolve; }),
+      read_mail: new Promise(resolve => { window.resumeBody = resolve; }),
+    };
+  });
+  await place('Mail');
+  const list = page.locator('.mail-list');
+  await expect(list).toHaveAttribute('aria-busy', 'true');
+  await expect(list.locator('.list-title')).not.toContainText(/\b0\s+(messages|threads)\b/);
+  await page.evaluate(() => window.resumeList());
+  await expect(list.getByRole('heading', { name: 'To do' })).toBeVisible();
+  await expect(reader).toHaveAttribute('aria-busy', 'true');
+  await place('Contacts');
+  await place('Mail');
+  await expect(reader).toHaveAttribute('aria-busy', 'true');
+  await page.evaluate(() => window.resumeBody());
+  await expect(heading(subjects.a)).toBeVisible();
+  await place('Mail');
+  await expect(list.getByRole('heading', { name: 'To do' })).toBeVisible();
+  await expect(row(subjects.a)).toHaveClass(/unread/);
+  assert.equal(await calls('mail_action'), sentBeforeReturn);
+  await place('Contacts');
+  await page.evaluate(() => {
+    window.__previewEdit(3, { due: null, set_aside: false });
+    window.__previewCommandFail = { list_mail: 'Folder unavailable' };
+  });
+  await place('Mail');
+  await expect(list).toContainText('Folder unavailable');
+  await expect(list.locator('.list-title')).not.toContainText('0 threads');
+  await expect(list).not.toContainText('all caught up');
+  await page.evaluate(() => { delete window.__previewCommandFail.list_mail; });
+  await list.getByRole('button', { name: 'Retry' }).click();
+  await expect(list.locator('.list-title')).toContainText('0 threads');
+  await expect(heading(subjects.a)).toHaveCount(0);
+  console.log('PASS Mail returns to the validated selection, and a real empty result clears it');
+
+  await ready();
+  await place('Contacts');
+  await page.evaluate(() => {
+    window.__previewCommandBarrier = { read_mail: new Promise(resolve => { window.resumeBody = resolve; }) };
+  });
+  await place('Mail');
+  await expect(reader).toHaveAttribute('aria-busy', 'true');
+  await page.getByRole('searchbox', { name: 'Search mail' }).fill('Dinner');
+  await expect(row(subjects.a)).toHaveCount(0);
+  await expect(row(subjects.c)).toBeVisible();
+  await page.evaluate(() => window.resumeBody());
+  await settle();
+  await expect(heading(subjects.a)).toHaveCount(0);
+  console.log('PASS a late reader cannot overwrite a new search');
+
+  // The already visible Q4 message also matches this search. Previously that kept
+  // the pending Design review read alive and it replaced Q4 after the results arrived.
+  await ready();
+  const marksBeforeSearch = await calls('mail_action');
+  await page.evaluate(() => {
+    window.__previewCommandBarrier = { read_mail: new Promise(resolve => { window.resumeBody = resolve; }) };
+  });
+  await row(subjects.b).locator('[data-mail-open]').click();
+  await expect(reader).toHaveAttribute('aria-busy', 'true');
+  const search = page.getByRole('searchbox', { name: 'Search mail' });
+  await search.fill('Q4');
+  await search.press('Enter');
+  await expect(row(subjects.b)).toHaveCount(0);
+  await expect(row(subjects.a)).toBeVisible();
+  await page.evaluate(() => window.resumeBody());
+  await settle();
+  await expect(reader).toHaveAttribute('aria-busy', 'false');
+  await expect(heading(subjects.a)).toBeVisible();
+  assert.equal(await calls('mail_action'), marksBeforeSearch);
+  await search.clear();
+  await expect(row(subjects.b)).toHaveClass(/unread/);
+  console.log('PASS searching supersedes an ordinary pending read even if the previous selection still matches');
+
+  await ready();
+  const accounts = page.getByRole('combobox', { name: 'Account', exact: true });
+  await accounts.click();
+  await page.getByRole('option', { name: /Work/ }).click();
+  await search.fill('Dinner');
+  await search.press('Enter');
+  await list.getByRole('button', { name: /I can’t find it|Partial results/ }).click();
+  await page.getByRole('button', { name: 'Search all accounts' }).click();
+  await expect(row(subjects.c)).toBeVisible();
+  const undoQuery = list.getByRole('button', { name: 'Undo change' });
+  await expect(undoQuery).toBeVisible();
+  await accounts.click();
+  await page.getByRole('option', { name: /Personal/ }).click();
+  await expect(undoQuery).toHaveCount(0);
+  await expect(row(subjects.c)).toBeVisible();
+  console.log('PASS changing accounts invalidates the search undo snapshot');
+
+  await ready();
+  await place('Contacts');
+  await page.evaluate(() => {
+    window.__previewCommandBarrier = { read_mail: new Promise(resolve => { window.resumeBody = resolve; }) };
+  });
+  await place('Mail');
+  await expect(reader).toHaveAttribute('aria-busy', 'true');
+  await page.getByRole('combobox', { name: 'Account', exact: true }).click();
+  await page.getByRole('option', { name: /Personal/ }).click();
+  await expect(row(subjects.c)).toBeVisible();
+  await page.evaluate(() => window.resumeBody());
+  await settle();
+  await expect(reader).toHaveAttribute('aria-busy', 'false');
+  await expect(heading(subjects.a)).toHaveCount(0);
+  await expect(row(subjects.a)).toHaveCount(0);
+  console.log('PASS a delayed Work message cannot reappear in Personal');
+
+  // Repeat the measured route with a consistent selection. Report wall time through
+  // usable content, without treating machine-dependent timings as a universal threshold.
+  await ready();
+  const laps = [];
+  const initialUnread = await inboxCount();
+  const initialMarks = await calls('mail_action');
+  for (let i = 0; i < 5; i++) {
+    for (const name of ['Calendar', 'Contacts', 'Meetings', 'Assistant']) await place(name);
+    const start = performance.now();
+    await place('Mail');
+    await expect(heading(subjects.a)).toBeVisible();
+    await expect(reader).toHaveAttribute('aria-busy', 'false');
+    await expect(list).toHaveAttribute('aria-busy', 'false');
+    laps.push(Math.round(performance.now() - start));
+    await expect(row(subjects.a)).toHaveCount(1);
+    assert.equal(await inboxCount(), initialUnread);
+    assert.equal(await calls('mail_action'), initialMarks);
+  }
+  console.log('PASS 25 view changes without duplicate mail or unintended read marks. Return times (ms):', laps);
+
   await ready();
   const before = await inboxCount();
   assert.ok(before >= 3, 'The fixture has several unread messages');

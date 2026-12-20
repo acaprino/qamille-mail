@@ -3,6 +3,21 @@
 One section per release, newest first: `## <version>` and what changed for whoever uses the app. The section of the
 version the files hold is the release's notes on GitHub; the pull request into main is refused without it.
 
+## 0.0.9
+
+- The inbox is one list by date. Chips at the top show All, Urgent, Notifications or Newsletter, and each
+  message carries the dot of its kind. "Priority" is now called "Urgent".
+- Choose how Qamille moves in **Settings → Look**: no motion, Rich, Calm or Minimal, or each movement on its
+  own under Advanced. The same choices are in the command palette. Your system's reduced motion still wins.
+- An attachment preview shows every page one under the other. Zoom in and out, or rotate a scan that came in
+  sideways.
+- When the sidebar is folded to icons, the labels are one button that opens a list you can search, a folder's
+  count shows as a dot, and the width you drag the sidebar to is kept.
+- A Google Calendar connection that waits for the browser can be cancelled from its row, and you can copy
+  Google's link to paste in a browser by hand.
+- Fixes to mail, the calendar, the tray icon and assistant jobs, so that what you see stays right after slow
+  replies, recovery and restarts.
+
 ## 0.0.8
 
 - Desktop and server builds now run in parallel. Each release waits for both builds to succeed.

@@ -67,6 +67,7 @@ import { savedFileActions, savedFileNotice } from './lib/saved-file';
 import { rowMenuAction, rowMenuEntries, showRowMenu } from './lib/row-menu';
 import { patchExtraRead, repliesOf, threadState } from './lib/groups';
 import { useStore } from './lib/store';
+import { distinctAccountColors } from './lib/account-color';
 import { tick } from './lib/tick';
 import { cn } from './lib/utils';
 import {
@@ -88,6 +89,7 @@ import type {
   Folder,
   ListFilter,
   MailPage,
+  MailboxConnection,
   MailRow,
   SyncPhase,
   Workspace,
@@ -480,7 +482,7 @@ function MainWindow() {
         if (s.workspace && [...v.shownRead.values()].some(Boolean))
           result = { ...result, counts: { ...result.counts, Inbox: s.workspace.counts.Inbox } };
         const removed = s.workspace?.accounts.filter((old) => !result.accounts.some((a) => a.id === old.id));
-        s.workspace = result;
+        s.workspace = { ...result, accounts: distinctAccountColors(result.accounts) };
         if (removed?.length) {
           // A pending read or search undo must not bring a removed mailbox back on screen.
           s.searchUndo = null;
@@ -607,6 +609,18 @@ function MainWindow() {
   });
   const refresh = () => v.refresh!();
   const refreshWorkspace = () => v.refreshWorkspace!();
+  function settingsChanged(connection?: MailboxConnection) {
+    if (connection && s.workspace) {
+      // Discard snapshots started before the commit. The refresh can wait behind a mail read.
+      ++v.workspaceRequest;
+      s.workspace = {
+        ...s.workspace,
+        accounts: distinctAccountColors(connection.accounts),
+        settings: { ...s.workspace.settings, settings_credential_receipt: connection.settings_credential_receipt },
+      };
+    }
+    void refresh();
+  }
   const currentFilter = (): ListFilter => ({
     folder: s.view,
     account_id: s.accountId,
@@ -2306,9 +2320,9 @@ function MainWindow() {
                       attachmentOpen.current = open;
                     }}
                     connectMailbox={{
-                      connected: () => {
+                      connected: (connection) => {
+                        settingsChanged(connection);
                         notify(tr('Account Google collegato', 'Google account connected'));
-                        void refresh();
                       },
                       otherWays: () => {
                         navigate('Settings');
@@ -2334,7 +2348,7 @@ function MainWindow() {
                     setSingleKeyShortcuts(enabled);
                     savePreference('single-key-shortcuts', enabled ? 'on' : 'off');
                   }}
-                  changed={() => void refresh()}
+                  changed={settingsChanged}
                   appearance={s.appearance}
                   appearanceChanged={(value) => {
                     s.appearance = value;

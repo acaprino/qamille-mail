@@ -19,8 +19,9 @@ const MAIL_INK = '#1f2328';
 // design-check-ignore-next-line color-value: the default link colour of received mail, which is content inverted as a whole in the dark scheme
 const MAIL_LINK = '#2563eb';
 
+// Preserve the width of words in auto-sized table columns while still wrapping long URLs in the reader.
 const BASE_STYLE = `html{background:#fff;color:${MAIL_INK};overflow-y:hidden;color-scheme:light}
-body{margin:0;padding:16px;font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-wrap:anywhere;overflow-x:auto}
+body{margin:0;padding:16px;font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-wrap:break-word;overflow-x:auto}
 img{max-width:100%;height:auto}
 pre{white-space:pre-wrap}
 a{color:${MAIL_LINK}}

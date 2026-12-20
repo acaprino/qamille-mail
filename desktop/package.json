@@ -40,6 +40,7 @@
     "test:calendar": "node tests/calendar-flow.mjs",
     "test:contacts": "node tests/contacts.mjs",
     "test:html": "node tests/mail-html.mjs",
+    "test:mail-display": "node scripts/test-browser.mjs mail-display mail-html",
     "test:assistant": "node --test tests/assistant-server.mjs",
     "test:native-feel": "node tests/native-feel.mjs"
   },

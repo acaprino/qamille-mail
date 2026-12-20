@@ -1,5 +1,7 @@
 # Calendario, inviti e account
 
+Per ogni collegamento verifica anche [colori, tempi di comparsa e uscita dalle Impostazioni A01–A08](visualizzazione-posta.md).
+
 Usa un profilo temporaneo con orologio fissato a lunedì 2 novembre 2026 alle 09:30, fuso Europe/Rome. Prepara il calendario locale, due caselle Gmail simulate A e B, un calendario Google modificabile di A, uno condiviso in sola lettura e un evento in ciascuno. Intercetta browser, clipboard, inviti e registratore nei servizi di prova. Usa solo dati inventati. Non inviare posta, inviti o richieste di accesso a servizi reali.
 
 Per ogni riga registra build, ambiente, esito ed evidenza. Ripeti i comandi da tastiera con Tab, Maiusc+Tab, Invio o Spazio. Prova il puntatore in una finestra ampia e alla dimensione minima, anche con scala Windows 150%. Un pulsante coperto, duplicato o irraggiungibile è un errore. Un controllo assente nell’anteprima richiede la prova desktop e resta da verificare.

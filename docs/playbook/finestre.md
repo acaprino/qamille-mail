@@ -1,5 +1,7 @@
 # Finestre, tastiera e impostazioni
 
+Per la conferma di uscita esegui anche [account già collegato e modifiche da salvare A04–A08](visualizzazione-posta.md).
+
 Dal [playbook](README.md) scegliere la prova e usare un eseguibile già prodotto dalla pipeline Windows, con profilo e WebView isolati. Annotare versione, lingua, scala, modalità e orario. Preparare una casella A e una B, posta e contatti sintetici, una bozza riconoscibile e registri dei servizi simulati. La demo basta per navigare. Per le funzioni assenti nella demo usare una macchina virtuale di collaudo con utente dedicato e server simulati. Non cambiare associazioni, accessi o file dell'utente reale. Trattare un ambiente mancante come prova bloccata.
 
 Provare separatamente ogni valore e ogni comando elencato nella colonna «Prova». Annotare l'esito con ID e variante. Per ogni controllo provare puntatore e tastiera, verificare nome accessibile, focus visibile, stato disabilitato durante l'attesa, risposta a doppia attivazione ed esito effettivo dopo riapertura. Per le finestre modali controllare anche Tab, Maiusc+Tab, Esc e il ritorno del focus. Se un'azione cambia dati controllare anche A, B e il registro del simulatore. Una notifica di successo da sola non basta.

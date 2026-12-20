@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Keyboar
 import Button from '../ui/Button';
 import Note from '../ui/Note';
 import Avatar from '../ui/Avatar';
+import { useMedia } from '../ui/AppShell';
 import Checkbox from '../ui/Checkbox';
 import Count from '../ui/Count';
 import Empty from '../ui/Empty';
@@ -136,6 +137,7 @@ type RowProps = {
   checked: boolean;
   selecting: boolean;
   tabRow: number | null;
+  persistentActions: boolean;
   threads: boolean;
   search: string;
   showKind: boolean;
@@ -158,6 +160,7 @@ function MailRow({
   checked,
   selecting,
   tabRow,
+  persistentActions,
   threads,
   search,
   showKind,
@@ -201,6 +204,7 @@ function MailRow({
   const inbox = view === 'Inbox';
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
+  const showActions = persistentActions || hovered || focused;
   // ItemRow owns its opening button. Only the current message is in the list's Tab sequence.
   const describeOpeningButton = useCallback((details: HTMLSpanElement | null) => {
     const opener = details?.closest<HTMLButtonElement>('button:is([data-slot=item-row-button], [data-slot=item-row])');
@@ -211,11 +215,11 @@ function MailRow({
 
     // Keep hover and focus local to this row, including its actions but excluding the replies below it.
     const row = opener.closest<HTMLElement>('[data-slot=item-row]');
-    if (!inbox || !row) return;
+    if (!row) return;
     const enter = (event: PointerEvent) => setHovered(event.pointerType !== 'touch');
     const leave = () => setHovered(false);
-    const focus = () => setFocused(true);
-    const blur = (event: FocusEvent) => setFocused(event.relatedTarget instanceof Node && row.contains(event.relatedTarget));
+    const focus = (event: FocusEvent) => setFocused(event.target instanceof Element && event.target.matches(':focus-visible'));
+    const blur = () => setFocused(false);
     row.addEventListener('pointerenter', enter);
     row.addEventListener('pointerleave', leave);
     row.addEventListener('focusin', focus);
@@ -226,7 +230,7 @@ function MailRow({
       row.removeEventListener('focusin', focus);
       row.removeEventListener('focusout', blur);
     };
-  }, [tab, descriptionId, inbox]);
+  }, [tab, descriptionId]);
 
   const subject = email.subject || t('(Senza oggetto)', '(No subject)');
   const sender = email.from_name || email.from_addr;
@@ -284,7 +288,10 @@ function MailRow({
         end: email.attachment_count > 0 ? <AttachmentMarks kinds={[]} count={email.attachment_count} /> : undefined,
       }}
       facts={facts}
-      end={matchedCount > 0 && <Count value={matchedCount} />}
+      end={<>
+        {matchedCount > 0 && <Count value={matchedCount} />}
+        {email.pinned && !showActions && <Icon name="pin" size={14} />}
+      </>}
       control={selecting && (
         <Checkbox
           animated
@@ -300,14 +307,14 @@ function MailRow({
         effect: 'copy',
         label: ids.length > 1 ? t(`${ids.length} email`, `${ids.length} emails`) : undefined,
       } : undefined}
+      contextualActions={false}
       actions={
         <>
-          {inbox && !search && !selecting && (
+          {showActions && inbox && !search && !selecting && (
             <ToolbarButton
               label={`${threads ? t('Completa conversazione', 'Mark thread done') : t('Completa messaggio', 'Mark message done')} · ${subject}`}
               icon={<Icon name="check" size={16} />}
               variant="outline"
-              absent={!isSelected && !hovered && !focused}
               tabIndex={tab}
               disabled={loading || outputBusy || email.message_ids.some((id) => busyIds.has(id))}
               onClick={() => action(email.id, 'markAsDone')}
@@ -315,6 +322,7 @@ function MailRow({
           )}
           <Button
             variant="icon"
+            hidden={!showActions}
             className={cn('row-pin', email.pinned && 'pinned')}
             tabIndex={tab}
             tip={pinLabel}
@@ -397,6 +405,7 @@ export default function MailList({
 }: MailListProps) {
   useStore(groupState);
   useStore(threadState);
+  const persistentActions = useMedia('(hover: none), (pointer: coarse)');
   // The reader's own addresses: one person, named "you".
   const self = new Set(accounts.map((account) => account.email.trim().toLowerCase()));
   // The kind of mail the inbox shows: a key of KINDS, or 'all'.
@@ -506,6 +515,7 @@ export default function MailList({
     selected,
     selecting,
     tabRow,
+    persistentActions,
     threads,
     search,
     showKind: !grouped && !narrowed,

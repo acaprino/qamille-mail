@@ -26,6 +26,10 @@ export interface SenderSettings {
   signature_after_quote: boolean;
   aliases: SenderAlias[];
 }
+export interface MailboxConnection {
+  accounts: Account[];
+  settings_credential_receipt: string;
+}
 export interface Account {
   id: number;
   name: string;

@@ -4,6 +4,7 @@ Apri il [registro dei 60 flussi](flussi.md). Ogni riga rimanda a una ricetta, ag
 
 | Parte dell’app | Prove complete e controlli singoli |
 |---|---|
+| [Visualizzazione posta e collegamento account](visualizzazione-posta.md) | V01–V12 elenco, lettore HTML e testo, tastiera e touch. A01–A08 colori, tempi, salvataggio e conferma di uscita. |
 | [Posta, ricerca e allegati](posta.md) | P-E1 ricezione e risposta, P-E2 composizione con file, riavvio e invio, P-E3 ricerca e azioni multiple, P-E4 anteprima e inoltro. Matrici P, Q e C. |
 | [Calendario e account](calendario.md) | CAL-E1–4 creazione, inviti, modifiche, cancellazione e conflitti. ACC-E1–3 registrazione, riconnessione e rimozione. |
 | [Riunioni e Meet](riunioni.md) | RIU-01–08 dall’invito alla registrazione, ascolto, recupero, trascrizione, verbale ed esportazione. |
@@ -47,6 +48,9 @@ Le righe **Verifica subito** indicano un avviso sopra il centro di un pulsante e
 | R11 | Sospendi un invito e revoca il calendario scelto. Rientra con due risposte fuori ordine. Nessun salvataggio implicito in locale, nessuna conferma di collegamento prima dell’esito. | [Calendario CAL-R5–8](calendario.md) |
 | R12 | Ripeti Nuovo, lascia un indirizzo duplicato in modifica e fai fallire la copia di recupero. Nessuna bozza vuota aggiuntiva. Riprova e rileggi originale e copia. | [Bozze C17–C19](posta.md) |
 | R13 | Annulla la scelta dei file, ripeti lo stesso allegato, supera il limite di un byte. Verifica revisione, contenuto e file temporanei anche durante un salvataggio. | [Allegati C09a–c](posta.md) |
+| R14 | Confronta la larghezza dell’oggetto prima, durante e dopo il passaggio del mouse. Apri la tabella e conta le righe occupate da «Status». | [Elenco e lettore V01–V08](visualizzazione-posta.md) |
+| R15 | Collega una seconda casella con la stessa iniziale. Tieni fermo il ricaricamento. Verifica subito colori e presenza, poi esci senza altre modifiche. | [Account A01–A04](visualizzazione-posta.md) |
+| R16 | Ripeti con una preferenza in modifica. Verifica i tre pulsanti anche a 480 px. Scarta la preferenza e riapri la casella. | [Conferma A05–A08](visualizzazione-posta.md) |
 
 ## Prove trasversali per ogni flusso
 

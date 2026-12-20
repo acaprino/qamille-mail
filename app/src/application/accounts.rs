@@ -12,6 +12,13 @@ pub struct RemovedAccount {
     pub email: String,
 }
 
+/// The committed mailbox list and credential revision can be displayed before the next full workspace snapshot.
+#[derive(Debug, serde::Serialize)]
+pub struct MailboxConnection {
+    pub accounts: Vec<Account>,
+    pub settings_credential_receipt: String,
+}
+
 /// Holds off contact delivery while the vault and the mail repository detach the mailbox.
 pub type MailboxRetirement = fn(u32, &mut dyn FnMut() -> AppResult<()>) -> AppResult<()>;
 
@@ -30,7 +37,7 @@ impl AccountService {
         self
     }
     /// `login_hint` is the address the person expects to use; empty lets Google ask.
-    pub fn connect_google(&self, login_hint: &str) -> AppResult<()> {
+    pub fn connect_google(&self, login_hint: &str) -> AppResult<MailboxConnection> {
         // Before the browser opens: a sign-in whose token could not be saved is not started.
         self.context.secrets.check_writable()?;
         let store = self.context.read_shared()?;
@@ -108,12 +115,12 @@ impl AccountService {
     pub fn google_sign_in_page(&self) -> Option<String> {
         self.identity.sign_in_page()
     }
-    pub fn connect_password(&self, name: &str, email: &str, password: &str) -> AppResult<()> {
+    pub fn connect_password(&self, name: &str, email: &str, password: &str) -> AppResult<MailboxConnection> {
         self.connect(Some(name), email, password, "")
     }
     /// `name` is what the person typed; `None` (Google sign-in) names a new account after its address
     /// and leaves the name of an account that is already there alone.
-    fn connect(&self, name: Option<&str>, email: &str, password: &str, client_id: &str) -> AppResult<()> {
+    fn connect(&self, name: Option<&str>, email: &str, password: &str, client_id: &str) -> AppResult<MailboxConnection> {
         self.context.secrets.check_writable()?;
         let rename = name.is_some();
         let name = name.unwrap_or(email).trim().to_string();
@@ -161,7 +168,10 @@ impl AccountService {
                 account.id = store.allocate_mailbox_id().ok_or_else(|| AppError::storage("Mailbox identifiers exhausted"))?;
                 store.accounts.push(account);
             }
-            Ok(())
+            Ok(MailboxConnection {
+                accounts: store.accounts.clone(),
+                settings_credential_receipt: changes.receipt.clone(),
+            })
         });
         self.context.settle_settings_credentials(&changes, saved.is_ok());
         saved

@@ -54,7 +54,7 @@ try {
     await ready();
     const complete = (subject) => row(subject).getByRole('button', { name: /^Mark (thread|message) done/ });
     await heading(subjects.a).hover();
-    await expect(complete(subjects.a)).toBeVisible();
+    await expect(complete(subjects.a)).toHaveCount(0);
     await expect(complete(subjects.b)).toHaveCount(0);
     await row(subjects.b).hover();
     await complete(subjects.b).click();
@@ -106,7 +106,8 @@ try {
     await done.click();
     // Every other control stays usable: no row pin is disabled, and one can be used now.
     await expect(page.locator('.row-pin:disabled')).toHaveCount(0, { timeout: 300 });
-    await row(subjects.c).locator('.row-pin').click({ timeout: 300, force: true });
+    await row(subjects.c).hover();
+    await row(subjects.c).locator('.row-pin').click({ timeout: 300 });
     await expect(undos).toHaveCount(2, { timeout: 500 });
     assert.equal(count(await calls(), 'queue_mail_action') - before, 2);
   });
@@ -130,8 +131,9 @@ try {
     await page.keyboard.press('Escape');
     // Another message is untouched: its pin works now and queues its own action.
     const otherPin = row(subjects.c).locator('.row-pin');
+    await row(subjects.c).hover();
     await expect(otherPin).toBeEnabled();
-    await otherPin.click({ force: true });
+    await otherPin.click();
     await expect
       .poll(async () => count(await calls(), 'queue_mail_action') - before, { message: 'Done and the other pin' })
       .toBe(2);
@@ -271,6 +273,7 @@ try {
     await reader.getByRole('button', { name: 'Pin message', exact: true }).click();
     // The list reload lands first: the row offers Unpin while the slow re-read is on its way.
     await expect(rowPin).toHaveClass(/pinned/);
+    await row(subjects.a).hover();
     await rowPin.click();
     await expect.poll(async () => count(await calls(), 'read_mail') - readsBefore).toBe(2);
     await page.waitForTimeout(Math.max(0, 1800 - (Date.now() - started)));
@@ -311,7 +314,7 @@ try {
   );
   const tReader = tp.getByRole('region', { name: 'Reading pane' });
   const tReaderPin = tReader.getByRole('button', { name: /^(Pin|Unpin) message$/ });
-  // A pinned conversation moves to the Pinned group: the row it leaves is an inert copy while it goes.
+  // Ignore inert copies during list transitions.
   const tRows = tp.locator('.mail-row:not([inert] *)');
   // The conversation row says how many messages it holds on its arrow (ADR-0010).
   const tThread = tRows.filter({ has: tp.locator('.thread-toggle', { hasText: '2' }) });
@@ -329,6 +332,7 @@ try {
     await tThread.locator('[data-mail-open]').click();
     await expect(tThread).toHaveClass(/(^|\s)selected(\s|$)/);
     await expect(tReaderPin).toBeEnabled();
+    await tThread.locator('[data-mail-open]').hover();
   };
   await step('A conversation is locked as a whole until all its messages are accepted', async () => {
     await threadReady();

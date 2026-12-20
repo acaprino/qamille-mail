@@ -1,5 +1,7 @@
 # Posta, composizione e allegati
 
+Per la resa di ogni messaggio esegui anche [elenco, testo e lettore HTML V01–V12](visualizzazione-posta.md).
+
 Usa il [profilo di collaudo](README.md) con Work e Personal, una conversazione con due risposte, una risposta in Inviati, una mail HTML, un messaggio senza oggetto e almeno 61 righe. Prepara un TXT con «48,000 EUR», un PDF di tre pagine numerate, un’immagine, un documento con accenti, un EML con un allegato e una copia corrotta del PDF. Registra dimensioni e impronte degli originali. Per ogni elenco di opzioni esegui una prova per voce. Verifica le modifiche anche riaprendo la cartella.
 
 ## P-E1 · Dalla ricezione alla risposta letta dal destinatario

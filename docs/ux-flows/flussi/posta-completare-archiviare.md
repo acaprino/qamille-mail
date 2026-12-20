@@ -159,7 +159,7 @@ Alla fine del flusso chiudi il contesto con `await context.close()`.
 ## Varianti e casi limite
 
 - Tastiera, con «Scorciatoie a un tasto» attive: `E` archivia il messaggio aperto.
-- Sulla riga, senza aprirla: il pulsante «Completa messaggio» compare su ogni riga di Posta in arrivo quando ci passa il puntatore, quando ha il fuoco o quando è la riga selezionata (non durante una ricerca o la selezione multipla).
+- In Posta in arrivo «Completa messaggio» e «Fissa messaggio» compaiono al passaggio del puntatore o con il focus da tastiera. La sola selezione lascia libero lo spazio. Su touch restano visibili. Durante la ricerca o la selezione multipla manca «Completa messaggio».
 - Il tempo per annullare si sceglie in Impostazioni → Generali → «Tempo per annullare».
 - Più azioni vicine si impilano, un avviso ciascuna; due o più conferme non riuscite diventano un solo avviso «n azioni non confermate», e «Ignora tutte» le toglie tutte.
 - Durante un nuovo tentativo l’avviso indica l’attesa e offre «Rinuncia». Un errore definitivo offre «Ignora l’azione non riuscita». Ignorare l’avviso non ripete l’azione.

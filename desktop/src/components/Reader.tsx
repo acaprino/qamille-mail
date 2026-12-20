@@ -4,7 +4,7 @@ import { WAITING_DAYS, offered, presetName, presetWhen, waitingName, waitingValu
 import { useMedia } from '../ui/AppShell';
 import { messageDate } from '../lib/regional';
 import Kbd from '../ui/Kbd';
-import ConnectMailbox from './ConnectMailbox';
+import ConnectMailbox, { type ConnectMailboxProps } from './ConnectMailbox';
 import Badge from '../ui/Badge';
 import Button from '../ui/Button';
 import CopyButton from '../ui/CopyButton';
@@ -39,7 +39,7 @@ export type ReaderProps = {
   step?: (delta: number) => void;
   notify: (message: string, error?: boolean) => void;
   /** No mailbox at all: the empty pane offers to connect one (see ConnectMailbox). */
-  connectMailbox?: { connected: () => void; otherWays: () => void };
+  connectMailbox?: ConnectMailboxProps;
   outputBusy: boolean;
   printEmail: (id: number, thread: boolean) => void;
   exportEmail: (id: number) => void;

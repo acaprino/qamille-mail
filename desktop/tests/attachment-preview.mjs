@@ -128,13 +128,23 @@ try {
   const commands = (page) => page.evaluate(() => window.previewCalls.map((call) => call.command));
 
   const visual = await openFixture('visual', pdf);
-  const image = visual.locator('.preview-canvas img');
+  const image = visual.locator('[data-slot="attachment-viewer"] [data-page] img');
   await expect(image).toBeVisible();
-  await expect(visual.getByText('1 of 1', { exact: true })).toBeVisible();
-  const width96 = await image.evaluate((img) => img.naturalWidth);
-  await visual.getByRole('combobox', { name: 'Zoom' }).click();
-  await visual.getByRole('option', { name: '150%' }).click();
-  await expect.poll(() => image.evaluate((img) => img.naturalWidth)).toBeGreaterThan(width96);
+  await expect(visual.getByText('Page 1 of 1', { exact: true })).toBeVisible();
+  // The viewer's zoom widens the column: the page is drawn again, sharper.
+  const widthAtColumn = await image.evaluate((img) => img.naturalWidth);
+  await visual.getByRole('button', { name: 'Zoom in' }).click();
+  await expect.poll(() => image.evaluate((img) => img.naturalWidth)).toBeGreaterThan(widthAtColumn);
+  // A scan that came in sideways: the page takes the place of its turned measures.
+  const upright = await visual.locator('[data-page="0"]').boundingBox();
+  await visual.getByRole('button', { name: 'Rotate right' }).click();
+  await expect
+    .poll(async () => {
+      const turned = await visual.locator('[data-page="0"]').boundingBox();
+      return turned.height < upright.height;
+    })
+    .toBe(true);
+  await visual.getByRole('button', { name: 'Rotate left' }).click();
   await visual.getByRole('button', { name: 'Text' }).click();
   await expect(visual.getByText('Extracted text fallback')).toBeVisible();
   await visual.getByRole('button', { name: 'Pages' }).click();
@@ -147,10 +157,10 @@ try {
   console.log('PASS page rendering, zoom and text switch; taking the preview away releases the worker');
 
   const switched = await openFixture('visual', pdf);
-  await expect(switched.locator('.preview-canvas img')).toBeVisible();
+  await expect(switched.locator('[data-slot="attachment-viewer"] [data-page] img')).toBeVisible();
   await switched.evaluate((next) => window.setAttachment(next), secondPdf);
   await expect(switched.getByText('second.pdf')).toBeVisible();
-  await expect(switched.locator('.preview-canvas img')).toBeVisible();
+  await expect(switched.locator('[data-slot="attachment-viewer"] [data-page] img')).toBeVisible();
   await expect.poll(() => switched.evaluate(() => window.workers)).toEqual({ created: 2, terminated: 1 });
   assert.deepEqual(
     (await switched.evaluate(() => window.previewCalls)).map((call) => [call.command, call.args.attachmentId]),
@@ -163,17 +173,18 @@ try {
   console.log('PASS switching attachments terminates the previous worker');
 
   const failedPage = await openFixture('visual', pdf);
-  await expect(failedPage.locator('.preview-canvas img')).toBeVisible();
+  await expect(failedPage.locator('[data-slot="attachment-viewer"] [data-page] img')).toBeVisible();
   await failedPage.evaluate(() => (window.failPreviewPage = true));
-  await failedPage.getByRole('combobox', { name: 'Zoom' }).click();
-  await failedPage.getByRole('option', { name: '150%' }).click();
+  await failedPage.getByRole('button', { name: 'Zoom in' }).click();
   await expect(failedPage.getByRole('alert')).toContainText('Fixture preview worker stopped');
-  await expect(failedPage.locator('.preview-canvas img')).toHaveCount(0);
-  await failedPage.getByRole('button', { name: 'Reload page' }).click();
-  await expect(failedPage.locator('.preview-canvas img')).toBeVisible();
+  // The page already drawn stays to be read; the retry opens the document again in a new worker.
+  await expect(failedPage.locator('[data-slot="attachment-viewer"] [data-page] img')).toBeVisible();
+  await failedPage.getByRole('button', { name: 'Retry preview' }).click();
+  await expect(failedPage.getByRole('alert')).toHaveCount(0);
+  await expect(failedPage.locator('[data-slot="attachment-viewer"] [data-page] img')).toBeVisible();
   await expect.poll(() => failedPage.evaluate(() => window.workers)).toEqual({ created: 2, terminated: 1 });
   await failedPage.close();
-  console.log('PASS a worker failure hides the obsolete image and reload opens the document again');
+  console.log('PASS a worker failure keeps the drawn page and says so, and the retry opens the document again');
 
   const late = await openFixture('slow', file(11, 'slow.pdf'));
   await expect.poll(() => commands(late)).toEqual(['attachment_preview_source']);
@@ -209,7 +220,7 @@ try {
   // After a save the notice offers Open and Show in folder; they name the file by the token the save
   // returned, never by a path.
   const saved = await openFixture('visual', pdf);
-  await expect(saved.locator('.preview-canvas img')).toBeVisible();
+  await expect(saved.locator('[data-slot="attachment-viewer"] [data-page] img')).toBeVisible();
   await saved.getByRole('button', { name: 'Download attachment' }).click();
   await expect.poll(() => saved.evaluate(() => window.previewNotices.length)).toBe(1);
   const [notice] = await saved.evaluate(() => window.previewNotices);
@@ -238,7 +249,7 @@ try {
   console.log('PASS Windows save without an Internet zone offers Reveal only');
 
   const cancelled = await openFixture('visual', pdf, { save: 'cancel' });
-  await expect(cancelled.locator('.preview-canvas img')).toBeVisible();
+  await expect(cancelled.locator('[data-slot="attachment-viewer"] [data-page] img')).toBeVisible();
   await cancelled.getByRole('button', { name: 'Download attachment' }).click();
   await expect.poll(() => commands(cancelled)).toContain('attachment_save');
   await cancelled.waitForTimeout(300);
@@ -247,7 +258,7 @@ try {
   console.log('PASS a cancelled save offers nothing');
 
   const gone = await openFixture('visual', pdf, { launch: 'fail' });
-  await expect(gone.locator('.preview-canvas img')).toBeVisible();
+  await expect(gone.locator('[data-slot="attachment-viewer"] [data-page] img')).toBeVisible();
   await gone.getByRole('button', { name: 'Download attachment' }).click();
   await expect.poll(() => gone.evaluate(() => window.previewNotices.length)).toBe(1);
   await gone.evaluate(() => window.runNoticeAction('Open'));

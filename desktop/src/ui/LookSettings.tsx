@@ -1,14 +1,15 @@
 // The look of Qamille as the person chooses it, drawn only with Sigrid's own look settings (`/assemblies`,
 // LookSettings.tsx: a choice is a group of cards with a preview of what it does) and its swatches: the accent, the
-// tone and the density. Every choice takes effect at once: `onChange` gets the whole new look, and the app
+// tone, the density and how the interface moves (Sigrid's MotionChoice, kept by Sigrid itself). Every choice takes effect at once: `onChange` gets the whole new look, and the app
 // applies and keeps it (theme/apply-look.ts). Light, dark or the system's is the app's own setting, next to this.
 import { COLORS, DENSITIES, tonePresetOf } from '@acaprino/sigrid';
 import { Button } from '@acaprino/sigrid/primitives';
 import { Swatches } from '@acaprino/sigrid/components';
-import { ChoiceGroup, DensityChoice, TonePresetChoice } from '@acaprino/sigrid/assemblies';
+import { ChoiceGroup, DensityChoice, MotionChoice, TonePresetChoice, useKeptMotion } from '@acaprino/sigrid/assemblies';
 import { tr } from '../lib/i18n';
 import { pickOf } from '../theme/apply-look';
 import { type Look, type LookTone } from '../theme/look';
+import { MOTION } from './SigridRoot';
 
 export type LookSettingsProps = {
   look: Look;
@@ -19,6 +20,7 @@ export type LookSettingsProps = {
 
 export default function LookSettings({ look, scheme, onChange }: LookSettingsProps) {
   const pick = pickOf(look, scheme);
+  const [motion, changeMotion] = useKeptMotion(MOTION);
   const tones: Record<LookTone, { name: string; note: string }> = {
     calm: { name: tr('Tenue', 'Calm'), note: tr('Colori più spenti.', 'Quieter colours.') },
     balanced: { name: tr('Equilibrato', 'Balanced'), note: tr('Il predefinito.', 'The default.') },
@@ -55,6 +57,8 @@ export default function LookSettings({ look, scheme, onChange }: LookSettingsPro
           },
         }}
       />
+      {/* The words are Sigrid's, in the interface language: off, a preset, and each movement under «Advanced». */}
+      <MotionChoice value={motion} onChange={changeMotion} />
     </div>
   );
 }

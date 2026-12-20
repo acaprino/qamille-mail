@@ -22,6 +22,15 @@ dirette su nessuna libreria che Sigrid porta (`desktop/tests/only-sigrid.mjs`, A
   da «Nuovo messaggio» nella barra del titolo).
 - La finestra non ha una riga di stato in fondo: i tasti stanno sui controlli e nei loro suggerimenti, e una
   sincronizzazione non riuscita compare nella fascia di stato di `AppShell` (`status`) con «Riprova».
+- `src/ui/SigridRoot.tsx` — la radice di ogni finestra: le parole, le icone e il movimento. Il movimento è la scelta
+  della persona, tenuta da Sigrid (`useKeptMotion`, chiave `qamille:motion`, acceso finché non lo si spegne): si sceglie
+  in Impostazioni → Aspetto con `MotionChoice` (spento, un preset, i singoli movimenti sotto «Avanzate») e dalla
+  palette dei comandi (`useMotionChoiceCommands` in `Commands.tsx`). Il movimento ridotto del sistema vince sempre.
+- `src/ui/AttachmentViewer.tsx` — le pagine di un documento allegato: l'`AttachmentViewer` di Sigrid dentro il pannello
+  (`presentation="inline"`), con zoom e rotazione suoi. `AttachmentPreview` gli dà le pagine: le chiede al motore una
+  alla volta quando entrano in vista, più nitide quando lo zoom allarga la colonna.
+- `src/ui/Count.tsx` — il `Count` di Sigrid riesportato senza involucro: così una riga della barra laterale lo
+  riconosce (`railIndicator`: il punto sul binario e il numero nel suggerimento della riga).
 - `src/ui/motion.tsx` — **provvisorio**: finché ogni posto non usa `ListItem`, `Presence` e `Leaving` di Sigrid, le
   animazioni di Qamille sono disegnate ferme.
 - `src/theme/compatto.ts` estende il preset Ashfall di Sigrid con il blu oceano, densità compatta e bordi dei campi strong.

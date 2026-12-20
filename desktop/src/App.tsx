@@ -1,5 +1,5 @@
 import { Activity as KeepMounted, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
-import { CommandPalette, CommandsProvider, useCommand, useCommandPalette } from './ui/Commands';
+import { CommandPalette, CommandsProvider, useCommand, useCommandPalette, useMotionChoiceCommands } from './ui/Commands';
 import Empty from './ui/Empty';
 import { mailSearchQuery, mailSearchSort, rememberSearch } from './lib/search';
 import { useLand } from './ui/motion';
@@ -1968,6 +1968,7 @@ function MainWindow() {
   useCommand({ id: 'mail.search', label: tr('Cerca nella posta', 'Search mail'), run: () => leavePalette(searchMail) });
   useCommand({ id: 'mail.compose', label: tr('Nuovo messaggio', 'New message'), run: () => compose() });
   useCommand({ id: 'mail.sync', label: tr('Sincronizza posta', 'Sync mail'), when: !syncingNow, run: sync });
+  useMotionChoiceCommands();
   const viewsInTitleBar = useMedia('(width >= 860px)');
   const stackedViews = useMedia('(width < 620px)');
   const viewsAtFoot = stackedViews && !desktop;

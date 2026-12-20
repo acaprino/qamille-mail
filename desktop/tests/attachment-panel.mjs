@@ -96,7 +96,7 @@ try {
 
   await panel.getByRole('button', { name: /Avviso\.pdf.*Preview/ }).click();
   const pdf = page.getByRole('dialog', { name: 'Avviso.pdf' });
-  await expect(pdf.locator('.preview-canvas img')).toBeVisible();
+  await expect(pdf.locator('[data-slot="attachment-viewer"] [data-page] img')).toBeVisible();
   await expect(pdf.getByRole('button', { name: 'Close attachment preview' })).toHaveCount(0);
   const open = (await page.evaluate(() => window.panelCalls)).find((call) => call.command === 'attachment_preview_source');
   assert.deepEqual(open.args, { emailId: 42, attachmentId: 5, path: [0] });

@@ -13,7 +13,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { PREVIEW_URL, calls, launch, open, root } from './harness.mjs';
 import { flowPage, indexPage } from './pagine.mjs';
-import { controlChecklist } from './controlli.mjs';
+import { buttonsUnderNotices, controlChecklist } from './controlli.mjs';
 
 const withControls = process.argv.includes('--controls');
 const args = process.argv.slice(2).filter((arg) => arg !== '--controls');
@@ -60,15 +60,20 @@ if (!publish) {
 async function capture(browser, flow, write) {
   const errors = [];
   const asked = [];
+  const controls = [];
   const names = new Set();
   let session;
   let phase = 'startup';
   try {
     session = await open(browser, flow, errors);
     const { page } = session;
-    const controls = [];
     const collect = async (label) => {
-      if (withControls) controls.push(controlChecklist(label, await page.locator('body').ariaSnapshot()));
+      if (!withControls) return;
+      const [tree, covered] = await Promise.all([
+        page.locator('body').ariaSnapshot(),
+        page.evaluate(buttonsUnderNotices),
+      ]);
+      controls.push(controlChecklist(label, tree, covered));
     };
     await collect('0. Apertura');
     for (const [index, step] of flow.steps.entries()) {
@@ -86,7 +91,6 @@ async function capture(browser, flow, write) {
       if (errors.length) throw new Error(errors.join('\n'));
     }
     phase = 'render';
-    if (withControls) fs.writeFileSync(write(`controlli/${flow.id}.md`), controls.join('\n'));
     if (writeDocs) fs.writeFileSync(write(`flussi/${flow.id}.md`), flowPage(flow, asked));
     const dir = path.join(destination, 'screenshot', flow.id);
     if (fs.existsSync(dir)) {
@@ -95,6 +99,7 @@ async function capture(browser, flow, write) {
       }
     }
   } catch (cause) {
+    if (withControls) controls.push('**Prova interrotta** · ' + phase);
     if (session && process.env.QAMILLE_FLOW_DEBUG) {
       const { page } = session;
       try {
@@ -108,6 +113,7 @@ async function capture(browser, flow, write) {
     throw new Error(`${flow.id}, ${phase}: ${cause.message}`, { cause });
   } finally {
     await session?.context.close();
+    if (withControls) fs.writeFileSync(write(`controlli/${flow.id}.md`), controls.join('\n'));
   }
   if (errors.length) throw new Error(flow.id + ': ' + errors.join('\n'));
 }
@@ -116,8 +122,15 @@ await transaction(destination, async (write) => {
   const browser = await launch();
   try {
     for (const flow of chosen) {
-      await capture(browser, flow, write);
-      console.log('captured', flow.id);
+      try {
+        await capture(browser, flow, write);
+        console.log('captured', flow.id);
+      } catch (error) {
+        if (!withControls) throw error;
+        // Keep the partial checklist and cover the other independent flows, but fail the run.
+        console.error(error);
+        process.exitCode = 1;
+      }
     }
   } finally {
     await browser.close();

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { controlChecklist } from '../../docs/ux-flows/agente/controlli.mjs';
+import { buttonsUnderNotices, controlChecklist } from '../../docs/ux-flows/agente/controlli.mjs';
 
 const docs = path.resolve(import.meta.dirname, '../../docs');
 const read = (file) => fs.readFileSync(path.join(docs, file), 'utf8');
@@ -45,6 +45,22 @@ const controls = controlChecklist('Test', [
 assert.equal(controls.match(/^- \[ \]/gm)?.length, 6);
 assert.match(controls, /2\. .*Undo.*disabled/);
 assert.match(controls, /menuitemcheckbox .*checked/);
+const button = (x, disabled = false) => ({
+  closest: () => disabled,
+  checkVisibility: () => true,
+  getBoundingClientRect: () => ({ x, y: 10, width: 20, height: 20 }),
+  getAttribute: () => 'Undo',
+});
+const covered = buttonsUnderNotices({
+  innerWidth: 100,
+  innerHeight: 100,
+  document: {
+    querySelectorAll: () => [button(24), button(24, true), button(50), button(110)],
+    elementFromPoint: (x, y) => ({ closest: (selector) => selector.includes('toast') && x === 34 && y === 20 }),
+  },
+});
+assert.deepEqual(covered, ['Undo (34, 20)']);
+assert.match(controlChecklist('Undo', '- button "Undo"', covered), /avviso copre il centro di Undo \(34, 20\)/);
 
 for (const file of fs.readdirSync(path.join(docs, 'playbook')).filter((name) => name.endsWith('.md'))) {
   for (const [, target] of read('playbook/' + file).matchAll(/\]\(([^)#\s]+)(?:#[^)]*)?\)/g)) {

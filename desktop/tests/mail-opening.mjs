@@ -204,6 +204,43 @@ try {
   console.log('PASS a late reader cannot overwrite a new search');
 
   await ready();
+  await place('Contacts');
+  await page.evaluate(() => {
+    window.__previewCommandBarrier = { read_mail: new Promise(resolve => { window.resumeBody = resolve; }) };
+  });
+  await place('Mail');
+  await expect(reader).toHaveAttribute('aria-busy', 'true');
+  await page.getByRole('combobox', { name: 'Account', exact: true }).click();
+  await page.getByRole('option', { name: /Personal/ }).click();
+  await expect(row(subjects.c)).toBeVisible();
+  await page.evaluate(() => window.resumeBody());
+  await settle();
+  await expect(reader).toHaveAttribute('aria-busy', 'false');
+  await expect(heading(subjects.a)).toHaveCount(0);
+  await expect(row(subjects.a)).toHaveCount(0);
+  console.log('PASS a delayed Work message cannot reappear in Personal');
+
+  // Repeat the measured route with a consistent selection. Report wall time through
+  // usable content, without treating machine-dependent timings as a universal threshold.
+  await ready();
+  const laps = [];
+  const initialUnread = await inboxCount();
+  const initialMarks = await calls('mail_action');
+  for (let i = 0; i < 5; i++) {
+    for (const name of ['Calendar', 'Contacts', 'Meetings', 'Assistant']) await place(name);
+    const start = performance.now();
+    await place('Mail');
+    await expect(heading(subjects.a)).toBeVisible();
+    await expect(reader).toHaveAttribute('aria-busy', 'false');
+    await expect(list).toHaveAttribute('aria-busy', 'false');
+    laps.push(Math.round(performance.now() - start));
+    await expect(row(subjects.a)).toHaveCount(1);
+    assert.equal(await inboxCount(), initialUnread);
+    assert.equal(await calls('mail_action'), initialMarks);
+  }
+  console.log('PASS 25 view changes without duplicate mail or unintended read marks. Return times (ms):', laps);
+
+  await ready();
   const before = await inboxCount();
   assert.ok(before >= 3, 'The fixture has several unread messages');
   const marks = await calls('mail_action');

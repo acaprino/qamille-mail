@@ -14,6 +14,8 @@ await page.addInitScript(() => {
   window.isTauri = true;
   window.calendarCalls = [];
   window.notices = [];
+  const invitations = new Map();
+  window.invitationRecipients = [];
   let consented = false;
   const today = new Date();
   const day = (offset) => {
@@ -79,15 +81,32 @@ await page.addInitScript(() => {
       if (request.title === 'Invitation QA' || request.id === 'invitation') {
         if (request.calendar_id !== 'ada@example.com' || request.account_id !== '1') throw new Error('Wrong invitation calendar');
         if (action === 'create_event') {
+          // The provider committed the first write but the reply was lost. Only an identical retry is safe.
+          const previous = invitations.get(request.idempotency_key);
+          if (previous) {
+            if (JSON.stringify(previous) !== JSON.stringify(request))
+              throw { code: 'idempotency_conflict', message: 'Different invitation content' };
+            return structuredClone(window.invitation);
+          }
+          invitations.set(request.idempotency_key, structuredClone(request));
+          if (request.send_updates === 'all') window.invitationRecipients.push(...request.attendees);
           window.invitation = {
             id: 'invitation', revision: 'v1', summary: request.title,
             start: { dateTime: request.start }, end: { dateTime: request.end },
             attendees: request.attendees.map(email => ({ email })),
             hangoutLink: request.online ? 'https://meet.example.test/qa' : null,
           };
+          if (invitations.size === 1) {
+            await new Promise(resolve => { window.dropInvitationReply = resolve; });
+            throw { code: 'external', message: 'Invitation reply lost' };
+          }
         } else if (request.expected_revision !== window.invitation.revision) {
           throw new Error('Stale invitation');
         } else if (action === 'update_event') {
+          if (!window.updateRetried) {
+            window.updateRetried = true;
+            throw { code: 'external', message: 'Update temporarily unavailable' };
+          }
           window.invitation.summary = request.title;
           window.invitation.revision = 'v2';
         } else if (action === 'delete_event') {
@@ -248,8 +267,37 @@ try {
   await page.getByRole('option', { name: /ada@example.com/ }).click();
   await sheet.getByLabel('Guests').fill('li@example.test, bob@external.test');
   await sheet.getByText('Add Google Meet video call', { exact: true }).click();
-  await sheet.getByRole('button', { name: 'Save', exact: true }).click();
+  const saveInvitation = sheet.getByRole('button', { name: 'Save', exact: true });
+  const savedNotices = () => page.evaluate(() => window.notices.filter(n => n.message === 'Event saved').length);
+  const beforeInvitation = await savedNotices();
+  await saveInvitation.dblclick();
+  await expect(sheet.getByRole('button', { name: 'Saving…', exact: true })).toBeDisabled();
+  await expect(sheet.getByLabel('Guests')).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(sheet).toBeVisible();
+  assert.equal(await page.evaluate(() => window.calendarCalls.filter(c => c.args.title === 'Invitation QA').length), 1);
+  await page.evaluate(() => window.dropInvitationReply());
+  await expect(sheet.getByRole('alert')).toContainText('Invitation reply lost');
+  assert.equal(await savedNotices(), beforeInvitation);
+  await expect(saveInvitation).toBeEnabled();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Resume event draft', exact: true }).click();
+  await expect(sheet.getByLabel('Title')).toHaveValue('Invitation QA');
+  await expect(sheet.getByLabel('Guests')).toHaveValue('li@example.test, bob@external.test');
+  await expect(sheet.getByRole('checkbox', { name: 'Add Google Meet video call' })).toBeChecked();
+  await expect(calendarSelect).toContainText('ada@example.com');
+  await sheet.getByLabel('Guests').fill('new@example.test');
+  await saveInvitation.click();
+  await expect(sheet.getByRole('alert')).toContainText('Different invitation content');
+  await expect(sheet.getByLabel('Guests')).toHaveValue('new@example.test');
+  assert.equal(await savedNotices(), beforeInvitation);
+  await sheet.getByLabel('Guests').fill('li@example.test, bob@external.test');
+  await saveInvitation.click();
   await expect(sheet).toBeHidden();
+  await expect(block('Invitation QA')).toHaveCount(1);
+  await expect.poll(savedNotices).toBe(beforeInvitation + 1);
+  assert.deepEqual(await page.evaluate(() => window.invitationRecipients), ['li@example.test', 'bob@external.test']);
+  console.log('PASS double click, lost reply and conflicting retry preserve the invitation with one simulated delivery per guest');
   const invitation = page.getByRole('dialog', { name: 'Edit event' });
   await block('Invitation QA').getByRole('button').click();
   await expect(invitation.getByLabel('Guests')).toHaveValue('li@example.test, bob@external.test');
@@ -262,21 +310,35 @@ try {
   await updates.click();
   await page.getByRole('option', { name: 'External guests only' }).click();
   await invitation.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(invitation.getByRole('alert')).toContainText('Update temporarily unavailable');
+  await expect(invitation.getByLabel('Title')).toHaveValue('Updated invitation');
+  await expect(updates).toContainText('External guests only');
+  assert.equal(await page.evaluate(() => window.invitation.summary), 'Invitation QA');
+  await invitation.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(invitation).toBeHidden();
   await block('Updated invitation').getByRole('button').click();
   await expect(invitation.getByLabel('Guests')).toHaveValue('li@example.test, bob@external.test');
   await updates.click();
   await page.getByRole('option', { name: 'Nobody' }).click();
   await invitation.getByRole('button', { name: 'Delete', exact: true }).click();
+  await page.getByRole('dialog', { name: /^Delete “Updated invitation”/ }).getByRole('button', { name: 'Cancel' }).click();
+  assert.equal(await page.evaluate(() => window.calendarCalls.some(c => c.action === 'delete_event' && c.args.id === 'invitation')), false);
+  await expect(updates).toContainText('Nobody');
+  await invitation.getByRole('button', { name: 'Delete', exact: true }).click();
   await page.getByRole('dialog', { name: /^Delete “Updated invitation”/ }).getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(invitation).toBeHidden();
   await expect(block('Updated invitation')).toHaveCount(0);
   const writes = await page.evaluate(() => window.calendarCalls.filter(c => c.args.title === 'Invitation QA' || c.args.id === 'invitation'));
   assert.deepEqual(writes.map(c => [c.action, c.args.send_updates, c.args.expected_revision ?? null]), [
-    ['create_event', 'all', null], ['update_event', 'externalOnly', 'v1'], ['delete_event', 'none', 'v2'],
+    ['create_event', 'all', null], ['create_event', 'all', null], ['create_event', 'all', null],
+    ['update_event', 'externalOnly', 'v1'], ['update_event', 'externalOnly', 'v1'], ['delete_event', 'none', 'v2'],
   ]);
   assert.ok(writes[0].args.idempotency_key);
-  assert.equal(writes[1].args.attendees, undefined, 'a title edit must not reset guest responses');
+  assert.notEqual(writes[0].args.idempotency_key, created.idempotency_key, 'new draft gets a new key');
+  assert.equal(writes[1].args.idempotency_key, writes[0].args.idempotency_key);
+  assert.deepEqual(writes[2].args, writes[0].args);
+  assert.deepEqual(writes[4].args, writes[3].args);
+  assert.equal(writes[4].args.attendees, undefined, 'a title edit must not reset guest responses');
   console.log('PASS simulated invitation, join and record, edit, notification choices and cancellation by revision');
 
   // A failed save keeps the editor open and names the problem next to it.

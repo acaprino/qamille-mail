@@ -121,9 +121,12 @@ const step = async (name, body) => {
           .then(() => null, (failure) => failure.code));
         assert.equal(code, 'storage');
         assert.equal(await invoke(session, 'close_to_tray_get'), false);
-        await toggle.press('Space');
+        await toggle.focus();
+        await expect(toggle).toBeFocused();
+        await page.keyboard.press('Space');
         await expect(error).toBeVisible();
         await expect(toggle).not.toBeChecked();
+        await expect(toggle).toBeEnabled();
         assert.equal(await invoke(session, 'close_to_tray_get'), false);
         assert.equal(await fs.readFile(file, 'utf8'), original);
       } finally {

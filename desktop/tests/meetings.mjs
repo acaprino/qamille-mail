@@ -850,6 +850,41 @@ try {
     await expect(group('live')).toHaveCount(0);
   });
 
+  await step('pause_survives_navigation_and_does_not_count_time_away', async () => {
+    await fresh();
+    const { meeting } = await startRecording('Pausa durante la chiamata');
+    const banner = page.locator('[data-meeting="recording"]');
+    const open = banner.getByRole('button', { name: 'Apri registrazione', exact: true });
+    await open.click();
+    const pane = detailPane();
+    const mark = await callMark();
+    await page.clock.setFixedTime(at(20));
+    await pane.getByRole('button', { name: 'Pausa', exact: true }).click();
+    await expect(banner).toContainText('In pausa');
+    await expect(banner).toContainText('Su disco: 00:20');
+
+    await leaveMeetings();
+    await page.clock.setFixedTime(at(320));
+    await workspaceNav().getByRole('button', { name: 'Calendario', exact: true }).click();
+    await expect(banner).toContainText('In pausa');
+    await open.press('Enter');
+    await expect(pane).toHaveAttribute('data-key', 'm:' + meeting.id);
+    await expect(recordNow()).toBeDisabled();
+    await expect(pane.getByRole('region', { name: 'Tempo trascorso' })).toContainText('00:20');
+    await pane.getByRole('button', { name: 'Riprendi', exact: true }).press('Enter');
+    await expect(banner).toContainText('Registrazione in corso');
+    await page.clock.setFixedTime(at(330));
+    await pane.getByRole('button', { name: 'Termina', exact: true }).click();
+    await expect(banner).toHaveCount(0);
+    const saved = await readMeeting(meeting.id);
+    assert.equal(saved.capture.saved_ms, 30_000);
+    assert.equal(saved.meeting.duration_secs, 30);
+    const calls = await pageCalls(mark);
+    assert.equal(countOf(calls, 'meeting_start'), 0);
+    for (const command of ['meeting_pause', 'meeting_resume', 'meeting_stop'])
+      assert.equal(countOf(calls, command), 1, command);
+  });
+
   await step('processing_shows_only_progress_and_cancel', async () => {
     await fresh();
     const { id, stopAt } = await recordFor('Revisione budget Q4', 120);
@@ -893,6 +928,46 @@ try {
     await expect(pane.getByRole('heading', { name: 'Sto trascrivendo la riunione' })).toBeVisible();
     assert.equal((await readMeeting(id)).capture.state, 'saved');
     assert.deepEqual(await titlesIn('processing'), ['Chiamata fornitore imballaggi']);
+  });
+
+  await step('recovery_from_mail_keeps_the_audio_and_starts_one_job_chain', async () => {
+    await fresh();
+    await previewApi('meeting_preview_readiness', { transcription_blocker: NO_ENGINE });
+    const title = 'Recupero da Posta';
+    const { id } = await recordFor(title, 60);
+    await previewApi('meeting_preview_interrupt', { id });
+    await previewApi('meeting_preview_restart'); // idle recorder, interrupted session on disk
+    await previewApi('meeting_preview_readiness', { transcription_blocker: null });
+    await page.clock.setFixedTime(at(70));
+    const recover = page.getByRole('button', { name: 'Apri recupero registrazione', exact: true });
+    await expect(recover).toBeVisible();
+    await expect(page.locator('[data-meeting="recording"]')).toContainText('Su disco: 00:50');
+    await recover.click();
+    const pane = detailPane();
+    await expect(pane).toHaveAttribute('data-key', 'm:' + id);
+    await page.evaluate(() => { window.__meetingDelay = { meeting_recover: 600 }; });
+    const mark = await callMark();
+    await pane.getByRole('button', { name: 'Recupera audio', exact: true }).evaluate(button => {
+      button.click();
+      button.click();
+    });
+    await expect(pane).toContainText('Sto trascrivendo la riunione');
+    assert.equal(countOf(await pageCalls(mark), 'meeting_recover'), 1);
+    await leaveMeetings();
+    await page.clock.setFixedTime(at(80));
+    await expect(recover).toHaveCount(0);
+    await openMeetings();
+    await expect(rowOf(title)).toHaveCount(1);
+    await openRow(title);
+    await expect(pane.getByRole('tabpanel')).toContainText(SUMMARY);
+    await expect(pane).toContainText("Registrazione con interruzioni: l'audio è conservato.");
+    await expect(pane.getByRole('button', { name: 'Ascolta la registrazione' })).toBeVisible();
+    const saved = await readMeeting(id);
+    assert.equal(saved.has_audio, true);
+    assert.equal(saved.capture.incomplete, true);
+    assert.deepEqual(saved.jobs.map(job => [job.kind, job.state]), [
+      ['transcribe', 'completed'], ['summarize', 'completed'],
+    ]);
   });
 
   await step('blocked_engine_shows_the_reason_and_a_transcribe_button', async () => {

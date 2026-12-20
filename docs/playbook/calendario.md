@@ -22,7 +22,7 @@ Per ogni riga registra build, ambiente, esito ed evidenza. Ripeti i comandi da t
 4. Riapri, aggiungi un invitato e rimuovine un altro. Con «Nessuno» salva e verifica `send_updates=none`, elenco aggiornato, zero nuovi recapiti. Rimuovi l’ultimo ospite e verifica che «Avvisa» resti disponibile quando l’evento di partenza aveva invitati.
 5. In una copia con ospiti scegli «Tutti gli invitati», premi «Elimina», annulla la conferma e verifica zero richieste. Ripeti confermando. Verifica `delete_event` una sola volta con revisione corrente e scelta di avviso, cancellazioni intercettate e assenza dell’evento alla sincronizzazione seguente. Ripeti «Solo invitati esterni» e «Nessuno».
 
-La [prova browser](../../desktop/tests/calendar-flow.mjs) controlla i parametri fino al servizio simulato, la rilettura, la richiesta di registrazione e le revisioni. La prova dei recapiti richiede anche il simulatore di consegna sopra descritto. Se manca, segna quel passaggio come non eseguito.
+La [prova browser](../../desktop/tests/calendar-flow.mjs) controlla le richieste al servizio simulato, i destinatari registrati alla creazione, la rilettura, la richiesta di registrazione e le revisioni. Verifica separatamente le caselle di destinazione nel simulatore di consegna per inviti, variazioni e annullamenti. Se manca, segna il recapito come non eseguito.
 
 ### CAL-E3 · Entrare in Meet e ritrovare la registrazione
 
@@ -37,6 +37,15 @@ La [prova browser](../../desktop/tests/calendar-flow.mjs) controlla i parametri 
 3. Prova a uscire con modifiche pendenti. Torna all’editor e scegli «Scarta modifiche». Nessuna creazione né invito, originali invariati. Ripeti con «Salva» mentre il servizio risponde lentamente. Esc, doppio clic e cambio sezione non causano duplicati.
 4. Simula quota esaurita e poi risposta persa dopo la creazione. Verifica errore nel pannello e dati intatti. Riprova la stessa creazione con la medesima chiave e verifica un solo evento. Un nuovo evento distinto usa un’altra chiave.
 5. Da un secondo client simulato cambia la revisione prima di una modifica o eliminazione. Controlla il conflitto, la bozza preservata e l’assenza di sovrascritture. Ricarica la revisione corrente, riconferma e verifica il risultato.
+
+#### CAL-E4 · Varianti automatiche con risposta persa
+
+| ID | Interruzione e interazione | Controllo nel pannello e nel servizio simulato |
+|---|---|---|
+| CAL-R1 | Crea «Invitation QA» con Meet e due ospiti. Trattieni la risposta dopo la creazione, fai doppio clic su «Salva» e premi Esc. | Una sola richiesta, «Salvataggio…» e campi disabilitati. Il pannello resta aperto. Nessuna conferma prematura. |
+| CAL-R2 | Interrompi la risposta. Premi Esc e «Riprendi la bozza». Modifica gli ospiti e riprova. | Il pannello riapre titolo, calendario, ospiti e opzione Meet. La stessa chiave con dati diversi genera conflitto. I nuovi valori restano correggibili, senza altri inviti. |
+| CAL-R3 | Ripristina gli ospiti originali e riprova. Confronta la richiesta con quella iniziale e con una creazione distinta. | Stessi dati e chiave per il tentativo originale, chiavi diverse fra bozze. Un solo evento in griglia, una sola conferma e una sola consegna simulata per ospite alla creazione. |
+| CAL-R4 | Fai fallire una modifica del titolo con «Solo invitati esterni». Riprova e annulla la prima conferma di eliminazione con «Nessuno». | Titolo e scelta di avviso restano nel modulo. Il servizio mantiene l’originale fino al successo. Stessa revisione nei due tentativi, nessun invio della lista ospiti invariata. Zero cancellazioni fino alla conferma esplicita, poi una sola sulla nuova revisione. |
 
 ## Comandi del calendario
 

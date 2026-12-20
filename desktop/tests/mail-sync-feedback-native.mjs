@@ -4,12 +4,13 @@ import { chromium, expect } from '@playwright/test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import net from 'node:net';
 import { spawn } from 'node:child_process';
+import { assertNoQamilleWindow, executable, freePort, root } from './support/native-app.mjs';
 
-const root = path.resolve(import.meta.dirname, '../..');
 const data = path.join(root, 'checks/mail-sync-native', `${Date.now()}-${process.pid}`);
-const executable = process.env.QAMILLE_SYNC_EXE || path.join(root, 'app/target/release/qamille-desktop.exe');
+const exe = process.env.QAMILLE_SYNC_EXE || executable();
+await fs.access(exe);
+await assertNoQamilleWindow();
 const store = JSON.parse(await fs.readFile(path.join(root, 'desktop/src/lib/sample.json'), 'utf8'));
 store.accounts = [{ ...store.accounts[0], id: 1, kind: 'Gmail', provider_id: 'gmail', name: 'Sync test',
   email: `sync-feedback-${process.pid}@example.test`, username: `sync-feedback-${process.pid}@example.test`,
@@ -21,14 +22,14 @@ await fs.mkdir(data, { recursive: true });
 await fs.writeFile(path.join(data, 'store.json'), JSON.stringify(store));
 // The X closes Qamille here, as before the tray (src-tauri/src/background.rs).
 await fs.writeFile(path.join(data, 'background.json'), JSON.stringify({ close_to_tray: false, tray_notice_shown: true }));
-const server = net.createServer();
-await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-const port = server.address().port;
-await new Promise(resolve => server.close(resolve));
+const port = await freePort();
+const dead = 'http://127.0.0.1:9';
 const env = { ...process.env, QAMILLE_DATA: data,
+  HTTP_PROXY: dead, HTTPS_PROXY: dead, ALL_PROXY: dead, NO_PROXY: '',
+  WEBVIEW2_USER_DATA_FOLDER: path.join(data, 'webview'),
   WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` };
 delete env.QAMILLE_DEMO;
-const child = spawn(executable, [], { cwd: root, env, windowsHide: true, stdio: 'pipe' });
+const child = spawn(exe, [], { cwd: root, env, windowsHide: true, stdio: 'pipe' });
 let output = '';
 child.stdout.on('data', bytes => output += bytes);
 child.stderr.on('data', bytes => output += bytes);

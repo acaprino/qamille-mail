@@ -97,7 +97,7 @@ export function rowMenuAction(value: string): { action: string; value?: string }
  * system menu (`lib/window-shell.ts`): `devicePixelRatio` carries both the app zoom and the scale.
  */
 export async function showRowMenu(items: RowMenuEntry[], at: { x: number; y: number }): Promise<string | null> {
-  if (!items.some((item) => item.value !== null)) return null;
+  if (items.every((item) => item.value === null)) return null;
   const scale = window.devicePixelRatio || 1;
   // Loaded here, not at the top: Node, which tests the entries, cannot resolve the app's imports.
   const { call } = await import('./api');

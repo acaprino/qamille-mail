@@ -1,4 +1,4 @@
-import { Activity as KeepMounted, Suspense, lazy, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
+import { Activity as KeepMounted, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { CommandPalette, CommandsProvider, useCommand, useCommandPalette } from './ui/Commands';
 import Empty from './ui/Empty';
 import { mailSearchQuery, mailSearchSort, rememberSearch } from './lib/search';
@@ -94,9 +94,7 @@ import type {
   UndoAction,
 } from './lib/types';
 import SearchField from './ui/SearchField';
-
-// The composer dock is only needed once a draft is open: it is loaded on demand.
-const ComposerDock = lazy(() => import('./components/ComposerDock'));
+import ComposerDock from './components/ComposerDock';
 
 export type AppProps = Record<string, never>;
 
@@ -2429,30 +2427,28 @@ function MainWindow() {
               )}
             </div>
             {s.composers.length > 0 && (
-              <Suspense fallback={null}>
-                <ComposerDock
-                  drafts={s.composers}
-                  activeId={s.activeComposerId}
-                  onActiveIdChange={(id) => {
-                    s.activeComposerId = id;
-                  }}
-                  windowClosing={s.closingWindow}
-                  onWindowClosingChange={(closing) => {
-                    s.closingWindow = closing;
-                  }}
-                  workspace={workspace}
-                  close={closeComposer}
-                  changed={() => {
-                    v.workspaceSettling = loadWorkspace().catch((e) => notify(errorText(e), true));
-                  }}
-                  notify={notify}
-                  queued={queued}
-                  copied={(id, saved) => {
-                    closeComposer(id, false);
-                    openComposer(saved);
-                  }}
-                />
-              </Suspense>
+              <ComposerDock
+                drafts={s.composers}
+                activeId={s.activeComposerId}
+                onActiveIdChange={(id) => {
+                  s.activeComposerId = id;
+                }}
+                windowClosing={s.closingWindow}
+                onWindowClosingChange={(closing) => {
+                  s.closingWindow = closing;
+                }}
+                workspace={workspace}
+                close={closeComposer}
+                changed={() => {
+                  v.workspaceSettling = loadWorkspace().catch((e) => notify(errorText(e), true));
+                }}
+                notify={notify}
+                queued={queued}
+                copied={(id, saved) => {
+                  closeComposer(id, false);
+                  openComposer(saved);
+                }}
+              />
             )}
           </div>
           </AppShell>

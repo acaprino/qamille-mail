@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import Badge from '../ui/Badge';
 import Button from '../ui/Button';
 import { Disclosure, FieldGroup, FieldRow, FormField } from '../ui/Field';
@@ -35,8 +35,7 @@ import ComputeSettings from './ComputeSettings';
 import DesktopSettings from './DesktopSettings';
 import VaultSettings from './VaultSettings';
 import { Input } from '../ui/Input';
-
-const SignatureSettings = lazy(() => import('./SignatureSettings'));
+import SignatureSettings from './SignatureSettings';
 
 export type SettingsHandle = {
   /** Opens a section by its key ('General', 'Accounts', 'Local storage', 'Search', 'Meetings'…); unknown keys are ignored. */
@@ -799,9 +798,7 @@ export default function Settings({
                 </Column>
               </>
             ) : section === 'Signatures' ? (
-              <Suspense fallback={<Text variant="muted">{tr('Apertura delle firme…', 'Opening signatures…')}</Text>}>
-                <SignatureSettings workspace={workspace} changed={changed} notify={notify} />
-              </Suspense>
+              <SignatureSettings workspace={workspace} changed={changed} notify={notify} />
             ) : section === 'Compute' ? (
               <ComputeSettings sessionChanged={() => {
                 sessionChanged();

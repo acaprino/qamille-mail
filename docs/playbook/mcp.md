@@ -13,16 +13,16 @@ Per R8 confronta le righe 185 e 186 anche con una riunione assente. Solo un lavo
 
 | N. | Profilo | Azione e verifica | Strumento | Risposta attesa |
 |---:|---|---|---|---|
-| 1 | default | Rifiuto della richiesta prima della negoziazione | JSON-RPC | Successo |
-| 2 | default | Rifiuto di JSON incompleto | JSON-RPC | Successo |
+| 1 | default | Rifiuto della richiesta prima della negoziazione | JSON-RPC | `-32000` |
+| 2 | default | Rifiuto di JSON incompleto | JSON-RPC | `-32700` |
 | 3 | default | Connessione ancora attiva dopo errore | JSON-RPC | Successo |
 | 4 | default | Negoziazione protocollo e versione eseguibile | JSON-RPC | Successo |
 | 5 | default | Catalogo paginato, ID univoci e schema in tutti gli strumenti | JSON-RPC | Successo |
-| 6 | default | Cursore non valido rifiutato | JSON-RPC | Successo |
+| 6 | default | Cursore non valido rifiutato | JSON-RPC | `-32602` |
 | 7 | default | Protocollo moderno con metadati | JSON-RPC | Successo |
-| 8 | default | Versione non supportata rifiutata | JSON-RPC | Successo |
-| 9 | default | Metodo inesistente rifiutato | JSON-RPC | Successo |
-| 10 | default | Strumento inesistente rifiutato | JSON-RPC | Successo |
+| 8 | default | Versione non supportata rifiutata | JSON-RPC | `-32022` |
+| 9 | default | Metodo inesistente rifiutato | JSON-RPC | `-32601` |
+| 10 | default | Strumento inesistente rifiutato | JSON-RPC | `-32602` |
 | 11 | default | ID obbligatorio per leggere un messaggio | `read_email` | `-32602` |
 | 12 | default | Limite 0 rifiutato | `list_emails` | `-32602` |
 | 13 | default | Accesso Triage e due caselle isolate | `get_server_info` | Successo |

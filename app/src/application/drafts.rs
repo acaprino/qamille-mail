@@ -143,6 +143,35 @@ impl DraftService {
             ))
         })
     }
+    /// Recover local edits in one commit, even if the original changed or disappeared.
+    pub fn save_copy(&self, source: Draft) -> AppResult<Draft> {
+        self.context.update_with_events(|store| {
+            validate_sender(store, &source)?;
+            // Only message content belongs to the new draft, never delivery or provider state.
+            let draft = Draft {
+                id: store.new_id(),
+                updated: self.context.clock.now(),
+                account_id: source.account_id,
+                from_alias: source.from_alias,
+                signature_id: source.signature_id,
+                signature_after_quote: source.signature_after_quote,
+                to: source.to,
+                cc: source.cc,
+                bcc: source.bcc,
+                subject: source.subject,
+                body: source.body,
+                reply_to: source.reply_to,
+                attachments: source.attachments,
+                format: source.format,
+                quote: source.quote,
+                ..Default::default()
+            };
+            let id = draft.id;
+            store.drafts.push(draft.clone());
+            Ok((draft, vec![AppEvent::DraftsChanged { ids: vec![id] }]))
+        })
+    }
+
     pub fn save(&self, mut draft: Draft) -> AppResult<Draft> {
         let _guard = self
             .operation

@@ -203,6 +203,46 @@ try {
   await expect(heading(subjects.a)).toHaveCount(0);
   console.log('PASS a late reader cannot overwrite a new search');
 
+  // The already visible Q4 message also matches this search. Previously that kept
+  // the pending Design review read alive and it replaced Q4 after the results arrived.
+  await ready();
+  const marksBeforeSearch = await calls('mail_action');
+  await page.evaluate(() => {
+    window.__previewCommandBarrier = { read_mail: new Promise(resolve => { window.resumeBody = resolve; }) };
+  });
+  await row(subjects.b).locator('[data-mail-open]').click();
+  await expect(reader).toHaveAttribute('aria-busy', 'true');
+  const search = page.getByRole('searchbox', { name: 'Search mail' });
+  await search.fill('Q4');
+  await search.press('Enter');
+  await expect(row(subjects.b)).toHaveCount(0);
+  await expect(row(subjects.a)).toBeVisible();
+  await page.evaluate(() => window.resumeBody());
+  await settle();
+  await expect(reader).toHaveAttribute('aria-busy', 'false');
+  await expect(heading(subjects.a)).toBeVisible();
+  assert.equal(await calls('mail_action'), marksBeforeSearch);
+  await search.clear();
+  await expect(row(subjects.b)).toHaveClass(/unread/);
+  console.log('PASS searching supersedes an ordinary pending read even if the previous selection still matches');
+
+  await ready();
+  const accounts = page.getByRole('combobox', { name: 'Account', exact: true });
+  await accounts.click();
+  await page.getByRole('option', { name: /Work/ }).click();
+  await search.fill('Dinner');
+  await search.press('Enter');
+  await list.getByRole('button', { name: /I can’t find it|Partial results/ }).click();
+  await page.getByRole('button', { name: 'Search all accounts' }).click();
+  await expect(row(subjects.c)).toBeVisible();
+  const undoQuery = list.getByRole('button', { name: 'Undo change' });
+  await expect(undoQuery).toBeVisible();
+  await accounts.click();
+  await page.getByRole('option', { name: /Personal/ }).click();
+  await expect(undoQuery).toHaveCount(0);
+  await expect(row(subjects.c)).toBeVisible();
+  console.log('PASS changing accounts invalidates the search undo snapshot');
+
   await ready();
   await place('Contacts');
   await page.evaluate(() => {

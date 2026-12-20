@@ -11,7 +11,7 @@
 import { useEffect, useId, useMemo, type Ref } from 'react';
 import { WordsProvider } from '@acaprino/sigrid';
 import { ChipsInput } from '@acaprino/sigrid/components';
-import { recipientEntry as entryOf } from '../lib/people';
+import { recipientEntry as entryOf, uniqueRecipients } from '../lib/people';
 import { useLanguage } from '../lib/i18n';
 import { recipientWords } from './words';
 
@@ -43,16 +43,6 @@ const split = (entry: string) => {
   const found = /^(.*?)\s*<([^<>]+)>\s*$/.exec(entry);
   return found ? { name: found[1].trim().replace(/^"|"$/g, '').replace(/\\(["\\])/g, '$1'), email: found[2].trim() } : { name: '', email: entry.trim() };
 };
-// The same address is never in the list twice (case does not matter): the first stays.
-function unique(entries: string[]) {
-  const seen = new Set<string>();
-  return entries.filter((entry) => {
-    const email = split(entry).email.toLowerCase();
-    if (seen.has(email)) return false;
-    seen.add(email);
-    return true;
-  });
-}
 
 const NONE: string[] = [];
 
@@ -104,7 +94,7 @@ export default function RecipientsInput({
           id={id}
           aria-label={ariaLabel}
           value={value}
-          onChange={(next) => onChange?.(unique(next))}
+          onChange={(next) => onChange?.(uniqueRecipients(next))}
           placeholder={placeholder}
           suggestions={fresh}
           onQuery={(text) => {

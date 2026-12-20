@@ -592,7 +592,7 @@ try {
   await step('Windows switches block repeated input, recover from a refusal and read back a late OS change', async () => {
     await page.route('**/__desktop-settings-test', (route) => route.fulfill({
       contentType: 'text/html',
-      body: `<!doctype html><div id="fixture"></div><script type="module">
+      body: `<!doctype html><link rel="stylesheet" href="/src/styles.css"><div id="fixture"></div><script type="module">
         window.isTauri = true;
         window.writes = [];
         let autostart = false;
@@ -637,8 +637,16 @@ try {
     await expect(tray).toBeDisabled();
     await expect(start).toBeDisabled();
     await page.keyboard.press('Space');
-    await tray.evaluate(input => input.closest('label').click());
-    await start.evaluate(input => input.closest('label').click());
+    // Locator.click waits for a disabled switch to become enabled. Hit its visible track while the write is pending.
+    for (const input of [tray, start]) {
+      const track = page.locator('[data-slot="switch"]', { has: input }).locator('[data-part="control"]');
+      await expect(track).toBeInViewport({ ratio: 1 });
+      const box = await track.boundingBox();
+      assert.ok(box && box.width > 0 && box.height > 0);
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    }
+    await expect(tray).toBeChecked();
+    await expect(start).not.toBeChecked();
     assert.deepEqual(await writes(), [['close_to_tray_set', true]]);
     await page.evaluate(() => window.finishWrite(true));
     await expect(failure).toBeVisible();

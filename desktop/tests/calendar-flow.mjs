@@ -8,6 +8,8 @@ const shots = process.env.QAMILLE_SHOTS || '';
 const browser = await chromium.launch({ channel: 'msedge', headless: true, args: ['--force-prefers-reduced-motion'] });
 const context = await browser.newContext({ locale: 'en-US', timezoneId: 'Europe/Rome', viewport: { width: 1180, height: 820 } });
 const page = await context.newPage();
+// The sample timestamps below are Rome winter time. Keep real timers for the periodic refresh.
+await page.clock.setFixedTime(new Date('2026-11-02T11:00:00Z'));
 const errors = [];
 page.on('pageerror', (error) => errors.push(error.message));
 await page.addInitScript(() => {
@@ -36,11 +38,16 @@ await page.addInitScript(() => {
   };
   window.__TAURI_INTERNALS__ = {
     async invoke(command, args = {}) {
-      if (command === 'workspace_snapshot')
+      if (command === 'workspace_snapshot') {
+        if (window.holdPreviousVisit) {
+          await new Promise(resolve => { window.releaseAccounts = resolve; });
+          return { accounts: [{ id: 1, email: 'previous@example.test', kind: 'Gmail' }] };
+        }
         return { accounts: [
           { id: 1, email: 'ada@example.com', kind: 'Gmail', provider_id: 'gmail' },
           { id: 2, email: 'grace@example.com', kind: 'Gmail', provider_id: 'gmail' },
         ] };
+      }
       if (command === 'cancel_google_sign_in') return window.stopConsent?.();
       if (command === 'google_sign_in_page') return window.stopConsent ? 'https://accounts.google.com/o/oauth2/v2/auth?state=fake' : null;
       if (command === 'event_join_record') {
@@ -51,9 +58,13 @@ await page.addInitScript(() => {
       window.calendarCalls.push({ action: args.action, args: structuredClone(args.args) });
       const { action } = args;
       if (action === 'list_calendars') {
+        if (window.failChoices) throw { message: 'Calendar list unavailable' };
         const items = [{ id: 'local', provider_id: 'local', name: 'Qamille', time_zone: '', writable: true }];
         const errors = [{ account_id: 2, code: 'sign_in_required', message: 'Connect this account with Google OAuth, then authorize_calendar' }];
-        if (consented) items.push(
+        if (window.holdPreviousVisit) {
+          await new Promise(resolve => { window.releaseCalendars = resolve; });
+          errors.push({ account_id: 1, code: 'sign_in_required', message: 'Previous account' });
+        } else if (consented && !window.needsConsent) items.push(
           { id: 'ada@example.com', provider_id: 'google', account_id: 1, name: 'ada@example.com', time_zone: 'Europe/Rome', writable: true },
           { id: 'holidays', provider_id: 'google', account_id: 1, name: 'Holidays', time_zone: 'Europe/Rome', writable: false },
         );
@@ -76,7 +87,10 @@ await page.addInitScript(() => {
         if (window.invitation && args.args.calendar_id === 'ada@example.com') items.push(structuredClone(window.invitation));
         return { items };
       }
-      if (action === 'sync_calendar') return { status: 'complete' };
+      if (action === 'sync_calendar') {
+        if (window.failInitialSync) throw { message: 'Initial sync failed' };
+        return { status: 'complete' };
+      }
       const request = args.args;
       if (request.title === 'Invitation QA' || request.id === 'invitation') {
         if (request.calendar_id !== 'ada@example.com' || request.account_id !== '1') throw new Error('Wrong invitation calendar');
@@ -144,7 +158,21 @@ await page.addInitScript(() => {
 await page.route('**/__calendar-test', (route) =>
   route.fulfill({
     contentType: 'text/html',
-    body: '<!doctype html><html><head><link rel="stylesheet" href="/src/styles.css"></head><body><main id="fixture" style="height:100vh;display:flex"></main><script type="module">const { mount } = await import("/tests/support/react-mount.js"); const { viewSidebar } = await import("/src/lib/view-sidebar.ts"); window.calendarRows = () => viewSidebar.sections.map((section) => ({ id: section.id, label: section.label, entries: section.entries.map(({ id, label, pressed, description }) => ({ id, label, pressed, description })) })); window.pressRow = (section, id) => viewSidebar.sections.find((s) => s.id === section).entries.find((e) => e.id === id).onSelect(); const { default: Component } = await import("/src/components/Calendar.tsx"); mount(Component, { target: document.querySelector("#fixture"), props: { notify: (message, error) => { window.notices.push({ message, error }); }, openSettings: () => window.notices.push({ message: "settings" }) } });</script></body></html>',
+    body: `<!doctype html><html><head><link rel="stylesheet" href="/src/styles.css"></head>
+      <body><main id="fixture" style="height:100vh;display:flex"></main><script type="module">
+        const { mount } = await import("/tests/support/react-mount.js");
+        const { viewSidebar } = await import("/src/lib/view-sidebar.ts");
+        window.calendarRows = () => viewSidebar.sections.map(({ id, label, entries }) => ({
+          id, label, entries: entries.map(({ id, label, pressed, description }) => ({ id, label, pressed, description })),
+        }));
+        window.pressRow = (section, id) => viewSidebar.sections.find(s => s.id === section).entries.find(e => e.id === id).onSelect();
+        const { default: Component } = await import("/src/components/Calendar.tsx");
+        const mounted = mount(Component, { target: document.querySelector("#fixture"), props: {
+          notify: (message, error) => { window.notices.push({ message, error }); },
+          openSettings: () => window.notices.push({ message: "settings" }),
+        } });
+        window.setCalendarActive = active => mounted.update({ ...mounted.props, active });
+      </script></body></html>`,
   }),
 );
 const shot = async (name) => shots && (await page.screenshot({ path: `${shots}/${name}.png` }));
@@ -155,6 +183,12 @@ const block = (text) => page.locator('[data-slot="schedule-time-block"]', { hasT
 // the test reads the rows and presses them as the sidebar would.
 const section = (id) => page.evaluate((id) => window.calendarRows().find((s) => s.id === id) ?? null, id);
 const press = (sectionId, id) => page.evaluate(([s, e]) => window.pressRow(s, e), [sectionId, id]);
+const revisit = async () => {
+  await page.evaluate(() => window.setCalendarActive(false));
+  await page.evaluate(() => window.setCalendarActive(true));
+};
+const accountActions = async () => (await section('account-1'))?.entries.map((e) => e.id);
+const connectionNotices = () => page.evaluate(() => window.notices.filter(n => n.message === 'Google Calendar connected').length);
 try {
   await page.goto(`${base}/__calendar-test`);
   // Each account says what it needs, in words, with the one action that fixes it.
@@ -182,12 +216,52 @@ try {
   await expect.poll(async () => (await section('account-1'))?.entries.map((e) => e.label)).toEqual(['Connect Google Calendar']);
   assert.ok(!(await page.evaluate(() => window.notices.some((n) => n.error))));
   console.log('PASS a stuck calendar consent can be cancelled');
+  await page.evaluate(() => { window.failChoices = true; });
   await press('account-1', 'connect');
+  await expect.poll(accountActions).toEqual(['retry']);
+  await expect.poll(() => page.evaluate(() => window.notices.some(n => n.error && n.message === 'Calendar list unavailable'))).toBe(true);
+  assert.equal(await connectionNotices(), 0);
+  await page.evaluate(() => { window.failChoices = false; window.needsConsent = true; });
+  await press('account-1', 'retry');
+  await expect.poll(accountActions).toEqual(['connect']);
+  await press('account-1', 'connect');
+  await expect.poll(() => page.evaluate(() => window.notices.some(n => n.error && n.message === 'Check access to Google Calendar.'))).toBe(true);
+  await expect.poll(accountActions).toEqual(['connect']);
+  assert.equal(await connectionNotices(), 0, 'authorization alone is insufficient without a calendar for this account');
+  await page.evaluate(() => { window.needsConsent = false; window.failInitialSync = true; });
+  await press('account-1', 'connect');
+  await expect.poll(() => page.evaluate(() => window.notices.some(n => n.error && n.message === 'Initial sync failed'))).toBe(true);
+  assert.equal(await connectionNotices(), 0);
+  await page.evaluate(() => { window.failInitialSync = false; window.needsConsent = true; });
+  await revisit();
+  await expect.poll(accountActions).toEqual(['connect']);
+  await page.evaluate(() => { window.needsConsent = false; });
+  await press('account-1', 'connect');
+  await expect.poll(connectionNotices).toBe(1);
   await expect
     .poll(async () => (await section('account-1'))?.entries.map((e) => [e.label, e.pressed, e.description ?? '']))
     .toEqual([['Primary calendar', true, ''], ['Holidays', true, 'Read-only']]);
   assert.equal((await section('all')).entries[0].pressed, true);
   console.log('PASS connecting an account lists its calendars, all shown together');
+
+  // Hold both reads from a previous visit. Only the current visit may publish rows or remove a calendar.
+  await page.evaluate(() => { window.holdPreviousVisit = true; });
+  await revisit();
+  await page.waitForFunction(() => !!window.releaseAccounts && !!window.releaseCalendars);
+  await page.evaluate(() => { window.holdPreviousVisit = false; window.needsConsent = true; });
+  await revisit();
+  await expect.poll(accountActions).toEqual(['connect']);
+  await page.evaluate(async () => {
+    window.releaseAccounts();
+    window.releaseCalendars();
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  assert.equal((await section('account-1')).label, 'ada@example.com');
+  assert.deepEqual(await accountActions(), ['connect']);
+  await page.evaluate(() => { window.needsConsent = false; });
+  await revisit();
+  await expect.poll(accountActions).toHaveLength(2);
+  console.log('PASS late account and calendar snapshots from an older visit do not overwrite the current sidebar');
 
   await page.evaluate(() => {
     window.failedCalendar = 'holidays';
@@ -340,6 +414,41 @@ try {
   assert.deepEqual(writes[4].args, writes[3].args);
   assert.equal(writes[4].args.attendees, undefined, 'a title edit must not reset guest responses');
   console.log('PASS simulated invitation, join and record, edit, notification choices and cancellation by revision');
+
+  // A new invitation cannot silently turn into a local-only event if the account disappears.
+  await column.locator('[data-slot="schedule-hour-slot"]').nth(14).getByRole('button').click();
+  await sheet.getByLabel('Title').fill('Lost destination');
+  await calendarSelect.click();
+  await page.getByRole('option', { name: /ada@example.com/ }).click();
+  await sheet.getByLabel('Guests').fill('test@example.test');
+  await sheet.getByText('Add Google Meet video call', { exact: true }).click();
+  await page.keyboard.press('Escape');
+  await expect(sheet).toBeHidden();
+  await page.evaluate(() => { window.needsConsent = true; });
+  await revisit();
+  await expect.poll(accountActions).toEqual(['connect']);
+  await block('Lost destination').getByRole('button').click();
+  await expect(sheet.getByLabel('Title')).toBeFocused();
+  await expect(sheet.getByLabel('Guests')).toHaveValue('test@example.test');
+  await expect(sheet.getByRole('alert')).toContainText('Choose another calendar');
+  await expect(saveInvitation).toBeDisabled();
+  await sheet.getByLabel('Title').press('Enter');
+  assert.equal(await page.evaluate(() => window.calendarCalls.some(c => c.args.title === 'Lost destination')), false);
+  await calendarSelect.click();
+  await page.getByRole('option', { name: /this computer/ }).click();
+  await expect(sheet.getByRole('alert')).toHaveCount(0);
+  await expect(sheet.getByText('Add Google Meet video call')).toHaveCount(0);
+  await saveInvitation.click();
+  await expect(sheet).toBeHidden();
+  const localWrites = await page.evaluate(() => window.calendarCalls.filter(c => c.args.title === 'Lost destination'));
+  assert.equal(localWrites.length, 1);
+  assert.equal(localWrites[0].args.calendar_id, 'local');
+  assert.equal(localWrites[0].args.online, undefined);
+  assert.equal(localWrites[0].args.account_id, undefined);
+  await page.evaluate(() => { window.needsConsent = false; });
+  await revisit();
+  await expect.poll(accountActions).toHaveLength(2);
+  console.log('PASS resume from placeholder, explicit replacement of an unavailable calendar and no local Meet request');
 
   // A failed save keeps the editor open and names the problem next to it.
   await page.getByRole('button', { name: 'New event', exact: true }).click();

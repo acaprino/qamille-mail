@@ -140,6 +140,44 @@ fn setup() -> (Arc<ServiceContext>, Arc<Mail>) {
     )
 }
 #[test]
+fn failed_recovery_creates_no_placeholder_and_retry_copies_only_content() -> AppResult<()> {
+    let (context, _) = setup();
+    let drafts = DraftService::new(context.clone());
+    let original = drafts.list()?.remove(0);
+    let mut edits = Draft {
+        from_alias: Some("removed@example.test".into()),
+        body: "Local edits".into(),
+        quote: "Original conversation".into(),
+        request_id: "old-request".into(),
+        remote_id: Some("remote".into()),
+        remote_revision: Some("rev".into()),
+        cloud_content_hash: "hash".into(),
+        cloud_sync_key: "sync".into(),
+        cloud_sync_pending: true,
+        send_at: Some(1234),
+        ..original.clone()
+    };
+    assert!(drafts.save_copy(edits.clone()).is_err());
+    assert_eq!(drafts.list()?.len(), 1);
+    edits.from_alias = None;
+    let copy = drafts.save_copy(edits)?;
+    let stored = drafts.list()?;
+    assert_eq!(stored.len(), 2);
+    assert_eq!(stored.iter().find(|d| d.id == original.id).unwrap().body, original.body);
+    assert_ne!(copy.id, original.id);
+    let saved = stored.iter().find(|d| d.id == copy.id).unwrap();
+    assert_eq!(saved.body, "Local edits");
+    assert_eq!(saved.bcc, original.bcc);
+    assert_eq!(saved.quote, "Original conversation");
+    assert!(saved.request_id.is_empty() && saved.cloud_sync_key.is_empty() && saved.cloud_content_hash.is_empty());
+    assert!(!saved.cloud_sync_pending);
+    assert_eq!(saved.remote_id, None);
+    assert_eq!(saved.remote_revision, None);
+    assert_eq!(saved.send_at, None);
+    Ok(())
+}
+
+#[test]
 fn alias_reply_uses_its_own_signature_and_keeps_the_chosen_order_through_delivery() -> AppResult<()> {
     use qamille::application::workspace::{SenderSettings, WorkspaceService};
     let (context, mail) = setup();

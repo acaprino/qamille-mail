@@ -43,6 +43,10 @@ Le righe **Verifica subito** indicano un avviso sopra il centro di un pulsante e
 | R7 | Metti in sola lettura solo il file temporaneo delle preferenze. Cambia la X con Spazio. Errore visibile, memoria e disco invariati. Ripristina la scrittura, riprova e riavvia. | [Windows](../../desktop/tests/background-native.mjs) |
 | R8 | Leggi e annulla un lavoro assente. Entrambe le risposte devono essere `not_found`. Un lavoro attivo altrove resta protetto. | [Protocollo](../../app/tests/mcp_protocol.rs) |
 | R9 | Trascina una mail nella bozza e apri subito Firma. Verifica conteggio, riapertura, invio annullato e rimozione del solo file scelto. | [Allegati](../../desktop/tests/mail-drag-attach.mjs) |
+| R10 | Cerca mentre sta arrivando un altro messaggio. Con la mail precedente ancora tra i risultati, nessuna lettura tardiva può sostituirla o segnare l’altra come letta. Cambia account dopo aver ampliato la ricerca. | [Posta Q11–Q12](posta.md) |
+| R11 | Sospendi un invito e revoca il calendario scelto. Rientra con due risposte fuori ordine. Nessun salvataggio implicito in locale, nessuna conferma di collegamento prima dell’esito. | [Calendario CAL-R5–8](calendario.md) |
+| R12 | Ripeti Nuovo, lascia un indirizzo duplicato in modifica e fai fallire la copia di recupero. Nessuna bozza vuota aggiuntiva. Riprova e rileggi originale e copia. | [Bozze C17–C19](posta.md) |
+| R13 | Annulla la scelta dei file, ripeti lo stesso allegato, supera il limite di un byte. Verifica revisione, contenuto e file temporanei anche durante un salvataggio. | [Allegati C09a–c](posta.md) |
 
 ## Prove trasversali per ogni flusso
 
@@ -62,6 +66,6 @@ Le righe **Verifica subito** indicano un avviso sopra il centro di un pulsante e
 
 Copia questa intestazione nel verbale. Usa **superato**, **fallito**, **bloccato** o **da eseguire**. Indica sempre se la prova usa anteprima, Sample, servizio simulato o Windows. Una riga incompleta non vale come superata.
 
-| ID e variante | Versione e ambiente | Dati e azione | Atteso | Osservato e tempi | Esito | Evidenza e difetto |
+| Scheda, ID e variante | Versione e ambiente | Dati e azione | Atteso | Osservato e tempi | Esito | Evidenza e difetto |
 |---|---|---|---|---|---|---|
 | | | | | | | |

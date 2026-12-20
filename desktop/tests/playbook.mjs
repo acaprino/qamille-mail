@@ -20,18 +20,58 @@ for (const name of fs.readdirSync(recipes).filter((file) => file.endsWith('.mjs'
     }
   }
 }
-const documented = [...inventory.matchAll(/\(\.\.\/ux-flows\/flussi\/([\w-]+)\.md\)/g)].map((m) => m[1]);
+// Read the playbook's pipe tables by their first heading. Ignore unrelated tables, including the blank report template.
+function tableRows(markdown, heading, file) {
+  const rows = [];
+  const ids = new Set();
+  for (const [table] of markdown.matchAll(/(?:^\|.*(?:\r?\n|$))+/gm)) {
+    const [header, divider, ...body] = table.trim().split('\n').map((line) =>
+      line.trim().slice(1).replace(/\|$/, '').split(/(?<!\\)\|/).map((field) => field.trim()));
+    if (header[0] !== heading) continue;
+    assert.ok(divider?.length === header.length && divider.every((cell) => /^:?-+:?$/.test(cell)) && body.length,
+      file + ': missing table divider or cases under ' + header.join(' | '));
+    for (const fields of body) {
+      assert.ok(fields.length === header.length && fields.every(Boolean), file + ': incomplete row ' + fields.join(' | '));
+      if (heading === 'ID') {
+        assert.ok(!ids.has(fields[0]), file + ': duplicate ID ' + fields[0]);
+        ids.add(fields[0]);
+      }
+      rows.push(fields);
+    }
+  }
+  return rows;
+}
+
+function documentedFlows(markdown) {
+  return tableRows(markdown, 'Prova', 'flussi.md').map(([guide, end, test]) => {
+    const flow = /^\[[^\]]+\]\(\.\.\/ux-flows\/flussi\/([\w-]+)\.md\)$/.exec(guide);
+    assert.ok(flow && end, 'Missing flow link or final check: ' + guide);
+    assert.match(test, /\[[^\]]+\]\([^\s)]+\)/, 'Missing related test link: ' + guide);
+    return flow[1];
+  });
+}
+
+const example = '| Prova | Verifica finale | Test correlato |\r\n|---|---|---|\r\n' +
+  '| [Apri](../ux-flows/flussi/apri.md) | Rileggi | [Test](apri.mjs) |';
+assert.deepEqual(documentedFlows(example), ['apri']);
+assert.throws(() => documentedFlows(example.replace('Rileggi', '')), /incomplete row/);
+assert.throws(() => documentedFlows(example.replace('[Test](apri.mjs)', 'Test')), /Missing related test/);
+const matrix = '| ID | Azione | Esito |\n|---|---|---|\n| 01.1 | Apri | Visibile |';
+assert.deepEqual(tableRows(matrix, 'ID', 'example.md'), [['01.1', 'Apri', 'Visibile']]);
+assert.throws(() => tableRows(matrix.replace('01.1', ''), 'ID', 'example.md'), /incomplete row/);
+assert.throws(() => tableRows(matrix + '\n\n' + matrix, 'ID', 'example.md'), /duplicate ID/);
+
+const documented = documentedFlows(inventory);
 assert.equal(new Set(flows).size, flows.length, 'Duplicate UX flow');
 assert.deepEqual(documented.sort(), flows.sort(), 'Add each UX flow and its end condition to the playbook once');
 assert.deepEqual(fs.readdirSync(path.join(docs, 'ux-flows/flussi')).filter((f) => f.endsWith('.md')).sort(),
   flows.map((id) => id + '.md').sort(), 'Each published guide needs a matching recipe');
 
-const cases = read('playbook/mcp.md').split('\n').filter((line) => /^\| \d+ \|/.test(line));
+const cases = tableRows(read('playbook/mcp.md'), 'N.', 'mcp.md');
 const names = new Set();
-for (const [i, line] of cases.entries()) {
-  const [, id, profile, action, tools, expected] = line.split('|').map((field) => field.trim());
+for (const [i, [id, profile, action, tools, expected]] of cases.entries()) {
   assert.equal(Number(id), i + 1, 'MCP case number');
-  assert.ok(profile && action && tools && expected, line);
+  assert.ok(profile && action && tools && expected, 'Missing MCP case field: ' + id);
   for (const match of tools.matchAll(/`([a-z_0-9]+)`/g)) names.add(match[1]);
 }
 assert.deepEqual([...names].sort(), JSON.parse(read('mcp-tools.json')).map((tool) => tool.name).sort(),
@@ -62,9 +102,12 @@ const covered = buttonsUnderNotices({
 assert.deepEqual(covered, ['Undo (34, 20)']);
 assert.match(controlChecklist('Undo', '- button "Undo"', covered), /avviso copre il centro di Undo \(34, 20\)/);
 
+let matrixCases = 0;
 for (const file of fs.readdirSync(path.join(docs, 'playbook')).filter((name) => name.endsWith('.md'))) {
-  for (const [, target] of read('playbook/' + file).matchAll(/\]\(([^)#\s]+)(?:#[^)]*)?\)/g)) {
+  const markdown = read('playbook/' + file);
+  matrixCases += tableRows(markdown, 'ID', file).length;
+  for (const [, target] of markdown.matchAll(/\]\(([^)#\s]+)(?:#[^)]*)?\)/g)) {
     if (!target.includes('://')) assert.ok(fs.existsSync(path.resolve(docs, 'playbook', target)), file + ' → ' + target);
   }
 }
-console.log(`Playbook: ${flows.length} UX flows, ${cases.length} MCP cases, ${names.size} tools`);
+console.log(`Playbook: ${flows.length} UX flows, ${matrixCases} matrix cases, ${cases.length} MCP cases, ${names.size} tools`);

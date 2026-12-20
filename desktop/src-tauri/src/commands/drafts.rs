@@ -31,12 +31,13 @@ pub async fn save_draft(
     state: State<'_, DesktopState>,
     draft: Draft,
     import_lease_ids: Option<Vec<String>>,
+    as_copy: Option<bool>,
 ) -> AppResult<Draft> {
     let s = state.drafts.clone();
     // The active engine's repository (Task 4.3): never a hardcoded JSON path.
     let repository = state.repository();
     blocking(move || {
-        let saved = s.save(draft)?;
+        let saved = if as_copy.unwrap_or(false) { s.save_copy(draft)? } else { s.save(draft)? };
         // This snapshot committed. Later picker responses have different IDs and
         // stay protected while their own asynchronous save is still pending.
         let root = Store::data_dir();
@@ -101,15 +102,8 @@ pub async fn attach_mail_to_draft(
     let mail = state.mail.clone();
     blocking(move || {
         let root = Store::data_dir();
-        // A missing file is reported when the draft is sent; it takes no room here.
-        let used = existing
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|path| portable_files::resolve_path(path, &root).ok())
-            .filter_map(|path| std::fs::metadata(path).ok())
-            .filter(|metadata| metadata.is_file())
-            .fold(0u64, |total, metadata| total.saturating_add(metadata.len()));
-        let budget = qamille::rules::ATTACHMENT_CAP_BYTES.saturating_sub(used);
+        let budget =
+            portable_files::draft_attachment_budget(&root, existing.as_deref().unwrap_or_default())?;
         let files = mail
             .export_eml_each(&unique, budget)?
             .into_iter()
@@ -123,6 +117,7 @@ pub async fn attach_mail_to_draft(
 pub async fn pick_attachments(
     window: tauri::WebviewWindow,
     italian: Option<bool>,
+    existing: Option<Vec<String>>,
 ) -> AppResult<portable_files::StagedAttachments> {
     // The dialog is owned by the calling window: modal to it, and never under it (tauri-native-desktop F1).
     let paths = rfd::AsyncFileDialog::new()
@@ -139,7 +134,11 @@ pub async fn pick_attachments(
         .map(|p| p.path().to_path_buf())
         .collect::<Vec<_>>();
     blocking(move || {
-        portable_files::stage_draft_attachments(&qamille::model::Store::data_dir(), &paths)
+        portable_files::stage_picked_draft_attachments(
+            &Store::data_dir(),
+            &paths,
+            existing.as_deref().unwrap_or_default(),
+        )
     })
     .await
 }

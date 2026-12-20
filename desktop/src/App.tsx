@@ -314,6 +314,7 @@ function MainWindow() {
       // The control that had the focus when each composer opened (by draft id): the place to go back to
       // when the composer closes and nothing in the list is selected.
       composerOpeners: new Map<number, HTMLElement>(),
+      creatingDrafts: new Set<string>(),
       // The last workspace reload that a composer asked for (it saved or queued something): the lists it
       // rebuilds settle when this is done.
       workspaceSettling: Promise.resolve(),
@@ -1085,6 +1086,7 @@ function MainWindow() {
     // Account buttons filter mail, so pages without mail hand over to the inbox.
     if (!isMailView()) return navigate('Inbox', { id });
     v.mailReturn = null;
+    s.searchUndo = null;
     s.accountId = id;
     s.selected = null;
     s.openingId = null;
@@ -1097,6 +1099,7 @@ function MainWindow() {
   function setThreads(value: boolean) {
     if (s.threads === value) return;
     v.mailReturn = null;
+    s.searchUndo = null;
     s.threads = value;
     savePreference('mail-display', value ? 'threads' : 'emails');
     s.selected = null;
@@ -1133,7 +1136,8 @@ function MainWindow() {
   function find(immediate = false) {
     v.mailReturn = null;
     s.listError = '';
-    if (v.resumingId !== null) {
+    // The old message can still match the new search while the pending one does not.
+    if (s.openingId !== null) {
       supersedeReads();
       s.openingId = null;
     }
@@ -1476,12 +1480,15 @@ function MainWindow() {
     }
   }
   async function compose(replyTo: number | null = null, forward = false, everyone = false) {
+    const accountId = replyTo === null ? s.accountId : null;
+    const key = JSON.stringify([accountId, replyTo, forward, everyone]);
+    if (v.creatingDrafts.has(key)) return false;
+    v.creatingDrafts.add(key);
     // The control that asked for the composer, before the draft is made: that wait can move the focus.
     const opener = commandsOpen ? paletteOpener.current : document.activeElement;
     try {
       // Reply All keeps this source even if the reader moves on during the request.
       const selected = s.selected;
-      const accountId = replyTo === null ? s.accountId : null;
       const source = everyone && replyTo !== null
         ? selected?.id === replyTo ? selected : await call<Email>('read_mail', { id: replyTo })
         : null;
@@ -1503,11 +1510,13 @@ function MainWindow() {
         await tick();
       }
       openComposer(draft, opener);
-      await loadWorkspace().catch((error) => notify(errorText(error), true));
+      void refreshWorkspace();
       return true;
     } catch (e) {
       notify(errorText(e), true);
       return false;
+    } finally {
+      v.creatingDrafts.delete(key);
     }
   }
   // A mailto: link, of a message or of another program (lib/mailto.ts, rule 32): a new message from the

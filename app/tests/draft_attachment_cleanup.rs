@@ -258,6 +258,71 @@ fn interrupted_staging_metadata_is_collected_after_its_lock_is_released() {
 }
 
 #[test]
+fn picker_checks_the_whole_selection_before_writing_files_or_issuing_a_lease() {
+    let scratch = Scratch::new();
+    let data = scratch.0.join("data");
+    fs::create_dir(&data).unwrap();
+    fs::File::create(data.join("base.bin"))
+        .unwrap()
+        .set_len(qamille::rules::ATTACHMENT_CAP_BYTES - 4)
+        .unwrap();
+    let existing = vec!["workspace:/base.bin".to_owned()];
+    assert_eq!(
+        portable_files::draft_attachment_budget(&data, &existing).unwrap(),
+        4
+    );
+    let files = [scratch.0.join("first.txt"), scratch.0.join("second.txt")];
+    fs::write(&files[0], b"12").unwrap();
+    fs::write(&files[1], b"345").unwrap();
+    let error = portable_files::stage_picked_draft_attachments(&data, &files, &existing)
+        .err()
+        .unwrap();
+    assert_eq!(error.message, "Attachments exceed the 25 MB limit");
+    assert!(!data.join("draft-attachments").exists());
+    assert_eq!(fs::read(&files[1]).unwrap(), b"345");
+
+    fs::write(&files[1], b"34").unwrap();
+    let staged = portable_files::stage_picked_draft_attachments(&data, &files, &existing).unwrap();
+    assert_eq!(staged.paths.len(), 2);
+    let mut full = existing;
+    for path in &staged.paths {
+        full.push(portable_files::persistent_path(path, &data).unwrap());
+    }
+    assert_eq!(
+        portable_files::draft_attachment_budget(&data, &full).unwrap(),
+        0
+    );
+    let repeated = portable_files::stage_picked_draft_attachments(&data, &files, &full).unwrap();
+    assert!(repeated.paths.is_empty() && repeated.lease_id.is_none());
+    fs::write(&files[1], b"56").unwrap();
+    assert!(portable_files::stage_picked_draft_attachments(&data, &files, &full).is_err());
+    assert_eq!(fs::read(&staged.paths[1]).unwrap(), b"34");
+    portable_files::release_draft_attachment_imports(&data, &[staged.lease_id.unwrap()]).unwrap();
+}
+
+#[test]
+fn picker_keeps_distinct_files_with_the_same_name_and_skips_identical_copies() {
+    let scratch = Scratch::new();
+    let data = scratch.0.join("data");
+    let first = scratch.0.join("report.txt");
+    fs::create_dir(scratch.0.join("other")).unwrap();
+    let second = scratch.0.join("other/report.txt");
+    fs::write(&first, b"one").unwrap();
+    fs::write(&second, b"two").unwrap();
+    let files = [first.clone(), first, second];
+    let staged = portable_files::stage_picked_draft_attachments(&data, &files, &[]).unwrap();
+    assert_eq!(staged.paths.len(), 2);
+    assert_eq!(fs::read(&staged.paths[0]).unwrap(), b"one");
+    assert_eq!(fs::read(&staged.paths[1]).unwrap(), b"two");
+    fs::write(&staged.paths[0], b"bad").unwrap();
+    let error = portable_files::stage_picked_draft_attachments(&data, &files, &staged.paths)
+        .err()
+        .unwrap();
+    assert_eq!(error.message, "A managed attachment has changed");
+    portable_files::release_draft_attachment_imports(&data, &[staged.lease_id.unwrap()]).unwrap();
+}
+
+#[test]
 fn pending_imports_survive_cleanup_and_only_the_captured_import_is_released() {
     let scratch = Scratch::new();
     let source = scratch.0.join("pending.txt");

@@ -84,6 +84,13 @@ async function visibilityAfter(session, act, wait = 3000) {
 const invoke = (session, command, args = {}) =>
   session.page.evaluate(({ command, args }) => window.__TAURI_INTERNALS__.invoke(command, args), { command, args });
 
+async function openTrayPreference(page) {
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const toggle = page.getByRole('switch', { name: 'Closing the window keeps Qamille in the notification area' });
+  await expect(toggle).toBeEnabled();
+  return toggle;
+}
+
 let failed = false;
 const step = async (name, body) => {
   try {
@@ -98,7 +105,7 @@ const step = async (name, body) => {
 
 // Part 1: the close button, the way back, minimize and «Esci».
 {
-  const session = await launchNative('background', { background: { close_to_tray: false, tray_notice_shown: true } });
+  let session = await launchNative('background', { background: { close_to_tray: false, tray_notice_shown: true } });
   const { child, data } = session;
   try {
     const main = await until('the main window', () => mainWindowOf(child.pid));
@@ -110,9 +117,7 @@ const step = async (name, body) => {
       const file = path.join(data, 'background.json');
       const original = await fs.readFile(file, 'utf8');
       const mode = (await fs.stat(file)).mode;
-      await page.getByRole('button', { name: 'Settings', exact: true }).click();
-      const toggle = page.getByRole('switch', { name: 'Closing the window keeps Qamille in the notification area' });
-      await expect(toggle).toBeEnabled();
+      const toggle = await openTrayPreference(page);
       await expect(toggle).not.toBeChecked();
       const error = page.getByText(/Could not save the window closing preference/);
       try {
@@ -183,9 +188,33 @@ const step = async (name, body) => {
       await Promise.race([exited(child), delay(10000)]);
       assert.notEqual(child.exitCode, null, 'Qamille must end within 10 s of «Esci»');
     });
+
+    // Both directions matter: true is also the default if the app silently ignores the file.
+    for (const enabled of [true, false]) {
+      await step(`R7: a new process reads close_to_tray=${enabled} from the same Sample profile`, async () => {
+        session = await session.relaunch();
+        assert.equal(session.data, data);
+        const main = await until('the reopened window', () => mainWindowOf(session.child.pid));
+        const toggle = await openTrayPreference(session.page);
+        await expect(toggle).toBeChecked({ checked: enabled });
+        assert.equal(await invoke(session, 'close_to_tray_get'), enabled);
+        if (enabled) {
+          await toggle.press('Space');
+          await expect(toggle).not.toBeChecked();
+          await expect(toggle).toBeEnabled();
+        }
+        assert.equal(await invoke(session, 'close_to_tray_get'), false);
+        const saved = JSON.parse(await fs.readFile(path.join(data, 'background.json'), 'utf8'));
+        assert.equal(saved.close_to_tray, false);
+        assert.equal(saved.tray_notice_shown, true);
+        await win('post', main.hwnd, WM_SYSCOMMAND, SC_CLOSE);
+        await until('X to quit instead of hiding the window', async () => session.child.exitCode !== null, 10000);
+        assert.equal(session.child.exitCode, 0);
+      });
+    }
   } finally {
     await session.browser?.close().catch(() => {});
-    if (child.exitCode === null) child.kill();
+    if (session.child.exitCode === null) session.child.kill();
   }
   await delay(2000);
   await fs.rm(data, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }).catch(() => {});

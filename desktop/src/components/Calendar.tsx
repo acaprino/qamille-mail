@@ -51,7 +51,7 @@ import { Input, Textarea } from '../ui/Input';
 
 export type CalendarProps = {
   active?: boolean;
-  notify: (message: string, error?: boolean) => void;
+  notify: (message: string, error?: boolean) => (() => void) | undefined;
   openSettings?: () => void;
   resume?: () => void;
 };
@@ -127,6 +127,7 @@ function minuteOfDay(timestamp: number) {
 export default function Calendar({ active = true, notify, openSettings, resume }: CalendarProps) {
   // Timers and async continuations read the newest callback, as Svelte's live props did.
   const notifyRef = useRef(notify);
+  const dismissResult = useRef<(() => void) | undefined>(undefined);
   notifyRef.current = notify;
   const say = (message: string, error?: boolean) => notifyRef.current(message, error);
 
@@ -428,6 +429,9 @@ export default function Calendar({ active = true, notify, openSettings, resume }
   }
 
   function openEditor(event: VisibleCalendarEvent | null, slot?: [string, number, number]) {
+    // The last save/delete status would cover the new editor's footer. Keep unrelated notices.
+    dismissResult.current?.();
+    dismissResult.current = undefined;
     editGeneration.current++;
     s.selected = event;
     s.deleteTarget = null;
@@ -715,7 +719,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
       // Show the calendar the new event went to, so it never seems to vanish.
       if (!event && s.hidden.includes(calendarKey(calendar))) s.hidden = s.hidden.filter((k) => k !== calendarKey(calendar));
       else await load();
-      say(tr('Evento salvato', 'Event saved'));
+      if (!s.form) dismissResult.current = say(tr('Evento salvato', 'Event saved'));
       return true;
     } catch (e) {
       s.sheetError = errorText(e);
@@ -772,7 +776,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
       // calendar's own action instead of <body>.
       await tick();
       if (document.activeElement === document.body) newEventButton.current?.focus();
-      say(tr('Evento eliminato', 'Event deleted'));
+      if (!s.form) dismissResult.current = say(tr('Evento eliminato', 'Event deleted'));
     } catch (e) {
       s.sheetError = errorText(e);
     } finally {

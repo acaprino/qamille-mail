@@ -41,6 +41,10 @@ await page.addInitScript(() => {
         ] };
       if (command === 'cancel_google_sign_in') return window.stopConsent?.();
       if (command === 'google_sign_in_page') return window.stopConsent ? 'https://accounts.google.com/o/oauth2/v2/auth?state=fake' : null;
+      if (command === 'event_join_record') {
+        window.recordRequest = structuredClone(args);
+        return;
+      }
       if (command !== 'calendar_mcp') throw new Error(`Unexpected command: ${command}`);
       window.calendarCalls.push({ action: args.action, args: structuredClone(args.args) });
       const { action } = args;
@@ -66,9 +70,32 @@ await page.addInitScript(() => {
       if (action === 'list_events') {
         if (args.args.calendar_id === window.failedCalendar) throw { message: 'Calendar offline' };
         // A recurring instance belongs only to the writable Google calendar.
-        return { items: events.filter((event) => !event.recurringEventId || args.args.calendar_id === 'ada@example.com') };
+        const items = events.filter((event) => !event.recurringEventId || args.args.calendar_id === 'ada@example.com');
+        if (window.invitation && args.args.calendar_id === 'ada@example.com') items.push(structuredClone(window.invitation));
+        return { items };
       }
       if (action === 'sync_calendar') return { status: 'complete' };
+      const request = args.args;
+      if (request.title === 'Invitation QA' || request.id === 'invitation') {
+        if (request.calendar_id !== 'ada@example.com' || request.account_id !== '1') throw new Error('Wrong invitation calendar');
+        if (action === 'create_event') {
+          window.invitation = {
+            id: 'invitation', revision: 'v1', summary: request.title,
+            start: { dateTime: request.start }, end: { dateTime: request.end },
+            attendees: request.attendees.map(email => ({ email })),
+            hangoutLink: request.online ? 'https://meet.example.test/qa' : null,
+          };
+        } else if (request.expected_revision !== window.invitation.revision) {
+          throw new Error('Stale invitation');
+        } else if (action === 'update_event') {
+          window.invitation.summary = request.title;
+          window.invitation.revision = 'v2';
+        } else if (action === 'delete_event') {
+          window.invitation = null;
+          return { status: 'deleted' };
+        }
+        return structuredClone(window.invitation);
+      }
       if (args.args.id === window.fakeSeries.id) {
         if (args.args.account_id !== '1' || args.args.calendar_id !== 'ada@example.com')
           throw new Error('Wrong calendar for the series');
@@ -98,7 +125,7 @@ await page.addInitScript(() => {
 await page.route('**/__calendar-test', (route) =>
   route.fulfill({
     contentType: 'text/html',
-    body: '<!doctype html><html><head><link rel="stylesheet" href="/src/styles.css"></head><body><main id="fixture" style="height:100vh;display:flex"></main><script type="module">const { mount } = await import("/tests/support/react-mount.js"); const { viewSidebar } = await import("/src/lib/view-sidebar.ts"); window.calendarRows = () => viewSidebar.sections.map((section) => ({ id: section.id, label: section.label, entries: section.entries.map(({ id, label, pressed, description }) => ({ id, label, pressed, description })) })); window.pressRow = (section, id) => viewSidebar.sections.find((s) => s.id === section).entries.find((e) => e.id === id).onSelect(); const { default: Component } = await import("/src/components/Calendar.tsx"); mount(Component, { target: document.querySelector("#fixture"), props: { notify: (message, error) => window.notices.push({ message, error }), openSettings: () => window.notices.push({ message: "settings" }) } });</script></body></html>',
+    body: '<!doctype html><html><head><link rel="stylesheet" href="/src/styles.css"></head><body><main id="fixture" style="height:100vh;display:flex"></main><script type="module">const { mount } = await import("/tests/support/react-mount.js"); const { viewSidebar } = await import("/src/lib/view-sidebar.ts"); window.calendarRows = () => viewSidebar.sections.map((section) => ({ id: section.id, label: section.label, entries: section.entries.map(({ id, label, pressed, description }) => ({ id, label, pressed, description })) })); window.pressRow = (section, id) => viewSidebar.sections.find((s) => s.id === section).entries.find((e) => e.id === id).onSelect(); const { default: Component } = await import("/src/components/Calendar.tsx"); mount(Component, { target: document.querySelector("#fixture"), props: { notify: (message, error) => { window.notices.push({ message, error }); }, openSettings: () => window.notices.push({ message: "settings" }) } });</script></body></html>',
   }),
 );
 const shot = async (name) => shots && (await page.screenshot({ path: `${shots}/${name}.png` }));
@@ -207,11 +234,50 @@ try {
   assert.equal(created.title, 'Design review');
   assert.equal(created.calendar_id, 'ada@example.com');
   assert.equal(created.account_id, '1');
+  assert.equal(created.send_updates, 'all');
   assert.deepEqual(created.recurrence, ['RRULE:FREQ=WEEKLY']);
   assert.deepEqual(created.attendees, ['lin@example.com']);
   assert.equal(created.all_day, false);
   assert.equal(new Date(created.end) - new Date(created.start), 3600_000);
   console.log('PASS saving sends the chosen calendar, recurrence and guests');
+
+  // The fake calendar returns the saved invitation on the next read. No invitation or recording leaves the fixture.
+  await column.locator('[data-slot="schedule-hour-slot"]').nth(14).getByRole('button').click();
+  await sheet.getByLabel('Title').fill('Invitation QA');
+  await calendarSelect.click();
+  await page.getByRole('option', { name: /ada@example.com/ }).click();
+  await sheet.getByLabel('Guests').fill('li@example.test, bob@external.test');
+  await sheet.getByText('Add Google Meet video call', { exact: true }).click();
+  await sheet.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(sheet).toBeHidden();
+  const invitation = page.getByRole('dialog', { name: 'Edit event' });
+  await block('Invitation QA').getByRole('button').click();
+  await expect(invitation.getByLabel('Guests')).toHaveValue('li@example.test, bob@external.test');
+  await invitation.getByRole('button', { name: 'Join and record' }).click();
+  await expect.poll(() => page.evaluate(() => window.recordRequest)).toMatchObject({
+    url: 'https://meet.example.test/qa', title: 'Invitation QA', eventId: null, accountId: 1, googleEventId: 'invitation',
+  });
+  await invitation.getByLabel('Title').fill('Updated invitation');
+  const updates = invitation.getByRole('combobox', { name: 'Notify' });
+  await updates.click();
+  await page.getByRole('option', { name: 'External guests only' }).click();
+  await invitation.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(invitation).toBeHidden();
+  await block('Updated invitation').getByRole('button').click();
+  await expect(invitation.getByLabel('Guests')).toHaveValue('li@example.test, bob@external.test');
+  await updates.click();
+  await page.getByRole('option', { name: 'Nobody' }).click();
+  await invitation.getByRole('button', { name: 'Delete', exact: true }).click();
+  await page.getByRole('dialog', { name: /^Delete “Updated invitation”/ }).getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(invitation).toBeHidden();
+  await expect(block('Updated invitation')).toHaveCount(0);
+  const writes = await page.evaluate(() => window.calendarCalls.filter(c => c.args.title === 'Invitation QA' || c.args.id === 'invitation'));
+  assert.deepEqual(writes.map(c => [c.action, c.args.send_updates, c.args.expected_revision ?? null]), [
+    ['create_event', 'all', null], ['update_event', 'externalOnly', 'v1'], ['delete_event', 'none', 'v2'],
+  ]);
+  assert.ok(writes[0].args.idempotency_key);
+  assert.equal(writes[1].args.attendees, undefined, 'a title edit must not reset guest responses');
+  console.log('PASS simulated invitation, join and record, edit, notification choices and cancellation by revision');
 
   // A failed save keeps the editor open and names the problem next to it.
   await page.getByRole('button', { name: 'New event', exact: true }).click();
@@ -408,8 +474,15 @@ try {
   await newPreviewEvent.getByLabel('Notes', { exact: true }).fill('First note');
   await newPreviewEvent.getByRole('button', { name: 'Save', exact: true }).click();
   const previewRow = preview.locator(EVENTS).filter({ hasText: 'Preview notes fixture' }).first();
+  const saved = preview.getByText('Event saved', { exact: true });
+  await expect(saved).toBeVisible();
   await previewRow.click();
   const existingPreviewEvent = preview.getByRole('dialog', { name: 'Edit event' });
+  // A ten-second success notice used to intercept every action in the sheet footer.
+  await expect(saved).toBeHidden({ timeout: 2000 });
+  await existingPreviewEvent.getByRole('button', { name: 'Cancel', exact: true }).click({ timeout: 2000 });
+  await expect(existingPreviewEvent).toBeHidden();
+  await previewRow.click();
   await expect(existingPreviewEvent.getByLabel('Notes', { exact: true })).toHaveValue('First note');
   await existingPreviewEvent.getByLabel('Notes', { exact: true }).fill('Revised note');
   await preview.keyboard.press('Escape');
@@ -419,8 +492,17 @@ try {
   await preview.getByRole('button', { name: 'Resume event draft', exact: true }).click();
   await expect(existingPreviewEvent.getByLabel('Notes', { exact: true })).toHaveValue('Revised note');
   await existingPreviewEvent.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(saved).toBeVisible();
   await previewRow.click();
+  await expect(saved).toBeHidden({ timeout: 2000 });
   await expect(existingPreviewEvent.getByLabel('Notes', { exact: true })).toHaveValue('Revised note');
+  await existingPreviewEvent.getByRole('button', { name: 'Delete', exact: true }).click({ timeout: 2000 });
+  await preview.getByRole('dialog', { name: /^Delete/ }).getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(previewRow).toHaveCount(0);
+  await expect(preview.getByText('Event deleted', { exact: true })).toBeVisible();
+  await preview.getByRole('button', { name: 'New event', exact: true }).click();
+  await expect(preview.getByText('Event deleted', { exact: true })).toBeHidden({ timeout: 2000 });
+  await newPreviewEvent.getByRole('button', { name: 'Cancel', exact: true }).click({ timeout: 2000 });
   await preview.close();
   assert.deepEqual(errors, []);
 } finally {

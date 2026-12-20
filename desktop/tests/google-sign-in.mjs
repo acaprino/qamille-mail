@@ -42,9 +42,20 @@ await page.route('**/__google-sign-in-test*', route => route.fulfill({
       settings: { user_name: 'Synthetic', signature: '', ai_provider: 'Offline', ai_base_url: '', ai_model: '', auto_classify: true,
         auto_tag: true, mcp_access: 'Triage', dark: false, push_labels: false, google_client_id: '', time_zone: '', locale: '',
         undo_seconds: 10 } };
-    const mountSettings = () => mount(Component, { target: document.querySelector('#fixture'), props: { workspace,
+    const panel = { current: null };
+    const mountSettings = () => mount(Component, { target: document.querySelector('#fixture'), props: { workspace, ref: panel,
       changed: () => window.workspaceChanges++, notify: (message, error) => { if (!/^Unexpected command: /.test(message)) window.signInNotices.push({ message, error: !!error }); } } });
     let component = mountSettings();
+    window.selectAccounts = () => panel.current.showSection('Accounts');
+    window.setSync = (reconnect) => component.update({ ...component.props,
+      workspace: { ...workspace, accounts: ['offline', 'expired', 'other', 'sample'].map((name, id) => ({
+        id, name, email: name + '@example.test', color: [0, 0, 0], kind: id === 3 ? 'Sample' : 'Gmail',
+      })) },
+      syncStatus: { revision: reconnect ? 1 : 2, accounts: [
+        { account_id: 1, phase: reconnect ? 'error' : 'complete', errors: reconnect ? ['synthetic'] : [], needs_reconnect: reconnect, added: 0 },
+        { account_id: 0, phase: 'error', errors: ['offline'], needs_reconnect: false, added: 0 },
+      ] },
+    });
     window.remountSettings = async () => { await unmount(component); component = mountSettings(); };
   </script></body></html>`,
 }));
@@ -56,7 +67,9 @@ const STATUS = ['notifications_get', 'mail_handler_status', 'close_to_tray_get',
 const calls = () => page.evaluate((status) => window.signInCalls.map(call => call.command).filter((command) => !status.includes(command)), STATUS);
 async function openAccounts(query = '') {
   await page.goto(`${base}/__google-sign-in-test${query}`);
-  await page.getByRole('button', { name: 'Accounts', exact: true }).click();
+  // The host normally owns the sidebar. This component fixture mounts only the settings panel.
+  await page.waitForFunction(() => !!window.selectAccounts);
+  await page.evaluate(() => window.selectAccounts());
 }
 
 try {
@@ -125,6 +138,26 @@ try {
   assert.equal(await page.evaluate(() => window.workspaceChanges), 1);
   console.log('PASS failed sign-in remains actionable and retry completes once');
 
+  await openAccounts('?reconnect');
+  await page.evaluate(() => window.setSync(true));
+  const accounts = page.getByRole('list', { name: 'Configured accounts' });
+  await expect(accounts.getByText('Sample', { exact: true })).toHaveCount(1);
+  await expect(accounts.getByText('Sync incomplete', { exact: true })).toHaveCount(1);
+  await expect(accounts.getByText('Connected', { exact: true })).toHaveCount(0);
+  const reconnect = accounts.getByRole('button', { name: /Reconnect/ });
+  await expect(reconnect).toHaveAccessibleName('Reconnect expired@example.test');
+  await reconnect.click();
+  await page.evaluate(() => window.finishGoogleSignIn('Synthetic failure'));
+  await dialog().getByRole('button', { name: 'Try again', exact: true }).click();
+  assert.deepEqual(await page.evaluate(() => window.signInCalls.filter(c => c.command === 'connect_google').map(c => c.args.loginHint)),
+    ['expired@example.test', 'expired@example.test']);
+  await page.evaluate(() => window.finishGoogleSignIn());
+  await expect(dialog()).toBeHidden();
+  await page.evaluate(() => window.setSync(false));
+  await expect(reconnect).toHaveCount(0);
+  await expect(accounts.getByText('Sync incomplete', { exact: true })).toHaveCount(1);
+  console.log('PASS reconnect is per mailbox, keeps its login hint on retry and clears on a clean sync');
+
   await openAccounts('?guide');
   await page.getByRole('button', { name: 'How to set up Google sign-in', exact: true }).click();
   await expect(setup).toBeVisible();
@@ -141,7 +174,7 @@ try {
   await signIn().click();
   await dialog().getByRole('button', { name: 'Hide', exact: true }).click();
   await page.evaluate(() => window.remountSettings());
-  await page.getByRole('button', { name: 'Accounts', exact: true }).click();
+  await page.evaluate(() => window.selectAccounts());
   await signIn().click();
   await expect(dialog()).toBeVisible();
   assert.deepEqual(await calls(), ['connect_google'], 'Returning to Settings must reuse the pending OAuth request');

@@ -28,7 +28,7 @@ pub use crate::background_rules::AUTOSTART_ARG;
 use crate::background_rules::{self, CloseAction, LegacyLauncher};
 use qamille::application::{AppError, AppResult};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use tauri::menu::{Menu, MenuItem};
@@ -71,34 +71,40 @@ impl Default for Preferences {
     }
 }
 
+impl Preferences {
+    fn update(&mut self, path: &Path, change: impl FnOnce(&mut Self)) -> AppResult<()> {
+        let mut next = self.clone();
+        change(&mut next);
+        if *self != next {
+            crate::zone::replace_file(path, &serde_json::to_vec(&next)?)?;
+            *self = next;
+        }
+        Ok(())
+    }
+}
+
 static PREFERENCES: Mutex<Option<Preferences>> = Mutex::new(None);
 
 fn preferences_path() -> PathBuf {
     qamille::model::Store::data_dir().join("background.json")
 }
 
-fn preferences() -> Preferences {
-    let mut cached = PREFERENCES.lock().unwrap_or_else(|e| e.into_inner());
-    cached
-        .get_or_insert_with(|| {
-            std::fs::read_to_string(preferences_path())
-                .ok()
-                .and_then(|text| serde_json::from_str(&text).ok())
-                .unwrap_or_default()
-        })
-        .clone()
+fn load_preferences() -> Preferences {
+    std::fs::read_to_string(preferences_path())
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
 }
 
-fn save_preferences(next: Preferences) {
+fn preferences() -> Preferences {
     let mut cached = PREFERENCES.lock().unwrap_or_else(|e| e.into_inner());
-    if cached.as_ref() == Some(&next) {
-        return;
-    }
-    // Tolerant, like the window preferences: a file that cannot be written means the defaults next time.
-    if let Ok(text) = serde_json::to_string(&next) {
-        let _ = std::fs::write(preferences_path(), text);
-    }
-    *cached = Some(next);
+    cached.get_or_insert_with(load_preferences).clone()
+}
+
+// Keep the lock across the read and write so a tray notice or autostart change cannot undo a switch.
+fn update_preferences(change: impl FnOnce(&mut Preferences)) -> AppResult<()> {
+    let mut cached = PREFERENCES.lock().unwrap_or_else(|e| e.into_inner());
+    cached.get_or_insert_with(load_preferences).update(&preferences_path(), change)
 }
 
 fn words(italian: &'static str, english: &'static str) -> &'static str {
@@ -126,14 +132,19 @@ pub fn hide(app: &AppHandle) {
     let Some(window) = app.get_webview_window("main") else { return };
     let _ = window.hide();
     crate::native_feel::set_webview_visible(&window, false);
-    let mut next = preferences();
-    if !next.tray_notice_shown {
-        next.tray_notice_shown = true;
-        save_preferences(next);
+    // Even when the file is read-only, only ask once in this session.
+    static FIRST_HIDE: std::sync::Once = std::sync::Once::new();
+    FIRST_HIDE.call_once(|| {
+        if preferences().tray_notice_shown {
+            return;
+        }
+        if let Err(error) = update_preferences(|next| next.tray_notice_shown = true) {
+            crate::native_feel::report(&format!("tray notice could not be remembered: {error}"));
+        }
         let app = app.clone();
         // A dialog runs its own modal loop: never inside the window event that asked.
         std::thread::spawn(move || tray_notice(&app));
-    }
+    });
 }
 
 fn tray_notice(app: &AppHandle) {
@@ -149,7 +160,13 @@ fn tray_notice(app: &AppHandle) {
         .show();
     // Esc and the X are OK: Qamille stays in the tray, as the message says.
     if answer == rfd::MessageDialogResult::Custom(leave.into()) {
-        set_close_to_tray(false);
+        if let Err(error) = close_to_tray_set(false) {
+            rfd::MessageDialog::new()
+                .set_title("Qamille")
+                .set_level(rfd::MessageLevel::Warning)
+                .set_description(error.message)
+                .show();
+        }
         quit(app);
     }
 }
@@ -326,16 +343,11 @@ pub fn window_resized(window: &tauri::Window) {
     crate::native_feel::set_webview_visible(&main, visible);
 }
 
-fn set_close_to_tray(on: bool) {
-    let mut next = preferences();
-    next.close_to_tray = on;
-    save_preferences(next);
-}
-
 fn set_start_at_sign_in(on: bool) {
-    let mut next = preferences();
-    next.start_at_sign_in = on;
-    save_preferences(next);
+    // Windows already applied this change. The file is only a backup for a manual upgrade.
+    if let Err(error) = update_preferences(|next| next.start_at_sign_in = on) {
+        crate::native_feel::report(&format!("start at sign-in could not be remembered: {error}"));
+    }
 }
 
 /// Whether the setting is offered: not in a development build, whose entry would start the debug
@@ -590,8 +602,14 @@ pub fn close_to_tray_get() -> bool {
 }
 
 #[tauri::command]
-pub fn close_to_tray_set(on: bool) {
-    set_close_to_tray(on);
+pub fn close_to_tray_set(on: bool) -> AppResult<()> {
+    update_preferences(|next| next.close_to_tray = on).map_err(|error| {
+        crate::native_feel::report(&format!("close to tray could not be saved: {error}"));
+        AppError::storage(words(
+            "Impossibile salvare la preferenza di chiusura. Controlla i permessi di scrittura di background.json e riprova.",
+            "Could not save the window closing preference. Check write access to background.json and try again.",
+        ))
+    })
 }
 
 /// A guard kept the window during «Esci», or asks something: the window comes back first.
@@ -602,9 +620,32 @@ pub fn restore_main_window(app: AppHandle) {
 
 #[cfg(all(test, windows))]
 mod tests {
+    use super::Preferences;
     use super::startup::{self, StartupKeys};
     use crate::background_rules::{APPROVED_ON, run_command};
     use crate::test_registry::ScratchKey;
+
+    #[test]
+    fn failed_tray_change_keeps_the_file_and_cache_until_a_successful_retry() {
+        let path = std::env::temp_dir().join(format!("qamille-background-{}.json", std::process::id()));
+        let mut current = Preferences { close_to_tray: false, tray_notice_shown: true, start_at_sign_in: true };
+        let original = serde_json::to_vec(&current).unwrap();
+        crate::zone::replace_file(&path, &original).unwrap();
+        let permissions = std::fs::metadata(&path).unwrap().permissions();
+        let mut locked = permissions.clone();
+        locked.set_readonly(true);
+        std::fs::set_permissions(&path, locked).unwrap();
+        let result = current.update(&path, |next| next.close_to_tray = true);
+        std::fs::set_permissions(&path, permissions).unwrap();
+        assert_eq!(result.unwrap_err().code, "storage");
+        assert!(!current.close_to_tray);
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        current.update(&path, |next| next.close_to_tray = true).unwrap();
+        let saved: Preferences = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(saved, current);
+        assert!(saved.close_to_tray && saved.tray_notice_shown && saved.start_at_sign_in);
+    }
 
     /// The test's own key (`test_registry`), with a `Run` and a `StartupApproved\Run` under it: the
     /// tests never touch Windows' own `Run` key, nor the entries of the owner's copies.

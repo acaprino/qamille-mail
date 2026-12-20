@@ -420,6 +420,53 @@ flowchart TD
     sources: ['desktop/src/components/Reader.tsx', 'desktop/src/lib/schedule.ts'],
   },
   {
+    id: 'posta-selezione-gruppi',
+    title: 'Selezionare anche i messaggi in un gruppo chiuso',
+    category,
+    page: 'Da fare',
+    summary: 'Chiude «Un giorno», seleziona tutto e controlla quante righe non vede.',
+    goal: 'Il totale comprende anche le righe nascoste. Aprire il gruppo cambia la parte nascosta del conteggio e conserva le spunte.',
+    diagram: `
+flowchart LR
+  A[Da fare] --> B[Chiudi Un giorno] --> C[Seleziona tutti] --> D[Apri Un giorno] --> E[Togli le spunte]`,
+    steps: [
+      {
+        user: 'Con «Q4 proposal» in scadenza e «Dinner» messo da parte senza data, apre «Da fare» e chiude «Un giorno».',
+        see: 'Resta visibile solo la riga con la scadenza.',
+        run: async (page) => {
+          await page.evaluate(() => window.__previewEdit(5, { set_aside: true }));
+          await page.getByRole('navigation', { name: 'Barra laterale' }).getByRole('button', { name: /^Da fare/ }).click();
+          await row(page, 'Dinner on Saturday?').waitFor();
+          await page.getByRole('button', { name: /Un giorno/ }).click();
+          await row(page, 'Dinner on Saturday?').waitFor({ state: 'hidden' });
+          await row(page, 'Q4 proposal').waitFor();
+        },
+      },
+      {
+        user: 'Attiva «Seleziona messaggi» e «Seleziona i messaggi caricati».',
+        see: 'La barra indica due selezionati di cui uno in gruppi chiusi.',
+        run: async (page) => {
+          await page.getByRole('button', { name: 'Seleziona messaggi' }).click();
+          await page.getByText('Seleziona i messaggi caricati', { exact: true }).click();
+          await page.getByRole('status').filter({ hasText: /2 selezionati.*1 in gruppi chiusi/ }).waitFor();
+        },
+      },
+      {
+        user: 'Riapre il gruppo e toglie la spunta generale.',
+        see: 'Entrambe le righe sono spuntate e il conteggio nascosto sparisce. Tolta la spunta, la selezione è vuota.',
+        run: async (page) => {
+          await page.getByRole('button', { name: /Un giorno/ }).click();
+          await page.locator('.mail-row input:checked').nth(1).waitFor({ state: 'attached' });
+          await page.getByText(/in gruppi chiusi/).waitFor({ state: 'hidden' });
+          await page.getByText('Seleziona i messaggi caricati', { exact: true }).click();
+          await page.getByRole('status').filter({ hasText: '0 selezionati' }).waitFor();
+        },
+      },
+    ],
+    variants: ['Ripetere chiudendo entrambi i gruppi, poi cambiare cartella. Nessuna spunta deve passare nella cartella di arrivo.'],
+    sources: ['desktop/src/components/MailList.tsx', 'desktop/src/lib/groups.ts'],
+  },
+  {
     id: 'posta-selezione-multipla',
     title: 'Agire su più messaggi insieme',
     category,
@@ -468,6 +515,19 @@ flowchart TD
           for (const subject of [/Design review moved/, /Dinner on Saturday/]) {
             await stack.getByRole('button', { name: subject }).click({ trial: true, timeout: 1500 });
           }
+        },
+      },
+      {
+        user: 'Preme subito i due «Annulla», cominciando da quello più in basso.',
+        see: 'Tornano entrambe le righe. Nessun avviso intercetta il clic e la pila si svuota.',
+        run: async (page) => {
+          const stack = page.getByRole('region', { name: 'Azioni recenti sulle email' });
+          const undo = stack.getByRole('button', { name: /^Annulla:/ });
+          await undo.nth(1).click({ timeout: 1500 });
+          await undo.first().click({ timeout: 1500 });
+          await row(page, 'Design review moved').waitFor();
+          await row(page, 'Dinner on Saturday').waitFor();
+          await stack.waitFor({ state: 'hidden' });
         },
       },
     ],

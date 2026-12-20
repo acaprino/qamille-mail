@@ -68,11 +68,13 @@ flowchart LR
       },
       {
         user: 'Torna a «Posta»',
-        see: 'La posta torna sulla stessa cartella, Posta in arrivo; il messaggio di prima non è più aperto e il pannello di lettura dice «Seleziona un messaggio».',
+        see: 'Durante il caricamento il totale resta in attesa. Quando la cartella è pronta, si riapre «Q4 proposal» se è ancora presente.',
         shot: 'di-nuovo-posta',
+        recapture: true,
         run: async (page) => {
           await place(page, 'Posta').click();
           await page.getByRole('heading', { name: 'Posta in arrivo', level: 1 }).waitFor();
+          await page.getByRole('heading', { name: /Q4 proposal/, level: 2 }).waitFor();
         },
       },
     ],

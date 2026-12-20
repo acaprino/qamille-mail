@@ -62,7 +62,7 @@ const main = (page) => page.getByRole('main', { name: 'Impostazioni' });
 
 ```mermaid
 flowchart TD
-  A[Impostazioni → «Account»] --> B[Elenco «Account collegati»]
+  A[Impostazioni → «Account»] --> B[Elenco «Account configurati»]
   A -->|«Accedi con Google»| C[Browser: consenso di Google]
   C -->|consenso dato| D[«Account Google collegato», prima sincronizzazione]
   C -->|annullato o scaduto| A
@@ -76,7 +76,7 @@ flowchart TD
 
 ### 1. Apre Impostazioni → «Account»
 
-«Account collegati» elenca due caselle di esempio. Scorri la pagina per raggiungere le opzioni di accesso e «Credenziali».
+«Account configurati» elenca due caselle di esempio. Scorri la pagina per raggiungere le opzioni di accesso e «Credenziali».
 
 ![Apre Impostazioni → «Account»](../screenshot/impostazioni-account/01-account.png)
 
@@ -85,7 +85,9 @@ Per un agente
 ```js
 await (async (page) => {
           await settings(page, 'Account');
-          await main(page).getByRole('list', { name: 'Account collegati' }).waitFor();
+          const accounts = main(page).getByRole('list', { name: 'Account configurati' });
+          await accounts.waitFor();
+          if (await accounts.getByText('Esempio', { exact: true }).count() !== 2) throw new Error('Stato degli account di esempio errato');
         })(page);
 await finish(page, false, 600);
 ```
@@ -144,6 +146,7 @@ Alla fine del flusso chiudi il contesto con `await context.close()`.
 
 - «Accedi con Google» mostra l’avanzamento («Mostra avanzamento accesso») mentre aspetta il browser; al ritorno un avviso dice «Account Google collegato».
 - Senza account la Posta mostra «Collega un account», che porta qui.
+- Una casella senza credenziali o con accesso scaduto mostra «Ricollega». Premilo e verifica che la pagina Google proponga l’indirizzo della riga anche dopo «Riprova». Un errore di rete da solo indica «Sincronizzazione incompleta».
 - Con un server Qamille collegato, «Sincronizza le caselle tra i miei computer» porta le stesse caselle sugli altri computer; una casella rimossa altrove chiede «Rimuovi anche qui» o «Tienila solo qui».
 - Un accesso revocato da Google lo dice sulla casella: «Accesso revocato: ricollega la casella con Google».
 - [Rimuovere la casella](impostazioni-rimuovere-account.md) elimina la posta scaricata, le azioni annullabili e le bozze locali, comprese quelle programmate. Annulla gli invii in attesa. «Controlla le bozze» compare se ci sono bozze interessate ed è facoltativo. Salva altrove quelle da conservare.
@@ -161,4 +164,6 @@ L’anteprima nel browser non mostra tutto ciò che fa l’app su Windows:
 - [`desktop/src/components/GoogleSetupGuide.tsx`](../../../desktop/src/components/GoogleSetupGuide.tsx)
 - [`desktop/src/components/MailboxSync.tsx`](../../../desktop/src/components/MailboxSync.tsx)
 - [`desktop/src/components/VaultSettings.tsx`](../../../desktop/src/components/VaultSettings.tsx)
+- [`desktop/tests/google-sign-in.mjs`](../../../desktop/tests/google-sign-in.mjs)
+- [`desktop/tests/mail-sync-feedback-native.mjs`](../../../desktop/tests/mail-sync-feedback-native.mjs)
 - [`docs/oauth-google.md`](../../../docs/oauth-google.md)

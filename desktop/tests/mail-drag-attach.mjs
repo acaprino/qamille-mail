@@ -54,7 +54,11 @@ try {
   await first.dragTo(editor);
   await expect(chips).toHaveCount(1);
   await expect(chips.first()).toContainText(/^email-\d+-.+\.eml/);
-  await expect(page.getByText('1 email attached as .eml')).toBeVisible();
+  await expect(composer.getByRole('status').filter({ hasText: '1 attachment' })).toBeVisible();
+  await composer.getByRole('combobox', { name: 'Signature', exact: true }).click({ timeout: 1500 });
+  await expect(page.getByRole('listbox')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(composer).toBeVisible();
   await expect(composer.locator('.mail-drop-hint')).toHaveCount(0);
   await expect(editor).not.toContainText('email-');
   await expect(editor).not.toContainText('[');
@@ -66,7 +70,7 @@ try {
   // The open draft lies over the list's middle: the row is taken by its start, which a person can see.
   await rows.nth(2).locator('[data-mail-open]').dragTo(editor, { sourcePosition: { x: 12, y: 12 } });
   await expect(chips).toHaveCount(3);
-  await expect(page.getByText('2 emails attached as .eml')).toBeVisible();
+  await expect(composer.getByRole('status').filter({ hasText: '3 attachments' })).toBeVisible();
   console.log('PASS dragging a checked row attaches the whole selection');
 
   await first.dragTo(editor);
@@ -82,6 +86,25 @@ try {
   });
   if (label !== '2 emails') throw new Error(`Unexpected drag label: ${label}`);
   console.log('PASS the multi-message drag label is translated');
+
+  // Carry the actual attachments through a save, reopen, send and real undo click.
+  const files = await chips.allTextContents();
+  const subject = 'QA three messages attached';
+  await composer.getByRole('combobox', { name: 'To', exact: true }).fill('qa@example.invalid');
+  await composer.getByRole('textbox', { name: 'Subject', exact: true }).fill(subject);
+  await editor.fill('Keep the attached messages.');
+  await composer.getByRole('button', { name: 'Save and close draft' }).click();
+  await expect(composer).toHaveCount(0);
+  await page.getByRole('button', { name: /^Drafts\s*\d*$/ }).click();
+  await page.getByRole('button', { name: new RegExp(subject) }).first().click();
+  await expect(chips).toHaveText(files);
+  await composer.getByRole('button', { name: 'Send', exact: true }).click();
+  await page.getByRole('button', { name: /^Undo: .*QA three messages attached/ }).click({ timeout: 3000 });
+  await expect(chips).toHaveText(files);
+  await expect(editor).toContainText('Keep the attached messages.');
+  await chips.nth(1).getByRole('button', { name: /^Remove / }).click();
+  await expect(chips).toHaveText([files[0], files[2]]);
+  console.log('PASS reopening and undoing Send preserve the three files, removing one keeps its neighbours');
 
   if (errors.length) throw new Error(`Page errors: ${errors.join('\n')}`);
 } finally {

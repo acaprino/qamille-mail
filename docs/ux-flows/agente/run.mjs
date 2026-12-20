@@ -13,9 +13,11 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { PREVIEW_URL, calls, launch, open, root } from './harness.mjs';
 import { flowPage, indexPage } from './pagine.mjs';
+import { controlChecklist } from './controlli.mjs';
 
-const args = process.argv.slice(2);
-const writeDocs = !args.includes('--no-docs');
+const withControls = process.argv.includes('--controls');
+const args = process.argv.slice(2).filter((arg) => arg !== '--controls');
+const writeDocs = !withControls && !args.includes('--no-docs');
 const folder = path.join(import.meta.dirname, 'flussi');
 const flows = [];
 for (const file of fs.readdirSync(folder).filter((name) => name.endsWith('.mjs')).sort()) {
@@ -64,11 +66,17 @@ async function capture(browser, flow, write) {
   try {
     session = await open(browser, flow, errors);
     const { page } = session;
+    const controls = [];
+    const collect = async (label) => {
+      if (withControls) controls.push(controlChecklist(label, await page.locator('body').ariaSnapshot()));
+    };
+    await collect('0. Apertura');
     for (const [index, step] of flow.steps.entries()) {
       phase = `step ${index + 1} (${step.user})`;
       const before = (await calls(page)).length;
       await step.run(page);
       await finish(page, step.keepPointer, step.settle ?? 300);
+      await collect(`${index + 1}. ${step.user}`);
       if (step.shot) {
         const name = slug(index, step);
         names.add(name);
@@ -78,6 +86,7 @@ async function capture(browser, flow, write) {
       if (errors.length) throw new Error(errors.join('\n'));
     }
     phase = 'render';
+    if (withControls) fs.writeFileSync(write(`controlli/${flow.id}.md`), controls.join('\n'));
     if (writeDocs) fs.writeFileSync(write(`flussi/${flow.id}.md`), flowPage(flow, asked));
     const dir = path.join(destination, 'screenshot', flow.id);
     if (fs.existsSync(dir)) {

@@ -185,6 +185,7 @@ export default function MeetingList({
           groups[name].length ? (
             <ItemGroup
               key={name}
+              role="group"
               data-group={name}
               title={labels[name]}
               // What is being recorded now asks for attention: the theme's second colour, before the name.

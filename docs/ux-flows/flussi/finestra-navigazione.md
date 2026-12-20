@@ -149,9 +149,9 @@ await finish(page, false, 300);
 
 ### 6. Torna a «Posta»
 
-La posta torna sulla stessa cartella, Posta in arrivo; il messaggio di prima non è più aperto e il pannello di lettura dice «Seleziona un messaggio».
+Durante il caricamento il totale resta in attesa. Quando la cartella è pronta, si riapre «Q4 proposal» se è ancora presente.
 
-![Torna a «Posta»](../screenshot/finestra-navigazione/06-di-nuovo-posta.png)
+_Immagine da aggiornare alla prossima acquisizione._
 
 Per un agente
 
@@ -159,6 +159,7 @@ Per un agente
 await (async (page) => {
           await place(page, 'Posta').click();
           await page.getByRole('heading', { name: 'Posta in arrivo', level: 1 }).waitFor();
+          await page.getByRole('heading', { name: /Q4 proposal/, level: 2 }).waitFor();
         })(page);
 await finish(page, false, 300);
 ```

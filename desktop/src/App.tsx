@@ -132,7 +132,7 @@ interface AppState {
   sectionLocks: Record<number, string>;
   visibleOrder: number[];
   settingsDirty: boolean;
-  leaveTarget: Folder | 'close' | null;
+  leaveTarget: Folder | 'Mail' | 'close' | null;
   composers: Draft[];
   activeComposerId: number | null;
   closingWindow: boolean;
@@ -142,6 +142,7 @@ interface AppState {
   search: string;
   displayedQuery: string;
   searchError: string;
+  listError: string;
   searchSort: string;
   remoteBusy: boolean;
   /** Where the server search stopped, for «Altri risultati dal server»; only for `remoteQuery`. */
@@ -251,6 +252,7 @@ function MainWindow() {
     search: '',
     displayedQuery: '',
     searchError: '',
+    listError: '',
     searchSort: '',
     remoteBusy: false,
     remoteNext: null,
@@ -287,9 +289,15 @@ function MainWindow() {
       // overrides them (see seedSyncActivities).
       syncEventAccounts: new Set<number>(),
       listRequest: 0,
+      // Remember the location, never a copy of the message or its permissions.
+      mailReturn: null as null | {
+        folder: Folder; accountId: number | null; search: string; sort: string;
+        id: number | undefined; loaded: number; reveal: boolean;
+      },
       workspaceRequest: 0,
       startupRequest: 0,
       readRequest: 0,
+      resumingId: null as number | null,
       rereadSeq: 0,
       // Messages shown as read before the backend has said so (INV-006): opening one marks it at once.
       // The value tells whether the Inbox counter was lowered for it, so that taking the mark back
@@ -366,6 +374,7 @@ function MainWindow() {
   }
   // A newer read supersedes the ones still waiting: returns the number of the new one.
   function supersedeReads() {
+    v.resumingId = null;
     for (const id of v.earlyMarks.keys()) {
       v.markOwner.delete(id);
       markReadLocally(id, false);
@@ -471,9 +480,17 @@ function MainWindow() {
         // The local counter already accounts for the marks waiting for the backend.
         if (s.workspace && [...v.shownRead.values()].some(Boolean))
           result = { ...result, counts: { ...result.counts, Inbox: s.workspace.counts.Inbox } };
-        if (s.accountId !== null && !result.accounts.some((account) => account.id === s.accountId))
-          s.accountId = null;
+        const removed = s.workspace?.accounts.filter((old) => !result.accounts.some((a) => a.id === old.id));
         s.workspace = result;
+        if (removed?.length) {
+          // A pending read or search undo must not bring a removed mailbox back on screen.
+          s.searchUndo = null;
+          v.mailReturn = null;
+          if (s.accountId === null || removed.some((account) => account.id === s.accountId)) {
+            if (isMailView()) selectAccount(null);
+            else s.accountId = null;
+          }
+        }
       }
     } finally {
       v.snapshotsRunning--;
@@ -512,17 +529,18 @@ function MainWindow() {
     s.loading = true;
     const pageSize = s.search ? 20 : 60;
     const search = s.search;
+    const resume = v.mailReturn;
     const query = {
       folder: s.view, account_id: s.accountId, search: mailSearchQuery(search), threads: s.threads,
       sort: search ? mailSearchSort(search, s.searchSort) : '',
     };
     try {
       const result =
-        keepLoaded && !append
+        (keepLoaded || resume) && !append
           ? await listLoaded(
               query,
               // next_offset counts the rows already requested, even when a refresh dropped some.
-              Math.max(pageSize, s.page.next_offset ?? s.page.items.length),
+              Math.max(pageSize, resume?.loaded ?? s.page.next_offset ?? s.page.items.length),
               () => request !== v.listRequest,
             )
           : await call<MailPage>('list_mail', {
@@ -545,9 +563,17 @@ function MainWindow() {
       }
       s.displayedQuery = s.search;
       s.searchError = '';
+      s.listError = '';
+      v.mailReturn = null;
+      const id = resume?.id;
+      if (resume && id !== undefined && resume.accountId === s.accountId && resume.search === search &&
+          result.items.some((item) => item.message_ids.includes(id) || item.replies?.some((reply) => reply.id === id))) {
+        void open(id, resume.reveal, 'resume');
+      }
     } catch (e) {
       if (request === v.listRequest) {
         if (s.search) s.searchError = errorText(e);
+        else if (!s.page.items.length) s.listError = errorText(e);
         else notify(errorText(e), true);
       }
     } finally {
@@ -865,14 +891,15 @@ function MainWindow() {
     // So is one that "Show more" loaded after the list was read: it is a copy kept beside the page.
     patchExtraRead(id, read);
   }
-  async function open(id: number, reveal = true) {
+  async function open(id: number, reveal = true, intent: 'read' | 'resume' = 'read') {
     if (reveal) {
       setShowReader(true);
       setListCursor(null);
     }
-    if (s.openingId === id) return;
+    if (s.openingId === id && v.resumingId === null) return;
     if (shownOnly(id) && !s.openedShownOnly.has(id)) s.openedShownOnly = new Set([...s.openedShownOnly, id]);
     const request = supersedeReads();
+    if (intent === 'resume') v.resumingId = id;
     const row =
       s.page.items.find((item) => item.message_ids.includes(id)) ||
       s.page.items.find((item) => item.replies?.some((reply) => reply.id === id)) ||
@@ -885,12 +912,12 @@ function MainWindow() {
     // A row that stands for this one message tells at once that it is unread: show it read from
     // the click on. A conversation row cannot say which of its messages is unread; that waits
     // for the message itself.
-    if (
+    if (intent === 'read' && (
       v.shownRead.has(id) ||
       s.page.items.some((item) => !item.read && item.message_ids.length === 1 && item.message_ids[0] === id) ||
       // A reply says for itself whether it is unread, so it reads as read from the click on too.
       s.page.items.some((item) => item.replies?.some((reply) => reply.id === id && !reply.read))
-    ) {
+    )) {
       if (!v.shownRead.has(id)) v.earlyMarks.set(id, request);
       markReadLocally(id, true);
       v.markOwner.set(id, request);
@@ -916,6 +943,8 @@ function MainWindow() {
             if (request === v.readRequest) notify(errorText(error), true);
           });
       }
+      // Navigating back must preserve an explicit unread mark, even one made on another device.
+      if (intent === 'resume') return;
       if (email.read) {
         // The backend had it read already, so the row that said otherwise was out of date.
         answered = true;
@@ -943,12 +972,15 @@ function MainWindow() {
         // Nothing was marked on the backend (older click, error): the message is still unread.
         if (!answered) markReadLocally(id, false);
       }
-      if (request === v.readRequest) s.openingId = null;
+      if (request === v.readRequest) {
+        s.openingId = null;
+        v.resumingId = null;
+      }
     }
   }
   /** Goes to `next` (and `account`). `then` runs once the view is there: at once, or after the
    *  unsaved-settings question let the user leave; never if they stay. */
-  function navigate(next: Folder, account?: { id: number | null }, then?: () => void) {
+  function navigate(next: Folder | 'Mail', account?: { id: number | null }, then?: () => void) {
     if (s.view === 'Settings' && next !== 'Settings' && s.settingsDirty) {
       // A close waiting for the question is over: the question is about this view now.
       answerClose(false);
@@ -991,7 +1023,18 @@ function MainWindow() {
     v.closeAnswer = null;
     answer?.(leave);
   }
-  function goTo(next: Folder) {
+  function goTo(target: Folder | 'Mail') {
+    if (target === 'Mail' && isMailView()) return;
+    const next = target === 'Mail' ? v.mailReturn?.folder ?? 'Inbox' : target;
+    if (special.has(next)) {
+      if (isMailView() && !v.mailReturn) {
+        v.mailReturn = {
+          folder: s.view, accountId: s.accountId, search: s.displayedQuery, sort: s.searchSort,
+          id: s.selected?.id ?? v.resumingId ?? undefined, loaded: s.page.items.length, reveal: showReader,
+        };
+      }
+    } else if (target !== 'Mail') v.mailReturn = null;
+    const resume = target === 'Mail' ? v.mailReturn : null;
     if (next === 'Calendar') setCalendarVisited(true);
     if (next === 'Assistant') setAssistantVisited(true);
     setSidebarOpen(false);
@@ -999,11 +1042,12 @@ function MainWindow() {
     s.filtersOpen = false;
     clearTimeout(v.searchTimer);
     s.view = next;
-    s.search = '';
-    s.searchInput = '';
+    s.search = resume?.search ?? '';
+    s.searchInput = s.search;
     s.searchError = '';
+    s.listError = '';
     s.displayedQuery = '';
-    s.searchSort = '';
+    s.searchSort = resume?.sort ?? '';
     s.searchUndo = null;
     s.selected = null;
     s.openingId = null;
@@ -1042,6 +1086,7 @@ function MainWindow() {
   function selectAccount(id: number | null) {
     // Account buttons filter mail, so pages without mail hand over to the inbox.
     if (!isMailView()) return navigate('Inbox', { id });
+    v.mailReturn = null;
     s.accountId = id;
     s.selected = null;
     s.openingId = null;
@@ -1053,6 +1098,7 @@ function MainWindow() {
   }
   function setThreads(value: boolean) {
     if (s.threads === value) return;
+    v.mailReturn = null;
     s.threads = value;
     savePreference('mail-display', value ? 'threads' : 'emails');
     s.selected = null;
@@ -1087,6 +1133,12 @@ function MainWindow() {
     }
   }
   function find(immediate = false) {
+    v.mailReturn = null;
+    s.listError = '';
+    if (v.resumingId !== null) {
+      supersedeReads();
+      s.openingId = null;
+    }
     setShowReader(false);
     clearTimeout(v.searchTimer);
     ++v.listRequest;
@@ -1931,7 +1983,7 @@ function MainWindow() {
       edge={viewsAtFoot ? 'top' : 'bottom'}
       layout={stackedViews ? 'stacked' : 'inline'}
       value={mailView || view === 'Drafts' ? 'Mail' : view}
-      onValueChange={(place) => navigate(place === 'Mail' ? 'Inbox' : (place as Folder))}
+      onValueChange={(place) => navigate(place as Folder | 'Mail')}
     >
       <ToolbarTab value="Mail" icon={stackedViews ? <Icon name="mail" /> : undefined}>
         {tr('Posta', 'Mail')}
@@ -2175,6 +2227,8 @@ function MainWindow() {
                     search={s.search}
                     resultKey={`${s.displayedQuery}:${s.searchSort}`}
                     loading={s.loading}
+                    listError={s.listError}
+                    retryList={() => void loadMail()}
                     searchError={s.searchError}
                     searchTools={
                       <SearchResults
@@ -2259,6 +2313,7 @@ function MainWindow() {
               ) : view === 'Settings' ? (
                 <Settings
                   ref={settingsPanel}
+                  syncStatus={s.syncStatus}
                   sessionChanged={() => setServerSession((current) => current + 1)}
                   openDrafts={() => navigate('Drafts')}
                   dirty={s.settingsDirty}
@@ -2351,7 +2406,7 @@ function MainWindow() {
               {calendarVisited && (
                 <Calendar
                   active={view === 'Calendar'}
-                  notify={notify}
+                  notify={showNotice}
                   resume={() => navigate('Calendar')}
                   openSettings={() => {
                     navigate('Settings');

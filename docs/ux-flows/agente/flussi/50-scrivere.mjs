@@ -334,14 +334,13 @@ flowchart TD
       },
       {
         user: 'Trascina il messaggio «Design review moved to 3 pm» dall’elenco sul compositore',
-        see: 'L’email entra nell’elenco «Allegati» sotto il corpo, con «Rimuovi»: nell’immagine è sotto il bordo del compositore e si vede scorrendo. Un avviso, già sparito nell’immagine, conferma «1 email allegata come .eml». I file scelti con «Allega file» compaiono nello stesso posto.',
+        see: 'Sotto il corpo compare «1 allegato» con il nome del file .eml e «Rimuovi». La firma resta subito accessibile. I file scelti con «Allega file» compaiono nello stesso elenco.',
         shot: 'allegato',
-        settle: 900,
+        recapture: true,
         run: async (page) => {
           await row(page, 'Design review moved to 3 pm').dragTo(composer(page).getByRole('textbox', { name: 'Corpo del messaggio' }));
           await composer(page).getByRole('list', { name: 'Allegati' }).getByRole('listitem').waitFor();
-          // The notice «1 email allegata come .eml» covers the foot of the composer: let it go.
-          await page.clock.fastForward(10000);
+          await composer(page).getByRole('combobox', { name: 'Firma' }).click({ trial: true, timeout: 1500 });
         },
       },
       {

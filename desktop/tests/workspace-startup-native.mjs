@@ -158,8 +158,8 @@ async function assertAccountsAccessible(session) {
   await expect(page.getByRole('textbox', { name: 'Your name', exact: true })).toHaveValue('You');
   await page.locator('.settings-nav').getByRole('button', { name: 'Accounts', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Your email accounts', exact: true })).toBeVisible();
-  // No account yet: the list of connected accounts is not drawn at all.
-  await expect(page.getByRole('list', { name: 'Connected accounts', exact: true })).toHaveCount(0);
+  // No account yet: the list of configured accounts is not drawn at all.
+  await expect(page.getByRole('list', { name: 'Configured accounts', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Sign in with Google', exact: true })).toBeEnabled();
   await assertNoErrors(session);
 }

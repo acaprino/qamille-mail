@@ -122,12 +122,31 @@ await (async (page) => {
 await finish(page, false, 300);
 ```
 
+### 4. Preme subito i due «Annulla», cominciando da quello più in basso.
+
+Tornano entrambe le righe. Nessun avviso intercetta il clic e la pila si svuota.
+
+Per un agente
+
+```js
+await (async (page) => {
+          const stack = page.getByRole('region', { name: 'Azioni recenti sulle email' });
+          const undo = stack.getByRole('button', { name: /^Annulla:/ });
+          await undo.nth(1).click({ timeout: 1500 });
+          await undo.first().click({ timeout: 1500 });
+          await row(page, 'Design review moved').waitFor();
+          await row(page, 'Dinner on Saturday').waitFor();
+          await stack.waitFor({ state: 'hidden' });
+        })(page);
+await finish(page, false, 300);
+```
+
 Alla fine del flusso chiudi il contesto con `await context.close()`.
 
 ## Varianti e casi limite
 
 - Ogni clic su una casella spunta o toglie solo quella riga; per prenderle tutte c’è «Seleziona i messaggi caricati».
-- «Seleziona i messaggi caricati» include anche le [righe dei gruppi chiusi](posta-selezione-gruppi.md). Controlla il totale prima di agire. In «Conversazioni» l’azione riguarda tutti i messaggi della riga presenti nella vista. La barra distingue righe ed email.
+- «Seleziona i messaggi caricati» prende tutte le righe caricate; in «Da fare» include anche quelle di un gruppo chiuso, e la barra dice quante sono. Controlla il totale prima di agire. In «Conversazioni» l’azione riguarda tutti i messaggi della riga presenti nella vista. La barra distingue righe ed email.
 - Tasto destro su una riga spuntata: il menu agisce su tutte le righe selezionate (vedi [Menu del tasto destro](posta-menu-riga.md)).
 - Cambiare cartella, account o ricerca svuota la selezione.
 

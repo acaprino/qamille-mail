@@ -1,0 +1,65 @@
+# Playbook dei test di Qamille
+
+Apri il [registro dei 60 flussi](flussi.md). Ogni riga rimanda a una ricetta, agli esiti attesi passo per passo e a una verifica finale. Esegui separatamente tutte le varianti, anche quando il percorso principale riesce. Questo è un piano di collaudo. Il risultato di una sessione va registrato a parte.
+
+| Parte dell’app | Prove complete e controlli singoli |
+|---|---|
+| [Posta, ricerca e allegati](posta.md) | P-E1 ricezione e risposta, P-E2 composizione con file, riavvio e invio, P-E3 ricerca e azioni multiple, P-E4 anteprima e inoltro. Matrici P, Q e C. |
+| [Calendario e account](calendario.md) | CAL-E1–4 creazione, inviti, modifiche, cancellazione e conflitti. ACC-E1–3 registrazione, riconnessione e rimozione. |
+| [Riunioni e Meet](riunioni.md) | RIU-01–08 dall’invito alla registrazione, ascolto, recupero, trascrizione, verbale ed esportazione. |
+| [Rubrica, assistente e attività](rubrica.md) | Contatti, origini, duplicati, composizione, fonti della risposta e verifica della cronologia. |
+| [Finestre, scorciatoie e impostazioni](finestre.md) | Avvio, comandi Windows, accessibilità, preferenze, archivio, protezione dei dati, servizi e ripristino. |
+| [MCP](mcp.md) | 215 controlli di protocollo e delle operazioni esposte dagli 81 strumenti. Comprende i rifiuti previsti. |
+
+## Profilo di collaudo
+
+1. Annota commit, edizione, versione dell’eseguibile, Windows, WebView2, lingua, scala e dimensioni. Usa un utente di collaudo e cartelle temporanee dedicate per archivio, credenziali e WebView. Verifica prima di ogni scrittura che le sole caselle attive siano sintetiche. Non usare dati o installazioni di lavoro.
+2. Parti da [sample.json](../../desktop/src/lib/sample.json) con due caselle. Usa indirizzi `@example.invalid`, password fittizie, un codice univoco nell’oggetto e un allegato noto. Per i casi di prima apertura prepara anche un archivio vuoto. Per gruppi e ricerche aggiungi le righe descritte nelle schede.
+3. Per la consegna locale usa Sample. Per il recapito o la modifica di un invito usa il simulatore del provider con due destinatari osservabili e registro delle richieste. Per Meet usa collegamento intercettato, input audio sintetico e risposte simulate. Blocca le destinazioni esterne. Nessun pagamento, messaggio, invito o accesso reale.
+4. Riparti dai dati iniziali a ogni variante. Mantieni lo stesso profilo fino alla fine di un flusso, inclusi i riavvii. Se manca un simulatore o una funzione di sistema segna **bloccato**. Un comando accettato dall’interfaccia non prova che il destinatario abbia ricevuto qualcosa.
+
+## Prova di ogni pulsante e tasto
+
+Su una macchina autorizzata, con l’[anteprima di prova](../ux-flows/riprodurre.md) attiva, esegui `node docs/ux-flows/agente/run.mjs --controls`. Nel percorso temporaneo indicato trovi `controlli/<flusso>.md` con una riga per controllo accessibile all’apertura e dopo ogni passo. Le righe ripetute restano separate. La raccolta non prova i clic e non pubblica le immagini.
+
+1. Per ogni riga identifica pannello, riga dati e comando. Aggiungi anche le voci che appaiono solo passando il puntatore, aprendo un menu, espandendo una riga, riducendo la finestra o provocando un errore. Confronta con lo schermo. Un pulsante visibile senza nome o assente nell’albero accessibile richiede una segnalazione.
+2. Da stato iniziale premi il centro del controllo col puntatore. Riparti dallo stesso stato e raggiungilo con Tab, Maiusc+Tab o le frecce. Usa Invio o Spazio secondo il ruolo. Verifica nome, focus, stato premuto, selezione, effetto esatto e ritorno del focus. Prova separatamente ogni voce, opzione, scorciatoia e pulsante di chiusura. Niente clic forzati, eventi sintetici sul bersaglio o attese fino alla scomparsa di un avviso.
+3. Ripeti sul primo e sull’ultimo elemento, con stato vuoto, disabilitato, occupato e in errore. In un campo prova incolla, cancella, valore errato, conferma e annulla. In un menu prova anche Esc e clic esterno. Durante l’attesa prova doppio clic e pressione ripetuta. Un comando disabilitato non deve modificare dati o inviare richieste.
+4. Dopo ogni modifica verifica sia lo stato visibile sia la fonte autorevole, ad esempio archivio riletto, file riaperto o ricevuta del simulatore. Confronta con l’altro account. Per le azioni annullabili prova recupero immediato, scadenza, errore e riavvio.
+5. Registra una riga anche per le varianti Windows, i controlli di sistema e le azioni senza pulsante. Le ricette browser fotografano solo gli stati raggiunti e non osservano i menu nativi o chiusi.
+
+## Regressioni da eseguire per prime
+
+| ID | Riproduzione e condizione per superare la prova | Prova mirata |
+|---|---|---|
+| R1 | Archivia due mail. Premi i due Annulla entro 5 s senza chiudere altri avvisi. Ritornano entrambe, una per clic. | [Selezione multipla](../ux-flows/flussi/posta-selezione-multipla.md) |
+| R2 | Chiudi Un giorno in Da fare, seleziona tutto. Il totale include le righe nascoste e la barra ne indica il numero prima dell’azione. | [Gruppi chiusi](../ux-flows/flussi/posta-selezione-gruppi.md) |
+| R3 | Salva e riapri subito lo stesso evento. Elimina, Annulla e Salva ricevono il clic. Ripeti dopo modifica. | [Calendario](../../desktop/tests/calendar-flow.mjs) |
+| R4 | Simula credenziali assenti su una casella e un errore di rete su un’altra. Solo la prima propone Ricollega anche dopo Riprova. | [Accesso](../../desktop/tests/google-sign-in.mjs) e [stato nativo](../../desktop/tests/mail-sync-feedback-native.mjs) |
+| R5 | Sospendi il caricamento, poi fallo fallire. Niente zero o messaggio di successo. Riprova con cartella davvero vuota e verifica zero. | [Caricamento](../../desktop/tests/mail-opening.mjs) |
+| R6 | Alterna Rubrica, Calendario e Posta durante la lettura. Riapri la stessa mail solo se è ancora nella vista. Nuova ricerca e spostamento prevalgono sulla risposta in ritardo. | [Lettore](../../desktop/tests/mail-opening.mjs) |
+| R7 | Metti in sola lettura solo il file temporaneo delle preferenze. Cambia la X con Spazio. Errore visibile, memoria e disco invariati. Ripristina la scrittura, riprova e riavvia. | [Windows](../../desktop/tests/background-native.mjs) |
+| R8 | Leggi e annulla un lavoro assente. Entrambe le risposte devono essere `not_found`. Un lavoro attivo altrove resta protetto. | [Protocollo](../../app/tests/mcp_protocol.rs) |
+| R9 | Trascina una mail nella bozza e apri subito Firma. Verifica conteggio, riapertura, invio annullato e rimozione del solo file scelto. | [Allegati](../../desktop/tests/mail-drag-attach.mjs) |
+
+## Prove trasversali per ogni flusso
+
+| Condizione | Procedura e criterio |
+|---|---|
+| Correttezza e isolamento | Usa due profili e due oggetti con lo stesso titolo ma ID diversi. Verifica account, ID, revisioni, byte e numero di richieste. Cambia account durante l’attesa. Nessuna risposta deve finire sulla nuova selezione. |
+| Resilienza | Ripeti offline, con 2 s di ritardo, timeout, risposta fuori ordine, permesso negato e ripristino. Interrompi il solo processo di prova durante un salvataggio. Riapri e verifica ultima revisione confermata, eventuale bozza locale, coda e assenza di duplicati. |
+| Stabilità e reattività | Fai sei avvii a freddo e due serie da 25 passaggi. Misura separatamente clic → primo riscontro e clic → dati utilizzabili. Registra mediana, 95° percentile, massimo, memoria e processi residui. Confronta a parità di dati e macchina con la versione precedente. Segnala blocchi, arresti, crescita persistente e regressioni ripetibili. Niente orologio virtuale nelle misure. |
+| Schermo e accessibilità | Ripeti a 1440×900, 1024×768 e al minimo nativo, con scala 100%, 150% e 200%. In anteprima includi 859 e 619 px, tema chiaro e scuro, italiano e inglese, movimento ridotto. Verifica testo lungo, contrasto, focus, scorrimento, comandi compattati e assenza di sovrapposizioni con avvisi. |
+| Privacy | Con consenso negato, credenziali scadute e permessi minimi verifica che non partano dati, registrazioni o immagini remote indesiderate. Controlla che log e avvisi non contengano password, token o Ccn esposti. Per tutte le prove conserva solo evidenze sintetiche. |
+
+## Esecuzione e registrazione
+
+- **Verify su develop** esegue i controlli economici definiti in [verify.json](../../.github/verify.json). [Il controllo del playbook](../../desktop/tests/playbook.mjs) confronta ricette, pagine, registro e catalogo MCP. Una nuova funzione richiede il caso positivo, il rifiuto o errore e la ripresa. Per un nuovo difetto aggiungi la riproduzione alla tabella e una prova ripetibile.
+- **Browser manuale** su macchina autorizzata, da `desktop`, con `npm run test:browser` per tutti i gruppi o `npm run test:browser -- --group mail` per il singolo gruppo. Gli altri gruppi sono `compose` e `settings`. Le ricette UX sono una suite distinta.
+- **Windows** usa il binario prodotto dalla pipeline. Per la sessione manuale, da `desktop`, esegui separatamente `node tests/background-native.mjs`, `node tests/mail-sync-feedback-native.mjs`, `node tests/meetings-native.mjs` e `node tests/mcp-playbook-native.mjs`. Rispetta le precondizioni degli script, compresa l’uscita completa dall’app. I controlli nativi automatici sono quelli della [release](../../.github/release.json).
+
+Copia questa intestazione nel verbale. Usa **superato**, **fallito**, **bloccato** o **da eseguire**. Indica sempre se la prova usa anteprima, Sample, servizio simulato o Windows. Una riga incompleta non vale come superata.
+
+| ID e variante | Versione e ambiente | Dati e azione | Atteso | Osservato e tempi | Esito | Evidenza e difetto |
+|---|---|---|---|---|---|---|
+| | | | | | | |

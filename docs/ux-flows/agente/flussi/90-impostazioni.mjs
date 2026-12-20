@@ -152,7 +152,7 @@ flowchart TD
     goal: 'La sezione «Account» elenca le caselle collegate e collega quelle nuove. La via normale è «Accedi con Google», che passa dal browser; in alternativa una password per le app. In fondo, la frase di trasferimento che permette di portare le credenziali su un altro computer.',
     diagram: `
 flowchart TD
-  A[Impostazioni → «Account»] --> B[Elenco «Account collegati»]
+  A[Impostazioni → «Account»] --> B[Elenco «Account configurati»]
   A -->|«Accedi con Google»| C[Browser: consenso di Google]
   C -->|consenso dato| D[«Account Google collegato», prima sincronizzazione]
   C -->|annullato o scaduto| A
@@ -163,12 +163,14 @@ flowchart TD
     steps: [
       {
         user: 'Apre Impostazioni → «Account»',
-        see: '«Account collegati» elenca due caselle di esempio. Scorri la pagina per raggiungere le opzioni di accesso e «Credenziali».',
+        see: '«Account configurati» elenca due caselle di esempio. Scorri la pagina per raggiungere le opzioni di accesso e «Credenziali».',
         shot: 'account',
         settle: 600,
         run: async (page) => {
           await settings(page, 'Account');
-          await main(page).getByRole('list', { name: 'Account collegati' }).waitFor();
+          const accounts = main(page).getByRole('list', { name: 'Account configurati' });
+          await accounts.waitFor();
+          if (await accounts.getByText('Esempio', { exact: true }).count() !== 2) throw new Error('Stato degli account di esempio errato');
         },
       },
       {
@@ -205,12 +207,13 @@ flowchart TD
     variants: [
       '«Accedi con Google» mostra l’avanzamento («Mostra avanzamento accesso») mentre aspetta il browser; al ritorno un avviso dice «Account Google collegato».',
       'Senza account la Posta mostra «Collega un account», che porta qui.',
+      'Una casella senza credenziali o con accesso scaduto mostra «Ricollega». Premilo e verifica che la pagina Google proponga l’indirizzo della riga anche dopo «Riprova». Un errore di rete da solo indica «Sincronizzazione incompleta».',
       'Con un server Qamille collegato, «Sincronizza le caselle tra i miei computer» porta le stesse caselle sugli altri computer; una casella rimossa altrove chiede «Rimuovi anche qui» o «Tienila solo qui».',
       'Un accesso revocato da Google lo dice sulla casella: «Accesso revocato: ricollega la casella con Google».',
       '[Rimuovere la casella](impostazioni-rimuovere-account.md) elimina la posta scaricata, le azioni annullabili e le bozze locali, comprese quelle programmate. Annulla gli invii in attesa. «Controlla le bozze» compare se ci sono bozze interessate ed è facoltativo. Salva altrove quelle da conservare.',
     ],
     native: ['«Accedi con Google» apre il browser di sistema e aspetta il ritorno: nell’anteprima non si può completare.'],
-    sources: [...base, 'desktop/src/components/GoogleSignInDialog.tsx', 'desktop/src/components/GoogleSetupGuide.tsx', 'desktop/src/components/MailboxSync.tsx', 'desktop/src/components/VaultSettings.tsx', 'docs/oauth-google.md'],
+    sources: [...base, 'desktop/src/components/GoogleSignInDialog.tsx', 'desktop/src/components/GoogleSetupGuide.tsx', 'desktop/src/components/MailboxSync.tsx', 'desktop/src/components/VaultSettings.tsx', 'desktop/tests/google-sign-in.mjs', 'desktop/tests/mail-sync-feedback-native.mjs', 'docs/oauth-google.md'],
   },
   {
     id: 'impostazioni-firme',

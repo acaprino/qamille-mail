@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import Button from '../ui/Button';
+import Note from '../ui/Note';
 import Avatar from '../ui/Avatar';
 import Checkbox from '../ui/Checkbox';
 import Count from '../ui/Count';
@@ -56,6 +57,8 @@ export type MailListProps = {
   threads: boolean;
   busyIds: Set<number>;
   searchError?: string;
+  listError: string;
+  retryList: () => void;
   searchTools?: ReactNode;
   accounts?: Account[];
   emptyAction?: ReactNode;
@@ -382,6 +385,8 @@ export default function MailList({
   threads,
   busyIds,
   searchError = '',
+  listError,
+  retryList,
   searchTools,
   accounts = noAccounts,
   emptyAction,
@@ -591,7 +596,7 @@ export default function MailList({
         <div className="list-title">
           <Heading level={1} size="small" tabIndex={-1}>{search ? t('Risultati di ricerca', 'Search results') : folderLabel(view)}</Heading>{' '}
           <span className="muted" aria-live="polite">
-            {headline ? (
+            {(loading || listError || searchError) && !page.items.length ? null : headline ? (
               headline.unread === 0 ? (
                 t('Tutto letto', 'All read')
               ) : (
@@ -743,7 +748,12 @@ export default function MailList({
         )}
         {/* A change of view, account, mode or display is a new list: it starts over, without motion. */}
         <Column key={`${selectionScope}:${mode}`} gap="xs" pad="xs">{rows}</Column>
-        {!loading && !items.length && !searchError && (
+        {!loading && listError && (
+          <Note tone="error" title={listError} actions={
+            <Button variant="secondary" onClick={retryList}>{t('Riprova', 'Retry')}</Button>
+          } />
+        )}
+        {!loading && !items.length && !searchError && !listError && (
             <Empty
               icon={<Icon name={search ? 'search' : caughtUp && !narrowed ? 'check' : 'mail'} size={30} />}
               title={

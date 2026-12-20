@@ -77,7 +77,7 @@ flowchart TD
     title: 'Creare, riaprire ed eliminare un evento',
     category,
     page: 'Calendario',
-    summary: 'Crea un evento locale, lo riapre senza cambiarlo e lo elimina.',
+    summary: 'Crea un evento locale, lo riapre subito, annulla, modifica il luogo e lo elimina.',
     goal: 'Un evento si crea da «Nuovo evento» o con un clic su una casella della griglia. Il modulo si apre in un pannello a destra, con il calendario ancora visibile dietro e l’evento già disegnato al suo posto.',
     diagram: `
 flowchart TD
@@ -123,23 +123,33 @@ flowchart TD
         },
       },
       {
-        user: 'Fa clic sull’evento nella griglia',
-        see: 'Il pannello «Modifica evento» ha gli stessi campi, già compilati, e in fondo «Elimina», qui ancora coperto dall’avviso «Evento salvato».',
+        user: 'Riapre subito l’evento, preme «Annulla», riapre e cambia il luogo in «Sala grande». Salva e riapre ancora.',
+        see: '«Annulla», «Salva» ed «Elimina» rispondono senza attendere la scadenza dell’avviso. Il luogo aggiornato compare alla riapertura.',
         shot: 'modifica-evento',
         settle: 700,
         run: async (page) => {
-          await page.getByRole('button', { name: /^Revisione del budget/ }).click();
-          await page.getByRole('dialog', { name: 'Modifica evento' }).waitFor();
+          const event = page.getByRole('button', { name: /^Revisione del budget/ });
+          const edit = page.getByRole('dialog', { name: 'Modifica evento' });
+          const saved = page.getByText('Evento salvato', { exact: true });
+          await event.click();
+          await saved.waitFor({ state: 'hidden', timeout: 2000 });
+          await edit.getByRole('button', { name: 'Annulla', exact: true }).click({ timeout: 2000 });
+          await edit.waitFor({ state: 'hidden' });
+          await event.click();
+          await edit.getByPlaceholder('Aggiungi un luogo').fill('Sala grande');
+          await edit.getByRole('button', { name: 'Salva', exact: true }).click({ timeout: 2000 });
+          await saved.waitFor();
+          await event.click();
+          await saved.waitFor({ state: 'hidden', timeout: 2000 });
+          if (await edit.getByPlaceholder('Aggiungi un luogo').inputValue() !== 'Sala grande') throw new Error('Il luogo modificato è andato perso');
         },
       },
       {
-        user: 'Aspetta che sparisca l’avviso e preme «Elimina»',
+        user: 'Preme subito «Elimina»',
         see: 'Una domanda di conferma avverte che l’eliminazione non si può annullare.',
         shot: 'conferma-eliminazione',
         run: async (page) => {
-          await page.clock.fastForward(11000);
-          await page.getByText('Evento salvato', { exact: true }).waitFor({ state: 'hidden' });
-          await page.getByRole('dialog', { name: 'Modifica evento' }).getByRole('button', { name: 'Elimina' }).click();
+          await page.getByRole('dialog', { name: 'Modifica evento' }).getByRole('button', { name: 'Elimina' }).click({ timeout: 2000 });
           await page.getByText('Non si può annullare').waitFor();
         },
       },

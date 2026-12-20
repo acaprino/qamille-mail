@@ -1,5 +1,7 @@
 # Come riprodurre i flussi
 
+Per il [playbook dei test](../playbook/README.md), con l’anteprima di prova già aperta su una macchina autorizzata, usa `node docs/ux-flows/agente/run.mjs --controls`. Puoi aggiungere un ID o prefisso come `posta-`. Nella cartella temporanea stampata a video trovi `controlli/<id>.md` con una casella per ogni controllo esposto nell’albero di accessibilità all’apertura e dopo ciascun passo. Il comando non pubblica le catture. Le caselle partono vuote, anche per i comandi usati nella ricetta. Prova separatamente menu chiusi, stati di errore, scorciatoie e finestre native come indicato nel playbook.
+
 Questa guida è per chi ripete un flusso, umano o agente: avviare l’anteprima, lanciare i flussi, scriverne uno nuovo,
 leggere ciò che l’anteprima non sa fare. L’indice dei flussi è nel [README](README.md).
 

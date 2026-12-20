@@ -1802,19 +1802,18 @@ fn meeting_call(context: Arc<ServiceContext>, name: &str, a: &Value, lease: Opti
                 text.as_bytes(),
             )?))
         }
-        "get_meeting_job" => {
-            let d = service.read(number(a, "id")?)?;
-            let id = required(a, "job_id")?;
-            Ok(output(encode(
-                d.jobs
-                    .iter()
-                    .find(|j| j.id == id)
-                    .ok_or_else(|| AppError::missing("Meeting job"))?,
-            )?))
-        }
-        "cancel_meeting_job" => {
+        "get_meeting_job" | "cancel_meeting_job" => {
             let id = number(a, "id")?;
             let job = required(a, "job_id")?;
+            let detail = service.read(id)?;
+            let found = detail
+                .jobs
+                .iter()
+                .find(|j| j.id == job)
+                .ok_or_else(|| AppError::missing("Meeting job"))?;
+            if name == "get_meeting_job" {
+                return Ok(output(encode(found)?));
+            }
             let owned = owned_meeting_jobs()
                 .lock()
                 .map_err(|_| AppError::storage("Job registry unavailable"))?

@@ -64,6 +64,8 @@ export function notify(message: string, error = false, actions: NoticeAction[] =
   };
   notices = [...notices, item];
   emit();
+  // The caller can retire its own status as soon as the user starts the next action.
+  return () => dismiss(id);
 }
 
 // The words are Sigrid's (WordsProvider in SigridRoot): the props are kept so the callers need not change.

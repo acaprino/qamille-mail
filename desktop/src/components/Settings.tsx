@@ -17,6 +17,7 @@ import type { Look } from '../theme/look';
 import LookSettings from '../ui/LookSettings';
 import { cancelGoogle, connectGoogle } from '../lib/google-sign-in';
 import { languageChoice, setLanguageChoice, tr, type LanguageChoice } from '../lib/i18n';
+import type { MailSyncStatus } from '../lib/mail-sync';
 import { timeZoneChoices } from '../lib/regional';
 import { useViewSidebar } from '../lib/view-sidebar';
 import { useReactive } from '../lib/store';
@@ -50,6 +51,7 @@ export type SettingsProps = {
   sessionChanged: () => void;
   openDrafts: () => void;
   workspace: Workspace;
+  syncStatus: MailSyncStatus;
   changed: () => void;
   notify: (message: string, error?: boolean) => void;
   appearance: Appearance;
@@ -109,6 +111,7 @@ export default function Settings({
   sessionChanged,
   openDrafts,
   workspace,
+  syncStatus,
   changed,
   notify,
   appearance,
@@ -134,6 +137,7 @@ export default function Settings({
     googlePending: false,
     googleDialog: false,
     googleError: '',
+    googleHint: '',
     googleGuide: false,
     developerSettings: false,
     email: '',
@@ -261,14 +265,15 @@ export default function Settings({
       form.busy = false;
     }
   }
-  async function signInWithGoogle() {
+  async function signInWithGoogle(loginHint = form.email) {
     form.googleDialog = true;
     if (form.googlePending) return;
     form.googlePending = true;
+    form.googleHint = loginHint;
     form.googleError = '';
     googleCancelled.current = false;
     try {
-      await connectGoogle(form.email);
+      await connectGoogle(loginHint);
       if (disposed.current) return;
       form.googleDialog = false;
       props.current.notify(googleCancelled.current
@@ -514,21 +519,39 @@ export default function Settings({
                     {tr('Sono supportati gli account Gmail e Google Workspace.', 'Gmail and Google Workspace accounts are supported.')}
                   </Text>
                   {workspace.accounts.length > 0 && (
-                    <ItemList aria-label={tr('Account collegati', 'Connected accounts')}>
-                      {workspace.accounts.map((account) => (
-                        <ItemRow
-                          key={account.id}
-                          plain
-                          title={account.name}
-                          description={account.email}
-                          leading={<Avatar name={account.name || account.email} color={accountHex(account.color)} size="sm" decorative />}
-                          end={
-                            <Badge variant="secondary">
-                              {account.kind === 'Sample' ? tr('Esempio', 'Sample') : tr('Collegato', 'Connected')}
-                            </Badge>
-                          }
-                        />
-                      ))}
+                    <ItemList aria-label={tr('Account configurati', 'Configured accounts')}>
+                      {workspace.accounts.map((account) => {
+                        const state = account.kind === 'Gmail' ? syncStatus.accounts.find((row) => row.account_id === account.id) : undefined;
+                        return (
+                          <ItemRow
+                            key={account.id}
+                            plain
+                            title={account.name}
+                            description={account.email}
+                            leading={<Avatar name={account.name || account.email} color={accountHex(account.color)} size="sm" decorative />}
+                            end={
+                              state?.needs_reconnect ? (
+                                <Button
+                                  variant="secondary"
+                                  disabled={form.busy || form.googlePending}
+                                  aria-label={tr(`Ricollega ${account.email}`, `Reconnect ${account.email}`)}
+                                  onClick={() => void signInWithGoogle(account.email)}
+                                >
+                                  {tr('Ricollega', 'Reconnect')}
+                                </Button>
+                              ) : (
+                                <Badge variant="secondary">
+                                  {account.kind === 'Sample'
+                                    ? tr('Esempio', 'Sample')
+                                    : state?.errors.length
+                                      ? tr('Sincronizzazione incompleta', 'Sync incomplete')
+                                      : tr('Configurato', 'Configured')}
+                                </Badge>
+                              )
+                            }
+                          />
+                        );
+                      })}
                     </ItemList>
                   )}
                   <MailboxSync accounts={workspace.accounts} drafts={workspace.drafts} openDrafts={openDrafts} changed={changed} notify={notify} />
@@ -840,7 +863,7 @@ export default function Settings({
           error={form.googleError}
           hide={() => (form.googleDialog = false)}
           cancel={cancelGoogleSignIn}
-          retry={() => void signInWithGoogle()}
+          retry={() => void signInWithGoogle(form.googleHint)}
           setup={showGoogleGuide}
         />
       )}

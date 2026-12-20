@@ -109,9 +109,9 @@ await finish(page, false, 300);
 
 ### 3. Trascina il messaggio «Design review moved to 3 pm» dall’elenco sul compositore
 
-L’email entra nell’elenco «Allegati» sotto il corpo, con «Rimuovi»: nell’immagine è sotto il bordo del compositore e si vede scorrendo. Un avviso, già sparito nell’immagine, conferma «1 email allegata come .eml». I file scelti con «Allega file» compaiono nello stesso posto.
+Sotto il corpo compare «1 allegato» con il nome del file .eml e «Rimuovi». La firma resta subito accessibile. I file scelti con «Allega file» compaiono nello stesso elenco.
 
-![Trascina il messaggio «Design review moved to 3 pm» dall’elenco sul compositore](../screenshot/scrivere-formato-allegati/03-allegato.png)
+_Immagine da aggiornare alla prossima acquisizione._
 
 Per un agente
 
@@ -119,10 +119,9 @@ Per un agente
 await (async (page) => {
           await row(page, 'Design review moved to 3 pm').dragTo(composer(page).getByRole('textbox', { name: 'Corpo del messaggio' }));
           await composer(page).getByRole('list', { name: 'Allegati' }).getByRole('listitem').waitFor();
-          // The notice «1 email allegata come .eml» covers the foot of the composer: let it go.
-          await page.clock.fastForward(10000);
+          await composer(page).getByRole('combobox', { name: 'Firma' }).click({ trial: true, timeout: 1500 });
         })(page);
-await finish(page, false, 900);
+await finish(page, false, 300);
 ```
 
 ### 4. Apre «Firma»

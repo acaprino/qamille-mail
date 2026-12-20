@@ -4,7 +4,7 @@ import Button from '../ui/Button';
 import Icon from '../ui/Icon';
 import { Disclosure, FieldGroup, FieldRow } from '../ui/Field';
 import { ItemList, ItemRow } from '../ui/ItemList';
-import { Heading } from '../ui/Layout';
+import { Heading, Text } from '../ui/Layout';
 import SaveStatus from '../ui/SaveStatus';
 import Note from '../ui/Note';
 import Select from '../ui/Select';
@@ -327,18 +327,17 @@ export default function Composer(props: ComposerProps) {
     await queue('send', null, true);
   }
   /** Takes staged files into the draft; a reply after the composer closed only releases them. */
-  function adoptImport(imported: Imported): boolean {
+  function adoptImport(imported: Imported) {
     if (m.unmounted) {
       if (imported.lease_id)
         void call('release_attachment_imports', { importLeaseIds: [imported.lease_id] }).catch(
           () => {},
         );
-      return false;
+      return;
     }
     if (imported.lease_id) m.importLeaseIds.push(imported.lease_id);
     s.draft.attachments = [...new Set([...s.draft.attachments, ...imported.paths])];
     dirty();
-    return true;
   }
   async function attach() {
     if (isLocked()) return;
@@ -381,15 +380,7 @@ export default function Composer(props: ComposerProps) {
         ids,
         existing: [...s.draft.attachments],
       });
-      if (!adoptImport(imported)) return;
-      p.current.notify(
-        imported.paths.length === 1
-          ? tr('1 email allegata come .eml', '1 email attached as .eml')
-          : tr(
-              `${imported.paths.length} email allegate come .eml`,
-              `${imported.paths.length} emails attached as .eml`,
-            ),
-      );
+      adoptImport(imported);
     } catch (e) {
       p.current.notify(errorText(e), true);
     } finally {
@@ -625,6 +616,13 @@ export default function Composer(props: ComposerProps) {
                   `Preparing ${s.attachingMail} emails as attachments…`,
                 )}
           </p>
+        )}
+        {draft.attachments.length > 0 && (
+          <Text as="p" variant="muted" role="status">
+            {draft.attachments.length === 1
+              ? tr('1 allegato', '1 attachment')
+              : tr(`${draft.attachments.length} allegati`, `${draft.attachments.length} attachments`)}
+          </Text>
         )}
         {draft.attachments.length > 0 && (
           <ItemList data-compose-attachments="" aria-label={tr('Allegati', 'Attachments')}>

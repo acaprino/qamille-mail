@@ -4,9 +4,10 @@
 
 Percorsi in Qamille con i passi, le immagini disponibili e le istruzioni per ripeterli. Le varianti descrivono anche casi che le immagini non mostrano.
 
+- [Playbook dei test](../playbook/README.md) con controlli per pulsante, casi di errore e prove complete fino alla persistenza.
 - [Come riprodurre i flussi](riprodurre.md): avviare l’anteprima, lanciare un flusso, scriverne uno nuovo.
 - [Mappa delle schermate](mappa-schermate.md): le pagine dell’app e come si passa dall’una all’altra.
-- 60 flussi, 180 screenshot pubblicati dall’anteprima con i dati di esempio (`desktop/src/lib/sample.json`).
+- 60 flussi, 177 screenshot pubblicati dall’anteprima con i dati di esempio (`desktop/src/lib/sample.json`).
 - Restano da acquisire 30 immagini. I passi interessati lo indicano. Le richieste al backend verranno rilevate alla prossima acquisizione.
 
 ## Per categoria
@@ -44,19 +45,19 @@ L’elenco, il pannello di lettura e le azioni sui messaggi.
 | Flusso | Pagina | Che cosa fa la persona | Passi |
 |---|---|---|---|
 | [Passare tra cartelle, etichette e account](flussi/posta-cartelle.md) | Posta | Sceglie una cartella o un’etichetta nella barra laterale e limita la posta a un account. | 6 |
-| [Scegliere la vista di Posta in arrivo](flussi/posta-viste.md) | Posta in arrivo | Passa tra Intelligente, Tutti e Non letti, chiude una sezione, raggruppa per conversazione. | 5 |
+| [Scegliere la vista di Posta in arrivo](flussi/posta-viste.md) | Posta in arrivo | Restringe l’elenco a Urgenti, Notifiche o Newsletter, torna a Tutte, raggruppa per conversazione. | 4 |
 | [Leggere un messaggio](flussi/posta-leggere.md) | Posta in arrivo | Apre un messaggio, ne guarda i dettagli e passa al successivo. | 4 |
 | [Completare, archiviare o cestinare un messaggio](flussi/posta-completare-archiviare.md) | Posta in arrivo | Toglie un messaggio da Posta in arrivo e, se ha sbagliato, lo riporta con «Annulla». | 5 |
 | [Fissare un messaggio e segnarlo come non letto](flussi/posta-fissare-non-letto.md) | Posta in arrivo | Fissa un messaggio in cima e rimette il pallino del non letto. | 3 |
 | [Posticipare, dare una scadenza, aspettare una risposta](flussi/posta-posticipare.md) | Posta in arrivo | Manda un messaggio in Posticipati, in Da fare o in In attesa con una data. | 6 |
-| [Agire su più messaggi insieme](flussi/posta-selezione-multipla.md) | Posta in arrivo | Entra nella selezione, spunta più righe e le archivia, completa, stampa o esporta. | 3 |
+| [Selezionare anche i messaggi in un gruppo chiuso](flussi/posta-selezione-gruppi.md) | Da fare | Chiude «Un giorno», seleziona tutto e controlla quante righe non vede. | 3 |
+| [Agire su più messaggi insieme](flussi/posta-selezione-multipla.md) | Posta in arrivo | Entra nella selezione, spunta più righe e le archivia, completa, stampa o esporta. | 4 |
 | [Usare il menu del tasto destro su una riga](flussi/posta-menu-riga.md) | Posta in arrivo | Tasto destro su un messaggio: rispondi, archivia, completa, posticipa, fissa. | 1 |
 | [Aprire e salvare un allegato](flussi/posta-allegati.md) | Posta in arrivo | Apre l’anteprima di un allegato e torna al messaggio. | 3 |
 | [Riassumere un messaggio con l’IA](flussi/posta-riassunto.md) | Posta in arrivo | Chiede il riassunto del messaggio aperto e lo nasconde. | 2 |
 | [Stampare ed esportare un messaggio](flussi/posta-stampa-esporta.md) | Posta in arrivo | Apre e chiude l’anteprima di stampa di una singola email. | 2 |
 | [Sincronizzare la posta](flussi/posta-sincronizzare.md) | Posta | Chiede subito la posta nuova e vede l’esito. | 2 |
 | [Aprire un messaggio di una conversazione](flussi/posta-conversazione.md) | Posta in arrivo | Raggruppa due messaggi di prova, espande la conversazione e ne legge uno. | 2 |
-| [Controllare la selezione nei gruppi chiusi](flussi/posta-selezione-gruppi.md) | Posta in arrivo | Seleziona i messaggi caricati, controlla quanti sono nascosti e annulla la selezione. | 2 |
 
 ### Posta: cercare
 
@@ -88,7 +89,7 @@ Le viste del calendario e gli eventi.
 | Flusso | Pagina | Che cosa fa la persona | Passi |
 |---|---|---|---|
 | [Sfogliare il calendario](flussi/calendario-viste.md) | Calendario | Passa dalla settimana al mese e al giorno, poi apre la settimana successiva. | 4 |
-| [Creare, riaprire ed eliminare un evento](flussi/calendario-evento.md) | Calendario | Crea un evento locale, lo riapre senza cambiarlo e lo elimina. | 6 |
+| [Creare, riaprire ed eliminare un evento](flussi/calendario-evento.md) | Calendario | Crea un evento locale, lo riapre subito, annulla, modifica il luogo e lo elimina. | 6 |
 
 ### Rubrica
 
@@ -198,8 +199,11 @@ La pagina indica dove si svolge la funzione. Il punto di partenza e i passi per 
 - [Riassumere un messaggio con l’IA](flussi/posta-riassunto.md) · Posta: leggere e organizzare
 - [Stampare ed esportare un messaggio](flussi/posta-stampa-esporta.md) · Posta: leggere e organizzare
 - [Aprire un messaggio di una conversazione](flussi/posta-conversazione.md) · Posta: leggere e organizzare
-- [Controllare la selezione nei gruppi chiusi](flussi/posta-selezione-gruppi.md) · Posta: leggere e organizzare
 - [Rispondere e inoltrare](flussi/scrivere-rispondere.md) · Posta: scrivere
+
+### Da fare
+
+- [Selezionare anche i messaggi in un gruppo chiuso](flussi/posta-selezione-gruppi.md) · Posta: leggere e organizzare
 
 ### Bozze
 

@@ -295,14 +295,19 @@ fn sign_in_expired_comes_from_the_error_code() {
     let h = harness(Some(NOW - 600));
     let a = h.account_id;
     let mail = MailService::new(h.context.clone());
+    let needs_reconnect = || {
+        mail.sync_status().accounts.iter().find(|row| row.account_id == a).unwrap().needs_reconnect
+    };
     // A network error is not an expired sign-in.
     h.fail_with(Some(("external", "IMAP connect: timed out")));
     let _ = mail.sync();
     assert!(h.recorder.system().is_empty(), "a network error");
+    assert!(!needs_reconnect());
     // The credential is gone from the vault, or Google refuses it (`invalid_grant`).
     h.fail_with(Some(("sign_in_required", "Reconnect this mail account in Settings")));
     let _ = mail.sync();
     let _ = mail.sync();
+    assert!(needs_reconnect(), "retrying without credentials still requires sign-in");
     assert_eq!(h.recorder.system(), vec![AppEvent::SignInExpired { account_id: Some(a) }], "once per account");
     h.recorder.clear();
     h.fail_with(Some(("sign_in_expired", qamille::oauth::SIGN_IN_EXPIRED)));
@@ -311,8 +316,10 @@ fn sign_in_expired_comes_from_the_error_code() {
     // It works again: the next expiry is announced again.
     h.fail_with(None);
     mail.sync().unwrap();
+    assert!(!needs_reconnect(), "successful sync restores the account");
     h.fail_with(Some(("sign_in_expired", qamille::oauth::SIGN_IN_EXPIRED)));
     let _ = mail.sync();
+    assert!(needs_reconnect());
     assert_eq!(h.recorder.system(), vec![AppEvent::SignInExpired { account_id: Some(a) }]);
 
     // Google's refusal travels as text through the IMAP and SMTP errors, and is read back as its code.

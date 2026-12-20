@@ -1941,7 +1941,8 @@ impl MailService {
         drop(listed);
         // No lock is held between one account and the next.
         for id in targets {
-            self.sync_progress.update(id, SyncPhase::Syncing, 0, vec![]);
+            let needs_reconnect = lock_set(&self.sign_in_expired).contains(&id);
+            self.sync_progress.update(id, SyncPhase::Syncing, 0, vec![], needs_reconnect);
             self.context.events.emit(AppEvent::SyncProgress {
                 account_id: id,
                 phase: SyncPhase::Syncing,
@@ -2248,7 +2249,8 @@ impl MailService {
             };
             let added = report.added - previous_added;
             let logged = sync_activity(id, added, &real_failures(&errors, &notices));
-            self.sync_progress.update(id, phase, added, errors);
+            let needs_reconnect = lock_set(&self.sign_in_expired).contains(&id);
+            self.sync_progress.update(id, phase, added, errors, needs_reconnect);
             self.context.events.emit(AppEvent::SyncProgress {
                 account_id: id,
                 phase,

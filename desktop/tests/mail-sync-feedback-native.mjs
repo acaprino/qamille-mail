@@ -52,6 +52,7 @@ try {
   await page.reload();
   const status = () => page.evaluate(() => window.__TAURI_INTERNALS__.invoke('mail_sync_status'));
   await expect.poll(async () => (await status()).accounts[0]?.phase).toBe('error');
+  assert.equal((await status()).accounts[0].needs_reconnect, true);
   // Typed `sync-progress` events feed the activity indicator; the failure is a separate alert
   // (ADR-0007 decision 7, INV-009). The old `.sync-feedback` overlay no longer exists.
   const alert = page.locator('[data-scope="toast"][data-part="root"]:has([data-slot="toast-error"])');
@@ -68,10 +69,17 @@ try {
   await expect(alert).toContainText('Sync incomplete');
   await expect(page.getByRole('button', { name: 'Sync mail', exact: true })).toBeEnabled();
   await page.clock.fastForward(12100);
+  // Error notices stay until dismissed. Closing the alert must not clear the account's diagnosis.
+  await alert.getByRole('button').click();
   await expect(alert).toHaveCount(0);
   await expect(indicator).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Sync mail', exact: true })).toHaveAttribute('title', /Reconnect this mail account/);
-  console.log('PASS native background sync, retry, reload and automatic dismissal with retained toolbar error');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.locator('.settings-nav').getByRole('button', { name: 'Accounts', exact: true }).click();
+  const accounts = page.getByRole('list', { name: 'Configured accounts' });
+  await expect(accounts.getByRole('button', { name: `Reconnect ${store.accounts[0].email}`, exact: true })).toBeEnabled();
+  await expect(accounts.getByText('Connected', { exact: true })).toHaveCount(0);
+  console.log('PASS missing credentials still require reconnect after sync, retry, reload and alert dismissal');
 } finally {
   if (page) await page.evaluate(() => window.__TAURI_INTERNALS__.invoke('plugin:window|close', { label: 'main' })).catch(() => {});
   if (browser) await browser.close();

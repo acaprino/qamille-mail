@@ -88,6 +88,7 @@ export function indexPage(flows, captured = true) {
   out.push(
     'Percorsi in Qamille con i passi, le immagini disponibili e le istruzioni per ripeterli. Le varianti descrivono anche casi che le immagini non mostrano.',
     '',
+    '- [Playbook dei test](../playbook/README.md) con controlli per pulsante, casi di errore e prove complete fino alla persistenza.',
     '- [Come riprodurre i flussi](riprodurre.md): avviare l’anteprima, lanciare un flusso, scriverne uno nuovo.',
     '- [Mappa delle schermate](mappa-schermate.md): le pagine dell’app e come si passa dall’una all’altra.',
     `- ${flows.length} flussi, ${flows.reduce((sum, flow) => sum + flow.steps.filter((step) => step.shot && (captured || !step.recapture)).length, 0)} screenshot pubblicati dall’anteprima con i dati di esempio (\`desktop/src/lib/sample.json\`).`,

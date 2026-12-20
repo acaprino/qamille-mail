@@ -119,6 +119,7 @@ export default function Sidebar({
       onOpenChange={onOpenChange}
       onCollapsedChange={onCollapsedChange}
       toggle="head-start"
+      storageKey="qamille:sidebar-width"
       animated
       header={header}
       footer={
@@ -149,12 +150,22 @@ export default function Sidebar({
               onClick={() => navigate(id)}
               icon={icon(name)}
               end={workspace.counts[id] ? <Count value={workspace.counts[id]} /> : undefined}
+              railIndicator
             >
               {folderLabel(id)}
             </NavItem>
           ))}
         </SidebarGroup>
-        <SidebarGroup label={tr('Etichette', 'Labels')} collapsible defaultOpen={false}>
+        {/* The labels all have the same mark: on the rail they are one button that opens them as a list to search,
+            and the closed heading names the label one is in. */}
+        <SidebarGroup
+          label={tr('Etichette', 'Labels')}
+          icon={icon('tag')}
+          collapsible
+          defaultOpen={false}
+          rail="menu"
+          currentLabel={view.startsWith('label:') ? view.slice('label:'.length) : false}
+        >
           {workspace.labels.map((label, i) => (
             <NavItem key={label} active={view === `label:${label}`} onClick={() => navigate(`label:${label}`)} icon={dot(`var(--label-${(i % 5) + 1})`)}>
               {label}

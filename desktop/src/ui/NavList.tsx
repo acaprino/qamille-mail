@@ -27,11 +27,13 @@ export type NavItemProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'type'>
   end?: ReactNode;
   /** A second line under the name, in the muted ink (not on the rail). */
   description?: ReactNode;
+  /** On the rail, a dot for the `Count` at the row's end, and its value in the row's hint. */
+  railIndicator?: boolean;
 };
 
-export function NavItem({ active = false, hint, icon, end, description, children, ...rest }: NavItemProps) {
+export function NavItem({ active = false, hint, icon, end, description, railIndicator, children, ...rest }: NavItemProps) {
   const row = (
-    <SigridNavItem current={active} icon={icon} end={end} description={description} {...rest}>
+    <SigridNavItem current={active} icon={icon} end={end} description={description} railIndicator={railIndicator} {...rest}>
       {children}
     </SigridNavItem>
   );

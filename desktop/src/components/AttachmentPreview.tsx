@@ -1,10 +1,9 @@
 import { useEffect, useRef } from 'react';
+import AttachmentViewer, { type ViewerPage } from '../ui/AttachmentViewer';
 import Button from '../ui/Button';
 import Icon from '../ui/Icon';
 import { Cluster, Column, Loading, Skeleton, Text, ToggleGroup, ToggleGroupItem } from '../ui/Layout';
 import Note from '../ui/Note';
-import Select from '../ui/Select';
-import { Toolbar, ToolbarButton, ToolbarPager } from '../ui/Toolbar';
 import { CommandError, call, errorText } from '../lib/api';
 import { decodeSourceFrame } from '../lib/embedded-preview/source-frame';
 import { EmbeddedPreviewSession } from '../lib/embedded-preview/session';
@@ -14,9 +13,12 @@ import { savedFileActions, savedFileNotice } from '../lib/saved-file';
 import { useReactive } from '../lib/store';
 import type { NoticeAction } from '../ui/Toaster';
 import type { Attachment } from '../lib/types';
-import './AttachmentPreview.css';
 
-/** The preview of an attachment, inside the attachment panel, which shows its name and closes it. */
+/**
+ * The preview of an attachment, inside the attachment panel, which shows its name and closes it. The pages are drawn
+ * by Sigrid's AttachmentViewer, embedded in the panel: one under the other, each asked of the engine as it comes into
+ * view, with the zoom and the rotation of the viewer.
+ */
 export type AttachmentPreviewProps = {
   emailId: number;
   attachment: Attachment;
@@ -25,12 +27,22 @@ export type AttachmentPreviewProps = {
   notify: (message: string, error?: boolean, actions?: NoticeAction[]) => void;
 };
 
-const zooms = [
-  { label: '75%', dpi: 72 },
-  { label: '100%', dpi: 96 },
-  { label: '150%', dpi: 144 },
-  { label: '200%', dpi: 192 },
-];
+/** A4 upright: the place of a page until the first one drawn gives the real measures. */
+const A4 = { width: 210, height: 297 };
+/**
+ * The dots per inch a page is drawn at for a zoom of the viewer (1 is the width of the column): sharp at that width,
+ * sharper as the column widens, up to what the engine still draws quickly.
+ */
+export const dpiFor = (zoom: number) => Math.min(216, Math.round(120 * Math.max(1, zoom)));
+
+/** The width and height of a PNG, from its header (IHDR: bytes 16 to 23, big-endian). */
+export function pngSize(image: ArrayBuffer): { width: number; height: number } | null {
+  if (image.byteLength < 24) return null;
+  const view = new DataView(image);
+  const width = view.getUint32(16);
+  const height = view.getUint32(20);
+  return width > 0 && height > 0 ? { width, height } : null;
+}
 const noPath: number[] = [];
 
 function uniqueWarnings(values: string[]): string[] {
@@ -42,11 +54,12 @@ export default function AttachmentPreview({ emailId, attachment, path = noPath, 
   const s = useReactive(() => ({
     status: 'loading' as 'loading' | 'visual' | 'text' | 'error',
     session: null as EmbeddedPreviewSession | null,
-    page: 1,
-    pageCount: 0,
-    zoomIndex: 1,
-    image: null as { url: string; page: number; zoomIndex: number } | null,
-    pageLoading: false,
+    /** Every page of the document, in order: its measures, and its image once the engine has drawn it. */
+    pages: [] as ViewerPage[],
+    /** The viewer's zoom: 1 is the width of the column. */
+    zoom: 1,
+    /** Quarter turns clockwise, for a scan that came in sideways. */
+    rotation: 0,
     pageError: '',
     text: '',
     textLoading: false,
@@ -54,37 +67,42 @@ export default function AttachmentPreview({ emailId, attachment, path = noPath, 
     warnings: [] as string[],
     saving: false,
   }));
-  const tokens = useRef({ open: 0, page: 0, text: 0 });
+  const tokens = useRef({ open: 0, text: 0 });
+  // The images drawn so far (their object URL and the resolution they were drawn at), the pages whose own measures
+  // are known, and the pages waiting for the engine: it draws one at a time, the one asked last first.
+  const drawn = useRef(new Map<number, { dpi: number; url: string }>());
+  const measured = useRef(new Set<number>());
+  const queue = useRef<number[]>([]);
+  const drawing = useRef(false);
   const openingSession = useRef<EmbeddedPreviewSession | null>(null);
   // The latest props, for work that started before they changed.
   const props = useRef({ emailId, attachment, path, notify });
   props.current = { emailId, attachment, path, notify };
   const nested = () => (props.current.path.length ? { path: [...props.current.path] } : {});
 
-  function releaseImage() {
-    if (s.image) URL.revokeObjectURL(s.image.url);
-    s.image = null;
+  function releaseImages() {
+    for (const image of drawn.current.values()) URL.revokeObjectURL(image.url);
+    drawn.current.clear();
+    measured.current.clear();
+    queue.current = [];
+    s.pages = [];
   }
   function releaseDocument() {
     const current = s.session;
     const opening = openingSession.current;
     openingSession.current = null;
     s.session = null;
-    releaseImage();
+    releaseImages();
     opening?.dispose();
     current?.dispose();
   }
 
-  async function open(requestedPage = 1) {
+  async function open() {
     const mine = ++tokens.current.open;
-    tokens.current.page += 1;
     tokens.current.text += 1;
     releaseDocument();
-    s.page = requestedPage;
-    s.pageCount = 0;
     s.text = '';
     s.textLoading = false;
-    s.pageLoading = false;
     s.pageError = '';
     s.errorMessage = '';
     s.warnings = [];
@@ -105,11 +123,12 @@ export default function AttachmentPreview({ emailId, attachment, path = noPath, 
       if (mine !== tokens.current.open) return;
       openingSession.current = null;
       s.session = next;
-      s.pageCount = next.pageCount;
-      s.page = Math.max(1, Math.min(requestedPage, s.pageCount));
+      s.pages = Array.from({ length: next.pageCount }, () => ({ ...A4 }));
       s.warnings = uniqueWarnings(next.warnings);
+      // The first page before the viewer appears: it gives the measures the others keep their place with.
+      await drawPage(0, mine);
+      if (mine !== tokens.current.open) return;
       s.status = 'visual';
-      await loadPage(mine);
     } catch (error) {
       if (next && openingSession.current === next) {
         openingSession.current = null;
@@ -126,24 +145,59 @@ export default function AttachmentPreview({ emailId, attachment, path = noPath, 
     }
   }
 
-  async function loadPage(expectedOpen = tokens.current.open) {
+  /**
+   * Draws a page at the resolution of the zoom, unless it is already drawn that sharp. False when the engine failed
+   * or the document is no longer the one on screen.
+   */
+  async function drawPage(index: number, expectedOpen = tokens.current.open): Promise<boolean> {
     const current = s.session;
-    if (!current) return;
-    if (!current.isOpen) return open(s.page);
-    const mine = ++tokens.current.page;
-    const { page, zoomIndex } = s;
-    s.pageLoading = true;
-    s.pageError = '';
+    if (!current || index < 0 || index >= s.pages.length) return true;
+    const dpi = dpiFor(s.zoom);
+    if ((drawn.current.get(index)?.dpi ?? 0) >= dpi) return true;
     try {
-      const image = await current.render(page, zooms[zoomIndex].dpi);
-      if (mine !== tokens.current.page || expectedOpen !== tokens.current.open) return;
-      releaseImage();
-      s.image = { url: URL.createObjectURL(new Blob([image], { type: 'image/png' })), page, zoomIndex };
+      const image = await current.render(index + 1, dpi);
+      if (expectedOpen !== tokens.current.open) return false;
+      const before = drawn.current.get(index);
+      if (before && before.dpi >= dpi) return true;
+      const url = URL.createObjectURL(new Blob([image], { type: 'image/png' }));
+      if (before) URL.revokeObjectURL(before.url);
+      drawn.current.set(index, { dpi, url });
+      const size = pngSize(image);
+      // The first measures known are the best guess for the pages not drawn yet: most documents have one page size.
+      const guess = size && measured.current.size === 0 ? size : null;
+      if (size) measured.current.add(index);
+      s.pages = s.pages.map((page, at) =>
+        at === index ? { ...(size ?? page), src: url } : guess && !measured.current.has(at) ? { ...page, ...guess } : page,
+      );
+      s.pageError = '';
+      return true;
     } catch (error) {
-      if (mine !== tokens.current.page || expectedOpen !== tokens.current.open) return;
+      if (expectedOpen !== tokens.current.open) return false;
       s.pageError = errorText(error);
+      return false;
+    }
+  }
+
+  /** A page has come near the view (or the zoom changed under it): it joins the pages to draw. */
+  function needPage(index: number) {
+    queue.current = queue.current.filter((waiting) => waiting !== index);
+    queue.current.push(index);
+    void drawQueued();
+  }
+  async function drawQueued() {
+    if (drawing.current) return;
+    drawing.current = true;
+    try {
+      while (queue.current.length) {
+        const index = queue.current.pop()!;
+        if (!(await drawPage(index))) {
+          // The engine failed or the document changed: what was waiting is asked again when it is back in view.
+          queue.current = [];
+          break;
+        }
+      }
     } finally {
-      if (mine === tokens.current.page && expectedOpen === tokens.current.open) s.pageLoading = false;
+      drawing.current = false;
     }
   }
 
@@ -185,7 +239,6 @@ export default function AttachmentPreview({ emailId, attachment, path = noPath, 
   useEffect(
     () => () => {
       tokens.current.open += 1;
-      tokens.current.page += 1;
       tokens.current.text += 1;
       releaseDocument();
     },
@@ -220,20 +273,9 @@ export default function AttachmentPreview({ emailId, attachment, path = noPath, 
     if (!s.session) return;
     s.status = 'visual';
     s.errorMessage = '';
-    if (!s.image || s.image.page !== s.page || s.image.zoomIndex !== s.zoomIndex) void loadPage();
-  }
-  function changePage(delta: number) {
-    const next = s.page + delta;
-    if (next < 1 || next > s.pageCount || s.pageLoading) return;
-    s.page = next;
-    void loadPage();
-  }
-  function changeZoom() {
-    if (!s.session) return;
-    void loadPage();
   }
 
-  const { status, session, page, pageCount, zoomIndex, image, pageLoading, pageError, text, textLoading } = s;
+  const { status, session, pages, zoom, rotation, pageError, text, textLoading } = s;
   const shown =
     status === 'text'
       ? tr('Testo estratto', 'Extracted text')
@@ -277,7 +319,7 @@ export default function AttachmentPreview({ emailId, attachment, path = noPath, 
           title={s.errorMessage}
           actions={!session && (
             <Cluster>
-              <Button variant="secondary" disabled={status === 'loading'} onClick={() => void open(page)}>
+              <Button variant="secondary" disabled={status === 'loading'} onClick={() => void open()}>
                 {tr('Riprova l’anteprima', 'Retry preview')}
               </Button>
               <Button variant="text" disabled={textLoading} onClick={() => void loadText()}>
@@ -297,49 +339,30 @@ export default function AttachmentPreview({ emailId, attachment, path = noPath, 
         </Loading>
       ) : status === 'visual' ? (
         <>
-          <Toolbar aria-label={tr('Azioni sulla pagina', 'Page actions')} wrap>
-            <ToolbarPager
-              direction="horizontal"
-              position={page}
-              total={pageCount}
-              previousLabel={tr('Pagina precedente', 'Previous page')}
-              nextLabel={tr('Pagina successiva', 'Next page')}
-              onPrevious={() => changePage(-1)}
-              onNext={() => changePage(1)}
+          {pageError && (
+            <Note
+              tone="error"
+              title={pageError}
+              actions={
+                <Button variant="secondary" onClick={() => void open()}>
+                  {tr('Riprova l’anteprima', 'Retry preview')}
+                </Button>
+              }
             />
-            <Select
-              aria-label={tr('Zoom', 'Zoom')}
-              value={String(zoomIndex)}
-              items={zooms.map((zoom, index) => ({ value: String(index), label: zoom.label }))}
-              disabled={pageLoading}
-              onChange={(next) => {
-                s.zoomIndex = Number(next);
-                changeZoom();
-              }}
-            />
-            <ToolbarButton
-              label={tr('Ricarica la pagina', 'Reload page')}
-              icon={<Icon name="refresh" size={16} />}
-              disabled={pageLoading}
-              onClick={() => void loadPage()}
-            />
-            {/* In the row of the tools, so the page under it does not move while it is said. */}
-            <Text variant="note" role="status">
-              {pageLoading ? tr('Caricamento della pagina…', 'Loading page…') : ''}
-            </Text>
-          </Toolbar>
-          {pageError && <Note tone="error" title={pageError} />}
-          <div className="preview-canvas" aria-busy={pageLoading}>
-            {image && image.page === page && image.zoomIndex === zoomIndex && (
-              <img
-                src={image.url}
-                alt={tr(
-                  `Pagina ${page} dell’allegato ${attachment.name}`,
-                  `Page ${page} of attachment ${attachment.name}`,
-                )}
-              />
-            )}
-          </div>
+          )}
+          {/* The panel names the file: the viewer's own head says what it shows and the page one is at. */}
+          <AttachmentViewer
+            presentation="inline"
+            bounded
+            title={shown}
+            status={{ kind: 'ready' }}
+            pages={pages}
+            zoom={zoom}
+            onZoomChange={(next) => (s.zoom = next)}
+            rotation={rotation}
+            onRotationChange={(next) => (s.rotation = next)}
+            onNeedPage={needPage}
+          />
         </>
       ) : status === 'text' ? (
         // The text as it came out of the file, selectable to copy (Sigrid's `mono` text is).

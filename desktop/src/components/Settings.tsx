@@ -501,14 +501,16 @@ export default function Settings({
               </>
             ) : section === 'Look' ? (
               <>
-                <h2>{tr('Il colore e la densità di Qamille', 'Qamille’s colour and density')}</h2>
-                <p className="muted">
-                  {tr(
-                    'Ogni scelta si applica subito, su questo computer. Chiaro, scuro o automatico si sceglie in Generali, alla voce Aspetto.',
-                    'Every choice applies right away, on this computer. Light, dark or automatic is chosen in General, under Appearance.',
-                  )}
-                </p>
-                <LookSettings look={look} scheme={scheme} onChange={lookChanged} />
+                <Heading level={2}>{tr('Il colore, la densità e il movimento di Qamille', 'Qamille’s colour, density and motion')}</Heading>
+                <Column gap="xl">
+                  <Text as="p" variant="muted">
+                    {tr(
+                      'Ogni scelta si applica subito, su questo computer. Chiaro, scuro o automatico si sceglie in Generali, alla voce Aspetto.',
+                      'Every choice applies right away, on this computer. Light, dark or automatic is chosen in General, under Appearance.',
+                    )}
+                  </Text>
+                  <LookSettings look={look} scheme={scheme} onChange={lookChanged} />
+                </Column>
               </>
             ) : section === 'Accounts' ? (
               <>

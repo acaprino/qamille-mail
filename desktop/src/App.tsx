@@ -686,7 +686,7 @@ function MainWindow() {
       void refresh();
       return;
     }
-    followReceipts(rows);
+    followReceipts(rows.filter((row) => mine.includes(row.id)));
     const unknownCounts = s.page.next_offset !== null && s.page.unread_total != null &&
       mine.some((id) => !s.page.items.some((item) => item.id === id));
     s.page = applyRows(

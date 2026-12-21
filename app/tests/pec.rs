@@ -461,6 +461,8 @@ fn moves_follow_both_ways_and_nothing_is_lost_when_the_server_deletes() {
     mailbox.mail.act(one, "moveToInbox", None).unwrap();
     assert_eq!(mailbox.server().folder("INBOX").mail.len(), 2);
     assert!(mailbox.mail.act(one, "moveToTrash", None).unwrap_err().message.contains("Sync this message"));
+    assert!(mailbox.mail.act(one, "pin", None).is_err());
+    assert!(mailbox.mail.act(one, "markAsSeen", None).is_ok(), "opening it is no error");
     assert_eq!(folder("Uno"), "Inbox");
     mailbox.sync();
     mailbox.mail.act(one, "moveToTrash", None).unwrap();

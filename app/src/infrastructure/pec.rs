@@ -321,6 +321,8 @@ pub fn sync_in<T: Read + Write>(
     let mut trouble = None;
     let mut refused = None;
     let mut unfiled = None;
+    // A copy the server has but could not give must not be handed to it again.
+    let mut sent_known = true;
     'folders: for folder in &folders {
         let missing: Vec<u32> = folder.messages.keys().rev().copied()
             .filter(|uid| !located.contains(&(folder.name.clone(), folder.validity, *uid))).collect();
@@ -345,6 +347,7 @@ pub fn sync_in<T: Read + Write>(
                 // One message the server cannot give does not hold back the older ones.
                 Err(error @ (imap::Error::No(_) | imap::Error::Bad(_))) => {
                     refused = Some(error.to_string());
+                    sent_known &= folder.role != "Sent";
                     continue;
                 }
                 Err(error) => {
@@ -379,9 +382,12 @@ pub fn sync_in<T: Read + Write>(
                         // Not kept, so not taken: it is tried again at the next pass.
                         Err(error) => {
                             refused = Some(error.message);
+                            sent_known &= folder.role != "Sent";
                             continue;
                         }
                     };
+                    // The message is taken all the same: an antivirus that holds one of its files
+                    // must not hide that a certified message arrived.
                     if email.attachments.iter().any(|a| a.path.is_none()) {
                         refused = Some(format!("An attachment of \u{201c}{}\u{201d} could not be saved. It is still inside the original message, which you can export.", email.subject));
                     }
@@ -427,9 +433,11 @@ pub fn sync_in<T: Read + Write>(
                 changed.entry(index).or_insert_with(|| Email { remote_locations: Vec::new(), ..old.clone() });
             }
         }
-        let rows: Vec<&Email> = known.iter().enumerate().map(|(index, old)| changed.get(&index).unwrap_or(old)).chain(&fresh).collect();
-        let sent = folders.iter().find(|folder| folder.role == "Sent").map(|folder| folder.name.as_str());
-        unfiled = file_sent_copies(session, &copies_dir(root, account.id), &rows, sent);
+        if sent_known {
+            let rows: Vec<&Email> = known.iter().enumerate().map(|(index, old)| changed.get(&index).unwrap_or(old)).chain(&fresh).collect();
+            let sent = folders.iter().find(|folder| folder.role == "Sent").map(|folder| folder.name.as_str());
+            unfiled = file_sent_copies(session, &copies_dir(root, account.id), &rows, sent);
+        }
     }
     Ok(PolicySyncBatch {
         batch: SyncBatch {
@@ -566,8 +574,9 @@ pub fn apply_in<T: Read + Write>(session: &mut imap::Session<T>, email: &Email, 
         }
         return mail::apply_uid_action(session, location.uid, action);
     }
-    // Moved from here a moment ago: its new place is known only after a synchronization.
-    if matches!(action, mail::Remote::Move(_)) && email.uid.is_none() && !email.remote_locations.is_empty() {
+    // Moved from here a moment ago: its new place is known only after a synchronization. Opening it
+    // meanwhile is no error: at worst it is shown as unread again.
+    if !matches!(action, mail::Remote::Seen(true)) && email.uid.is_none() && !email.remote_locations.is_empty() {
         return Err("Sync this message before applying a server action".into());
     }
     // The server no longer has it: only the copy on this computer changes.

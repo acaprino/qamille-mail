@@ -38,7 +38,7 @@ export default [
   }],
   ['La cronologia elenca ciò che è successo, e i filtri la dividono', async (app) => {
     await app.folder('Cronologia delle attività');
-    const page = app.page.getByRole('region', { name: 'Cronologia delle attività' });
+    const page = app.page.getByRole('region', { name: 'Attività', exact: true });
     await page.locator('[data-activity-seq]').first().waitFor();
     for (const name of ['Azioni', 'Eventi', 'Errori', 'Tutto']) {
       await page.getByRole('radio', { name }).or(page.getByRole('button', { name, exact: true })).first().click();

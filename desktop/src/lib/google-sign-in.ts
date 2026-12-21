@@ -1,13 +1,14 @@
 import { call } from './api';
+import type { MailboxConnection } from './types';
 
 // Navigation can unmount Settings while the browser is still signing in.
 // Reuse that request when the user returns instead of opening another browser tab.
-let pending: Promise<void> | null = null;
+let pending: Promise<MailboxConnection> | null = null;
 
 // `loginHint` is the address typed so far, so Google's page opens on that account.
-export function connectGoogle(loginHint = ''): Promise<void> {
+export function connectGoogle(loginHint = ''): Promise<MailboxConnection> {
   if (!pending) {
-    pending = call<void>('connect_google', { loginHint: loginHint.trim() }).finally(() => {
+    pending = call<MailboxConnection>('connect_google', { loginHint: loginHint.trim() }).finally(() => {
       pending = null;
     });
   }

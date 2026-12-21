@@ -22,7 +22,7 @@ import { timeZoneChoices } from '../lib/regional';
 import { useViewSidebar } from '../lib/view-sidebar';
 import { useReactive } from '../lib/store';
 import { tick } from '../lib/tick';
-import type { Settings as WorkspaceSettings, Workspace } from '../lib/types';
+import type { MailboxConnection, Settings as WorkspaceSettings, Workspace } from '../lib/types';
 import AccountStorage from './AccountStorage';
 import MailboxSync from './MailboxSync';
 import GoogleSetupGuide from './GoogleSetupGuide';
@@ -51,7 +51,7 @@ export type SettingsProps = {
   openDrafts: () => void;
   workspace: Workspace;
   syncStatus: MailSyncStatus;
-  changed: () => void;
+  changed: (connection?: MailboxConnection) => void;
   notify: (message: string, error?: boolean) => void;
   appearance: Appearance;
   appearanceChanged: (value: Appearance) => void;
@@ -173,14 +173,20 @@ export default function Settings({
     const credentials = ['ai_provider', 'ai_base_url', 'google_client_id', 'settings_credential_receipt'];
     const credentialEdit = !!form.aiKey || !!form.googleSecret || credentials.some((key) => target[key] !== before[key]);
     const unmergedRotation = incoming.settings_credential_receipt !== form.settings.settings_credential_receipt && credentialEdit;
-    for (const [key, value] of Object.entries(incoming)) {
-      if (unmergedRotation && credentials.includes(key)) continue;
-      if (JSON.stringify(target[key]) === JSON.stringify(before[key])) target[key] = value;
+    // Keep the snapshot's key order even when connecting a mailbox adds the optional credential receipt.
+    const merged = { ...incoming };
+    const fields: Record<string, unknown> = merged;
+    for (const key of new Set([...Object.keys(before), ...Object.keys(target)])) {
+      if ((unmergedRotation && credentials.includes(key)) || JSON.stringify(target[key]) !== JSON.stringify(before[key])) {
+        if (Object.hasOwn(target, key)) fields[key] = target[key];
+        else delete fields[key];
+      }
     }
     baseline.current = incoming;
+    form.settings = merged;
   }, [incomingKey, form]);
 
-  const unsaved = JSON.stringify(settings) !== incomingKey || !!form.aiKey || !!form.googleSecret;
+  const unsaved = JSON.stringify(settings) !== JSON.stringify(baseline.current) || !!form.aiKey || !!form.googleSecret;
   useEffect(() => {
     props.current.onDirtyChange?.(unsaved);
   }, [unsaved]);
@@ -250,12 +256,12 @@ export default function Settings({
     { value: 'Send', label: tr('Lettura, organizzazione e invio', 'Read, organize and send') },
   ];
 
-  async function run(action: () => Promise<unknown>, message: string): Promise<boolean> {
+  async function run(action: () => Promise<void | MailboxConnection>, message: string): Promise<boolean> {
     form.busy = true;
     try {
-      await action();
+      const connection = await action();
+      props.current.changed(connection ?? undefined);
       props.current.notify(message);
-      props.current.changed();
       return true;
     } catch (e) {
       props.current.notify(errorText(e), true);
@@ -272,13 +278,13 @@ export default function Settings({
     form.googleError = '';
     googleCancelled.current = false;
     try {
-      await connectGoogle(loginHint);
+      const connection = await connectGoogle(loginHint);
       if (disposed.current) return;
       form.googleDialog = false;
+      props.current.changed(connection);
       props.current.notify(googleCancelled.current
         ? tr('Google aveva già confermato il collegamento. Puoi rimuovere la casella da Account.', 'Google had already confirmed the connection. You can remove the mailbox in Accounts.')
         : tr('Account Google collegato', 'Google account connected'));
-      props.current.changed();
     } catch (error) {
       if (disposed.current) return;
       if (googleCancelled.current) {
@@ -527,8 +533,8 @@ export default function Settings({
                           <ItemRow
                             key={account.id}
                             plain
-                            title={account.name}
-                            description={account.email}
+                            title={account.name || account.email}
+                            description={account.name && account.name !== account.email ? account.email : undefined}
                             leading={<Avatar name={account.name || account.email} color={accountHex(account.color)} size="sm" decorative />}
                             end={
                               state?.needs_reconnect ? (
@@ -668,12 +674,13 @@ export default function Settings({
                               onClick={() =>
                                 void run(
                                   async () => {
-                                    await call('connect_password', {
+                                    const connection = await call<MailboxConnection>('connect_password', {
                                       name: form.name,
                                       email: form.email,
                                       password: form.password,
                                     });
                                     form.password = '';
+                                    return connection;
                                   },
                                   tr('Account collegato', 'Account connected'),
                                 )

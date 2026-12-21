@@ -12,10 +12,10 @@ import { call, errorText } from '../lib/api';
 import { connectGoogle } from '../lib/google-sign-in';
 import { tr } from '../lib/i18n';
 import type { AccountInfo } from '../lib/server-connect';
+import type { MailboxConnection } from '../lib/types';
 
 export type ConnectMailboxProps = {
-  /** The mailbox is in: the workspace is read again. */
-  connected: () => void;
+  connected: (connection: MailboxConnection) => void;
   /** Opens Settings > Accounts. */
   otherWays: () => void;
 };
@@ -37,8 +37,7 @@ export default function ConnectMailbox({ connected, otherWays }: ConnectMailboxP
     setBusy(true);
     setError('');
     try {
-      await connectGoogle(email);
-      connected();
+      connected(await connectGoogle(email));
     } catch (e) {
       setError(errorText(e));
     } finally {

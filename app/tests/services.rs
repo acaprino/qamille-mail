@@ -1015,9 +1015,14 @@ fn google_connect_uses_app_client_without_user_configuration_and_keeps_tokens_pr
     store.settings.google_client_id.clear();
     let ctx = context(store, Arc::new(TestMail::default()));
     let identity = Arc::new(AppGoogleIdentity(LegacyGoogleIdentity { calls: Mutex::new(Vec::new()), hints: Mutex::new(Vec::new()), cancels: Mutex::new(0) }));
-    AccountService::new(ctx.clone(), identity.clone()).connect_google("").unwrap();
+    let connected = AccountService::new(ctx.clone(), identity.clone()).connect_google("").unwrap();
     let saved = ctx.read().unwrap();
     let account = saved.accounts.iter().find(|a| a.email == "new-user@example.com").unwrap();
+    assert_eq!(connected.accounts.len(), saved.accounts.len());
+    assert!(connected.accounts.iter().any(|a| a.id == account.id && a.email == account.email));
+    assert_eq!(Some(&connected.settings_credential_receipt), saved.settings.settings_credential_receipt.as_ref());
+    let reply = serde_json::to_string(&connected).unwrap();
+    assert!(!reply.contains("google-refresh-token") && !reply.contains("qamille-app-secret"));
     assert_eq!(account.oauth_client_id, "qamille-app-client");
     assert!(account.password.is_empty());
     assert!(saved.settings.google_client_id.is_empty());
@@ -1080,7 +1085,11 @@ fn password_reconnect_takes_the_name_typed_in_the_form() {
     let identity = Arc::new(LegacyGoogleIdentity { calls: Mutex::new(Vec::new()), hints: Mutex::new(Vec::new()), cancels: Mutex::new(0) });
     let service = AccountService::new(ctx.clone(), identity);
     service.connect_password("Primo", "pw-user@example.com", "app-password").unwrap();
-    service.connect_password("Secondo", "pw-user@example.com", "app-password").unwrap();
+    let connected = service.connect_password("Secondo", "pw-user@example.com", "app-password").unwrap();
+    let updated: Vec<_> = connected.accounts.iter().filter(|a| a.email == "pw-user@example.com").collect();
+    assert_eq!(updated.len(), 1);
+    assert_eq!(updated[0].name, "Secondo");
+    assert!(!serde_json::to_string(&connected).unwrap().contains("app-password"));
     let saved = ctx.read().unwrap();
     let matching: Vec<_> = saved.accounts.iter().filter(|a| a.email == "pw-user@example.com").collect();
     assert_eq!(matching.len(), 1);

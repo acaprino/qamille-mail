@@ -9,7 +9,7 @@
 | Id | `posta-fissare-non-letto` |
 | Riproduzione su una macchina autorizzata | `node docs/ux-flows/agente/run.mjs posta-fissare-non-letto` |
 
-Fissare tiene un messaggio nella sezione «Fissati» in testa a Posta in arrivo. «Segna il messaggio come non letto» rimette il pallino e il conteggio.
+Il messaggio fissato sale in cima alla lista e mostra la puntina anche a riposo. «Segna il messaggio come non letto» rimette il pallino e il conteggio.
 
 ## Punto di partenza
 
@@ -57,25 +57,27 @@ const more = (page) => page.getByRole('button', { name: 'Altre azioni sul messag
 
 ```mermaid
 flowchart TD
-  A[Riga o messaggio aperto] -->|«Fissa messaggio»| B[Il messaggio sale in «Fissati»]
+  A[Riga o messaggio aperto] -->|«Fissa messaggio»| B[Il messaggio risale nella lista]
   B -->|«Rimuovi fissaggio dal messaggio»| A
   A -->|«Altre azioni sul messaggio» → «Segna il messaggio come non letto»| C[Pallino e conteggio tornano]
 ```
 
 ## Passi
 
-### 1. Preme la puntina sulla riga «Dinner on Saturday?»
+### 1. Passa il puntatore sulla riga «Dinner on Saturday?» e preme Fissa messaggio
 
-Il messaggio passa nella sezione «Fissati», che ora ne conta due; la puntina resta premuta.
+La puntina segnala il fissaggio. Spostando il puntatore, la riga recupera lo spazio dei pulsanti.
 
-![Preme la puntina sulla riga «Dinner on Saturday?»](../screenshot/posta-fissare-non-letto/01-fissato.png)
+![Passa il puntatore sulla riga «Dinner on Saturday?» e preme Fissa messaggio](../screenshot/posta-fissare-non-letto/01-fissato.png)
 
 Per un agente
 
 ```js
 await (async (page) => {
-          await page.locator('.mail-row', { hasText: 'Dinner on Saturday?' }).getByRole('button', { name: 'Fissa messaggio' }).click();
-          await page.getByRole('list', { name: 'Fissati' }).getByText('Dinner on Saturday?').waitFor();
+          const item = page.locator('.mail-row:not([inert] *)', { hasText: 'Dinner on Saturday?' });
+          await item.hover();
+          await item.getByRole('button', { name: 'Fissa messaggio' }).click();
+          await item.locator('.row-pin[aria-pressed="true"]').waitFor({ state: 'attached' });
         })(page);
 await finish(page, false, 300);
 ```

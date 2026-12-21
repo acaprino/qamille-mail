@@ -1,6 +1,7 @@
 import { useRef } from 'react';
 import Button from '../ui/Button';
-import Modal, { ModalFooter } from '../ui/Modal';
+import { Cluster } from '../ui/Layout';
+import Modal from '../ui/Modal';
 import { tr } from '../lib/i18n';
 
 export type UnsavedDialogProps = { save: () => void; discard: () => void; stay: () => void };
@@ -10,7 +11,6 @@ export default function UnsavedDialog({ save, discard, stay }: UnsavedDialogProp
   const keep = useRef<HTMLButtonElement>(null);
   return (
     <Modal
-      size="sm"
       className="unsaved-dialog"
       aria-labelledby="unsaved-title"
       onClose={stay}
@@ -23,7 +23,7 @@ export default function UnsavedDialog({ save, discard, stay }: UnsavedDialogProp
           'Your settings have changes that are not saved yet.',
         )}
       </p>
-      <ModalFooter>
+      <Cluster justify="end">
         <Button variant="secondary" onClick={discard}>
           {tr('Annulla modifiche', 'Discard')}
         </Button>
@@ -33,7 +33,7 @@ export default function UnsavedDialog({ save, discard, stay }: UnsavedDialogProp
         <Button variant="primary" onClick={save}>
           {tr('Salva', 'Save')}
         </Button>
-      </ModalFooter>
+      </Cluster>
     </Modal>
   );
 }

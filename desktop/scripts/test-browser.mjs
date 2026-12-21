@@ -17,7 +17,7 @@ const tests = path.join(desktop, 'tests');
 // The browser tests, by the part of Qamille a person uses: each one a flow of the app on the preview.
 const GROUPS = {
   mail: [
-    'attachment-panel', 'attachment-preview', 'done-latency', 'mail-export', 'mail-html', 'mail-opening', 'recipients',
+    'attachment-panel', 'attachment-preview', 'done-latency', 'mail-display', 'mail-export', 'mail-html', 'mail-opening', 'recipients',
     'refresh-coalesce', 'schedule-menus', 'shortcut-guard', 'smoke', 'thread-rows', 'undo',
   ],
   compose: [
@@ -25,7 +25,7 @@ const GROUPS = {
     'search',
   ],
   settings: [
-    'account-storage', 'assistant-server-ui', 'compute-settings', 'google-sign-in', 'mailbox-sync-ui', 'mcp-settings',
+    'account-storage', 'account-visibility', 'assistant-server-ui', 'compute-settings', 'google-sign-in', 'mailbox-sync-ui', 'mcp-settings',
     'onboarding-professional', 'password-reset', 'server-connect', 'signup-professional', 'subscription-professional',
     'signatures', 'vault-key',
   ],

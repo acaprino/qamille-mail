@@ -3,6 +3,20 @@
 One section per release, newest first: `## <version>` and what changed for whoever uses the app. The section of the
 version the files hold is the release's notes on GitHub; the pull request into main is refused without it.
 
+## 0.0.10
+
+- In the mail list, **Mark done** and **Pin** appear only when you point at a message or reach it by keyboard
+  (and stay visible on touch screens), giving subjects and previews the full row width at rest. Pinned messages
+  still show a pin icon while row actions are hidden.
+- Received HTML messages keep words intact inside narrow table columns instead of breaking them letter by
+  letter, while long links still wrap cleanly.
+- Newly connected Google and app-password mailboxes appear immediately in **Settings → Accounts** and the
+  account selector, without waiting for a full refresh or marking settings as unsaved.
+- Accounts that shared the same default colour automatically receive distinct colours, and an account whose name
+  matches its email address no longer displays the address twice.
+- The unsaved-settings dialog wraps its buttons cleanly so **Discard**, **Keep editing** and **Save** stay
+  readable in narrow windows and at high display scaling.
+
 ## 0.0.9
 
 - The inbox is one list by date. Chips at the top show All, Urgent, Notifications or Newsletter, and each

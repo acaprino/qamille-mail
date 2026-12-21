@@ -1,12 +1,12 @@
 use crate::runtime::{DesktopState, blocking};
-use qamille::application::AppResult;
+use qamille::application::{AppResult, accounts::MailboxConnection};
 use tauri::State;
 #[tauri::command]
 pub async fn connect_google(
     window: tauri::WebviewWindow,
     state: State<'_, DesktopState>,
     login_hint: Option<String>,
-) -> AppResult<()> {
+) -> AppResult<MailboxConnection> {
     let s = state.accounts.clone();
     let result = blocking(move || s.connect_google(login_hint.as_deref().unwrap_or(""))).await;
     back_from_browser(&window);
@@ -37,7 +37,7 @@ pub async fn connect_password(
     name: String,
     email: String,
     password: String,
-) -> AppResult<()> {
+) -> AppResult<MailboxConnection> {
     let s = state.accounts.clone();
     let result = blocking(move || s.connect_password(&name, &email, &password)).await;
     state.sync.nudge();

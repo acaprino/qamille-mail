@@ -802,6 +802,7 @@ mod tests {
 
     struct NoExtensions;
     impl GmailExtensions for NoExtensions {
+        fn drain(&self, _failed: &[u8]) -> Result<(), String> { Ok(()) }
         fn ids(&self, _: &str) -> Result<std::collections::HashMap<u32, u64>, String> { panic!("Membership searches already use the verified global ID") }
     }
     fn cached_inbox() -> Email {

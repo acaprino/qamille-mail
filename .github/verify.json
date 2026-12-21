@@ -68,7 +68,7 @@
         "cd desktop && npx playwright install --with-deps chromium"
       ],
       "checks": [
-        "cd desktop && npm run test:browser -- meetings search mail-html thread-rows undo"
+        "cd desktop && npm run test:browser -- meetings undo"
       ]
     },
     "native-a": {

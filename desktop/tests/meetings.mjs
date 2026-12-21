@@ -1263,8 +1263,11 @@ try {
     await rowOf('Illeggibile').locator(':is([data-slot="item-row-button"], button[data-slot="item-row"])').click();
     const pane = detailPane();
     await expect(pane).toContainText('Non riesco a leggere questa riunione.');
+    const retry = pane.getByRole('button', { name: 'Riprova', exact: true });
+    await expect(retry).toBeVisible();
     await previewApi('meeting_preview_read_error', { id, enabled: false });
-    await pane.getByRole('button', { name: 'Riprova', exact: true }).click();
+    // By its own click event: the page reads again by itself too, and may take the button away before a pointer gets there.
+    await retry.dispatchEvent('click');
     await expect(pane.getByRole('heading', { name: 'Illeggibile', level: 2 })).toBeVisible();
   });
 

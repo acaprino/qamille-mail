@@ -42,6 +42,7 @@ const NODE_TEST = new Set([
 const OTHERS = new Set([
   'capture', 'style-tokens', 'ui-usage', 'visual-snapshot', 'visual-compare', 'release-theme-probe',
   'glance-scale', 'tokens-compatto', 'contrast', 'build-check', 'first-paint', 'native-feel', 'only-sigrid',
+  'live', // The real program against a Google of its own, only in GitHub Actions: `npm run test:live`.
 ]);
 
 const files = fs

@@ -58,7 +58,16 @@ pub(crate) fn calendar_context(events: &[crate::model::Event], question: &str, n
     let calendar_named = words.iter().any(|word| matches!(word.as_str(), "agenda" | "calendar" | "calendario"
         | "appuntamento" | "appuntamenti" | "appointment" | "appointments"
         | "event" | "events" | "evento" | "eventi" | "schedule"));
-    if !calendar_named { return String::new(); }
+    // Merely mentioning the calendar in a mail search is not a request to open it.
+    let overview = matches!(question.trim(), "agenda" | "calendar" | "calendario")
+        || ["show my calendar", "show me my calendar", "what's on my calendar", "what is on my calendar",
+            "what's my schedule", "what is my schedule", "list my appointments", "list my events",
+            "mostra la mia agenda", "mostrami la mia agenda", "mostra il mio calendario",
+            "mostrami il mio calendario", "cosa ho in agenda", "quali appuntamenti ho",
+            "quali eventi ho", "elenca gli appuntamenti",
+            // The questions the page itself suggests (Assistant.tsx).
+            "quali meeting ho", "quali riunioni ho", "what meetings are coming"].iter().any(|prefix| question.trim_start().starts_with(*prefix));
+    if !calendar_named && !overview { return String::new(); }
     // An event mentioned by title in an email request is still mail context. Only a
     // request explicitly combining both sources may bring that event into the prompt.
     if words.iter().any(|word| is_mail_word(word))
@@ -71,13 +80,6 @@ pub(crate) fn calendar_context(events: &[crate::model::Event], question: &str, n
     let mut upcoming: Vec<_> = events.iter().filter(|event| event.end >= now).collect();
     let named = |event: &crate::model::Event| title_in_question(&words, &event.title);
     let has_named_event = upcoming.iter().any(|e| named(e));
-    // Merely mentioning the calendar in a mail search is not a request to open it.
-    let overview = matches!(question.trim(), "agenda" | "calendar" | "calendario")
-        || ["show my calendar", "show me my calendar", "what's on my calendar", "what is on my calendar",
-            "what's my schedule", "what is my schedule", "list my appointments", "list my events",
-            "mostra la mia agenda", "mostrami la mia agenda", "mostra il mio calendario",
-            "mostrami il mio calendario", "cosa ho in agenda", "quali appuntamenti ho",
-            "quali eventi ho", "elenca gli appuntamenti"].iter().any(|prefix| question.trim_start().starts_with(*prefix));
     if !has_named_event && !overview { return String::new(); }
     let wants_notes = words.iter().any(|word| matches!(word.as_str(), "notes" | "note" | "appunti"));
     upcoming.retain(|event| if has_named_event { named(event) } else {
@@ -330,6 +332,8 @@ mod calendar_privacy_tests {
         assert!(!include_meeting_sources("Find the email about the invoice"));
         assert!(include_meeting_sources("Find email and meeting notes about the invoice"));
         let agenda = calendar_context(&events, "Mostrami la mia agenda", 42);
+        assert_eq!(calendar_context(&events, "Quali meeting ho in programma?", 42), agenda);
+        assert_eq!(calendar_context(&events, "What meetings are coming up?", 42), agenda);
         assert!(agenda.contains("Clinic") && agenda.contains("Budget review"));
         assert!(!agenda.contains("sensitive") && !agenda.contains("forecast"));
         let named = calendar_context(&events, "Calendar notes for Budget review?", 42);

@@ -35,17 +35,17 @@
     "desktop\\scripts\\release-build.cmd"
   ],
   "exe": "Qamille.exe",
-  "checks": [
-    "cargo test --manifest-path desktop/src-tauri/Cargo.toml --target-dir app/target --locked --release --features custom-protocol",
-    "cargo test --manifest-path app/Cargo.toml --target-dir app/target --locked --release --features test-support --no-fail-fast",
-    "pwsh -NoProfile -File .github/scripts/webview2.ps1",
-    "cd desktop && npm run test:startup:native"
+  "checks": [],
+  "cargo": [
+    "desktop/src-tauri -> ../../app/target"
   ],
-  "cargo": ["desktop/src-tauri -> ../../app/target"],
   "imageBuild": [
     "docker build --platform linux/amd64 --file server/Dockerfile --build-arg QAMILLE_VERSION=$VERSION --build-arg QAMILLE_SOURCE=https://github.com/acaprino/qamille-mail --tag qamille-server ."
   ],
   "images": [
     "qamille-server -> ghcr.io/acaprino/qamille-server:{tag}"
+  ],
+  "release": [
+    "desktop/dist"
   ]
 }

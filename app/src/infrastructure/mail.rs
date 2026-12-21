@@ -470,7 +470,10 @@ pub(super) fn parse_message_inner(raw: &[u8], id: u64, account_id: u32, attach_d
     let mut attachments = Vec::new();
     for (i, part) in msg.attachments().enumerate() {
         let name = part.attachment_name().unwrap_or("attachment").to_string();
-        let safe: String = name.chars().map(|c| if r#"\/:*?"<>|"#.contains(c) { '_' } else { c }).collect();
+        let safe: String = name.chars().map(|c| if c.is_control() || r#"\/:*?"<>|"#.contains(c) { '_' } else { c }).collect();
+        // A file name has a limit of 255: the end is kept, it holds the extension.
+        let cut = safe.char_indices().map(|(at, _)| at).find(|at| safe.len() - at <= 150).unwrap_or(0);
+        let safe = &safe[cut..];
         let bytes = part.contents();
         let path = attach_dir.and_then(|dir| {
             use sha2::{Digest, Sha256};

@@ -37,6 +37,13 @@ impl PecGateway {
     }
 }
 
+/// Writes a file that must survive a power cut: the row that names it is saved right after.
+fn keep(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut file = std::fs::File::create(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
 fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
@@ -125,15 +132,36 @@ fn role(name: &imap::types::Name) -> Option<&'static str> {
         }
     }
     let path = name.name();
+    if path.contains(['\r', '\n']) {
+        return None;
+    }
     let leaf = name.delimiter().filter(|d| !d.is_empty()).and_then(|d| path.rsplit(d).next()).unwrap_or(path);
     Some(match leaf.to_lowercase().as_str() {
         _ if path.eq_ignore_ascii_case("INBOX") => "Inbox",
         "drafts" | "draft" | "bozze" => return None,
-        "sent" | "sent items" | "sent messages" | "sent mail" | "inviata" | "inviati" | "inviate" | "posta inviata" => "Sent",
+        "sent" | "sent items" | "sent messages" | "sent mail" | "inviata" | "inviati" | "inviate" | "posta inviata" | "messaggi inviati" | "elementi inviati" => "Sent",
         "trash" | "cestino" | "deleted items" | "deleted messages" | "posta eliminata" => "Trash",
         "spam" | "junk" | "junk e-mail" | "junk mail" | "posta indesiderata" => "Spam",
         _ => "Archive",
     })
+}
+
+/// Opens a folder with `SELECT` or `EXAMINE` and gives its UIDVALIDITY and its number of messages.
+/// Not the library's own call: that one panics on the warnings («* NO Disk is 98% full») a server
+/// may send while it answers.
+fn open<T: Read + Write>(session: &mut imap::Session<T>, command: &str, folder: &str) -> imap::error::Result<(Option<u32>, u32)> {
+    let quoted = folder.replace('\\', r"\\").replace('"', "\\\"");
+    let answer = session.run_command_and_read_response(format!("{command} \"{quoted}\""))?;
+    let (mut validity, mut exists) = (None, 0);
+    for line in String::from_utf8_lossy(&answer).lines() {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        match words.as_slice() {
+            ["*", count, kind, ..] if kind.eq_ignore_ascii_case("EXISTS") => exists = count.parse().unwrap_or(exists),
+            ["*", _, code, value, ..] if code.eq_ignore_ascii_case("[UIDVALIDITY") => validity = value.trim_end_matches(']').parse().ok(),
+            _ => {}
+        }
+    }
+    Ok((validity, exists))
 }
 
 fn list<T: Read + Write>(session: &mut imap::Session<T>) -> Result<Vec<Folder>, String> {
@@ -145,16 +173,16 @@ fn list<T: Read + Write>(session: &mut imap::Session<T>) -> Result<Vec<Folder>, 
     folders.sort_by_key(|folder| ROLES.iter().position(|role| *role == folder.role));
     let mut readable = Vec::with_capacity(folders.len());
     for mut folder in folders {
-        let mailbox = match session.examine(&folder.name) {
-            Ok(mailbox) => mailbox,
+        let (validity, exists) = match open(session, "EXAMINE", &folder.name) {
+            Ok(opened) => opened,
             // A folder this user may not open does not stop the others.
             Err(imap::Error::No(_)) if folder.role != "Inbox" => continue,
             Err(error) => return Err(error.to_string()),
         };
-        folder.validity = mailbox.uid_validity;
+        folder.validity = validity;
         // shortcut: the flags of every message are read at each pass; ask only for the changes
         // (CONDSTORE) if very large mailboxes make a pass slow.
-        if mailbox.exists > 0 {
+        if exists > 0 {
             let rows = session.uid_fetch("1:*", "(UID FLAGS)").map_err(|e| e.to_string())?;
             folder.messages = rows.iter().filter_map(|row| Some((row.uid?, Flags::of(row)))).collect();
         }
@@ -194,7 +222,7 @@ fn read_message(raw: &[u8], account: &Account, role: &str, root: Option<&Path>) 
         // First of all: a message whose proof cannot be kept is not taken as downloaded.
         std::fs::create_dir_all(root)?;
         let path = root.join(format!("gmail-{}-{content_hash}-original.eml", account.id));
-        std::fs::write(&path, raw)?;
+        keep(&path, raw)?;
         original = Some(path.to_string_lossy().into_owned());
     }
     let parse = |bytes: &[u8], root| mail::parse_message_inner(bytes, 0, account.id, root);
@@ -292,6 +320,7 @@ pub fn sync_in<T: Read + Write>(
     let mut complete = true;
     let mut trouble = None;
     let mut refused = None;
+    let mut unfiled = None;
     'folders: for folder in &folders {
         let missing: Vec<u32> = folder.messages.keys().rev().copied()
             .filter(|uid| !located.contains(&(folder.name.clone(), folder.validity, *uid))).collect();
@@ -302,7 +331,7 @@ pub fn sync_in<T: Read + Write>(
             complete = false;
             break;
         }
-        if let Err(error) = session.examine(&folder.name) {
+        if let Err(error) = open(session, "EXAMINE", &folder.name) {
             trouble = Some(error.to_string());
             break;
         }
@@ -345,7 +374,17 @@ pub fn sync_in<T: Read + Write>(
                     }
                 }
                 None => {
-                    let mut email = read_message(raw, account, folder.role, Some(root))?;
+                    let mut email = match read_message(raw, account, folder.role, Some(root)) {
+                        Ok(email) => email,
+                        // Not kept, so not taken: it is tried again at the next pass.
+                        Err(error) => {
+                            refused = Some(error.message);
+                            continue;
+                        }
+                    };
+                    if email.attachments.iter().any(|a| a.path.is_none()) {
+                        refused = Some(format!("An attachment of \u{201c}{}\u{201d} could not be saved. It is still inside the original message, which you can export.", email.subject));
+                    }
                     let copy_of = email.pec.as_ref().filter(|pec| pec.kind == PecKind::Sent).and_then(|pec| {
                         unconfirmed.remove(key(&email.message_id)).or_else(|| unconfirmed.remove(key(&pec.reference)))
                     });
@@ -381,9 +420,16 @@ pub fn sync_in<T: Read + Write>(
             return Err(AppError::external(error.clone()));
         }
     } else if complete {
+        if refused.is_none() {
+            // Moved from here and then found nowhere: the server no longer has it, so nothing
+            // is left to wait for (`apply_in`).
+            for (index, old) in known.iter().enumerate().filter(|(_, old)| old.uid.is_none() && !old.remote_locations.is_empty()) {
+                changed.entry(index).or_insert_with(|| Email { remote_locations: Vec::new(), ..old.clone() });
+            }
+        }
         let rows: Vec<&Email> = known.iter().enumerate().map(|(index, old)| changed.get(&index).unwrap_or(old)).chain(&fresh).collect();
         let sent = folders.iter().find(|folder| folder.role == "Sent").map(|folder| folder.name.as_str());
-        file_sent_copies(session, &copies_dir(root, account.id), &rows, sent)?;
+        unfiled = file_sent_copies(session, &copies_dir(root, account.id), &rows, sent);
     }
     Ok(PolicySyncBatch {
         batch: SyncBatch {
@@ -392,7 +438,7 @@ pub fn sync_in<T: Read + Write>(
             trash_folder: folders.iter().find(|folder| folder.role == "Trash").map(|folder| folder.name.clone()),
         },
         offline_complete: complete && trouble.is_none() && refused.is_none(),
-        notice: trouble.or(refused),
+        notice: trouble.or(refused).or(unfiled),
     })
 }
 
@@ -408,11 +454,9 @@ enum Row {
 }
 
 fn apply_flags(email: &mut Email, flags: Flags) {
-    // A confirmation filed with its message is read here, whatever the server says.
+    // A confirmation filed with its message stays read here, even if the server says it is not.
     let filed = email.folder == "Archive" && email.pec.as_ref().is_some_and(|pec| pec.kind.is_confirmation());
-    if !filed {
-        email.read = flags.seen;
-    }
+    email.read = flags.seen || (filed && email.read);
     email.starred = flags.flagged;
     email.replied |= flags.answered;
 }
@@ -432,14 +476,18 @@ fn copy_name(message_id: &str) -> String {
     format!("{}.eml", hash(key(message_id).as_bytes()))
 }
 
-fn file_sent_copies<T: Read + Write>(session: &mut imap::Session<T>, dir: &Path, rows: &[&Email], sent_folder: Option<&str>) -> AppResult<()> {
+/// Gives back what the person must know when a copy could not be filed. It never stops the pass:
+/// the mail just downloaded matters more, and the copy is tried again at the next one.
+fn file_sent_copies<T: Read + Write>(session: &mut imap::Session<T>, dir: &Path, rows: &[&Email], sent_folder: Option<&str>) -> Option<String> {
     let waiting: Vec<String> = match std::fs::read_dir(dir) {
         Ok(entries) => entries.filter_map(|entry| entry.ok()?.file_name().into_string().ok()).collect(),
-        Err(_) => return Ok(()),
+        Err(_) => return None,
     };
     if waiting.is_empty() {
-        return Ok(());
+        return None;
     }
+    let failed = |error: &dyn std::fmt::Display| Some(format!("The copy of a sent certified message could not be put in the provider's Sent folder: {error}"));
+    let mut trouble = None;
     let mut on_server = HashSet::new();
     let mut proved = HashSet::new();
     for email in rows {
@@ -459,23 +507,33 @@ fn file_sent_copies<T: Read + Write>(session: &mut imap::Session<T>, dir: &Path,
     }
     for file in waiting {
         let path = dir.join(&file);
-        // `.filed` marks a copy already handed to the server: it is never handed twice.
+        // `.filed` marks a copy the server said it has: it is never handed twice. One whose
+        // answer was lost is not marked, and is handed again if the server does not show it.
         let name = file.strip_suffix(".filed").unwrap_or(&file);
         if on_server.contains(name) {
-            std::fs::remove_file(&path)?;
+            // Still there, it is removed at the next pass.
+            let _ = std::fs::remove_file(&path);
         } else if name == file && proved.contains(name) {
-            let Some(folder) = sent_folder else { continue };
-            let raw = std::fs::read(&path)?;
-            let filed = dir.join(format!("{name}.filed"));
-            std::fs::rename(&path, &filed)?;
+            let Some(folder) = sent_folder else {
+                trouble = Some("The provider has no Sent folder: create one named Sent on its website to keep there the messages you send".into());
+                continue;
+            };
+            let raw = match std::fs::read(&path) {
+                Ok(raw) => raw,
+                Err(error) => {
+                    trouble = failed(&error);
+                    continue;
+                }
+            };
             match session.append_with_flags(folder, raw, &[imap::types::Flag::Seen]) {
-                Ok(()) => {}
-                Err(imap::Error::No(_) | imap::Error::Bad(_) | imap::Error::Append) => std::fs::rename(&filed, &path)?,
-                Err(error) => return Err(AppError::external(error.to_string())),
+                // Not renamed, it is recognized on the server at the next pass.
+                Ok(()) => drop(std::fs::rename(&path, dir.join(format!("{name}.filed")))),
+                Err(error @ (imap::Error::No(_) | imap::Error::Bad(_) | imap::Error::Append)) => trouble = failed(&error),
+                Err(error) => return failed(&error),
             }
         }
     }
-    Ok(())
+    trouble
 }
 
 // ---- Actions ----
@@ -483,12 +541,12 @@ fn file_sent_copies<T: Read + Write>(session: &mut imap::Session<T>, dir: &Path,
 #[doc(hidden)]
 pub fn apply_in<T: Read + Write>(session: &mut imap::Session<T>, email: &Email, action: mail::Remote) -> Result<(), String> {
     for location in locations(email) {
-        let mailbox = match session.select(&location.folder) {
-            Ok(mailbox) => mailbox,
+        let validity = match open(session, "SELECT", &location.folder) {
+            Ok((validity, _)) => validity,
             Err(imap::Error::No(_)) => continue,
             Err(error) => return Err(error.to_string()),
         };
-        if mailbox.uid_validity != location.uid_validity
+        if validity != location.uid_validity
             || !session.uid_search(format!("UID {}", location.uid)).map_err(|e| e.to_string())?.contains(&location.uid)
         {
             continue;
@@ -508,7 +566,11 @@ pub fn apply_in<T: Read + Write>(session: &mut imap::Session<T>, email: &Email, 
         }
         return mail::apply_uid_action(session, location.uid, action);
     }
-    // The server no longer has it here: only the copy on this computer changes.
+    // Moved from here a moment ago: its new place is known only after a synchronization.
+    if matches!(action, mail::Remote::Move(_)) && email.uid.is_none() && !email.remote_locations.is_empty() {
+        return Err("Sync this message before applying a server action".into());
+    }
+    // The server no longer has it: only the copy on this computer changes.
     Ok(())
 }
 
@@ -521,6 +583,17 @@ fn read_original(email: &Email) -> AppResult<Vec<u8>> {
         return Err(AppError::storage("The original of this certified message was changed on this computer"));
     }
     Ok(raw)
+}
+
+/// `not_taken`: the provider surely does not have the message, so it can be sent again. Otherwise
+/// its copy stays: a receipt will tell whether the provider took it.
+fn sending_failed(not_taken: bool, error: &str, copy: &Path) -> AppError {
+    let error = format!("SMTP: {error}");
+    if !not_taken {
+        return AppError::external(error);
+    }
+    let _ = std::fs::remove_file(copy);
+    AppError::delivery_not_started(error)
 }
 
 impl MailGateway for PecGateway {
@@ -613,19 +686,15 @@ impl MailGateway for PecGateway {
         }
         let dir = copies_dir(&self.attachments, account.id);
         let copy = dir.join(copy_name(&message_id));
-        std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&copy, &raw)).map_err(|e| not_started(e.to_string()))?;
+        std::fs::create_dir_all(&dir).and_then(|()| keep(&copy, &raw)).map_err(|e| not_started(e.to_string()))?;
         match transport.send_raw(message.envelope(), &raw) {
             Ok(_) => {
                 crate::application::connectivity::note_success(account.id);
                 Ok(())
             }
-            // The provider answered no: the message was not taken.
-            Err(error) if error.is_permanent() || error.is_transient() => {
-                let _ = std::fs::remove_file(&copy);
-                Err(not_started(format!("SMTP: {error}")))
-            }
-            // The connection was lost: a receipt will tell whether the provider took it.
-            Err(error) => Err(AppError::external(format!("SMTP: {error}"))),
+            // The provider answered no, or the library stopped before the content (an address it
+            // cannot send): the message was not taken.
+            Err(error) => Err(sending_failed(error.is_permanent() || error.is_transient() || error.is_client(), &error.to_string(), &copy)),
         }
     }
     fn check_login(&self, account: &Account) -> AppResult<()> {
@@ -635,5 +704,34 @@ impl MailGateway for PecGateway {
             Ok(false) => Err(AppError::external("The provider did not answer the sending check. Try again in a minute.")),
             Err(error) => Err(AppError::external(format!("SMTP: {error}"))),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_password_is_not_tried_again_and_a_passing_trouble_is() {
+        let account = |password: &str| Account { id: 990_001, password: password.into(), ..Default::default() };
+        for passing in ["No Response: [UNAVAILABLE] later", "No Response: too many connections", "Broken pipe"] {
+            assert_ne!(login_error(&account("old"), passing).code, "sign_in_expired", "{passing}");
+            assert!(!refused_recently(&account("old")));
+        }
+        assert_eq!(login_error(&account("old"), "No Response: [AUTHENTICATIONFAILED] wrong").code, "sign_in_expired");
+        assert!(refused_recently(&account("old")));
+        assert!(!refused_recently(&account("new")), "a new password is tried at once");
+    }
+
+    #[test]
+    fn a_sending_the_provider_may_have_taken_keeps_its_copy_and_is_not_offered_again() {
+        let copy = std::env::temp_dir().join(format!("qamille-pec-copy-{}.eml", std::process::id()));
+        std::fs::write(&copy, b"x").unwrap();
+        let uncertain = sending_failed(false, "connection lost", &copy);
+        assert!(copy.exists());
+        let refused = sending_failed(true, "550 no", &copy);
+        assert!(!copy.exists());
+        assert_eq!(refused.code, AppError::delivery_not_started("x").code);
+        assert_ne!(uncertain.code, refused.code);
     }
 }

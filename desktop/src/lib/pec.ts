@@ -73,6 +73,22 @@ export function recipientLabel(state: PecState): PecLabel {
   }
 }
 
+/** The provider's own explanation; without one, its receipt has only a code. */
+export function pecProblem(error: string): string {
+  switch (error) {
+    case 'no-dest':
+      return tr('L’indirizzo del destinatario non esiste.', 'The recipient’s address does not exist.');
+    case 'no-dominio':
+      return tr('Il dominio del destinatario non esiste.', 'The recipient’s domain does not exist.');
+    case 'virus':
+      return tr('Il gestore ha trovato un virus nel messaggio.', 'The provider found a virus in the message.');
+    case 'altro':
+      return tr('Il gestore non ha indicato il motivo.', 'The provider did not give a reason.');
+    default:
+      return error;
+  }
+}
+
 /** The state of a sent message over all its recipients: the worst news first. */
 function sentLabel(pec: PecInfo): PecLabel {
   const count = (state: PecState) => pec.recipients.filter((recipient) => recipient.state === state).length;

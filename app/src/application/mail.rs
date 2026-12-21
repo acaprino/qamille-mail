@@ -284,7 +284,7 @@ fn matching_snippet(email: &Email, words: &[String], it: bool) -> (String, Strin
             if it { "Nel testo" } else { "In message text" }.into(),
         );
     }
-    for attachment in &email.attachments {
+    for attachment in crate::domain::pec::files(email) {
         if words.is_empty() {
             break;
         }
@@ -511,8 +511,9 @@ impl MailService {
                 .iter_mut()
                 .filter(|e| q.account_id.is_none_or(|id| id == e.account_id))
             {
-                for attachment in &mut email.attachments {
-                    if attachment.inline_text.is_none() {
+                let original = crate::domain::pec::original_at(email);
+                for (at, attachment) in email.attachments.iter_mut().enumerate() {
+                    if attachment.inline_text.is_none() && Some(at) != original {
                         attachment.inline_text =
                             self.context.attachments.read_text(attachment).ok();
                     }
@@ -813,8 +814,7 @@ impl MailService {
                 .any(|e| {
                     e.remote_only
                         || (parsed.needs_attachment_content()
-                            && e.attachments
-                                .iter()
+                            && crate::domain::pec::files(e)
                                 .any(|a| a.inline_text.as_ref().is_none_or(|t| t.is_empty())))
                 });
         let scope: Vec<u32> = store
@@ -835,25 +835,33 @@ impl MailService {
                 .iter()
                 .filter(|a| scope.contains(&a.id) && self.context.mail.capabilities(a).remote_search)
                 .all(|a| a.history.complete);
+        // The text of the other accounts (PEC) is read from this computer: it has no index to wait for.
+        let indexable: Vec<u32> = store
+            .accounts
+            .iter()
+            .filter(|a| scope.contains(&a.id) && self.context.mail.capabilities(a).remote_search)
+            .map(|a| a.id)
+            .collect();
+        let to_index = || store.emails.iter().filter(|e| indexable.contains(&e.account_id)).count();
         let indexed = || {
             store
                 .emails
                 .iter()
                 .filter(|e| {
-                    scope.contains(&e.account_id)
+                    indexable.contains(&e.account_id)
                         && e.search_index.version == crate::domain::indexing::VERSION
                         && !e.search_index.partial
                 })
                 .count()
         };
-        let text_missing = history_complete && parsed.needs_content() && indexed() < local;
+        let text_missing = history_complete && parsed.needs_content() && indexed() < to_index();
         let notice = if let Some(warning) = regional.warning {
             Some(warning)
         } else if let Some(result) = result.as_ref().filter(|_| remote) {
             Some(Self::server_notice(it, result))
         } else if history_complete {
             text_missing.then(|| {
-                let (indexed, local) = (crate::domain::regional::group_digits(indexed() as u64, it), crate::domain::regional::group_digits(local as u64, it));
+                let (indexed, local) = (crate::domain::regional::group_digits(indexed() as u64, it), crate::domain::regional::group_digits(to_index() as u64, it));
                 if it { format!("Mittente, oggetto e date: tutta la posta. Testo: {indexed} messaggi su {local}.") } else { format!("Sender, subject and dates: all mail. Text: {indexed} of {local} messages.") }
             })
         } else if let (true, Some(total)) = (remote, on_server) {
@@ -1390,6 +1398,10 @@ impl MailService {
         let store = crate::domain::undo::project_shared(self.context.read_shared()?);
         let emails = Self::selected_rows(&store, ids)?;
         let estimate = emails.iter().fold(0u64, |total, email| {
+            // The original of a certified message already holds its text and its files.
+            if let Some(original) = crate::domain::pec::original(email) {
+                return total.saturating_add(original.size);
+            }
             let attachments = email.attachments.iter().map(|a| a.size).fold(0u64, u64::saturating_add);
             total
                 .saturating_add(attachments)

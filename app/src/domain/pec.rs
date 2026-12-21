@@ -289,13 +289,22 @@ fn unescape(text: &str) -> String {
 
 /// The stored original of a message, when it has one.
 pub fn original(email: &Email) -> Option<&Attachment> {
-    email.pec.as_ref()?;
-    email.attachments.iter().rev().find(|a| a.name == ORIGINAL_NAME && a.mime == "message/rfc822")
+    original_at(email).map(|at| &email.attachments[at])
 }
 
-/// The files a person attached: the stored original is not one of them.
+pub fn original_at(email: &Email) -> Option<usize> {
+    email.pec.as_ref()?;
+    email.attachments.iter().rposition(|a| a.name == ORIGINAL_NAME && a.mime == "message/rfc822")
+}
+
+/// The files the sender attached: the stored original is not one of them.
+pub fn files(email: &Email) -> impl Iterator<Item = &Attachment> {
+    let original = original_at(email);
+    email.attachments.iter().enumerate().filter(move |(at, _)| Some(*at) != original).map(|(_, file)| file)
+}
+
 pub fn attachment_count(email: &Email) -> usize {
-    email.attachments.len() - usize::from(original(email).is_some())
+    files(email).count()
 }
 
 fn kind_of(email: &Email) -> Option<PecKind> {
@@ -385,12 +394,15 @@ fn delivery<'a>(sent: &Email, receipts: impl Iterator<Item = &'a PecInfo>) -> Pe
             state.recipients.push(PecRecipient { address: address.into(), ..Default::default() });
         }
     }
+    // A notice of delay says why; once every recipient has the message it is old news.
+    let mut only_late = false;
     for receipt in receipts {
         if state.identifier.is_empty() {
             state.identifier.clone_from(&receipt.identifier);
         }
         if !receipt.error.is_empty() {
             state.error.clone_from(&receipt.error);
+            only_late = receipt.kind == PecKind::Late;
         }
         if receipt.kind == PecKind::Accepted {
             state.at = receipt.at;
@@ -417,6 +429,9 @@ fn delivery<'a>(sent: &Email, receipts: impl Iterator<Item = &'a PecInfo>) -> Pe
             recipient.state = if last { PecState::Undelivered } else { news.state };
             recipient.at = news.at;
         }
+    }
+    if only_late && !state.recipients.iter().any(|r| matches!(r.state, PecState::Late | PecState::Undelivered)) {
+        state.error.clear();
     }
     state
 }

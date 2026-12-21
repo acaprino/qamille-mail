@@ -7,7 +7,7 @@ import { Cluster, Column, Text } from '../ui/Layout';
 import Note from '../ui/Note';
 import { fullDate } from '../lib/api';
 import { tr } from '../lib/i18n';
-import { pecLabel, recipientLabel } from '../lib/pec';
+import { pecLabel, pecProblem, recipientLabel } from '../lib/pec';
 import type { PecInfo } from '../lib/types';
 
 /** Up to this many recipients their list starts open. */
@@ -33,7 +33,7 @@ export default function PecStatus({ pec }: { pec: PecInfo }) {
         {when && (
           <Text variant="note">
             {pec.kind === 'certified'
-              ? tr(`Consegnata dal gestore il ${when}`, `Delivered by the provider on ${when}`)
+              ? tr(`Accettata dal gestore del mittente il ${when}`, `Accepted by the sender’s provider on ${when}`)
               : pec.kind === 'sent'
                 ? tr(`Accettata dal gestore il ${when}`, `Accepted by the provider on ${when}`)
                 : when}
@@ -42,7 +42,7 @@ export default function PecStatus({ pec }: { pec: PecInfo }) {
       </Cluster>
       {pec.error && (
         <Note tone="error" announce={false} title={tr('Il gestore ha segnalato un problema', 'The provider reported a problem')}>
-          {pec.error}
+          {pecProblem(pec.error)}
         </Note>
       )}
       {pec.kind === 'sent' && pec.recipients.length > 0 && (

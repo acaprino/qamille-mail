@@ -86,6 +86,10 @@ struct Server {
     selected: usize,
     capabilities: &'static str,
     commands: Vec<String>,
+    /// The body of this message is refused.
+    refused: Option<u32>,
+    /// The connection drops during the next upload.
+    drops_upload: bool,
 }
 impl Server {
     fn folder(&mut self, name: &str) -> &mut Folder {
@@ -115,7 +119,8 @@ impl Server {
         } else if command.starts_with("EXAMINE") || command.starts_with("SELECT") {
             self.selected = self.folders.iter().position(|f| f.name == quoted()).unwrap();
             let f = &self.folders[self.selected];
-            out.extend(format!("* {} EXISTS\r\n* OK [UIDVALIDITY {}] valid\r\n", f.mail.len(), f.validity).bytes());
+            // A server may warn while it answers.
+            out.extend(format!("* NO Disk is 98% full\r\n* {} EXISTS\r\n* OK [UIDVALIDITY {}] valid\r\n", f.mail.len(), f.validity).bytes());
         } else if command.starts_with("CAPABILITY") {
             out.extend(format!("* CAPABILITY IMAP4rev1 {}\r\n", self.capabilities).bytes());
         } else if let Some(set) = command.strip_prefix("UID SEARCH UID ") {
@@ -123,6 +128,9 @@ impl Server {
             out.extend(if found { format!("* SEARCH {set}\r\n") } else { "* SEARCH\r\n".into() }.bytes());
         } else if let Some(rest) = command.strip_prefix("UID FETCH ") {
             let (set, items) = rest.split_once(' ').unwrap();
+            if self.refused.is_some_and(|uid| uid.to_string() == set) {
+                return format!("{tag} NO unavailable\r\n").into_bytes();
+            }
             for (n, m) in self.folders[self.selected].mail.iter().enumerate().filter(|(_, m)| set == "1:*" || set == m.uid.to_string()) {
                 out.extend(format!("* {} FETCH (UID {} FLAGS ({})", n + 1, m.uid, m.flags).bytes());
                 if items.contains("BODY.PEEK[]") {
@@ -172,9 +180,12 @@ impl Write for Wire {
             let line: Vec<u8> = self.input.drain(..end + 2).take(end).collect();
             let line = String::from_utf8(line).unwrap();
             if line.contains(" APPEND ") {
+                self.server.lock().unwrap().commands.push("APPEND".into());
+                if std::mem::take(&mut self.server.lock().unwrap().drops_upload) {
+                    return Ok(bytes.len());
+                }
                 let length = line.rsplit_once('{').unwrap().1.trim_end_matches('}').parse().unwrap();
                 self.append = Some((line.split(' ').next().unwrap().into(), line.split('"').nth(1).unwrap().into(), length));
-                self.server.lock().unwrap().commands.push("APPEND".into());
                 self.output.extend(b"+ go\r\n");
             } else {
                 let answer = self.server.lock().unwrap().answer(&line);
@@ -317,6 +328,12 @@ impl Mailbox {
         assert!(report.errors.is_empty(), "{:?}", report.errors);
         report.added
     }
+    /// A pass that goes wrong somewhere: what it brought, and what it tells.
+    fn troubled_sync(&self) -> (usize, String) {
+        let report = self.mail.sync_account(1).unwrap();
+        assert!(!report.errors.is_empty());
+        (report.added, report.errors.join("; "))
+    }
     fn emails(&self) -> Vec<Email> {
         self.context.read_shared().unwrap().emails.clone()
     }
@@ -405,15 +422,22 @@ fn a_message_sent_from_here_is_filed_once_in_the_sent_folder_of_the_server() {
         });
         Ok(())
     }).unwrap();
+    // The connection drops during the upload: the mail of the pass is kept, the copy goes again.
+    mailbox.server().drops_upload = true;
+    mailbox.server().put("INBOX", "", certified("opec1", "Uno"));
+    let (added, told) = mailbox.troubled_sync();
+    assert_eq!(added, 1);
+    assert!(told.contains("Sent folder"), "{told}");
     for _ in 0..3 {
         mailbox.sync();
     }
-    assert_eq!(mailbox.server().commands.iter().filter(|c| *c == "APPEND").count(), 1);
+    assert_eq!(mailbox.server().commands.iter().filter(|c| *c == "APPEND").count(), 2);
+    assert_eq!(mailbox.server().folder("INBOX/Posta inviata").mail.len(), 1);
     assert_eq!(mailbox.server().folder("INBOX/Posta inviata").mail[0].raw, mine());
-    let emails = mailbox.emails();
-    assert_eq!(emails.len(), 1, "the server's copy is the message sent from here");
-    assert_eq!((emails[0].local_sent, emails[0].uid), (false, Some(1)));
-    assert!(pec::original(&emails[0]).is_some());
+    assert_eq!(mailbox.emails().len(), 2, "the server's copy is the message sent from here");
+    let sent = mailbox.kind(PecKind::Sent);
+    assert_eq!((sent.local_sent, sent.uid), (false, Some(1)));
+    assert!(pec::original(&sent).is_some());
     assert_eq!(std::fs::read_dir(&copies).unwrap().count(), 0);
 }
 
@@ -433,11 +457,22 @@ fn moves_follow_both_ways_and_nothing_is_lost_when_the_server_deletes() {
     assert_eq!(mailbox.server().folder("INBOX").mail.len(), 1);
     assert_eq!(mailbox.sync(), 0, "a moved message is not a new one");
     assert_eq!((folder("Uno").as_str(), folder("Due").as_str()), ("Trash", "Archive"));
+    // Back and again to the Trash before a synchronization: refused, not lost in silence.
+    mailbox.mail.act(one, "moveToInbox", None).unwrap();
+    assert_eq!(mailbox.server().folder("INBOX").mail.len(), 2);
+    assert!(mailbox.mail.act(one, "moveToTrash", None).unwrap_err().message.contains("Sync this message"));
+    assert_eq!(folder("Uno"), "Inbox");
+    mailbox.sync();
+    mailbox.mail.act(one, "moveToTrash", None).unwrap();
+    assert_eq!((folder("Uno").as_str(), mailbox.server().folder("INBOX").mail.len()), ("Trash", 1));
     mailbox.mail.act(two, "moveToTrash", None).unwrap();
     assert_eq!(mailbox.server().folder("INBOX/Cestino").mail.len(), 2);
     mailbox.server().folder("INBOX/Cestino").mail.clear();
     assert_eq!(mailbox.sync(), 0);
     assert_eq!(mailbox.emails().len(), 2, "this computer keeps its copies");
+    // The server deleted it after the move: only the copy here is left, and it can be moved.
+    mailbox.mail.act(one, "moveToInbox", None).unwrap();
+    assert_eq!(folder("Uno"), "Inbox");
     // Moved from another program: the row follows.
     mailbox.server().put("INBOX", "", certified("opec3", "Tre"));
     mailbox.sync();
@@ -466,10 +501,59 @@ fn a_large_mailbox_arrives_in_passes_newest_first() {
         mailbox.server().put("INBOX", "\\Seen", certified(&format!("opec{n}"), &format!("Numero {n}")));
     }
     let complete = || mailbox.context.read_shared().unwrap().accounts[0].offline_sync_complete;
+    let more = || qamille::application::history::due(&mailbox.context, 1).unwrap();
     assert_eq!((mailbox.sync(), complete()), (1, false));
+    assert!(more(), "the rest does not wait for the next check of the mail");
     assert_eq!(mailbox.emails()[0].subject, "Numero 3");
     assert_eq!((mailbox.sync(), mailbox.sync(), complete()), (1, 1, true));
     assert_eq!(mailbox.sync(), 0);
+    assert!(!more());
+}
+
+#[test]
+fn a_message_the_server_refuses_does_not_hold_back_the_others() {
+    let mailbox = Mailbox::new(u64::MAX);
+    for n in 1..=3 {
+        mailbox.server().put("INBOX", "", certified(&format!("opec{n}"), &format!("Numero {n}")));
+    }
+    mailbox.server().refused = Some(2);
+    assert_eq!(mailbox.troubled_sync().0, 2);
+    let account = mailbox.context.read_shared().unwrap().accounts[0].clone();
+    assert!(!account.offline_sync_complete && account.offline_sync_error.is_some());
+    mailbox.server().refused = None;
+    assert_eq!(mailbox.sync(), 1);
+}
+
+#[test]
+fn the_reason_of_a_delay_goes_away_with_the_delivery() {
+    let mailbox = Mailbox::new(u64::MAX);
+    let to_all = [("certificato", "a@pec.example"), ("certificato", "b@pec.example")];
+    let notice = String::from_utf8(receipt("preavviso-errore-consegna", "10/12/2026 22:00:09", &to_all, Some("a@pec.example"))).unwrap();
+    mailbox.server().put("INBOX/Posta inviata", "\\Seen", mine());
+    mailbox.server().put("INBOX", "", notice.replace("errore=\"nessuno\"", "errore=\"altro\"").into_bytes());
+    mailbox.sync();
+    let error = || mailbox.kind(PecKind::Sent).pec.unwrap().error;
+    assert_eq!(error(), "altro");
+    mailbox.server().put("INBOX", "", receipt("avvenuta-consegna", "10/12/2026 23:00:00", &to_all, Some("a@pec.example")));
+    mailbox.sync();
+    assert_eq!(error(), "");
+}
+
+#[test]
+fn a_search_does_not_find_the_envelope() {
+    let mailbox = Mailbox::new(u64::MAX);
+    mailbox.server().put("INBOX", "", certified("opec1", "Con un file"));
+    mailbox.server().put("INBOX", "", mine());
+    mailbox.sync();
+    let found = |search: &str| {
+        let query = qamille::application::mail::MailQuery {
+            folder: "Inbox".into(), account_id: Some(1), search: search.into(), offset: 0, limit: 50, threads: false, sort: String::new(),
+        };
+        mailbox.mail.list(query).unwrap().items.len()
+    };
+    assert_eq!(found("has:attachment"), 1);
+    assert_eq!(found("filename:contratto"), 1);
+    assert_eq!(found("filename:originale"), 0);
 }
 
 #[test]

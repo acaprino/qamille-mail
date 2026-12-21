@@ -31,9 +31,11 @@ export default function ConnectPec({ account, disabled, run, connected }: Connec
   const [smtpHost, setSmtpHost] = useState(account?.smtp_host ?? '');
   const [smtpPort, setSmtpPort] = useState(String(account?.smtp_port ?? 465));
   const passwordInput = useRef<HTMLInputElement>(null);
+  // Once, when the form opens: the account is a new object at every refresh of the workspace.
+  const reconnecting = !!account;
   useEffect(() => {
-    if (account) passwordInput.current?.focus();
-  }, [account]);
+    if (reconnecting) passwordInput.current?.focus();
+  }, [reconnecting]);
 
   const servers = PEC_PROVIDERS.find((item) => item.id === provider)?.servers ?? {
     imapHost: imapHost.trim(), imapPort: Number(imapPort), smtpHost: smtpHost.trim(), smtpPort: Number(smtpPort),
@@ -47,7 +49,8 @@ export default function ConnectPec({ account, disabled, run, connected }: Connec
       tr('Casella PEC collegata', 'PEC mailbox connected'),
     );
     if (!done) return;
-    setPassword('');
+    // The form stays in the page while it is closed: the next mailbox starts from an empty one.
+    for (const clear of [setPassword, setName, setEmail, setUsername, setImapHost, setSmtpHost]) clear('');
     connected();
   }
 

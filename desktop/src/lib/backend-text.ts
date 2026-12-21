@@ -142,6 +142,7 @@ const EXACT = new Map<string, string>([
   ['This provider cannot move messages safely. Move it from the provider\'s website.', 'Questo gestore non permette di spostare i messaggi in sicurezza. Spostalo dal sito del gestore.'],
   ['The provider did not answer. Try again in a minute.', 'Il gestore non ha risposto. Riprova tra un minuto.'],
   ['The provider did not answer the sending check. Try again in a minute.', 'Il gestore non ha risposto alla prova di invio. Riprova tra un minuto.'],
+  ['The provider has no Sent folder: create one named Sent on its website to keep there the messages you send', 'Il gestore non ha una cartella Inviata: creane una con questo nome dal suo sito, per tenere lì i messaggi che invii.'],
   ['Assistants cannot send certified mail', 'Gli assistenti non possono inviare messaggi PEC.'],
   ['Check the recipient addresses', 'Controlla gli indirizzi dei destinatari.'],
   ['Attachments exceed the 25 MB limit', 'Gli allegati superano il limite di 25 MB.'],
@@ -310,15 +311,15 @@ const EXACT = new Map<string, string>([
   ['Install the ArtCraft preview engines to open a visual attachment preview.', "Installa i motori di anteprima ArtCraft per aprire un'anteprima visiva dell'allegato."],
   ['The browser preview cannot render document pages. Open the desktop app.', "L'anteprima nel browser non può renderizzare le pagine del documento. Apri l'app desktop."],
 
-  // Gmail notifications
+  // Mail notifications
   ['This mail server does not support IDLE; periodic sync remains active', 'Questo server di posta non supporta IDLE; la sincronizzazione periodica resta attiva.'],
-  ['Gmail notification response is too large', 'La risposta delle notifiche Gmail è troppo grande.'],
-  ['Gmail notification connection closed', 'Connessione delle notifiche Gmail chiusa.'],
-  ['Gmail did not start IDLE in time', 'Gmail non ha avviato IDLE in tempo.'],
-  ['Gmail did not finish IDLE in time', 'Gmail non ha concluso IDLE in tempo.'],
-  ['Gmail rejected the IDLE completion', 'Gmail ha rifiutato la conclusione di IDLE.'],
-  ['Unexpected Gmail notification response', 'Risposta inattesa delle notifiche Gmail.'],
-  ['Gmail notification session expired', 'Sessione delle notifiche Gmail scaduta.'],
+  ['The mail notification response is too large', 'La risposta delle notifiche di posta è troppo grande.'],
+  ['The mail notification connection closed', 'Connessione delle notifiche di posta chiusa.'],
+  ['The mail server did not start IDLE in time', 'Il server di posta non ha avviato IDLE in tempo.'],
+  ['The mail server did not finish IDLE in time', 'Il server di posta non ha concluso IDLE in tempo.'],
+  ['The mail server rejected the IDLE completion', 'Il server di posta ha rifiutato la conclusione di IDLE.'],
+  ['Unexpected mail notification response', 'Risposta inattesa delle notifiche di posta.'],
+  ['The mail notification session expired', 'Sessione delle notifiche di posta scaduta.'],
 
   // IMAP and original messages
   ['Invalid message identifier', 'Identificatore del messaggio non valido.'],
@@ -795,7 +796,17 @@ const TEMPLATES: [RegExp, Replacement][] = [
   [/^IMAP connect: (.+)$/, 'Connessione IMAP: $1'],
   [/^IMAP TLS: (.+)$/, 'TLS IMAP: $1'],
   [/^IMAP login: (.+)$/, 'Accesso IMAP: $1'],
-  [/^Gmail notifications: (.+)$/, 'Notifiche Gmail: $1'],
+  [/^SMTP: permanent error \(53[45]\).*$/, 'Il server di posta in uscita ha rifiutato il nome utente o la password.'],
+  [/^SMTP: (.+)$/, 'Invio SMTP: $1'],
+  [
+    /^The copy of a sent certified message could not be put in the provider's Sent folder: (.+)$/,
+    'La copia di una PEC inviata non è entrata nella cartella Inviata del gestore: $1',
+  ],
+  [
+    /^An attachment of “(.*)” could not be saved\. It is still inside the original message, which you can export\.$/,
+    'Un allegato di «$1» non è stato salvato. È ancora dentro il messaggio originale, che puoi esportare.',
+  ],
+  [/^Mail notifications: (.+)$/, 'Notifiche di posta: $1'],
   [
     /^Mail data cannot be read; the original file is unchanged: (.+)$/,
     'Impossibile leggere i dati della posta; il file originale non è stato modificato: $1',

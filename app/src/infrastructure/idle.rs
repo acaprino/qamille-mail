@@ -1,4 +1,4 @@
-//! Persistent Gmail notification sessions, separate from download/action sessions.
+//! Persistent mail notification sessions, separate from download/action sessions.
 use crate::application::{AppError, AppResult, ports::MailWatch};
 use crate::model::Account;
 use imap::extensions::idle::SetReadTimeout;
@@ -51,7 +51,8 @@ impl<T: Read + Write + SetReadTimeout> IdleWatch<T> {
                     "This mail server does not support IDLE; periodic sync remains active",
                 ));
             }
-            session.select("INBOX").map_err(external)?;
+            // Not `select`: it panics on a warning («* NO Disk is 98% full») sent before its answer.
+            session.run_command_and_read_response("SELECT INBOX").map_err(external)?;
             // A signed-in notification session is proof the account is reachable
             // again: wake its queued confirmations like every other successful
             // connection does (ADR-0007 v3, decision 8 / EX-009).
@@ -89,11 +90,11 @@ impl<T: Read + Write + SetReadTimeout> IdleWatch<T> {
             .read_until(b'\n', &mut self.partial);
         if self.partial.len() > 64 * 1024 {
             return Err(AppError::external(
-                "Gmail notification response is too large",
+                "The mail notification response is too large",
             ));
         }
         match read {
-            Ok(0) => Err(AppError::external("Gmail notification connection closed")),
+            Ok(0) => Err(AppError::external("The mail notification connection closed")),
             Ok(_) => Ok(Some(
                 String::from_utf8_lossy(&std::mem::take(&mut self.partial))
                     .trim_end()
@@ -121,7 +122,7 @@ impl<T: Read + Write + SetReadTimeout + Send> MailWatch for IdleWatch<T> {
         loop {
             let line = self
                 .line(deadline)?
-                .ok_or_else(|| AppError::external("Gmail did not start IDLE in time"))?;
+                .ok_or_else(|| AppError::external("The mail server did not start IDLE in time"))?;
             if line.starts_with('+') {
                 break;
             }
@@ -139,7 +140,7 @@ impl<T: Read + Write + SetReadTimeout + Send> MailWatch for IdleWatch<T> {
         loop {
             let line = self
                 .line(deadline)?
-                .ok_or_else(|| AppError::external("Gmail did not finish IDLE in time"))?;
+                .ok_or_else(|| AppError::external("The mail server did not finish IDLE in time"))?;
             if let Some(status) = line.strip_prefix(&format!("{tag} ")) {
                 if status
                     .split_whitespace()
@@ -148,7 +149,7 @@ impl<T: Read + Write + SetReadTimeout + Send> MailWatch for IdleWatch<T> {
                 {
                     return Ok(changed);
                 }
-                return Err(AppError::external("Gmail rejected the IDLE completion"));
+                return Err(AppError::external("The mail server rejected the IDLE completion"));
             }
             changed |= mailbox_change(&line)?;
         }
@@ -157,19 +158,19 @@ impl<T: Read + Write + SetReadTimeout + Send> MailWatch for IdleWatch<T> {
 fn mailbox_change(line: &str) -> AppResult<bool> {
     let mut words = line.split_whitespace();
     if words.next() != Some("*") {
-        return Err(AppError::external("Unexpected Gmail notification response"));
+        return Err(AppError::external("Unexpected mail notification response"));
     }
     let kind = words.next().unwrap_or_default();
     if kind.eq_ignore_ascii_case("BYE") {
-        return Err(AppError::external("Gmail notification session expired"));
+        return Err(AppError::external("The mail notification session expired"));
     }
     Ok(!kind.eq_ignore_ascii_case("OK"))
 }
 fn external(error: imap::Error) -> AppError {
-    AppError::external(format!("Gmail notifications: {error}"))
+    AppError::external(format!("Mail notifications: {error}"))
 }
 fn io_error(error: io::Error) -> AppError {
-    AppError::external(format!("Gmail notifications: {error}"))
+    AppError::external(format!("Mail notifications: {error}"))
 }
 
 pub fn watch(account: &Account) -> AppResult<Box<dyn MailWatch>> {

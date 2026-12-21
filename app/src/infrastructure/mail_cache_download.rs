@@ -20,7 +20,7 @@ pub fn sync_account_policy(
     let mut session = mail::connect(account)?;
     let extensions = session.extensions.clone();
     let gmail = session.capabilities().map_err(|e| e.to_string())?.has_str("X-GM-EXT-1");
-    let result = fetch_policy_extended(&mut session, account, directory, request, gmail.then_some(&extensions as &dyn GmailExtensions));
+    let result = fetch_policy_extended(&mut session, account, directory, request, gmail.then_some(&extensions as &dyn GmailExtensions), Some(&extensions));
     let _ = session.logout();
     result
 }
@@ -98,6 +98,25 @@ fn cached_content_ready(email: &Email) -> bool {
         })
 }
 
+/// The name of a part's file. The server gives the parameters as the message wrote them (`=?UTF-8?Q?…?=`,
+/// `filename*=UTF-8''…`, in pieces): the parser that reads whole messages decodes them.
+fn file_name(common: &imap_proto::BodyContentCommon<'_>) -> Option<String> {
+    use mail_parser::MimeHeaders;
+    let mut headers = String::new();
+    let disposition = common.disposition.as_ref().and_then(|disposition| disposition.params.as_ref());
+    for (header, parameters) in [("Content-Type: application/octet-stream", common.ty.params.as_ref()), ("Content-Disposition: attachment", disposition)] {
+        headers.push_str(header);
+        for (name, value) in parameters.into_iter().flatten() {
+            let value = value.replace(char::is_control, " ");
+            // An encoded parameter is a token: it takes no quotes.
+            headers.push_str(&if name.ends_with('*') { format!("; {name}={value}") } else { format!("; {name}=\"{value}\"") });
+        }
+        headers.push_str("\r\n");
+    }
+    headers.push_str("\r\n");
+    mail_parser::MessageParser::default().parse(headers.as_bytes())?.attachment_name().map(str::to_owned)
+}
+
 pub(super) fn attachment_metadata(
     structure: &imap_proto::BodyStructure<'_>,
     output: &mut Vec<crate::model::Attachment>,
@@ -114,24 +133,7 @@ pub(super) fn attachment_metadata(
         | BodyStructure::Text { common, other, .. }
         | BodyStructure::Message { common, other, .. } => (common, other),
     };
-    let filename = common
-        .disposition
-        .as_ref()
-        .and_then(|disposition| disposition.params.as_ref())
-        .and_then(|parameters| {
-            parameters
-                .iter()
-                .find(|(name, _)| name.eq_ignore_ascii_case("filename"))
-        })
-        .map(|(_, value)| *value)
-        .or_else(|| {
-            common.ty.params.as_ref().and_then(|parameters| {
-                parameters
-                    .iter()
-                    .find(|(name, _)| name.eq_ignore_ascii_case("name"))
-                    .map(|(_, value)| *value)
-            })
-        });
+    let filename = file_name(common);
     let attached = filename.is_some()
         || common
             .disposition
@@ -140,7 +142,7 @@ pub(super) fn attachment_metadata(
     if attached {
         output.push(crate::model::Attachment {
             id: output.len() as u64,
-            name: filename.unwrap_or("attachment").into(),
+            name: filename.unwrap_or_else(|| "attachment".into()),
             mime: format!(
                 "{}/{}",
                 common.ty.ty.to_lowercase(),
@@ -228,12 +230,12 @@ fn fetch_policy<T: Read + Write>(
     directory: &Path,
     request: &SyncRequest<'_>,
 ) -> Result<PolicySyncBatch, String> {
-    fetch_policy_extended(session, account, directory, request, None)
+    fetch_policy_extended(session, account, directory, request, None, None)
 }
 
 fn fetch_policy_extended<T: Read + Write>(
     session: &mut imap::Session<T>, account: &Account, directory: &Path,
-    request: &SyncRequest<'_>, extensions: Option<&dyn GmailExtensions>,
+    request: &SyncRequest<'_>, extensions: Option<&dyn GmailExtensions>, stream: Option<&dyn GmailExtensions>,
 ) -> Result<PolicySyncBatch, String> {
     let offline = account.storage_policy.keep_all_offline;
     let (folders, archive_folder, trash_folder, mut notice) = folder_plan(session, account)?;
@@ -267,17 +269,12 @@ fn fetch_policy_extended<T: Read + Write>(
                     .collect::<Vec<_>>()
                     .join(",");
                 let global_ids = extensions.map(|extension| extension.ids(&set)).transpose()?.unwrap_or_default();
-                let metadata = session
-                    .uid_fetch(
-                        set,
-                        "(UID FLAGS RFC822.SIZE INTERNALDATE BODYSTRUCTURE BODY.PEEK[HEADER])",
-                    )
-                    .map_err(|e| e.to_string())?;
-                if metadata.len() != batch.len() {
+                let metadata = mail::fetch_rows(session, stream, batch)?;
+                if metadata.iter().map(|rows| rows.len()).sum::<usize>() != batch.len() {
                     complete = false;
                     notice.get_or_insert_with(|| "The mailbox changed during sync. Sync again to finish the offline copy.".into());
                 }
-                let mut rows: Vec<_> = metadata.iter().collect();
+                let mut rows: Vec<_> = metadata.iter().flat_map(|rows| rows.iter()).collect();
                 rows.sort_unstable_by_key(|row| std::cmp::Reverse(row.uid));
                 for row in rows {
                     let parsed = row.uid.zip(row.header()).and_then(|(uid, header)| {
@@ -937,7 +934,7 @@ mod tests {
         let account = Account { id: 3, ..Default::default() };
         let mut session = mail::extension::Session::new(Wire { input: Cursor::new(script.into_bytes()), output }, &account).unwrap();
         let extensions = session.extensions.clone();
-        let result = fetch_policy_extended(&mut session, &account, &std::env::temp_dir(), &SyncRequest { max_bytes: Some(100_000), known: &[] }, Some(&extensions)).unwrap();
+        let result = fetch_policy_extended(&mut session, &account, &std::env::temp_dir(), &SyncRequest { max_bytes: Some(100_000), known: &[] }, Some(&extensions), Some(&extensions)).unwrap();
         assert_eq!(result.batch.emails[0].remote_global_id, Some(700));
         assert!(result.batch.emails[0].remote_only);
         session.noop().unwrap();
@@ -1003,6 +1000,22 @@ mod tests {
         assert_eq!(attachments[0].name, "report.pdf");
         assert_eq!(attachments[0].mime, "application/pdf");
         assert!(attachments[0].path.is_none() && attachments[0].inline_text.is_none());
+
+        // The name comes as the message wrote it, in each of the forms mail programs use.
+        for parameters in [
+            vec![("FILENAME", "=?UTF-8?Q?Perch=C3=A9_no.pdf?=")],
+            vec![("FILENAME", "=?UTF-8?B?UGVyY2jDqSBuby5wZGY=?=")],
+            vec![("FILENAME*", "UTF-8''Perch%C3%A9%20no.pdf")],
+            vec![("FILENAME*0*", "UTF-8''Perch%C3%A9"), ("FILENAME*1*", "%20no.pdf")],
+        ] {
+            let common = BodyContentCommon {
+                ty: ContentType { ty: "APPLICATION", subtype: "PDF", params: None },
+                disposition: Some(ContentDisposition { ty: "ATTACHMENT", params: Some(parameters.clone()) }),
+                language: None,
+                location: None,
+            };
+            assert_eq!(file_name(&common).as_deref(), Some("Perché no.pdf"), "{parameters:?}");
+        }
     }
 
     #[test]

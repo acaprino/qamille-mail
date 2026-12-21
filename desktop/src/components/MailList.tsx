@@ -219,7 +219,10 @@ function MailRow({
     const enter = (event: PointerEvent) => setHovered(event.pointerType !== 'touch');
     const leave = () => setHovered(false);
     const focus = (event: FocusEvent) => setFocused(event.target instanceof Element && event.target.matches(':focus-visible'));
-    const blur = () => setFocused(false);
+    // Going to one of the row's own actions is not leaving it: they would be gone before the focus arrives.
+    const blur = (event: FocusEvent) => {
+      if (!(event.relatedTarget instanceof Node && row.contains(event.relatedTarget))) setFocused(false);
+    };
     row.addEventListener('pointerenter', enter);
     row.addEventListener('pointerleave', leave);
     row.addEventListener('focusin', focus);

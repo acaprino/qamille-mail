@@ -304,7 +304,7 @@ impl GooglePeopleGateway {
         let access = (self.token)(account)?;
         let query = params.iter().map(|(k, v)| format!("{}={}", super::google_calendar::encode(k), super::google_calendar::encode(v))).collect::<Vec<_>>().join("&");
         let url = format!("{}{}{}{}", self.base, path, if query.is_empty() { "" } else { "?" }, query);
-        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(30))).http_status_as_error(false).build().into();
+        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(30))).tls_config(super::tls::system()).http_status_as_error(false).build().into();
         let auth = format!("Bearer {access}");
         let empty = json!({});
         let sent = match method {

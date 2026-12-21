@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_secs(30)))
+        .tls_config(super::tls::system())
         .build()
         .into()
 }

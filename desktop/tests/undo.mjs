@@ -133,7 +133,7 @@ try {
           .first()
           .click();
       } else {
-        await page.locator('body').click({ position: { x: 700, y: 45 } });
+        await page.evaluate(() => document.activeElement?.blur());
         await page.keyboard.press('Control+z');
       }
       await expect(message).toBeVisible();

@@ -59,6 +59,9 @@ impl<T: Write> Write for LineStream<T> {
 
 pub(crate) trait GmailExtensions {
     fn ids(&self, sequence: &str) -> Result<HashMap<u32, u64>, String>;
+    /// Reads away the rest of a reply imap gave up on, whose last line read is `failed`. Without it the next command
+    /// would take what is left as its own answer, and imap panics on the completion of the old one.
+    fn drain(&self, failed: &[u8]) -> Result<(), String>;
 }
 pub(crate) struct Extensions<T> {
     stream: Arc<Mutex<BufReader<T>>>,
@@ -416,6 +419,21 @@ impl<T: Read + Write> GmailExtensions for Extensions<T> {
     fn ids(&self, sequence: &str) -> Result<HashMap<u32, u64>, String> {
         self.numeric_fetch(sequence, "X-GM-MSGID")
     }
+    fn drain(&self, failed: &[u8]) -> Result<(), String> {
+        let mut stream = self.stream.lock().map_err(|_| "IMAP stream lock failed")?;
+        // Until the completion is read nobody else may use this connection.
+        self.poisoned.store(true, Ordering::Relaxed);
+        if let Some(size) = literal_size(failed) {
+            let skipped = io::copy(&mut stream.by_ref().take(size as u64), &mut io::sink()).map_err(|e| e.to_string())?;
+            if skipped != size as u64 {
+                return Err("The mail server closed the connection during a reply".into());
+            }
+            Self::read_line(&mut stream, &mut 0)?;
+        }
+        while Self::read_line(&mut stream, &mut 0)?.starts_with(b"* ") {}
+        self.poisoned.store(false, Ordering::Relaxed);
+        Ok(())
+    }
 }
 
 pub(crate) struct Session<T: Read + Write> {
@@ -583,6 +601,30 @@ mod tests {
         assert!(session.extensions.ids("9").is_err());
         session.noop().unwrap();
         assert!(session.extensions.ids("9").is_err());
+        session.noop().unwrap();
+    }
+    #[test]
+    fn a_structure_imap_cannot_read_costs_that_structure_and_not_the_group() {
+        let header = "Subject: Hi\r\n\r\n";
+        let row = |uid: u32, structure: &str| {
+            format!("* {uid} FETCH (UID {uid} FLAGS (\\Seen){structure} BODY[HEADER] {{{}}}\r\n{header})\r\n", header.len())
+        };
+        let good = r#" BODYSTRUCTURE ("TEXT" "PLAIN" NIL NIL NIL "7BIT" 2 1)"#;
+        let bad = r#" BODYSTRUCTURE ("TEXT" "PLAIN" NONSENSE)"#;
+        let mut session = session(&format!(
+            "{}{}{}a2 OK group\r\n{}a3 OK first half\r\n{}{}a4 OK second half\r\n{}a5 OK alone\r\n{}a6 OK without\r\n{}a7 OK last\r\na8 OK noop\r\n",
+            row(1, good), row(2, bad), row(3, good),
+            row(1, good),
+            row(2, bad), row(3, good),
+            row(2, bad),
+            row(2, ""),
+            row(3, good),
+        ));
+        let extensions = session.extensions.clone();
+        let rows = super::super::fetch_rows(&mut session, Some(&extensions), &[1, 2, 3]).unwrap();
+        let read: Vec<_> = rows.iter().flat_map(|rows| rows.iter())
+            .map(|row| (row.uid.unwrap(), row.header().is_some(), row.bodystructure().is_some())).collect();
+        assert_eq!(read, [(1, true, true), (2, true, false), (3, true, true)]);
         session.noop().unwrap();
     }
     #[test]

@@ -33,7 +33,7 @@ export function syncGoogleCalendars(known?: CalendarChoice[]): Promise<CalendarS
       try { await calendarCall('sync_calendar', calendarArgs(calendar)); result.synced++; } catch (e) {
         // A missing sign-in or consent is shown in the calendar list, not as a notice.
         const code = (e as { code?: string } | null)?.code;
-        if (code !== 'sign_in_required' && code !== 'calendar_consent_required') result.errors.push(e);
+        if (!['sign_in_required', 'sign_in_expired', 'calendar_consent_required'].includes(code ?? '')) result.errors.push(e);
       }
     }
     return result;

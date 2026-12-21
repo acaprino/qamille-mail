@@ -322,8 +322,8 @@ try {
   // B is the last line of the conversation: the next one down the list is the next row.
   await reply(page, IDS.many).locator('[data-reply-open]').focus();
   await page.keyboard.press('e');
-  await expect(messageBody()).toContainText('the design review is now at 3 pm', { timeout: 5000 });
-  await expect(page.locator('.mail-row.selected', { hasText: 'Design review moved to 3 pm' })).toHaveCount(1);
+  await expect(messageBody()).toContainText('I attached the Q4 proposal draft', { timeout: 5000 });
+  await expect(page.locator('.mail-row.selected', { hasText: 'Q4 proposal: can you review by Thursday?' })).toHaveCount(1);
   console.log('PASS Triage from a reply moves on to the next message of the view');
 
   // ---- Final review, Minor 1 raised to Important: a Sent reply stays locked once its row is gone ----

@@ -1,6 +1,7 @@
 //! Real accounts: IMAP download and flag sync, SMTP sending (with attachments).
 
 use crate::attach;
+use crate::domain::gmail_labels::encode_modified_utf7;
 use crate::model::{Account, AccountKind, Attachment, Email, Store};
 use lettre::message::{Attachment as LAttachment, Mailbox, MultiPart, SinglePart, header::ContentType};
 use lettre::transport::smtp::authentication::{Credentials, Mechanism};
@@ -608,7 +609,7 @@ fn push_message_action_in<T: std::io::Read + std::io::Write>(s: &mut extension::
 fn apply_session_action<T: std::io::Read + std::io::Write>(s: &mut extension::Session<T>, uid: u32, action: Remote) -> Result<(), String> {
     match action {
         Remote::Archive => s.extensions.store_labels(uid, '-', "\\Inbox"),
-        Remote::RemoveLabel(label) => s.extensions.store_labels(uid, '-', &imap_quote(&label)?),
+        Remote::RemoveLabel(label) => s.extensions.store_labels(uid, '-', &imap_quote(&encode_modified_utf7(&label))?),
         other => apply_uid_action(&mut **s, uid, other),
     }
 }
@@ -673,14 +674,16 @@ fn apply_uid_action<T:std::io::Read+std::io::Write>(s: &mut imap::Session<T>, ui
         Remote::Flag(true) => s.uid_store(&set, "+FLAGS (\\Flagged)").map(|_| ()),
         Remote::Flag(false) => s.uid_store(&set, "-FLAGS (\\Flagged)").map(|_| ()),
         Remote::Move(folder) => s.uid_mv(&set, &folder).or_else(|_| {
-            s.uid_copy(&set, &folder)?;
+            // The crate quotes the mailbox of a MOVE and not the one of a COPY.
+            s.uid_copy(&set, format!("\"{}\"", folder.replace('\\', "\\\\").replace('"', "\\\"")))?;
             s.uid_store(&set, "+FLAGS (\\Deleted)")?;
             // Never expunge unrelated messages already marked Deleted by another client.
             s.uid_expunge(&set).map(|_| ())
         }),
         Remote::Label(label) => {
+            let label = encode_modified_utf7(&label);
             let _ = s.create(&label);
-            s.uid_copy(&set, &label)
+            s.uid_copy(&set, imap_quote(&label)?)
         }
         Remote::Archive | Remote::RemoveLabel(_) => return Err("Gmail label changes need the extension session".into()),
         Remote::Spam=>unreachable!("Spam was resolved to the provider folder before dispatch"),
@@ -763,6 +766,38 @@ pub(super) fn search_in<T: std::io::Read + std::io::Write>(
     Ok(RemoteSearchPage { emails, total, mailbox_total, next })
 }
 
+/// After a reply imap could not read, leaves the connection ready for the next command. Any other error is the result.
+pub(super) fn recover(error: &imap::Error, stream: Option<&dyn GmailExtensions>) -> Result<(), String> {
+    match (error, stream) {
+        (imap::Error::Parse(imap::error::ParseError::Invalid(read)), Some(stream)) => stream.drain(read),
+        _ => Err(error.to_string()),
+    }
+}
+
+/// Headers, flags and structure of `uids`. A message whose structure imap cannot read (a name that is
+/// not UTF-8, an odd nested message) fails the reply of its whole group, and would stop the sync of the
+/// account for good: the group is read again in halves, and that message without its structure.
+pub(super) fn fetch_rows<T: std::io::Read + std::io::Write>(
+    s: &mut imap::Session<T>,
+    stream: Option<&dyn GmailExtensions>,
+    uids: &[u32],
+) -> Result<Vec<imap::types::ZeroCopy<Vec<imap::types::Fetch>>>, String> {
+    let set = uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+    match s.uid_fetch(&set, "(UID FLAGS RFC822.SIZE INTERNALDATE BODYSTRUCTURE BODY.PEEK[HEADER])") {
+        Ok(rows) => Ok(vec![rows]),
+        Err(error) => {
+            recover(&error, stream)?;
+            if uids.len() > 1 {
+                let (first, rest) = uids.split_at(uids.len() / 2);
+                let mut rows = fetch_rows(s, stream, first)?;
+                rows.extend(fetch_rows(s, stream, rest)?);
+                return Ok(rows);
+            }
+            s.uid_fetch(&set, "(UID FLAGS RFC822.SIZE INTERNALDATE BODY.PEEK[HEADER])").map(|rows| vec![rows]).map_err(|e| e.to_string())
+        }
+    }
+}
+
 /// Metadata-only rows for `uids` of the examined `folder`: headers, flags,
 /// structure and Gmail labels in two requests, never a body (INV-1). A message
 /// deleted meanwhile is simply missing; a draft is left out.
@@ -778,10 +813,12 @@ pub(super) fn fetch_metadata<T: std::io::Read + std::io::Write>(
         return Ok(Vec::new());
     }
     let set = uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
-    let rows = s.uid_fetch(&set, "(UID FLAGS RFC822.SIZE INTERNALDATE BODYSTRUCTURE BODY.PEEK[HEADER])").map_err(|e| e.to_string())?;
+    let extensions = s.extensions.clone();
+    let rows = fetch_rows(s, Some(&extensions), uids)?;
     let gmail = s.extensions.metadata(&set)?;
     Ok(rows
         .iter()
+        .flat_map(|rows| rows.iter())
         .filter_map(|row| metadata_row(row, account_id, folder, uid_validity, logical, row.uid.and_then(|uid| gmail.get(&uid))))
         .collect())
 }
@@ -1167,6 +1204,14 @@ mod tests {
             if missing_identity { email.remote_global_id = None; }
             assert!(super::locate_known_message(&mut session, &email).unwrap().is_none());
         }
+    }
+    #[test]
+    fn a_label_travels_quoted_and_in_the_encoding_of_mailbox_names() {
+        let (mut session, output) = scripted_session(b"a1 OK logged in\r\na2 NO exists\r\na3 OK copied\r\n");
+        super::apply_uid_action(&mut session, 7, super::Remote::Label("Fatture \u{e8} pagate".into())).unwrap();
+        let commands = String::from_utf8(output.lock().unwrap().clone()).unwrap();
+        assert!(commands.contains("CREATE \"Fatture &AOg- pagate\"\r\n"), "{commands}");
+        assert!(commands.contains("UID COPY 7 \"Fatture &AOg- pagate\"\r\n"), "{commands}");
     }
     #[test]
     fn move_fallback_expunge_is_limited_to_the_moved_uid() {

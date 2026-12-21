@@ -128,9 +128,12 @@ try {
   await step('Three back-to-back change events coalesce into at most two passes', async () => {
     const before = (await queries()).length;
     const callsBefore = (await calls()).length;
+    const earlier = await passes();
     await page.evaluate(() => {
       for (let i = 0; i < 3; i++) window.dispatchEvent(new Event('preview-workspace-changed'));
     });
+    // The workspace is read first: the list starts when it is in.
+    await expect.poll(passes).toBeGreaterThan(earlier);
     const total = await settled(passes);
     const since = (burst = (await queries()).slice(before));
     const names = (await calls()).slice(callsBefore);

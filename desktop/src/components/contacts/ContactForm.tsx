@@ -122,7 +122,8 @@ export default function ContactForm({
 
   return (
     <Modal aria-label={title} onClose={() => { if (!busy) cancel(); }}>
-      <form onSubmit={(event) => void submit(event)}>
+      {/* `noValidate`: the form says what is missing itself; the browser's own check would stop Save before it can. */}
+      <form noValidate onSubmit={(event) => void submit(event)}>
         <h2>{title}</h2>
         {mode === 'create' ? (
           <div className="contact-book-field">

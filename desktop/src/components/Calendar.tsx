@@ -57,7 +57,7 @@ export type CalendarProps = {
 };
 
 type Account = { id: number; email: string; kind: string; provider_id?: string };
-type AccountState = 'loading' | 'ready' | 'connecting' | 'consent' | 'signin' | 'error';
+type AccountState = 'loading' | 'ready' | 'connecting' | 'consent' | 'expired' | 'signin' | 'error';
 type View = 'day' | 'week' | 'month';
 type CalendarDeletion = {
   id: string;
@@ -221,10 +221,13 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     const shown = s.calendars.filter((c) => !s.hidden.includes(calendarKey(c)));
     const allShown = shown.length === s.calendars.length;
     const hasGoogle = shown.some((c) => c.provider_id !== 'local');
+    // Guests are invited, and the other devices see the event, only from Google: with it connected a new event goes to
+    // the account's own calendar (Google gives it the account's address as its id), not to this computer.
     const defaultTarget =
       shown.length === 1 && shown[0].writable
         ? shown[0]
-        : shown.find((c) => c.writable && c.provider_id === 'local') || shown.find((c) => c.writable) || localCalendar;
+        : shown.find((c) => c.writable && s.accounts.some((a) => a.id === c.account_id && a.email.toLowerCase() === c.id.toLowerCase())) ||
+          shown.find((c) => c.writable && c.provider_id === 'local') || shown.find((c) => c.writable) || localCalendar;
     const todayKey = dateKey(s.now / 1000);
     const nowMinute = minuteOfDay(s.now / 1000);
     // The days Schedule draws for its view: computed with its own helpers and week start, so the events read are
@@ -348,6 +351,8 @@ export default function Calendar({ active = true, notify, openSettings, resume }
             ? 'ready'
             : error?.code === 'sign_in_required'
               ? 'signin'
+              : error?.code === 'sign_in_expired'
+                ? 'expired'
               : (error && error.code !== 'calendar_consent_required') || s.calendarsFailed
                 ? 'error'
                 : s.calendarsLoaded
@@ -565,6 +570,9 @@ export default function Calendar({ active = true, notify, openSettings, resume }
       if (request !== choicesRequest.current) return;
       assignColors(result.items);
       s.calendars = result.items;
+      // A new event opened before the list was there had only this computer to go to.
+      if (!s.calendarsLoaded && s.form && !s.selected && s.targetKey === s.initialTargetKey)
+        s.targetKey = s.initialTargetKey = calendarKey(derive().defaultTarget);
       s.calendarErrors = result.errors;
       s.calendarsFailed = false;
       return { ...result, request };
@@ -589,7 +597,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
       const failure = result.errors.find((error) => error.account_id === id);
       const checkAccess = tr('Verifica l’accesso a Google Calendar.', 'Check access to Google Calendar.');
       if (failure || !own.length) {
-        const needsAccess = failure?.code === 'calendar_consent_required' || failure?.code === 'sign_in_required';
+        const needsAccess = ['calendar_consent_required', 'sign_in_required', 'sign_in_expired'].includes(failure?.code ?? '');
         say(failure && !needsAccess ? errorText(failure.message) : checkAccess, true);
         return;
       }
@@ -632,6 +640,8 @@ export default function Calendar({ active = true, notify, openSettings, resume }
       const result = await syncGoogleCalendars(shown);
       if (result.synced) s.syncedAt = Date.now() / 1000;
       if (result.errors.length) say(errorText(result.errors[0]), true);
+      // One that did not sync may have lost Google's permission: its row says so.
+      if (result.synced < shown.filter((c) => c.provider_id !== 'local').length) await choices();
       await load();
     } catch (e) {
       say(errorText(e), true);
@@ -887,6 +897,16 @@ export default function Calendar({ active = true, notify, openSettings, resume }
             label: tr('Collega Google Calendar', 'Connect Google Calendar'),
             icon: 'link',
             description: tr('Non ancora collegato a questo account', 'Not connected to this account yet'),
+            onSelect: () => void connect(group.id),
+          },
+        ];
+      case 'expired':
+        return [
+          {
+            id: 'connect',
+            label: tr('Ricollega Google Calendar', 'Reconnect Google Calendar'),
+            icon: 'link',
+            description: tr('Il permesso di Google è scaduto o è stato revocato', 'Google’s permission expired or was revoked'),
             onSelect: () => void connect(group.id),
           },
         ];

@@ -2,6 +2,7 @@
 // «Mailbox synchronization» and the choice to revoke the access when a device is disabled.
 // Synthetic data only; the preview plays the server.
 import { chromium, expect } from '@playwright/test';
+import assert from 'node:assert/strict';
 
 const browser = await chromium.launch({ channel: 'msedge', headless: true, args: ['--force-prefers-reduced-motion'] });
 const errors = [];

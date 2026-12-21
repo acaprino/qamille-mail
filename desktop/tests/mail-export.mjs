@@ -154,6 +154,7 @@ try {
 
   // A separate toast used to hide the bottom Undo until its countdown expired.
   await page.reload();
+  await expect(page.locator('.message-title')).toHaveText(anchor.subject);
   await select.click();
   await checkboxes.first().press('Space');
   await checkboxes.nth(1).press('Space');

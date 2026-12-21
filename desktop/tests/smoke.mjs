@@ -136,7 +136,8 @@ try {
       await page.evaluate(() => window.finishAssistant());
       await navigate('Assistant');
       await page.getByText('Draft kept across views', { exact: true }).waitFor();
-      await page.getByText('Assistant fixture refused', { exact: true }).waitFor();
+      // The title of Sigrid's note starts with «Error:», said to screen readers alone.
+      await page.locator('[data-slot="note-title"]', { hasText: 'Assistant fixture refused' }).waitFor();
     });
   if (native)
     await step('Sample send completes via Rust without SMTP', async () => {

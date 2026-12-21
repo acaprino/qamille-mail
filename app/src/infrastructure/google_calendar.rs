@@ -4,6 +4,9 @@ use serde_json::Value;
 use std::sync::Arc;
 use std::time::Duration;
 
+/// A page of a thousand events with long notes is larger than ureq's default of 10 MiB.
+const MAX_BODY: u64 = 64 << 20;
+
 pub fn encode(value: &str) -> String {
     value
         .bytes()
@@ -36,7 +39,28 @@ impl GoogleCalendar {
         self.authorization = Some(authorization);
         self
     }
+    /// One request. A read Google turned away for its load is asked again; a write never is.
     pub fn request(
+        &self,
+        method: &str,
+        path: &str,
+        params: &[(&str, String)],
+        body: Option<&Value>,
+        etag: Option<&str>,
+    ) -> AppResult<Value> {
+        let mut waits = [500, 1500].into_iter();
+        loop {
+            let result = self.request_once(method, path, params, body, etag);
+            match &result {
+                Err(e) if method == "GET" && matches!(e.code, "rate_limited" | "calendar_provider_busy") => {
+                    let Some(wait) = waits.next() else { return result };
+                    std::thread::sleep(Duration::from_millis(wait));
+                }
+                _ => return result,
+            }
+        }
+    }
+    fn request_once(
         &self,
         method: &str,
         path: &str,
@@ -61,6 +85,7 @@ impl GoogleCalendar {
         );
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(30)))
+            .tls_config(super::tls::system())
             .http_status_as_error(false)
             .build()
             .into();
@@ -101,17 +126,25 @@ impl GoogleCalendar {
         }
         let value: Value = response
             .body_mut()
+            .with_config()
+            .limit(MAX_BODY)
             .read_json()
             .map_err(|_| AppError::external("Calendar provider returned an unreadable response"))?;
         if status >= 400 {
+            let reason = value["error"]["errors"][0]["reason"].as_str().unwrap_or("");
             let code = match status {
-                401 => "sign_in_required",
+                401 => "sign_in_expired",
+                403 if reason == "insufficientPermissions" => "calendar_consent_required",
+                403 if reason.to_ascii_lowercase().contains("limitexceeded") => "rate_limited",
                 403 => "calendar_permission_denied",
                 404 => "not_found",
                 409 => "already_exists",
-                410 => "sync_token_expired",
+                // A list whose sync token is too old; for one event, an event already deleted.
+                410 if method == "GET" => "sync_token_expired",
+                410 => "not_found",
                 412 => "revision_conflict",
                 429 => "rate_limited",
+                500..=599 => "calendar_provider_busy",
                 _ => "calendar_provider_error",
             };
             return Err(AppError::new(
@@ -166,6 +199,63 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.code, "revision_conflict");
         assert!(server.join().unwrap().contains("Bearer synthetic-token"));
+    }
+    /// Answers the given statuses and bodies, one connection each, and counts them.
+    fn scripted(replies: Vec<(u16, &'static str)>) -> (GoogleCalendar, std::thread::JoinHandle<usize>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        listener.set_nonblocking(true).unwrap();
+        let server = std::thread::spawn(move || {
+            let mut answered = 0;
+            for (status, body) in replies {
+                let deadline = std::time::Instant::now() + Duration::from_secs(4);
+                let mut stream = loop {
+                    match listener.accept() {
+                        Ok((stream, _)) => break stream,
+                        Err(_) if std::time::Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+                        Err(_) => return answered,
+                    }
+                };
+                stream.set_nonblocking(false).unwrap();
+                let mut buf = [0; 4096];
+                let _ = stream.read(&mut buf).unwrap();
+                write!(stream, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+                // Whatever is left of the request is read first: closing over it would reset the reply.
+                stream.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+                stream.shutdown(std::net::Shutdown::Write).unwrap();
+                let _ = std::io::copy(&mut stream, &mut std::io::sink());
+                answered += 1;
+            }
+            answered
+        });
+        (GoogleCalendar { token: "synthetic".into(), base, authorization: None }, server)
+    }
+    #[test]
+    fn a_read_google_was_too_busy_for_is_asked_again_and_a_write_is_not() {
+        let (api, server) = scripted(vec![
+            (503, r#"{"error":{"message":"Backend Error"}}"#),
+            (403, r#"{"error":{"message":"Rate Limit Exceeded","errors":[{"reason":"rateLimitExceeded"}]}}"#),
+            (200, r#"{"items":[]}"#),
+        ]);
+        assert!(api.request("GET", "/x", &[], None, None).is_ok());
+        assert_eq!(server.join().unwrap(), 3);
+        let (api, server) = scripted(vec![(503, r#"{"error":{"message":"Backend Error"}}"#), (200, "{}")]);
+        assert_eq!(api.request("POST", "/x", &[], None, None).unwrap_err().code, "calendar_provider_busy");
+        assert_eq!(server.join().unwrap(), 1, "a creation whose answer was lost is never repeated blindly");
+    }
+    #[test]
+    fn google_refusals_keep_their_meaning() {
+        for (method, status, body, code) in [
+            ("GET", 401, r#"{"error":{"message":"Invalid Credentials"}}"#, "sign_in_expired"),
+            ("GET", 403, r#"{"error":{"message":"Insufficient Permission","errors":[{"reason":"insufficientPermissions"}]}}"#, "calendar_consent_required"),
+            ("PATCH", 403, r#"{"error":{"message":"Forbidden","errors":[{"reason":"requiredAccessLevel"}]}}"#, "calendar_permission_denied"),
+            ("GET", 410, r#"{"error":{"message":"Sync token is no longer valid"}}"#, "sync_token_expired"),
+            ("DELETE", 410, r#"{"error":{"message":"Resource has been deleted"}}"#, "not_found"),
+        ] {
+            let (api, server) = scripted(vec![(status, body)]);
+            assert_eq!(api.request(method, "/x", &[], None, None).unwrap_err().code, code, "{method} {status}");
+            server.join().unwrap();
+        }
     }
     #[test]
     fn patch_sends_conditional_revision_and_notification_policy() {

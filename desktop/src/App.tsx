@@ -1475,7 +1475,8 @@ function MainWindow() {
       await refresh();
       const op = pending.operation;
       if (op.kind === 'mail') {
-        if (s.page.items.some((e) => e.message_ids.includes(op.email_id))) await open(op.email_id);
+        // A message put away from its row without being opened comes back as it was: opening it would mark it read.
+        if (s.page.items.some((e) => e.read && e.message_ids.includes(op.email_id))) await open(op.email_id);
       } else {
         const draft = s.workspace?.drafts.find((d) => d.id === op.draft_id);
         if (draft) openComposer(draft);

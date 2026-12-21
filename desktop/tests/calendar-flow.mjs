@@ -68,6 +68,7 @@ await page.addInitScript(() => {
           { id: 'ada@example.com', provider_id: 'google', account_id: 1, name: 'ada@example.com', time_zone: 'Europe/Rome', writable: true },
           { id: 'holidays', provider_id: 'google', account_id: 1, name: 'Holidays', time_zone: 'Europe/Rome', writable: false },
         );
+        else if (window.permissionExpired) errors.push({ account_id: 1, code: 'sign_in_expired', message: 'Google sign-in expired' });
         else errors.push({ account_id: 1, code: 'calendar_consent_required', message: 'Run authorize_calendar to grant calendar access for this account' });
         return { items, errors };
       }
@@ -191,6 +192,8 @@ const accountActions = async () => (await section('account-1'))?.entries.map((e)
 const connectionNotices = () => page.evaluate(() => window.notices.filter(n => n.message === 'Google Calendar connected').length);
 try {
   await page.goto(`${base}/__calendar-test`);
+  // The fixture's modules come in after the page's own load event.
+  await page.waitForFunction(() => window.calendarRows);
   // Each account says what it needs, in words, with the one action that fixes it.
   await expect.poll(async () => (await section('account-1'))?.entries.map((e) => e.label)).toEqual(['Connect Google Calendar']);
   assert.equal((await section('account-1')).entries[0].description, 'Not connected to this account yet');
@@ -243,6 +246,18 @@ try {
     .toEqual([['Primary calendar', true, ''], ['Holidays', true, 'Read-only']]);
   assert.equal((await section('all')).entries[0].pressed, true);
   console.log('PASS connecting an account lists its calendars, all shown together');
+
+  // A permission Google ended is asked for again from the same row, not retried in vain.
+  await page.evaluate(() => { window.needsConsent = window.permissionExpired = true; });
+  await revisit();
+  await expect
+    .poll(async () => (await section('account-1'))?.entries.map((e) => [e.id, e.label, e.description]))
+    .toEqual([['connect', 'Reconnect Google Calendar', 'Google’s permission expired or was revoked']]);
+  await page.evaluate(() => { window.needsConsent = window.permissionExpired = false; });
+  await press('account-1', 'connect');
+  await expect.poll(accountActions).toHaveLength(2);
+  await expect.poll(connectionNotices).toBe(2);
+  console.log('PASS an expired Google permission is renewed from the row of its account');
 
   // Hold both reads from a previous visit. Only the current visit may publish rows or remove a calendar.
   await page.evaluate(() => { window.holdPreviousVisit = true; });
@@ -307,9 +322,9 @@ try {
   await expect(sheet).toContainText('1 day');
   await sheet.getByText('All day', { exact: true }).click();
   await expect(sheet.getByRole('checkbox', { name: 'All day' })).not.toBeChecked();
-  // With every calendar shown, new events start on this computer; the editor offers the others.
+  // With Google connected, new events go to the account's own calendar; the editor offers the others.
   const calendarSelect = sheet.getByRole('combobox', { name: 'Calendar', exact: true });
-  await expect(calendarSelect).toContainText('this computer');
+  await expect(calendarSelect).toContainText('ada@example.com');
   await calendarSelect.click();
   await page.getByRole('option', { name: /ada@example.com/ }).click();
   await sheet.getByRole('combobox', { name: 'Repeat' }).click();

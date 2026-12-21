@@ -42,6 +42,7 @@ fn model(s: &Settings) -> String {
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(180)))
+        .tls_config(super::tls::system())
         .http_status_as_error(false)
         .build()
         .into()

@@ -1734,7 +1734,7 @@ impl MailService {
                             .iter()
                             .rev()
                             .find(|(a, _)| *a == "moveToFolder")
-                            .and_then(|(_, value)| value.map(|folder| RemoteAction::Move(folder.to_owned()))),
+                            .and_then(|(_, value)| value.map(|folder| RemoteAction::Move(if folder.is_ascii() { folder.to_owned() } else { crate::domain::gmail_labels::encode_modified_utf7(folder) }))),
                         _ => None,
                     };
                     if let Some(remote_action) = destination {

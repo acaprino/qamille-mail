@@ -38,7 +38,7 @@ La [prova browser](../../desktop/tests/calendar-flow.mjs) controlla le richieste
 2. Con la bozza aperta seleziona un’altra ora. Controlla lo spostamento del segnaposto senza perdita dei campi. Con un evento esistente modificato seleziona un altro evento, lo sfondo o nascondi il calendario. L’app deve richiedere prima di salvare o scartare, preservando la bozza.
 3. Prova a uscire con modifiche pendenti. Torna all’editor e scegli «Scarta modifiche». Nessuna creazione né invito, originali invariati. Ripeti con «Salva» mentre il servizio risponde lentamente. Esc, doppio clic e cambio sezione non causano duplicati.
 4. Simula quota esaurita e poi risposta persa dopo la creazione. Verifica errore nel pannello e dati intatti. Riprova la stessa creazione con la medesima chiave e verifica un solo evento. Un nuovo evento distinto usa un’altra chiave.
-5. Da un secondo client simulato cambia la revisione prima di una modifica o eliminazione. Controlla l’avviso «L’evento è cambiato altrove nel frattempo», la bozza preservata e l’assenza di sovrascritture. Il pannello ha già riletto la revisione corrente: riprova e verifica il risultato. Se l’altro client ha eliminato l’evento, il pannello si chiude e un avviso lo dice.
+5. Da un secondo client simulato cambia la revisione prima di una modifica o eliminazione. Controlla l’avviso «L’evento è cambiato altrove nel frattempo», la bozza preservata e l’assenza di sovrascritture. Il pannello ha già riletto la revisione corrente: riprova e verifica il risultato. Se l’altro client ha eliminato l’evento, un avviso lo dice; il pannello si chiude solo se non ci sono modifiche da salvare.
 
 #### CAL-E4 · Varianti automatiche con risposta persa
 

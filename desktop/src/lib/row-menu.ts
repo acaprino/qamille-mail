@@ -41,13 +41,16 @@ const actions: Record<string, string | undefined> = {
 
 /** Whether archiving does anything to a message of this folder: sent mail is not in the Inbox, all that archiving takes it out of. */
 export const canArchive = (folder: string) => folder !== 'Sent' && folder !== 'Archive';
+/** A conversation listed outside Sent and Archive may show one's own reply and still hold mail of the Inbox. */
+export const rowCanArchive = (row: EmailSummary, view: Folder, searching = false) =>
+  canArchive(row.folder || view) || (row.message_ids.length > 1 && (searching || canArchive(view)));
 
 /**
  * What the menu offers for `rows`: the row that was right-clicked, or every checked row when it is
  * one of them. One row can be answered; several get the group actions only. `locked` (a message of
  * the rows is waiting for the backend) greys out what would change the messages, as in the reader.
  */
-export function rowMenuEntries(rows: EmailSummary[], view: Folder, locked: boolean, tr: Tr): RowMenuEntry[] {
+export function rowMenuEntries(rows: EmailSummary[], view: Folder, locked: boolean, tr: Tr, searching = false): RowMenuEntry[] {
   if (!rows.length) return [];
   const entry = (value: string, label: string, enabled = true): RowMenuEntry => ({
     value,
@@ -66,7 +69,7 @@ export function rowMenuEntries(rows: EmailSummary[], view: Folder, locked: boole
       separator,
     );
   entries.push(
-    entry('archive', tr('Archivia', 'Archive'), !locked && rows.some((row) => canArchive(row.folder || view))),
+    entry('archive', tr('Archivia', 'Archive'), !locked && rows.some((row) => rowCanArchive(row, view, searching))),
     change('moveToTrash', tr('Sposta nel cestino', 'Move to trash')),
     change('markAsDone', tr('Completa', 'Done')),
     change('snooze', tr('Posticipa a domani', 'Snooze until tomorrow')),

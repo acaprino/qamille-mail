@@ -167,6 +167,7 @@ test('an event switched to all day and back has its hours again', () => {
 test('guests can be separated by commas, semicolons, spaces or new lines', () => {
   const four = ['a@example.invalid', 'b@example.invalid', 'c@example.invalid', 'd@example.invalid'];
   assert.deepEqual(guestAddresses(' a@example.invalid; b@example.invalid,c@example.invalid\nd@example.invalid; '), four);
+  assert.deepEqual(guestAddresses('Ada Rossi <a@example.invalid>, "Blu, Carla" <c@example.invalid>'), ['a@example.invalid', 'c@example.invalid']);
   assert.deepEqual(calendarFormChanges({ ...form, attendees: '' }, { ...form, attendees: four.join(';') }, true), { attendees: four });
 });
 test('an invitation says what the person answered, an event of their own does not', () => {

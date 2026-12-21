@@ -95,6 +95,9 @@ test('Archive is off where it would do nothing', () => {
   assert.equal(archive([row({ folder: 'Archive' })], 'Inbox'), false, 'the folder of the row, not the view');
   assert.equal(archive([row({ folder: undefined })], 'Sent'), false);
   assert.equal(archive([row({ folder: 'Sent' }), row({ id: 2 })], 'Inbox'), true, 'one of the rows can be archived');
+  const talk = [row({ folder: 'Sent', message_ids: [1, 2] })];
+  assert.equal(archive(talk, 'label:Work'), true, 'the reply on show is not the whole conversation');
+  assert.equal(archive(talk, 'Sent'), false);
   assert.ok(canArchive('Inbox') && canArchive('Trash'));
 });
 

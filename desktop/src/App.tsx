@@ -65,7 +65,7 @@ import { draftRecipients, personIndex, type PersonIndex } from './lib/people';
 import { ownAddresses, replyAllRecipients } from './lib/reply-all';
 import { installMailtoRouting, mailtoDraft, type MailtoFields } from './lib/mailto';
 import { savedFileActions, savedFileNotice } from './lib/saved-file';
-import { canArchive, rowMenuAction, rowMenuEntries, showRowMenu } from './lib/row-menu';
+import { canArchive, rowCanArchive, rowMenuAction, rowMenuEntries, showRowMenu } from './lib/row-menu';
 import { patchExtraRead, repliesOf, threadState } from './lib/groups';
 import { useStore } from './lib/store';
 import { distinctAccountColors } from './lib/account-color';
@@ -1416,7 +1416,7 @@ function MainWindow() {
     const rows = listedRows(rowIds);
     if (!rows.length) return;
     const locked = messagesOf(rows).some((messageId) => s.busyIds.has(messageId) || shownOnly(messageId));
-    const choice = await showRowMenu(rowMenuEntries(rows, s.view, locked, tr), at);
+    const choice = await showRowMenu(rowMenuEntries(rows, s.view, locked, tr, !!s.search.trim()), at);
     mailRowButton(id)?.focus();
     if (choice) await rowsChoice(id, rowIds, choice, true);
   }
@@ -1430,7 +1430,7 @@ function MainWindow() {
     const command = rowMenuAction(choice);
     // The list may have changed while the menu was open: a row that left is not acted on.
     const rows = listedRows(rowIds);
-    const messages = messagesOf(choice === 'archive' ? rows.filter((row) => canArchive(row.folder || s.view)) : rows);
+    const messages = messagesOf(choice === 'archive' ? rows.filter((row) => rowCanArchive(row, s.view, !!s.search.trim())) : rows);
     if (!command || !messages.length) return;
     // `action` moves the focus itself when the message on show is among them.
     if (moveFocus && leavesList(command.action, currentFilter()) && !(s.selected && messages.includes(s.selected.id))) {

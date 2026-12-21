@@ -246,7 +246,7 @@ function applyMail(target: Store, id: number, action: string, value?: string | n
       break;
     case 'markAsDone':
       e.done = true;
-      e.folder = 'Archive';
+      if (e.folder !== 'Sent') e.folder = 'Archive';
       e.pinned = false;
       e.set_aside = false;
       e.read = true;

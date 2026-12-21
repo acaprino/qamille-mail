@@ -379,7 +379,11 @@ pub fn stage_draft_attachment_bytes(
                 temporary = None;
                 created.push(target.clone());
             }
-            imported.push(target.to_string_lossy().into_owned());
+            // The same file twice in a message is one managed file.
+            let path = target.to_string_lossy().into_owned();
+            if !imported.contains(&path) {
+                imported.push(path);
+            }
         }
         let guard = OpenOptions::new()
             .read(true)

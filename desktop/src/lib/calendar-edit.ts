@@ -29,7 +29,10 @@ export interface CalendarForm {
 }
 
 /** The addresses typed or pasted in the guests' field. */
-export const guestAddresses = (value: string) => value.split(/[,;\s]+/).filter(Boolean);
+export const guestAddresses = (value: string) =>
+  value.replace(/"[^"]*"/g, ' ').split(/[,;\n]+/)
+    .flatMap((part) => { const named = /<([^<>\s]+@[^<>\s]+)>/.exec(part); return named ? [named[1]] : part.split(/\s+/); })
+    .filter(Boolean);
 const wallMillis = (value: string) => Date.parse(`${value.length === 10 ? `${value}T00:00` : value}:00Z`);
 const daysAfter = (day: string, count: number) => new Date(wallMillis(day) + count * 86_400_000).toISOString().slice(0, 10);
 

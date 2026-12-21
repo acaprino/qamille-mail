@@ -88,10 +88,10 @@ fn quoted(email: &Email, forward: bool, locale: &str) -> String {
 fn reply_target(store: &Store, email: &Email) -> String {
     let own = |address: &str| store.accounts.iter()
         .any(|account| account.email.eq_ignore_ascii_case(address) || account.alias(address).is_some());
-    if own(&email.from_addr) {
-        let others: Vec<_> = email.to.iter().map(String::as_str)
-            .filter(|to| !parse_recipient(to).is_ok_and(|mailbox| own(&mailbox.email.to_string())))
-            .collect();
+    let is_own = |to: &str| parse_recipient(to).is_ok_and(|mailbox| own(&mailbox.email.to_string()));
+    // A form of one's own site writes as oneself and names who asked in Reply-To.
+    if own(&email.from_addr) && email.reply_to_addresses.iter().all(|to| is_own(to)) {
+        let others: Vec<_> = email.to.iter().map(String::as_str).filter(|to| !is_own(to)).collect();
         if !others.is_empty() {
             return others.join(", ");
         }
@@ -362,7 +362,7 @@ impl DraftService {
             )),
         }
     }
-    pub(crate) fn deliver_snapshot(&self, draft: &Draft, plain:&str, html:Option<String>,sender_name:&str) -> AppResult<()> {
+    pub(crate) fn deliver_snapshot(&self, draft: &Draft, plain:&str, html:Option<String>,sender_name:&str,by_assistant:bool) -> AppResult<()> {
         let _guard = self
             .operation
             .lock()
@@ -436,9 +436,16 @@ impl DraftService {
                 touched.push(e.id);
             }
             if draft.from_alias.is_none() {
-                // Without any signature nothing was chosen: the first one created later is still offered.
-                let used = draft.signature_id.or((!current.signatures.is_empty()).then_some(NO_SIGNATURE));
-                if let Some(a) = current.accounts.iter_mut().find(|a| a.id == account.id) { a.last_signature = used; }
+                // «None» is remembered only where the person could choose: not without signatures, nor for a mailbox
+                // bound to one, nor for what an assistant sends.
+                let has_signatures = !current.signatures.is_empty();
+                if let Some(a) = current.accounts.iter_mut().find(|a| a.id == account.id) {
+                    if draft.signature_id.is_some() {
+                        a.last_signature = draft.signature_id;
+                    } else if has_signatures && !by_assistant && a.signature == SignatureBinding::MostRecent {
+                        a.last_signature = Some(NO_SIGNATURE);
+                    }
+                }
             }
             let mut events = Vec::new();
             if draft_removed {

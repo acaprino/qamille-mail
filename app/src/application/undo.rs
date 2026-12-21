@@ -128,6 +128,12 @@ fn restore_events(store: &Store, operation: &UndoOperation) -> Vec<AppEvent> {
     }
 }
 
+/// A message opened without a connection: its mark waits by itself, with no notice and no undo.
+fn is_quiet_read(a: &UndoAction) -> bool {
+    a.expires_at_ms <= a.created_at_ms
+        && matches!(&a.operation, UndoOperation::Mail { action, .. } if action == "markAsSeen")
+}
+
 /// Whether a failed confirmation may be attempted again: a connection that never
 /// opened, on a mail action or on a send. A send is replayed only when the outbox
 /// recorded that the delivery did not start (`delivery_not_started`, retried by
@@ -666,7 +672,7 @@ impl UndoService {
         let now = self.context.clock.now_ms();
         let changed = self.context.update_emails_with_events(&[], |store| {
             let mut events = Vec::new();
-            for action in store.undo_actions.iter_mut().filter(|a| a.status == UndoStatus::Pending) {
+            for action in store.undo_actions.iter_mut().filter(|a| a.status == UndoStatus::Pending && !is_quiet_read(a)) {
                 let undoable = action.expires_at_ms > now;
                 let backing_off = action.retry_at_ms.is_some_and(|at| at > now);
                 if !undoable && !backing_off {
@@ -757,6 +763,9 @@ impl UndoService {
         let store = self.context.read_shared()?;
         let mut left = Unsettled::default();
         for action in &store.undo_actions {
+            if action.status == UndoStatus::Pending && is_quiet_read(action) {
+                continue;
+            }
             let send = matches!(action.operation, UndoOperation::SendDraft { .. });
             match (action.status, send) {
                 (UndoStatus::Pending, true) => left.sends += 1,
@@ -1457,6 +1466,12 @@ mod tests {
                 // Scheduling and discarding a draft send nothing: they are actions like an archive.
                 draft(8, UndoOperation::ScheduleDraft { draft_id: 24, revision: Some(1), send_at: NOW }, UndoStatus::Pending),
                 draft(9, UndoOperation::DiscardDraft { draft_id: 25, revision: Some(1) }, UndoStatus::Committing),
+                // Opened without a connection: the mark goes out at the next start, nobody has to wait for it.
+                UndoAction {
+                    created_at_ms: NOW, expires_at_ms: NOW,
+                    operation: UndoOperation::Mail { email_id: 13, action: "markAsSeen".into(), value: None },
+                    ..row(10, 13, UndoStatus::Pending, NOW)
+                },
             ]);
             let left = undo.unsettled().unwrap();
             // Queued rows stay for the next start; rows on their way are cut off by a quit and

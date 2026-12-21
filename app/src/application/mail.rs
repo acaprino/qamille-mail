@@ -1452,10 +1452,12 @@ impl MailService {
         if shown.is_empty() {
             return Ok(Vec::new());
         }
-        if shown.iter().map(|a| a.size).fold(0u64, u64::saturating_add) > crate::rules::ATTACHMENT_CAP_BYTES {
+        let stored = self.context.read_shared()?.email(id).cloned().ok_or_else(|| AppError::missing("Message"))?;
+        // An online message declares its files as they travel, in base64: a third more than they weigh.
+        let declared = shown.iter().map(|a| a.size).fold(0u64, u64::saturating_add);
+        if (if stored.remote_only { declared / 4 * 3 } else { declared }) > crate::rules::ATTACHMENT_CAP_BYTES {
             return Err(AppError::validation(TOO_LARGE));
         }
-        let stored = self.context.read_shared()?.email(id).cloned().ok_or_else(|| AppError::missing("Message"))?;
         // Nothing of an online message is on disk: one download gives all its files.
         let original = if stored.remote_only {
             self.originals(std::slice::from_ref(&stored), NOT_DOWNLOADED)?.remove(&id)

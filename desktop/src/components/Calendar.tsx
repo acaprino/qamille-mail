@@ -460,6 +460,21 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     } else s.hidden = [];
   }
 
+  const eventForm = (event: VisibleCalendarEvent): CalendarForm => {
+    const allDay = Boolean(event.raw?.start.date);
+    return {
+      title: event.title || '',
+      start: allDay ? event.raw!.start.date! : dateInput(event.start),
+      end: allDay ? event.raw!.end.date! : dateInput(event.end),
+      allDay,
+      location: event.location || '',
+      description: event.notes || '',
+      attendees: event.attendees.join(', '),
+      recurrence: recurrenceRule(event.raw?.recurrence),
+      // The field holds the event's own link, not one found in its place or notes.
+      link: (event.raw ? event.raw.hangoutLink : event.meeting_link) || '',
+    };
+  };
   function openEditor(event: VisibleCalendarEvent | null, slot?: { start: string; end: string; allDay: boolean }) {
     // The last save/delete status would cover the new editor's footer. Keep unrelated notices.
     dismissResult.current?.();
@@ -468,26 +483,11 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     s.selected = event;
     s.deleteTarget = null;
     s.sheetError = '';
-    s.allDay = event ? Boolean(event.raw?.start.date) : Boolean(slot?.allDay);
     hours.current = undefined;
-    s.title = event?.title || '';
-    if (event) {
-      s.start = s.allDay ? event.raw!.start.date! : dateInput(event.start);
-      s.end = s.allDay ? event.raw!.end.date! : dateInput(event.end);
-    } else if (slot) {
-      s.start = slot.start;
-      s.end = slot.end;
-    } else {
-      const [day, from] = defaultSlot();
-      s.start = slotValue(day, from);
-      s.end = slotValue(day, from + 60);
-    }
-    s.location = event?.location || '';
-    s.attendees = event?.attendees.join(', ') || '';
-    // The field holds the event's own link, not one found in its place or notes.
-    s.link = (event?.raw ? event.raw.hangoutLink : event?.meeting_link) || '';
-    s.description = event?.notes || '';
-    s.recurrence = recurrenceRule(event?.raw?.recurrence);
+    const [day, from] = defaultSlot();
+    const { start, end, allDay } = slot ?? { start: slotValue(day, from), end: slotValue(day, from + 60), allDay: false };
+    Object.assign(s, event ? eventForm(event)
+      : { title: '', start, end, allDay, location: '', description: '', attendees: '', recurrence: '', link: '' } satisfies CalendarForm);
     s.scope = 'instance';
     ++seriesRequest.current;
     s.master = null;
@@ -748,13 +748,30 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     try {
       const [fresh, master] = await Promise.all([read(event.id), seriesId ? read(seriesId) : null]);
       if (fresh.status === 'cancelled' || master?.status === 'cancelled') return false;
-      s.selected = { ...visibleEvent(fresh), calendar };
-      s.master = master;
+      show({ ...visibleEvent(fresh), calendar }, master);
       return true;
     } catch (e) {
       if (errorCode(e) === 'not_found') return false;
       throw e;
     }
+  }
+  // The open event as Google has it now: what the person did not touch follows it, what they wrote stays.
+  function show(event: VisibleCalendarEvent, master: ProviderEvent | null) {
+    s.selected = event;
+    s.master = master;
+    const before = s.initialForm;
+    if (!before) return;
+    const now = eventForm(event);
+    if (event.raw?.recurringEventId) now.recurrence = master ? recurrenceRule(master.recurrence) : '';
+    for (const field of ['title', 'location', 'description', 'attendees', 'link', 'recurrence'] as const)
+      if (s[field] === before[field]) s[field] = now[field];
+    // Together: a new start with an old end could end before it begins.
+    if (s.start === before.start && s.end === before.end && s.allDay === before.allDay) {
+      s.start = now.start;
+      s.end = now.end;
+      s.allDay = now.allDay;
+    }
+    s.initialForm = now;
   }
   // A change was refused. When the event changed elsewhere the next attempt starts from its new revision.
   async function refused(error: unknown) {
@@ -764,8 +781,13 @@ export default function Calendar({ active = true, notify, openSettings, resume }
       if (await reread())
         s.sheetError = tr('L’evento è cambiato altrove nel frattempo. Controllalo e riprova.', 'The event changed elsewhere in the meantime. Check it and try again.');
       else {
-        closeEditor();
-        say(tr('L’evento non c’è più: è stato eliminato altrove.', 'The event is gone: it was deleted elsewhere.'), true);
+        const gone = tr('L’evento non c’è più: è stato eliminato altrove.', 'The event is gone: it was deleted elsewhere.');
+        // What was written can still be copied from the panel.
+        if (derive().dirty) s.sheetError = gone;
+        else {
+          closeEditor();
+          say(gone, true);
+        }
       }
     } catch (e) {
       s.sheetError = errorText(e);
@@ -782,14 +804,18 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     s.busy = true;
     s.sheetError = '';
     try {
-      await calendarCall('respond_to_event', {
+      const answered = await calendarCall<ProviderEvent>('respond_to_event', {
         ...calendarArgs(selectedCalendar),
         id: master?.id ?? event.id,
         expected_revision: master?.revision ?? event.raw.revision,
         rsvp,
         scope: s.scope,
       });
-      await reread();
+      if (master) {
+        s.master = answered;
+        // The answer has left, whatever happens to this read.
+        await reread().catch(() => false);
+      } else show({ ...visibleEvent(answered), calendar: { ...selectedCalendar } }, null);
       void load();
     } catch (e) {
       await refused(e);

@@ -1203,7 +1203,9 @@ fn sync_taking_over_a_remote_only_body_announces_that_message() {
 /// `sync_book` bracketed by its own account.
 #[test]
 fn contacts_sync_announces_the_run_and_each_book() {
-    let h = setup();
+    let mut store = fixture();
+    store.accounts[0].oauth_client_id = "client".into();
+    let h = harness(store);
     let service = ContactService::new(
         h.context.clone(),
         Arc::new(MemoryContactStore::default()),

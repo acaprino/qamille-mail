@@ -347,6 +347,9 @@ export default function Settings({
   }
   function discard() {
     sectionDraft.current?.discard();
+    discardForm();
+  }
+  function discardForm() {
     form.settings = copy(props.current.workspace.settings);
     baseline.current = copy(props.current.workspace.settings);
     form.aiKey = '';
@@ -387,8 +390,10 @@ export default function Settings({
     return saved;
   }
   async function saveAll(): Promise<boolean> {
-    if (sectionDraft.current && !(await sectionDraft.current.save())) return false;
-    return !formUnsaved() || save();
+    // Both are tried: a section that refuses must not take the rest with it when Windows closes.
+    const sectionSaved = !sectionDraft.current || (await sectionDraft.current.save());
+    const formSaved = !formUnsaved() || (await save());
+    return sectionSaved && formSaved;
   }
   useImperativeHandle(ref, () => ({ showSection, discard, save: saveAll }));
 
@@ -427,7 +432,7 @@ export default function Settings({
                       <span className="unsaved-note" role="status">
                         {tr('Modifiche non salvate', 'Unsaved changes')}
                       </span>
-                      <Button variant="secondary" disabled={form.busy} onClick={discard}>
+                      <Button variant="secondary" disabled={form.busy} onClick={discardForm}>
                         {tr('Annulla modifiche', 'Discard')}
                       </Button>
                     </>

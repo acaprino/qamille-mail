@@ -146,7 +146,7 @@ export default function McpSettings({ workspace, notify, onDraft }: McpSettingsP
       state.busy = false;
     }
   }
-  useSectionDraft(dirty(), { save, discard: selectProfile }, onDraft);
+  useSectionDraft(desktop && dirty(), { save, discard: selectProfile }, onDraft);
   // A new worker reports itself a moment after its start, or never when it closes at once.
   async function workerStarted(): Promise<boolean> {
     for (let attempt = 0; attempt < 20; attempt++) {

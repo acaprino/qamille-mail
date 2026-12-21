@@ -330,6 +330,7 @@ pub fn execute(context: Arc<ServiceContext>, operation_id: u64) -> AppResult<Del
             &existing.plain,
             existing.html.clone(),
             &existing.sender_name,
+            existing.requires_mcp_send,
         );
         let (status, error) = match &result {
             Ok(()) => (Status::Sent, None),
@@ -430,7 +431,7 @@ pub(super) fn announce_uncertain(context: &ServiceContext) -> AppResult<()> {
             && store.drafts.iter().any(|d| d.id == o.draft.id)
             && !store.undo_actions.iter().any(|a| a.operation.draft_id() == Some(o.draft.id)))
     }
-    if unannounced(&context.read_shared()?).is_none() {
+    if unannounced(&*context.read_shared()?).is_none() {
         return Ok(());
     }
     context.update_with_events(|store| {

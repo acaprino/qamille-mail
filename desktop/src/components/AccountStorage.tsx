@@ -223,7 +223,7 @@ export default function AccountStorage({ accounts, changed, notify, onDraft }: A
                   aria-label={tr("Account dell'archivio", 'Storage account')}
                   value={String(state.accountId)}
                   items={accountItems}
-                  disabled={state.saving}
+                  disabled={state.saving || dirty}
                   onChange={(value) => (state.accountId = Number(value))}
                 />
               </FieldRow>
@@ -369,6 +369,11 @@ export default function AccountStorage({ accounts, changed, notify, onDraft }: A
 
                 {/* The page's one solid action (it has no «Save changes» of the frame); Refresh is outline (R3). */}
                 <Cluster>
+                  {dirty && (
+                    <Button variant="secondary" disabled={locked} onClick={discard}>
+                      {tr('Annulla modifiche', 'Discard')}
+                    </Button>
+                  )}
                   <Button variant="secondary" disabled={locked} onClick={() => void refreshUsage()}>
                     {tr("Aggiorna lo stato dell'archivio", 'Refresh storage status')}
                   </Button>

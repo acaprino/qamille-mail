@@ -6,6 +6,7 @@ import {
   carriesFlags,
   coalescing,
   enqueueHistoryNotice,
+  leavesList,
   parseAppEvent,
   readRowsMax,
   rowMatches,
@@ -396,6 +397,20 @@ test('coalescing runs one pass at a time with at most one waiting, and callers s
   assert.equal(passes, 3, 'An idle runner starts at once');
   gates.shift()();
   await later;
+});
+
+test('an action leaves the list only where the message no longer belongs', () => {
+  const leaves = (action, folder, search = '') => leavesList(action, { folder, account_id: null, search, threads: false });
+  for (const action of ['archive', 'moveToTrash', 'snooze', 'markAsDone']) assert.ok(leaves(action, 'Inbox'), action);
+  assert.equal(leaves('markAsDone', 'Sent'), false, 'a completed sent message stays in Sent');
+  const home = { changeReminder: 'Inbox', clearReminder: 'Waiting', unsnooze: 'Snoozed', moveToInbox: 'Trash' };
+  for (const [action, folder] of Object.entries(home)) {
+    assert.ok(leaves(action, folder), `${action} in ${folder}`);
+    assert.equal(leaves(action, folder, 'budget'), false, `${action} in a search`);
+    for (const other of ['Tasks', 'label:Clients']) assert.equal(leaves(action, other), false, `${action} in ${other}`);
+  }
+  assert.equal(leaves('moveToInbox', 'Inbox'), false);
+  assert.equal(leaves('pin', 'Inbox'), false);
 });
 
 test('activity-changed parses with its ids and is not an unknown payload', () => {

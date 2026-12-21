@@ -1,7 +1,7 @@
 //! Durable outbox use cases. Provider I/O happens after an atomic, persisted claim.
 use super::{AppError, AppResult, ServiceContext, drafts::DraftService};
 use crate::domain::{
-    model::{Access, Draft, Signature},
+    model::{Access, Draft, Signature, Store},
     outbox::{Delivery, DeliveryStatus as Status, RemoteDraft},
 };
 use serde_json::{Value, json};
@@ -153,7 +153,7 @@ fn enqueue_inner(
         if active_delivery(store, id) {
             return Err(AppError::new(
                 "delivery_pending",
-                "This draft already has an active or uncertain delivery. Check the outbox.",
+                "This draft already has an active or uncertain delivery. Check your Sent mail before sending it again.",
             ));
         }
         // Cleanup and enqueue share the store's write lock. If a previously unreferenced
@@ -373,7 +373,7 @@ pub(super) fn wait_for_delivery(context: &ServiceContext, mut operation: Deliver
     while operation.status == Status::Sending {
         if context.clock.now() >= recovery_deadline(operation.updated_at)
             || started.elapsed().as_secs() >= 601 {
-            return Err(AppError::new("delivery_unknown", "Delivery is uncertain. Check the outbox before sending again."));
+            return Err(AppError::new("delivery_unknown", "Delivery is uncertain. Check the provider before sending again."));
         }
         std::thread::sleep(std::time::Duration::from_millis(delay_ms));
         delay_ms = (delay_ms * 2).min(1000);
@@ -391,6 +391,69 @@ pub(super) fn pending_draft_action(store: &crate::model::Store, id: u64) -> bool
 pub(super) fn active_delivery(store: &crate::model::Store, id: u64) -> bool {
     store.outbox.iter().any(|o| o.draft.id == id && matches!(o.status,
         Status::Queued | Status::Scheduled | Status::Sending | Status::Unknown | Status::SentNotSaved | Status::NeedsReview))
+}
+
+/// Nobody can tell whether these left, or the person has to decide: never sent again by themselves.
+fn needs_the_person(delivery: &Delivery) -> bool {
+    matches!(delivery.status, Status::Unknown | Status::SentNotSaved | Status::NeedsReview)
+}
+
+/// Why a draft with a delivery cannot be changed, and what frees it.
+pub(super) fn held_by_delivery(store: &Store, id: u64) -> AppError {
+    AppError::new("delivery_pending", if store.outbox.iter().any(|o| o.draft.id == id && needs_the_person(o)) {
+        "Check whether this message was sent, then close its notice to use the draft again."
+    } else {
+        "Cancel the queued delivery before editing this draft"
+    })
+}
+
+/// The person read the notice of an uncertain send and closed it: its deliveries stop holding the
+/// draft, which can be edited, deleted or sent again. Nothing is sent from here.
+pub(super) fn release_reviewed(store: &mut Store, draft_id: u64, now: i64) {
+    for delivery in store.outbox.iter_mut().filter(|o| o.draft.id == draft_id && needs_the_person(o)) {
+        delivery.status = Status::Cancelled;
+        delivery.updated_at = now;
+        // The key names the draft and its revision: a new send of the same text must not find this one.
+        // An assistant's own key stays, so that repeating its request still sends nothing.
+        if !delivery.requires_mcp_send {
+            delivery.key = format!("{}:reviewed:{}", delivery.key, delivery.id);
+        }
+    }
+}
+
+/// A draft held by an uncertain delivery always has a notice to close, also when an assistant or a
+/// schedule started the delivery, or when the first notice was closed while it was still under way.
+pub(super) fn announce_uncertain(context: &ServiceContext) -> AppResult<()> {
+    use crate::domain::undo::{UndoAction, UndoOperation, UndoStatus};
+    fn unannounced(store: &Store) -> Option<&Delivery> {
+        store.outbox.iter().find(|o| needs_the_person(o)
+            && store.drafts.iter().any(|d| d.id == o.draft.id)
+            && !store.undo_actions.iter().any(|a| a.operation.draft_id() == Some(o.draft.id)))
+    }
+    if unannounced(&context.read_shared()?).is_none() {
+        return Ok(());
+    }
+    context.update_with_events(|store| {
+        let now = context.clock.now_ms();
+        let mut events = Vec::new();
+        while let Some(delivery) = unannounced(store) {
+            let mut notice = UndoAction {
+                id: 0,
+                operation: UndoOperation::SendDraft { draft_id: delivery.draft.id, revision: Some(delivery.draft.updated) },
+                subject: delivery.draft.subject.clone(),
+                created_at_ms: now,
+                expires_at_ms: now,
+                status: UndoStatus::Failed,
+                error: delivery.error.clone(),
+                retry_at_ms: None,
+                attempts: 0,
+            };
+            notice.id = store.new_id();
+            store.undo_actions.push(notice.clone());
+            events.push(super::events::AppEvent::UndoChanged { action: notice });
+        }
+        Ok(((), events))
+    })
 }
 
 pub(crate) fn retry_failed(context: &ServiceContext, id: u64, from_mcp: bool) -> AppResult<Delivery> {

@@ -12,17 +12,19 @@ for (const name of asked) if (!AREAS.includes(name)) throw new Error(`No area is
 await fs.mkdir(out, { recursive: true });
 const app = await startLive(seed);
 const failed = [];
+const deadline = Date.now() + 40 * 60_000;
 let passed = 0;
 async function step(area, title, run) {
   const name = `${area} · ${title}`;
   const start = Date.now();
-  const pageErrors = app.session.pageErrors.length;
+  const session = app.session;
+  const pageErrors = session.pageErrors.length;
   const problems = app.google.problems.length;
   let late;
   try {
     await Promise.race([run(app), new Promise((_, reject) => { late = setTimeout(() => reject(new Error('the step took more than 3 minutes')), 180_000); })]);
     // An exception in the page, or a request the fake Google does not know, is a failure whatever the screen shows.
-    const broken = [...app.session.pageErrors.slice(pageErrors), ...app.google.problems.slice(problems)];
+    const broken = [...session.pageErrors.slice(pageErrors), ...(app.session === session ? [] : app.session.pageErrors), ...app.google.problems.slice(problems)];
     if (broken.length) throw new Error(broken.join('\n'));
     passed++;
     console.log(`PASS ${name} (${((Date.now() - start) / 1000).toFixed(1)} s)`);
@@ -37,7 +39,11 @@ try {
   for (const area of AREAS) {
     const steps = (await import(`./live/${area}.mjs`)).default;
     const chosen = !asked.length || asked.includes(area) ? steps : area === 'accesso' ? steps.slice(0, 1) : [];
-    for (const [title, run] of chosen) await step(area, title, run);
+    for (const [title, run] of chosen) {
+      if (Date.now() > deadline) { failed.push(`${area} · ${title} (not run: out of time)`); continue; }
+      await step(area, title, run);
+      if (!passed) throw new Error('without the first sign-in nothing else can be tested');
+    }
   }
 } finally {
   await app.stop();

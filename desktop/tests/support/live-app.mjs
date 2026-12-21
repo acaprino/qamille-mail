@@ -81,7 +81,7 @@ export class LiveApp {
   async place(name) {
     await this.page.locator('[data-slot="toolbar-tabs"]').getByRole('button', { name, exact: true }).click();
   }
-  get sidebar() { return this.page.getByRole('complementary', { name: 'Barra laterale' }); }
+  get sidebar() { return this.page.locator('[data-slot="sidebar"]'); }
   async folder(name) {
     if (!(await this.sidebar.getByRole('button', { name: /^Posta in arrivo/ }).count())) await this.place('Posta');
     await this.sidebar.getByRole('button', { name: new RegExp(`^${name}`) }).click();
@@ -123,6 +123,11 @@ export class LiveApp {
   sent(subject, timeout = 30000) {
     return until(`Google receives «${subject}»`, () => this.google.outbox.find((mail) => words(mail.message.mime.get('subject')) === subject), { timeout });
   }
+  /** What is in the clipboard of Windows: the page itself may not read it. */
+  async clipboard() {
+    const { stdout } = await promisify(execFile)('pwsh', ['-NoProfile', '-Command', '[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-Clipboard -Raw']);
+    return stdout.trim();
+  }
   button(name, scope = this.page) { return scope.getByRole('button', { name, exact: typeof name === 'string' }); }
   field(name, scope = this.page) { return scope.getByRole('textbox', { name, exact: true }); }
   async choose(select, option, scope = this.page) {
@@ -140,8 +145,11 @@ export class LiveApp {
     await this.folder('Posta in arrivo').catch(() => {});
   }
   async restart() {
-    await this.session.stop();
-    await until('Qamille quits', () => this.session.child.exitCode !== null, { timeout: 15000 });
+    // As a person does it: the X, and the program finishes what it was doing (up to 10 s of actions still to undo).
+    const { child, page } = this.session;
+    await this.invoke('close_to_tray_set', { on: false });
+    await page.evaluate(() => window.__TAURI_INTERNALS__.invoke('plugin:window|close', { label: 'main' })).catch(() => {});
+    await until('Qamille quits', () => child.exitCode !== null, { timeout: 60000 });
     this.session = await this.session.relaunch();
   }
   async stop() {

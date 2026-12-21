@@ -17,6 +17,9 @@ pub struct RemovedAccount {
 pub struct MailboxConnection {
     pub accounts: Vec<Account>,
     pub settings_credential_receipt: String,
+    /// The mailbox just signed in, for the backend to sync it; with Google it may not be the address asked for.
+    #[serde(skip)]
+    pub account_id: u32,
 }
 
 /// Holds off contact delivery while the vault and the mail repository detach the mailbox.
@@ -116,7 +119,9 @@ impl AccountService {
         self.identity.sign_in_page()
     }
     pub fn connect_password(&self, name: &str, email: &str, password: &str) -> AppResult<MailboxConnection> {
-        self.connect(Some(name), email, password, "")
+        // Google shows an app password in four groups; the spaces are not part of it.
+        let password: String = password.chars().filter(|c| !c.is_whitespace()).collect();
+        self.connect(Some(name), email, &password, "")
     }
     /// `name` is what the person typed; `None` (Google sign-in) names a new account after its address
     /// and leaves the name of an account that is already there alone.
@@ -156,7 +161,7 @@ impl AccountService {
         let saved = self.context.update(|store| {
             self.context.secrets.stage_settings_credentials(&changes)?;
             store.settings.settings_credential_receipt = Some(changes.receipt.clone());
-            if let Some(old) = store.accounts.iter_mut().find(|a| {
+            let account_id = if let Some(old) = store.accounts.iter_mut().find(|a| {
                 a.email.eq_ignore_ascii_case(&email) && a.resolved_provider_id() == "gmail"
             }) {
                 old.oauth_client_id = account.oauth_client_id;
@@ -164,13 +169,17 @@ impl AccountService {
                 if rename {
                     old.name = account.name;
                 }
+                old.id
             } else {
                 account.id = store.allocate_mailbox_id().ok_or_else(|| AppError::storage("Mailbox identifiers exhausted"))?;
+                let id = account.id;
                 store.accounts.push(account);
-            }
+                id
+            };
             Ok(MailboxConnection {
                 accounts: store.accounts.clone(),
                 settings_credential_receipt: changes.receipt.clone(),
+                account_id,
             })
         });
         self.context.settle_settings_credentials(&changes, saved.is_ok());

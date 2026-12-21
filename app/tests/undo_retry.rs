@@ -809,6 +809,27 @@ fn stored_actions_without_the_retry_fields_still_load() {
     assert!(json.contains("\"retry_at_ms\":null"), "{json}");
 }
 
+/// Opening a message without a connection: it stays read, nothing fails, and the mark leaves with the
+/// next attempt. A refusal of the provider is still an error, and nothing is queued.
+#[test]
+fn a_message_opened_without_a_connection_stays_read_and_the_mark_is_retried() {
+    let fixture = setup();
+    fixture.gateway.fail_next(OFFLINE);
+    fixture.undo.mark_seen(fixture.email_id).unwrap();
+    let pending = action(&fixture);
+    assert_eq!(pending.expires_at_ms, pending.created_at_ms, "nothing to undo");
+    assert!(MailService::new(fixture.context.clone()).read(fixture.email_id).unwrap().read);
+    assert!(fixture.undo.commit_due(&fixture.workers).unwrap());
+    settled(&fixture.context);
+    let store = fixture.context.read().unwrap();
+    assert!(store.undo_actions.is_empty() && store.email(fixture.email_id).unwrap().read);
+    assert!(matches!(fixture.gateway.applied().as_slice(), [(_, 10, RemoteAction::Seen(true))]));
+
+    fixture.gateway.fail_next("Server refused");
+    assert!(fixture.undo.mark_seen(fixture.email_id).is_err());
+    assert!(fixture.context.read().unwrap().undo_actions.is_empty());
+}
+
 /// The batch invariant behind retrying a whole claim after "IMAP connect:":
 /// flags first, move last, flags idempotent. The move's own connect fails
 /// after the flag already reached the server; the retry re-sends the flag and

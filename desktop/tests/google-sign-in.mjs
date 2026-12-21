@@ -19,6 +19,7 @@ await page.addInitScript(() => {
     invoke(command, args = {}) {
       window.signInCalls.push({ command, args: structuredClone(args) });
       if (command === 'open_link') return Promise.resolve(null);
+      if (command === 'app_edition' && window.location.search.includes('professional')) return Promise.resolve({ kind: 'professional', server: null });
       if (command === 'cancel_google_sign_in') {
         window.finishGoogleSignIn?.(window.location.search.includes('late') ? null : 'Sign-in stopped.');
         return Promise.resolve(null);
@@ -57,6 +58,18 @@ await page.route('**/__google-sign-in-test*', route => route.fulfill({
       ] },
     });
     window.remountSettings = async () => { await unmount(component); component = mountSettings(); };
+  </script></body></html>`,
+}));
+
+// The first screen of an app without mailboxes.
+await page.route('**/__first-mailbox-test*', route => route.fulfill({
+  contentType: 'text/html',
+  body: `<!doctype html><html><head><link rel="stylesheet" href="/src/styles.css"></head><body><main id="fixture"></main><script type="module">
+    const { mount } = await import('/tests/support/react-mount.js');
+    const { setLanguageChoice } = await import('/src/lib/i18n.ts');
+    const { default: Component } = await import('/src/components/ConnectMailbox.tsx');
+    setLanguageChoice('en');
+    mount(Component, { target: document.querySelector('#fixture'), props: { connected: () => window.workspaceChanges++, otherWays: () => {} } });
   </script></body></html>`,
 }));
 
@@ -183,6 +196,38 @@ try {
   await expect(signIn()).toBeEnabled();
   assert.equal(await page.evaluate(() => window.workspaceChanges), 1, 'A pending sign-in completed after remount refreshes the workspace once');
   console.log('PASS returning to Settings reuses the pending sign-in without opening another browser');
+
+  for (const failure of [null, 'Synthetic Google sign-in failed']) {
+    await openAccounts('?closed');
+    await signIn().click();
+    await dialog().getByRole('button', { name: 'Hide', exact: true }).click();
+    await page.evaluate(() => window.remountSettings());
+    await page.evaluate((message) => window.finishGoogleSignIn(message), failure);
+    await expect.poll(() => page.evaluate(() => window.signInNotices))
+      .toEqual([{ message: failure ?? 'Google account connected', error: !!failure }]);
+    assert.equal(await page.evaluate(() => window.workspaceChanges), failure ? 0 : 1);
+  }
+  console.log('PASS a sign-in that ends after the settings are closed still says how it went');
+
+  await openAccounts('?professional');
+  // The guide's own link goes once the edition is known.
+  await expect(page.getByRole('button', { name: 'How to set up Google sign-in', exact: true })).toHaveCount(0);
+  await signIn().click();
+  await page.evaluate(() => window.finishGoogleSignIn('Synthetic Google sign-in failed'));
+  await expect(dialog().getByRole('button', { name: 'Try again', exact: true })).toBeVisible();
+  await expect(dialog().getByRole('button', { name: 'How to set up Google sign-in', exact: true })).toHaveCount(0);
+  console.log('PASS Professional offers no guide to a Google client of its own');
+
+  await page.goto(`${base}/__first-mailbox-test`);
+  const connect = page.getByRole('button', { name: 'Connect a Google account', exact: true });
+  await connect.click();
+  await page.getByRole('button', { name: 'Cancel sign-in', exact: true }).click();
+  await expect(connect).toBeEnabled();
+  await expect(page.getByText(/Sign-in stopped/)).toHaveCount(0);
+  await connect.click();
+  await page.evaluate(() => window.finishGoogleSignIn());
+  await expect.poll(() => page.evaluate(() => window.workspaceChanges)).toBe(1);
+  console.log('PASS the first screen can stop waiting for Google and start again');
 
   await openAccounts('?cancel');
   await signIn().click();

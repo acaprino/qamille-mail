@@ -152,8 +152,8 @@ pub async fn mail_action(
     action: String,
     value: Option<String>,
 ) -> AppResult<()> {
-    let s = state.mail.clone();
-    blocking(move || s.act(id, &action, value.as_deref())).await
+    let (mail, undo) = (state.mail.clone(), state.undo.clone());
+    blocking(move || if action == "markAsSeen" { undo.mark_seen(id) } else { mail.act(id, &action, value.as_deref()) }).await
 }
 #[tauri::command]
 pub fn mail_sync_status(state: State<'_, DesktopState>) -> qamille::application::mail_sync_status::MailSyncStatus {

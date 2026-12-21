@@ -236,6 +236,20 @@ export function rowMatches(row: MailRow, filter: ListFilter, now: number): boole
   return folder.toLowerCase() === wanted.toLowerCase();
 }
 
+/** Whether `action` takes a message out of the list `filter` describes, by the rules of `rowMatches`. */
+export function leavesList(action: string, filter: ListFilter): boolean {
+  const view: string = filter.folder;
+  if (['archive', 'moveToTrash', 'snooze'].includes(action)) return true;
+  if (action === 'markAsDone') return view !== 'Sent';
+  // A search keeps its rows whatever their folder or dates become.
+  if (filter.search.trim()) return false;
+  if (action === 'changeReminder') return view === 'Inbox';
+  if (action === 'clearReminder') return view === 'Waiting';
+  if (action === 'unsnooze') return view === 'Snoozed';
+  if (action === 'moveToInbox') return !['Inbox', 'Tasks', 'Waiting', 'Snoozed'].includes(view) && !view.startsWith('label:');
+  return false;
+}
+
 // The backend lists newest first: by date, then by id, both descending.
 const sortsAfter = (a: EmailSummary, b: EmailSummary) =>
   a.date < b.date || (a.date === b.date && a.id < b.id);

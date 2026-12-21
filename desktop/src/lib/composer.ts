@@ -14,6 +14,12 @@ export interface ComposerHandle {
   isBusy: () => boolean;
 }
 
+/** Nobody wrote in it: the signature it starts with does not count. */
+export function isBlankDraft(draft: Draft): boolean {
+  return !draft.attachments.length
+    && ![draft.to, draft.cc, draft.bcc, draft.subject, draft.body, draft.quote].some((text) => text?.trim());
+}
+
 export function senderKey(accountId: number, alias?: string | null): string {
   return alias ? `${accountId}:${alias.toLowerCase()}` : String(accountId);
 }
@@ -36,6 +42,8 @@ export function senderChoices(accounts: Account[], signatures: Signature[], lock
     if (lockedAccountId !== undefined && account.id !== lockedAccountId) return [];
     const binding = account.signature;
     const primary = binding === 'None' ? null : typeof binding === 'object' ? binding.Id
+      // 0: the last message left without a signature.
+      : account.last_signature === 0 ? null
       : account.last_signature && valid.has(account.last_signature) ? account.last_signature : newest?.id;
     return [null, ...(account.aliases ?? [])].map((alias) => {
       const signature = alias ? alias.signature_id : primary;

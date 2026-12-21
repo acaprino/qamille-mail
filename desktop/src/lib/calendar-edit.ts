@@ -28,21 +28,63 @@ export interface CalendarForm {
   link: string;
 }
 
-const addresses = (value: string) => value.split(',').map(s => s.trim()).filter(Boolean);
+/** The addresses typed or pasted in the guests' field. */
+export const guestAddresses = (value: string) => value.split(/[,;\s]+/).filter(Boolean);
 const wallMillis = (value: string) => Date.parse(`${value.length === 10 ? `${value}T00:00` : value}:00Z`);
+const daysAfter = (day: string, count: number) => new Date(wallMillis(day) + count * 86_400_000).toISOString().slice(0, 10);
+
+/** The rule of a series among its recurrence lines, which can also list single dates. */
+export const recurrenceRule = (lines?: string[]) => lines?.find((line) => line.startsWith('RRULE:')) ?? '';
+
+/** The person's answer to an invitation of somebody else, as Google writes it; undefined when the event is not one. */
+export function invitationAnswer(event?: {
+  attendees?: { responseStatus?: string; self?: boolean }[];
+  organizer?: { self?: boolean };
+}): string | undefined {
+  if (event?.organizer?.self) return undefined;
+  const own = event?.attendees?.find((attendee) => attendee.self);
+  return own && (own.responseStatus || 'needsAction');
+}
+
+/** The hours of an event that no longer lasts all day (`after` is the day after its last): the ones it had, or nine to ten. */
+export function timedSpan(first: string, after: string, hours = { start: '09:00', end: '10:00' }): { start: string; end: string } {
+  const start = `${first}T${hours.start}`;
+  // Midnight belongs to the day after the last one the all-day event covers.
+  const last = hours.end === '00:00' ? after : daysAfter(after, -1);
+  const end = `${last}T${hours.end}`;
+  return { start, end: wallMillis(end) > wallMillis(start) ? end : `${daysAfter(last, 1)}T${hours.end}` };
+}
+
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+// Only names HTML has, so that an address between angle brackets stays.
+const htmlTag = (names: string) => `</?(?:${names})(?:\\s[^>]*|/)?>`;
+const BREAKS = new RegExp(`(?:${htmlTag('p|div|li|ul|ol|h[1-6]|blockquote|pre|table|thead|tbody|tr|hr')}\\s*)+`, 'gi');
+const MARKS = new RegExp(htmlTag('a|b|i|u|s|em|strong|span|font|html-blob|code|small|sub|sup|strike|del|ins|td|th|img|wbr'), 'gi');
+
+/** The notes of a Google event, which may be HTML, as the text they show. */
+export function plainNotes(value: string): string {
+  return value
+    .replace(/<a\s[^>]*?href="([^"]*)"[^>]*>(.*?)<\/a>/gis, (_, href: string, text: string) => (text.includes(href) ? text : `${text} (${href})`))
+    .replace(/<br(?:\s[^>]*|\/)?>\n?/gi, '\n')
+    .replace(BREAKS, '\n')
+    .replace(MARKS, '')
+    .replace(/&(?:#(\d{1,6})|(amp|lt|gt|quot|apos|nbsp));/g, (_, code: string | undefined, name: string) => (code ? String.fromCodePoint(Number(code)) : ENTITIES[name]))
+    .trim();
+}
 
 // Updates contain only edited fields. A title edit must not rewrite an event's
 // recurrence, attendee responses, original time zone, or instance exceptions.
-export function calendarFormChanges(before: CalendarForm, after: CalendarForm, local: boolean): Record<string, unknown> {
+// `lines` are the event's recurrence lines: a new rule leaves the dates excluded or added one by one.
+export function calendarFormChanges(before: CalendarForm, after: CalendarForm, local: boolean, lines: string[] = []): Record<string, unknown> {
   const changes: Record<string, unknown> = {};
   for (const field of ['title', 'location', 'description'] as const) {
     if (before[field] !== after[field]) changes[field] = after[field];
   }
-  if (JSON.stringify(addresses(before.attendees)) !== JSON.stringify(addresses(after.attendees)))
-    changes.attendees = addresses(after.attendees);
+  if (JSON.stringify(guestAddresses(before.attendees)) !== JSON.stringify(guestAddresses(after.attendees)))
+    changes.attendees = guestAddresses(after.attendees);
   if (local && before.link !== after.link) changes.meeting_link = after.link || null;
   if (!local && before.recurrence !== after.recurrence)
-    changes.recurrence = after.recurrence ? [after.recurrence] : [];
+    changes.recurrence = after.recurrence ? [after.recurrence, ...lines.filter((line) => !line.startsWith('RRULE:'))] : [];
   return changes;
 }
 

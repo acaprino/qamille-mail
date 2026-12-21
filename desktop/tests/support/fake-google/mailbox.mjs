@@ -86,7 +86,7 @@ export class Mailbox {
   /** Gmail's search box (X-GM-RAW): the operators Qamille writes. An unknown one is an error, not "no results". */
   matches(message, query) {
     const terms = query.match(/-?(?:[a-z_]+:)?(?:"[^"]*"|\([^)]*\)|\{[^}]*\}|[^\s"(){}]+)/gi) ?? [];
-    const lower = (value) => value.toLowerCase();
+    const lower = (value) => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase(); // Gmail ignores accents
     const inText = (word) => lower(`${words(message.mime.get('subject'))} ${words(message.mime.get('from'))} ${message.mime.get('to')} ${text(message.mime)}`).includes(lower(word));
     const people = (header, word) => addresses(message.mime.get(header)).some((a) => lower(`${a.name} ${a.email}`).includes(lower(word)));
     const day = (value) => { const [y, m, d] = value.split(/[/-]/).map(Number); return Date.UTC(y, m - 1, d); };

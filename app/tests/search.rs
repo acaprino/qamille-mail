@@ -304,6 +304,17 @@ fn sorting_is_stable_and_accepts_ui_names() {
 }
 
 #[test]
+fn words_are_found_apart_and_a_lone_hyphen_is_punctuation() {
+    let store = fixture();
+    assert_eq!(ids(&store, "firmato contratto"), vec![1]);
+    assert!(ids(&store, "\"firmato contratto\"").is_empty());
+    for query in ["preventivo - cucina", "preventivo -- cucina", "preventivo cucina -", "(preventivo cucina -)"] {
+        assert_eq!(ids(&store, query), vec![1], "{query}");
+    }
+    assert!(ids(&store, "preventivo -cucina").is_empty());
+}
+
+#[test]
 fn missing_content_cannot_satisfy_negative_text_queries() {
     let mut store = fixture();
     store.emails[0].remote_only = true;

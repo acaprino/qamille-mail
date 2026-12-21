@@ -208,6 +208,7 @@ export class Calendars {
       return null;
     }
     if (method === 'PATCH') {
+      if (event.organizer && !event.organizer.self && !event.guestsCanModify && ['summary', 'start', 'end', 'location', 'description', 'recurrence'].some((key) => key in body)) fail(403, 'forbiddenForNonOrganizer', 'Shared properties can only be changed by the organizer of the event.');
       const merged = merge(event, body);
       this.check(merged, entry.timeZone);
       this.complete(merged, body, query, calendar);

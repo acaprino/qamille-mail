@@ -75,7 +75,9 @@ export default function Sidebar({
   const mail = extra.sections.length === 0;
   const historyInSidebar = useAppShell().sidebar === 'full' && !collapsed;
   const openHistory = historyInSidebar ? toggleActivityPanel : showAllActivity;
-  const userName = workspace.settings.user_name || tr('Utente', 'User');
+  // «You» is the name a new workspace starts with, not one the person chose.
+  const typedName = workspace.settings.user_name;
+  const userName = typedName && typedName !== 'You' ? typedName : tr('Utente', 'User');
   const userMenu = [
     { value: 'settings', label: folderLabel('Settings'), icon: 'settings', onSelect: () => navigate('Settings') },
     { value: 'history', label: tr('Cronologia delle attività', 'Activity history'), icon: 'history', onSelect: openHistory },

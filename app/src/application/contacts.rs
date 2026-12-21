@@ -3,8 +3,8 @@ use super::{AppError, AppResult, ServiceContext, contact_ports::*};
 use crate::domain::{
     contact_match::{MatchContext, certain_groups},
     contact_merge::{Merge3, three_way},
-    contact_norm::{normalize_email, normalize_name, phone_tail, region_of},
-    contact_view::{ObservedPerson, UnifiedContact, observed_people, unify},
+    contact_norm::{fold, normalize_birthday, normalize_email, normalize_name, phone_tail, region_of},
+    contact_view::{ObservedPerson, UnifiedContact, hides, observed_people, unify},
     vcard::{VCardVersion, parse_vcards, write_vcard},
     contacts::*,
     model::{Account, Store},
@@ -101,6 +101,19 @@ pub(crate) fn book_label(book: &BookId, accounts: &[Account]) -> String {
     }
 }
 
+/// Google contacts need Google's sign-in: an account connected with an app password has none.
+pub(crate) fn has_google_contacts(account: &Account) -> bool {
+    account.resolved_provider_id() == "gmail" && !account.oauth_client_id.is_empty()
+}
+
+/// The birthday to save. One that was already there passes as it is, even if an import wrote it in another form.
+pub(crate) fn birthday_to_save<'a>(typed: &str, mut known: impl Iterator<Item = &'a str>) -> AppResult<String> {
+    if known.any(|birthday| birthday == typed) {
+        return Ok(typed.to_string());
+    }
+    normalize_birthday(typed).ok_or_else(|| AppError::validation("Write the birthday as YYYY-MM-DD, for example 1990-04-23"))
+}
+
 fn mail_source(person: &ObservedPerson) -> SourceContact {
     SourceContact {
         key: format!("mail:{}:{}", person.account_id, person.address),
@@ -165,15 +178,15 @@ fn apply_edit(old: &ContactFields, new: &ContactFields, target: &mut ContactFiel
 }
 
 fn matches_text(fields: &ContactFields, needle: &str) -> bool {
-    let needle = needle.trim().to_lowercase();
+    let needle = fold(needle.trim());
     if needle.is_empty() {
         return true;
     }
     let digits: String = needle.chars().filter(|c| c.is_ascii_digit()).collect();
-    let mut haystack = vec![fields.name.to_lowercase(), fields.org.to_lowercase(), fields.title.to_lowercase(), fields.notes.to_lowercase()];
-    haystack.extend(fields.emails.iter().map(|e| e.value.to_lowercase()));
-    haystack.extend(fields.addresses.iter().map(|a| a.value.to_lowercase()));
-    haystack.extend(fields.phones.iter().map(|p| p.value.to_lowercase()));
+    let mut haystack = vec![fold(&fields.name), fold(&fields.org), fold(&fields.title), fold(&fields.notes)];
+    haystack.extend(fields.emails.iter().map(|e| fold(&e.value)));
+    haystack.extend(fields.addresses.iter().map(|a| fold(&a.value)));
+    haystack.extend(fields.phones.iter().map(|p| fold(&p.value)));
     haystack.iter().any(|h| h.contains(&needle))
         || (digits.len() >= 3 && fields.phones.iter().any(|p| p.value.chars().filter(|c| c.is_ascii_digit()).collect::<String>().contains(&digits)))
 }
@@ -232,7 +245,7 @@ impl ContactService {
         let mail = self.context.read()?;
         book.account_id()
             .and_then(|id| mail.account(id))
-            .filter(|a| a.resolved_provider_id() == "gmail")
+            .filter(|a| has_google_contacts(a))
             .cloned()
             .ok_or_else(|| AppError::validation("This address book belongs to an account that is not connected to Google"))
     }
@@ -334,7 +347,7 @@ impl ContactService {
         };
         let mut books = if self.include_local { vec![book(BookId::local(), BookKind::Local, true, true)] } else { Vec::new() };
         for account in &mail.accounts {
-            if account.resolved_provider_id() == "gmail" {
+            if has_google_contacts(account) {
                 let google = BookId::google(account.id);
                 let granted = state.settings.write_granted.contains(&google.0);
                 books.push(book(google, BookKind::Google, true, granted));
@@ -370,7 +383,7 @@ impl ContactService {
         Ok(found.into_iter().map(|c| self.view(&snapshot, c)).collect())
     }
 
-    pub fn create(&self, book: &str, fields: ContactFields) -> AppResult<ContactView> {
+    pub fn create(&self, book: &str, mut fields: ContactFields) -> AppResult<ContactView> {
         if book.trim().is_empty() {
             return Err(AppError::new("book_required", "Choose an address book"));
         }
@@ -378,7 +391,7 @@ impl ContactService {
         let mail = self.context.read()?;
         let usable = match book_id.kind() {
             BookKind::Local => book_id.writable() && self.include_local,
-            BookKind::Google => book_id.account_id().and_then(|id| mail.account(id)).is_some_and(|a| a.resolved_provider_id() == "gmail"),
+            BookKind::Google => book_id.account_id().and_then(|id| mail.account(id)).is_some_and(has_google_contacts),
             _ => false,
         };
         if !usable {
@@ -388,6 +401,7 @@ impl ContactService {
         if blank(&fields.name) && fields.emails.iter().all(|e| blank(&e.value)) && fields.phones.iter().all(|p| blank(&p.value)) {
             return Err(AppError::validation("Add a name, an email address or a phone number"));
         }
+        fields.birthday = birthday_to_save(&fields.birthday, std::iter::empty())?;
         self.ensure_write(&[book_id.clone()])?;
         let now = self.context.clock.now();
         let key = self.update_state(|state| {
@@ -429,7 +443,7 @@ impl ContactService {
         self.update_inner(id, fields, Some((base, origin_keys)))
     }
 
-    fn update_inner(&self, id: &str, fields: ContactFields, edit: Option<(&ContactFields, &[String])>) -> AppResult<ContactView> {
+    fn update_inner(&self, id: &str, mut fields: ContactFields, edit: Option<(&ContactFields, &[String])>) -> AppResult<ContactView> {
         let changed = || AppError::new("contact_changed", "This contact has changed. Check the latest card before saving your edits.");
         let snapshot = self.snapshot()?;
         let contact = Self::find(&snapshot, id)?;
@@ -438,6 +452,8 @@ impl ContactService {
             return Err(AppError::validation("This contact is only seen in mail. Add it to an address book first"));
         }
         let (old, anchor) = (&contact.fields, &contact.id);
+        let opened = edit.map(|(base, _)| base.birthday.as_str());
+        fields.birthday = birthday_to_save(&fields.birthday, opened.into_iter().chain([old.birthday.as_str()]))?;
         let fields = if let Some((base, expected)) = edit {
             if keys.len() != expected.len() || keys.iter().any(|key| !expected.contains(key)) {
                 return Err(changed());
@@ -508,7 +524,7 @@ impl ContactService {
         let snapshot = self.snapshot()?;
         let keys: Vec<String> = Self::find(&snapshot, id)?.origins.iter().map(|o| o.key.clone()).collect();
         self.update_state(|state| {
-            state.hidden.retain(|h| !keys.contains(h));
+            state.hidden.retain(|h| !keys.iter().any(|key| hides(h, key)));
             if hidden {
                 state.hidden.extend(keys.clone());
             }
@@ -517,7 +533,7 @@ impl ContactService {
     }
 
     pub fn suggest(&self, text: &str, limit: usize) -> AppResult<Vec<Suggestion>> {
-        let needle = text.trim().to_lowercase();
+        let needle = fold(text.trim());
         if needle.is_empty() {
             return Ok(Vec::new());
         }
@@ -525,17 +541,18 @@ impl ContactService {
         let mut found: Vec<(bool, String, Suggestion)> = Vec::new();
         for contact in snapshot.unified.iter().filter(|c| !c.hidden) {
             let name = contact.fields.name.trim().to_string();
+            let folded = fold(&name);
             let books: Vec<String> = contact.origins.iter().map(|o| o.book.0.clone()).collect();
             for email in &contact.fields.emails {
                 let address = email.value.trim().to_string();
                 let lowered = address.to_lowercase();
-                if address.is_empty() || !format!("{} {}", name.to_lowercase(), lowered).contains(&needle) {
+                if address.is_empty() || !format!("{folded} {}", fold(&address)).contains(&needle) {
                     continue;
                 }
                 if found.iter().any(|(_, _, s)| s.address.to_lowercase() == lowered) {
                     continue;
                 }
-                let prefix = lowered.starts_with(&needle) || name.to_lowercase().split_whitespace().any(|w| w.starts_with(&needle));
+                let prefix = fold(&address).starts_with(&needle) || folded.split_whitespace().any(|w| w.starts_with(&needle));
                 found.push((!prefix, name.to_lowercase(), Suggestion { name: name.clone(), address, books: books.clone() }));
             }
         }
@@ -574,6 +591,9 @@ impl ContactService {
     /// Adds cards from a `.vcf` text to the local book; cards already there are skipped.
     pub fn import_vcf(&self, text: &str) -> AppResult<ImportReport> {
         let cards = parse_vcards(text);
+        if cards.is_empty() {
+            return Err(AppError::validation("This file has no contacts"));
+        }
         let now = self.context.clock.now();
         self.update_state(|state| {
             let mut report = ImportReport { added: 0, skipped: 0 };

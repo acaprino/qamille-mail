@@ -81,6 +81,10 @@ fn apply_refresh(store: &mut Store, snapshot: &Store, account_id: u32, states: &
         if email.folder != folder || email.labels != labels || email.read != state.read
             || email.starred != starred || email.replied != state.replied
         {
+            // Moved back to the inbox elsewhere: a completed message is in no list there.
+            if email.folder != "Inbox" && folder == "Inbox" {
+                email.done = false;
+            }
             email.folder = folder;
             email.labels = labels;
             email.read = state.read;

@@ -24,7 +24,7 @@ flowchart TD
     steps: [
       {
         user: 'Fa clic nel campo «Cerca nella posta»',
-        see: 'Sotto il campo si apre un pannello con i filtri rapidi, alcune persone della rubrica (con un solo account, quelle viste in quella casella) e «Filtri avanzati».',
+        see: 'Sotto il campo si apre un pannello con i filtri rapidi, le persone a cui si scrive di più (con un solo account, quelle di quella casella) e «Filtri avanzati».',
         shot: 'pannello',
         run: async (page) => {
           await field(page).click();

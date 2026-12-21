@@ -605,8 +605,19 @@ fn a_book_without_read_consent_is_flagged_so_the_app_can_ask_for_it() {
     // After the user allows reading, the same book syncs.
     gateway.no_read_consent.lock().unwrap().clear();
     fx.service.authorize("google:1", false).unwrap();
-    assert_eq!(gateway.calls("authorize 1 write=false"), 1);
+    assert_eq!(gateway.calls("authorize 1 write=true"), 1, "asking to read again keeps the write permission already given");
     assert!(fx.service.sync_all().unwrap().books.iter().all(|b| !b.consent_required));
+}
+
+#[test]
+fn only_a_write_that_google_refuses_is_announced() {
+    let (fx, gateway) = online();
+    fx.service.create("google:1", fields("Ada", &["ada@example.invalid"])).unwrap();
+    gateway.fail_writes.lock().unwrap().insert(1, "Permission denied".into());
+    let outcome = fx.service.flush_queue().unwrap();
+    assert_eq!(refused_write(&outcome).as_deref(), Some("A contact change did not reach Google: Permission denied"));
+    gateway.fail_writes.lock().unwrap().clear();
+    assert_eq!(refused_write(&fx.service.flush_queue().unwrap()), None);
 }
 
 #[test]

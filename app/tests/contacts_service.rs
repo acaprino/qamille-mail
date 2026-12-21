@@ -161,6 +161,67 @@ fn hidden_cards_are_excluded_unless_requested() {
 }
 
 #[test]
+fn a_hidden_contact_stays_hidden_when_its_messages_arrive() {
+    let fx = fixture(base_store());
+    seed(&fx, vec![source("c1", BookId::local(), None, fields("Ada", &["ada@example.invalid"]), 1)]);
+    let id = all(&fx)[0].id.clone();
+    fx.service.hide(&id, true).unwrap();
+    let mut store = base_store();
+    store.emails.push(mail_from(1, "Ada", "ada@example.invalid"));
+    store.emails.push(mail_from(2, "Ada", "ada@example.invalid"));
+    let later = fixture(store);
+    let state = fx.contacts.read().unwrap();
+    later.contacts.transaction(&mut |s| { *s = state.clone(); Ok(()) }).unwrap();
+    assert!(all(&later).is_empty());
+    later.service.hide(&id, false).unwrap();
+    assert_eq!(all(&later).len(), 1);
+}
+
+#[test]
+fn a_birthday_is_saved_as_a_date_or_refused_before_anything_changes() {
+    let fx = fixture(base_store());
+    grant(&fx, &["google:1"]);
+    let mut imported = fields("Ada", &["ada@example.invalid"]);
+    imported.birthday = "19900423".into();
+    seed(&fx, vec![source("c1", BookId::google(1), Some("people/1"), imported.clone(), 1)]);
+    let mut edited = imported.clone();
+    edited.org = "Acme".into();
+    fx.service.update("c1", edited.clone()).unwrap();
+    assert_eq!(all(&fx)[0].fields.birthday, "19900423", "a value nobody touched does not block another edit");
+    edited.birthday = "31/02/1990".into();
+    let before = fx.contacts.read().unwrap();
+    assert_eq!(fx.service.update("c1", edited.clone()).unwrap_err().code, "validation");
+    assert_eq!(fx.contacts.read().unwrap(), before);
+    edited.birthday = "23/04/1990".into();
+    assert_eq!(fx.service.update("c1", edited).unwrap().fields.birthday, "1990-04-23");
+    let mut created = fields("Bea", &["bea@example.invalid"]);
+    created.birthday = "domani".into();
+    assert!(fx.service.create("local", created).is_err());
+}
+
+#[test]
+fn an_account_with_an_app_password_has_no_google_book() {
+    let mut store = base_store();
+    store.accounts[0].oauth_client_id.clear();
+    let fx = fixture(store);
+    let ids: Vec<String> = fx.service.books().unwrap().into_iter().map(|b| b.id).collect();
+    assert!(!ids.contains(&"google:1".to_string()) && !ids.contains(&"google-other:1".to_string()), "{ids:?}");
+    assert!(ids.contains(&"mail:1".to_string()) && ids.contains(&"google:2".to_string()), "{ids:?}");
+    assert!(fx.service.create("google:1", fields("Ada", &["ada@example.invalid"])).is_err());
+    assert!(fx.service.authorize("google:1", false).is_err());
+}
+
+#[test]
+fn search_and_suggestions_ignore_accents() {
+    let fx = fixture(base_store());
+    seed(&fx, vec![source("c1", BookId::local(), None, fields("Niccolò Però", &["n.p@example.invalid"]), 1)]);
+    for text in ["niccolo", "pero", "NICCOLÒ"] {
+        assert_eq!(fx.service.list(ContactQuery { text: text.into(), ..Default::default() }).unwrap().total, 1, "{text}");
+        assert_eq!(fx.service.suggest(text, 5).unwrap().len(), 1, "{text}");
+    }
+}
+
+#[test]
 fn sources_of_a_removed_account_leave_the_view_but_stay_in_the_file() {
     let fx = fixture(base_store());
     seed(&fx, vec![
@@ -233,7 +294,29 @@ fn suggest_matches_name_and_address_and_merges_origins() {
 }
 
 #[test]
-fn search_suggestions_output_is_unchanged() {
+fn search_suggestions_start_from_the_people_written_to_most() {
+    let mut store = base_store();
+    let mut mail = |id: u64, folder: &str, from: &str, to: &str| {
+        let mut email = mail_from(1, "", from);
+        email.id = id;
+        email.folder = folder.into();
+        email.to = vec![to.into()];
+        store.emails.push(email);
+    };
+    mail(1, "Inbox", "news@shop.test", "alex@work.test");
+    mail(2, "Inbox", "news@shop.test", "alex@work.test");
+    mail(3, "Inbox", "news@shop.test", "alex@work.test");
+    mail(4, "Sent", "alex@work.test", "bea@client.test");
+    mail(5, "Sent", "alex@work.test", "zed@client.test");
+    mail(6, "Sent", "alex@work.test", "Zed <ZED@client.test>");
+    let fx = fixture(store);
+    let people = MailService::new(fx.context.clone()).search_suggestions(None).unwrap();
+    let addresses: Vec<&str> = people.iter().map(|p| p.address.as_str()).collect();
+    assert_eq!(addresses, vec!["zed@client.test", "bea@client.test", "news@shop.test", "alex@work.test"]);
+}
+
+#[test]
+fn search_suggestions_name_every_person_once() {
     let mut store = base_store();
     let mut first = mail_from(1, "Maria Rossi", "maria@client.test");
     first.to = vec!["Alex <alex@work.test>".into(), "Zed <ZED@x.it>".into()];
@@ -245,10 +328,10 @@ fn search_suggestions_output_is_unchanged() {
     assert_eq!(
         seen,
         vec![
-            ("Alex".to_string(), "alex@work.test".to_string()),
             ("Maria Rossi".to_string(), "maria@client.test".to_string()),
             (String::new(), "plain@x.it".to_string()),
             ("Zed".to_string(), "zed@x.it".to_string()),
+            ("Alex".to_string(), "alex@work.test".to_string()),
         ]
     );
 }

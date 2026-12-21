@@ -278,7 +278,18 @@ impl UndoService {
             email_id,
             action,
             value,
-        })
+        }, true)
+    }
+    /// Opening a message marks it read at once. Without a connection the mark waits in the queue, with
+    /// no undo window: nobody asked for it, so there is nothing to undo.
+    pub fn mark_seen(&self, email_id: u64) -> AppResult<()> {
+        const SEEN: &str = "markAsSeen";
+        match self.mail.act(email_id, SEEN, None) {
+            Err(error) if connectivity::is_retryable_connect_error(&error.message) => self
+                .queue(UndoOperation::Mail { email_id, action: SEEN.into(), value: None }, false)
+                .map(|_| ()),
+            result => result,
+        }
     }
     pub fn queue_draft(
         &self,
@@ -318,9 +329,9 @@ impl UndoService {
             }
             _ => return Err(AppError::validation("Unknown draft action")),
         };
-        self.queue(operation)
+        self.queue(operation, true)
     }
-    fn queue(&self, operation: UndoOperation) -> AppResult<UndoAction> {
+    fn queue(&self, operation: UndoOperation, undoable: bool) -> AppResult<UndoAction> {
         // Queuing changes the queue only, never a message: no copy of the mailbox.
         let pending = self.context.update_emails_with_events(&[], |store| {
             let subject = match &operation {
@@ -360,7 +371,7 @@ impl UndoService {
                         ));
                     }
                     if super::mcp_outbox::active_delivery(store, id) {
-                        return Err(AppError::new("delivery_pending", "Cancel or reconcile the delivery before changing this draft."));
+                        return Err(super::mcp_outbox::held_by_delivery(store, id));
                     }
                     let draft = store.drafts.iter().find(|d| d.id == id)
                         .ok_or_else(|| AppError::missing("Draft"))?;
@@ -371,13 +382,13 @@ impl UndoService {
                 }
             };
             let created_at_ms = self.context.clock.now_ms();
+            let window_ms = if undoable { i64::from(store.settings.undo_seconds.clamp(5, 30)) * 1000 } else { 0 };
             let pending = UndoAction {
                 id: store.new_id(),
                 operation,
                 subject,
                 created_at_ms,
-                expires_at_ms: created_at_ms
-                    + i64::from(store.settings.undo_seconds.clamp(5, 30)) * 1000,
+                expires_at_ms: created_at_ms + window_ms,
                 status: UndoStatus::Pending,
                 error: None,
                 retry_at_ms: None,
@@ -434,7 +445,8 @@ impl UndoService {
     /// ("Rinuncia"). Giving up is the only case where the projected local state
     /// returns. An action inside its undo window belongs to `undo`; one that is
     /// expired but never attempted is the queue's first commit, not a notice to
-    /// drop, and one in flight is never removed (INV-008).
+    /// drop, and one in flight is never removed (INV-008). Closing the notice of a
+    /// failed send also frees its draft from a delivery whose outcome is unknown.
     pub fn dismiss(&self, id: u64) -> AppResult<()> {
         let gave_up = self.context.update_emails_with_events(&[], |store| {
             let now = self.context.clock.now_ms();
@@ -451,6 +463,14 @@ impl UndoService {
                         && a.expires_at_ms <= now
                 })
                 .map(|a| (a.operation.clone(), a.error.clone()));
+            let read_send = store.undo_actions.iter().find(|a| a.id == id && a.status == UndoStatus::Failed)
+                .and_then(|a| match a.operation {
+                    UndoOperation::SendDraft { draft_id, .. } => Some(draft_id),
+                    _ => None,
+                });
+            if let Some(draft_id) = read_send {
+                super::mcp_outbox::release_reviewed(store, draft_id, self.context.clock.now());
+            }
             let before = store.undo_actions.len();
             store.undo_actions.retain(|a| {
                 !(a.id == id

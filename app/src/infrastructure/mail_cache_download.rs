@@ -622,14 +622,12 @@ fn reconcile_known<T: Read + Write>(
 }
 
 fn verified_sent_echo(old: &Email, raw: &[u8]) -> Option<Email> {
-    use mail_parser::MimeHeaders;
     use sha2::{Digest, Sha256};
     if !old.local_sent || old.outgoing_fingerprint.is_empty() { return None; }
     let mut incoming = mail::parse_message_inner(raw, old.id, old.account_id, None)?;
     if incoming.message_id.trim_matches(['<', '>']) != old.message_id.trim_matches(['<', '>']) { return None; }
     let parsed = mail_parser::MessageParser::default().parse(raw)?;
-    let digests = parsed.attachments().map(|part| (part.attachment_name().unwrap_or("attachment").to_string(), format!("{:x}", Sha256::digest(part.contents())))).collect::<Vec<_>>();
-    let fingerprint = crate::domain::mail_identity::outgoing_fingerprint(&incoming, &digests);
+    let fingerprint = crate::domain::mail_identity::outgoing_fingerprint(&incoming, &mail::file_digests(&parsed));
     if fingerprint != old.outgoing_fingerprint { return None; }
     incoming.outgoing_fingerprint = fingerprint;
     incoming.remote_content_hash = format!("{:x}", Sha256::digest(raw));

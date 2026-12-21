@@ -78,6 +78,8 @@ export class People {
   check(body) {
     for (const single of ['names', 'birthdays', 'biographies']) if ((body[single]?.length ?? 0) > 1) fail(400, 'INVALID_ARGUMENT', `Invalid ${single}: at most one is allowed.`);
     for (const address of body.emailAddresses ?? []) if (!address.value) fail(400, 'INVALID_ARGUMENT', 'Invalid email address.');
+    const born = body.birthdays?.[0]?.date;
+    if (born?.day && new Date(Date.UTC(born.year || 2000, born.month - 1, born.day)).getUTCDate() !== born.day) fail(400, 'INVALID_ARGUMENT', 'Invalid birthday.');
   }
   list(people, key, mask, query) {
     if (!query.get(mask)) fail(400, 'INVALID_ARGUMENT', `${mask} mask is required.`);

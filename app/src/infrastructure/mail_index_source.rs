@@ -408,11 +408,7 @@ pub fn parse_content(raw: &[u8], original: &Email) -> AppResult<IndexContent> {
     // Historical indexing may encounter the provider Sent copy before normal
     // sync. Full decoded payload proof lets its content-phase dedup retain the
     // original local Sent ID; matching headers alone never set this proof.
-    let outgoing_parts = message.attachments().map(|part| (
-        part.attachment_name().unwrap_or("attachment").to_string(),
-        format!("{:x}", Sha256::digest(part.contents())),
-    )).collect::<Vec<_>>();
-    email.outgoing_fingerprint = crate::domain::mail_identity::outgoing_fingerprint(&email, &outgoing_parts);
+    email.outgoing_fingerprint = crate::domain::mail_identity::outgoing_fingerprint(&email, &super::mail::file_digests(&message));
     email.remote_only = false;
     email.attachments.clear();
     let mut media = Vec::new();

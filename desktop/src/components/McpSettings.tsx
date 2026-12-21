@@ -8,6 +8,7 @@ import Select from '../ui/Select';
 import Switch from '../ui/Switch';
 import { call, desktop, errorText } from '../lib/api';
 import { tr } from '../lib/i18n';
+import { useSectionDraft, type SectionDraft } from '../lib/section-draft';
 import { useReactive } from '../lib/store';
 import type { Workspace } from '../lib/types';
 import AssistantInstallers from './AssistantInstallers';
@@ -25,12 +26,14 @@ type Configuration = { profiles: Record<string, Profile>; worker_autostart: bool
 export type McpSettingsProps = {
   workspace: Workspace;
   notify: (message: string, error?: boolean) => void;
+  /** The edits not saved yet: the settings ask before they are lost. */
+  onDraft: (draft: SectionDraft | null) => void;
 };
 
 /** A plain deep copy, also of the reactive proxies (structuredClone cannot copy a Proxy). */
 const copy = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
-export default function McpSettings({ workspace, notify }: McpSettingsProps) {
+export default function McpSettings({ workspace, notify, onDraft }: McpSettingsProps) {
   // Read after an await and from handlers: always the current props.
   const props = useRef({ workspace, notify });
   props.current = { workspace, notify };
@@ -109,7 +112,7 @@ export default function McpSettings({ workspace, notify }: McpSettingsProps) {
     else ids.delete(id);
     state.profile.account_ids = [...ids];
   }
-  async function save() {
+  async function save(): Promise<boolean> {
     if (
       !desktop ||
       !state.ready ||
@@ -117,7 +120,7 @@ export default function McpSettings({ workspace, notify }: McpSettingsProps) {
       state.loadedProfileName !== state.profileName ||
       !validProfile()
     )
-      return;
+      return false;
     state.busy = true;
     try {
       const sent = snapshot();
@@ -135,19 +138,31 @@ export default function McpSettings({ workspace, notify }: McpSettingsProps) {
       state.config = next;
       state.initial = sent;
       props.current.notify(tr('Permessi assistenti salvati', 'Assistant permissions saved'));
+      return !dirty();
     } catch (e) {
       props.current.notify(errorText(e), true);
+      return false;
     } finally {
       state.busy = false;
     }
+  }
+  useSectionDraft(dirty(), { save, discard: selectProfile }, onDraft);
+  // A new worker reports itself a moment after its start, or never when it closes at once.
+  async function workerStarted(): Promise<boolean> {
+    for (let attempt = 0; attempt < 20; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      if ((await call<{ worker_running: boolean }>('mcp_configuration')).worker_running) return true;
+    }
+    return false;
   }
   async function start() {
     if (!desktop || !state.ready || state.busy || dirty() || state.loadError) return;
     state.busy = true;
     try {
       await call('start_mcp_worker');
-      state.running = true;
-      props.current.notify(tr('Processo in background avviato', 'Background worker started'));
+      state.running = await workerStarted();
+      if (state.running) props.current.notify(tr('Processo in background avviato', 'Background worker started'));
+      else props.current.notify(tr('Il processo in background si è chiuso subito dopo l’avvio.', 'The background worker closed right after its start.'), true);
     } catch (e) {
       props.current.notify(errorText(e), true);
     } finally {

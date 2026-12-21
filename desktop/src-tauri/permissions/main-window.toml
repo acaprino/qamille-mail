@@ -151,6 +151,7 @@ permissions = [
   "allow-send-draft",
   "allow-pick-attachments",
   "allow-attach-mail-to-draft",
+  "allow-attach-files-to-draft",
   "allow-release-attachment-imports",
   "allow-render-body",
   "allow-save-settings",

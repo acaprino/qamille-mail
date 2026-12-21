@@ -310,6 +310,8 @@ impl ContactService {
             return Err(AppError::validation("Only Google address books need consent"));
         }
         let account = self.gmail_account(&id)?;
+        // The new token replaces the old one: a read-only one would take away the write permission already given.
+        let write = write || self.store.read()?.settings.write_granted.contains(&id.0);
         self.gateway.authorize(&account, write)?;
         if write {
             self.update_state(|state| {
@@ -362,11 +364,12 @@ impl ContactService {
         // then read the queue, so a write it already sent is not sent again.
         let _shared = self.store.lock_flush()?;
         let accounts: Vec<u32> = self.context.read_shared()?.accounts.iter().map(|a| a.id).collect();
-        let mut results: BTreeMap<String, (bool, Option<String>)> = BTreeMap::new();
-        let mut note = |book: &str, ok: bool, error: Option<String>| {
-            let entry = results.entry(book.to_string()).or_insert((true, None));
-            if !ok && entry.0 {
-                *entry = (false, error);
+        let mut results: BTreeMap<String, (bool, Option<String>, bool)> = BTreeMap::new();
+        // Each book reports its first failure, but a refusal wins over one that passes by itself.
+        let mut note = |book: &str, ok: bool, error: Option<String>, retry: bool| {
+            let entry = results.entry(book.to_string()).or_insert((true, None, false));
+            if !ok && (entry.0 || (entry.2 && !retry)) {
+                *entry = (false, error, retry);
             }
         };
         for entry in self.store.read()?.queue {
@@ -388,17 +391,18 @@ impl ContactService {
                 continue; // the account was removed: the write waits in case it comes back
             }
             if card.sync == SyncState::Conflict {
-                note(&card.book.0, false, Some("Conflict: choose which version to keep".into()));
+                note(&card.book.0, false, Some("Conflict: choose which version to keep".into()), false);
                 continue;
             }
             let outcome = self.gmail_account(&card.book).and_then(|account| self.flush_one(&account, &card, entry.op));
             match outcome {
-                Ok(Step::Done) => note(&card.book.0, true, None),
-                Ok(Step::Conflict) => note(&card.book.0, false, Some("Conflict: choose which version to keep".into())),
+                Ok(Step::Done) => note(&card.book.0, true, None, false),
+                Ok(Step::Conflict) => note(&card.book.0, false, Some("Conflict: choose which version to keep".into()), false),
                 Err(e) => {
                     let message = e.message.clone();
                     let consent = e.code == "consent_required";
-                    note(&card.book.0, false, Some(message.clone()));
+                    let retry = matches!(e.code, "token_unavailable" | "provider_unavailable" | "rate_limited" | "create_unconfirmed");
+                    note(&card.book.0, false, Some(message.clone()), retry);
                     self.update_state(|s| {
                         if !s.queue.contains(&entry) {
                             return Ok(());
@@ -407,7 +411,7 @@ impl ContactService {
                             // Permission is missing or was revoked: forget the grant so the next edit asks again,
                             // and keep the card waiting in the queue instead of marking it broken.
                             s.settings.write_granted.retain(|b| b != &card.book.0);
-                        } else if let Some(c) = s.sources.iter_mut().find(|c| c.key == card.key) {
+                        } else if let Some(c) = s.sources.iter_mut().find(|c| !retry && c.key == card.key) {
                             c.sync = SyncState::Error(message.clone());
                         }
                         Ok(())
@@ -415,7 +419,7 @@ impl ContactService {
                 }
             }
         }
-        Ok(results.into_iter().map(|(book, (ok, error))| BookOutcome { book, ok, error }).collect())
+        Ok(results.into_iter().map(|(book, (ok, error, retry))| BookOutcome { book, ok, error, retry }).collect())
     }
 
     fn find_created(&self, account: &crate::domain::model::Account, request_id: &str) -> AppResult<Vec<RemoteContact>> {
@@ -453,7 +457,7 @@ impl ContactService {
                         Ok(created) => created,
                         Err(error) => {
                             // A refusal on the first attempt cannot have created a contact at Google.
-                            if !retry && matches!(error.code, "unsupported_capability" | "consent_required" | "contacts_permission_denied" | "rate_limited") {
+                            if !retry && matches!(error.code, "unsupported_capability" | "consent_required" | "token_unavailable" | "contacts_permission_denied" | "rate_limited") {
                                 self.update_state(|state| {
                                     if let Some(current) = state.sources.iter_mut().find(|c| c.key == key) {
                                         current.create_request = None;
@@ -616,6 +620,15 @@ impl ContactService {
     }
 }
 
+/// The notice for a change that Google did not take. One that only waits for its next try is left out.
+pub fn refused_write(writes: &[BookOutcome]) -> Option<String> {
+    writes
+        .iter()
+        .filter(|write| !write.ok && !write.retry)
+        .find_map(|write| write.error.as_ref())
+        .map(|error| format!("A contact change did not reach Google: {error}"))
+}
+
 /// What a whole contacts run adds to the activity log: the first book error
 /// that is not a pending consent is the failure; otherwise the number of
 /// contacts that changed, or nothing when the run found none (it repeats every
@@ -689,6 +702,16 @@ mod activity_tests {
         let report = SyncReport { books: vec![book(0, 0, 0), book(0, 0, 0)], writes: vec![] };
         assert!(contacts_activity(&report).is_none());
         assert!(contacts_activity(&SyncReport::default()).is_none());
+    }
+
+    #[test]
+    fn a_refused_write_is_announced_and_a_waiting_one_is_not() {
+        let write = |ok: bool, error: Option<&str>, retry: bool| BookOutcome { book: "google:1".into(), ok, error: error.map(String::from), retry };
+        assert_eq!(refused_write(&[write(true, None, false), write(false, Some("offline"), true)]), None);
+        assert_eq!(
+            refused_write(&[write(false, Some("offline"), true), write(false, Some("denied"), false)]).as_deref(),
+            Some("A contact change did not reach Google: denied")
+        );
     }
 
     #[test]

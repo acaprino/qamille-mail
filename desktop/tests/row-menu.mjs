@@ -3,7 +3,7 @@
 // and that the words are all of one language. Rust only draws the entries; they are decided here.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { rowMenuAction, rowMenuEntries, showRowMenu } from '../src/lib/row-menu.ts';
+import { canArchive, rowMenuAction, rowMenuEntries, showRowMenu } from '../src/lib/row-menu.ts';
 
 test('an empty or separator-only menu never calls the native window', async () => {
   const at = { x: 8, y: 12 };
@@ -87,6 +87,15 @@ test('a locked section disables what would change the message', () => {
   const enabled = entries.filter((entry) => entry.enabled).map((entry) => entry.value);
   assert.deepEqual(enabled, ['reply', 'reply-all', 'forward'], 'answering changes nothing in the message');
   assert.ok(entries.some((entry) => entry.value === 'moveToInbox' && !entry.enabled), 'locked entries stay in sight, greyed');
+});
+
+test('Archive is off where it would do nothing', () => {
+  const archive = (rows, view) => rowMenuEntries(rows, view, false, english).find((entry) => entry.value === 'archive').enabled;
+  assert.equal(archive([row({ folder: 'Sent' })], 'Sent'), false);
+  assert.equal(archive([row({ folder: 'Archive' })], 'Inbox'), false, 'the folder of the row, not the view');
+  assert.equal(archive([row({ folder: undefined })], 'Sent'), false);
+  assert.equal(archive([row({ folder: 'Sent' }), row({ id: 2 })], 'Inbox'), true, 'one of the rows can be archived');
+  assert.ok(canArchive('Inbox') && canArchive('Trash'));
 });
 
 test('labels are Italian or English, never mixed', () => {

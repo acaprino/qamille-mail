@@ -51,6 +51,20 @@ try {
     console.log('PASS «Delete account» asks for the password and signs out');
     await context.close();
   }
+  {
+    const { page, context } = await connected({});
+    const section = (name) => page.locator('.settings-nav').getByRole('button', { name, exact: true });
+    await section('Meetings').click();
+    await expect(page.getByText(/^The server set in Settings/)).toBeVisible();
+    await section('Compute').click();
+    await page.getByRole('combobox', { name: 'Compute', exact: true }).click();
+    await page.getByRole('option', { name: 'No server', exact: true }).click();
+    await expect(page.getByRole('combobox', { name: 'Compute', exact: true })).toContainText('No server');
+    await section('Meetings').click();
+    await expect(page.getByText(/^Without a server the recordings wait/)).toBeVisible();
+    console.log('PASS the Meetings settings follow the compute mode at once');
+    await context.close();
+  }
   // Not connected: the two modes, the legacy saved value and the guide.
   async function unconnected(server) {
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, locale: 'en-US' });

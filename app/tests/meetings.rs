@@ -69,6 +69,8 @@ struct Audio {
     requests: Mutex<Vec<CaptureRequest>>,
     /// How many times `stop` reached the recorder.
     stops: AtomicU64,
+    /// Every `start` fails, as when the audio device cannot be opened.
+    fail_start: AtomicBool,
     /// The next `snapshot` fails (the recorder cannot report), then they work again.
     fail_next_snapshot: AtomicBool,
 }
@@ -79,6 +81,9 @@ impl AudioCapture for Audio {
     fn start(&self, r: CaptureRequest, _: PathBuf) -> AppResult<CaptureSnapshot> {
         self.starts.fetch_add(1, Ordering::Relaxed);
         self.requests.lock().unwrap().push(r.clone());
+        if self.fail_start.load(Ordering::SeqCst) {
+            return Err(AppError::new("device_unavailable", "Audio device unavailable: synthetic"));
+        }
         *self.snapshot.lock().unwrap() = CaptureSnapshot {
             meeting_id: Some(r.meeting_id),
             state: CaptureState::Recording,
@@ -1647,6 +1652,38 @@ fn failed_launch_does_not_start_capture() {
     assert!(result.is_err());
     assert_eq!(f.audio.starts.load(Ordering::SeqCst), 0);
     assert!(f.service.list().unwrap().is_empty());
+}
+
+#[test]
+fn a_meeting_that_cannot_be_recorded_is_opened_all_the_same() {
+    let f = Fixture::new();
+    let calendars = Arc::new(Calendars::default());
+    let service = reminders(&f, &calendars);
+    let opened = AtomicU64::new(0);
+    let join = |key: &str| service.join_and_record(key, "Design".into(), None, || {
+        opened.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    });
+    assert_eq!(join("deaf").unwrap_err().message, "The meeting is open but is not being recorded: No audio device is available");
+    assert_eq!(opened.load(Ordering::SeqCst), 1);
+    two_microphones_and_two_outputs(&f);
+    f.start();
+    assert_eq!(join("busy").unwrap_err().code, "recording_busy");
+    assert_eq!(opened.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn a_recording_that_fails_to_start_leaves_no_meeting() {
+    let f = Fixture::new();
+    f.audio.fail_start.store(true, Ordering::SeqCst);
+    let request = || StartMeeting { request_id: "blocked".into(), microphone: Some("mic".into()), ..Default::default() };
+    assert_eq!(f.service.start(request()).unwrap_err().code, "device_unavailable");
+    assert!(f.service.list().unwrap().is_empty());
+    assert!(f.service.interrupted_capture().is_none());
+    assert!(f.context.read().unwrap().meetings.is_empty());
+    // The same request can be tried again once the device works.
+    f.audio.fail_start.store(false, Ordering::SeqCst);
+    assert_eq!(f.service.start(request()).unwrap().capture.state, CaptureState::Recording);
 }
 
 fn two_microphones_and_two_outputs(f: &Fixture) {

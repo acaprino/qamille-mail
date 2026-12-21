@@ -42,6 +42,36 @@ fn messages_for_a_draft_are_one_eml_each_within_the_size_budget() {
 }
 
 #[test]
+fn a_forward_carries_every_file_of_the_original_or_says_why_not() {
+    let gateway = Arc::new(TestMail::default());
+    let mut store = fixture();
+    let id = store.emails[0].id;
+    let file = |id: u64, name: &str, text: Option<&str>| Attachment {
+        id, name: name.into(), inline_text: text.map(String::from), ..Default::default()
+    };
+    store.emails[0].attachments = vec![file(1, "conto: marzo.txt", Some("uno")), file(2, "", Some(""))];
+    let ctx = context(store, gateway.clone());
+    let mail = MailService::new(ctx.clone());
+    let expected: Vec<(std::ffi::OsString, Vec<u8>)> = vec![("conto_ marzo.txt".into(), b"uno".to_vec()), ("attachment".into(), Vec::new())];
+    assert_eq!(mail.attachment_files(id).unwrap(), expected);
+    let draft = DraftService::new(ctx.clone()).create_with_attachments(None, Some(id), true, vec!["managed.txt".into()]).unwrap();
+    assert_eq!(ctx.read().unwrap().drafts.iter().find(|d| d.id == draft.id).unwrap().attachments, ["managed.txt"]);
+    let set = |attachments: Vec<Attachment>, remote_only: bool| ctx.update(|store| {
+        let email = store.email_mut(id).unwrap();
+        (email.attachments, email.remote_only) = (attachments, remote_only);
+        Ok(())
+    }).unwrap();
+    set(vec![file(1, "a.txt", Some("uno")), file(2, "lost.txt", None)], false);
+    assert!(mail.attachment_files(id).unwrap_err().message.contains("lost.txt"));
+    set(vec![Attachment { size: 26 * 1024 * 1024, ..file(1, "big.bin", Some("x")) }], false);
+    assert_eq!(mail.attachment_files(id).unwrap_err().code, "validation");
+    // The fake's original holds no file: the forward must not leave without the listed one.
+    set(vec![file(1, "online.txt", None)], true);
+    assert_eq!(mail.attachment_files(id).unwrap_err().code, "external");
+    assert_eq!(gateway.originals_read.load(Ordering::SeqCst), 1);
+}
+
+#[test]
 fn attaching_remote_messages_checks_the_budget_before_reading_any_payload() {
     let gateway = Arc::new(TestMail::default());
     let mut store = fixture();
@@ -305,11 +335,13 @@ fn document_preview_service_returns_the_kind_and_bytes_of_previewable_attachment
         attachment(78, "empty.pdf", ""),
         attachment(79, "Letter.DOCX", "PK"),
         attachment(80, "notes.txt", "plain"),
+        attachment(81, "Foto.JPG", "JFIF"),
     ];
     let mail = MailService::new(context(store, Arc::new(TestMail::default())));
     let previews = DocumentPreviewService::new(mail);
     assert_eq!(previews.document_source(id, 77, &[]).unwrap(), ("pdf", b"%PDF".to_vec()));
     assert_eq!(previews.document_source(id, 79, &[]).unwrap(), ("docx", b"PK".to_vec()));
+    assert_eq!(previews.document_source(id, 81, &[]).unwrap(), ("image", b"JFIF".to_vec()));
     assert_eq!(previews.document_source(id, 80, &[]).unwrap_err().code, "preview_unsupported");
     assert_eq!(previews.document_source(id, 78, &[]).unwrap_err().code, "validation");
     assert_eq!(previews.document_source(id, 99, &[]).unwrap_err().code, "not_found");
@@ -770,6 +802,41 @@ fn sync_updates_remote_flags_in_both_directions_without_erasing_local_tasks() {
 }
 
 #[test]
+fn a_completed_message_moved_back_to_the_inbox_on_the_provider_is_in_the_inbox_again() {
+    let gateway = Arc::new(TestMail::default());
+    let mut store = fixture();
+    let (reopened, completed) = (store.emails[0].id, store.emails[1].id);
+    store.emails[0].folder = "Archive".into();
+    store.emails[0].done = true;
+    // Completed, and the provider still lists it in the inbox: no move, so it stays completed.
+    store.emails[1].uid = Some(11);
+    store.emails[1].done = true;
+    let mut incoming = store.emails[..2].to_vec();
+    incoming[0].folder = "Inbox".into();
+    *gateway.batch.lock().unwrap() = incoming;
+    let ctx = context(store, gateway);
+    let mail = MailService::new(ctx.clone());
+    mail.sync().unwrap();
+    assert!(mail.list(MailQuery::default()).unwrap().items.iter().any(|row| row.id == reopened));
+    let store = ctx.read().unwrap();
+    assert!(!store.email(reopened).unwrap().done);
+    assert!(store.email(completed).unwrap().done);
+}
+
+#[test]
+fn completing_a_sent_message_keeps_it_in_sent() {
+    let mut store = fixture();
+    let id = store.emails[0].id;
+    store.emails[0].folder = "Sent".into();
+    let ctx = context(store, Arc::new(TestMail::default()));
+    MailService::new(ctx.clone()).act(id, "markAsDone", None).unwrap();
+    let store = ctx.read().unwrap();
+    let sent = store.email(id).unwrap();
+    assert!(sent.done);
+    assert_eq!(sent.folder, "Sent");
+}
+
+#[test]
 fn sync_does_not_merge_distinct_uids_with_copied_rfc_headers() {
     let gateway = Arc::new(TestMail::default());
     let mut store = fixture();
@@ -1020,6 +1087,7 @@ fn google_connect_uses_app_client_without_user_configuration_and_keeps_tokens_pr
     let account = saved.accounts.iter().find(|a| a.email == "new-user@example.com").unwrap();
     assert_eq!(connected.accounts.len(), saved.accounts.len());
     assert!(connected.accounts.iter().any(|a| a.id == account.id && a.email == account.email));
+    assert_eq!(connected.account_id, account.id);
     assert_eq!(Some(&connected.settings_credential_receipt), saved.settings.settings_credential_receipt.as_ref());
     let reply = serde_json::to_string(&connected).unwrap();
     assert!(!reply.contains("google-refresh-token") && !reply.contains("qamille-app-secret"));
@@ -1084,7 +1152,9 @@ fn password_reconnect_takes_the_name_typed_in_the_form() {
     let ctx = context(fixture(), Arc::new(TestMail::default()));
     let identity = Arc::new(LegacyGoogleIdentity { calls: Mutex::new(Vec::new()), hints: Mutex::new(Vec::new()), cancels: Mutex::new(0) });
     let service = AccountService::new(ctx.clone(), identity);
-    service.connect_password("Primo", "pw-user@example.com", "app-password").unwrap();
+    // Pasted as Google shows it, in four groups.
+    service.connect_password("Primo", "pw-user@example.com", "abcd efgh\u{a0}ijkl mnop").unwrap();
+    assert_eq!(ctx.secrets.get(&account_key("pw-user@example.com")).unwrap(), "abcdefghijklmnop");
     let connected = service.connect_password("Secondo", "pw-user@example.com", "app-password").unwrap();
     let updated: Vec<_> = connected.accounts.iter().filter(|a| a.email == "pw-user@example.com").collect();
     assert_eq!(updated.len(), 1);
@@ -1094,6 +1164,7 @@ fn password_reconnect_takes_the_name_typed_in_the_form() {
     let matching: Vec<_> = saved.accounts.iter().filter(|a| a.email == "pw-user@example.com").collect();
     assert_eq!(matching.len(), 1);
     assert_eq!(matching[0].name, "Secondo");
+    assert_eq!(connected.account_id, matching[0].id);
 }
 
 #[test]
@@ -1324,6 +1395,8 @@ fn done_can_be_undone_without_touching_the_original_account() {
 #[test]
 fn expiry_archives_done_on_the_correct_account_once() {
     let (context, gateway, clock, undo, workers) = undo_fixture();
+    let id = context.read().unwrap().emails[0].id;
+    context.update(|store| { store.email_mut(id).unwrap().pinned = true; Ok(()) }).unwrap();
     let email = context.read().unwrap().emails[0].clone();
     let pending = undo
         .queue_mail(email.id, "markAsDone".into(), None)
@@ -1334,10 +1407,9 @@ fn expiry_archives_done_on_the_correct_account_once() {
     settled(&context);
     assert!(!undo.commit_due(&workers).unwrap());
     let calls = gateway.applied.lock().unwrap();
-    assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0].0, email.account_id);
-    assert_eq!(calls[0].1, email.uid.unwrap());
-    assert!(matches!(&calls[0].2, RemoteAction::Archive));
+    // The message was unread and pinned: Gmail follows, before the move.
+    assert!(matches!(calls.as_slice(), [(_, _, RemoteAction::Seen(true)), (_, _, RemoteAction::Flag(false)), (_, _, RemoteAction::Archive)]));
+    assert!(calls.iter().all(|call| call.0 == email.account_id && Some(call.1) == email.uid));
     let store = context.read().unwrap();
     assert!(store.undo_actions.is_empty());
     assert_eq!(store.email(email.id).unwrap().folder, "Archive");
@@ -1401,8 +1473,9 @@ fn consecutive_moves_wait_for_all_timers_then_move_to_the_final_folder() {
     assert!(undo.commit_due(&workers).unwrap());
     settled(&context);
     let calls = gateway.applied.lock().unwrap();
-    assert_eq!(calls.len(), 1);
-    assert!(matches!(&calls[0].2, RemoteAction::Move(folder) if folder == "[Gmail]/Trash"));
+    assert_eq!(calls.len(), 2);
+    assert!(matches!(&calls[0].2, RemoteAction::Seen(true)));
+    assert!(matches!(&calls[1].2, RemoteAction::Move(folder) if folder == "[Gmail]/Trash"));
     assert_eq!(context.read().unwrap().email(id).unwrap().folder, "Trash");
 }
 

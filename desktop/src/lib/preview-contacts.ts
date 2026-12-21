@@ -51,6 +51,8 @@ let readAllowed = false;
 
 const ROLE = ['info', 'sales', 'support', 'noreply', 'no-reply', 'admin'];
 const lower = (v: string) => v.trim().toLowerCase();
+// Without accents and case, as the Rust search compares texts.
+const fold = (v: string) => v.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const listKey = {
   emails: lower,
   phones: (v: string) => v.replace(/\D+/g, '').slice(-9),
@@ -146,6 +148,14 @@ function label(book: string, accounts: Account[]) {
   return { local: 'Locale', Google: `Google · ${email}`, GoogleOther: `Google · altri · ${email}`, Mail: `Posta · ${email}`, Local: 'Locale' }[kindOf(book)];
 }
 
+// A mail source hides with its address in every mailbox, and never brings back a card hidden in its address books.
+const hiddenKey = (key: string) => key.replace(/^mail:\d+:/, 'mail:');
+function isHidden(members: Source[]) {
+  const own = members.filter((m) => kindOf(m.book) !== 'Mail');
+  const keys = new Set(hidden.map(hiddenKey));
+  return (own.length ? own : members).every((m) => keys.has(hiddenKey(m.key)));
+}
+
 function unified(emails: Email[], accounts: Account[]): ContactView[] {
   const live = (book: string) => !book.includes(':') || accounts.some((a) => a.id === accountOf(book));
   const all = [...sources.filter((s) => live(s.book)), ...mailSources(emails).filter((s) => live(s.book))];
@@ -165,7 +175,7 @@ function unified(emails: Email[], accounts: Account[]): ContactView[] {
       return {
         id: members.map((m) => m.key).sort()[0],
         fields: mergeFields(members),
-        hidden: members.every((m) => hidden.includes(m.key)),
+        hidden: isHidden(members),
         origins: members.map((m) => ({
           key: m.key,
           book: m.book,
@@ -200,9 +210,9 @@ function books(accounts: Account[]): BookView[] {
 }
 
 const matches = (f: ContactFields, text: string) => {
-  const needle = text.trim().toLowerCase();
+  const needle = fold(text.trim());
   if (!needle) return true;
-  return [f.name, f.org, f.title, f.notes, ...f.emails.map((e) => e.value), ...f.phones.map((p) => p.value)].some((v) => v.toLowerCase().includes(needle));
+  return [f.name, f.org, f.title, f.notes, ...f.emails.map((e) => e.value), ...f.phones.map((p) => p.value)].some((v) => fold(v).includes(needle));
 };
 const lookup = (views: ContactView[], id: string) =>
   views.find((c) => c.id === id || c.origins.some((o) => o.key === id));
@@ -323,17 +333,18 @@ export function previewContacts(
     case 'contacts_hide': {
       const view = find(views(), String(args.id));
       const keys = view.origins.map((o) => o.key);
-      hidden = hidden.filter((h) => !keys.includes(h));
+      const shown = new Set(keys.map(hiddenKey));
+      hidden = hidden.filter((h) => !shown.has(hiddenKey(h)));
       if (args.hidden) hidden.push(...keys);
       return done();
     }
     case 'contacts_suggest': {
-      const needle = lower(String(args.text || ''));
+      const needle = fold(String(args.text || '').trim());
       if (!needle) return done([]);
       const out: { name: string; address: string; books: string[] }[] = [];
       for (const c of views().filter((v) => !v.hidden))
         for (const e of c.fields.emails)
-          if (`${c.fields.name} ${e.value}`.toLowerCase().includes(needle) && !out.some((o) => lower(o.address) === lower(e.value)))
+          if (fold(`${c.fields.name} ${e.value}`).includes(needle) && !out.some((o) => lower(o.address) === lower(e.value)))
             out.push({ name: c.fields.name, address: e.value, books: c.origins.map((o) => o.book) });
       return done(out.slice(0, Number(args.limit) || 8));
     }
@@ -420,6 +431,7 @@ export function previewContacts(
     }
     case 'contacts_import_vcf': {
       const count = (String(args.text).match(/BEGIN:VCARD/gi) || []).length;
+      if (!count) throw new Error('This file has no contacts');
       return done({ added: 0, skipped: count });
     }
     case 'contacts_export_vcf':

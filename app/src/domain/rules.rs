@@ -329,9 +329,33 @@ pub fn fmt_full(ts: i64) -> String {
         .unwrap_or_default()
 }
 
+/// `fmt_full` with the day and month names of the reader's language, which chrono has only in English.
+pub fn fmt_full_in(ts: i64, locale: &str) -> String {
+    if !locale.starts_with("it") {
+        return fmt_full(ts);
+    }
+    const DAYS: [&str; 7] = ["lun", "mar", "mer", "gio", "ven", "sab", "dom"];
+    const MONTHS: [&str; 12] = ["gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic"];
+    Local
+        .timestamp_opt(ts, 0)
+        .single()
+        .map(|t| {
+            let (day, month) = (DAYS[t.weekday().num_days_from_monday() as usize], MONTHS[t.month0() as usize]);
+            format!("{day} {} {month} {}", t.format("%d"), t.format("%Y, %H:%M"))
+        })
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_full_date_follows_the_language() {
+        let ts = at(4, 10, 5).timestamp();
+        assert_eq!(fmt_full_in(ts, "it-IT"), "mer 04 nov 2026, 10:05");
+        assert_eq!(fmt_full_in(ts, "en-US"), "Wed 04 Nov 2026, 10:05");
+    }
 
     fn at(d: u32, h: u32, m: u32) -> chrono::DateTime<Local> {
         Local.with_ymd_and_hms(2026, 11, d, h, m, 0).single().unwrap()

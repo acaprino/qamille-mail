@@ -189,7 +189,7 @@ jobs:
     needs: exe
     if: ${{ !cancelled() && contains(inputs.jobs, 'live') && (needs.exe.result == 'success' || inputs.exe_run != '') }}
     runs-on: windows-2022
-    timeout-minutes: 45
+    timeout-minutes: 55
     permissions: { contents: read, actions: read }
     env: { GH_TOKEN: '${{ github.token }}' }
     defaults: { run: { shell: pwsh } }
@@ -208,6 +208,6 @@ jobs:
       - run: cd desktop; npm ci --ignore-scripts
       - run: pwsh -NoProfile -File .github/scripts/webview2.ps1
       - run: cd desktop; npm run test:live
-      - if: ${{ !cancelled() }}
+      - if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: live, path: checks/live, if-no-files-found: warn, retention-days: 5 }

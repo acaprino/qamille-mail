@@ -253,11 +253,11 @@ flowchart TD
         },
       },
       {
-        user: 'Fa clic sul suggerimento «Riassumi la proposta del Q4»',
+        user: 'Fa clic sul suggerimento «Quali fatture ho ricevuto?»',
         see: 'Il suggerimento scrive la domanda nel campo, senza inviarla: si può ancora cambiare. «Invia» si accende.',
         shot: 'domanda-pronta',
         run: async (page) => {
-          await page.getByRole('button', { name: 'Riassumi la proposta del Q4' }).click();
+          await page.getByRole('button', { name: 'Quali fatture ho ricevuto?' }).click();
           await page.getByRole('main', { name: 'Assistente' }).getByRole('button', { name: 'Invia', exact: true, disabled: false }).waitFor();
         },
       },

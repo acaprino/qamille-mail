@@ -37,4 +37,9 @@ assert.equal(item({ title: 'Zero', start: at('2026-12-07T09:00'), end: at('2026-
 out = item({ title: '', start: at('2026-12-07T09:00'), end: at('2026-12-07T10:00'), location: '' });
 assert.deepEqual([out.title, out.meta], ['(No title)', undefined]);
 
+// An invitation says its answer before the place; a declined one is struck through.
+out = scheduleItem({ ...standup, rsvp: 'Declined' }, 'k', '#297abc', '(No title)', wall, 'Declined');
+assert.deepEqual([out.meta, out.done], ['Declined · Room 2', true]);
+assert.equal(item(standup).done, false);
+
 console.log('PASS calendar events in the shape of Sigrid’s Schedule');

@@ -364,10 +364,6 @@ impl MeetingService {
         Ok(snapshot)
     }
     pub fn start(&self, request: StartMeeting) -> AppResult<MeetingDetail> {
-        self.start_after(request, || Ok(()))
-    }
-
-    pub(super) fn start_after(&self, request: StartMeeting, open: impl FnOnce() -> AppResult<()>) -> AppResult<MeetingDetail> {
         if request.request_id.trim().is_empty() || request.request_id.len() > 200 {
             return Err(AppError::validation("Identificativo di avvio non valido."));
         }
@@ -384,7 +380,6 @@ impl MeetingService {
             .into_iter()
             .find(|d| d.request_id == request.request_id && !d.deleted)
         {
-            open()?;
             return Ok(existing);
         }
         if matches!(
@@ -399,8 +394,6 @@ impl MeetingService {
                 "Una registrazione è già in corso.",
             ));
         }
-        // Keep the device check and launch under the same gate. A failed launch never starts capture.
-        open()?;
         let title = if request.title.trim().is_empty() {
             format!(
                 "Riunione del {}",
@@ -455,6 +448,13 @@ impl MeetingService {
                 }
             }
             Err(e) => {
+                // Without a saved block there is nothing to recover: no recording ever existed.
+                if self.repository.capture(id).is_ok_and(|saved| saved.is_none_or(|saved| saved.chunks.is_empty())) {
+                    let removed = self.bury(id)?;
+                    self.project(&removed)?;
+                    let _ = self.repository.remove_audio(id);
+                    return Err(e);
+                }
                 let interrupted = self.repository.update(id, &mut |d| {
                     d.capture.state = CaptureState::Interrupted;
                     d.capture.error = Some(e.message.clone());
@@ -743,6 +743,28 @@ impl MeetingService {
             Ok(())
         })
     }
+    /// The tombstone of a meeting: deleted, with nothing of its content left.
+    fn bury(&self, id: u64) -> AppResult<MeetingDetail> {
+        self.repository.update(id, &mut |d| {
+            d.deleted = true;
+            d.revision += 1;
+            d.notes.clear();
+            d.note_history.clear();
+            d.recovery_copies.clear();
+            d.legacy_notes = None;
+            d.legacy_transcript = None;
+            d.transcripts.clear();
+            d.summaries.clear();
+            d.jobs.clear();
+            d.capture.chunks.clear();
+            d.meeting.notes.clear();
+            d.meeting.transcript.clear();
+            d.meeting.summary.clear();
+            d.meeting.key_points.clear();
+            d.meeting.action_items.clear();
+            Ok(())
+        })
+    }
     pub fn delete(&self, id: u64) -> AppResult<()> {
         let _gate = self
             .capture_gate
@@ -779,25 +801,7 @@ impl MeetingService {
         }
         self.ensure(id)?;
         let job_lease = self.repository.claim_job(id)?;
-        let d = self.repository.update(id, &mut |d| {
-            d.deleted = true;
-            d.revision += 1;
-            d.notes.clear();
-            d.note_history.clear();
-            d.recovery_copies.clear();
-            d.legacy_notes = None;
-            d.legacy_transcript = None;
-            d.transcripts.clear();
-            d.summaries.clear();
-            d.jobs.clear();
-            d.capture.chunks.clear();
-            d.meeting.notes.clear();
-            d.meeting.transcript.clear();
-            d.meeting.summary.clear();
-            d.meeting.key_points.clear();
-            d.meeting.action_items.clear();
-            Ok(())
-        })?;
+        let d = self.bury(id)?;
         drop(controls);
         if let Ok(mut pending) = self.pending_results.lock() {
             pending.retain(|(meeting_id, _), _| *meeting_id != id);

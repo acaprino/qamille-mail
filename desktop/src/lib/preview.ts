@@ -3,6 +3,8 @@
 import fixture from './sample.json';
 import { copiedDraft, senderChoices, senderKey } from './composer';
 import { addressOf } from './people';
+import { tr } from './i18n';
+import { ownAddresses } from './reply-all';
 import { downloadSample, sampleThread } from './preview-export';
 import { REPLY_CAP, conversationIds, groupConversations, replyRows } from './conversations';
 import { sampleSearch, sampleSnippet } from './preview-search';
@@ -594,22 +596,38 @@ export async function previewCommand(
     }
     case 'search_suggestions': {
       const people = new Map<string, { name: string; address: string }>();
+      const written = new Map<string, number>();
+      const seen = new Map<string, number>();
       for (const email of view.emails) {
         if (args.accountId && email.account_id !== args.accountId) continue;
         people.set(email.from_addr.toLowerCase(), {
           name: email.from_name,
           address: email.from_addr,
         });
+        const present = new Set([email.from_addr.toLowerCase()]);
         for (const recipient of [...email.to, ...email.cc]) {
           const match = /^(.*?)\s*<([^>]+)>$/.exec(recipient);
           const address = match?.[2] || recipient;
+          present.add(address.toLowerCase());
           if (!people.has(address.toLowerCase()))
             people.set(address.toLowerCase(), { name: match?.[1] || '', address });
         }
+        for (const address of present) {
+          seen.set(address, (seen.get(address) ?? 0) + 1);
+          if (email.folder === 'Sent') written.set(address, (written.get(address) ?? 0) + 1);
+        }
       }
-      return [...people.values()].sort(
-        (a, b) => a.name.localeCompare(b.name) || a.address.localeCompare(b.address),
-      );
+      // Like the Rust backend (mail.rs): who is written to most, then who is seen most, the user's own addresses last.
+      const own = new Set(store.accounts.flatMap((a) => [a.email, ...(a.aliases ?? []).map((alias) => alias.email)]).map((a) => a.toLowerCase()));
+      return [...people]
+        .sort(
+          ([a], [b]) =>
+            Number(own.has(a)) - Number(own.has(b)) ||
+            (written.get(b) ?? 0) - (written.get(a) ?? 0) ||
+            (seen.get(b) ?? 0) - (seen.get(a) ?? 0) ||
+            a.localeCompare(b),
+        )
+        .map(([, person]) => person);
     }
     case 'cancel_remote_search':
       return;
@@ -787,21 +805,34 @@ export async function previewCommand(
           address === addressOf(account.email) || account.aliases?.some((a) => addressOf(a.email) === address))
         : null;
       const sender = choices.find((c) => c.value === senderKey(accountId, recipient)) ?? choices[0];
+      const own = ownAddresses(store.accounts);
+      const others = email && own.has(addressOf(email.from_addr))
+        ? email.to.filter((to) => !own.has(addressOf(to))) : [];
+      const date = email ? fullDate(email.date, email.date_missing) : '';
       const d: Draft = {
         id: ++store.next_id,
         ...sender.defaults,
-        to: email && !args.forward ? email.from_addr : '',
+        to: email && !args.forward ? others.join(', ') || email.from_addr : '',
         cc: '',
         subject: email ? `${args.forward ? 'Fwd' : 'Re'}: ${email.subject}` : '',
         body: '',
         reply_to: args.forward ? null : email?.id ?? null,
         send_at: null,
-        attachments: [],
+        attachments: email && args.forward ? email.attachments.map((a) => a.name) : [],
         updated: now(),
         format: 'Plain',
-        quote: email
-          ? `On ${fullDate(email.date, email.date_missing)}, ${email.from_name} wrote:\n${email.body}`
-          : '',
+        quote: !email ? '' : args.forward
+          ? [
+              tr('---------- Messaggio inoltrato ----------', '---------- Forwarded message ----------'),
+              `${tr('Da', 'From')}: ${email.from_name} <${email.from_addr}>`,
+              `${tr('Data', 'Date')}: ${date}`,
+              `${tr('Oggetto', 'Subject')}: ${email.subject}`,
+              `${tr('A', 'To')}: ${email.to.join(', ')}`,
+              ...(email.cc.length ? [`Cc: ${email.cc.join(', ')}`] : []),
+              '',
+              email.body,
+            ].join('\n')
+          : tr(`Il ${date}, ${email.from_addr} ha scritto:\n${email.body}`, `On ${date}, ${email.from_addr} wrote:\n${email.body}`),
       };
       store.drafts.push(d);
       return structuredClone(d);
@@ -935,6 +966,12 @@ export async function previewCommand(
         return `draft-attachments/preview/email-${id}-${name}.eml`;
       });
       return { paths, lease_id: null };
+    }
+    case 'attach_files_to_draft': {
+      const frame = args as unknown as Uint8Array;
+      const length = new DataView(frame.buffer).getUint32(0, true);
+      const { files } = JSON.parse(new TextDecoder().decode(frame.subarray(4, 4 + length))) as { files: { name: string; size: number }[] };
+      return { paths: files.map(({ name, size }) => `draft-attachments/preview/${size}/${name}`), lease_id: null };
     }
     case 'attachment_save':
       throw {

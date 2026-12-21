@@ -1,6 +1,7 @@
 use super::{AppError, AppResult, ServiceContext, events::AppEvent, ports::OutgoingMessage};
 use crate::domain::{
-    model::{Draft, Email, SignatureBinding, Store},
+    mail_identity::parse_recipient,
+    model::{Draft, Email, NO_SIGNATURE, SignatureBinding, Store},
     richtext, rules,
 };
 use std::sync::{Arc, Mutex};
@@ -53,9 +54,70 @@ pub(super) fn validate_sender(store: &Store, draft: &Draft) -> AppResult<()> {
     Ok(())
 }
 
+/// The text a reply or a forward carries below the new one, headed in the language of the program.
+fn quoted(email: &Email, forward: bool, locale: &str) -> String {
+    let italian = locale.starts_with("it");
+    let date = rules::fmt_full_in(email.date, locale);
+    if !forward {
+        return if italian {
+            format!("Il {date}, {} ha scritto:\n{}", email.from_addr, email.body)
+        } else {
+            format!("On {date}, {} wrote:\n{}", email.from_addr, email.body)
+        };
+    }
+    let from = if email.from_name.is_empty() || email.from_name == email.from_addr {
+        email.from_addr.clone()
+    } else {
+        format!("{} <{}>", email.from_name, email.from_addr)
+    };
+    let (title, labels) = if italian {
+        ("Messaggio inoltrato", ["Da", "Data", "Oggetto", "A", "Cc"])
+    } else {
+        ("Forwarded message", ["From", "Date", "Subject", "To", "Cc"])
+    };
+    let mut text = format!("---------- {title} ----------\n");
+    for (label, value) in labels.iter().zip([from, date, email.subject.clone(), email.to.join(", "), email.cc.join(", ")]) {
+        if !value.is_empty() {
+            text.push_str(&format!("{label}: {value}\n"));
+        }
+    }
+    text + "\n" + &email.body
+}
+
+/// Who a reply goes to: whoever wrote the message or, for one the person sent, whoever they sent it to.
+fn reply_target(store: &Store, email: &Email) -> String {
+    let own = |address: &str| store.accounts.iter()
+        .any(|account| account.email.eq_ignore_ascii_case(address) || account.alias(address).is_some());
+    if own(&email.from_addr) {
+        let others: Vec<_> = email.to.iter().map(String::as_str)
+            .filter(|to| !parse_recipient(to).is_ok_and(|mailbox| own(&mailbox.email.to_string())))
+            .collect();
+        if !others.is_empty() {
+            return others.join(", ");
+        }
+    }
+    email.reply_recipients().join(", ")
+}
+
+/// The Message-IDs of the conversation above `parent`, oldest first, for the References header.
+/// Followed through the saved messages: a message records only its direct parent.
+fn ancestors<'a>(store: &'a Store, parent: &'a Email) -> Vec<String> {
+    const LONGEST_CHAIN: usize = 20;
+    fn bare(id: &str) -> &str { id.trim().trim_matches(['<', '>']) }
+    let mut chain = vec![bare(&parent.message_id)];
+    let mut above = bare(&parent.in_reply_to);
+    while !above.is_empty() && !chain.contains(&above) && chain.len() <= LONGEST_CHAIN {
+        chain.push(above);
+        above = store.emails.iter()
+            .find(|e| e.account_id == parent.account_id && bare(&e.message_id) == above)
+            .map(|e| bare(&e.in_reply_to)).unwrap_or_default();
+    }
+    chain[1..].iter().rev().map(|id| id.to_string()).collect()
+}
+
 /// Start desktop and assistant drafts with the same sender, signature and quoted conversation.
 pub(crate) fn new_message(
-    store: &Store, account_id: u32, source: Option<&Email>, forward: bool, now: i64,
+    store: &Store, account_id: u32, source: Option<&Email>, forward: bool, locale: &str, now: i64,
 ) -> AppResult<Draft> {
     let account = store.account(account_id).ok_or_else(|| AppError::missing("Account"))?;
     let mut draft = Draft {
@@ -76,14 +138,9 @@ pub(crate) fn new_message(
         } else {
             format!("{prefix} {}", email.subject)
         };
-        draft.quote = format!(
-            "On {}, {} wrote:\n{}",
-            rules::fmt_full(email.date),
-            email.from_addr,
-            email.body
-        );
+        draft.quote = quoted(email, forward, locale);
         if !forward {
-            draft.to = email.reply_recipients().join(", ");
+            draft.to = reply_target(store, email);
             draft.reply_to = Some(email.id);
         }
         if account.id == email.account_id {
@@ -126,14 +183,27 @@ impl DraftService {
         reply_to: Option<u64>,
         forward: bool,
     ) -> AppResult<Draft> {
+        self.create_with_attachments(account_id, reply_to, forward, Vec::new())
+    }
+    /// `attachments` are managed copies: a forward carries the files of its source
+    /// (`MailService::attachment_files`).
+    pub fn create_with_attachments(
+        &self,
+        account_id: Option<u32>,
+        reply_to: Option<u64>,
+        forward: bool,
+        attachments: Vec<String>,
+    ) -> AppResult<Draft> {
         let email = reply_to.map(|id| super::mail::MailService::new(self.context.clone()).read(id)).transpose()?;
         self.context.update_with_events(|store| {
             let account_id = account_id
                 .or_else(|| email.as_ref().map(|e| e.account_id))
                 .or_else(|| store.accounts.first().map(|a| a.id))
                 .ok_or_else(|| AppError::validation("Add an account first"))?;
-            let mut draft = new_message(store, account_id, email.as_ref(), forward, self.context.clock.now())?;
+            let locale = self.context.clock.regional(&store.settings).locale;
+            let mut draft = new_message(store, account_id, email.as_ref(), forward, &locale, self.context.clock.now())?;
             draft.id = store.new_id();
+            draft.attachments = attachments;
             store.drafts.push(draft.clone());
             Ok((
                 draft.clone(),
@@ -179,7 +249,7 @@ impl DraftService {
             .map_err(|_| AppError::storage("Draft operation lock failed"))?;
         self.context.update_with_events(|store| {
             if store.outbox.iter().any(|o|o.draft.id==draft.id && matches!(o.status,crate::domain::outbox::DeliveryStatus::Queued|crate::domain::outbox::DeliveryStatus::Scheduled|crate::domain::outbox::DeliveryStatus::Sending|crate::domain::outbox::DeliveryStatus::Unknown|crate::domain::outbox::DeliveryStatus::SentNotSaved)) {
-                return Err(AppError::new("delivery_pending","Cancel the queued delivery before editing this draft"));
+                return Err(super::mcp_outbox::held_by_delivery(store, draft.id));
             }
             if store.undo_actions.iter().any(|a| {
                 a.status != crate::domain::undo::UndoStatus::Failed
@@ -251,7 +321,7 @@ impl DraftService {
             check_confirmation(store, id)?;
             let d=store.drafts.iter().find(|d|d.id==id).ok_or_else(||AppError::missing("Draft"))?;
             if revision.is_some_and(|r|r!=d.updated)||d.updated!=draft.updated {return Err(AppError::new("revision_conflict","Draft changed before deletion"));}
-            if store.outbox.iter().any(|o|o.draft.id==id&&matches!(o.status,crate::domain::outbox::DeliveryStatus::Queued|crate::domain::outbox::DeliveryStatus::Scheduled|crate::domain::outbox::DeliveryStatus::Sending|crate::domain::outbox::DeliveryStatus::Unknown|crate::domain::outbox::DeliveryStatus::SentNotSaved)){return Err(AppError::new("delivery_pending","Cancel or reconcile the delivery before deleting this draft"));}
+            if store.outbox.iter().any(|o|o.draft.id==id&&matches!(o.status,crate::domain::outbox::DeliveryStatus::Queued|crate::domain::outbox::DeliveryStatus::Scheduled|crate::domain::outbox::DeliveryStatus::Sending|crate::domain::outbox::DeliveryStatus::Unknown|crate::domain::outbox::DeliveryStatus::SentNotSaved)){return Err(super::mcp_outbox::held_by_delivery(store, id));}
             if store.undo_actions.iter().any(|a|a.status==crate::domain::undo::UndoStatus::Pending&&a.operation.draft_id()==Some(id)){return Err(AppError::new("action_pending","Undo the pending draft action before deletion"));}
             Ok(())
         };
@@ -284,9 +354,11 @@ impl DraftService {
                 "sent_not_saved",
                 "Message was sent but its local copy could not be saved. Do not send it again.",
             )),
+            // The scheduler can make the attempt first: its failure is this one's, and is retried the same way.
+            DeliveryStatus::Failed => Err(AppError::delivery_not_started(delivery.error.unwrap_or_default())),
             _ => Err(AppError::new(
                 "delivery_pending",
-                "Delivery has not completed. Check the outbox before sending again.",
+                "Delivery has not completed. Check your Sent mail before sending again.",
             )),
         }
     }
@@ -326,6 +398,7 @@ impl DraftService {
             read: true, classified: true, attachments, ..Default::default()
         };
         sent.outgoing_fingerprint = crate::domain::mail_identity::outgoing_fingerprint(&sent, &digests);
+        let parent = draft.reply_to.and_then(|id| store.email(id));
         let message = OutgoingMessage {
             from_alias: draft.from_alias.clone(),
             message_id:Some(message_id),
@@ -335,10 +408,8 @@ impl DraftService {
             subject: draft.subject.clone(),
             plain: rendered.plain.clone(),
             html: rendered.html,
-            in_reply_to: draft
-                .reply_to
-                .and_then(|id| store.email(id))
-                .map(|e| e.message_id.clone()),
+            in_reply_to: parent.map(|e| e.message_id.clone()),
+            references: parent.map(|e| ancestors(&store, e)).unwrap_or_default(),
             attachments: draft.attachments.clone(),
         };
         if let Some(remote)=&draft.remote_id {
@@ -365,7 +436,9 @@ impl DraftService {
                 touched.push(e.id);
             }
             if draft.from_alias.is_none() {
-                if let Some(a) = current.accounts.iter_mut().find(|a| a.id == account.id) { a.last_signature = draft.signature_id; }
+                // Without any signature nothing was chosen: the first one created later is still offered.
+                let used = draft.signature_id.or((!current.signatures.is_empty()).then_some(NO_SIGNATURE));
+                if let Some(a) = current.accounts.iter_mut().find(|a| a.id == account.id) { a.last_signature = used; }
             }
             let mut events = Vec::new();
             if draft_removed {
@@ -394,13 +467,13 @@ impl DraftService {
             return Err(AppError::validation("Add at least one recipient"));
         }
         if draft.subject.contains(['\r','\n']){return Err(AppError::validation("Subject must not contain line breaks"));}
-        if to
+        if let Some(wrong) = to
             .iter()
             .chain(addresses(&draft.cc).iter())
             .chain(addresses(&draft.bcc).iter())
-            .any(|a| !a.contains('@') || a.contains(['\r', '\n']))
+            .find(|a| a.contains(['\r', '\n']) || parse_recipient(a).is_err())
         {
-            return Err(AppError::validation("Check the recipient addresses"));
+            return Err(AppError::validation(format!("Check the recipient address: {wrong}")));
         }
         let size = self.context.attachments.total_size(&draft.attachments)?;
         if size > rules::ATTACHMENT_CAP_BYTES {

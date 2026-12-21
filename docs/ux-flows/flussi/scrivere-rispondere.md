@@ -64,7 +64,7 @@ const checkSubject = async (page, expected) => {
 flowchart TD
   A[Messaggio aperto] -->|«Rispondi», o R| B[Compositore: A = Reply-To o mittente, oggetto «Re:»]
   A -->|«Rispondi a tutti»| C[Compositore: A = indirizzi di risposta e destinatari, Cc = copie]
-  A -->|«Inoltra»| D[Compositore: A vuoto, oggetto «Fwd:», messaggio citato senza allegati]
+  A -->|«Inoltra»| D[Compositore: A vuoto, oggetto «Fwd:», messaggio citato e i suoi allegati]
   B --> E[Testo sopra il messaggio citato]
   C --> E
   D --> E
@@ -108,7 +108,7 @@ await finish(page, false, 1200);
 
 ### 3. Chiude la risposta con «Salva e chiudi la bozza» e preme «Inoltra»
 
-Un nuovo compositore con oggetto «Fwd: …», «A» vuoto e il messaggio originale citato; gli allegati del messaggio non vengono copiati.
+Un nuovo compositore con oggetto «Fwd: …», «A» vuoto e il messaggio originale citato; gli allegati del messaggio sono già nella bozza.
 
 ![Chiude la risposta con «Salva e chiudi la bozza» e preme «Inoltra»](../screenshot/scrivere-rispondere/03-inoltro.png)
 

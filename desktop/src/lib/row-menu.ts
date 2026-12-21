@@ -39,6 +39,9 @@ const actions: Record<string, string | undefined> = {
   moveToInbox: undefined,
 };
 
+/** Whether archiving does anything to a message of this folder: sent mail is not in the Inbox, all that archiving takes it out of. */
+export const canArchive = (folder: string) => folder !== 'Sent' && folder !== 'Archive';
+
 /**
  * What the menu offers for `rows`: the row that was right-clicked, or every checked row when it is
  * one of them. One row can be answered; several get the group actions only. `locked` (a message of
@@ -63,7 +66,7 @@ export function rowMenuEntries(rows: EmailSummary[], view: Folder, locked: boole
       separator,
     );
   entries.push(
-    change('archive', tr('Archivia', 'Archive')),
+    entry('archive', tr('Archivia', 'Archive'), !locked && rows.some((row) => canArchive(row.folder || view))),
     change('moveToTrash', tr('Sposta nel cestino', 'Move to trash')),
     change('markAsDone', tr('Completa', 'Done')),
     change('snooze', tr('Posticipa a domani', 'Snooze until tomorrow')),

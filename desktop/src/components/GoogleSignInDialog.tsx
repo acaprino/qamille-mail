@@ -15,7 +15,8 @@ export type GoogleSignInDialogProps = {
   hide: () => void;
   cancel: () => void;
   retry: () => void;
-  setup: () => void;
+  /** Opens the guide to one's own Google client: absent where the edition carries one. */
+  setup?: () => void;
 };
 
 export default function GoogleSignInDialog({ pending, error, hide, cancel, retry, setup }: GoogleSignInDialogProps) {
@@ -50,9 +51,11 @@ export default function GoogleSignInDialog({ pending, error, hide, cancel, retry
       {error ? (
         <Column gap="sm" align="start">
           <Note tone="error" title={error} />
-          <Button variant="text" onClick={setup}>
-            {tr("Come attivare l'accesso Google", 'How to set up Google sign-in')}
-          </Button>
+          {setup && (
+            <Button variant="text" onClick={setup}>
+              {tr("Come attivare l'accesso Google", 'How to set up Google sign-in')}
+            </Button>
+          )}
         </Column>
       ) : (
         <Column gap="sm">

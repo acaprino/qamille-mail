@@ -418,6 +418,8 @@ pub struct OutgoingMessage {
     pub plain: String,
     pub html: Option<String>,
     pub in_reply_to: Option<String>,
+    /// The Message-IDs above `in_reply_to`, oldest first.
+    pub references: Vec<String>,
     pub attachments: Vec<String>,
 }
 

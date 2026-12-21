@@ -92,7 +92,10 @@ pub fn apply(store: &mut Store, id: u64, action: &str, arg: Option<&str>) -> Res
         }
         "markAsDone" => {
             e.done = true;
-            e.folder = "Archive".into();
+            // A sent message has no inbox to leave: Gmail keeps it in Sent.
+            if e.folder != "Sent" {
+                e.folder = "Archive".into();
+            }
             e.pinned = false;
             e.set_aside = false;
             e.read = true;

@@ -138,6 +138,22 @@ try {
       await page.getByText('Draft kept across views', { exact: true }).waitFor();
       // The title of Sigrid's note starts with «Error:», said to screen readers alone.
       await page.locator('[data-slot="note-title"]', { hasText: 'Assistant fixture refused' }).waitFor();
+      // A question that is stopped frees the page at once, and its late answer is ignored.
+      await page.evaluate(() => {
+        window.__previewCommandBarrier = {
+          ask_assistant: new Promise((resolve) => (window.finishAssistant = resolve)),
+        };
+      });
+      await draft.fill('A question to stop');
+      await draft.press('Enter');
+      const chat = page.getByRole('main', { name: 'Assistant' });
+      await chat.getByRole('button', { name: 'Stop', exact: true }).click();
+      const stopped = page.locator('[data-slot="note-title"]', { hasText: 'Stopped' });
+      await stopped.waitFor();
+      await page.evaluate(() => window.finishAssistant());
+      await draft.fill('Free again');
+      await chat.getByRole('button', { name: 'Send', exact: true, disabled: false }).waitFor();
+      assert.equal(await stopped.count(), 1);
     });
   if (native)
     await step('Sample send completes via Rust without SMTP', async () => {

@@ -173,7 +173,7 @@ impl ContactService {
             let id = BookId(book.clone());
             let usable = match id.kind() {
                 BookKind::Local => id.writable(),
-                BookKind::Google => id.account_id().and_then(|a| snapshot.mail.account(a)).is_some_and(|a| a.resolved_provider_id() == "gmail"),
+                BookKind::Google => id.account_id().and_then(|a| snapshot.mail.account(a)).is_some_and(has_google_contacts),
                 _ => false,
             };
             if !usable {
@@ -220,9 +220,10 @@ impl ContactService {
         Ok(MergePreview { result: merge_fields(&refs, &snapshot.state.settings.priority, &pins), actions })
     }
 
-    pub fn merge_apply(&self, keys: Vec<String>, keep_books: Vec<String>, fields: ContactFields) -> AppResult<MergeOutcome> {
+    pub fn merge_apply(&self, keys: Vec<String>, keep_books: Vec<String>, mut fields: ContactFields) -> AppResult<MergeOutcome> {
         let snapshot = self.snapshot()?;
         let (members, actions) = self.plan(&snapshot, &keys, &keep_books)?;
+        fields.birthday = birthday_to_save(&fields.birthday, members.iter().map(|m| m.fields.birthday.as_str()))?;
         let now = self.context.clock.now();
         let (mut outcome, touched) = self.update_state(|state| {
             let journal_id = state.new_id();
@@ -273,7 +274,7 @@ impl ContactService {
             }
             state.rejected.retain(|(a, b)| !(keys.contains(a) && keys.contains(b)));
             join_link(state, &kept);
-            let outcome: Vec<BookOutcome> = results.into_iter().map(|(book, (ok, error))| BookOutcome { book, ok, error }).collect();
+            let outcome: Vec<BookOutcome> = results.into_iter().map(|(book, (ok, error))| BookOutcome { book, ok, error, retry: false }).collect();
             state.journal.retain(|j| j.at >= now - JOURNAL_DAYS * 86_400);
             let touched: Vec<String> = kept
                 .iter()
@@ -357,7 +358,7 @@ impl ContactService {
             books.extend(journal.outcome.iter().map(|o| o.book.clone()));
             books.sort();
             books.dedup();
-            Ok(MergeOutcome { journal_id, per_book: books.into_iter().map(|book| BookOutcome { book, ok: true, error: None }).collect(), recreated })
+            Ok(MergeOutcome { journal_id, per_book: books.into_iter().map(|book| BookOutcome { book, ok: true, error: None, retry: false }).collect(), recreated })
         })
     }
 }

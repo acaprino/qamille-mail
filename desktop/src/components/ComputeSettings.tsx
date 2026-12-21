@@ -68,7 +68,13 @@ function modelState(model: ServerModel): string {
   }
 }
 
-export default function ComputeSettings({ sessionChanged }: { sessionChanged: () => void }) {
+export type ComputeSettingsProps = {
+  sessionChanged: () => void;
+  /** The compute mode is one of the workspace's settings: the other sections read it from there. */
+  changed: () => void;
+};
+
+export default function ComputeSettings({ sessionChanged, changed }: ComputeSettingsProps) {
   const [edition, setEdition] = useState<AppEdition | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
   const [connecting, setConnecting] = useState<'connect' | 'change' | 'reconnect' | null>(null);
@@ -235,6 +241,7 @@ export default function ComputeSettings({ sessionChanged }: { sessionChanged: ()
                 void run(async () => {
                   if (mode === 'server' && !status.connected) return setConnecting('connect');
                   await call('compute_set_mode', { mode });
+                  changed();
                   await load();
                 })
               }
@@ -291,6 +298,7 @@ export default function ComputeSettings({ sessionChanged }: { sessionChanged: ()
                     onClick={() =>
                       void run(async () => {
                         await call('compute_set_mode', { mode: 'off' });
+                        changed();
                         await load();
                       })
                     }
@@ -301,7 +309,15 @@ export default function ComputeSettings({ sessionChanged }: { sessionChanged: ()
               />
             )}
             {account && status.url && (
-              <SubscriptionPanel url={status.url} account={account} computeMode={status.compute_mode} onChanged={load} />
+              <SubscriptionPanel
+                url={status.url}
+                account={account}
+                computeMode={status.compute_mode}
+                onChanged={() => {
+                  changed();
+                  return load();
+                }}
+              />
             )}
             {remote?.unlinked && (
               <Note

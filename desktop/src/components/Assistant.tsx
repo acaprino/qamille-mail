@@ -114,12 +114,13 @@ function useAssistantConversation() {
   const [busy, setBusy] = useState(false);
   const [turns, setTurns] = useState<Turn[]>([]);
   const nextId = useRef(0);
-  const requesting = useRef(false);
+  /** The turn being answered: a late answer to one that was stopped is not this one's. */
+  const requesting = useRef<Turn | null>(null);
 
   async function ask(question: string, retryId?: string) {
     if (!question.trim() || requesting.current) return;
-    requesting.current = true;
-    const turn = { id: retryId ?? String(++nextId.current), question };
+    const turn: Turn = { id: retryId ?? String(++nextId.current), question };
+    requesting.current = turn;
     setBusy(true);
     setTurns((current) => retryId ? [...current.slice(0, -1), turn] : [...current, turn]);
     let result: Turn;
@@ -130,19 +131,27 @@ function useAssistantConversation() {
     } catch (error) {
       result = { ...turn, error: errorText(error) };
     }
-    setTurns((current) => current.map((item) => item.id === turn.id ? result : item));
-    requesting.current = false;
+    if (requesting.current === turn) finish(result);
+  }
+
+  function finish(result: Turn) {
+    requesting.current = null;
+    setTurns((current) => current.map((item) => item.id === result.id ? result : item));
     setBusy(false);
   }
 
-  return { draft, setDraft, busy, turns, ask };
+  function stop() {
+    if (requesting.current) finish({ ...requesting.current, error: tr('Interrotto', 'Stopped') });
+  }
+
+  return { draft, setDraft, busy, turns, ask, stop };
 }
 
 function AssistantChat({ openSource, openMeeting }: {
   openSource: (source: SearchHit) => void;
   openMeeting?: AssistantProps['openMeeting'];
 }) {
-  const { conversation: { draft, setDraft, busy, turns, ask } } = usePanels();
+  const { conversation: { draft, setDraft, busy, turns, ask, stop } } = usePanels();
   const messages = turns.flatMap<ChatMessage>((turn) => [
     { id: turn.id, from: 'user', text: turn.question },
     {
@@ -176,8 +185,8 @@ function AssistantChat({ openSource, openMeeting }: {
   });
   const sourceLabel = tr('Fonti delle risposte', 'Answer sources');
   const suggestions = [
-    { id: 'attention', label: tr('Che cosa richiede la mia attenzione?', 'What needs my attention?') },
-    { id: 'q4', label: tr('Riassumi la proposta del Q4', 'Summarize the Q4 proposal') },
+    { id: 'today', label: tr('Che cosa ho oggi?', 'What do I have today?') },
+    { id: 'invoices', label: tr('Quali fatture ho ricevuto?', 'Which invoices did I receive?') },
     { id: 'meetings', label: tr('Quali meeting ho in programma?', 'What meetings are coming up?') },
   ];
 
@@ -192,6 +201,7 @@ function AssistantChat({ openSource, openMeeting }: {
           if (turn) void ask(turn.question, turn === turns.at(-1) ? turn.id : undefined);
         }}
         busy={busy}
+        onStop={stop}
         draft={draft}
         onDraftChange={setDraft}
         placeholder={tr('Chiedi qualcosa sulla tua posta…', 'Ask about your mail…')}

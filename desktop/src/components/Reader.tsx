@@ -18,6 +18,7 @@ import AttachmentPanel from './AttachmentPanel';
 import AddFromMail from './contacts/AddFromMail';
 import Recipients, { Address } from './RecipientLine';
 import type { PersonIndex } from '../lib/people';
+import { canArchive } from '../lib/row-menu';
 import { call, errorText, fullDate } from '../lib/api';
 import { categoryLabel, fixedBackendText, folderLabel, tr } from '../lib/i18n';
 import { cn } from '../lib/utils';
@@ -345,7 +346,7 @@ export default function Reader({
       commands.unshift(
         { value: 'reply-all', group: 'reply', label: tr('Rispondi a tutti', 'Reply all'), icon: 'replyAll', onSelect: () => replyAll(shown.id) },
         { value: 'forward', group: 'reply', label: tr('Inoltra', 'Forward'), icon: 'forward', onSelect: () => reply(shown.id, true) },
-        { ...state, value: 'archive', label: tr('Archivia messaggio', 'Archive message'), icon: 'archive',
+        { ...state, value: 'archive', label: tr('Archivia messaggio', 'Archive message'), icon: 'archive', disabled: locked || !canArchive(shown.folder),
           shortcut: singleKeyShortcuts ? 'E' : undefined, onSelect: () => action(shown.id, 'archive') },
         { ...state, value: 'pin', label: pinLabel, icon: 'pin', onSelect: () => action(shown.id, pinned ? 'unpin' : 'pin') },
       );
@@ -462,7 +463,7 @@ export default function Reader({
                         shortcut={singleKeyShortcuts ? 'E' : undefined}
                         aria-keyshortcuts={singleKeyShortcuts ? 'E' : undefined}
                         title={whyLocked || undefined}
-                        disabled={locked}
+                        disabled={locked || !canArchive(email.folder)}
                         onClick={() => action(email.id, 'archive')}
                       />
                       <ToolbarButton

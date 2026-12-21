@@ -4,7 +4,7 @@ import ConfirmDialog from '../ui/ConfirmDialog';
 import SidePanel, { SheetBar, SheetBody, SheetFooter, SheetHeader } from '../ui/SidePanel';
 import Button from '../ui/Button';
 import { FieldGroup, FieldRow, FormField } from '../ui/Field';
-import { Cluster, Column, Heading, Text } from '../ui/Layout';
+import { Cluster, Column, Heading, Text, ToggleGroup, ToggleGroupItem } from '../ui/Layout';
 import Note from '../ui/Note';
 import { Schedule, monthWeeks, weekDays, type ScheduleSlot, type ScheduleView } from '../ui/Schedule';
 import Select from '../ui/Select';
@@ -15,22 +15,35 @@ import { COLORS } from '../ui/colors';
 import { call, desktop, errorText } from '../lib/api';
 import { cancelGoogle, googleSignInPage } from '../lib/google-sign-in';
 import {
+  ACCESS_CODES,
+  UNREACHABLE_CODES,
   calendarArgs,
   calendarCall,
   calendarEvents,
   calendarKey,
+  errorCode,
   eventDateTime,
   eventKey,
   loadCalendarChoices,
   localCalendar,
   syncGoogleCalendars,
+  visibleEvent,
   type CalendarChoice,
   type CalendarListError,
   type ProviderEvent,
   type VisibleCalendarEvent,
 } from '../lib/calendar';
 import { LoadGate } from '../lib/load-gate';
-import { calendarFormChanges, calendarTimeChanges, selectedSeries, type CalendarForm } from '../lib/calendar-edit';
+import {
+  calendarFormChanges,
+  calendarTimeChanges,
+  guestAddresses,
+  invitationAnswer,
+  recurrenceRule,
+  selectedSeries,
+  timedSpan,
+  type CalendarForm,
+} from '../lib/calendar-edit';
 import { scheduleItem, type ScheduleItem } from '../lib/calendar-schedule';
 import { folderLabel, tr } from '../lib/i18n';
 import { readPreference, savePreference } from '../lib/preferences';
@@ -156,6 +169,8 @@ export default function Calendar({ active = true, notify, openSettings, resume }
       connectCancelled: false,
       syncing: false,
       syncedAt: null as number | null,
+      // Google did not answer the last read: its calendars show what the last sync saved.
+      stale: false,
       // Event editor
       form: false,
       sheetVisible: false,
@@ -193,6 +208,9 @@ export default function Calendar({ active = true, notify, openSettings, resume }
   const editGeneration = useRef(0);
   const seriesRequest = useRef(0);
   const choicesRequest = useRef(0);
+  const accessLost = useRef(false);
+  // The hours of the open event, kept while it is switched to all day.
+  const hours = useRef<{ start: string; end: string } | undefined>(undefined);
   const titleInput = useRef<HTMLInputElement>(null);
   const newEventButton = useRef<HTMLButtonElement>(null);
   const closeEventButton = useRef<HTMLButtonElement>(null);
@@ -248,9 +266,13 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     const formLocal = formCalendar?.provider_id === 'local';
     const readOnly = Boolean(s.selected) &&
       (!selectedCalendar.writable || !writableCalendars.some((c) => calendarKey(c) === calendarKey(selectedCalendar)));
+    // Google keeps a guest's change on the guest's own copy, and may lose it at the organiser's next one.
+    const organizer = s.selected?.raw?.organizer;
+    const guest = Boolean(organizer && !organizer.self && !s.selected?.raw?.guestsCanModify);
+    const locked = readOnly || guest;
     const isInstance = Boolean(s.selected?.raw?.recurringEventId);
     const isRecurring = isInstance || Boolean(s.selected?.raw?.recurrence?.length);
-    const dirty = s.form && s.initialForm !== null && (
+    const dirty = s.form && s.initialForm !== null && !guest && (
       JSON.stringify(formValues()) !== JSON.stringify(s.initialForm) ||
       s.targetKey !== s.initialTargetKey || s.scope !== 'instance' || s.online || s.sendUpdates !== 'all'
     );
@@ -269,6 +291,8 @@ export default function Calendar({ active = true, notify, openSettings, resume }
       formCalendar,
       formLocal,
       readOnly,
+      guest,
+      locked,
       isInstance,
       isRecurring,
       dirty,
@@ -289,6 +313,8 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     formCalendar,
     formLocal,
     readOnly,
+    guest,
+    locked,
     isInstance,
     isRecurring,
     timeError,
@@ -307,14 +333,13 @@ export default function Calendar({ active = true, notify, openSettings, resume }
       .filter(Boolean)
       .join(' ');
   })();
-  const guestCount = s.attendees
-    .split(',')
-    .map((part) => part.trim())
-    .filter(Boolean).length;
+  const guestCount = guestAddresses(s.attendees).length;
+  // A rule outside the list stays among the choices, also after another one is picked.
+  const savedRule = s.initialForm?.recurrence;
   const recurrenceItems = [
     ...RECURRENCE.map(([value, it, en]) => ({ value: value || NO_REPEAT, label: tr(it, en) })),
-    ...(s.recurrence && !RECURRENCE.some(([value]) => value === s.recurrence)
-      ? [{ value: s.recurrence, label: tr('Personalizzata', 'Custom') }]
+    ...(savedRule && !RECURRENCE.some(([value]) => value === savedRule)
+      ? [{ value: savedRule, label: tr('Personalizzata', 'Custom') }]
       : []),
   ];
   const updateItems = [
@@ -388,18 +413,18 @@ export default function Calendar({ active = true, notify, openSettings, resume }
   }
   const busyEditing = () =>
     say(tr('Salva o annulla prima le modifiche all’evento aperto.', 'Save or discard the open event first.'), true);
-  function requestSlot(day: string, from: number, until: number) {
+  function requestSlot(slot: { start: string; end: string; allDay: boolean }) {
     if (s.busy) return;
     if (s.form && !s.selected) {
       // A draft is open: move it instead of starting over, so typed details stay.
-      s.allDay = false;
-      s.start = slotValue(day, from);
-      s.end = slotValue(day, until);
+      s.allDay = slot.allDay;
+      s.start = slot.start;
+      s.end = slot.end;
       resumeEditor();
       return;
     }
     if (s.form && derive().dirty) return busyEditing();
-    openEditor(null, [day, from, until]);
+    openEditor(null, slot);
   }
   function requestEvent(event: VisibleCalendarEvent) {
     if (s.busy) return;
@@ -435,7 +460,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     } else s.hidden = [];
   }
 
-  function openEditor(event: VisibleCalendarEvent | null, slot?: [string, number, number]) {
+  function openEditor(event: VisibleCalendarEvent | null, slot?: { start: string; end: string; allDay: boolean }) {
     // The last save/delete status would cover the new editor's footer. Keep unrelated notices.
     dismissResult.current?.();
     dismissResult.current = undefined;
@@ -443,21 +468,26 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     s.selected = event;
     s.deleteTarget = null;
     s.sheetError = '';
-    s.allDay = Boolean(event?.raw?.start.date);
+    s.allDay = event ? Boolean(event.raw?.start.date) : Boolean(slot?.allDay);
+    hours.current = undefined;
     s.title = event?.title || '';
     if (event) {
       s.start = s.allDay ? event.raw!.start.date! : dateInput(event.start);
       s.end = s.allDay ? event.raw!.end.date! : dateInput(event.end);
+    } else if (slot) {
+      s.start = slot.start;
+      s.end = slot.end;
     } else {
-      const [day, from] = slot ?? defaultSlot();
+      const [day, from] = defaultSlot();
       s.start = slotValue(day, from);
-      s.end = slotValue(day, slot ? slot[2] : from + 60);
+      s.end = slotValue(day, from + 60);
     }
     s.location = event?.location || '';
     s.attendees = event?.attendees.join(', ') || '';
-    s.link = event?.meeting_link || '';
+    // The field holds the event's own link, not one found in its place or notes.
+    s.link = (event?.raw ? event.raw.hangoutLink : event?.meeting_link) || '';
     s.description = event?.notes || '';
-    s.recurrence = event?.raw?.recurrence?.[0] || '';
+    s.recurrence = recurrenceRule(event?.raw?.recurrence);
     s.scope = 'instance';
     ++seriesRequest.current;
     s.master = null;
@@ -519,34 +549,48 @@ export default function Calendar({ active = true, notify, openSettings, resume }
   function setAllDay(on: boolean) {
     if (on === s.allDay) return;
     if (on) {
+      hours.current = { start: startTime(), end: endTime() };
       const first = s.start.slice(0, 10);
       // A timed event ending after midnight still covers its last day.
       const lastExclusive = wall(s.end.slice(0, 10)) + (s.end.slice(11, 16) === '00:00' ? 0 : DAY_MS);
       s.start = first;
       s.end = fromWall(Math.max(lastExclusive, wall(first) + DAY_MS), true);
     } else {
-      const last = fromWall(wall(s.end) - DAY_MS, true);
-      s.start = `${s.start}T09:00`;
-      s.end = `${last}T10:00`;
+      const span = timedSpan(s.start, s.end, hours.current);
+      s.start = span.start;
+      s.end = span.end;
     }
     s.allDay = on;
   }
 
-  async function load(cached = false) {
+  // A quiet read runs by itself, so its failure is not a notice.
+  async function load(cached = false, quiet = false) {
     const ticket = loads.begin(cached);
     const { shown: sources, rangeDays } = derive();
     const from = rangeDays[0];
     try {
       const to = addDays(rangeDays[rangeDays.length - 1], 1);
-      // Google is read live (the cache holds a recurring series once, not its occurrences); the
-      // 2-second refresh re-reads only local calendars and keeps the last Google read.
+      // Google is read live, or from the last sync when it cannot be reached; the 2-second refresh
+      // re-reads only local calendars and keeps the last Google read.
       const previous = s.events;
+      let stale = false;
       const parts = await Promise.allSettled(
-        sources.map(async (source) =>
-          cached && source.provider_id !== 'local'
-            ? previous.filter((event) => event.calendar && calendarKey(event.calendar) === calendarKey(source))
-            : (await calendarEvents(source, from, to, false)).map((event) => ({ ...event, calendar: source })),
-        ),
+        sources.map(async (source): Promise<VisibleCalendarEvent[]> => {
+          if (cached && source.provider_id !== 'local')
+            return previous.filter((event) => event.calendar && calendarKey(event.calendar) === calendarKey(source));
+          const read = async (saved: boolean) =>
+            (await calendarEvents(source, from, to, saved)).map((event) => ({ ...event, calendar: source }));
+          try {
+            return await read(false);
+          } catch (error) {
+            if (source.provider_id === 'local' || !UNREACHABLE_CODES.includes(errorCode(error))) throw error;
+            const saved = await read(true).catch(() => {
+              throw error;
+            });
+            stale = true;
+            return saved;
+          }
+        }),
       );
       if (!loads.accept(ticket)) return;
       const errors: string[] = [];
@@ -557,10 +601,17 @@ export default function Calendar({ active = true, notify, openSettings, resume }
         return previous.filter((event) => event.calendar && calendarKey(event.calendar) === calendarKey(source)
           && dateKey(event.start) < to && dateKey(Math.max(event.start, event.end - 1)) >= from);
       });
-      if (!cached && errors.length) say(errors.join('\n'), true);
-      if (!cached && !errors.length && sources.length === 1 && sources[0].provider_id !== 'local') s.syncedAt = Date.now() / 1000;
+      if (!cached) {
+        s.stale = stale;
+        // Its account's row must offer to connect again; asked once per loss, because new calendars start a new read.
+        const lost = parts.some((part) => part.status === 'rejected' && ACCESS_CODES.includes(errorCode(part.reason)));
+        if (lost && !accessLost.current) void choices();
+        accessLost.current = lost;
+      }
+      if (!cached && !quiet && errors.length) say(errors.join('\n'), true);
+      if (!cached && !errors.length && !stale && sources.length === 1 && sources[0].provider_id !== 'local') s.syncedAt = Date.now() / 1000;
     } catch (e) {
-      if (!cached) say(errorText(e), true);
+      if (!cached && !quiet) say(errorText(e), true);
     }
   }
   async function choices() {
@@ -587,17 +638,15 @@ export default function Calendar({ active = true, notify, openSettings, resume }
   async function connect(id: number) {
     if (s.connectingId !== null) return;
     s.connectingId = id;
-    const request = choicesRequest.current;
     try {
       await calendarCall('authorize_calendar', { account_id: String(id) });
-      if (request !== choicesRequest.current) return;
       const result = await choices();
       if (!result || result.request !== choicesRequest.current) return;
       const own = result.items.filter((c) => c.account_id === id);
       const failure = result.errors.find((error) => error.account_id === id);
       const checkAccess = tr('Verifica l’accesso a Google Calendar.', 'Check access to Google Calendar.');
       if (failure || !own.length) {
-        const needsAccess = ['calendar_consent_required', 'sign_in_required', 'sign_in_expired'].includes(failure?.code ?? '');
+        const needsAccess = ACCESS_CODES.includes(errorCode(failure));
         say(failure && !needsAccess ? errorText(failure.message) : checkAccess, true);
         return;
       }
@@ -610,7 +659,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
       });
     } catch (e) {
       // The person stopped it from the row: nothing went wrong.
-      if (request === choicesRequest.current && !s.connectCancelled) say(errorText(e), true);
+      if (!s.connectCancelled) say(errorText(e), true);
     } finally {
       s.connectingId = null;
       s.connectCancelled = false;
@@ -658,6 +707,8 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     s.sheetError = '';
     s.master = null;
     s.loadingSeries = scope === 'series' && !!seriesId;
+    // An occurrence has no rule of its own: the form shows the series' one only while it edits the whole series.
+    if (seriesId) showRule('');
     if (!s.loadingSeries) return;
     try {
       const master = await calendarCall<ProviderEvent>('read_event', {
@@ -667,6 +718,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
       if (!selectedSeries(scope, seriesId, master))
         throw new Error(tr('Riapri la serie per verificarne la versione.', 'Reopen the series to check its version.'));
       s.master = master;
+      showRule(recurrenceRule(master.recurrence));
     } catch (e) {
       if (request === seriesRequest.current) s.sheetError = errorText(e);
     } finally {
@@ -674,11 +726,83 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     }
   }
 
+  function showRule(rule: string) {
+    s.recurrence = rule;
+    if (s.initialForm) s.initialForm = { ...s.initialForm, recurrence: rule };
+  }
+
+  // The grid shows a change at once; the next read confirms it.
+  const isEvent = (event: VisibleCalendarEvent, id: string, calendar: CalendarChoice) =>
+    event.calendar !== undefined && calendarKey(event.calendar) === calendarKey(calendar) && (event.id === id || event.raw?.recurringEventId === id);
+  function showSaved(raw: ProviderEvent, calendar: CalendarChoice) {
+    s.events = [...s.events.filter((event) => !isEvent(event, raw.id, calendar)), { ...visibleEvent(raw), calendar }];
+  }
+
+  // Takes the open event as it is now, with its new revision, and keeps what the person wrote. False when it is gone.
+  async function reread(): Promise<boolean> {
+    const event = s.selected;
+    if (!event) return false;
+    const calendar = { ...derive().selectedCalendar };
+    const seriesId = s.scope === 'series' ? event.raw?.recurringEventId : undefined;
+    const read = (id: string) => calendarCall<ProviderEvent>('read_event', { ...calendarArgs(calendar), id });
+    try {
+      const [fresh, master] = await Promise.all([read(event.id), seriesId ? read(seriesId) : null]);
+      if (fresh.status === 'cancelled' || master?.status === 'cancelled') return false;
+      s.selected = { ...visibleEvent(fresh), calendar };
+      s.master = master;
+      return true;
+    } catch (e) {
+      if (errorCode(e) === 'not_found') return false;
+      throw e;
+    }
+  }
+  // A change was refused. When the event changed elsewhere the next attempt starts from its new revision.
+  async function refused(error: unknown) {
+    s.sheetError = errorText(error);
+    if (!s.selected || !['revision_conflict', 'not_found'].includes(errorCode(error))) return;
+    try {
+      if (await reread())
+        s.sheetError = tr('L’evento è cambiato altrove nel frattempo. Controllalo e riprova.', 'The event changed elsewhere in the meantime. Check it and try again.');
+      else {
+        closeEditor();
+        say(tr('L’evento non c’è più: è stato eliminato altrove.', 'The event is gone: it was deleted elsewhere.'), true);
+      }
+    } catch (e) {
+      s.sheetError = errorText(e);
+    }
+    void load();
+  }
+
+  // Answers an invitation at once, apart from the fields being edited.
+  async function respond(rsvp: string) {
+    const event = s.selected;
+    const { selectedCalendar, readOnly } = derive();
+    if (!event?.raw || s.busy || readOnly || needsMaster()) return;
+    const master = selectedSeries(s.scope, event.raw.recurringEventId, s.master);
+    s.busy = true;
+    s.sheetError = '';
+    try {
+      await calendarCall('respond_to_event', {
+        ...calendarArgs(selectedCalendar),
+        id: master?.id ?? event.id,
+        expected_revision: master?.revision ?? event.raw.revision,
+        rsvp,
+        scope: s.scope,
+      });
+      await reread();
+      void load();
+    } catch (e) {
+      await refused(e);
+    } finally {
+      s.busy = false;
+    }
+  }
+
   // True when the event was saved; false when nothing was sent (invalid times, read-only, a save
   // already running) or the save failed.
   async function save(): Promise<boolean> {
-    const { timeError, readOnly, formCalendar } = derive();
-    if (s.busy || !formCalendar || timeError || readOnly || needsMaster()) return false;
+    const { timeError, locked, formCalendar } = derive();
+    if (s.busy || !formCalendar || timeError || locked || needsMaster()) return false;
     const generation = editGeneration.current;
     const event = s.selected;
     const edited = formValues();
@@ -707,7 +831,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
           }
           Object.assign(
             args,
-            calendarFormChanges(baseline, edited, local),
+            calendarFormChanges(baseline, edited, local, (master ?? event.raw).recurrence),
             calendarTimeChanges(baseline, edited, event.raw, master, calendar.time_zone || displayZone, displayZone),
           );
         } else {
@@ -719,14 +843,13 @@ export default function Calendar({ active = true, notify, openSettings, resume }
             time_zone: regionalTimeZone(),
             location: edited.location,
             description: edited.description,
-            attendees: edited.attendees
-              .split(',')
-              .map((part) => part.trim())
-              .filter(Boolean),
+            attendees: guestAddresses(edited.attendees),
             ...(local ? { meeting_link: edited.link || null } : edited.recurrence ? { recurrence: [edited.recurrence] } : {}),
           });
         }
-        await calendarCall(event ? 'update_event' : 'create_event', args);
+        const saved = await calendarCall<Partial<ProviderEvent>>(event ? 'update_event' : 'create_event', args);
+        // A series answers with its rule, not with the occurrences to draw.
+        if (editScope === 'instance' && saved.start && !saved.recurrence?.length) showSaved(saved as ProviderEvent, calendar);
       } else
         await call('save_event', {
           event: {
@@ -735,10 +858,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
             start: parseLocalDateTime(edited.start),
             end: parseLocalDateTime(edited.end),
             location: edited.location,
-            attendees: edited.attendees
-              .split(',')
-              .map((part) => part.trim())
-              .filter(Boolean),
+            attendees: guestAddresses(edited.attendees),
             meeting_link: edited.link || null,
             conference: '',
             rsvp: event?.rsvp || 'None',
@@ -747,17 +867,17 @@ export default function Calendar({ active = true, notify, openSettings, resume }
           },
         });
       if (generation === editGeneration.current) closeEditor();
-      // Show the calendar the new event went to, so it never seems to vanish.
-      if (!event && s.hidden.includes(calendarKey(calendar))) s.hidden = s.hidden.filter((k) => k !== calendarKey(calendar));
-      else await load();
-      if (!s.form) dismissResult.current = say(tr('Evento salvato', 'Event saved'));
-      return true;
     } catch (e) {
-      s.sheetError = errorText(e);
+      await refused(e);
       return false;
     } finally {
       s.busy = false;
     }
+    if (!s.form) dismissResult.current = say(tr('Evento salvato', 'Event saved'));
+    // Show the calendar the new event went to, so it never seems to vanish.
+    if (!event && s.hidden.includes(calendarKey(calendar))) s.hidden = s.hidden.filter((k) => k !== calendarKey(calendar));
+    else await load();
+    return true;
   }
   // Event drafts stay in memory while navigating. Only an explicit save can create an event or send invitations.
   useDirtyCloseGuard(
@@ -802,18 +922,20 @@ export default function Calendar({ active = true, notify, openSettings, resume }
         });
       } else await call('delete_event', { id: Number(target.id) });
       closeEditor();
-      await load();
-      // The sheet gave the focus back to the event it came from, which is gone now: take it to the
-      // calendar's own action instead of <body>.
-      await tick();
-      if (document.activeElement === document.body) newEventButton.current?.focus();
-      if (!s.form) dismissResult.current = say(tr('Evento eliminato', 'Event deleted'));
     } catch (e) {
-      s.sheetError = errorText(e);
+      await refused(e);
+      return;
     } finally {
       s.busy = false;
       s.deleteTarget = null;
     }
+    s.events = s.events.filter((event) => !isEvent(event, target.id, calendar));
+    dismissResult.current = say(tr('Evento eliminato', 'Event deleted'));
+    await load();
+    // The sheet gave the focus back to the event it came from, which is gone now: take it to the
+    // calendar's own action instead of <body>.
+    await tick();
+    if (document.activeElement === document.body) newEventButton.current?.focus();
   }
 
   // Remember the view, the hidden calendars and the colours.
@@ -842,9 +964,14 @@ export default function Calendar({ active = true, notify, openSettings, resume }
         })
         .catch((e) => { if (live) say(errorText(e), true); });
     }
+    const idle = () => !s.sheetVisible && !s.syncing && s.connectingId === null && document.visibilityState === 'visible';
     const poll = window.setInterval(() => {
-      if (!s.sheetVisible && !s.syncing && s.connectingId === null && document.visibilityState === 'visible') void load(true);
+      if (idle()) void load(true);
     }, 2000);
+    // What changed on Google, from the phone or by a guest, appears by itself.
+    const google = window.setInterval(() => {
+      if (desktop && idle()) void load(false, true);
+    }, 60_000);
     const clock = window.setInterval(() => (s.now = Date.now()), 30_000);
     const changed = () => s.regionalRevision++;
     window.addEventListener('regionalchange', changed);
@@ -852,6 +979,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
       live = false;
       ++choicesRequest.current;
       window.clearInterval(poll);
+      window.clearInterval(google);
       window.clearInterval(clock);
       window.removeEventListener('regionalchange', changed);
     };
@@ -991,8 +1119,13 @@ export default function Calendar({ active = true, notify, openSettings, resume }
   // The events as Sigrid's Schedule reads them, and the new event being written where it will go: it moves with its
   // times and takes its title as it is typed.
   const untitled = tr('(Senza titolo)', '(No title)');
+  const answers: Record<string, string> = {
+    needsAction: tr('Da confermare', 'Not answered'),
+    tentative: tr('Forse', 'Maybe'),
+    declined: tr('Rifiutato', 'Declined'),
+  };
   const scheduled: ScheduleItem<VisibleCalendarEvent>[] = s.events.map((event) =>
-    scheduleItem(event, eventKey(event), colorOf(event.calendar), untitled, (seconds) => dateInput(seconds)),
+    scheduleItem(event, eventKey(event), colorOf(event.calendar), untitled, (seconds) => dateInput(seconds), answers[invitationAnswer(event.raw) ?? '']),
   );
   if (s.form && !s.selected && !timeError && s.start)
     scheduled.push({
@@ -1003,12 +1136,17 @@ export default function Calendar({ active = true, notify, openSettings, resume }
       allDay: s.allDay,
       color: colorOf(formCalendar),
     });
-  // An empty slot of a day's hours starts an event there; a day of the month or of the all-day band, at nine.
+  // An empty slot of a day's hours starts an event there, the all-day band one that lasts all day; a day of the month, at
+  // nine. The preview has no all-day events.
   function selectSlot(slot: ScheduleSlot) {
-    if (slot.startTime && slot.endTime) requestSlot(slot.date, clockMinutes(slot.startTime), clockMinutes(slot.endTime));
-    else requestSlot(slot.date, 9 * 60, 10 * 60);
+    if (desktop && slot.allDay && s.view !== 'month') return requestSlot({ start: slot.date, end: addDays(slot.date, 1), allDay: true });
+    const [from, until] = slot.startTime && slot.endTime ? [clockMinutes(slot.startTime), clockMinutes(slot.endTime)] : [9 * 60, 10 * 60];
+    requestSlot({ start: slotValue(slot.date, from), end: slotValue(slot.date, until), allDay: false });
   }
   const selected = s.selected;
+  const answer = readOnly || s.scope === 'following' ? undefined : invitationAnswer(selected?.raw);
+  const organizer = selected?.raw?.organizer;
+  const organizerName = organizer?.displayName || organizer?.email;
   const deleteName = s.deleteTarget?.title || tr('Evento', 'Event');
   const deleteScope = s.deleteTarget?.scope;
   const deletePrompt = deleteScope === 'series'
@@ -1031,6 +1169,14 @@ export default function Calendar({ active = true, notify, openSettings, resume }
       <h1 id="calendar-page-title" className="sr-only">
         {folderLabel('Calendar')}
       </h1>
+      {s.stale && (
+        <Note tone="warning" title={tr('Google Calendar non risponde', 'Google Calendar isn’t answering')}>
+          {tr(
+            'Vedi gli appuntamenti dell’ultima sincronizzazione: potrebbero non essere aggiornati.',
+            'These are the appointments of the last sync: they may be out of date.',
+          )}
+        </Note>
+      )}
       <Schedule
         aria-label={folderLabel('Calendar')}
         events={scheduled}
@@ -1081,7 +1227,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
           narrow
           data-sheet="event"
           aria-labelledby="event-editor-title"
-          onOpen={() => (readOnly || s.busy ? closeEventButton.current : titleInput.current)?.focus()}
+          onOpen={() => (locked || s.busy ? closeEventButton.current : titleInput.current)?.focus()}
           onClose={dismissEditor}
           onScrim={scrimClick}
         >
@@ -1106,7 +1252,8 @@ export default function Calendar({ active = true, notify, openSettings, resume }
                 void save();
               }}
             >
-              <fieldset disabled={readOnly || s.busy}>
+              <Column gap="lg">
+              <fieldset disabled={locked || s.busy}>
               <Column gap="lg">
                 <FormField label={tr('Titolo', 'Title')} required>
                 <Input
@@ -1119,6 +1266,14 @@ export default function Calendar({ active = true, notify, openSettings, resume }
                 </FormField>
                 {readOnly && (
                   <Note announce={false} title={tr('Questo calendario è in sola lettura.', 'This calendar is read-only.')} />
+                )}
+                {guest && !readOnly && (
+                  <Note announce={false} title={organizerName ? tr(`Organizzato da ${organizerName}`, `Organised by ${organizerName}`) : tr('Organizzato da altri', 'Organised by someone else')}>
+                    {tr(
+                      'Solo chi lo organizza può cambiarlo. Puoi eliminarlo dal tuo calendario.',
+                      'Only the organiser can change it. You can delete it from your calendar.',
+                    )}
+                  </Note>
                 )}
 
                 <FieldGroup label={tr('Data e ora', 'Date and time')} variant="quiet">
@@ -1202,7 +1357,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
                     )}
                   </Cluster>
 
-                  {formGoogle && !isInstance && (
+                  {formGoogle && (!isInstance || (s.scope === 'series' && s.master)) && (
                     <FieldRow label={tr('Ripeti', 'Repeat')}>
                       <Select
                         value={s.recurrence || NO_REPEAT}
@@ -1213,7 +1368,56 @@ export default function Calendar({ active = true, notify, openSettings, resume }
                     </FieldRow>
                   )}
                 </FieldGroup>
+              </Column>
+              </fieldset>
 
+              {/* What someone who cannot change the event still does with it. */}
+              {answer && (
+                <FieldRow label={tr('Partecipi?', 'Going?')} help={answer === 'needsAction' ? tr('Non hai ancora risposto all’invito.', 'You haven’t answered the invitation yet.') : undefined}>
+                  <ToggleGroup aria-label={tr('Risposta all’invito', 'Answer to the invitation')} value={answer} onValueChange={(value) => void respond(value)}>
+                    <ToggleGroupItem value="accepted">{tr('Sì', 'Yes')}</ToggleGroupItem>
+                    <ToggleGroupItem value="tentative">{tr('Forse', 'Maybe')}</ToggleGroupItem>
+                    <ToggleGroupItem value="declined">{tr('No', 'No')}</ToggleGroupItem>
+                  </ToggleGroup>
+                </FieldRow>
+              )}
+              {selected?.meeting_link && (
+                <Cluster gap="sm">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => call('open_link', { url: selected.meeting_link }).catch((e) => say(errorText(e), true))}
+                  >
+                    <Icon name="link" size={14} />
+                    {tr('Partecipa', 'Join')}
+                  </Button>
+                  {desktop && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() =>
+                        call('event_join_record', {
+                          url: selected.meeting_link,
+                          key: `event:${selected.calendar ? calendarKey(selected.calendar) : ''}:${selected.id}:${selected.start}:${crypto.randomUUID()}`,
+                          title: selected.title,
+                          eventId: formLocal ? Number(selected.id) || null : null,
+                          // A Google event has no numeric local id: the backend finds its local copy.
+                          accountId: formLocal ? null : (selected.calendar?.account_id ?? null),
+                          googleEventId: formLocal ? null : (selected.raw?.id ?? null),
+                        }).then(
+                          () => say(tr('Registrazione avviata', 'Recording started')),
+                          (e) => say(errorText(e), true),
+                        )
+                      }
+                    >
+                      <Icon name="link" size={14} />
+                      {tr('Partecipa e registra', 'Join and record')}
+                    </Button>
+                  )}
+                </Cluster>
+              )}
+
+              <fieldset disabled={locked || s.busy}>
                 <FieldGroup label={tr('Dettagli', 'Details')} variant="quiet">
                   <FieldRow label={tr('Luogo', 'Location')}>
                   <Input
@@ -1222,13 +1426,21 @@ export default function Calendar({ active = true, notify, openSettings, resume }
                     placeholder={tr('Aggiungi un luogo', 'Add a location')}
                   />
                   </FieldRow>
-                  <FieldRow label={tr('Invitati', 'Guests')} help={tr('Separa gli indirizzi con una virgola.', 'Separate addresses with a comma.')} layout="stack">
+                  <FieldRow label={tr('Invitati', 'Guests')} help={tr('Separa gli indirizzi con una virgola, un punto e virgola o uno spazio.', 'Separate addresses with a comma, a semicolon or a space.')} layout="stack">
                   <Input
                     value={s.attendees}
                     onChange={(e) => (s.attendees = e.target.value)}
                     placeholder={tr('nome@esempio.it, …', 'name@example.com, …')}
                   />
                   </FieldRow>
+                  {formLocal && guestCount > 0 && (
+                    <Note title={tr('Nessuno riceverà un invito', 'Nobody will get an invitation')}>
+                      {tr(
+                        'Questo evento resta su questo computer. Per invitare qualcuno crealo in un calendario Google.',
+                        'This event stays on this computer. To invite people, create it in a Google calendar.',
+                      )}
+                    </Note>
+                  )}
 
                   {formLocal ? (
                     <FieldRow label={tr('Meeting', 'Meeting')}>
@@ -1239,48 +1451,13 @@ export default function Calendar({ active = true, notify, openSettings, resume }
                         placeholder="https://…"
                       />
                     </FieldRow>
-                  ) : formGoogle && !selected?.meeting_link ? (
+                  ) : formGoogle && !locked && !selected?.meeting_link ? (
                         <Checkbox checked={s.online} onChange={(value) => (s.online = value)}>
                           {tr('Aggiungi videochiamata Google Meet', 'Add Google Meet video call')}
                         </Checkbox>
                   ) : null}
-                  {selected?.meeting_link && (
-                    <Cluster gap="sm">
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        onClick={() => call('open_link', { url: selected.meeting_link }).catch((e) => say(errorText(e), true))}
-                      >
-                        <Icon name="link" size={14} />
-                        {tr('Partecipa', 'Join')}
-                      </Button>
-                      {desktop && (
-                          <Button
-                            type="button"
-                            variant="secondary"
-                                onClick={() =>
-                              call('event_join_record', {
-                                url: selected.meeting_link,
-                                key: `event:${selected.calendar ? calendarKey(selected.calendar) : ''}:${selected.id}:${selected.start}:${crypto.randomUUID()}`,
-                                title: selected.title,
-                                eventId: formLocal ? Number(selected.id) || null : null,
-                                // A Google event has no numeric local id: the backend finds its local copy.
-                                accountId: formLocal ? null : (selected.calendar?.account_id ?? null),
-                                googleEventId: formLocal ? null : (selected.raw?.id ?? null),
-                              }).then(
-                                () => say(tr('Registrazione avviata', 'Recording started')),
-                                (e) => say(errorText(e), true),
-                              )
-                            }
-                          >
-                            <Icon name="link" size={14} />
-                            {tr('Partecipa e registra', 'Join and record')}
-                          </Button>
-                      )}
-                    </Cluster>
-                  )}
 
-                  {formGoogle && (guestCount || selected?.attendees.length) ? (
+                  {formGoogle && !locked && (guestCount || selected?.attendees.length) ? (
                     <FieldRow label={tr('Avvisa', 'Notify')}>
                       <Select
                         value={s.sendUpdates}
@@ -1300,8 +1477,8 @@ export default function Calendar({ active = true, notify, openSettings, resume }
                   ></Textarea>
                   </FieldRow>
                 </FieldGroup>
-              </Column>
               </fieldset>
+              </Column>
             </form>
           </SheetBody>
           <SheetFooter>
@@ -1324,9 +1501,9 @@ export default function Calendar({ active = true, notify, openSettings, resume }
               </Cluster>
               <Cluster>
                 <Button type="button" variant="secondary" onClick={closeEditor} disabled={s.busy}>
-                  {D.dirty ? tr('Scarta modifiche', 'Discard changes') : readOnly ? tr('Chiudi', 'Close') : tr('Annulla', 'Cancel')}
+                  {D.dirty ? tr('Scarta modifiche', 'Discard changes') : locked ? tr('Chiudi', 'Close') : tr('Annulla', 'Cancel')}
                 </Button>
-                {!readOnly && (
+                {!locked && (
                   <Button type="submit" form={formId} variant="primary" disabled={s.busy || !formCalendar || timeError || needsMaster()}>
                     {s.busy ? tr('Salvataggio…', 'Saving…') : tr('Salva', 'Save')}
                   </Button>

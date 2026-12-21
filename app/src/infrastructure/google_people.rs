@@ -269,6 +269,12 @@ fn client_credentials(account: &Account, saved_secret: String) -> AppResult<(Str
     Ok((account.oauth_client_id.clone(), secret))
 }
 
+/// Only a sign-in Google no longer accepts needs the person; anything else is tried again later.
+fn refresh_error(message: String) -> AppError {
+    let code = if message.contains(super::oauth::SIGN_IN_EXPIRED) { "consent_required" } else { "token_unavailable" };
+    AppError::new(code, message)
+}
+
 impl GooglePeopleGateway {
     pub fn new(secrets: Arc<dyn SecretStore>) -> Self {
         let cache: TokenCache = Arc::new(Mutex::new(HashMap::new()));
@@ -284,7 +290,7 @@ impl GooglePeopleGateway {
                 return Err(AppError::new("consent_required", "Allow access to Google Contacts for this account first"));
             }
             let (client, secret) = credentials(source_secrets.as_ref(), account)?;
-            let tokens = super::oauth::refresh(super::oauth::TOKEN_URL, &client, &secret, &refresh).map_err(|e| AppError::new("consent_required", e))?;
+            let tokens = super::oauth::refresh(super::oauth::TOKEN_URL, &client, &secret, &refresh).map_err(refresh_error)?;
             let until = Instant::now() + Duration::from_secs(tokens.expires_in.saturating_sub(60));
             if let Ok(mut cache) = source_cache.lock() {
                 cache.insert(account.id, (tokens.access.clone(), until));
@@ -503,6 +509,12 @@ mod tests {
         assert_eq!(map_error(412, &body("etag")).code, "etag_conflict");
         assert_eq!(map_error(429, &body("slow down")).code, "rate_limited");
         assert_eq!(map_error(500, &body("boom")).code, "contacts_provider_error");
+    }
+
+    #[test]
+    fn only_a_refused_sign_in_asks_for_the_permission_again() {
+        assert_eq!(refresh_error(crate::infrastructure::oauth::SIGN_IN_EXPIRED.into()).code, "consent_required");
+        assert_eq!(refresh_error("Couldn't reach Google: io: timed out".into()).code, "token_unavailable");
     }
 
     #[test]

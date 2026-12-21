@@ -398,6 +398,20 @@ try {
       window.__previewDelay = 0;
     });
   });
+  await step('"Load more" is not lost when a refresh overtakes it', async () => {
+    await seeded(100);
+    await page.evaluate(() => (window.__previewCommandDelay = { list_mail: [1500, 0] }));
+    const mark = (await calls()).length;
+    await loadMore.dispatchEvent('click');
+    await expect.poll(() => listPasses(mark)).toBe(1);
+    await page.evaluate(() => window.dispatchEvent(new Event('preview-workspace-changed')));
+    // The answer of "Load more" is dropped: the refresh reads its rows too.
+    await expect(rows).toHaveCount(111);
+    await quiet();
+    await page.waitForTimeout(1500);
+    await expect(rows).toHaveCount(111);
+    await page.evaluate(() => (window.__previewCommandDelay = {}));
+  });
   await step('The newest read of a row wins over an older one that answers late', async () => {
     await ready();
     await expect(rows.first()).toBeVisible();

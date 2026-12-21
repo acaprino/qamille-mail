@@ -15,6 +15,11 @@ test('the sender comes first, then the other recipients; the reader is taken out
   assert.deepEqual(out, { to: 'Sam <sam@x.test>, ann@x.test, bob@x.test', cc: '' });
 });
 
+test('a name with a comma in where a reply goes stays one recipient', () => {
+  const out = replyAllRecipients({ to: [], cc: [] }, '"Doe, Jane" <jane@example.invalid>, ann@example.invalid', own);
+  assert.deepEqual(out, { to: '"Doe, Jane" <jane@example.invalid>, ann@example.invalid', cc: '' });
+});
+
 test('every address of the reader is removed, in To and in Cc, whatever the case', () => {
   const out = replyAllRecipients(
     { to: ['me@home.test', 'ann@x.test'], cc: ['Me <Me@Work.test>', 'cy@x.test'] },

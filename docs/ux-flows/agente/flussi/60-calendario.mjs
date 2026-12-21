@@ -167,7 +167,7 @@ flowchart TD
     variants: [
       'Un clic su un’ora della griglia apre il pannello con data e ora già impostate. Per cambiare un evento, aprilo, modifica un campo e premi «Salva».',
       'Su un calendario Google, «Ripeti» crea una serie. Questo campo manca nel calendario locale. Modificando o eliminando un evento di una serie il pannello chiede a che cosa applicare: «Solo questo evento», «Questo e i successivi», «Tutta la serie».',
-      '«Invitati» accetta indirizzi separati da virgole. Il calendario locale li conserva senza spedire inviti. Su Google, con invitati presenti o già elencati nell’evento, «Avvisa» sceglie a chi mandare gli aggiornamenti.',
+      '«Invitati» accetta indirizzi separati da virgole, punti e virgola o spazi. Il calendario locale li conserva senza spedire inviti, e il pannello lo dice. Su Google, con invitati presenti o già elencati nell’evento, «Avvisa» sceglie a chi mandare gli aggiornamenti.',
       'Su Google si può scegliere «Aggiungi videochiamata Google Meet» se manca il collegamento. In locale il link si scrive in «Meeting». Riaprendo un evento con collegamento si trova «Partecipa». Solo nell’app installata c’è anche «Partecipa e registra».',
       'Con modifiche non salvate «Annulla» diventa «Scarta modifiche», che chiude senza chiedere; la X (o Esc) nasconde il pannello e tiene la bozza, e «Nuovo evento» diventa «Riprendi la bozza».',
       'La fine prima dell’inizio blocca «Salva» con «La fine deve essere dopo l’inizio».',

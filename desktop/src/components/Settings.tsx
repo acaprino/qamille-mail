@@ -15,10 +15,11 @@ import { aiKeyUpdate, assistantEndpoint, providerItems as serverProviderItems, r
 import type { Appearance } from '../lib/appearance';
 import type { Look } from '../theme/look';
 import LookSettings from '../ui/LookSettings';
-import { cancelGoogle, connectGoogle } from '../lib/google-sign-in';
+import { cancelGoogle, connectGoogle, signInStopped } from '../lib/google-sign-in';
 import { languageChoice, setLanguageChoice, tr, type LanguageChoice } from '../lib/i18n';
 import type { MailSyncStatus } from '../lib/mail-sync';
 import { timeZoneChoices } from '../lib/regional';
+import type { SectionDraft } from '../lib/section-draft';
 import { useViewSidebar } from '../lib/view-sidebar';
 import { useReactive } from '../lib/store';
 import { tick } from '../lib/tick';
@@ -36,13 +37,14 @@ import DesktopSettings from './DesktopSettings';
 import VaultSettings from './VaultSettings';
 import { Input } from '../ui/Input';
 import SignatureSettings from './SignatureSettings';
+import UnsavedDialog from './UnsavedDialog';
 
 export type SettingsHandle = {
   /** Opens a section by its key ('General', 'Accounts', 'Local storage', 'Search', 'Meetings'…); unknown keys are ignored. */
   showSection: (name: string) => void;
-  /** Drops the unsaved edits of the form. */
+  /** Drops the unsaved edits, of the form and of the open section. */
   discard: () => void;
-  /** Saves the form; resolves to whether it was saved. */
+  /** Saves them; resolves to whether they were saved. */
   save: () => Promise<boolean>;
 };
 
@@ -61,7 +63,7 @@ export type SettingsProps = {
   scheme: 'light' | 'dark';
   look: Look;
   lookChanged: (look: Look) => void;
-  /** Whether the form holds unsaved edits: the component reports it through `onDirtyChange`. */
+  /** Whether the form or the open section holds unsaved edits: the component reports it through `onDirtyChange`. */
   dirty?: boolean;
   onDirtyChange?: (value: boolean) => void;
   ref?: Ref<SettingsHandle>;
@@ -93,6 +95,9 @@ const SECTION_GROUPS: { id: string; label: [string, string]; sections: [string, 
 const sectionName = (key: string) => tr(SECTION_NAMES[key][0], SECTION_NAMES[key][1]);
 // Select reads '' as "nothing chosen", so the automatic choice of the time zone and the regional format has a value of its own.
 const AUTO = 'auto';
+
+// The last wait for a Google sign-in: the one that reports its outcome, also once the settings are closed.
+let googleWait: object | null = null;
 
 function zoneOffset(zone: string): string {
   try {
@@ -130,6 +135,9 @@ export default function Settings({
   const form = useReactive(() => ({
     settings: copy(workspace.settings),
     section: 'General',
+    // The open section keeps unsaved edits of its own, and the section to open once they are settled.
+    sectionDirty: false,
+    nextSection: '',
     busy: false,
     aiKey: '',
     googleSecret: '',
@@ -147,6 +155,7 @@ export default function Settings({
   const keepKey = workspace.has_ai_key && aiKeyUpdate(workspace.settings, settings, '') === null;
   const googleCancelled = useRef(false);
   const disposed = useRef(false);
+  const sectionDraft = useRef<SectionDraft | null>(null);
   const googleClientInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
     disposed.current = false;
@@ -186,10 +195,17 @@ export default function Settings({
     form.settings = merged;
   }, [incomingKey, form]);
 
-  const unsaved = JSON.stringify(settings) !== JSON.stringify(baseline.current) || !!form.aiKey || !!form.googleSecret;
+  const formUnsaved = () =>
+    JSON.stringify(form.settings) !== JSON.stringify(baseline.current) || !!form.aiKey || !!form.googleSecret;
+  const unsaved = formUnsaved();
+  const dirty = unsaved || form.sectionDirty;
   useEffect(() => {
-    props.current.onDirtyChange?.(unsaved);
-  }, [unsaved]);
+    props.current.onDirtyChange?.(dirty);
+  }, [dirty]);
+  function reportDraft(draft: SectionDraft | null) {
+    sectionDraft.current = draft;
+    form.sectionDirty = !!draft;
+  }
 
   const [zones] = useState(() => timeZoneChoices());
   // The assistant of the connected server: `unavailable` when not connected or without one.
@@ -277,22 +293,25 @@ export default function Settings({
     form.googleHint = loginHint;
     form.googleError = '';
     googleCancelled.current = false;
+    const wait = (googleWait = {});
+    // Settings opened again join the same sign-in, and report it in place of the closed ones.
+    const superseded = () => disposed.current && googleWait !== wait;
     try {
       const connection = await connectGoogle(loginHint);
-      if (disposed.current) return;
+      if (superseded()) return;
       form.googleDialog = false;
       props.current.changed(connection);
       props.current.notify(googleCancelled.current
         ? tr('Google aveva già confermato il collegamento. Puoi rimuovere la casella da Account.', 'Google had already confirmed the connection. You can remove the mailbox in Accounts.')
         : tr('Account Google collegato', 'Google account connected'));
     } catch (error) {
-      if (disposed.current) return;
-      if (googleCancelled.current) {
+      if (superseded()) return;
+      if (googleCancelled.current || signInStopped(error)) {
         form.googleDialog = false;
         return;
       }
       form.googleError = errorText(error);
-      if (!form.googleDialog) props.current.notify(form.googleError, true);
+      if (disposed.current || !form.googleDialog) props.current.notify(form.googleError, true);
     } finally {
       if (!disposed.current) form.googlePending = false;
     }
@@ -317,9 +336,17 @@ export default function Settings({
   }
   function showSection(name: string) {
     if (!Object.hasOwn(SECTION_NAMES, name)) return;
-    form.section = name;
+    if (form.sectionDirty && name !== form.section) form.nextSection = name;
+    else form.section = name;
+  }
+  async function leaveSection(save: boolean) {
+    const next = form.nextSection;
+    form.nextSection = '';
+    if (save && sectionDraft.current && !(await sectionDraft.current.save())) return;
+    form.section = next;
   }
   function discard() {
+    sectionDraft.current?.discard();
     form.settings = copy(props.current.workspace.settings);
     baseline.current = copy(props.current.workspace.settings);
     form.aiKey = '';
@@ -359,7 +386,11 @@ export default function Settings({
     }
     return saved;
   }
-  useImperativeHandle(ref, () => ({ showSection, discard, save }));
+  async function saveAll(): Promise<boolean> {
+    if (sectionDraft.current && !(await sectionDraft.current.save())) return false;
+    return !formUnsaved() || save();
+  }
+  useImperativeHandle(ref, () => ({ showSection, discard, save: saveAll }));
 
   const section = form.section;
   // The sections are the sidebar's rows while the settings are in sight (lib/view-sidebar.ts).
@@ -697,7 +728,7 @@ export default function Settings({
                 </Column>
               </>
             ) : section === 'Local storage' ? (
-              <AccountStorage accounts={workspace.accounts} changed={changed} notify={notify} />
+              <AccountStorage accounts={workspace.accounts} changed={changed} notify={notify} onDraft={reportDraft} />
             ) : section === 'Assistant' ? (
               <>
                 <Heading level={2}>{tr('Scrittura e risposte', 'Writing and answers')}</Heading>
@@ -809,14 +840,17 @@ export default function Settings({
             ) : section === 'Signatures' ? (
               <SignatureSettings workspace={workspace} changed={changed} notify={notify} />
             ) : section === 'Compute' ? (
-              <ComputeSettings sessionChanged={() => {
-                sessionChanged();
-                props.current.changed();
-              }} />
+              <ComputeSettings
+                sessionChanged={() => {
+                  sessionChanged();
+                  props.current.changed();
+                }}
+                changed={() => props.current.changed()}
+              />
             ) : section === 'Search' ? (
               <IndexingSettings />
             ) : section === 'Contacts' ? (
-              <ContactsSettings notify={notify} />
+              <ContactsSettings notify={notify} onDraft={reportDraft} />
             ) : section === 'Meetings' ? (
               // MeetingSettings edits the form's own fields (Svelte's bind:settings): the form is
               // a reactive store, so a write in place and a whole new value both land in it.
@@ -855,7 +889,7 @@ export default function Settings({
                       />
                     </FieldRow>
                   </FieldGroup>
-                  <McpSettings workspace={workspace} notify={notify} />
+                  <McpSettings workspace={workspace} notify={notify} onDraft={reportDraft} />
                 </Column>
               </>
             )}
@@ -870,7 +904,14 @@ export default function Settings({
           hide={() => (form.googleDialog = false)}
           cancel={cancelGoogleSignIn}
           retry={() => void signInWithGoogle(form.googleHint)}
-          setup={showGoogleGuide}
+          setup={professional ? undefined : showGoogleGuide}
+        />
+      )}
+      {form.nextSection && (
+        <UnsavedDialog
+          save={() => void leaveSection(true)}
+          discard={() => void leaveSection(false)}
+          stay={() => (form.nextSection = '')}
         />
       )}
       {form.googleGuide && (

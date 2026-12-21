@@ -128,16 +128,17 @@ fn restore_events(store: &Store, operation: &UndoOperation) -> Vec<AppEvent> {
     }
 }
 
-/// Whether a failed confirmation may be attempted again. Only a mail action can
-/// be replayed: a send is reconciled by the outbox, which records an uncertain
-/// result after any delivery attempt, so a second `send` answers
-/// `delivery_unknown` without contacting the provider again. The text decides
-/// the rest, and anything ambiguous stays definitive (INV-008, RA-007).
+/// Whether a failed confirmation may be attempted again: a connection that never
+/// opened, on a mail action or on a send. A send is replayed only when the outbox
+/// recorded that the delivery did not start (`delivery_not_started`, retried by
+/// `DraftService::send` on the same draft revision); after any other failure it
+/// answers `delivery_unknown` without contacting the provider again. The text
+/// decides the rest, and anything ambiguous stays definitive (INV-008, RA-007).
 /// `remote_applied_local_failed` is the provider having already executed the
 /// action: its message quotes a local failure that may read like a network
 /// one, and replaying it would apply the action twice.
 ///
-/// The one exception for every operation is a vault refusal (`vault_*`: the
+/// Retried for every operation is a vault refusal (`vault_*`: the
 /// credentials do not open on this Windows user, or cannot be read right now).
 /// The credentials are read before any provider contact (`ServiceContext::
 /// account`: the plan of a mail action, `validate_send` at the head of a
@@ -150,15 +151,19 @@ fn is_retryable(operation: &UndoOperation, error: &AppError) -> bool {
     if error.is_vault() {
         return true;
     }
-    matches!(operation, UndoOperation::Mail { .. })
-        && !matches!(
+    let nothing_happened = match operation {
+        UndoOperation::Mail { .. } => !matches!(
             error.code,
             "delivery_unknown"
                 | "sent_not_saved"
                 | "delivery_pending"
                 | "delivery_record_failed"
                 | "remote_applied_local_failed"
-        )
+        ),
+        UndoOperation::SendDraft { .. } => error.code == "delivery_not_started",
+        _ => false,
+    };
+    nothing_happened
         && connectivity::is_retryable_connect_error(&error.message)
 }
 
@@ -716,8 +721,7 @@ impl UndoService {
     }
     /// [`unsettled`](Self::unsettled), with the sends of `started` ([`sends_in_queue`](Self::sends_in_queue)
     /// when the wait began) that failed since as `failed`: no longer in the queue, their draft still
-    /// in Drafts (a sent draft leaves Drafts). The retry rules of a send are not touched: a failed send
-    /// stays failed, it is only counted.
+    /// in Drafts (a sent draft leaves Drafts). A send that waits for the connection is still queued.
     pub fn unsettled_since(&self, started: &[u64]) -> AppResult<Unsettled> {
         let mut left = self.unsettled()?;
         let queued = self.sends_in_queue()?;
@@ -1152,8 +1156,10 @@ mod tests {
         let send = UndoOperation::SendDraft { draft_id: 2, revision: Some(1) };
         let offline = AppError::external("IMAP connect: os error 10060");
         assert!(is_retryable(&mail, &offline));
-        // A delivery is reconciled by the outbox, never replayed by this queue.
+        // A send is replayed only when it certainly did not start.
         assert!(!is_retryable(&send, &offline));
+        assert!(is_retryable(&send, &AppError::delivery_not_started("Connection error: dns error: no address found for smtp.gmail.com")));
+        assert!(!is_retryable(&send, &AppError::delivery_not_started("permanent error (550): 5.1.1 No such user")));
         for definitive in [
             AppError::external("IMAP login: [AUTHENTICATIONFAILED] Invalid credentials (Failure)"),
             AppError::external("Connection Lost"),

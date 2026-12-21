@@ -54,7 +54,11 @@ const choose = async (select, label) => {
   await select.click();
   await page.getByRole('option', { name: label, exact: true }).click();
 };
-const inbox = () => page.getByRole('button', { name: /^Inbox\s*\d*$/ }).click();
+// By the toolbar first: the sidebar of Settings has its own sections, not the folders.
+const inbox = async () => {
+  await page.locator('[data-slot="toolbar-tabs"]').getByRole('button', { name: 'Mail', exact: true }).click();
+  await page.getByRole('button', { name: /^Inbox\s*\d*$/ }).click();
+};
 const open = async () => {
   await inbox();
   // The quiet groups start closed; a message already read lives in one of them.

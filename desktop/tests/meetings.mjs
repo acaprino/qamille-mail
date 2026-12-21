@@ -895,9 +895,9 @@ try {
     await expect(pane.getByRole('heading', { name: 'Sto trascrivendo la riunione' })).toBeVisible();
     await expect(pane.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '50');
     await expect(pane).toContainText('Trascrizione 50%');
-    // Nothing else: no tabs, no copy, no menu.
+    // Nothing else but the recording, which is there already: no tabs, no copy, no menu.
     await expect(pane.getByRole('tablist')).toHaveCount(0);
-    await expect(pane.getByRole('button')).toHaveText(['Annulla']);
+    await expect(pane.getByRole('button')).toHaveText(['Ascolta la registrazione', 'Annulla']);
 
     // "Annulla" stops the job; the page then says it was cancelled and offers to try again.
     await pane.getByRole('button', { name: 'Annulla', exact: true }).click();

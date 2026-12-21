@@ -62,14 +62,16 @@ export async function launchNative(name, { store, browserArgs = '', language = '
   return openNativeWorkspace(exe, data, browserArgs, language, args);
 }
 
-async function openNativeWorkspace(exe, data, browserArgs, language, args) {
+const dead = 'http://127.0.0.1:9';
+/** Sample accounts and no network: what every native test but tests/live.mjs runs with. */
+const SAMPLE = { QAMILLE_DEMO: '1', HTTP_PROXY: dead, HTTPS_PROXY: dead, ALL_PROXY: dead, NO_PROXY: '' };
+
+export async function openNativeWorkspace(exe, data, browserArgs, language, args, env = SAMPLE) {
   const port = await freePort();
-  const dead = 'http://127.0.0.1:9';
   const child = spawn(exe, args, {
     cwd: root, windowsHide: true, stdio: 'pipe',
     env: {
-      ...process.env, QAMILLE_DATA: data, QAMILLE_DEMO: '1',
-      HTTP_PROXY: dead, HTTPS_PROXY: dead, ALL_PROXY: dead, NO_PROXY: '',
+      ...process.env, ...env, QAMILLE_DATA: data,
       WEBVIEW2_USER_DATA_FOLDER: path.join(data, 'webview'),
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --lang=${language === 'en' ? 'en-US' : 'it-IT'} ${browserArgs}`.trim(),
     },
@@ -120,16 +122,18 @@ async function openNativeWorkspace(exe, data, browserArgs, language, args) {
       });
     }
   };
-  // The workspace must be a Sample one: this helper never works on anything else.
-  const workspace = await session.invoke('workspace_snapshot');
-  assert.ok(workspace.accounts.length && workspace.accounts.every((a) => a.kind === 'Sample'), 'Sample accounts only');
+  // The workspace must be a Sample one: only tests/live.mjs, whose Google is on this computer, has others.
+  if (env === SAMPLE) {
+    const workspace = await session.invoke('workspace_snapshot');
+    assert.ok(workspace.accounts.length && workspace.accounts.every((a) => a.kind === 'Sample'), 'Sample accounts only');
+  }
   // Only this launch's disposable workspace can be reopened. Never accept a path or reseed its files.
   session.relaunch = async () => {
     assert.equal(child.exitCode, 0, 'Quit the previous Qamille process cleanly before relaunching');
     await session.browser.close().catch(() => {});
     await assertNoQamilleWindow();
     assert.ok((await fs.lstat(data)).isDirectory(), 'The Sample workspace must still exist');
-    return openNativeWorkspace(exe, data, browserArgs, language, args);
+    return openNativeWorkspace(exe, data, browserArgs, language, args, env);
   };
   return session;
 }

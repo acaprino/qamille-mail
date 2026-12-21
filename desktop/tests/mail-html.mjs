@@ -206,6 +206,7 @@ try {
   await expect(frame.locator('h1')).toHaveText('5 tools for focused work');
   await page.keyboard.press('Control+k');
   await expect(page.locator('.global-search input')).toBeFocused();
+  await page.keyboard.press('Escape'); // The search's own panel covers the message.
 
   await page.getByRole('button', { name: 'Show images' }).click();
   await expect(page.getByRole('button', { name: 'Show images' })).toHaveCount(0);

@@ -95,7 +95,8 @@ pub fn decode_modified_utf7(name: &str) -> String {
     decode(name).unwrap_or_else(|| name.to_string())
 }
 
-/// The other way round: the name a mailbox or label has on the wire. Printable ASCII stays as it is.
+/// The other way round: the name a mailbox or label has on the wire. Printable ASCII stays as it is, and so does
+/// a control character, which no name may hold: whoever quotes the name for a command must still see it and refuse it.
 pub fn encode_modified_utf7(name: &str) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+,";
     let mut output = String::new();
@@ -121,7 +122,7 @@ pub fn encode_modified_utf7(name: &str) -> String {
         output.push('-');
     };
     for c in name.chars() {
-        if matches!(c, ' '..='~') {
+        if matches!(c, ' '..='~') || c.is_control() {
             flush(&mut units, &mut output);
             output.push(c);
             if c == '&' {

@@ -358,8 +358,9 @@ try {
       window.__previewRowMenu = { calls: [], choice: value };
     }, choice);
   const menuCalls = () => page.evaluate(() => window.__previewRowMenu.calls);
-  // The app opens the first message at start: the conversation right-clicked is another one.
-  await expect(page.locator('.message-title')).toHaveCount(1);
+  // The app opens at start the first message still to read, which is in this conversation: read another one.
+  await page.locator('.mail-row', { hasText: 'Q4 proposal: can you review by Thursday?' }).locator('[data-mail-open]').click();
+  await expect(page.locator('.message-title')).toHaveText('Q4 proposal: can you review by Thursday?');
   await expect(row(page)).not.toHaveClass(/selected/);
   const onShow = await page.locator('.message-title').innerText();
   await page.evaluate(() => (window.__previewCalls = []));

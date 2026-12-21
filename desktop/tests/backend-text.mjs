@@ -22,6 +22,13 @@ test('templates keep their captures', () => {
   );
 });
 
+test('a send the mail server refused says why', () => {
+  assert.equal(
+    backendTextItalian('permanent error (550): 5.1.1 No such user'),
+    'Il server di posta ha rifiutato il messaggio (codice 550): 5.1.1 No such user',
+  );
+});
+
 test('attachment visual preview messages are translated', () => {
   assert.equal(
     backendTextItalian('Install WordCraft CLI and PdfCraft CLI to preview this attachment.'),

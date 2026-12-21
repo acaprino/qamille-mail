@@ -227,7 +227,8 @@ try {
   await page.getByRole('combobox', { name: 'Regional format', exact: true }).click();
   await page.getByRole('option', { name: 'it-IT', exact: true }).click();
   await page.getByRole('button', { name: 'Save changes', exact: true }).click();
-  // Back to the first folder of the sidebar (Sigrid's), whose name follows the language the settings just changed.
+  // Back to the mail (the sidebar of Settings has its own sections), in the language the settings just changed.
+  await page.locator('[data-slot="toolbar-tabs"]').getByRole('button', { name: /^(Mail|Posta)$/ }).click();
   await page.locator('[data-slot="sidebar"]').getByRole('button', { name: /^(Inbox|Posta in arrivo)/ }).first().click();
   await page.getByRole('searchbox', { name: 'Cerca email', exact: true }).waitFor();
   await openForm('Cerca email', 'Filtri avanzati');

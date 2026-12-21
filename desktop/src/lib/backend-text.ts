@@ -316,6 +316,7 @@ const EXACT = new Map<string, string>([
   ['A conversation message could not be read', 'Non è stato possibile leggere un messaggio della conversazione.'],
   ['The conversation is no longer available on the server', 'La conversazione non è più disponibile sul server.'],
   ['IMAP server has no address', 'Il server IMAP non ha un indirizzo.'],
+  ['The mail server closed the connection during a reply', 'Il server di posta ha chiuso la connessione durante una risposta.'],
   ['Enable Gmail All Mail over IMAP to search the complete mailbox', 'Attiva via IMAP la cartella Tutti i messaggi di Gmail per cercare in tutta la casella.'],
   ['Enable "All Mail" in Gmail (Settings, Labels, Show in IMAP) to search the server', 'Attiva «Tutti i messaggi» in Gmail (Impostazioni, Etichette, Mostra in IMAP) per cercare sul server.'],
   ['Enable "All Mail" in Gmail (Settings, Labels, Show in IMAP) to bring older mail into the list', 'Attiva «Tutti i messaggi» in Gmail (Impostazioni, Etichette, Mostra in IMAP) per portare in elenco la posta precedente.'],
@@ -780,6 +781,10 @@ const TEMPLATES: [RegExp, Replacement][] = [
   [/^IMAP connect: (.+)$/, 'Connessione IMAP: $1'],
   [/^IMAP TLS: (.+)$/, 'TLS IMAP: $1'],
   [/^IMAP login: (.+)$/, 'Accesso IMAP: $1'],
+  // A send that did not start, in the words of the SMTP library (`mail::nothing_delivered`).
+  [/^Connection error: (.+)$/, 'Nessuna connessione con il server di posta: $1'],
+  [/^transient error \((\d+)\): (.+)$/, 'Il server di posta chiede di riprovare più tardi (codice $1): $2'],
+  [/^permanent error \((\d+)\): (.+)$/, 'Il server di posta ha rifiutato il messaggio (codice $1): $2'],
   [/^Gmail notifications: (.+)$/, 'Notifiche Gmail: $1'],
   [
     /^Mail data cannot be read; the original file is unchanged: (.+)$/,

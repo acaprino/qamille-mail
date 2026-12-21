@@ -1098,9 +1098,20 @@ pub fn deliver(a: &Account, from_name: &str, out: &Outgoing) -> crate::applicati
     let transport = smtp_transport(a).map_err(AppError::delivery_not_started)?;
     // lettre connects, authenticates and delivers inside `send`, so a success is
     // the SMTP proof of connectivity that wakes this account's confirmations.
-    transport.send(&msg).map_err(|e| AppError::external(e.to_string()))?;
+    transport.send(&msg).map_err(|error| {
+        if nothing_delivered(&error) { AppError::delivery_not_started(error.to_string()) } else { AppError::external(error.to_string()) }
+    })?;
     crate::application::connectivity::note_success(a.id);
     Ok(())
+}
+
+/// Whether a failed SMTP send certainly delivered nothing: the server answered with a refusal
+/// (4xx or 5xx, at any step), lettre stopped before the message, or the connection never opened.
+/// A session that broke or timed out while open stays uncertain (INV-008).
+fn nothing_delivered(error: &lettre::transport::smtp::Error) -> bool {
+    error.status().is_some() || error.is_client() || error.is_tls()
+        // lettre has no predicate for the connection phase, only its text.
+        || error.to_string().starts_with("Connection error")
 }
 
 fn smtp_transport(a: &Account) -> Result<SmtpTransport, String> {
@@ -1665,6 +1676,63 @@ mod tests {
 /// and any refusal, must stay definitive.
 #[cfg(test)]
 mod retry_classification_tests {
+    /// One SMTP session that answers with `replies` in order and then hangs up.
+    fn send_to(replies: &'static [&'static str]) -> lettre::transport::smtp::Error {
+        use lettre::Transport;
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            // No reply at all: the port closes before anyone connects.
+            let Some((greeting, replies)) = replies.split_first() else { return };
+            let (stream, _) = listener.accept().unwrap();
+            let mut writer = stream.try_clone().unwrap();
+            let mut reader = BufReader::new(stream);
+            write!(writer, "{greeting}\r\n").unwrap();
+            let (mut line, mut in_message) = (String::new(), false);
+            for reply in replies {
+                loop {
+                    line.clear();
+                    reader.read_line(&mut line).unwrap();
+                    if !in_message || line == ".\r\n" { break; }
+                }
+                in_message = reply.starts_with("354");
+                write!(writer, "{reply}\r\n").unwrap();
+            }
+            // The last thing the client says stays without an answer.
+            loop {
+                line.clear();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || !in_message || line == ".\r\n" { break; }
+            }
+        });
+        if replies.is_empty() { server.join().unwrap(); }
+        let message = lettre::Message::builder()
+            .from("a@example.invalid".parse().unwrap())
+            .to("b@example.invalid".parse().unwrap())
+            .subject("Test")
+            .body("Text".to_string())
+            .unwrap();
+        lettre::SmtpTransport::builder_dangerous("127.0.0.1")
+            .port(port)
+            .timeout(Some(std::time::Duration::from_secs(10)))
+            .build()
+            .send(&message)
+            .unwrap_err()
+    }
+
+    #[test]
+    fn a_send_is_uncertain_only_when_an_open_session_broke() {
+        for (delivered_nothing, replies) in [
+            (true, &[][..]),
+            (true, &["220 ready", "250 hello", "250 sender", "550 5.1.1 No such user"][..]),
+            (true, &["220 ready", "250 hello", "250 sender", "250 recipient", "354 go on", "552 5.7.0 Blocked"][..]),
+            (false, &["220 ready", "250 hello", "250 sender", "250 recipient", "354 go on"][..]),
+        ] {
+            let error = send_to(replies);
+            assert_eq!(super::nothing_delivered(&error), delivered_nothing, "{replies:?}: {error}");
+        }
+    }
+
     #[test]
     fn the_observed_offline_failure_is_retryable() {
         // The real error behind "Impossibile confermare: Segnato come fatto … os error 10060".

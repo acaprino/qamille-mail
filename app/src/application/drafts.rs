@@ -83,6 +83,9 @@ pub(crate) fn new_message(
             email.body
         );
         if !forward {
+            if email.pec.as_ref().is_some_and(|pec| pec.kind.is_receipt()) {
+                return Err(AppError::validation("A receipt cannot be answered"));
+            }
             draft.to = email.reply_recipients().join(", ");
             draft.reply_to = Some(email.id);
         }

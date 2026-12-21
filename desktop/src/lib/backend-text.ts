@@ -128,6 +128,21 @@ const EXACT = new Map<string, string>([
   ['Windows startup folder is unavailable', 'La cartella di avvio di Windows non è disponibile.'],
   ['Automatic startup is configured by the operating system on this platform', "Su questa piattaforma l'avvio automatico è configurato dal sistema operativo."],
   ['Add at least one recipient', 'Aggiungi almeno un destinatario.'],
+  // Certified mailboxes (PEC)
+  ['The certified mail provider refused the user name or the password. Enter the password again.', 'Il gestore PEC ha rifiutato il nome utente o la password. Inserisci di nuovo la password.'],
+  ['Enter the incoming and outgoing servers of the provider', 'Inserisci i server di posta in arrivo e in uscita del gestore.'],
+  ['Certified mail cannot have Bcc recipients', 'Un messaggio PEC non può avere destinatari in Ccn. Spostali in Cc.'],
+  ['Certified mail needs at least one recipient in To', 'Un messaggio PEC deve avere almeno un destinatario nel campo A.'],
+  ['Certified mail is sent only from the address of its mailbox', 'Una PEC si invia solo dall’indirizzo della sua casella.'],
+  ['A receipt cannot be answered', 'A una ricevuta non si risponde.'],
+  ['Certified mail cannot be marked as spam', 'Un messaggio PEC non può essere segnato come spam.'],
+  ['A certified mailbox keeps every message on this computer', 'Una casella PEC conserva tutti i messaggi su questo computer.'],
+  ['The original of this certified message is no longer on this computer', 'L’originale di questo messaggio PEC non è più su questo computer.'],
+  ['The original of this certified message was changed on this computer', 'L’originale di questo messaggio PEC è stato modificato su questo computer.'],
+  ['This provider cannot move messages safely. Move it from the provider\'s website.', 'Questo gestore non permette di spostare i messaggi in sicurezza. Spostalo dal sito del gestore.'],
+  ['The provider did not answer. Try again in a minute.', 'Il gestore non ha risposto. Riprova tra un minuto.'],
+  ['The provider did not answer the sending check. Try again in a minute.', 'Il gestore non ha risposto alla prova di invio. Riprova tra un minuto.'],
+  ['Assistants cannot send certified mail', 'Gli assistenti non possono inviare messaggi PEC.'],
   ['Check the recipient addresses', 'Controlla gli indirizzi dei destinatari.'],
   ['Attachments exceed the 25 MB limit', 'Gli allegati superano il limite di 25 MB.'],
   ['An attachment is no longer available. Remove it or attach it again.', 'Un allegato non è più disponibile. Rimuovilo o allegalo di nuovo.'],
@@ -734,7 +749,7 @@ const TEMPLATES: [RegExp, Replacement][] = [
   [
     /^Live mail sync interrupted; reconnecting automatically\. (.+)$/,
     (error) =>
-      `Sincronizzazione Gmail in tempo reale interrotta; riconnessione automatica in corso. ${translateLine(error)}`,
+      `Sincronizzazione della posta in tempo reale interrotta; riconnessione automatica in corso. ${translateLine(error)}`,
   ],
   [
     /^Sync stopped before completion: (.+)\. Confirmed downloads are retained; sync again to continue\.$/,

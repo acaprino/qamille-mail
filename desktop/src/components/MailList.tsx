@@ -27,6 +27,7 @@ import {
   repliesOf,
   threadState,
 } from '../lib/groups';
+import { pecLabel } from '../lib/pec';
 import type { PersonIndex } from '../lib/people';
 import { useStore } from '../lib/store';
 import { visibleReplies } from '../lib/thread-tree';
@@ -252,6 +253,8 @@ function MailRow({
   // The row's kind, where the inbox shows every kind: its dot on the row's second line, and the word for an urgent one.
   const kind = showKind && !search && Object.hasOwn(KINDS, kindOf(email)) ? KINDS[kindOf(email)] : undefined;
   const facts: ItemFact[] = [];
+  const certified = pecLabel(email.pec);
+  if (certified) facts.push({ text: certified.text, tone: certified.tone === 'danger' || certified.tone === 'warning' ? 'strong' : undefined });
   if (!search) {
     if (showKind && kind?.name === 'Priority') facts.push({ text: categoryLabel('Priority'), tone: 'strong' });
     for (const label of email.labels.slice(0, 2)) facts.push({ text: label });

@@ -18,12 +18,14 @@ import LookSettings from '../ui/LookSettings';
 import { cancelGoogle, connectGoogle } from '../lib/google-sign-in';
 import { languageChoice, setLanguageChoice, tr, type LanguageChoice } from '../lib/i18n';
 import type { MailSyncStatus } from '../lib/mail-sync';
+import { isPec } from '../lib/pec';
 import { timeZoneChoices } from '../lib/regional';
 import { useViewSidebar } from '../lib/view-sidebar';
 import { useReactive } from '../lib/store';
 import { tick } from '../lib/tick';
 import type { MailboxConnection, Settings as WorkspaceSettings, Workspace } from '../lib/types';
 import AccountStorage from './AccountStorage';
+import ConnectPec from './ConnectPec';
 import MailboxSync from './MailboxSync';
 import GoogleSetupGuide from './GoogleSetupGuide';
 import GoogleSignInDialog from './GoogleSignInDialog';
@@ -139,6 +141,9 @@ export default function Settings({
     googleHint: '',
     googleGuide: false,
     developerSettings: false,
+    pecOpen: false,
+    /** The PEC mailbox whose sign-in the form renews; 0 for a new one. */
+    pecAccount: 0,
     email: '',
     name: '',
     password: '',
@@ -377,7 +382,8 @@ export default function Settings({
       })),
     })),
   );
-  const hasGmail = workspace.accounts.some((account) => account.kind === 'Gmail');
+  const hasGmail = workspace.accounts.some((account) => account.kind === 'Gmail' && !isPec(account));
+  const pecAccount = workspace.accounts.find((account) => account.id === form.pecAccount);
   return (
     <>
       <section className="settings-page">
@@ -523,7 +529,7 @@ export default function Settings({
                 <Heading level={2}>{tr('I tuoi account email', 'Your email accounts')}</Heading>
                 <Column gap="xl">
                   <Text as="p" variant="muted">
-                    {tr('Sono supportati gli account Gmail e Google Workspace.', 'Gmail and Google Workspace accounts are supported.')}
+                    {tr('Puoi collegare caselle Gmail, Google Workspace e PEC.', 'You can connect Gmail, Google Workspace and PEC mailboxes.')}
                   </Text>
                   {workspace.accounts.length > 0 && (
                     <ItemList aria-label={tr('Account configurati', 'Configured accounts')}>
@@ -542,7 +548,10 @@ export default function Settings({
                                   variant="secondary"
                                   disabled={form.busy || form.googlePending}
                                   aria-label={tr(`Ricollega ${account.email}`, `Reconnect ${account.email}`)}
-                                  onClick={() => void signInWithGoogle(account.email)}
+                                  onClick={() => {
+                                    if (isPec(account)) Object.assign(form, { pecAccount: account.id, pecOpen: true });
+                                    else void signInWithGoogle(account.email);
+                                  }}
                                 >
                                   {tr('Ricollega', 'Reconnect')}
                                 </Button>
@@ -692,6 +701,25 @@ export default function Settings({
                         </Column>
                       </Disclosure>
                     </Column>
+                  </Section>
+                  <Section
+                    level={3}
+                    icon={<Icon name="shield" size={16} />}
+                    title={tr('Posta certificata (PEC)', 'Certified mail (PEC)')}
+                  >
+                    <Disclosure
+                      label={pecAccount ? tr(`Ricollega ${pecAccount.email}`, `Reconnect ${pecAccount.email}`) : tr('Aggiungi una casella PEC', 'Add a PEC mailbox')}
+                      open={form.pecOpen}
+                      onOpenChange={(open) => Object.assign(form, open ? { pecOpen: true } : { pecOpen: false, pecAccount: 0 })}
+                    >
+                      <ConnectPec
+                        key={form.pecAccount}
+                        account={pecAccount}
+                        disabled={form.busy}
+                        run={run}
+                        connected={() => Object.assign(form, { pecOpen: false, pecAccount: 0 })}
+                      />
+                    </Disclosure>
                   </Section>
                   <VaultSettings notify={notify} changed={changed} />
                 </Column>

@@ -45,6 +45,9 @@ pub struct EmailSummary {
     pub labels: Vec<String>,
     pub attachment_count: usize,
     pub due: Option<i64>,
+    /// What the provider certified, on the messages of a certified mailbox.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pec: Option<Box<crate::domain::pec::PecInfo>>,
     /// Root of the conversation set, stable when newer mail arrives; 0 outside the
     /// Conversations mode. Left out of the JSON when empty so a `read_rows` patch, which
     /// carries none of these three, never wipes what `list_mail` gave the row.
@@ -130,8 +133,9 @@ impl From<&Email> for EmailSummary {
             category: e.category.key().into(),
             section: rules::section_of(e).label().into(),
             labels: e.labels.clone(),
-            attachment_count: e.attachments.len(),
+            attachment_count: crate::domain::pec::attachment_count(e),
             due: e.due,
+            pec: e.pec.clone(),
             conversation_id: 0,
             replies: Vec::new(),
             replies_more: 0,
@@ -669,7 +673,7 @@ impl MailService {
                     summary.read &= email.read;
                     summary.pinned |= email.pinned;
                     summary.done &= email.done;
-                    summary.attachment_count += email.attachments.len();
+                    summary.attachment_count += crate::domain::pec::attachment_count(email);
                     for label in &email.labels {
                         if !summary.labels.contains(label) {
                             summary.labels.push(label.clone());
@@ -1127,6 +1131,13 @@ impl MailService {
             .cloned()
             .ok_or_else(|| AppError::missing("Message"))?;
         if !email.remote_only {
+            // The original of a certified message is on this computer: its formatted text, which
+            // the store never keeps, is read back from there.
+            if email.pec.is_some() && email.body_html.is_empty() {
+                if let Some(loaded) = store.account(email.account_id).and_then(|a| self.context.mail.load_body_preview(a, &email).ok()) {
+                    return Ok(Email { body_html: loaded.body_html, ..email });
+                }
+            }
             return Ok(email);
         }
         // Check account access on every read, even when the body is in memory.
@@ -1277,7 +1288,8 @@ impl MailService {
         let account = store
             .account(anchor.account_id)
             .ok_or_else(|| AppError::missing("Account"))?;
-        if account.resolved_provider_id() == "sample" {
+        // A certified mailbox is kept whole on this computer.
+        if account.resolved_provider_id() == "sample" || account.is_pec() {
             return Ok(local);
         }
         let remote_anchor = local
@@ -2061,7 +2073,9 @@ impl MailService {
                                 .map(|last| last - ARRIVAL_SLACK_SECS);
                             let mut arrived: Vec<u64> = Vec::new();
                             for mut email in batch.emails {
-                                let position = lookup.find(&current.emails, &email).or_else(|| {
+                                // A certified mailbox matches its rows itself, by their id.
+                                let same_row = email.pec.as_ref().and_then(|_| by_id.get(&email.id).copied());
+                                let position = same_row.or_else(|| lookup.find(&current.emails, &email)).or_else(|| {
                                     let pos = moved.find(&snapshot.known, &email)?;
                                     by_id.get(&snapshot.known[pos].id).copied()
                                 });
@@ -2097,6 +2111,12 @@ impl MailService {
                                         changed |= old.local_sent;
                                         old.local_sent = false;
                                     }
+                                    let certified = email.pec.is_some();
+                                    if certified {
+                                        changed |= old.pec != email.pec || old.local_sent != email.local_sent;
+                                        old.pec = email.pec.take();
+                                        old.local_sent = email.local_sent;
+                                    }
                                     if !moved_since {
                                         changed |= old.folder != email.folder
                                             || old.uid != email.uid
@@ -2106,6 +2126,11 @@ impl MailService {
                                         old.uid = email.uid;
                                         old.remote_folder = email.remote_folder;
                                         old.remote_uid_validity = email.remote_uid_validity;
+                                        if certified {
+                                            // Places the server no longer has are gone from the row.
+                                            changed |= old.remote_locations != email.remote_locations;
+                                            old.remote_locations = std::mem::take(&mut email.remote_locations);
+                                        }
                                     }
                                     if old.remote_deleted {
                                         changed |= !old.remote_locations.is_empty();
@@ -2157,10 +2182,12 @@ impl MailService {
                                 for (index, attachment) in email.attachments.iter_mut().enumerate() {
                                     attachment.id = email.id.saturating_mul(1000).saturating_add(index as u64);
                                 }
-                                if current.settings.auto_classify {
+                                // Certified mail starts legal terms: no guess may take it out of sight.
+                                let guess = email.pec.is_none();
+                                if guess && current.settings.auto_classify {
                                     email.category = rules::classify_offline(&email);
                                 }
-                                if current.settings.auto_tag {
+                                if guess && current.settings.auto_tag {
                                     email.labels = rules::labels_offline(&email);
                                 }
                                 email.classified = true;
@@ -2177,6 +2204,13 @@ impl MailService {
                                 lookup.add(current.emails.len(), &email);
                                 current.emails.push(email);
                                 added += 1;
+                            }
+                            if account.is_pec() {
+                                touched.extend(crate::domain::pec::link(current, account.id));
+                                touched.sort_unstable();
+                                touched.dedup();
+                                // A receipt just filed with its message is no arrival.
+                                arrived.retain(|id| current.email(*id).is_some_and(|e| e.folder == "Inbox"));
                             }
                             if let Some(a) = current.accounts.iter_mut().find(|a| a.id == account.id) {
                                 a.last_sync = Some(self.context.clock.now());

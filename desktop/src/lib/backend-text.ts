@@ -732,7 +732,7 @@ const TEMPLATES: [RegExp, Replacement][] = [
     (subject, error) => `Messaggio programmato ‘${subject}’: ${translateLine(error)}`,
   ],
   [
-    /^Live Gmail sync interrupted; reconnecting automatically\. (.+)$/,
+    /^Live mail sync interrupted; reconnecting automatically\. (.+)$/,
     (error) =>
       `Sincronizzazione Gmail in tempo reale interrotta; riconnessione automatica in corso. ${translateLine(error)}`,
   ],

@@ -31,3 +31,4 @@ pub mod contact_merge;
 pub mod vcard;
 pub mod contact_view;
 pub mod reminders;
+pub mod pec;

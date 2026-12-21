@@ -161,7 +161,9 @@ impl AssistantService {
             return Err(AppError::validation("Enter a question"));
         }
         let store = self.context.read_shared()?;
-        let sources = self.search.search(&store, question, 8)?;
+        let mut sources = self.search.search(&store, question, 8)?;
+        // Certified mail reaches the assistant only when the person asks about that message.
+        sources.retain(|hit| store.email(hit.email_id).is_none_or(|e| e.pec.is_none()));
         let mut context = String::new();
         let reader = super::mail::MailService::new(self.context.clone());
         for hit in &sources {
@@ -222,6 +224,7 @@ impl AssistantService {
             .iter()
             .filter(|email| {
                 !email.storage_evicted
+                    && email.pec.is_none()
                     && !matches!(email.folder.as_str(), "Spam" | "Trash")
                     && !email.date_missing
                     && email.date >= since

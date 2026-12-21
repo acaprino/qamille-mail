@@ -121,6 +121,8 @@ impl MailIndexService {
         Ok(store
             .accounts
             .iter()
+            // Certified mail is whole on this computer: the search reads it without an index.
+            .filter(|account| !account.is_pec())
             .map(|account| Self::account_status(&store, account))
             .collect())
     }
@@ -370,7 +372,7 @@ impl MailIndexService {
         let mut accounts: Vec<_> = store
             .accounts
             .iter()
-            .filter(|account| account.search_index.enabled)
+            .filter(|account| account.search_index.enabled && !account.is_pec())
             .cloned()
             .collect();
         drop(store);

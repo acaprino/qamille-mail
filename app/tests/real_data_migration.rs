@@ -243,7 +243,7 @@ fn a_real_schema_3_mailbox_migrates_to_4_and_lists_conversations() {
     println!("open + migrate: {} ms", started.elapsed().as_millis());
 
     let after = plain(&path);
-    assert_eq!(version(&after), "7", "the version is recorded as 7");
+    assert_eq!(version(&after), "8", "the version is recorded as 8");
     let count_after = count(&after, "SELECT count(*) FROM emails");
     assert_eq!(count_after, count_before, "no message lost or added");
     assert_eq!(count(&after, "SELECT count(*) FROM attachments"), attachments_before, "no attachment lost");

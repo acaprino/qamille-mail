@@ -59,3 +59,25 @@ fn cleanup_resumes_after_reconnection_without_removing_the_new_credential() {
     assert!(app.store().settings.pending_mailbox_cleanup.is_empty());
     assert_eq!(app.token("same@example.com"), "new");
 }
+
+#[test]
+fn a_certified_mailbox_connects_beside_gmail_and_reconnects_in_place() {
+    use qamille::application::accounts::PecMailbox;
+    let app = App::new(&Arc::new(FakeSync::default()));
+    let details = |password: &str, imap_host: &str| PecMailbox {
+        name: String::new(), email: " Studio@PEC.example ".into(), username: "U123".into(), password: password.into(),
+        imap_host: imap_host.into(), imap_port: 993, smtp_host: "smtp.pec.example".into(), smtp_port: 465,
+    };
+    app.account_service.connect_password("Same address", "studio@pec.example", "gmail-pw").unwrap();
+    assert!(app.account_service.connect_pec(details("pw", " ")).is_err(), "the servers are needed");
+    app.account_service.connect_pec(details("old", "imap.pec.example")).unwrap();
+    app.account_service.connect_pec(details("new-secret", "imap2.pec.example")).unwrap();
+    let store = app.store();
+    assert_eq!(store.accounts.len(), 2);
+    let pec = store.accounts.iter().find(|a| a.is_pec()).unwrap();
+    assert_eq!((pec.email.as_str(), pec.username.as_str(), pec.imap_host.as_str()), ("studio@pec.example", "U123", "imap2.pec.example"));
+    assert!(pec.storage_policy.keep_all_offline && !pec.search_index.enabled);
+    assert_eq!(app.vault.get(&format!("provider:pec:{}", pec.id)).unwrap(), "new-secret");
+    assert_eq!(app.token("studio@pec.example"), "gmail-pw");
+    assert!(!serde_json::to_string(&store).unwrap().contains("new-secret"), "the password is only in the vault");
+}

@@ -1,25 +1,126 @@
-// Reading and moving mail: every command of a message is checked on Gmail's side.
+// Reading and moving mail: every command of a message is checked on Gmail's side, or in what Qamille keeps of it.
+import { execFile } from 'node:child_process';
+import path from 'node:path';
+import { promisify } from 'node:util';
 import { compose } from '../support/fake-google/index.mjs';
-import { assert, ME, OTHER, until } from '../support/live-app.mjs';
-import { ALBA, BRUNO } from './dati.mjs';
+import { words } from '../support/fake-google/mime.mjs';
+import { assert, FRIEND, ME, OTHER, until } from '../support/live-app.mjs';
+import { ALBA, BRUNO, date } from './dati.mjs';
 
 const inbox = '\\Inbox';
+const archived = (m) => m.place === 'all' && !m.labels.has(inbox);
+const seen = (m) => m.flags.has('\\Seen');
+const starred = (m) => m.flags.has('\\Flagged');
+const trashed = (m) => m.place === 'trash';
+const on = (app, subject, what, check, options) => until(`Gmail: «${subject}» ${what}`, () => check(app.box.one(subject)), options);
+
 const list = (app) => app.page.locator('.mail-list');
 const gone = (app, subject) => app.row(subject).waitFor({ state: 'hidden' });
+const heading = (app, name) => app.reader.getByRole('heading', { name, exact: true }).waitFor();
+const toggle = (name, scope) => scope.getByRole('radio', { name, exact: true }).or(scope.getByRole('button', { name, exact: true })).first();
+const reload = async (app) => { await app.page.reload(); await app.page.locator('[data-compose-main]').waitFor(); };
+const idOf = async (app, subject) => Number(await app.row(subject).first().getAttribute('data-row-id'));
+const actions = async (app) => (await app.invoke('workspace_snapshot')).undo_actions;
+/** What Qamille keeps of a message once nothing is still to confirm on it. */
+const kept = (app, id, what, check) => until(what, async () => !(await actions(app)).some((a) => a.operation.email_id === id) && check(await app.invoke('read_mail', { id })));
+
+// What the steps add to Gmail leaves it afterwards: the seed stays on the first page of the inbox.
+let added = [];
+const arrives = (app, subject, { box = app.box, labels, flags, place, date, ...more } = {}) => {
+  const message = box.add(compose({ from: BRUNO, to: ALBA, subject, body: `Testo di «${subject}».`, date, ...more }), { labels, flags, place, date });
+  added.push({ box, message });
+  return message;
+};
+/** New messages on screen, the first one on top, with their ids. */
+async function fresh(app, subjects, more) {
+  subjects.map((subject, i) => [subject, new Date(Date.now() - i * 1000)]).reverse().forEach(([subject, date]) => arrives(app, subject, { date, ...more }));
+  for (const subject of subjects) await app.row(subject).first().waitFor({ timeout: 60000 });
+  return Promise.all(subjects.map((subject) => idOf(app, subject)));
+}
+async function tidy(app) {
+  const waiting = new Set((await actions(app)).map((a) => a.subject));
+  const leaves = added.filter(({ message }) => !waiting.has(words(message.mime.get('subject'))));
+  added = added.filter((one) => !leaves.includes(one));
+  for (const { box, message } of leaves) box.remove(message);
+}
+
 /** Opens a message, gives it a command, waits for Gmail to have what `check` asks. */
 const does = (subject, command, check, place) => async (app) => {
   await app.open(subject);
   await app.command(command);
   if (place !== null) await gone(app, subject);
-  await until(`Gmail after «${command}»`, () => check(app.box.one(subject)));
+  await on(app, subject, `after «${command}»`, check);
   if (place) {
     await app.folder(place);
     await app.row(subject).waitFor();
   }
 };
-const arrives = (app, subject, more = {}) => app.box.add(compose({ from: BRUNO, to: ALBA, subject, body: `Testo di «${subject}».`, ...more }));
+/** The entries of a submenu of «Altre azioni sul messaggio», open. */
+async function submenu(app, name) {
+  await app.button('Altre azioni sul messaggio', app.reader).click();
+  await app.page.getByRole('menuitem', { name, exact: true }).click();
+  const entries = app.page.getByRole('menu', { name, exact: true }).getByRole('menuitem');
+  await entries.first().waitFor();
+  return entries;
+}
+const near = (a, b) => a != null && Math.abs(a - b) <= 3600;
+const discard = (app) => app.button('Elimina bozza', app.composer).click();
+/** Ctrl+click on rows: they are chosen, and the bar of what can be done with them is given back. */
+async function pick(app, subjects) {
+  for (const subject of subjects) await app.row(subject).locator('[data-mail-open]').click({ modifiers: ['Control'] });
+  return app.page.getByRole('toolbar', { name: 'Azioni sui messaggi selezionati' });
+}
 
-export default [
+/** Gmail stops saying that something changed: only a sync that is asked for brings it here. */
+export async function silently(app, run) {
+  const { box } = app;
+  box.changed = () => { box.revision++; };
+  try { await run(); } finally { delete box.changed; }
+}
+/**
+ * Answers a command of the program in its place, where the real one opens a window nobody could close, or to make it
+ * fail (`error`; only for the message `id`, if given). `run` gets a function that gives back what was asked.
+ */
+export async function answering(app, command, answer, run, { error = false, id } = {}) {
+  await app.page.evaluate(([command, answer, error, id]) => {
+    const real = window.fetch;
+    const asked = [];
+    window.liveAnswer = { asked, end: () => { window.fetch = real; } };
+    // Tauri's own way for an `invoke`: a request to ipc.localhost.
+    window.fetch = (url, options) => {
+      if (!String(url).endsWith(`/${command}`)) return real(url, options);
+      const args = JSON.parse(options.body);
+      if (id !== undefined && args.id !== id) return real(url, options);
+      asked.push(args);
+      return Promise.resolve(new Response(JSON.stringify(answer), { headers: { 'Tauri-Response': error ? 'error' : 'ok', 'content-type': 'application/json' } }));
+    };
+  }, [command, answer, error, id]);
+  const asked = () => app.page.evaluate(() => window.liveAnswer.asked);
+  try { return await run(asked); } finally { await app.page.evaluate(() => window.liveAnswer?.end()); }
+}
+/** The first request that `answering` got. */
+const first = (asked) => until('the program asks', async () => (await asked())[0]);
+/** The window as narrow as half a small screen. */
+export async function narrow(app, run) {
+  const view = await app.page.context().newCDPSession(app.page);
+  await view.send('Emulation.setDeviceMetricsOverride', { width: 560, height: 800, deviceScaleFactor: 0, mobile: false });
+  try { await run(); } finally {
+    await view.send('Emulation.clearDeviceMetricsOverride');
+    await view.detach();
+  }
+}
+/** Errors stay on the screen until someone closes them. */
+async function closeNotices(app) {
+  const close = app.button(/^Chiudi la notifica/).first();
+  for (let i = 0; i < 10 && await close.isVisible(); i++) await close.click({ timeout: 2000 }).catch(() => {});
+}
+async function windows(...args) {
+  const { stdout } = await promisify(execFile)('pwsh', ['-NoProfile', '-File', path.join(import.meta.dirname, '../support/win-windows.ps1'), ...args.map(String)], { windowsHide: true });
+  return stdout.trim();
+}
+const windowsOf = async (app) => [JSON.parse(await windows('windows', app.session.child.pid) || '[]')].flat();
+
+const steps = [
   ['Arrivano tutti i messaggi, anche con accenti e strutture strane', async (app) => {
     for (const subject of ['Caffè perché no', 'Contratto firmato', 'Struttura strana', 'Novità di dicembre', 'A tutti quanti']) await app.row(subject).first().waitFor();
     await app.open('Caffè perché no');
@@ -28,61 +129,172 @@ export default [
     await app.reader.getByText('Testo di «Struttura strana».').waitFor();
   }],
   ['Un messaggio aperto risulta letto su Gmail', async (app) => {
-    await app.open('Benvenuta in studio');
-    await app.reader.getByText('la scrivania è pronta').waitFor();
-    await until('read on Gmail', () => app.box.one('Benvenuta in studio').flags.has('\\Seen'));
+    await fresh(app, ['Da leggere']);
+    assert.ok(!seen(app.box.one('Da leggere')));
+    await app.open('Da leggere');
+    await app.reader.getByText('Testo di «Da leggere».').waitFor();
+    await on(app, 'Da leggere', 'is read', seen);
   }],
-  ['Un messaggio nuovo compare da solo, senza premere nulla', async (app) => {
-    arrives(app, 'Appena arrivato');
-    await app.row('Appena arrivato').waitFor({ timeout: 60000 });
+  ['Un messaggio nuovo compare da solo, senza premere nulla', async (app) => { await fresh(app, ['Appena arrivato']); }],
+  ['«Sincronizza posta» porta i messaggi nuovi, ogni volta che si preme', async (app) => {
+    await silently(app, async () => {
+      for (const subject of ['Con il pulsante', 'Con il pulsante ancora']) {
+        arrives(app, subject);
+        await app.button('Sincronizza posta').click();
+        await app.row(subject).first().waitFor();
+      }
+    });
   }],
-  ['«Sincronizza posta» porta i messaggi nuovi', async (app) => {
-    arrives(app, 'Con il pulsante');
-    await app.button('Sincronizza posta').click();
-    await app.row('Con il pulsante').waitFor();
-  }],
-  ['«Mostra altri messaggi» arriva alla posta più vecchia', async (app) => {
+  ['«Mostra altri messaggi» arriva alla posta più vecchia, anche se intanto arriva posta', async (app) => {
     const more = app.button('Mostra altri messaggi');
-    for (let i = 0; i < 4 && await more.isVisible().catch(() => false); i++) { await more.click(); await app.page.waitForTimeout(500); }
+    const rows = () => app.page.locator('.mail-row').count();
+    arrives(app, 'Mentre si carica');
+    for (let i = 0; i < 5 && await more.isVisible(); i++) {
+      const before = await rows();
+      await more.click();
+      await until('more rows', async () => await rows() > before + 1 || !(await more.isVisible()));
+    }
     await app.row(/Vecchio messaggio 70/).waitFor();
+    await app.row('Mentre si carica').waitFor();
   }],
-  ['«Archivia messaggio»', does('Da archiviare', 'Archivia messaggio', (m) => !m.labels.has(inbox) && m.place === 'all', 'Archivio')],
-  ['«Completa»', does('Da completare', 'Completa', (m) => !m.labels.has(inbox) && m.place === 'all')],
+
+  // One message, one command.
+  ['«Archivia messaggio»', does('Da archiviare', 'Archivia messaggio', archived, 'Archivio')],
+  ['Dagli Inviati non si archivia, neanche con E', async (app) => {
+    await app.folder('Inviati');
+    await app.open('Re: Riunione di progetto');
+    const inBar = app.button('Archivia messaggio', app.reader);
+    if (!(await inBar.isVisible())) await app.button('Altre azioni sul messaggio', app.reader).click();
+    assert.ok(await inBar.or(app.page.getByRole('menuitem', { name: 'Archivia messaggio' })).first().isDisabled());
+    await app.page.keyboard.press('Escape');
+    await app.open('Re: Riunione di progetto');
+    await app.page.keyboard.press('e');
+    // A key that did something would have queued it before the answer to this.
+    assert.ok(!(await actions(app)).some((a) => a.subject === 'Re: Riunione di progetto'));
+    await app.row('Re: Riunione di progetto').first().waitFor();
+  }],
+  ['«Completa» toglie da Posta in arrivo; se il messaggio ci torna su Gmail, ricompare', async (app) => {
+    await does('Da completare', 'Completa', archived)(app);
+    const message = app.box.one('Da completare');
+    message.labels.add(inbox);
+    app.box.changed();
+    await app.row('Da completare').waitFor({ timeout: 60000 });
+  }],
   ['«Sposta il messaggio nel cestino», e ritorno con «Sposta in Posta in arrivo»', async (app) => {
-    await does('Da cestinare', 'Sposta il messaggio nel cestino', (m) => m.place === 'trash', 'Cestino')(app);
+    await does('Da cestinare', 'Sposta il messaggio nel cestino', trashed, 'Cestino')(app);
     await app.open('Da cestinare');
     await app.command('Sposta in Posta in arrivo');
-    await until('back in Gmail’s inbox', () => { const m = app.box.one('Da cestinare'); return m.place === 'all' && m.labels.has(inbox); });
+    await on(app, 'Da cestinare', 'is back in the inbox', (m) => m.place === 'all' && m.labels.has(inbox));
     await app.folder('Posta in arrivo');
     await app.row('Da cestinare').waitFor();
   }],
   ['«Fissa messaggio» mette la stella su Gmail e la toglie', async (app) => {
-    await does('Da fissare', 'Fissa messaggio', (m) => m.flags.has('\\Flagged'), null)(app);
+    await does('Da fissare', 'Fissa messaggio', starred, null)(app);
     await app.command('Rimuovi fissaggio dal messaggio');
-    await until('no star on Gmail', () => !app.box.one('Da fissare').flags.has('\\Flagged'));
+    await on(app, 'Da fissare', 'has no star', (m) => !starred(m));
   }],
-  ['«Segna il messaggio come non letto»', does('Da fissare', 'Segna il messaggio come non letto', (m) => !m.flags.has('\\Seen'), null)],
+  ['«Segna il messaggio come non letto»', async (app) => {
+    await app.open('Da fissare');
+    await on(app, 'Da fissare', 'is read', seen);
+    await app.command('Segna il messaggio come non letto');
+    await on(app, 'Da fissare', 'is unread', (m) => !seen(m));
+  }],
   ['«Posticipa a domani» e «Annulla posticipo»', async (app) => {
+    const id = await idOf(app, 'Da posticipare');
     await app.open('Da posticipare');
     await app.command('Posticipa a domani');
     await gone(app, 'Da posticipare');
+    const day = await app.invoke('schedule_presets', { kind: 'snooze' }).then((all) => all.find((p) => p.label === 'Tomorrow').at);
+    await kept(app, id, 'kept until tomorrow', (m) => near(m.snoozed_until, day));
     await app.folder('Posticipati');
     await app.open('Da posticipare');
     await app.command('Annulla posticipo');
+    await kept(app, id, 'no longer snoozed', (m) => m.snoozed_until == null);
     await app.folder('Posta in arrivo');
     await app.row('Da posticipare').waitFor();
   }],
-  ['«Metti da parte» porta in «Da fare»', async (app) => {
+  ['«Posticipa a…» offre ogni data e la tiene', async (app) => {
+    const [id] = await fresh(app, ['Tante date']);
+    const moments = new Set();
+    const presets = (await app.invoke('schedule_presets', { kind: 'snooze' })).filter((p) => !p.someday && !moments.has(p.at) && moments.add(p.at));
+    for (const [index, preset] of presets.entries()) {
+      await app.open('Tante date');
+      const entries = await submenu(app, 'Posticipa a…');
+      assert.equal(await entries.count(), presets.length);
+      await entries.nth(index).click();
+      await until(`snoozed: ${preset.label}`, async () => near((await app.invoke('read_mail', { id })).snoozed_until, preset.at));
+      await app.folder('Posticipati');
+    }
+    await kept(app, id, 'the last date stays', (m) => near(m.snoozed_until, presets.at(-1).at));
+  }],
+  ['«Metti da parte» e «Da fare entro…» portano in «Da fare», in due gruppi che si chiudono', async (app) => {
+    const [dated] = await fresh(app, ['Con scadenza']);
+    const aside = await idOf(app, 'Da mettere da parte');
     await app.open('Da mettere da parte');
     await app.command('Metti da parte');
+    await app.open('Con scadenza');
+    const moments = new Set();
+    const presets = (await app.invoke('schedule_presets', { kind: 'reminder' })).filter((p) => !p.someday && p.label !== 'Later Today' && !moments.has(p.at) && moments.add(p.at));
+    for (const [index, preset] of presets.entries()) {
+      const entries = await submenu(app, 'Da fare entro…');
+      await entries.nth(index).click();
+      await until(`due: ${preset.label}`, async () => near((await app.invoke('read_mail', { id: dated })).due, preset.at));
+    }
+    await kept(app, aside, 'set aside', (m) => m.set_aside);
     await app.folder('Da fare');
-    await app.row('Da mettere da parte').waitFor();
+    for (const [group, subject] of [['Con una data', 'Con scadenza'], ['Un giorno', 'Da mettere da parte']]) {
+      const head = app.button(new RegExp(`^${group}`), list(app));
+      await app.row(subject).waitFor();
+      await head.click();
+      await gone(app, subject);
+      await head.click();
+      await app.row(subject).waitFor();
+    }
+    await app.open('Con scadenza');
+    await (await submenu(app, 'Da fare entro…')).filter({ hasText: 'Togli la scadenza' }).click();
+    await gone(app, 'Con scadenza');
+    await app.open('Da mettere da parte');
+    await app.command('Metti da parte');
+    await gone(app, 'Da mettere da parte');
+    await kept(app, dated, 'no date left', (m) => m.due == null);
+    await kept(app, aside, 'no longer aside', (m) => !m.set_aside);
   }],
-  ['«Aspetto una risposta» porta in «In attesa»', async (app) => {
+  ['«Aspetto una risposta» e «Aspetto una risposta…» portano in «In attesa», «Non aspetto più» riporta', async (app) => {
+    const id = await idOf(app, 'Da aspettare');
     await app.open('Da aspettare');
     await app.command('Aspetto una risposta');
+    await gone(app, 'Da aspettare');
     await app.folder('In attesa');
+    await app.open('Da aspettare');
+    const at = async (days) => {
+      const reminder = (await app.invoke('read_mail', { id })).reminder_at;
+      return reminder && new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Rome', dateStyle: 'short', timeStyle: 'short' }).format(reminder * 1000) === `${date(days)} 09:00`;
+    };
+    await until('three days', () => at(3));
+    for (const [name, days] of [[/^Domani/, 1], [/^Tra 2 giorni/, 2], [/^Tra una settimana/, 7], [/^Tra due settimane/, 14], [/^Tra 3 giorni/, 3]]) {
+      await (await submenu(app, 'Aspetto una risposta…')).filter({ hasText: name }).click();
+      await until(`a wait of ${days} days`, () => at(days));
+    }
+    await app.command('Non aspetto più una risposta');
+    await gone(app, 'Da aspettare');
+    await kept(app, id, 'no wait left', (m) => m.reminder_at == null);
+    await app.folder('Posta in arrivo');
     await app.row('Da aspettare').waitFor();
+  }],
+  ['Quando il messaggio lascia l’elenco si apre il seguente', async (app) => {
+    const ids = await fresh(app, ['Attesa uno', 'Attesa due', 'Posticipo uno', 'Posticipo due', 'Cestino uno', 'Cestino due']);
+    for (const [index, action] of [[2, 'snooze'], [3, 'snooze'], [4, 'moveToTrash'], [5, 'moveToTrash']]) await app.invoke('queue_mail_action', { id: ids[index], action, value: action === 'snooze' ? 'Tomorrow' : null });
+    for (const [name, folder, command] of [['Attesa', 'Posta in arrivo', 'Aspetto una risposta'], ['Posticipo', 'Posticipati', 'Annulla posticipo'], ['Cestino', 'Cestino', 'Sposta in Posta in arrivo']]) {
+      if (name === 'Cestino') await on(app, 'Cestino uno', 'is in the bin', trashed);
+      await app.folder(folder);
+      await app.open(`${name} uno`);
+      await app.command(command);
+      await heading(app, `${name} due`);
+      await gone(app, `${name} uno`);
+    }
+    await on(app, 'Cestino uno', 'is back in the inbox', (m) => m.place === 'all' && m.labels.has(inbox));
+    await kept(app, ids[0], 'waits', (m) => m.reminder_at != null);
+    await kept(app, ids[2], 'not snoozed', (m) => m.snoozed_until == null);
   }],
   ['«Annulla» riporta il messaggio e Gmail non cambia', async (app) => {
     await app.open('Da annullare');
@@ -94,12 +306,218 @@ export default [
     assert.ok(app.box.one('Da annullare').labels.has(inbox));
     await app.row('Da annullare').waitFor();
   }],
+
+  // The keyboard.
+  ['I tasti N, R, E e Ctrl+Z', async (app) => {
+    await fresh(app, ['Dai tasti']);
+    const subject = app.field('Oggetto', app.composer);
+    await app.open('Dai tasti');
+    await app.page.keyboard.press('n');
+    await subject.waitFor();
+    assert.equal(await subject.inputValue(), '');
+    await discard(app);
+    await app.open('Dai tasti');
+    await app.page.keyboard.press('r');
+    await until('an answer to the message', async () => await subject.inputValue() === 'Re: Dai tasti');
+    await discard(app);
+    await until('no draft left', async () => !(await app.invoke('workspace_snapshot')).drafts.some((d) => d.subject === 'Re: Dai tasti'));
+    await app.open('Dai tasti');
+    await app.page.keyboard.press('e');
+    await gone(app, 'Dai tasti');
+    await app.page.keyboard.press('Control+z');
+    await app.row('Dai tasti').waitFor();
+    assert.ok(!(await actions(app)).some((a) => a.subject === 'Dai tasti' && a.status === 'pending'));
+    assert.ok(app.box.one('Dai tasti').labels.has(inbox));
+    await app.open('Dai tasti');
+    await app.page.keyboard.press('e');
+    await on(app, 'Dai tasti', 'is archived', archived);
+  }],
+  ['Le frecce, «Messaggio successivo» e «Messaggio precedente» scorrono i messaggi', async (app) => {
+    await fresh(app, ['Prima di tutti', 'Seconda di tutti']);
+    await app.open('Prima di tutti');
+    await app.page.keyboard.press('ArrowDown');
+    await heading(app, 'Seconda di tutti');
+    await on(app, 'Seconda di tutti', 'is read', seen);
+    await app.page.keyboard.press('ArrowUp');
+    await heading(app, 'Prima di tutti');
+    await app.command('Messaggio successivo');
+    await heading(app, 'Seconda di tutti');
+    await app.command('Messaggio precedente');
+    await heading(app, 'Prima di tutti');
+  }],
+  ['Ctrl con più, meno e zero cambia lo zoom', async (app) => {
+    const user = async () => (await app.invoke('window_zoom', { step: null })).user;
+    const ratio = () => app.page.evaluate(() => window.devicePixelRatio);
+    const [normal, drawn] = [await user(), await ratio()];
+    await app.page.keyboard.press('Control+=');
+    await until('larger', async () => await user() > normal && await ratio() > drawn);
+    await app.page.keyboard.press('Control+0');
+    await until('as it was', async () => await user() === 1);
+    await app.page.keyboard.press('Control+-');
+    await until('smaller', async () => await user() < 1 && await ratio() < drawn);
+    await app.page.keyboard.press('Control+0');
+    await until('as before', async () => await user() === 1 && await ratio() === drawn);
+  }],
+
+  // Rows and groups of rows.
+  ['Sulla riga: «Completa messaggio», la puntina, e il testo si prepara al passaggio', async (app) => {
+    await fresh(app, ['Riga da completare'], { flags: ['\\Flagged'] });
+    await fresh(app, ['Riga da fissare']);
+    const pin = app.row('Riga da fissare');
+    await pin.hover();
+    await app.button('Fissa messaggio', pin).click();
+    await on(app, 'Riga da fissare', 'has the star', starred);
+    await pin.hover();
+    await app.button('Rimuovi fissaggio dal messaggio', pin).click();
+    const done = app.row('Riga da completare');
+    await done.hover();
+    await app.button('Completa messaggio · Riga da completare', done).click();
+    await gone(app, 'Riga da completare');
+    await on(app, 'Riga da completare', 'is done, read and without a star', (m) => archived(m) && seen(m) && !starred(m));
+    await on(app, 'Riga da fissare', 'has no star', (m) => !starred(m));
+    const id = await idOf(app, 'A tutti quanti');
+    await answering(app, 'prefetch_mail', null, async (asked) => {
+      await app.row('A tutti quanti').locator('[data-mail-open]').hover();
+      await until('the message under the pointer is asked first', async () => (await asked()).some(({ ids }) => ids[0] === id));
+    });
+  }],
+  ['Il menu del tasto destro: ogni voce', async (app) => {
+    await fresh(app, ['Menu stella', 'Menu lettura', 'Menu archivio', 'Menu cestino', 'Menu fatto', 'Menu domani']);
+    const snoozed = await idOf(app, 'Menu domani');
+    // The menu of Windows is answered here: the next step chooses from the real one.
+    const choose = (subject, value) => answering(app, 'show_row_menu', value, async (asked) => {
+      await app.row(subject).locator('[data-mail-open]').click({ button: 'right' });
+      const { items } = await first(asked);
+      assert.ok(items.find((item) => item.value === value)?.enabled, `${value} is not offered`);
+    });
+    for (const [value, subject, to] of [['reply', /^Re: Menu stella$/, FRIEND], ['reply-all', /^Re: Menu stella$/, FRIEND], ['forward', /^(Fwd|I|Fw): Menu stella$/]]) {
+      await choose('Menu stella', value);
+      await until(`${value} opens the message`, async () => subject.test(await app.field('Oggetto', app.composer).inputValue()));
+      if (to) await app.composer.getByText(/Bruno Verdi|bruno\.verdi/).first().waitFor();
+      await discard(app);
+      await app.field('Oggetto', app.composer).waitFor({ state: 'hidden' });
+    }
+    for (const [subject, value] of [['Menu stella', 'pin'], ['Menu lettura', 'markAsSeen'], ['Menu archivio', 'archive'], ['Menu cestino', 'moveToTrash'], ['Menu fatto', 'markAsDone'], ['Menu domani', 'snooze']]) await choose(subject, value);
+    await on(app, 'Menu stella', 'has the star', starred);
+    await on(app, 'Menu lettura', 'is read', seen);
+    await on(app, 'Menu archivio', 'is archived', archived);
+    await on(app, 'Menu cestino', 'is in the bin', trashed);
+    await on(app, 'Menu fatto', 'is done', (m) => archived(m) && seen(m));
+    await kept(app, snoozed, 'snoozed', (m) => m.snoozed_until != null);
+    await choose('Menu stella', 'unpin');
+    await choose('Menu lettura', 'markAsUnseen');
+    await app.folder('Cestino');
+    await choose('Menu cestino', 'moveToInbox');
+    await on(app, 'Menu stella', 'has no star', (m) => !starred(m));
+    await on(app, 'Menu lettura', 'is unread', (m) => !seen(m));
+    await on(app, 'Menu cestino', 'is back', (m) => m.place === 'all' && m.labels.has(inbox));
+  }],
+  ['Il menu del tasto destro di Windows si apre e «Fissa» fissa', async (app) => {
+    await fresh(app, ['Menu di Windows']);
+    await app.row('Menu di Windows').locator('[data-mail-open]').click({ button: 'right' });
+    const menu = () => windowsOf(app).then((all) => all.find((w) => w.cls === '#32768'));
+    const { hwnd } = await until('the menu of Windows', menu);
+    try {
+      // WM_KEYDOWN: Up goes to the last entry, «Fissa», and Enter chooses it.
+      await windows('post', hwnd, 0x100, 0x26);
+      await windows('post', hwnd, 0x100, 0x0d);
+      await on(app, 'Menu di Windows', 'has the star', starred);
+    } finally {
+      if (await menu()) await windows('post', hwnd, 0x100, 0x1b);
+    }
+  }],
   ['Due messaggi scelti si archiviano insieme', async (app) => {
     await app.button('Seleziona messaggi').click();
     for (const subject of ['Insieme uno', 'Insieme due']) await app.row(subject).locator('[data-scope="checkbox"][data-part="root"]').click();
     await app.page.getByRole('toolbar', { name: 'Azioni sui messaggi selezionati' }).getByRole('button', { name: 'Archivia', exact: true }).click();
     await gone(app, 'Insieme uno');
-    await until('both archived on Gmail', () => ['Insieme uno', 'Insieme due'].every((s) => !app.box.one(s).labels.has(inbox)));
+    await until('both archived on Gmail', () => ['Insieme uno', 'Insieme due'].every((s) => archived(app.box.one(s))));
+  }],
+  ['Con i messaggi scelti: letti, non letti, completati, nel cestino e «Annulla selezione»', async (app) => {
+    const pairs = [['Scelto uno', 'Scelto due'], ['Finito uno', 'Finito due'], ['Buttato uno', 'Buttato due']];
+    await fresh(app, pairs.flat());
+    const both = (pair, what, check) => until(`Gmail: ${what}`, () => pair.every((subject) => check(app.box.one(subject))));
+    const bar = await pick(app, pairs[0]);
+    await app.button('Segna come letto', bar).click();
+    await both(pairs[0], 'both read', seen);
+    await app.button('Segna come non letto', bar).click();
+    await both(pairs[0], 'both unread', (m) => !seen(m));
+    await app.button('Annulla selezione', bar).click();
+    await bar.waitFor({ state: 'hidden' });
+    for (const [pair, command] of [[pairs[1], 'Completa'], [pairs[2], 'Sposta nel cestino']]) {
+      await pick(app, pair);
+      await app.button(command, bar).click();
+      await gone(app, pair[0]);
+      await gone(app, pair[1]);
+      if (await bar.isVisible()) await app.button('Annulla selezione', bar).click();
+    }
+    await both(pairs[1], 'both done', (m) => archived(m) && seen(m));
+    await both(pairs[2], 'both in the bin', trashed);
+    assert.ok(pairs[0].every((subject) => app.box.one(subject).labels.has(inbox)));
+  }],
+  ['«Seleziona i messaggi caricati», «Stampa selezionati» e «Scarica .mbox»', async (app) => {
+    const ids = await fresh(app, ['In stampa uno', 'In stampa due']);
+    await app.button('Seleziona messaggi').click();
+    const bar = app.page.getByRole('toolbar', { name: 'Azioni sui messaggi selezionati' });
+    const all = list(app).locator('[data-scope="checkbox"][data-part="root"]').filter({ hasText: 'Seleziona i messaggi caricati' });
+    await all.click();
+    await bar.getByText(`${await app.page.locator('.mail-row').count()} selezionati`).waitFor();
+    await all.click();
+    await bar.getByText('0 selezionati', { exact: true }).waitFor();
+    await pick(app, ['In stampa uno', 'In stampa due']);
+    await app.button('Stampa selezionati', bar).click();
+    const preview = app.page.getByRole('dialog', { name: 'Anteprima di stampa dell’email' });
+    for (const text of ['1 / 2', '2 / 2', 'Testo di «In stampa uno».', 'Testo di «In stampa due».']) await preview.getByText(text, { exact: true }).waitFor();
+    await app.button('Chiudi l’anteprima di stampa', preview).click();
+    await answering(app, 'export_mail', { count: 2, path: 'C:\\prova.mbox', token: 41, can_open: true }, async (asked) => {
+      await app.button('Scarica .mbox', bar).click();
+      const { format, ids: chosen } = await first(asked);
+      assert.equal(format, 'mbox');
+      assert.deepEqual([...chosen].sort(), [...ids].sort());
+    });
+    await answering(app, 'saved_file_open', null, async (asked) => {
+      await app.button('Apri').click();
+      assert.equal((await first(asked)).token, 41);
+    });
+  }],
+  ['Se una parte dei messaggi scelti non si accoda, «Riprova i restanti» la finisce', async (app) => {
+    const subjects = ['Resto uno', 'Resto due', 'Resto tre'];
+    const ids = await fresh(app, subjects);
+    const bar = await pick(app, subjects);
+    await answering(app, 'queue_mail_action', { code: 'storage', message: 'Prova di errore' }, async () => {
+      await app.button('Archivia', bar).click();
+      await app.button('Riprova i restanti (2)').waitFor();
+    }, { error: true, id: ids[1] });
+    await app.button('Riprova i restanti (2)').click();
+    await until('Gmail: all archived', () => subjects.every((subject) => archived(app.box.one(subject))));
+  }],
+  ['Un elenco che non si carica lo dice, e «Riprova» lo carica', async (app) => {
+    const again = app.button('Riprova', list(app));
+    await answering(app, 'list_mail', { code: 'storage', message: 'Prova di elenco' }, async () => {
+      await app.folder('Archivio');
+      await list(app).getByText('Prova di elenco').waitFor();
+    }, { error: true });
+    await again.click();
+    await app.row('Da archiviare').waitFor();
+    await again.waitFor({ state: 'hidden' });
+  }],
+  ['Urgenti, Notifiche, Newsletter e Tutte', async (app) => {
+    await fresh(app, ['Scadenza urgente']);
+    await fresh(app, ['Avviso automatico'], { headers: { 'Auto-Submitted': 'auto-generated' } });
+    await fresh(app, ['Lettera del mese'], { headers: { 'List-Unsubscribe': '<mailto:basta@example.invalid>' } });
+    const kinds = { Urgenti: 'Scadenza urgente', Notifiche: 'Avviso automatico', Newsletter: 'Lettera del mese' };
+    const chips = app.page.getByRole('group', { name: 'Tipo di posta' });
+    for (const [kind, subject] of Object.entries(kinds)) {
+      await app.button(kind, chips).click();
+      await app.row(subject).waitFor();
+      for (const other of [...Object.values(kinds).filter((s) => s !== subject), 'Da rispondere']) await gone(app, other);
+    }
+    await app.button('Tutte', chips).click();
+    for (const subject of Object.values(kinds)) await app.row(subject).waitFor();
+    await app.button('Notifiche', chips).click();
+    await gone(app, 'Lettera del mese');
+    await app.button('Notifiche', chips).click();
+    await app.row('Lettera del mese').waitFor();
   }],
   ['Ciò che cambia sul sito di Gmail cambia anche qui', async (app) => {
     const { box } = app;
@@ -116,45 +534,220 @@ export default [
       return page.items.find((m) => m.subject === 'Letta sul web')?.read;
     });
   }],
-  ['Le conversazioni mostrano le risposte, anche le proprie', async (app) => {
-    await list(app).getByRole('radio', { name: 'Conversazioni' }).or(list(app).getByRole('button', { name: 'Conversazioni' })).first().click();
+
+  // Conversations.
+  ['Una conversazione lunga: si apre anche con le frecce, le risposte si leggono e si piegano', async (app) => {
+    const start = Date.now() - 40 * 60_000;
+    const id = (n) => `filo-${n}@example.invalid`;
+    await silently(app, () => {
+      arrives(app, 'Filo lungo', { id: id(0), date: new Date(start), flags: ['\\Seen'] });
+      // The first answer has an answer of its own; the others answer the first message.
+      for (let n = 1; n <= 32; n++) arrives(app, 'Re: Filo lungo', { id: id(n), inReplyTo: id(n === 2 ? 1 : 0), body: `Risposta numero ${n}.`, date: new Date(start + n * 60_000), flags: n === 5 ? [] : ['\\Seen'] });
+    });
+    app.box.changed();
+    await toggle('Conversazioni', list(app)).click();
     try {
-      const row = app.row('Riunione di progetto').first();
-      await row.getByRole('button', { name: 'Conversazione', exact: true }).click();
-      await list(app).locator('[data-reply-id]').nth(1).waitFor();
-    } finally {
-      await list(app).getByRole('radio', { name: 'Email' }).or(list(app).getByRole('button', { name: 'Email', exact: true })).first().click();
-    }
+      const row = app.row('Filo lungo').first();
+      await row.waitFor({ timeout: 60000 });
+      const open = app.button('Conversazione', row);
+      const expanded = (is) => until(`the conversation is ${is ? 'open' : 'closed'}`, async () => await open.getAttribute('aria-expanded') === String(is));
+      const more = list(app).locator('[data-reply-more]');
+      const replies = list(app).locator('[data-reply-id]');
+      const shown = (count) => until(`${count} answers`, async () => await replies.count() === count);
+      await until('the whole conversation is here', async () => {
+        const { items } = await app.invoke('list_mail', { query: { folder: 'Inbox', threads: true, offset: 0, limit: 60, search: '' } });
+        return items.find((item) => /Filo lungo/.test(item.subject))?.message_ids.length === 33;
+      }, { timeout: 60000 });
+      await row.locator('[data-mail-open]').focus();
+      await app.page.keyboard.press('ArrowRight');
+      await expanded(true);
+      await shown(30);
+      await app.page.keyboard.press('ArrowLeft');
+      await expanded(false);
+      await open.click();
+      await expanded(true);
+      await more.click();
+      await shown(32);
+      await more.waitFor({ state: 'hidden' });
+      const fold = app.button('Risposte a questo messaggio', list(app)).first();
+      await fold.click();
+      await until('answers folded', async () => await replies.count() < 32);
+      await fold.click();
+      await shown(32);
+      await replies.filter({ hasText: 'Risposta numero 5.' }).locator('[data-reply-open]').click();
+      await app.reader.getByText('Risposta numero 5.').waitFor();
+      await until('Gmail: the answer is read', () => app.box.find('Re: Filo lungo').every(seen));
+    } finally { await toggle('Email', list(app)).click(); }
   }],
-  ['Gli allegati si aprono: PDF, testo e immagine, con il loro nome', async (app) => {
+  ['«Fissa conversazione» e «Completa conversazione» valgono per tutti i suoi messaggi', async (app) => {
+    const id = (n) => `breve-${n}@example.invalid`;
+    arrives(app, 'Filo breve', { id: id(0), date: new Date(Date.now() - 2000) });
+    arrives(app, 'Re: Filo breve', { id: id(1), inReplyTo: id(0) });
+    const all = () => [app.box.one('Filo breve'), app.box.one('Re: Filo breve')];
+    await toggle('Conversazioni', list(app)).click();
+    try {
+      const row = app.row('Filo breve').first();
+      await app.button('Conversazione', row).waitFor({ timeout: 60000 });
+      await row.hover();
+      await app.button('Fissa conversazione', row).click();
+      await until('Gmail: a star on the conversation', () => all().some(starred));
+      await row.hover();
+      await app.button('Rimuovi fissaggio dalla conversazione', row).click();
+      await until('Gmail: no star', () => !all().some(starred));
+      await row.hover();
+      await app.button(/^Completa conversazione · /, row).click();
+      await gone(app, 'Filo breve');
+      await until('Gmail: the whole conversation is done', () => all().every((m) => archived(m) && seen(m)));
+    } finally { await toggle('Email', list(app)).click(); }
+  }],
+
+  // The message being read.
+  ['Gli allegati si aprono: PDF, testo e immagine, con zoom e rotazione', async (app) => {
     await app.open('Contratto firmato');
     for (const [name, words] of [['nota.txt', '1.250,00 €'], ['Fattura n° 12 però.pdf', null], ['foto.png', null]]) {
       await app.reader.getByRole('button', { name: new RegExp(name.replace('.', '\\.')) }).click();
       const panel = app.page.getByRole('dialog', { name });
       await panel.waitFor();
       if (words) await panel.getByText(words).waitFor();
-      else await panel.locator('img, canvas').first().waitFor();
-      if (name.endsWith('.pdf')) {
-        await panel.getByRole('radio', { name: 'Testo' }).or(panel.getByRole('button', { name: 'Testo', exact: true })).first().click();
-        await panel.getByText('Totale 48000 euro').waitFor();
+      else {
+        const page = panel.locator('[data-page]').first();
+        await page.locator('img').waitFor();
+        const width = () => page.locator('xpath=..').evaluate((pages) => parseFloat(pages.style.width));
+        const turned = (degrees) => until(`turned by ${degrees}`, () => page.locator('img').evaluate((img, degrees) => img.style.transform.includes(`rotate(${degrees}deg)`), degrees));
+        const before = await width();
+        await app.button('Aumenta lo zoom', panel).click();
+        await until('larger', async () => await width() > before);
+        await app.button('Riduci lo zoom', panel).click();
+        await until('as before', async () => await width() === before);
+        await app.button('Ruota a destra', panel).click();
+        await turned(90);
+        await app.button('Ruota a sinistra', panel).click();
+        await turned(0);
       }
+      if (name.endsWith('.pdf')) {
+        // The words of a PDF come from the Qamille server, which this workspace does not have: it says so, and the pages stay.
+        await toggle('Testo', panel).click();
+        await panel.getByText(/Non collegato al server Qamille/).first().waitFor();
+        await closeNotices(app);
+        await toggle('Pagine', panel).click();
+        await panel.locator('[data-page] img').first().waitFor();
+      }
+      await answering(app, 'attachment_save', { path: `C:\\${name}`, token: 42, can_open: true }, async (asked) => {
+        await app.button('Scarica l’allegato', panel).click();
+        assert.ok((await first(asked)).attachmentId !== undefined);
+        await app.page.getByText(`Allegato salvato: C:\\${name}`).first().waitFor();
+      });
+      await answering(app, 'saved_file_reveal', null, async (asked) => {
+        await app.button('Mostra nella cartella').click();
+        assert.equal((await first(asked)).token, 42);
+      });
       await app.button('Chiudi l’allegato', panel).click();
       await panel.waitFor({ state: 'hidden' });
     }
   }],
-  ['Una newsletter HTML si legge e le immagini remote restano bloccate', async (app) => {
-    await app.open('Novità di dicembre');
-    await app.page.frameLocator('iframe[title="Contenuto del messaggio"]').getByRole('heading', { name: 'Novità' }).waitFor();
-    await app.button('Mostra immagini').waitFor();
+  ['Un’anteprima che non riesce: «Riprova l’anteprima» e «Mostra il testo estratto»', async (app) => {
+    await app.open('Contratto firmato');
+    for (const [name, button, shown] of [['foto.png', 'Riprova l’anteprima', (panel) => panel.locator('[data-page] img').first()], ['nota.txt', 'Mostra il testo estratto', (panel) => panel.getByText('1.250,00 €')]]) {
+      const panel = app.page.getByRole('dialog', { name });
+      await answering(app, 'attachment_preview_source', { code: 'mail', message: 'Prova di anteprima' }, async () => {
+        await app.reader.getByRole('button', { name: new RegExp(name) }).click();
+        await panel.getByText('Prova di anteprima').waitFor();
+      }, { error: true });
+      await app.button(button, panel).click();
+      await shown(panel).waitFor();
+      await app.button('Chiudi l’allegato', panel).click();
+    }
   }],
-  ['Stampa: l’anteprima si apre e si chiude', async (app) => {
-    await app.open('Benvenuta in studio');
-    await app.command('Stampa email');
+  ['Un messaggio allegato si apre, con dentro i suoi allegati; uno rotto si apre come file', async (app) => {
+    const deep = compose({ from: BRUNO, to: ALBA, subject: 'Messaggio profondo', body: 'In fondo a tutto.' });
+    const inner = compose({ from: BRUNO, to: ALBA, subject: 'Messaggio interno', body: 'Dentro il primo.', files: [{ name: 'profondo.eml', bytes: deep }, { name: 'dentro.txt', type: 'text/plain', bytes: Buffer.from('Testo di dentro') }] });
+    await fresh(app, ['Con messaggi dentro'], { files: [{ name: 'interno.eml', bytes: inner }, { name: 'rotto.eml', bytes: Buffer.from('solo parole sciolte') }, { name: 'rovinata.png', type: 'image/png', bytes: Buffer.from('non una foto') }] });
+    const panel = (name) => app.page.getByRole('dialog', { name, exact: true });
+    const show = (name) => app.reader.getByRole('button', { name: new RegExp(name) }).click();
+    const close = async (name) => { await app.button('Chiudi l’allegato', panel(name)).click(); await panel(name).waitFor({ state: 'hidden' }); };
+    await app.open('Con messaggi dentro');
+    await answering(app, 'read_attached_message', { code: 'mail', message: 'Prova di apertura' }, async () => {
+      await show('interno.eml');
+      await panel('interno.eml').getByText('Prova di apertura').waitFor();
+    }, { error: true });
+    await app.button('Riprova', panel('interno.eml')).click();
+    await panel('interno.eml').getByText('Dentro il primo.').waitFor();
+    for (const [name, words] of [['profondo.eml', 'In fondo a tutto.'], ['dentro.txt', 'Testo di dentro']]) {
+      await app.button(new RegExp(name), panel('interno.eml')).click();
+      await panel(name).getByText(words).waitFor();
+      await app.button('Torna a interno.eml', panel(name)).click();
+      await panel('interno.eml').getByRole('heading', { name: 'Messaggio interno' }).waitFor();
+    }
+    await close('interno.eml');
+    await show('rotto.eml');
+    await app.button('Apri come file', panel('rotto.eml')).click();
+    await panel('rotto.eml').getByText('solo parole sciolte').waitFor();
+    await close('rotto.eml');
+    await show('rovinata.png');
+    await panel('rovinata.png').getByText('Il file dell’immagine è danneggiato o non è leggibile.').waitFor();
+    await close('rovinata.png');
+  }],
+  ['Una newsletter HTML si legge, «Mostra immagini» le chiede e i collegamenti vanno al posto giusto', async (app) => {
+    await fresh(app, ['Listino'], { html: '<h1>Novità</h1><p><a href="https://example.invalid/listino">Il listino</a>, oppure <a href="mailto:carla.blu@example.invalid?subject=Una%20domanda">scrivi</a>.</p><img src="https://example.invalid/foto.png" width="10" height="10">' });
+    let requests = 0;
+    const spy = (request) => { if (request.url() === 'https://example.invalid/foto.png') requests++; };
+    app.page.on('request', spy);
+    try {
+      await app.open('Listino');
+      const body = app.page.frameLocator('iframe[title="Contenuto del messaggio"]');
+      await body.getByRole('heading', { name: 'Novità' }).waitFor();
+      await app.button('Mostra immagini').waitFor();
+      assert.equal(requests, 0);
+      await app.button('Mostra immagini').click();
+      await until('the picture is asked', () => requests);
+      await answering(app, 'open_link', null, async (asked) => {
+        await body.getByRole('link', { name: 'Il listino' }).click();
+        assert.equal((await first(asked)).url, 'https://example.invalid/listino');
+      });
+      await body.getByRole('link', { name: 'scrivi' }).click();
+      await until('a message about the question', async () => await app.field('Oggetto', app.composer).inputValue() === 'Una domanda');
+      await app.composer.getByText(/carla\.blu@example\.invalid|Carla Blu/).first().waitFor();
+      await discard(app);
+    } finally { app.page.off('request', spy); }
+  }],
+  ['Stampa di un messaggio e di tutta la conversazione', async (app) => {
     const preview = app.page.getByRole('dialog', { name: 'Anteprima di stampa dell’email' });
-    await preview.getByText('la scrivania è pronta').waitFor();
-    await app.button('Chiudi l’anteprima di stampa', preview).click();
-    await preview.waitFor({ state: 'hidden' });
+    for (const [subject, command, pages, words] of [['Benvenuta in studio', 'Stampa email', 1, 'la scrivania è pronta'], ['Riunione di progetto', 'Stampa conversazione', 3, 'Va bene giovedì.']]) {
+      await app.open(subject);
+      await app.command(command);
+      await preview.getByText(words).waitFor();
+      assert.equal(await preview.locator('.print-message').count(), pages);
+      await answering(app, 'print_mail', null, async (asked) => {
+        await app.button('Stampa / Salva PDF', preview).click();
+        await first(asked);
+      });
+      await app.button('Chiudi l’anteprima di stampa', preview).click();
+      await preview.waitFor({ state: 'hidden' });
+    }
   }],
+  ['«Scarica .eml», i dettagli e le copie dell’oggetto e dell’indirizzo', async (app) => {
+    const id = await idOf(app, 'Benvenuta in studio');
+    await app.open('Benvenuta in studio');
+    await answering(app, 'export_mail', null, async (asked) => {
+      await app.command('Scarica .eml');
+      const { ids, format } = await first(asked);
+      assert.deepEqual([ids, format], [[id], 'eml']);
+    });
+    const close = app.button('Chiudi dettagli', app.reader);
+    await app.command('Dettagli del messaggio');
+    await close.click();
+    await close.waitFor({ state: 'hidden' });
+    await app.command('Dettagli del messaggio');
+    await close.waitFor();
+    await app.command('Nascondi dettagli');
+    await close.waitFor({ state: 'hidden' });
+    for (const [button, words] of [['Copia l’oggetto', 'Benvenuta in studio'], [`Copia ${FRIEND}`, FRIEND]]) {
+      await app.button(button, app.reader).first().click();
+      await until(`${words} in the clipboard`, async () => await app.clipboard() === words);
+    }
+  }],
+
+  // Places and window.
   ['Le cartelle: Inviati, Archivio, Cestino ed etichette', async (app) => {
     for (const [folder, subject] of [['Inviati', 'Riunione di progetto'], ['Archivio', 'Già archiviato'], ['Cestino', 'Nel cestino']]) {
       await app.folder(folder);
@@ -165,30 +758,219 @@ export default [
     await app.row('Caffè perché no').first().waitFor();
   }],
   ['Le due caselle si guardano insieme o una alla volta', async (app) => {
+    await studio(app);
     await app.choose('Account', new RegExp(OTHER), app.sidebar);
     await app.row('Solo per lo studio').waitFor();
-    assert.equal(await app.row('Benvenuta in studio').count(), 0);
-    await app.choose('Account', /Tutti gli account/, app.sidebar);
+    await gone(app, 'Benvenuta in studio');
+    await app.choose('Account', new RegExp(ME), app.sidebar);
     await app.row('Benvenuta in studio').first().waitFor();
+    await gone(app, 'Solo per lo studio');
+    await app.choose('Account', /Tutti gli account/, app.sidebar);
+    await app.row('Solo per lo studio').waitFor();
   }],
-  ['Copiare l’oggetto e un indirizzo', async (app) => {
-    await app.open('Benvenuta in studio');
-    await app.button('Copia l’oggetto', app.reader).click();
-    await until('the subject in the clipboard', async () => (await app.page.evaluate(() => navigator.clipboard.readText())) === 'Benvenuta in studio');
+  ['La «Palette comandi» esegue ogni comando', async (app) => {
+    const palette = app.page.getByRole('dialog', { name: 'Palette comandi' });
+    const run = async (command) => {
+      await app.page.keyboard.press('Control+Shift+K');
+      await palette.getByRole('combobox').fill(command);
+      await palette.getByRole('option', { name: command }).first().click();
+      await palette.waitFor({ state: 'hidden' });
+    };
+    const here = app.page.locator('[data-slot="toolbar-tabs"] [aria-current="page"]');
+    await app.button('Palette comandi').click();
+    await palette.waitFor();
+    await app.page.keyboard.press('Escape');
+    await palette.waitFor({ state: 'hidden' });
+    for (const place of ['Calendario', 'Rubrica', 'Riunioni', 'Assistente']) {
+      await run(place);
+      await until(`the place is ${place}`, async () => (await here.innerText()).includes(place));
+    }
+    await run('Attività');
+    await app.page.locator('.activity-page').waitFor();
+    await run('Impostazioni');
+    await app.page.getByRole('heading', { name: 'Impostazioni', exact: true }).first().waitFor();
+    await run('Posta in arrivo');
+    await list(app).getByRole('heading', { name: 'Posta in arrivo' }).waitFor();
+    await run('Cerca nella posta');
+    const search = app.page.getByRole('searchbox', { name: 'Cerca email' });
+    await until('the search has the focus', () => search.evaluate((field) => field === document.activeElement));
+    await app.page.keyboard.press('Escape');
+    await silently(app, async () => {
+      arrives(app, 'Dalla palette');
+      await run('Sincronizza posta');
+      await app.row('Dalla palette').waitFor();
+    });
+    await run('Nuovo messaggio');
+    await app.field('Oggetto', app.composer).waitFor();
+    await discard(app);
   }],
-  ['Senza rete la posta resta leggibile e al ritorno riparte', async (app) => {
+  ['Senza bozze, «Bozze» offre un «Nuovo messaggio»', async (app) => {
+    await until('no draft', async () => !(await app.invoke('workspace_snapshot')).drafts.length);
+    await app.folder('Bozze');
+    await app.button('Nuovo messaggio', app.page.locator('.drafts-page')).click();
+    await app.field('Oggetto', app.composer).fill('Dalla pagina delle bozze');
+    await app.button('Salva e chiudi la bozza', app.composer).click();
+    await app.page.getByRole('list', { name: 'Bozze' }).getByRole('button', { name: /Dalla pagina delle bozze/ }).click();
+    await discard(app);
+    await until('no draft again', async () => !(await app.invoke('workspace_snapshot')).drafts.length);
+  }],
+  ['«Attiva o disattiva l’aspetto scuro» resta dopo la riapertura', async (app) => {
+    const button = app.button('Attiva o disattiva l’aspetto scuro');
+    const scheme = () => app.page.evaluate(() => document.documentElement.dataset.scheme);
+    const saved = await app.page.evaluate(() => localStorage.getItem('qamille:appearance'));
+    const before = await scheme();
+    const other = before === 'dark' ? 'light' : 'dark';
+    await button.click();
+    await until(`the ${other} appearance`, async () => await scheme() === other);
+    await reload(app);
+    await until(`still ${other}`, async () => await scheme() === other);
+    await button.click();
+    await until('as before', async () => await scheme() === before);
+    await app.page.evaluate((saved) => { if (saved) localStorage.setItem('qamille:appearance', saved); else localStorage.removeItem('qamille:appearance'); }, saved);
+    await reload(app);
+  }],
+  ['La barra laterale si allarga e si comprime, e resta così', async (app) => {
+    const handle = app.page.getByRole('separator', { name: 'Ridimensiona la barra laterale' });
+    const width = async () => Number(await handle.getAttribute('aria-valuenow'));
+    const drawn = async () => (await app.sidebar.boundingBox()).width;
+    const before = await width();
+    const wide = await drawn();
+    await handle.press('Shift+ArrowRight');
+    await until('wider', async () => await width() > before && await drawn() > wide);
+    const after = await width();
+    await app.button('Comprimi la barra laterale').click();
+    await until('a rail', async () => await drawn() < wide);
+    await reload(app);
+    await app.button('Espandi la barra laterale').click();
+    await until('as wide as it was left', async () => await width() === after);
+    await handle.dblclick();
+    await until('the first width', async () => await width() === before);
+  }],
+  ['«Cronologia delle attività», «Vedi tutta l’attività», i suoi filtri e il menu utente', async (app) => {
+    await fresh(app, ['Da ricordare']);
+    await app.open('Da ricordare');
+    await app.command('Archivia messaggio');
+    await until('the history has it', async () => (await app.invoke('activity_recent', { limit: 50 })).some((entry) => entry.subject === 'Da ricordare' && entry.code === 'archive'));
+    const history = app.button(/^Cronologia delle attività/, app.sidebar);
+    const panel = app.page.locator('#activity-panel');
+    await history.click();
+    await panel.locator('[data-activity-seq]').filter({ hasText: 'Da ricordare' }).first().waitFor();
+    await history.click();
+    await panel.waitFor({ state: 'hidden' });
+    await history.click();
+    await app.button('Vedi tutta l’attività', panel).click();
+    const page = app.page.locator('.activity-page');
+    const row = page.locator('[data-activity-seq]').filter({ hasText: 'Da ricordare' }).first();
+    await row.waitFor();
+    for (const [filter, state] of [['Eventi', 'hidden'], ['Azioni', 'visible'], ['Errori', 'hidden'], ['Tutto', 'visible']]) {
+      await toggle(filter, page).click();
+      await row.waitFor({ state });
+    }
+    const user = app.page.locator('[data-slot="sidebar-account"]').getByRole('button').first();
+    await user.click();
+    await app.page.getByRole('menuitem', { name: 'Cronologia delle attività' }).click();
+    await panel.waitFor();
+    await user.click();
+    await app.page.getByRole('menuitem', { name: 'Impostazioni' }).click();
+    await app.page.getByRole('heading', { name: 'Impostazioni', exact: true }).first().waitFor();
+  }],
+  ['A finestra stretta: «Apri il menu» e «Torna ai messaggi»', async (app) => {
+    await narrow(app, async () => {
+      const back = app.button('Torna ai messaggi', app.reader);
+      await app.row('Benvenuta in studio').first().locator('[data-mail-open]').click();
+      await app.reader.getByText('la scrivania è pronta').waitFor();
+      await gone(app, 'Contratto firmato');
+      await back.click();
+      await app.row('Contratto firmato').waitFor();
+      await app.button('Apri il menu').click();
+      const drawer = app.page.getByRole('dialog', { name: 'Barra laterale' });
+      await app.button(/^Archivio/, drawer).click();
+      await drawer.waitFor({ state: 'hidden' });
+      await app.row('Da archiviare').waitFor();
+    });
+  }],
+  ['«Ingrandisci», «Ripristina» e «Riduci a icona»', async (app) => {
+    const maximized = (is) => until(is ? 'maximized' : 'as it was', async () => await app.invoke('plugin:window|is_maximized', { label: 'main' }) === is);
+    await app.button('Ingrandisci').click();
+    await maximized(true);
+    await app.button('Ripristina').click();
+    await maximized(false);
+    const main = async () => (await windowsOf(app)).find((w) => w.cls !== '#32770' && w.title.startsWith('Qamille'));
+    await app.button('Riduci a icona').click();
+    const { hwnd } = await until('minimized', async () => { const window = await main(); return window.minimized && window; });
+    // WM_SYSCOMMAND, SC_RESTORE: what the button of the taskbar does.
+    await windows('post', hwnd, 0x112, 0xf120);
+    await until('back on the screen', async () => !(await main()).minimized);
+  }],
+
+  // What goes wrong.
+  ['Un’azione rifiutata si legge: «Ignora» una alla volta, «Ignora tutte» insieme', async (app) => {
+    await studio(app);
+    const box = app.google.mailbox(OTHER);
+    const subjects = ['Rifiutato uno', 'Rifiutato due', 'Rifiutato tre'];
+    await fresh(app, subjects, { box, to: OTHER });
+    const ids = await Promise.all(subjects.map((subject) => idOf(app, subject)));
+    const failed = async () => (await actions(app)).filter((a) => a.status === 'failed').length;
+    const password = app.google.passwords.get(OTHER);
+    app.google.passwords.set(OTHER, 'cambiata altrove');
+    try {
+      const archive = async (from, to) => {
+        for (const id of ids.slice(from, to)) await app.invoke('queue_mail_action', { id, action: 'archive', value: null });
+        for (const session of app.google.imapSessions) session.destroy();
+        await until('Gmail refused', async () => await failed() === to - from, { timeout: 60000 });
+      };
+      await archive(0, 1);
+      await app.notices.getByText(/^Impossibile confermare/).waitFor();
+      await app.button('Ignora l’azione non riuscita', app.notices).click();
+      await until('nothing left to say', async () => !(await failed()));
+      await archive(1, 3);
+      await app.notices.getByText('2 azioni non confermate').waitFor();
+      await app.button('Ignora tutte', app.notices).click();
+      await until('nothing left again', async () => !(await failed()));
+    } finally { app.google.passwords.set(OTHER, password); }
+    assert.ok(subjects.every((subject) => box.one(subject).labels.has(inbox)));
+    await app.button('Sincronizza posta').click();
+    for (const subject of subjects) await app.row(subject).waitFor();
+    await app.page.getByText('Sincronizzazione non riuscita', { exact: true }).waitFor({ state: 'hidden', timeout: 60000 });
+    await closeNotices(app);
+  }],
+  ['Senza rete la posta resta leggibile, si può rinunciare a un’azione e al ritorno tutto riparte', async (app) => {
+    await fresh(app, ['Letto senza rete', 'Da rinunciare']);
+    await until('the text is here before the network goes', () => app.google.transferred.some((part) => part.subject === 'Letto senza rete' && !/^HEADER/.test(part.section)));
+    await app.open('Caffè perché no');
+    await app.reader.getByText('Però è già città').waitFor();
     app.google.goOffline();
     try {
-      await app.open('Caffè perché no');
-      await app.reader.getByText('Però è già città').waitFor();
-      await app.command('Archivia messaggio');
-      await app.page.waitForTimeout(7000);
+      await app.open('Letto senza rete');
+      await app.reader.getByText('Testo di «Letto senza rete».').waitFor();
+      for (const subject of ['Caffè perché no', 'Da rinunciare']) {
+        await app.open(subject);
+        await app.command('Archivia messaggio');
+        await gone(app, subject);
+      }
+      await app.button('Attività in corso: apri l’elenco').click();
+      await app.page.locator('#activity-panel').getByRole('list', { name: 'In corso' }).getByText(/^Conferma/).waitFor();
+      await app.button(/^Rinuncia: .*Da rinunciare/, app.notices).click();
+      await app.row('Da rinunciare').waitFor();
       assert.ok(app.box.one('Caffè perché no').labels.has(inbox));
+      assert.ok(!seen(app.box.one('Letto senza rete')));
+      assert.equal(await app.notices.getByText(/^Impossibile confermare/).count(), 0);
     } finally { app.google.goOnline(); }
-    await until('archived on Gmail after the network is back', () => !app.box.one('Caffè perché no').labels.has(inbox), { timeout: 90000 });
+    await on(app, 'Caffè perché no', 'is archived once the network is back', archived, { timeout: 90000 });
+    await on(app, 'Letto senza rete', 'is read once the network is back', seen, { timeout: 90000 });
+    assert.ok(app.box.one('Da rinunciare').labels.has(inbox));
     arrives(app, 'Di nuovo in rete');
     await app.button('Sincronizza posta').click();
     await app.row('Di nuovo in rete').waitFor({ timeout: 60000 });
-    assert.equal(app.box.email, ME);
+    await closeNotices(app);
   }],
 ];
+/** The second mailbox, when «accesso» did not run whole. */
+async function studio(app) {
+  if ((await app.invoke('workspace_snapshot')).accounts.some((a) => a.email === OTHER)) return;
+  await app.invoke('connect_password', { name: 'Studio', email: OTHER, password: 'abcdefghijklmnop' });
+  await reload(app);
+  await app.row('Solo per lo studio').waitFor({ timeout: 60000 });
+}
+
+export default steps.map(([title, run]) => [title, async (app) => { try { await run(app); } finally { await tidy(app).catch(() => {}); } }]);

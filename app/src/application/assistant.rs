@@ -172,7 +172,11 @@ impl AssistantService {
             return Err(AppError::validation("Enter a question"));
         }
         let store = self.context.read_shared()?;
-        let sources = self.search.search(&store, question, 8)?;
+        let mut sources = self.search.search(&store, question, 8)?;
+        if sources.is_empty() && let Some(any) = any_word(question) {
+            // Without the meaning index a search wants every word, and no message holds a whole question.
+            sources = self.search.search(&store, &any, 8)?;
+        }
         let mut context = String::new();
         let reader = super::mail::MailService::new(self.context.clone());
         for hit in &sources {
@@ -196,10 +200,8 @@ impl AssistantService {
         context.push_str(&calendar_context(&store.events, question, now));
         let mut meeting_sources = vec![];
         if let Some(meetings) = &self.meetings && include_meeting_sources(question) {
-            let stop_words = ["the", "and", "what", "about", "meeting", "meetings", "quale", "quali", "della", "delle", "degli", "abbiamo", "sono", "cosa", "come", "per", "con", "che", "una", "del", "nel", "oggi", "domani", "have", "today", "tomorrow"];
             let mut seen = std::collections::HashSet::new();
-            for term in question.split(|c: char| !c.is_alphanumeric()).map(str::to_lowercase)
-                .filter(|t| t.chars().count() >= 3 && !stop_words.contains(&t.as_str())).take(12) {
+            for term in telling_words(question) {
                 for hit in meetings.search(&term)? {
                     let key = (hit.meeting_id, hit.kind.clone(), hit.version.clone(), hit.segment_id.clone(), hit.text.clone());
                     if meeting_sources.len() < 8 && seen.insert(key) { meeting_sources.push(hit); }
@@ -313,11 +315,32 @@ impl AssistantService {
     }
 }
 
+/// The words of a question that say what it is about, at most twelve.
+fn telling_words(question: &str) -> Vec<String> {
+    const STOP_WORDS: [&str; 41] = [
+        "the", "and", "what", "about", "meeting", "meetings", "have", "today", "tomorrow", "who", "when", "does", "did",
+        "say", "says", "quale", "quali", "quando", "della", "delle", "degli", "dello", "dei", "abbiamo", "sono", "cosa",
+        "come", "per", "con", "che", "chi", "una", "del", "nel", "nella", "dice", "detto", "scritto", "oggi", "domani", "mail",
+    ];
+    question.split(|c: char| !c.is_alphanumeric()).map(str::to_lowercase)
+        .filter(|t| t.chars().count() >= 3 && !STOP_WORDS.contains(&t.as_str())).take(12).collect()
+}
+/// The search for messages that hold any of those words, the closest first.
+fn any_word(question: &str) -> Option<String> {
+    let words = telling_words(question);
+    (!words.is_empty()).then(|| words.join(" OR "))
+}
+
 #[cfg(test)]
 mod calendar_privacy_tests {
     use super::*;
     use crate::model::Event;
 
+    #[test]
+    fn a_whole_question_becomes_a_search_for_any_of_its_words() {
+        assert_eq!(super::any_word("Che cosa dice Bruno della scrivania?").as_deref(), Some("bruno OR scrivania"));
+        assert_eq!(super::any_word("Che cosa?"), None);
+    }
     #[test]
     fn calendar_notes_require_consecutive_whole_title_words() {
         let events = [

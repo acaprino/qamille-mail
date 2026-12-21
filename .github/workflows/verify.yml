@@ -26,6 +26,7 @@ on:
     inputs:
       jobs: { type: string, default: '' }
       exe_run: { type: string, default: '' }
+      areas: { type: string, default: '["accesso","posta","scrittura","calendario","contatti ricerca","impostazioni","assistente riunioni","riavvio"]' }
 
 permissions:
   contents: read
@@ -190,6 +191,9 @@ jobs:
     if: ${{ !cancelled() && contains(inputs.jobs, 'live') && (needs.exe.result == 'success' || inputs.exe_run != '') }}
     runs-on: windows-2022
     timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix: { area: '${{ fromJSON(inputs.areas || ''[]'') }}' }
     permissions: { contents: read, actions: read }
     env: { GH_TOKEN: '${{ github.token }}' }
     defaults: { run: { shell: pwsh } }
@@ -207,7 +211,7 @@ jobs:
           Get-ChildItem release
       - run: cd desktop; npm ci --ignore-scripts
       - run: pwsh -NoProfile -File .github/scripts/webview2.ps1
-      - run: cd desktop; npm run test:live
+      - run: cd desktop; npm run test:live ${{ matrix.area }}
       - if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: live, path: checks/live, if-no-files-found: warn, retention-days: 5 }
+        with: { name: 'live-${{ strategy.job-index }}', path: checks/live, if-no-files-found: warn, retention-days: 5 }

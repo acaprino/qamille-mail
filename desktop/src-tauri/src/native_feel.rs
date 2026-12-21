@@ -243,7 +243,8 @@ mod webview2 {
     use tauri::WebviewWindow;
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR,
-        COREWEBVIEW2_NAVIGATION_KIND, COREWEBVIEW2_NAVIGATION_KIND_BACK_OR_FORWARD, COREWEBVIEW2_PERMISSION_STATE,
+        COREWEBVIEW2_NAVIGATION_KIND, COREWEBVIEW2_NAVIGATION_KIND_BACK_OR_FORWARD, COREWEBVIEW2_PERMISSION_KIND,
+        COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ, COREWEBVIEW2_PERMISSION_STATE, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
         COREWEBVIEW2_PERMISSION_STATE_DEFAULT, COREWEBVIEW2_PERMISSION_STATE_DENY, COREWEBVIEW2_PROCESS_FAILED_KIND,
         COREWEBVIEW2_WEB_ERROR_STATUS, COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED, ICoreWebView2_11,
         ICoreWebView2ContextMenuRequestedEventArgs, ICoreWebView2Controller, ICoreWebView2NavigationStartingEventArgs,
@@ -336,7 +337,8 @@ mod webview2 {
             }));
             core.add_FrameNavigationStarting(&handler, &mut token)?;
 
-            // Microphone, camera, location, notifications, reading the clipboard: the app asks for none,
+            // Reading the clipboard is for the app's own page alone, whose editor has «Incolla» in its menu.
+            // Microphone, camera, location, notifications: the app asks for none,
             // and a browser's "tauri.localhost wants to…" prompt does not belong in a Windows app. Denied
             // without asking, unless a handler added earlier (wry's, for a permission Tauri was told to
             // allow) has answered.
@@ -350,6 +352,15 @@ mod webview2 {
                 // effort: a denial kept there is still a denial.
                 if let Ok(args) = args.cast::<ICoreWebView2PermissionRequestedEventArgs3>() {
                     let _ = args.SetSavesInProfile(false);
+                }
+                let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+                let mut uri = PWSTR::null();
+                let pastes = args.PermissionKind(&mut kind).is_ok()
+                    && kind == COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ
+                    && args.Uri(&mut uri).is_ok()
+                    && crate::shell_rules::is_app_page(&take_pwstr(uri), None);
+                if pastes {
+                    return args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW);
                 }
                 args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)
             }));

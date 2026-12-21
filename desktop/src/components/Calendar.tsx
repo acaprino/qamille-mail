@@ -905,6 +905,22 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     else await load();
     return true;
   }
+  // An event dragged to another time, or made longer: the form carries the change. One that others see, or that repeats,
+  // waits for «Salva», where the person chooses whom to tell and which occurrences move.
+  async function reschedule(event: VisibleCalendarEvent, next: { start: string; end: string; allDay: boolean }) {
+    if (s.busy) return;
+    if (s.form && derive().dirty) return busyEditing();
+    openEditor(event);
+    const { locked, isRecurring } = derive();
+    if (locked) return;
+    const last = next.end.slice(0, 10);
+    // Schedule counts the last day of an all-day event in it, and calls midnight the hour 24 of the day it ends.
+    const end = next.allDay ? addDays(last, 1) : next.end.endsWith('T24:00') ? `${addDays(last, 1)}T00:00` : next.end;
+    Object.assign(s, { start: next.allDay ? next.start.slice(0, 10) : next.start, end, allDay: next.allDay });
+    if (isRecurring || event.attendees.length) return;
+    s.sheetVisible = false;
+    if (!(await save())) s.sheetVisible = s.form;
+  }
   // Event drafts stay in memory while navigating. Only an explicit save can create an event or send invitations.
   useDirtyCloseGuard(
     'calendar-event',
@@ -1220,6 +1236,10 @@ export default function Calendar({ active = true, notify, openSettings, resume }
         selectedEventId={s.form ? (selected ? eventKey(selected) : DRAFT) : null}
         onEventSelect={(item) => (item.source ? requestEvent(item.source) : resumeEditor())}
         onSlotSelect={selectSlot}
+        {...(desktop && {
+          onEventMove: (item, next) => void (item.source && reschedule(item.source, next)),
+          onEventResize: (item, next) => void (item.source && reschedule(item.source, { ...next, allDay: false })),
+        })}
         actions={
           <>
             {hasGoogle && (

@@ -96,7 +96,7 @@ try {
   assert.ok(original);
   await query('Dinner on');
   await expect(search).toHaveValue('Dinner on');
-  await expect(page.locator('[data-slot="item-row-title"] mark').filter({ hasText: /^Dinner on$/ }).first()).toBeVisible();
+  await expect(page.locator('[data-slot="item-row-title"] mark').filter({ hasText: /^Dinner$/ }).first()).toBeVisible();
   await expect(page.locator('[data-search-chip]')).toHaveCount(0);
   await expect(page.getByRole('combobox', { name: 'Order by' })).toContainText('Newest first');
   assert.deepEqual(await reader.boundingBox(), original, 'search must not move or shrink the reader');

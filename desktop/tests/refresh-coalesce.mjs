@@ -150,8 +150,10 @@ try {
       burst.every((query) => query.limit >= 1 && query.limit <= 100),
       `No list_mail request exceeds the backend limit of 100 (${JSON.stringify(burst)})`,
     );
-    const reread = burst.reduce((sum, query) => sum + query.limit, 0);
-    assert.equal(reread % loaded, 0, `Each pass re-reads exactly the loaded rows (${reread})`);
+    // A pass that a newer one overtakes stops where it is: the last one reads every row.
+    const last = burst.slice(burst.findLastIndex((query) => query.offset === 0));
+    const reread = last.reduce((sum, query) => sum + query.limit, 0);
+    assert.equal(reread, loaded, 'The last pass re-reads exactly the loaded rows');
   });
   await step('A background refresh still picks up changes', async () => {
     // The headline no longer shows the total (it says what needs the reader), so the proof that

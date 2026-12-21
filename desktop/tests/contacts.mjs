@@ -205,6 +205,7 @@ try {
     await expect(row('Mario Rossi')).toHaveCount(2);
     await expect(page.getByRole('list', { name: 'Contacts' }).getByRole('button', { name: /Mario Rossi.*Google/s })).toHaveCount(1);
     await expect(duplicatesButton()).toHaveCount(1);
+    await page.getByRole('button', { name: 'Close duplicates' }).click();
   });
 
   await step('Delete asks per book and Hide removes a mail-only contact from the list', async () => {

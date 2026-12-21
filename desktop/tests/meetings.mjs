@@ -465,15 +465,16 @@ try {
     await expect(group('live')).toHaveCount(0);
     assert.equal((await previewApi('meeting_capture_status')).state, 'saved');
 
-    // Without a name the meeting gets the fallback title; the row is In corso, on top, and open.
+    // Without a name the meeting is called by its day and time; the row is In corso, on top, and open.
     await recordNow().click();
     await page.getByRole('button', { name: 'Registra', exact: true }).click();
     await expect(dialog).toHaveCount(0);
     await expect(group('live')).toHaveCount(1);
     assert.equal((await groupLabels())[0], 'In corso');
-    assert.deepEqual(await titlesIn('live'), ['Riunione di esempio']);
-    await expect(rowOf('Riunione di esempio').locator('[data-slot="dot"]')).toBeVisible();
-    await expect(rowOf('Riunione di esempio').locator(':is([data-slot="item-row-button"], button[data-slot="item-row"])')).toHaveAttribute(
+    const [untitled] = await titlesIn('live');
+    assert.match(untitled, /^Riunione del \d{2}\/\d{2}\/\d{4}, \d{2}:\d{2}$/);
+    await expect(rowOf(untitled).locator('[data-slot="dot"]')).toBeVisible();
+    await expect(rowOf(untitled).locator(':is([data-slot="item-row-button"], button[data-slot="item-row"])')).toHaveAttribute(
       'aria-current',
       'true',
     );
@@ -490,7 +491,7 @@ try {
     await name.press('Enter');
     await expect(dialog).toHaveCount(0);
     assert.deepEqual(await titlesIn('live'), ['Chiamata con il fornitore']);
-    assert.ok((await titlesIn('past')).includes('Riunione di esempio'));
+    assert.ok((await titlesIn('past')).includes(untitled));
     await previewApi('meeting_stop');
   });
 

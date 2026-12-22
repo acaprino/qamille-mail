@@ -40,7 +40,7 @@ Usa il [profilo di collaudo](README.md) con Work e Personal, una conversazione c
 
 Serve una casella PEC vera, di prova, e un'altra casella PEC che faccia da destinatario. Il profilo simulato non ne ha una.
 
-1. In Impostazioni, Account, Posta certificata (PEC) scegli il gestore. Prova prima una password sbagliata. L'errore dice che il gestore l'ha rifiutata e non compare nessuna casella. Con quella giusta la casella compare e scarica la posta.
+1. In Impostazioni, Account, premi Aggiungi account, scegli Posta certificata (PEC) e poi il gestore. Prova prima una password sbagliata. L'errore dice che il gestore l'ha rifiutata e non compare nessuna casella. Con quella giusta la casella compare e scarica la posta.
 2. Apri una PEC ricevuta. Mittente, oggetto e allegati sono quelli di chi ha scritto, non del gestore. Esportala come EML e apri il file con un altro programma. Dentro ci sono la busta, `daticert.xml` e `postacert.eml`.
 3. Scrivi una PEC all'altra casella, con un PDF. Il pulsante dice Invia PEC e Ccn non c'è. Dopo l'invio lo stato passa da Nessuna ricevuta ad Accettata e poi a Consegnata. Nella webmail del gestore il messaggio è una sola volta in Inviata.
 4. Scrivi a due destinatari, di cui uno con un indirizzo PEC inesistente. Lo stato è diverso per ciascuno. Apri una ricevuta. Rispondi è disattivato.

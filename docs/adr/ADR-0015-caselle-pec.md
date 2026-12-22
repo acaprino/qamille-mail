@@ -9,7 +9,7 @@ scope:
     - app/src/domain/pec.rs
     - app/src/infrastructure/pec.rs
     - desktop/src/lib/pec.ts
-    - desktop/src/components/ConnectPec.tsx
+    - desktop/src/components/AddAccount.tsx
     - desktop/src/components/PecStatus.tsx
   modules:
   domains:

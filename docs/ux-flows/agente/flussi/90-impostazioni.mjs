@@ -148,22 +148,24 @@ flowchart TD
     title: 'Impostazioni: collegare un account di posta',
     category,
     page: 'Impostazioni › Account',
-    summary: 'Consulta la guida Google, apre il modulo per la password per le app e quello per la frase di trasferimento.',
-    goal: 'La sezione «Account» elenca le caselle collegate e collega quelle nuove. La via normale è «Accedi con Google», che passa dal browser; in alternativa una password per le app. In fondo, la frase di trasferimento che permette di portare le credenziali su un altro computer.',
+    summary: 'Vede gli account collegati, sceglie il tipo di quello da aggiungere, consulta la guida Google e apre la frase di trasferimento.',
+    goal: 'La sezione «Account» elenca le caselle collegate; sotto, «Aggiungi account» chiede il tipo di quella nuova: Google, che passa dal browser, una casella PEC o una password per le app. In fondo, in «Credenziali», la frase di trasferimento che permette di portare le credenziali su un altro computer.',
     diagram: `
 flowchart TD
   A[Impostazioni → «Account»] --> B[Elenco «Account configurati»]
-  A -->|«Accedi con Google»| C[Browser: consenso di Google]
+  A -->|«Aggiungi account»| T[Che tipo di casella?]
+  T -->|«Google»| C[Browser: consenso di Google]
   C -->|consenso dato| D[«Account Google collegato», prima sincronizzazione]
   C -->|annullato o scaduto| A
-  A -->|«Come attivare l’accesso Google»| E[Guida passo per passo]
-  A -->|«Usa una password per le app di Google»| F[Indirizzo e password per le app → «Collega account»]
+  T -->|«Posta certificata (PEC)»| P[Gestore, indirizzo e password → «Collega la casella PEC»]
+  T -->|«Come attivare l’accesso Google»| E[Guida passo per passo]
+  T -->|«Password per le app di Google»| F[Indirizzo e password per le app → «Collega account»]
   A -->|«Opzioni sviluppatore»| G[ID client e client secret propri]
-  A -->|«Imposta una frase di trasferimento»| H[Nuova frase, ripetuta → «Salva la frase»]`,
+  A -->|«Credenziali» → «Imposta una frase di trasferimento»| H[Nuova frase, ripetuta → «Salva la frase»]`,
     steps: [
       {
         user: 'Apre Impostazioni → «Account»',
-        see: '«Account configurati» elenca due caselle di esempio. Scorri la pagina per raggiungere le opzioni di accesso e «Credenziali».',
+        see: '«Account configurati» elenca due caselle di esempio, con «Aggiungi account» sotto. «Credenziali» e «Opzioni sviluppatore» sono in fondo, chiuse.',
         shot: 'account',
         settle: 600,
         run: async (page) => {
@@ -174,46 +176,49 @@ flowchart TD
         },
       },
       {
-        user: 'Apre «Come attivare l’accesso Google»',
+        user: 'Preme «Aggiungi account» e apre «Come attivare l’accesso Google»',
         see: 'Una finestra spiega i passi da fare una volta sola nella console di Google (circa 15 minuti), con i collegamenti alle pagine giuste; «Inserisci credenziali» porta alle opzioni sviluppatore.',
         shot: 'guida-google',
         settle: 600,
         run: async (page) => {
-          await main(page).getByRole('button', { name: /Come attivare l.accesso Google/ }).click();
+          await main(page).getByRole('button', { name: 'Aggiungi account' }).click();
+          await page.getByRole('button', { name: /Come attivare l.accesso Google/ }).click();
         },
       },
       {
-        user: 'Chiude la guida con Esc e apre «Usa una password per le app di Google»',
-        see: 'Il modulo alternativo: indirizzo, password per le app e «Collega account».',
+        user: 'Chiude la guida con Esc, preme di nuovo «Aggiungi account» e sceglie «Password per le app di Google»',
+        see: 'La stessa finestra con ciò che serve a quel tipo: indirizzo, password per le app, «Indietro» e «Collega account».',
         shot: 'password-per-le-app',
         settle: 500,
         run: async (page) => {
           await page.keyboard.press('Escape');
-          await main(page).getByRole('button', { name: 'Usa una password per le app di Google' }).click();
-          await main(page).getByRole('button', { name: 'Collega account' }).scrollIntoViewIfNeeded();
+          await main(page).getByRole('button', { name: 'Aggiungi account' }).click();
+          await page.getByRole('dialog').getByRole('button', { name: /^Password per le app di Google/ }).click();
+          await page.getByRole('button', { name: 'Collega account' }).waitFor();
         },
       },
       {
-        user: 'Scorre fino a «Credenziali» e preme «Imposta una frase di trasferimento»',
+        user: 'Chiude la finestra, apre «Credenziali» e preme «Imposta una frase di trasferimento»',
         see: 'Due campi per la frase e la sua ripetizione, «Salva la frase» e «Annulla».',
         shot: 'frase-di-trasferimento',
         settle: 500,
         run: async (page) => {
+          await page.keyboard.press('Escape');
+          await main(page).getByRole('button', { name: 'Credenziali' }).click();
           await main(page).getByRole('button', { name: 'Imposta una frase di trasferimento' }).click();
           await main(page).getByRole('button', { name: 'Salva la frase' }).scrollIntoViewIfNeeded();
         },
       },
     ],
     variants: [
-      '«Accedi con Google» mostra l’avanzamento («Mostra avanzamento accesso») mentre aspetta il browser; al ritorno un avviso dice «Account Google collegato».',
+      'Mentre aspetta il browser, l’accesso con Google mostra l’avanzamento («Mostra avanzamento accesso»); al ritorno un avviso dice «Account Google collegato».',
       'Senza account la Posta mostra «Collega un account», che porta qui.',
       'Una casella senza credenziali o con accesso scaduto mostra «Ricollega». Premilo e verifica che la pagina Google proponga l’indirizzo della riga anche dopo «Riprova». Un errore di rete da solo indica «Sincronizzazione incompleta».',
       'Con un server Qamille collegato, «Sincronizza le caselle tra i miei computer» porta le stesse caselle sugli altri computer; una casella rimossa altrove chiede «Rimuovi anche qui» o «Tienila solo qui».',
-      'Un accesso revocato da Google lo dice sulla casella: «Accesso revocato: ricollega la casella con Google».',
       '[Rimuovere la casella](impostazioni-rimuovere-account.md) elimina la posta scaricata, le azioni annullabili e le bozze locali, comprese quelle programmate. Annulla gli invii in attesa. «Controlla le bozze» compare se ci sono bozze interessate ed è facoltativo. Salva altrove quelle da conservare.',
     ],
-    native: ['«Accedi con Google» apre il browser di sistema e aspetta il ritorno: nell’anteprima non si può completare.'],
-    sources: [...base, 'desktop/src/components/GoogleSignInDialog.tsx', 'desktop/src/components/GoogleSetupGuide.tsx', 'desktop/src/components/MailboxSync.tsx', 'desktop/src/components/VaultSettings.tsx', 'desktop/tests/google-sign-in.mjs', 'desktop/tests/mail-sync-feedback-native.mjs', 'docs/oauth-google.md'],
+    native: ['Scegliere «Google» apre il browser di sistema e aspetta il ritorno: nell’anteprima non si può completare.'],
+    sources: [...base, 'desktop/src/components/AccountsSettings.tsx', 'desktop/src/components/AddAccount.tsx', 'desktop/src/components/GoogleSignInDialog.tsx', 'desktop/src/components/GoogleSetupGuide.tsx', 'desktop/src/components/MailboxSync.tsx', 'desktop/src/components/VaultSettings.tsx', 'desktop/tests/google-sign-in.mjs', 'desktop/tests/mail-sync-feedback-native.mjs', 'docs/oauth-google.md'],
   },
   {
     id: 'impostazioni-firme',
@@ -612,31 +617,30 @@ flowchart TD
     init: (server) => { window.__previewServer = server; },
     initArg: { sync: { available: false, gmail: true } },
     diagram: `flowchart TD
-  A[Account] -->|«Rimuovi la casella»| B[Avviso con il numero di bozze]
+  A[Account] -->|menu della riga, «Rimuovi la casella…»| B[Domanda con il numero di bozze]
   B -->|«Annulla»| A
   B -->|se ci sono bozze, «Controlla le bozze»| C[Bozze]
-  B -->|«Rimuovi»| D[Casella rimossa dal computer]`,
+  B -->|«Rimuovi la casella»| D[Casella rimossa dal computer]`,
     steps: [
       {
-        user: 'Apre Account e preme «Rimuovi la casella» per la casella di lavoro',
-        see: 'L’avviso conta le bozze locali e quelle programmate. Gli invii in attesa saranno annullati. I messaggi presso il fornitore restano disponibili.',
+        user: 'Apre Account e, dal menu «⋯» della casella di lavoro, sceglie «Rimuovi la casella…»',
+        see: 'La domanda conta le bozze locali e quelle programmate. Gli invii in attesa saranno annullati. I messaggi presso il fornitore restano disponibili.',
         shot: 'conseguenze', recapture: true,
         run: async (page) => {
           await settings(page, 'Account');
-          const section = page.getByRole('region', { name: 'Sincronizzazione delle caselle' });
-          await section.getByRole('button', { name: 'Rimuovi la casella alex@studio-example.com' }).click();
-          await section.getByText(/Gli invii in attesa saranno annullati/).scrollIntoViewIfNeeded();
+          await main(page).getByRole('button', { name: 'Azioni per alex@studio-example.com' }).click();
+          await page.getByRole('menuitem', { name: 'Rimuovi la casella…' }).click();
+          await page.getByRole('dialog').getByText(/Gli invii in attesa saranno annullati/).waitFor();
         },
       },
       {
         user: 'Sceglie «Annulla»',
-        see: 'L’avviso scompare e la casella resta disponibile.',
+        see: 'La domanda si chiude e la casella resta disponibile.',
         shot: 'annullata', recapture: true,
         run: async (page) => {
-          const section = page.getByRole('region', { name: 'Sincronizzazione delle caselle' });
-          await section.getByRole('button', { name: 'Annulla', exact: true }).click();
-          await section.getByText(/Gli invii in attesa saranno annullati/).waitFor({ state: 'hidden' });
-          await section.getByRole('button', { name: 'Rimuovi la casella alex@studio-example.com' }).waitFor();
+          await page.getByRole('dialog').getByRole('button', { name: 'Annulla', exact: true }).click();
+          await page.getByText(/Gli invii in attesa saranno annullati/).waitFor({ state: 'hidden' });
+          await main(page).getByRole('button', { name: 'Azioni per alex@studio-example.com' }).waitFor();
         },
       },
     ],
@@ -644,7 +648,7 @@ flowchart TD
       'Se confermi, perdi anche le azioni annullabili e tutte le bozze locali della casella. Salva prima quelle da conservare.',
       'Per una casella sincronizzata l’allineamento successivo riuscito rimuove anche la configurazione dal server Qamille. Sugli altri computer puoi scegliere se tenerla.',
     ],
-    sources: [...base, 'desktop/src/components/MailboxSync.tsx', 'desktop/tests/mailbox-sync-ui.mjs'],
+    sources: [...base, 'desktop/src/components/AccountsSettings.tsx', 'desktop/src/components/MailboxSync.tsx', 'desktop/tests/mailbox-sync-ui.mjs'],
   },
 ];
 

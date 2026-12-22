@@ -55,7 +55,8 @@ try {
     const avatar = (name) => accounts.locator('[data-slot=item-row]').filter({ hasText: name }).locator('[data-slot=avatar]');
     const color = (element) => element.evaluate((node) => getComputedStyle(node).backgroundColor);
     const firstColor = await color(avatar('anna@example.invalid'));
-    await button('Aggiungi un account Google').click();
+    await button('Aggiungi account').click();
+    await page.getByRole('dialog', { name: 'Aggiungi un account' }).getByRole('button', { name: /^Google/ }).click();
     await expect(page.getByText('Account Google collegato', { exact: true }).first()).toBeVisible();
     await expect(accounts.getByText('alice@example.invalid')).toBeVisible({ timeout: 3000 });
     expect(await color(avatar('anna@example.invalid'))).toBe(firstColor);
@@ -88,7 +89,8 @@ try {
       await button('Calendario').click();
       await dialog.getByRole('button', { name: choice, exact: true }).click();
     } else {
-      await expect(button('Salva modifiche')).toBeDisabled();
+      // Nothing to save here: the button is not on the page.
+      await expect(button('Salva modifiche')).toHaveCount(0);
       await expect(page.getByText('Modifiche non salvate', { exact: true })).toHaveCount(0);
       await button('Calendario').click();
     }

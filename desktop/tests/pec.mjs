@@ -9,7 +9,7 @@ registerHooks({
     return nextResolve(specifier, context);
   },
 });
-const { PEC_PROVIDERS, isReceipt, pecLabel, providerOf } = await import('../src/lib/pec.ts');
+const { PEC_PROVIDERS, isReceipt, pecForm, pecLabel, pecMailbox, providerOf } = await import('../src/lib/pec.ts');
 
 const sent = (...states) => ({ kind: 'sent', recipients: states.map((state, at) => ({ address: `${at}@pec.example`, state, at })) });
 
@@ -31,6 +31,23 @@ test('only receipts cannot be answered', () => {
   assert.ok(isReceipt({ kind: 'accepted' }) && isReceipt({ kind: 'late' }));
   assert.equal(isReceipt(undefined), false);
   assert.equal(pecLabel({ kind: 'plain' }), null);
+});
+
+test('a mailbox is ready with an address, a password and servers that can be reached', () => {
+  const typed = { ...pecForm(), email: 'studio@pec.example', password: 'segreta' };
+  assert.deepEqual(pecMailbox(typed), { name: '', email: 'studio@pec.example', username: '', password: 'segreta', ...PEC_PROVIDERS[0].servers });
+  assert.equal(pecMailbox({ ...typed, password: '' }), null);
+  const other = { ...typed, provider: 'other', imapHost: ' imap.studio.example ', smtpHost: 'smtp.studio.example' };
+  assert.equal(pecMailbox(other).imapHost, 'imap.studio.example');
+  assert.equal(pecMailbox(other).imapPort, 993);
+  for (const wrong of [{ imapHost: '' }, { smtpHost: ' ' }, { imapPort: '0' }, { smtpPort: '70000' }, { smtpPort: 'x' }]) assert.equal(pecMailbox({ ...other, ...wrong }), null);
+});
+
+test('the form that renews a password keeps what the mailbox already has', () => {
+  const account = { name: 'Studio', email: 'studio@pec.example', username: 'M7B123', imap_host: 'mbox.cert.legalmail.it', imap_port: 993, smtp_host: 'sendm.cert.legalmail.it', smtp_port: 465 };
+  const { provider, name, email, username, password } = pecForm(account);
+  assert.deepEqual([provider, name, email, username, password], ['legalmail', 'Studio', 'studio@pec.example', 'M7B123', '']);
+  assert.equal(pecForm({ ...account, username: account.email }).username, '', 'the address is not repeated as the user name');
 });
 
 test('a connected mailbox is recognized by its server', () => {

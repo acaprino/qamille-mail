@@ -23,6 +23,32 @@ export const OTHER_PROVIDER = 'other';
 export const providerOf = (account: Account): string =>
   PEC_PROVIDERS.find((provider) => provider.servers.imapHost === account.imap_host)?.id ?? OTHER_PROVIDER;
 
+/** The form of a PEC mailbox, as it is typed. */
+export type PecForm = Record<'provider' | 'name' | 'email' | 'username' | 'password' | 'imapHost' | 'imapPort' | 'smtpHost' | 'smtpPort', string>;
+
+/** An empty form, or the one that gives a new password to a mailbox already here. */
+export const pecForm = (account?: Account): PecForm => ({
+  provider: account ? providerOf(account) : PEC_PROVIDERS[0].id,
+  name: account?.name ?? '',
+  email: account?.email ?? '',
+  username: account && account.username !== account.email ? account.username ?? '' : '',
+  password: '',
+  imapHost: account?.imap_host ?? '',
+  imapPort: String(account?.imap_port ?? 993),
+  smtpHost: account?.smtp_host ?? '',
+  smtpPort: String(account?.smtp_port ?? 465),
+});
+
+/** The mailbox to connect, on the servers of its provider or on those typed; null while something it needs is missing. */
+export function pecMailbox({ provider, name, email, username, password, ...typed }: PecForm) {
+  const chosen = PEC_PROVIDERS.find((item) => item.id === provider)?.servers ?? {
+    imapHost: typed.imapHost.trim(), imapPort: Number(typed.imapPort), smtpHost: typed.smtpHost.trim(), smtpPort: Number(typed.smtpPort),
+  };
+  const port = (value: number) => Number.isInteger(value) && value > 0 && value < 65536;
+  const ready = email.trim() && password && chosen.imapHost && chosen.smtpHost && port(chosen.imapPort) && port(chosen.smtpPort);
+  return ready ? { name, email, username, password, ...chosen } : null;
+}
+
 export function usernameHelp(provider: string): string {
   return provider === 'legalmail'
     ? tr('È lo User ID ricevuto da InfoCert, per esempio M7B123.', 'It is the User ID you received from InfoCert, for example M7B123.')

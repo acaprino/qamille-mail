@@ -287,7 +287,7 @@ test('contacts messages have Italian text', () => {
     'Contacts data is damaged; original file preserved': 'I dati dei contatti sono danneggiati; il file originale è stato conservato.',
     'Conflict: choose which version to keep': 'Conflitto: scegli quale versione tenere.',
     'A contact change did not reach Google: Conflict: choose which version to keep': 'Una modifica ai contatti non è arrivata a Google: Conflitto: scegli quale versione tenere.',
-    'Use Google OAuth sign-in in Settings first': 'Collega prima questo account con «Accedi con Google» nelle Impostazioni.',
+    'Use Google OAuth sign-in in Settings first': 'Collega prima questo account in Impostazioni → Account: «Aggiungi account», poi Google.',
     'Write the birthday as YYYY-MM-DD, for example 1990-04-23': 'Scrivi il compleanno come AAAA-MM-GG, per esempio 1990-04-23.',
     'This file has no contacts': 'Questo file non contiene contatti.',
     'Cards seen in mail cannot be deleted; hide them instead': 'Le schede viste nella posta non si eliminano: nascondile.',

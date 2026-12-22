@@ -267,11 +267,13 @@ try {
   await state('google-sign-in', {}, async (page) => {
     await page.evaluate(() => (window.__previewGoogleSignIn = 'hold'));
     await settings(page, 'Accounts');
-    await page.getByRole('button', { name: 'Sign in with Google', exact: true }).first().click();
+    await page.getByRole('button', { name: 'Add account', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Add an account' }).getByRole('button', { name: /^Google/ }).first().click();
     await page.getByRole('dialog', { name: /^(Sign in with Google|Accedi con Google)$/ }).waitFor({ timeout: 2500 });
   });
   await state('google-setup', {}, async (page) => {
     await settings(page, 'Accounts');
+    await page.getByRole('button', { name: 'Add account', exact: true }).click();
     await page.getByRole('button', { name: /How to set up Google sign-in/ }).first().click();
     await page.getByRole('dialog', { name: /^(How to set up Google sign-in|Come attivare l'accesso Google)$/ }).waitFor({ timeout: 2500 });
   });

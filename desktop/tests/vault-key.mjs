@@ -107,7 +107,11 @@ const toast = (page, text) => page.locator('[data-scope="toast"][data-part="root
 async function credentials(page, t) {
   await page.getByRole('navigation', { name: t.sidebar }).getByRole('button', { name: t.workspace }).click();
   await page.locator('.settings-nav').getByRole('button', { name: t.accounts, exact: true }).click();
-  await expect(page.getByRole('heading', { name: t.credentials, exact: true })).toBeVisible();
+  // Closed while the credentials open by themselves, open when they do not.
+  const fold = page.getByRole('button', { name: t.credentials, exact: true });
+  const locked = ((await vault(page)).state ?? 'ready') !== 'ready';
+  await expect(fold).toHaveAttribute('aria-expanded', String(locked));
+  if (!locked) await fold.click();
 }
 
 try {

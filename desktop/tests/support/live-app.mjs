@@ -147,6 +147,8 @@ export class LiveApp {
   /** A new message, filled in and left open. */
   async write({ to, cc, bcc, subject, body }) {
     await this.page.locator('[data-compose-main]').click();
+    // The draft that was open is on the screen until the new one takes its place.
+    await until('the new message is open', async () => !(await this.field('Oggetto', this.composer).inputValue({ timeout: 1000 })));
     const to_ = this.composer.getByRole('combobox', { name: 'A', exact: true });
     if (to) await to_.fill(to);
     for (const [name, value] of [['Cc', cc], ['Ccn', bcc]]) {

@@ -585,7 +585,7 @@ export default [
     await body.locator('strong').first().waitFor();
     await body.getByText('Alba Neri, Studio Però').click({ clickCount: 3 });
     await app.button('Rimuovi formato', box.getByRole('toolbar', { name: 'Formattazione del testo' })).click();
-    await body.locator('strong').waitFor({ state: 'detached' });
+    await until('the bold is gone', async () => !(await body.locator('strong').count()));
     await close();
     await app.button('Continua a modificare', ask).click();
     await ask.waitFor({ state: 'hidden' });

@@ -27,13 +27,11 @@ const discard = async (app, subject) => {
 /** The same for drafts that no composer has open. */
 const forget = async (app, subject) => { for (const { id } of await drafts(app, subject)) await app.invoke('discard_draft', { id }); };
 /** A failure still on screen would share one notice with the failure of this step. */
-const noFailure = async (app) => {
-  for (const name of ['Ignora tutte', 'Ignora l’azione non riuscita']) {
-    const dismiss = app.button(name, app.notices).first();
-    if (await dismiss.isVisible()) await dismiss.click();
-  }
-  await until('no failed action is left', async () => !(await app.invoke('workspace_snapshot')).undo_actions.some((action) => action.status === 'failed'));
-};
+const failures = async (app) => (await app.invoke('workspace_snapshot')).undo_actions.filter((action) => action.status === 'failed').length;
+const noFailure = (app) => until('no failed action is left', async () => {
+  if (!(await failures(app))) return true;
+  await app.button(/^Ignora (tutte|l’azione non riuscita)$/, app.notices).first().click({ timeout: 1000 });
+});
 const reopen = async (app, subject) => {
   await app.folder('Bozze');
   await app.page.getByRole('list', { name: 'Bozze' }).getByRole('button', { name: new RegExp(subject) }).click();
@@ -378,9 +376,12 @@ export default [
     await bold(true);
     const press = (name) => () => app.button(name, app.composer).click();
     const keys = (name) => () => app.page.keyboard.press(name);
+    // Undoing leaves only the caret: what the shortcut clears is selected again.
+    const clear = async () => { await select(app, 'Una prova'); await app.page.keyboard.press('Control+Shift+R'); };
     for (const [name, does, is] of [
       ...[['Rimuovi formato', false], ['Annulla', true], ['Ripeti', false]].map(([name, is]) => [`«${name}»`, press(name), is]),
-      ...[['Control+z', true], ['Control+y', false], ['Control+z', true], ['Control+Shift+R', false]].map(([name, is]) => [name, keys(name), is]),
+      ...[['Control+z', true], ['Control+y', false], ['Control+z', true]].map(([name, is]) => [name, keys(name), is]),
+      ['Control+Shift+R', clear, false],
     ]) {
       const selected = await app.page.evaluate(() => `«${getSelection()}» selected, the focus on ${document.activeElement?.getAttribute('aria-label')}`);
       await does();
@@ -634,7 +635,7 @@ export default [
     await app.write({ subject: 'Sotto gli avvisi' });
     await discard(app, 'Sotto gli avvisi');
     await app.button('Ignora tutte', app.notices).click();
-    await noFailure(app);
+    await until('one press closes them all', async () => !(await failures(app)));
     for (const subject of subjects) {
       assert.match((await stored(app, subject)).body, /Da tenere/);
       await forget(app, subject);

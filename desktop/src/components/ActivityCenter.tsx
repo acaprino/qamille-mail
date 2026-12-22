@@ -261,7 +261,7 @@ export default function ActivityCenter({
                       return (
                         <ItemRow
                           key={entry.seq}
-                          data-activity-seq={entry.seq}
+                          data-activity-seq={String(entry.seq)}
                           plain
                           // A failure says it in red after its icon; an action taken back is struck through.
                           leading={tone === 'error' ? <Text tone="danger">{glyph}</Text> : glyph}

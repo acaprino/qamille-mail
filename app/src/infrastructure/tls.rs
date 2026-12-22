@@ -5,6 +5,13 @@ use crate::application::{AppError, AppResult};
 use std::sync::Arc;
 use ureq::tls::{Certificate, PemItem, RootCerts, TlsConfig, parse_pem};
 
+/// The operating system's verifier for the providers' public addresses (Google, the AI models): the
+/// authorities Windows trusts, also the one an antivirus or a company proxy adds to read HTTPS.
+/// ureq's own list of roots refuses those, while IMAP and SMTP (native-tls) already accept them.
+pub fn system() -> TlsConfig {
+    TlsConfig::builder().root_certs(RootCerts::PlatformVerifier).build()
+}
+
 /// The TLS configuration for a server: `ca_pem` replaces the system roots when given.
 pub fn config(ca_pem: Option<&str>) -> AppResult<TlsConfig> {
     let roots = match ca_pem.map(str::trim).filter(|pem| !pem.is_empty()) {

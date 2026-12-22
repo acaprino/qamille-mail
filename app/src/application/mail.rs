@@ -887,6 +887,8 @@ impl MailService {
             remote_available: remote,
         }
     }
+    /// The people seen in mail: those written to most first, then those seen in most
+    /// messages; the user's own addresses, which are in nearly all of them, last.
     pub fn search_suggestions(&self, account_id: Option<u32>) -> AppResult<Vec<SearchPerson>> {
         let store = self.context.read_shared()?;
         let mut people: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
@@ -897,10 +899,38 @@ impl MailService {
                 *name = person.name;
             }
         }
-        Ok(people
+        // Address -> messages written to it, messages it appears in.
+        let mut counts: std::collections::HashMap<String, (usize, usize)> = std::collections::HashMap::new();
+        for email in store.emails.iter().filter(|e| account_id.is_none_or(|id| id == e.account_id)) {
+            let addresses: std::collections::HashSet<String> = email
+                .to
+                .iter()
+                .chain(&email.cc)
+                .map(|value| normalized_person(value).1)
+                .chain([email.from_addr.trim().to_lowercase()])
+                .collect();
+            for address in addresses {
+                let (written, seen) = counts.entry(address).or_default();
+                *written += usize::from(email.folder == "Sent");
+                *seen += 1;
+            }
+        }
+        let own: std::collections::HashSet<String> = store
+            .accounts
+            .iter()
+            .flat_map(|account| std::iter::once(&account.email).chain(account.aliases.iter().map(|alias| &alias.email)))
+            .map(|address| address.trim().to_lowercase())
+            .collect();
+        let mut people: Vec<SearchPerson> = people
             .into_iter()
             .map(|(address, name)| SearchPerson { name, address })
-            .collect())
+            .collect();
+        // Stable: equal counts stay in the order of the addresses.
+        people.sort_by_key(|person| {
+            let (written, seen) = counts.get(&person.address).copied().unwrap_or_default();
+            (own.contains(&person.address), std::cmp::Reverse(written), std::cmp::Reverse(seen))
+        });
+        Ok(people)
     }
     pub fn cancel_remote_search(&self) {
         self.search_cancel.store(true, Ordering::Relaxed);
@@ -994,7 +1024,7 @@ impl MailService {
         for id in accounts {
             let start = cursors.remove(&id).flatten();
             if self.search_cancel.load(Ordering::Relaxed) {
-                report.errors.push("Server search cancelled".into());
+                // The person stopped it: the coverage stays partial, and nothing went wrong.
                 failed = true;
                 next.push(AccountCursor { account_id: id, cursor: start });
                 next.extend(cursors.drain().map(|(account_id, cursor)| AccountCursor { account_id, cursor }));
@@ -1015,7 +1045,9 @@ impl MailService {
                 Ok(page) => page,
                 Err(error) => {
                     failed = true;
-                    report.errors.push(format!("{}: {}", account.email, error.message));
+                    if !self.search_cancel.load(Ordering::Relaxed) {
+                        report.errors.push(format!("{}: {}", account.email, error.message));
+                    }
                     // «Altri risultati» retries this account from where it stood.
                     next.push(AccountCursor { account_id: id, cursor: request.cursor.clone() });
                     continue;
@@ -1437,6 +1469,50 @@ impl MailService {
         }
         Ok(exports)
     }
+    /// Every file of a message, with names a disk accepts, for a forward to carry. All of them or an
+    /// error: a forward never leaves without a file and without saying it.
+    pub fn attachment_files(&self, id: u64) -> AppResult<Vec<(std::ffi::OsString, Vec<u8>)>> {
+        const TOO_LARGE: &str = "Attachments exceed the 25 MB limit";
+        const NOT_DOWNLOADED: &str = "Some messages could not be downloaded. Nothing was attached.";
+        let shown = self.read(id)?.attachments;
+        if shown.is_empty() {
+            return Ok(Vec::new());
+        }
+        let stored = self.context.read_shared()?.email(id).cloned().ok_or_else(|| AppError::missing("Message"))?;
+        // An online message declares its files as they travel, in base64: a third more than they weigh.
+        let declared = shown.iter().map(|a| a.size).fold(0u64, u64::saturating_add);
+        if (if stored.remote_only { declared / 4 * 3 } else { declared }) > crate::rules::ATTACHMENT_CAP_BYTES {
+            return Err(AppError::validation(TOO_LARGE));
+        }
+        // Nothing of an online message is on disk: one download gives all its files.
+        let original = if stored.remote_only {
+            self.originals(std::slice::from_ref(&stored), NOT_DOWNLOADED)?.remove(&id)
+        } else {
+            None
+        };
+        let files = match original {
+            Some(raw) => {
+                let files = crate::domain::attached_message::files(&raw).map_err(AppError::validation)?;
+                if files.is_empty() {
+                    return Err(AppError::external(NOT_DOWNLOADED));
+                }
+                files
+            }
+            None => shown.into_iter()
+                .map(|a| Ok((a.name.clone(), self.context.attachments.read_bytes(&a)?)))
+                .collect::<AppResult<_>>()?,
+        };
+        if files.iter().map(|(_, bytes)| bytes.len() as u64).sum::<u64>() > crate::rules::ATTACHMENT_CAP_BYTES {
+            return Err(AppError::validation(TOO_LARGE));
+        }
+        Ok(files.into_iter().map(|(name, bytes)| {
+            let name: String = name.chars()
+                .map(|c| if c.is_control() || r#"\/:*?"<>|"#.contains(c) { '_' } else { c })
+                .collect();
+            let name = name.trim().trim_end_matches(['.', ' ']);
+            (std::ffi::OsString::from(if name.is_empty() { "attachment" } else { name }), bytes)
+        }).collect())
+    }
     fn resolved_attachment(
         &self,
         id: u64,
@@ -1549,9 +1625,10 @@ impl MailService {
         crate::domain::attached_message::parse(&document.bytes).map_err(AppError::validation)
     }
     pub fn attached_text(&self, id: u64, attachment_id: u64, path: &[u32]) -> AppResult<String> {
-        if path.is_empty() {
-            return self.attachment_text(id, attachment_id);
+        if path.is_empty() && let Ok(text) = self.attachment_text(id, attachment_id) {
+            return Ok(text);
         }
+        // Read from the file itself, a text that cannot be had says why.
         let document = self.attached_document(id, attachment_id, path)?;
         self.context
             .attachments
@@ -1724,6 +1801,14 @@ impl MailService {
                         "markAsUnseen" => remote.push(RemoteAction::Seen(false)),
                         "pin" => remote.push(RemoteAction::Flag(true)),
                         "unpin" => remote.push(RemoteAction::Flag(false)),
+                        "markAsDone" => {
+                            if !email.read || remote.iter().any(|sent| matches!(sent, RemoteAction::Seen(false))) {
+                                remote.push(RemoteAction::Seen(true));
+                            }
+                            if email.pinned || remote.iter().any(|sent| matches!(sent, RemoteAction::Flag(true))) {
+                                remote.push(RemoteAction::Flag(false));
+                            }
+                        }
                         "attachLabel" if store.settings.push_labels => {
                             remote.push(RemoteAction::Label(value.unwrap_or_default().into()))
                         }
@@ -1758,7 +1843,7 @@ impl MailService {
                             .iter()
                             .rev()
                             .find(|(a, _)| *a == "moveToFolder")
-                            .and_then(|(_, value)| value.map(|folder| RemoteAction::Move(folder.to_owned()))),
+                            .and_then(|(_, value)| value.map(|folder| RemoteAction::Move(if folder.is_ascii() { folder.to_owned() } else { crate::domain::gmail_labels::encode_modified_utf7(folder) }))),
                         _ => None,
                     };
                     if let Some(remote_action) = destination {
@@ -2100,6 +2185,10 @@ impl MailService {
                                         old.reply_to_addresses.clone_from(&email.reply_to_addresses);
                                         changed = true;
                                     }
+                                    if !email.references.is_empty() && old.references != email.references {
+                                        old.references.clone_from(&email.references);
+                                        changed = true;
+                                    }
                                     if seen.is_none_or(|b| b.read == old.read) {
                                         changed |= old.read != email.read;
                                         old.read = email.read;
@@ -2134,6 +2223,10 @@ impl MailService {
                                             || old.uid != email.uid
                                             || old.remote_folder != email.remote_folder
                                             || old.remote_uid_validity != email.remote_uid_validity;
+                                        // Moved back to the inbox elsewhere: a completed message is in no list there.
+                                        if old.folder != "Inbox" && email.folder == "Inbox" {
+                                            old.done = false;
+                                        }
                                         old.folder = email.folder;
                                         old.uid = email.uid;
                                         old.remote_folder = email.remote_folder;

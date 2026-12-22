@@ -325,7 +325,8 @@ fn mail_question_sends_only_its_mail_context_to_the_configured_provider() {
     let fake = gateway(|_| answer("ok"));
     let mut store = Store::default();
     store.settings = settings();
-    store.emails.push(Email { id: 7, subject: "Invoice".into(), ..Default::default() });
+    let received = 1_794_000_000;
+    store.emails.push(Email { id: 7, subject: "Invoice".into(), date: received, ..Default::default() });
     store.emails.push(Email { id: 8, body: "unrelated email body".into(), ..Default::default() });
     let tomorrow = chrono::Utc::now().timestamp() + 86_400;
     store.events.push(qamille::model::Event { title: "private calendar entry".into(),
@@ -342,6 +343,8 @@ fn mail_question_sends_only_its_mail_context_to_the_configured_provider() {
     let chats = fake.chats();
     assert_eq!(chats.len(), 1);
     assert!(chats[0].body.contains("The invoice was paid"));
+    assert!(chats[0].body.contains(&format!("on {}: The invoice was paid", qamille::rules::fmt_full(received))));
+    assert!(chats[0].body.contains("Current local date and time: "), "the model is told when the question is asked");
     assert!(!chats[0].body.contains("unrelated email body"));
     assert!(!chats[0].body.contains("private calendar"));
 

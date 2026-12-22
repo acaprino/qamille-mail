@@ -236,6 +236,21 @@ fn labels_changed_on_the_web_reach_rows_without_a_pending_action() {
 }
 
 #[test]
+fn a_completed_message_moved_back_to_the_inbox_on_the_web_is_open_again() {
+    let (context, gmail) = setup(3);
+    run_all(&context);
+    context.update(|store| {
+        store.emails.iter_mut().find(|e| e.remote_global_id == Some(1)).unwrap().done = true;
+        Ok(())
+    }).unwrap();
+    *gmail.refresh.lock().unwrap() = vec![LabelState { global_id: 1, labels: vec!["\\Inbox".into()], ..Default::default() }];
+    history::run_batch(&context, 1).unwrap();
+    let store = context.read().unwrap();
+    let row = store.emails.iter().find(|e| e.remote_global_id == Some(1)).unwrap();
+    assert!(row.folder == "Inbox" && !row.done);
+}
+
+#[test]
 fn many_old_unread_inbox_messages_ask_once() {
     // EX-9: 133 unread Inbox messages arrive; the notice is due once.
     let (context, gmail) = setup(400);

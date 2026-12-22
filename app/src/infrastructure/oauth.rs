@@ -171,7 +171,7 @@ pub fn parse_redirect(request_line: &str, state: &str) -> Result<String, String>
 }
 
 fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(30))).http_status_as_error(false).build().into()
+    ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(30))).tls_config(super::tls::system()).http_status_as_error(false).build().into()
 }
 
 /// What Google's refusal of a sign-in says (`invalid_grant`: the refresh token was revoked, or expired,
@@ -378,7 +378,7 @@ pub const REVOKE_URL: &str = "https://oauth2.googleapis.com/revoke";
 /// not know counts as revoked. The token is never in the error; no redirect is followed.
 pub fn revoke(url: &str, token: &str) -> Result<(), String> {
     const FAILED: &str = "Google did not revoke the access";
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(30))).max_redirects(0).http_status_as_error(false).build().into();
+    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(30))).tls_config(super::tls::system()).max_redirects(0).http_status_as_error(false).build().into();
     let mut response = agent.post(url).send_form([("token", token)]).map_err(|_| FAILED.to_string())?;
     match response.status().as_u16() {
         200 => Ok(()),

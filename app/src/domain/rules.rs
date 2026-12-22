@@ -331,9 +331,30 @@ pub fn fmt_full(ts: i64) -> String {
         .unwrap_or_default()
 }
 
+/// `fmt_full` in the reader's time zone, the one of Settings and not the computer's, and with the day
+/// and month names of the reader's language, which chrono has only in English.
+pub fn fmt_full_in(ts: i64, locale: &str, zone: chrono_tz::Tz) -> String {
+    let Some(t) = zone.timestamp_opt(ts, 0).single() else { return String::new() };
+    if !locale.starts_with("it") {
+        return t.format("%a %d %b %Y, %H:%M").to_string();
+    }
+    const DAYS: [&str; 7] = ["lun", "mar", "mer", "gio", "ven", "sab", "dom"];
+    const MONTHS: [&str; 12] = ["gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic"];
+    let (day, month) = (DAYS[t.weekday().num_days_from_monday() as usize], MONTHS[t.month0() as usize]);
+    format!("{day} {} {month} {}", t.format("%d"), t.format("%Y, %H:%M"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_full_date_follows_the_language_and_the_zone() {
+        let ts = 1_793_829_900; // Wednesday 4 November 2026, 22:05 UTC
+        assert_eq!(fmt_full_in(ts, "it-IT", chrono_tz::UTC), "mer 04 nov 2026, 22:05");
+        assert_eq!(fmt_full_in(ts, "en-US", chrono_tz::UTC), "Wed 04 Nov 2026, 22:05");
+        assert_eq!(fmt_full_in(ts, "it-IT", chrono_tz::Asia::Tokyo), "gio 05 nov 2026, 07:05");
+    }
 
     fn at(d: u32, h: u32, m: u32) -> chrono::DateTime<Local> {
         Local.with_ymd_and_hms(2026, 11, d, h, m, 0).single().unwrap()

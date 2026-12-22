@@ -350,7 +350,8 @@ fn settings_round_trip_priority_and_roles() {
     let (fx, _) = online();
     fx.service.save_settings(keys(&["google:2", "local"]), keys(&["ciao"])).unwrap();
     let settings = fx.service.settings().unwrap();
-    assert_eq!(settings.priority, vec![BookId::google(2), BookId::local()]);
+    assert_eq!(state(&fx).settings.priority, vec![BookId::google(2), BookId::local()]);
+    assert_eq!(settings.priority, vec![BookId::google(2), BookId::local(), BookId::google(1)], "a book the order does not name comes last");
     assert_eq!(settings.roles, vec!["ciao".to_string()]);
 }
 
@@ -605,8 +606,19 @@ fn a_book_without_read_consent_is_flagged_so_the_app_can_ask_for_it() {
     // After the user allows reading, the same book syncs.
     gateway.no_read_consent.lock().unwrap().clear();
     fx.service.authorize("google:1", false).unwrap();
-    assert_eq!(gateway.calls("authorize 1 write=false"), 1);
+    assert_eq!(gateway.calls("authorize 1 write=true"), 1, "asking to read again keeps the write permission already given");
     assert!(fx.service.sync_all().unwrap().books.iter().all(|b| !b.consent_required));
+}
+
+#[test]
+fn only_a_write_that_google_refuses_is_announced() {
+    let (fx, gateway) = online();
+    fx.service.create("google:1", fields("Ada", &["ada@example.invalid"])).unwrap();
+    gateway.fail_writes.lock().unwrap().insert(1, "Permission denied".into());
+    let outcome = fx.service.flush_queue().unwrap();
+    assert_eq!(refused_write(&outcome).as_deref(), Some("A contact change did not reach Google: Permission denied"));
+    gateway.fail_writes.lock().unwrap().clear();
+    assert_eq!(refused_write(&fx.service.flush_queue().unwrap()), None);
 }
 
 #[test]
@@ -622,6 +634,7 @@ fn a_write_refused_for_missing_consent_forgets_the_grant_and_stays_pending() {
     gateway.write_without_consent.lock().unwrap().insert(1);
     let outcome = fx.service.flush_queue().unwrap();
     assert!(outcome.iter().any(|o| o.book == "google:1" && !o.ok), "{outcome:?}");
+    assert!(refused_write(&outcome).unwrap().contains("allow writing again"), "{outcome:?}");
     let st = state(&fx);
     assert!(!st.settings.write_granted.contains(&"google:1".to_string()), "the remembered grant is dropped");
     assert!(st.settings.write_granted.contains(&"google:2".to_string()), "other books keep theirs");

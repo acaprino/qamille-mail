@@ -147,6 +147,22 @@ pub fn meeting_link(direct: &[Option<&str>], location: &str, notes: &str) -> Opt
         .or_else(|| meeting_url_in_text(notes))
 }
 
+/// The call of a Google Calendar API event: its Meet, the video entry point of another service,
+/// then a known service in the place or in the notes.
+pub fn google_meeting_link(event: &Value) -> Option<String> {
+    let video = event["conferenceData"]["entryPoints"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|p| p["entryPointType"].as_str() == Some("video"))
+        .and_then(|p| p["uri"].as_str());
+    meeting_link(
+        &[event["hangoutLink"].as_str(), video],
+        event["location"].as_str().unwrap_or_default(),
+        event["description"].as_str().unwrap_or_default(),
+    )
+}
+
 pub fn local_candidate(event: &Event, all_day: bool) -> ReminderCandidate {
     ReminderCandidate {
         key: format!("local:{}:{}", event.id, event.start),
@@ -173,12 +189,6 @@ pub fn google_candidate(value: &Value, account: u32, zone: &str) -> Option<Remin
         .into_iter()
         .flatten()
         .any(|a| a["self"].as_bool() == Some(true) && a["responseStatus"].as_str() == Some("declined"));
-    let video = value["conferenceData"]["entryPoints"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|p| p["entryPointType"].as_str() == Some("video"))
-        .and_then(|p| p["uri"].as_str());
     Some(ReminderCandidate {
         key: format!("google:{account}:{id}:{start}"),
         // Empty when Google has no title: the chip and the recording use their
@@ -188,11 +198,7 @@ pub fn google_candidate(value: &Value, account: u32, zone: &str) -> Option<Remin
         end,
         all_day: value["start"]["date"].is_string(),
         declined,
-        link: meeting_link(
-            &[value["hangoutLink"].as_str(), video],
-            value["location"].as_str().unwrap_or_default(),
-            value["description"].as_str().unwrap_or_default(),
-        ),
+        link: google_meeting_link(value),
         local_event_id: None,
     })
 }

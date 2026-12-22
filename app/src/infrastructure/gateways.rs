@@ -115,7 +115,7 @@ mod outgoing_snapshot_tests {
             from_alias: None,
             message_id: None, to: vec!["recipient@example.test".into()], cc: vec![], bcc: vec![],
             subject: "Synthetic attachment".into(), body: "Body".into(), html: None,
-            in_reply_to: None, attachments: snapshots.clone(),
+            in_reply_to: None, references: vec![], attachments: snapshots.clone(),
         };
         let account = Account { email: "sender@example.test".into(), ..Default::default() };
         let mime = String::from_utf8(mail::build_message(&account, "Sender", &message).unwrap().formatted()).unwrap();
@@ -281,6 +281,7 @@ impl MailGateway for GmailGateway {
                 body: message.plain,
                 html: message.html,
                 in_reply_to: message.in_reply_to,
+                references: message.references,
                 attachments: message.attachments,
             },
         )
@@ -447,7 +448,7 @@ impl SearchGateway for LocalSearch {
 pub struct ConfiguredAssistant;
 impl AssistantGateway for ConfiguredAssistant {
     fn summarize(&self, s: &Settings, kind: &str, text: &str) -> AppResult<String> {
-        Ok(ai::summarize(s, kind, text))
+        ai::summarize(s, kind, text).map_err(AppError::external)
     }
     fn reply(&self, s: &Settings, e: &Email, instruction: &str) -> AppResult<String> {
         ai::generate_reply(s, e, instruction).map_err(AppError::external)

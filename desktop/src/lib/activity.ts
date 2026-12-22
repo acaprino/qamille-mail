@@ -50,7 +50,7 @@ const remove = (current: Activity[], id: string): Activity[] =>
 /**
  * Applies one typed event to the registry and returns the new list (the very
  * same object when the event moves no activity). `sync-progress` opens and
- * closes per account; `index-progress` ends at 100%; `model-progress` ends on
+ * closes per account; `index-progress` ends at 100% or with `index-idle`; `model-progress` ends on
  * `done`, success or failure alike (errors stay separate toasts, INV-009);
  * `contacts-sync` keeps one activity for the whole run, per-book events moving
  * it to the account being read.
@@ -104,6 +104,8 @@ export function applyActivityEvent(current: Activity[], event: AppEvent, now: nu
         now,
       );
     }
+    case 'index-idle':
+      return remove(current, `index:${event.account_id}`);
     case 'history-progress':
       // "fetched/total" in the phase: the indicator says "X of Y", no percentage (INV-7).
       return event.complete

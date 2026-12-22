@@ -33,7 +33,7 @@ try {
   browser = await chromium.launch({ channel: 'msedge', headless: true, args: ['--force-prefers-reduced-motion'] });
   const context = await browser.newContext({ locale: 'en-US', viewport: { width: 1200, height: 900 } });
   await context.addInitScript(
-    ({ good, bad }) => {
+    ({ good, bad, picture, badPicture }) => {
       const mode = new URLSearchParams(window.location.search).get('mode') || 'visual';
       window.isTauri = true;
       window.previewCalls = [];
@@ -71,7 +71,7 @@ try {
             if (captured.attachmentId === 8) {
               throw { message: 'No visual preview is available for this file type.', code: 'preview_unsupported' };
             }
-            const bytes = Uint8Array.from(mode === 'corrupt' ? bad : good).buffer;
+            const bytes = Uint8Array.from({ corrupt: bad, picture, 'bad-picture': badPicture }[mode] ?? good).buffer;
             if (mode === 'slow') {
               return new Promise((resolve) => {
                 window.resolveSlowSource = () => resolve(bytes);
@@ -100,6 +100,9 @@ try {
     {
       good: sourceFrame('pdf', samplePdf(['Interaction test'])),
       bad: sourceFrame('pdf', Buffer.from('%PDF-1.7 not a document')),
+      // A GIF of one pixel.
+      picture: sourceFrame('image', Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64')),
+      badPicture: sourceFrame('image', Buffer.from('GIF89a not a picture')),
     },
   );
 
@@ -209,6 +212,17 @@ try {
   assert.deepEqual(await corrupt.evaluate(() => window.workers), { created: 1, terminated: 1 });
   await corrupt.close();
   console.log('PASS a document the engine rejects shows an error and offers the text fallback');
+
+  const picture = await openFixture('picture', file(12, 'photo.gif', { mime: 'image/gif' }));
+  const photo = picture.locator('[data-slot="attachment-viewer"] [data-page] img');
+  await expect.poll(() => photo.evaluate((img) => img.complete && img.naturalWidth)).toBe(1);
+  assert.deepEqual(await commands(picture), ['attachment_preview_source']);
+  assert.deepEqual(await picture.evaluate(() => window.workers), { created: 0, terminated: 0 });
+  await picture.close();
+  const badPicture = await openFixture('bad-picture', file(13, 'photo.gif', { mime: 'image/gif' }));
+  await expect(badPicture.getByRole('alert')).toContainText('The picture file is damaged or cannot be read.');
+  await badPicture.close();
+  console.log('PASS a picture is shown without an engine, and a damaged one says so');
 
   const plain = await openFixture('visual', text);
   await expect(plain.getByText('Extracted text fallback')).toBeVisible();

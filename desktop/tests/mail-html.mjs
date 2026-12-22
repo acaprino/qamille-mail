@@ -127,7 +127,8 @@ try {
   await page.emulateMedia({ colorScheme: 'dark' });
   await expect(page.locator('html')).toHaveAttribute('data-scheme', 'dark');
 
-  await page.getByRole('button', { name: 'Inbox', exact: false }).first().click();
+  // The sidebar holds the settings' sections here: the mail is a tab of the toolbar.
+  await page.locator('[data-slot="toolbar-tabs"]').getByRole('button', { name: 'Mail', exact: true }).click();
   await page.getByText('This week: 5 tools for focused work').first().click();
 
   // A mail link of a message opens Qamille's composer with the link's fields, never another mail
@@ -205,6 +206,7 @@ try {
   await expect(frame.locator('h1')).toHaveText('5 tools for focused work');
   await page.keyboard.press('Control+k');
   await expect(page.locator('.global-search input')).toBeFocused();
+  await page.keyboard.press('Escape'); // The search's own panel covers the message.
 
   await page.getByRole('button', { name: 'Show images' }).click();
   await expect(page.getByRole('button', { name: 'Show images' })).toHaveCount(0);

@@ -205,6 +205,7 @@ try {
     await expect(row('Mario Rossi')).toHaveCount(2);
     await expect(page.getByRole('list', { name: 'Contacts' }).getByRole('button', { name: /Mario Rossi.*Google/s })).toHaveCount(1);
     await expect(duplicatesButton()).toHaveCount(1);
+    await page.getByRole('button', { name: 'Close duplicates' }).click();
   });
 
   await step('Delete asks per book and Hide removes a mail-only contact from the list', async () => {
@@ -228,6 +229,52 @@ try {
     await contactAction('Show again');
     await showHidden(false);
     await expect(row('Sofia')).toHaveCount(1);
+  });
+
+  await step('Two contacts with only the same name can be reviewed, without a count that asks for it', async () => {
+    const before = await duplicatesButton().textContent();
+    await page.evaluate(async () => {
+      const { previewCommand } = await import('/src/lib/preview.ts');
+      const { emptyContact } = await import('/src/lib/types.ts');
+      for (const [book, value] of [['local', '333 1234567'], ['google:1', '333 7654321']])
+        await previewCommand('contacts_create', { book, fields: { ...emptyContact(), name: 'Bruno Verdi', phones: [{ label: '', value }] } });
+    });
+    await showHidden(true);
+    await showHidden(false);
+    await expect(row('Bruno Verdi')).toHaveCount(2);
+    assert.equal(await duplicatesButton().textContent(), before);
+    await duplicatesButton().click();
+    const pair = page.getByRole('region', { name: 'Duplicates' }).getByRole('article').filter({ hasText: 'Bruno Verdi' });
+    await expect(pair).toHaveCount(1);
+    await page.getByRole('button', { name: 'Close duplicates' }).click();
+  });
+
+  await step('The wait for Google can be stopped while a contact is saved', async () => {
+    const other = await context.newPage();
+    // The preview answers at once: this page's command layer waits, as when Google's page is never answered.
+    await other.route(/\/src\/lib\/api\.ts/, async (route) => {
+      const response = await route.fetch();
+      const code = await response.text();
+      const held = code.replace('previewCommand(command, args)', 'window.held?.(command) ?? previewCommand(command, args)');
+      assert.notEqual(held, code);
+      await route.fulfill({ response, body: held });
+    });
+    await other.addInitScript(() => {
+      window.held = (command) => {
+        if (command === 'contacts_authorize')
+          return new Promise((_, reject) => (window.stopConsent = () => reject(new Error('Sign-in stopped.'))));
+        if (command === 'cancel_google_sign_in') return window.stopConsent(), Promise.resolve(true);
+      };
+    });
+    await other.goto(base);
+    await other.locator('[data-slot="toolbar-tabs"]').getByRole('button', { name: 'Contacts' }).click();
+    const allow = other.getByRole('button', { name: 'Allow reading' });
+    await allow.click();
+    await expect(allow).toHaveCount(0);
+    await other.getByRole('button', { name: 'Stop waiting' }).click();
+    await expect(allow).toBeEnabled();
+    await expect(other.getByText('Sign-in stopped.')).toHaveCount(0);
+    await other.close();
   });
 
   await step('Later contact pages can be opened and a new search returns to the first page', async () => {

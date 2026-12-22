@@ -261,6 +261,7 @@ fn reload_by_itself(label: &str) -> bool {
 
 /// The app's own page did not load (WebView2 would show its error page here).
 pub fn page_not_loaded(window: &WebviewWindow, status: i32) {
+    crate::native_feel::report(&format!("the page of {} did not load ({status})", window.label()));
     if window.label() != "main" {
         chip_failed(window);
         return;

@@ -17,3 +17,11 @@ export function syncErrors(accounts: Account[], status: MailSyncStatus, requestE
   const states = status.accounts.filter((state) => connected.some((account) => account.id === state.account_id));
   return [...new Set([...states.flatMap((state) => state.errors), ...(requestError ? [requestError] : [])])];
 }
+
+/**
+ * How many messages «In elenco» counts against: the list also holds Spam, Trash and what arrived
+ * after the walk of All Mail, so its own count is the least there is, and all there is once the walk ended.
+ */
+export function listedTotal(listed: number, history: { total: number; complete: boolean }): number {
+  return history.complete ? listed : Math.max(history.total, listed);
+}

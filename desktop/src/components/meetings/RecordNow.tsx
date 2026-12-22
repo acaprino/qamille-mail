@@ -22,6 +22,7 @@ import {
   type MeetingDetail,
 } from '../../lib/meetings';
 import { pickDevices } from '../../lib/meetings-view';
+import { formatDateTime } from '../../lib/regional';
 import { Input } from '../../ui/Input';
 
 export type RecordNowProps = {
@@ -62,10 +63,11 @@ export default function RecordNow({ settings, live, notify, onstarted }: RecordN
         return;
       }
       // An empty name is fine: the meeting is named after the day and time, and can be renamed.
+      const when = formatDateTime(Date.now() / 1000, { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
       const detail = await meetingCall<MeetingDetail>('meeting_start', {
         request: {
           request_id: crypto.randomUUID(),
-          title: latest.current.name.trim(),
+          title: latest.current.name.trim() || tr(`Riunione del ${when}`, `Meeting of ${when}`),
           event_id: null,
           microphone,
           system,

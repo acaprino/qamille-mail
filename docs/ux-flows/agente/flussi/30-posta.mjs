@@ -271,7 +271,7 @@ flowchart TD
       },
     ],
     variants: [
-      'Tastiera, con «Scorciatoie a un tasto» attive: `E` archivia il messaggio aperto.',
+      'Tastiera, con «Scorciatoie a un tasto» attive: `E` archivia il messaggio aperto. In Inviati e in Archivio «Archivia» è spento.',
       'In Posta in arrivo «Completa messaggio» e «Fissa messaggio» compaiono al passaggio del puntatore o con il focus da tastiera. La sola selezione lascia libero lo spazio. Su touch restano visibili. Durante la ricerca o la selezione multipla manca «Completa messaggio».',
       'Il tempo per annullare si sceglie in Impostazioni → Generali → «Tempo per annullare».',
       'Più azioni vicine si impilano, un avviso ciascuna; due o più conferme non riuscite diventano un solo avviso «n azioni non confermate», e «Ignora tutte» le toglie tutte.',
@@ -751,7 +751,7 @@ flowchart TD
       },
     ],
     variants: [
-      'Palette dei comandi: «Sincronizza posta» (assente mentre una sincronizzazione è in corso).',
+      'Palette dei comandi: «Sincronizza posta» (assente mentre una sincronizzazione è in corso, come è spento il pulsante della barra del titolo).',
       'Se fallisce: un avviso per ogni errore diverso, la striscia di stato sotto la barra del titolo con «Riprova» e la cronologia per consultare i dettagli disponibili.',
     ],
     sources: ['desktop/src/App.tsx', 'desktop/src/lib/mail-sync.ts', 'desktop/src/components/ActivityCenter.tsx'],

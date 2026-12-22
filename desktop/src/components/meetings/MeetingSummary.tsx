@@ -130,8 +130,9 @@ export default function MeetingSummary({
         )}
         {actions.length > 0 ? (
           <Section level={3} icon={<Icon name="task" size={16} />} title={tr('Azioni', 'Actions')}>
-            {/* A task list: the box ticks it, and so does a press on the row. */}
-            <ItemList flush aria-label={tr('Azioni', 'Actions')}>
+            {/* A task list: the box ticks it, and so does a press on the row. Not `flush`: the page scrolls right at
+                its edge, and rows wider than it give it a horizontal scrollbar. */}
+            <ItemList aria-label={tr('Azioni', 'Actions')}>
               {actions.map((action) => {
                 const done = shown[action.id] ?? action.done;
                 return (

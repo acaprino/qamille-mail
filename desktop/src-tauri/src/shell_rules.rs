@@ -176,6 +176,27 @@ pub fn may_reload_by_itself(earlier: &[u64], now: u64) -> bool {
     earlier.iter().filter(|&&at| now.saturating_sub(at) < RELOAD_WINDOW_MS).count() < RELOAD_LIMIT
 }
 
+/// The load a webview started last, to tell a page that failed from one that a later load replaced:
+/// WebView2 completes the replaced one as failed too, and its status does not say which it was.
+/// The first load is always replaced (`native_feel::harden_webview`) and may complete before the
+/// second one starts, so a failure is judged `REPLACED_WAIT_MS` later.
+#[derive(Debug, Default)]
+pub struct Loads {
+    latest: Option<u64>,
+}
+
+pub const REPLACED_WAIT_MS: u64 = 2_000;
+
+impl Loads {
+    pub fn started(&mut self, id: u64) {
+        self.latest = Some(id);
+    }
+    /// Whether the load that completed as failed is the page the window was left with.
+    pub fn left_without_a_page(&self, id: u64) -> bool {
+        self.latest == Some(id)
+    }
+}
+
 /// What the app does when one of WebView2's processes fails.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Failure {
@@ -367,6 +388,21 @@ mod tests {
         // Old reloads stop counting once the window has passed.
         assert!(may_reload_by_itself(&[1_000, 2_000, 3_000], 1_000 + RELOAD_WINDOW_MS));
         assert!(SC_APP_RELOAD < 0xF000 && SC_APP_RELOAD % 16 == 0);
+    }
+
+    #[test]
+    fn a_replaced_load_is_not_a_page_that_failed() {
+        let mut loads = Loads::default();
+        assert!(!loads.left_without_a_page(1), "a load that started before the handler was there");
+        loads.started(1);
+        loads.started(2);
+        assert!(!loads.left_without_a_page(1));
+        assert!(loads.left_without_a_page(2));
+        // The start of the first load may have been missed: the failure of the second still counts.
+        let mut loads = Loads::default();
+        loads.started(2);
+        assert!(!loads.left_without_a_page(1));
+        assert!(loads.left_without_a_page(2));
     }
 
     #[test]

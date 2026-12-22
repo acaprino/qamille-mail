@@ -142,6 +142,19 @@ test('giving up is offered on a retry row and on a real failure only', () => {
   assert.equal(canGiveUp(send(1, { attempts: 2, retry_at_ms: 90_000 }), 60_000), true);
 });
 
+test('the read mark of an opened message waits for the connection without a notice', () => {
+  const operation = { kind: 'mail', email_id: 1, action: 'markAsSeen', value: null };
+  const opened = (overrides = {}) => retrying(1, { operation, expires_at_ms: 0, ...overrides });
+  for (const quiet of [opened(), opened({ attempts: 0 }), opened({ status: 'committing' })]) {
+    assert.deepEqual(ids(visibleUndoActions([quiet], 60_000)), []);
+    assert.deepEqual(ids(confirmingUndoActions([quiet], 60_000)), []);
+  }
+  assert.deepEqual(ids(visibleUndoActions([opened({ status: 'failed' })], 60_000)), [1]);
+  // «Segna come letto» chosen by the person keeps its undo window and its retry row.
+  assert.deepEqual(ids(visibleUndoActions([retrying(1, { operation })], 4999)), [1]);
+  assert.deepEqual(ids(visibleUndoActions([retrying(1, { operation })], 60_000)), [1]);
+});
+
 test('a send waiting for its retry keeps one visible row', () => {
   const queued = send(1, { attempts: 3, retry_at_ms: 90_000, error: 'IMAP connect: os error 10060' });
   assert.deepEqual(ids(visibleUndoActions([queued], 60_000)), [1]);

@@ -15,6 +15,7 @@ import type {
   MergePreview,
 } from '../../lib/types';
 import ContactFieldsEditor from './ContactFieldsEditor';
+import GoogleWait from './GoogleWait';
 
 export type MergeDialogProps = {
   group: DuplicateView;
@@ -22,6 +23,8 @@ export type MergeDialogProps = {
   preview: (keys: string[], keep: string[]) => Promise<MergePreview>;
   apply: (keys: string[], keep: string[], fields: ContactFields) => Promise<MergeOutcome>;
   authorize: (book: string) => Promise<void>;
+  /** Google's permission page is open. */
+  authorizing: boolean;
   close: () => void;
   done: (outcome: MergeOutcome) => void;
 };
@@ -34,6 +37,7 @@ export default function MergeDialog({
   preview,
   apply,
   authorize,
+  authorizing,
   close,
   done,
 }: MergeDialogProps) {
@@ -183,13 +187,14 @@ export default function MergeDialog({
                 <small className="muted">
                   {tr('permesso di scrittura non concesso', 'write permission not granted')}
                 </small>
-                <Button type="button" variant="text" onClick={() => void authorize(book.id)}>
+                <Button type="button" variant="text" disabled={authorizing} onClick={() => void authorize(book.id)}>
                   {tr('Consenti', 'Allow')}
                 </Button>
               </>
             )}
           </div>
         ))}
+        {authorizing && <GoogleWait />}
       </fieldset>
       {fields && (
         <>

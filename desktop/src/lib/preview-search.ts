@@ -32,6 +32,12 @@ function tokens(text: string): Token[] {
       i++;
       continue;
     }
+    // Like the engine: only a hyphen attached to a term excludes it.
+    const hyphens = /^-+(?=[\s)]|$)/.exec(text.slice(i));
+    if (hyphens) {
+      i += hyphens[0].length;
+      continue;
+    }
     if ('()-'.includes(text[i])) {
       result.push({ value: text[i++], literal: false, symbol: true });
       continue;

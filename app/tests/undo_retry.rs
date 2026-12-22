@@ -43,6 +43,8 @@ struct Gateway {
     calls: AtomicU64,
     applied: Mutex<Vec<(u32, u32, RemoteAction)>>,
     sends: AtomicU64,
+    /// Whether a failed send is reported as never started.
+    send_not_started: std::sync::atomic::AtomicBool,
     /// Apply calls that succeed before the failure script is consulted.
     ok_first: AtomicU64,
 }
@@ -91,7 +93,11 @@ impl MailGateway for Gateway {
     fn send(&self, _: &Account, _: &str, _: OutgoingMessage) -> AppResult<()> {
         self.sends.fetch_add(1, Ordering::SeqCst);
         if let Some(message) = self.script.lock().unwrap().pop_front() {
-            return Err(AppError::external(message));
+            return Err(if self.send_not_started.load(Ordering::SeqCst) {
+                AppError::delivery_not_started(message)
+            } else {
+                AppError::external(message)
+            });
         }
         Ok(())
     }
@@ -516,8 +522,8 @@ fn an_uncertain_delivery_is_never_retried_even_with_a_network_like_message() {
 fn a_queued_send_keeps_its_real_reason_because_the_outbox_owns_reconciliation() {
     let fixture = setup();
     let draft = queued_draft(&fixture);
-    // Even a provably pre-contact SMTP failure cannot be replayed by this queue:
-    // the outbox recorded the delivery as uncertain, so a second `send` returns
+    // Unless the gateway says that the delivery did not start, the text proves
+    // nothing: the outbox recorded it as uncertain, so a second `send` returns
     // `delivery_unknown` without ever contacting the provider again. Failing at
     // once keeps the real reason on screen instead of that second answer.
     fixture
@@ -544,6 +550,31 @@ fn a_queued_send_keeps_its_real_reason_because_the_outbox_owns_reconciliation() 
         .drafts
         .iter()
         .any(|d| d.id == draft.id));
+}
+
+#[test]
+fn a_send_without_a_connection_waits_and_leaves_once() {
+    let fixture = setup();
+    let draft = queued_draft(&fixture);
+    fixture.gateway.send_not_started.store(true, Ordering::SeqCst);
+    fixture
+        .gateway
+        .fail_next("Connection error: dns error: failed to lookup address information (os error 11001)");
+    assert!(fixture.undo.commit_due(&fixture.workers).unwrap());
+    settled(&fixture.context);
+    let waiting = action(&fixture);
+    assert_eq!((waiting.status, waiting.attempts), (UndoStatus::Pending, 1));
+    assert!(fixture.context.read().unwrap().drafts.iter().any(|d| d.id == draft.id));
+
+    fixture.clock.advance(5_000);
+    assert!(fixture.undo.commit_due(&fixture.workers).unwrap());
+    settled(&fixture.context);
+    let store = fixture.context.read().unwrap();
+    assert!(store.undo_actions.is_empty());
+    assert!(!store.drafts.iter().any(|d| d.id == draft.id), "A sent draft leaves Drafts");
+    fixture.clock.advance(3_600_000);
+    assert!(!fixture.undo.commit_due(&fixture.workers).unwrap());
+    assert_eq!(fixture.gateway.sends.load(Ordering::SeqCst), 2, "One failed attempt and one delivery");
 }
 
 #[test]
@@ -776,6 +807,27 @@ fn stored_actions_without_the_retry_fields_still_load() {
     let json = serde_json::to_string(&action).unwrap();
     assert!(json.contains("\"attempts\":0"), "{json}");
     assert!(json.contains("\"retry_at_ms\":null"), "{json}");
+}
+
+/// Opening a message without a connection: it stays read, nothing fails, and the mark leaves with the
+/// next attempt. A refusal of the provider is still an error, and nothing is queued.
+#[test]
+fn a_message_opened_without_a_connection_stays_read_and_the_mark_is_retried() {
+    let fixture = setup();
+    fixture.gateway.fail_next(OFFLINE);
+    fixture.undo.mark_seen(fixture.email_id).unwrap();
+    let pending = action(&fixture);
+    assert_eq!(pending.expires_at_ms, pending.created_at_ms, "nothing to undo");
+    assert!(MailService::new(fixture.context.clone()).read(fixture.email_id).unwrap().read);
+    assert!(fixture.undo.commit_due(&fixture.workers).unwrap());
+    settled(&fixture.context);
+    let store = fixture.context.read().unwrap();
+    assert!(store.undo_actions.is_empty() && store.email(fixture.email_id).unwrap().read);
+    assert!(matches!(fixture.gateway.applied().as_slice(), [(_, 10, RemoteAction::Seen(true))]));
+
+    fixture.gateway.fail_next("Server refused");
+    assert!(fixture.undo.mark_seen(fixture.email_id).is_err());
+    assert!(fixture.context.read().unwrap().undo_actions.is_empty());
 }
 
 /// The batch invariant behind retrying a whole claim after "IMAP connect:":

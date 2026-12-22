@@ -18,6 +18,9 @@ pub struct RemovedAccount {
 pub struct MailboxConnection {
     pub accounts: Vec<Account>,
     pub settings_credential_receipt: String,
+    /// The mailbox just signed in, for the backend to sync it; with Google it may not be the address asked for.
+    #[serde(skip)]
+    pub account_id: u32,
 }
 
 /// What the person enters to connect a certified mailbox (PEC).
@@ -133,7 +136,9 @@ impl AccountService {
         self.identity.sign_in_page()
     }
     pub fn connect_password(&self, name: &str, email: &str, password: &str) -> AppResult<MailboxConnection> {
-        self.connect(Some(name), email, password, "")
+        // Google shows an app password in four groups; the spaces are not part of it.
+        let password: String = password.chars().filter(|c| !c.is_whitespace()).collect();
+        self.connect(Some(name), email, &password, "")
     }
     /// Connects a certified mailbox, or gives new sign-in details to one already here, which keeps
     /// its messages.
@@ -179,7 +184,8 @@ impl AccountService {
                 Some(index) => store.accounts[index].id,
                 None => store.allocate_mailbox_id().ok_or_else(|| AppError::storage("Mailbox identifiers exhausted"))?,
             };
-            changes.mailbox = Some((provider_account_key(crate::domain::pec::PROVIDER, account.id), mailbox.password.clone()));
+            let account_id = account.id;
+            changes.mailbox = Some((provider_account_key(crate::domain::pec::PROVIDER, account_id), mailbox.password.clone()));
             self.context.secrets.stage_settings_credentials(&changes)?;
             store.settings.settings_credential_receipt = Some(changes.receipt.clone());
             if let Some(index) = known {
@@ -194,6 +200,7 @@ impl AccountService {
             Ok(MailboxConnection {
                 accounts: store.accounts.clone(),
                 settings_credential_receipt: changes.receipt.clone(),
+                account_id,
             })
         });
         self.context.settle_settings_credentials(&changes, saved.is_ok());
@@ -237,7 +244,7 @@ impl AccountService {
         let saved = self.context.update(|store| {
             self.context.secrets.stage_settings_credentials(&changes)?;
             store.settings.settings_credential_receipt = Some(changes.receipt.clone());
-            if let Some(old) = store.accounts.iter_mut().find(|a| {
+            let account_id = if let Some(old) = store.accounts.iter_mut().find(|a| {
                 a.email.eq_ignore_ascii_case(&email) && a.resolved_provider_id() == "gmail"
             }) {
                 old.oauth_client_id = account.oauth_client_id;
@@ -245,13 +252,17 @@ impl AccountService {
                 if rename {
                     old.name = account.name;
                 }
+                old.id
             } else {
                 account.id = store.allocate_mailbox_id().ok_or_else(|| AppError::storage("Mailbox identifiers exhausted"))?;
+                let id = account.id;
                 store.accounts.push(account);
-            }
+                id
+            };
             Ok(MailboxConnection {
                 accounts: store.accounts.clone(),
                 settings_credential_receipt: changes.receipt.clone(),
+                account_id,
             })
         });
         self.context.settle_settings_credentials(&changes, saved.is_ok());

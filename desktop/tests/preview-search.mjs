@@ -38,13 +38,17 @@ const store = (emails) => ({
 const ids = (data, query, account = null) =>
   sampleSearch(data, query, account).emails.map((email) => email.id);
 
-test('a typed name finds either apostrophe but not words scattered across the message', () => {
+test('typed words are found anywhere in the message, a quoted name only as it stands', () => {
   const data = store([
     email(1, { subject: 'Banca d’Italia' }),
     email(2, { subject: 'Banca', body: "d'Italia" }),
     email(3, { subject: "Banca d'Italia" }),
   ]);
-  const result = sampleSearch(data, mailSearchQuery("banca d'italia"), null, 'date');
+  const search = (query) => sampleSearch(data, query, null, 'date');
+  for (const typed of ["d'italia banca", "banca - d'italia -"])
+    for (const query of [typed, mailSearchQuery(typed)])
+      assert.deepEqual(search(query).emails.map((m) => m.id), [3, 2, 1], query);
+  const result = search(mailSearchQuery('"banca d\'italia"'));
   assert.deepEqual(result.terms, ["banca d'italia"]);
   assert.deepEqual(result.emails.map((m) => m.id), [3, 1]);
 });

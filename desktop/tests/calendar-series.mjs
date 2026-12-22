@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { calendarFormChanges, calendarTimeChanges, selectedSeries } from '../src/lib/calendar-edit.ts';
+import { calendarFormChanges, calendarTimeChanges, guestAddresses, invitationAnswer, plainNotes, recurrenceRule, selectedSeries, timedSpan } from '../src/lib/calendar-edit.ts';
 import { configureRegional } from '../src/lib/regional.ts';
 import { copiedDraft } from '../src/lib/composer.ts';
 
@@ -146,4 +146,44 @@ test('recovered draft copies preserve message content without cloud identity or 
   assert.equal(result.body, original.body);
   assert.equal(result.bcc, original.bcc);
   assert.deepEqual(result.attachments, original.attachments);
+});
+
+test('a new rule of a series keeps the dates excluded or added one by one', () => {
+  const lines = ['EXDATE;TZID=Europe/Rome:20260410T090000', 'RRULE:FREQ=DAILY'];
+  const before = { ...form, recurrence: recurrenceRule(lines) };
+  assert.equal(before.recurrence, 'RRULE:FREQ=DAILY');
+  assert.deepEqual(calendarFormChanges(before, { ...before, recurrence: 'RRULE:FREQ=WEEKLY' }, false, lines), { recurrence: ['RRULE:FREQ=WEEKLY', lines[0]] });
+  assert.deepEqual(calendarFormChanges(before, { ...before, recurrence: '' }, false, lines), { recurrence: [] });
+  assert.deepEqual(calendarFormChanges(before, { ...before }, false, lines), {});
+});
+test('an event switched to all day and back has its hours again', () => {
+  assert.deepEqual(timedSpan('2026-04-03', '2026-04-04', { start: '17:00', end: '18:00' }), { start: '2026-04-03T17:00', end: '2026-04-03T18:00' });
+  assert.deepEqual(timedSpan('2026-04-03', '2026-04-04', { start: '17:00', end: '00:00' }), { start: '2026-04-03T17:00', end: '2026-04-04T00:00' });
+  assert.deepEqual(timedSpan('2026-04-03', '2026-04-05', { start: '23:00', end: '01:00' }), { start: '2026-04-03T23:00', end: '2026-04-04T01:00' });
+  // Shortened to one day while it lasted all day: the end still follows the start.
+  assert.deepEqual(timedSpan('2026-04-03', '2026-04-04', { start: '23:00', end: '01:00' }), { start: '2026-04-03T23:00', end: '2026-04-04T01:00' });
+  assert.deepEqual(timedSpan('2026-04-03', '2026-04-05'), { start: '2026-04-03T09:00', end: '2026-04-04T10:00' });
+});
+test('guests can be separated by commas, semicolons, spaces or new lines', () => {
+  const four = ['a@example.invalid', 'b@example.invalid', 'c@example.invalid', 'd@example.invalid'];
+  assert.deepEqual(guestAddresses(' a@example.invalid; b@example.invalid,c@example.invalid\nd@example.invalid; '), four);
+  assert.deepEqual(guestAddresses('Ada Rossi <a@example.invalid>, "Blu, Carla" <c@example.invalid>'), ['a@example.invalid', 'c@example.invalid']);
+  assert.deepEqual(calendarFormChanges({ ...form, attendees: '' }, { ...form, attendees: four.join(';') }, true), { attendees: four });
+});
+test('an invitation says what the person answered, an event of their own does not', () => {
+  const attendees = [{ responseStatus: 'accepted' }, { self: true, responseStatus: 'tentative' }];
+  assert.equal(invitationAnswer({ attendees, organizer: {} }), 'tentative');
+  assert.equal(invitationAnswer({ attendees: [{ self: true }], organizer: {} }), 'needsAction');
+  assert.equal(invitationAnswer({ attendees, organizer: { self: true } }), undefined);
+  assert.equal(invitationAnswer({ attendees: [{ responseStatus: 'accepted' }] }), undefined);
+  assert.equal(invitationAnswer(undefined), undefined);
+});
+test('notes written as HTML on Google are read as text', () => {
+  assert.equal(plainNotes('Ordine del giorno:<ul><li><b>Bilancio</b></li><li>Varie &amp; eventuali</li></ul>Alle 9<br>In sala'), 'Ordine del giorno:\nBilancio\nVarie & eventuali\nAlle 9\nIn sala');
+  assert.equal(plainNotes('<p>Uno</p>\n<p class="x">Due&nbsp;e&#39;</p>'), "Uno\nDue e'");
+  assert.equal(plainNotes('<a href="https://example.invalid/x" target="_blank">https://example.invalid/x</a> <a href="https://example.invalid/y">Entra</a>'), 'https://example.invalid/x Entra (https://example.invalid/y)');
+  // Text that only looks like a tag, and one escaped to be read as it is, stay.
+  const plain = 'Scrivere a Bruno <bruno@example.invalid>\n\nse 3 < 4 > 2, <a@example.invalid>';
+  assert.equal(plainNotes(plain), plain);
+  assert.equal(plainNotes('&amp;lt;b&gt;'), '&lt;b>');
 });

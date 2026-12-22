@@ -89,10 +89,10 @@ pub fn eml(email: &Email, attachments: Vec<Vec<u8>>) -> Result<Vec<u8>, String> 
         ))
         .subject(email.subject.replace(['\r', '\n'], " "));
     for to in &email.to {
-        message = message.to(to.parse().map_err(|e| format!("Invalid recipient: {e}"))?);
+        message = message.to(super::mail_identity::parse_recipient(to).map_err(|e| format!("Invalid recipient: {e}"))?);
     }
     for cc in &email.cc {
-        message = message.cc(cc.parse().map_err(|e| format!("Invalid recipient: {e}"))?);
+        message = message.cc(super::mail_identity::parse_recipient(cc).map_err(|e| format!("Invalid recipient: {e}"))?);
     }
     let date = chrono::DateTime::from_timestamp(email.date, 0).ok_or("Invalid message date")?;
     message = message.date(date.into());

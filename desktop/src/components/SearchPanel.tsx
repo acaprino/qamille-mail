@@ -34,6 +34,7 @@ export type SearchPanelProps = {
 
 export default function SearchPanel({ query, locale, zone, accountId, accounts, labels, sort, closest, advanced, onadvanced, onapply, onsort }: SearchPanelProps) {
   const [people, setPeople] = useState<Person[]>([]);
+  const [frequent, setFrequent] = useState<Person[]>([]);
   const t = tr;
   const recent = recentSearches();
   const today = todayISO(zone);
@@ -43,6 +44,8 @@ export default function SearchPanel({ query, locale, zone, accountId, accounts, 
     let current = true;
     (async () => {
       try {
+        // The people of the mail, those written to most first.
+        const seen = await call<Person[]>('search_suggestions', { accountId });
         let result: Person[];
         try {
           // All accounts: the unified address book. One account: people seen in that mailbox.
@@ -52,11 +55,18 @@ export default function SearchPanel({ query, locale, zone, accountId, accounts, 
           });
           result = list.items.flatMap((c) => c.fields.emails.map((e) => ({ name: c.fields.name, address: e.value })));
         } catch {
-          result = await call<Person[]>('search_suggestions', { accountId });
+          result = seen;
         }
-        if (current) setPeople(result);
+        if (!current) return;
+        setPeople(result);
+        // Mail often has only the address of a recipient: the address book knows the name.
+        setFrequent(
+          seen.slice(0, 6).map((person) => result.find((known) => known.name && known.address.toLowerCase() === person.address.toLowerCase()) ?? person),
+        );
       } catch {
-        if (current) setPeople([]);
+        if (!current) return;
+        setPeople([]);
+        setFrequent([]);
       }
     })();
     return () => {
@@ -99,7 +109,6 @@ export default function SearchPanel({ query, locale, zone, accountId, accounts, 
     },
   ];
   const idle = !query.trim();
-  const frequent = people.slice(0, 6);
 
   return (
     <Column gap="lg">

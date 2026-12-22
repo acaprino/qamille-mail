@@ -221,12 +221,6 @@ impl MeetingReminderService {
     /// Start recording for a meeting identified by `key`; a repeated call with the
     /// same key in this session starts one recording.
     pub fn record_meeting(&self, key: &str, title: String, event_id: Option<u64>) -> AppResult<()> {
-        self.join_and_record(key, title, event_id, || Ok(()))
-    }
-
-    pub fn join_and_record(
-        &self, key: &str, title: String, event_id: Option<u64>, open: impl FnOnce() -> AppResult<()>,
-    ) -> AppResult<()> {
         // The devices chosen in Settings count here too, whichever way the recording starts.
         let settings = self.context.read_shared()?.settings.clone();
         let (microphone, system) = reminders::recording_devices_with(
@@ -237,15 +231,26 @@ impl MeetingReminderService {
         if microphone.is_none() && system.is_none() {
             return Err(AppError::validation("No audio device is available"));
         }
-        self.meetings.start_after(StartMeeting {
+        self.meetings.start(StartMeeting {
             request_id: reminders::start_request_id(&format!("{}:{}", self.session, key)),
             title,
             event_id,
             microphone,
             system,
-        }, open)?;
+        })?;
         self.lock()?.view.recording = true;
         Ok(())
+    }
+
+    /// Open the meeting, then record it: the person enters the call even when it cannot be recorded.
+    /// A failed launch never starts a recording.
+    pub fn join_and_record(
+        &self, key: &str, title: String, event_id: Option<u64>, open: impl FnOnce() -> AppResult<()>,
+    ) -> AppResult<()> {
+        open()?;
+        self.record_meeting(key, title, event_id).map_err(|error| {
+            AppError::new(error.code, format!("The meeting is open but is not being recorded: {}", error.message))
+        })
     }
 
     /// Hide the chip for the rest of this session; a meeting waiting for room

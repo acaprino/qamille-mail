@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_secs(30)))
+        .tls_config(super::tls::system())
         .build()
         .into()
 }
@@ -296,7 +297,7 @@ fn prepare_save(account: &Account, draft: &RemoteDraft) -> AppResult<(String, Va
         body: crate::richtext::convert_body(&d.body, d.format, BodyFormat::Plain),
         html: (d.format != BodyFormat::Plain)
             .then(|| crate::richtext::convert_body(&d.body, d.format, BodyFormat::Html)),
-        in_reply_to: None,
+        in_reply_to: None, references: vec![],
         attachments: d.attachments.clone(),
     };
     let name = account.sender_name(d.from_alias.as_deref(), "");
@@ -421,9 +422,10 @@ pub fn send_snapshot(
             body: message.plain,
             html: message.html,
             in_reply_to: message.in_reply_to,
+            references: message.references,
             attachments: message.attachments,
         };
-        let mut bytes = super::mail::build_message(account, name, &outgoing)
+        let mut bytes = super::mail::build_delivery(account, name, &outgoing)
             .map_err(AppError::validation)?
             .formatted();
         if !bcc.is_empty() {
@@ -481,7 +483,7 @@ mod tests {
         let outgoing = super::super::mail::Outgoing {
             from_alias: None, message_id: None, to: vec!["a@example.com".into()],
             cc: vec![], bcc: vec![], subject: "Files".into(), body: "Body".into(), html: None,
-            in_reply_to: None, attachments: first.draft.attachments.clone(),
+            in_reply_to: None, references: vec![], attachments: first.draft.attachments.clone(),
         };
         let raw = super::super::mail::build_message(&account, "Me", &outgoing).unwrap().formatted();
         let again = parse(&raw).unwrap();

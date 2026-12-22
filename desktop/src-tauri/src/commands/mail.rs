@@ -152,8 +152,8 @@ pub async fn mail_action(
     action: String,
     value: Option<String>,
 ) -> AppResult<()> {
-    let s = state.mail.clone();
-    blocking(move || s.act(id, &action, value.as_deref())).await
+    let (mail, undo) = (state.mail.clone(), state.undo.clone());
+    blocking(move || if action == "markAsSeen" { undo.mark_seen(id) } else { mail.act(id, &action, value.as_deref()) }).await
 }
 #[tauri::command]
 pub fn mail_sync_status(state: State<'_, DesktopState>) -> qamille::application::mail_sync_status::MailSyncStatus {
@@ -162,8 +162,25 @@ pub fn mail_sync_status(state: State<'_, DesktopState>) -> qamille::application:
 
 #[tauri::command]
 pub async fn sync_mail(state: State<'_, DesktopState>) -> AppResult<SyncReport> {
-    let s = state.mail.clone();
-    blocking(move || s.sync()).await
+    let (mail, context) = (state.mail.clone(), state.context());
+    let (report, due) = blocking(move || {
+        let report = mail.sync()?;
+        let store = context.read_shared()?;
+        let due: Vec<u32> = store
+            .accounts
+            .iter()
+            .map(|account| account.id)
+            .filter(|id| qamille::application::history::due(&context, *id).unwrap_or(false))
+            .collect();
+        Ok((report, due))
+    })
+    .await?;
+    // As after an automatic sync: a sync reads the Inbox alone, and what was sent or filed from another
+    // program comes with the history.
+    for account_id in due {
+        queue_history(&state, account_id);
+    }
+    Ok(report)
 }
 #[tauri::command]
 pub async fn read_attachment(

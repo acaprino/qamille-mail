@@ -31,6 +31,23 @@ Le righe **Verifica subito** indicano un avviso sopra il centro di un pulsante e
 4. Dopo ogni modifica verifica sia lo stato visibile sia la fonte autorevole, ad esempio archivio riletto, file riaperto o ricevuta del simulatore. Confronta con l’altro account. Per le azioni annullabili prova recupero immediato, scadenza, errore e riavvio.
 5. Registra una riga anche per le varianti Windows, i controlli di sistema e le azioni senza pulsante. Le ricette browser fotografano solo gli stati raggiunti e non osservano i menu nativi o chiusi.
 
+## Prova automatica sul programma vero
+
+`npm run test:live` (da `desktop`) apre il `Qamille.exe` pubblico su Windows, preme i suoi pulsanti e controlla che cosa resta in un Google simulato sullo stesso computer: posta IMAP e SMTP, Calendar, Contatti e accesso. Gira solo in GitHub Actions, perché dà a quel computer i nomi di Google, e fa parte dei controlli della [release](../../.github/release.json): se una prova fallisce non si pubblica nulla. Con il nome di una o più aree esegue solo quelle, ad esempio `npm run test:live calendario scrittura`. Per ogni prova fallita lascia l’immagine della finestra in `checks/live`.
+
+Ogni prova ha per titolo ciò che fa e i pulsanti che preme. L’elenco è nel file dell’area. Una nuova funzione riceve la sua prova lì.
+
+| Scheda | Aree |
+|---|---|
+| [Visualizzazione posta e collegamento account](visualizzazione-posta.md) | [accesso](../../desktop/tests/live/accesso.mjs), [posta](../../desktop/tests/live/posta.mjs) |
+| [Posta, ricerca e allegati](posta.md) | [posta](../../desktop/tests/live/posta.mjs), [scrittura](../../desktop/tests/live/scrittura.mjs), [ricerca](../../desktop/tests/live/ricerca.mjs) |
+| [Calendario e account](calendario.md) | [calendario](../../desktop/tests/live/calendario.mjs), [impostazioni](../../desktop/tests/live/impostazioni.mjs) |
+| [Riunioni e Meet](riunioni.md) | [riunioni](../../desktop/tests/live/riunioni.mjs) |
+| [Rubrica, assistente e attività](rubrica.md) | [contatti](../../desktop/tests/live/contatti.mjs), [assistente](../../desktop/tests/live/assistente.mjs), [riunioni](../../desktop/tests/live/riunioni.mjs) per la cronologia |
+| [Finestre, scorciatoie e impostazioni](finestre.md) | [impostazioni](../../desktop/tests/live/impostazioni.mjs), [riavvio](../../desktop/tests/live/riavvio.mjs) |
+
+Restano da provare a mano, sul programma installato: il recapito con un vero account Google, le caselle PEC, le schermate dell’edizione Professional, le finestre di Windows per scegliere, salvare e stampare file, la registrazione da un microfono, l’icona accanto all’orologio e le notifiche, l’apertura del browser.
+
 ## Regressioni da eseguire per prime
 
 | ID | Riproduzione e condizione per superare la prova | Prova mirata |

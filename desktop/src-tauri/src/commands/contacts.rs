@@ -3,18 +3,24 @@ use qamille::{
     application::{
         AppResult,
         contact_merge::{DuplicateView, MergeOutcome, MergePreview},
-        contact_sync::{Keep, SyncReport},
+        contact_sync::{Keep, SyncReport, refused_write},
         contacts::{BookView, ContactPage, ContactQuery, ContactView, ImportReport, Suggestion},
     },
     domain::contacts::{ContactFields, ContactSettings},
 };
 use tauri::{AppHandle, Emitter, State};
 
-/// Sends waiting Google writes in the background, then tells the interface to reload.
+/// Sends waiting Google writes in the background, says when Google refuses one, then tells the interface to reload.
 fn flush_in_background(state: &DesktopState, app: &AppHandle) {
     let (service, app) = (state.contacts.clone(), app.clone());
     std::thread::spawn(move || {
-        let _ = service.flush_queue();
+        let notice = match service.flush_queue() {
+            Ok(writes) => refused_write(&writes),
+            Err(error) => Some(error.message),
+        };
+        if let Some(notice) = notice {
+            let _ = app.emit_to("main", "background-notice", notice);
+        }
         let _ = app.emit("contacts-changed", ());
     });
 }

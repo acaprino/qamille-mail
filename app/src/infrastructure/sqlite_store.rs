@@ -70,7 +70,8 @@ const SCHEMA: &str = include_str!("sqlite_schema.sql");
 ///     table on the next open and record 3.
 /// 5 — `accounts.history` (W3.1), added in place with an empty JSON object.
 /// 6 — reply addresses. 7 — sender aliases and signature placement. 8 — `emails.pec`.
-const SCHEMA_VERSION: u32 = 8;
+/// 9 — `emails.reference_ids`, the References header; empty for mail saved before.
+const SCHEMA_VERSION: u32 = 9;
 /// Idle connections kept for reuse; more are opened on demand and dropped on return.
 const POOL_LIMIT: usize = 8;
 /// How long a write waits for a writer in *another process* (the MCP server).
@@ -348,6 +349,10 @@ fn migrate(connection: &Connection) -> AppResult<()> {
     // 7 → 8: the PEC data of a message; `null` for every other message.
     if !has_column(connection, "emails", "pec")? {
         connection.execute("ALTER TABLE emails ADD COLUMN pec TEXT NOT NULL DEFAULT 'null'", []).map_err(db)?;
+    }
+    // 8 → 9: the References header of a message.
+    if !has_column(connection, "emails", "reference_ids")? {
+        connection.execute("ALTER TABLE emails ADD COLUMN reference_ids TEXT NOT NULL DEFAULT '[]'", []).map_err(db)?;
     }
     // 4 → 5: the history backfill cursor (W3.1); `{}` reads as not started.
     if !has_column(connection, "accounts", "history")? {
@@ -1354,7 +1359,7 @@ static EMAILS: Table = Table::new(
         "date_missing", "read", "starred", "pinned", "done", "muted", "set_aside", "replied",
         "priority_thread", "category", "snoozed_until", "reminder_at", "due", "assigned_to",
         "classified", "returned_at", "bulk", "auto_submitted", "calendar", "search_index",
-        "in_reply_to", "reply_to_addresses", "pec",
+        "in_reply_to", "reply_to_addresses", "pec", "reference_ids",
     ],
 );
 static DRAFTS: Table = Table::new(
@@ -1541,7 +1546,7 @@ fn email_row(email: &Email) -> AppResult<Vec<Value>> {
         body_html: _, remote_only, storage_evicted, date, date_missing, received_at: _, read, starred, pinned,
         done, muted, set_aside, replied, priority_thread, category, labels: _, snoozed_until,
         reminder_at, due, assigned_to, attachments: _, classified, returned_at, bulk,
-        auto_submitted, calendar, in_reply_to, reply_to_addresses, pec,
+        auto_submitted, calendar, in_reply_to, reply_to_addresses, pec, references,
     } = email;
     Ok(vec![
         big(*id),
@@ -1589,6 +1594,7 @@ fn email_row(email: &Email) -> AppResult<Vec<Value>> {
         text(in_reply_to),
         json(reply_to_addresses)?,
         json(pec)?,
+        json(references)?,
     ])
 }
 fn email_from(c: &mut Cur) -> rusqlite::Result<Email> {
@@ -1644,6 +1650,7 @@ fn email_from(c: &mut Cur) -> rusqlite::Result<Email> {
         in_reply_to: c.get()?,
         reply_to_addresses: c.json()?,
         pec: c.json()?,
+        references: c.json()?,
     })
 }
 

@@ -8,7 +8,7 @@ export type PersonIndex = Map<string, string>;
 export function recipientEntry({ email, name }: { email: string; name?: string }) {
   const clean = name?.replace(/[\r\n]/g, ' ').trim();
   if (!clean || clean === email) return email;
-  const display = /[,;"\\<>]/.test(clean) ? JSON.stringify(clean) : clean;
+  const display = /[,;:@()[\]"\\<>]/.test(clean) ? JSON.stringify(clean) : clean;
   return display + ' <' + email + '>';
 }
 

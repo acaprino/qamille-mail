@@ -12,6 +12,7 @@ import { call, CommandError, errorText } from '../lib/api';
 import { tr } from '../lib/i18n';
 import { regionalLocale } from '../lib/regional';
 import { isPec } from '../lib/pec';
+import { useSectionDraft, type SectionDraft } from '../lib/section-draft';
 import { useReactive } from '../lib/store';
 import type { Account, AccountStoragePolicy, AccountStorageStatus } from '../lib/types';
 import { Input } from '../ui/Input';
@@ -20,6 +21,8 @@ export type AccountStorageProps = {
   accounts: Account[];
   changed: () => void;
   notify: (message: string, error?: boolean) => void;
+  /** The edits not saved yet: the settings ask before they are lost. */
+  onDraft: (draft: SectionDraft | null) => void;
 };
 
 /** A plain deep copy, also of the reactive proxies (structuredClone cannot copy a Proxy). */
@@ -48,7 +51,7 @@ function remoteOnlyText(count: number): string {
       );
 }
 
-export default function AccountStorage({ accounts, changed, notify }: AccountStorageProps) {
+export default function AccountStorage({ accounts, changed, notify, onDraft }: AccountStorageProps) {
   // Read after an await: always the current props.
   const props = useRef({ changed, notify });
   props.current = { changed, notify };
@@ -144,8 +147,8 @@ export default function AccountStorage({ accounts, changed, notify }: AccountSto
       include_spam_trash: state.status?.policy.include_spam_trash ?? false,
     };
   }
-  async function save(confirmCleanup = false) {
-    if (state.saving || state.loading || !state.status || invalidLimit) return;
+  async function save(confirmCleanup = false): Promise<boolean> {
+    if (state.saving || state.loading || !state.status || invalidLimit) return false;
     const selected = state.accountId;
     const current = ++request.current;
     const next = confirmCleanup && state.pendingPolicy ? copy(state.pendingPolicy) : policy();
@@ -166,8 +169,9 @@ export default function AccountStorage({ accounts, changed, notify }: AccountSto
       props.current.notify(
         tr("Impostazioni dell'archivio salvate", 'Account storage settings saved'),
       );
+      return true;
     } catch (e) {
-      if (current !== request.current || selected !== state.accountId) return;
+      if (current !== request.current || selected !== state.accountId) return false;
       if (e instanceof CommandError && e.code === 'cleanup_confirmation_required') {
         state.confirmation = errorText(e);
         state.pendingPolicy = next;
@@ -176,10 +180,21 @@ export default function AccountStorage({ accounts, changed, notify }: AccountSto
         state.confirmation = '';
         state.pendingPolicy = null;
       }
+      return false;
     } finally {
       state.saving = false;
     }
   }
+  function discard() {
+    if (state.status) applyStatus(state.status);
+    state.confirmation = '';
+    state.pendingPolicy = null;
+  }
+  const dirty =
+    !!status &&
+    (JSON.stringify(policy().limit) !== JSON.stringify(status.policy.limit) ||
+      state.keepAllOffline !== status.policy.keep_all_offline);
+  useSectionDraft(dirty, { save, discard }, onDraft);
 
   // While a save runs or its cleanup waits for an answer, the form stays as it was sent.
   const locked = state.saving || !!state.confirmation;
@@ -211,7 +226,7 @@ export default function AccountStorage({ accounts, changed, notify }: AccountSto
                   aria-label={tr("Account dell'archivio", 'Storage account')}
                   value={String(state.accountId)}
                   items={accountItems}
-                  disabled={state.saving}
+                  disabled={state.saving || dirty}
                   onChange={(value) => (state.accountId = Number(value))}
                 />
               </FieldRow>
@@ -366,6 +381,11 @@ export default function AccountStorage({ accounts, changed, notify }: AccountSto
 
                 {/* The page's one solid action (it has no «Save changes» of the frame); Refresh is outline (R3). */}
                 <Cluster>
+                  {dirty && (
+                    <Button variant="secondary" disabled={locked} onClick={discard}>
+                      {tr('Annulla modifiche', 'Discard')}
+                    </Button>
+                  )}
                   <Button variant="secondary" disabled={locked} onClick={() => void refreshUsage()}>
                     {tr("Aggiorna lo stato dell'archivio", 'Refresh storage status')}
                   </Button>

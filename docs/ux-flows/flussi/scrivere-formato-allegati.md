@@ -145,7 +145,7 @@ Alla fine del flusso chiudi il contesto con `await context.close()`.
 ## Varianti e casi limite
 
 - «Formato blocco» passa da Paragrafo a Titolo e Citazione; «Rimuovi formato» pulisce la selezione.
-- Trascinando una riga spuntata si allegano tutte le email selezionate; durante il trascinamento il compositore mostra «Rilascia per allegare come .eml».
+- Trascinando una riga spuntata si allegano tutte le email selezionate; durante il trascinamento il compositore mostra «Rilascia per allegare come .eml». Un file trascinato da Esplora file o una schermata incollata diventano allegati.
 - Le firme e la loro posizione rispetto al testo citato si gestiscono in Impostazioni → Firme e alias.
 
 ## Nell’app installata

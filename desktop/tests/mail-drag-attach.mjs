@@ -106,6 +106,29 @@ try {
   await expect(chips).toHaveText([files[0], files[2]]);
   console.log('PASS reopening and undoing Send preserve the three files, removing one keeps its neighbours');
 
+  // Files from Explorer, and a screenshot in the clipboard. Cells copied in Excel carry a picture too, but are text.
+  const give = (type, name, text) => editor.evaluate((target, [type, name, text]) => {
+    const data = new DataTransfer();
+    data.items.add(new File(['synthetic'], name));
+    if (text) data.setData('text/plain', text);
+    const init = { bubbles: true, cancelable: true };
+    target.dispatchEvent(type === 'paste'
+      ? new ClipboardEvent(type, { ...init, clipboardData: data })
+      : new DragEvent(type, { ...init, dataTransfer: data }));
+  }, [type, name, text]);
+  await give('dragenter', 'report.pdf');
+  await expect(composer.locator('.mail-drop-hint')).toHaveText('Drop to attach');
+  await give('drop', 'report.pdf');
+  await expect(chips).toHaveText([files[0], files[2], /report\.pdf/]);
+  await expect(composer.locator('.mail-drop-hint')).toHaveCount(0);
+  await editor.click();
+  await give('paste', 'image.png');
+  await expect(chips).toHaveCount(4);
+  await expect(editor).toBeFocused();
+  await give('paste', 'cells.png', 'A1 B1');
+  await expect(chips).toHaveCount(4);
+  console.log('PASS a dropped file and a pasted screenshot are attached, copied cells stay text');
+
   if (errors.length) throw new Error(`Page errors: ${errors.join('\n')}`);
 } finally {
   await browser?.close();

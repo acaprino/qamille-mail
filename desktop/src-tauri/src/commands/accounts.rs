@@ -12,7 +12,16 @@ pub async fn connect_google(
     back_from_browser(&window);
     // A new or renewed mailbox goes to the other computers within seconds.
     state.sync.nudge();
+    sync_connected(&state, &result);
     result
+}
+/// Syncs a mailbox that signed in again now, not when its watcher next retries (up to a minute). A new
+/// mailbox has no worker yet: its first sync starts by itself (`mail_sync.rs`).
+fn sync_connected(state: &DesktopState, result: &AppResult<MailboxConnection>) {
+    use qamille::application::account_worker::{Job, Priority};
+    if let Ok(connection) = result {
+        let _ = state.workers.submit(connection.account_id, Priority::Sync, Job::Sync);
+    }
 }
 /// A sign-in ended in the browser: flash the taskbar button once, without taking the focus
 /// from the browser (audit F20, T19).
@@ -41,6 +50,7 @@ pub async fn connect_password(
     let s = state.accounts.clone();
     let result = blocking(move || s.connect_password(&name, &email, &password)).await;
     state.sync.nudge();
+    sync_connected(&state, &result);
     result
 }
 /// Connects a certified mailbox (PEC). It stays on this computer: the synchronization does not
@@ -48,7 +58,9 @@ pub async fn connect_password(
 #[tauri::command]
 pub async fn connect_pec(state: State<'_, DesktopState>, mailbox: PecMailbox) -> AppResult<MailboxConnection> {
     let s = state.accounts.clone();
-    blocking(move || s.connect_pec(mailbox)).await
+    let result = blocking(move || s.connect_pec(mailbox)).await;
+    sync_connected(&state, &result);
+    result
 }
 
 #[tauri::command]

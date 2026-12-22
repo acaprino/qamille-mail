@@ -361,6 +361,39 @@ fn publish(shared: &Mutex<CaptureSnapshot>, snapshot: &CaptureSnapshot) {
     }
 }
 
+fn missing_source(kind: &str, error: &AppError) -> String {
+    let source = if kind == "microphone" { "microphone" } else { "computer audio" };
+    format!("The {source} is not being recorded: {}", error.message)
+}
+
+/// Opens each chosen source: one that cannot be opened becomes a warning, and only when none
+/// opens is it an error.
+fn open_sources<T>(
+    request: &CaptureRequest,
+    mut open: impl FnMut(&'static str, &str, usize) -> AppResult<T>,
+) -> AppResult<(Vec<T>, Vec<String>)> {
+    let mut opened = Vec::new();
+    let mut warnings = Vec::new();
+    let mut failure = None;
+    for (kind, selection) in [
+        ("microphone", &request.microphone),
+        ("system", &request.system),
+    ] {
+        let Some(selected) = selection else { continue };
+        match open(kind, selected, opened.len()) {
+            Ok(source) => opened.push(source),
+            Err(error) => {
+                warnings.push(missing_source(kind, &error));
+                failure = failure.or(Some(error));
+            }
+        }
+    }
+    match failure {
+        Some(error) if opened.is_empty() => Err(error),
+        _ => Ok((opened, warnings)),
+    }
+}
+
 impl Session {
     fn start(request: CaptureRequest, folder: PathBuf) -> AppResult<Self> {
         if request.microphone.is_none() && request.system.is_none() {
@@ -400,62 +433,57 @@ impl Session {
             in_flight: AtomicUsize::new(0),
         });
         let fault = Arc::new(AtomicU32::new(0));
-        let mut tracks = Vec::new();
-        let mut streams = Vec::new();
-        for (kind, selection) in [
-            ("microphone", request.microphone),
-            ("system", request.system),
-        ] {
-            if let Some(selected) = selection {
-                let device = select_device(kind, &selected)?;
-                let config = if kind == "microphone" {
-                    device.default_input_config()
-                } else {
-                    device.default_output_config()
-                }
-                .map_err(device_error)?;
-                if config.channels() == 0
-                    || config.channels() > 32
-                    || !(8_000..=192_000).contains(&config.sample_rate().0)
-                {
-                    return Err(AppError::new(
-                        "unsupported_audio",
-                        "This audio device uses an unsupported format",
-                    ));
-                }
-                let queued = Arc::new(AtomicUsize::new(0));
-                let level = Arc::new(AtomicU32::new(0));
-                let last_packet_ns = Arc::new(AtomicU64::new(0));
-                let callback = Callback {
-                    source: tracks.len(),
-                    sample_rate: config.sample_rate().0,
-                    channels: config.channels() as usize,
-                    sender: sender.clone(),
-                    queued: queued.clone(),
-                    level: level.clone(),
-                    last_packet_ns: last_packet_ns.clone(),
-                    clock: clock.clone(),
-                    fault: fault.clone(),
-                };
-                let stream = build_stream(&device, &config, callback)?;
-                tracks.push(Track {
-                    source: kind.into(),
-                    sample_rate: config.sample_rate().0,
-                    pending: Vec::new(),
-                    start_ms: 0,
-                    sequence: 0,
-                    queued,
-                    level,
-                    last_packet_ns,
-                    pending_since: None,
-                });
-                streams.push(stream);
+        let (opened, warnings) = open_sources(&request, |kind, selected, source| {
+            let device = select_device(kind, selected)?;
+            let config = if kind == "microphone" {
+                device.default_input_config()
+            } else {
+                device.default_output_config()
             }
-        }
+            .map_err(device_error)?;
+            if config.channels() == 0
+                || config.channels() > 32
+                || !(8_000..=192_000).contains(&config.sample_rate().0)
+            {
+                return Err(AppError::new(
+                    "unsupported_audio",
+                    "This audio device uses an unsupported format",
+                ));
+            }
+            let queued = Arc::new(AtomicUsize::new(0));
+            let level = Arc::new(AtomicU32::new(0));
+            let last_packet_ns = Arc::new(AtomicU64::new(0));
+            let callback = Callback {
+                source,
+                sample_rate: config.sample_rate().0,
+                channels: config.channels() as usize,
+                sender: sender.clone(),
+                queued: queued.clone(),
+                level: level.clone(),
+                last_packet_ns: last_packet_ns.clone(),
+                clock: clock.clone(),
+                fault: fault.clone(),
+            };
+            let stream = build_stream(&device, &config, callback)?;
+            let track = Track {
+                source: kind.into(),
+                sample_rate: config.sample_rate().0,
+                pending: Vec::new(),
+                start_ms: 0,
+                sequence: 0,
+                queued,
+                level,
+                last_packet_ns,
+                pending_since: None,
+            };
+            Ok((track, stream))
+        })?;
+        let (tracks, streams): (Vec<_>, Vec<_>) = opened.into_iter().unzip();
         let snapshot = CaptureSnapshot {
             meeting_id: Some(request.meeting_id),
             state: CaptureState::Preparing,
             requires_receipts: true,
+            warnings,
             ..Default::default()
         };
         write_snapshot(&folder, &snapshot)?;
@@ -479,11 +507,23 @@ impl Session {
             .paused_ns
             .store(session.clock.elapsed_ns(), Ordering::Release);
         session.clock.active.store(true, Ordering::Release);
-        for stream in &session.streams {
-            if let Err(error) = stream.play() {
-                session.interrupt(&format!("Could not start audio: {error}"));
-                return Err(device_error(error));
+        let mut failure = None;
+        for (index, stream) in std::mem::take(&mut session.streams).into_iter().enumerate() {
+            match stream.play() {
+                Ok(()) => session.streams.push(stream),
+                // Its silent track stays: packets name their source by position.
+                Err(error) => {
+                    let error = device_error(error);
+                    let notice = missing_source(&session.tracks[index].source, &error);
+                    session.snapshot.warnings.push(notice);
+                    failure = failure.or(Some(error));
+                }
             }
+        }
+        if session.streams.is_empty() {
+            let error = failure.unwrap_or_else(no_recording);
+            session.interrupt(&format!("Could not start audio: {}", error.message));
+            return Err(error);
         }
         session.snapshot.state = CaptureState::Recording;
         if let Err(error) = write_snapshot(&session.folder, &session.snapshot) {
@@ -1157,6 +1197,23 @@ mod tests {
             _recording_lock: acquire_lock(&temp.0.join(".recording-test.lock")).unwrap(),
         };
         (session, sender)
+    }
+    #[test]
+    fn a_source_that_cannot_be_opened_does_not_stop_the_other() {
+        let request = CaptureRequest {
+            meeting_id: 7,
+            microphone: Some("mic".into()),
+            system: Some("out".into()),
+        };
+        let blocked = || AppError::new("device_unavailable", "Audio device unavailable: blocked");
+        let (opened, warnings) = open_sources(&request, |kind, selected, index| {
+            if kind == "microphone" { Err(blocked()) } else { Ok((selected.to_string(), index)) }
+        })
+        .unwrap();
+        assert_eq!(opened, [("out".to_string(), 0)]);
+        assert_eq!(warnings, ["The microphone is not being recorded: Audio device unavailable: blocked"]);
+        let error = open_sources::<()>(&request, |_, _, _| Err(blocked())).unwrap_err();
+        assert_eq!(error.code, "device_unavailable");
     }
     #[test]
     fn publishing_progress_preserves_confirmed_history_and_resets_for_a_new_session() {

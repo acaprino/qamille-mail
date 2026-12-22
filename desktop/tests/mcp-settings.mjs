@@ -12,6 +12,7 @@ await page.addInitScript(() => {
   window.isTauri = true;
   window.settingsCalls = [];
   window.settingsNotices = [];
+  let workerRunning = false;
   let failLoad = window.location.search.includes('failure');
   const limited = { access: 'ReadOnly', account_ids: [], calendar_ids: [], ai_execute: false, permanent_delete: false };
   const broad = { ...limited, access: 'Send', account_ids: null, calendar_ids: null };
@@ -21,7 +22,12 @@ await page.addInitScript(() => {
       window.settingsCalls.push({ command, args: structuredClone(args) });
       if (command === 'mcp_configuration') {
         if (failLoad) { failLoad = false; throw new Error('Synthetic permissions unavailable'); }
-        return { config: structuredClone(config), worker_running: false, client_config: {} };
+        return { config: structuredClone(config), worker_running: workerRunning, client_config: {} };
+      }
+      if (command === 'start_mcp_worker') {
+        // The process takes its lock after the command has answered; one that closes at once never does.
+        if (!window.location.search.includes('dies')) setTimeout(() => (workerRunning = true), 400);
+        return null;
       }
       if (command === 'assistant_installation_status') return { targets: [
         { id: 'codex', name: 'Codex', mode: 'direct', detected: true, installed: true, prepared: true, requires_import: false, supports_mcp: true, supports_skill: true },
@@ -34,7 +40,7 @@ await page.addInitScript(() => {
 });
 await page.route('**/__mcp-settings-test*', route => route.fulfill({
   contentType: 'text/html',
-  body: '<!doctype html><html><head><link rel="stylesheet" href="/src/styles.css"></head><body><main id="fixture"></main><script type="module">const { mount } = await import("/tests/support/react-mount.js"); const { default: Component } = await import("/src/components/McpSettings.tsx"); mount(Component, { target: document.querySelector("#fixture"), props: { workspace: {settings:{mcp_access:"Send"},accounts:[{id:1,email:"synthetic@example.test"}]}, notify: (message,error)=>window.settingsNotices.push({message,error}) } });</script></body></html>',
+  body: '<!doctype html><html><head><link rel="stylesheet" href="/src/styles.css"></head><body><main id="fixture"></main><script type="module">const { mount } = await import("/tests/support/react-mount.js"); const { default: Component } = await import("/src/components/McpSettings.tsx"); mount(Component, { target: document.querySelector("#fixture"), props: { workspace: {settings:{mcp_access:"Send"},accounts:[{id:1,email:"synthetic@example.test"}]}, notify: (message,error)=>window.settingsNotices.push({message,error}), onDraft: draft=>{window.settingsDraft=draft} } });</script></body></html>',
 }));
 
 // The Ark Select and Switch hide their native input: read the state by role, click the visible track of the row Sigrid's
@@ -62,7 +68,9 @@ try {
   await expect(page.getByRole('textbox', { name: 'Assistant profile', exact: true })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Start background worker' })).toBeDisabled();
   await expect(assistant('Codex')).toHaveCount(0);
+  assert.equal(await page.evaluate(() => !!window.settingsDraft), true, 'the settings know of the unsaved permissions');
   await page.getByRole('button', { name: 'Discard permission changes' }).click();
+  await expect.poll(() => page.evaluate(() => window.settingsDraft)).toBeNull();
   await expect(option('All accounts')).toBeChecked();
   await expect(page.getByRole('button', { name: 'Start background worker' })).toBeEnabled();
   await page.getByRole('textbox', { name: 'Assistant profile', exact: true }).fill('limited');
@@ -92,6 +100,17 @@ try {
   await expect(assistant('Codex').locator('[data-slot="badge"]')).toHaveText('Configured');
   await expect(assistant('ChatGPT Work').locator('[data-slot="badge"]')).toHaveText('Ready to import');
   console.log('PASS direct installation and packages awaiting import have distinct status labels');
+
+  for (const [query, state, notice] of [
+    ['starts', 'Background worker running', { message: 'Background worker started' }],
+    ['dies', 'Background worker stopped', { message: 'The background worker closed right after its start.', error: true }],
+  ]) {
+    await page.goto(`${base}/__mcp-settings-test?case=${query}`);
+    await page.getByRole('button', { name: 'Start background worker' }).click();
+    await expect.poll(() => page.evaluate(() => window.settingsNotices), { timeout: 10000 }).toEqual([notice]);
+    await expect(page.getByText(state, { exact: true })).toBeVisible();
+  }
+  console.log('PASS the background worker is said to run only when the program reports it');
 
   await page.goto(`${base}/__mcp-settings-test?case=failure`);
   await expect(page.locator('[role="alert"], [data-scope="toast"][data-part="root"]').filter({ hasText: 'Synthetic permissions unavailable' }).first()).toBeVisible();

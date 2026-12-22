@@ -187,6 +187,9 @@ export default function Composer(props: ComposerProps) {
     if (!(active && s.ready)) return;
     void tick().then(() => {
       if (!p.current.active || isLocked()) return;
+      const focused = document.activeElement;
+      // A field pressed while the draft was opening keeps the focus: what is typed goes there.
+      if (focused !== panel.current && panel.current?.contains(focused)) return;
       const last = m.lastFocus;
       if (last?.isConnected && panel.current?.contains(last)) last.focus({ preventScroll: true });
       // A reply already has its recipients: it starts in the text. A new message or a forward starts in To.

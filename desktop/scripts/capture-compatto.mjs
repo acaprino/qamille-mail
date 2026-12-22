@@ -2,7 +2,7 @@
 // §10.5; plan Tasks 12 and 20). Sample data only, in a Vite server of its own on a free port (or the one
 // named with --url). Output goes to checks/compatto/, which git ignores.
 //
-//   node scripts/capture-compatto.mjs                 every view, both themes, 1440x900 and 1000x700
+//   node scripts/capture-compatto.mjs                 every view, both themes, 1440x900 and 1000x700, and a few at 480x800
 //   node scripts/capture-compatto.mjs --only mail     one view (or several: --only mail,reader)
 //   node scripts/capture-compatto.mjs --out <dir>     write there instead of checks/compatto/
 //   node scripts/capture-compatto.mjs --scales        also the mail view and a dialog at Windows scales
@@ -308,27 +308,23 @@ async function take(view, shot, file) {
   }
 }
 
+// Every shot on its own page, a few side by side: each loads the whole app from the unbundled preview.
+const shots = [];
+const shot = (view, how, name) => shots.push(() => take(view, how, path.join(outDir, `${name}.png`)));
+for (const view of viewNames) {
+  for (const theme of THEMES)
+    for (const size of SIZES) shot(view, { theme, size }, `${view}-${theme}-${size.width}x${size.height}`);
+  if (NARROW_VIEWS.includes(view)) shot(view, { theme: 'light', size: NARROW }, `${view}-light-${NARROW.width}x${NARROW.height}`);
+  if (withScales && SCALE_VIEWS.includes(view))
+    for (const theme of THEMES)
+      for (const scale of SCALES) shot(view, { theme, size: SIZES[0], scale }, `scale-${theme}-${scale}-${view}`);
+}
 try {
   browser = await chromium.launch({ channel: 'msedge', headless: true });
-  for (const view of viewNames) {
-    for (const theme of THEMES) {
-      for (const size of SIZES) {
-        await take(view, { theme, size }, path.join(outDir, `${view}-${theme}-${size.width}x${size.height}.png`));
-      }
-    }
-  }
-  for (const view of NARROW_VIEWS.filter((v) => viewNames.includes(v)))
-    await take(view, { theme: 'light', size: NARROW }, path.join(outDir, `${view}-light-${NARROW.width}x${NARROW.height}.png`));
-  if (withScales) {
-    const size = SIZES[0];
-    for (const view of SCALE_VIEWS.filter((v) => viewNames.includes(v))) {
-      for (const theme of THEMES) {
-        for (const scale of SCALES) {
-          await take(view, { theme, size, scale }, path.join(outDir, `scale-${theme}-${scale}-${view}.png`));
-        }
-      }
-    }
-  }
+  const work = async () => {
+    for (let next = shots.shift(); next; next = shots.shift()) await next();
+  };
+  await Promise.all(Array.from({ length: 4 }, work));
 } finally {
   await browser?.close();
   server?.kill();

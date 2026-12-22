@@ -955,7 +955,7 @@ mod tests {
         // Three rows, none still in the Inbox: one in the bin, one archived, one deleted for good.
         let (mut session, commands) = policy_session(format!(
             "{}* OK [UIDVALIDITY 8] stable\r\na3 OK examined\r\n* SEARCH 41\r\na4 OK searched\r\n* 1 FETCH (UID 41 FLAGS ())\r\na5 OK fetched\r\n\
-             a6 OK examined\r\n* SEARCH\r\na7 OK searched\r\n\
+             * 0 EXISTS\r\na6 OK examined\r\n* SEARCH\r\na7 OK searched\r\n\
              * OK [UIDVALIDITY 12] stable\r\na8 OK examined\r\n* SEARCH 90\r\na9 OK searched\r\n* 1 FETCH (UID 90 FLAGS (\\Seen))\r\na10 OK fetched\r\n", roles()));
         let identities = Identities(HashMap::from([(41, 10_001), (90, 10_002)]), Mutex::default());
         let mut output = vec![];

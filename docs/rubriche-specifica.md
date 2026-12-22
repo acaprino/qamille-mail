@@ -75,7 +75,7 @@ Si salvano solo, in `data/contacts.json`: le schede sorgente per rubrica (con id
 | Pulsante | Effetto |
 | --- | --- |
 | **Stessa persona** | Le schede diventano una sola nella rubrica virtuale. Nessuna rubrica viene scritta. Disponibile sempre. Si annulla togliendo il collegamento. |
-| **Unisci…** | Apre la scheda risultante già compilata (3.4) e modificabile, poi **Dove tenerla?**: una casella per ogni rubrica del gruppo, scorciatoie **Solo in una** e **In tutte**. Le rubriche spuntate ricevono la scheda (creata se mancava); da quelle non spuntate la copia viene eliminata. Anteprima per rubrica e conferma. |
+| **Unisci…** | Apre la scheda risultante già compilata (3.4) e modificabile, poi **Dove tenerla?**: una casella per ogni rubrica del gruppo, scorciatoie **Solo in una** e **In tutte**. Le rubriche spuntate ricevono la scheda (creata se mancava); da quelle non spuntate la copia viene eliminata. Anteprima per rubrica e conferma. L’unione si vede subito; Google la riceve in background e un rifiuto è annunciato, con la modifica che resta in coda. |
 | **Persone diverse** | Restano separate; la coppia non viene più proposta. |
 
 Regole:

@@ -241,7 +241,7 @@ function MailRow({
   const unreadReplies = threads && replies > 0 && !threadOpen && hasUnreadReplies(email);
   const threadHint = `${threadTotal} ${t('messaggi nella conversazione', 'messages in this thread')}${unreadReplies ? t(', con messaggi non letti', ', with unread messages') : ''}`;
   const ids = dragIds(email);
-  // Where the inbox shows every kind, an urgent row says so at the end of its second line.
+  // Where the inbox shows every kind, an urgent row says so after its sender, who is never cut to make room for it.
   const urgent = showKind && !search && kindOf(email) === 'priority';
   // What a certified message is comes before who sent it: a receipt always comes from the provider.
   const certified = pecLabel(email.pec);
@@ -274,14 +274,9 @@ function MailRow({
         start: <time title={due === null ? rowDescription(email) : t(`Da fare entro ${fullDate(due)}`, `To do by ${fullDate(due)}`)}>{when}</time>,
         text: excerpt
           ? <span title={email.match_reason && backendText(email.match_reason)}>{marked(snippet, terms)}</span>
-          : <>{certifiedLine}{senderLine}{!search && email.section !== 'Seen' && snippet && ` · ${snippet}`}</>,
+          : <>{certifiedLine}{senderLine}{urgent && <>{' · '}<Text variant="strong">{categoryLabel('Priority')}</Text></>}{!search && email.section !== 'Seen' && snippet && ` · ${snippet}`}</>,
         color: urgent ? COLORS[4] : undefined,
-        end: (urgent || email.attachment_count > 0) && (
-          <Cluster gap="sm" wrap={false}>
-            {urgent && <Text variant="strong">{categoryLabel('Priority')}</Text>}
-            {email.attachment_count > 0 && <AttachmentMarks kinds={[]} count={email.attachment_count} />}
-          </Cluster>
-        ),
+        end: email.attachment_count > 0 && <AttachmentMarks kinds={[]} count={email.attachment_count} />,
       }}
       end={<>
         {matchedCount > 0 && <Count value={matchedCount} />}

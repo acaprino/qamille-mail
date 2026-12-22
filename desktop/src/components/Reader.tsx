@@ -550,17 +550,23 @@ export default function Reader({
                 <Cluster gap="md" align="start" wrap={false}>
                   <Avatar name={email.from_name || email.from_addr || '?'} size="sm" decorative />
                   <Cell grow role="group" aria-label={tr('Indirizzi', 'Addresses')}>
-                    <Cluster gap="xs">
-                      <Text srOnly>{tr('Da', 'From')}</Text>
-                      {email.from_name !== email.from_addr && email.from_name && <Text variant="strong" pre>{email.from_name}</Text>}
-                      {!email.from_name && !email.from_addr && <Text variant="strong">{tr('Mittente sconosciuto', 'Unknown sender')}</Text>}
-                      <Address address={email.from_addr} />
+                    <Cluster gap="md" wrap={false}>
+                      <Cell grow>
+                        <Cluster gap="xs">
+                          <Text srOnly>{tr('Da', 'From')}</Text>
+                          {email.from_name !== email.from_addr && email.from_name && <Text variant="strong" pre>{email.from_name}</Text>}
+                          {!email.from_name && !email.from_addr && <Text variant="strong">{tr('Mittente sconosciuto', 'Unknown sender')}</Text>}
+                          <Address address={email.from_addr} />
+                        </Cluster>
+                      </Cell>
+                      <Cell>
+                        <Text variant="note">
+                          <time title={fullDate(email.date, email.date_missing)}>{messageDate(email.date, email.date_missing)}</time>
+                        </Text>
+                      </Cell>
                     </Cluster>
                     <Recipients key={email.id} to={email.to} cc={email.cc} index={people} />
                   </Cell>
-                  <Text variant="note">
-                    <time title={fullDate(email.date, email.date_missing)}>{messageDate(email.date, email.date_missing)}</time>
-                  </Text>
                 </Cluster>
                 {email.labels.length > 0 && (
                   <Cluster as="ul" gap="xs" aria-label={tr('Etichette', 'Labels')}>

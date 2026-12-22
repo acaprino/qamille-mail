@@ -1,11 +1,13 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useId, useRef, useState, type FormEvent } from 'react';
 import Button from '../../ui/Button';
-import { Cell, Column, Heading, Text } from '../../ui/Layout';
-import Modal, { ModalFooter } from '../../ui/Modal';
+import ConfirmDialog from '../../ui/ConfirmDialog';
+import Dialog from '../../ui/Dialog';
+import { Cell, Column, Text } from '../../ui/Layout';
 import Note from '../../ui/Note';
 import Select from '../../ui/Select';
 import { errorText } from '../../lib/api';
 import { contactPatch } from '../../lib/contact-edit';
+import { useReturnFocus } from '../../lib/focus-return';
 import { signInStopped } from '../../lib/google-sign-in';
 import { bookLabel, tr } from '../../lib/i18n';
 import type { BookView, ContactFields, ContactView } from '../../lib/types';
@@ -63,6 +65,11 @@ export default function ContactForm({
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [matches, setMatches] = useState<ContactView[]>([]);
+  // The question before typed details are thrown away: a press outside the window or Esc is easily a slip.
+  const [discarding, setDiscarding] = useState(false);
+  const formId = useId();
+  // The caller closes the window by unmounting it: the focus goes back when it falls to <body> with it.
+  useReturnFocus(useRef<HTMLElement>(null));
   const choices = books.filter((b) => b.writable);
   // Saving in a Google book without the write permission opens Google's page and waits for it.
   const asksGoogle = books.some(
@@ -129,11 +136,48 @@ export default function ContactForm({
   );
 
   return (
-    <Modal aria-label={title} onClose={() => { if (!busy) cancel(); }}>
-      {/* `noValidate`: the form says what is missing itself; the browser's own check would stop Save before it can. */}
-      <form noValidate onSubmit={(event) => void submit(event)}>
-        <Column gap="xl">
-          <Heading level={2}>{title}</Heading>
+    <>
+      <Dialog
+        open
+        width="lg"
+        title={title}
+        onOpenChange={(open) => {
+          if (open || busy) return;
+          if (dirty) setDiscarding(true);
+          else cancel();
+        }}
+        // The foot stays in sight while the fields scroll: what matters before saving, and what stopped it, is said there.
+        footer={
+          <>
+            <Cell grow>
+              <Column gap="sm">
+                {matches.length > 0 && (
+                  <Cell role="status">
+                    <Note
+                      title={`${tr('Esiste già un contatto simile:', 'A similar contact already exists:')} ${matches
+                        .map(
+                          (m) =>
+                            `${m.fields.name || m.fields.emails[0]?.value || '—'} (${m.origins.map((o) => bookLabel(o.label)).join(', ')})`,
+                        )
+                        .join('; ')}`}
+                    />
+                  </Cell>
+                )}
+                {busy && asksGoogle && <GoogleWait />}
+                {error && <Note tone="error" title={error} />}
+              </Column>
+            </Cell>
+            <Button type="button" variant="secondary" disabled={busy} onClick={cancel}>
+              {tr('Annulla', 'Cancel')}
+            </Button>
+            <Button type="submit" form={formId} variant="primary" disabled={busy}>
+              {tr('Salva', 'Save')}
+            </Button>
+          </>
+        }
+      >
+        {/* `noValidate`: the form says what is missing itself; the browser's own check would stop Save before it can. */}
+        <form id={formId} noValidate onSubmit={(event) => void submit(event)}>
           <Column gap="lg">
             {mode === 'create' ? (
               <Select
@@ -159,31 +203,17 @@ export default function ContactForm({
             >
               <ContactFieldsEditor fields={fields} onFieldsChange={setFields} />
             </Cell>
-            {matches.length > 0 && (
-              <Cell role="status">
-                <Note
-                  title={`${tr('Esiste già un contatto simile:', 'A similar contact already exists:')} ${matches
-                    .map(
-                      (m) =>
-                        `${m.fields.name || m.fields.emails[0]?.value || '—'} (${m.origins.map((o) => bookLabel(o.label)).join(', ')})`,
-                    )
-                    .join('; ')}`}
-                />
-              </Cell>
-            )}
-            {busy && asksGoogle && <GoogleWait />}
-            {error && <Note tone="error" title={error} />}
           </Column>
-          <ModalFooter>
-            <Button type="button" variant="secondary" disabled={busy} onClick={cancel}>
-              {tr('Annulla', 'Cancel')}
-            </Button>
-            <Button type="submit" variant="primary" disabled={busy}>
-              {tr('Salva', 'Save')}
-            </Button>
-          </ModalFooter>
-        </Column>
-      </form>
-    </Modal>
+        </form>
+      </Dialog>
+      <ConfirmDialog
+        open={discarding}
+        onOpenChange={setDiscarding}
+        title={tr('Scartare le modifiche?', 'Discard changes?')}
+        confirmLabel={tr('Scarta', 'Discard')}
+        cancelLabel={tr('Continua a modificare', 'Keep editing')}
+        onConfirm={cancel}
+      />
+    </>
   );
 }

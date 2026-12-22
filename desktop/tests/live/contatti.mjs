@@ -230,8 +230,17 @@ export default [
     await app.button('Annulla', dialog).click();
     await dialog.waitFor({ state: 'hidden' });
     dialog = await form(app);
+    await app.page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' }); // nothing typed: nothing asked
+    dialog = await form(app);
     await fill(app, dialog, { Nome: 'Mai Salvato' });
     await app.page.keyboard.press('Escape');
+    const ask = app.page.getByRole('dialog', { name: 'Scartare le modifiche?' });
+    await app.button('Continua a modificare', ask).click();
+    await ask.waitFor({ state: 'hidden' });
+    assert.equal(await app.field('Nome', dialog).inputValue(), 'Mai Salvato');
+    await app.page.keyboard.press('Escape');
+    await app.button('Scarta', ask).click();
     await dialog.waitFor({ state: 'hidden' });
     assert.equal((await cards(app, 'Mai Salvato')).length, 0);
   }],

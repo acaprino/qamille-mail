@@ -25,7 +25,7 @@ function RecipientLine({ label, addresses, index }: {
   if (!people.length) return null;
   return (
     <Cluster role="group" aria-label={label} gap="xs">
-      <Text variant="note">{label}</Text>
+      <Cell><Text variant="note">{label}</Text></Cell>
       {people.length > 1 && (
         <AvatarGroup items={people} size="xs" max={3} label={tr(`${people.length} destinatari in ${label}`, `${people.length} recipients in ${label}`)} />
       )}

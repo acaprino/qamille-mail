@@ -418,12 +418,10 @@ try {
   await sheet.getByLabel('Guests').fill('lin@example.invalid; mo@example.invalid');
   await expect(sheet.getByRole('combobox', { name: 'Notify' })).toBeVisible();
   await sheet.getByRole('button', { name: 'Save' }).click();
-  await expect(sheet.getByLabel('Title')).toBeDisabled();
-  await expect(sheet.getByRole('button', { name: 'Discard changes' })).toBeDisabled();
-  await page.keyboard.press('Escape');
-  await expect(sheet).toBeVisible();
-  await page.evaluate(() => window.finishEventSave());
+  // The calendar has not answered yet, and the event is already in the grid.
   await expect(sheet).toBeHidden();
+  await expect(block('Design review')).toHaveCount(1);
+  await page.evaluate(() => window.finishEventSave());
   const created = await page.evaluate(() => window.calendarCalls.find((c) => c.action === 'create_event').args);
   assert.equal(created.title, 'Design review');
   assert.equal(created.calendar_id, 'ada@example.com');
@@ -446,10 +444,7 @@ try {
   const savedNotices = () => page.evaluate(() => window.notices.filter(n => n.message === 'Event saved').length);
   const beforeInvitation = await savedNotices();
   await saveInvitation.dblclick();
-  await expect(sheet.getByRole('button', { name: 'Saving…', exact: true })).toBeDisabled();
-  await expect(sheet.getByLabel('Guests')).toBeDisabled();
-  await page.keyboard.press('Escape');
-  await expect(sheet).toBeVisible();
+  await expect(sheet).toBeHidden();
   assert.equal(await page.evaluate(() => window.calendarCalls.filter(c => c.args.title === 'Invitation QA').length), 1);
   await page.evaluate(() => window.dropInvitationReply());
   await expect(sheet.getByRole('alert')).toContainText('Invitation reply lost');

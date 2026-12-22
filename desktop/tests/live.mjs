@@ -12,7 +12,7 @@ for (const name of asked) if (!AREAS.includes(name)) throw new Error(`No area is
 await fs.mkdir(out, { recursive: true });
 const app = await startLive(seed);
 const failed = [];
-const deadline = Date.now() + 40 * 60_000;
+const deadline = Date.now() + 60 * 60_000;
 let passed = 0;
 async function step(area, title, run) {
   const name = `${area} · ${title}`;

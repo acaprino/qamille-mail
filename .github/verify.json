@@ -73,7 +73,7 @@
         "pwsh -NoProfile -File .github/scripts/webview2.ps1"
       ],
       "checks": [
-        "cd desktop && npm run test:live lento posta calendario riavvio accesso"
+        "cd desktop && npm run test:live lento posta calendario contatti riavvio accesso"
       ],
       "artifact": {
         "name": "live-new",
@@ -90,7 +90,7 @@
       },
       "prepare": [
         "git fetch --depth 1 origin 9dc269f284154ec19421bd263778495b5d17e07d",
-        "git checkout FETCH_HEAD -- app desktop/src desktop/src-tauri/src",
+        "git checkout FETCH_HEAD -- app desktop/src desktop/src-tauri/src desktop/sigrid-legacy-style.json",
         "cd desktop && npm ci",
         "cd desktop && npm run artcraft:sync",
         "cd desktop && npm run sigrid:sync",

@@ -36,6 +36,17 @@ Usa il [profilo di collaudo](README.md) con Work e Personal, una conversazione c
 4. Annulla il salvataggio, riprova in una directory temporanea, gestisci un nome già esistente e confronta impronta e dimensione. Verifica che un errore di scrittura non dia conferme di successo.
 5. Inoltra a un destinatario simulato. Gli allegati dell’originale sono già nella bozza: togline uno, invia e riapri gli altri lato destinatario. Confronta le impronte finali con gli originali. Verifica che l’allegato tolto non sia partito.
 
+## P-E5 · Casella PEC, dal collegamento alla ricevuta di consegna
+
+Serve una casella PEC vera, di prova, e un'altra casella PEC che faccia da destinatario. Il profilo simulato non ne ha una.
+
+1. In Impostazioni, Account, Posta certificata (PEC) scegli il gestore. Prova prima una password sbagliata. L'errore dice che il gestore l'ha rifiutata e non compare nessuna casella. Con quella giusta la casella compare e scarica la posta.
+2. Apri una PEC ricevuta. Mittente, oggetto e allegati sono quelli di chi ha scritto, non del gestore. Esportala come EML e apri il file con un altro programma. Dentro ci sono la busta, `daticert.xml` e `postacert.eml`.
+3. Scrivi una PEC all'altra casella, con un PDF. Il pulsante dice Invia PEC e Ccn non c'è. Dopo l'invio lo stato passa da Nessuna ricevuta ad Accettata e poi a Consegnata. Nella webmail del gestore il messaggio è una sola volta in Inviata.
+4. Scrivi a due destinatari, di cui uno con un indirizzo PEC inesistente. Lo stato è diverso per ciascuno. Apri una ricevuta. Rispondi è disattivato.
+5. Dalla webmail elimina un messaggio già scaricato e aggiorna. In Qamille resta. Sposta un altro messaggio nel Cestino da Qamille e controlla nella webmail che sia nel Cestino, non eliminato.
+6. Cambia la password dal sito del gestore. Qamille chiede di ricollegare la casella e non insiste con quella vecchia. Ricollega con la nuova. La posta di prima è ancora lì, senza doppioni.
+
 ## Pannelli, righe e azioni
 
 | ID | Azione da provare separatamente | Verifica |

@@ -175,6 +175,7 @@ permissions = [
   "allow-cancel-google-sign-in",
   "allow-google-sign-in-page",
   "allow-connect-password",
+  "allow-connect-pec",
   "allow-calendar-mcp",
   "allow-mcp-configuration",
   "allow-save-mcp-configuration",

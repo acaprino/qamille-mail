@@ -19,6 +19,7 @@ import {
   type MailboxRevoke,
   type SyncStatus,
 } from '../lib/mailbox-sync';
+import { isPec } from '../lib/pec';
 import type { Account, Draft } from '../lib/types';
 
 export type MailboxSyncProps = {
@@ -76,6 +77,7 @@ export default function MailboxSync({ accounts, drafts = [], openDrafts, changed
   const affected = removing ? drafts.filter((draft) => removing.accountId !== undefined
     ? draft.account_id === removing.accountId
     : real.some((account) => account.id === draft.account_id && account.email.toLowerCase() === removing.email.toLowerCase())) : [];
+  const certified = !!removing && isPec(real.find((account) => account.id === removing.accountId));
   const scheduled = affected.filter((draft) => draft.send_at != null).length;
   const text = statusText(status, lastTime);
   const switches = new Map((status?.mailboxes ?? []).map((box) => [box.account_id, box]));
@@ -142,6 +144,7 @@ export default function MailboxSync({ accounts, drafts = [], openDrafts, changed
         {real.map((account) => {
             const box = switches.get(account.id);
             const said = [
+              active && isPec(account) && tr('Una casella PEC resta solo su questo computer.', 'A PEC mailbox stays only on this computer.'),
               box?.removal_pending && tr(
                 'Rimozione dal server in attesa di conferma. Lascia attiva la sincronizzazione generale.',
                 'Server removal is awaiting confirmation. Keep the main sync switch on.',
@@ -171,7 +174,7 @@ export default function MailboxSync({ accounts, drafts = [], openDrafts, changed
                       >
                         {tr('Rimuovi la casella', 'Remove the mailbox')}
                       </Button>
-                      {active && <Switch
+                      {active && !isPec(account) && <Switch
                         aria-label={tr(`Sincronizza ${account.email}`, `Sync ${account.email}`)}
                         checked={box?.enabled ?? true}
                         disabled={busy || !status?.enabled}
@@ -212,11 +215,15 @@ export default function MailboxSync({ accounts, drafts = [], openDrafts, changed
               </>
             }
           >
+            {certified && tr(
+              'Gli originali delle PEC e le ricevute conservati su questo computer verranno eliminati: quelli che non sono più presso il gestore andranno persi. ',
+              'The original certified messages and receipts kept on this computer will be deleted: those no longer at the provider will be lost. ',
+            )}
             {tr(
               `Verranno eliminati la posta scaricata, le azioni annullabili e le bozze locali (${affected.length}, di cui ${scheduled} programmate). Gli invii in attesa saranno annullati. Salva altrove le bozze che vuoi conservare. I messaggi presso il fornitore restano disponibili.`,
               `Downloaded mail, undoable actions and local drafts (${affected.length}, including ${scheduled} scheduled) will be removed. Pending deliveries will be cancelled. Save drafts you want to keep elsewhere. Messages at your mail provider remain available.`,
             )}
-            {!removing.itemId && tr(
+            {!removing.itemId && !certified && tr(
               ' Se la casella è sincronizzata, la configurazione viene rimossa anche dal server Qamille al prossimo allineamento riuscito. Sugli altri computer potrai scegliere se tenerla.',
               ' If this mailbox is synchronized, its configuration is also removed from the Qamille server on the next successful sync. On your other computers you can choose to keep it.',
             )}

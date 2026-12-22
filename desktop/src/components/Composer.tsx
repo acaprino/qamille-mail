@@ -10,6 +10,7 @@ import Note from '../ui/Note';
 import Select from '../ui/Select';
 import { call, errorText } from '../lib/api';
 import { accountHex } from '../lib/account-color';
+import { isPec } from '../lib/pec';
 import { isBlankDraft, senderChoices, senderKey, type ComposerHandle, type ComposerState } from '../lib/composer';
 import { carriesFiles, fileFrame } from '../lib/file-drop';
 import { isItalian, tr } from '../lib/i18n';
@@ -119,6 +120,7 @@ export default function Composer(props: ComposerProps) {
   const hasRecipient = hasRecipients(recipients);
   const senders = senderChoices(workspace.accounts, workspace.signatures,
     draft.remote_id || draft.cloud_sync_pending ? draft.account_id : undefined);
+  const certified = isPec(workspace.accounts.find((account) => account.id === draft.account_id));
   const selectedSender = senderKey(draft.account_id, draft.from_alias);
   const missingSender = !senders.some((sender) => sender.value === selectedSender);
   const signatureItems = [
@@ -549,7 +551,10 @@ export default function Composer(props: ComposerProps) {
           end={<>
             {/* A row that holds an address stays open: hidden, it would still send to it. Its button goes there. */}
             <Button variant="text" disabled={locked} aria-expanded={s.cc} onClick={() => (s.draft.cc?.trim() ? ccInput.current?.focus() : (s.cc = !s.cc))}>Cc</Button>
-            <Button variant="text" disabled={locked} aria-expanded={s.bcc} onClick={() => (s.draft.bcc?.trim() ? bccInput.current?.focus() : (s.bcc = !s.bcc))}>{tr('Ccn', 'Bcc')}</Button>
+            {/* Certified mail has no blind copies: the button stays only to clear a Bcc written before the sender was chosen. */}
+            {(!certified || s.bcc) && (
+              <Button variant="text" disabled={locked} aria-expanded={s.bcc} onClick={() => (s.draft.bcc?.trim() ? bccInput.current?.focus() : (s.bcc = !s.bcc))}>{tr('Ccn', 'Bcc')}</Button>
+            )}
           </>}
         >
           <RecipientInput
@@ -699,7 +704,7 @@ export default function Composer(props: ComposerProps) {
             onClick={() => void send()}
           >
             <Icon name="send" size={16} />
-            {s.sending ? tr('Invio…', 'Sending…') : tr('Invia', 'Send')}
+            {s.sending ? tr('Invio…', 'Sending…') : certified ? tr('Invia PEC', 'Send PEC') : tr('Invia', 'Send')}
           </Button>
           {/* Beside Send, the tools look alike and weigh less than it. */}
           <Button

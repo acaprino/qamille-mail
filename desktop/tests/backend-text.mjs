@@ -10,6 +10,7 @@ test('exact messages are translated, including final punctuation variants', () =
 });
 
 test('templates keep their captures', () => {
+  assert.equal(backendTextItalian('SMTP: permanent error (535): 5.7.8 no'), 'Il server di posta in uscita ha rifiutato il nome utente o la password.');
   assert.equal(backendTextItalian('Attachment unavailable: report.pdf'), 'Allegato non disponibile: report.pdf');
   assert.equal(backendTextItalian('Attachment: Q4 $1.pdf'), 'Allegato: Q4 $1.pdf');
   assert.equal(

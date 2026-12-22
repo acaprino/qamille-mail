@@ -77,12 +77,26 @@ impl ScopedRepository {
     }
     fn project(&self, store: &Store) -> AppResult<Store> {
         let mut value = serde_json::to_value(store)?;
-        self.filter(&mut value)?;
+        self.filter(&mut value, self.visible_accounts(store).as_ref())?;
         Ok(serde_json::from_value(value)?)
     }
-    fn filter(&self, value: &mut Value) -> AppResult<()> {
+    /// The accounts of the profile, `None` for all. Certified mailboxes are never among them.
+    fn visible_accounts(&self, store: &Store) -> Option<Vec<u32>> {
+        if !store.accounts.iter().any(|a| a.is_pec()) {
+            return self.profile.account_ids.clone();
+        }
+        Some(
+            store
+                .accounts
+                .iter()
+                .filter(|a| !a.is_pec() && self.profile.account_ids.as_ref().is_none_or(|ids| ids.contains(&a.id)))
+                .map(|a| a.id)
+                .collect(),
+        )
+    }
+    fn filter(&self, value: &mut Value, visible: Option<&Vec<u32>>) -> AppResult<()> {
         value["settings"]["mcp_access"] = serde_json::to_value(self.profile.access)?;
-        if let Some(ids) = &self.profile.account_ids {
+        if let Some(ids) = visible {
             for key in ["accounts", "emails", "drafts", "outbox"] {
                 if let Some(items) = value[key].as_array_mut() {
                     items.retain(|item| account_id(key, item).is_some_and(|id| ids.contains(&id)));
@@ -131,12 +145,13 @@ impl StoreRepository for ScopedRepository {
     fn transaction(&self, operation: &mut dyn FnMut(&mut Store) -> AppResult<()>) -> AppResult<()> {
         self.base.transaction(&mut |original| {
             self.verify(original)?;
+            let accounts = self.visible_accounts(original);
             let mut visible = self.project(original)?;
             let visible_undo: Vec<_> = visible.undo_actions.iter().map(|a| a.id).collect();
             operation(&mut visible)?;
             let mut result = serde_json::to_value(&visible)?;
             let unfiltered = result.clone();
-            self.filter(&mut result)?;
+            self.filter(&mut result, accounts.as_ref())?;
             if result != unfiltered {
                 return Err(AppError::new(
                     "permission_denied",
@@ -144,7 +159,7 @@ impl StoreRepository for ScopedRepository {
                 ));
             }
             let old = serde_json::to_value(&*original)?;
-            if let Some(ids) = &self.profile.account_ids {
+            if let Some(ids) = &accounts {
                 for key in ["accounts", "emails", "drafts", "outbox"] {
                     if let Some(items) = old[key].as_array() {
                         let preserved = items

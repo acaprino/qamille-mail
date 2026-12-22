@@ -58,10 +58,11 @@ impl ProviderRegistry {
     }
     /// Current shipping adapters. Later connectors are registered without changing services.
     pub fn initial(attachments: std::path::PathBuf) -> Self {
-        let gmail: Arc<dyn MailGateway> = Arc::new(super::gateways::GmailGateway::new(attachments));
+        let gmail: Arc<dyn MailGateway> = Arc::new(super::gateways::GmailGateway::new(attachments.clone()));
         let mut adapters = BTreeMap::new();
         adapters.insert("gmail".into(), gmail.clone());
         adapters.insert("sample".into(), gmail);
+        adapters.insert(crate::domain::pec::PROVIDER.into(), Arc::new(super::pec::PecGateway::new(attachments)));
         Self { adapters }
     }
 }
@@ -88,6 +89,9 @@ impl MailGateway for ProviderRegistry {
             .account(account_id)
             .ok_or_else(|| AppError::missing("Account"))?;
         self.adapter(account)?;
+        if account.is_pec() {
+            return Err(AppError::new("permission_denied", "Assistants cannot send certified mail"));
+        }
         let grant =
             super::mcp_config::profile(profile.unwrap_or("default"), store.settings.mcp_access)?;
         if grant.access != crate::model::Access::Send

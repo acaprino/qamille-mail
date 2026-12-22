@@ -177,10 +177,18 @@ impl AssistantService {
             return Err(AppError::validation("Enter a question"));
         }
         let store = self.context.read_shared()?;
-        let mut sources = self.search.search(&store, question, 8)?;
+        // Certified mail reaches the assistant only when the person asks about that message: it is
+        // left out before the search, or it would take the places of the other mail.
+        let others = store.emails.iter().any(|e| e.pec.is_some()).then(|| {
+            let mut others = (*store).clone();
+            others.emails.retain(|e| e.pec.is_none());
+            others
+        });
+        let searched = others.as_ref().unwrap_or(&store);
+        let mut sources = self.search.search(searched, question, 8)?;
         if sources.is_empty() && let Some(any) = any_word(question) {
             // Without the meaning index a search wants every word, and no message holds a whole question.
-            sources = self.search.search(&store, &any, 8)?;
+            sources = self.search.search(searched, &any, 8)?;
         }
         let zone = self.context.clock.regional(&store.settings).time_zone.parse::<Tz>().unwrap_or(chrono_tz::UTC);
         let mut context = String::new();
@@ -245,6 +253,7 @@ impl AssistantService {
             .iter()
             .filter(|email| {
                 !email.storage_evicted
+                    && email.pec.is_none()
                     && !matches!(email.folder.as_str(), "Spam" | "Trash")
                     && !email.date_missing
                     && email.date >= since

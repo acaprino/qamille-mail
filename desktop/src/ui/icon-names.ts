@@ -33,6 +33,7 @@ export const ICON_MAP = {
   settings: 'settings',
   device: 'device',
   key: 'key',
+  shield: 'security',
   keyboard: 'keyboard',
   account: 'account',
   search: 'search',

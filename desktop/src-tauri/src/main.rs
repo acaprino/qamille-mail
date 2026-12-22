@@ -283,6 +283,7 @@ fn main() {
             cancel_google_sign_in,
             google_sign_in_page,
             connect_password,
+            connect_pec,
             calendar_mcp,
             mcp_configuration,
             save_mcp_configuration,

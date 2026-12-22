@@ -12,6 +12,7 @@ use qamille::{
             SenderAlias, Store, sample_store,
         },
         outbox::{Delivery, DeliveryStatus},
+        pec::{PecInfo, PecKind, PecRecipient, PecState},
         storage::{AccountStoragePolicy, StorageLimit},
         undo::{UndoAction, UndoOperation, UndoStatus},
     },
@@ -392,6 +393,14 @@ fn full_store(data: &Path) -> Store {
                 bulk: true,
                 auto_submitted: true,
                 calendar: true,
+                pec: Some(Box::new(PecInfo {
+                    kind: PecKind::Sent,
+                    identifier: "opec123.20261221@pec.example.com".into(),
+                    reference: "m1@example.com".into(),
+                    at: 1_700_000_001,
+                    error: "refusal text".into(),
+                    recipients: vec![PecRecipient { address: "to-1@example.com".into(), state: PecState::Delivered, at: 1_700_000_002 }],
+                })),
             },
             Email { id: 102, account_id: 2, ..Default::default() },
             Email { id: 103, account_id: 1, folder: "Sent".into(), labels: vec!["Alpha".into()], ..Default::default() },
@@ -915,7 +924,7 @@ fn opening_applies_wal_pragmas_and_records_the_schema_version() {
     let version: String = raw
         .query_row("SELECT value FROM meta WHERE name = 'schema_version'", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, "8");
+    assert_eq!(version, "9");
     let tables: BTreeSet<String> = raw
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
         .unwrap()
@@ -1970,7 +1979,7 @@ fn a_v1_database_gains_the_undo_retry_columns() {
         .unwrap()
         .query_row("SELECT value FROM meta WHERE name = 'schema_version'", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, "8", "the migration records the new version");
+    assert_eq!(version, "9", "the migration records the new version");
 
     // Reopening a migrated database is a no-op and the data survives.
     drop(repo);
@@ -2013,7 +2022,7 @@ fn a_v1_database_that_already_has_the_columns_only_records_the_new_version() {
         .unwrap()
         .query_row("SELECT value FROM meta WHERE name = 'schema_version'", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, "8");
+    assert_eq!(version, "9");
 }
 
 #[test]
@@ -2072,7 +2081,7 @@ fn a_v3_database_gains_in_reply_to_for_received_mail_only() {
         .unwrap()
         .query_row("SELECT value FROM meta WHERE name = 'schema_version'", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, "8");
+    assert_eq!(version, "9");
 }
 
 #[test]

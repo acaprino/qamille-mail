@@ -201,6 +201,8 @@ pub fn answered_while_waiting(emails: &[Email]) -> std::collections::HashSet<u64
                 && conversations[&other.id] == conversation
                 && other.date > waiting.date
                 && !other.local_sent
+                // The provider's receipts are not an answer.
+                && !other.pec.as_ref().is_some_and(|pec| pec.kind.is_receipt())
                 && !other.from_addr.eq_ignore_ascii_case(&waiting.from_addr)
                 && !matches!(other.folder.as_str(), "Trash" | "Spam" | "Sent" | "Drafts")
         });

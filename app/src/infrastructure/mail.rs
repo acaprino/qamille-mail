@@ -486,7 +486,10 @@ pub(super) fn parse_message_inner(raw: &[u8], id: u64, account_id: u32, attach_d
     let mut attachments = Vec::new();
     for (i, part) in msg.attachments().enumerate() {
         let name = part.attachment_name().unwrap_or("attachment").to_string();
-        let safe: String = name.chars().map(|c| if r#"\/:*?"<>|"#.contains(c) { '_' } else { c }).collect();
+        let safe: String = name.chars().map(|c| if c.is_control() || r#"\/:*?"<>|"#.contains(c) { '_' } else { c }).collect();
+        // A file name has a limit of 255: the end is kept, it holds the extension.
+        let cut = safe.char_indices().map(|(at, _)| at).find(|at| safe.len() - at <= 150).unwrap_or(0);
+        let safe = &safe[cut..];
         let bytes = part.contents();
         let path = attach_dir.and_then(|dir| {
             use sha2::{Digest, Sha256};
@@ -678,7 +681,7 @@ fn resolve_identity_in<T: std::io::Read + std::io::Write>(s: &mut extension::Ses
     Ok(resolved)
 }
 
-fn apply_uid_action<T:std::io::Read+std::io::Write>(s: &mut imap::Session<T>, uid: u32, action: Remote) -> Result<(), String> {
+pub(super) fn apply_uid_action<T:std::io::Read+std::io::Write>(s: &mut imap::Session<T>, uid: u32, action: Remote) -> Result<(), String> {
     let set = uid.to_string();
     if matches!(&action,Remote::Spam){
         let folders=s.list(Some(""),Some("*")).map_err(|e|e.to_string())?;
@@ -1236,7 +1239,7 @@ fn nothing_delivered(error: &lettre::transport::smtp::Error) -> bool {
         || error.to_string().starts_with("Connection error")
 }
 
-fn smtp_transport(a: &Account) -> Result<SmtpTransport, String> {
+pub(super) fn smtp_transport(a: &Account) -> Result<SmtpTransport, String> {
     let user = if a.username.is_empty() { a.email.clone() } else { a.username.clone() };
     let port = if a.smtp_port == 0 { 465 } else { a.smtp_port };
     let builder = if port == 465 { SmtpTransport::relay(&a.smtp_host) } else { SmtpTransport::starttls_relay(&a.smtp_host) };

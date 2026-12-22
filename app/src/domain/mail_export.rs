@@ -6,7 +6,7 @@ use lettre::{
 };
 use std::collections::HashMap;
 
-pub(super) fn key(value: &str) -> &str {
+pub(crate) fn key(value: &str) -> &str {
     value.trim().trim_start_matches('<').trim_end_matches('>')
 }
 

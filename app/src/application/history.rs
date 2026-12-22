@@ -13,6 +13,7 @@ pub fn pending(context: &ServiceContext, account_id: u32) -> AppResult<bool> {
     let store = context.read_shared()?;
     Ok(store.account(account_id).is_some_and(|account| {
         account.kind == AccountKind::Gmail
+            && !account.is_pec()
             && context.mail.capabilities(account).sync
             && !account.history.complete
             && account.history.stopped_for_space.is_none()
@@ -24,7 +25,9 @@ pub fn pending(context: &ServiceContext, account_id: u32) -> AppResult<bool> {
 pub fn due(context: &ServiceContext, account_id: u32) -> AppResult<bool> {
     let store = context.read_shared()?;
     Ok(store.account(account_id).is_some_and(|account| {
-        account.kind == AccountKind::Gmail && context.mail.capabilities(account).sync
+        // The «history» of a certified mailbox is the rest of its download.
+        let wanted = !account.is_pec() || (!account.offline_sync_complete && account.offline_sync_error.is_none());
+        account.kind == AccountKind::Gmail && wanted && context.mail.capabilities(account).sync
     }))
 }
 
@@ -246,6 +249,10 @@ pub fn request_folder(context: &ServiceContext, account_id: u32, role: &str) -> 
         return Err(AppError::validation("Only Spam and Trash are fetched on request"));
     }
     context.update(|store| {
+        // Every folder of a certified mailbox is already downloaded.
+        if store.account(account_id).is_some_and(|a| a.is_pec()) {
+            return Ok(());
+        }
         gmail_account(store, account_id)?;
         let history = &mut store.accounts.iter_mut().find(|a| a.id == account_id).expect("checked").history;
         if !history.requested.iter().any(|r| r == role) {

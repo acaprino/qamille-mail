@@ -1,5 +1,5 @@
 use crate::runtime::{DesktopState, blocking};
-use qamille::application::{AppResult, accounts::MailboxConnection};
+use qamille::application::{AppResult, accounts::{MailboxConnection, PecMailbox}};
 use tauri::State;
 #[tauri::command]
 pub async fn connect_google(
@@ -52,6 +52,13 @@ pub async fn connect_password(
     state.sync.nudge();
     sync_connected(&state, &result);
     result
+}
+/// Connects a certified mailbox (PEC). It stays on this computer: the synchronization does not
+/// carry it, so there is nothing to nudge.
+#[tauri::command]
+pub async fn connect_pec(state: State<'_, DesktopState>, mailbox: PecMailbox) -> AppResult<MailboxConnection> {
+    let s = state.accounts.clone();
+    blocking(move || s.connect_pec(mailbox)).await
 }
 
 #[tauri::command]

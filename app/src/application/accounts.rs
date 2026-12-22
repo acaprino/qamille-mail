@@ -1,8 +1,9 @@
 use super::{
     AppError, AppResult, ServiceContext,
-    ports::{GoogleIdentity, SecretStore, SettingsCredentials, account_key},
+    ports::{GoogleIdentity, SecretStore, SettingsCredentials, account_key, provider_account_key},
 };
 use crate::domain::model::{Account, AccountKind, SignatureBinding, Store};
+use crate::domain::storage::{AccountStoragePolicy, StorageLimit};
 use std::sync::Arc;
 
 /// What a removed mailbox was: enough for the synchronization to delete its item.
@@ -20,6 +21,22 @@ pub struct MailboxConnection {
     /// The mailbox just signed in, for the backend to sync it; with Google it may not be the address asked for.
     #[serde(skip)]
     pub account_id: u32,
+}
+
+/// What the person enters to connect a certified mailbox (PEC).
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PecMailbox {
+    pub name: String,
+    pub email: String,
+    /// Empty when the provider signs in with the address.
+    #[serde(default)]
+    pub username: String,
+    pub password: String,
+    pub imap_host: String,
+    pub imap_port: u16,
+    pub smtp_host: String,
+    pub smtp_port: u16,
 }
 
 /// Holds off contact delivery while the vault and the mail repository detach the mailbox.
@@ -122,6 +139,70 @@ impl AccountService {
         // Google shows an app password in four groups; the spaces are not part of it.
         let password: String = password.chars().filter(|c| !c.is_whitespace()).collect();
         self.connect(Some(name), email, &password, "")
+    }
+    /// Connects a certified mailbox, or gives new sign-in details to one already here, which keeps
+    /// its messages.
+    pub fn connect_pec(&self, mailbox: PecMailbox) -> AppResult<MailboxConnection> {
+        self.context.secrets.check_writable()?;
+        let email = mailbox.email.trim().to_lowercase();
+        let username = Some(mailbox.username.trim()).filter(|user| !user.is_empty()).unwrap_or(&email).to_string();
+        let name = Some(mailbox.name.trim()).filter(|name| !name.is_empty()).unwrap_or(&email).to_string();
+        let (imap_host, smtp_host) = (mailbox.imap_host.trim().to_lowercase(), mailbox.smtp_host.trim().to_lowercase());
+        let broken = |text: &str| text.is_empty() || text.contains(char::is_whitespace);
+        if !email.contains('@') || broken(&email) || username.contains(['\r', '\n']) || mailbox.password.trim().is_empty() || mailbox.password.contains(['\r', '\n']) {
+            return Err(AppError::validation("Enter an email address and valid sign-in details"));
+        }
+        if broken(&imap_host) || broken(&smtp_host) || mailbox.imap_port == 0 || mailbox.smtp_port == 0 {
+            return Err(AppError::validation("Enter the incoming and outgoing servers of the provider"));
+        }
+        let same = |account: &Account| account.is_pec() && account.email.eq_ignore_ascii_case(&email);
+        let mut account = Account {
+            provider_id: crate::domain::pec::PROVIDER.into(),
+            id: self.context.read_shared()?.accounts.iter().find(|a| same(a)).map_or(0, |a| a.id),
+            name,
+            email: email.clone(),
+            username,
+            password: mailbox.password.clone(),
+            kind: AccountKind::Gmail,
+            color: [65, 106, 219],
+            imap_host,
+            imap_port: mailbox.imap_port,
+            smtp_host,
+            smtp_port: mailbox.smtp_port,
+            signature: SignatureBinding::MostRecent,
+            fetch_count: 200,
+            storage_policy: AccountStoragePolicy { limit: StorageLimit::Unlimited, keep_all_offline: true, include_spam_trash: true },
+            ..Default::default()
+        };
+        account.search_index.enabled = false;
+        self.context.mail.check_login(&account)?;
+        account.password.clear();
+        let mut changes = SettingsCredentials::new(None, None)?;
+        let saved = self.context.update(|store| {
+            let known = store.accounts.iter().position(|a| same(a));
+            account.id = match known {
+                Some(index) => store.accounts[index].id,
+                None => store.allocate_mailbox_id().ok_or_else(|| AppError::storage("Mailbox identifiers exhausted"))?,
+            };
+            changes.mailbox = Some((provider_account_key(crate::domain::pec::PROVIDER, account.id), mailbox.password.clone()));
+            self.context.secrets.stage_settings_credentials(&changes)?;
+            store.settings.settings_credential_receipt = Some(changes.receipt.clone());
+            if let Some(index) = known {
+                let old = &mut store.accounts[index];
+                old.name = account.name;
+                old.username = account.username;
+                (old.imap_host, old.imap_port) = (account.imap_host, account.imap_port);
+                (old.smtp_host, old.smtp_port) = (account.smtp_host, account.smtp_port);
+            } else {
+                store.accounts.push(account);
+            }
+            Ok(MailboxConnection {
+                accounts: store.accounts.clone(),
+                settings_credential_receipt: changes.receipt.clone(),
+            })
+        });
+        self.context.settle_settings_credentials(&changes, saved.is_ok());
+        saved
     }
     /// `name` is what the person typed; `None` (Google sign-in) names a new account after its address
     /// and leaves the name of an account that is already there alone.

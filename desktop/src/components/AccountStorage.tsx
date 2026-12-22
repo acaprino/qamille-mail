@@ -11,6 +11,7 @@ import Switch from '../ui/Switch';
 import { call, CommandError, errorText } from '../lib/api';
 import { tr } from '../lib/i18n';
 import { regionalLocale } from '../lib/regional';
+import { isPec } from '../lib/pec';
 import { useSectionDraft, type SectionDraft } from '../lib/section-draft';
 import { useReactive } from '../lib/store';
 import type { Account, AccountStoragePolicy, AccountStorageStatus } from '../lib/types';
@@ -85,6 +86,8 @@ export default function AccountStorage({ accounts, changed, notify, onDraft }: A
       !Number.isSafeInteger(Math.round(limitGb * 1_000_000_000)));
 
   const accountId = state.accountId;
+  // A certified mailbox (PEC) keeps everything here: it has no limit and no copy to choose.
+  const certified = isPec(accounts.find((account) => account.id === accountId));
   useEffect(() => {
     const ids = accountIds.split(',').filter(Boolean).map(Number);
     if (!ids.includes(accountId)) {
@@ -238,73 +241,82 @@ export default function AccountStorage({ accounts, changed, notify, onDraft }: A
               </Loading>
             ) : status ? (
               <>
-                <Section level={3} icon={<Icon name="download" size={16} />} title={tr('Limite e copia offline', 'Limit and offline copy')}>
-                  <FieldGroup variant="quiet" aria-label={tr('Limite e copia offline', 'Limit and offline copy')}>
-                    <FieldRow
-                      label={tr('Archivio locale', 'Local storage')}
-                      help={
-                        state.mode === 'limited'
-                          ? tr(
-                              'Quando serve spazio, viene cancellata la posta locale rimovibile più vecchia di questo account. I messaggi restano sul server; gli altri account conservano i propri dati.',
-                              'When space is needed, the oldest removable local mail in this account is cleared. Messages remain on the server; other accounts keep their data.',
-                            )
-                          : tr(
-                              'Nessun limite per questo account. I download si fermano se il computer esaurisce lo spazio.',
-                              'No account storage limit. Downloads pause if the computer runs out of space.',
-                            )
-                      }
-                    >
-                      <Select
-                        aria-label={tr('Archivio locale', 'Local storage')}
-                        value={state.mode}
-                        disabled={locked}
-                        onChange={(value) => (state.mode = value as 'limited' | 'unlimited')}
-                        items={modeItems}
-                      />
-                    </FieldRow>
-                    {state.mode === 'limited' && (
+                {certified ? (
+                  <Text as="p" variant="muted">
+                    {tr(
+                      'Una casella PEC conserva tutti i messaggi su questo computer, senza limite di spazio.',
+                      'A PEC mailbox keeps every message on this computer, with no storage limit.',
+                    )}
+                  </Text>
+                ) : (
+                  <Section level={3} icon={<Icon name="download" size={16} />} title={tr('Limite e copia offline', 'Limit and offline copy')}>
+                    <FieldGroup variant="quiet" aria-label={tr('Limite e copia offline', 'Limit and offline copy')}>
                       <FieldRow
-                        label={tr('Limite in GB', 'Limit in GB')}
-                        error={invalidLimit ? tr('Inserisci un limite maggiore di zero.', 'Enter a positive storage limit.') : undefined}
+                        label={tr('Archivio locale', 'Local storage')}
+                        help={
+                          state.mode === 'limited'
+                            ? tr(
+                                'Quando serve spazio, viene cancellata la posta locale rimovibile più vecchia di questo account. I messaggi restano sul server; gli altri account conservano i propri dati.',
+                                'When space is needed, the oldest removable local mail in this account is cleared. Messages remain on the server; other accounts keep their data.',
+                              )
+                            : tr(
+                                'Nessun limite per questo account. I download si fermano se il computer esaurisce lo spazio.',
+                                'No account storage limit. Downloads pause if the computer runs out of space.',
+                              )
+                        }
                       >
-                        <Input
-                          type="number"
-                          aria-label={tr("Limite dell'archivio dell'account in GB", 'Account storage limit in GB')}
-                          min="0.001"
-                          step="any"
-                          inputMode="decimal"
+                        <Select
+                          aria-label={tr('Archivio locale', 'Local storage')}
+                          value={state.mode}
                           disabled={locked}
-                          value={limitGb ?? ''}
-                          onChange={(e) => {
-                            const text = e.currentTarget.value;
-                            state.limitGb = text === '' ? undefined : Number(text);
-                          }}
+                          onChange={(value) => (state.mode = value as 'limited' | 'unlimited')}
+                          items={modeItems}
                         />
                       </FieldRow>
-                    )}
-                    <FieldRow
-                      label={tr('Tieni tutta la posta offline', 'Keep all mail offline')}
-                      help={
-                        state.keepAllOffline
-                          ? tr(
-                              "Protegge i testi e gli allegati scaricati dalla pulizia automatica. Salva, poi sincronizza la posta per scaricare i contenuti mancanti. Se la posta protetta raggiunge il limite, i download si fermano. L'archivio illimitato da solo non attiva i download offline.",
-                              'Keeps downloaded bodies and attachments protected from automatic cleanup. Save, then use Sync mail to download missing content. If protected mail reaches the limit, downloads pause. Unlimited storage alone does not enable offline downloads.',
-                            )
-                          : tr(
-                              'Protegge i testi e gli allegati scaricati dalla pulizia automatica.',
-                              'Keeps downloaded bodies and attachments protected from automatic cleanup.',
-                            )
-                      }
-                    >
-                      <Switch
-                        aria-label={tr('Tieni tutta la posta offline', 'Keep all mail offline')}
-                        checked={state.keepAllOffline}
-                        disabled={locked}
-                        onChange={(on) => (state.keepAllOffline = on)}
-                      />
-                    </FieldRow>
-                  </FieldGroup>
-                </Section>
+                      {state.mode === 'limited' && (
+                        <FieldRow
+                          label={tr('Limite in GB', 'Limit in GB')}
+                          error={invalidLimit ? tr('Inserisci un limite maggiore di zero.', 'Enter a positive storage limit.') : undefined}
+                        >
+                          <Input
+                            type="number"
+                            aria-label={tr("Limite dell'archivio dell'account in GB", 'Account storage limit in GB')}
+                            min="0.001"
+                            step="any"
+                            inputMode="decimal"
+                            disabled={locked}
+                            value={limitGb ?? ''}
+                            onChange={(e) => {
+                              const text = e.currentTarget.value;
+                              state.limitGb = text === '' ? undefined : Number(text);
+                            }}
+                          />
+                        </FieldRow>
+                      )}
+                      <FieldRow
+                        label={tr('Tieni tutta la posta offline', 'Keep all mail offline')}
+                        help={
+                          state.keepAllOffline
+                            ? tr(
+                                "Protegge i testi e gli allegati scaricati dalla pulizia automatica. Salva, poi sincronizza la posta per scaricare i contenuti mancanti. Se la posta protetta raggiunge il limite, i download si fermano. L'archivio illimitato da solo non attiva i download offline.",
+                                'Keeps downloaded bodies and attachments protected from automatic cleanup. Save, then use Sync mail to download missing content. If protected mail reaches the limit, downloads pause. Unlimited storage alone does not enable offline downloads.',
+                              )
+                            : tr(
+                                'Protegge i testi e gli allegati scaricati dalla pulizia automatica.',
+                                'Keeps downloaded bodies and attachments protected from automatic cleanup.',
+                              )
+                        }
+                      >
+                        <Switch
+                          aria-label={tr('Tieni tutta la posta offline', 'Keep all mail offline')}
+                          checked={state.keepAllOffline}
+                          disabled={locked}
+                          onChange={(on) => (state.keepAllOffline = on)}
+                        />
+                      </FieldRow>
+                    </FieldGroup>
+                  </Section>
+                )}
 
                 <Section level={3} icon={<Icon name="info" size={16} />} title={tr('Spazio usato', 'Space used')}>
                   <Note
@@ -377,15 +389,17 @@ export default function AccountStorage({ accounts, changed, notify, onDraft }: A
                   <Button variant="secondary" disabled={locked} onClick={() => void refreshUsage()}>
                     {tr("Aggiorna lo stato dell'archivio", 'Refresh storage status')}
                   </Button>
-                  <Button
-                    variant="primary"
-                    disabled={locked || invalidLimit}
-                    loading={state.saving && !state.confirmation}
-                    loadingText={tr('Salvataggio…', 'Saving…')}
-                    onClick={() => void save()}
-                  >
-                    {tr("Salva l'archivio dell'account", 'Save account storage')}
-                  </Button>
+                  {!certified && (
+                    <Button
+                      variant="primary"
+                      disabled={locked || invalidLimit}
+                      loading={state.saving && !state.confirmation}
+                      loadingText={tr('Salvataggio…', 'Saving…')}
+                      onClick={() => void save()}
+                    >
+                      {tr("Salva l'archivio dell'account", 'Save account storage')}
+                    </Button>
+                  )}
                 </Cluster>
               </>
             ) : null}

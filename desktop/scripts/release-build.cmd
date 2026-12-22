@@ -25,6 +25,11 @@ set "QAMILLE_PRESET_SERVER="
 if defined QAMILLE_SERVER set "QAMILLE_PRESET_SERVER=%QAMILLE_SERVER%"
 if defined QAMILLE_SERVER echo     Professional edition, server %QAMILLE_SERVER%
 if not defined QAMILLE_SERVER echo     self-hosted edition
+rem On the runner every core: the one job of release.json is for the owner's computer. This release has no LTO, whose
+rem links are what runs out of memory with several jobs.
+if defined GITHUB_ACTIONS set "CARGO_BUILD_JOBS=%NUMBER_OF_PROCESSORS%"
+if defined GITHUB_ACTIONS echo     %CARGO_BUILD_JOBS% parallel Rust jobs on GitHub Actions
+if defined QAMILLE_SERVER goto :professional
 echo     interface ^(npm run build^)
 pushd "desktop" || goto :sub_fail
 call npm run build
@@ -34,8 +39,13 @@ if not "%RC%"=="0" goto :sub_fail
 rem Always --features custom-protocol: without it the exe loads http://127.0.0.1:1420 (AGENTS.md).
 echo     Qamille.exe ^(qamille-desktop, release, custom-protocol^)
 cargo build --manifest-path desktop\src-tauri\Cargo.toml --release --features custom-protocol --locked || goto :sub_fail
-if not defined QAMILLE_SERVER exit /b 0
-echo     per-user NSIS installer of the Professional edition
+exit /b 0
+
+:professional
+rem tauri build makes the interface (beforeBuildCommand, npm run build) and Qamille.exe by itself: made here first too,
+rem both were built twice and the first program was overwritten. It takes no --locked, so the lockfile is checked here.
+cargo fetch --manifest-path desktop\src-tauri\Cargo.toml --locked || goto :sub_fail
+echo     interface, Qamille.exe and per-user NSIS installer of the Professional edition ^(tauri build^)
 if exist "%CARGO_TARGET_DIR%\release\bundle\nsis\" del /q "%CARGO_TARGET_DIR%\release\bundle\nsis\*.exe" 2>nul
 rem With a code signing certificate (QAMILLE_SIGNING_PFX, its password in QAMILLE_SIGNING_PFX_PASSWORD)
 rem Tauri signs with Authenticode the program it puts in the installer, the uninstaller and the installer

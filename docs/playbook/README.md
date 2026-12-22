@@ -52,7 +52,7 @@ Restano da provare sul programma installato, a mano o con il [prompt](prompt.md)
 
 ## Prova completa sul programma vero
 
-Il [prompt pronto da copiare](prompt.md) fa eseguire tutte le schede a un agente sul PC Windows, con clic veri nella finestra e due account Google di prova. È l’unica eccezione alle regole del profilo di collaudo: messaggi e inviti partono davvero, ma solo fra quei due account, che non contengono posta vera. L’archivio sta in una cartella a parte (`QAMILLE_DATA`). Ogni esito si controlla nel sito di Google, nell’altra casella o dopo un riavvio. I casi che chiedono un errore simulato restano **bloccati** lì e si provano in automatico.
+Il [prompt pronto da copiare](prompt.md) fa collaudare a un agente il Qamille installato sul PC Windows del proprietario, con clic veri e con le due caselle vere già collegate. È l’unica eccezione alle regole del profilo di collaudo: messaggi e inviti partono davvero, ma solo fra quelle due caselle, e si modifica solo ciò che il collaudo ha creato. Prima di cominciare l’agente copia l’archivio. Oltre a queste schede cerca da sé ogni comando della finestra e aggiunge i casi che mancano, poi misura tempi, fluidità e stabilità. I casi che chiedono un errore simulato e non si possono provocare lì restano **bloccati** e si provano in automatico.
 
 ## Regressioni da eseguire per prime
 

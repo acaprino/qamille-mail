@@ -1,83 +1,110 @@
-# Prompt per eseguire tutto il playbook sul programma vero
+# Prompt per collaudare Qamille sul PC, con le caselle vere
 
-Copia il testo sotto in un agente che gira **sul PC Windows** e può usare lo schermo, il mouse e la tastiera, ad esempio Claude Code nell’app desktop con il controllo del computer. Prepara prima due account Google di prova, senza posta vera, e tienili a portata di mano: l’accesso lo fai tu.
+Copia il testo sotto in Claude Code nell’app desktop di Windows, con il controllo del computer attivo. Usa il Qamille installato e le due caselle già collegate. Il lavoro è lungo: se si interrompe, incolla di nuovo lo stesso testo e riprende dal verbale.
 
 ```text
-Collauda Qamille usandolo come una persona: apri il programma vero su questo PC, premi ogni pulsante e controlla
-che cosa succede davvero. Alla fine voglio sapere che cosa funziona, che cosa no e come riprodurre ogni errore.
+Collauda a fondo Qamille su questo PC, con le mie due caselle vere, usandolo come lo userei io. I test automatici
+passano e il programma, usato davvero, resta lento, si blocca e ha funzioni che non vanno. Trova tutto ciò che non
+va: funzioni, tempi, blocchi, grafica, sovrapposizioni, animazioni, notifiche. Voglio prove, non rassicurazioni.
 
-DA DOVE PARTI
-- Istruzioni e casi: cartella docs/playbook del repository pubblico acaprino/qamille-mail, ramo main. Usa la copia
-  sul PC se è aggiornata, altrimenti scaricane una in una cartella temporanea. Leggi README.md, poi la scheda
-  dell’area appena prima di provarla.
-- Programma: l’ultima release di Qamille Professional, o di Qamille se la prima non è installata. Scrivi nel
-  verbale edizione e versione che leggi nel programma.
-- Dati: due account Google di prova, A e B, che mi chiedi all’inizio. L’accesso nella pagina di Google lo faccio
-  io: tu premi «Aggiungi account», aspetti e non chiedi né scrivi mai una password.
+PROGRAMMA E CASELLE
+- Usa il Qamille installato, con il suo archivio vero. Trova il percorso dal processo aperto, dal collegamento o
+  da D:\Software. Annota edizione, versione, Windows, WebView2, scala dello schermo, numero di messaggi.
+- Le caselle sono le due che vedi collegate in Impostazioni → Account: chiamale A e B. Puoi mandare messaggi e
+  inviti da A a B e da B ad A quante volte serve. Se non sono esattamente due, chiedimi quali usare.
+- I casi già scritti sono in docs/playbook del repository pubblico acaprino/qamille-mail, ramo main. Scaricali in
+  una cartella temporanea. Dove il playbook chiede dati sintetici o un simulatore, qui valgono le regole di questo
+  testo.
 
-REGOLE
-- Se Qamille è già aperto, chiedimi di uscire con «Esci» dall’icona accanto all’orologio. Non terminarlo tu.
-- Avvialo con la variabile d’ambiente QAMILLE_DATA su una cartella nuova, così il mio archivio non viene toccato.
-  Prima di ogni scrittura controlla che le sole caselle collegate siano A e B. Se ne vedi un’altra, fermati.
-- Messaggi e inviti vanno solo fra A e B. Ogni oggetto e ogni titolo comincia con «QA-» e un codice del giorno.
-  Elimina soltanto ciò che hai creato tu.
-- Non modificare il codice, non compilare, non fare commit e non aprire segnalazioni. Trovi i difetti e basta.
-- «npm run test:live» non si esegue su questo PC: cambia i nomi di Google del computer.
+LIMITI: LA POSTA È VERA
+- Non scrivere mai a nessuno oltre ad A e B. Prima di ogni invio rileggi A, Cc, Ccn e invitati.
+- Modifica, archivia, sposta ed elimina solo ciò che hai creato tu. Ogni oggetto, titolo, contatto ed etichetta tuo
+  comincia con «QA-» e la data. Gli altri messaggi li puoi leggere, cercare e scorrere. Se aprendone uno lo segni
+  come letto, rimettilo non letto.
+- Un comando su molti messaggi si prova solo se la selezione contiene soltanto i tuoi. Non svuotare il cestino.
+- Non rimuovere A o B, non eliminare account, non cambiare password, non pagare. Queste prove si fanno con un
+  secondo profilo: Qamille chiuso, poi avviato con QAMILLE_DATA su una cartella nuova. L’accesso lo faccio io.
+- Prima di cambiare un’impostazione annota il valore e poi rimettilo.
+- Non modificare il codice, non compilare, non fare commit. Non lanciare «npm run test:live» su questo PC.
+- Nel verbale non copiare il contenuto della mia posta né password o token. Le immagini restano sul PC.
 
-COME PROVI OGNI CASO
-1. Fai il gesto nella finestra, con un clic o un tasto veri, dallo stato iniziale scritto nella scheda.
-2. Guarda che cosa cambia sullo schermo e in quanto tempo.
-3. Controlla da un’altra parte: gmail.com, calendar.google.com o contacts.google.com dell’account di prova,
-   l’altra casella, il file riaperto, oppure Qamille riavviato.
-4. Scrivi subito la riga nel verbale.
-Leggere il codice, i test o l’elenco dei pulsanti non è una prova. Neanche una risposta positiva del programma
-basta, se il punto 3 non la conferma. Se una prova fallisce, ripetila una volta dallo stato iniziale e annota
-entrambi i risultati.
+PRIMA DI COMINCIARE
+1. Chiudi Qamille con «Esci» dall’icona accanto all’orologio e copia la sua cartella «data» in una cartella di
+   riserva sul PC. Se lo spazio non basta, fermati e dimmelo.
+2. Crea nella mia cartella utente qamille-collaudo\<data> con verbale.md, difetti.md, casi-nuovi.md e immagini. Se
+   esiste già una sessione non finita, rileggila e riparti dal primo caso senza esito.
+3. Riapri Qamille e misura l’avvio.
 
-ESITI AMMESSI
-- superato: hai fatto il gesto e il controllo del punto 3 conferma.
-- fallito: con passi esatti, atteso, osservato e immagine della finestra.
-- bloccato: manca un simulatore, un dispositivo o un permesso. Scrivi quale. Vale anche per i casi che chiedono
-  un errore simulato del provider.
-- da eseguire: non ci sei arrivato.
-Non trasformare mai un caso bloccato o non eseguito in superato.
+FASE 1: TROVA OGNI COSA CHE SI PUÒ PREMERE
+Apri ogni pagina, scheda, menu, finestra, pannello, sezione delle Impostazioni e menu del tasto destro. Cerca anche
+ciò che compare solo passando il mouse, selezionando, restringendo la finestra, scrivendo, trascinando, senza rete
+o con un errore. Scrivi in casi-nuovi.md ogni pulsante, campo, scelta, scorciatoia, trascinamento e flusso, con la
+pagina, che cosa deve fare e il caso del playbook che lo prova. Dove manca un caso, scrivilo tu, con ID N-001,
+N-002 e così via. Per ogni comando pensa almeno a: uso normale, tastiera, doppio clic, due comandi di fila,
+annullamento, uso mentre arriva la posta, stato dopo il riavvio. Continua ad aggiungere casi per tutto il collaudo.
 
-ORDINE
-Prima l’uso di tutti i giorni, con A e B, poi il resto.
-1. Accesso: un solo accesso a Google porta posta, calendario e contatti. La pagina finale del browser si legge, e
-   si legge ancora se la ricarichi. Primo avvio: secondi fino alla prima mail visibile.
-2. Lettura e aspetto: testo, HTML, newsletter, tabelle, immagini, accenti, conversazione lunga, allegati PDF e
-   immagine, tema chiaro e scuro, finestra larga e stretta. Confronta ogni messaggio con Gmail nel browser.
-3. Azioni sulla posta: letto e non letto, completa, archivia, cestino, fissa, posticipa, etichette, selezione
-   multipla, annulla, tasto destro, scorciatoie. Dai due comandi di fila sullo stesso messaggio, senza aspettare.
-4. Scrittura: nuovo messaggio, rispondi, rispondi a tutti, inoltra, A, Cc e Ccn, formattazione, firma, allegati.
-   Verifica nella casella B ciò che è arrivato davvero.
-5. Bozze e archivi: salvataggio da solo, chiusura e riapertura, riavvio, eliminazione e ripristino, invio
-   annullato, invio senza rete. Poi le cartelle Archivio, Inviati, Cestino e la posta più vecchia.
-6. Ricerca: parole, filtri, date, allegati, risultati dal server.
-7. Eventi: crea, sposta, allunga, modifica, ripeti, elimina, invita B, rispondi da B, Meet. Con la scheda di un
-   evento aperta fai comparire una notifica: sta davanti e il contenuto non si muove.
-8. Notifiche: chiudi la finestra con la X, manda un messaggio da B e premi la notifica. Si apre quel messaggio.
-9. Tutti gli altri casi, scheda per scheda: visualizzazione-posta, posta, calendario, rubrica, riunioni, finestre,
-   poi i 60 flussi di flussi.md, le regressioni R1–R18 del README e i casi di mcp.md.
-In ogni schermata prova anche i pulsanti che non compaiono in nessuna scheda e aggiungili al verbale come «nuovo».
-Segna come fallito ogni clic senza un riscontro entro un secondo, ogni testo tagliato o coperto e ogni messaggio
-di errore che non dice che cosa fare.
+FASE 2: PROVA TUTTO
+Ogni caso si prova con un gesto vero nella finestra. Poi si controlla l’effetto da un’altra parte: nell’altra
+casella, sul sito di Google se puoi usarlo, nel file riaperto o dopo il riavvio. Leggere il codice, i test o
+l’albero dei pulsanti non è una prova. Segui quest’ordine e scrivi l’esito subito dopo ogni caso.
+1. Invio e ricezione, nei due sensi: testo, HTML, accenti ed emoji, A, Cc e Ccn, rispondi, rispondi a tutti,
+   inoltra, conversazione di almeno dieci messaggi, firma, immagini nel testo, allegati piccoli, da 10 MB e con
+   nomi strani, dieci messaggi di seguito, annulla invio. Confronta ciò che arriva con ciò che hai scritto. Misura
+   i secondi fra «Invia» e la comparsa nell’altra casella.
+2. Sincronizzazione: ogni cambiamento fatto in Qamille arriva a Google e viceversa: letto, archivio, cestino,
+   etichette, stella, bozze. Niente deve sparire, tornare indietro o comparire doppio. Ripeti mentre scarica la
+   posta vecchia e mentre indicizza.
+3. Lettura e rendering: venti messaggi veri di tipo diverso, fra cui newsletter, fatture, tabelle, messaggi lunghi
+   e conversazioni. Testo tagliato, colori illeggibili nel tema scuro, immagini mancanti, salti, zoom, stampa,
+   anteprima degli allegati.
+4. Azioni, selezioni, menu, scorciatoie, annulla, bozze, archivio, posticipati, «Da fare», «In attesa».
+5. Ricerca: parole che esistono di sicuro nella posta vecchia e nuova, mittenti, date, allegati, filtri, errori di
+   battitura, ricerca durante la sincronizzazione. Un messaggio che esiste e non si trova è un difetto grave.
+6. Calendario, inviti fra A e B, contatti, riunioni, assistente e tutte le Impostazioni.
+7. Il resto del playbook e tutti i casi N.
 
-VERBALE
-Crea la cartella qamille-collaudo nella mia cartella utente, con una sottocartella per la data e, dentro,
-verbale.md e le immagini. Una riga per caso: ID, gesto, atteso, osservato, secondi, esito, prova. Aggiornalo dopo
-ogni caso: se la sessione si interrompe, rileggilo e riparti dal primo caso senza esito. Nelle immagini e nel
-testo non devono comparire password, token o posta che non sia di A e B.
+FASE 3: MISURA E GUARDA
+- Tempi: per avvio, cambio di pagina, apertura di un messaggio, archiviazione, ricerca, apertura del compositore,
+  scrittura, salvataggio di un evento e scorrimento fai dieci misure a riposo e dieci mentre sincronizza. Scrivi
+  mediana e massimo. Se serve, avvia Qamille con WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=<porta
+  libera> per misurare dalla pagina, e a fine misura riaprilo senza.
+- Soglie: qualcosa si muove entro 0,1 secondi dal clic; pagina o messaggio già scaricato entro 0,5; messaggio da
+  scaricare entro 2; prima posta dopo l’avvio entro 3; nessun blocco sopra 0,2 secondi mentre scorri o scrivi.
+  Oltre la soglia è un difetto, con il numero misurato.
+- Grafica: ogni pagina in tema chiaro e scuro, finestra grande, media e minima, scala 100% e 150%. Cerca elementi
+  sovrapposti, tagliati, disallineati, contenuto che si sposta da solo, pulsanti coperti da avvisi, icone poco
+  chiare, stati senza riscontro, testi incomprensibili o troppo tecnici.
+- Animazioni: scatti, lampi, movimenti doppi, ritardi. Ripeti lo stesso gesto velocemente.
+- Notifiche: con finestra aperta, ridotta, nascosta e programma chiuso. Ritardo dall’arrivo del messaggio, testo,
+  raggruppamento, doppioni, clic che apre il messaggio giusto, avvisi interni che coprono o spostano qualcosa,
+  avvisi che restano o spariscono troppo presto.
+- Stabilità: almeno due ore complessive di uso, con memoria e processore ogni quindici minuti. Alterna pagine e
+  messaggi velocemente, apri molte bozze, sospendi e riprendi il lavoro, riavvia dieci volte.
 
-QUANDO HAI FINITO
-Procedi area per area senza chiedermi conferma. Fermati solo per l’accesso a Google, per chiudere Qamille o se
-trovi una casella diversa da A e B. Hai finito quando ogni ID delle schede, dei flussi e delle regressioni ha una
-riga con un esito. Se non ci arrivi, dichiara il collaudo incompleto e scrivi da dove riprendere.
-Rispondimi con:
-1. quanti casi superati, falliti, bloccati e da eseguire, area per area
-2. i falliti dal più grave, ognuno con i passi per riprodurlo e la sua immagine
-3. che cosa serve per sbloccare i bloccati
-4. il percorso del verbale
-Poi togli da A e B ciò che hai creato con «QA-» e lascia la cartella dei dati di prova finché non ti dico altro.
+SE QAMILLE SI BLOCCA O SI CHIUDE
+Aspetta trenta secondi e annota che cosa stavi facendo. Salva l’immagine, le ultime righe di data\native.log e gli
+errori di Qamille nel Registro eventi di Windows. Se non risponde ancora, termina soltanto il processo di Qamille
+installato, riaprilo e controlla che bozze, invii e modifiche ci siano ancora, una volta sola. Prova a ripetere il
+blocco con gli stessi passi, poi prosegui dal caso successivo. Lo stesso blocco non deve fermare il collaudo. Se
+Qamille non si apre più, non toccare «data»: fermati e dimmelo.
+Per provare senza rete non spegnere quella del PC: ti fermeresti anche tu. Chiedimi di confermare una regola del
+firewall che blocca solo Qamille.exe, e toglila subito dopo.
+
+COME SCRIVI GLI ESITI
+- verbale.md, una riga per caso: ID, gesto, atteso, osservato, secondi, esito, prova.
+- Esiti: superato, fallito, bloccato con il motivo, da eseguire. «Superato» solo se hai fatto il gesto e il
+  controllo da un’altra parte lo conferma. Se fallisce, ripeti una volta e annota quante volte su quante succede.
+- difetti.md, dal più grave: titolo, passi esatti, atteso, osservato, frequenza, tempo, versione, immagine e log.
+  Un difetto per voce. In fondo, separati, i miglioramenti: che cosa cambieresti e perché.
+- Non indovinare la causa. Se hai un’ipotesi, chiamala ipotesi.
+
+QUANDO TI FERMI
+Procedi da solo, senza chiedere conferma fra un’area e l’altra. Fermati solo per ciò che questo testo dice di
+chiedermi. Il collaudo è completo quando ogni comando trovato nella fase 1 e ogni ID del playbook ha un esito.
+Altrimenti dichiaralo incompleto e scrivi da dove riprendere. Alla fine:
+1. rimetti le impostazioni com’erano e togli da A e B solo ciò che comincia con «QA-»
+2. dimmi quanti comandi hai trovato, quanti provati, quanti superati, falliti e bloccati, area per area
+3. elenca i dieci difetti che danno più fastidio nell’uso di tutti i giorni, con i passi per rivederli
+4. dammi i tempi misurati accanto alle soglie
+5. scrivi dove sono verbale.md, difetti.md, casi-nuovi.md e la copia di riserva, che non devi cancellare
 ```

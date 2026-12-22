@@ -25,6 +25,17 @@ fn flush_in_background(state: &DesktopState, app: &AppHandle) {
     });
 }
 
+/// Reads Google's address books in the background, then tells the interface to reload.
+pub(super) fn read_in_background(state: &DesktopState, app: &AppHandle) {
+    let (service, app) = (state.contacts.clone(), app.clone());
+    std::thread::spawn(move || {
+        if let Err(error) = service.sync_all() {
+            eprintln!("The contacts were not read after the sign-in: {error}");
+        }
+        let _ = app.emit("contacts-changed", ());
+    });
+}
+
 #[tauri::command]
 pub async fn contacts_list(state: State<'_, DesktopState>, query: ContactQuery) -> AppResult<ContactPage> {
     let s = state.contacts.clone();

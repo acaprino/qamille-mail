@@ -409,7 +409,7 @@ impl App {
 }
 struct NoGoogle;
 impl qamille::application::ports::GoogleIdentity for NoGoogle {
-    fn sign_in(&self, _: &str, _: &str, _: &str) -> AppResult<(String, String)> {
+    fn sign_in(&self, _: &str, _: &str, _: &str) -> AppResult<qamille::application::ports::GoogleGrant> {
         Err(AppError::new("unavailable", "no Google here"))
     }
     fn cancel_sign_in(&self) {}

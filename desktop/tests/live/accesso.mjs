@@ -1,6 +1,6 @@
 // The accounts: the first screen, Google's consent, a refusal, an app password, taking a mailbox away, what fails and starts again.
 import { CLIENT, compose } from '../support/fake-google/index.mjs';
-import { assert, ME, OTHER, until } from '../support/live-app.mjs';
+import { assert, MAIL, ME, OTHER, until } from '../support/live-app.mjs';
 import { ALBA, BRUNO } from './dati.mjs';
 import { answering, narrow, silently } from './posta.mjs';
 
@@ -32,10 +32,28 @@ async function removeMailbox(app, email) {
 export default [
   ['«Collega un account Google» porta la posta sullo schermo', async (app) => {
     await app.button('Collega un account Google').click();
-    const page = await app.approve();
+    // Only the mail: the areas of the calendar and of the contacts, that may run after this step alone, start without theirs.
+    const page = await app.approve(ME, MAIL);
     assert.equal(page.searchParams.get('access_type'), 'offline');
     await app.row('Benvenuta in studio').first().waitFor({ timeout: 60000 });
     assert.deepEqual(await accounts(app), [ME]);
+  }],
+  ['Un nuovo accesso con tutte le caselle apre calendario e rubrica, senza un’altra pagina di Google', async (app) => {
+    await app.addAccount('Google');
+    const page = await app.approve();
+    await signIn(app).waitFor({ state: 'hidden' });
+    assert.deepEqual(await accounts(app), [ME]);
+    // The browser may load its last page again: it is still there, and the connection is not refused.
+    assert.match(await (await fetch(page.back)).text(), /You're signed in/);
+    await app.place('Calendario');
+    for (const name of [/^Calendario principale/, /^Squadra/]) await app.button(name, app.sidebar).waitFor();
+    await app.place('Rubrica');
+    await app.page.getByRole('list', { name: 'Contatti', exact: true }).getByRole('button', { name: /Carla Blu/ }).first().waitFor({ timeout: 60000 });
+    const book = (await app.invoke('contacts_books')).find(({ label }) => label === `Google · ${ME}`);
+    assert.ok(book.write_granted, 'a change is written without asking');
+    assert.equal(await app.button('Consenti la lettura').count(), 0);
+    assert.equal(await app.invoke('google_sign_in_page'), null);
+    await app.place('Posta');
   }],
   ['«Rimuovi la casella» toglie posta e bozze da qui e lascia Gmail com’è', async (app) => {
     await app.write({ subject: 'Bozza della casella', body: 'Da controllare' });
@@ -111,7 +129,7 @@ export default [
     await signIn(app).waitFor({ state: 'hidden' });
     await app.button('Mostra avanzamento accesso').click();
     await signIn(app).waitFor();
-    await app.approve();
+    await app.approve(ME, MAIL);
     await until('the account is back', async () => (await accounts(app)).includes(ME), { timeout: 60000 });
     await signIn(app).waitFor({ state: 'hidden' });
     await app.folder('Posta in arrivo');
@@ -163,7 +181,7 @@ export default [
     await again.waitFor({ timeout: 60000 });
     arrives(app, 'Dopo il nuovo accesso');
     await again.click();
-    const page = await app.approve();
+    const page = await app.approve(ME, MAIL);
     assert.equal(page.searchParams.get('login_hint'), ME);
     await again.waitFor({ state: 'hidden', timeout: 60000 });
     await app.folder('Posta in arrivo');

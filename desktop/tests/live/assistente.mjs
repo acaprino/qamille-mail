@@ -1,7 +1,7 @@
 // The assistant with a model of its own on this computer: what the model is asked is read, not only what is shown.
 // riunioni.mjs uses the same model for the transcriptions and the summaries of the meetings.
 import http from 'node:http';
-import { assert, ME, until } from '../support/live-app.mjs';
+import { assert, CALENDAR, ME, until } from '../support/live-app.mjs';
 
 export const asked = [];
 /** What the model does with the next requests: `answer` may read the request, `hold` is a promise it waits for first. */
@@ -82,7 +82,7 @@ export async function synced(app, titles) {
   await refresh.or(link).first().waitFor();
   if (!(await refresh.isVisible())) {
     await link.click();
-    await app.approve();
+    await app.approve(ME, CALENDAR);
     await app.button(/^Calendario principale/, app.sidebar).waitFor();
   }
   await refresh.click();

@@ -61,8 +61,8 @@ export default function GoogleSignInDialog({ pending, error, hide, cancel, retry
         <Column gap="sm">
           <Text as="p" variant="soft">
             {tr(
-              'Inserisci email e password nella pagina di Google, poi autorizza l’accesso. Se hai già effettuato l’accesso, scegli il tuo account.',
-              'Enter your email and password on Google’s page, then approve access. If you are already signed in, just choose your account.',
+              'Scegli il tuo account nella pagina di Google e seleziona tutte le caselle: basta questo accesso per posta, calendario e contatti.',
+              'Choose your account on Google’s page and tick every box: this one sign-in covers mail, calendar and contacts.',
             )}
           </Text>
           <Text as="p" variant="muted">

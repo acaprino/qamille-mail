@@ -60,6 +60,12 @@ export async function startLive(seed) {
   return app;
 }
 
+/** Google's page with the boxes of one service only ticked, for a step that starts without the permission of the others. */
+const only = (...parts) => ({ grant: (scopes) => scopes.filter((scope) => [...parts, 'userinfo.email'].some((part) => scope.includes(part))) });
+export const MAIL = only('mail.google.com');
+export const CALENDAR = only('auth/calendar');
+export const CONTACTS = only('auth/contacts');
+
 export class LiveApp {
   constructor(google, session) {
     this.google = google;
@@ -70,12 +76,12 @@ export class LiveApp {
   invoke(command, args) { return this.session.invoke(command, args); }
   calendar(action, args) { return this.invoke('calendar_mcp', { action, args }); }
 
-  /** Plays the person on Google's page: the browser the program opened is left alone. */
+  /** Plays the person on Google's page: the browser the program opened is left alone. `back` is where that browser ends. */
   async approve(email = ME, choices) {
     const page = await until('the program waits on Google’s page', () => this.invoke('google_sign_in_page'));
     const back = this.google.oauth.consent(page, email, choices);
     await new Promise((resolve, reject) => http.get(back, (response) => response.resume().on('end', resolve)).on('error', reject));
-    return new URL(page);
+    return Object.assign(new URL(page), { back });
   }
 
   /** The window of the reminders as the debugger of WebView2 lists it, and the other windows for a message. */

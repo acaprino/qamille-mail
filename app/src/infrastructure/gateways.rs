@@ -296,10 +296,8 @@ impl GoogleIdentity for GoogleOAuth {
     fn client_credentials(&self, client_id: &str, client_secret: &str) -> AppResult<(String, String)> {
         super::google_oauth_config::credentials(client_id, client_secret)
     }
-    fn sign_in(&self, client_id: &str, client_secret: &str, login_hint: &str) -> AppResult<(String, String)> {
-        let (email, token) = oauth::sign_in(client_id, client_secret, &AtomicBool::new(false), login_hint)
-            .map_err(AppError::external)?;
-        Ok((email, token.refresh))
+    fn sign_in(&self, client_id: &str, client_secret: &str, login_hint: &str) -> AppResult<GoogleGrant> {
+        oauth::sign_in(client_id, client_secret, oauth::SCOPE, login_hint).map_err(AppError::external)
     }
     fn cancel_sign_in(&self) {
         oauth::cancel_sign_in();

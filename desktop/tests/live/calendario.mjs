@@ -1,5 +1,5 @@
 // The calendar: consent, reading, creating, changing and deleting, always checked on Google's side.
-import { assert, delay, FRIEND, ME, OTHER, until } from '../support/live-app.mjs';
+import { assert, CALENDAR, delay, FRIEND, ME, OTHER, until } from '../support/live-app.mjs';
 import { pickDate } from '../support/dates.mjs';
 import { offset } from '../support/fake-google/calendar.mjs';
 import { date } from './dati.mjs';
@@ -113,7 +113,7 @@ export default [
     await app.button(/^Collega Google Calendar/, app.sidebar).first().click();
     const again = app.button(/^Riprova/, app.sidebar);
     await through(app, unreachable, async () => {
-      const page = await app.approve();
+      const page = await app.approve(ME, CALENDAR);
       assert.match(page.searchParams.get('scope'), /calendar\.events/);
       await again.waitFor();
     });
@@ -720,7 +720,7 @@ export default [
     await again.waitFor();
     assert.equal(await app.page.getByText(/authentication credentials/).count(), 0, 'Google’s own words are not shown');
     await again.click();
-    await app.approve();
+    await app.approve(ME, CALENDAR);
     await app.page.getByText('Google Calendar collegato', { exact: true }).first().waitFor();
     await app.button(/^Calendario principale/, app.sidebar).waitFor();
     await day(app);
@@ -738,7 +738,7 @@ export default [
     await app.button(/^Collegamento…/, app.sidebar).waitFor();
     await app.place('Posta');
     await app.row('Benvenuta in studio').first().waitFor();
-    await app.approve();
+    await app.approve(ME, CALENDAR);
     await until('nothing waits any more', async () => !(await app.invoke('google_sign_in_page')));
     await enter(app);
     await app.button(/^Calendario principale/, app.sidebar).waitFor();

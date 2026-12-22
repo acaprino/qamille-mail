@@ -8,12 +8,9 @@ use crate::domain::{contacts::*, model::Account};
 use serde_json::{Map, Value, json};
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, atomic::AtomicBool},
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-
-pub const READ_SCOPE: &str = "https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/contacts.readonly https://www.googleapis.com/auth/contacts.other.readonly";
-pub const WRITE_SCOPE: &str = "https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/contacts https://www.googleapis.com/auth/contacts.other.readonly";
 
 const API: &str = "https://people.googleapis.com/v1";
 const PERSON_FIELDS: &str = "names,emailAddresses,phoneNumbers,addresses,organizations,birthdays,biographies,metadata,clientData";
@@ -242,7 +239,15 @@ fn resource(remote_id: &str) -> AppResult<&str> {
 }
 
 type TokenSource = Arc<dyn Fn(&Account) -> AppResult<String> + Send + Sync>;
-type TokenCache = Arc<Mutex<HashMap<u32, (String, Instant)>>>;
+/// An access token and the refresh token it came from: a new sign-in replaces both.
+#[derive(Clone)]
+struct Access {
+    refresh: String,
+    token: String,
+    until: Instant,
+    writes: bool,
+}
+type TokenCache = Arc<Mutex<HashMap<u32, Access>>>;
 
 pub struct GooglePeopleGateway {
     secrets: Arc<dyn SecretStore>,
@@ -252,17 +257,7 @@ pub struct GooglePeopleGateway {
 }
 
 fn credentials(secrets: &dyn SecretStore, account: &Account) -> AppResult<(String, String)> {
-    client_credentials(account, secrets.get(GOOGLE_SECRET)?)
-}
-
-/// For the consent the person gives in the browser: credentials of another Windows user count as
-/// none, and the token saved afterwards sets them aside.
-fn sign_in_credentials(secrets: &dyn SecretStore, account: &Account) -> AppResult<(String, String)> {
-    secrets.check_writable()?;
-    client_credentials(account, secrets.get_for_sign_in(GOOGLE_SECRET)?)
-}
-
-fn client_credentials(account: &Account, saved_secret: String) -> AppResult<(String, String)> {
+    let saved_secret = secrets.get(GOOGLE_SECRET)?;
     if account.oauth_client_id.is_empty() {
         return Err(AppError::new("sign_in_required", "Use Google OAuth sign-in in Settings first"));
     }
@@ -282,12 +277,12 @@ impl GooglePeopleGateway {
         let cache: TokenCache = Arc::new(Mutex::new(HashMap::new()));
         let (source_secrets, source_cache) = (secrets.clone(), cache.clone());
         let token: TokenSource = Arc::new(move |account: &Account| {
-            if let Some((token, until)) = source_cache.lock().ok().and_then(|c| c.get(&account.id).cloned()) {
-                if Instant::now() < until {
-                    return Ok(token);
+            let refresh = source_secrets.get(&format!("contacts:{}", account.id))?;
+            if let Some(access) = source_cache.lock().ok().and_then(|c| c.get(&account.id).cloned()) {
+                if access.refresh == refresh && Instant::now() < access.until {
+                    return Ok(access.token);
                 }
             }
-            let refresh = source_secrets.get(&format!("contacts:{}", account.id))?;
             if refresh.is_empty() {
                 return Err(AppError::new("consent_required", "Allow access to Google Contacts for this account first"));
             }
@@ -295,7 +290,7 @@ impl GooglePeopleGateway {
             let tokens = super::oauth::refresh(super::oauth::TOKEN_URL, &client, &secret, &refresh).map_err(refresh_error)?;
             let until = Instant::now() + Duration::from_secs(tokens.expires_in.saturating_sub(60));
             if let Ok(mut cache) = source_cache.lock() {
-                cache.insert(account.id, (tokens.access.clone(), until));
+                cache.insert(account.id, Access { refresh, token: tokens.access.clone(), until, writes: super::oauth::covers(&tokens.scope, super::oauth::CONTACTS_SCOPE) });
             }
             Ok(tokens.access)
         });
@@ -383,18 +378,13 @@ impl ContactGateway for GooglePeopleGateway {
         let body = json!({"copyMask": ["names", "emailAddresses", "phoneNumbers"], "readMask": PERSON_FIELDS});
         Ok(person_to_remote(&self.request(account, "POST", &path, &[], Some(&body))?))
     }
-    fn authorize(&self, account: &Account, write: bool) -> AppResult<()> {
-        let (client, secret) = sign_in_credentials(self.secrets.as_ref(), account)?;
-        let scope = if write { WRITE_SCOPE } else { READ_SCOPE };
-        let (email, tokens) = super::oauth::sign_in_with_scope(&client, &secret, &AtomicBool::new(false), scope, &account.email).map_err(AppError::external)?;
-        if !email.eq_ignore_ascii_case(&account.email) {
-            return Err(AppError::validation("The Google sign-in used a different email; no credentials were changed"));
-        }
-        self.secrets.set(&format!("contacts:{}", account.id), &tokens.refresh)?;
-        if let Ok(mut cache) = self.cache.lock() {
-            cache.remove(&account.id);
-        }
-        Ok(())
+    /// Google's page asks for everything at once, so reading and writing are given together.
+    fn authorize(&self, account: &Account, _write: bool) -> AppResult<()> {
+        super::oauth::permission(self.secrets.as_ref(), account, &format!("contacts:{}", account.id), super::oauth::CONTACTS_SCOPE)?
+            .keep(self.secrets.as_ref(), account.id)
+    }
+    fn may_write(&self, account: &Account) -> bool {
+        self.cache.lock().is_ok_and(|cache| cache.get(&account.id).is_some_and(|access| access.writes))
     }
 }
 

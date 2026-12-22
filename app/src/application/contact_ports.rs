@@ -50,8 +50,12 @@ pub trait ContactGateway: Send + Sync {
     /// One card as the server has it now; used to resolve a stale etag.
     fn get(&self, account: &Account, remote_id: &str) -> AppResult<RemoteContact>;
     fn promote_other(&self, account: &Account, remote_id: &str) -> AppResult<RemoteContact>;
-    /// Opens the consent flow for read or write access.
+    /// Makes sure Google allows read or write access, asking in the browser when it does not yet.
     fn authorize(&self, account: &Account, write: bool) -> AppResult<()>;
+    /// Whether the access just used to read also allows writing: one sign-in gives both.
+    fn may_write(&self, _: &Account) -> bool {
+        false
+    }
 }
 
 /// Gateway for builds and tests without a remote provider: every call is unsupported.

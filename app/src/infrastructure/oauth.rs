@@ -2,7 +2,10 @@
 //! to a one-time local address, and the code is exchanged using PKCE. Qamille never sees the
 //! Google password. Only the refresh token is stored, in the portable credential vault.
 
-use crate::application::AppError;
+use crate::application::{
+    AppError, AppResult,
+    ports::{GoogleGrant, SecretStore, account_key},
+};
 use crate::model::Account;
 use crate::secret;
 use serde_json::Value;
@@ -16,11 +19,11 @@ use std::time::{Duration, Instant};
 pub const AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 pub const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 pub const USERINFO_URL: &str = "https://www.googleapis.com/oauth2/v3/userinfo";
-/// The mail and address scopes of the mail sign-in. Calendar and contacts are asked separately
-/// (`CALENDAR_SCOPE`, the contacts scope of `google_people`), each with its own consent.
+/// The scopes each service needs. Google's page asks for all of them at once (`every_scope`), whichever service
+/// the sign-in starts from; a service checks only its own.
 pub const SCOPE: &str = "https://mail.google.com https://www.googleapis.com/auth/userinfo.email";
-/// Calendar consent is requested explicitly, separately from mail sign-in.
 pub const CALENDAR_SCOPE: &str = "https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.freebusy";
+pub const CONTACTS_SCOPE: &str = "https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/contacts https://www.googleapis.com/auth/contacts.other.readonly";
 pub const CONSOLE_URL: &str = "https://console.cloud.google.com/apis/credentials";
 pub const CLIENT_SECRET_KEY: &str = "google-client-secret";
 const WAIT_SECS: u64 = 300; // estimated
@@ -69,6 +72,27 @@ fn check_granted(requested: &str, granted: &str) -> Result<(), String> {
     } else {
         "Google didn't grant every permission Qamille asked for. Try again and tick all the boxes on Google's permissions page.".to_string()
     })
+}
+
+fn every_scope() -> String {
+    let mut scopes: Vec<&str> = Vec::new();
+    for scope in [SCOPE, CALENDAR_SCOPE, CONTACTS_SCOPE].into_iter().flat_map(str::split_whitespace) {
+        if !scopes.contains(&scope) {
+            scopes.push(scope);
+        }
+    }
+    scopes.join(" ")
+}
+
+/// Whether Google says these permissions cover `needed`; a reply that lists none does not say it.
+pub fn covers(granted: &str, needed: &str) -> bool {
+    !granted.trim().is_empty() && check_granted(needed, granted).is_ok()
+}
+
+/// What a sign-in opened. An answer without a list means that everything asked for was granted (RFC 6749, 5.1).
+fn grant(email: String, tokens: Tokens) -> GoogleGrant {
+    let opens = |needed| check_granted(needed, &tokens.scope).is_ok();
+    GoogleGrant { mail: opens(SCOPE), calendar: opens(CALENDAR_SCOPE), contacts: opens(CONTACTS_SCOPE), email, token: tokens.refresh }
 }
 
 fn base64url(bytes: &[u8]) -> String {
@@ -131,12 +155,8 @@ fn decode(s: &str) -> String {
     String::from_utf8_lossy(&out).to_string()
 }
 
-pub fn auth_url(client_id: &str, redirect: &str, state: &str, challenge: &str) -> String {
-    auth_url_with_scope(client_id, redirect, state, challenge, SCOPE, "")
-}
-
 /// `login_hint` makes Google's page start on that account instead of the browser's current one.
-pub fn auth_url_with_scope(client_id: &str, redirect: &str, state: &str, challenge: &str, scope: &str, login_hint: &str) -> String {
+pub fn auth_url(client_id: &str, redirect: &str, state: &str, challenge: &str, login_hint: &str) -> String {
     let hint = match login_hint.trim() {
         "" => String::new(),
         h => format!("&login_hint={}", encode(h)),
@@ -145,7 +165,7 @@ pub fn auth_url_with_scope(client_id: &str, redirect: &str, state: &str, challen
         "{AUTH_URL}?response_type=code&client_id={}&redirect_uri={}&scope={}&state={}&code_challenge={}&code_challenge_method=S256&access_type=offline&prompt=consent{hint}",
         encode(client_id),
         encode(redirect),
-        encode(scope),
+        encode(&every_scope()),
         encode(state),
         encode(challenge)
     )
@@ -234,17 +254,15 @@ fn user_email(access: &str) -> Result<String, String> {
 
 /// Waits for the browser return carrying this flow's state, with bounded local admission.
 fn wait_for_code(listener: &TcpListener, state: &str, stopped: &dyn Fn() -> bool) -> Result<String, String> {
-    use super::loopback_callback::{WaitError, wait};
+    use super::loopback_callback::{WaitError, page, wait};
     wait(listener, Duration::from_secs(WAIT_SECS), stopped, |line| {
         let params = redirect_params(line).ok()?;
         if params.get("state").map(String::as_str) != Some(state) {
             return None;
         }
         let result = parse_redirect(line, state);
-        let page = if result.is_ok() { "You're signed in. You can close this tab and go back to Qamille." } else { "Sign-in didn't finish. Go back to Qamille to see why." };
-        let body = format!("<!doctype html><meta charset=utf-8><title>Qamille</title><body style=\"font-family:sans-serif;margin:3em\">{page}");
-        let response = format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
-        Some((result, response))
+        let text = if result.is_ok() { "You're signed in. You can close this tab and go back to Qamille." } else { "Sign-in didn't finish. Go back to Qamille to see why." };
+        Some((result, page(text)))
     }).map_err(|error| match error {
         WaitError::Open(error) | WaitError::Accept(error) => error.to_string(),
         WaitError::Cancelled => "Sign-in stopped.".into(),
@@ -252,9 +270,41 @@ fn wait_for_code(listener: &TcpListener, state: &str, stopped: &dyn Fn() -> bool
     })?
 }
 
-/// The whole sign-in: browser, return, tokens, address.
-pub fn sign_in(client_id: &str, client_secret: &str, cancel: &AtomicBool, login_hint: &str) -> Result<(String, Tokens), String> {
-    sign_in_with_scope(client_id, client_secret, cancel, SCOPE, login_hint)
+/// The whole sign-in: browser, return, tokens, address. Google asks for every permission Qamille uses; the sign-in
+/// fails only without those of `needed`, and the grant says what else it opened.
+pub fn sign_in(client_id: &str, client_secret: &str, needed: &str, login_hint: &str) -> Result<GoogleGrant, String> {
+    sign_in_opening(client_id, client_secret, needed, login_hint, &|url| open::that_detached(url))
+}
+
+/// The permission a service of `account` needs, without a new sign-in when a token already saved here covers it: the
+/// one under `key`, or the mail's, which a sign-in for everything or another computer may have left. Otherwise Google
+/// asks in the browser. The caller keeps the grant (`GoogleGrant::keep`).
+pub fn permission(secrets: &dyn SecretStore, account: &Account, key: &str, needed: &str) -> AppResult<GoogleGrant> {
+    permission_from(TOKEN_URL, secrets, account, key, needed, &|client_id, client_secret| sign_in(client_id, client_secret, needed, &account.email))
+}
+
+/// [`permission`] with Google's address and the browser injected (tests).
+fn permission_from(url: &str, secrets: &dyn SecretStore, account: &Account, key: &str, needed: &str, browser: &dyn Fn(&str, &str) -> Result<GoogleGrant, String>) -> AppResult<GoogleGrant> {
+    if account.oauth_client_id.is_empty() {
+        return Err(AppError::new("sign_in_required", "Use Google OAuth sign-in in Settings first"));
+    }
+    // A consent whose token could not be saved is not started; credentials of another Windows user count as none,
+    // and saving the token sets them aside.
+    secrets.check_writable()?;
+    let client_id = &account.oauth_client_id;
+    let client_secret = super::google_oauth_config::secret_for_client(client_id, &secrets.get_for_sign_in(CLIENT_SECRET_KEY)?);
+    for saved in [key, &account_key(&account.email)].into_iter().filter_map(|key| secrets.get(key).ok()).filter(|saved| !saved.is_empty()) {
+        if let Ok(tokens) = refresh(url, client_id, &client_secret, &saved)
+            && covers(&tokens.scope, needed)
+        {
+            return Ok(grant(account.email.clone(), Tokens { refresh: saved, ..tokens }));
+        }
+    }
+    let grant = browser(client_id, &client_secret).map_err(AppError::external)?;
+    if !grant.email.eq_ignore_ascii_case(&account.email) {
+        return Err(AppError::validation("The Google sign-in used a different email; no credentials were changed"));
+    }
+    Ok(grant)
 }
 
 fn with_sign_in_guard<T>(busy: &AtomicBool, action: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
@@ -311,15 +361,10 @@ pub fn sign_in_page() -> Option<String> {
     SIGN_IN_PAGE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
 }
 
-pub fn sign_in_with_scope(client_id: &str, client_secret: &str, cancel: &AtomicBool, scope: &str, login_hint: &str) -> Result<(String, Tokens), String> {
-    sign_in_opening(client_id, client_secret, cancel, scope, login_hint, &|url| open::that_detached(url))
-}
-
-/// [`sign_in_with_scope`] with the browser launch injected (tests).
-fn sign_in_opening(client_id: &str, client_secret: &str, cancel: &AtomicBool, scope: &str, login_hint: &str, open: &dyn Fn(&str) -> std::io::Result<()>) -> Result<(String, Tokens), String> {
+/// [`sign_in`] with the browser launch injected (tests).
+fn sign_in_opening(client_id: &str, client_secret: &str, needed: &str, login_hint: &str, open: &dyn Fn(&str) -> std::io::Result<()>) -> Result<GoogleGrant, String> {
     SIGN_IN.run(|cancelled| {
-        let stopped = || cancel.load(Ordering::Acquire) || cancelled.load(Ordering::Acquire);
-        let result = sign_in_flow(client_id, client_secret, &stopped, scope, login_hint, open);
+        let result = sign_in_flow(client_id, client_secret, &|| cancelled.load(Ordering::Acquire), needed, login_hint, open);
         set_sign_in_page(None);
         result
     })
@@ -333,18 +378,18 @@ fn sign_in_step<T>(stopped: &dyn Fn() -> bool, work: impl FnOnce() -> Result<T, 
     Ok(result)
 }
 
-fn sign_in_flow(client_id: &str, client_secret: &str, stopped: &dyn Fn() -> bool, scope: &str, login_hint: &str, open: &dyn Fn(&str) -> std::io::Result<()>) -> Result<(String, Tokens), String> {
+fn sign_in_flow(client_id: &str, client_secret: &str, stopped: &dyn Fn() -> bool, needed: &str, login_hint: &str, open: &dyn Fn(&str) -> std::io::Result<()>) -> Result<GoogleGrant, String> {
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
     let redirect = format!("http://127.0.0.1:{}", listener.local_addr().map_err(|e| e.to_string())?.port());
     let (state, verifier) = (random_text()?, random_text()?);
-    let page = auth_url_with_scope(client_id, &redirect, &state, &pkce_challenge(&verifier), scope, login_hint);
+    let page = auth_url(client_id, &redirect, &state, &pkce_challenge(&verifier), login_hint);
     set_sign_in_page(Some(page.clone()));
     // Detached: a launcher that never returns must not hold the sign-in before its wait, where
     // the timeout and "Cancel" work.
     open(&page).map_err(|e| format!("Couldn't open the browser: {e}"))?;
     let code = wait_for_code(&listener, &state, stopped)?;
     let tokens = sign_in_step(stopped, || exchange_code(TOKEN_URL, client_id, client_secret, &code, &verifier, &redirect))?;
-    check_granted(scope, &tokens.scope)?;
+    check_granted(needed, &tokens.scope)?;
     if tokens.refresh.is_empty() {
         return Err("Google didn't grant lasting access. Please try again.".into());
     }
@@ -352,7 +397,7 @@ fn sign_in_flow(client_id: &str, client_secret: &str, stopped: &dyn Fn() -> bool
     // A new authorization replaces the old one: an access token cached for this address belongs
     // to the previous refresh token.
     forget_access_token(&email);
-    Ok((email, tokens))
+    Ok(grant(email, tokens))
 }
 
 /// The access tokens kept until shortly before they run out, by lower-case address.
@@ -429,22 +474,25 @@ mod tests {
     }
 
     #[test]
-    fn sign_in_address_asks_for_lasting_mail_access() {
-        let u = auth_url("id.apps", "http://127.0.0.1:5000", "st", "ch");
+    fn sign_in_address_asks_once_for_mail_calendar_and_contacts() {
+        let u = auth_url("id.apps", "http://127.0.0.1:5000", "st", "ch", "");
         assert!(u.starts_with("https://accounts.google.com/o/oauth2/v2/auth?"));
         assert!(u.contains("client_id=id.apps"));
         assert!(u.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A5000"));
-        assert!(u.contains("https%3A%2F%2Fmail.google.com"));
+        let asked = every_scope();
+        for scope in [SCOPE, CALENDAR_SCOPE, CONTACTS_SCOPE].into_iter().flat_map(str::split_whitespace) {
+            assert_eq!(asked.split(' ').filter(|one| *one == scope).count(), 1, "{scope}");
+        }
+        assert!(u.contains(&format!("scope={}&", encode(&asked))));
         assert!(u.contains("access_type=offline"));
         assert!(u.contains("code_challenge=ch&code_challenge_method=S256"));
     }
 
     #[test]
     fn the_browser_is_told_which_account_to_use() {
-        let u = auth_url_with_scope("id.apps", "http://127.0.0.1:5000", "st", "ch", SCOPE, " a.caprino@tri-tech.it ");
+        let u = auth_url("id.apps", "http://127.0.0.1:5000", "st", "ch", " a.caprino@tri-tech.it ");
         assert!(u.contains("&login_hint=a.caprino%40tri-tech.it"), "{u}");
-        assert!(!auth_url_with_scope("id.apps", "http://127.0.0.1:5000", "st", "ch", SCOPE, "  ").contains("login_hint"));
-        assert!(!auth_url("id.apps", "http://127.0.0.1:5000", "st", "ch").contains("login_hint"));
+        assert!(!auth_url("id.apps", "http://127.0.0.1:5000", "st", "ch", "  ").contains("login_hint"));
     }
 
     #[test]
@@ -533,14 +581,60 @@ mod tests {
     #[test]
     fn the_waiting_google_page_can_be_read_until_the_sign_in_ends() {
         let seen = Mutex::new(None);
-        let result = sign_in_opening("cid", "sec", &AtomicBool::new(false), CALENDAR_SCOPE, "ada@example.com", &|url| {
+        let result = sign_in_opening("cid", "sec", CALENDAR_SCOPE, "ada@example.com", &|url| {
             *seen.lock().unwrap() = sign_in_page();
             assert!(url.starts_with(AUTH_URL) && url.contains("login_hint=ada%40example.com"));
             Err(std::io::Error::other("no browser"))
         });
-        assert_eq!(result.unwrap_err(), "Couldn't open the browser: no browser");
+        assert_eq!(result.err().unwrap(), "Couldn't open the browser: no browser");
         assert!(seen.lock().unwrap().as_deref().is_some_and(|page| page.starts_with(AUTH_URL)), "the page is readable while the browser opens");
         assert_eq!(sign_in_page(), None, "an ended sign-in leaves no page behind");
+    }
+
+    #[derive(Default)]
+    struct Saved(Mutex<HashMap<String, String>>);
+    impl SecretStore for Saved {
+        fn get(&self, key: &str) -> AppResult<String> {
+            Ok(self.0.lock().unwrap().get(key).cloned().unwrap_or_default())
+        }
+        fn set(&self, key: &str, value: &str) -> AppResult<()> {
+            self.0.lock().unwrap().insert(key.into(), value.into());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_grant_is_kept_for_every_service_it_opens_and_only_for_those() {
+        let saved = Saved::default();
+        saved.set("contacts:7", "old").unwrap();
+        let tokens = Tokens { refresh: "RT".into(), scope: format!("{SCOPE} {CALENDAR_SCOPE}"), ..Default::default() };
+        grant("Ada@example.com".into(), tokens).keep(&saved, 7).unwrap();
+        let read = |key: &str| saved.get(key).unwrap();
+        assert_eq!([read("gmail:ada@example.com"), read("calendar:7"), read("contacts:7")], ["RT", "RT", "old"], "the box of the contacts was left empty");
+    }
+
+    #[test]
+    fn a_permission_already_given_opens_no_browser() {
+        let saved = Saved::default();
+        saved.set("gmail:ada@example.com", "MAIL").unwrap();
+        let account = Account { id: 7, email: "ada@example.com".into(), oauth_client_id: "cid".into(), ..Default::default() };
+        let (url, google) = fake_token_server(r#"{"access_token":"AT","expires_in":3599,"scope":"https://mail.google.com/ https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.freebusy"}"#);
+        let grant = permission_from(&url, &saved, &account, "calendar:7", CALENDAR_SCOPE, &|_, _| panic!("Google was asked again")).unwrap();
+        assert!(google.join().unwrap().contains("refresh_token=MAIL"));
+        assert!(grant.token == "MAIL" && grant.calendar && !grant.contacts);
+    }
+
+    #[test]
+    fn a_missing_permission_is_asked_in_the_browser_for_the_same_address() {
+        let saved = Saved::default();
+        saved.set("gmail:ada@example.com", "MAIL").unwrap();
+        let account = Account { id: 7, email: "ada@example.com".into(), oauth_client_id: "cid".into(), ..Default::default() };
+        for (email, accepted) in [("Ada@example.com", true), ("other@example.com", false)] {
+            let (url, google) = fake_token_server(r#"{"access_token":"AT","expires_in":3599,"scope":"https://mail.google.com/"}"#);
+            let result = permission_from(&url, &saved, &account, "calendar:7", CALENDAR_SCOPE, &|_, _| Ok(GoogleGrant { email: email.into(), token: "NEW".into(), calendar: true, ..Default::default() }));
+            google.join().unwrap();
+            assert_eq!(result.is_ok(), accepted, "{email}");
+        }
     }
 
     #[test]

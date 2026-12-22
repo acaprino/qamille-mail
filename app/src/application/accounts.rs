@@ -1,6 +1,6 @@
 use super::{
     AppError, AppResult, ServiceContext,
-    ports::{GoogleIdentity, SecretStore, SettingsCredentials, account_key, provider_account_key},
+    ports::{GoogleGrant, GoogleIdentity, SecretStore, SettingsCredentials, account_key, provider_account_key},
 };
 use crate::domain::model::{Account, AccountKind, SignatureBinding, Store};
 use crate::domain::storage::{AccountStoragePolicy, StorageLimit};
@@ -67,8 +67,14 @@ impl AccountService {
             Err(error) => return Err(error),
         };
         let (client_id, secret) = self.identity.client_credentials(&store.settings.google_client_id, &secret)?;
-        let (email, token) = self.identity.sign_in(&client_id, &secret, login_hint)?;
-        self.connect(None, &email, &token, &client_id)
+        let grant = self.identity.sign_in(&client_id, &secret, login_hint)?;
+        let connection = self.connect(None, &grant.email, &grant.token, &client_id)?;
+        // The mail's own token is saved with the account. The mailbox is connected even if these are not kept: the
+        // calendar and the contacts then ask by themselves.
+        if let Err(error) = (GoogleGrant { mail: false, ..grant }).keep(self.context.secrets.as_ref(), connection.account_id) {
+            eprintln!("The calendar and contacts permissions were not saved: {error}");
+        }
+        Ok(connection)
     }
     /// Removes a mailbox from this computer: its credential in the vault, its messages and its
     /// drafts. The mail stays on the provider.

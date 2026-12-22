@@ -2,7 +2,7 @@
 // and the recorded meetings are written in the workspace as an earlier recording left them.
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { assert, ME, until } from '../support/live-app.mjs';
+import { assert, CONTACTS, ME, until } from '../support/live-app.mjs';
 import { ai, answered, asked, closeErrors, hold, openSource, prompt, ready, settings, synced } from './assistente.mjs';
 
 const list = (app) => app.page.getByRole('region', { name: 'Elenco riunioni' });
@@ -518,7 +518,7 @@ export default [
     if (!(await linked())) {
       await app.place('Rubrica');
       await app.button('Consenti la lettura').first().click();
-      await app.approve();
+      await app.approve(ME, CONTACTS);
       await until('the contacts are read', linked, { timeout: 60000 });
     }
     app.google.answer = (request, ...rest) => request.headers.host?.startsWith('people.googleapis.com') ? waiting.push([request, ...rest]) : answer.call(app.google, request, ...rest);

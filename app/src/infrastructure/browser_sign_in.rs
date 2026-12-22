@@ -119,11 +119,7 @@ fn page(ok: bool) -> String {
     } else {
         "L'accesso non è finito: torna a Qamille per sapere perché. / Sign-in did not finish: go back to Qamille to see why."
     };
-    let body = format!("<!doctype html><meta charset=utf-8><title>Qamille</title><body style=\"font-family:sans-serif;margin:3em\">{text}");
-    format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    )
+    super::loopback_callback::page(text)
 }
 
 /// Waits for the browser return carrying this flow's state, with bounded local admission.

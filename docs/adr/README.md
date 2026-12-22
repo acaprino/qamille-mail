@@ -17,7 +17,7 @@ run `index`; do not edit this block by hand.
 |---|---|---|---:|---|
 | [ADR-0001](<ADR-0001-rubrica-virtuale.md>) | Rubrica virtuale derivata con origini per scheda | `app/src/domain/contacts.rs`, `app/src/application/contacts.rs`, `contacts`, `address-book` | 0 | no commit |
 | [ADR-0002](<ADR-0002-duplicati-contatti.md>) | Duplicati segnalati, mai risolti in automatico | `app/src/domain/contacts.rs`, `contacts`, `duplicates` | 0 | no commit |
-| [ADR-0003](<ADR-0003-sync-contatti-google.md>) | Sincronizzazione contatti Google con People API | `app/src/infrastructure/google_people.rs`, `contacts`, `google-sync` | 0 | no commit |
+| [ADR-0003 v2](<ADR-0003-v2-sync-contatti-google.md>) | Sincronizzazione contatti Google con People API, con un solo consenso per posta, calendario e contatti | `app/src/infrastructure/google_people.rs`, `app/src/infrastructure/oauth.rs`, `contacts`, `google-sync` | 0 | no commit |
 | [ADR-0004 v2](<ADR-0004-v2-promemoria-riunioni.md>) | Promemoria riunioni in una finestra Tauri guidata dal motore Rust; le notifiche di Windows per gli altri fatti | `desktop/src-tauri/src/**`, `app/src/application/meeting_reminders.rs`, `desktop/src/reminder/**`, `meetings`, `calendar`, `notifications` | 0 | no commit |
 | [ADR-0005](<ADR-0005-archivio-unico-per-account.md>) | Un solo controllo di archiviazione per account | `desktop/src/components/Settings.svelte`, `desktop/src/components/AccountStorage.svelte`, `app/src/domain/storage.rs`, `app/src/domain/mail_cache.rs`, `app/src/domain/model.rs`, `app/src/application/mail_sync.rs`, `storage`, `offline-mail`, `settings` | 0 | no commit |
 | [ADR-0007 v3](<ADR-0007-v3-concorrenza-e-reattivita.md>) | Processi indipendenti per account, archivio SQLite e interfaccia reattiva | `app/src/infrastructure/mail.rs`, `app/src/infrastructure/repository.rs`, `app/src/infrastructure/mail_reader.rs`, `app/src/application/context.rs`, `app/src/application/mail.rs`, `app/src/application/mail_sync.rs`, `app/src/application/undo.rs`, `app/src/application/scheduler.rs`, `app/src/application/connectivity.rs`, `app/src/application/events.rs`, `desktop/src-tauri/src/main.rs`, `desktop/src-tauri/src/runtime.rs`, `desktop/src/App.svelte`, `desktop/src/lib/activity.ts`, `desktop/src/components/ActivityIndicator.svelte`, `desktop/src/components/IndexingSettings.svelte`, `desktop/src/components/UndoStack.svelte`, `desktop/src/components/MailList.svelte`, `storage`, `mail-sync`, `concurrency`, `ui-events`, `activity`, `reliability` | 0 | `6fb800f69aaa6c8fdc28d4a56ee5e06005b00f27` |
@@ -37,6 +37,7 @@ run `index`; do not edit this block by hand.
 
 | ADR | Title | Superseded by |
 |---|---|---|
+| [ADR-0003](<ADR-0003-sync-contatti-google.md>) | Sincronizzazione contatti Google con People API | ADR-0003 v2 |
 | [ADR-0004](<ADR-0004-promemoria-riunioni.md>) | Promemoria riunioni in una finestra Tauri guidata dal motore Rust | ADR-0004 v2 |
 | [ADR-0007](<ADR-0007-concorrenza-e-reattivita.md>) | Processi indipendenti per account, archivio SQLite e interfaccia reattiva | ADR-0007 v2 |
 | [ADR-0007 v2](<ADR-0007-v2-concorrenza-e-reattivita.md>) | Processi indipendenti per account, archivio SQLite e interfaccia reattiva | ADR-0007 v3 |

@@ -3,6 +3,55 @@
 One section per release, newest first: `## <version>` and what changed for whoever uses the app. The section of the
 version the files hold is the release's notes on GitHub; the pull request into main is refused without it.
 
+## 0.0.11
+
+**Speed**
+
+- Your click counts at once. Marking as read, archiving, labels, calendar events and contacts change on screen
+  immediately and reach Google in the background, also with a large mailbox. A new action on a message no longer
+  waits for the one before it. If Google refuses a change, Qamille puts it back and tells you.
+- On the first start the newest messages appear while the rest of the mailbox is still downloading.
+- Clicking a notification opens its message straight away.
+
+**Calendar**
+
+- Invitations can be answered, and a series can be changed or stopped. Zoom, Teams and Webex meetings have a
+  button to join, and events can be dragged and stretched with the mouse.
+- Google's events refresh while the calendar is open and stay visible offline. A meeting Google refused once can
+  be saved again.
+
+**Writing and sending**
+
+- A message sent offline waits and leaves once, as soon as the connection is back.
+- Forwards keep the original's files. Dropped files, pasted pictures and the pictures of a signature arrive whole,
+  and names with brackets or colons no longer stop a message.
+
+**Mail and search**
+
+- If Google's permission expires, the account shows **Reconnect** and sync starts again right after.
+- **Mark done** also marks the message as read in Gmail, and a message read offline stays read.
+- Images in a message load as soon as you open it. The sender can therefore know when you opened it.
+- Two or more words are searched wherever they are in a message, not only as an exact phrase, and messages found
+  by Gmail or archived a moment ago are among the results.
+- Attachments of a message that has just arrived open and save without an error.
+
+**Certified mailboxes (PEC)**
+
+- Connect Italian certified mailboxes such as Aruba, Legalmail, Namirial, Poste Italiane and Register.it from
+  **Settings → Accounts → Add account**. Messages open as their sender wrote them, and each one you send shows
+  what the receipts say for every recipient. This is the first version: Qamille does not verify the provider's
+  signature.
+
+**Interface**
+
+- The sidebar, the accounts page, the mail list, the contact form and the event panel are redrawn: more messages
+  fit in the window, **Save** stays in sight, and the time of an event is no longer cut.
+- Closing a contact or a settings page with unsaved changes asks first.
+
+**Before you update**
+
+- This version upgrades the local database. An older Qamille cannot open it afterwards.
+
 ## 0.0.10
 
 - In the mail list, **Mark done** and **Pin** appear only when you point at a message or reach it by keyboard

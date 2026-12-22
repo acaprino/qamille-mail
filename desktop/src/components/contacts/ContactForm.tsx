@@ -88,11 +88,20 @@ export default function ContactForm({
     const field = lastField.current;
     const typing = field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement ? field : null;
     const [start, end] = [typing?.selectionStart ?? null, typing?.selectionEnd ?? null];
+    const back = () => {
+      if (document.activeElement !== field) field?.focus();
+      // An address field has no caret to put back (`selectionStart` is null).
+      if (start !== null) typing?.setSelectionRange(start, end);
+    };
+    // As the question closes the window takes the focus on a field of its own choice, all selected, sooner or later
+    // than a frame: each time it does, until the person acts, the focus and the caret go back where they were.
+    const over = new AbortController();
+    field?.closest('form')?.addEventListener('focusin', () => queueMicrotask(back), { signal: over.signal });
+    for (const act of ['keydown', 'pointerdown']) window.addEventListener(act, () => over.abort(), { capture: true, signal: over.signal });
+    setTimeout(() => over.abort(), 1000);
     setDiscarding(false);
     await tick();
-    field?.focus();
-    // An address field has no caret to put back (`selectionStart` is null).
-    if (start !== null) typing?.setSelectionRange(start, end);
+    if (!over.signal.aborted) back();
   }
 
   const clean = (): ContactFields => tidy(fields);

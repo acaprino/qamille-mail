@@ -12,6 +12,7 @@ version the files hold is the release's notes on GitHub; the pull request into m
   waits for the one before it. If Google refuses a change, Qamille puts it back and tells you.
 - On the first start the newest messages appear while the rest of the mailbox is still downloading.
 - Clicking a notification opens its message straight away.
+- A notice over an open event floats in front of it, above its buttons, and moves nothing.
 
 **Google sign-in**
 

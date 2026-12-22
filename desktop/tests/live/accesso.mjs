@@ -92,6 +92,7 @@ export default [
     await app.button('Indietro', pec).click();
     await app.button('Come attivare l\'accesso Google', adding(app)).click();
     await answering(app, 'open_link', null, async (asked) => {
+      await guide(app).getByRole('link').first().waitFor();
       const links = await guide(app).getByRole('link').all();
       assert.ok(links.length >= 8, `${links.length} links`);
       for (const [index, link] of links.entries()) {

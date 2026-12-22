@@ -569,8 +569,9 @@ export default function Reader({
                   </Cell>
                 </Cluster>
                 {email.labels.length > 0 && (
-                  <Cluster as="ul" gap="xs" aria-label={tr('Etichette', 'Labels')}>
-                    {email.labels.map((label) => <Cell as="li" key={label}><Badge variant="outline">{label}</Badge></Cell>)}
+                  <Cluster as="ul" gap="sm" aria-label={tr('Etichette', 'Labels')}>
+                    {/* A label can be a long path («Clienti/Studio Rossi/2026»): it is cut where the column ends, with the whole of it as its hint. */}
+                    {email.labels.map((label) => <Cell as="li" key={label}><Text variant="note" truncate>{label}</Text></Cell>)}
                   </Cluster>
                 )}
               </Column>

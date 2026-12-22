@@ -6,7 +6,7 @@ import ContentSplit from '../ui/ContentSplit';
 import CopyButton from '../ui/CopyButton';
 import Empty from '../ui/Empty';
 import Icon from '../ui/Icon';
-import { ItemList, ItemRow } from '../ui/ItemList';
+import { DescriptionList, ItemList, ItemRow } from '../ui/ItemList';
 import { Cell, Cluster, Column, Heading, Section, Text } from '../ui/Layout';
 import Menu from '../ui/Menu';
 import Modal, { ModalFooter } from '../ui/Modal';
@@ -683,19 +683,19 @@ export default function Contacts({ notify, writeTo }: ContactsProps) {
               </Cluster>
             </Cluster>
             {contactFacts(selected.fields).length > 0 && (
-              <ItemList flush divided aria-label={tr('Recapiti e dettagli', 'Contact details')}>
-                {contactFacts(selected.fields).map((fact, index) => (
-                  <ItemRow
-                    key={index}
-                    plain
-                    title={fact.value}
-                    wrapTitle
-                    description={fact.name}
-                    contextualActions={false}
-                    actions={fact.copy && <CopyButton value={fact.value} label={`${tr('Copia', 'Copy')} ${fact.value}`} size="icon-sm" />}
-                  />
-                ))}
-              </ItemList>
+              // Whole, whatever its length: a long address wraps, and one without spaces breaks where the column ends.
+              <DescriptionList
+                aria-label={tr('Recapiti e dettagli', 'Contact details')}
+                items={contactFacts(selected.fields).map((fact) => ({
+                  name: fact.name,
+                  value: (
+                    <Cluster justify="between" align="start" wrap={false}>
+                      <Cell grow>{fact.value}</Cell>
+                      {fact.copy && <CopyButton value={fact.value} label={`${tr('Copia', 'Copy')} ${fact.value}`} size="icon-xs" />}
+                    </Cluster>
+                  ),
+                }))}
+              />
             )}
             {selected.fields.notes && (
               <Section title={tr('Note', 'Notes')} level={3}>

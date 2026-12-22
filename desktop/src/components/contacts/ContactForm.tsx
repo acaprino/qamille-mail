@@ -10,6 +10,7 @@ import { contactPatch } from '../../lib/contact-edit';
 import { useReturnFocus } from '../../lib/focus-return';
 import { signInStopped } from '../../lib/google-sign-in';
 import { bookLabel, tr } from '../../lib/i18n';
+import { tick } from '../../lib/tick';
 import type { BookView, ContactFields, ContactView } from '../../lib/types';
 import { useDirtyCloseGuard } from '../../lib/use-dirty-close-guard';
 import ContactFieldsEditor from './ContactFieldsEditor';
@@ -67,6 +68,9 @@ export default function ContactForm({
   const [matches, setMatches] = useState<ContactView[]>([]);
   // The question before typed details are thrown away: a press outside the window or Esc is easily a slip.
   const [discarding, setDiscarding] = useState(false);
+  // The field being typed in when that question opens: «Keep editing» goes back to it. Left alone, the window takes the
+  // focus back on its first field with all its text selected, and the next key would replace the contact's name.
+  const lastField = useRef<HTMLElement | null>(null);
   const formId = useId();
   // The caller closes the window by unmounting it: the focus goes back when it falls to <body> with it.
   useReturnFocus(useRef<HTMLElement>(null));
@@ -79,6 +83,17 @@ export default function ContactForm({
     mode === 'create'
       ? tr('Nuovo contatto', 'New contact')
       : tr('Modifica contatto', 'Edit contact');
+
+  async function keepEditing() {
+    const field = lastField.current;
+    const typing = field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement ? field : null;
+    const [start, end] = [typing?.selectionStart ?? null, typing?.selectionEnd ?? null];
+    setDiscarding(false);
+    await tick();
+    field?.focus();
+    // An address field has no caret to put back (`selectionStart` is null).
+    if (start !== null) typing?.setSelectionRange(start, end);
+  }
 
   const clean = (): ContactFields => tidy(fields);
   const dirty = JSON.stringify(clean()) !== opening;
@@ -177,7 +192,7 @@ export default function ContactForm({
         }
       >
         {/* `noValidate`: the form says what is missing itself; the browser's own check would stop Save before it can. */}
-        <form id={formId} noValidate onSubmit={(event) => void submit(event)}>
+        <form id={formId} noValidate onFocusCapture={(event) => (lastField.current = event.target)} onSubmit={(event) => void submit(event)}>
           <Column gap="lg">
             {mode === 'create' ? (
               <Select
@@ -208,7 +223,7 @@ export default function ContactForm({
       </Dialog>
       <ConfirmDialog
         open={discarding}
-        onOpenChange={setDiscarding}
+        onOpenChange={(open) => !open && void keepEditing()}
         title={tr('Scartare le modifiche?', 'Discard changes?')}
         confirmLabel={tr('Scarta', 'Discard')}
         cancelLabel={tr('Continua a modificare', 'Keep editing')}

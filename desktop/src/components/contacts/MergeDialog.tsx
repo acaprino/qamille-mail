@@ -152,17 +152,21 @@ export default function MergeDialog({
   return (
     <Modal aria-label={tr('Unisci contatti', 'Merge contacts')} onClose={close}>
       <Heading level={2}>{tr('Unisci contatti', 'Merge contacts')}</Heading>
-      <ItemList flush divided aria-label={tr('Schede da unire', 'Cards to merge')}>
-        {group.members.map((member) => (
-          <ItemRow
-            key={member.key}
-            plain
-            title={member.fields.name || member.fields.emails[0]?.value || '—'}
-            description={member.fields.emails.map((e) => e.value).join(', ')}
-            end={<Badge variant="secondary">{bookLabel(member.label)}</Badge>}
-          />
-        ))}
-      </ItemList>
+      {/* The Column gives way to the window: straight in the window's grid the list would be as wide as its longest line. */}
+      <Column>
+        <ItemList flush divided aria-label={tr('Schede da unire', 'Cards to merge')}>
+          {group.members.map((member) => (
+            <ItemRow
+              key={member.key}
+              plain
+              title={member.fields.name || member.fields.emails[0]?.value || '—'}
+              description={member.fields.emails.map((e) => e.value).join(', ')}
+              wrapDescription
+              end={<Badge variant="secondary">{bookLabel(member.label)}</Badge>}
+            />
+          ))}
+        </ItemList>
+      </Column>
       {/* Where the card is kept comes first, in view: below the long editor it was under the buttons. */}
       <Column role="group" aria-label={tr('Dove tenerlo?', 'Where to keep it?')} gap="md">
         <Cluster justify="between">

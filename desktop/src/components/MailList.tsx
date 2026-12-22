@@ -85,6 +85,9 @@ const BULK: Record<string, string> = { archive: 'archive', markAsDone: 'check', 
 const KINDS: Record<string, string> = { priority: 'Priority', notification: 'Notification', newsletter: 'Newsletter' };
 // The core sends a row's category as its key («priority»), the browser preview as its name («Priority»).
 const kindOf = (email: EmailSummary) => email.category.toLowerCase();
+// A conversation is urgent when any of its messages is: the core says so with the row's section, the category being the
+// newest message's. The number on the filter counts by section too. A pinned row keeps its category alone.
+const isKind = (email: EmailSummary, kind: string) => kindOf(email) === kind || (kind === 'priority' && email.section === 'Priority');
 // «Da fare» in two groups: what has a date, the nearest first, then «Un giorno», what was set aside without one.
 const taskGroups = (items: EmailSummary[]) => [
   { title: 'Dated', items: items.filter((e) => e.due != null).sort((a, b) => (a.due ?? 0) - (b.due ?? 0) || b.date - a.date) },
@@ -97,7 +100,8 @@ function rowDescription(email: EmailSummary) {
   const parts = [date];
   if (!email.read) parts.push(t('Non letto', 'Unread'));
   if (email.pinned) parts.push(t('Fissato', 'Pinned'));
-  if (Object.hasOwn(KINDS, kindOf(email))) parts.push(categoryLabel(KINDS[kindOf(email)]));
+  const kind = Object.keys(KINDS).find((name) => isKind(email, name));
+  if (kind) parts.push(categoryLabel(KINDS[kind]));
   // The row keeps two lines whatever the message has: its labels are read here and in the reader.
   parts.push(...email.labels);
   if (email.attachment_count)
@@ -225,7 +229,7 @@ function MailRow({
   }, [tab, descriptionId]);
 
   const subject = email.subject || t('(Senza oggetto)', '(No subject)');
-  const sender = email.from_name || email.from_addr;
+  const sender = email.from_name || email.from_addr || t('Mittente sconosciuto', 'Unknown sender');
   const account = search && accounts.length > 1 ? accounts.find((item) => item.id === email.account_id)?.email : '';
   const context = search ? [email.folder && folderLabel(email.folder), account].filter(Boolean).join(' · ') : '';
   const senderLine = (
@@ -242,7 +246,7 @@ function MailRow({
   const threadHint = `${threadTotal} ${t('messaggi nella conversazione', 'messages in this thread')}${unreadReplies ? t(', con messaggi non letti', ', with unread messages') : ''}`;
   const ids = dragIds(email);
   // Where the inbox shows every kind, an urgent row says so after its sender, who is never cut to make room for it.
-  const urgent = showKind && !search && kindOf(email) === 'priority';
+  const urgent = showKind && !search && isKind(email, 'priority');
   // What a certified message is comes before who sent it: a receipt always comes from the provider.
   const certified = pecLabel(email.pec);
   const certifiedLine = certified && (
@@ -261,7 +265,7 @@ function MailRow({
           if (!outputBusy && !loading) check(email.id);
         } else open(email.id);
       }}
-      leading={!selecting && <Avatar name={sender} size="xs" decorative />}
+      leading={!selecting && <Avatar name={email.from_name || email.from_addr || '?'} size="xs" decorative />}
       title={
         <>
           <span ref={describeOpeningButton} hidden className="visually-hidden" id={descriptionId}>{rowDescription(email)}</span>
@@ -413,7 +417,7 @@ export default function MailList({
   );
   const narrowed = view === 'Inbox' && !search && mode !== 'all';
   // shortcut: a kind narrows the rows already loaded (60 a page, more with «Mostra altri messaggi»), ask the server by category when a kind is routinely deeper than that
-  const items = narrowed ? stableItems.filter((e) => kindOf(e) === mode) : stableItems;
+  const items = narrowed ? stableItems.filter((e) => isKind(e, mode)) : stableItems;
   const checkedItems = checked.filter((id) => items.some((e) => e.id === id));
   const selectedIds = new Set(checkedItems);
   const checkedRows = items.filter((item) => selectedIds.has(item.id));

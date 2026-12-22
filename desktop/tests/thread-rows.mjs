@@ -268,7 +268,10 @@ try {
   // ---- Final review, Important 1: an unread reply beyond the cap still marks the closed arrow ----
   // 35 other messages, 30 listed; the one unread message is the last of the five not listed.
   const lastBeyond = IDS.extra + 29;
-  page = await open(withConversation(sample, { extraReplies: 31, read: { [IDS.many]: true, [lastBeyond]: false } }));
+  // It is archived, so the row itself is read: an unread row has its own mark, and its arrow none.
+  const beyond = withConversation(sample, { extraReplies: 31, read: { [IDS.many]: true, [lastBeyond]: false } });
+  beyond.emails.find((email) => email.id === lastBeyond).folder = 'Archive';
+  page = await open(beyond);
   await expect(toggle(page)).toHaveAttribute('aria-expanded', 'false');
   await expect(toggle(page)).toHaveClass(/has-unread/);
   // The arrow is Sigrid's Button: what Qamille adds for an unread reply below is the spot's Dot, not a colour of its own.

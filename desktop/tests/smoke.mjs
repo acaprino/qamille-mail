@@ -148,7 +148,7 @@ try {
       await draft.press('Enter');
       const chat = page.getByRole('main', { name: 'Assistant' });
       await chat.getByRole('button', { name: 'Stop', exact: true }).click();
-      const stopped = page.locator('[data-slot="note-title"]', { hasText: 'Stopped' });
+      const stopped = chat.getByText('Stopped', { exact: true });
       await stopped.waitFor();
       await page.evaluate(() => window.finishAssistant());
       await draft.fill('Free again');

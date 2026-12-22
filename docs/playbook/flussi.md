@@ -1,6 +1,6 @@
 # Registro dei flussi
 
-Ogni riga è una prova separata. Apri la scheda, esegui tutti i passi e riparti dai dati iniziali per ogni variante e caso nativo. Il file di test indicato copre una parte del percorso. Completa la verifica finale anche quando il file passa. Le prove aggiuntive per i singoli comandi sono nel [playbook](README.md).
+Ogni riga è una prova separata. Apri la scheda, esegui tutti i passi e riparti dai dati iniziali per ogni variante e caso nativo. Il file di test indicato copre una parte del percorso. Completa la verifica finale anche quando il file passa. Le stesse funzioni sono provate anche sul programma vero, per area, dalla [prova automatica](README.md#prova-automatica-sul-programma-vero). Le prove aggiuntive per i singoli comandi sono nel [playbook](README.md).
 
 ## Avvio e accesso
 

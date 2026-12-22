@@ -50,6 +50,6 @@
     "desktop/dist"
   ],
   "sources": [
-    "git clone --depth 1 --branch develop https://github.com/acaprino/sigrid ../sigrid"
+    "git clone --depth 1 --branch claude/project-thread-p32zv8 https://github.com/acaprino/sigrid ../sigrid"
   ]
 }

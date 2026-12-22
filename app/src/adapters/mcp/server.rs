@@ -838,8 +838,10 @@ impl Watch {
         (self.seen, self.deadline) = (version, deadline);
         self.rest = Some(ended + ((ended - started) * 20).min(MAX_REST));
     }
-    fn failed(&mut self) {
-        self.seen = None;
+    /// The next pass runs at once: the last one failed, or this process itself queued something
+    /// (a message the assistant sends leaves now, and the assistant may close soon).
+    fn again(&mut self) {
+        (self.seen, self.rest) = (None, None);
     }
 }
 
@@ -881,6 +883,9 @@ fn worker_loop(context: Arc<ServiceContext>, stop: Arc<AtomicBool>) {
             }
             next_file_cleanup = std::time::Instant::now() + FILE_CLEANUP;
         }
+        if crate::application::scheduler::take_schedule_change() {
+            watch.again();
+        }
         let version = context.repository.version().unwrap_or(None);
         let started = std::time::Instant::now();
         if watch.due(version, scheduler.now_ms(), started) {
@@ -888,7 +893,7 @@ fn worker_loop(context: Arc<ServiceContext>, stop: Arc<AtomicBool>) {
                 Ok(deadline) => watch.done(version, deadline, started, std::time::Instant::now()),
                 Err(e) => {
                     eprintln!("Scheduler: {}", e.code);
-                    watch.failed();
+                    watch.again();
                 }
             }
         }
@@ -928,7 +933,7 @@ mod tests {
         assert!(watch.due(Some(8), 1_000, now), "someone committed");
         watch.done(Some(8), None, now, now);
         assert!(!watch.due(Some(8), i64::MAX, now));
-        watch.failed();
+        watch.again();
         assert!(watch.due(Some(8), 1_000, now), "a failed pass is tried again");
         watch.done(None, None, now, now);
         assert!(watch.due(None, 1_000, now), "a store without a version is always read");
@@ -943,6 +948,8 @@ mod tests {
         assert!(!watch.due(Some(8), 1_000, ended + second * 19), "commits follow one another");
         assert!(watch.due(Some(8), 1_000, ended + second * 20));
         assert!(watch.due(Some(8), 5_000, ended), "a deadline never waits");
+        watch.again();
+        assert!(watch.due(Some(8), 1_000, ended), "what this process queued never waits");
         watch.done(Some(8), None, started, started + second * 10);
         assert!(watch.due(Some(9), 1_000, started + second * 10 + MAX_REST), "the rest has an end");
     }

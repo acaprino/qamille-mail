@@ -15,6 +15,8 @@ import { yearsOfMail } from './live/lento.mjs';
 const MESSAGES = Number(process.argv[2] || 4000);
 // The list grows to this many messages with rows copied in the database (the simulated Gmail would take an hour).
 const LISTED = Number(process.argv[3] || 0);
+// Every message on Google, listed and indexed for real with the window closed, until nothing is left to do.
+const FULL = process.argv[3] === 'full';
 const BIG = 'grande.archivio@example.invalid';
 const PASSWORD = 'abcdefghijklmnop';
 const run = promisify(execFile);
@@ -51,12 +53,12 @@ try {
   for (let i = MESSAGES; i > 0; i--) {
     const when = new Date(Date.now() - i * 3_600_000);
     const body = text(4000);
-    box.add(compose({ from: BRUNO, to: BIG, subject: `Storico ${i} ${word()}`, body, date: when, html: `<table>${body.split(' ').map((w) => `<tr><td style="padding:4px;color:#333">${w}</td></tr>`).join('')}</table>` }), { date: when, flags: ['\\Seen'] });
+    box.add(compose({ from: BRUNO, to: BIG, subject: `Storico ${i} ${word()}`, body, date: when, html: FULL ? `<div>${body}</div>` : `<table>${body.split(' ').map((w) => `<tr><td style="padding:4px;color:#333">${w}</td></tr>`).join('')}</table>` }), { date: when, flags: ['\\Seen'] });
   }
   console.log(`${at()} ${MESSAGES} messages are on Google`);
   await app.invoke('connect_password', { name: 'Grande archivio', email: BIG, password: PASSWORD });
   await sample('just connected');
-  await until('the list of the old mail is here', async () => (await app.invoke('workspace_snapshot')).accounts.find((a) => a.email === BIG)?.history?.complete, { timeout: 900_000, every: 3000 });
+  await until('the list of the old mail is here', async () => (await app.invoke('workspace_snapshot')).accounts.find((a) => a.email === BIG)?.history?.complete, { timeout: 2_400_000, every: 3000 });
   await sample('the old mail is listed');
   if (LISTED) {
     const from = Date.now();
@@ -72,6 +74,31 @@ try {
   }
   const indexing = async () => { const [one] = await app.invoke('indexing_status'); return `${one.progress.state}, ${one.progress.indexed} of ${one.listed} indexed`; };
   console.log(`${at()} index: ${await indexing()}`);
+  if (FULL) {
+    await app.invoke('close_to_tray_set', { on: true });
+    await command(app, CLOSE);
+    await hidden(app);
+    const cpu = async () => (await processes()).filter((p) => p.kind === 'qamille').reduce((sum, p) => sum + p.cpu, 0);
+    for (let last = await cpu(), done = 0, minute = 1; minute <= 60; minute++) {
+      await delay(60_000);
+      const [one] = await app.invoke('indexing_status');
+      const now = await cpu();
+      console.log(`${at()} minute ${minute}: ${one.progress.state}, ${one.progress.indexed} indexed (+${one.progress.indexed - done}), ${(now - last).toFixed(0)} s of CPU in the minute`);
+      if (minute % 5 === 0) await sample('closed');
+      if (one.progress.indexed === done && one.progress.state === 'watching') break;
+      [last, done] = [now, one.progress.indexed];
+    }
+    for (let i = 0; i < 3; i++) { const from = await cpu(); await delay(60_000); await sample(`nothing left to do, ${(await cpu() - from).toFixed(1)} s of CPU in a minute`); }
+    const { child } = app.session;
+    const quit = Date.now();
+    await command(app, QUIT);
+    await until('Qamille quits', () => child.exitCode !== null, { timeout: 60_000 });
+    console.log(`${at()} «Esci»: ${Date.now() - quit} ms`);
+    watching = false;
+    await watch;
+    console.log(`peaks: ${Object.entries(peak).map(([kind, mb]) => `${kind} ${mb.toFixed(0)}`).join(', ')}`);
+    process.exit(0);
+  }
   const rows = app.page.locator('[data-mail-open]');
   await rows.first().waitFor();
   for (let i = 0; i < Math.min(12, await rows.count()); i++) { await rows.nth(i).click().catch(() => {}); await delay(700); }

@@ -53,7 +53,6 @@ textarea,
 /* Sigrid's reading ground (a meeting's summary, a guide) and a spoken transcript: text to read and copy. */
 [data-slot='prose'],
 [data-slot='transcript'],
-.contact-detail,
 .toast,
 /* Configurations, scopes and paths to paste elsewhere, errors to quote, account values. */
 pre,
@@ -206,17 +205,6 @@ span svg {
 .accent {
   color: var(--color-accent) !important;
 }
-/* Task 9: field (the Sigrid plan: only Task 9 touches this section, which ends at the next blank line) */
-/* The look of a field is Sigrid's (ui/Field.tsx, ui/Input.tsx); what is left is the space under it and the weight of what
-   is typed (the label is medium). */
-.field {
-  margin-bottom: 12px;
-}
-.field input,
-.field textarea {
-  font-weight: 400;
-}
-
 /* A progress bar: a visible track filled in the accent. The bare element drew no track, so at 0% it was a
    blank gap. A page that must signal a limit sets --progress-fill. */
 progress {
@@ -266,17 +254,6 @@ details[open] > summary::before {
     transition: none;
   }
 }
-.field-help {
-  font-size: var(--text-2xs);
-  color: var(--color-ink-mute);
-  line-height: 1.65;
-  margin-top: -4px;
-  margin-bottom: 12px;
-}
-/* Under a heading it describes the section: the pull toward a field above would lay it over the heading. */
-:is(h2, h3, h4) + .field-help {
-  margin-top: 4px;
-}
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 .visually-hidden {
   position: absolute;
@@ -287,12 +264,6 @@ details[open] > summary::before {
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
-}
-.popover-divider {
-  display: block;
-  height: 1px;
-  margin: 4px 2px;
-  background: var(--color-line);
 }
 
 /* Overlays (ADR-0008): the three containers (SidePanel, Modal, Popover) and what goes inside them are Sigrid's. */

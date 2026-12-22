@@ -2,7 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import Badge from '../../ui/Badge';
 import Button from '../../ui/Button';
 import Checkbox from '../../ui/Checkbox';
+import { ItemList, ItemRow } from '../../ui/ItemList';
+import { Cluster, Column, Heading, Text, TextList } from '../../ui/Layout';
 import Modal, { ModalFooter } from '../../ui/Modal';
+import Note from '../../ui/Note';
 import { errorText } from '../../lib/api';
 import { bookLabel, tr } from '../../lib/i18n';
 import { useReactive } from '../../lib/store';
@@ -147,34 +150,34 @@ export default function MergeDialog({
 
   const finished = s.finished;
   return (
-    <Modal
-      className="contact-dialog merge-dialog"
-      aria-label={tr('Unisci contatti', 'Merge contacts')}
-      onClose={close}
-    >
-      <h2>{tr('Unisci contatti', 'Merge contacts')}</h2>
-      <ul className="merge-members" aria-label={tr('Schede da unire', 'Cards to merge')}>
+    <Modal aria-label={tr('Unisci contatti', 'Merge contacts')} onClose={close}>
+      <Heading level={2}>{tr('Unisci contatti', 'Merge contacts')}</Heading>
+      <ItemList flush divided aria-label={tr('Schede da unire', 'Cards to merge')}>
         {group.members.map((member) => (
-          <li key={member.key}>
-            <strong>{member.fields.name || '—'}</strong>
-            <Badge variant="secondary">{bookLabel(member.label)}</Badge>
-            <small className="muted">{member.fields.emails.map((e) => e.value).join(', ')}</small>
-          </li>
+          <ItemRow
+            key={member.key}
+            plain
+            title={member.fields.name || member.fields.emails[0]?.value || '—'}
+            description={member.fields.emails.map((e) => e.value).join(', ')}
+            end={<Badge variant="secondary">{bookLabel(member.label)}</Badge>}
+          />
         ))}
-      </ul>
+      </ItemList>
       {/* Where the card is kept comes first, in view: below the long editor it was under the buttons. */}
-      <fieldset className="merge-books">
-        <legend>{tr('Dove tenerlo?', 'Where to keep it?')}</legend>
-        <div className="merge-shortcuts">
-          <Button type="button" variant="secondary" onClick={onlyInOne}>
-            {tr('Solo in una', 'Only in one')}
-          </Button>
-          <Button type="button" variant="secondary" onClick={inAll}>
-            {tr('In tutte', 'In all')}
-          </Button>
-        </div>
+      <Column role="group" aria-label={tr('Dove tenerlo?', 'Where to keep it?')} gap="md">
+        <Cluster justify="between">
+          <Text variant="strong">{tr('Dove tenerlo?', 'Where to keep it?')}</Text>
+          <Cluster>
+            <Button type="button" variant="secondary" onClick={onlyInOne}>
+              {tr('Solo in una', 'Only in one')}
+            </Button>
+            <Button type="button" variant="secondary" onClick={inAll}>
+              {tr('In tutte', 'In all')}
+            </Button>
+          </Cluster>
+        </Cluster>
         {choices.map((book) => (
-          <div className="merge-book" key={book.id}>
+          <Cluster key={book.id} gap="md">
             <Checkbox
               checked={s.keep.includes(book.id)}
               disabled={!usable(book)}
@@ -184,56 +187,51 @@ export default function MergeDialog({
             </Checkbox>
             {!usable(book) && (
               <>
-                <small className="muted">
+                <Text variant="note">
                   {tr('permesso di scrittura non concesso', 'write permission not granted')}
-                </small>
+                </Text>
                 <Button type="button" variant="text" disabled={authorizing} onClick={() => void authorize(book.id)}>
                   {tr('Consenti', 'Allow')}
                 </Button>
               </>
             )}
-          </div>
+          </Cluster>
         ))}
         {authorizing && <GoogleWait />}
-      </fieldset>
+      </Column>
       {fields && (
-        <>
-          <h3>{tr('Contatto risultante', 'Merged contact')}</h3>
+        <Column gap="lg">
+          <Heading level={3} size="small">{tr('Contatto risultante', 'Merged contact')}</Heading>
           <ContactFieldsEditor fields={fields} onFieldsChange={setFields} />
-        </>
+        </Column>
       )}
       {s.actions.length > 0 && (
-        <ul className="merge-preview" aria-label={tr('Cosa succederà', 'What will happen')}>
-          {s.actions.map((action, index) => (
-            <li key={index} className={action.action === 'Delete' ? 'merge-delete' : undefined}>
-              {bookLabel(action.label)}: {describe(action)}
-            </li>
-          ))}
-        </ul>
+        <Column gap="sm">
+          <Text variant="strong">{tr('Cosa succederà', 'What will happen')}</Text>
+          <TextList
+            aria-label={tr('Cosa succederà', 'What will happen')}
+            items={s.actions.map((action) => {
+              const line = `${bookLabel(action.label)}: ${describe(action)}`;
+              return action.action === 'Delete' ? <Text tone="danger">{line}</Text> : line;
+            })}
+          />
+        </Column>
       )}
-      {s.error && (
-        <p role="alert" className="contact-error">
-          {s.error}
-        </p>
-      )}
-      {s.failures.length > 0 && (
-        <p role="alert" className="contact-error">
-          {s.failures.join('; ')}
-        </p>
+      {s.error && <Note tone="error" title={s.error} />}
+      {s.failures.length > 0 && <Note tone="error" title={s.failures.join('; ')} />}
+      {finished && (
+        <Text as="p" variant="muted">
+          {tr(
+            'Le operazioni non riuscite restano in coda e verranno ritentate.',
+            'Operations that failed stay queued and will be retried.',
+          )}
+        </Text>
       )}
       <ModalFooter>
         {finished ? (
-          <>
-            <p className="muted">
-              {tr(
-                'Le operazioni non riuscite restano in coda e verranno ritentate.',
-                'Operations that failed stay queued and will be retried.',
-              )}
-            </p>
-            <Button type="button" variant="primary" onClick={() => done(finished)}>
-              {tr('Chiudi', 'Close')}
-            </Button>
-          </>
+          <Button type="button" variant="primary" onClick={() => done(finished)}>
+            {tr('Chiudi', 'Close')}
+          </Button>
         ) : (
           <>
             <Button type="button" variant="secondary" onClick={close}>

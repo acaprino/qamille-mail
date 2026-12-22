@@ -1,11 +1,13 @@
 import { useRef, useState, type FormEvent } from 'react';
 import Button from '../../ui/Button';
+import { Cell, Column, Heading, Text } from '../../ui/Layout';
 import Modal, { ModalFooter } from '../../ui/Modal';
+import Note from '../../ui/Note';
 import Select from '../../ui/Select';
 import { errorText } from '../../lib/api';
 import { contactPatch } from '../../lib/contact-edit';
 import { signInStopped } from '../../lib/google-sign-in';
-import { tr } from '../../lib/i18n';
+import { bookLabel, tr } from '../../lib/i18n';
 import type { BookView, ContactFields, ContactView } from '../../lib/types';
 import { useDirtyCloseGuard } from '../../lib/use-dirty-close-guard';
 import ContactFieldsEditor from './ContactFieldsEditor';
@@ -130,58 +132,57 @@ export default function ContactForm({
     <Modal aria-label={title} onClose={() => { if (!busy) cancel(); }}>
       {/* `noValidate`: the form says what is missing itself; the browser's own check would stop Save before it can. */}
       <form noValidate onSubmit={(event) => void submit(event)}>
-        <h2>{title}</h2>
-        {mode === 'create' ? (
-          <div className="contact-book-field">
-            <Select
-              label={tr('Rubrica', 'Address book')}
-              placeholder={tr('Scegli una rubrica…', 'Choose an address book…')}
-              value={book}
-              disabled={busy}
-              onChange={setBook}
-              aria-required="true"
-              items={choices.map((choice) => ({ value: choice.id, label: choice.label }))}
-            />
-          </div>
-        ) : targets.length ? (
-          <p className="muted contact-targets">
-            {tr('Verrà aggiornato in:', 'Will be updated in:')}{' '}
-            {targets.map((t) => t.label).join(', ')}
-          </p>
-        ) : null}
-        <div
-          role="group"
-          inert={busy}
-          aria-label={tr('Dati del contatto', 'Contact details')}
-          onBlur={() => void checkSimilar()}
-        >
-          <ContactFieldsEditor fields={fields} onFieldsChange={setFields} />
-        </div>
-        {matches.length > 0 && (
-          <p role="status" className="contact-similar">
-            {tr('Esiste già un contatto simile:', 'A similar contact already exists:')}{' '}
-            {matches
-              .map(
-                (m) =>
-                  `${m.fields.name || m.fields.emails[0]?.value || '—'} (${m.origins.map((o) => o.label).join(', ')})`,
-              )
-              .join('; ')}
-          </p>
-        )}
-        {busy && asksGoogle && <GoogleWait />}
-        {error && (
-          <p role="alert" className="contact-error">
-            {error}
-          </p>
-        )}
-        <ModalFooter>
-          <Button type="button" variant="secondary" disabled={busy} onClick={cancel}>
-            {tr('Annulla', 'Cancel')}
-          </Button>
-          <Button type="submit" variant="primary" disabled={busy}>
-            {tr('Salva', 'Save')}
-          </Button>
-        </ModalFooter>
+        <Column gap="xl">
+          <Heading level={2}>{title}</Heading>
+          <Column gap="lg">
+            {mode === 'create' ? (
+              <Select
+                label={tr('Rubrica', 'Address book')}
+                placeholder={tr('Scegli una rubrica…', 'Choose an address book…')}
+                value={book}
+                disabled={busy}
+                onChange={setBook}
+                aria-required="true"
+                items={choices.map((choice) => ({ value: choice.id, label: bookLabel(choice.label) }))}
+              />
+            ) : targets.length ? (
+              <Text as="p" variant="muted">
+                {tr('Verrà aggiornato in:', 'Will be updated in:')}{' '}
+                {targets.map((t) => bookLabel(t.label)).join(', ')}
+              </Text>
+            ) : null}
+            <Cell
+              role="group"
+              inert={busy}
+              aria-label={tr('Dati del contatto', 'Contact details')}
+              onBlur={() => void checkSimilar()}
+            >
+              <ContactFieldsEditor fields={fields} onFieldsChange={setFields} />
+            </Cell>
+            {matches.length > 0 && (
+              <Cell role="status">
+                <Note
+                  title={`${tr('Esiste già un contatto simile:', 'A similar contact already exists:')} ${matches
+                    .map(
+                      (m) =>
+                        `${m.fields.name || m.fields.emails[0]?.value || '—'} (${m.origins.map((o) => bookLabel(o.label)).join(', ')})`,
+                    )
+                    .join('; ')}`}
+                />
+              </Cell>
+            )}
+            {busy && asksGoogle && <GoogleWait />}
+            {error && <Note tone="error" title={error} />}
+          </Column>
+          <ModalFooter>
+            <Button type="button" variant="secondary" disabled={busy} onClick={cancel}>
+              {tr('Annulla', 'Cancel')}
+            </Button>
+            <Button type="submit" variant="primary" disabled={busy}>
+              {tr('Salva', 'Save')}
+            </Button>
+          </ModalFooter>
+        </Column>
       </form>
     </Modal>
   );

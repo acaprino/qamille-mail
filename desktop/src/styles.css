@@ -1,9 +1,5 @@
 @import './theme/base.css';
 
-.button-row {
-  display: flex;
-  gap: 12px;
-}
 .tag {
   background: var(--hover);
   border-radius: var(--radius-sm);
@@ -106,13 +102,10 @@
   font-size: var(--text-xs);
   color: var(--color-ink-mute);
 }
-/* "What needs me" replaces the total: the numbers are ink, the priority one is amber. */
+/* "What needs me" replaces the total: its number is ink. */
 .list-heading .muted b {
   color: var(--color-ink);
   font-weight: 600;
-}
-.list-heading .muted .glance-priority {
-  color: var(--priority-text);
 }
 .list-fetching {
   margin: 0;
@@ -130,24 +123,6 @@
   flex: 1;
   scrollbar-width: thin;
   scrollbar-color: var(--color-input) transparent;
-}
-/* The mark of an unread row sits in the gutter at its left edge, the same column in every row. */
-.unread-dot {
-  position: absolute;
-  top: 16px;
-  left: 8px;
-  width: 6px;
-  height: 6px;
-  background: var(--color-primary);
-  border-radius: 50%;
-}
-.load-more {
-  width: calc(100% - 32px);
-  margin: 16px;
-  padding: 8px;
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-md);
-  color: var(--color-accent);
 }
 .reader {
   min-width: 0;
@@ -167,16 +142,6 @@
   padding: 4px var(--reader-pad);
   border-bottom: 1px solid var(--color-line);
   flex-shrink: 0;
-}
-.chevron-up,
-.chevron-down {
-  display: inline-flex;
-}
-.chevron-up {
-  transform: rotate(-90deg);
-}
-.chevron-down {
-  transform: rotate(90deg);
 }
 .reader-scroll {
   padding: 16px var(--reader-pad) 28px;
@@ -253,22 +218,6 @@
 }
 .settings-content > h2 {
   margin-bottom: 16px;
-}
-.settings-content > p {
-  font-size: var(--text-xs);
-  margin-bottom: 16px;
-  line-height: 1.7;
-}
-.settings-content > h3,
-/* A section drawn by its own component keeps the page's heading rhythm. */
-.settings-content > :is(section, div) > h3:first-child {
-  margin: 24px 0 12px;
-}
-/* Text fields of the settings pages share the 32px of the Selects beside them. */
-.settings-content .field input {
-  height: var(--control-md);
-  padding-top: 0;
-  padding-bottom: 0;
 }
 .composer-panel {
   --composer-gutter: 14px;
@@ -570,47 +519,6 @@
 
 /* Contacts */
 .contacts-page { display: flex; flex-direction: column; width: 100%; min-height: 0; overflow: hidden; }
-.contact-detail { min-width: 0; max-width: 720px; padding: 24px; }
-.contact-detail header { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
-.contact-detail h2 { font-size: var(--text-xl); margin: 0; }
-.contact-detail h3 { font-size: var(--text-sm); margin: 16px 0 8px; color: var(--color-ink-soft); }
-.contact-detail-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
-.contact-sources { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-.contact-sources li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: var(--control-md); border-top: 1px solid var(--color-paper-2); }
-.contact-dialog h3 { margin: 12px 0 8px; font-size: var(--text-sm); }
-.contact-row-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.contact-group { border: 0; padding: 0; margin: 0 0 12px; display: flex; flex-direction: column; gap: 8px; }
-.contact-group legend { font-size: var(--text-xs); font-weight: 500; padding: 0; margin-bottom: 4px; }
-.contact-book-field { margin-bottom: 12px; }
-.contact-item { display: grid; grid-template-columns: 110px minmax(0, 1fr) var(--control-md); gap: 8px; align-items: center; }
-.contact-item input, .contact-fields .field input, .contact-fields .field textarea { width: 100%; }
-.contact-item input, .contact-fields .field input { height: var(--control-md); padding: 0 10px; }
-.contact-group .text-button { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; }
-.contact-similar { background: var(--color-selected); border-radius: var(--radius-md); padding: 8px 10px; font-size: var(--text-sm); margin: 8px 0; }
-.contact-error { color: var(--color-destructive); font-size: var(--text-sm); margin: 8px 0; }
-.contact-targets { font-size: var(--text-sm); margin: 0 0 8px; }
-.merge-members { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; }
-.merge-members li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: var(--control-md); font-size: var(--text-sm); }
-.merge-members li + li { border-top: 1px solid var(--color-paper-2); }
-.merge-books { border: 1px solid var(--color-line); border-radius: var(--radius-md); padding: 8px 10px; margin: 8px 0; display: flex; flex-direction: column; gap: 4px; }
-.merge-shortcuts { display: flex; gap: 8px; }
-.merge-shortcuts .secondary { font-size: var(--text-xs); }
-.merge-book { display: flex; align-items: center; gap: 8px; min-height: var(--control-md); font-size: var(--text-sm); }
-.merge-preview { list-style: none; margin: 8px 0; padding: 8px 10px; border-radius: var(--radius-md); background: var(--color-paper); font-size: var(--text-sm); display: flex; flex-direction: column; gap: 4px; }
-.merge-preview .merge-delete { color: var(--color-destructive); font-weight: 600; }
-.contacts-settings-books { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; }
-.contacts-settings-books li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: var(--control-md); }
-/* Three columns: the book, when it was last read and what Qamille may write there. The states line up from
-   row to row whatever the length of the names; the empty-state row keeps one column. */
-.contacts-settings-books li:has(> :is([data-slot='checkbox'], [data-slot='checkbox-label'])) { display: grid; grid-template-columns: minmax(0, 1fr) 11rem 9rem; }
-.contacts-settings-books li > :not([data-slot='checkbox'], [data-slot='checkbox-label']) { justify-self: end; text-align: end; }
-.contacts-settings-books li + li { border-top: 1px solid var(--color-paper-2); }
-/* Each book on a row: its place, its name, and the two arrows at the row's end. */
-.contacts-priority { counter-reset: book; list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; }
-.contacts-priority li { counter-increment: book; display: grid; grid-template-columns: 24px minmax(0, 1fr) auto auto; align-items: center; gap: 2px; min-height: var(--control-md); }
-.contacts-priority li::before { content: counter(book) '.'; color: var(--color-ink-mute); font-variant-numeric: tabular-nums; }
-.contacts-priority li + li { border-top: 1px solid var(--color-paper-2); }
-.contacts-priority li > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Messages dragged from the list onto a composer. */
 .composer-panel.mail-drop {

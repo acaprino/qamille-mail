@@ -20,9 +20,9 @@ import {
 } from '../lib/search';
 import Button from '../ui/Button';
 import DateField, { DateRangeField } from '../ui/DateField';
-import { FormField } from '../ui/Field';
-import Icon from '../ui/Icon';
+import { Disclosure, FormField } from '../ui/Field';
 import { Input } from '../ui/Input';
+import { Cell, Cluster, Column, Grid, Text } from '../ui/Layout';
 import Select from '../ui/Select';
 
 export type SearchFiltersProps = {
@@ -178,109 +178,102 @@ export default function SearchFilters({ query, locale, zone, people, accounts, l
     ...(closest ? [{ value: 'closest', label: t('Più vicine alla data', 'Closest to date') }] : []),
   ];
 
+  const detailed = attachment === 'type' || attachment === 'filename';
   return (
     <form
-      className="flex flex-col gap-3"
       onSubmit={(event) => {
         event.preventDefault();
         if (valid) onapply(compose());
       }}
     >
-      <div className="grid grid-cols-2 gap-3">
-        <FormField label={t('Da', 'From')}>
-          <Input
-            ref={first}
-            value={from}
-            onChange={(event) => setFrom(event.target.value)}
-            list="search-people"
-            autoComplete="off"
-            placeholder={t('Nome o email, anche più di uno', 'Name or email, several allowed')}
+      <Column gap="lg">
+        <Grid min="sm" maxColumns={2}>
+          <FormField label={t('Da', 'From')}>
+            <Input
+              ref={first}
+              value={from}
+              onChange={(event) => setFrom(event.target.value)}
+              list="search-people"
+              autoComplete="off"
+              placeholder={t('Nome o email, anche più di uno', 'Name or email, several allowed')}
+            />
+          </FormField>
+          <FormField label={t('A', 'To')}>
+            <Input
+              value={to}
+              onChange={(event) => setTo(event.target.value)}
+              list="search-people"
+              autoComplete="off"
+              placeholder={t('Nome o email, anche più di uno', 'Name or email, several allowed')}
+            />
+          </FormField>
+          <Select label={t('Quando', 'When')} value={when} onChange={setWhen} items={dates} />
+          <Select
+            label={t('Allegato', 'Attachment')}
+            value={attachment}
+            onChange={(value) => {
+              setAttachment(value);
+              setAttachmentValue('');
+            }}
+            items={attachments}
           />
-        </FormField>
-        <FormField label={t('A', 'To')}>
-          <Input
-            value={to}
-            onChange={(event) => setTo(event.target.value)}
-            list="search-people"
-            autoComplete="off"
-            placeholder={t('Nome o email, anche più di uno', 'Name or email, several allowed')}
-          />
-        </FormField>
-      </div>
-      <datalist id="search-people">
-        {people.map((person, i) => (
-          <option key={`${person.address}:${i}`} value={person.address}>
-            {person.name} · {person.address}
-          </option>
-        ))}
-      </datalist>
-      <div className="grid grid-cols-2 gap-3">
-        <Select label={t('Quando', 'When')} value={when} onChange={setWhen} items={dates} />
-        <Select
-          label={t('Allegato', 'Attachment')}
-          value={attachment}
-          onChange={(value) => {
-            setAttachment(value);
-            setAttachmentValue('');
-          }}
-          items={attachments}
-        />
-      </div>
-      {when === 'on' || when === 'between' || when === 'around' || attachment === 'type' || attachment === 'filename' ? (
-        <div className="grid grid-cols-2 items-end gap-3">
-          <div className={`flex min-w-0 items-end gap-3${attachment === 'type' || attachment === 'filename' ? '' : ' col-span-2'}`}>
-            {when === 'on' || when === 'around' ? (
-              <FormField label={t('Data', 'Date')}>
-                <DateField value={day} onChange={setDay} locale={locale} />
-              </FormField>
-            ) : null}
-            {when === 'between' ? (
-              <FormField label={t('Intervallo di date incluso', 'Inclusive date range')}>
-                <DateRangeField value={{ start: day, end }} onChange={(range) => {
-                  if (range) {
-                    setDay(range.start);
-                    setEnd(range.end);
-                  }
-                }} locale={locale} />
-              </FormField>
-            ) : null}
-            {when === 'around' ? (
-              <FormField label={t('± giorni', '± days')}>
-                <Input type="number" min={0} max={365} value={radius} onChange={(event) => setRadius(event.target.value)} />
-              </FormField>
-            ) : null}
-          </div>
-          <div className="flex min-w-0 flex-col">
-            {attachment === 'type' ? (
-              <Select label={t('Tipo', 'Type')} placeholder={t('Scegli un tipo', 'Choose a type')} value={attachmentValue} onChange={setAttachmentValue} items={types} />
-            ) : attachment === 'filename' ? (
-              <FormField label={t('Il nome contiene', 'Name contains')}>
-                <Input value={attachmentValue} onChange={(event) => setAttachmentValue(event.target.value)} autoComplete="off" />
-              </FormField>
-            ) : null}
-          </div>
-        </div>
-      ) : null}
-      {when === 'around' && radiusOk && day ? (
-        <p className="text-xs text-ink-mute" data-testid="search-date-preview">
-          {calendarLabel(offsetISO(day, -Number(radius)), locale)} — {calendarLabel(offsetISO(day, Number(radius)), locale)} ·{' '}
-          {`${radius} ${Number(radius) === 1 ? t('giorno prima e dopo', 'day before and after') : t('giorni prima e dopo', 'days before and after')} · ${
-            Number(radius) * 2 + 1
-          } ${Number(radius) === 0 ? t('giorno incluso', 'day included') : t('giorni inclusi', 'days included')}`}
-        </p>
-      ) : null}
-      <div className="grid grid-cols-3 gap-3">
-        <Select label={t('Cartella', 'Folder')} value={folder} onChange={setFolder} items={folders} />
-        <Select label={t('Stato', 'State')} value={state} onChange={setState} items={states} />
-        <Select label={t('Ordina per', 'Order by')} value={sort || 'default'} onChange={(value) => onsort(value === 'default' ? '' : value)} items={sorts} />
-      </div>
-      <div className="flex flex-col gap-2 border-t border-line pt-2">
-        <Button type="button" variant="text" aria-expanded={more} onClick={() => setMore(!more)} className="self-start">
-          {t('Altri filtri', 'More filters')}
-          <Icon name="down" size={12} />
-        </Button>
-        {more ? (
-          <div className="grid grid-cols-2 gap-3">
+          {/* What a choice above still asks for stands under it. */}
+          {when === 'on' || when === 'between' || when === 'around' || detailed ? (
+            <Cell span={detailed ? undefined : 2}>
+              <Cluster align="end" gap="md">
+                {when === 'on' || when === 'around' ? (
+                  <FormField label={t('Data', 'Date')}>
+                    <DateField value={day} onChange={setDay} locale={locale} />
+                  </FormField>
+                ) : null}
+                {when === 'between' ? (
+                  <FormField label={t('Intervallo di date incluso', 'Inclusive date range')}>
+                    <DateRangeField value={{ start: day, end }} onChange={(range) => {
+                      if (range) {
+                        setDay(range.start);
+                        setEnd(range.end);
+                      }
+                    }} locale={locale} />
+                  </FormField>
+                ) : null}
+                {when === 'around' ? (
+                  <FormField label={t('± giorni', '± days')}>
+                    <Input type="number" short="xs" min={0} max={365} value={radius} onChange={(event) => setRadius(event.target.value)} />
+                  </FormField>
+                ) : null}
+              </Cluster>
+            </Cell>
+          ) : null}
+          {attachment === 'type' ? (
+            <Select label={t('Tipo', 'Type')} placeholder={t('Scegli un tipo', 'Choose a type')} value={attachmentValue} onChange={setAttachmentValue} items={types} />
+          ) : attachment === 'filename' ? (
+            <FormField label={t('Il nome contiene', 'Name contains')}>
+              <Input value={attachmentValue} onChange={(event) => setAttachmentValue(event.target.value)} autoComplete="off" />
+            </FormField>
+          ) : null}
+        </Grid>
+        <datalist id="search-people">
+          {people.map((person, i) => (
+            <option key={`${person.address}:${i}`} value={person.address}>
+              {person.name} · {person.address}
+            </option>
+          ))}
+        </datalist>
+        {when === 'around' && radiusOk && day ? (
+          <Text as="p" variant="note" data-testid="search-date-preview">
+            {calendarLabel(offsetISO(day, -Number(radius)), locale)} – {calendarLabel(offsetISO(day, Number(radius)), locale)} ·{' '}
+            {`${radius} ${Number(radius) === 1 ? t('giorno prima e dopo', 'day before and after') : t('giorni prima e dopo', 'days before and after')} · ${
+              Number(radius) * 2 + 1
+            } ${Number(radius) === 0 ? t('giorno incluso', 'day included') : t('giorni inclusi', 'days included')}`}
+          </Text>
+        ) : null}
+        <Grid min="xs" maxColumns={3}>
+          <Select label={t('Cartella', 'Folder')} value={folder} onChange={setFolder} items={folders} />
+          <Select label={t('Stato', 'State')} value={state} onChange={setState} items={states} />
+          <Select label={t('Ordina per', 'Order by')} value={sort || 'default'} onChange={(value) => onsort(value === 'default' ? '' : value)} items={sorts} />
+        </Grid>
+        <Disclosure label={t('Altri filtri', 'More filters')} open={more} onOpenChange={setMore}>
+          <Grid min="sm" maxColumns={2}>
             <FormField label={t('Oggetto contiene', 'Subject contains')}>
               <Input value={subject} onChange={(event) => setSubject(event.target.value)} autoComplete="off" />
             </FormField>
@@ -295,22 +288,22 @@ export default function SearchFilters({ query, locale, zone, people, accounts, l
             </FormField>
             <Select label="Account" value={account} onChange={setAccount} items={[{ value: ANY, label: t('Qualsiasi', 'Any') }, ...accounts]} />
             <Select label={t('Categoria', 'Category')} value={category} onChange={setCategory} items={categories} />
-            <datalist id="search-labels">
-              {labels.map((name) => (
-                <option key={name} value={name} />
-              ))}
-            </datalist>
-          </div>
-        ) : null}
-      </div>
-      <div className="flex items-center justify-between gap-3 pt-1">
-        <Button type="button" variant="text" onClick={reset}>
-          {t('Azzera', 'Clear')}
-        </Button>
-        <Button type="submit" variant="primary" disabled={!valid}>
-          {t('Applica', 'Apply')}
-        </Button>
-      </div>
+          </Grid>
+          <datalist id="search-labels">
+            {labels.map((name) => (
+              <option key={name} value={name} />
+            ))}
+          </datalist>
+        </Disclosure>
+        <Cluster justify="between">
+          <Button type="button" variant="text" onClick={reset}>
+            {t('Azzera', 'Clear')}
+          </Button>
+          <Button type="submit" variant="primary" disabled={!valid}>
+            {t('Applica', 'Apply')}
+          </Button>
+        </Cluster>
+      </Column>
     </form>
   );
 }

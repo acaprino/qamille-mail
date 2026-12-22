@@ -128,11 +128,13 @@ export default function MeetingList({
   let content: ReactNode;
   if (searching) {
     content = (
-      <Column gap="xs" role="group" aria-label={tr('Risultati della ricerca', 'Search results')} aria-busy={stale ? 'true' : undefined}>
+      <Column gap="xs" pad="xs" role="group" aria-label={tr('Risultati della ricerca', 'Search results')} aria-busy={stale ? 'true' : undefined}>
         {/* The heading of the results repeats what was typed, in its case: a line of the list, said when it changes. */}
-        <Text as="p" variant="note" role="status" data-meeting="results">
-          {resultsHeading()}
-        </Text>
+        <Column pad="md">
+          <Text as="p" variant="note" role="status" data-meeting="results">
+            {resultsHeading()}
+          </Text>
+        </Column>
         {hits && hits.length > 0 && (
           <ItemList aria-label={tr('Risultati della ricerca', 'Search results')}>
             {hits.map((hit) => (
@@ -171,7 +173,7 @@ export default function MeetingList({
     );
   } else {
     content = (
-      <>
+      <Column pad="xs" gap="md">
         {calendarError && (
           <Note
             tone="warning"
@@ -223,15 +225,15 @@ export default function MeetingList({
           />
         )}
         {onmore && (
-          <Cluster pad="sm">
-            <Button variant="text" aria-disabled={moreBusy ? 'true' : undefined} onClick={onmore}>
+          <Cluster pad="lg" justify="center">
+            <Button variant="secondary" aria-disabled={moreBusy ? 'true' : undefined} onClick={onmore}>
               {moreBusy
                 ? tr('Carico altre riunioni…', 'Loading more meetings…')
                 : tr('Mostra altre riunioni', 'Show more meetings')}
             </Button>
           </Cluster>
         )}
-      </>
+      </Column>
     );
   }
 

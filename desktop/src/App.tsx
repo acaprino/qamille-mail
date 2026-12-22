@@ -53,13 +53,13 @@ import UndoStack from './components/UndoStack';
 import { refreshActivity } from './lib/activity-center';
 import ActivityPage from './components/ActivityPage';
 import { applyActivityEvent, type Activity } from './lib/activity';
-import { call, desktop, errorText, shortDate } from './lib/api';
+import { call, desktop, errorText } from './lib/api';
 import { syncGoogleCalendars } from './lib/calendar';
 import { readPreference, savePreference } from './lib/preferences';
 import { appearancePreference, resolvedAppearance, saveAppearance, systemPrefersDark, type Appearance } from './lib/appearance';
 import { applyLook, saveLook, savedLook } from './theme/apply-look';
 import type { Look } from './theme/look';
-import { configureRegional, configureRegionalWording, regionalLocale, regionalTimeZone } from './lib/regional';
+import { configureRegional, configureRegionalWording, regionalLocale, regionalTimeZone, rowDate } from './lib/regional';
 import { backendText, folderLabel, isItalian, setLanguageLocale, tr, useLanguage } from './lib/i18n';
 import { draftRecipients, personIndex, type PersonIndex } from './lib/people';
 import { ownAddresses, replyAllRecipients } from './lib/reply-all';
@@ -2431,7 +2431,7 @@ function MainWindow() {
                               leading={people.length > 1
                                 ? <AvatarGroup items={people} max={3} size="xs" label={tr('Destinatari', 'Recipients')} />
                                 : people.length ? <Avatar name={people[0].name} size="xs" decorative /> : <Icon name="edit" size={16} />}
-                              meta={<time>{shortDate(draft.updated)}</time>}
+                              meta={<time>{rowDate(draft.updated)}</time>}
                               facts={draft.send_at ? [{ text: tr('Programmata', 'Scheduled') }] : undefined}
                               onClick={() => openComposer(draft)}
                             />

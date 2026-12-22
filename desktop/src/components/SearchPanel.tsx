@@ -11,7 +11,7 @@ import Button from '../ui/Button';
 import { Disclosure } from '../ui/Field';
 import Icon from '../ui/Icon';
 import { ChipStrip, ItemGroup, ItemList, ItemRow } from '../ui/ItemList';
-import { Cluster, Column, Section } from '../ui/Layout';
+import { Cluster, Column } from '../ui/Layout';
 import SearchFilters, { type Person } from './SearchFilters';
 
 export type SearchPanelProps = {
@@ -114,6 +114,8 @@ export default function SearchPanel({ query, locale, zone, accountId, accounts, 
     <Column gap="lg">
       <ChipStrip
         aria-label={t('Filtri rapidi', 'Quick filters')}
+        wrap
+        surface="sheet"
         items={quick.map((item, index) => ({ value: String(index), label: item.label, pressed: item.on }))}
         onToggle={(value) => {
           const item = quick[Number(value)];
@@ -121,8 +123,8 @@ export default function SearchPanel({ query, locale, zone, accountId, accounts, 
         }}
       />
       {idle && recent.length > 0 && (
-        <ItemGroup title={t('Ricerche recenti', 'Recent searches')}>
-          <ItemList aria-label={t('Ricerche recenti', 'Recent searches')}>
+        <ItemGroup title={t('Ricerche recenti', 'Recent searches')} flush>
+          <ItemList flush aria-label={t('Ricerche recenti', 'Recent searches')}>
             {recent.map((item) => (
               <ItemRow key={item} title={item} leading={<Icon name="history" size={14} />} onClick={() => onapply(item)} />
             ))}
@@ -130,8 +132,8 @@ export default function SearchPanel({ query, locale, zone, accountId, accounts, 
         </ItemGroup>
       )}
       {idle && frequent.length > 0 && (
-        <Section title={t('Persone', 'People')}>
-          <Cluster gap="xs">
+        <ItemGroup title={t('Persone', 'People')} flush>
+          <Cluster>
             {frequent.map((person) => (
               <Button key={person.address} type="button" variant="secondary" onClick={() => onapply(withSearchFilter(query, 'from', person.address))}>
                 <Avatar name={person.name || person.address} size="xs" decorative />
@@ -139,7 +141,7 @@ export default function SearchPanel({ query, locale, zone, accountId, accounts, 
               </Button>
             ))}
           </Cluster>
-        </Section>
+        </ItemGroup>
       )}
       <Disclosure open={advanced} onOpenChange={onadvanced} label={t('Filtri avanzati', 'Advanced filters')}>
         {advanced && <SearchFilters query={query} locale={locale} zone={zone} people={people} accounts={accounts} labels={labels} sort={sort} closest={closest} onapply={onapply} onsort={onsort} />}

@@ -3,12 +3,13 @@ import { calendarWords as dateWords } from '../lib/calendar-words';
 import ConfirmDialog from '../ui/ConfirmDialog';
 import SidePanel, { SheetBar, SheetBody, SheetFooter, SheetHeader } from '../ui/SidePanel';
 import Button from '../ui/Button';
-import { FieldGroup, FieldRow, FormField } from '../ui/Field';
+import { FieldGroup, FieldRow, FormField, SettingRow } from '../ui/Field';
 import { Cluster, Column, Heading, Text, ToggleGroup, ToggleGroupItem } from '../ui/Layout';
 import Note from '../ui/Note';
 import { Schedule, monthWeeks, weekDays, type ScheduleSlot, type ScheduleView } from '../ui/Schedule';
 import Select from '../ui/Select';
 import Checkbox from '../ui/Checkbox';
+import Switch from '../ui/Switch';
 import DateField from '../ui/DateField';
 import Icon from '../ui/Icon';
 import { COLORS } from '../ui/colors';
@@ -1324,13 +1325,17 @@ export default function Calendar({ active = true, notify, openSettings, resume }
                   </Note>
                 )}
 
-                <FieldGroup label={tr('Data e ora', 'Date and time')} variant="quiet">
-                  {!formCalendar && (
-                    <Note tone="error" title={tr(
-                      'Il calendario scelto non è disponibile. Scegli un altro calendario per salvare.',
-                      'The selected calendar is unavailable. Choose another calendar to save.',
-                    )} />
-                  )}
+                {!formCalendar && (
+                  <Note tone="error" title={tr(
+                    'Il calendario scelto non è disponibile. Scegli un altro calendario per salvare.',
+                    'The selected calendar is unavailable. Choose another calendar to save.',
+                  )} />
+                )}
+                <FieldGroup
+                  label={tr('Data e ora', 'Date and time')}
+                  variant="quiet"
+                  end={!timeError && <Text variant="note">{durationLabel}</Text>}
+                >
                   {!formCalendar || (!selected && writableCalendars.length > 1) ? (
                     <FieldRow label={tr('Calendario', 'Calendar')}>
                       <Select
@@ -1342,7 +1347,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
                       />
                     </FieldRow>
                   ) : (
-                    <Text variant="note">{tr('Calendario', 'Calendar')} · {formCalendar.name}</Text>
+                    <SettingRow label={tr('Calendario', 'Calendar')} control={<Text variant="muted">{formCalendar.name}</Text>} />
                   )}
 
                   {/* Each end of the event is one row: its day and, beside it, its time. */}
@@ -1352,7 +1357,8 @@ export default function Calendar({ active = true, notify, openSettings, resume }
                       s.allDay ? undefined : (
                         <Input
                           type="time"
-                          short="xs"
+                          // The narrowest step that holds «11:00 AM»: the field writes the time as Windows does.
+                          short="sm"
                           aria-label={tr('Ora di inizio', 'Start time')}
                           required
                           value={startTime()}
@@ -1375,7 +1381,8 @@ export default function Calendar({ active = true, notify, openSettings, resume }
                       s.allDay ? undefined : (
                         <Input
                           type="time"
-                          short="xs"
+                          // The narrowest step that holds «11:00 AM»: the field writes the time as Windows does.
+                          short="sm"
                           aria-label={tr('Ora di fine', 'End time')}
                           required
                           value={endTime()}
@@ -1392,18 +1399,11 @@ export default function Calendar({ active = true, notify, openSettings, resume }
                       translations={calendarWords}
                     />
                   </FieldRow>
-                  <Cluster justify="between" gap="sm">
-                    {desktop && (
-                        <Checkbox checked={s.allDay} onChange={setAllDay}>
-                          {tr('Tutto il giorno', 'All day')}
-                        </Checkbox>
-                    )}
-                    {timeError ? (
-                      <Note tone="error" title={tr('La fine deve essere dopo l’inizio', 'End must be after start')} />
-                    ) : (
-                      <Text variant="muted">{durationLabel}</Text>
-                    )}
-                  </Cluster>
+                  {desktop && (
+                    <FieldRow label={tr('Tutto il giorno', 'All day')}>
+                      <Switch checked={s.allDay} onChange={setAllDay} />
+                    </FieldRow>
+                  )}
 
                   {formGoogle && (!isInstance || (s.scope === 'series' && s.master)) && (
                     <FieldRow label={tr('Ripeti', 'Repeat')}>
@@ -1416,6 +1416,9 @@ export default function Calendar({ active = true, notify, openSettings, resume }
                     </FieldRow>
                   )}
                 </FieldGroup>
+                {timeError && (
+                  <Note tone="error" title={tr('La fine deve essere dopo l’inizio', 'End must be after start')} />
+                )}
               </Column>
               </fieldset>
 
@@ -1467,14 +1470,14 @@ export default function Calendar({ active = true, notify, openSettings, resume }
 
               <fieldset disabled={locked || s.busy}>
                 <FieldGroup label={tr('Dettagli', 'Details')} variant="quiet">
-                  <FieldRow label={tr('Luogo', 'Location')}>
+                  <FieldRow label={tr('Luogo', 'Location')} layout="fill">
                   <Input
                     value={s.location}
                     onChange={(e) => (s.location = e.target.value)}
                     placeholder={tr('Aggiungi un luogo', 'Add a location')}
                   />
                   </FieldRow>
-                  <FieldRow label={tr('Invitati', 'Guests')} help={tr('Separa gli indirizzi con una virgola, un punto e virgola o uno spazio.', 'Separate addresses with a comma, a semicolon or a space.')} layout="stack">
+                  <FieldRow label={tr('Invitati', 'Guests')} help={tr('Separa gli indirizzi con una virgola, un punto e virgola o uno spazio.', 'Separate addresses with a comma, a semicolon or a space.')} layout="fill">
                   <Input
                     value={s.attendees}
                     onChange={(e) => (s.attendees = e.target.value)}
@@ -1491,7 +1494,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
                   )}
 
                   {formLocal ? (
-                    <FieldRow label={tr('Meeting', 'Meeting')}>
+                    <FieldRow label={tr('Meeting', 'Meeting')} layout="fill">
                       <Input
                         value={s.link}
                         onChange={(e) => (s.link = e.target.value)}
@@ -1500,13 +1503,15 @@ export default function Calendar({ active = true, notify, openSettings, resume }
                       />
                     </FieldRow>
                   ) : formGoogle && !locked && !selected?.meeting_link ? (
-                        <Checkbox checked={s.online} onChange={(value) => (s.online = value)}>
-                          {tr('Aggiungi videochiamata Google Meet', 'Add Google Meet video call')}
-                        </Checkbox>
+                    <FieldRow label={tr('Meeting', 'Meeting')} layout="fill">
+                      <Checkbox checked={s.online} onChange={(value) => (s.online = value)}>
+                        {tr('Aggiungi videochiamata Google Meet', 'Add Google Meet video call')}
+                      </Checkbox>
+                    </FieldRow>
                   ) : null}
 
                   {formGoogle && !locked && (guestCount || selected?.attendees.length) ? (
-                    <FieldRow label={tr('Avvisa', 'Notify')}>
+                    <FieldRow label={tr('Avvisa', 'Notify')} layout="fill">
                       <Select
                         value={s.sendUpdates}
                         onChange={(value) => (s.sendUpdates = value)}
@@ -1516,7 +1521,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
                     </FieldRow>
                   ) : null}
 
-                  <FieldRow label={tr('Note', 'Notes')} layout="stack">
+                  <FieldRow label={tr('Note', 'Notes')} layout="fill">
                   <Textarea
                     rows={4}
                     value={s.description}

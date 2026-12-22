@@ -1,13 +1,20 @@
 // A Google as far away as the real one and a mailbox with years of mail: every other area runs against answers that
 // come at once, and a person waits only here. Each step says how long the person may wait.
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { promisify } from 'node:util';
 import { compose } from '../support/fake-google/index.mjs';
-import { assert, until } from '../support/live-app.mjs';
+import { assert, delay, until } from '../support/live-app.mjs';
 import { BRUNO } from './dati.mjs';
-import { again, CLOSE, command, hidden } from './riavvio.mjs';
+import { again, CLOSE, command, hidden, main, post, QUIT } from './riavvio.mjs';
 
 const BIG = 'grande.archivio@example.invalid';
 const PASSWORD = 'abcdefghijklmnop';
 const MESSAGES = 4000;
+const YEARS = 60_000;
+const CLOSED_MB = 500;
 const LATENCY = 150; // ms before every answer: a request is a second or so with its connection
 const day = 86_400_000;
 
@@ -40,6 +47,42 @@ const clicked = async (app, payload) => {
     throw new Error('nobody listens to notification-open');
   }, payload);
 };
+
+/** The workspace as a version before the database left it: `store.json` and no engine chosen, its messages repeated up
+ *  to `count`. Downloading that many would take an hour. Only while Qamille is closed. */
+export function yearsOfMail(data, count) {
+  const file = path.join(data, 'store.sqlite');
+  const db = new DatabaseSync(file);
+  const flags = ['local_sent', 'remote_deleted', 'remote_only', 'storage_evicted', 'date_missing', 'read', 'starred', 'pinned', 'done', 'muted', 'set_aside', 'replied', 'priority_thread', 'classified', 'bulk', 'auto_submitted', 'calendar', 'offline_sync_complete', 'signature_after_quote'];
+  const documents = ['recipients_to', 'recipients_cc', 'search_index', 'reply_to_addresses', 'pec', 'reference_ids', 'color', 'signature', 'storage_policy', 'history', 'aliases'];
+  const names = { recipients_to: 'to', recipients_cc: 'cc', reference_ids: 'references' };
+  const rows = (table) => db.prepare(`SELECT * FROM ${table} ORDER BY seq`).all().map((row) => Object.fromEntries(Object.entries(row).map(([name, value]) =>
+    [names[name] ?? name, flags.includes(name) ? !!value : documents.includes(name) ? JSON.parse(value) : value])));
+  const [accounts, old] = [rows('accounts'), rows('emails').map((email) => ({ ...email, attachments: [], labels: [] }))];
+  const settings = JSON.parse(db.prepare('SELECT json FROM settings').get().json);
+  db.close();
+  const beyond = Math.max(...old.map((email) => email.id)) + 1000;
+  const emails = [...old];
+  for (let copy = 1; emails.length < count; copy++) {
+    for (const email of old) emails.push({ ...email, id: email.id + copy * beyond, uid: email.uid && email.uid + copy * 100_000, message_id: `${copy}${email.message_id}`, thread_id: `${copy}${email.thread_id}`, date: email.date - copy });
+  }
+  fs.writeFileSync(path.join(data, 'store.json'), JSON.stringify({ accounts, emails, drafts: [], events: [], meetings: [], settings, next_id: beyond * (count + 1) }));
+  for (const name of ['store-engine.txt', 'store.sqlite', 'store.sqlite-wal', 'store.sqlite-shm']) fs.rmSync(path.join(data, name), { force: true });
+}
+/** Every process of Qamille and WebView2 on this computer. */
+async function running() {
+  const script = "Get-CimInstance Win32_Process -Filter \"Name='Qamille.exe' or Name='msedgewebview2.exe'\" | Select-Object ProcessId,ParentProcessId,Name,PrivatePageCount | ConvertTo-Json -Compress";
+  const { stdout } = await promisify(execFile)('pwsh', ['-NoProfile', '-Command', script], { maxBuffer: 1e8 });
+  return [stdout.trim() ? JSON.parse(stdout) : []].flat();
+}
+/** This Qamille and what it started, WebView2 included: `{ pid, name, mb }`, private memory. */
+async function processes(app) {
+  const all = await running();
+  const mine = new Set([app.session.child.pid]);
+  for (let found = -1; found !== mine.size;) { found = mine.size; for (const one of all) if (mine.has(one.ParentProcessId)) mine.add(one.ProcessId); }
+  return all.filter((one) => mine.has(one.ProcessId)).map((one) => ({ pid: one.ProcessId, name: one.Name, mb: Math.round(one.PrivatePageCount / 1048576) }));
+}
+const total = (all) => all.reduce((sum, one) => sum + one.mb, 0);
 
 const steps = [
   ['Una casella con migliaia di messaggi appena collegata mostra subito la posta', async (app) => {
@@ -106,6 +149,42 @@ const steps = [
       await app.invoke('close_to_tray_set', { on: false });
       await app.invoke('notifications_set', { prefs: { enabled, new_mail, scheduled_send, sign_in } });
     }
+  }],
+  [`Con ${YEARS} messaggi, Qamille si apre e passa al database da solo`, async (app) => {
+    const from = Date.now();
+    await app.restart(() => yearsOfMail(app.session.data, YEARS));
+    console.log(`     closed, filled and open again: ${((Date.now() - from) / 1000).toFixed(1)} s`);
+    await within('the list', 10, async () => (await app.page.locator('[data-mail-open]').count()) > 0);
+    assert.equal(fs.readFileSync(path.join(app.session.data, 'store-engine.txt'), 'utf8').trim(), 'sqlite');
+    assert.ok(fs.existsSync(path.join(app.session.data, 'store.json')), 'the old file is kept');
+    await refused(app);
+  }],
+  [`Chiusa nell’area di notifica con ${YEARS} messaggi, Qamille tiene meno di ${CLOSED_MB} MB`, async (app) => {
+    await app.invoke('close_to_tray_set', { on: true });
+    await command(app, CLOSE);
+    await hidden(app);
+    await delay(60_000);
+    const all = await processes(app);
+    console.log(`     ${total(all)} MB: ${all.map((one) => `${one.name} ${one.mb}`).join(', ')}`);
+    assert.ok(total(all) < CLOSED_MB, `${total(all)} MB`);
+    await again(app);
+  }],
+  ['«Esci» a finestra chiusa ferma subito ogni processo, WebView2 compreso', async (app) => {
+    await app.invoke('close_to_tray_set', { on: true });
+    const { hwnd } = await until('the window is there', () => main(app));
+    const { child } = app.session;
+    await command(app, CLOSE);
+    await hidden(app);
+    const before = await processes(app);
+    assert.ok(before.length > 1, JSON.stringify(before));
+    // The same «Esci» as in the menu of the icon (background::quit), from the menu of the window.
+    await post(hwnd, QUIT);
+    await within('Qamille quits', 10, () => child.exitCode !== null);
+    assert.equal(child.exitCode, 0);
+    await within('nothing of it still runs', 10, async () => !(await running()).some((one) => before.some((old) => old.pid === one.ProcessId)));
+    app.session = await app.session.relaunch();
+    await app.page.locator('[data-compose-main]').waitFor();
+    await app.invoke('close_to_tray_set', { on: false });
   }],
 ];
 export default steps;

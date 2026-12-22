@@ -320,6 +320,15 @@ impl LocalSearch {
     pub fn with_notices(compute: Arc<dyn crate::application::compute::ComputeGateway>, notices: Arc<super::compute_factory::Notices>) -> Self {
         Self { compute, notices }
     }
+    fn update_index<E: std::borrow::Borrow<crate::domain::model::Email>>(&self, store: &Store, content: &[E]) -> AppResult<String> {
+        let (_, report) = rag::update_index_for_store(store, content, &AtomicBool::new(false), &|_, _| {}, &*self.gateway())
+            .map_err(AppError::external)?;
+        if report.skipped_emails == 0 {
+            Ok(format!("{} messages indexed", report.added_emails))
+        } else {
+            Ok(format!("{} messages indexed; {} skipped because the account storage limit was reached", report.added_emails, report.skipped_emails))
+        }
+    }
     /// The gateway of this moment: one operation keeps it to the end (D3).
     fn gateway(&self) -> Arc<dyn crate::application::compute::ComputeGateway> {
         crate::application::compute::pinned(&self.compute)
@@ -389,16 +398,10 @@ impl SearchGateway for LocalSearch {
         Ok(hits)
     }
     fn index(&self, store: &Store) -> AppResult<String> {
-        self.index_with_content(store, &store.emails)
+        self.update_index(store, &store.emails)
     }
     fn index_with_content(&self, store: &Store, content: &[crate::domain::model::Email]) -> AppResult<String> {
-        let (_, report) = rag::update_index_for_store(store, content, &AtomicBool::new(false), &|_, _| {}, &*self.gateway())
-            .map_err(AppError::external)?;
-        if report.skipped_emails == 0 {
-            Ok(format!("{} messages indexed", report.added_emails))
-        } else {
-            Ok(format!("{} messages indexed; {} skipped because the account storage limit was reached", report.added_emails, report.skipped_emails))
-        }
+        self.update_index(store, content)
     }
     fn installed(&self) -> bool {
         rag::model_installed(&*self.gateway())

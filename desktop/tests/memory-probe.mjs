@@ -10,6 +10,7 @@ import { delay, startLive, until } from './support/live-app.mjs';
 import { executable } from './support/native-app.mjs';
 import { CLOSE, command, hidden, again, QUIT } from './live/riavvio.mjs';
 import { BRUNO } from './live/dati.mjs';
+import { yearsOfMail } from './live/lento.mjs';
 
 const MESSAGES = Number(process.argv[2] || 4000);
 // The list grows to this many messages with rows copied in the database (the simulated Gmail would take an hour).
@@ -58,22 +59,9 @@ try {
   await until('the list of the old mail is here', async () => (await app.invoke('workspace_snapshot')).accounts.find((a) => a.email === BIG)?.history?.complete, { timeout: 900_000, every: 3000 });
   await sample('the old mail is listed');
   if (LISTED) {
-    const file = path.join(app.session.data, 'store.json');
-    await app.restart(() => {
-      const store = JSON.parse(fs.readFileSync(file, 'utf8'));
-      const old = store.emails;
-      const step = Math.max(...old.map((e) => e.id)) + 1000;
-      store.emails = [];
-      for (let copy = 0; store.emails.length < LISTED; copy++) for (const e of old) store.emails.push(copy ? { ...e, id: e.id + copy * step, uid: e.uid && e.uid + copy * step, remote_global_id: e.remote_global_id && e.remote_global_id + copy * step, message_id: `${copy}${e.message_id}`, thread_id: `${copy}${e.thread_id}`, date: e.date - copy, remote_locations: e.remote_locations.map((l) => ({ ...l, uid: l.uid + copy * step })) } : e);
-      store.next_id = LISTED * 100 + step * 1000;
-      fs.writeFileSync(file, JSON.stringify(store, null, 2));
-      console.log(`${at()} ${store.emails.length} messages, store.json is ${(fs.statSync(file).size / 1048576).toFixed(0)} MB`);
-      fs.rmSync(path.join(app.session.data, 'store.sqlite'), { force: true });
-    });
-    if (process.argv[4] === 'sqlite') {
-      // The start above has copied the mail into store.sqlite, which nothing uses without the marker.
-      await app.restart(() => { fs.writeFileSync(path.join(app.session.data, 'store-engine.txt'), 'sqlite\n'); });
-    }
+    const from = Date.now();
+    await app.restart(() => { yearsOfMail(app.session.data, LISTED); console.log(`${at()} store.json is ${(fs.statSync(path.join(app.session.data, 'store.json')).size / 1048576).toFixed(0)} MB`); });
+    console.log(`${at()} closed, filled and open again: ${Date.now() - from} ms`);
     const opened = Date.now();
     await app.page.locator('[data-mail-open]').first().waitFor({ timeout: 300_000 });
     console.log(`${at()} the list is on screen ${Date.now() - opened} ms after the window`);
@@ -109,12 +97,18 @@ try {
   await sample('after a tool');
   await delay(15_000);
   await sample('the assistant does nothing');
+  await delay(60_000);
+  await sample('the assistant does nothing, a minute later');
   const { child } = app.session;
   await again(app);
   await sample('open again');
+  const quit = Date.now();
   await command(app, QUIT);
   await until('Qamille quits', () => child.exitCode !== null, { timeout: 60_000 });
+  console.log(`${at()} «Esci»: ${Date.now() - quit} ms`);
   for (const seconds of [1, 5, 15]) { await delay(seconds * 1000); await sample(`${seconds} s more, after «Esci», the assistant still connected`); }
+  await delay(60_000);
+  await sample('the assistant alone, a minute later');
   mcp.stdin.end();
   await delay(3000);
   await sample('after the assistant closed');

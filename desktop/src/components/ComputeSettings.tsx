@@ -115,9 +115,13 @@ export default function ComputeSettings({ sessionChanged, changed }: ComputeSett
       // A part that cannot be read is said, never shown as empty, and the page keeps the rest. A server
       // older than a route (`not_available`) is not a failure: that part is simply not there.
       let failed = '';
+      // The server's own address answers anyone: only a part that needs the session finds out the device is off it.
+      let unlinked = false;
       const part = <T,>(request: Promise<T>, fallback: T) =>
         request.catch((error: unknown) => {
-          if (!(error instanceof CommandError && error.code === 'not_available')) failed ||= errorText(error);
+          const code = error instanceof CommandError ? error.code : undefined;
+          if (code === 'unauthorized') unlinked = true;
+          if (code !== 'not_available') failed ||= errorText(error);
           return fallback;
         });
       const [remote, devices, account, sync] = await Promise.all([
@@ -127,12 +131,12 @@ export default function ComputeSettings({ sessionChanged, changed }: ComputeSett
         s.connected ? part(call<SyncStatus | null>('sync_status'), null) : null,
       ]);
       if (request !== loadId.current) return;
-      setRemote(remote);
+      setRemote(remote && unlinked ? { ...remote, unlinked: true } : remote);
       setDevices(devices);
       setAccount(account);
       setMailboxSync(sync);
       // Only a failure is written: an action's error set while the parts were read stays.
-      if (failed) setError(failed);
+      if (failed && !(remote && unlinked)) setError(failed);
     } catch (e) {
       if (request === loadId.current) setError(errorText(e));
     } finally {

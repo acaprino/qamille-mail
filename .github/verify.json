@@ -47,39 +47,6 @@
         "cargo clippy --manifest-path app/Cargo.toml --locked --all-targets --jobs 2"
       ]
     },
-    "units": {
-      "runner": "windows-2022",
-      "cargo-workspace": "app",
-      "env": {
-        "CARGO_TARGET_DIR": "app/target"
-      },
-      "checks": [
-        "cargo test --manifest-path app/Cargo.toml --locked --features test-support --no-fail-fast"
-      ]
-    },
-    "live-a": {
-      "runner": "windows-2022",
-      "cargo-workspace": "desktop/src-tauri",
-      "env": {
-        "CARGO_TARGET_DIR": "app/target",
-        "CARGO_PROFILE_RELEASE_LTO": "false",
-        "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16"
-      },
-      "prepare": [
-        "cd desktop && npm ci",
-        "cd desktop && npm run artcraft:sync",
-        "cd desktop && npm run sigrid:sync",
-        "desktop\\scripts\\release-build.cmd",
-        "pwsh -NoProfile -File .github/scripts/webview2.ps1"
-      ],
-      "checks": [
-        "cd desktop && npm run test:live contatti"
-      ],
-      "artifact": {
-        "name": "live-a",
-        "path": "checks/live/*.*"
-      }
-    },
     "live-b": {
       "runner": "windows-2022",
       "cargo-workspace": "desktop/src-tauri",

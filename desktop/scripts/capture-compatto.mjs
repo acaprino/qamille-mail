@@ -195,6 +195,22 @@ const VIEWS = {
       if (!(await visible(page.getByRole('dialog')))) skip('the dialog did not open');
     },
   },
+  // The same dialog when Save is refused: the reason stands beside the button, whatever the height of the window.
+  'modal-error': {
+    async go(page) {
+      await VIEWS.modal.go(page);
+      await button(page.getByRole('dialog'), 'Salva', 'Save').click();
+      await page.getByRole('dialog').getByRole('alert').waitFor();
+    },
+  },
+  merge: {
+    async go(page) {
+      await place(page, 'Rubrica', 'Contacts');
+      await page.getByRole('button', { name: /^(Duplicati|Duplicates)/ }).first().click();
+      await button(page, 'Unisci…', 'Merge…').click();
+      await page.getByRole('dialog').waitFor();
+    },
+  },
   assistant: { go: (page) => place(page, 'Assistente', 'Assistant') },
   settings: section('Generali', 'General'),
   'settings-look': section('Colori e densità', 'Colours and density'),
@@ -285,7 +301,8 @@ async function shoot(view, { theme, size, scale = 1 }, file) {
     );
     page.setDefaultTimeout(12_000);
     await page.goto(base);
-    await page.locator('.mail-row').first().waitFor({ timeout: 60000 });
+    // Attached, not visible: a narrow window may open on the message, with the list one step back.
+    await page.locator('.mail-row').first().waitFor({ state: 'attached', timeout: 60000 });
     await VIEWS[view].go(page);
     await page.evaluate(() => document.fonts.ready);
     await page.waitForTimeout(350);

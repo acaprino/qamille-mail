@@ -1965,10 +1965,7 @@ function MainWindow() {
         .catch((error) => notify(errorText(error), true));
       // Startup recovery runs off the main thread. Refresh once after the listener is attached so a
       // recovery that finished earlier is still visible; one finishing later emits the event.
-      void listen('startup-recovery-done', () => {
-        notify(tr('Recupero all’avvio completato.', 'Startup recovery completed.'));
-        void refresh();
-      })
+      void listen('startup-recovery-done', () => void refresh())
         .then((unsubscribe) => (disposed ? unsubscribe() : unsubscribers.push(unsubscribe)))
         .catch((error) => notify(errorText(error), true));
       for (const [name, handler] of [

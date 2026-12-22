@@ -30,6 +30,9 @@ try {
   // The route sees a request only when the frame's policy lets it out.
   await page.route('https://images.example.com/**', route => {
     remoteRequests.push(route.request().url());
+    assert.equal(route.request().headers().referer, undefined, 'An image request does not name the app');
+    // Never answered: the frame's `load` never comes, and the message must be whole and usable all the same.
+    if (route.request().url().endsWith('/slow.png')) return;
     return route.fulfill({ status: 404, body: '' });
   });
   if (process.env.DEBUG_HTML) page.on('requestfailed', r => console.log('FAILED', r.url(), r.failure()?.errorText));
@@ -65,6 +68,7 @@ try {
     <map name="zones"><area shape="rect" coords="0,0,100,100" href="https://example.com/a" alt="Zone"></map>
     <img usemap="#zones" src="${gif}" width="100" height="100" alt="">
     <svg width="120" height="40" xmlns:xlink="http://www.w3.org/1999/xlink"><a xlink:href="https://example.com/b"><rect width="120" height="40" fill="#c00"/></a></svg>
+    <img src="https://images.example.com/slow.png" width="10" height="10" alt="">
     <div style="height:1400px">Space</div>
     <h2 id="part2">Part 2</h2><p><a id="back" href="#legacy">Back to the top</a></p>`;
   await page.evaluate(([id, html]) => window.__previewEdit(id, { body_html: html }),
@@ -80,6 +84,10 @@ try {
   const frame = page.frameLocator('.html-body iframe');
   await expect(frame.locator('h1')).toHaveText('5 tools for focused work');
   await expect(page.locator('article.message-body')).toHaveCount(0);
+
+  await expect.poll(() => page.locator('.html-body iframe').evaluate(element =>
+    Math.abs(element.getBoundingClientRect().height - element.contentDocument.documentElement.scrollHeight) <= 2),
+  'The frame fits its message while an image is still loading').toBe(true);
 
   const inside = await page.locator('.html-body iframe').evaluate(element => {
     const doc = element.contentDocument;

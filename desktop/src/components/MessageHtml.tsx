@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { tr } from '../lib/i18n';
 import { messageDocument } from '../lib/message-html';
 import { externalAddress, fragmentOf, installBrowserGuards, linkHref } from '../lib/browser-guards';
@@ -34,6 +34,8 @@ export default function MessageHtml({ html, notify, dark }: MessageHtmlProps) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(160);
   const srcDoc = useMemo(() => messageDocument(html, dark), [html, dark]);
+  const wired = useRef<Document | null>(null);
+  const waiting = useRef(0);
   const notifyRef = useRef(notify);
   notifyRef.current = notify;
 
@@ -90,9 +92,10 @@ export default function MessageHtml({ html, notify, dark }: MessageHtmlProps) {
     host.dispatchEvent(copy);
     if (copy.defaultPrevented) event.preventDefault();
   }
-  function loaded() {
+  function wire() {
     const doc = frame.current?.contentDocument;
-    if (!doc) return;
+    if (!doc || wired.current === doc) return;
+    wired.current = doc;
     doc.addEventListener('click', openLink);
     doc.addEventListener('keydown', forwardKey);
     // Images and fonts change the height after the first layout.
@@ -102,6 +105,23 @@ export default function MessageHtml({ html, notify, dark }: MessageHtmlProps) {
     // (each srcdoc is a history entry), a dropped file would load in the frame.
     if (view) installBrowserGuards(view);
     if (view?.ResizeObserver) new view.ResizeObserver(measure).observe(doc.documentElement);
+    measure();
+  }
+  // The frame's `load` waits for every remote image: until a slow one answers, the message would be cut at
+  // its first height and a link would navigate the frame. It is wired as soon as its document is parsed.
+  useLayoutEffect(() => {
+    const before = frame.current?.contentDocument;
+    function ready() {
+      const doc = frame.current?.contentDocument;
+      if (doc && doc !== before && doc.readyState !== 'loading') wire();
+      else waiting.current = requestAnimationFrame(ready);
+    }
+    waiting.current = requestAnimationFrame(ready);
+    return () => cancelAnimationFrame(waiting.current);
+  }, [srcDoc]);
+  function loaded() {
+    cancelAnimationFrame(waiting.current);
+    wire();
     measure();
   }
 

@@ -36,9 +36,13 @@ export function messageDocument(html: string, dark = false): string {
     'content',
     "default-src 'none'; img-src data: cid: https: http:; style-src 'unsafe-inline'; font-src data: https:",
   );
+  // The sender's server learns that an image was asked for, not which app asked.
+  const referrer = parsed.createElement('meta');
+  referrer.name = 'referrer';
+  referrer.content = 'no-referrer';
   const style = parsed.createElement('style');
   style.textContent = BASE_STYLE;
   // The policy must precede everything that can load a resource.
-  parsed.head.prepend(policy, style);
+  parsed.head.prepend(policy, referrer, style);
   return `<!doctype html>${parsed.documentElement.outerHTML}`;
 }

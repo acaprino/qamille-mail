@@ -615,11 +615,24 @@ impl MailIndexService {
             .filter(|email| {
                 account.kind == AccountKind::Sample
                     || (email.uid.is_some() && email.remote_uid_validity.is_some())
+                    || place_in_all_mail(account, email).is_some()
             })
             .collect();
         if !pending.is_empty() {
             pending.sort_by_key(|email| std::cmp::Reverse((email.date, email.id)));
-            let batch: Vec<Email> = pending.into_iter().take(self.batch).cloned().collect();
+            let batch: Vec<Email> = pending
+                .into_iter()
+                .take(self.batch)
+                .map(|email| {
+                    let mut email = email.clone();
+                    if let Some(place) = place_in_all_mail(account, &email).cloned() {
+                        email.uid = Some(place.uid);
+                        email.remote_folder = Some(place.folder);
+                        email.remote_uid_validity = place.uid_validity;
+                    }
+                    email
+                })
+                .collect();
             drop(store);
             let mut session = self.take_session(&authenticated)?;
             self.process_batch(&authenticated, session.as_mut(), batch, None)?;
@@ -1035,6 +1048,16 @@ const STOPS_ACCOUNT_MISMATCH: &str = super::compute::codes::MODEL_MISMATCH;
 pub const STATE_UNLINKED: &str = "unlinked";
 /// The account waits for the person to reindex (D4, EX-7).
 pub const STATE_MODEL_MISMATCH: &str = "model_mismatch";
+
+/// Where to read a Gmail message that a move left without its place (`uid`): archived before its
+/// words were indexed, it is still in All Mail, where the history saw it. Trash and Spam are not in
+/// All Mail: their own folders are scanned.
+fn place_in_all_mail<'a>(account: &Account, email: &'a Email) -> Option<&'a crate::model::RemoteLocation> {
+    if email.uid.is_some() || account.history.folder.is_empty() || matches!(email.folder.as_str(), "Trash" | "Spam") {
+        return None;
+    }
+    email.remote_locations.iter().rev().find(|place| place.folder == account.history.folder && place.uid_validity.is_some())
+}
 
 /// What a batch decided for one message, written in its final transaction.
 enum Outcome {
@@ -1988,6 +2011,29 @@ mod tests {
         let store = h.context.read().unwrap();
         assert_eq!(store.email(9).unwrap().attachments.iter().map(|a| a.id).collect::<Vec<_>>(), [9_000, 9_001]);
         assert_eq!(*h.search.attachments.lock().unwrap(), [9_000, 9_001], "the index names them the same way");
+    }
+
+    #[test]
+    fn a_message_archived_before_it_was_indexed_is_read_in_all_mail() {
+        let h = harness(archive_of(0), true);
+        let place = |folder: &str, uid| crate::model::RemoteLocation { folder: folder.into(), uid, uid_validity: Some(7) };
+        h.context.update(|store| {
+            store.accounts[0].history.folder = "[Gmail]/All".into();
+            for (id, folder) in [(9, "Archive"), (10, "Trash")] {
+                let mut moved = mail("INBOX", 1, id);
+                moved.id = id;
+                moved.folder = folder.into();
+                moved.uid = None;
+                moved.remote_locations = vec![place("INBOX", 5), place("[Gmail]/All", 40 + id as u32)];
+                store.emails.push(moved);
+            }
+            Ok(())
+        }).unwrap();
+        run_until_idle(&h.indexer);
+        assert_eq!(*h.search.documents.lock().unwrap(), [9], "a message in the bin is not looked for in All Mail");
+        let store = h.context.read().unwrap();
+        assert_eq!(store.email(9).unwrap().search_index.version, VERSION);
+        assert_eq!(store.email(9).unwrap().uid, None, "its place is written by the synchronization, not here");
     }
 
     #[test]

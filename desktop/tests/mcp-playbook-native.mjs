@@ -1044,7 +1044,7 @@ group('Preferenze, firme e attività', 'default', async ({ check, fail }) => {
 group(
   'Programmazione e invio Sample',
   'default',
-  async ({ check, fail }) => {
+  async ({ check, fail, invoke }) => {
     const accounts = await check(
       'list_accounts',
       {},
@@ -1174,6 +1174,11 @@ group(
       'Contenuto cambiato a parità di chiave respinto',
       'idempotency_conflict',
     );
+    // The worker of the MCP process delivers it at its next pass, up to a second later.
+    for (let i = 0; i < 50; i++) {
+      if ((await invoke('get_operation', { id: sent.id })).data?.status === 'sent') break;
+      await new Promise((r) => setTimeout(r, 200));
+    }
     await check(
       'list_operations',
       {},

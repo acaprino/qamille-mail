@@ -91,32 +91,32 @@ flowchart TD
     category,
     page: 'Posta in arrivo',
     summary: 'Restringe l’elenco a Urgenti, Notifiche o Newsletter, torna a Tutte, raggruppa per conversazione.',
-    goal: 'Posta in arrivo è un solo elenco per data, dal più recente: niente resta in un gruppo chiuso. I chip sopra l’elenco lo restringono a un tipo di posta (Urgenti, Notifiche, Newsletter); «Tutte» lo riporta intero. Il selettore Email/Conversazioni raggruppa le risposte sotto il primo messaggio.',
+    goal: 'Posta in arrivo è un solo elenco per data, dal più recente: niente resta in un gruppo chiuso. Il filtro sopra l’elenco lo restringe a un tipo di posta (Urgenti, Notifiche, Newsletter); «Tutte» lo riporta intero. Il selettore Email/Conversazioni raggruppa le risposte sotto il primo messaggio.',
     diagram: `
 flowchart TD
-  A[Tutte: elenco per data] -->|chip «Urgenti», «Notifiche» o «Newsletter»| B[Solo quel tipo]
-  B -->|chip «Tutte», o di nuovo lo stesso chip| A
+  A[Tutte: elenco per data] -->|«Urgenti», «Notifiche» o «Newsletter»| B[Solo quel tipo]
+  B -->|«Tutte»| A
   A -->|«Conversazioni»| E[Una riga per conversazione]
   E -->|«Email»| A`,
     steps: [
       {
         user: 'Guarda Posta in arrivo',
-        see: 'Un solo elenco, dal più recente. Il chip «Tutte» è premuto. Le notifiche e le newsletter hanno il pallino del loro colore, lo stesso del chip; una riga urgente porta anche la parola «Urgente».',
+        see: 'Un solo elenco, dal più recente. Il filtro è su «Tutte»; «Urgenti» dice accanto quanti sono da leggere. Una riga urgente porta il pallino ambra e la parola «Urgente».',
         shot: 'tutte',
         run: async (page) => {
           await page.getByRole('group', { name: 'Tipo di posta' }).getByRole('button', { name: 'Tutte', exact: true }).waitFor();
         },
       },
       {
-        user: 'Preme il chip «Notifiche»',
-        see: 'Restano solo le notifiche, sempre per data. L’intestazione e i chip non si spostano.',
+        user: 'Preme «Notifiche» nel filtro',
+        see: 'Restano solo le notifiche, sempre per data. L’intestazione e il filtro non si spostano.',
         shot: 'notifiche',
         run: async (page) => {
           await page.getByRole('group', { name: 'Tipo di posta' }).getByRole('button', { name: 'Notifiche', exact: true }).click();
         },
       },
       {
-        user: 'Preme il chip «Urgenti»',
+        user: 'Preme «Urgenti» nel filtro',
         see: 'Restano solo i messaggi urgenti. Il contatore in alto continua a dire quanti sono da leggere in tutta la Posta in arrivo.',
         shot: 'urgenti',
         run: async (page) => {
@@ -134,8 +134,8 @@ flowchart TD
       },
     ],
     variants: [
-      'I chip ci sono solo in Posta in arrivo; «Da fare» raggruppa i messaggi per scadenza.',
-      'Un chip restringe i messaggi già caricati: con «Mostra altri messaggi» se ne caricano altri, e il chip vale anche per quelli.',
+      'Il filtro c’è solo in Posta in arrivo; «Da fare» raggruppa i messaggi per scadenza.',
+      'Il filtro restringe i messaggi già caricati: con «Mostra altri messaggi» se ne caricano altri, e vale anche per quelli.',
       'Un messaggio fissato resta al posto della sua data, con la puntina accesa; il filtro rapido «Fissati» della ricerca li raccoglie.',
       'La scelta Email/Conversazioni resta salvata tra un avvio e l’altro. Vedi [Aprire un messaggio di una conversazione](posta-conversazione.md) per provare una riga con risposte.',
     ],

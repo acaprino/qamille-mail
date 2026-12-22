@@ -229,7 +229,7 @@ try {
     await nav(page, 'Contacts');
     await page.getByRole('button', { name: /^Duplicates/ }).click();
     await page.getByRole('region', { name: 'Duplicates' }).getByRole('article').first().getByRole('button', { name: 'Merge…' }).click();
-    await page.locator('.merge-dialog').waitFor();
+    await page.getByRole('dialog', { name: 'Merge contacts' }).waitFor();
   });
   await state('contact-open', {}, async (page) => {
     await nav(page, 'Contacts');
@@ -240,7 +240,7 @@ try {
     await nav(page, 'Contacts');
     await page.getByText('Ada Lovelace').first().click();
     await page.getByRole('button', { name: /^Delete/ }).first().click();
-    await page.locator('.contact-dialog').waitFor();
+    await page.getByRole('dialog', { name: 'Delete contact' }).waitFor();
   });
   // Meetings and assistant
   await state('meetings', {}, async (page) => nav(page, 'Meetings'));

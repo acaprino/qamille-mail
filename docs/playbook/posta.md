@@ -53,7 +53,7 @@ Serve una casella PEC vera, di prova, e un'altra casella PEC che faccia da desti
 |---|---|---|
 | P01 | Account, Tutti gli account, ciascuna casella, Etichette chiuse e aperte, ciascuna etichetta. Rimuovi una casella sintetica durante il rientro con la lettura sospesa. | Origine, titolo e righe concordano. Nessun dettaglio della casella rimossa, neppure dopo la risposta tardiva o annullando una ricerca. |
 | P02 | Posta in arrivo, Da fare, Posticipati, In attesa, Bozze, Inviati, Archivio, Cestino | Verifica una riga nota presente e una esclusa, cartella vuota e ritorno. Bozze avvisa che restano su questo computer fino all’invio. Per Cestino simula anche recupero remoto. |
-| P03 | Tutte, Urgenti, Notifiche, Newsletter, secondo clic, Mostra altri messaggi | Confronta i tipi, nessun duplicato alla pagina successiva. Il filtro rimane attivo e il totale non confonde caricati e visibili. |
+| P03 | Tutte, Urgenti, Notifiche, Newsletter, Mostra altri messaggi | Confronta i tipi, nessun duplicato alla pagina successiva. Il filtro rimane attivo e il totale non confonde caricati e visibili. |
 | P04 | Email, Conversazioni, espandi e richiudi riga, apri risposta, nascondi ramo, mostra un’altra risposta | Ordine e indentazione corrispondono ai messaggi. Conteggi e stato letto si aggiornano anche oltre la prima pagina. |
 | P05 | Frecce su e giù, Apri, precedente, successivo, Torna ai messaggi | Estremi disabilitati. In vista stretta il solo spostamento del focus non marca letto. Indietro torna alla riga. |
 | P06 | Da, A, Tutti i destinatari, copia di ciascun indirizzo e oggetto, Dettagli, Nascondi e Chiudi dettagli | Controlla gli appunti di test e confronta casella, categoria, cartella e data con l’originale. |

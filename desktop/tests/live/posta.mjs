@@ -511,17 +511,21 @@ const steps = [
     await fresh(app, ['Avviso automatico'], { headers: { 'Auto-Submitted': 'auto-generated' } });
     await fresh(app, ['Lettera del mese'], { headers: { 'List-Unsubscribe': '<mailto:basta@example.invalid>' } });
     const kinds = { Urgenti: 'Scadenza urgente', Notifiche: 'Avviso automatico', Newsletter: 'Lettera del mese' };
-    const chips = app.page.getByRole('group', { name: 'Tipo di posta' });
+    const filter = app.page.getByRole('group', { name: 'Tipo di posta' });
     for (const [kind, subject] of Object.entries(kinds)) {
-      await app.button(kind, chips).click();
+      await app.button(kind, filter).click();
       await app.row(subject).waitFor();
       for (const other of [...Object.values(kinds).filter((s) => s !== subject), 'Da rispondere']) await gone(app, other);
     }
-    await app.button('Tutte', chips).click();
+    await app.button('Tutte', filter).click();
     for (const subject of Object.values(kinds)) await app.row(subject).waitFor();
-    await app.button('Notifiche', chips).click();
+    // A second press on the chosen kind keeps it: only «Tutte» brings the whole list back.
+    await app.button('Notifiche', filter).click();
     await gone(app, 'Lettera del mese');
-    await app.button('Notifiche', chips).click();
+    await app.button('Notifiche', filter).click();
+    assert.equal(await app.button('Notifiche', filter).getAttribute('aria-pressed'), 'true');
+    await gone(app, 'Lettera del mese');
+    await app.button('Tutte', filter).click();
     await app.row('Lettera del mese').waitFor();
   }],
   ['Ciò che cambia sul sito di Gmail cambia anche qui', async (app) => {

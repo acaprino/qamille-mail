@@ -1,16 +1,5 @@
 import DOMPurify from 'dompurify';
 
-export interface MessageDocument {
-  /** Complete document for a sandboxed `srcdoc` frame. */
-  document: string;
-  /** The message references remote images, backgrounds or fonts. */
-  remote: boolean;
-}
-
-// Matches remote resources in attributes and CSS: src=, srcset=, background=, url(...).
-const REMOTE =
-  /\b(?:src|srcset|background|poster)\s*=\s*["']?\s*(?:https?:)?\/\/|url\(\s*["']?\s*(?:https?:)?\/\//i;
-
 // The sheet a received message is drawn on, which is the message's content and not Qamille's interface: mail is
 // written for a white page with dark text and blue links, and the dark scheme inverts that whole sheet (below) rather
 // than recolouring it. The frame is sandboxed and cannot read the app's tokens either.
@@ -29,11 +18,11 @@ html[data-scheme="dark"]{color-scheme:dark;filter:invert(1) hue-rotate(180deg)}
 html[data-scheme="dark"] img,html[data-scheme="dark"] video,html[data-scheme="dark"] svg{filter:invert(1) hue-rotate(180deg)}`;
 
 /**
- * Sanitize received HTML and wrap it for display.
+ * Sanitize received HTML and wrap it as the complete document of a sandboxed `srcdoc` frame.
  * Scripts never run: the frame has no `allow-scripts`, and the policy below allows
- * no script source. Remote content is blocked until the reader allows it.
+ * no script source. Remote images and fonts load as soon as the message opens.
  */
-export function messageDocument(html: string, allowRemote: boolean, dark = false): MessageDocument {
+export function messageDocument(html: string, dark = false): string {
   const clean = DOMPurify.sanitize(html, {
     WHOLE_DOCUMENT: true,
     FORBID_TAGS: ['form', 'input', 'button', 'textarea', 'select', 'iframe', 'object', 'embed', 'base', 'meta', 'link'],
@@ -41,20 +30,15 @@ export function messageDocument(html: string, allowRemote: boolean, dark = false
   });
   const parsed = new DOMParser().parseFromString(clean, 'text/html');
   parsed.documentElement.dataset.scheme = dark ? 'dark' : 'light';
-  const images = allowRemote ? 'data: cid: https: http:' : 'data: cid:';
-  const fonts = allowRemote ? 'data: https:' : 'data:';
   const policy = parsed.createElement('meta');
   policy.setAttribute('http-equiv', 'Content-Security-Policy');
   policy.setAttribute(
     'content',
-    `default-src 'none'; img-src ${images}; style-src 'unsafe-inline'; font-src ${fonts}`,
+    "default-src 'none'; img-src data: cid: https: http:; style-src 'unsafe-inline'; font-src data: https:",
   );
   const style = parsed.createElement('style');
   style.textContent = BASE_STYLE;
   // The policy must precede everything that can load a resource.
   parsed.head.prepend(policy, style);
-  return {
-    document: `<!doctype html>${parsed.documentElement.outerHTML}`,
-    remote: REMOTE.test(clean),
-  };
+  return `<!doctype html>${parsed.documentElement.outerHTML}`;
 }

@@ -60,7 +60,7 @@ Le righe **Verifica subito** indicano un avviso sopra il centro di un pulsante e
 | Resilienza | Ripeti offline, con 2 s di ritardo, timeout, risposta fuori ordine, permesso negato e ripristino. Interrompi il solo processo di prova durante un salvataggio. Riapri e verifica ultima revisione confermata, eventuale bozza locale, coda e assenza di duplicati. |
 | Stabilità e reattività | Fai sei avvii a freddo e due serie da 25 passaggi. Misura separatamente clic → primo riscontro e clic → dati utilizzabili. Registra mediana, 95° percentile, massimo, memoria e processi residui. Confronta a parità di dati e macchina con la versione precedente. Segnala blocchi, arresti, crescita persistente e regressioni ripetibili. Niente orologio virtuale nelle misure. |
 | Schermo e accessibilità | Ripeti a 1440×900, 1024×768 e al minimo nativo, con scala 100%, 150% e 200%. In anteprima includi 859 e 619 px, tema chiaro e scuro, italiano e inglese, movimento ridotto. Verifica testo lungo, contrasto, focus, scorrimento, comandi compattati e assenza di sovrapposizioni con avvisi. |
-| Privacy | Con consenso negato, credenziali scadute e permessi minimi verifica che non partano dati, registrazioni o immagini remote indesiderate. Controlla che log e avvisi non contengano password, token o Ccn esposti. Per tutte le prove conserva solo evidenze sintetiche. |
+| Privacy | Con consenso negato, credenziali scadute e permessi minimi verifica che non partano dati o registrazioni indesiderate. Controlla che log e avvisi non contengano password, token o Ccn esposti. Per tutte le prove conserva solo evidenze sintetiche. |
 
 ## Esecuzione e registrazione
 

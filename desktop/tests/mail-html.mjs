@@ -1,4 +1,4 @@
-// HTML mail renders sanitized in an isolated frame, with remote images blocked until allowed.
+// HTML mail renders sanitized in an isolated frame, with remote images loaded as soon as it opens.
 import { chromium, expect } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -27,7 +27,7 @@ try {
   const errors = [];
   const remoteRequests = [];
   page.on('pageerror', error => errors.push(error.message));
-  // A request reaches the network only when the route sees it; CSP-blocked loads never do.
+  // The route sees a request only when the frame's policy lets it out.
   await page.route('https://images.example.com/**', route => {
     remoteRequests.push(route.request().url());
     return route.fulfill({ status: 404, body: '' });
@@ -96,10 +96,11 @@ try {
   assert.equal(inside.sandbox, 'allow-same-origin', 'Scripts are never allowed in the frame');
   assert.equal(inside.scripts, 0, 'Sanitizing removes scripts');
   assert.equal(inside.ran, null, 'No script ran');
-  assert.match(inside.policy, /img-src data: cid:;/, 'Remote images are blocked by default');
+  assert.match(inside.policy, /img-src data: cid: https: http:;/, 'Remote images are allowed');
   assert.equal(inside.styled, '12px', 'The sender stylesheet applies');
   assert.ok(Math.abs(inside.height - inside.content) <= 2, `Frame fits its content: ${JSON.stringify(inside)}`);
-  assert.deepEqual(remoteRequests, [], 'No remote image is requested before consent');
+  await expect.poll(() => remoteRequests.length, 'Remote images load when the message opens').toBeGreaterThan(0);
+  await expect(page.getByRole('button', { name: 'Show images' })).toHaveCount(0);
   const darkEmail = await page.locator('.html-body iframe').evaluate(element => {
     const doc = element.contentDocument;
     return {
@@ -206,20 +207,12 @@ try {
   await page.keyboard.press('Control+k');
   await expect(page.locator('.global-search input')).toBeFocused();
 
-  await page.getByRole('button', { name: 'Show images' }).click();
-  await expect(page.getByRole('button', { name: 'Show images' })).toHaveCount(0);
-  await expect.poll(() => remoteRequests.length).toBeGreaterThan(0);
-  const allowed = await page.locator('.html-body iframe').evaluate(element =>
-    element.contentDocument.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute('content'));
-  assert.match(allowed, /img-src data: cid: https: http:/);
-
   // Two different messages may carry identical HTML, including the same remote resource URLs.
   await page.evaluate(([id, html]) => window.__previewEdit(id, { body_html: html }),
     [9, newsletter.body_html.replace('</div></body>', `${links}</div></body>`)]);
   await page.getByText('Typography trends for 2027', { exact: true }).first().click();
   await expect(page.getByRole('heading', { name: 'Typography trends for 2027' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Show images' })).toBeVisible();
-  await expect(frame.locator('meta[http-equiv="Content-Security-Policy"]')).toHaveAttribute('content', /img-src data: cid:;/);
+  await expect(frame.locator('h1')).toHaveText('5 tools for focused work');
 
   // E pressed in the visible reader still archives the message it is showing.
   await frame.locator('h1').click();

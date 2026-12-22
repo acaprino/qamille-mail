@@ -4,8 +4,6 @@ import { messageDocument } from '../lib/message-html';
 import { externalAddress, fragmentOf, installBrowserGuards, linkHref } from '../lib/browser-guards';
 import { openExternal } from '../lib/external-link';
 import { isMailto, parseMailto, requestCompose } from '../lib/mailto';
-import Button from '../ui/Button';
-import Note from '../ui/Note';
 
 // The keys that read and select stay in the frame, where they scroll the message and move the selection.
 const READING_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End', ' ', 'Tab']);
@@ -33,12 +31,9 @@ export type MessageHtmlProps = {
 };
 
 export default function MessageHtml({ html, notify, dark }: MessageHtmlProps) {
-  // Callers key the frame by message identity. A changed body for that identity starts blocked again, too.
-  const [remoteFor, setRemoteFor] = useState<string | null>(null);
-  const showRemote = remoteFor === html;
   const frame = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(160);
-  const prepared = useMemo(() => messageDocument(html, showRemote, dark), [html, showRemote, dark]);
+  const srcDoc = useMemo(() => messageDocument(html, dark), [html, dark]);
   const notifyRef = useRef(notify);
   notifyRef.current = notify;
 
@@ -112,21 +107,11 @@ export default function MessageHtml({ html, notify, dark }: MessageHtmlProps) {
 
   return (
     <div className="message-body html-body">
-      {prepared.remote && !showRemote && (
-        <Note
-          title={tr('Immagini remote bloccate per proteggere la privacy.', 'Remote images blocked to protect your privacy.')}
-          actions={
-            <Button variant="secondary" onClick={() => setRemoteFor(html)}>
-              {tr('Mostra immagini', 'Show images')}
-            </Button>
-          }
-        />
-      )}
       <iframe
         ref={frame}
         title={tr('Contenuto del messaggio', 'Message content')}
         sandbox="allow-same-origin"
-        srcDoc={prepared.document}
+        srcDoc={srcDoc}
         style={{ height: `${height}px` }}
         onLoad={loaded}
       ></iframe>

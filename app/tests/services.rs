@@ -193,6 +193,7 @@ struct TestMail {
     originals_read: AtomicU64,
     sends: AtomicU64,
     during_send: Mutex<Option<Box<dyn Fn() + Send>>>,
+    during_search: Mutex<Option<Box<dyn Fn() + Send>>>,
     during_sync: Mutex<Option<Box<dyn Fn() + Send>>>,
     sync_failure: Mutex<Option<String>>,
 }
@@ -219,6 +220,7 @@ impl MailGateway for TestMail {
         if self.unavailable_account.load(Ordering::SeqCst) == u64::from(account.id) {
             return Err(AppError::external("Account unavailable"));
         }
+        if let Some(work) = self.during_search.lock().unwrap().take() { work(); }
         if self.fail.load(Ordering::SeqCst) || cancel.load(Ordering::Relaxed) { return Err(AppError::external("Server search failed")); }
         self.search_requests.lock().unwrap().push(request.clone());
         // The fake's cursor is an offset in `batch`.
@@ -461,6 +463,13 @@ fn remote_search_imports_archived_mail_and_reports_failures_without_claiming_com
     let page = service.list(MailQuery { search: "different".into(), account_id: Some(account_id), ..Default::default() }).unwrap();
     assert_eq!(page.search.unwrap().coverage, "partial");
     assert_eq!(ctx.read().unwrap().emails.len(), 1);
+    // A search the person stops is partial too, and reports no error.
+    gateway.fail.store(false, Ordering::SeqCst);
+    let stopper = service.clone();
+    *gateway.during_search.lock().unwrap() = Some(Box::new(move || stopper.cancel_remote_search()));
+    let stopped = service.search_remote("stopped", Some(account_id), None).unwrap();
+    assert!(stopped.errors.is_empty(), "{:?}", stopped.errors);
+    assert!(stopped.next.is_some(), "it can go on from where it stood");
 }
 
 #[test]
@@ -2081,6 +2090,8 @@ fn an_online_message_attachment_opens_with_its_original_bytes() {
     let pdf = service.attachment_document(id, 502).unwrap();
     assert_eq!(pdf.name, "report.pdf");
     assert_eq!(pdf.bytes, PDF);
+    assert_eq!(service.attached_text(id, 502, &[]).unwrap(), "extracted text");
+    assert_eq!(service.attached_text(id, 501, &[]).unwrap_err().message, "Image file (no text to read).");
 
     // Online reads never enlarge the offline cache.
     let stored = ctx.read().unwrap();

@@ -1,4 +1,5 @@
 // The calendar: consent, reading, creating, changing and deleting, always checked on Google's side.
+import { chromium } from '@playwright/test';
 import { assert, delay, FRIEND, ME, OTHER, until } from '../support/live-app.mjs';
 import { pickDate } from '../support/dates.mjs';
 import { offset } from '../support/fake-google/calendar.mjs';
@@ -26,7 +27,13 @@ const hours = (event) => [hour(event), hour(event, 'end')];
 /** A day as the calendar names it: «martedì 22 dicembre 2026». */
 const named = (day, options = { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }) => new Intl.DateTimeFormat('it-IT', options).format(new Date(`${day}T12:00:00`));
 
-const enter = async (app) => { await app.place('Calendario'); await app.button('Oggi').waitFor(); };
+async function enter(app) {
+  await app.place('Calendario');
+  await app.button('Oggi').waitFor();
+  // The form that a failed step left open would stop this one too.
+  const left = app.button('Scarta modifiche', sheet(app));
+  if (await left.isVisible()) { await left.click(); await sheet(app).waitFor({ state: 'hidden' }); }
+}
 const column = (app, day) => app.page.locator(`[data-slot="schedule-day-column"][data-date="${day}"]`);
 const hourOf = (app, day, at) => column(app, day).locator('[data-slot="schedule-hour-slot"]').nth(at).getByRole('button');
 async function day(app, days = 0) {
@@ -89,6 +96,26 @@ async function through(app, change, run) {
 }
 
 const unreachable = (request) => request.socket.destroy();
+
+/** A window the program opened after the start. WebView2 can announce it before it is a page, and the connection of the
+ *  test then leaves it out for good: a new connection has it. */
+async function openedWindow(app, file) {
+  const address = `http://127.0.0.1:${app.session.port}`;
+  let open = [];
+  const target = await until(`the window of ${file}`, async () => {
+    open = await (await fetch(`${address}/json/list`)).json();
+    return open.find(({ url }) => url.includes(file));
+  }, { timeout: 40000 }).catch((error) => { throw new Error(`${error.message}; open: ${open.map(({ type, url }) => `${type} ${url}`).join(', ')}`); });
+  if (target.type === 'other') process.env.PW_CHROMIUM_ATTACH_TO_OTHER = '1';
+  try {
+    const browser = await chromium.connectOverCDP(address);
+    const pages = () => browser.contexts().flatMap((context) => context.pages());
+    const page = await until(`the page of ${file}`, () => pages().find((p) => p.url().includes(file)))
+      .catch(async (error) => { await browser.close(); throw error; });
+    page.setDefaultTimeout(20000);
+    return { browser, page };
+  } finally { delete process.env.PW_CHROMIUM_ATTACH_TO_OTHER; }
+}
 
 export default [
   ['«Copia il link di Google» copia la pagina, «Collegamento…» smette di aspettarla', async (app) => {
@@ -405,7 +432,7 @@ export default [
     await openEvent(app, 'Da guardare');
     await title(app).fill('Da non salvare');
     await outside();
-    await app.page.getByText('Salva o annulla prima le modifiche all’evento aperto.').first().waitFor();
+    await problem(app).filter({ hasText: 'Salva o annulla prima le modifiche all’evento aperto.' }).waitFor();
     assert.equal(await title(app).inputValue(), 'Da non salvare');
     await app.button('Scarta modifiche', sheet(app)).click();
     await sheet(app).waitFor({ state: 'hidden' });
@@ -438,7 +465,7 @@ export default [
     await app.place('Posta');
     await sheet(app).waitFor({ state: 'hidden' });
     await app.page.evaluate(() => window.__TAURI_INTERNALS__.invoke('plugin:window|close', { label: 'main' }));
-    await sheet(app).waitFor();
+    await problem(app).filter({ hasText: 'Salva o annulla prima' }).waitFor();
     assert.equal(await title(app).inputValue(), 'Da non perdere');
     assert.equal(app.session.child.exitCode, null);
     await app.button('Scarta modifiche', sheet(app)).click();
@@ -462,7 +489,7 @@ export default [
     assert.doesNotMatch(await refused(), /Invalid attendee/);
     // Enough for a check of the form, not for Google.
     await sheet(app).getByLabel(/^Invitati/).fill('bruno@');
-    await refused();
+    assert.doesNotMatch(await refused(), /Invalid attendee/);
     await sheet(app).getByLabel(/^Invitati/).fill(FRIEND);
     await save(app);
     await onGoogle(app, 'Al secondo tentativo');
@@ -516,11 +543,17 @@ export default [
     await day(app, 4);
     const block = (name) => shown(app, name).first().locator('[data-slot="schedule-time-block-trigger"]');
     const edge = (name) => app.page.getByRole('separator', { name: `Cambia la durata di ${name}`, exact: true });
+    const saved = () => done(app, 'Evento salvato');
     await block('Da spostare').dragTo(hourOf(app, date(4), 12), { targetPosition: { x: 30, y: 4 } });
     const moved = await onGoogle(app, 'Da spostare', (e) => hour(e) !== '08:00');
     assert.deepEqual(hours(moved), ['12:00', '13:00']);
+    await saved();
     await block('Da stendere').dragTo(app.page.locator(`[data-slot="schedule-all-day-cell"][data-date="${date(4)}"]`));
     await onGoogle(app, 'Da stendere', (e) => e.start.date === date(4) && e.end.date === date(5));
+    await saved();
+    // The band of the whole day grows and moves the hours: the edge is measured where it stays, with no notice over it.
+    await slot(app, 'schedule-span-bar').filter({ hasText: 'Da stendere' }).waitFor();
+    await quiet(app);
     await edge('Da allungare').scrollIntoViewIfNeeded();
     const { x, y, width, height } = await edge('Da allungare').boundingBox();
     await app.page.mouse.move(x + width / 2, y + height / 2);
@@ -528,6 +561,7 @@ export default [
     await app.page.mouse.move(x + width / 2, y + height / 2 + 56, { steps: 5 }); // An hour is 56 px tall.
     await app.page.mouse.up();
     assert.deepEqual(hours(await onGoogle(app, 'Da allungare', (e) => hour(e, 'end') !== '14:00')), ['13:00', '15:00']);
+    await saved();
     await edge('Da allungare coi tasti').press('ArrowDown');
     assert.deepEqual(hours(await onGoogle(app, 'Da allungare coi tasti', (e) => hour(e, 'end') !== '17:00')), ['16:00', '17:30']);
   }],
@@ -601,7 +635,7 @@ export default [
     put(app, 'Per domani', 1, '15:00', '16:00');
     await day(app, 1);
     await shown(app, 'Per domani').first().waitFor();
-    const old = app.page.getByText('Google Calendar non risponde', { exact: true });
+    const old = app.page.getByRole('alert').filter({ hasText: 'Google Calendar non risponde' });
     await through(app, unreachable, async () => {
       // A page that remembers nothing: what it shows was saved.
       await app.page.reload();
@@ -659,12 +693,17 @@ export default [
       });
     };
     const chips = async () => (await app.invoke('reminder_view')).chips.map((chip) => chip.title);
+    const ours = async () => (await chips()).filter((name) => /^(Prima|Seconda) chiamata$/.test(name));
+    let browser;
     const at = (minutes) => new Date(Date.now() + minutes * 60_000).toISOString();
     for (const [name, minutes] of [['Prima chiamata', 7], ['Seconda chiamata', 8]]) await app.calendar('create_event', { calendar_id: 'local', idempotency_key: name, title: name, start: at(minutes), end: at(minutes + 30), meeting_link: `https://meet.jit.si/prova-${minutes}` });
     try {
       await set(true, 10);
       // The program looks at the clock every 15 seconds. The reminder is a window of its own.
-      const page = await until('the reminder window', () => app.session.context.pages().find((p) => p.url().includes('reminder.html')), { timeout: 40000 });
+      await until('both reminders are due', async () => (await ours()).length === 2, { timeout: 40000 });
+      const opened = await openedWindow(app, 'reminder.html');
+      const { page } = opened;
+      browser = opened.browser;
       const first = page.getByRole('region', { name: 'Promemoria: Prima chiamata' });
       const second = page.getByRole('region', { name: 'Promemoria: Seconda chiamata' });
       for (const chip of [first, second]) for (const name of ['Entra', 'Entra e registra']) await app.button(name, chip).waitFor();
@@ -673,17 +712,22 @@ export default [
         if (await first.isVisible()) await app.button('Chiudi', first).click({ timeout: 1000 });
         return !(await first.isVisible());
       });
-      assert.deepEqual(await chips(), ['Seconda chiamata']);
+      assert.deepEqual(await ours(), ['Seconda chiamata']);
       await second.waitFor();
       await set(false);
       await until('no reminder is left', async () => page.isClosed() && !(await chips()).length, { timeout: 40000 });
-    } finally { await set(true, 1); }
+    } finally {
+      await browser?.close();
+      await set(true, 1);
+    }
   }],
   ['Se Google revoca il permesso, cambiare giorno mostra «Ricollega Google Calendar», che lo riporta', async (app) => {
     await day(app);
     app.google.oauth.revoke(ME, 'https://www.googleapis.com/auth/calendar.events');
     await app.button('Periodo successivo').click();
     const again = app.button(/^Ricollega Google Calendar/, app.sidebar);
+    await again.waitFor();
+    assert.equal(await app.page.getByText(/authentication credentials/).count(), 0, 'Google’s own words are not shown');
     await again.click();
     await app.approve();
     await app.page.getByText('Google Calendar collegato', { exact: true }).first().waitFor();
@@ -692,16 +736,20 @@ export default [
     await shown(app, 'Visita dal notaio').first().waitFor();
   }],
   ['Il permesso dato mentre si guarda la posta non va perso', async (app) => {
-    await enter(app);
+    // Before entering: the readings that entering starts find the permission gone, whichever comes first.
     app.google.oauth.revoke(ME, 'https://www.googleapis.com/auth/calendar.events');
-    await refresh(app);
+    await enter(app);
     await app.button(/^Ricollega Google Calendar/, app.sidebar).click();
     await until('the program waits on Google’s page', () => app.invoke('google_sign_in_page'));
     await app.place('Posta');
     await app.row('Benvenuta in studio').first().waitFor();
     await enter(app);
     await app.button(/^Collegamento…/, app.sidebar).waitFor();
+    await app.place('Posta');
+    await app.row('Benvenuta in studio').first().waitFor();
     await app.approve();
+    await until('nothing waits any more', async () => !(await app.invoke('google_sign_in_page')));
+    await enter(app);
     await app.button(/^Calendario principale/, app.sidebar).waitFor();
   }],
 ].map(([name, run]) => [name, tidy(run)]);

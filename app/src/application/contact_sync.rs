@@ -399,8 +399,8 @@ impl ContactService {
                 Ok(Step::Done) => note(&card.book.0, true, None, false),
                 Ok(Step::Conflict) => note(&card.book.0, false, Some("Conflict: choose which version to keep".into()), false),
                 Err(e) => {
-                    let message = e.message.clone();
                     let consent = e.code == "consent_required";
+                    let message = if consent { WRITE_REVOKED.to_string() } else { e.message.clone() };
                     let retry = matches!(e.code, "token_unavailable" | "provider_unavailable" | "rate_limited" | "create_unconfirmed");
                     note(&card.book.0, false, Some(message.clone()), retry);
                     self.update_state(|s| {
@@ -601,8 +601,11 @@ impl ContactService {
         self.get(&key)
     }
 
+    /// The order holds every writable book, as the merged cards follow it.
     pub fn settings(&self) -> AppResult<ContactSettings> {
-        Ok(self.store.read()?.settings)
+        let mut settings = self.store.read()?.settings;
+        settings.priority = book_order(&settings.priority, &self.context.read()?.accounts);
+        Ok(settings)
     }
 
     pub fn save_settings(&self, priority: Vec<String>, roles: Vec<String>) -> AppResult<()> {
@@ -619,6 +622,9 @@ impl ContactService {
         })
     }
 }
+
+/// What a write says when Google no longer lets Qamille make it, whatever Google's own words.
+const WRITE_REVOKED: &str = "Google withdrew the permission to change this address book. The change is kept: allow writing again in Settings.";
 
 /// The notice for a change that Google did not take. One that only waits for its next try is left out.
 pub fn refused_write(writes: &[BookOutcome]) -> Option<String> {

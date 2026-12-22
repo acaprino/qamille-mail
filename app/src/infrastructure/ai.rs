@@ -288,14 +288,14 @@ pub fn complete_fitted(s: &Settings, system: &str, prompt: &str) -> Result<Strin
     }
 }
 
-fn email_block(e: &Email) -> String {
+fn email_block(s: &Settings, e: &Email) -> String {
     format!(
         "From: {} <{}>\nTo: {}\nSubject: {}\nDate: {}\n\n{}",
         e.from_name,
         e.from_addr,
         e.to.join(", "),
         e.subject,
-        rules::fmt_full(e.date),
+        rules::fmt_full_in(e.date, "en", super::timezone::zone(s)),
         e.body.chars().take(8000).collect::<String>()
     )
 }
@@ -333,7 +333,7 @@ pub fn generate_reply(s: &Settings, e: &Email, instruction: &str) -> Result<Stri
     let prompt = format!(
         "Write a reply to this email.{}\n\n{}",
         if instruction.trim().is_empty() { String::new() } else { format!(" Intent: {instruction}.") },
-        email_block(e)
+        email_block(s, e)
     );
     match complete_fitted(s, &sys, &prompt) {
         Ok(t) if !t.trim().is_empty() => Ok(t),
@@ -355,7 +355,10 @@ fn offline_reply(s: &Settings, e: &Email) -> String {
     } else {
         r.push_str(" Noted, thank you!");
     }
-    r.push_str(&format!("\n\nBest,\n{}", s.settings_name()));
+    r.push_str("\n\nBest,");
+    if let Some(name) = s.written_name() {
+        r.push_str(&format!("\n{name}"));
+    }
     r
 }
 
@@ -380,7 +383,7 @@ pub fn classify(s: &Settings, e: &Email, known_labels: &[String]) -> (Category, 
     let prompt = format!(
         "Existing labels (reuse when they fit): {}\n\n{}",
         known_labels.join(", "),
-        email_block(e)
+        email_block(s, e)
     );
     if let Ok(t) = complete_fitted(s, sys, &prompt) {
         if let Some(v) = json_object(&t) {
@@ -547,10 +550,34 @@ pub fn summarize_meeting(s: &Settings, transcript: &str, notes: &str) -> (String
 }
 
 trait SettingsName {
+    fn written_name(&self) -> Option<&str>;
     fn settings_name(&self) -> String;
 }
 impl SettingsName for Settings {
+    fn written_name(&self) -> Option<&str> {
+        Some(self.user_name.trim()).filter(|name| !name.is_empty() && *name != crate::model::DEFAULT_USER_NAME)
+    }
     fn settings_name(&self) -> String {
-        if self.user_name.trim().is_empty() { "the user".into() } else { self.user_name.clone() }
+        self.written_name().unwrap_or("the user").into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_model_reads_the_date_of_a_message_in_the_zone_of_settings() {
+        let settings = Settings { time_zone: "Asia/Tokyo".into(), ..Default::default() };
+        let block = email_block(&settings, &Email { date: 0, ..Default::default() });
+        assert!(block.contains("\nDate: Thu 01 Jan 1970, 09:00\n"), "{block}");
+    }
+
+    #[test]
+    fn the_name_of_a_new_workspace_is_nobodys() {
+        assert_eq!(Settings::default().settings_name(), "the user");
+        assert!(offline_reply(&Settings::default(), &Email::default()).ends_with("\n\nBest,"));
+        let named = Settings { user_name: "Alba Però".into(), ..Default::default() };
+        assert!(offline_reply(&named, &Email::default()).ends_with("\n\nBest,\nAlba Però"));
     }
 }

@@ -343,6 +343,7 @@ fn full_store(data: &Path) -> Store {
                 from_name: "From Name".into(),
                 from_addr: "from@example.com".into(),
                 reply_to_addresses: vec!["ticket@example.com".into()],
+                references: vec!["first@example.com".into(), "parent-message@example.com".into()],
                 to: vec!["to-1@example.com".into(), "to-2@example.com".into()],
                 cc: vec!["cc-1@example.com".into()],
                 subject: "Subject line".into(),
@@ -914,7 +915,7 @@ fn opening_applies_wal_pragmas_and_records_the_schema_version() {
     let version: String = raw
         .query_row("SELECT value FROM meta WHERE name = 'schema_version'", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, "7");
+    assert_eq!(version, "8");
     let tables: BTreeSet<String> = raw
         .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
         .unwrap()
@@ -1969,7 +1970,7 @@ fn a_v1_database_gains_the_undo_retry_columns() {
         .unwrap()
         .query_row("SELECT value FROM meta WHERE name = 'schema_version'", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, "7", "the migration records the new version");
+    assert_eq!(version, "8", "the migration records the new version");
 
     // Reopening a migrated database is a no-op and the data survives.
     drop(repo);
@@ -2012,7 +2013,7 @@ fn a_v1_database_that_already_has_the_columns_only_records_the_new_version() {
         .unwrap()
         .query_row("SELECT value FROM meta WHERE name = 'schema_version'", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, "7");
+    assert_eq!(version, "8");
 }
 
 #[test]
@@ -2071,7 +2072,7 @@ fn a_v3_database_gains_in_reply_to_for_received_mail_only() {
         .unwrap()
         .query_row("SELECT value FROM meta WHERE name = 'schema_version'", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, "7");
+    assert_eq!(version, "8");
 }
 
 #[test]

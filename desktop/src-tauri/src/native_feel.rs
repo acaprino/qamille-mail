@@ -239,7 +239,8 @@ pub fn names_to_log(entries: &[MenuEntry], removals: &[usize], logged: &mut BTre
 mod webview2 {
     use super::{MenuEntry, menu_removals, names_to_log, report};
     use std::collections::BTreeSet;
-    use std::sync::{Mutex, Once, PoisonError};
+    use std::sync::{Arc, Mutex, Once, PoisonError};
+    use std::time::Duration;
     use tauri::WebviewWindow;
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND, COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR,
@@ -290,6 +291,8 @@ mod webview2 {
             core.add_ProcessFailed(&handler, &mut token)?;
 
             // Top-level navigations only (frames have their own event).
+            let loads = Arc::new(Mutex::new(crate::shell_rules::Loads::default()));
+            let started = Arc::clone(&loads);
             let handler = NavigationCompletedEventHandler::create(Box::new(move |_, args| {
                 let Some(args) = args else { return Ok(()) };
                 let mut success = BOOL(1);
@@ -299,10 +302,22 @@ mod webview2 {
                 }
                 let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
                 args.WebErrorStatus(&mut status)?;
-                // Cancelled: refused by `navigation_guard` or replaced by a newer
-                // navigation (a reload). Not a page that failed.
+                let mut id = 0u64;
+                args.NavigationId(&mut id)?;
+                // Cancelled: refused by `navigation_guard`. Not a page that failed, and neither is
+                // one a newer navigation replaced, whose status changes with the runtime (`Loads`).
                 if status != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED {
-                    crate::recovery::page_not_loaded(&window, status.0);
+                    let (window, loads) = (window.clone(), Arc::clone(&loads));
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(crate::shell_rules::REPLACED_WAIT_MS));
+                        let failed = window.clone();
+                        // On the main thread, so after the start of a newer load that waits there.
+                        let _ = window.run_on_main_thread(move || {
+                            if loads.lock().unwrap_or_else(PoisonError::into_inner).left_without_a_page(id) {
+                                crate::recovery::page_not_loaded(&failed, status.0);
+                            }
+                        });
+                    });
                 }
                 Ok(())
             }));
@@ -314,11 +329,15 @@ mod webview2 {
             // has the last word, if WebView2 calls the handlers in the order they were added. That is
             // an assumption, not something Microsoft documents: item 19 of "Verifica nell'app vera"
             // (docs/aspetto-nativo.md) checks it on the exe (Back on a reader must not step back).
-            let handler = NavigationStartingEventHandler::create(Box::new(|_, args| {
+            let handler = NavigationStartingEventHandler::create(Box::new(move |_, args| {
                 let Some(args) = args else { return Ok(()) };
                 if steps_through_history(&args) {
                     args.SetCancel(true)?;
+                    return Ok(());
                 }
+                let mut id = 0u64;
+                args.NavigationId(&mut id)?;
+                started.lock().unwrap_or_else(PoisonError::into_inner).started(id);
                 Ok(())
             }));
             core.add_NavigationStarting(&handler, &mut token)?;
@@ -375,7 +394,7 @@ mod webview2 {
             // The first load started in `build()`, before these settings: Microsoft applies
             // them from the next navigation, so F5, Ctrl+P and the error page would still work
             // on the first document. Load the page again now; the first load, still in flight,
-            // ends as cancelled, which the handler above ignores.
+            // ends as failed, which the handler above ignores (`Loads`).
             if let Some(page) = page {
                 core.Navigate(&windows_core::HSTRING::from(page.as_str()))?;
             }

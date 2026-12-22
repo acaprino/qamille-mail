@@ -109,7 +109,7 @@ export default function Assistant({ dark, notify, openMeeting }: AssistantProps)
 }
 
 function useAssistantConversation() {
-  type Turn = { id: string; question: string; answer?: Answer; error?: string };
+  type Turn = { id: string; question: string; answer?: Answer; error?: string; stopped?: boolean };
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -141,7 +141,7 @@ function useAssistantConversation() {
   }
 
   function stop() {
-    if (requesting.current) finish({ ...requesting.current, error: tr('Interrotto', 'Stopped') });
+    if (requesting.current) finish({ ...requesting.current, stopped: true });
   }
 
   return { draft, setDraft, busy, turns, ask, stop };
@@ -159,7 +159,9 @@ function AssistantChat({ openSource, openMeeting }: {
       from: 'assistant',
       text: turn.answer
         ? backendText(turn.answer.text)
-        : turn.error === undefined ? tr('Sto leggendo i messaggi pertinenti…', 'Reading the relevant messages…') : '',
+        : turn.stopped
+          ? tr('Interrotto', 'Stopped')
+          : turn.error === undefined ? tr('Sto leggendo i messaggi pertinenti…', 'Reading the relevant messages…') : '',
       error: turn.error,
     },
   ]);

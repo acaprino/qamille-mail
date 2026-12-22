@@ -411,8 +411,11 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     const next = Math.ceil((minuteOfDay(Date.now() / 1000) + 1) / 30) * 30;
     return [today, Math.min(next, DAY_MINUTES - 60)];
   }
-  const busyEditing = () =>
-    say(tr('Salva o annulla prima le modifiche all’evento aperto.', 'Save or discard the open event first.'), true);
+  // Said in the panel, beside the buttons it asks for: a notice would lie over them, and stay after the answer.
+  function busyEditing() {
+    s.sheetError = tr('Salva o annulla prima le modifiche all’evento aperto.', 'Save or discard the open event first.');
+    if (!s.sheetVisible) resumeEditor();
+  }
   function requestSlot(slot: { start: string; end: string; allDay: boolean }) {
     if (s.busy) return;
     if (s.form && !s.selected) {
@@ -597,7 +600,8 @@ export default function Calendar({ active = true, notify, openSettings, resume }
       s.events = parts.flatMap((part, index) => {
         if (part.status === 'fulfilled') return part.value;
         const source = sources[index];
-        errors.push(`${source.name} — ${errorText(part.reason)}`);
+        // An access that ended is the account's, not one calendar's: said once.
+        errors.push(ACCESS_CODES.includes(errorCode(part.reason)) ? errorText(part.reason) : `${source.name} — ${errorText(part.reason)}`);
         return previous.filter((event) => event.calendar && calendarKey(event.calendar) === calendarKey(source)
           && dateKey(event.start) < to && dateKey(Math.max(event.start, event.end - 1)) >= from);
       });
@@ -608,7 +612,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
         if (lost && !accessLost.current) void choices();
         accessLost.current = lost;
       }
-      if (!cached && !quiet && errors.length) say(errors.join('\n'), true);
+      if (!cached && !quiet && errors.length) say([...new Set(errors)].join('\n'), true);
       if (!cached && !errors.length && !stale && sources.length === 1 && sources[0].provider_id !== 'local') s.syncedAt = Date.now() / 1000;
     } catch (e) {
       if (!cached && !quiet) say(errorText(e), true);

@@ -504,6 +504,9 @@ pub fn parse_content(raw: &[u8], original: &Email) -> AppResult<IndexContent> {
                 Ok(_) => warnings.push(format!(
                     "{name}: no extractable text; content coverage is partial"
                 )),
+                // With no server at all the pause has no end: the text and the plain files are
+                // indexed now, and the pass that adds the vectors reads the documents too.
+                Err(error) if error.code == compute::codes::NOT_CONNECTED => warnings.push(format!("{name}: {}", error.message)),
                 Err(error) if compute::is_transient(error.code) => {
                     return Err(AppError::new("index_transient", error.message));
                 }

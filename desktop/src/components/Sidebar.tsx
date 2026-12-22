@@ -18,6 +18,7 @@ import { folderLabel, tr } from '../lib/i18n';
 import { useStore } from '../lib/store';
 import { viewSidebar } from '../lib/view-sidebar';
 import type { Folder, UndoAction, Workspace } from '../lib/types';
+import { chosenName } from '../lib/user-name';
 import ActivityCenter from './ActivityCenter';
 
 export type SidebarProps = {
@@ -75,9 +76,7 @@ export default function Sidebar({
   const mail = extra.sections.length === 0;
   const historyInSidebar = useAppShell().sidebar === 'full' && !collapsed;
   const openHistory = historyInSidebar ? toggleActivityPanel : showAllActivity;
-  // «You» is the name a new workspace starts with, not one the person chose.
-  const typedName = workspace.settings.user_name;
-  const userName = typedName && typedName !== 'You' ? typedName : tr('Utente', 'User');
+  const userName = chosenName(workspace.settings.user_name) || tr('Utente', 'User');
   const userMenu = [
     { value: 'settings', label: folderLabel('Settings'), icon: 'settings', onSelect: () => navigate('Settings') },
     { value: 'history', label: tr('Cronologia delle attività', 'Activity history'), icon: 'history', onSelect: openHistory },

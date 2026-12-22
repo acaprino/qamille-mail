@@ -19,7 +19,9 @@ const gone = (app, subject) => app.row(subject).waitFor({ state: 'hidden' });
 const heading = (app, name) => app.reader.getByRole('heading', { name, exact: true }).waitFor();
 const toggle = (name, scope) => scope.getByRole('radio', { name, exact: true }).or(scope.getByRole('button', { name, exact: true })).first();
 const reload = async (app) => { await app.page.reload(); await app.page.locator('[data-compose-main]').waitFor(); };
-const idOf = async (app, subject) => Number(await app.row(subject).first().getAttribute('data-row-id'));
+/** The rows that are there: one on its way out is still drawn, without its id. */
+const rowsOf = (app) => app.page.locator('.mail-list [data-row-id]');
+const idOf = async (app, subject) => Number(await rowsOf(app).filter({ hasText: subject }).first().getAttribute('data-row-id'));
 const actions = async (app) => (await app.invoke('workspace_snapshot')).undo_actions;
 /** What Qamille keeps of a message once nothing is still to confirm on it. */
 const kept = (app, id, what, check) => until(what, async () => !(await actions(app)).some((a) => a.operation.email_id === id) && check(await app.invoke('read_mail', { id })));
@@ -149,6 +151,7 @@ const steps = [
     const more = app.button('Mostra altri messaggi');
     const rows = () => app.page.locator('.mail-row').count();
     arrives(app, 'Mentre si carica');
+    await more.waitFor();
     for (let i = 0; i < 5 && await more.isVisible(); i++) {
       const before = await rows();
       await more.click();
@@ -361,12 +364,14 @@ const steps = [
 
   // Rows and groups of rows.
   ['Sulla riga: «Completa messaggio», la puntina, e il testo si prepara al passaggio', async (app) => {
-    await fresh(app, ['Riga da completare'], { flags: ['\\Flagged'] });
-    await fresh(app, ['Riga da fissare']);
+    // Only a pin of Qamille's goes with the message done: a star given on Gmail stays.
+    await fresh(app, ['Riga da completare', 'Riga da fissare']);
+    for (const subject of ['Riga da completare', 'Riga da fissare']) {
+      await app.row(subject).hover();
+      await app.button('Fissa messaggio', app.row(subject)).click();
+      await on(app, subject, 'has the star', starred);
+    }
     const pin = app.row('Riga da fissare');
-    await pin.hover();
-    await app.button('Fissa messaggio', pin).click();
-    await on(app, 'Riga da fissare', 'has the star', starred);
     await pin.hover();
     await app.button('Rimuovi fissaggio dal messaggio', pin).click();
     const done = app.row('Riga da completare');
@@ -461,7 +466,7 @@ const steps = [
     const bar = app.page.getByRole('toolbar', { name: 'Azioni sui messaggi selezionati' });
     const all = list(app).locator('[data-scope="checkbox"][data-part="root"]').filter({ hasText: 'Seleziona i messaggi caricati' });
     await all.click();
-    await bar.getByText(`${await app.page.locator('.mail-row').count()} selezionati`).waitFor();
+    await bar.getByText(`${await rowsOf(app).count()} selezionati`).waitFor();
     await all.click();
     await bar.getByText('0 selezionati', { exact: true }).waitFor();
     await pick(app, ['In stampa uno', 'In stampa due']);
@@ -574,8 +579,11 @@ const steps = [
       await until('answers folded', async () => await replies.count() < 32);
       await fold.click();
       await shown(32);
-      await replies.filter({ hasText: 'Risposta numero 5.' }).locator('[data-reply-open]').click();
-      await app.reader.getByText('Risposta numero 5.').waitFor();
+      // The row of an answer still on the server says who wrote it, not its words: the only one to read is number 5.
+      const unread = list(app).locator('[data-reply-id][data-unread-reply]');
+      assert.equal(await unread.count(), 1);
+      await unread.locator('[data-reply-open]').click();
+      await app.reader.getByText('Risposta numero 5.').first().waitFor();
       await until('Gmail: the answer is read', () => app.box.find('Re: Filo lungo').every(seen));
     } finally { await toggle('Email', list(app)).click(); }
   }],
@@ -603,6 +611,8 @@ const steps = [
 
   // The message being read.
   ['Gli allegati si aprono: PDF, testo e immagine, con zoom e rotazione', async (app) => {
+    await app.row('Contratto firmato').getByRole('img', { name: '3 allegati', exact: true }).waitFor();
+    assert.equal(await app.row('Novità di dicembre').getByRole('img', { name: /allegat/ }).count(), 0);
     await app.open('Contratto firmato');
     for (const [name, words] of [['nota.txt', '1.250,00 €'], ['Fattura n° 12 però.pdf', null], ['foto.png', null]]) {
       await app.reader.getByRole('button', { name: new RegExp(name.replace('.', '\\.')) }).click();
@@ -689,17 +699,20 @@ const steps = [
   }],
   ['Una newsletter HTML si legge, «Mostra immagini» le chiede e i collegamenti vanno al posto giusto', async (app) => {
     await fresh(app, ['Listino'], { html: '<h1>Novità</h1><p><a href="https://example.invalid/listino">Il listino</a>, oppure <a href="mailto:carla.blu@example.invalid?subject=Una%20domanda">scrivi</a>.</p><img src="https://example.invalid/foto.png" width="10" height="10">' });
-    let requests = 0;
-    const spy = (request) => { if (request.url() === 'https://example.invalid/foto.png') requests++; };
+    const pictures = [];
+    const spy = (request) => { if (request.url() === 'https://example.invalid/foto.png') pictures.push(request); };
+    // The message's own policy stops the picture before it leaves; DevTools announces the request all the same.
+    const stopped = (request) => /csp|blocked/i.test(request.failure()?.errorText ?? '');
     app.page.on('request', spy);
     try {
       await app.open('Listino');
       const body = app.page.frameLocator('iframe[title="Contenuto del messaggio"]');
       await body.getByRole('heading', { name: 'Novità' }).waitFor();
       await app.button('Mostra immagini').waitFor();
-      assert.equal(requests, 0);
+      await until('no request of the picture leaves', () => pictures.every(stopped));
       await app.button('Mostra immagini').click();
-      await until('the picture is asked', () => requests);
+      // The name does not exist: a picture that was let out fails for that.
+      await until('the picture is asked', () => pictures.some((request) => request.failure() && !stopped(request)));
       await answering(app, 'open_link', null, async (asked) => {
         await body.getByRole('link', { name: 'Il listino' }).click();
         assert.equal((await first(asked)).url, 'https://example.invalid/listino');
@@ -948,8 +961,8 @@ const steps = [
         await app.command('Archivia messaggio');
         await gone(app, subject);
       }
-      await app.button('Attività in corso: apri l’elenco').click();
-      await app.page.locator('#activity-panel').getByRole('list', { name: 'In corso' }).getByText(/^Conferma/).waitFor();
+      // An attempt that did not reach Gmail is a notice of its own, not one of the confirmations the activity counts.
+      for (const subject of ['Caffè perché no', 'Da rinunciare']) await app.notices.locator('[data-action-id]').filter({ hasText: subject }).getByText(/nuovo tentativo/).waitFor();
       await app.button(/^Rinuncia: .*Da rinunciare/, app.notices).click();
       await app.row('Da rinunciare').waitFor();
       assert.ok(app.box.one('Caffè perché no').labels.has(inbox));

@@ -147,12 +147,14 @@ impl GoogleCalendar {
                 500..=599 => "calendar_provider_busy",
                 _ => "calendar_provider_error",
             };
-            return Err(AppError::new(
-                code,
-                value["error"]["message"]
+            let message = match status {
+                // Google's own words speak of tokens, not of what the person can do.
+                401 => super::oauth::SIGN_IN_EXPIRED,
+                _ => value["error"]["message"]
                     .as_str()
                     .unwrap_or("Google Calendar rejected the operation"),
-            ));
+            };
+            return Err(AppError::new(code, message));
         }
         Ok(value)
     }
@@ -253,7 +255,9 @@ mod tests {
             ("DELETE", 410, r#"{"error":{"message":"Resource has been deleted"}}"#, "not_found"),
         ] {
             let (api, server) = scripted(vec![(status, body)]);
-            assert_eq!(api.request(method, "/x", &[], None, None).unwrap_err().code, code, "{method} {status}");
+            let error = api.request(method, "/x", &[], None, None).unwrap_err();
+            assert_eq!(error.code, code, "{method} {status}");
+            assert_eq!(error.message == crate::oauth::SIGN_IN_EXPIRED, status == 401, "{method} {status}");
             server.join().unwrap();
         }
     }

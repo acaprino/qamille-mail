@@ -226,6 +226,11 @@ export default function Composer(props: ComposerProps) {
     clearTimeout(m.timer);
     m.timer = setTimeout(() => void persist(), 1200);
   }
+  /** The composer on screen says it itself, with what to do: a notice too would stay after the draft is settled. */
+  function saveFailed(e: unknown) {
+    s.saveProblem = errorText(e);
+    if (!p.current.active) p.current.notify(s.saveProblem, true);
+  }
   async function persist(): Promise<boolean> {
     clearTimeout(m.timer);
     if (m.pending) {
@@ -254,8 +259,7 @@ export default function Composer(props: ComposerProps) {
         return true;
       } catch (e) {
         s.status = 'failed';
-        s.saveProblem = errorText(e);
-        p.current.notify(errorText(e), true);
+        saveFailed(e);
         return false;
       } finally {
         s.saving = false;
@@ -293,8 +297,7 @@ export default function Composer(props: ComposerProps) {
       p.current.changed();
       p.current.copied(saved);
     } catch (e) {
-      s.saveProblem = errorText(e);
-      p.current.notify(s.saveProblem, true);
+      saveFailed(e);
     } finally {
       s.closing = false;
     }

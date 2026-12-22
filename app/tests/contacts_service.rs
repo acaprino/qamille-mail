@@ -25,6 +25,24 @@ fn same_person_in_google_local_and_mail_is_one_card_with_three_origins() {
 }
 
 #[test]
+fn the_order_the_settings_show_decides_even_before_it_is_saved() {
+    let fx = fixture(base_store());
+    let with_org = |name: &str, org: &str| ContactFields { org: org.into(), ..fields(name, &["office@x.it"]) };
+    // The local card is the most recent one: only the order can put Google first.
+    seed(&fx, vec![
+        source("c1", BookId::local(), None, with_org("Uno", "Local"), 200),
+        source("c2", BookId::google(1), Some("people/1"), with_org("Due", "Google"), 100),
+    ]);
+    let shown = fx.service.settings().unwrap().priority;
+    assert_eq!(shown, vec![BookId::google(1), BookId::google(2), BookId::local()]);
+    assert_eq!(all(&fx)[0].fields.org, "Google");
+    let keys = vec!["c1".to_string(), "c2".to_string()];
+    assert_eq!(fx.service.merge_preview(keys, vec!["local".into()]).unwrap().result.org, "Google");
+    fx.service.save_settings(vec!["local".into(), "google:1".into()], vec![]).unwrap();
+    assert_eq!(all(&fx)[0].fields.org, "Local");
+}
+
+#[test]
 fn create_requires_a_book() {
     let fx = fixture(base_store());
     assert_eq!(fx.service.create("", fields("Ada", &["a@x.it"])).unwrap_err().code, "book_required");

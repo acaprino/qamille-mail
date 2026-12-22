@@ -217,7 +217,7 @@ impl ContactService {
             pins.extend(link.pins.clone());
         }
         let refs: Vec<&SourceContact> = members.iter().collect();
-        Ok(MergePreview { result: merge_fields(&refs, &snapshot.state.settings.priority, &pins), actions })
+        Ok(MergePreview { result: merge_fields(&refs, &snapshot.priority, &pins), actions })
     }
 
     pub fn merge_apply(&self, keys: Vec<String>, keep_books: Vec<String>, mut fields: ContactFields) -> AppResult<MergeOutcome> {

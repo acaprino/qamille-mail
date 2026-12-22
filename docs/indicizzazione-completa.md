@@ -149,6 +149,10 @@ La UI mostra una barra indeterminata durante il calcolo. Errori/contenuti
 incompleti non contribuiscono alle email complete; una rimozione per quota
 impedisce di mostrare 100%. Il censimento ha un budget di 2 milioni di ID:
 oltre questo limite si prosegue senza totale anticipato.
+Senza un server collegato l'indice è quello delle parole, e la percentuale conta
+le email che vi sono entrate; quando un server si collega conta anche i vettori.
+Finito ciò che si può fare, anche sotto il 100 % (contenuti incompleti, nessun
+server, errore, pausa), l'evento `index-idle` toglie l'attività dall'indicatore.
 
 Ogni account ha un database SQLite FTS5 `search-lexical/<account>.sqlite`,
 contentless-delete, con termini, posizioni e lunghezze per BM25. Si indicizzano

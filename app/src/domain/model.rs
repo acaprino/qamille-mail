@@ -103,6 +103,9 @@ pub struct Email {
     pub from_addr: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reply_to_addresses: Vec<String>,
+    /// The Message-IDs of the conversation above this message (its References header), oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub references: Vec<String>,
     pub to: Vec<String>,
     pub cc: Vec<String>,
     pub subject: String,

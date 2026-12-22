@@ -18,6 +18,9 @@ pub enum AppEvent {
     /// or unreachable, model downloading, memory) or no longer: the state of its activity in
     /// the single indicator (INV-6), never an error notice.
     IndexWaiting { account_id: u32, waiting: bool },
+    /// The indexing of an account has nothing more to do for now, below 100% (messages set aside,
+    /// no server for the vectors, a failure, a pause): its activity leaves the indicator.
+    IndexIdle { account_id: u32 },
     /// History backfill of an account (W3.1): messages brought into the list
     /// of those in All Mail; `complete` closes the activity.
     HistoryProgress { account_id: u32, fetched: u32, total: u32, complete: bool },
@@ -352,6 +355,7 @@ mod tests {
                 },
                 "index-waiting",
             ),
+            (AppEvent::IndexIdle { account_id: 1 }, "index-idle"),
             (
                 AppEvent::ModelProgress {
                     percent: Some(42),

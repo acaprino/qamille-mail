@@ -260,6 +260,9 @@ pub fn merge_remote(existing: &mut Email, incoming: &Email) {
     if !incoming.reply_to_addresses.is_empty() {
         existing.reply_to_addresses.clone_from(&incoming.reply_to_addresses);
     }
+    if !incoming.references.is_empty() {
+        existing.references.clone_from(&incoming.references);
+    }
     if incoming.remote_global_id.is_some() {
         existing.remote_global_id = incoming.remote_global_id;
     }

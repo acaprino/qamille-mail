@@ -1122,6 +1122,7 @@ fn a_reply_to_ones_own_message_goes_on_with_the_conversation() -> AppResult<()> 
     let drafts = DraftService::new(context.clone());
     context.update(|store| {
         store.settings.locale = "it-IT".into();
+        store.settings.time_zone = "Asia/Tokyo".into();
         for (id, parent) in [(1, ""), (2, "m1@example.invalid"), (3, "m2@example.invalid")] {
             store.emails.push(Email {
                 id, account_id: 1, message_id: format!("m{id}@example.invalid"), in_reply_to: parent.into(),
@@ -1133,7 +1134,8 @@ fn a_reply_to_ones_own_message_goes_on_with_the_conversation() -> AppResult<()> 
     })?;
     let reply = drafts.create(None, Some(3), false)?;
     assert_eq!(reply.to, "client@example.invalid");
-    assert!(reply.quote.starts_with("Il ") && reply.quote.ends_with(", Sender@example.test ha scritto:\nTesto"), "{}", reply.quote);
+    // Midnight UTC is nine in Tokyo: the quote says the time of Settings, not the computer's.
+    assert_eq!(reply.quote, "Il gio 01 gen 1970, 09:00, Sender@example.test ha scritto:\nTesto");
     let forward = drafts.create(None, Some(3), true)?;
     assert!(forward.quote.starts_with("---------- Messaggio inoltrato ----------\nDa: Sender@example.test\n"), "{}", forward.quote);
     context.update(|store| { store.settings.locale = "en-US".into(); Ok(()) })?;
@@ -1142,6 +1144,31 @@ fn a_reply_to_ones_own_message_goes_on_with_the_conversation() -> AppResult<()> 
     let messages = mail.messages.lock().unwrap();
     assert_eq!(messages[0].in_reply_to.as_deref(), Some("m3@example.invalid"));
     assert_eq!(messages[0].references, ["m1@example.invalid", "m2@example.invalid"]);
+    Ok(())
+}
+
+#[test]
+fn a_reply_names_also_the_messages_of_the_conversation_that_are_not_saved_here() -> AppResult<()> {
+    let (context, mail) = setup();
+    let drafts = DraftService::new(context.clone());
+    let ids = |numbers: std::ops::RangeInclusive<u32>| numbers.map(|n| format!("m{n}@example.invalid")).collect::<Vec<_>>();
+    context.update(|store| {
+        // The third came with its References; the fourth, sent from here, knows only its parent. The last names thirty.
+        for (id, parent, references) in [(3, 2, ids(1..=2)), (4, 3, vec![]), (31, 30, ids(1..=30))] {
+            store.emails.push(Email {
+                id, account_id: 1, message_id: format!("m{id}@example.invalid"), in_reply_to: format!("m{parent}@example.invalid"), references,
+                from_addr: "client@example.invalid".into(), to: vec!["sender@example.test".into()], subject: format!("Prova {id}"), read: true, ..Default::default()
+            });
+        }
+        Ok(())
+    })?;
+    for id in [4, 31] {
+        let reply = drafts.create(None, Some(id), false)?;
+        drafts.send(reply.id)?;
+    }
+    let messages = mail.messages.lock().unwrap();
+    assert_eq!(messages[0].references, ids(1..=3));
+    assert_eq!(messages[1].references, [ids(1..=1), ids(12..=30)].concat());
     Ok(())
 }
 

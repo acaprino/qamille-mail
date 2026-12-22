@@ -2,13 +2,19 @@
 // and the recorded meetings are written in the workspace as an earlier recording left them.
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { chromium } from '@playwright/test';
 import { assert, ME, until } from '../support/live-app.mjs';
-import { ai, answered, asked, closeErrors, hold, openSource, prompt, ready, settings } from './assistente.mjs';
+import { ai, answered, asked, closeErrors, hold, openSource, prompt, ready, settings, synced } from './assistente.mjs';
 
 const list = (app) => app.page.getByRole('region', { name: 'Elenco riunioni' });
 const pane = (app) => app.page.locator('[data-meeting="pane"]');
 const row = (app, id) => app.page.locator(`[data-row-key="m:${id}"]`);
 const read = (app, id) => app.invoke('meeting_read', { id });
+/** The minutes in use: every change, a ticked action too, is a new version beside the earlier ones. */
+async function inUse(app, id) {
+  const { summaries, active_summary } = await read(app, id);
+  return summaries.find((version) => version.id === active_summary);
+}
 const question = (app) => app.page.getByRole('alertdialog').or(app.page.getByRole('dialog')).last();
 const LINES = [[0, 5000, 'Buongiorno a tutti.'], [5000, 8000, 'Bruno ordina il cemento entro venerdì.']];
 const MINUTES = { summary: 'Si parla del cemento.', key_points: ['Il cemento manca'], decisions: ['Si ordina subito'], actions: [['Ordinare il cemento', 'Bruno', 'venerdì']] };
@@ -71,10 +77,23 @@ async function openMeeting(app, id, title) {
   await pane(app).getByRole('heading', { name: title }).first().waitFor();
 }
 const tab = (app, name) => pane(app).getByRole('tab', { name, exact: true });
-async function sync(app, titles) {
-  await app.place('Calendario');
-  await app.button('Sincronizza i calendari visibili').click();
-  await until('the events are here', async () => { const events = await app.invoke('list_events'); return titles.every((title) => events.some((e) => e.title === title)); }, { timeout: 60000 });
+/** The window of the reminders, by a connection of its own: WebView2 can announce it before it is a page, and the
+ *  connection made at the start then leaves it out for good. */
+async function reminderWindow(app) {
+  const address = `http://127.0.0.1:${app.session.port}`;
+  let open = [];
+  const target = await until('the window of the reminders', async () => {
+    open = await (await fetch(`${address}/json/list`)).json();
+    return open.find(({ url }) => url.endsWith('reminder.html'));
+  }).catch((error) => { throw new Error(`${error.message}; open: ${open.map(({ type, url }) => `${type} ${url}`).join(', ')}`); });
+  if (target.type === 'other') process.env.PW_CHROMIUM_ATTACH_TO_OTHER = '1';
+  try {
+    const browser = await chromium.connectOverCDP(address);
+    const page = await until('its page', () => browser.contexts().flatMap((context) => context.pages()).find((one) => one.url().endsWith('reminder.html')))
+      .catch(async (error) => { await browser.close(); throw error; });
+    page.setDefaultTimeout(20000);
+    return { browser, page };
+  } finally { delete process.env.PW_CHROMIUM_ATTACH_TO_OTHER; }
 }
 const times = (from, minutes = 60) => ({ start: { dateTime: new Date(from).toISOString() }, end: { dateTime: new Date(from + minutes * 60_000).toISOString() } });
 const call = (uri) => ({ conferenceData: { entryPoints: [{ entryPointType: 'video', uri }] } });
@@ -92,7 +111,7 @@ export default [
       ['Riunione su Zoom', 'Zoom', { location: 'https://studio.zoom.us/j/9123456789' }],
     ];
     for (const [summary, , more] of meetings) app.google.calendars.put(ME, { summary, ...more, ...times(Date.now() + 2 * 3_600_000) });
-    await sync(app, meetings.map(([title]) => title));
+    await synced(app, meetings.map(([title]) => title));
     await app.place('Riunioni');
     for (const [title, service] of meetings) {
       const event = list(app).locator('[data-row-key^="e:"]').filter({ hasText: title });
@@ -150,10 +169,12 @@ export default [
       const text = await app.clipboard();
       return text.includes(MINUTES.summary) && text.includes('- Ordinare il cemento (Bruno, venerdì)');
     });
+    const sideways = await pane(app).locator('[data-slot="page-body"]').first().evaluate((page) => page.scrollWidth - page.clientWidth);
+    assert.equal(sideways, 0, 'the minutes scroll sideways');
     const done = pane(app).getByRole('checkbox', { name: 'Fatta: Ordinare il cemento' });
     for (const wanted of [true, false]) {
       await done.press('Space');
-      await until(`the action is done: ${wanted}`, async () => (await read(app, id)).summaries[0].actions[0].done === wanted);
+      await until(`the action is done: ${wanted}`, async () => (await inUse(app, id)).actions[0].done === wanted);
     }
     await tab(app, 'Trascrizione').click();
     await pane(app).getByRole('region', { name: 'Trascrizione della riunione' }).getByText('Buongiorno a tutti.').waitFor();
@@ -325,8 +346,7 @@ export default [
     } finally { ai.status = 200; }
     await app.button('Riprova', pane(app)).click();
     await pane(app).getByText(MINUTES.summary).waitFor();
-    const { summaries, active_summary } = await read(app, id);
-    const { actions } = summaries.find((version) => version.id === active_summary);
+    const { actions } = await inUse(app, id);
     assert.deepEqual([actions[0].text, actions[0].owner, actions[0].due], MINUTES.actions[0]);
   })],
   ['Senza assistente la sintesi porta a Impostazioni › Assistente', withMeeting('Senza assistente', { lines: LINES, audio: false }, async (app, id, title) => {
@@ -449,14 +469,20 @@ export default [
   ['Il promemoria di una riunione: «Entra», «Entra e registra», «Chiudi» ed Esc', async (app) => {
     const titles = ['Chiamata con Carla', 'Chiamata con Dario'];
     const chips = async () => (await app.invoke('reminder_view')).chips.filter((chip) => titles.includes(chip.title));
+    let browser;
     titles.forEach((summary, i) => app.google.calendars.put(ME, { summary, hangoutLink: `https://meet.google.com/pro-memo-${i}aa`, ...times(Date.now() + 40_000 + i * 1000, 30) }));
     try {
-      await sync(app, titles);
+      await synced(app, titles);
       await until('both reminders', async () => (await chips()).length === 2, { timeout: 90000 });
-      const reminder = await until('its window', () => app.session.context.pages().find((page) => page.url().endsWith('reminder.html')));
+      const opened = await reminderWindow(app);
+      browser = opened.browser;
+      const reminder = opened.page;
       const chip = (title) => reminder.getByRole('region', { name: `Promemoria: ${title}` });
       // Both open the browser of the computer: they are there, and are not pressed.
-      for (const name of ['Entra', 'Entra e registra']) assert.ok(await app.button(name, chip(titles[0])).isEnabled());
+      for (const name of ['Entra', 'Entra e registra']) {
+        await app.button(name, chip(titles[0])).waitFor();
+        assert.ok(await app.button(name, chip(titles[0])).isEnabled());
+      }
       // A press in the first 600 ms is ignored, as it was meant for what was there before.
       await until('the first is closed', async () => {
         if ((await chips()).every((one) => one.title !== titles[0])) return true;
@@ -466,7 +492,10 @@ export default [
       await reminder.keyboard.press('Escape').catch(() => {});
       await until('no reminder is left', async () => !(await chips()).length);
       await until('nor its window', () => reminder.isClosed());
-    } finally { for (const chip of await chips()) await app.invoke('reminder_dismiss', { key: chip.key }); }
+    } finally {
+      await browser?.close();
+      for (const chip of await chips()) await app.invoke('reminder_dismiss', { key: chip.key });
+    }
   }],
   ['La cronologia elenca ciò che è successo, i filtri la dividono e «Carica altri» la continua', async (app) => {
     const { items } = await app.invoke('list_mail', { query: { folder: 'Inbox', threads: false, offset: 0, limit: 1, search: '' } });
@@ -498,6 +527,14 @@ export default [
     const answer = app.google.answer;
     const waiting = [];
     let syncing;
+    // The area of the contacts gives this permission; without it there is nothing to read.
+    const linked = async () => (await app.invoke('contacts_books')).find((book) => book.label === `Google · ${ME}`).last_sync;
+    if (!(await linked())) {
+      await app.place('Rubrica');
+      await app.button('Consenti la lettura').first().click();
+      await app.approve();
+      await until('the contacts are read', linked, { timeout: 60000 });
+    }
     app.google.answer = (request, ...rest) => request.headers.host?.startsWith('people.googleapis.com') ? waiting.push([request, ...rest]) : answer.call(app.google, request, ...rest);
     try {
       syncing = app.invoke('contacts_sync').catch(() => {});

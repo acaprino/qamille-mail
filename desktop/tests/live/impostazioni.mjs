@@ -28,6 +28,11 @@ const save = async (app, button = 'Salva modifiche') => {
   await app.button(button).click();
   await until('saved', async () => await app.button(button).isDisabled());
 };
+/** The notices stand over the bottom of the page, and an error stays until it is closed. */
+const closeNotices = async (app) => {
+  const close = app.button(/^Chiudi la notifica/).first();
+  for (let i = 0; i < 10 && await close.isVisible(); i++) await close.click({ timeout: 2000 }).catch(() => {});
+};
 /** Opens the section anew: what it shows is read again. */
 const reopen = async (app, name) => {
   await app.section(name === 'Generali' ? 'Riunioni' : 'Generali');
@@ -56,6 +61,14 @@ const restoring = (work) => async (app) => {
       await reload(app);
     }
   }
+};
+/** Each area runs on a computer of its own, where the second mailbox may still be to connect. */
+const studio = async (app) => {
+  if (!(await account(app, OTHER))) {
+    await app.invoke('connect_password', { name: 'Studio', email: OTHER, password: 'abcdefghijklmnop' });
+    await reload(app);
+  }
+  return account(app, OTHER);
 };
 const receive = async (app, subject, more = {}) => {
   app.box.add(compose({ from: BRUNO, to: ALBA, subject, body: `Testo di «${subject}».`, ...more }));
@@ -243,8 +256,10 @@ export default [
       await app.send();
       return words((await app.sent(subject)).message.mime.get('from'));
     };
-    if (before.user_name === 'You') assert.doesNotMatch(await from('Senza aver scelto un nome'), /You/);
+    const unnamed = before.user_name === 'You';
+    if (unnamed) assert.doesNotMatch(await from('Senza aver scelto un nome'), /You/);
     await app.section('Generali');
+    if (unnamed) assert.equal(await app.field('Il tuo nome').inputValue(), '');
     await app.field('Il tuo nome').fill('Alba Però');
     await save(app);
     assert.equal((await settings(app)).user_name, 'Alba Però');
@@ -265,13 +280,19 @@ export default [
     const time = app.page.locator('.mail-row time').first();
     const inRome = await time.textContent();
     await app.section('Generali');
+    await app.choose('Lingua', /^Automatica/);
     await app.choose('Tempo per annullare', '10 secondi');
     await zone(app, 'Asia/Tokyo');
     await app.choose('Formato regionale', 'en-GB');
     await turn(toggle(app, 'Organizza la posta in arrivo'), !before.auto_classify);
     await turn(toggle(app, 'Suggerisci etichette'), !before.auto_tag);
-    await save(app);
+    await app.button('Salva modifiche').click();
+    // The automatic language follows the format that was just saved.
+    await app.page.getByRole('heading', { name: 'Settings', exact: true }).waitFor();
+    await until('saved', () => app.button('Save changes').isDisabled());
     assert.deepEqual(kept(await settings(app)), [10, 'Asia/Tokyo', 'en-GB', !before.auto_classify, !before.auto_tag]);
+    await app.choose('Language', 'Italiano');
+    await app.page.getByRole('heading', { name: 'Impostazioni', exact: true }).waitFor();
     await app.folder('Posta in arrivo');
     await until('the rows show the time of Tokyo', async () => (await time.textContent()) !== inRome);
   })],
@@ -372,7 +393,7 @@ export default [
       await app.place('Posta');
     };
     // The person's menu at the bottom of the sidebar opens them too.
-    await app.button(/account di posta/, app.sidebar).click();
+    await app.page.locator('[data-slot="sidebar-account"]').getByRole('button').first().click();
     await app.page.getByRole('menuitem', { name: 'Impostazioni' }).click();
     await leave();
     await app.button('Continua a modificare', ask).click();
@@ -382,7 +403,7 @@ export default [
     await app.button('Annulla modifiche', ask).click();
     await app.button(/^Posta in arrivo/, app.sidebar).waitFor();
     await app.section('Generali');
-    assert.equal(await name.inputValue(), user_name);
+    assert.equal(await name.inputValue(), user_name === 'You' ? '' : user_name);
     await leave();
     await app.button('Salva', ask).click();
     await until('saved on the way out', async () => (await settings(app)).user_name === 'Nome a metà');
@@ -401,7 +422,7 @@ export default [
     for (const [name, change, read] of [
       ['Archivio locale', () => over('Tieni tutta la posta offline'), async () => (await app.invoke('get_account_storage', { accountId: id })).policy.keep_all_offline],
       ['Accesso agenti', () => over('Consenti elaborazione AI di messaggi e meeting'), async () => !!(await app.invoke('mcp_configuration')).config.profiles.default?.ai_execute],
-      ['Rubrica', async () => { await until('the roles are read', async () => (await roles.inputValue()) !== ''); await roles.fill((await roles.inputValue()) === old ? 'sportello, banco' : old); }, async () => (await app.invoke('contacts_settings')).roles.join(', ')],
+      ['Rubrica', async () => { await app.page.getByRole('list', { name: 'Ordine delle rubriche' }).getByRole('listitem').first().waitFor(); await roles.fill((await roles.inputValue()) === old ? 'sportello, banco' : old); }, async () => (await app.invoke('contacts_settings')).roles.join(', ')],
     ]) {
       const before = await read();
       await app.section(name);
@@ -446,7 +467,7 @@ export default [
         await radio(name).click({ force: true });
         await until(`the density ${id}`, async () => (await read('qamille:look')).density === id && (await app.page.evaluate(() => document.documentElement.dataset.density)) === id);
       }
-      const swatches = await content(app).locator('[data-color]').all();
+      const swatches = await content(app).locator('[data-slot="radio-group-item"][data-color]').all();
       assert.ok(swatches.length > 5, `${swatches.length} colours`);
       for (const swatch of swatches) {
         const color = await swatch.getAttribute('data-color');
@@ -526,9 +547,12 @@ export default [
     await press('Immagine');
     const image = dialog(app, 'Immagine');
     await image.getByLabel(/^URL immagine/).fill('https://example.invalid/logo.png');
+    await image.getByLabel(/^Testo alternativo/).fill('Logo dello studio');
     await app.button('Inserisci', image).click();
-    await body.locator('img').waitFor();
-    await body.press('Control+End');
+    // No picture answers at that address: it is in the text, whatever is drawn in its place.
+    await body.locator('img[alt="Logo dello studio"]').waitFor({ state: 'attached' });
+    // The picture is still selected: the table goes after it, not in its place.
+    await body.locator('p').last().click();
     await press('Tabella');
     await app.button('Tabella 2 × 2').click();
     await body.locator('table').waitFor();
@@ -543,9 +567,14 @@ export default [
     await app.button('Salva firma', box).click();
     await box.waitFor({ state: 'hidden' });
     const { body: kept } = await stored(app, 'Studio');
-    for (const part of [/<strong/, /<em/, /<u\b/, /Source Serif 4/, /font-size:\s*18px/, /text-align:\s*center/, /[^-]color:\s*(#|rgb)/, /href="https:\/\/example\.invalid\/studio"/, /src="https:\/\/example\.invalid\/logo\.png"/, /<table/, /Dal sorgente/]) assert.match(kept, part);
+    for (const part of [/<strong/, /<em/, /<u\b/, /Source Serif 4/, /font-size:\s*18px/, /text-align:\s*center/, /[^-]color:\s*(#|rgb)/, /href="https:\/\/example\.invalid\/studio"/, /src="https:\/\/example\.invalid\/logo\.png"/, /alt="Logo dello studio"/, /<table/, /Dal sorgente/]) assert.match(kept, part);
   }],
   ['Firme: «Rimuovi formato», poi «Annulla» chiede: «Continua a modificare» resta, «Scarta» non cambia la firma', async (app) => {
+    const made = await stored(app, 'Studio');
+    if (!made?.body.includes('<strong')) {
+      await app.invoke('save_signature', { signature: { id: made?.id ?? 0, name: 'Studio', body: '<p><strong>Alba Neri, Studio Però</strong></p>', modified: made?.modified ?? 0, html: true } });
+      await reload(app);
+    }
     const before = (await stored(app, 'Studio')).body;
     await editSignature(app, 'Studio');
     const box = editing(app);
@@ -553,6 +582,7 @@ export default [
     const ask = dialog(app, 'Scartare le modifiche?');
     // «Annulla» of the bar undoes the text, the one at the bottom closes.
     const close = () => box.getByRole('button', { name: 'Annulla', exact: true }).last().click();
+    await body.locator('strong').first().waitFor();
     await body.getByText('Alba Neri, Studio Però').click({ clickCount: 3 });
     await app.button('Rimuovi formato', box.getByRole('toolbar', { name: 'Formattazione del testo' })).click();
     await body.locator('strong').waitFor({ state: 'detached' });
@@ -646,7 +676,7 @@ export default [
   }],
 
   ['Archivio locale: limite, archivio illimitato, copia offline e «Aggiorna lo stato dell\'archivio» di una casella', async (app) => {
-    const { id } = await account(app, OTHER);
+    const { id } = await studio(app);
     const policy = async () => (await app.invoke('get_account_storage', { accountId: id })).policy;
     const before = await policy();
     const store = async (what, check) => {
@@ -676,7 +706,7 @@ export default [
   }],
   ['Archivio locale: un limite più piccolo chiede prima, poi libera il computer e lascia Gmail com’è', async (app) => {
     const subject = 'Da alleggerire';
-    const { id } = await account(app, OTHER);
+    const { id } = await studio(app);
     const usage = () => app.invoke('get_account_storage', { accountId: id });
     const { policy: before } = await usage();
     app.google.mailbox(OTHER).add(compose({ from: BRUNO, to: OTHER, subject, body: 'Una riga lunga per occupare spazio.\n'.repeat(8000) }));
@@ -814,29 +844,6 @@ export default [
       if (now.mcp_installed && now.config_path) assert.match(await fs.readFile(now.config_path, 'utf8'), /qamille[^]*--mcp/i);
     }
   }],
-  ['Riunioni: promemoria, «Modello», «Microfono» e «Audio del computer» si salvano; senza audio non c’è nulla da eliminare', restoring(async (app, before) => {
-    await app.section('Riunioni');
-    await app.button('Elimina l\'audio…').click();
-    await app.page.getByText('Non c’è audio da eliminare.').first().waitFor();
-    const other = (await app.invoke('meeting_models')).find((model) => model.id !== before.meeting_model);
-    await app.choose('Modello', `${other.name} ·`);
-    await turn(toggle(app, 'Promemoria riunioni'), !before.meeting_reminders);
-    // A runner has no sound card: the system's default is then the only choice.
-    const chosen = {};
-    for (const [name, field] of [['Microfono', 'meeting_microphone'], ['Audio del computer', 'meeting_system_audio']]) {
-      await app.page.getByRole('combobox', { name, exact: true }).click();
-      const options = app.page.getByRole('option');
-      await options.first().waitFor();
-      if ((await options.count()) > 1) {
-        await options.last().click();
-        chosen[field] = true;
-      } else await app.page.keyboard.press('Escape');
-    }
-    await save(app);
-    const now = await settings(app);
-    assert.deepEqual([now.meeting_model, now.meeting_reminders], [other.id, !before.meeting_reminders]);
-    for (const field of Object.keys(chosen)) assert.ok(now[field], `${field} is not saved`);
-  })],
 
   ['Una lettura non riuscita si dice, e «Riprova», «Ricarica permessi» e «Riprova il controllo» la rifanno', async (app) => {
     for (const [section, command, name, back] of [
@@ -853,6 +860,7 @@ export default [
       await again.click();
       await back().waitFor();
       await again.waitFor({ state: 'hidden' });
+      await closeNotices(app);
     }
   }],
   ['Account: «Imposta una frase di trasferimento», «Cambia la frase» e «Rimuovi la frase»', async (app) => {
@@ -897,6 +905,7 @@ export default [
     await start();
     await app.approve(THIRD, { deny: true });
     await app.page.getByText(/L'accesso è stato annullato nel browser/).first().waitFor();
+    await closeNotices(app);
     await start();
     try {
       await app.approve(THIRD);
@@ -1000,13 +1009,44 @@ export default [
   }],
   ['Calcolo: «Nessun server» e «Un server Qamille», e Riunioni lo sa subito', async (app) => {
     await connected(app);
+    const { meeting_model } = await settings(app);
     for (const [choice, mode, help] of [['Nessun server', 'off', /Senza server le registrazioni/], ['Un server Qamille', 'server', /Trascrive il server indicato/]]) {
       await app.section('Calcolo');
       await app.choose('Calcolo', choice);
       await until(`the mode is ${mode}`, async () => (await status(app)).compute_mode === mode);
       await app.section('Riunioni');
       await app.page.getByText(help).waitFor();
+      // The model has its name once the lists are read. Having no server is a choice, not an error.
+      await app.page.getByRole('combobox', { name: 'Modello', exact: true }).filter({ hasText: meeting_model }).waitFor();
+      assert.equal(await note(app, /collegato al server/i).count(), 0);
     }
+  }],
+  ['Riunioni: promemoria, «Modello», «Microfono» e «Audio del computer» si salvano; senza audio non c’è nulla da eliminare', async (app) => {
+    // The models are the server's.
+    await connected(app);
+    await restoring(async (app, before) => {
+      await app.section('Riunioni');
+      await app.button('Elimina l\'audio…').click();
+      await app.page.getByText('Non c’è audio da eliminare.').first().waitFor();
+      const other = (await app.invoke('meeting_models')).find((model) => model.id !== before.meeting_model);
+      await app.choose('Modello', `${other.name} ·`);
+      await turn(toggle(app, 'Promemoria riunioni'), !before.meeting_reminders);
+      // A runner has no sound card: the system's default is then the only choice.
+      const chosen = {};
+      for (const [name, field] of [['Microfono', 'meeting_microphone'], ['Audio del computer', 'meeting_system_audio']]) {
+        await app.page.getByRole('combobox', { name, exact: true }).click();
+        const options = app.page.getByRole('option');
+        await options.first().waitFor();
+        if ((await options.count()) > 1) {
+          await options.last().click();
+          chosen[field] = true;
+        } else await app.page.keyboard.press('Escape');
+      }
+      await save(app);
+      const now = await settings(app);
+      assert.deepEqual([now.meeting_model, now.meeting_reminders], [other.id, !before.meeting_reminders]);
+      for (const field of Object.keys(chosen)) assert.ok(now[field], `${field} is not saved`);
+    })(app);
   }],
   ['Calcolo: «Disattiva» un altro dispositivo e «Cambia password»', async (app) => {
     await connected(app);
@@ -1105,6 +1145,7 @@ export default [
     await until('the server knows this computer', async () => (await app.invoke('compute_status')).unlinked === false);
   }],
   ['Account: «Sincronizza le caselle tra i miei computer», per tutte e per una sola', async (app) => {
+    await studio(app);
     await connected(app);
     await reopen(app, 'Account');
     await until('both mailboxes are on the server', () => server.holds(ME) && server.holds(OTHER), { timeout: 60000 });
@@ -1117,6 +1158,7 @@ export default [
     await until('the mailbox is back on the server', () => server.holds(OTHER));
   }],
   ['Account: una casella tolta su un altro computer: «Tienila solo qui» e «Rimuovi anche qui»', async (app) => {
+    const { id } = await studio(app);
     await connected(app);
     await until('the mailbox is on the server', () => server.holds(OTHER), { timeout: 60000 });
     const elsewhere = async (email) => {
@@ -1129,7 +1171,6 @@ export default [
     };
     await elsewhere(OTHER);
     await app.button(`Tienila solo qui: casella ${OTHER}`).click();
-    const { id } = await account(app, OTHER);
     await until('it stays only here', async () => { const now = await app.invoke('sync_status'); return !now.removals.length && now.mailboxes.find((one) => one.account_id === id).enabled === false; });
     await turn(toggle(app, `Sincronizza ${OTHER}`), true);
     await until('it is shared again', () => server.holds(OTHER));
@@ -1143,11 +1184,12 @@ export default [
     });
   }],
   ['Calcolo: disattivare un dispositivo con «Revoca gli accessi alle caselle» li toglie anche a Google', async (app) => {
+    await studio(app);
     await connected(app);
     const answer = app.google.answer;
     const alive = () => [...app.google.oauth.refresh.values()].some((grant) => grant.email === THIRD);
     await withViola(app, async () => {
-      await until('the third mailbox is on the server', () => server.holds(THIRD), { timeout: 60000 });
+      await until('the other two mailboxes are on the server', () => server.holds(OTHER) && server.holds(THIRD), { timeout: 60000 });
       // Alba's own access stays: what is not synchronized is not revoked.
       await reopen(app, 'Account');
       await turn(toggle(app, `Sincronizza ${ME}`), false);
@@ -1165,6 +1207,7 @@ export default [
           await app.button('Disattiva', dialog(app, 'Disattivare «Tablet»?')).click();
           await app.button('Riprova la revoca').waitFor();
         }, { error: true });
+        await closeNotices(app);
         await app.button('Riprova la revoca').click();
         const report = note(app, 'Accessi alle caselle');
         await report.getByText(`${THIRD}: revoca non riuscita`).waitFor();
@@ -1175,6 +1218,7 @@ export default [
           assert.equal((await first(asked)).url, 'https://myaccount.google.com/permissions');
         });
         refusing = false;
+        await closeNotices(app);
         await app.button('Riprova', report).click();
         await report.getByText(`${THIRD}: accesso revocato`).waitFor();
         assert.ok(!alive(), 'Google still knows the access');
@@ -1212,7 +1256,12 @@ export default [
         await until('the program sees another model', mismatch, { timeout: 60000 });
         const made = server.asked('POST /v1/embeddings').length;
         await reopen(app, section);
-        await app.button('Reindicizza').first().click({ timeout: 60000 });
+        // In «Ricerca» the button comes when the indexing meets the new model, with a notice that covers it.
+        await until('«Reindicizza» is pressed', async () => {
+          await closeNotices(app);
+          await app.button('Reindicizza').first().click({ timeout: 2000 });
+          return true;
+        }, { timeout: 90000 });
         await until('the vectors are made again', async () => server.asked('POST /v1/embeddings').length > made && !(await mismatch()), { timeout: 90000 });
       }
     } finally { server.model = was; }
@@ -1246,6 +1295,8 @@ export default [
   }],
   ['Calcolo: «Elimina account» chiede la password e cancella l’account dal server', async (app) => {
     await connected(app);
+    const mailboxes = async () => (await snapshot(app)).accounts.map((one) => one.email);
+    const before = await mailboxes();
     try {
       await reopen(app, 'Calcolo');
       const ask = dialog(app, 'Eliminare l\'account?');
@@ -1263,7 +1314,8 @@ export default [
       await until('the account is gone', () => server.gone);
       await app.button('Collegati a un server').waitFor();
       assert.equal((await status(app)).connected, false);
-      assert.equal((await snapshot(app)).accounts.length, 2);
+      assert.ok(before.length);
+      assert.deepEqual(await mailboxes(), before);
     } finally {
       // The areas that follow work without a server.
       if ((await status(app)).connected) {

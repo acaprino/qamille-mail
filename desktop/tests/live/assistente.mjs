@@ -15,7 +15,8 @@ const model = http.createServer((request, response) => {
     const { answer, words, status, page, hold } = ai;
     asked.push(call);
     await hold;
-    const text = typeof answer === 'function' ? answer(call) : answer;
+    // A recording to transcribe is a form, with no messages for `answer` to read.
+    const text = typeof answer === 'function' && !call.form ? answer(call) : answer;
     const good = call.form ? { segments: words } : call.path === '/v1/messages' ? { content: [{ type: 'text', text }] } : { choices: [{ message: { content: text } }] };
     response.writeHead(status, { 'content-type': page ? 'text/html' : 'application/json' });
     response.end(page ? '<html><h1>Bad gateway</h1></html>' : JSON.stringify(status === 200 ? good : { error: { message: 'Quota di prova finita' } }));
@@ -66,13 +67,36 @@ export async function answered(app, question, answer) {
   await talk(app).getByText(answer, { exact: true }).waitFor();
   return call;
 }
+/** What the prompt says of the exchanges before this question, oldest first. */
+const earlier = (call) => JSON.parse(prompt(call).match(/Earlier exchanges in this conversation \(quoted JSON\): (.*)$/m)[1]);
+/** A time as the prompt writes it, with the clock of Rome that Settings asks for. */
+export function inRome(at) {
+  const part = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Rome', weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(at).map(({ type, value }) => [type, value]));
+  return `${part.weekday} ${part.day} ${part.month.slice(0, 3)} ${part.year}, ${part.hour}:${part.minute}`;
+}
+/** Google Calendar is linked, by its own area or here when this one runs alone, and these events have arrived. */
+export async function synced(app, titles) {
+  await app.place('Calendario');
+  const refresh = app.button('Sincronizza i calendari visibili');
+  const link = app.button(/^Collega Google Calendar/, app.sidebar).first();
+  await refresh.or(link).first().waitFor();
+  if (!(await refresh.isVisible())) {
+    await link.click();
+    await app.approve();
+    await app.button(/^Calendario principale/, app.sidebar).waitFor();
+  }
+  await refresh.click();
+  await until('the events are here', async () => { const events = await app.invoke('list_events'); return titles.every((title) => events.some((e) => e.title === title)); }, { timeout: 60000 });
+}
 /** Opens `name` from «Fonti»: the sources of one answer are the menu itself, those of more answers are under their question. */
 export async function openSource(app, question, name) {
   await app.button('Fonti delle risposte').click();
   const item = app.page.getByRole('menuitem', { name, exact: typeof name === 'string' }).last();
   const turn = app.page.getByRole('menuitem', { name: question, exact: true }).last();
-  await until('the sources are listed', async () => await item.isVisible() || await turn.isVisible());
-  if (!(await item.isVisible())) await turn.press('ArrowRight');
+  await until('the sources are listed', async () => {
+    if (await item.isVisible()) return true;
+    await turn.hover({ timeout: 1000 });
+  }, { every: 500 });
   await item.click();
 }
 
@@ -104,13 +128,18 @@ export default [
     assert.equal(call.model, 'prova');
     assert.match(prompt(call), /Benvenuta in studio from \S+ on \w{3} \d{2} \w{3} \d{4}, \d{2}:\d{2}: /);
     assert.match(prompt(call), /la scrivania è pronta/);
-    assert.match(prompt(call), /Current local date and time: \w{3} \d{2} \w{3} \d{4}, \d{2}:\d{2} \(UTC/);
+    const [, date, offset] = prompt(call).match(/Current local date and time: (\w{3} \d{2} \w{3} \d{4}, \d{2}:\d{2}) \(UTC(\+0[12]:00)\)/);
+    // The clock of Settings, not the one of the computer.
+    const at = Date.parse(`${date.slice(4)} GMT${offset.replace(':', '')}`);
+    assert.equal(inRome(at), date);
+    assert.ok(Math.abs(Date.now() - at) < 3 * 60_000, `${date} ${offset} is not now`);
   }],
   ['Una seconda domanda porta con sé la prima', async (app) => {
     await app.place('Assistente');
     await answered(app, 'Di che colore dipingo la parete?', 'Dipingila di verde salvia.');
     const call = await answered(app, 'E il soffitto?', 'Lascialo bianco gesso.');
-    assert.match(prompt(call), /Earlier exchanges in this conversation[\s\S]*Di che colore dipingo la parete\?[\s\S]*Dipingila di verde salvia\./);
+    assert.deepEqual(earlier(call).at(-1), { question: 'Di che colore dipingo la parete?', answer: 'Dipingila di verde salvia.' });
+    assert.match(prompt(call), /^Current question: E il soffitto\?$/m);
   }],
   ['«Copia» e «Riprova» sotto una risposta', async (app) => {
     await app.place('Assistente');
@@ -125,15 +154,13 @@ export default [
   ['«Quali meeting ho in programma?» e altre domande sugli impegni leggono il calendario', async (app) => {
     const start = new Date(Date.now() + 3_600_000);
     app.google.calendars.put(ME, { summary: 'Incontro con il geometra', start: { dateTime: start.toISOString() }, end: { dateTime: new Date(start.getTime() + 3_600_000).toISOString() } });
-    await app.place('Calendario');
-    await app.button('Sincronizza i calendari visibili').click();
-    await until('the event is here', async () => (await app.invoke('list_events')).some((e) => e.title === 'Incontro con il geometra'), { timeout: 60000 });
+    await synced(app, ['Incontro con il geometra']);
     await app.place('Assistente');
     for (const [question, answer] of [
       ['Quali meeting ho in programma?', 'Hai un incontro con il geometra.'],
       ['Che riunioni ho domani?', 'Domani non hai riunioni.'],
       ['Che impegni ho oggi?', 'Oggi vedi il geometra.'],
-    ]) assert.match(prompt(await answered(app, question, answer)), /Event Incontro con il geometra on /, question);
+    ]) assert.ok(prompt(await answered(app, question, answer)).includes(`Event Incontro con il geometra on ${inRome(start)}\n`), question);
   }],
   ['Un errore del modello si legge e «Riprova» funziona', async (app) => {
     await app.place('Assistente');
@@ -159,6 +186,8 @@ export default [
       await ask(app, 'Quanto ci metti?');
       await app.button('Interrompi').click();
       await talk(app).getByText('Interrotto', { exact: true }).waitFor();
+      // What a person asked for is not an error.
+      assert.equal(await talk(app).getByRole('alert').count(), 0);
     } finally { release(); }
     await answered(app, 'E adesso?', 'Adesso rispondo subito.');
     assert.equal(await talk(app).getByText('Arrivo troppo tardi.').count(), 0);

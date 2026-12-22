@@ -1,4 +1,4 @@
-use super::{AppError, AppResult, ServiceContext, events::AppEvent, ports::OutgoingMessage};
+use super::{AppError, AppResult, ServiceContext, events::AppEvent, ports::{OutgoingMessage, RegionalSettings}};
 use crate::domain::{
     mail_identity::parse_recipient,
     model::{Draft, Email, NO_SIGNATURE, SignatureBinding, Store},
@@ -55,9 +55,9 @@ pub(super) fn validate_sender(store: &Store, draft: &Draft) -> AppResult<()> {
 }
 
 /// The text a reply or a forward carries below the new one, headed in the language of the program.
-fn quoted(email: &Email, forward: bool, locale: &str) -> String {
-    let italian = locale.starts_with("it");
-    let date = rules::fmt_full_in(email.date, locale);
+fn quoted(email: &Email, forward: bool, regional: &RegionalSettings) -> String {
+    let italian = regional.locale.starts_with("it");
+    let date = rules::fmt_full_in(email.date, &regional.locale, regional.time_zone.parse().unwrap_or(chrono_tz::UTC));
     if !forward {
         return if italian {
             format!("Il {date}, {} ha scritto:\n{}", email.from_addr, email.body)
@@ -100,24 +100,38 @@ fn reply_target(store: &Store, email: &Email) -> String {
 }
 
 /// The Message-IDs of the conversation above `parent`, oldest first, for the References header.
-/// Followed through the saved messages: a message records only its direct parent.
-fn ancestors<'a>(store: &'a Store, parent: &'a Email) -> Vec<String> {
+fn ancestors(store: &Store, parent: &Email) -> Vec<String> {
     const LONGEST_CHAIN: usize = 20;
     fn bare(id: &str) -> &str { id.trim().trim_matches(['<', '>']) }
-    let mut chain = vec![bare(&parent.message_id)];
-    let mut above = bare(&parent.in_reply_to);
-    while !above.is_empty() && !chain.contains(&above) && chain.len() <= LONGEST_CHAIN {
-        chain.push(above);
-        above = store.emails.iter()
-            .find(|e| e.account_id == parent.account_id && bare(&e.message_id) == above)
-            .map(|e| bare(&e.in_reply_to)).unwrap_or_default();
+    let own = bare(&parent.message_id);
+    let mut chain: Vec<&str> = Vec::new();
+    let mut message = Some(parent);
+    while let Some(email) = message {
+        let known = chain.len();
+        for id in std::iter::once(&email.in_reply_to).chain(email.references.iter().rev()).map(|id| bare(id)) {
+            if !id.is_empty() && id != own && !chain.contains(&id) {
+                chain.push(id);
+            }
+        }
+        // Its References name everything above it, also what is not saved here: only a message without them
+        // (sent from here, or saved before they were kept) is followed through its own parent.
+        let followed = email.references.is_empty() && chain.len() > known && chain.len() < LONGEST_CHAIN;
+        message = followed
+            .then(|| store.emails.iter().find(|e| e.account_id == parent.account_id && bare(&e.message_id) == bare(&email.in_reply_to)))
+            .flatten();
     }
-    chain[1..].iter().rev().map(|id| id.to_string()).collect()
+    if chain.len() > LONGEST_CHAIN {
+        // The first message is the one that names the conversation: a long chain loses those after it.
+        let first = chain.pop();
+        chain.truncate(LONGEST_CHAIN - 1);
+        chain.extend(first);
+    }
+    chain.into_iter().rev().map(String::from).collect()
 }
 
 /// Start desktop and assistant drafts with the same sender, signature and quoted conversation.
 pub(crate) fn new_message(
-    store: &Store, account_id: u32, source: Option<&Email>, forward: bool, locale: &str, now: i64,
+    store: &Store, account_id: u32, source: Option<&Email>, forward: bool, regional: &RegionalSettings, now: i64,
 ) -> AppResult<Draft> {
     let account = store.account(account_id).ok_or_else(|| AppError::missing("Account"))?;
     let mut draft = Draft {
@@ -138,7 +152,7 @@ pub(crate) fn new_message(
         } else {
             format!("{prefix} {}", email.subject)
         };
-        draft.quote = quoted(email, forward, locale);
+        draft.quote = quoted(email, forward, regional);
         if !forward {
             draft.to = reply_target(store, email);
             draft.reply_to = Some(email.id);
@@ -200,8 +214,8 @@ impl DraftService {
                 .or_else(|| email.as_ref().map(|e| e.account_id))
                 .or_else(|| store.accounts.first().map(|a| a.id))
                 .ok_or_else(|| AppError::validation("Add an account first"))?;
-            let locale = self.context.clock.regional(&store.settings).locale;
-            let mut draft = new_message(store, account_id, email.as_ref(), forward, &locale, self.context.clock.now())?;
+            let regional = self.context.clock.regional(&store.settings);
+            let mut draft = new_message(store, account_id, email.as_ref(), forward, &regional, self.context.clock.now())?;
             draft.id = store.new_id();
             draft.attachments = attachments;
             store.drafts.push(draft.clone());

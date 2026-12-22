@@ -350,7 +350,8 @@ fn settings_round_trip_priority_and_roles() {
     let (fx, _) = online();
     fx.service.save_settings(keys(&["google:2", "local"]), keys(&["ciao"])).unwrap();
     let settings = fx.service.settings().unwrap();
-    assert_eq!(settings.priority, vec![BookId::google(2), BookId::local()]);
+    assert_eq!(state(&fx).settings.priority, vec![BookId::google(2), BookId::local()]);
+    assert_eq!(settings.priority, vec![BookId::google(2), BookId::local(), BookId::google(1)], "a book the order does not name comes last");
     assert_eq!(settings.roles, vec!["ciao".to_string()]);
 }
 
@@ -633,6 +634,7 @@ fn a_write_refused_for_missing_consent_forgets_the_grant_and_stays_pending() {
     gateway.write_without_consent.lock().unwrap().insert(1);
     let outcome = fx.service.flush_queue().unwrap();
     assert!(outcome.iter().any(|o| o.book == "google:1" && !o.ok), "{outcome:?}");
+    assert!(refused_write(&outcome).unwrap().contains("allow writing again"), "{outcome:?}");
     let st = state(&fx);
     assert!(!st.settings.write_granted.contains(&"google:1".to_string()), "the remembered grant is dropped");
     assert!(st.settings.write_granted.contains(&"google:2".to_string()), "other books keep theirs");

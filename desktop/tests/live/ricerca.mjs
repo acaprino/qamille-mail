@@ -1,5 +1,5 @@
 // Search: what is on this computer, the filters, the operators, and Gmail's own search for what is not here.
-import { addresses } from '../support/fake-google/mime.mjs';
+import { addresses, words } from '../support/fake-google/mime.mjs';
 import { compose } from '../support/fake-google/index.mjs';
 import { assert, FRIEND, ME, OTHER, until } from '../support/live-app.mjs';
 import { ALBA, BRUNO, date, pdf } from './dati.mjs';
@@ -116,10 +116,18 @@ export default [
     await gives(app, '');
   })],
   ['Un trattino fra spazi è punteggiatura, attaccato a una parola la esclude', searching(async (app) => {
-    for (const [query, names] of [['Zefiro - città', 'città'], ['Zefiro -città', 'primo bollettino tabella lontano'], ['Zefiro primo -', 'primo']]) {
+    for (const [query, names] of [['Zefiro - città', 'città'], ['Zefiro primo -', 'primo']]) {
       await search(app, query);
       await gives(app, names, query);
     }
+    // Only a text that was read can be said not to hold a word: «tabella», with a file nobody can read, stays out and
+    // the results are called partial.
+    await indexed(app, 'zefiro noce', 'Zefiro primo');
+    await indexed(app, 'zefiro buongiorno', 'Zefiro bollettino');
+    await indexed(app, 'zefiro tace', 'Zefiro lontano');
+    await search(app, 'Zefiro -città');
+    await gives(app, 'primo bollettino lontano', 'Zefiro -città');
+    await app.button('Risultati parziali').waitFor();
   })],
   ['Gli operatori scritti a mano: persone, oggetto, testo, allegati, etichetta, cartella, OR ed esclusione', searching(async (app) => {
     // Each row differs from the one before: a list that did not change fails.
@@ -369,6 +377,8 @@ export default [
     await app.button('Annulla ricerca sul server').waitFor({ state: 'hidden', timeout: 60000 });
     assert.equal(asked(app), before);
     assert.equal(await app.row('Premio alla città').count(), 0);
+    // What a person asked for is not an error.
+    assert.equal(await app.page.getByText('Ricerca sul server annullata').count(), 0);
     await onServer(app).click();
     await app.row('Premio alla città').first().waitFor({ timeout: 60000 });
     assert.ok(asked(app) > before);
@@ -430,8 +440,25 @@ export default [
   ['Il testo dentro un allegato si trova', searching(async (app) => {
     await indexed(app, 'Saldo entro venerdì', 'Contratto firmato');
     await found(app, [], ['Benvenuta in studio']);
-    await indexed(app, 'noleggio 321', 'Zefiro città');
+    // The text of a PDF is read by the Qamille server, which this program does not have: Gmail, which reads it too, finds it.
+    const { box } = app;
+    const real = box.matches;
+    box.matches = (message, query) => real.call(box, message, query) || (query === 'noleggio 321' && words(message.mime.get('subject')) === 'Zefiro città');
+    try {
+      await search(app, 'noleggio 321');
+      await until('nothing on this computer', async () => !(await rows(app).count()));
+      await details(app);
+      await onServer(app).click();
+      await app.row('Zefiro città').first().waitFor({ timeout: 60000 });
+      await app.page.keyboard.press('Escape');
+    } finally { delete box.matches; }
   })],
+  ['Senza server l’indice delle parole arriva in fondo, e la riga di stato non resta su «Indicizzazione»', async (app) => {
+    const indexing = app.page.getByRole('status').filter({ hasText: 'Indicizzazione' });
+    await until('there is nothing more to index', async () => !(await indexing.count()), { timeout: 90000 });
+    const [mine] = (await app.invoke('indexing_status')).filter((one) => one.account === ME);
+    assert.ok(mine.percent > 80, `${mine.percent}%, ${mine.indexed_present} of ${mine.total}`);
+  }],
   ['Svuotare il campo riporta tutta la posta', async (app) => {
     await app.folder('Posta in arrivo');
     await search(app, 'scrivania');

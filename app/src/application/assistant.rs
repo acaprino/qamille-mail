@@ -2,7 +2,8 @@ use super::{
     AppError, AppResult, ServiceContext,
     ports::{AssistantGateway, SearchGateway, SearchHit},
 };
-use crate::domain::rules;
+use chrono::TimeZone;
+use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use unicode_normalization::UnicodeNormalization;
@@ -58,7 +59,7 @@ pub(crate) fn title_in_question(question: &[String], title: &str) -> bool {
 
 /// Only a question about appointments may include calendar data. For a named event, use that event;
 /// otherwise include the titles and dates of the next two weeks. Notes require a named event.
-pub(crate) fn calendar_context(events: &[crate::model::Event], question: &str, now: i64) -> String {
+pub(crate) fn calendar_context(events: &[crate::model::Event], question: &str, now: i64, zone: Tz) -> String {
     let words = normalized_words(question);
     let question = question.to_lowercase();
     let named_any = |names: &[&str]| words.iter().any(|word| names.contains(&word.as_str()));
@@ -91,7 +92,7 @@ pub(crate) fn calendar_context(events: &[crate::model::Event], question: &str, n
     let mut context = String::new();
     for event in upcoming.into_iter().take(30) {
         let title: String = event.title.chars().take(180).collect();
-        context.push_str(&format!("Event {title} on {}\n", rules::fmt_full(event.start)));
+        context.push_str(&format!("Event {title} on {}\n", written(event.start, zone)));
         if has_named_event && wants_notes {
             context.extend(event.notes.chars().take(500));
             context.push('\n');
@@ -100,11 +101,15 @@ pub(crate) fn calendar_context(events: &[crate::model::Event], question: &str, n
     context
 }
 
+/// An instant in the time zone of Settings, as the pages show it: the computer may be in another one.
+fn written(at: i64, zone: Tz) -> String {
+    zone.timestamp_opt(at, 0).single().map(|at| at.format("%a %d %b %Y, %H:%M").to_string()).unwrap_or_default()
+}
+
 /// The instant a question is asked, so that «today» and «yesterday» mean something to the model.
-fn asked_at(now: i64) -> String {
-    use chrono::TimeZone;
-    let offset = chrono::Local.timestamp_opt(now, 0).single().map(|at| at.format("%:z").to_string()).unwrap_or_default();
-    format!("Current local date and time: {} (UTC{offset})", rules::fmt_full(now))
+fn asked_at(now: i64, zone: Tz) -> String {
+    let offset = zone.timestamp_opt(now, 0).single().map(|at| at.format("%:z").to_string()).unwrap_or_default();
+    format!("Current local date and time: {} (UTC{offset})", written(now, zone))
 }
 
 fn is_mail_word(word: &str) -> bool {
@@ -177,11 +182,12 @@ impl AssistantService {
             // Without the meaning index a search wants every word, and no message holds a whole question.
             sources = self.search.search(&store, &any, 8)?;
         }
+        let zone = self.context.clock.regional(&store.settings).time_zone.parse::<Tz>().unwrap_or(chrono_tz::UTC);
         let mut context = String::new();
         let reader = super::mail::MailService::new(self.context.clone());
         for hit in &sources {
             if let Some(e) = store.email(hit.email_id) {
-                let date = if e.date_missing { String::new() } else { format!(" on {}", rules::fmt_full(e.date)) };
+                let date = if e.date_missing { String::new() } else { format!(" on {}", written(e.date, zone)) };
                 if hit.passage.is_empty() {
                     // A keyword match can supply current message context, never a verified quotation.
                     if hit.attachment.is_none() && hit.score == 0.0 {
@@ -197,7 +203,7 @@ impl AssistantService {
             }
         }
         let now = self.context.clock.now();
-        context.push_str(&calendar_context(&store.events, question, now));
+        context.push_str(&calendar_context(&store.events, question, now, zone));
         let mut meeting_sources = vec![];
         if let Some(meetings) = &self.meetings && include_meeting_sources(question) {
             let mut seen = std::collections::HashSet::new();
@@ -212,7 +218,7 @@ impl AssistantService {
             context.push_str(&format!("Meeting [{}] {} — fonte {} / versione {} / posizione audio {} ms: {}\n", hit.meeting_id, hit.title, hit.segment_id.as_deref().unwrap_or(&hit.kind), hit.version.as_deref().unwrap_or("legacy"), hit.at_ms.map(|t| t.to_string()).unwrap_or_else(|| "non disponibile".into()), hit.text));
         }
         // Beside the question, not in the context: that is quoted mail, and the built-in rules show it to the person.
-        let asked = format!("{}\n\n{}", question_with_history(question, history), asked_at(now));
+        let asked = format!("{}\n\n{}", question_with_history(question, history), asked_at(now, zone));
         Ok(Answer {
             text: self
                 .assistant
@@ -336,6 +342,20 @@ mod calendar_privacy_tests {
     use super::*;
     use crate::model::Event;
 
+    fn calendar_context(events: &[Event], question: &str, now: i64) -> String {
+        super::calendar_context(events, question, now, chrono_tz::UTC)
+    }
+
+    #[test]
+    fn the_model_reads_every_time_in_the_zone_of_settings() {
+        let rome = chrono_tz::Europe::Rome;
+        // 22 December 2026, 23:30 UTC: already the next day in Rome. In July Rome is two hours ahead.
+        assert_eq!(asked_at(1_797_982_200, rome), "Current local date and time: Wed 23 Dec 2026, 00:30 (UTC+01:00)");
+        assert_eq!(asked_at(1_782_907_200, rome), "Current local date and time: Wed 01 Jul 2026, 14:00 (UTC+02:00)");
+        let events = [Event { title: "Geometra".into(), start: 1_797_982_200, end: 1_797_985_800, ..Default::default() }];
+        let context = super::calendar_context(&events, "Che impegni ho domani?", 1_797_900_000, rome);
+        assert_eq!(context, "Event Geometra on Wed 23 Dec 2026, 00:30\n");
+    }
     #[test]
     fn a_whole_question_becomes_a_search_for_any_of_its_words() {
         assert_eq!(super::any_word("Che cosa dice Bruno della scrivania?").as_deref(), Some("bruno OR scrivania"));

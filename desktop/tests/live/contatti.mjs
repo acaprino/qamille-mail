@@ -459,7 +459,7 @@ export default [
         return real.call(store, call);
       };
       await edit(app, 'Piero Rifiuto', { Ruolo: 'Sarto' });
-      await toast(app, 'non è arrivata a Google').waitFor();
+      await toast(app, 'non è arrivata a Google: The caller does not have permission').waitFor(); // not the one of a step before
       await sources(app).getByText(/^Errore/).waitFor();
       assert.equal(people(app, 'Piero Rifiuto')[0].organizations, undefined);
     } finally { delete store.handle; }
@@ -607,9 +607,13 @@ export default [
     await make(app, 'Locale', { name: 'Centralino Due', emails, org: 'Dal computer' });
     const companies = async () => (await cards(app, 'centralino')).map((c) => c.fields.org).sort().join(', ');
     const before = await companies();
-    assert.ok(['Da Google', 'Dal computer'].includes(before), before);
     await app.section('Rubrica');
-    const second = (await app.page.getByRole('list', { name: 'Ordine delle rubriche' }).getByRole('listitem').nth(1).innerText()).trim();
+    const [first, second] = (await until('the two books', async () => {
+      const books = await app.page.getByRole('list', { name: 'Ordine delle rubriche' }).getByRole('listitem').allInnerTexts();
+      return books.length === 2 && books;
+    })).map((book) => book.trim());
+    // The order on the screen is the one in use, also before anyone has saved one.
+    assert.equal(before, first.includes('Locale') ? 'Dal computer' : 'Da Google');
     const store = async (expected) => {
       await app.button('Salva').click();
       await until(`the company is ${expected}`, async () => (await companies()) === expected);

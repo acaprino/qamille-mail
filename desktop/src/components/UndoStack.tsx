@@ -1,10 +1,11 @@
 import { Item, Presence } from '../ui/motion';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type RefCallback } from 'react';
 import Button from '../ui/Button';
 import Count from '../ui/Count';
 import Icon from '../ui/Icon';
 import Note from '../ui/Note';
 import Progress from '../ui/Progress';
+import { reportBottomRoom } from '../lib/bottom-room';
 import { cn } from '../lib/utils';
 import { undoLabel } from '../lib/undo';
 import {
@@ -22,6 +23,19 @@ export type UndoStackProps = {
   actions: UndoAction[];
   undo: (action: UndoAction) => Promise<void>;
   dismiss: (id: number) => Promise<void>;
+};
+
+/** The space under the stack (`.undo-stack` in styles.css). */
+const FOOT = 20;
+// Sigrid's notices stand above the stack and the open composer lifts its buttons over both: none covers another's buttons.
+const keepRoom: RefCallback<HTMLElement> = (stack) => {
+  if (!stack) return;
+  const watch = new ResizeObserver(() => reportBottomRoom('undo', stack.offsetHeight + FOOT));
+  watch.observe(stack);
+  return () => {
+    watch.disconnect();
+    reportBottomRoom('undo', 0);
+  };
 };
 
 export default function UndoStack({ actions, undo, dismiss }: UndoStackProps) {
@@ -63,6 +77,7 @@ export default function UndoStack({ actions, undo, dismiss }: UndoStackProps) {
   )).size;
   return (
     <section
+      ref={keepRoom}
       className="undo-stack"
       aria-label={tr('Azioni recenti sulle email', 'Recent email actions')}
     >

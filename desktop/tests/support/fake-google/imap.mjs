@@ -132,8 +132,10 @@ export function serveImap(socket, google) {
     return rowsOf('1:*', false).filter(test);
   }
 
-  function fetch(rows, wanted) {
-    const items = Array.isArray(wanted) ? wanted : [wanted];
+  function fetch(rows, wanted, byUid) {
+    const asked = Array.isArray(wanted) ? wanted : [wanted];
+    // The answer to a UID FETCH always names the UID, asked or not (RFC 3501, 6.4.8).
+    const items = byUid && !asked.some((item) => item.toUpperCase() === 'UID') ? ['UID', ...asked] : asked;
     for (const { uid, seq, message } of rows) {
       const parts = [`* ${seq} FETCH (`];
       items.forEach((item, i) => {
@@ -260,7 +262,7 @@ export function serveImap(socket, google) {
       send(`* SEARCH${found.length ? ` ${found.join(' ')}` : ''}\r\n`);
       return ok('SEARCH completed');
     }
-    if (name === 'FETCH' && args.length === 2) { fetch(rowsOf(args[0], byUid), args[1]); return ok('Success'); }
+    if (name === 'FETCH' && args.length === 2) { fetch(rowsOf(args[0], byUid), args[1], byUid); return ok('Success'); }
     if (!['STORE', 'COPY', 'MOVE', 'EXPUNGE'].includes(name)) return bad(tag, line, 'Unknown command');
     if (selected.readOnly) return send(`${tag} NO [READ-ONLY] ${name} not permitted on EXAMINEd folder (Failure)\r\n`);
     if (name === 'STORE' && args.length === 3) { store(rowsOf(args[0], byUid), args[1], args[2]); return ok('Success'); }

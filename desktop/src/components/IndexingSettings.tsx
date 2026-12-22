@@ -9,6 +9,7 @@ import Progress from '../ui/Progress';
 import Switch from '../ui/Switch';
 import { call, desktop, errorText } from '../lib/api';
 import { parseAppEvent } from '../lib/events';
+import { listedTotal } from '../lib/mail-sync';
 import { shortDate } from '../lib/regional';
 import { backendText, tr } from '../lib/i18n';
 import { useReactive } from '../lib/store';
@@ -177,6 +178,7 @@ export default function IndexingSettings() {
         !state.busy &&
         (event?.kind === 'model-progress' ||
           event?.kind === 'index-progress' ||
+          event?.kind === 'index-idle' ||
           (event?.kind === 'history-progress' && event.complete))
       )
         void refresh();
@@ -293,7 +295,7 @@ export default function IndexingSettings() {
                 <>
                   <Text as="p" variant="muted" data-testid="history-coverage">
                     {tr('In elenco', 'Listed')}: {row.listed ?? 0}
-                    {row.history.total ? ` ${tr('di', 'of')} ${row.history.total}` : ''} ·{' '}
+                    {row.history.total ? ` ${tr('di', 'of')} ${listedTotal(row.listed ?? 0, row.history)}` : ''} ·{' '}
                     {tr('Indicizzati per contenuto', 'Indexed by content')}: {row.indexed_present}
                   </Text>
                   <Text as="p" variant="muted">

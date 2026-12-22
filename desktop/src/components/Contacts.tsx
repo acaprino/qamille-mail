@@ -394,7 +394,7 @@ export default function Contacts({ notify, writeTo }: ContactsProps) {
         const result = await call<
           { status: 'empty' } | { status: 'cancelled' } | { status: 'saved'; path: string; count: number }
         >('contacts_save_vcf', { book: 'local', italian: isItalian() });
-        if (result.status === 'empty') say(tr('La rubrica locale è vuota', 'The local address book is empty'), true);
+        if (result.status === 'empty') say(tr('La rubrica locale è vuota', 'The local address book is empty'));
         if (result.status === 'saved')
           say(tr(`Esportati ${result.count} contatti in ${result.path}`, `Exported ${result.count} contacts to ${result.path}`));
         return;
@@ -402,7 +402,7 @@ export default function Contacts({ notify, writeTo }: ContactsProps) {
       // Browser preview: the sample book is downloaded by the browser.
       const vcf = await call<string>('contacts_export_vcf', { book: 'local' });
       if (!vcf) {
-        say(tr('La rubrica locale è vuota', 'The local address book is empty'), true);
+        say(tr('La rubrica locale è vuota', 'The local address book is empty'));
         return;
       }
       const url = URL.createObjectURL(new Blob([vcf], { type: 'text/vcard;charset=utf-8' }));

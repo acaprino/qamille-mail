@@ -293,6 +293,8 @@ fn fetch_policy_extended<T: Read + Write>(
                     if extensions.is_some() && email.remote_global_id.is_none() { return Err("Mailbox changed while verifying Gmail identities; sync again".into()); }
                     email.folder = folder.logical.clone();
                     if let Some(structure) = row.bodystructure() {
+                        // The headers alone of a message in parts read as an attachment of their own.
+                        email.attachments.clear();
                         attachment_metadata(structure, &mut email.attachments);
                     }
                     if email.date_missing {

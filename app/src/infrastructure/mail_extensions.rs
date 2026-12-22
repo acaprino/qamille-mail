@@ -628,6 +628,22 @@ mod tests {
         session.noop().unwrap();
     }
     #[test]
+    fn a_message_in_parts_counts_only_the_files_of_its_structure() {
+        let header = "Subject: Hi\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n";
+        let words = r#"("TEXT" "PLAIN" ("CHARSET" "UTF-8") NIL NIL "7BIT" 2 1)"#;
+        let file = r#"("APPLICATION" "PDF" ("NAME" "nota.pdf") NIL NIL "BASE64" 40 NIL ("ATTACHMENT" ("FILENAME" "nota.pdf")) NIL NIL)"#;
+        let row = |uid: u32, parts: &str| {
+            format!("* {uid} FETCH (UID {uid} FLAGS () BODYSTRUCTURE ({parts} \"MIXED\") BODY[HEADER] {{{}}}\r\n{header})\r\n", header.len())
+        };
+        let mut session = session(&format!("{}{}a2 OK group\r\na3 OK noop\r\n", row(1, words), row(2, &format!("{words}{file}"))));
+        let rows = super::super::fetch_rows(&mut session, None, &[1, 2]).unwrap();
+        let names: Vec<Vec<String>> = rows.iter().flat_map(|rows| rows.iter())
+            .map(|row| super::super::metadata_row(row, 1, "INBOX", Some(1), "Inbox", None).unwrap().attachments.into_iter().map(|file| file.name).collect())
+            .collect();
+        assert_eq!(names, [vec![], vec!["nota.pdf".to_string()]]);
+        session.noop().unwrap();
+    }
+    #[test]
     fn extension_without_tagged_completion_fails() {
         let mut session = session("* 1 FETCH (UID 9 X-GM-MSGID 42)\r\n");
         assert!(session.extensions.ids("9").is_err());

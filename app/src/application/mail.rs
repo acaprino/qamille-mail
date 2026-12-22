@@ -1012,7 +1012,7 @@ impl MailService {
         for id in accounts {
             let start = cursors.remove(&id).flatten();
             if self.search_cancel.load(Ordering::Relaxed) {
-                report.errors.push("Server search cancelled".into());
+                // The person stopped it: the coverage stays partial, and nothing went wrong.
                 failed = true;
                 next.push(AccountCursor { account_id: id, cursor: start });
                 next.extend(cursors.drain().map(|(account_id, cursor)| AccountCursor { account_id, cursor }));
@@ -1033,7 +1033,9 @@ impl MailService {
                 Ok(page) => page,
                 Err(error) => {
                     failed = true;
-                    report.errors.push(format!("{}: {}", account.email, error.message));
+                    if !self.search_cancel.load(Ordering::Relaxed) {
+                        report.errors.push(format!("{}: {}", account.email, error.message));
+                    }
                     // «Altri risultati» retries this account from where it stood.
                     next.push(AccountCursor { account_id: id, cursor: request.cursor.clone() });
                     continue;
@@ -1599,9 +1601,10 @@ impl MailService {
         crate::domain::attached_message::parse(&document.bytes).map_err(AppError::validation)
     }
     pub fn attached_text(&self, id: u64, attachment_id: u64, path: &[u32]) -> AppResult<String> {
-        if path.is_empty() {
-            return self.attachment_text(id, attachment_id);
+        if path.is_empty() && let Ok(text) = self.attachment_text(id, attachment_id) {
+            return Ok(text);
         }
+        // Read from the file itself, a text that cannot be had says why.
         let document = self.attached_document(id, attachment_id, path)?;
         self.context
             .attachments
@@ -2154,6 +2157,10 @@ impl MailService {
                                     let mut changed = false;
                                     if !email.reply_to_addresses.is_empty() && old.reply_to_addresses != email.reply_to_addresses {
                                         old.reply_to_addresses.clone_from(&email.reply_to_addresses);
+                                        changed = true;
+                                    }
+                                    if !email.references.is_empty() && old.references != email.references {
+                                        old.references.clone_from(&email.references);
                                         changed = true;
                                     }
                                     if seen.is_none_or(|b| b.read == old.read) {

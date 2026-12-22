@@ -90,7 +90,8 @@ export class LiveApp {
     if (!(await this.page.getByRole('heading', { name: 'Impostazioni', exact: true }).count())) await this.sidebar.getByRole('button', { name: 'Impostazioni', exact: true }).click();
     await this.sidebar.getByRole('button', { name: new RegExp(`^${name}`) }).click();
   }
-  row(subject) { return this.page.locator('.mail-row').filter({ hasText: subject }); }
+  /** The rows that are there, not the drawing of one on its way out. */
+  row(subject) { return this.page.locator('.mail-row:not([data-slot="item-exit"] *)').filter({ hasText: subject }); }
   async open(subject) {
     await this.row(subject).first().locator('[data-mail-open]').click();
     await this.page.getByRole('heading', { name: subject }).first().waitFor();
@@ -137,10 +138,15 @@ export class LiveApp {
 
   /** Whatever a step left open is closed, so that the next one starts from the inbox. */
   async settle() {
-    for (let i = 0; i < 3; i++) await this.page.keyboard.press('Escape').catch(() => {});
-    for (const name of ['Scarta modifiche', 'Riprendi la bozza', 'Scarta modifiche', 'Annulla modifiche', 'Scarta', 'Annulla selezione']) {
-      const button = this.button(name).first();
-      if (await button.isVisible().catch(() => false)) await button.click({ timeout: 2000 }).catch(() => {});
+    const press = async (button) => { if (await button.isVisible().catch(() => false)) await button.click({ timeout: 2000 }).catch(() => {}); };
+    for (let i = 0; i < 4; i++) {
+      await this.page.keyboard.press('Escape').catch(() => {});
+      await delay(100); // The question that Escape opens is answered now: another Escape would only close it.
+      for (const name of [/^Chiudi la notifica/, 'Scarta modifiche', 'Riprendi la bozza', 'Annulla modifiche', 'Scarta', 'Annulla selezione']) await press(this.button(name).first());
+    }
+    if (await this.page.locator('[role="dialog"], [role="alertdialog"]').filter({ visible: true }).count().catch(() => 0)) {
+      await this.page.reload();
+      await this.page.locator('[data-compose-main]').waitFor();
     }
     await this.folder('Posta in arrivo').catch(() => {});
   }
@@ -159,7 +165,10 @@ export class LiveApp {
   async evidence(name) {
     await this.page.screenshot({ path: path.join(out, `${name}.png`) }).catch(() => {});
     const tree = await this.page.locator('body').ariaSnapshot({ timeout: 3000 }).catch(() => '');
-    await fs.writeFile(path.join(out, `${name}.txt`), `${tree}\n\n--- IMAP\n${this.google.imapLog.slice(-60).join('\n')}\n\n--- HTTPS\n${this.google.requests.slice(-40).map((r) => `${r.status} ${r.method} ${r.host}${r.path}?${r.query}`).join('\n')}\n\n--- problems\n${this.google.problems.join('\n')}\n\n--- output\n${this.session.output.slice(-4000)}`);
+    // A Windows dialog is neither in the picture nor in the tree.
+    const { stdout: windows } = await promisify(execFile)('pwsh', ['-NoProfile', '-File', path.join(import.meta.dirname, 'win-windows.ps1'), 'windows', String(this.session.child.pid)]).catch((error) => ({ stdout: error.message }));
+    const native = await fs.readFile(path.join(this.session.data, 'native.log'), 'utf8').catch(() => '');
+    await fs.writeFile(path.join(out, `${name}.txt`), `${tree}\n\n--- windows\n${windows.trim()}\n\n--- native.log\n${native.slice(-4000)}\n\n--- IMAP\n${this.google.imapLog.slice(-60).join('\n')}\n\n--- HTTPS\n${this.google.requests.slice(-40).map((r) => `${r.status} ${r.method} ${r.host}${r.path}?${r.query}`).join('\n')}\n\n--- problems\n${this.google.problems.join('\n')}\n\n--- output\n${this.session.output.slice(-4000)}`);
   }
 }
 export { assert };

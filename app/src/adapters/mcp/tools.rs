@@ -1299,9 +1299,9 @@ fn create_draft(context: Arc<ServiceContext>, a: &Value) -> AppResult<Draft> {
                 ))
             };
         }
-        let locale = context.clock.regional(&store.settings).locale;
+        let regional = context.clock.regional(&store.settings);
         let mut d = crate::application::drafts::new_message(
-            store, account_id, source.as_ref(), mode == "forward", &locale, context.clock.now(),
+            store, account_id, source.as_ref(), mode == "forward", &regional, context.clock.now(),
         )?;
         d.id = store.new_id();
         d.attachments = staged.paths;

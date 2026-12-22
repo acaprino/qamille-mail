@@ -13,11 +13,17 @@ const run = promisify(execFile);
 const windows = async (action, target, ...values) => (await run('pwsh', ['-NoProfile', '-File', path.join(import.meta.dirname, '../support/win-windows.ps1'), action, ...[target, ...values].map(String)])).stdout.trim();
 const seen = async (app) => [JSON.parse((await windows('windows', app.session.child.pid)) || '[]')].flat();
 const QUESTION = '#32770';
-const main = async (app) => (await seen(app)).find((window) => window.cls !== QUESTION && window.title.startsWith('Qamille'));
-/** A command of the system menu of the window (Alt+Space, or a right click on the title bar). */
-const command = async (app, id) => windows('post', (await until('the window is there', () => main(app))).hwnd, 0x0112, id);
-const [CLOSE, RELOAD, QUIT] = [0xF060, 0x5C10, 0x5C20];
+// The reminder of a meeting is a «Qamille» too, but without a minimize box (WS_MINIMIZEBOX).
+const main = async (app) => (await seen(app)).find((window) => window.cls !== QUESTION && window.title.startsWith('Qamille') && window.style & 0x20000);
 const asked = async (app) => (await seen(app)).find((window) => window.cls === QUESTION);
+/** A command of the system menu of the window (Alt+Space, or a right click on the title bar). */
+const command = async (app, id) => {
+  const { hwnd, enabled } = await until('the window is there', () => main(app));
+  // Windows drops «Chiudi» for a window that waits behind a question.
+  assert.ok(enabled, `the window waits behind «${(await asked(app))?.title}»`);
+  await windows('post', hwnd, 0x0112, id);
+};
+const [CLOSE, RELOAD, QUIT] = [0xF060, 0x5C10, 0x5C20];
 const hidden = (app) => until('the window is hidden', async () => !(await main(app)));
 /** As the icon on the desktop does: the program that runs comes back in front. */
 const again = async (app) => {
@@ -45,7 +51,9 @@ const neverClosed = async (app) => {
 /** Closes the window for the first time and presses a button of the message that explains the icon. */
 const firstClose = async (app, button) => {
   await command(app, CLOSE);
-  const { hwnd } = await until('Windows shows the message', () => asked(app));
+  const { hwnd, title, owner } = await until('Windows shows the message', () => asked(app));
+  // Alone on the screen: every other question of Qamille belongs to its window.
+  assert.deepEqual([title, owner], ['Qamille', 0]);
   await windows('post', hwnd, 0x466, button); // TDM_CLICK_BUTTON
 };
 
@@ -71,6 +79,7 @@ export default [
     await app.place('Rubrica');
     await app.page.getByRole('list', { name: 'Contatti' }).getByRole('button', { name: /Bruno Verdi/ }).first().waitFor();
     await app.invoke('discard_draft', { id: draft.id });
+    assert.equal((await asked(app))?.title, undefined, 'a start that went well asks nothing');
   }],
   ['Dopo il riavvio si riceve e si invia senza un nuovo accesso', async (app) => {
     await app.folder('Posta in arrivo');
@@ -95,6 +104,7 @@ export default [
     await command(app, RELOAD);
     await until('another page', () => app.page.evaluate(() => !window.__before));
     await app.page.locator('[data-compose-main]').waitFor();
+    assert.equal((await asked(app))?.title, undefined, 'a reload that went well asks nothing');
     const draft = await kept(app, subject);
     assert.match(draft?.body ?? '', /Scritto un attimo prima/);
     await app.invoke('discard_draft', { id: draft.id });

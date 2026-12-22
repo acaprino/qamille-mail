@@ -60,9 +60,9 @@ fn send(signal: Signal) {
 pub fn observe(app: &AppHandle, event: &AppEvent) {
     let _ = app;
     match event {
-        AppEvent::CountsChanged { .. } | AppEvent::UndoChanged { .. } | AppEvent::UndoRemoved { .. } | AppEvent::AccountsChanged => {
-            send(Signal::Counts)
-        }
+        // The count also takes the bar of an indexing that stopped away.
+        AppEvent::CountsChanged { .. } | AppEvent::UndoChanged { .. } | AppEvent::UndoRemoved { .. } | AppEvent::AccountsChanged
+        | AppEvent::IndexIdle { .. } => send(Signal::Counts),
         AppEvent::IndexProgress { account_id, percent } => send(Signal::Index { account: *account_id, percent: *percent }),
         AppEvent::IndexWaiting { account_id, waiting } => send(Signal::Waiting { account: *account_id, waiting: *waiting }),
         _ => {}

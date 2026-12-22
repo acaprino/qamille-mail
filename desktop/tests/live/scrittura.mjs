@@ -26,6 +26,14 @@ const discard = async (app, subject) => {
 };
 /** The same for drafts that no composer has open. */
 const forget = async (app, subject) => { for (const { id } of await drafts(app, subject)) await app.invoke('discard_draft', { id }); };
+/** A failure still on screen would share one notice with the failure of this step. */
+const noFailure = async (app) => {
+  for (const name of ['Ignora tutte', 'Ignora l’azione non riuscita']) {
+    const dismiss = app.button(name, app.notices).first();
+    if (await dismiss.isVisible()) await dismiss.click();
+  }
+  await until('no failed action is left', async () => !(await app.invoke('workspace_snapshot')).undo_actions.some((action) => action.status === 'failed'));
+};
 const reopen = async (app, subject) => {
   await app.folder('Bozze');
   await app.page.getByRole('list', { name: 'Bozze' }).getByRole('button', { name: new RegExp(subject) }).click();
@@ -210,7 +218,7 @@ export default [
     await app.write({ to: FRIEND, subject: 'Bozza da riprendere', body: 'Metà del testo' });
     await app.button('Salva e chiudi la bozza', app.composer).click();
     await reopen(app, 'Bozza da riprendere');
-    await app.page.getByText(/^Le bozze restano su questo computer/).waitFor();
+    await app.page.getByText('Le bozze restano su questo computer finché non le invii.').waitFor();
     await app.composer.getByText('Metà del testo').waitFor();
     assert.equal(await app.field('Oggetto', app.composer).inputValue(), 'Bozza da riprendere');
     await discard(app, 'Bozza da riprendere');
@@ -314,7 +322,12 @@ export default [
   ['Un indirizzo sbagliato ferma «Invia» finché non lo si corregge', async (app) => {
     await app.write({ to: 'mario@', subject: 'Indirizzo storto', body: 'Arrivo lo stesso.' });
     const send = app.button('Invia', app.composer);
-    if (await send.isEnabled()) await send.click();
+    if (await send.isEnabled()) {
+      await send.click();
+      // The error stays until it is closed: every button of the draft is still in reach.
+      await app.button(/^Chiudi la notifica: .*mario@/).waitFor();
+      for (const name of ['Allega file', 'Elimina bozza']) await app.button(name, app.composer).click({ trial: true });
+    }
     await app.composer.getByRole('button', { name: /^Rimuovi mario@/ }).click();
     await app.composer.getByRole('combobox', { name: 'A', exact: true }).fill(FRIEND);
     await app.send();
@@ -363,15 +376,16 @@ export default [
     await select(app, 'Una prova');
     await app.button('Grassetto', app.composer).click();
     await bold(true);
-    for (const [does, is] of [
-      [() => app.button('Rimuovi formato', app.composer).click(), false],
-      [() => app.button('Annulla', app.composer).click(), true],
-      [() => app.button('Ripeti', app.composer).click(), false],
-      [() => app.page.keyboard.press('Control+z'), true],
-      [() => app.page.keyboard.press('Control+y'), false],
-      [() => app.page.keyboard.press('Control+z'), true],
-      [() => app.page.keyboard.press('Control+Shift+R'), false],
-    ]) { await does(); await bold(is); }
+    const press = (name) => () => app.button(name, app.composer).click();
+    const keys = (name) => () => app.page.keyboard.press(name);
+    for (const [name, does, is] of [
+      ...[['Rimuovi formato', false], ['Annulla', true], ['Ripeti', false]].map(([name, is]) => [`«${name}»`, press(name), is]),
+      ...[['Control+z', true], ['Control+y', false], ['Control+z', true], ['Control+Shift+R', false]].map(([name, is]) => [name, keys(name), is]),
+    ]) {
+      const selected = await app.page.evaluate(() => `«${getSelection()}» selected, the focus on ${document.activeElement?.getAttribute('aria-label')}`);
+      await does();
+      await bold(is).catch((error) => { throw new Error(`${name} did nothing with ${selected}: ${error.message}`); });
+    }
     await discard(app, 'Avanti e indietro');
   }],
   ['«Collegamento»: si inserisce, si corregge e si toglie, dal pulsante, da Ctrl+K e dal tasto destro', async (app) => {
@@ -597,6 +611,7 @@ export default [
     assert.equal(attachments(message.mime).length, 1);
   }],
   ['Un destinatario rifiutato da Google si legge e il testo non si perde', async (app) => {
+    await noFailure(app);
     app.google.refusedRecipients.add('nessuno@example.invalid');
     await app.write({ to: 'nessuno@example.invalid', subject: 'Verso nessuno', body: 'Testo da non perdere' });
     await app.send();
@@ -608,14 +623,18 @@ export default [
   }],
   ['«Ignora tutte» chiude insieme gli avvisi di più invii falliti, e le bozze restano', async (app) => {
     const subjects = ['Primo rifiutato', 'Secondo rifiutato'];
+    await noFailure(app);
     app.google.refusedRecipients.add('nessuno@example.invalid');
     for (const subject of subjects) {
       await app.write({ to: 'nessuno@example.invalid', subject, body: 'Da tenere' });
       await app.send();
     }
     await app.notices.getByText('2 azioni non confermate').waitFor({ timeout: 40000 });
+    // The notice stays until it is closed, and does not cover the buttons of a draft.
+    await app.write({ subject: 'Sotto gli avvisi' });
+    await discard(app, 'Sotto gli avvisi');
     await app.button('Ignora tutte', app.notices).click();
-    await until('no failed action is left', async () => !(await app.invoke('workspace_snapshot')).undo_actions.some((action) => action.status === 'failed'));
+    await noFailure(app);
     for (const subject of subjects) {
       assert.match((await stored(app, subject)).body, /Da tenere/);
       await forget(app, subject);
@@ -623,6 +642,7 @@ export default [
   }],
   ['Se la rete cade mentre Google riceve, la bozza si può ancora correggere e rimandare', async (app) => {
     const { google } = app;
+    await noFailure(app);
     await app.write({ to: FRIEND, subject: 'Consegna incerta', body: 'Forse arrivato' });
     // The whole message is out and the answer never comes: here nothing was delivered.
     google.deliver = (_, raw) => { for (const socket of google.sockets) socket.destroy(); return { mime: parseMime(raw) }; };
@@ -699,6 +719,12 @@ export default [
     assert.equal(times(app, 'Rimasto in coda'), 1);
   }],
   ['«Da» sceglie l’altra casella', async (app) => {
+    // This area may run on a computer of its own, where the second mailbox is still to connect.
+    if (!(await app.invoke('workspace_snapshot')).accounts.some((account) => account.email === OTHER)) {
+      await app.invoke('connect_password', { name: 'Studio', email: OTHER, password: 'abcdefghijklmnop' });
+      await app.page.reload();
+      await app.page.locator('[data-compose-main]').waitFor();
+    }
     await app.write({ to: FRIEND, subject: 'Dallo studio', body: 'Con la seconda casella.' });
     await app.choose('Da', new RegExp(OTHER), app.composer);
     await app.send();

@@ -112,6 +112,12 @@ fn indexing_and_search_go_through_the_compute_gateway() {
     *fake.fail.lock().unwrap() = Some((codes::UNREACHABLE, "down".into()));
     let error = qamille::infrastructure::mail_index_source::parse_content(raw, &original).err().expect("a pause");
     assert_eq!(error.code, "index_transient");
+    // No server at all is not a pause: the message is found by its text and its plain files.
+    *fake.fail.lock().unwrap() = Some((codes::NOT_CONNECTED, "Not connected to the Qamille server".into()));
+    let without = qamille::infrastructure::mail_index_source::parse_content(raw, &original).unwrap();
+    assert!(without.email.body.contains("Vedi allegati."));
+    assert!(without.email.attachments.iter().any(|a| a.inline_text.as_deref() == Some("note a margine")));
+    assert_eq!(without.warnings, ["contratto.pdf: Not connected to the Qamille server"]);
     *fake.fail.lock().unwrap() = Some((codes::DOCUMENT_UNREADABLE, "PDF: broken".into()));
     let skipped = qamille::infrastructure::mail_index_source::parse_content(raw, &original).unwrap();
     assert!(skipped.warnings.iter().any(|w| w == "contratto.pdf: PDF: broken"), "{:?}", skipped.warnings);

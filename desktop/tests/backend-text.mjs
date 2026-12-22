@@ -422,6 +422,8 @@ test('a refused recipient and a send to check say in Italian what to do', () => 
 
 test('calendar errors say in Italian what to do', () => {
   assert.match(backendTextItalian('Invalid attendee address'), /^L’indirizzo di un invitato non è valido/);
+  // Google's own words, for an address that Qamille let through.
+  assert.match(backendTextItalian('Invalid attendee email.'), /^L’indirizzo di un invitato non è valido/);
   assert.equal(backendTextItalian('Event title is required'), 'Scrivi un titolo per l’evento.');
   assert.equal(backendTextItalian('Event changed; read it again. Current revision: "3451"'), 'L’evento è cambiato altrove. Riaprilo e riprova.');
   assert.match(backendTextItalian('This key was used for different event content'), /controlla il calendario/);

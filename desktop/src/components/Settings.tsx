@@ -24,6 +24,7 @@ import { useViewSidebar } from '../lib/view-sidebar';
 import { useReactive } from '../lib/store';
 import { tick } from '../lib/tick';
 import type { MailboxConnection, Settings as WorkspaceSettings, Workspace } from '../lib/types';
+import { chosenName, UNNAMED } from '../lib/user-name';
 import AccountStorage from './AccountStorage';
 import MailboxSync from './MailboxSync';
 import GoogleSetupGuide from './GoogleSetupGuide';
@@ -134,6 +135,8 @@ export default function Settings({
   const baseline = useRef<WorkspaceSettings>(copy(workspace.settings));
   const form = useReactive(() => ({
     settings: copy(workspace.settings),
+    // «You» typed on the way to a longer name is not the placeholder.
+    nameTyped: false,
     section: 'General',
     // The open section keeps unsaved edits of its own, and the section to open once they are settled.
     sectionDirty: false,
@@ -351,6 +354,7 @@ export default function Settings({
   }
   function discardForm() {
     form.settings = copy(props.current.workspace.settings);
+    form.nameTyped = false;
     baseline.current = copy(props.current.workspace.settings);
     form.aiKey = '';
     form.googleSecret = '';
@@ -461,8 +465,12 @@ export default function Settings({
                       layout="stack"
                     >
                       <Input
-                        value={settings.user_name}
-                        onChange={(e) => (form.settings.user_name = e.currentTarget.value)}
+                        value={form.nameTyped ? settings.user_name : chosenName(settings.user_name)}
+                        onChange={(e) => {
+                          const name = e.currentTarget.value;
+                          form.nameTyped = name !== '';
+                          form.settings.user_name = name || (chosenName(baseline.current.user_name) ? '' : UNNAMED);
+                        }}
                       />
                     </FieldRow>
                     <FieldRow

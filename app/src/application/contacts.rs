@@ -87,6 +87,21 @@ pub(crate) struct Snapshot {
     pub sources: Vec<SourceContact>,
     pub unified: Vec<UnifiedContact>,
     pub region: String,
+    /// See [`book_order`].
+    pub priority: Vec<BookId>,
+}
+
+/// The order that decides between two books: the saved one, then the books it does not name, Google before the local
+/// one. The settings show this order: a book missing from it would win or lose against what is on the screen.
+pub(crate) fn book_order(saved: &[BookId], accounts: &[Account]) -> Vec<BookId> {
+    let mut order = saved.to_vec();
+    let google = accounts.iter().filter(|a| has_google_contacts(a)).map(|a| BookId::google(a.id));
+    for book in google.chain([BookId::local()]) {
+        if !order.contains(&book) {
+            order.push(book);
+        }
+    }
+    order
 }
 
 pub(crate) fn book_label(book: &BookId, accounts: &[Account]) -> String {
@@ -279,8 +294,9 @@ impl ContactService {
         sources.extend(observed_people(&mail.emails).iter().filter(|p| mail.account(p.account_id).is_some()).map(mail_source));
         let region = region_of(&self.context.clock.regional(&mail.settings).locale);
         let cx = MatchContext { region: &region, roles: &state.settings.roles, rejected: &state.rejected, links: &state.links };
-        let unified = unify(&sources, &state.links, &state.hidden, &state.settings.priority, &cx);
-        Ok(Snapshot { state, mail, sources, unified, region })
+        let priority = book_order(&state.settings.priority, &mail.accounts);
+        let unified = unify(&sources, &state.links, &state.hidden, &priority, &cx);
+        Ok(Snapshot { state, mail, sources, unified, region, priority })
     }
 
     pub(crate) fn view(&self, snapshot: &Snapshot, contact: &UnifiedContact) -> ContactView {

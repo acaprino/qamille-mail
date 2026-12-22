@@ -108,7 +108,8 @@ export async function openNativeWorkspace(exe, data, browserArgs, language, args
       window.__cspViolations.push(`${event.violatedDirective} ${event.blockedURI}`));
   });
   session.invoke = (command, args = {}) =>
-    page.evaluate(({ command, args }) => window.__TAURI_INTERNALS__.invoke(command, args), { command, args });
+    page.evaluate(({ command, args }) => window.__TAURI_INTERNALS__.invoke(command, args)
+      .catch((error) => { throw error instanceof Error ? error : new Error(`${command}: ${JSON.stringify(error)}`); }), { command, args });
   /** The font files the page loaded, from the resource timing entries (they survive without a reload). */
   session.fontEntries = () => page.evaluate(() => performance.getEntriesByType('resource')
     .filter((e) => /\.(woff2?|ttf|otf)(\?|$)/i.test(e.name)).map((e) => ({ url: e.name, status: e.responseStatus })));

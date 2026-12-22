@@ -1023,8 +1023,8 @@ fn the_index_heartbeat_follows_work_not_calls() {
     }
     assert_eq!(
         h.recorder.events(),
-        vec![zero_percent(), zero_percent()],
-        "a caught-up account sends no heartbeat"
+        vec![zero_percent(), zero_percent(), AppEvent::IndexIdle { account_id: 3 }],
+        "a caught-up account sends no heartbeat: it says once that it has stopped"
     );
 }
 

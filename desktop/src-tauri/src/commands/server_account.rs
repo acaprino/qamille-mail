@@ -30,6 +30,16 @@ fn device_name(state: &DesktopState, name: Option<String>) -> String {
         .unwrap_or_else(|| default_device_name(state.server.edition()))
 }
 
+/// After a sign-in the mailboxes follow within seconds, not at the next pass (up to five minutes).
+fn signed_in<T>(state: &DesktopState, result: AppResult<T>) -> AppResult<T> {
+    if result.is_ok() {
+        state.sync.nudge();
+        // The vectors of the whole mailbox start now, also where the words had reached 100%.
+        crate::taskbar::reset_index();
+    }
+    result
+}
+
 #[derive(serde::Serialize)]
 pub struct AppEdition {
     #[serde(flatten)]
@@ -77,15 +87,17 @@ pub async fn server_llm_status(state: State<'_, DesktopState>) -> AppResult<LlmS
 #[tauri::command]
 pub async fn server_connect(state: State<'_, DesktopState>, url: String, identifier: String, password: String, device_name: Option<String>) -> AppResult<ConnectOutcome> {
     let (server, name) = (state.server.clone(), device_name_of(&state, device_name));
-    blocking(move || server.connect(&url, &Credentials { identifier: &identifier, password: &password, device_name: &name })).await
+    let result = blocking(move || server.connect(&url, &Credentials { identifier: &identifier, password: &password, device_name: &name })).await;
+    signed_in(&state, result)
 }
 #[tauri::command]
 pub async fn server_change_temporary_password(state: State<'_, DesktopState>, url: String, identifier: String, temporary_password: String, new_password: String, device_name: Option<String>, change_server: Option<bool>) -> AppResult<ConnectOutcome> {
     let (server, name) = (state.server.clone(), device_name_of(&state, device_name));
-    blocking(move || {
+    let result = blocking(move || {
         server.change_temporary_password(&url, &Credentials { identifier: &identifier, password: &temporary_password, device_name: &name }, &new_password, change_server.unwrap_or(false))
     })
-    .await
+    .await;
+    signed_in(&state, result)
 }
 fn device_name_of(state: &DesktopState, name: Option<String>) -> String {
     device_name(state, name)
@@ -113,7 +125,8 @@ pub async fn server_change_password(state: State<'_, DesktopState>, current_pass
 #[tauri::command]
 pub async fn server_change_server(state: State<'_, DesktopState>, url: String, identifier: String, password: String, device_name: Option<String>) -> AppResult<ConnectOutcome> {
     let (server, name) = (state.server.clone(), device_name_of(&state, device_name));
-    blocking(move || server.change_server(&url, &Credentials { identifier: &identifier, password: &password, device_name: &name })).await
+    let result = blocking(move || server.change_server(&url, &Credentials { identifier: &identifier, password: &password, device_name: &name })).await;
+    signed_in(&state, result)
 }
 #[tauri::command]
 pub async fn server_sign_out(state: State<'_, DesktopState>) -> AppResult<SignOut> {
@@ -148,10 +161,11 @@ pub async fn server_signup_start(state: State<'_, DesktopState>, url: String, em
 #[tauri::command]
 pub async fn server_signup_confirm(state: State<'_, DesktopState>, url: String, email: String, code: String, password: String, username: Option<String>, device_name: Option<String>, accepted_terms: Option<String>) -> AppResult<ServerStatus> {
     let (server, name) = (state.server.clone(), device_name_of(&state, device_name));
-    blocking(move || {
+    let result = blocking(move || {
         server.signup_confirm(&url, &SignUp { email: &email, code: &code, password: &password, username: username.as_deref(), device_name: &name, accepted_terms: accepted_terms.as_deref() })
     })
-    .await
+    .await;
+    signed_in(&state, result)
 }
 #[tauri::command]
 pub async fn server_reset_start(state: State<'_, DesktopState>, url: String, email: String) -> AppResult<()> {
@@ -169,7 +183,7 @@ pub async fn server_connect_browser(window: tauri::WebviewWindow, state: State<'
     let (server, name) = (state.server.clone(), device_name_of(&state, device_name));
     let result = blocking(move || server.connect_with_browser(&url, &provider, &name, change_server.unwrap_or(false), accepted_terms.as_deref())).await;
     super::accounts::back_from_browser(&window);
-    result
+    signed_in(&state, result)
 }
 #[tauri::command]
 pub fn server_cancel_browser_sign_in(state: State<'_, DesktopState>) {
@@ -179,7 +193,8 @@ pub fn server_cancel_browser_sign_in(state: State<'_, DesktopState>) {
 #[tauri::command]
 pub async fn server_browser_disable_device(state: State<'_, DesktopState>, device_id: String) -> AppResult<ConnectOutcome> {
     let server = state.server.clone();
-    blocking(move || server.browser_disable_device(&device_id)).await
+    let result = blocking(move || server.browser_disable_device(&device_id)).await;
+    signed_in(&state, result)
 }
 #[tauri::command]
 pub async fn server_account_info(state: State<'_, DesktopState>) -> AppResult<AccountInfo> {

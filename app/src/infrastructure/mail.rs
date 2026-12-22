@@ -519,6 +519,7 @@ pub(super) fn parse_message_inner(raw: &[u8], id: u64, account_id: u32, attach_d
     let message_id = msg.message_id().unwrap_or("").to_string();
     let in_reply_to = msg.in_reply_to().as_text().map(String::from);
     let thread = in_reply_to.clone().unwrap_or_else(|| message_id.clone());
+    let references = msg.references().as_text_list().unwrap_or_default().iter().map(|id| id.to_string()).collect();
     Some(Email {
         id,
         account_id,
@@ -529,6 +530,7 @@ pub(super) fn parse_message_inner(raw: &[u8], id: u64, account_id: u32, attach_d
         from_name,
         from_addr,
         reply_to_addresses: addr_list(msg.reply_to()),
+        references,
         to: addr_list(msg.to()),
         cc: addr_list(msg.cc()),
         subject: msg.subject().unwrap_or("(no subject)").to_string(),
@@ -978,6 +980,8 @@ pub(super) fn metadata_row(
         email.starred |= placement.starred;
     }
     if let Some(structure) = row.bodystructure() {
+        // The headers alone of a message in parts read as an attachment of their own.
+        email.attachments.clear();
         super::mail_cache_download::attachment_metadata(structure, &mut email.attachments);
     }
     if email.date_missing {
@@ -1012,9 +1016,10 @@ mod search_transport_tests {
     #[test]
     fn parse_keeps_the_in_reply_to_header() {
         let reply = parse_message_inner(
-            b"From: a@x\r\nMessage-ID: <child@x>\r\nIn-Reply-To: <parent@x>\r\nSubject: Re: s\r\n\r\nBody",
+            b"From: a@x\r\nMessage-ID: <child@x>\r\nIn-Reply-To: <parent@x>\r\nReferences: <root@x>\r\n <parent@x>\r\nSubject: Re: s\r\n\r\nBody",
             1, 1, None,
         ).unwrap();
+        assert_eq!(reply.references, ["root@x", "parent@x"]);
         assert_eq!(reply.in_reply_to, "parent@x");
         assert_eq!(reply.thread_id, "parent@x", "thread_id keeps its meaning");
         let root = parse_message_inner(b"From: a@x\r\nMessage-ID: <root@x>\r\nSubject: s\r\n\r\nBody", 2, 1, None).unwrap();

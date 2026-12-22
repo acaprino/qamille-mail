@@ -45,7 +45,8 @@ export class Mailbox {
   view(folder) {
     let known = this.uids.get(folder.name);
     if (!known) this.uids.set(folder.name, known = { next: 1, of: new Map() });
-    for (const message of [...known.of.keys()]) if (!this.holds(folder, message) || !this.messages.includes(message)) known.of.delete(message);
+    const here = new Set(this.messages);
+    for (const message of [...known.of.keys()]) if (!this.holds(folder, message) || !here.has(message)) known.of.delete(message);
     for (const message of this.messages) if (this.holds(folder, message) && !known.of.has(message)) known.of.set(message, known.next++);
     return { next: known.next, rows: [...known.of].map(([message, uid]) => ({ uid, message })).sort((a, b) => a.uid - b.uid) };
   }
@@ -54,9 +55,9 @@ export class Mailbox {
     const bytes = Buffer.isBuffer(raw) ? raw : Buffer.from(raw.replace(/\r?\n/g, '\r\n'));
     const mime = parseMime(bytes);
     const parents = `${mime.get('in-reply-to')} ${mime.get('references')}`.match(/<[^>]+>/g) ?? [];
-    const parent = this.messages.find((m) => parents.includes(m.mime.get('message-id')));
+    const parent = parents.length && this.messages.find((m) => parents.includes(m.mime.get('message-id')));
     const id = nextId++;
-    const message = { id, thread: parent?.thread ?? id, raw: bytes, mime, labels: new Set(labels), flags: new Set(flags), place, date };
+    const message = { id, thread: parent ? parent.thread : id, raw: bytes, mime, labels: new Set(labels), flags: new Set(flags), place, date };
     for (const label of labels) if (!label.startsWith('\\')) this.addLabel(label);
     this.messages.push(message);
     this.changed();

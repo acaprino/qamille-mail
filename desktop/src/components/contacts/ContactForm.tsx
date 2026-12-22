@@ -71,6 +71,8 @@ export default function ContactForm({
   // The field being typed in when that question opens: «Keep editing» goes back to it. Left alone, the window takes the
   // focus back on its first field with all its text selected, and the next key would replace the contact's name.
   const lastField = useRef<HTMLElement | null>(null);
+  // Its caret, read before the question opens: as that takes the focus, the window under it selects all the field's text.
+  const caret = useRef<[number | null, number | null]>([null, null]);
   const formId = useId();
   // The caller closes the window by unmounting it: the focus goes back when it falls to <body> with it.
   useReturnFocus(useRef<HTMLElement>(null));
@@ -84,15 +86,32 @@ export default function ContactForm({
       ? tr('Nuovo contatto', 'New contact')
       : tr('Modifica contatto', 'Edit contact');
 
+  const typingIn = (field: HTMLElement | null) =>
+    field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement ? field : null;
+
+  function askToDiscard() {
+    const typing = typingIn(lastField.current);
+    caret.current = [typing?.selectionStart ?? null, typing?.selectionEnd ?? null];
+    setDiscarding(true);
+  }
+
   async function keepEditing() {
     const field = lastField.current;
-    const typing = field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement ? field : null;
-    const [start, end] = [typing?.selectionStart ?? null, typing?.selectionEnd ?? null];
+    const [start, end] = caret.current;
+    const back = () => {
+      if (document.activeElement !== field) field?.focus();
+      // An address field has no caret to put back (`selectionStart` is null).
+      if (start !== null) typingIn(field)?.setSelectionRange(start, end);
+    };
+    // As the question closes the window takes the focus on a field of its own choice, all selected, sooner or later
+    // than a frame: each time it does, until the person acts, the focus and the caret go back where they were.
+    const over = new AbortController();
+    field?.closest('form')?.addEventListener('focusin', () => queueMicrotask(back), { signal: over.signal });
+    for (const act of ['keydown', 'pointerdown']) window.addEventListener(act, () => over.abort(), { capture: true, signal: over.signal });
+    setTimeout(() => over.abort(), 1000);
     setDiscarding(false);
     await tick();
-    field?.focus();
-    // An address field has no caret to put back (`selectionStart` is null).
-    if (start !== null) typing?.setSelectionRange(start, end);
+    if (!over.signal.aborted) back();
   }
 
   const clean = (): ContactFields => tidy(fields);
@@ -158,7 +177,7 @@ export default function ContactForm({
         title={title}
         onOpenChange={(open) => {
           if (open || busy) return;
-          if (dirty) setDiscarding(true);
+          if (dirty) askToDiscard();
           else cancel();
         }}
         // The foot stays in sight while the fields scroll: what matters before saving, and what stopped it, is said there.

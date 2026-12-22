@@ -809,25 +809,69 @@ fn stored_actions_without_the_retry_fields_still_load() {
     assert!(json.contains("\"retry_at_ms\":null"), "{json}");
 }
 
-/// Opening a message without a connection: it stays read, nothing fails, and the mark leaves with the
-/// next attempt. A refusal of the provider is still an error, and nothing is queued.
+/// Opening a message never waits for the provider: it is read at once, and the mark leaves through the
+/// queue, again after a connection that failed.
 #[test]
-fn a_message_opened_without_a_connection_stays_read_and_the_mark_is_retried() {
+fn an_opened_message_is_read_at_once_and_its_mark_goes_through_the_queue() {
     let fixture = setup();
-    fixture.gateway.fail_next(OFFLINE);
     fixture.undo.mark_seen(fixture.email_id).unwrap();
+    assert_eq!(fixture.gateway.calls(), 0, "the provider was called by the click");
     let pending = action(&fixture);
     assert_eq!(pending.expires_at_ms, pending.created_at_ms, "nothing to undo");
     assert!(MailService::new(fixture.context.clone()).read(fixture.email_id).unwrap().read);
+    // Already read as the person sees it: a second click adds nothing.
+    fixture.undo.mark_seen(fixture.email_id).unwrap();
+    assert_eq!(fixture.context.read().unwrap().undo_actions.len(), 1);
+
+    fixture.gateway.fail_next(OFFLINE);
+    assert!(fixture.undo.commit_due(&fixture.workers).unwrap());
+    settled(&fixture.context);
+    let retried = action(&fixture);
+    assert!(retried.status == UndoStatus::Pending && retried.attempts == 1);
+    fixture.clock.advance(5000);
     assert!(fixture.undo.commit_due(&fixture.workers).unwrap());
     settled(&fixture.context);
     let store = fixture.context.read().unwrap();
     assert!(store.undo_actions.is_empty() && store.email(fixture.email_id).unwrap().read);
     assert!(matches!(fixture.gateway.applied().as_slice(), [(_, 10, RemoteAction::Seen(true))]));
+}
 
+#[test]
+fn a_refused_read_mark_leaves_no_notice_and_the_message_is_unread_again() {
+    let fixture = setup();
     fixture.gateway.fail_next("Server refused");
-    assert!(fixture.undo.mark_seen(fixture.email_id).is_err());
-    assert!(fixture.context.read().unwrap().undo_actions.is_empty());
+    fixture.undo.mark_seen(fixture.email_id).unwrap();
+    assert!(fixture.undo.commit_due(&fixture.workers).unwrap());
+    assert!(wait_until(|| fixture.context.read().unwrap().undo_actions.is_empty()));
+    assert!(fixture.gateway.applied().is_empty());
+    assert!(!MailService::new(fixture.context.clone()).read(fixture.email_id).unwrap().read);
+}
+
+/// Open a message and press «Completa» while its mark is still on its way: the action is taken, and
+/// both reach the provider. It used to answer «Another action on this message is in progress».
+#[test]
+fn an_action_right_after_opening_a_message_is_taken_while_the_mark_travels() {
+    let fixture = setup();
+    fixture.undo.mark_seen(fixture.email_id).unwrap();
+    fixture
+        .context
+        .update(|store| {
+            store.undo_actions[0].status = UndoStatus::Committing;
+            Ok(())
+        })
+        .unwrap();
+    fixture.undo.queue_mail(fixture.email_id, "markAsDone".into(), None).unwrap();
+    fixture.undo.mark_seen(fixture.email_id).unwrap();
+    assert_eq!(fixture.context.read().unwrap().undo_actions.len(), 2);
+    // Qamille closed there: the mark goes out again by itself, and nobody is told that it failed.
+    fixture.undo.recover_interrupted().unwrap();
+    fixture.clock.advance(5000);
+    assert!(fixture.undo.commit_due(&fixture.workers).unwrap());
+    settled(&fixture.context);
+    assert!(wait_until(|| fixture.context.read().unwrap().undo_actions.is_empty()));
+    let applied = fixture.gateway.applied();
+    assert!(applied.iter().any(|a| matches!(a.2, RemoteAction::Seen(true))));
+    assert!(applied.iter().any(|a| matches!(a.2, RemoteAction::Archive)));
 }
 
 /// The batch invariant behind retrying a whole claim after "IMAP connect:":

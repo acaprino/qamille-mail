@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import { delay, out, startLive } from './support/live-app.mjs';
 import { seed } from './live/dati.mjs';
 
-const AREAS = ['accesso', 'posta', 'scrittura', 'calendario', 'contatti', 'ricerca', 'impostazioni', 'assistente', 'riunioni', 'riavvio'];
+const AREAS = ['accesso', 'posta', 'scrittura', 'calendario', 'contatti', 'ricerca', 'impostazioni', 'assistente', 'riunioni', 'riavvio', 'lento'];
 const asked = process.argv.slice(2);
 for (const name of asked) if (!AREAS.includes(name)) throw new Error(`No area is called ${name}: ${AREAS.join(', ')}`);
 

@@ -1,4 +1,4 @@
-// Asked once per account when the history brought many old unread messages into the Inbox (EX-9):
+// Asked once per account when the history shows many old unread messages in the Inbox (EX-9):
 // mark the ones older than 30 days read, here and on Gmail, or leave the Inbox as it is.
 import { useRef, useState } from 'react';
 import Button from '../ui/Button';
@@ -40,8 +40,8 @@ export default function HistoryUnreadDialog({ accountId, account, count, onClose
       <h2 id="history-unread-title">{tr('Molta posta vecchia da leggere', 'Lots of old unread mail')}</h2>
       <p>
         {tr(
-          `Il recupero della posta precedente di ${account} ha portato in Posta in arrivo ${count} messaggi non letti.`,
-          `Bringing in the older mail of ${account} added ${count} unread messages to the Inbox.`,
+          `La posta in arrivo di ${account} ha ${count} messaggi non letti più vecchi di 30 giorni.`,
+          `The Inbox of ${account} has ${count} unread messages older than 30 days.`,
         )}
       </p>
       <ModalFooter>

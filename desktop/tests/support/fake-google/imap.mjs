@@ -51,12 +51,15 @@ function parse(text) {
 const str = (item) => (typeof item === 'object' && !Array.isArray(item) ? item.string : item);
 const utf8 = (latin1) => Buffer.from(latin1, 'latin1').toString('utf8');
 
-/** Whether `number` is in an IMAP set; `*` is `last`. */
-function inSet(set, number, last) {
-  return set.split(',').some((range) => {
+/** Whether a number is in an IMAP set; `*` is `last`. */
+function inSet(set, last) {
+  const ranges = set.split(',').map((range) => {
     const [a, b = a] = range.split(':').map((v) => (v === '*' ? last : Number(v)));
-    return number >= Math.min(a, b) && number <= Math.max(a, b);
+    return [Math.min(a, b), Math.max(a, b)];
   });
+  const single = new Set(ranges.filter(([a, b]) => a === b).map(([a]) => a));
+  const wide = ranges.filter(([a, b]) => a !== b);
+  return (number) => single.has(number) || wide.some(([a, b]) => number >= a && number <= b);
 }
 
 export function serveImap(socket, google) {
@@ -65,7 +68,20 @@ export function serveImap(socket, google) {
   let selected = null; // { folder, readOnly, uids }
   let idle = null;
   let waiting = null; // the next line belongs to AUTHENTICATE
-  const send = (...parts) => socket.writable && socket.write(Buffer.concat(parts.map((p) => (Buffer.isBuffer(p) ? p : Buffer.from(p, 'utf8')))));
+  let answers = Promise.resolve();
+  /** In order, each `google.latency` ms after its command: a distant server, not one on this computer. */
+  const later = (act) => {
+    const due = Date.now() + google.latency;
+    answers = answers.then(async () => {
+      const wait = due - Date.now();
+      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+      if (socket.writable) act();
+    });
+  };
+  const send = (...parts) => {
+    const bytes = Buffer.concat(parts.map((p) => (Buffer.isBuffer(p) ? p : Buffer.from(p, 'utf8'))));
+    later(() => socket.write(bytes));
+  };
 
   /** Tells the client what changed in its folder since it last heard. */
   function announce() {
@@ -106,30 +122,32 @@ export function serveImap(socket, google) {
   /** The rows of a set, as this session knows them, with their sequence numbers. */
   function rowsOf(set, byUid) {
     const byId = new Map(box.view(selected.folder).rows.map((r) => [r.uid, r.message]));
-    const last = byUid ? selected.uids.at(-1) ?? 0 : selected.uids.length;
+    const wanted = inSet(set, byUid ? selected.uids.at(-1) ?? 0 : selected.uids.length);
     return selected.uids.map((uid, i) => ({ uid, seq: i + 1, message: byId.get(uid) }))
-      .filter((r) => r.message && inSet(set, byUid ? r.uid : r.seq, last));
+      .filter((r) => r.message && wanted(byUid ? r.uid : r.seq));
   }
 
   function search(args) {
-    let test = () => true;
-    const and = (next) => { const before = test; test = (r) => before(r) && next(r); };
     const last = selected.uids.at(-1) ?? 0;
-    for (let i = 0; i < args.length; i++) {
-      const key = String(str(args[i])).toUpperCase();
-      const next = () => str(args[++i]);
-      if (key === 'ALL') continue;
-      else if (key === 'CHARSET') next();
-      else if (key === 'UID') { const set = next(); and((r) => inSet(set, r.uid, last)); }
-      else if (key === 'X-GM-MSGID') { const id = next(); and((r) => String(r.message.id) === id); }
-      else if (key === 'X-GM-THRID') { const id = next(); and((r) => String(r.message.thread) === id); }
-      else if (key === 'X-GM-RAW') { const query = utf8(next()); and((r) => box.matches(r.message, query)); }
-      else if (key === 'HEADER') { const name = next(); const value = next().toLowerCase(); and((r) => r.message.mime.get(name).toLowerCase().includes(value)); }
-      else if (key === 'UNSEEN') and((r) => !r.message.flags.has('\\Seen'));
-      else if (key === 'SEEN') and((r) => r.message.flags.has('\\Seen'));
-      else throw new Error(`search key ${key}`);
-    }
-    return rowsOf('1:*', false).filter(test);
+    let i = 0;
+    const next = () => str(args[i++]);
+    const criterion = () => {
+      const key = String(next()).toUpperCase();
+      if (key === 'ALL') return () => true;
+      if (key === 'CHARSET') { next(); return () => true; }
+      if (key === 'OR') { const [a, b] = [criterion(), criterion()]; return (r) => a(r) || b(r); }
+      if (key === 'UID') { const wanted = inSet(next(), last); return (r) => wanted(r.uid); }
+      if (key === 'X-GM-MSGID') { const id = next(); return (r) => String(r.message.id) === id; }
+      if (key === 'X-GM-THRID') { const id = next(); return (r) => String(r.message.thread) === id; }
+      if (key === 'X-GM-RAW') { const query = utf8(next()); return (r) => box.matches(r.message, query); }
+      if (key === 'HEADER') { const name = next(); const value = next().toLowerCase(); return (r) => r.message.mime.get(name).toLowerCase().includes(value); }
+      if (key === 'UNSEEN') return (r) => !r.message.flags.has('\\Seen');
+      if (key === 'SEEN') return (r) => r.message.flags.has('\\Seen');
+      throw new Error(`search key ${key}`);
+    };
+    const tests = [];
+    while (i < args.length) tests.push(criterion());
+    return rowsOf('1:*', false).filter((r) => tests.every((test) => test(r)));
   }
 
   function fetch(rows, wanted, byUid) {
@@ -220,7 +238,7 @@ export function serveImap(socket, google) {
     const ok = (text = `${name} completed`) => { announce(); send(`${tag} OK ${text} (Success)\r\n`); };
     if (name === 'CAPABILITY') { send(`* CAPABILITY ${CAPABILITIES}${box ? '' : ' SASL-IR AUTH=XOAUTH2 AUTH=PLAIN'}\r\n`); return ok('Thats all she wrote!'); }
     if (name === 'NOOP') return ok();
-    if (name === 'LOGOUT') { send(`* BYE LOGOUT Requested\r\n${tag} OK 73 good day (Success)\r\n`); return socket.end(); }
+    if (name === 'LOGOUT') { send(`* BYE LOGOUT Requested\r\n${tag} OK 73 good day (Success)\r\n`); return later(() => socket.end()); }
     if (!box) {
       if (name === 'LOGIN') return authenticate(tag, str(args[0]), google.passwordOf(str(args[0])) === str(args[1]));
       if (name === 'AUTHENTICATE' && String(args[0]).toUpperCase() === 'XOAUTH2') {

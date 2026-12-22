@@ -308,7 +308,7 @@ pub(super) fn read_text<T: Read + Write>(
     loaded.body.clear();
     loaded.attachments.clear();
     super::mail_cache_download::attachment_metadata(structure, &mut loaded.attachments);
-    super::mail_cache_download::assign_attachment_ids(email, &mut loaded.attachments);
+    crate::domain::mail_identity::assign_attachment_ids(email, &mut loaded.attachments);
     loaded.remote_only = false;
     // HTML alternatives come first. Fetch every part that fits the shared budget in
     // one round trip: HTML for display, plain text for summaries, replies and search.
@@ -410,7 +410,7 @@ fn read_whole<T: Read + Write>(session: &mut imap::Session<T>, uid: u32, email: 
     loaded.body = parsed.body;
     loaded.body_html = parsed.body_html;
     loaded.attachments = parsed.attachments;
-    super::mail_cache_download::assign_attachment_ids(email, &mut loaded.attachments);
+    crate::domain::mail_identity::assign_attachment_ids(email, &mut loaded.attachments);
     loaded.remote_only = false;
     Ok(loaded)
 }

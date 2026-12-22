@@ -105,7 +105,7 @@ pub async fn contacts_merge_preview(state: State<'_, DesktopState>, keys: Vec<St
 pub async fn contacts_merge_apply(state: State<'_, DesktopState>, app: AppHandle, keys: Vec<String>, keep_books: Vec<String>, fields: ContactFields) -> AppResult<MergeOutcome> {
     let s = state.contacts.clone();
     let outcome = blocking(move || s.merge_apply(keys, keep_books, fields)).await?;
-    let _ = app.emit("contacts-changed", ());
+    flush_in_background(&state, &app);
     Ok(outcome)
 }
 #[tauri::command]

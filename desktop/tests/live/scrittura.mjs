@@ -35,6 +35,10 @@ const noFailure = (app) => until('no failed action is left', async () => {
 const reopen = async (app, subject) => {
   await app.folder('Bozze');
   await app.page.getByRole('list', { name: 'Bozze' }).getByRole('button', { name: new RegExp(subject) }).click();
+  // The draft opens with the caret in a field; the box of the recipients takes the focus once more a frame after it got
+  // it (Ark's tags input), so nobody writes elsewhere before that frame has passed.
+  await until('the caret is in the draft', () => app.composer.evaluate((panel) => panel.contains(document.activeElement) && document.activeElement.matches('input, textarea, [contenteditable="true"]')));
+  await app.page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 };
 const arrives = async (app, subject, more = {}) => {
   app.box.add(compose({ from: BRUNO, to: ALBA, subject, body: `Parole di Bruno su ${subject}.`, ...more }));

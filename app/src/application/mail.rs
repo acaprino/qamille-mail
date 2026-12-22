@@ -1187,7 +1187,8 @@ impl MailService {
             let index = payloads.iter().position(|cached| {
                 cached.id == email.id && cached.account_id == email.account_id
                     && cached.remote_global_id == email.remote_global_id
-                    && cached.remote_content_hash == email.remote_content_hash
+                    // The search index records the hash of a message already open: same message, first hash.
+                    && (cached.remote_content_hash.is_empty() || cached.remote_content_hash == email.remote_content_hash)
                     && cached.message_id == email.message_id
                     && cached.uid == email.uid && cached.remote_folder == email.remote_folder
                     && cached.remote_uid_validity == email.remote_uid_validity

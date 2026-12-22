@@ -24,8 +24,8 @@ pub enum AppEvent {
     /// History backfill of an account (W3.1): messages brought into the list
     /// of those in All Mail; `complete` closes the activity.
     HistoryProgress { account_id: u32, fetched: u32, total: u32, complete: bool },
-    /// The history brought `count` unread messages into the Inbox (EX-9): the
-    /// interface asks once whether to mark the old ones read.
+    /// With the history the Inbox has `count` old unread messages (EX-9): the
+    /// interface asks once whether to mark them read.
     HistoryUnread { account_id: u32, count: u32 },
     /// Search model install progress (ADR-0007 decision 7): `percent` is `None`
     /// while the size is unknown, and `done` closes the install — a success

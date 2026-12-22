@@ -296,6 +296,8 @@ fn reopening_online_mail_reuses_memory_without_restoring_stale_flags_or_writing_
     assert!(reopened.read, "Current local flags must remain authoritative");
     assert_eq!(gateway.body_loads.load(Ordering::SeqCst), 1);
     assert!(ctx.read().unwrap().email(id).unwrap().body.is_empty());
+    ctx.update(|store| { store.email_mut(id).unwrap().remote_content_hash = "indexed".into(); Ok(()) }).unwrap();
+    assert_eq!(service.read(id).unwrap().body, "Downloaded on demand", "The search index records the hash of an open message");
     gateway.read_denied.store(true, Ordering::SeqCst);
     assert_eq!(service.read(id).unwrap_err().code, "permission_denied");
     gateway.read_denied.store(false, Ordering::SeqCst);

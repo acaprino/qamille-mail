@@ -474,6 +474,17 @@ export default [
     await save(app);
     await onGoogle(app, 'Al secondo tentativo');
     assert.deepEqual(google(app, 'Al secondo tentativo').map((e) => e.attendees.map((a) => a.email)), [[FRIEND]]);
+    // Refused once the panel is closed: it comes back with what was written.
+    await through(app, (request, go) => setTimeout(go, request.method === 'POST' ? 1000 : 0), async () => {
+      await fresh(app, { title: 'Rifiutato in ritardo', from: '17:00', to: '18:00' });
+      await sheet(app).getByLabel(/^Invitati/).fill('bruno@');
+      await app.button('Salva', sheet(app)).click();
+      await sheet(app).waitFor({ state: 'hidden' });
+      await problem(app).filter({ hasText: 'L’indirizzo di un invitato non è valido.' }).waitFor();
+      assert.equal(await title(app).inputValue(), 'Rifiutato in ritardo');
+      await app.button('Scarta modifiche', sheet(app)).click();
+      await until('it leaves the calendar', async () => !(await shown(app, 'Rifiutato in ritardo').count()));
+    });
   }],
   ['Un evento cambiato altrove si può ancora salvare ed eliminare', async (app) => {
     const { calendars } = app.google;
@@ -504,13 +515,17 @@ export default [
       await sheet(app).waitFor({ state: 'hidden' });
     };
     await day(app, 1);
-    await through(app, (request, go) => setTimeout(go, request.method === 'GET' && /\/events\?/.test(request.url) ? 4000 : 0), async () => {
+    await through(app, (request, go) => setTimeout(go, 4000), async () => {
       await fresh(app, { title: 'Senza aspettare', from: '15:00', to: '16:00' });
       await app.button('Salva', sheet(app)).click();
+      await shown(app, 'Senza aspettare').first().waitFor({ timeout: 1000 });
       await next();
-      await onGoogle(app, 'Senza aspettare');
+      assert.equal(google(app, 'Senza aspettare').length, 0, 'Google was not slow: nothing is tested');
+      // Pressed while it is still on its way: it opens once Google has it, to be changed as any other.
       await openEvent(app, 'Senza aspettare');
+      assert.equal(google(app, 'Senza aspettare').length, 1);
       await confirmed(app);
+      await until('it leaves the calendar', async () => !(await shown(app, 'Senza aspettare').count()), { timeout: 1000 });
       await next();
       await gone(app, 'Senza aspettare');
     });

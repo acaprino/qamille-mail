@@ -61,12 +61,14 @@ import { useReactive } from '../lib/store';
 import { tick } from '../lib/tick';
 import { useDirtyCloseGuard } from '../lib/use-dirty-close-guard';
 import { accountLabel } from '../lib/account-groups';
+import { registerCloseGuard } from '../lib/window-close';
 import { useViewSidebar, type SidebarEntry, type SidebarSection } from '../lib/view-sidebar';
 import { Input, Textarea } from '../ui/Input';
+import type { NoticeAction } from '../ui/Toaster';
 
 export type CalendarProps = {
   active?: boolean;
-  notify: (message: string, error?: boolean) => (() => void) | undefined;
+  notify: (message: string, error?: boolean, actions?: NoticeAction[]) => (() => void) | undefined;
   openSettings?: () => void;
   resume?: () => void;
 };
@@ -82,6 +84,19 @@ type CalendarDeletion = {
   scope: string;
   updates: string;
 };
+/** A change on its way to its calendar: the panel is closed and the grid already shows it. */
+type CalendarWrite = {
+  key: string;
+  calendar: CalendarChoice;
+  /** The event it changes or removes, or whose series it does. */
+  id?: string;
+  /** What the grid shows in its place until the calendar answers. */
+  shown?: VisibleCalendarEvent;
+  /** Ends with the error, or with nothing. It never rejects. */
+  done: Promise<unknown>;
+};
+/** What needs no network answers sooner than this, a guest's wrong address too: the panel is still open to say so. */
+const ANSWER_MS = 150;
 
 // The eight colours a calendar can be given, from Sigrid's palette of the colours the user's things take (an 8px dot,
 // R10): blue, red, emerald, orange, orchid, turquoise, pink and slate, in the order the saved indices already name.
@@ -144,7 +159,9 @@ export default function Calendar({ active = true, notify, openSettings, resume }
   const notifyRef = useRef(notify);
   const dismissResult = useRef<(() => void) | undefined>(undefined);
   notifyRef.current = notify;
-  const say = (message: string, error?: boolean) => notifyRef.current(message, error);
+  const say = (message: string, error?: boolean, actions?: NoticeAction[]) => notifyRef.current(message, error, actions);
+  const activeRef = useRef(active);
+  activeRef.current = active;
 
   const s = useReactive(() => {
     // Calendars are shown together; the person hides the ones they don't want to see.
@@ -176,7 +193,11 @@ export default function Calendar({ active = true, notify, openSettings, resume }
       // Event editor
       form: false,
       sheetVisible: false,
+      /** «Salva» was pressed and the panel is still open (`ANSWER_MS`). */
       busy: false,
+      /** An answer to an invitation is on its way. */
+      answering: false,
+      writes: [] as CalendarWrite[],
       selected: null as VisibleCalendarEvent | null,
       title: '',
       start: '',
@@ -207,7 +228,6 @@ export default function Calendar({ active = true, notify, openSettings, resume }
   const [loads] = useState(() => new LoadGate());
   const formId = useId();
   const creationKey = useRef('');
-  const editGeneration = useRef(0);
   const seriesRequest = useRef(0);
   const choicesRequest = useRef(0);
   const accessLost = useRef(false);
@@ -432,8 +452,19 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     if (s.form && derive().dirty) return busyEditing();
     openEditor(null, slot);
   }
+  // An event whose change is on its way opens, or moves again, once its calendar has answered with its new revision.
+  function whenSaved(event: VisibleCalendarEvent, then: (saved: VisibleCalendarEvent) => void): boolean {
+    const write = s.writes.find((one) => one.shown && eventKey(one.shown) === eventKey(event));
+    if (!write) return false;
+    void write.done.then((error) => {
+      if (error) return;
+      const saved = write.id !== undefined && s.events.find((one) => isEvent(one, write.id!, write.calendar));
+      if (saved && !s.form) then(saved);
+    });
+    return true;
+  }
   function requestEvent(event: VisibleCalendarEvent) {
-    if (s.busy) return;
+    if (s.busy || whenSaved(event, requestEvent)) return;
     if (s.form && s.selected && eventKey(s.selected) === eventKey(event)) return resumeEditor();
     if (s.form && derive().dirty) return busyEditing();
     openEditor(event);
@@ -485,7 +516,6 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     // The last save/delete status would cover the new editor's footer. Keep unrelated notices.
     dismissResult.current?.();
     dismissResult.current = undefined;
-    editGeneration.current++;
     s.selected = event;
     s.deleteTarget = null;
     s.sheetError = '';
@@ -506,6 +536,41 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     s.initialForm = formValues();
     s.form = true;
     s.sheetVisible = true;
+  }
+  /** The open event with all that was written in it, to put back in the panel if its calendar refuses it. */
+  const draft = () => ({
+    ...formValues(),
+    selected: s.selected,
+    scope: s.scope,
+    master: s.master,
+    online: s.online,
+    sendUpdates: s.sendUpdates,
+    targetKey: s.targetKey,
+    initialTargetKey: s.initialTargetKey,
+    initialForm: s.initialForm,
+    creationKey: creationKey.current,
+  });
+  // A refused change comes back as it was written. Over another open event, or from another page, a notice offers it.
+  async function giveBack(kept: ReturnType<typeof draft>, error: unknown, asked = false) {
+    const offer = () =>
+      say(`${kept.title.trim() || tr('Evento', 'Event')}: ${errorText(error)}`, true, [
+        { label: tr('Riapri l’evento', 'Reopen the event'), run: () => (resume?.(), void giveBack(kept, error, true)) },
+      ]);
+    if (s.form && (!asked || derive().dirty)) {
+      if (!asked) return void offer();
+      busyEditing();
+      // The notice just pressed is still closing.
+      return void tick().then(offer);
+    }
+    const { creationKey: key, ...form } = kept;
+    ++seriesRequest.current;
+    creationKey.current = key;
+    Object.assign(s, form, { deleteTarget: null, loadingSeries: false, form: true, sheetVisible: true });
+    await refused(error);
+    if (!activeRef.current && s.form)
+      say(`${kept.title.trim() || tr('Evento', 'Event')}: ${s.sheetError}`, true, [
+        { label: tr('Riapri l’evento', 'Reopen the event'), run: () => (resume?.(), resumeEditor()) },
+      ]);
   }
   function resumeEditor() {
     s.sheetVisible = true;
@@ -707,7 +772,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
   }
 
   async function selectScope(scope: string) {
-    if (s.busy || scope === s.scope) return;
+    if (s.busy || s.answering || scope === s.scope) return;
     const request = ++seriesRequest.current;
     const seriesId = s.selected?.raw?.recurringEventId;
     s.scope = scope;
@@ -743,6 +808,34 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     event.calendar !== undefined && calendarKey(event.calendar) === calendarKey(calendar) && (event.id === id || event.raw?.recurringEventId === id);
   function showSaved(raw: ProviderEvent, calendar: CalendarChoice) {
     s.events = [...s.events.filter((event) => !isEvent(event, raw.id, calendar)), { ...visibleEvent(raw), calendar }];
+  }
+  /** Sends a change while the grid already shows it. The promise ends with the error, or with nothing. */
+  function send({ key, ...change }: Omit<CalendarWrite, 'done' | 'key'> & { key?: string }, work: (write: CalendarWrite) => Promise<unknown>): Promise<unknown> {
+    const write: CalendarWrite = { ...change, key: key ?? crypto.randomUUID(), done: Promise.resolve() };
+    write.done = work(write)
+      .then(() => undefined, (error) => error ?? new Error())
+      .finally(() => (s.writes = s.writes.filter((one) => one.key !== write.key)));
+    s.writes = [...s.writes, write];
+    return write.done;
+  }
+  /** The event as it was written, for the grid. */
+  function written(form: CalendarForm, calendar: CalendarChoice, event: VisibleCalendarEvent | null, id: string): VisibleCalendarEvent {
+    const when = (value: string) => (form.allDay ? { date: value } : { dateTime: eventDateTime(value, false) });
+    const guests = event?.raw?.attendees ?? [];
+    return {
+      ...visibleEvent({
+        ...event?.raw,
+        id,
+        revision: event?.raw?.revision ?? '',
+        summary: form.title,
+        start: when(form.start),
+        end: when(form.end),
+        location: form.location,
+        description: form.description,
+        attendees: guestAddresses(form.attendees).map((email) => guests.find((guest) => guest.email === email) ?? { email }),
+      }),
+      calendar,
+    };
   }
 
   // Takes the open event as it is now, with its new revision, and keeps what the person wrote. False when it is gone.
@@ -806,10 +899,13 @@ export default function Calendar({ active = true, notify, openSettings, resume }
   async function respond(rsvp: string) {
     const event = s.selected;
     const { selectedCalendar, readOnly } = derive();
-    if (!event?.raw || s.busy || readOnly || needsMaster()) return;
+    if (!event?.raw || s.busy || s.answering || readOnly || needsMaster()) return;
     const master = selectedSeries(s.scope, event.raw.recurringEventId, s.master);
-    s.busy = true;
+    const open = () => s.selected !== null && eventKey(s.selected) === eventKey(event);
+    s.answering = true;
     s.sheetError = '';
+    const attendees = event.raw.attendees?.map((guest) => (guest.self ? { ...guest, responseStatus: rsvp } : guest));
+    s.selected = { ...event, raw: { ...event.raw, attendees } };
     try {
       const answered = await calendarCall<ProviderEvent>('respond_to_event', {
         ...calendarArgs(selectedCalendar),
@@ -818,46 +914,56 @@ export default function Calendar({ active = true, notify, openSettings, resume }
         rsvp,
         scope: s.scope,
       });
-      if (master) {
-        s.master = answered;
-        // The answer has left, whatever happens to this read.
-        await reread().catch(() => false);
-      } else show({ ...visibleEvent(answered), calendar: { ...selectedCalendar } }, null);
+      if (open()) {
+        if (master) {
+          s.master = answered;
+          // The answer has left, whatever happens to this read.
+          await reread().catch(() => false);
+        } else show({ ...visibleEvent(answered), calendar: { ...selectedCalendar } }, null);
+      }
       void load();
     } catch (e) {
-      await refused(e);
+      if (open()) {
+        s.selected = event;
+        await refused(e);
+      } else say(`${event.title.trim() || tr('Evento', 'Event')}: ${errorText(e)}`, true);
     } finally {
-      s.busy = false;
+      s.answering = false;
     }
   }
 
-  // True when the event was saved; false when nothing was sent (invalid times, read-only, a save
-  // already running) or the save failed.
+  // The panel closes at once and the grid shows the event as written, while it travels to its calendar. False when
+  // nothing was sent (invalid times, read-only, a press already taken) or it was refused with the panel still open.
   async function save(): Promise<boolean> {
     const { timeError, locked, formCalendar } = derive();
-    if (s.busy || !formCalendar || timeError || locked || needsMaster()) return false;
-    const generation = editGeneration.current;
+    if (s.busy || s.answering || !formCalendar || timeError || locked || needsMaster()) return false;
+    const kept = draft();
     const event = s.selected;
     const edited = formValues();
     const calendar = { ...formCalendar };
+    const editScope = s.scope;
+    const key = crypto.randomUUID();
+    const id = event?.id ?? key;
+    // A whole series is not drawn before its calendar says which occurrences it has.
+    const change = editScope === 'series' ? { calendar } : { key, calendar, id, shown: written(edited, calendar, event, id) };
+    let drawn = false;
     s.busy = true;
     s.sheetError = '';
-    try {
+    const sent = send(change, async (write) => {
       if (desktop) {
-        const baseline = { ...s.initialForm! };
+        const baseline = { ...kept.initialForm! };
         const displayZone = regionalTimeZone();
-        const editScope = s.scope;
         const local = calendar.id === 'local';
         const args: Record<string, unknown> = {
           ...calendarArgs(calendar),
-          send_updates: s.sendUpdates,
+          send_updates: kept.sendUpdates,
           ...(event
             ? { id: event.id, expected_revision: event.raw?.revision, scope: editScope }
-            : { idempotency_key: creationKey.current }),
+            : { idempotency_key: kept.creationKey }),
         };
-        if (calendar.provider_id === 'google' && s.online) args.online = true;
+        if (calendar.provider_id === 'google' && kept.online) args.online = true;
         if (event?.raw) {
-          const master = selectedSeries(editScope, event.raw.recurringEventId, s.master);
+          const master = selectedSeries(editScope, event.raw.recurringEventId, kept.master);
           if (master) {
             args.id = master.id;
             args.expected_revision = master.revision;
@@ -881,8 +987,11 @@ export default function Calendar({ active = true, notify, openSettings, resume }
           });
         }
         const saved = await calendarCall<Partial<ProviderEvent>>(event ? 'update_event' : 'create_event', args);
+        // Who pressed it meanwhile finds it by the id its calendar gave it.
+        if (saved.id) write.id = saved.id;
         // A series answers with its rule, not with the occurrences to draw.
-        if (editScope === 'instance' && saved.start && !saved.recurrence?.length) showSaved(saved as ProviderEvent, calendar);
+        drawn = editScope === 'instance' && Boolean(saved.start) && !saved.recurrence?.length;
+        if (drawn) showSaved(saved as ProviderEvent, calendar);
       } else
         await call('save_event', {
           event: {
@@ -899,23 +1008,28 @@ export default function Calendar({ active = true, notify, openSettings, resume }
             color: [65, 106, 219],
           },
         });
-      if (generation === editGeneration.current) closeEditor();
-    } catch (e) {
-      await refused(e);
+      if (!drawn) await load();
+    });
+    const answer = await Promise.race([sent.then((error) => ({ error })), new Promise<null>((resolve) => setTimeout(resolve, ANSWER_MS, null))]);
+    s.busy = false;
+    if (answer?.error) {
+      await refused(answer.error);
       return false;
-    } finally {
-      s.busy = false;
     }
-    if (!s.form) dismissResult.current = say(tr('Evento salvato', 'Event saved'));
-    // Show the calendar the new event went to, so it never seems to vanish.
+    closeEditor();
+    // Show the calendar the new event goes to, so it never seems to vanish.
     if (!event && s.hidden.includes(calendarKey(calendar))) s.hidden = s.hidden.filter((k) => k !== calendarKey(calendar));
-    else await load();
+    void sent.then((error) => {
+      if (error) return giveBack(kept, error);
+      if (!s.form) dismissResult.current = say(tr('Evento salvato', 'Event saved'));
+      if (drawn) void load();
+    });
     return true;
   }
   // An event dragged to another time, or made longer: the form carries the change. One that others see, or that repeats,
   // waits for «Salva», where the person chooses whom to tell and which occurrences move.
   async function reschedule(event: VisibleCalendarEvent, next: { start: string; end: string; allDay: boolean }) {
-    if (s.busy) return;
+    if (s.busy || whenSaved(event, (saved) => void reschedule(saved, next))) return;
     if (s.form && derive().dirty) return busyEditing();
     openEditor(event);
     const { locked, isRecurring } = derive();
@@ -939,11 +1053,16 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     },
     async () => false,
   );
+  // What was saved or deleted reaches its calendar before the window closes; a refusal comes back and keeps it open.
+  useEffect(() => {
+    const sent = async () => (await Promise.all(s.writes.map((write) => write.done))).every((error) => !error);
+    return registerCloseGuard('calendar-writes', sent, { sessionEnd: sent });
+  }, []);
 
   function askDelete() {
     const event = s.selected;
     const { selectedCalendar, readOnly } = derive();
-    if (!event || s.busy || readOnly || needsMaster()) return;
+    if (!event || s.busy || s.answering || readOnly || needsMaster()) return;
     const master = selectedSeries(s.scope, event.raw?.recurringEventId, s.master);
     s.deleteTarget = {
       id: master?.id ?? event.id,
@@ -958,29 +1077,21 @@ export default function Calendar({ active = true, notify, openSettings, resume }
   async function remove() {
     const target = s.deleteTarget;
     if (!target || s.busy) return;
-    const { calendar, scope, updates } = target;
-    s.busy = true;
-    try {
-      if (desktop) {
-        await calendarCall('delete_event', {
-          ...calendarArgs(calendar),
-          id: target.id,
-          expected_revision: target.revision,
-          scope,
-          send_updates: updates,
-        });
-      } else await call('delete_event', { id: Number(target.id) });
-      closeEditor();
-    } catch (e) {
-      await refused(e);
-      return;
-    } finally {
-      s.busy = false;
-      s.deleteTarget = null;
-    }
-    s.events = s.events.filter((event) => !isEvent(event, target.id, calendar));
-    dismissResult.current = say(tr('Evento eliminato', 'Event deleted'));
-    await load();
+    const { id, revision, scope, updates } = target;
+    const calendar = { ...target.calendar };
+    const kept = draft();
+    closeEditor();
+    const sent = send({ calendar, id }, async () => {
+      if (desktop)
+        await calendarCall('delete_event', { ...calendarArgs(calendar), id, expected_revision: revision, scope, send_updates: updates });
+      else await call('delete_event', { id: Number(id) });
+      s.events = s.events.filter((event) => !isEvent(event, id, calendar));
+    });
+    void sent.then((error) => {
+      if (error) return giveBack(kept, error);
+      if (!s.form) dismissResult.current = say(tr('Evento eliminato', 'Event deleted'));
+      void load();
+    });
     // The sheet gave the focus back to the event it came from, which is gone now: take it to the
     // calendar's own action instead of <body>.
     await tick();
@@ -1170,7 +1281,15 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     tentative: tr('Forse', 'Maybe'),
     declined: tr('Rifiutato', 'Declined'),
   };
-  const scheduled: ScheduleItem<VisibleCalendarEvent>[] = s.events.map((event) =>
+  // A read made while a change travels still holds the event as it was.
+  const drawnEvents = s.writes.reduce<VisibleCalendarEvent[]>(
+    (events, { id, calendar, shown }) => [
+      ...(id === undefined ? events : events.filter((event) => !isEvent(event, id, calendar))),
+      ...(shown ? [shown] : []),
+    ],
+    s.events,
+  );
+  const scheduled: ScheduleItem<VisibleCalendarEvent>[] = drawnEvents.map((event) =>
     scheduleItem(event, eventKey(event), colorOf(event.calendar), untitled, (seconds) => dateInput(seconds), answers[invitationAnswer(event.raw) ?? '']),
   );
   if (s.form && !s.selected && !timeError && s.start)
@@ -1537,7 +1656,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
             {s.sheetError && <Note tone="error" title={s.sheetError} />}
             {isRecurring && !readOnly && (
               <FieldRow label={tr('Applica a', 'Apply to')}>
-                <Select value={s.scope} onChange={(value) => void selectScope(value)} items={scopeItems} aria-label={tr('Applica a', 'Apply to')} disabled={s.busy} />
+                <Select value={s.scope} onChange={(value) => void selectScope(value)} items={scopeItems} aria-label={tr('Applica a', 'Apply to')} disabled={s.busy || s.answering} />
               </FieldRow>
             )}
             {s.loadingSeries && <Text role="status">{tr('Lettura della serie…', 'Loading series…')}</Text>}
@@ -1545,7 +1664,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
             <Cluster justify="between">
               <Cluster>
                 {selected && !readOnly && (
-                  <Button type="button" variant="text" disabled={s.busy || needsMaster()} onClick={askDelete}>
+                  <Button type="button" variant="text" disabled={s.busy || s.answering || needsMaster()} onClick={askDelete}>
                     <Icon name="trash" size={14} />
                     {tr('Elimina', 'Delete')}
                   </Button>
@@ -1556,8 +1675,8 @@ export default function Calendar({ active = true, notify, openSettings, resume }
                   {D.dirty ? tr('Scarta modifiche', 'Discard changes') : locked ? tr('Chiudi', 'Close') : tr('Annulla', 'Cancel')}
                 </Button>
                 {!locked && (
-                  <Button type="submit" form={formId} variant="primary" disabled={s.busy || !formCalendar || timeError || needsMaster()}>
-                    {s.busy ? tr('Salvataggio…', 'Saving…') : tr('Salva', 'Save')}
+                  <Button type="submit" form={formId} variant="primary" disabled={s.busy || s.answering || !formCalendar || timeError || needsMaster()}>
+                    {tr('Salva', 'Save')}
                   </Button>
                 )}
               </Cluster>

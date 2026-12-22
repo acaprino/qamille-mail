@@ -34,6 +34,7 @@ const EXACT = new Map<string, string>([
   ['Lavoro not found', 'Lavoro non trovato.'],
   ['Meeting not found', 'Meeting non trovato.'],
   ['Message not found', 'Messaggio non trovato.'],
+  ['Another action on this message is in progress', 'Un’altra azione su questo messaggio è ancora in corso.'],
   ['Passaggio not found', 'Passaggio non trovato.'],
   ['Recording not found', 'Registrazione non trovata.'],
   ['Selected message not found', 'Messaggio selezionato non trovato.'],

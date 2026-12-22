@@ -196,7 +196,7 @@ impl DesktopState {
         // The threads that turn the sink's events into the taskbar's state and into Windows
         // notifications: running before any writer can announce something.
         crate::taskbar::start(&app, workspace.clone());
-        crate::notifications::start(&app, context.clone());
+        crate::notifications::start(&app, context.clone(), mail.clone());
         Ok(Self {
             context: context.clone(),
             _workspace_lock: workspace_lock,

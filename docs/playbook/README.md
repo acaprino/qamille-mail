@@ -35,11 +35,11 @@ Le righe **Verifica subito** indicano un avviso sopra il centro di un pulsante e
 
 `npm run test:live` (da `desktop`) apre il `Qamille.exe` pubblico su Windows, preme i suoi pulsanti e controlla che cosa resta in un Google simulato sullo stesso computer: posta IMAP e SMTP, Calendar, Contatti e accesso. Gira solo in GitHub Actions, perché dà a quel computer i nomi di Google, e fa parte dei controlli della [release](../../.github/release.json): se una prova fallisce non si pubblica nulla. Con il nome di una o più aree esegue solo quelle, ad esempio `npm run test:live calendario scrittura`. Per ogni prova fallita lascia l’immagine della finestra in `checks/live`.
 
-Ogni prova ha per titolo ciò che fa e i pulsanti che preme. L’elenco è nel file dell’area. Una nuova funzione riceve la sua prova lì.
+Ogni prova ha per titolo ciò che fa e i pulsanti che preme. L’elenco è nel file dell’area. Una nuova funzione riceve la sua prova lì. L’area `lento` ripete i gesti più comuni con un Google che risponde in ritardo, come quello vero, e una casella di 4.000 messaggi: ogni sua prova dice quanti secondi si può aspettare al massimo.
 
 | Scheda | Aree |
 |---|---|
-| [Visualizzazione posta e collegamento account](visualizzazione-posta.md) | [accesso](../../desktop/tests/live/accesso.mjs), [posta](../../desktop/tests/live/posta.mjs) |
+| [Visualizzazione posta e collegamento account](visualizzazione-posta.md) | [accesso](../../desktop/tests/live/accesso.mjs), [posta](../../desktop/tests/live/posta.mjs), [lento](../../desktop/tests/live/lento.mjs) |
 | [Posta, ricerca e allegati](posta.md) | [posta](../../desktop/tests/live/posta.mjs), [scrittura](../../desktop/tests/live/scrittura.mjs), [ricerca](../../desktop/tests/live/ricerca.mjs) |
 | [Calendario e account](calendario.md) | [calendario](../../desktop/tests/live/calendario.mjs), [impostazioni](../../desktop/tests/live/impostazioni.mjs) |
 | [Riunioni e Meet](riunioni.md) | [riunioni](../../desktop/tests/live/riunioni.mjs) |

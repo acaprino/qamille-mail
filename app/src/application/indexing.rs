@@ -615,11 +615,24 @@ impl MailIndexService {
             .filter(|email| {
                 account.kind == AccountKind::Sample
                     || (email.uid.is_some() && email.remote_uid_validity.is_some())
+                    || place_in_all_mail(account, email).is_some()
             })
             .collect();
         if !pending.is_empty() {
             pending.sort_by_key(|email| std::cmp::Reverse((email.date, email.id)));
-            let batch: Vec<Email> = pending.into_iter().take(self.batch).cloned().collect();
+            let batch: Vec<Email> = pending
+                .into_iter()
+                .take(self.batch)
+                .map(|email| {
+                    let mut email = email.clone();
+                    if let Some(place) = place_in_all_mail(account, &email).cloned() {
+                        email.uid = Some(place.uid);
+                        email.remote_folder = Some(place.folder);
+                        email.remote_uid_validity = place.uid_validity;
+                    }
+                    email
+                })
+                .collect();
             drop(store);
             let mut session = self.take_session(&authenticated)?;
             self.process_batch(&authenticated, session.as_mut(), batch, None)?;
@@ -877,19 +890,13 @@ impl MailIndexService {
                         row.remote_global_id = content.email.remote_global_id;
                     }
                     if row.remote_only {
-                        let offset = row.id.saturating_mul(1000);
-                        row.attachments = content
-                            .email
-                            .attachments
-                            .iter()
-                            .cloned()
-                            .map(|mut part| {
-                                part.id = offset.saturating_add(part.id % 1000);
-                                part.path = None;
-                                part.inline_text = None;
-                                part
-                            })
-                            .collect();
+                        let mut parts = content.email.attachments.clone();
+                        crate::domain::mail_identity::assign_attachment_ids(row, &mut parts);
+                        for part in &mut parts {
+                            part.path = None;
+                            part.inline_text = None;
+                        }
+                        row.attachments = parts;
                     }
                 }
                 targets.push(Some(row.id));
@@ -934,13 +941,12 @@ impl MailIndexService {
             {
                 continue;
             }
-            if content.email.id != *id {
-                let offset = id.saturating_mul(1000);
-                for attachment in &mut content.email.attachments {
-                    attachment.id = offset.saturating_add(attachment.id % 1000);
-                }
-                for media in &mut content.media {
-                    media.attachment_id = offset.saturating_add(media.attachment_id % 1000);
+            // The index names an attachment by the id its row gives it.
+            let parsed: Vec<u64> = content.email.attachments.iter().map(|a| a.id).collect();
+            crate::domain::mail_identity::assign_attachment_ids(row, &mut content.email.attachments);
+            for media in &mut content.media {
+                if let Some(part) = parsed.iter().position(|id| *id == media.attachment_id) {
+                    media.attachment_id = content.email.attachments[part].id;
                 }
             }
             content.email.id = *id;
@@ -1042,6 +1048,16 @@ const STOPS_ACCOUNT_MISMATCH: &str = super::compute::codes::MODEL_MISMATCH;
 pub const STATE_UNLINKED: &str = "unlinked";
 /// The account waits for the person to reindex (D4, EX-7).
 pub const STATE_MODEL_MISMATCH: &str = "model_mismatch";
+
+/// Where to read a Gmail message that a move left without its place (`uid`): archived before its
+/// words were indexed, it is still in All Mail, where the history saw it. Trash and Spam are not in
+/// All Mail: their own folders are scanned.
+fn place_in_all_mail<'a>(account: &Account, email: &'a Email) -> Option<&'a crate::model::RemoteLocation> {
+    if email.uid.is_some() || account.history.folder.is_empty() || matches!(email.folder.as_str(), "Trash" | "Spam") {
+        return None;
+    }
+    email.remote_locations.iter().rev().find(|place| place.folder == account.history.folder && place.uid_validity.is_some())
+}
 
 /// What a batch decided for one message, written in its final transaction.
 enum Outcome {
@@ -1725,6 +1741,10 @@ mod tests {
                     let mut email = email.clone();
                     email.body = format!("body {}", email.uid.unwrap());
                     email.remote_only = false;
+                    // The parser numbers the files by their place in the message: the text comes first.
+                    for (part, attachment) in email.attachments.iter_mut().enumerate() {
+                        attachment.id = 2 + part as u64;
+                    }
                     email.remote_content_hash = format!("mime-{}", email.remote_global_id.unwrap_or(u64::from(email.uid.unwrap())));
                     Ok(IndexContent { email, media: vec![], warnings: vec![] })
                 })
@@ -1754,11 +1774,13 @@ mod tests {
         needs_server: AtomicBool,
         documents: Mutex<Vec<u64>>,
         words: Mutex<Vec<u64>>,
+        attachments: Mutex<Vec<u64>>,
     }
     impl SearchGateway for WordsSearch {
         fn index_document(&self, _: &Store, content: &IndexContent, _: &AtomicBool) -> AppResult<DocumentIndexReport> {
             assert!(content.email.body.starts_with("body "), "the temporary body reaches the index");
             self.documents.lock().unwrap().push(content.email.id);
+            self.attachments.lock().unwrap().extend(content.email.attachments.iter().map(|a| a.id));
             Ok(DocumentIndexReport { indexed: true, warnings: vec![] })
         }
         fn index_lexical(&self, _: &Store, content: &IndexContent, _: &AtomicBool) -> AppResult<DocumentIndexReport> {
@@ -1970,6 +1992,48 @@ mod tests {
             h.recorder.events(),
             vec![AppEvent::IndexProgress { account_id: 4, percent: 90 }, AppEvent::IndexIdle { account_id: 4 }]
         );
+    }
+
+    #[test]
+    fn an_attachment_keeps_its_id_when_its_message_is_indexed() {
+        // A message open while it is indexed: its page asks for the files by the ids it got.
+        let h = harness(archive_of(1), true);
+        let file = |id, name: &str| crate::model::Attachment { id, name: name.into(), mime: "text/plain".into(), ..Default::default() };
+        h.data.messages.lock().unwrap().get_mut("[Gmail]/All").unwrap()[0].attachments = vec![file(0, "a.txt"), file(1, "b.txt")];
+        h.context.update(|store| {
+            let mut known = mail("[Gmail]/All", 1, 1);
+            known.id = 9;
+            known.attachments = vec![file(9_000, "a.txt"), file(9_001, "b.txt")];
+            store.emails.push(known);
+            Ok(())
+        }).unwrap();
+        run_until_idle(&h.indexer);
+        let store = h.context.read().unwrap();
+        assert_eq!(store.email(9).unwrap().attachments.iter().map(|a| a.id).collect::<Vec<_>>(), [9_000, 9_001]);
+        assert_eq!(*h.search.attachments.lock().unwrap(), [9_000, 9_001], "the index names them the same way");
+    }
+
+    #[test]
+    fn a_message_archived_before_it_was_indexed_is_read_in_all_mail() {
+        let h = harness(archive_of(0), true);
+        let place = |folder: &str, uid| crate::model::RemoteLocation { folder: folder.into(), uid, uid_validity: Some(7) };
+        h.context.update(|store| {
+            store.accounts[0].history.folder = "[Gmail]/All".into();
+            for (id, folder) in [(9, "Archive"), (10, "Trash")] {
+                let mut moved = mail("INBOX", 1, id);
+                moved.id = id;
+                moved.folder = folder.into();
+                moved.uid = None;
+                moved.remote_locations = vec![place("INBOX", 5), place("[Gmail]/All", 40 + id as u32)];
+                store.emails.push(moved);
+            }
+            Ok(())
+        }).unwrap();
+        run_until_idle(&h.indexer);
+        assert_eq!(*h.search.documents.lock().unwrap(), [9], "a message in the bin is not looked for in All Mail");
+        let store = h.context.read().unwrap();
+        assert_eq!(store.email(9).unwrap().search_index.version, VERSION);
+        assert_eq!(store.email(9).unwrap().uid, None, "its place is written by the synchronization, not here");
     }
 
     #[test]

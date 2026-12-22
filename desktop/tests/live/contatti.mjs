@@ -388,6 +388,35 @@ export default [
     await until('both are as before', async () => /FN:Teo Unione/.test(await exported(app)) && !people(app, 'Teo Unione')[0].organizations && !people(app, 'Teo Unione')[0].biographies);
     await erase(app, ['Teo Unione']);
   }],
+  ['Con un Google lento salvare, modificare, unire ed eliminare si vedono subito, e Google li riceve dopo', async (app) => {
+    const emails = values('lea@example.invalid');
+    await make(app, 'Locale', { name: 'Lea Lenta', emails });
+    await enter(app);
+    app.google.latency = 4000;
+    const started = Date.now();
+    try {
+      const dialog = await form(app);
+      await app.choose('Rubrica', book, dialog);
+      await fill(app, dialog, { Nome: 'Lea Lenta', 'Email 1': 'lea@example.invalid' });
+      await save(app, dialog);
+      await contact(app, 'Lea Lenta').first().waitFor();
+      await edit(app, 'Lea Lenta', { Ruolo: 'Fornaia' });
+      await detail(app).getByText('Fornaia').waitFor();
+      const merge = await merging(app, 'Lea Lenta');
+      await fill(app, merge.dialog, { Ruolo: 'Pasticciera' });
+      await app.button('Unisci', merge.dialog).click();
+      await merge.dialog.waitFor({ state: 'hidden' });
+      await detail(app).getByText('Pasticciera').waitFor();
+      const took = Date.now() - started;
+      assert.ok(!people(app, 'Lea Lenta')[0]?.organizations?.[0]?.title?.startsWith('Pastic'), 'Google was not slow: nothing is tested');
+      assert.ok(took < 12000, `Three saves took ${took} ms: they waited for Google`);
+    } finally {
+      app.google.latency = 0;
+    }
+    await until('the merged card on Google, once', () => people(app, 'Lea Lenta').length === 1 && people(app, 'Lea Lenta')[0].organizations?.[0]?.title === 'Pasticciera', 60000);
+    await app.button('Chiudi', app.page.locator('.contacts-page')).click();
+    await erase(app, ['Lea Lenta']);
+  }],
   ['Unire solo sul computer toglie la scheda da Google, «Annulla unione» la ricrea, «Chiudi» lascia l’unione', async (app) => {
     const emails = values('ivo@example.invalid');
     await make(app, GOOGLE, { name: 'Ivo Unione', emails });
@@ -398,6 +427,7 @@ export default [
     await plan(`${GOOGLE}: verrà rimosso`, 'Locale: verrà aggiornato');
     await app.button('Unisci ed elimina 1', dialog).click();
     await until('gone from Google', () => !people(app, 'Ivo Unione').length);
+    await app.page.waitForTimeout(500); // Qamille has read Google's answer too
     await app.button('Annulla unione').click();
     await until('on Google again', () => people(app, 'Ivo Unione').length);
     await toast(app, /ricreato come nuovo contatto/).waitFor();

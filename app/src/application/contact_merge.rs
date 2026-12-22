@@ -220,12 +220,13 @@ impl ContactService {
         Ok(MergePreview { result: merge_fields(&refs, &snapshot.priority, &pins), actions })
     }
 
+    /// Merges the cards here and queues what Google must be told, which the caller sends with `flush_queue`.
     pub fn merge_apply(&self, keys: Vec<String>, keep_books: Vec<String>, mut fields: ContactFields) -> AppResult<MergeOutcome> {
         let snapshot = self.snapshot()?;
         let (members, actions) = self.plan(&snapshot, &keys, &keep_books)?;
         fields.birthday = birthday_to_save(&fields.birthday, members.iter().map(|m| m.fields.birthday.as_str()))?;
         let now = self.context.clock.now();
-        let (mut outcome, touched) = self.update_state(|state| {
+        self.update_state(|state| {
             let journal_id = state.new_id();
             let links_before: Vec<Link> = state.links.iter().filter(|l| l.keys.iter().any(|k| keys.contains(k))).cloned().collect();
             let touched: Vec<&str> = actions.iter().filter(|a| matches!(a.action, MergeAction::Update | MergeAction::Delete)).filter_map(|a| a.key.as_deref()).collect();
@@ -276,28 +277,9 @@ impl ContactService {
             join_link(state, &kept);
             let outcome: Vec<BookOutcome> = results.into_iter().map(|(book, (ok, error))| BookOutcome { book, ok, error, retry: false }).collect();
             state.journal.retain(|j| j.at >= now - JOURNAL_DAYS * 86_400);
-            let touched: Vec<String> = kept
-                .iter()
-                .cloned()
-                .chain(actions.iter().filter(|a| a.action == MergeAction::Delete).filter_map(|a| a.key.clone()))
-                .collect();
             state.journal.push(MergeJournal { id: journal_id, at: now, before, created, link_keys: kept, links_before, outcome: outcome.clone() });
-            Ok((MergeOutcome { journal_id, per_book: outcome, recreated: Vec::new() }, touched))
-        })?;
-        // Google writes are sent now so each book reports its own result; failures stay queued.
-        let writes_google = actions.iter().any(|a| BookId(a.book.clone()).kind() == BookKind::Google && !matches!(a.action, MergeAction::Unavailable(_)));
-        if writes_google {
-            for write in self.flush_keys(&touched)?.into_iter().filter(|w| !w.ok) {
-                match outcome.per_book.iter_mut().find(|o| o.book == write.book) {
-                    Some(existing) => {
-                        existing.ok = false;
-                        existing.error = write.error;
-                    }
-                    None => outcome.per_book.push(write),
-                }
-            }
-        }
-        Ok(outcome)
+            Ok(MergeOutcome { journal_id, per_book: outcome, recreated: Vec::new() })
+        })
     }
 
     pub fn merge_undo(&self, journal_id: u64) -> AppResult<MergeOutcome> {

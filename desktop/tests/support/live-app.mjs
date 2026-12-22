@@ -208,12 +208,14 @@ export class LiveApp {
     }
     await this.folder('Posta in arrivo').catch(() => {});
   }
-  async restart() {
+  /** `closed()` is what happens while Qamille is closed. */
+  async restart(closed) {
     // As a person does it: the X, and the program finishes what it was doing (up to 10 s of actions still to undo).
     const { child, page } = this.session;
     await this.invoke('close_to_tray_set', { on: false });
     await page.evaluate(() => window.__TAURI_INTERNALS__.invoke('plugin:window|close', { label: 'main' })).catch(() => {});
     await until('Qamille quits', () => child.exitCode !== null, { timeout: 60000 });
+    await closed?.();
     this.session = await this.session.relaunch();
   }
   async stop() {

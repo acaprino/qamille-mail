@@ -148,15 +148,18 @@ export default function Contacts({ accounts, notify, writeTo }: ContactsProps) {
     }
   }
 
-  async function run(work: () => Promise<void>) {
-    s.busy = true;
+  async function attempt(work: () => Promise<void>) {
     try {
       await work();
     } catch (e) {
       if (!signInStopped(e)) say(errorText(e), true);
-    } finally {
-      s.busy = false;
     }
+  }
+  /** For what is done on this computer. What waits for Google goes through `attempt` and holds nothing. */
+  async function run(work: () => Promise<void>) {
+    s.busy = true;
+    await attempt(work);
+    s.busy = false;
   }
 
   async function sync(announce: boolean) {
@@ -367,13 +370,13 @@ export default function Contacts({ accounts, notify, writeTo }: ContactsProps) {
     }
   }
   async function allowRead(book: string) {
-    await run(async () => {
+    await attempt(async () => {
       await askGoogle(book, false);
       await sync(true);
     });
   }
   async function authorize(book: string) {
-    await run(async () => {
+    await attempt(async () => {
       await askGoogle(book, true);
       await load();
     });
@@ -550,7 +553,7 @@ export default function Contacts({ accounts, notify, writeTo }: ContactsProps) {
                       key={book}
                       title={s.consentTitle || tr('Serve il tuo permesso', 'Permission needed')}
                       actions={
-                        <Button variant="secondary" disabled={s.busy} onClick={() => void allowRead(book)}>
+                        <Button variant="secondary" disabled={s.authorizing !== ''} onClick={() => void allowRead(book)}>
                           {tr('Consenti la lettura', 'Allow reading')}
                         </Button>
                       }

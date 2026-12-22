@@ -134,7 +134,6 @@ type RowProps = {
   threads: boolean;
   search: string;
   showKind: boolean;
-  loading: boolean;
   outputBusy: boolean;
   busyIds: Set<number>;
   accounts: Account[];
@@ -157,7 +156,6 @@ function MailRow({
   threads,
   search,
   showKind,
-  loading,
   outputBusy,
   busyIds,
   accounts,
@@ -262,7 +260,7 @@ function MailRow({
       unread={!email.read}
       onClick={(event) => {
         if (event.ctrlKey || event.metaKey) {
-          if (!outputBusy && !loading) check(email.id);
+          if (!outputBusy) check(email.id);
         } else open(email.id);
       }}
       leading={!selecting && <Avatar name={email.from_name || email.from_addr || '?'} size="xs" decorative />}
@@ -292,11 +290,11 @@ function MailRow({
           tabIndex={tab}
           aria-label={`${t('Seleziona', 'Select')} ${subject}`}
           checked={checked}
-          disabled={outputBusy || loading}
+          disabled={outputBusy}
           onChange={() => check(email.id)}
         />
       )}
-      drag={!outputBusy && !loading && ids.length ? {
+      drag={!outputBusy && ids.length ? {
         data: { [MAIL_DRAG_TYPE]: JSON.stringify(ids) },
         effect: 'copy',
         label: ids.length > 1 ? t(`${ids.length} email`, `${ids.length} emails`) : undefined,
@@ -310,7 +308,7 @@ function MailRow({
               icon={<Icon name="check" size={16} />}
               variant="outline"
               tabIndex={tab}
-              disabled={loading || outputBusy || email.message_ids.some((id) => busyIds.has(id))}
+              disabled={outputBusy || email.message_ids.some((id) => busyIds.has(id))}
               onClick={() => action(email.id, 'markAsDone')}
             />
           )}
@@ -514,7 +512,6 @@ export default function MailList({
     threads,
     search,
     showKind: !grouped && !narrowed,
-    loading,
     outputBusy,
     busyIds,
     accounts,
@@ -695,20 +692,20 @@ export default function MailList({
                 key={entry.value}
                 label={entry.label}
                 icon={<Icon name={BULK[entry.value]} size={15} />}
-                disabled={!entry.enabled || !checkedItems.length || outputBusy || loading}
+                disabled={!entry.enabled || !checkedItems.length || outputBusy}
                 onClick={() => rowsAction?.([...checkedItems], entry.value)}
               />
             ))}
             <ToolbarButton
               label={t('Stampa selezionati', 'Print selected')}
               icon={<Icon name="print" size={15} />}
-              disabled={!checkedItems.length || outputBusy || loading}
+              disabled={!checkedItems.length || outputBusy}
               onClick={() => printEmails([...checkedMessageIds])}
             />
             <ToolbarButton
               label={t('Scarica .mbox', 'Download .mbox')}
               icon={<Icon name="download" size={15} />}
-              disabled={!checkedItems.length || outputBusy || loading}
+              disabled={!checkedItems.length || outputBusy}
               onClick={() => exportEmails([...checkedMessageIds])}
             />
           </SelectionToolbar>
@@ -716,7 +713,7 @@ export default function MailList({
             animated
             checked={allChecked}
             indeterminate={checkedItems.length > 0 && !allChecked}
-            disabled={loading || !items.length || outputBusy}
+            disabled={!items.length || outputBusy}
             onChange={() => setChecked(allChecked ? [] : items.map((e) => e.id))}
           >
             {t('Seleziona i messaggi caricati', 'Select loaded messages')}
@@ -776,7 +773,7 @@ export default function MailList({
         )}
         {page.next_offset !== null && (
           <Column pad="lg" align="center">
-            <Button variant="secondary" onClick={loadMore} disabled={loading}>
+            <Button variant="secondary" onClick={loadMore}>
               {t('Mostra altri messaggi', 'Load more messages')}
             </Button>
           </Column>

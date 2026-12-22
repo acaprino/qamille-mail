@@ -27,7 +27,7 @@ pub struct HistoryProgress {
     pub stopped_for_space: Option<i64>,
     /// The notice about many old unread Inbox messages was shown.
     pub unread_notice_shown: bool,
-    /// Unread Inbox messages the walk brought in.
+    /// Unread Inbox messages older than `UNREAD_NOTICE_DAYS`, at the last batch of older mail.
     pub unread_inbox: u32,
     /// Folders asked from the interface ("Spam", "Trash") read with the next batch.
     pub requested: Vec<String>,
@@ -36,8 +36,10 @@ pub struct HistoryProgress {
     pub mark_read_before: Option<i64>,
 }
 
-/// Unread Inbox messages from the history above which the notice is shown once.
+/// Old unread Inbox messages above which the notice is shown once.
 pub const UNREAD_NOTICE_THRESHOLD: u32 = 100;
+/// Days after which an unread message is old: the notice counts these and offers to mark them read.
+pub const UNREAD_NOTICE_DAYS: u32 = 30;
 
 /// One UID range to fetch, inclusive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -90,6 +90,8 @@ fn merge_with_in_all_creates_missing_copies_and_updates_the_rest() {
     assert_eq!(kinds, vec![("google:1", &MergeAction::Update), ("google:2", &MergeAction::Create), ("local", &MergeAction::Update)]);
     let outcome = fx.service.merge_apply(keys(&["c1", "c2"]), keep, merged_fields()).unwrap();
     assert!(outcome.per_book.iter().all(|o| o.ok), "{:?}", outcome.per_book);
+    assert_eq!((gateway.calls("update"), gateway.calls("create")), (0, 0), "the merge does not wait for Google");
+    assert!(fx.service.flush_queue().unwrap().iter().all(|o| o.ok));
     let st = state(&fx);
     assert_eq!(st.sources.len(), 3);
     assert!(st.sources.iter().all(|s| s.fields == merged_fields()));
@@ -193,7 +195,7 @@ fn undo_removes_cards_the_merge_created() {
     let st = state(&fx);
     assert_eq!(st.sources.len(), 2);
     assert!(!st.queue.iter().any(|q| matches!(q.op, WriteOp::Create | WriteOp::Delete)),
-        "an unavailable Google gateway cannot have accepted the extra card");
+        "the extra card never left for Google");
 }
 
 #[test]

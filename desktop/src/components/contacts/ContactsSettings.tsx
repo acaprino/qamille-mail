@@ -29,6 +29,7 @@ export default function ContactsSettings({ notify, onDraft }: ContactsSettingsPr
     initial: '',
     busy: false,
     authorizing: false,
+    syncing: false,
     saved: false,
   }));
   const writable = s.books.filter((b) => b.writable);
@@ -74,7 +75,17 @@ export default function ContactsSettings({ notify, onDraft }: ContactsSettingsPr
       return false;
     } finally {
       s.busy = false;
-      s.authorizing = false;
+    }
+  }
+  // Google may take long to answer: only the button that waits is held, the rest of the page stays usable.
+  async function inBackground(waiting: 'authorizing' | 'syncing', work: () => Promise<void>) {
+    s[waiting] = true;
+    try {
+      await work();
+    } catch (e) {
+      if (!signInStopped(e)) notify(errorText(e), true);
+    } finally {
+      s[waiting] = false;
     }
   }
   const toggle = (book: BookView, enabled: boolean) =>
@@ -83,15 +94,13 @@ export default function ContactsSettings({ notify, onDraft }: ContactsSettingsPr
       await load();
     });
   const allow = (book: BookView) =>
-    guard(async () => {
-      s.authorizing = true;
+    inBackground('authorizing', async () => {
       await call('contacts_authorize', { book: book.id, write: true });
-      s.authorizing = false;
       await load();
       notify(tr('Permesso di scrittura concesso', 'Write permission granted'));
     });
   const syncNow = () =>
-    guard(async () => {
+    inBackground('syncing', async () => {
       const report = await call<ContactSyncReport>('contacts_sync');
       await load();
       const notice = contactSyncNotice(report, labelOf);
@@ -156,7 +165,7 @@ export default function ContactsSettings({ notify, onDraft }: ContactsSettingsPr
                 (book.write_granted ? (
                   <small className="muted">{tr('Scrittura consentita', 'Write allowed')}</small>
                 ) : (
-                  <Button variant="text" disabled={s.busy} onClick={() => void allow(book)}>
+                  <Button variant="text" disabled={s.authorizing} onClick={() => void allow(book)}>
                     {tr('Consenti la scrittura', 'Allow writing')}
                   </Button>
                 ))}
@@ -172,7 +181,7 @@ export default function ContactsSettings({ notify, onDraft }: ContactsSettingsPr
         )}
       </ul>
       {s.authorizing && <GoogleWait />}
-      <Button variant="secondary" disabled={s.busy} onClick={() => void syncNow()}>
+      <Button variant="secondary" disabled={s.syncing} onClick={() => void syncNow()}>
         {tr('Aggiorna ora', 'Refresh now')}
       </Button>
 

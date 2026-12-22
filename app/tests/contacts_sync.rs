@@ -279,9 +279,10 @@ fn partial_failure_is_reported_per_book_and_failed_writes_stay_queued() {
         source("c2", BookId::local(), None, mario(), 1),
     ]);
     gateway.fail_writes.lock().unwrap().insert(2, "Account 2 is unreachable".into());
-    let outcome = fx.service.merge_apply(keys(&["c1", "c2"]), keys(&["local", "google:1", "google:2"]), fields("Mario R.", &["mario@x.it"])).unwrap();
-    let by_book = |book: &str| outcome.per_book.iter().find(|o| o.book == book).unwrap().clone();
-    assert!(by_book("local").ok && by_book("google:1").ok);
+    fx.service.merge_apply(keys(&["c1", "c2"]), keys(&["local", "google:1", "google:2"]), fields("Mario R.", &["mario@x.it"])).unwrap();
+    let writes = fx.service.flush_queue().unwrap();
+    let by_book = |book: &str| writes.iter().find(|o| o.book == book).unwrap().clone();
+    assert!(by_book("google:1").ok);
     assert!(!by_book("google:2").ok);
     assert!(by_book("google:2").error.unwrap().contains("unreachable"));
     let st = state(&fx);
@@ -305,6 +306,7 @@ fn undo_after_a_later_remote_change_becomes_a_conflict_not_a_blind_restore() {
     let mut merged = mario();
     merged.org = "Acme".into();
     let outcome = fx.service.merge_apply(keys(&["c1", "c2"]), keys(&["local", "google:1"]), merged).unwrap();
+    fx.service.flush_queue().unwrap();
     {
         let mut server = gateway.server.lock().unwrap();
         let card = &mut server.get_mut(&1).unwrap()[0];
@@ -532,16 +534,22 @@ fn delete_during_creation_survives_a_restart_even_when_the_create_reply_is_lost(
 }
 
 #[test]
-fn a_conflict_elsewhere_does_not_spoil_the_result_of_a_merge() {
-    let (fx, gateway, _) = conflicted();
-    gateway.server.lock().unwrap().get_mut(&1).unwrap().push(person("people/9", "e1", "Mario Rossi", "mario@x.it"));
-    seed(&fx, vec![
-        source("g9", BookId::google(1), Some("people/9"), fields("Mario Rossi", &["mario@x.it"]), 1),
-        source("l9", BookId::local(), None, fields("Mario R.", &["mario@x.it"]), 1),
-    ]);
-    let outcome = fx.service.merge_apply(keys(&["g9", "l9"]), keys(&["local", "google:1"]), fields("Mario Rossi", &["mario@x.it", "m@acme.it"])).unwrap();
-    assert!(outcome.per_book.iter().all(|o| o.ok), "the unrelated conflict on Ada is not this merge's failure: {:?}", outcome.per_book);
-    assert_eq!(gateway.server.lock().unwrap()[&1].iter().find(|c| c.remote_id == "people/9").unwrap().fields.emails.len(), 2);
+fn a_merge_undone_while_its_deletion_travels_gives_google_the_card_back() {
+    let (fx, gateway) = online();
+    let mario = || fields("Mario Rossi", &["mario@x.it"]);
+    gateway.put(1, vec![FakeContactGateway::remote("people/1", "e1", mario())]);
+    seed(&fx, vec![source("c1", BookId::google(1), Some("people/1"), mario(), 1), source("c2", BookId::local(), None, mario(), 1)]);
+    let outcome = fx.service.merge_apply(keys(&["c1", "c2"]), keys(&["local"]), mario()).unwrap();
+    let service = fx.service.clone();
+    *gateway.on_write.lock().unwrap() = Some(Box::new(move || {
+        service.merge_undo(outcome.journal_id).unwrap();
+    }));
+    fx.service.flush_queue().unwrap();
+    assert!(state(&fx).sources.iter().any(|s| s.key == "c1" && !s.deleted), "the card is not lost here");
+    fx.service.flush_queue().unwrap();
+    let st = state(&fx);
+    assert!(st.queue.is_empty(), "{:?}", st.queue);
+    assert_eq!(gateway.server.lock().unwrap()[&1].iter().filter(|c| c.fields.name == "Mario Rossi" && !c.deleted).count(), 1);
 }
 
 #[test]

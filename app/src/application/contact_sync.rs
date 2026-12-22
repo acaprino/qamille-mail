@@ -350,15 +350,6 @@ impl ContactService {
 
     /// Sends every waiting write, one at a time. A failure stays queued and is reported by book.
     pub fn flush_queue(&self) -> AppResult<Vec<BookOutcome>> {
-        self.flush(None)
-    }
-
-    /// Sends only the waiting writes of these cards (used right after a merge).
-    pub(crate) fn flush_keys(&self, keys: &[String]) -> AppResult<Vec<BookOutcome>> {
-        self.flush(Some(keys))
-    }
-
-    fn flush(&self, only: Option<&[String]>) -> AppResult<Vec<BookOutcome>> {
         let _in_process = self.flush_lock.lock().map_err(|_| AppError::storage("Contacts write lock failed"))?;
         // Another process (the MCP server, a second window) may be sending the same queue: wait for it,
         // then read the queue, so a write it already sent is not sent again.
@@ -373,9 +364,6 @@ impl ContactService {
             }
         };
         for entry in self.store.read()?.queue {
-            if only.is_some_and(|keys| !keys.contains(&entry.key)) {
-                continue;
-            }
             let state = self.store.read()?;
             if !state.queue.contains(&entry) {
                 continue;
@@ -523,8 +511,15 @@ impl ContactService {
                     }
                 }
                 self.update_state(|s| {
-                    s.sources.retain(|c| c.key != key);
                     s.queue.retain(|q| q.key != key);
+                    // A merge undone while its deletion travelled wants the card back: Google gets it as a new one.
+                    if let Some(kept) = s.sources.iter_mut().find(|c| c.key == key && !c.deleted) {
+                        (kept.remote_id, kept.etag, kept.base) = (None, None, None);
+                        kept.sync = SyncState::Pending;
+                        queue_write(s, &key, WriteOp::Create);
+                    } else {
+                        s.sources.retain(|c| c.key != key);
+                    }
                     Ok(())
                 })?;
                 Ok(Step::Done)

@@ -6,25 +6,37 @@ import Icon from '../../ui/Icon';
 import { call, errorText } from '../../lib/api';
 import { bookLabel, tr } from '../../lib/i18n';
 import { contactSyncNotice } from '../../lib/contact-sync-notice';
+import { signInStopped } from '../../lib/google-sign-in';
 import { formatDateTime } from '../../lib/regional';
+import { useSectionDraft, type SectionDraft } from '../../lib/section-draft';
 import { useReactive } from '../../lib/store';
 import type { BookView, ContactSettings, ContactSyncReport } from '../../lib/types';
 import { Input } from '../../ui/Input';
+import GoogleWait from './GoogleWait';
 
-export type ContactsSettingsProps = { notify: (message: string, error?: boolean) => void };
+export type ContactsSettingsProps = {
+  notify: (message: string, error?: boolean) => void;
+  /** The edits not saved yet: the settings ask before they are lost. */
+  onDraft: (draft: SectionDraft | null) => void;
+};
 
-export default function ContactsSettings({ notify }: ContactsSettingsProps) {
+export default function ContactsSettings({ notify, onDraft }: ContactsSettingsProps) {
   // Read again after awaits (labelOf after a sync): a store, always current.
   const s = useReactive(() => ({
     books: [] as BookView[],
     priority: [] as string[],
     roles: '',
+    initial: '',
     busy: false,
+    authorizing: false,
     saved: false,
   }));
   const writable = s.books.filter((b) => b.writable);
   const googleBooks = s.books.filter((b) => b.kind === 'Google' || b.kind === 'GoogleOther');
   const labelOf = (id: string) => bookLabel(s.books.find((b) => b.id === id)?.label ?? id);
+
+  const snapshot = () => JSON.stringify([s.priority, s.roles]);
+  const dirty = () => !!s.initial && s.initial !== snapshot();
 
   async function load() {
     try {
@@ -34,11 +46,16 @@ export default function ContactsSettings({ notify }: ContactsSettingsProps) {
       ]);
       s.books = list;
       const known = list.filter((b) => b.writable).map((b) => b.id);
-      s.priority = [
-        ...settings.priority.filter((id) => known.includes(id)),
-        ...known.filter((id) => !settings.priority.includes(id)),
+      const complete = (order: string[]) => [
+        ...order.filter((id) => known.includes(id)),
+        ...known.filter((id) => !order.includes(id)),
       ];
-      s.roles = settings.roles.join(', ');
+      const roles = settings.roles.join(', ');
+      // «Aggiorna ora» and a book's switch read the settings again: edits not saved yet stay.
+      const edited = dirty();
+      s.priority = complete(edited ? s.priority : settings.priority);
+      if (!edited) s.roles = roles;
+      s.initial = JSON.stringify([complete(settings.priority), roles]);
     } catch (e) {
       notify(errorText(e), true);
     }
@@ -47,14 +64,17 @@ export default function ContactsSettings({ notify }: ContactsSettingsProps) {
     void load();
   }, []);
 
-  async function guard(work: () => Promise<void>) {
+  async function guard(work: () => Promise<void>): Promise<boolean> {
     s.busy = true;
     try {
       await work();
+      return true;
     } catch (e) {
-      notify(errorText(e), true);
+      if (!signInStopped(e)) notify(errorText(e), true);
+      return false;
     } finally {
       s.busy = false;
+      s.authorizing = false;
     }
   }
   const toggle = (book: BookView, enabled: boolean) =>
@@ -64,7 +84,9 @@ export default function ContactsSettings({ notify }: ContactsSettingsProps) {
     });
   const allow = (book: BookView) =>
     guard(async () => {
+      s.authorizing = true;
       await call('contacts_authorize', { book: book.id, write: true });
+      s.authorizing = false;
       await load();
       notify(tr('Permesso di scrittura concesso', 'Write permission granted'));
     });
@@ -85,14 +107,20 @@ export default function ContactsSettings({ notify }: ContactsSettingsProps) {
   }
   const save = () =>
     guard(async () => {
+      const sent = snapshot();
       const list = s.roles
         .split(/[,;\n]/)
         .map((r) => r.trim().toLowerCase())
         .filter(Boolean);
       await call('contacts_save_settings', { priority: [...s.priority], roles: list });
+      s.initial = sent;
       s.saved = true;
       notify(tr('Impostazioni della rubrica salvate', 'Address book settings saved'));
     });
+  function discard() {
+    [s.priority, s.roles] = JSON.parse(s.initial) as [string[], string];
+  }
+  useSectionDraft(dirty(), { save: async () => !s.busy && (await save()), discard }, onDraft);
 
   return (
     <>
@@ -143,6 +171,7 @@ export default function ContactsSettings({ notify }: ContactsSettingsProps) {
           </li>
         )}
       </ul>
+      {s.authorizing && <GoogleWait />}
       <Button variant="secondary" disabled={s.busy} onClick={() => void syncNow()}>
         {tr('Aggiorna ora', 'Refresh now')}
       </Button>

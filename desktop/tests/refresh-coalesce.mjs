@@ -128,9 +128,12 @@ try {
   await step('Three back-to-back change events coalesce into at most two passes', async () => {
     const before = (await queries()).length;
     const callsBefore = (await calls()).length;
+    const earlier = await passes();
     await page.evaluate(() => {
       for (let i = 0; i < 3; i++) window.dispatchEvent(new Event('preview-workspace-changed'));
     });
+    // The workspace is read first: the list starts when it is in.
+    await expect.poll(passes).toBeGreaterThan(earlier);
     const total = await settled(passes);
     const since = (burst = (await queries()).slice(before));
     const names = (await calls()).slice(callsBefore);
@@ -147,8 +150,10 @@ try {
       burst.every((query) => query.limit >= 1 && query.limit <= 100),
       `No list_mail request exceeds the backend limit of 100 (${JSON.stringify(burst)})`,
     );
-    const reread = burst.reduce((sum, query) => sum + query.limit, 0);
-    assert.equal(reread % loaded, 0, `Each pass re-reads exactly the loaded rows (${reread})`);
+    // A pass that a newer one overtakes stops where it is: the last one reads every row.
+    const last = burst.slice(burst.findLastIndex((query) => query.offset === 0));
+    const reread = last.reduce((sum, query) => sum + query.limit, 0);
+    assert.equal(reread, loaded, 'The last pass re-reads exactly the loaded rows');
   });
   await step('A background refresh still picks up changes', async () => {
     // The headline no longer shows the total (it says what needs the reader), so the proof that
@@ -394,6 +399,20 @@ try {
       window.__previewCommandDelay = {};
       window.__previewDelay = 0;
     });
+  });
+  await step('"Load more" is not lost when a refresh overtakes it', async () => {
+    await seeded(100);
+    await page.evaluate(() => (window.__previewCommandDelay = { list_mail: [1500, 0] }));
+    const mark = (await calls()).length;
+    await loadMore.dispatchEvent('click');
+    await expect.poll(() => listPasses(mark)).toBe(1);
+    await page.evaluate(() => window.dispatchEvent(new Event('preview-workspace-changed')));
+    // The answer of "Load more" is dropped: the refresh reads its rows too.
+    await expect(rows).toHaveCount(111);
+    await quiet();
+    await page.waitForTimeout(1500);
+    await expect(rows).toHaveCount(111);
+    await page.evaluate(() => (window.__previewCommandDelay = {}));
   });
   await step('The newest read of a row wins over an older one that answers late', async () => {
     await ready();

@@ -52,11 +52,49 @@ pub fn phone_tail(value: &str) -> Option<String> {
     Some(digits[digits.len().saturating_sub(9)..].to_string())
 }
 
+/// Without accents and case, for a text search; punctuation and word order stay.
+pub fn fold(value: &str) -> String {
+    value.nfd().filter(|c| !('\u{300}'..='\u{36f}').contains(c)).flat_map(char::to_lowercase).collect()
+}
+
+/// A birthday as `YYYY-MM-DD` or `--MM-DD`, also from a typed `DD/MM/YYYY`; `None` when it is not a real date.
+pub fn normalize_birthday(value: &str) -> Option<String> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Some(String::new());
+    }
+    let slashed: Vec<&str> = value.split('/').collect();
+    let (year, month, day) = match slashed.as_slice() {
+        [day, month, year] => (*year, *month, *day),
+        _ => match value.strip_prefix("--") {
+            Some(rest) => rest.split_once('-').map(|(month, day)| ("", month, day))?,
+            None => {
+                let (year, rest) = value.split_once('-')?;
+                let (month, day) = rest.split_once('-')?;
+                (year, month, day)
+            }
+        },
+    };
+    let number = |part: &str, longest: usize| -> Option<u32> {
+        let digits = (1..=longest).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit());
+        if digits { part.parse().ok() } else { None }
+    };
+    let (month, day) = (number(month, 2)?, number(day, 2)?);
+    if year.is_empty() && value.starts_with("--") {
+        // A leap year, so that 29 February is a birthday.
+        chrono::NaiveDate::from_ymd_opt(2000, month, day)?;
+        return Some(format!("--{month:02}-{day:02}"));
+    }
+    let year = if year.len() == 4 { number(year, 4)? } else { return None };
+    chrono::NaiveDate::from_ymd_opt(i32::try_from(year).ok().filter(|y| *y > 0)?, month, day)?;
+    Some(format!("{year:04}-{month:02}-{day:02}"))
+}
+
 pub fn normalize_name(value: &str) -> String {
-    let folded: String = value
-        .nfd()
-        .filter(|c| !('\u{300}'..='\u{36f}').contains(c) && !matches!(c, '\'' | '\u{2019}' | '`'))
-        .map(|c| if c.is_alphanumeric() { c.to_lowercase().collect::<String>() } else { " ".into() })
+    let folded: String = fold(value)
+        .chars()
+        .filter(|c| !matches!(c, '\'' | '\u{2019}' | '`'))
+        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
         .collect();
     let mut tokens: Vec<&str> = folded
         .split_whitespace()
@@ -121,6 +159,28 @@ mod tests {
         assert_eq!(a, normalize_name("MARIO D\u{2019}ANGELO"));
         assert_eq!(normalize_name("Dott. Mario Rossi"), "mario rossi");
         assert_eq!(normalize_name("Zoë Müller"), normalize_name("MULLER zoe"));
+    }
+
+    #[test]
+    fn folding_drops_accents_and_case_and_keeps_punctuation_and_order() {
+        assert_eq!(fold("Però, NICCOLÒ"), "pero, niccolo");
+        assert_eq!(fold("n.p@Example.invalid"), "n.p@example.invalid");
+    }
+
+    #[test]
+    fn birthdays_are_converted_or_refused() {
+        for (typed, saved) in [
+            ("23/04/1990", "1990-04-23"),
+            (" 3/4/1990 ", "1990-04-03"),
+            ("1990-04-23", "1990-04-23"),
+            ("--02-29", "--02-29"),
+            ("", ""),
+        ] {
+            assert_eq!(normalize_birthday(typed).as_deref(), Some(saved), "{typed}");
+        }
+        for wrong in ["31/02/1990", "1990-13-01", "23/04/90", "19900423", "23 aprile", "/04/1990", "--04", "0000-01-01"] {
+            assert_eq!(normalize_birthday(wrong), None, "{wrong}");
+        }
     }
 
     #[test]

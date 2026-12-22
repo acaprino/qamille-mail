@@ -401,6 +401,8 @@ export type AppEvent =
   | { kind: 'sync-progress'; account_id: number; phase: SyncPhase; added: number }
   | { kind: 'index-progress'; account_id: number; percent: number }
   | { kind: 'index-waiting'; account_id: number; waiting: boolean }
+  /** Nothing more to index for now, whatever percent was reached: the activity closes. */
+  | { kind: 'index-idle'; account_id: number }
   /** History backfill (W3.1): messages brought into the list of those in All Mail. */
   | { kind: 'history-progress'; account_id: number; fetched: number; total: number; complete: boolean }
   | { kind: 'history-unread'; account_id: number; count: number }

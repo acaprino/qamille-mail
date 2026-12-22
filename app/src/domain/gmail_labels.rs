@@ -95,6 +95,47 @@ pub fn decode_modified_utf7(name: &str) -> String {
     decode(name).unwrap_or_else(|| name.to_string())
 }
 
+/// The other way round: the name a mailbox or label has on the wire. Printable ASCII stays as it is, and so does
+/// a control character, which no name may hold: whoever quotes the name for a command must still see it and refuse it.
+pub fn encode_modified_utf7(name: &str) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+,";
+    let mut output = String::new();
+    let mut units: Vec<u16> = Vec::new();
+    let flush = |units: &mut Vec<u16>, output: &mut String| {
+        if units.is_empty() {
+            return;
+        }
+        output.push('&');
+        let (mut bits, mut count) = (0u32, 0);
+        for unit in units.drain(..) {
+            bits = (bits << 16) | u32::from(unit);
+            count += 16;
+            while count >= 6 {
+                count -= 6;
+                output.push(ALPHABET[(bits >> count) as usize & 63] as char);
+            }
+            bits &= (1 << count) - 1;
+        }
+        if count > 0 {
+            output.push(ALPHABET[(bits << (6 - count)) as usize & 63] as char);
+        }
+        output.push('-');
+    };
+    for c in name.chars() {
+        if matches!(c, ' '..='~') || c.is_control() {
+            flush(&mut units, &mut output);
+            output.push(c);
+            if c == '&' {
+                output.push('-');
+            }
+        } else {
+            units.extend(c.encode_utf16(&mut [0; 2]).iter());
+        }
+    }
+    flush(&mut units, &mut output);
+    output
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -129,6 +170,17 @@ mod tests {
         assert!(placement.labels.is_empty(), "system labels never become user labels");
         assert!(classify(&labels(&["\\Draft"])).skip);
         assert!(classify(&labels(&["\\Muted"])).labels.is_empty());
+    }
+
+    #[test]
+    fn names_travel_in_modified_utf7_and_come_back() {
+        assert_eq!(encode_modified_utf7("Fatture è ricevute"), "Fatture &AOg- ricevute");
+        assert_eq!(encode_modified_utf7("日本語"), "&ZeVnLIqe-");
+        for name in ["Da fare", "Soci & partner", "Città/Perché", "Été", "日本語 📎 fine", "plain"] {
+            let wire = encode_modified_utf7(name);
+            assert!(wire.is_ascii(), "{wire}");
+            assert_eq!(decode_modified_utf7(&wire), name);
+        }
     }
 
     #[test]

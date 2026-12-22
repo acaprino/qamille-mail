@@ -307,6 +307,19 @@ pub fn stage_picked_draft_attachments(
     stage_draft_attachment_bytes(root, files)
 }
 
+/// Files dropped or pasted into the composer: only their names and bytes are known, never a path.
+pub fn stage_dropped_draft_attachments(
+    root: &Path,
+    files: Vec<(std::ffi::OsString, Vec<u8>)>,
+    existing: &[String],
+) -> AppResult<StagedAttachments> {
+    let size = files.iter().map(|(_, bytes)| bytes.len() as u64).sum::<u64>();
+    if size > draft_attachment_budget(root, existing)? {
+        return Err(AppError::validation(ATTACHMENTS_TOO_LARGE));
+    }
+    stage_draft_attachment_bytes(root, files)
+}
+
 /// Stage files that exist only in memory, such as messages exported as `.eml`
 /// to attach them to a draft. Each name must be a single plain file name.
 pub fn stage_draft_attachment_bytes(
@@ -366,7 +379,11 @@ pub fn stage_draft_attachment_bytes(
                 temporary = None;
                 created.push(target.clone());
             }
-            imported.push(target.to_string_lossy().into_owned());
+            // The same file twice in a message is one managed file.
+            let path = target.to_string_lossy().into_owned();
+            if !imported.contains(&path) {
+                imported.push(path);
+            }
         }
         let guard = OpenOptions::new()
             .read(true)

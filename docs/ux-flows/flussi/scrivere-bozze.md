@@ -201,7 +201,7 @@ Alla fine del flusso chiudi il contesto con `await context.close()`.
 - Con molte schede la striscia scorre: «Scorri le schede indietro» e «Scorri le schede in avanti».
 - Ogni scheda ha la sua X: «Salva e chiudi» seguito dall’oggetto.
 - Se la stessa bozza è stata cambiata altrove (un altro computer), il compositore offre «Salva modifiche come nuova bozza» o «Scarta solo le modifiche locali e chiudi».
-- Anche una bozza lasciata vuota resta in elenco dopo la chiusura: si toglie con «Elimina bozza».
+- Un messaggio nuovo chiuso senza toccarlo non lascia una bozza.
 - Senza bozze la pagina mostra «Ancora nessuna bozza» con «Nuovo messaggio».
 
 ## Codice

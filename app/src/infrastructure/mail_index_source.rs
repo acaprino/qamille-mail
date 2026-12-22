@@ -245,15 +245,13 @@ impl<T: std::io::Read + std::io::Write> GmailIndexSession<T> {
         let set = uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
         let gmail = if self.gmail { self.imap()?.extensions.metadata(&set).map_err(AppError::external)? } else { Default::default() };
         let account_id = self.account.id;
-        let fetched = self
-            .imap()?
-            .uid_fetch(&set, "(UID FLAGS RFC822.SIZE INTERNALDATE BODYSTRUCTURE BODY.PEEK[HEADER])")
-            .map_err(|e| AppError::external(e.to_string()))?;
+        let extensions = self.imap()?.extensions.clone();
+        let fetched = super::mail::fetch_rows(self.imap()?, Some(&extensions), &uids).map_err(AppError::external)?;
         let mut emails = Vec::new();
         // Walk order. A message whose headers cannot be read, a draft, or one
         // expunged since the search is passed over: the cursor already moved.
         for uid in &uids {
-            let Some(row) = fetched.iter().find(|row| row.uid == Some(*uid)) else { continue };
+            let Some(row) = fetched.iter().flat_map(|rows| rows.iter()).find(|row| row.uid == Some(*uid)) else { continue };
             let metadata = gmail.get(uid);
             if self.gmail && metadata.and_then(|m| m.global_id).is_none() {
                 // The batch is not saved: the same position is read again.
@@ -410,11 +408,7 @@ pub fn parse_content(raw: &[u8], original: &Email) -> AppResult<IndexContent> {
     // Historical indexing may encounter the provider Sent copy before normal
     // sync. Full decoded payload proof lets its content-phase dedup retain the
     // original local Sent ID; matching headers alone never set this proof.
-    let outgoing_parts = message.attachments().map(|part| (
-        part.attachment_name().unwrap_or("attachment").to_string(),
-        format!("{:x}", Sha256::digest(part.contents())),
-    )).collect::<Vec<_>>();
-    email.outgoing_fingerprint = crate::domain::mail_identity::outgoing_fingerprint(&email, &outgoing_parts);
+    email.outgoing_fingerprint = crate::domain::mail_identity::outgoing_fingerprint(&email, &super::mail::file_digests(&message));
     email.remote_only = false;
     email.attachments.clear();
     let mut media = Vec::new();
@@ -510,6 +504,9 @@ pub fn parse_content(raw: &[u8], original: &Email) -> AppResult<IndexContent> {
                 Ok(_) => warnings.push(format!(
                     "{name}: no extractable text; content coverage is partial"
                 )),
+                // With no server at all the pause has no end: the text and the plain files are
+                // indexed now, and the pass that adds the vectors reads the documents too.
+                Err(error) if error.code == compute::codes::NOT_CONNECTED => warnings.push(format!("{name}: {}", error.message)),
                 Err(error) if compute::is_transient(error.code) => {
                     return Err(AppError::new("index_transient", error.message));
                 }

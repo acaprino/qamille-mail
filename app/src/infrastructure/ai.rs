@@ -42,6 +42,7 @@ fn model(s: &Settings) -> String {
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(180)))
+        .tls_config(super::tls::system())
         .http_status_as_error(false)
         .build()
         .into()
@@ -54,6 +55,21 @@ pub fn online(s: &Settings) -> bool {
         AiProvider::Ollama => true,
         _ => !s.ai_key.trim().is_empty(),
     }
+}
+
+/// The provider's answer. An error may come as a page or plain text (a wrong endpoint, a proxy):
+/// it is then named by its status.
+fn provider_json(mut response: ureq::http::Response<ureq::Body>) -> Result<Value, String> {
+    let status = response.status().as_u16();
+    let body = response.body_mut().read_to_string();
+    if status >= 400 {
+        let v: Value = body.ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or(Value::Null);
+        return Err(match v["error"]["message"].as_str() {
+            Some(message) if !message.trim().is_empty() => message.to_string(),
+            _ => format!("The AI service answered {status}"),
+        });
+    }
+    serde_json::from_str(&body.map_err(|e| e.to_string())?).map_err(|e| e.to_string())
 }
 
 /// One request/response to the configured model.
@@ -69,18 +85,14 @@ pub fn complete(s: &Settings, system: &str, prompt: &str) -> Result<String, Stri
                 "output_config": {"effort": "low"},
                 "messages": [{"role": "user", "content": prompt}]
             });
-            let mut resp = agent()
+            let resp = agent()
                 .post(format!("{}/v1/messages", base_url(s)))
                 .header("x-api-key", s.ai_key.trim())
                 .header("anthropic-version", "2026-10-21")
                 .header("content-type", "application/json")
                 .send_json(&body)
                 .map_err(|e| e.to_string())?;
-            let status = resp.status().as_u16();
-            let v: Value = resp.body_mut().read_json().map_err(|e| e.to_string())?;
-            if status >= 400 {
-                return Err(v["error"]["message"].as_str().unwrap_or("request failed").to_string());
-            }
+            let v = provider_json(resp)?;
             if v["stop_reason"] == "refusal" {
                 return Err("The model declined this request.".into());
             }
@@ -108,12 +120,8 @@ pub fn complete(s: &Settings, system: &str, prompt: &str) -> Result<String, Stri
             if !s.ai_key.trim().is_empty() {
                 req = req.header("Authorization", format!("Bearer {}", s.ai_key.trim()));
             }
-            let mut resp = req.send_json(&body).map_err(|e| e.to_string())?;
-            let status = resp.status().as_u16();
-            let v: Value = resp.body_mut().read_json().map_err(|e| e.to_string())?;
-            if status >= 400 {
-                return Err(v["error"]["message"].as_str().unwrap_or("request failed").to_string());
-            }
+            let resp = req.send_json(&body).map_err(|e| e.to_string())?;
+            let v = provider_json(resp)?;
             Ok(v["choices"][0]["message"]["content"].as_str().unwrap_or("").trim().to_string())
         }
     }
@@ -280,14 +288,14 @@ pub fn complete_fitted(s: &Settings, system: &str, prompt: &str) -> Result<Strin
     }
 }
 
-fn email_block(e: &Email) -> String {
+fn email_block(s: &Settings, e: &Email) -> String {
     format!(
         "From: {} <{}>\nTo: {}\nSubject: {}\nDate: {}\n\n{}",
         e.from_name,
         e.from_addr,
         e.to.join(", "),
         e.subject,
-        rules::fmt_full(e.date),
+        rules::fmt_full_in(e.date, "en", super::timezone::zone(s)),
         e.body.chars().take(8000).collect::<String>()
     )
 }
@@ -325,7 +333,7 @@ pub fn generate_reply(s: &Settings, e: &Email, instruction: &str) -> Result<Stri
     let prompt = format!(
         "Write a reply to this email.{}\n\n{}",
         if instruction.trim().is_empty() { String::new() } else { format!(" Intent: {instruction}.") },
-        email_block(e)
+        email_block(s, e)
     );
     match complete_fitted(s, &sys, &prompt) {
         Ok(t) if !t.trim().is_empty() => Ok(t),
@@ -347,7 +355,10 @@ fn offline_reply(s: &Settings, e: &Email) -> String {
     } else {
         r.push_str(" Noted, thank you!");
     }
-    r.push_str(&format!("\n\nBest,\n{}", s.settings_name()));
+    r.push_str("\n\nBest,");
+    if let Some(name) = s.written_name() {
+        r.push_str(&format!("\n{name}"));
+    }
     r
 }
 
@@ -372,7 +383,7 @@ pub fn classify(s: &Settings, e: &Email, known_labels: &[String]) -> (Category, 
     let prompt = format!(
         "Existing labels (reuse when they fit): {}\n\n{}",
         known_labels.join(", "),
-        email_block(e)
+        email_block(s, e)
     );
     if let Ok(t) = complete_fitted(s, sys, &prompt) {
         if let Some(v) = json_object(&t) {
@@ -388,7 +399,7 @@ pub fn classify(s: &Settings, e: &Email, known_labels: &[String]) -> (Category, 
 }
 
 // ---------- Summaries & writing tools ----------
-pub fn summarize(s: &Settings, kind: &str, text: &str) -> String {
+pub fn summarize(s: &Settings, kind: &str, text: &str) -> Result<String, String> {
     let sys = "You summarise emails and documents clearly. Use the same language as the text.";
     let ask = match kind {
         "Detailed summary" => "Write a detailed summary (5-8 bullet points).",
@@ -396,8 +407,10 @@ pub fn summarize(s: &Settings, kind: &str, text: &str) -> String {
         _ => "Write a 1-2 sentence summary.",
     };
     match complete_fitted(s, sys, &format!("{ask}\n\n{text}")) {
-        Ok(t) if !t.is_empty() => t,
-        _ => offline_summary(kind, text),
+        Ok(t) if !t.trim().is_empty() => Ok(t),
+        Ok(_) => Err("The AI service returned an empty answer.".into()),
+        Err(e) if e == "offline" => Ok(offline_summary(kind, text)),
+        Err(e) => Err(e),
     }
 }
 
@@ -498,17 +511,13 @@ pub fn transcribe(s: &Settings, wav: &std::path::Path) -> Result<String, String>
             );
             body.extend_from_slice(&bytes);
             body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
-            let mut resp = agent()
+            let resp = agent()
                 .post(format!("{}/audio/transcriptions", base_url(s)))
                 .header("Authorization", format!("Bearer {}", s.ai_key.trim()))
                 .header("Content-Type", format!("multipart/form-data; boundary={boundary}"))
                 .send(&body[..])
                 .map_err(|e| e.to_string())?;
-            let status = resp.status().as_u16();
-            let v: Value = resp.body_mut().read_json().map_err(|e| e.to_string())?;
-            if status >= 400 {
-                return Err(v["error"]["message"].as_str().unwrap_or("transcription failed").to_string());
-            }
+            let v = provider_json(resp)?;
             Ok(v["text"].as_str().unwrap_or("").to_string())
         }
         _ => Err("Speech-to-text needs an OpenAI-compatible provider (Whisper) in Settings. The audio file is saved; you can type notes meanwhile.".into()),
@@ -541,10 +550,34 @@ pub fn summarize_meeting(s: &Settings, transcript: &str, notes: &str) -> (String
 }
 
 trait SettingsName {
+    fn written_name(&self) -> Option<&str>;
     fn settings_name(&self) -> String;
 }
 impl SettingsName for Settings {
+    fn written_name(&self) -> Option<&str> {
+        Some(self.user_name.trim()).filter(|name| !name.is_empty() && *name != crate::model::DEFAULT_USER_NAME)
+    }
     fn settings_name(&self) -> String {
-        if self.user_name.trim().is_empty() { "the user".into() } else { self.user_name.clone() }
+        self.written_name().unwrap_or("the user").into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_model_reads_the_date_of_a_message_in_the_zone_of_settings() {
+        let settings = Settings { time_zone: "Asia/Tokyo".into(), ..Default::default() };
+        let block = email_block(&settings, &Email { date: 0, ..Default::default() });
+        assert!(block.contains("\nDate: Thu 01 Jan 1970, 09:00\n"), "{block}");
+    }
+
+    #[test]
+    fn the_name_of_a_new_workspace_is_nobodys() {
+        assert_eq!(Settings::default().settings_name(), "the user");
+        assert!(offline_reply(&Settings::default(), &Email::default()).ends_with("\n\nBest,"));
+        let named = Settings { user_name: "Alba Però".into(), ..Default::default() };
+        assert!(offline_reply(&named, &Email::default()).ends_with("\n\nBest,\nAlba Però"));
     }
 }

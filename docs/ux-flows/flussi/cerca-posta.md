@@ -70,7 +70,7 @@ flowchart TD
 
 ### 1. Fa clic nel campo «Cerca nella posta»
 
-Sotto il campo si apre un pannello con i filtri rapidi, alcune persone della rubrica (con un solo account, quelle viste in quella casella) e «Filtri avanzati».
+Sotto il campo si apre un pannello con i filtri rapidi, le persone a cui si scrive di più (con un solo account, quelle di quella casella) e «Filtri avanzati».
 
 ![Fa clic nel campo «Cerca nella posta»](../screenshot/cerca-posta/01-pannello.png)
 

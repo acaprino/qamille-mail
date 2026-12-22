@@ -14,6 +14,12 @@ const errors = [];
 page.on('pageerror', (error) => errors.push(error.message));
 await page.addInitScript(() => {
   window.isTauri = true;
+  // The minute's live read, called by the tests instead of waiting for it.
+  const every = window.setInterval;
+  window.setInterval = (run, ms, ...rest) => {
+    if (ms === 60_000) window.liveRead = run;
+    return every(run, ms, ...rest);
+  };
   window.calendarCalls = [];
   window.notices = [];
   const invitations = new Map();
@@ -68,6 +74,7 @@ await page.addInitScript(() => {
           { id: 'ada@example.com', provider_id: 'google', account_id: 1, name: 'ada@example.com', time_zone: 'Europe/Rome', writable: true },
           { id: 'holidays', provider_id: 'google', account_id: 1, name: 'Holidays', time_zone: 'Europe/Rome', writable: false },
         );
+        else if (window.permissionExpired) errors.push({ account_id: 1, code: 'sign_in_expired', message: 'Google sign-in expired' });
         else errors.push({ account_id: 1, code: 'calendar_consent_required', message: 'Run authorize_calendar to grant calendar access for this account' });
         return { items, errors };
       }
@@ -77,13 +84,19 @@ await page.addInitScript(() => {
           window.consentAsked = true;
           await new Promise((_, reject) => (window.stopConsent = () => reject({ message: 'Sign-in stopped.' })));
         }
+        if (window.holdConsent) await new Promise((resolve) => (window.allowConsent = resolve));
         consented = true;
         return { status: 'authorized' };
       }
       if (action === 'list_events') {
         if (args.args.calendar_id === window.failedCalendar) throw { message: 'Calendar offline' };
-        // A recurring instance belongs only to the writable Google calendar.
-        const items = events.filter((event) => !event.recurringEventId || args.args.calendar_id === 'ada@example.com');
+        if (args.args.calendar_id !== 'local') {
+          if (window.heldReads) await window.heldReads;
+          if (window.offline && !args.args.cached) throw { code: 'provider_unavailable', message: 'Calendar request did not complete: no network' };
+          if (window.permissionExpired) throw { code: 'sign_in_expired', message: 'Google sign-in expired' };
+        }
+        // A recurring instance and an invitation belong only to the writable Google calendar.
+        const items = events.filter((event) => !(event.recurringEventId || event.organizer) || args.args.calendar_id === 'ada@example.com');
         if (window.invitation && args.args.calendar_id === 'ada@example.com') items.push(structuredClone(window.invitation));
         return { items };
       }
@@ -128,6 +141,14 @@ await page.addInitScript(() => {
           return { status: 'deleted' };
         }
         return structuredClone(window.invitation);
+      }
+      const listed = events.find((event) => event.id === args.args.id);
+      if (action === 'read_event' && listed) return structuredClone(listed);
+      if (action === 'respond_to_event') {
+        if (args.args.expected_revision !== listed.revision) throw { code: 'revision_conflict', message: `Event changed; read it again. Current revision: ${listed.revision}` };
+        listed.attendees.find((attendee) => attendee.self).responseStatus = args.args.rsvp;
+        listed.revision = `${listed.revision}+`;
+        return structuredClone(listed);
       }
       if (args.args.id === window.fakeSeries.id) {
         if (args.args.account_id !== '1' || args.args.calendar_id !== 'ada@example.com')
@@ -191,6 +212,8 @@ const accountActions = async () => (await section('account-1'))?.entries.map((e)
 const connectionNotices = () => page.evaluate(() => window.notices.filter(n => n.message === 'Google Calendar connected').length);
 try {
   await page.goto(`${base}/__calendar-test`);
+  // The fixture's modules come in after the page's own load event.
+  await page.waitForFunction(() => window.calendarRows);
   // Each account says what it needs, in words, with the one action that fixes it.
   await expect.poll(async () => (await section('account-1'))?.entries.map((e) => e.label)).toEqual(['Connect Google Calendar']);
   assert.equal((await section('account-1')).entries[0].description, 'Not connected to this account yet');
@@ -244,6 +267,77 @@ try {
   assert.equal((await section('all')).entries[0].pressed, true);
   console.log('PASS connecting an account lists its calendars, all shown together');
 
+  // A permission Google ended is asked for again from the same row, not retried in vain.
+  await page.evaluate(() => { window.needsConsent = window.permissionExpired = true; });
+  await revisit();
+  await expect
+    .poll(async () => (await section('account-1'))?.entries.map((e) => [e.id, e.label, e.description]))
+    .toEqual([['connect', 'Reconnect Google Calendar', 'Google’s permission expired or was revoked']]);
+  await page.evaluate(() => { window.needsConsent = window.permissionExpired = false; });
+  await press('account-1', 'connect');
+  await expect.poll(accountActions).toHaveLength(2);
+  await expect.poll(connectionNotices).toBe(2);
+  console.log('PASS an expired Google permission is renewed from the row of its account');
+
+  // Google ends the permission while the calendar is open: a new read is enough for the row to say it.
+  await page.evaluate(() => { window.needsConsent = window.permissionExpired = true; });
+  await page.getByRole('button', { name: 'Next period' }).click();
+  await expect.poll(async () => (await section('account-1'))?.entries.map((e) => e.label)).toEqual(['Reconnect Google Calendar']);
+  await page.getByRole('button', { name: 'Previous period' }).click();
+  // The consent given while another page is open connects the calendar all the same.
+  await page.evaluate(() => { window.holdConsent = true; });
+  await press('account-1', 'connect');
+  await page.waitForFunction(() => !!window.allowConsent);
+  await revisit();
+  await page.evaluate(() => { window.holdConsent = window.needsConsent = window.permissionExpired = false; window.allowConsent(); });
+  await expect.poll(accountActions).toHaveLength(2);
+  await expect.poll(connectionNotices).toBe(3);
+  console.log('PASS a permission lost while the calendar is open, and one given from another page, reach the account row');
+
+  // Without a connection the last sync is shown, and said to be old; the minute's read brings the changes back.
+  await page.evaluate(() => { window.offline = true; });
+  await page.getByRole('button', { name: 'Sync visible calendars' }).click();
+  const old = page.getByText('Google Calendar isn’t answering');
+  await expect(old).toBeVisible();
+  await expect(block('Weekly review')).toHaveCount(1);
+  await page.evaluate(() => { window.offline = false; window.fakeEvents[0].summary = 'Moved from the phone'; window.liveRead(); });
+  await expect(block('Moved from the phone')).toHaveCount(3);
+  await expect(old).toHaveCount(0);
+  await page.evaluate(() => { window.fakeEvents[0].summary = 'Standup'; window.liveRead(); });
+  await expect(block('Moved from the phone')).toHaveCount(0);
+  console.log('PASS the calendar shows the last sync without a connection, and refreshes by itself with one');
+
+  // An invitation of somebody else can be answered and deleted, not changed.
+  await page.evaluate(() => {
+    const day = new Date().toISOString().slice(0, 10);
+    window.fakeEvents.push({
+      id: 'invited', summary: 'Budget call', revision: 'i1', description: 'Agenda:<br><b>Budget</b>', organizer: { email: 'lin@example.invalid', displayName: 'Lin' },
+      attendees: [{ email: 'lin@example.invalid', responseStatus: 'accepted' }, { email: 'ada@example.com', self: true, responseStatus: 'needsAction' }],
+      meeting_link: 'https://video.example.invalid/1',
+      start: { dateTime: `${day}T17:00:00+01:00` }, end: { dateTime: `${day}T18:00:00+01:00` },
+    });
+    window.liveRead();
+  });
+  await expect(block('Budget call')).toContainText('Not answered');
+  await block('Budget call').getByRole('button').click();
+  const invited = page.getByRole('dialog', { name: 'Edit event' });
+  await expect(invited).toContainText('Organised by Lin');
+  await expect(invited.getByLabel('Title')).toBeDisabled();
+  await expect(invited.getByLabel('Notes', { exact: true })).toHaveValue('Agenda:\nBudget');
+  await expect(invited.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
+  await expect(invited.getByRole('button', { name: 'Delete', exact: true })).toBeEnabled();
+  await expect(invited.getByRole('button', { name: 'Join', exact: true })).toBeEnabled();
+  await invited.getByRole('button', { name: 'Maybe', exact: true }).click();
+  await expect(invited.getByRole('button', { name: 'Maybe', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  assert.deepEqual(await page.evaluate(() => window.calendarCalls.find((c) => c.action === 'respond_to_event').args), {
+    calendar_id: 'ada@example.com', account_id: '1', id: 'invited', expected_revision: 'i1', rsvp: 'tentative', scope: 'instance',
+  });
+  await page.keyboard.press('Escape');
+  await expect(block('Budget call')).toContainText('Maybe');
+  await page.evaluate(() => { window.fakeEvents.splice(window.fakeEvents.findIndex((event) => event.id === 'invited'), 1); window.liveRead(); });
+  await expect(block('Budget call')).toHaveCount(0);
+  console.log('PASS an invitation shows its organiser and its answer, and only the answer can change');
+
   // Hold both reads from a previous visit. Only the current visit may publish rows or remove a calendar.
   await page.evaluate(() => { window.holdPreviousVisit = true; });
   await revisit();
@@ -273,6 +367,11 @@ try {
   await page.evaluate(() => { window.failedCalendar = null; window.fakeEvents[0].summary = 'Standup'; });
   await page.getByRole('button', { name: 'Sync visible calendars' }).click();
   await expect(block('Updated standup')).toHaveCount(0);
+
+  // The all-day band opens an event that lasts all day.
+  await page.locator('[data-slot="schedule-all-day"]').getByRole('button', { name: /^Add event/ }).first().click();
+  await expect(page.getByRole('dialog', { name: 'New event' }).getByRole('checkbox', { name: 'All day' })).toBeChecked();
+  await page.getByRole('dialog', { name: 'New event' }).getByRole('button', { name: 'Cancel', exact: true }).click();
 
   // An empty hour opens the editor on that hour.
   const column = page.locator('[data-slot="schedule-day-column"]').nth(1);
@@ -307,14 +406,16 @@ try {
   await expect(sheet).toContainText('1 day');
   await sheet.getByText('All day', { exact: true }).click();
   await expect(sheet.getByRole('checkbox', { name: 'All day' })).not.toBeChecked();
-  // With every calendar shown, new events start on this computer; the editor offers the others.
+  await expect(sheet.getByLabel('Start time')).toHaveValue('16:00');
+  await expect(sheet.getByLabel('End time')).toHaveValue('17:00');
+  // With Google connected, new events go to the account's own calendar; the editor offers the others.
   const calendarSelect = sheet.getByRole('combobox', { name: 'Calendar', exact: true });
-  await expect(calendarSelect).toContainText('this computer');
+  await expect(calendarSelect).toContainText('ada@example.com');
   await calendarSelect.click();
   await page.getByRole('option', { name: /ada@example.com/ }).click();
   await sheet.getByRole('combobox', { name: 'Repeat' }).click();
   await page.getByRole('option', { name: 'Every week', exact: true }).click();
-  await sheet.getByLabel('Guests').fill('lin@example.com');
+  await sheet.getByLabel('Guests').fill('lin@example.invalid; mo@example.invalid');
   await expect(sheet.getByRole('combobox', { name: 'Notify' })).toBeVisible();
   await sheet.getByRole('button', { name: 'Save' }).click();
   await expect(sheet.getByLabel('Title')).toBeDisabled();
@@ -329,7 +430,7 @@ try {
   assert.equal(created.account_id, '1');
   assert.equal(created.send_updates, 'all');
   assert.deepEqual(created.recurrence, ['RRULE:FREQ=WEEKLY']);
-  assert.deepEqual(created.attendees, ['lin@example.com']);
+  assert.deepEqual(created.attendees, ['lin@example.invalid', 'mo@example.invalid']);
   assert.equal(created.all_day, false);
   assert.equal(new Date(created.end) - new Date(created.start), 3600_000);
   console.log('PASS saving sends the chosen calendar, recurrence and guests');
@@ -438,6 +539,7 @@ try {
   await page.getByRole('option', { name: /this computer/ }).click();
   await expect(sheet.getByRole('alert')).toHaveCount(0);
   await expect(sheet.getByText('Add Google Meet video call')).toHaveCount(0);
+  await expect(sheet).toContainText('Nobody will get an invitation');
   await saveInvitation.click();
   await expect(sheet).toBeHidden();
   const localWrites = await page.evaluate(() => window.calendarCalls.filter(c => c.args.title === 'Lost destination'));
@@ -497,6 +599,17 @@ try {
   await focusSheet.getByRole('button', { name: 'Save' }).click();
   await expect(focusSheet).toBeHidden();
   await expect(newEventButton).toBeFocused();
+  // The calendar answers again as soon as the sheet closes, while Google is still being read.
+  await page.evaluate(() => { window.heldReads = new Promise((resolve) => (window.releaseReads = resolve)); });
+  await newEventButton.click();
+  await focusSheet.getByLabel('Title').fill('Second in a row');
+  await focusSheet.getByRole('button', { name: 'Save' }).click();
+  await expect(focusSheet).toBeHidden();
+  await newEventButton.click();
+  await expect(focusSheet).toBeVisible();
+  await focusSheet.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.evaluate(() => { window.heldReads = null; window.releaseReads(); });
+  await newEventButton.focus();
   console.log('PASS saving a new event puts the focus back on the button that opened it');
   // Deleting the event the sheet came from leaves nothing to go back to: the focus goes to New event.
   await page.evaluate(() => {
@@ -540,21 +653,25 @@ try {
   await scope.click();
   await page.getByRole('option', { name: 'All events in the series', exact: true }).click();
   await expect(edit.getByText('Series · Weekly review')).toBeVisible();
+  await expect(edit.getByRole('combobox', { name: 'Repeat' })).toContainText('Every week');
   await edit.getByLabel('Title').fill('Local title');
   await page.evaluate(() => {
     window.fakeSeries.revision = 'series-v2';
     window.fakeSeries.summary = 'Updated weekly review';
   });
   await edit.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(edit.getByRole('alert')).toContainText('series-v2');
+  await expect(edit.getByRole('alert')).toContainText('changed elsewhere');
   await expect(edit.getByLabel('Title')).toHaveValue('Local title');
   assert.equal(await page.evaluate(() => window.fakeSeries.summary), 'Updated weekly review');
+  // The refusal read the series again; it changes once more before the deletion.
+  await expect(edit.getByText('Series · Updated weekly review')).toBeVisible();
+  await page.evaluate(() => { window.fakeSeries.revision = 'series-v3'; });
   await edit.getByRole('button', { name: 'Delete', exact: true }).click();
-  const series = page.getByRole('dialog', { name: 'Delete the entire series “Weekly review”?' });
+  const series = page.getByRole('dialog', { name: 'Delete the entire series “Updated weekly review”?' });
   await expect(series).toHaveAccessibleDescription(/Every occurrence in the series/);
   await series.getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(series).toBeHidden();
-  await expect(edit.getByRole('alert')).toContainText('series-v2');
+  await expect(edit.getByRole('alert')).toContainText('changed elsewhere');
   await expect(edit.getByLabel('Title')).toHaveValue('Local title');
   await expect(block('Weekly review').first()).toBeVisible();
   const seriesCalls = () => page.evaluate(() => window.calendarCalls
@@ -563,20 +680,17 @@ try {
   assert.deepEqual(await seriesCalls(), [
     ['read_event', null, null],
     ['update_event', 'series', 'series-v1'],
-    ['delete_event', 'series', 'series-v1'],
+    ['read_event', null, null],
+    ['delete_event', 'series', 'series-v2'],
+    ['read_event', null, null],
   ]);
-  await scope.click();
-  await page.getByRole('option', { name: 'This event only', exact: true }).click();
-  await scope.click();
-  await page.getByRole('option', { name: 'All events in the series', exact: true }).click();
-  await expect(edit.getByText('Series · Updated weekly review')).toBeVisible();
   await edit.getByRole('button', { name: 'Delete', exact: true }).click();
   const updated = page.getByRole('dialog', { name: 'Delete the entire series “Updated weekly review”?' });
   await updated.getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(edit).toBeHidden();
   await expect(block('Weekly review')).toHaveCount(0);
-  assert.deepEqual((await seriesCalls()).slice(3), [['read_event', null, null], ['delete_event', 'series', 'series-v2']]);
-  console.log('PASS stale series edits and deletions keep the draft until a fresh series is selected and confirmed');
+  assert.deepEqual((await seriesCalls()).slice(5), [['delete_event', 'series', 'series-v3']]);
+  console.log('PASS stale series edits and deletions keep the draft, and the next attempt uses the fresh series');
 
   // A line marks the current time in today's column.
   await expect(page.locator('[data-slot="schedule-day-column"][data-today] [data-slot="schedule-now-line"]')).toHaveCount(1);

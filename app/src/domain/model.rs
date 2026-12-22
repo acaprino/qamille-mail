@@ -103,6 +103,9 @@ pub struct Email {
     pub from_addr: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reply_to_addresses: Vec<String>,
+    /// The Message-IDs of the conversation above this message (its References header), oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub references: Vec<String>,
     pub to: Vec<String>,
     pub cc: Vec<String>,
     pub subject: String,
@@ -399,6 +402,12 @@ pub struct Account {
     pub offline_sync_error: Option<String>,
 }
 
+/// `Settings::user_name` until the person writes one: a placeholder, never a sender's name.
+pub const DEFAULT_USER_NAME: &str = "You";
+
+/// `Account::last_signature` after a message sent with no signature. Real ids start at 1.
+pub const NO_SIGNATURE: u64 = 0;
+
 /// `password` holds the refresh token or the app password: `Debug` never shows it.
 impl std::fmt::Debug for Account {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -444,9 +453,12 @@ impl Account {
         }
     }
 
-    pub fn sender_name<'a>(&'a self, alias: Option<&str>, fallback: &'a str) -> &'a str {
+    /// Empty when no name is known: the message then leaves with the bare address.
+    pub fn sender_name<'a>(&'a self, alias: Option<&str>, user_name: &'a str) -> &'a str {
         alias.and_then(|email| self.alias(email)).map(|a| a.name.as_str())
-            .filter(|name| !name.is_empty()).unwrap_or(fallback)
+            .filter(|name| !name.is_empty())
+            .or(Some(user_name).filter(|name| !name.trim().is_empty() && *name != DEFAULT_USER_NAME))
+            .unwrap_or_default()
     }
 
     pub fn resolved_provider_id(&self)->&str {
@@ -652,7 +664,7 @@ impl Default for Settings {
             time_zone: String::new(),
             locale: String::new(),
             undo_seconds: default_undo_seconds(),
-            user_name: "You".into(),
+            user_name: DEFAULT_USER_NAME.into(),
             signature: String::new(),
             ai_provider: AiProvider::Offline,
             ai_base_url: String::new(),
@@ -802,6 +814,7 @@ impl Store {
         match a.signature {
             SignatureBinding::None => None,
             SignatureBinding::Id(id) => self.signature(id).map(|s| s.id),
+            SignatureBinding::MostRecent if a.last_signature == Some(NO_SIGNATURE) => None,
             SignatureBinding::MostRecent => a
                 .last_signature
                 .and_then(|id| self.signature(id))
@@ -1166,6 +1179,19 @@ mod signature_tests {
         assert_eq!(s.signature_for_new(1), Some(11), "newest when none was used yet");
         s.accounts[0].last_signature = Some(10);
         assert_eq!(s.signature_for_new(1), Some(10));
+        s.accounts[0].last_signature = Some(NO_SIGNATURE);
+        assert_eq!(s.signature_for_new(1), None, "none was chosen last");
+    }
+
+    #[test]
+    fn a_sender_without_a_name_is_never_called_you() {
+        let mut account = Account { email: "me@example.invalid".into(), name: "me@example.invalid".into(), ..Default::default() };
+        account.aliases.push(SenderAlias { email: "help@example.invalid".into(), name: "Help".into(), ..Default::default() });
+        assert_eq!(account.sender_name(None, "Ada"), "Ada");
+        assert_eq!(account.sender_name(None, DEFAULT_USER_NAME), "");
+        account.name = "Lavoro".into();
+        assert_eq!(account.sender_name(None, DEFAULT_USER_NAME), "", "the label of a mailbox is not shown to who receives");
+        assert_eq!(account.sender_name(Some("help@example.invalid"), "Ada"), "Help");
     }
 
     #[test]

@@ -117,6 +117,10 @@ export default function AttachmentPreview({ emailId, attachment, path = noPath, 
         }),
       );
       if (mine !== tokens.current.open) return;
+      if (source.kind === 'image') {
+        await showPicture(source.bytes, mine);
+        return;
+      }
       next = new EmbeddedPreviewSession();
       openingSession.current = next;
       await next.open(source.kind, source.bytes);
@@ -143,6 +147,24 @@ export default function AttachmentPreview({ emailId, attachment, path = noPath, 
       s.status = 'error';
       s.errorMessage = errorText(error);
     }
+  }
+
+  /** A picture is its own only page: the browser draws it, at any zoom. */
+  async function showPicture(bytes: ArrayBuffer, expectedOpen: number) {
+    const file = new Blob([bytes]);
+    let picture: ImageBitmap;
+    try {
+      picture = await createImageBitmap(file);
+    } catch {
+      throw new Error(tr('Il file dell’immagine è danneggiato o non è leggibile.', 'The picture file is damaged or cannot be read.'));
+    }
+    const { width, height } = picture;
+    picture.close();
+    if (expectedOpen !== tokens.current.open) return;
+    const url = URL.createObjectURL(file);
+    drawn.current.set(0, { dpi: Infinity, url });
+    s.pages = [{ width, height, src: url }];
+    s.status = 'visual';
   }
 
   /**
@@ -280,7 +302,7 @@ export default function AttachmentPreview({ emailId, attachment, path = noPath, 
     status === 'text'
       ? tr('Testo estratto', 'Extracted text')
       : status === 'visual'
-        ? tr('Anteprima documento', 'Document preview')
+        ? session ? tr('Anteprima documento', 'Document preview') : tr('Immagine', 'Picture')
         : tr('Anteprima', 'Preview');
 
   return (

@@ -1,4 +1,4 @@
-import { addressOf } from './people.ts';
+import { addressOf, splitRecipients } from './people.ts';
 import type { Account } from './types';
 
 export function ownAddresses(accounts: Account[]): Set<string> {
@@ -24,7 +24,7 @@ export function replyAllRecipients(
       seen.add(address);
       return true;
     });
-  const to = keep([...replyTo.split(','), ...message.to]);
+  const to = keep([...splitRecipients(replyTo), ...message.to]);
   const cc = keep(message.cc);
   return { to: to.length ? to.join(', ') : replyTo, cc: cc.join(', ') };
 }

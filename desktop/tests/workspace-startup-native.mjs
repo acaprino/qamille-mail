@@ -155,7 +155,7 @@ async function assertEmpty(session) {
 async function assertAccountsAccessible(session) {
   const { page } = session;
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: 'Your name', exact: true })).toHaveValue('You');
+  await expect(page.getByRole('textbox', { name: 'Your name', exact: true })).toHaveValue('');
   await page.locator('.settings-nav').getByRole('button', { name: 'Accounts', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Your email accounts', exact: true })).toBeVisible();
   // No account yet: the list of configured accounts is not drawn at all.

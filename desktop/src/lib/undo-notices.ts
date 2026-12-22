@@ -16,6 +16,17 @@ export function canUndo(action: UndoAction, now: number): boolean {
   return action.status === 'pending' && action.expires_at_ms > now;
 }
 
+/** The read mark of an opened message, queued without a connection (`UndoService::mark_seen`): it never
+ *  had an undo window, because nobody asked for it, and it is news only if it fails for good. */
+function isQuietRead({ operation, status, created_at_ms, expires_at_ms }: UndoAction): boolean {
+  return (
+    status !== 'failed' &&
+    operation.kind === 'mail' &&
+    operation.action === 'markAsSeen' &&
+    expires_at_ms <= created_at_ms
+  );
+}
+
 /**
  * A confirmation that never reached the provider: its undo window is closed, it
  * was attempted at least once, and the queue is waiting for its next try. It is
@@ -23,7 +34,12 @@ export function canUndo(action: UndoAction, now: number): boolean {
  * the countdown and a way to give up (ADR-0007 v3, decision 8 / INV-010).
  */
 export function isRetryNotice(action: UndoAction, now: number): boolean {
-  return action.status !== 'failed' && (action.attempts ?? 0) > 0 && !canUndo(action, now);
+  return (
+    action.status !== 'failed' &&
+    (action.attempts ?? 0) > 0 &&
+    !canUndo(action, now) &&
+    !isQuietRead(action)
+  );
 }
 
 /** Seconds left before the next attempt, or null when none is scheduled. */
@@ -75,5 +91,7 @@ export function visibleUndoActions(actions: UndoAction[], now: number): UndoActi
 /** Closed actions still being confirmed: closing the app now would interrupt them. */
 export function confirmingUndoActions(actions: UndoAction[], now: number): UndoAction[] {
   const visible = new Set(visibleUndoActions(actions, now));
-  return actions.filter((action) => action.status !== 'failed' && !visible.has(action));
+  return actions.filter(
+    (action) => action.status !== 'failed' && !visible.has(action) && !isQuietRead(action),
+  );
 }

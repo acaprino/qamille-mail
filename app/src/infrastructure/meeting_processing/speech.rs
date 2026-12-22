@@ -362,6 +362,7 @@ fn remote_window(
     };
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(90)))
+        .tls_config(crate::infrastructure::tls::system())
         .http_status_as_error(false)
         .build()
         .into();

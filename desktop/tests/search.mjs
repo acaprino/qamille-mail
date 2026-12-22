@@ -96,7 +96,7 @@ try {
   assert.ok(original);
   await query('Dinner on');
   await expect(search).toHaveValue('Dinner on');
-  await expect(page.locator('[data-slot="item-row-title"] mark').filter({ hasText: /^Dinner on$/ }).first()).toBeVisible();
+  await expect(page.locator('[data-slot="item-row-title"] mark').filter({ hasText: /^Dinner$/ }).first()).toBeVisible();
   await expect(page.locator('[data-search-chip]')).toHaveCount(0);
   await expect(page.getByRole('combobox', { name: 'Order by' })).toContainText('Newest first');
   assert.deepEqual(await reader.boundingBox(), original, 'search must not move or shrink the reader');
@@ -111,7 +111,7 @@ try {
   const bounds = 'after:2026-10-01 before:2026-11-01';
   await query(bounds);
   await openForm();
-  await panel.getByRole('textbox', { name: 'From', exact: true }).fill('maria@example.com');
+  await panel.getByRole('combobox', { name: 'From', exact: true }).fill('maria@example.com');
   await panel.getByRole('button', { name: 'Apply', exact: true }).click();
   await expect(search).toHaveValue(/after:2026-10-01/);
   await expect(search).toHaveValue(/before:2026-11-01/);
@@ -227,7 +227,8 @@ try {
   await page.getByRole('combobox', { name: 'Regional format', exact: true }).click();
   await page.getByRole('option', { name: 'it-IT', exact: true }).click();
   await page.getByRole('button', { name: 'Save changes', exact: true }).click();
-  // Back to the first folder of the sidebar (Sigrid's), whose name follows the language the settings just changed.
+  // Back to the mail (the sidebar of Settings has its own sections), in the language the settings just changed.
+  await page.locator('[data-slot="toolbar-tabs"]').getByRole('button', { name: /^(Mail|Posta)$/ }).click();
   await page.locator('[data-slot="sidebar"]').getByRole('button', { name: /^(Inbox|Posta in arrivo)/ }).first().click();
   await page.getByRole('searchbox', { name: 'Cerca email', exact: true }).waitFor();
   await openForm('Cerca email', 'Filtri avanzati');

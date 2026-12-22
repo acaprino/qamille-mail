@@ -77,6 +77,36 @@ pub fn same_message(left: &Email, right: &Email) -> bool {
     !left.remote_content_hash.is_empty() && left.remote_content_hash == right.remote_content_hash
 }
 
+/// A recipient as a draft holds it: an address, or `name <address>` where the name may contain any
+/// character. One grammar for checking, sending, and recognising a sent message.
+pub fn parse_recipient(text: &str) -> Result<lettre::message::Mailbox, String> {
+    let text = text.trim();
+    let (mut quoted, mut escaped, mut start) = (false, false, None);
+    let (mut unquoted, mut name) = (String::new(), String::new());
+    for (index, ch) in text.char_indices() {
+        if escaped {
+            escaped = false;
+        } else if quoted && ch == '\\' {
+            escaped = true;
+            continue;
+        } else if ch == '"' {
+            quoted = !quoted;
+            continue;
+        } else if !quoted && ch == '<' {
+            start = Some(index + 1);
+            name.clone_from(&unquoted);
+        }
+        unquoted.push(ch);
+    }
+    let address = match start {
+        Some(start) => text[start..].strip_suffix('>').ok_or("The address is not closed")?,
+        None => text,
+    };
+    let address = address.trim().parse::<lettre::Address>().map_err(|e| e.to_string())?;
+    let name = name.trim();
+    Ok(lettre::message::Mailbox::new((!name.is_empty()).then(|| name.to_string()), address))
+}
+
 /// Stable across provider-added MIME headers and transfer encodings. Callers
 /// supply attachment digests from actual bytes, never untrusted MIME metadata.
 pub fn outgoing_fingerprint(email: &Email, attachments: &[(String, String)]) -> String {
@@ -84,7 +114,7 @@ pub fn outgoing_fingerprint(email: &Email, attachments: &[(String, String)]) -> 
     // Use the same mailbox grammar as the MIME builder. Display names are not
     // envelope identity, and DNS domain names are case-insensitive; retain the
     // local part's case rather than conflating distinct case-sensitive users.
-    let mailbox = |value: &str| value.parse::<lettre::message::Mailbox>()
+    let mailbox = |value: &str| parse_recipient(value)
         .map(|mailbox| format!("{}@{}", mailbox.email.user(), mailbox.email.domain().to_ascii_lowercase()))
         .unwrap_or_else(|_| value.to_string());
     let recipients = |values: &[String]| values.iter().map(|value| mailbox(value)).collect::<Vec<_>>();
@@ -145,6 +175,25 @@ mod tests {
         assert_eq!(outgoing_fingerprint(&sent, &[]), outgoing_fingerprint(&echo, &[]));
         echo.to = vec!["different@example.com".into()];
         assert_ne!(outgoing_fingerprint(&sent, &[]), outgoing_fingerprint(&echo, &[]));
+    }
+    #[test]
+    fn a_recipient_name_may_hold_any_character_and_a_wrong_address_is_refused() {
+        for (text, name, address) in [
+            ("a@example.invalid", None, "a@example.invalid"),
+            ("<a@example.invalid>", None, "a@example.invalid"),
+            ("Mario Rossi (Acme) <a@example.invalid>", Some("Mario Rossi (Acme)"), "a@example.invalid"),
+            ("[Ufficio]: mario@acme <a@example.invalid>", Some("[Ufficio]: mario@acme"), "a@example.invalid"),
+            (r#""Rossi, \"Il <Capo>\" \\ Mario" <a@example.invalid>"#, Some(r#"Rossi, "Il <Capo>" \ Mario"#), "a@example.invalid"),
+        ] {
+            let mailbox = parse_recipient(text).unwrap_or_else(|e| panic!("{text}: {e}"));
+            assert_eq!((mailbox.name.as_deref(), mailbox.email.to_string().as_str()), (name, address), "{text}");
+        }
+        for text in ["", "mario", "mario@", "mario rossi@example.invalid", "Mario <a@example.invalid", "Mario <>"] {
+            assert!(parse_recipient(text).is_err(), "{text}");
+        }
+        let sent = Email { to: vec!["Mario Rossi (Acme) <a@example.invalid>".into()], ..email() };
+        let echo = Email { to: vec!["a@example.invalid".into()], ..email() };
+        assert_eq!(outgoing_fingerprint(&sent, &[]), outgoing_fingerprint(&echo, &[]));
     }
     #[test]
     fn uid_namespace_account_and_metadata_must_match() {
@@ -210,6 +259,9 @@ mod tests {
 pub fn merge_remote(existing: &mut Email, incoming: &Email) {
     if !incoming.reply_to_addresses.is_empty() {
         existing.reply_to_addresses.clone_from(&incoming.reply_to_addresses);
+    }
+    if !incoming.references.is_empty() {
+        existing.references.clone_from(&incoming.references);
     }
     if incoming.remote_global_id.is_some() {
         existing.remote_global_id = incoming.remote_global_id;

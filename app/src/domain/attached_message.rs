@@ -125,6 +125,11 @@ fn parsed(raw: &[u8]) -> Result<mail_parser::Message<'_>, String> {
     Ok(message)
 }
 
+/// The files of a whole message, in the order its attachments are listed.
+pub fn files(raw: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
+    Ok(parsed(raw)?.attachments().map(|part| (part_name(part), part.contents().to_vec())).collect())
+}
+
 pub fn parse(raw: &[u8]) -> Result<AttachedMessage, String> {
     let message = parsed(raw)?;
     let (from_name, from_addr) = message
@@ -242,6 +247,14 @@ Content-Disposition: attachment; filename=\"postacert.eml\"\r\n\
 --out--\r\n"
         )
         .into_bytes()
+    }
+
+    #[test]
+    fn the_files_of_a_message_come_whole_and_named() {
+        let files = files(&pec()).unwrap();
+        assert_eq!(files.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["daticert.xml", "postacert.eml"]);
+        assert_eq!(files[0].1.trim_ascii_end(), b"<postacert/>");
+        assert!(files[1].1.starts_with(b"From: Ufficio Tributi"));
     }
 
     #[test]

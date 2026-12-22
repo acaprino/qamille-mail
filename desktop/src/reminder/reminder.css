@@ -1,7 +1,7 @@
-@import url('../theme/qamille-tokens.css');
+@import '../theme/qamille-tokens.css';
 /* The window is its own page and does not load base.css: it takes the tokens, Sigrid's typeface and the font and
    control size that Sigrid's theme would give it. */
-@import url('../theme/tailwind.css');
+@import '../theme/tailwind.css';
 * {
   box-sizing: border-box;
 }

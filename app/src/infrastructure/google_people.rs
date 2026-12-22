@@ -227,6 +227,7 @@ pub fn map_error(status: u16, body: &Value) -> AppError {
         400 | 412 if body.to_string().contains("EXPIRED_SYNC_TOKEN") => "sync_token_expired",
         400 | 412 if lowered.contains("etag") || body.to_string().to_lowercase().contains("failed_precondition") || body.to_string().contains("failedPrecondition") => "etag_conflict",
         429 => "rate_limited",
+        502 | 503 | 504 => "provider_unavailable",
         _ => "contacts_provider_error",
     };
     AppError::new(code, message)
@@ -269,6 +270,13 @@ fn client_credentials(account: &Account, saved_secret: String) -> AppResult<(Str
     Ok((account.oauth_client_id.clone(), secret))
 }
 
+/// Only a sign-in Google no longer accepts needs the person; anything else is tried again later.
+fn refresh_error(message: String) -> AppError {
+    // unauthorized_client: the token belongs to another client, only a new consent gives one for this.
+    let code = if message.contains(super::oauth::SIGN_IN_EXPIRED) || message.contains("unauthorized_client") { "consent_required" } else { "token_unavailable" };
+    AppError::new(code, message)
+}
+
 impl GooglePeopleGateway {
     pub fn new(secrets: Arc<dyn SecretStore>) -> Self {
         let cache: TokenCache = Arc::new(Mutex::new(HashMap::new()));
@@ -284,7 +292,7 @@ impl GooglePeopleGateway {
                 return Err(AppError::new("consent_required", "Allow access to Google Contacts for this account first"));
             }
             let (client, secret) = credentials(source_secrets.as_ref(), account)?;
-            let tokens = super::oauth::refresh(super::oauth::TOKEN_URL, &client, &secret, &refresh).map_err(|e| AppError::new("consent_required", e))?;
+            let tokens = super::oauth::refresh(super::oauth::TOKEN_URL, &client, &secret, &refresh).map_err(refresh_error)?;
             let until = Instant::now() + Duration::from_secs(tokens.expires_in.saturating_sub(60));
             if let Ok(mut cache) = source_cache.lock() {
                 cache.insert(account.id, (tokens.access.clone(), until));
@@ -304,7 +312,7 @@ impl GooglePeopleGateway {
         let access = (self.token)(account)?;
         let query = params.iter().map(|(k, v)| format!("{}={}", super::google_calendar::encode(k), super::google_calendar::encode(v))).collect::<Vec<_>>().join("&");
         let url = format!("{}{}{}{}", self.base, path, if query.is_empty() { "" } else { "?" }, query);
-        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(30))).http_status_as_error(false).build().into();
+        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(30))).tls_config(super::tls::system()).http_status_as_error(false).build().into();
         let auth = format!("Bearer {access}");
         let empty = json!({});
         let sent = match method {
@@ -503,6 +511,14 @@ mod tests {
         assert_eq!(map_error(412, &body("etag")).code, "etag_conflict");
         assert_eq!(map_error(429, &body("slow down")).code, "rate_limited");
         assert_eq!(map_error(500, &body("boom")).code, "contacts_provider_error");
+        assert_eq!(map_error(503, &body("busy")).code, "provider_unavailable");
+    }
+
+    #[test]
+    fn only_a_refused_sign_in_asks_for_the_permission_again() {
+        assert_eq!(refresh_error(crate::infrastructure::oauth::SIGN_IN_EXPIRED.into()).code, "consent_required");
+        assert_eq!(refresh_error("Couldn't reach Google: io: timed out".into()).code, "token_unavailable");
+        assert_eq!(refresh_error("Google refused the sign-in: unauthorized_client Unauthorized".into()).code, "consent_required");
     }
 
     #[test]

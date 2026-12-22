@@ -17,6 +17,7 @@ import SearchField from '../ui/SearchField';
 import { call, CommandError, desktop, errorText, initials } from '../lib/api';
 import { bookLabel, folderLabel, isItalian, tr } from '../lib/i18n';
 import { contactSyncNotice } from '../lib/contact-sync-notice';
+import { signInStopped } from '../lib/google-sign-in';
 import { useViewSidebar } from '../lib/view-sidebar';
 import { useReactive } from '../lib/store';
 import { cn } from '../lib/utils';
@@ -34,6 +35,7 @@ import {
 } from '../lib/types';
 import ContactForm from './contacts/ContactForm';
 import DuplicatesPanel from './contacts/DuplicatesPanel';
+import GoogleWait from './contacts/GoogleWait';
 import MergeDialog from './contacts/MergeDialog';
 
 const CONTACT_PAGE_SIZE = 500;
@@ -78,6 +80,8 @@ export default function Contacts({ notify, writeTo }: ContactsProps) {
     deleteBooks: [] as string[],
     consent: [] as string[],
     consentTitle: '',
+    // The book whose permission page is open in the browser.
+    authorizing: '',
     undoId: null as number | null,
     // The split shows two panes side by side or one at a time (a narrow window): with one, the detail has a way back.
     panes: 2 as 1 | 2,
@@ -90,6 +94,8 @@ export default function Contacts({ notify, writeTo }: ContactsProps) {
   const say = (message: string, error?: boolean) => notifyRef.current(message, error);
 
   const selected = s.items.find((c) => c.id === s.selectedId) ?? null;
+  // An equal name alone is shown in the panel, but it does not ask for attention.
+  const toReview = s.duplicates.filter((group) => group.level !== 'Possible').length;
   const writableOrigins = (c: ContactView) => c.origins.filter((o) => o.writable);
 
   async function load(more = false) {
@@ -114,7 +120,7 @@ export default function Contacts({ notify, writeTo }: ContactsProps) {
             limit,
           },
         }),
-        call<DuplicateView[]>('contacts_duplicates', { includePossible: false }),
+        call<DuplicateView[]>('contacts_duplicates', { includePossible: true }),
         call<ContactSettings>('contacts_settings'),
       ]);
       if (mine !== sequence.current || text !== s.text || bookFilter !== s.bookFilter || showHidden !== s.showHidden) return;
@@ -143,7 +149,7 @@ export default function Contacts({ notify, writeTo }: ContactsProps) {
     try {
       await work();
     } catch (e) {
-      say(errorText(e), true);
+      if (!signInStopped(e)) say(errorText(e), true);
     } finally {
       s.busy = false;
     }
@@ -332,7 +338,7 @@ export default function Contacts({ notify, writeTo }: ContactsProps) {
                 label: tr('Duplicati', 'Duplicates'),
                 icon: 'copy',
                 active: s.panel,
-                count: s.duplicates.length,
+                count: toReview || undefined,
                 onSelect: () => (s.panel = !s.panel),
               },
             ],
@@ -340,15 +346,23 @@ export default function Contacts({ notify, writeTo }: ContactsProps) {
         ]
       : []),
   ]);
+  async function askGoogle(book: string, write: boolean) {
+    s.authorizing = book;
+    try {
+      await call('contacts_authorize', { book, write });
+    } finally {
+      s.authorizing = '';
+    }
+  }
   async function allowRead(book: string) {
     await run(async () => {
-      await call('contacts_authorize', { book, write: false });
+      await askGoogle(book, false);
       await sync(true);
     });
   }
   async function authorize(book: string) {
     await run(async () => {
-      await call('contacts_authorize', { book, write: true });
+      await askGoogle(book, true);
       await load();
     });
   }
@@ -370,7 +384,10 @@ export default function Contacts({ notify, writeTo }: ContactsProps) {
           `Imported ${report.added}, skipped ${report.skipped}`,
         ),
       );
-      if (s.duplicates.length) s.panel = true;
+      // Asked here and not read from the state: a reading of the page begun meanwhile (the refresh on opening it)
+      // takes the place of the one above, which then leaves the old duplicates there.
+      const groups = await call<DuplicateView[]>('contacts_duplicates', { includePossible: true });
+      if (groups.some((group) => group.level !== 'Possible')) s.panel = true;
     });
   }
   async function exportLocal() {
@@ -380,7 +397,7 @@ export default function Contacts({ notify, writeTo }: ContactsProps) {
         const result = await call<
           { status: 'empty' } | { status: 'cancelled' } | { status: 'saved'; path: string; count: number }
         >('contacts_save_vcf', { book: 'local', italian: isItalian() });
-        if (result.status === 'empty') say(tr('La rubrica locale è vuota', 'The local address book is empty'), true);
+        if (result.status === 'empty') say(tr('La rubrica locale è vuota', 'The local address book is empty'));
         if (result.status === 'saved')
           say(tr(`Esportati ${result.count} contatti in ${result.path}`, `Exported ${result.count} contacts to ${result.path}`));
         return;
@@ -388,7 +405,7 @@ export default function Contacts({ notify, writeTo }: ContactsProps) {
       // Browser preview: the sample book is downloaded by the browser.
       const vcf = await call<string>('contacts_export_vcf', { book: 'local' });
       if (!vcf) {
-        say(tr('La rubrica locale è vuota', 'The local address book is empty'), true);
+        say(tr('La rubrica locale è vuota', 'The local address book is empty'));
         return;
       }
       const url = URL.createObjectURL(new Blob([vcf], { type: 'text/vcard;charset=utf-8' }));
@@ -511,7 +528,8 @@ export default function Contacts({ notify, writeTo }: ContactsProps) {
               onChange={(event) => void importFile(event)}
             />
             <Column pad="sm">
-              {s.consent.map((book) => (
+              {s.authorizing && <GoogleWait />}
+              {s.consent.filter((book) => book !== s.authorizing).map((book) => (
                 <Note
                   key={book}
                   title={s.consentTitle || tr('Serve il tuo permesso', 'Permission needed')}
@@ -716,6 +734,7 @@ export default function Contacts({ notify, writeTo }: ContactsProps) {
           preview={preview}
           apply={applyMerge}
           authorize={authorize}
+          authorizing={s.authorizing !== ''}
           close={() => (s.merging = null)}
           done={(outcome) => void mergeDone(outcome)}
         />

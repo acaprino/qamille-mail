@@ -134,6 +134,14 @@ try {
       await expect(composeMain).toBeVisible();
     });
   }
+  await step('A new message closed untouched leaves no draft', async () => {
+    const before = (await snapshot()).drafts.length;
+    await composeMain.click();
+    await expect(subject()).toBeVisible();
+    await panel.getByRole('button', { name: 'Save and close draft' }).click();
+    await expect(panel).toHaveCount(0);
+    assert.equal((await snapshot()).drafts.length, before);
+  });
   await step('Two drafts keep separate recipients, formatting and text', async () => {
     await create(titleA, 'Replace this selection.');
     await panel.getByRole('button', { name: 'Paste format' }).click();

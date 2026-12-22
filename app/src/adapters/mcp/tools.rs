@@ -8,6 +8,7 @@ use crate::application::{
 };
 use crate::domain::activity::{ActivityKind, ActivitySource, LOGGED_MAIL_ACTIONS, NewActivity};
 use crate::domain::meeting::*;
+use crate::infrastructure::portable_files;
 use crate::model::{Access, BodyFormat, Draft, Signature, Store};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -1276,7 +1277,13 @@ fn create_draft(context: Arc<ServiceContext>, a: &Value) -> AppResult<Draft> {
     if mode != "new" && source.is_none() {
         return Err(AppError::validation("reply_to is required for this mode"));
     }
-    context.update(|store| {
+    let root = Store::data_dir();
+    let files = match &source {
+        Some(e) if mode == "forward" => mail.attachment_files(e.id)?,
+        _ => Vec::new(),
+    };
+    let staged = portable_files::stage_draft_attachment_bytes(&root, files)?;
+    let created = context.update(|store| {
         if let Some(d) = store
             .drafts
             .iter()
@@ -1292,15 +1299,18 @@ fn create_draft(context: Arc<ServiceContext>, a: &Value) -> AppResult<Draft> {
                 ))
             };
         }
+        let regional = context.clock.regional(&store.settings);
         let mut d = crate::application::drafts::new_message(
-            store, account_id, source.as_ref(), mode == "forward", context.clock.now(),
+            store, account_id, source.as_ref(), mode == "forward", &regional, context.clock.now(),
         )?;
         d.id = store.new_id();
+        d.attachments = staged.paths;
         d.request_id = request_id.clone();
         if let Some(e) = source.as_ref().filter(|_| mode == "reply_all") {
             let mut seen: HashSet<_> = store.accounts.iter()
                 .flat_map(|account| std::iter::once(&account.email).chain(account.aliases.iter().map(|alias| &alias.email)))
                 .chain(e.reply_recipients().iter())
+                .chain(crate::application::drafts::addresses(&d.to).iter())
                 .map(|address| address.to_lowercase())
                 .collect();
             d.cc = e.to.iter().chain(&e.cc)
@@ -1315,7 +1325,9 @@ fn create_draft(context: Arc<ServiceContext>, a: &Value) -> AppResult<Draft> {
         }
         store.drafts.push(d.clone());
         Ok(d)
-    })
+    });
+    let _ = portable_files::release_draft_attachment_imports(&root, staged.lease_id.as_slice());
+    created
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]

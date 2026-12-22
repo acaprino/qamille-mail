@@ -22,7 +22,7 @@ impl DocumentPreviewService {
         let attachment = self.mail.attached_document(email_id, attachment_id, path)?;
         Ok((attachment.name, attachment.bytes))
     }
-    /// Kind (`pdf`, `docx`, `xlsx`, `pptx`) and raw bytes of an attachment (`path` empty) or of a
+    /// Kind (`pdf`, `docx`, `xlsx`, `pptx`, `image`) and raw bytes of an attachment (`path` empty) or of a
     /// document nested inside an attached message (see `domain::attached_message`). Other types
     /// answer `preview_unsupported`.
     pub fn document_source(

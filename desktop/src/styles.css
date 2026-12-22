@@ -279,7 +279,8 @@
   z-index: var(--z-composer);
   display: flex;
   flex-direction: column;
-  padding: 0;
+  /* The notices and the undo stack stand over its foot: its buttons rise above them, as far as the text keeps some room. */
+  padding: 0 0 min(calc(var(--toasts-room, 0px) + var(--undo-room, 0px)), calc(var(--control-md) * 4));
   border: 1px solid var(--color-line);
   /* The composer rises from the strip of open drafts: it stands on the strip's top line, square at its foot, and its
      shadow stops at that line, so it never falls on the tabs. */

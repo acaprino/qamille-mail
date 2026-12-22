@@ -248,7 +248,8 @@ export default function MeetingDetailView({
             />
           )}
         </Column>
-        <Column role="tabpanel" id="meeting-panel-transcript" aria-labelledby="meeting-tab-transcript" hidden={tab !== 'transcript'} tabIndex={0}>
+        {/* As tall as the page leaves it: the transcript scrolls inside, and can go to the passage a search found. */}
+        <Column fill role="tabpanel" id="meeting-panel-transcript" aria-labelledby="meeting-tab-transcript" hidden={tab !== 'transcript'} tabIndex={0}>
           {tab === 'transcript' && (
             <MeetingTranscript
               detail={detail}

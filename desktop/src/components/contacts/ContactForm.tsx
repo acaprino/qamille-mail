@@ -4,10 +4,12 @@ import Modal, { ModalFooter } from '../../ui/Modal';
 import Select from '../../ui/Select';
 import { errorText } from '../../lib/api';
 import { contactPatch } from '../../lib/contact-edit';
+import { signInStopped } from '../../lib/google-sign-in';
 import { tr } from '../../lib/i18n';
 import type { BookView, ContactFields, ContactView } from '../../lib/types';
 import { useDirtyCloseGuard } from '../../lib/use-dirty-close-guard';
 import ContactFieldsEditor from './ContactFieldsEditor';
+import GoogleWait from './GoogleWait';
 
 export type ContactFormProps = {
   mode: 'create' | 'edit';
@@ -60,6 +62,10 @@ export default function ContactForm({
   const [busy, setBusy] = useState(false);
   const [matches, setMatches] = useState<ContactView[]>([]);
   const choices = books.filter((b) => b.writable);
+  // Saving in a Google book without the write permission opens Google's page and waits for it.
+  const asksGoogle = books.some(
+    (b) => b.kind === 'Google' && !b.write_granted && (mode === 'create' ? b.id === book : targets.some((t) => t.id === b.id)),
+  );
   const title =
     mode === 'create'
       ? tr('Nuovo contatto', 'New contact')
@@ -102,7 +108,7 @@ export default function ContactForm({
       saved.current = JSON.stringify(fieldsToSave);
       return true;
     } catch (e) {
-      setError(errorText(e));
+      if (!signInStopped(e)) setError(errorText(e));
       return false;
     } finally {
       setBusy(false);
@@ -122,7 +128,8 @@ export default function ContactForm({
 
   return (
     <Modal aria-label={title} onClose={() => { if (!busy) cancel(); }}>
-      <form onSubmit={(event) => void submit(event)}>
+      {/* `noValidate`: the form says what is missing itself; the browser's own check would stop Save before it can. */}
+      <form noValidate onSubmit={(event) => void submit(event)}>
         <h2>{title}</h2>
         {mode === 'create' ? (
           <div className="contact-book-field">
@@ -161,6 +168,7 @@ export default function ContactForm({
               .join('; ')}
           </p>
         )}
+        {busy && asksGoogle && <GoogleWait />}
         {error && (
           <p role="alert" className="contact-error">
             {error}

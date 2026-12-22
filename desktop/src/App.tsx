@@ -12,6 +12,7 @@ import { Toolbar, ToolbarButton, ToolbarSpacer } from './ui/Toolbar';
 import { ItemList, ItemRow } from './ui/ItemList';
 import ContentSplit from './ui/ContentSplit';
 import { Cluster, Column, Heading, Page, Text } from './ui/Layout';
+import Note from './ui/Note';
 import WindowControls from './components/WindowControls';
 import MailList from './components/MailList';
 import { imeComposing } from './lib/ime';
@@ -64,7 +65,7 @@ import { draftRecipients, personIndex, type PersonIndex } from './lib/people';
 import { ownAddresses, replyAllRecipients } from './lib/reply-all';
 import { installMailtoRouting, mailtoDraft, type MailtoFields } from './lib/mailto';
 import { savedFileActions, savedFileNotice } from './lib/saved-file';
-import { rowMenuAction, rowMenuEntries, showRowMenu } from './lib/row-menu';
+import { canArchive, rowCanArchive, rowMenuAction, rowMenuEntries, showRowMenu } from './lib/row-menu';
 import { patchExtraRead, repliesOf, threadState } from './lib/groups';
 import { useStore } from './lib/store';
 import { distinctAccountColors } from './lib/account-color';
@@ -77,6 +78,7 @@ import {
   coalescing,
   enqueueHistoryNotice,
   type HistoryNotice,
+  leavesList,
   parseAppEvent,
   readRowsMax,
   sameFilter,
@@ -207,7 +209,6 @@ const PLACES: [Folder, string][] = [
 ];
 // The backend answers at most 100 rows per list_mail call (INV-007, mail.rs clamps the limit).
 const mailCallMax = 100;
-const leavesList = ['archive', 'moveToTrash', 'markAsDone', 'snooze'];
 
 function NavigationCommand({ place, go }: { place: Folder; go: (place: Folder) => void }) {
   useCommand({ id: `go.${place}`, group: tr('Navigazione', 'Navigation'), label: folderLabel(place), run: () => go(place) });
@@ -289,6 +290,8 @@ function MainWindow() {
       // overrides them (see seedSyncActivities).
       syncEventAccounts: new Set<number>(),
       listRequest: 0,
+      // Rows asked with "Load more" that no answer has brought yet: a refresh that overtakes that request reads them.
+      appending: 0,
       // Remember the location, never a copy of the message or its permissions.
       mailReturn: null as null | {
         folder: Folder; accountId: number | null; search: string; sort: string;
@@ -529,6 +532,8 @@ function MainWindow() {
     const request = ++v.listRequest;
     s.loading = true;
     const pageSize = s.search ? 20 : 60;
+    if (append) v.appending = pageSize;
+    else if (!keepLoaded) v.appending = 0;
     const search = s.search;
     const resume = v.mailReturn;
     const query = {
@@ -541,13 +546,14 @@ function MainWindow() {
           ? await listLoaded(
               query,
               // next_offset counts the rows already requested, even when a refresh dropped some.
-              Math.max(pageSize, resume?.loaded ?? s.page.next_offset ?? s.page.items.length),
+              Math.max(pageSize, resume?.loaded ?? (s.page.next_offset ?? s.page.items.length) + v.appending),
               () => request !== v.listRequest,
             )
           : await call<MailPage>('list_mail', {
               query: { ...query, offset: append ? s.page.next_offset || 0 : 0, limit: pageSize },
             });
       if (!result || request !== v.listRequest) return;
+      v.appending = 0;
       const shown = withPageRows(result, result.items.map(rowShownAsRead));
       s.page = append ? { ...shown, items: [...s.page.items, ...shown.items] } : shown;
       const selected = s.selected;
@@ -1265,11 +1271,12 @@ function MainWindow() {
   // Messages with a queued action that takes them out of the list.
   function departingMessages() {
     const gone = new Set<number>();
+    const filter = currentFilter();
     for (const pending of s.workspace?.undo_actions ?? [])
       if (
         pending.status !== 'failed' &&
         pending.operation.kind === 'mail' &&
-        leavesList.includes(pending.operation.action)
+        leavesList(pending.operation.action, filter)
       )
         gone.add(pending.operation.email_id);
     return gone;
@@ -1309,13 +1316,13 @@ function MainWindow() {
     // buttons live: sending it away twice would queue the action twice.
     if (
       openingOther() &&
-      leavesList.includes(a) &&
+      leavesList(a, currentFilter()) &&
       s.selected &&
       ids.includes(s.selected.id) &&
       departingMessages().has(s.selected.id)
     )
       return;
-    const leaving = !!s.selected && ids.includes(s.selected.id) && leavesList.includes(a);
+    const leaving = !!s.selected && ids.includes(s.selected.id) && leavesList(a, currentFilter());
     // The list order and the position in it when the action was pressed.
     const orderBefore = [...s.visibleOrder];
     // The entry of the list the reader's message stands for: its own line when the list shows it by
@@ -1419,7 +1426,7 @@ function MainWindow() {
     const rows = listedRows(rowIds);
     if (!rows.length) return;
     const locked = messagesOf(rows).some((messageId) => s.busyIds.has(messageId) || shownOnly(messageId));
-    const choice = await showRowMenu(rowMenuEntries(rows, s.view, locked, tr), at);
+    const choice = await showRowMenu(rowMenuEntries(rows, s.view, locked, tr, !!s.search.trim()), at);
     mailRowButton(id)?.focus();
     if (choice) await rowsChoice(id, rowIds, choice, true);
   }
@@ -1432,10 +1439,11 @@ function MainWindow() {
     }
     const command = rowMenuAction(choice);
     // The list may have changed while the menu was open: a row that left is not acted on.
-    const messages = messagesOf(listedRows(rowIds));
+    const rows = listedRows(rowIds);
+    const messages = messagesOf(choice === 'archive' ? rows.filter((row) => rowCanArchive(row, s.view, !!s.search.trim())) : rows);
     if (!command || !messages.length) return;
     // `action` moves the focus itself when the message on show is among them.
-    if (moveFocus && leavesList.includes(command.action) && !(s.selected && messages.includes(s.selected.id))) {
+    if (moveFocus && leavesList(command.action, currentFilter()) && !(s.selected && messages.includes(s.selected.id))) {
       const listed = s.visibleOrder.filter((entry) => s.page.items.some((item) => item.id === entry));
       const from = listed.indexOf(id);
       const next = [...listed.slice(from + 1), ...listed.slice(0, Math.max(from, 0)).reverse()].find(
@@ -1485,9 +1493,12 @@ function MainWindow() {
       await refresh();
       const op = pending.operation;
       if (op.kind === 'mail') {
-        if (s.page.items.some((e) => e.message_ids.includes(op.email_id))) await open(op.email_id);
+        // A message put away from its row without being opened comes back as it was: opening it would mark it read.
+        if (s.page.items.some((e) => e.read && e.message_ids.includes(op.email_id))) await open(op.email_id);
       } else {
-        const draft = s.workspace?.drafts.find((d) => d.id === op.draft_id);
+        // The refresh keeps only the newest snapshot, and that one can still be on its way: the draft is asked for then.
+        const back = (workspace: Workspace | null) => workspace?.drafts.find((d) => d.id === op.draft_id);
+        const draft = back(s.workspace) ?? back(await call<Workspace>('workspace_snapshot'));
         if (draft) openComposer(draft);
       }
     } catch (error) {
@@ -1736,6 +1747,7 @@ function MainWindow() {
       !openingOther() &&
       e.key.toLowerCase() === 'e' &&
       !s.busyIds.has(selected.id) &&
+      canArchive(selected.folder) &&
       selectedInView()
     ) {
       e.preventDefault();
@@ -2170,6 +2182,7 @@ function MainWindow() {
                         ? `${tr('Premi per riprovare la sincronizzazione', 'Click to retry sync')}\n${backendText(syncErrorText)}`
                         : tr('Sincronizza posta', 'Sync mail')
                     }
+                    disabled={syncingNow}
                     onClick={() => void sync()}
                   />
                   <ToolbarButton
@@ -2403,7 +2416,10 @@ function MainWindow() {
                   }
                 >
                   {workspace.drafts.length > 0 ? (
-                    <Column width="prose">
+                    <Column width="prose" gap="md">
+                      <Note title={tr('Le bozze restano su questo computer finché non le invii.', 'Drafts stay on this computer until you send them.')}>
+                        {tr('Non compaiono nelle bozze di Gmail o degli altri dispositivi.', 'They do not appear in the drafts of Gmail or of your other devices.')}
+                      </Note>
                       <ItemList aria-label={folderLabel('Drafts')}>
                         {workspace.drafts.map((draft) => {
                           const people = draftRecipients(s.people, draft);
@@ -2428,7 +2444,7 @@ function MainWindow() {
                       fill
                       icon={<Icon name="edit" size={32} />}
                       title={tr('Ancora nessuna bozza', 'No drafts yet')}
-                      description={tr('Le modifiche ai messaggi vengono salvate automaticamente.', 'Message edits are saved automatically.')}
+                      description={tr('Le modifiche ai messaggi vengono salvate automaticamente su questo computer.', 'Message edits are saved automatically on this computer.')}
                       action={<Button variant="primary" onClick={() => void compose()}>{tr('Nuovo messaggio', 'New message')}</Button>}
                     />
                   )}

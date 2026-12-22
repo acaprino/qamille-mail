@@ -683,6 +683,7 @@ impl MailGateway for PecGateway {
             body: message.plain,
             html: message.html,
             in_reply_to: message.in_reply_to,
+            references: message.references,
             attachments: message.attachments,
         }).map_err(not_started)?;
         let raw = message.formatted();

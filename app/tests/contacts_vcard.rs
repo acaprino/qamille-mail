@@ -19,6 +19,23 @@ fn import_adds_to_local_and_reports_counts() {
 }
 
 #[test]
+fn a_file_without_contacts_is_an_error() {
+    let fx = fixture(base_store());
+    for text in ["", "not a vcard"] {
+        assert_eq!(fx.service.import_vcf(text).unwrap_err().message, "This file has no contacts");
+    }
+}
+
+#[test]
+fn a_version_2_1_file_keeps_its_accents() {
+    let fx = fixture(base_store());
+    fx.service
+        .import_vcf("BEGIN:VCARD\r\nVERSION:2.1\r\nN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:Per=C3=B2;Niccol=\r\n=C3=B2;;;\r\nEND:VCARD\r\n")
+        .unwrap();
+    assert_eq!(all(&fx)[0].fields.name, "Niccolò Però");
+}
+
+#[test]
 fn importing_the_same_file_twice_adds_nothing() {
     let fx = fixture(base_store());
     fx.service.import_vcf(TWO_CARDS).unwrap();

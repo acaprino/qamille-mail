@@ -54,7 +54,12 @@ const choose = async (select, label) => {
   await select.click();
   await page.getByRole('option', { name: label, exact: true }).click();
 };
-const inbox = () => page.getByRole('button', { name: /^Inbox\s*\d*$/ }).click();
+// By the toolbar first: the sidebar of Settings has its own sections, not the folders.
+const folder = async (name) => {
+  await page.locator('[data-slot="toolbar-tabs"]').getByRole('button', { name: 'Mail', exact: true }).click();
+  await page.getByRole('button', { name }).click();
+};
+const inbox = () => folder(/^Inbox\s*\d*$/);
 const open = async () => {
   await inbox();
   // The quiet groups start closed; a message already read lives in one of them.
@@ -133,7 +138,7 @@ try {
           .first()
           .click();
       } else {
-        await page.locator('body').click({ position: { x: 700, y: 45 } });
+        await page.evaluate(() => document.activeElement?.blur());
         await page.keyboard.press('Control+z');
       }
       await expect(message).toBeVisible();
@@ -235,7 +240,7 @@ try {
   if (!native)
     await step('A failed action names what could not be confirmed', async () => {
       // The browser preview cannot deliver mail, so a send fails after the countdown.
-      await page.getByRole('button', { name: /^Drafts\s*\d*$/ }).click();
+      await folder(/^Drafts\s*\d*$/);
       await page
         .getByRole('button', { name: /Undo send check/ })
         .last()
@@ -250,7 +255,7 @@ try {
     });
   if (native)
     await step('Send commits after the countdown using a Sample account only', async () => {
-      await page.getByRole('button', { name: /^Drafts\s*\d*$/ }).click();
+      await folder(/^Drafts\s*\d*$/);
       await page
         .getByRole('button', { name: /Undo send check/ })
         .last()

@@ -465,15 +465,16 @@ try {
     await expect(group('live')).toHaveCount(0);
     assert.equal((await previewApi('meeting_capture_status')).state, 'saved');
 
-    // Without a name the meeting gets the fallback title; the row is In corso, on top, and open.
+    // Without a name the meeting is called by its day and time; the row is In corso, on top, and open.
     await recordNow().click();
     await page.getByRole('button', { name: 'Registra', exact: true }).click();
     await expect(dialog).toHaveCount(0);
     await expect(group('live')).toHaveCount(1);
     assert.equal((await groupLabels())[0], 'In corso');
-    assert.deepEqual(await titlesIn('live'), ['Riunione di esempio']);
-    await expect(rowOf('Riunione di esempio').locator('[data-slot="dot"]')).toBeVisible();
-    await expect(rowOf('Riunione di esempio').locator(':is([data-slot="item-row-button"], button[data-slot="item-row"])')).toHaveAttribute(
+    const [untitled] = await titlesIn('live');
+    assert.match(untitled, /^Riunione del \d{2}\/\d{2}\/\d{4}, \d{2}:\d{2}$/);
+    await expect(rowOf(untitled).locator('[data-slot="dot"]')).toBeVisible();
+    await expect(rowOf(untitled).locator(':is([data-slot="item-row-button"], button[data-slot="item-row"])')).toHaveAttribute(
       'aria-current',
       'true',
     );
@@ -490,7 +491,7 @@ try {
     await name.press('Enter');
     await expect(dialog).toHaveCount(0);
     assert.deepEqual(await titlesIn('live'), ['Chiamata con il fornitore']);
-    assert.ok((await titlesIn('past')).includes('Riunione di esempio'));
+    assert.ok((await titlesIn('past')).includes(untitled));
     await previewApi('meeting_stop');
   });
 
@@ -895,9 +896,9 @@ try {
     await expect(pane.getByRole('heading', { name: 'Sto trascrivendo la riunione' })).toBeVisible();
     await expect(pane.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '50');
     await expect(pane).toContainText('Trascrizione 50%');
-    // Nothing else: no tabs, no copy, no menu.
+    // Nothing else but the recording, which is there already: no tabs, no copy, no menu.
     await expect(pane.getByRole('tablist')).toHaveCount(0);
-    await expect(pane.getByRole('button')).toHaveText(['Annulla']);
+    await expect(pane.getByRole('button')).toHaveText(['Ascolta la registrazione', 'Annulla']);
 
     // "Annulla" stops the job; the page then says it was cancelled and offers to try again.
     await pane.getByRole('button', { name: 'Annulla', exact: true }).click();
@@ -1263,8 +1264,11 @@ try {
     await rowOf('Illeggibile').locator(':is([data-slot="item-row-button"], button[data-slot="item-row"])').click();
     const pane = detailPane();
     await expect(pane).toContainText('Non riesco a leggere questa riunione.');
+    const retry = pane.getByRole('button', { name: 'Riprova', exact: true });
+    await expect(retry).toBeVisible();
     await previewApi('meeting_preview_read_error', { id, enabled: false });
-    await pane.getByRole('button', { name: 'Riprova', exact: true }).click();
+    // By its own click event: the page reads again by itself too, and may take the button away before a pointer gets there.
+    await retry.dispatchEvent('click');
     await expect(pane.getByRole('heading', { name: 'Illeggibile', level: 2 })).toBeVisible();
   });
 

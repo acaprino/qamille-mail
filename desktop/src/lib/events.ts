@@ -99,6 +99,8 @@ export function parseAppEvent(payload: unknown): AppEvent | null {
       return isId(event.account_id) && typeof event.waiting === 'boolean'
         ? { kind: 'index-waiting', account_id: event.account_id, waiting: event.waiting }
         : null;
+    case 'index-idle':
+      return isId(event.account_id) ? { kind: 'index-idle', account_id: event.account_id } : null;
     case 'history-progress':
       return isId(event.account_id) &&
         typeof event.fetched === 'number' &&
@@ -234,6 +236,20 @@ export function rowMatches(row: MailRow, filter: ListFilter, now: number): boole
   if (wanted === 'Snoozed') return snoozed(row, now) && !hidden;
   if (wanted.startsWith('label:')) return row.labels.includes(wanted.slice(6)) && !hidden;
   return folder.toLowerCase() === wanted.toLowerCase();
+}
+
+/** Whether `action` takes a message out of the list `filter` describes, by the rules of `rowMatches`. */
+export function leavesList(action: string, filter: ListFilter): boolean {
+  const view: string = filter.folder;
+  if (['archive', 'moveToTrash'].includes(action)) return true;
+  if (action === 'markAsDone') return view !== 'Sent';
+  // A search keeps its rows whatever their folder or dates become.
+  if (filter.search.trim()) return false;
+  if (action === 'snooze' || action === 'changeReminder') return view === 'Inbox';
+  if (action === 'clearReminder') return view === 'Waiting';
+  if (action === 'unsnooze') return view === 'Snoozed';
+  if (action === 'moveToInbox') return !['Inbox', 'Tasks', 'Waiting', 'Snoozed'].includes(view) && !view.startsWith('label:');
+  return false;
 }
 
 // The backend lists newest first: by date, then by id, both descending.

@@ -260,6 +260,7 @@ fn main() {
             send_draft,
             pick_attachments,
             attach_mail_to_draft,
+            attach_files_to_draft,
             release_attachment_imports,
             render_body,
             save_settings,
@@ -592,11 +593,8 @@ fn setup_app(
         std::thread::sleep(std::time::Duration::from_secs(5));
         loop {
             let message = match contacts.sync_all() {
-                Ok(report) => report
-                    .books
-                    .iter()
-                    .filter(|b| !b.consent_required)
-                    .find_map(|b| b.error.clone())
+                Ok(report) => qamille::application::contact_sync::refused_write(&report.writes)
+                    .or_else(|| report.books.iter().filter(|b| !b.consent_required).find_map(|b| b.error.clone()))
                     .unwrap_or_default(),
                 Err(error) => error.message,
             };

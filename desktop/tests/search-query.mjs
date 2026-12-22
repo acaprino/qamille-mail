@@ -6,11 +6,12 @@ import {
   withPeople, withSearchDates,
 } from '../src/lib/search.ts';
 
-test('a name stays one phrase in mail search, including beside real filters', () => {
+test('words are asked as typed: only quotes make a phrase', () => {
   const phrase = "banca d'italia";
-  assert.equal(mailSearchQuery(phrase), `"${phrase}"`);
-  assert.equal(mailSearchQuery(`  from:maria  ${phrase}   has:attachment`), `from:maria "${phrase}" has:attachment`);
-  assert.equal(mailSearchQuery(`${phrase} (from:a OR from:b)`), `"${phrase}" (from:a OR from:b)`);
+  assert.equal(mailSearchQuery(phrase), phrase);
+  assert.equal(mailSearchQuery(`"${phrase}"`), `"${phrase}"`);
+  assert.equal(mailSearchQuery(`  from:maria  ${phrase}   has:attachment`), `from:maria ${phrase} has:attachment`);
+  assert.equal(mailSearchQuery(`${phrase} (from:a OR from:b)`), `${phrase} (from:a OR from:b)`);
   for (const raw of ['maria', 'a AND b', 'a OR b', 'a -b', '"a b" c', 'subject:"a b" in:inbox', '(a OR b) -c', '"open quote']) {
     assert.equal(mailSearchQuery(raw), raw);
   }
@@ -20,6 +21,13 @@ test('a name stays one phrase in mail search, including beside real filters', ()
   assert.equal(chips.length, 1);
   assert.equal(chips[0].operator, 'has');
   assert.equal(removeSearchChip(query, chips[0].index), phrase);
+});
+
+test('a hyphen between spaces is punctuation, one attached to a word excludes it', () => {
+  assert.equal(mailSearchQuery('Fattura 12 - Rossi Srl'), 'Fattura 12 Rossi Srl');
+  assert.equal(mailSearchQuery('Fattura 12 -- Rossi -'), 'Fattura 12 Rossi');
+  assert.equal(mailSearchQuery('"12 - Rossi" -bozza'), '"12 - Rossi" -bozza');
+  assert.deepEqual(searchChips('Fattura - Rossi -bozza', 'it').map((chip) => chip.text), ['-bozza']);
 });
 
 test('highlight one whole phrase, preserving the original apostrophe and punctuation', () => {

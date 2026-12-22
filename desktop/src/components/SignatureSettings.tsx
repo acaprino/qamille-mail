@@ -6,6 +6,7 @@ import { tr } from '../lib/i18n';
 import { isPec } from '../lib/pec';
 import { useReactive } from '../lib/store';
 import type { Account, SenderAlias, SenderSettings, Signature, SignatureBinding, Workspace } from '../lib/types';
+import { chosenName } from '../lib/user-name';
 import Avatar from '../ui/Avatar';
 import Button from '../ui/Button';
 import ConfirmDialog from '../ui/ConfirmDialog';
@@ -329,7 +330,7 @@ export default function SignatureSettings({ workspace, changed, notify }: Props)
                     <Input type="email" disabled={busy} value={edit.email} onChange={(e) => (edit.email = e.currentTarget.value)} />
                   </FieldRow>
                   <FieldRow label={tr('Nome mittente', 'Sender name')} layout="stack">
-                    <Input disabled={busy} value={edit.name} placeholder={workspace.settings.user_name}
+                    <Input disabled={busy} value={edit.name} placeholder={chosenName(workspace.settings.user_name)}
                       onChange={(e) => (edit.name = e.currentTarget.value)} />
                   </FieldRow>
                 </>}

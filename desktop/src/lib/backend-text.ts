@@ -84,17 +84,18 @@ const EXACT = new Map<string, string>([
   ['The cloud draft connection changed during synchronization. Reopen the draft before retrying.', 'Il collegamento della bozza cloud è cambiato durante la sincronizzazione. Riapri la bozza prima di riprovare.'],
   ['Delivery is uncertain. Check the provider before sending again.', 'L’esito dell’invio è incerto. Controlla la posta del provider prima di inviare di nuovo.'],
   ['Message was sent but its local copy could not be saved. Do not send it again.', 'Il messaggio è stato inviato, ma la copia locale non è stata salvata. Non inviarlo di nuovo.'],
-  ['Delivery has not completed. Check the outbox before sending again.', 'L’invio non è completato. Controlla la posta in uscita prima di inviare di nuovo.'],
+  ['Delivery has not completed. Check your Sent mail before sending again.', 'L’invio non è completato. Controlla la posta inviata prima di inviare di nuovo.'],
   ['This provider does not support cloud drafts', 'Questo provider non supporta le bozze nel cloud.'],
   ['Provider label not found', 'Etichetta del provider non trovata.'],
   ['Provider label management is unavailable', 'La gestione delle etichette del provider non è disponibile.'],
   ['Operation not found', 'Operazione non trovata.'],
   ['Cancel the queued delivery before editing this draft', "Annulla l'invio in coda prima di modificare questa bozza."],
+  ['Check whether this message was sent, then close its notice to use the draft again.', 'Controlla se questo messaggio è partito, poi chiudi il suo avviso per usare di nuovo la bozza.'],
   ['An outgoing attachment is unavailable', 'Un allegato in uscita non è disponibile.'],
   ['Invalid attachment name', "Nome dell'allegato non valido."],
   ['Draft changed while preparing its attachments', 'La bozza è cambiata durante la preparazione degli allegati.'],
   ['The key was already used with different content', 'La chiave di invio è già stata usata con un contenuto diverso.'],
-  ['This draft already has an active or uncertain delivery. Check the outbox.', "Questa bozza ha già un invio attivo o dall'esito incerto. Controlla la posta in uscita."],
+  ['This draft already has an active or uncertain delivery. Check your Sent mail before sending it again.', "Questa bozza ha già un invio attivo o dall'esito incerto. Controlla la posta inviata prima di inviarla di nuovo."],
   ['Send permission was revoked', "L'autorizzazione all'invio è stata revocata."],
   ['Scheduled delivery is over 15 minutes late; review it explicitly', "L'invio programmato è in ritardo di oltre 15 minuti; controllalo prima di procedere."],
   ['Delivery claim expired; verify the provider before sending again', "La presa in carico dell'invio è scaduta; verifica sul provider prima di inviare di nuovo."],
@@ -148,6 +149,8 @@ const EXACT = new Map<string, string>([
   ['Attachments exceed the 25 MB limit', 'Gli allegati superano il limite di 25 MB.'],
   ['An attachment is no longer available. Remove it or attach it again.', 'Un allegato non è più disponibile. Rimuovilo o allegalo di nuovo.'],
   ['Attachments must be files', 'Gli allegati devono essere file.'],
+  ['The files did not arrive whole. Attach them again.', 'I file non sono arrivati interi. Allegali di nuovo.'],
+  ['This item could not be read. Attach files, not folders.', 'Impossibile leggere questo elemento. Allega file, non cartelle.'],
   ['Missing attachment data', "Dati dell'allegato mancanti."],
   ['Invalid message date', 'Data del messaggio non valida.'],
 
@@ -172,7 +175,11 @@ const EXACT = new Map<string, string>([
   ['This card has no conflict to resolve', 'Questa scheda non ha conflitti da risolvere.'],
   ["This contact is not one of Google's other contacts", 'Questo contatto non fa parte degli «Altri contatti» di Google.'],
   ['Only the local and Google address books can be exported', 'Si possono esportare solo la rubrica locale e quelle Google.'],
+  ['Google withdrew the permission to change this address book. The change is kept: allow writing again in Settings.', 'Google ha tolto il permesso di modificare questa rubrica. La modifica è conservata: consenti di nuovo la scrittura nelle Impostazioni.'],
   ['Allow access to Google Contacts for this account first', "Consenti prima l'accesso ai contatti Google per questo account."],
+  ['Use Google OAuth sign-in in Settings first', 'Collega prima questo account con «Accedi con Google» nelle Impostazioni.'],
+  ['Write the birthday as YYYY-MM-DD, for example 1990-04-23', 'Scrivi il compleanno come AAAA-MM-GG, per esempio 1990-04-23.'],
+  ['This file has no contacts', 'Questo file non contiene contatti.'],
   ['Conflict: choose which version to keep', 'Conflitto: scegli quale versione tenere.'],
   ['Unexpected contact identifier from Google', 'Identificativo di contatto inatteso da Google.'],
   ['The Google sign-in used a different email; no credentials were changed', "L'accesso Google ha usato un'altra email; nessuna credenziale è stata modificata."],
@@ -270,6 +277,8 @@ const EXACT = new Map<string, string>([
   ['Use an RFC3339 date-time with offset, or YYYY-MM-DD for a date', 'Usa una data e ora RFC3339 con offset, oppure AAAA-MM-GG per una data.'],
   ['All-day event boundaries must use YYYY-MM-DD; end is exclusive', 'I limiti di un evento di un giorno intero devono usare AAAA-MM-GG; la fine è esclusa.'],
   ['Timed events require RFC3339 with an explicit offset', 'Gli eventi con orario richiedono RFC3339 con un offset esplicito.'],
+  ['This key was used for different event content', 'Questo evento era già stato salvato con altri dati.'],
+  ['This event was already created with the earlier details; open it in the calendar to correct it', 'L’evento era già stato creato con i dati di prima: aprilo nel calendario per correggerlo.'],
   ['Calendar event has no date', "L'evento del calendario non ha una data."],
   ['Calendar date is out of range', 'La data del calendario è fuori intervallo.'],
   ['Choose an increasing range and a duration from 1 to 1440 minutes', 'Scegli un intervallo crescente e una durata da 1 a 1440 minuti.'],
@@ -277,6 +286,18 @@ const EXACT = new Map<string, string>([
   ['Unsupported calendar HTTP method', 'Metodo HTTP del calendario non supportato.'],
   ['Calendar provider returned an unreadable response', 'Il provider del calendario ha restituito una risposta illeggibile.'],
   ['Google Calendar rejected the operation', "Google Calendar ha rifiutato l'operazione."],
+  ['Invalid attendee address', 'L’indirizzo di un invitato non è valido. Scrivilo per intero, come nome@esempio.it.'],
+  ['Invalid attendee email.', 'L’indirizzo di un invitato non è valido. Scrivilo per intero, come nome@esempio.it.'],
+  ['Event title is required', 'Scrivi un titolo per l’evento.'],
+  ['Event end must be after start', 'La fine deve essere dopo l’inizio.'],
+  ['This key was used for different event content', 'Questo evento potrebbe essere già stato salvato con dati diversi. Scarta la bozza e controlla il calendario.'],
+  ['A previous creation was interrupted; inspect the local calendar before retrying', 'Un salvataggio precedente si è interrotto. Controlla il calendario prima di riprovare.'],
+  ['Local calendars do not expand recurring events; use Google Calendar', 'Un calendario su questo computer non ha eventi che si ripetono: usa un calendario Google.'],
+  ['Google Meet requires a Google calendar', 'Google Meet richiede un calendario Google.'],
+  ['Split each RRULE/exception set explicitly; following edits currently support a single RRULE', 'Questa serie ha date aggiunte o escluse e non si può dividere. Scegli «Solo questo evento» o «Tutta la serie».'],
+  ['Choose a smaller calendar range', 'Scegli un periodo più breve.'],
+  ['This account is not an attendee', 'Questo account non è tra gli invitati.'],
+  ['This event has no invitation for this account', 'Questo evento non ha un invito per questo account.'],
 
   // Assistant
   ['Enter a question', 'Inserisci una domanda.'],
@@ -285,7 +306,7 @@ const EXACT = new Map<string, string>([
   ['(Built-in rules: add an AI key in Settings for real answers.) These items match your question:', '(Regole integrate: aggiungi una chiave AI nelle Impostazioni per ottenere vere risposte.) Questi elementi corrispondono alla tua domanda:'],
   ['No action points found.', 'Nessuna attività trovata.'],
   ['The model declined this request.', 'Il modello ha rifiutato questa richiesta.'],
-  ['request failed', 'richiesta non riuscita'],
+  ['The AI service returned an empty answer.', 'Il servizio AI ha restituito una risposta vuota.'],
 
   // Attachment previews
   ['File is larger than 25 MB.', 'Il file supera i 25 MB.'],
@@ -331,7 +352,9 @@ const EXACT = new Map<string, string>([
   ['A conversation message could not be downloaded', 'Non è stato possibile scaricare un messaggio della conversazione.'],
   ['A conversation message could not be read', 'Non è stato possibile leggere un messaggio della conversazione.'],
   ['The conversation is no longer available on the server', 'La conversazione non è più disponibile sul server.'],
+  ['Original provider message is no longer available', 'Il messaggio originale non è più disponibile sul server.'],
   ['IMAP server has no address', 'Il server IMAP non ha un indirizzo.'],
+  ['The mail server closed the connection during a reply', 'Il server di posta ha chiuso la connessione durante una risposta.'],
   ['Enable Gmail All Mail over IMAP to search the complete mailbox', 'Attiva via IMAP la cartella Tutti i messaggi di Gmail per cercare in tutta la casella.'],
   ['Enable "All Mail" in Gmail (Settings, Labels, Show in IMAP) to search the server', 'Attiva «Tutti i messaggi» in Gmail (Impostazioni, Etichette, Mostra in IMAP) per cercare sul server.'],
   ['Enable "All Mail" in Gmail (Settings, Labels, Show in IMAP) to bring older mail into the list', 'Attiva «Tutti i messaggi» in Gmail (Impostazioni, Etichette, Mostra in IMAP) per portare in elenco la posta precedente.'],
@@ -652,6 +675,7 @@ const indexed = (count: string) =>
 // Ordered: specific templates first. Captures that hold another backend message go
 // through translateLine, so a wrapper never leaves its inner text in English.
 const TEMPLATES: [RegExp, Replacement][] = [
+  [/^Check the recipient address: (.+)$/, 'Controlla l’indirizzo del destinatario: $1'],
   // Index report
   [/^(\d+) messages indexed$/, (count) => indexed(count)],
   [/^Too many attempts\. Try again in (\d+) seconds$/, 'Troppi tentativi. Riprova tra $1 secondi.'],
@@ -764,9 +788,20 @@ const TEMPLATES: [RegExp, Replacement][] = [
   ],
   [/^Document parser failed: (.+)$/, 'Lettura del documento non riuscita: $1'],
   [/^Indexing stopped on this message: (.+)$/, "L'indicizzazione si è interrotta su questo messaggio: $1"],
+  [/^A contact change did not reach Google: (.+)$/, (error) => `Una modifica ai contatti non è arrivata a Google: ${translateLine(error)}`],
   [/^Message set aside: (.+)$/, (error) => `Messaggio messo da parte: ${translateLine(error)}`],
   [/^Message skipped after (\d+) attempts: (.+)$/, (attempts, error) => `Messaggio saltato dopo ${attempts} tentativi: ${translateLine(error)}`],
   [/^AI error: (.+)$/, (error) => `Errore AI: ${translateLine(error)}`],
+  [/^The AI service answered (\d+)$/, 'Il servizio AI ha risposto con errore $1.'],
+  [
+    /^The meeting is open but is not being recorded: (.+)$/,
+    (error) => `La riunione è aperta ma non viene registrata: ${translateLine(error)}`,
+  ],
+  [
+    /^The (microphone|computer audio) is not being recorded: (.+)$/,
+    (source, error) =>
+      `${source === 'microphone' ? 'Il microfono' : 'L’audio del computer'} non viene registrato: ${translateLine(error)}`,
+  ],
   [
     /^(.+) \(Google said: (.+)\)$/,
     (hint, said) => `${translateLine(hint)} (Google ha risposto: ${said})`,
@@ -796,6 +831,10 @@ const TEMPLATES: [RegExp, Replacement][] = [
   [/^IMAP connect: (.+)$/, 'Connessione IMAP: $1'],
   [/^IMAP TLS: (.+)$/, 'TLS IMAP: $1'],
   [/^IMAP login: (.+)$/, 'Accesso IMAP: $1'],
+  // A send that did not start, in the words of the SMTP library (`mail::nothing_delivered`).
+  [/^Connection error: (.+)$/, 'Nessuna connessione con il server di posta: $1'],
+  [/^transient error \((\d+)\): (.+)$/, 'Il server di posta chiede di riprovare più tardi (codice $1): $2'],
+  [/^permanent error \((\d+)\): (.+)$/, 'Il server di posta ha rifiutato il messaggio (codice $1): $2'],
   [/^SMTP: permanent error \(53[45]\).*$/, 'Il server di posta in uscita ha rifiutato il nome utente o la password.'],
   [/^SMTP: (.+)$/, 'Invio SMTP: $1'],
   [
@@ -879,7 +918,11 @@ const TEMPLATES: [RegExp, Replacement][] = [
   [/^cannot create the data folder: (.+)$/, 'impossibile creare la cartella dei dati: $1'],
   [/^([^;]+): exceeds the 25 MiB per-attachment memory budget$/, '$1: supera il limite di memoria di 25 MiB per allegato'],
   [/^([^;]+): no extractable text; content coverage is partial$/, '$1: nessun testo estraibile; copertura dei contenuti parziale'],
+  [/^([^;]+): Not connected to the Qamille server$/, '$1: non letto, Qamille non è collegato al server'],
   [/^([^;]+): combined extracted text exceeds the 8 MiB message budget$/, '$1: il testo estratto complessivo supera il limite di 8 MiB per messaggio'],
+  [/^Event changed; read it again\. Current revision: .+$/, 'L’evento è cambiato altrove. Riaprilo e riprova.'],
+  [/^(.+) Calendar operation \S+, phase (\w+)\. Inspect get_calendar_operation .+$/, (error, phase) =>
+    `${translateLine(error)}${phase === 'prepared' ? '' : ' La modifica della serie è a metà: riprova senza cambiare nulla per completarla.'}`],
   [/^Calendar request did not complete: (.+)$/, 'La richiesta al calendario non è stata completata: $1'],
 
   // Meeting audio capture and recovery
@@ -1096,6 +1139,10 @@ const EXACT_ENGLISH = new Map<string, string>([
 const clauseEnglish = (message: string) => translateLineEnglish(message).replace(/\.$/, '');
 
 const TEMPLATES_ENGLISH: [RegExp, Replacement][] = [
+  [
+    /^The meeting is open but is not being recorded: (.+)$/,
+    (error) => `The meeting is open but is not being recorded: ${translateLineEnglish(error)}`,
+  ],
   [/^Allegato: (.+)$/, 'Attachment: $1'],
   [
     /^Aggiornamento dell'indice non riuscito: (.+)\. I blocchi audio già scritti restano recuperabili\.$/,

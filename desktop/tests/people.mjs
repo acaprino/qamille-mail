@@ -45,10 +45,25 @@ test('editing one address on a unified contact does not copy another book’s pr
   assert.deepEqual(group.members.find((m) => m.book === 'google:1').fields.emails, [revised]);
 });
 
+test('contact search ignores accents, a hidden contact stays hidden and a file without contacts is refused', () => {
+  const mail = { account_id: 1, from_name: 'Niccolò', from_addr: 'n.p@example.invalid', to: [], cc: [] };
+  const command = (name, args, emails = []) => previewContacts(name, args, [{ id: 1, email: 'alex@example.invalid' }], emails).value;
+  const card = command('contacts_create', { book: 'local', fields: { ...emptyContact(), name: 'Niccolò Però', emails: [{ label: '', value: 'n.p@example.invalid' }] } });
+  const found = (emails) => command('contacts_list', { query: { text: 'niccolo pero' } }, emails).total;
+  assert.equal(found(), 1);
+  assert.equal(command('contacts_suggest', { text: 'pero' })[0].address, 'n.p@example.invalid');
+  command('contacts_hide', { id: card.id, hidden: true });
+  assert.equal(found([mail]), 0);
+  command('contacts_hide', { id: card.id, hidden: false }, [mail]);
+  assert.equal(found([mail]), 1);
+  assert.throws(() => command('contacts_import_vcf', { text: 'not a vcard' }), { message: 'This file has no contacts' });
+});
+
 test('a contact containing a comma, semicolon or quoted name stays one address', () => {
-  for (const name of ['Rossi, Mario', 'Rossi; Mario', 'Rossi, "Mario"']) {
+  for (const name of ['Rossi, Mario', 'Rossi; Mario', 'Rossi, "Mario"', 'Rossi [Team]', 'Rossi: Mario', 'Rossi @ Studio']) {
     const first = recipientEntry({ email: 'm@example.test', name });
     assert.deepEqual(splitRecipients(first + ', a@example.test'), [first, 'a@example.test']);
+    assert.equal(first[0], '"');
   }
 });
 

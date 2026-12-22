@@ -16,12 +16,22 @@ pub enum VCardVersion {
 }
 
 const MANAGED: [&str; 12] = ["BEGIN", "END", "VERSION", "PRODID", "FN", "N", "ORG", "TITLE", "BDAY", "NOTE", "UID", "REV"];
-const TYPE_NOISE: [&str; 5] = ["internet", "pref", "voice", "text", "x-inet"];
+const TYPE_NOISE: [&str; 6] = ["internet", "pref", "voice", "text", "x-inet", "quoted-printable"];
+/// Windows-1252 from 0x80 to 0x9F; the other bytes are the same as in Unicode.
+const WINDOWS_1252: [char; 32] = [
+    '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž', '\u{8f}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›',
+    'œ', '\u{9d}', 'ž', 'Ÿ',
+];
 
 fn unfold(text: &str) -> Vec<String> {
     let text = text.trim_start_matches('\u{feff}').replace("\r\n", "\n").replace('\r', "\n");
     let mut lines: Vec<String> = Vec::new();
     for raw in text.split('\n') {
+        if let Some(last) = lines.last_mut().filter(|last| last.ends_with('=') && is_quoted_printable(last)) {
+            last.pop();
+            last.push_str(raw);
+            continue;
+        }
         if let Some(rest) = raw.strip_prefix(' ').or_else(|| raw.strip_prefix('\t')) {
             if let Some(last) = lines.last_mut() {
                 last.push_str(rest);
@@ -44,6 +54,32 @@ fn split_property(line: &str) -> Option<(&str, &str)> {
         }
     }
     None
+}
+
+/// Whether a vCard 2.1 property is quoted-printable, written `ENCODING=QUOTED-PRINTABLE` or only `QUOTED-PRINTABLE`.
+fn is_quoted_printable(line: &str) -> bool {
+    split_property(line).is_some_and(|(head, _)| {
+        head.split(';').skip(1).any(|param| param.rsplit('=').next().is_some_and(|value| value.eq_ignore_ascii_case("quoted-printable")))
+    })
+}
+
+/// Decodes a quoted-printable value in the declared CHARSET: UTF-8, otherwise Windows-1252.
+fn decode_quoted(value: &str, params: &[&str]) -> String {
+    let raw = value.as_bytes();
+    let mut bytes = Vec::with_capacity(raw.len());
+    let mut at = 0;
+    while at < raw.len() {
+        let code = if raw[at] == b'=' { value.get(at + 1..at + 3).and_then(|hex| u8::from_str_radix(hex, 16).ok()) } else { None };
+        bytes.push(code.unwrap_or(raw[at]));
+        at += if code.is_some() { 3 } else { 1 };
+    }
+    let charset = params.iter().filter_map(|param| param.split_once('=')).find(|(key, _)| key.eq_ignore_ascii_case("charset"));
+    let utf8 = if charset.is_none_or(|(_, name)| name.to_ascii_lowercase().starts_with("utf")) { std::str::from_utf8(&bytes).ok() } else { None };
+    let text = match utf8 {
+        Some(text) => text.to_string(),
+        None => bytes.iter().map(|b| if (0x80..0xa0).contains(b) { WINDOWS_1252[usize::from(b - 0x80)] } else { char::from(*b) }).collect(),
+    };
+    text.replace("\r\n", "\n")
 }
 
 fn unescape(value: &str) -> String {
@@ -138,8 +174,13 @@ pub fn parse_vcards(text: &str) -> Vec<ParsedCard> {
         let full_name = parts.next().unwrap_or("");
         let name = full_name.rsplit('.').next().unwrap_or(full_name).to_ascii_uppercase();
         let params: Vec<&str> = parts.collect();
+        let quoted = is_quoted_printable(trimmed);
+        // Decoded after the split, so that an encoded semicolon stays in its component.
+        let decode = |text: String| if quoted { decode_quoted(&text, &params) } else { text };
+        let plain = |value: &str| decode(unescape(value));
+        let components = |value: &str| components(value).into_iter().map(decode).collect::<Vec<_>>();
         match name.as_str() {
-            "FN" => card.fields.name = unescape(value).trim().to_string(),
+            "FN" => card.fields.name = plain(value).trim().to_string(),
             "N" => {
                 let c = components(value);
                 let given = c.get(1).map(String::as_str).unwrap_or("");
@@ -147,12 +188,12 @@ pub fn parse_vcards(text: &str) -> Vec<ParsedCard> {
                 structured_name = format!("{given} {family}").trim().to_string();
             }
             "ORG" => card.fields.org = components(value).into_iter().next().unwrap_or_default().trim().to_string(),
-            "TITLE" => card.fields.title = unescape(value).trim().to_string(),
-            "BDAY" => card.fields.birthday = value.trim().to_string(),
-            "NOTE" => card.fields.notes = unescape(value),
-            "UID" => card.uid = Some(unescape(value).trim().to_string()).filter(|u| !u.is_empty()),
-            "EMAIL" => card.fields.emails.push(Labeled { label: type_label(&params), value: unescape(value).trim().to_string() }),
-            "TEL" => card.fields.phones.push(Labeled { label: type_label(&params), value: unescape(value).trim().to_string() }),
+            "TITLE" => card.fields.title = plain(value).trim().to_string(),
+            "BDAY" => card.fields.birthday = plain(value).trim().to_string(),
+            "NOTE" => card.fields.notes = plain(value),
+            "UID" => card.uid = Some(plain(value).trim().to_string()).filter(|u| !u.is_empty()),
+            "EMAIL" => card.fields.emails.push(Labeled { label: type_label(&params), value: plain(value).trim().to_string() }),
+            "TEL" => card.fields.phones.push(Labeled { label: type_label(&params), value: plain(value).trim().to_string() }),
             "ADR" => {
                 let joined = components(value).into_iter().filter(|p| !p.trim().is_empty()).collect::<Vec<_>>().join(", ");
                 card.fields.addresses.push(Labeled { label: type_label(&params), value: joined });
@@ -283,6 +324,17 @@ mod tests {
     fn name_falls_back_to_the_structured_name() {
         let cards = parse_vcards("BEGIN:VCARD\nVERSION:3.0\nN:Rossi;Mario;;Dott.;\nEND:VCARD\n");
         assert_eq!(cards[0].fields.name, "Mario Rossi");
+    }
+
+    #[test]
+    fn quoted_printable_values_of_version_2_1_are_decoded() {
+        let text = "BEGIN:VCARD\r\nVERSION:2.1\r\nN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:Per=C3=B2;Niccol=C3=\r\n=B2;;;\r\nORG;CHARSET=ISO-8859-1;ENCODING=QUOTED-PRINTABLE:Caff=E8 =3B C\r\nNOTE;QUOTED-PRINTABLE:uno=0D=0Adue\r\nTEL;CELL:333 1234567\r\nPHOTO;ENCODING=BASE64:AA==\r\nEND:VCARD\r\n";
+        let cards = parse_vcards(text);
+        assert_eq!(cards.len(), 1);
+        let fields = &cards[0].fields;
+        assert_eq!((fields.name.as_str(), fields.org.as_str(), fields.notes.as_str()), ("Niccolò Però", "Caffè ; C", "uno\ndue"));
+        assert_eq!(fields.phones, vec![labeled("cell", "333 1234567")]);
+        assert_eq!(cards[0].unmanaged, vec!["PHOTO;ENCODING=BASE64:AA==".to_string()]);
     }
 
     #[test]

@@ -66,8 +66,14 @@ fn lex(text: &str) -> Result<Vec<Token>, String> {
                 continue;
             }
             '-' => {
-                output.push(Token::Not);
-                i += 1;
+                // Only a hyphen attached to a term excludes it: in "12 - Rossi" it is punctuation.
+                let end = chars[i..].iter().position(|c| *c != '-').map_or(chars.len(), |n| i + n);
+                if chars.get(end).is_none_or(|c| c.is_whitespace() || *c == ')') {
+                    i = end;
+                } else {
+                    output.push(Token::Not);
+                    i += 1;
+                }
                 continue;
             }
             _ => {}
@@ -669,15 +675,26 @@ fn atom_matches(atom: &Atom, email: &Email, now: i64, semantic: bool, negative: 
 /// Return both truth and a positive folder grant from the same satisfied branch.
 /// This prevents `subject:x OR in:trash` from exposing unrelated spam.
 fn evaluate(node: &Node, email: &Email, now: i64, semantic: bool, negative: bool) -> (bool, bool) {
-    evaluate_as(node, email, now, semantic, negative, false)
+    evaluate_as(node, email, now, semantic, negative, Trust::Nothing)
 }
 
-/// `server`: text and body were already decided by the provider's search, in
-/// their own polarity; every other predicate is checked on the metadata.
-fn evaluate_as(node: &Node, email: &Email, now: i64, semantic: bool, negative: bool, server: bool) -> (bool, bool) {
+/// What the provider's search has already decided, in its own polarity; every
+/// other predicate is checked on the metadata.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Trust {
+    Nothing,
+    /// Text and body: this computer may not have them.
+    Content,
+    /// The provider searched the whole expression: it also knows recipient names and
+    /// matches words without accents. Folder, state and labels can have changed here.
+    Sent,
+}
+
+fn evaluate_as(node: &Node, email: &Email, now: i64, semantic: bool, negative: bool, trust: Trust) -> (bool, bool) {
     match node {
         Node::All => (true, false),
-        Node::Atom(Atom::Text(..) | Atom::Body(_)) if server => (!negative, false),
+        Node::Atom(Atom::Text(..) | Atom::Body(_)) if trust != Trust::Nothing => (!negative, false),
+        Node::Atom(Atom::Subject(_) | Atom::Person(..) | Atom::Filename(_) | Atom::FileType(_)) if trust == Trust::Sent => (!negative, false),
         Node::Atom(atom) => {
             let matches = atom_matches(atom, email, now, semantic, negative);
             let scope = !negative
@@ -685,25 +702,37 @@ fn evaluate_as(node: &Node, email: &Email, now: i64, semantic: bool, negative: b
                 && matches!(atom, Atom::Folder(v) if matches!(v.as_str(), "anywhere" | "trash" | "spam"));
             (matches, scope)
         }
-        Node::Not(n) => (!evaluate_as(n, email, now, semantic, !negative, server).0, false),
+        Node::Not(n) => (!evaluate_as(n, email, now, semantic, !negative, trust).0, false),
         Node::And(a, b) => {
-            let a = evaluate_as(a, email, now, semantic, negative, server);
+            let a = evaluate_as(a, email, now, semantic, negative, trust);
             if !a.0 {
                 return (false, false);
             }
-            let b = evaluate_as(b, email, now, semantic, negative, server);
+            let b = evaluate_as(b, email, now, semantic, negative, trust);
             (b.0, b.0 && (a.1 || b.1))
         }
         Node::Or(a, b) => {
-            let a = evaluate_as(a, email, now, semantic, negative, server);
+            let a = evaluate_as(a, email, now, semantic, negative, trust);
             let hidden = matches!(email.folder.to_lowercase().as_str(), "trash" | "spam");
             if a.0 && (a.1 || !hidden) {
                 return a;
             }
-            let b = evaluate_as(b, email, now, semantic, negative, server);
+            let b = evaluate_as(b, email, now, semantic, negative, trust);
             (a.0 || b.0, (a.0 && a.1) || (b.0 && b.1))
         }
     }
+}
+
+/// Each term of the top AND was sent on its own, so each is trusted on its own: a term
+/// the provider could not be told in full (`is:task OR to:anna`) is checked here.
+fn evaluate_server(node: &Node, email: &Email, now: i64) -> (bool, bool) {
+    if let Node::And(a, b) = node {
+        let a = evaluate_server(a, email, now);
+        let b = evaluate_server(b, email, now);
+        return (a.0 && b.0, a.0 && b.0 && (a.1 || b.1));
+    }
+    let trust = if super::search_remote::fully_translated(&part(node)) { Trust::Sent } else { Trust::Content };
+    evaluate_as(node, email, now, false, false, trust)
 }
 
 impl ParsedQuery {
@@ -923,10 +952,10 @@ impl ParsedQuery {
         let (matched, scope) = evaluate(&self.root, email, self.now, semantic, false);
         matched && (!matches!(email.folder.to_lowercase().as_str(), "trash" | "spam") || scope)
     }
-    /// Filters a result of the provider's search (`search_remote`): text and
-    /// body were matched by the provider, the rest is checked on the metadata.
+    /// Filters a result of the provider's search (`search_remote`): what the
+    /// provider matched is trusted, the rest is checked on the metadata.
     pub fn server_result_matches(&self, email: &Email) -> bool {
-        let (matched, scope) = evaluate_as(&self.root, email, self.now, false, false, true);
+        let (matched, scope) = evaluate_server(&self.root, email, self.now);
         matched && (!matches!(email.folder.to_lowercase().as_str(), "trash" | "spam") || scope)
     }
     pub fn words(&self) -> Vec<String> {

@@ -9,7 +9,7 @@ import { Column } from '../ui/Layout';
 import Logo from '../ui/Logo';
 import Note from '../ui/Note';
 import { call, errorText } from '../lib/api';
-import { connectGoogle } from '../lib/google-sign-in';
+import { cancelGoogle, connectGoogle, signInStopped } from '../lib/google-sign-in';
 import { tr } from '../lib/i18n';
 import type { AccountInfo } from '../lib/server-connect';
 import type { MailboxConnection } from '../lib/types';
@@ -39,7 +39,7 @@ export default function ConnectMailbox({ connected, otherWays }: ConnectMailboxP
     try {
       connected(await connectGoogle(email));
     } catch (e) {
-      setError(errorText(e));
+      if (!signInStopped(e)) setError(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -67,6 +67,11 @@ export default function ConnectMailbox({ connected, otherWays }: ConnectMailboxP
             <Logo src="/brand/google.svg" icon="link" />
             {email ? tr(`Collega ${email}`, `Connect ${email}`) : tr('Collega un account Google', 'Connect a Google account')}
           </Button>
+          {busy && (
+            <Button variant="text" onClick={() => void cancelGoogle().catch((e) => setError(errorText(e)))}>
+              {tr('Annulla accesso', 'Cancel sign-in')}
+            </Button>
+          )}
           <Button variant="text" onClick={otherWays}>
             {tr('Un altro indirizzo o provider', 'Another address or provider')}
           </Button>

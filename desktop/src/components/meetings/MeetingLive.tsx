@@ -12,8 +12,9 @@ import Button from '../../ui/Button';
 import Icon from '../../ui/Icon';
 import { Cluster, Column, Dot, Text } from '../../ui/Layout';
 import { LevelMeter, Metric } from '../../ui/Meter';
+import Note from '../../ui/Note';
 import { errorText } from '../../lib/api';
-import { tr } from '../../lib/i18n';
+import { backendText, tr } from '../../lib/i18n';
 import { meetingCall, publishCapture, stateLabel, type CaptureSnapshot, type MeetingDetail } from '../../lib/meetings';
 import { keepFocusInDetail } from '../../lib/meetings-focus';
 import { clockLabel } from '../../lib/meetings-view';
@@ -89,6 +90,7 @@ export default function MeetingLive({ detail, live, notify, onchange }: MeetingL
         <Text variant="strong">{label}</Text>
       </Cluster>
       <Metric variant="plain" size="lg" label={tr('Tempo trascorso', 'Elapsed time')} value={clockLabel(capture.elapsed_ms)} />
+      {capture.warnings?.map((warning) => <Note key={warning} tone="warning" title={backendText(warning)} />)}
       <Cluster gap="lg" justify="center">
         {sources.map((source, index) => (
           <Column key={source.name} align="center" gap="xs">

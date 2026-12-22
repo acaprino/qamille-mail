@@ -16,18 +16,15 @@ compresi Vite e la preparazione di Sigrid. L’unica eccezione richiede che il p
 la compilazione o il test locale nella richiesta corrente. La richiesta di aggiornare la guida non basta.
 
 Su una macchina di sviluppo autorizzata, usa Node 22.12 o successivo e una shell POSIX. Parti da `desktop/`.
-Su `develop` serve anche Sigrid su `develop`. Se il checkout accanto a Qamille esiste già, riusalo e salta il clone.
 
 ```sh
-git clone --depth 1 --branch develop https://github.com/acaprino/sigrid ../../sigrid
-(cd ../../sigrid && npm ci)
 npm ci
 # Fuori da Windows, se manca Chromium e non si usa QAMILLE_BROWSER
 npx playwright install chromium
-SIGRID_DIR="$(cd ../../sigrid && pwd)" npm run dev
+npm run dev
 ```
 
-`predev` esegue prima `artcraft:sync` e `sigrid:sync`. Senza rete verifica di avere già i motori e le dipendenze
+`predev` esegue prima `artcraft:sync` e `sigrid:sync`, che prende l’ultima release di Sigrid. Senza rete verifica di avere già i motori e le dipendenze
 necessarie. Se un passaggio fallisce, controlla il suo errore prima di proseguire. Senza Sigrid, Vite si ferma
 con «Sigrid manca». Lascia l’anteprima aperta su `http://127.0.0.1:1420` (porta fissa).
 

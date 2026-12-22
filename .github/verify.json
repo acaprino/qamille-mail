@@ -3,10 +3,7 @@
     "linux": {
       "runner": "ubuntu-latest",
       "cargo-workspace": "app",
-      "env": { "CARGO_TARGET_DIR": "app/target", "QAMILLE_SHOTS_DIR": "screens", "SIGRID_DIR": "../../sigrid" },
-      "sources": [
-        "git clone --depth 1 --branch develop https://github.com/acaprino/sigrid ../sigrid"
-      ],
+      "env": { "CARGO_TARGET_DIR": "app/target", "QAMILLE_SHOTS_DIR": "screens" },
       "prepare": [
         "sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libasound2-dev",
         "cargo fetch --manifest-path server/Cargo.toml",
@@ -14,7 +11,6 @@
         "cargo fetch --manifest-path app/Cargo.toml --locked",
         "cd desktop && npm ci",
         "cd desktop && npm run artcraft:sync",
-        "cd ../sigrid && npm ci",
         "cd desktop && npm run sigrid:sync"
       ],
       "checks": [

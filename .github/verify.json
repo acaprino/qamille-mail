@@ -57,7 +57,7 @@
         "cargo test --manifest-path app/Cargo.toml --locked --features test-support --no-fail-fast"
       ]
     },
-    "live": {
+    "live-a": {
       "runner": "windows-2022",
       "cargo-workspace": "desktop/src-tauri",
       "env": {
@@ -73,12 +73,46 @@
         "pwsh -NoProfile -File .github/scripts/webview2.ps1"
       ],
       "checks": [
-        "cd desktop && npm run test:live accesso calendario contatti impostazioni assistente riunioni"
+        "cd desktop && npm run test:live accesso calendario contatti"
       ],
       "artifact": {
-        "name": "live",
+        "name": "live-a",
         "path": "checks/live/*.*"
       }
+    },
+    "live-b": {
+      "runner": "windows-2022",
+      "cargo-workspace": "desktop/src-tauri",
+      "env": {
+        "CARGO_TARGET_DIR": "app/target",
+        "CARGO_PROFILE_RELEASE_LTO": "false",
+        "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16"
+      },
+      "prepare": [
+        "cd desktop && npm ci",
+        "cd desktop && npm run artcraft:sync",
+        "cd desktop && npm run sigrid:sync",
+        "desktop\\scripts\\release-build.cmd",
+        "pwsh -NoProfile -File .github/scripts/webview2.ps1"
+      ],
+      "checks": [
+        "cd desktop && npm run test:live impostazioni assistente riunioni posta"
+      ],
+      "artifact": {
+        "name": "live-b",
+        "path": "checks/live/*.*"
+      }
+    },
+    "before-expected-red": {
+      "runner": "windows-2022",
+      "cargo-workspace": "app",
+      "env": {
+        "CARGO_TARGET_DIR": "app/target"
+      },
+      "checks": [
+        "node -e \"const f='app/src/infrastructure/loopback_callback.rs',fs=require('fs'),s=fs.readFileSync(f,'utf8'),t=s.replace('send(peer.stream, &answer);','let _ = peer.stream.write_all(answer.as_bytes());');if(t===s)process.exit(3);fs.writeFileSync(f,t)\"",
+        "cargo test --manifest-path app/Cargo.toml --locked --features test-support --lib loopback --no-fail-fast"
+      ]
     }
   }
 }

@@ -1,6 +1,6 @@
 {
   "jobs": {
-    "shots": {
+    "browser-a": {
       "runner": "ubuntu-latest",
       "prepare": [
         "cd desktop && npm ci",
@@ -8,13 +8,41 @@
         "cd desktop && npm run sigrid:sync"
       ],
       "checks": [
-        "cd desktop && node scripts/capture-compatto.mjs --locale it-IT --only list,reader,summary,filters,contact,contacts,modal,event,settings-accounts,account-add,account-pec,rail --out ../screens",
-        "git fetch --depth=1 origin develop && git checkout FETCH_HEAD -- desktop/src && cd desktop && (node scripts/capture-compatto.mjs --locale it-IT --only settings-accounts --out ../screens/before || true)"
+        "cd desktop && npm run test:browser -- smoke mail-opening mail-drag-attach"
+      ]
+    },
+    "browser-b": {
+      "runner": "ubuntu-latest",
+      "prepare": [
+        "cd desktop && npm ci",
+        "cd desktop && npm run artcraft:sync",
+        "cd desktop && npm run sigrid:sync"
       ],
-      "artifact": {
-        "name": "screens",
-        "path": "screens"
-      }
+      "checks": [
+        "cd desktop && npm run test:browser -- search signatures shortcut-guard calendar-flow"
+      ]
+    },
+    "browser-c": {
+      "runner": "ubuntu-latest",
+      "prepare": [
+        "cd desktop && npm ci",
+        "cd desktop && npm run artcraft:sync",
+        "cd desktop && npm run sigrid:sync"
+      ],
+      "checks": [
+        "cd desktop && npm run test:browser -- account-visibility vault-key account-storage assistant-server-ui"
+      ]
+    },
+    "browser-d": {
+      "runner": "ubuntu-latest",
+      "prepare": [
+        "cd desktop && npm ci",
+        "cd desktop && npm run artcraft:sync",
+        "cd desktop && npm run sigrid:sync"
+      ],
+      "checks": [
+        "cd desktop && npm run test:browser -- server-connect compute-settings onboarding-professional signup-professional password-reset subscription-professional"
+      ]
     }
   }
 }

@@ -1,33 +1,33 @@
 {
   "jobs": {
-    "memory-4000": {
+    "memory-50000": {
       "runner": "windows-2022",
       "env": {
         "NODE_OPTIONS": "--max-old-space-size=8000"
       },
       "prepare": [
         "gh release download v0.0.11 --repo acaprino/qamille-mail --pattern *.zip --dir program",
-        "pwsh -NoProfile -Command \"Expand-Archive program/*.zip program; Get-ChildItem program -Recurse -Depth 2 | ForEach-Object FullName; $exe = Get-ChildItem program -Recurse -Filter Qamille.exe | Select-Object -First 1; Copy-Item $exe.DirectoryName release -Recurse\"",
+        "pwsh -NoProfile -Command \"Expand-Archive program/*.zip program; $exe = Get-ChildItem program -Recurse -Filter Qamille.exe | Select-Object -First 1; Copy-Item $exe.DirectoryName release -Recurse\"",
         "pwsh -NoProfile -File .github/scripts/webview2.ps1",
         "cd desktop && npm ci"
       ],
       "checks": [
-        "cd desktop && node tests/memory-probe.mjs 4000"
+        "cd desktop && node tests/memory-probe.mjs 4000 50000"
       ]
     },
-    "memory-20000": {
+    "memory-150000": {
       "runner": "windows-2022",
       "env": {
         "NODE_OPTIONS": "--max-old-space-size=8000"
       },
       "prepare": [
         "gh release download v0.0.11 --repo acaprino/qamille-mail --pattern *.zip --dir program",
-        "pwsh -NoProfile -Command \"Expand-Archive program/*.zip program; Get-ChildItem program -Recurse -Depth 2 | ForEach-Object FullName; $exe = Get-ChildItem program -Recurse -Filter Qamille.exe | Select-Object -First 1; Copy-Item $exe.DirectoryName release -Recurse\"",
+        "pwsh -NoProfile -Command \"Expand-Archive program/*.zip program; $exe = Get-ChildItem program -Recurse -Filter Qamille.exe | Select-Object -First 1; Copy-Item $exe.DirectoryName release -Recurse\"",
         "pwsh -NoProfile -File .github/scripts/webview2.ps1",
         "cd desktop && npm ci"
       ],
       "checks": [
-        "cd desktop && node tests/memory-probe.mjs 20000"
+        "cd desktop && node tests/memory-probe.mjs 4000 150000"
       ]
     }
   }

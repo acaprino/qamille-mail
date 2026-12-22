@@ -1,7 +1,10 @@
 // How much memory Qamille and its WebView2 take with a large mailbox: open, reading, closed to the notification area,
 // and what is still running after «Esci». Only on GitHub Actions: node tests/memory-probe.mjs <messages>.
 import { execFile, spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
 import readline from 'node:readline';
+import { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
 import { compose } from './support/fake-google/index.mjs';
 import { delay, startLive, until } from './support/live-app.mjs';
@@ -10,16 +13,18 @@ import { CLOSE, command, hidden, again, QUIT } from './live/riavvio.mjs';
 import { BRUNO } from './live/dati.mjs';
 
 const MESSAGES = Number(process.argv[2] || 4000);
+// The list grows to this many messages with rows copied in the database (the simulated Gmail would take an hour).
+const LISTED = Number(process.argv[3] || 0);
 const BIG = 'grande.archivio@example.invalid';
 const PASSWORD = 'abcdefghijklmnop';
 const run = promisify(execFile);
 const start = Date.now();
 const at = () => `${((Date.now() - start) / 1000).toFixed(0).padStart(4)} s`;
 const processes = async () => {
-  const script = "Get-CimInstance Win32_Process -Filter \"Name='Qamille.exe' or Name='msedgewebview2.exe'\" | Select-Object ProcessId,ParentProcessId,Name,CommandLine,PrivatePageCount,WorkingSetSize | ConvertTo-Json -Compress";
+  const script = "Get-CimInstance Win32_Process -Filter \"Name='Qamille.exe' or Name='msedgewebview2.exe'\" | Select-Object ProcessId,ParentProcessId,Name,CommandLine,PrivatePageCount,WorkingSetSize,KernelModeTime,UserModeTime | ConvertTo-Json -Compress";
   const { stdout } = await run('pwsh', ['-NoProfile', '-Command', script], { maxBuffer: 1e8 });
   return [stdout.trim() ? JSON.parse(stdout) : []].flat().map((p) => ({
-    pid: p.ProcessId, mb: p.PrivatePageCount / 1048576, set: p.WorkingSetSize / 1048576,
+    pid: p.ProcessId, mb: p.PrivatePageCount / 1048576, set: p.WorkingSetSize / 1048576, cpu: (p.KernelModeTime + p.UserModeTime) / 1e7,
     kind: p.Name === 'Qamille.exe' ? `qamille${/--(mcp|worker)/.exec(p.CommandLine ?? '')?.[0] ?? ''}` : /--utility-sub-type=([\w.]+)/.exec(p.CommandLine)?.[1]?.split('.').at(-1) ?? /--type=([\w-]+)/.exec(p.CommandLine)?.[1] ?? 'browser',
   }));
 };
@@ -29,7 +34,7 @@ const sample = async (what) => {
   const total = all.reduce((sum, p) => sum + p.mb, 0);
   for (const p of all) peak[p.kind] = Math.max(peak[p.kind] ?? 0, p.mb);
   peak.total = Math.max(peak.total ?? 0, total);
-  if (what) console.log(`${at()} ${what}: ${total.toFixed(0)} MB private, ${all.reduce((s, p) => s + p.set, 0).toFixed(0)} MB working set\n        ${all.map((p) => `${p.kind} ${p.mb.toFixed(0)}/${p.set.toFixed(0)}`).join(', ')}`);
+  if (what) console.log(`${at()} ${what}: ${total.toFixed(0)} MB private, ${all.reduce((s, p) => s + p.set, 0).toFixed(0)} MB working set\n        ${all.map((p) => `${p.kind} ${p.mb.toFixed(0)}/${p.set.toFixed(0)}${p.cpu > 5 ? ` (${p.cpu.toFixed(0)} s of CPU)` : ''}`).join(', ')}`);
   return all;
 };
 
@@ -53,6 +58,30 @@ try {
   await sample('just connected');
   await until('the list of the old mail is here', async () => (await app.invoke('workspace_snapshot')).accounts.find((a) => a.email === BIG)?.history?.complete, { timeout: 900_000, every: 3000 });
   await sample('the old mail is listed');
+  if (LISTED) {
+    await app.restart(async () => {
+      const file = fs.readdirSync(app.session.data).map((name) => path.join(app.session.data, name)).find((name) => {
+        try { const db = new DatabaseSync(name); const has = db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'emails'").get(); db.close(); return has; } catch { return false; }
+      });
+      const db = new DatabaseSync(file);
+      const columns = db.prepare('PRAGMA table_info(emails)').all().map((c) => c.name).filter((c) => c !== 'seq');
+      const from = columns.map((c) => ({ id: 'id + $by', remote_global_id: 'remote_global_id + $by', uid: 'uid + $by', message_id: "$by || message_id", thread_id: "$by || thread_id", date: 'date - $by' })[c] ?? c);
+      const { n, top } = db.prepare('SELECT count(*) n, max(id) top FROM emails').get();
+      const step = top + 1000;
+      db.exec('BEGIN');
+      for (let copy = 1; copy * n < LISTED; copy++) db.prepare(`INSERT INTO emails (${columns}) SELECT ${from} FROM emails WHERE id <= ${top}`).run({ $by: copy * step });
+      const last = db.prepare('SELECT count(*) n, max(id) top FROM emails').get();
+      db.prepare("UPDATE meta SET value = ? WHERE name = 'next_id'").run(String(last.top + 1000));
+      db.prepare("UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE name = 'generation'").run();
+      db.exec('COMMIT');
+      console.log(`${at()} ${last.n} rows in ${path.basename(file)}, meta: ${JSON.stringify(db.prepare('SELECT name, value FROM meta').all()).slice(0, 400)}`);
+      db.close();
+    });
+    await app.page.locator('[data-mail-open]').first().waitFor({ timeout: 180_000 });
+    await sample('restarted with the long list');
+    await delay(30_000);
+    await sample('30 s later');
+  }
   const indexing = async () => { const [one] = await app.invoke('indexing_status'); return `${one.progress.state}, ${one.progress.indexed} of ${one.listed} indexed`; };
   console.log(`${at()} index: ${await indexing()}`);
   const rows = app.page.locator('[data-mail-open]');

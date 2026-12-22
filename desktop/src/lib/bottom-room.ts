@@ -21,7 +21,7 @@ export const keepUnderNotices: RefCallback<HTMLElement> = (foot) => {
   const { style } = document.documentElement;
   const watch = new ResizeObserver(() => {
     style.setProperty('--panel-foot', `${Math.ceil(foot.offsetHeight)}px`);
-    style.setProperty('--toasts-foot', 'calc(var(--panel-foot) + var(--undo-room, 0px))');
+    style.setProperty('--toasts-foot', 'calc(var(--panel-foot) + var(--bottom-bar-room, 0px))');
   });
   watch.observe(foot);
   return () => {

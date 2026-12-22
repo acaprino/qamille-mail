@@ -319,13 +319,13 @@
   z-index: var(--z-composer);
 }
 .app-shell.has-composers ~ .undo-stack {
-  bottom: max(62px, calc(20px + var(--panel-foot, 0px)));
+  bottom: 62px;
 }
 .undo-stack {
   position: fixed;
   /* Bottom right, where Sigrid anchors its notices: the sidebar and its foot stay free. */
   right: 20px;
-  bottom: calc(20px + var(--panel-foot, 0px));
+  bottom: 20px;
   z-index: var(--z-toast);
   display: flex;
   flex-direction: column-reverse;

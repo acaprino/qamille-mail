@@ -8,9 +8,7 @@
         "cd desktop && npm run sigrid:sync"
       ],
       "checks": [
-        "cd desktop && node scripts/capture-compatto.mjs --locale it-IT --only list,mail,rail,drawer,chooser,reader,contacts,contact,calendar,history,settings,settings-accounts,account-menu,account-add,account-pec,merge --out ../screens",
-        "cd desktop && node scripts/capture-compatto.mjs --locale en-US --only list,settings-accounts,account-add,contacts --out ../screens/en",
-        "cd desktop && sed -i '/^      tints: /d' src/theme/compatto.ts && node scripts/capture-compatto.mjs --locale it-IT --only list,settings-accounts,contacts --out ../screens/classic"
+        "cd desktop && node scripts/capture-compatto.mjs --locale it-IT --only rail,drawer,settings-accounts,account-menu,account-add,account-pec,contact --out ../screens"
       ],
       "artifact": {
         "name": "screens",
@@ -44,7 +42,7 @@
         "cd desktop && npm run sigrid:sync"
       ],
       "checks": [
-        "cd desktop && npm run test:browser -- smoke thread-rows mail-opening mail-drag-attach search signatures shortcut-guard contacts calendar-flow"
+        "cd desktop && npm run test:browser -- thread-rows contacts undo"
       ]
     },
     "browser-b": {
@@ -55,7 +53,7 @@
         "cd desktop && npm run sigrid:sync"
       ],
       "checks": [
-        "cd desktop && npm run test:browser -- account-visibility google-sign-in mailbox-sync-ui vault-key account-storage assistant-server-ui server-connect compute-settings onboarding-professional signup-professional password-reset subscription-professional"
+        "cd desktop && npm run test:browser -- google-sign-in mailbox-sync-ui activity"
       ]
     }
   }

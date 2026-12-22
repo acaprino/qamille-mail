@@ -80,6 +80,7 @@ const adding = () => page.getByRole('dialog', { name: 'Add an account', exact: t
 async function signIn() {
   await add().click();
   await adding().getByRole('button', { name: /^Google/ }).first().click();
+  await expect(dialog()).toBeVisible();
 }
 // The Settings page reads its own status when it opens: those reads are not what this test is about.
 const STATUS = ['notifications_get', 'mail_handler_status', 'close_to_tray_get', 'autostart_status', 'app_edition', 'server_llm_status', 'sync_status', 'vault_status'];

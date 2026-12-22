@@ -371,6 +371,8 @@ try {
   await rowMenu(null);
   await opener.click({ button: 'right' });
   await expect(opener).toBeFocused();
+  // The press alone focuses the row: the menu is asked for a moment later, and must be this one's.
+  await expect.poll(async () => (await menuCalls()).length).toBe(1);
   await page.keyboard.press('r');
   await page.keyboard.press('e');
   assert.deepEqual(await page.evaluate(() => window.__previewCalls.filter((command) =>

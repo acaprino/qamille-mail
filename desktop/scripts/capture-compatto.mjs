@@ -80,11 +80,19 @@ const openMail = async (page, text) => {
   await page.locator('[data-mail-open]', { hasText: text }).first().click();
   await page.locator('.message-title').waitFor();
 };
+// On a narrow window the sidebar is a drawer, which closes at every choice.
+const openDrawer = async (page) => {
+  if (page.viewportSize().width !== NARROW.width) return;
+  await page.getByRole('button', { name: either('Apri il menu', 'Open the menu') }).first().click();
+  await page.locator('[data-slot="workspace-switcher"]').waitFor();
+};
 // A section of the settings, by its name in the sidebar.
 const section = (it, en) => ({
   async go(page) {
+    await openDrawer(page);
     await button(page, 'Impostazioni', 'Settings').click();
     await page.locator('.settings-content').waitFor();
+    await openDrawer(page);
     await button(page.locator('.settings-nav'), it, en).click();
   },
 });
@@ -117,8 +125,8 @@ const VIEWS = {
   drawer: {
     async go(page) {
       if (page.viewportSize().width !== NARROW.width) skip('the sidebar is a drawer only on a narrow window');
-      await page.getByRole('button', { name: either('Apri il menu', 'Open the menu') }).first().click();
-      await page.locator('[data-slot="workspace-switcher"]').waitFor();
+      await showList(page);
+      await openDrawer(page);
     },
   },
   chooser: {
@@ -253,7 +261,7 @@ const VIEWS = {
     async go(page) {
       await addAccount(page);
       await page.getByRole('dialog').getByRole('button', { name: /^(PEC|Posta certificata|Certified)/ }).click();
-      await page.getByRole('dialog').getByLabel('Password', { exact: true }).waitFor();
+      await page.getByRole('dialog').getByLabel(/^Password/).waitFor();
     },
   },
   'settings-signatures': section('Firme e alias', 'Signatures and aliases'),

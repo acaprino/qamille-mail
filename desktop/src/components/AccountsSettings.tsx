@@ -88,6 +88,8 @@ export default function AccountsSettings({
   const lost = asked ? drafts.filter((draft) => draft.account_id === asked.id) : [];
   const scheduled = lost.filter((draft) => draft.send_at != null).length;
 
+  // While the synchronization is off no mailbox has a switch of its own, and none is the exception.
+  const shared = sync.active && !!sync.status?.enabled;
   function row(account: Account) {
     const sample = account.kind === 'Sample';
     const certified = isPec(account);
@@ -98,13 +100,13 @@ export default function AccountsSettings({
     const items: MenuItem[] = [
       { value: 'remove', label: tr('Rimuovi la casella…', 'Remove the mailbox…'), icon: 'trash', destructive: true, onSelect: () => setAsking({ email: account.email, accountId: account.id }) },
     ];
-    if (sync.active && !certified) {
+    if (shared && !certified) {
       const enabled = box?.enabled ?? true;
       items.unshift({
         value: 'sync',
         label: tr('Sincronizza tra i miei computer', 'Sync between my computers'),
         checked: enabled,
-        disabled: sync.busy || !sync.status?.enabled,
+        disabled: sync.busy,
         onSelect: () => void sync.run(() => call('sync_set_mailbox', { accountId: account.id, enabled: !enabled })),
       });
     }
@@ -112,7 +114,7 @@ export default function AccountsSettings({
     const facts = [
       goingAway && tr('Rimozione in corso…', 'Removing…'),
       box?.removal_pending && tr('Rimozione dal server in attesa di conferma', 'Server removal awaiting confirmation'),
-      sync.active && !box?.removal_pending && (certified || box?.enabled === false) && tr('Solo su questo computer', 'Only on this computer'),
+      shared && !box?.removal_pending && (certified || box?.enabled === false) && tr('Solo su questo computer', 'Only on this computer'),
     ].filter((fact) => !!fact);
     return (
       <ItemRow

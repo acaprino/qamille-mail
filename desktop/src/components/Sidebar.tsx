@@ -128,21 +128,23 @@ export default function Sidebar({
         {folderLabel(id)}
       </NavItem>
     ));
-  // A count on the history means an error or a failed action the user has not seen yet. The rail has room for one mark.
+  // A count on the history means an error or a failed action the user has not seen yet. The rail has room for one mark
+  // alone: the sign of a problem in place of the clock.
   const unseen = center.unseen > 0;
+  const historyName = unseen ? tr('Cronologia delle attività: ci sono errori da vedere', 'Activity history: there are errors to see') : historyLabel;
   const history = (
     <Button
       data-activity="toggle"
       variant={unseen && !rail ? 'text' : 'icon'}
-      tip={historyLabel}
-      aria-label={unseen ? tr('Cronologia delle attività: ci sono errori da vedere', 'Activity history: there are errors to see') : historyLabel}
+      tip={historyName}
+      aria-label={historyName}
       aria-current={!historyInSidebar && view === 'Activity' ? 'page' : undefined}
       aria-expanded={historyInSidebar ? center.open : undefined}
       aria-controls={historyInSidebar ? 'activity-panel' : undefined}
       onClick={openHistory}
     >
-      {(!unseen || !rail) && icon('history')}
-      {unseen && <Count value={center.unseen} />}
+      {icon(unseen && rail ? 'alert' : 'history')}
+      {unseen && !rail && <Count value={center.unseen} />}
     </Button>
   );
   const settings = (

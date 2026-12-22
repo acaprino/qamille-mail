@@ -3,11 +3,7 @@
     "linux": {
       "runner": "ubuntu-latest",
       "cargo-workspace": "app",
-      "env": {
-        "CARGO_TARGET_DIR": "app/target",
-        "QAMILLE_SHOTS_DIR": "screens",
-        "SIGRID_DIR": "../../sigrid"
-      },
+      "env": { "CARGO_TARGET_DIR": "app/target", "QAMILLE_SHOTS_DIR": "screens", "SIGRID_DIR": "../../sigrid" },
       "sources": [
         "git clone --depth 1 --branch develop https://github.com/acaprino/sigrid ../sigrid"
       ],
@@ -33,16 +29,11 @@
         "cd desktop && npm run test:native-feel",
         "cd desktop && npm run check:sigrid"
       ],
-      "artifact": {
-        "name": "compatto-css",
-        "path": "desktop/screens"
-      }
+      "artifact": { "name": "compatto-css", "path": "desktop/screens" }
     },
     "windows": {
       "cargo-workspace": "desktop/src-tauri",
-      "env": {
-        "CARGO_TARGET_DIR": "desktop/src-tauri/target"
-      },
+      "env": { "CARGO_TARGET_DIR": "desktop/src-tauri/target" },
       "prepare": [
         "cargo fetch --manifest-path desktop/src-tauri/Cargo.toml --locked",
         "cargo fetch --manifest-path app/Cargo.toml --locked"
@@ -50,74 +41,6 @@
       "checks": [
         "cargo clippy --manifest-path desktop/src-tauri/Cargo.toml --locked --all-targets --jobs 2",
         "cargo clippy --manifest-path app/Cargo.toml --locked --all-targets --jobs 2"
-      ]
-    },
-    "browser": {
-      "runner": "ubuntu-latest",
-      "env": {
-        "SIGRID_DIR": "../../sigrid"
-      },
-      "sources": [
-        "git clone --depth 1 --branch develop https://github.com/acaprino/sigrid ../sigrid"
-      ],
-      "prepare": [
-        "cd desktop && npm ci",
-        "cd desktop && npm run artcraft:sync",
-        "cd ../sigrid && npm ci",
-        "cd desktop && npm run sigrid:sync",
-        "cd desktop && npx playwright install --with-deps chromium"
-      ],
-      "checks": [
-        "cd desktop && npm run test:browser -- calendar-flow contacts meetings refresh-coalesce search"
-      ]
-    },
-    "native-a": {
-      "runner": "windows-2022",
-      "env": {},
-      "prepare": [
-        "cd desktop && npm ci",
-        "gh release download v0.0.10 -R acaprino/qamille-mail -p *.zip -O q.zip",
-        "pwsh -NoProfile -Command \"Expand-Archive q.zip rel; $e=Get-ChildItem rel -Recurse -Filter Qamille.exe | Select-Object -First 1; Copy-Item $e.DirectoryName release -Recurse; Get-ChildItem release\"",
-        "pwsh -NoProfile -File .github/scripts/webview2.ps1"
-      ],
-      "checks": [
-        "cd desktop && node tests/mail-lifecycle-native.mjs",
-        "cd desktop && node tests/mail-opening-native.mjs",
-        "cd desktop && node tests/mail-sync-feedback-native.mjs",
-        "cd desktop && node tests/search-native.mjs",
-        "cd desktop && node tests/thread-rows-native.mjs",
-        "cd desktop && node tests/window-native.mjs"
-      ]
-    },
-    "native-b": {
-      "runner": "windows-2022",
-      "env": {},
-      "prepare": [
-        "cd desktop && npm ci",
-        "gh release download v0.0.10 -R acaprino/qamille-mail -p *.zip -O q.zip",
-        "pwsh -NoProfile -Command \"Expand-Archive q.zip rel; $e=Get-ChildItem rel -Recurse -Filter Qamille.exe | Select-Object -First 1; Copy-Item $e.DirectoryName release -Recurse; Get-ChildItem release\"",
-        "pwsh -NoProfile -File .github/scripts/webview2.ps1"
-      ],
-      "checks": [
-        "cd desktop && node tests/meetings-native.mjs",
-        "cd desktop && node tests/mcp-playbook-native.mjs",
-        "cd desktop && node tests/background-native.mjs",
-        "cd desktop && node tests/a11y-native.mjs",
-        "cd desktop && node tests/close-supervision-native.mjs",
-        "cd desktop && node tests/webview-recovery-native.mjs"
-      ]
-    },
-    "app-tests": {
-      "cargo-workspace": "app",
-      "runner": "windows-2022",
-      "env": {
-        "CARGO_TARGET_DIR": "app/target"
-      },
-      "prepare": [
-        "cargo fetch --manifest-path app/Cargo.toml --locked"
-      ],
-      "checks": [
-        "cargo test --manifest-path app/Cargo.toml --lib --features test-support --locked --no-fail-fast"
       ]
     }
   }

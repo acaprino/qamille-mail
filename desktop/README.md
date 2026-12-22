@@ -86,7 +86,7 @@ message verifies its saved Gmail location first and retrieves only its text MIME
 without transferring or extracting attachments. The reader reuses a dedicated read-only
 Gmail connection; a stale connection reconnects on demand. When a message has an HTML
 alternative, the reader fetches it together with the plain text in one request and displays
-it sanitized in a sandboxed frame; remote images stay blocked until **Show images**, and
+it sanitized in a sandboxed frame; remote images load as soon as the message opens, and
 links open in the system browser. The HTML stays in memory and is never written to the
 offline repository. Attachment previews retrieve and extract content on request.
 The first five visible rows are prefetched after a short delay; hovering or focusing a

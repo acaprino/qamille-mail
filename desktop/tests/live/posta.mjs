@@ -697,22 +697,19 @@ const steps = [
     await panel('rovinata.png').getByText('Il file dell’immagine è danneggiato o non è leggibile.').waitFor();
     await close('rovinata.png');
   }],
-  ['Una newsletter HTML si legge, «Mostra immagini» le chiede e i collegamenti vanno al posto giusto', async (app) => {
+  ['Una newsletter HTML si legge, le immagini si chiedono subito e i collegamenti vanno al posto giusto', async (app) => {
     await fresh(app, ['Listino'], { html: '<h1>Novità</h1><p><a href="https://example.invalid/listino">Il listino</a>, oppure <a href="mailto:carla.blu@example.invalid?subject=Una%20domanda">scrivi</a>.</p><img src="https://example.invalid/foto.png" width="10" height="10">' });
     const pictures = [];
     const spy = (request) => { if (request.url() === 'https://example.invalid/foto.png') pictures.push(request); };
-    // The message's own policy stops the picture before it leaves; DevTools announces the request all the same.
+    // A picture the message's own policy stops is announced by DevTools all the same.
     const stopped = (request) => /csp|blocked/i.test(request.failure()?.errorText ?? '');
     app.page.on('request', spy);
     try {
       await app.open('Listino');
       const body = app.page.frameLocator('iframe[title="Contenuto del messaggio"]');
       await body.getByRole('heading', { name: 'Novità' }).waitFor();
-      await app.button('Mostra immagini').waitFor();
-      await until('no request of the picture leaves', () => pictures.every(stopped));
-      await app.button('Mostra immagini').click();
       // The name does not exist: a picture that was let out fails for that.
-      await until('the picture is asked', () => pictures.some((request) => request.failure() && !stopped(request)));
+      await until('the picture is asked without a click', () => pictures.some((request) => request.failure() && !stopped(request)));
       await answering(app, 'open_link', null, async (asked) => {
         await body.getByRole('link', { name: 'Il listino' }).click();
         assert.equal((await first(asked)).url, 'https://example.invalid/listino');

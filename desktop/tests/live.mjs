@@ -1,12 +1,18 @@
 // Every page, button and function of the real program, one after the other, against a Google that runs on this
 // computer (support/fake-google): what is checked is what Google holds afterwards, not what the screen says.
-// Only on GitHub Actions (Windows): `npm run test:live [area …]`. The first step of «accesso» always runs.
+// Only on GitHub Actions (Windows): `npm run test:live [area …]`, or `npm run test:live -- --part=2/4` for one of the
+// PARTS the release runs side by side. The first step of «accesso» always runs.
 import fs from 'node:fs/promises';
 import { delay, out, startLive } from './support/live-app.mjs';
 import { seed } from './live/dati.mjs';
 
 const AREAS = ['accesso', 'posta', 'scrittura', 'calendario', 'contatti', 'ricerca', 'impostazioni', 'assistente', 'riunioni', 'riavvio', 'lento'];
-const asked = process.argv.slice(2);
+// Each part takes about as long as the others.
+const PARTS = [['accesso', 'posta'], ['scrittura', 'ricerca'], ['impostazioni', 'assistente', 'riunioni'], ['calendario', 'contatti', 'riavvio', 'lento']];
+if (`${PARTS.flat().sort()}` !== `${[...AREAS].sort()}`) throw new Error('PARTS must hold every area once');
+const part = /^--part=(\d+)\/(\d+)$/.exec(process.argv[2] ?? '');
+if (part && (Number(part[2]) !== PARTS.length || !PARTS[part[1] - 1])) throw new Error(`There are ${PARTS.length} parts, not ${part[0]}`);
+const asked = part ? PARTS[part[1] - 1] : process.argv.slice(2);
 for (const name of asked) if (!AREAS.includes(name)) throw new Error(`No area is called ${name}: ${AREAS.join(', ')}`);
 
 await fs.mkdir(out, { recursive: true });

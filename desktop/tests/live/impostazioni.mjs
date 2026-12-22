@@ -52,6 +52,19 @@ async function flips(app, name, read, scope) {
     await until(`${name}: ${wanted}`, async () => (await read()) === wanted);
   }
 }
+/** «Sincronizza tra i miei computer» of one mailbox, in the menu of its row. */
+async function shares(app, email, wanted) {
+  await reopen(app, 'Account');
+  const read = async () => {
+    const [{ id }, { mailboxes }] = [await account(app, email), await app.invoke('sync_status')];
+    return mailboxes.find((one) => one.account_id === id)?.enabled ?? true;
+  };
+  if (await read() === wanted) return;
+  const item = await app.mailboxMenu(email, 'Sincronizza tra i miei computer');
+  await until('the menu shows how it stands', async () => (await item.getAttribute('aria-checked')) === String(!wanted));
+  await item.click();
+  await until(`${email} is ${wanted ? 'shared' : 'only here'}`, async () => (await read()) === wanted);
+}
 /** The settings go back as they were, also when the step fails halfway. */
 const restoring = (work) => async (app) => {
   const before = await settings(app);
@@ -876,6 +889,7 @@ export default [
     const set = async () => (await app.invoke('vault_status')).transfer;
     const [phrase, again] = [/^Nuova frase di trasferimento/, /^Ripeti la frase/].map((name) => app.page.getByLabel(name));
     await app.section('Account');
+    await app.button('Credenziali').click();
     await app.button('Imposta una frase di trasferimento').click();
     await app.button('Annulla', app.page.locator('form').filter({ has: phrase })).click();
     await phrase.waitFor({ state: 'hidden' });
@@ -905,8 +919,7 @@ export default [
     viola(app);
     const waiting = dialog(app, 'Accedi con Google');
     const start = async () => {
-      await app.section('Account');
-      await app.button('Aggiungi un account Google').click();
+      await app.addAccount('Google');
       await app.button('Nascondi', waiting).click();
       await waiting.waitFor({ state: 'hidden' });
       await app.folder('Posta in arrivo');
@@ -1163,11 +1176,10 @@ export default [
     await reopen(app, 'Account');
     await until('both mailboxes are on the server', () => server.holds(ME) && server.holds(OTHER), { timeout: 60000 });
     await flips(app, 'Sincronizza le caselle tra i miei computer', async () => (await app.invoke('sync_status')).enabled);
-    const one = toggle(app, `Sincronizza ${OTHER}`);
-    await turn(one, false);
+    await shares(app, OTHER, false);
     await until('the mailbox left the server', () => !server.holds(OTHER));
     assert.ok(server.holds(ME));
-    await turn(one, true);
+    await shares(app, OTHER, true);
     await until('the mailbox is back on the server', () => server.holds(OTHER));
   }],
   ['Account: una casella tolta su un altro computer: «Tienila solo qui» e «Rimuovi anche qui»', async (app) => {
@@ -1185,13 +1197,13 @@ export default [
     await elsewhere(OTHER);
     await app.button(`Tienila solo qui: casella ${OTHER}`).click();
     await until('it stays only here', async () => { const now = await app.invoke('sync_status'); return !now.removals.length && now.mailboxes.find((one) => one.account_id === id).enabled === false; });
-    await turn(toggle(app, `Sincronizza ${OTHER}`), true);
+    await shares(app, OTHER, true);
     await until('it is shared again', () => server.holds(OTHER));
     await withViola(app, async () => {
       await until('the third mailbox is on the server', () => server.holds(THIRD), { timeout: 60000 });
       await elsewhere(THIRD);
       await app.button(`Rimuovi anche qui: casella ${THIRD}`).click();
-      await app.button('Rimuovi', note(app, `Rimuovere ${THIRD} da questo computer?`)).click();
+      await app.button('Rimuovi la casella', dialog(app, `Rimuovere ${THIRD} da questo computer?`)).click();
       await until('it is gone from here', async () => !(await account(app, THIRD)));
       assert.ok(app.google.mailbox(THIRD).one('Per Viola'));
     });
@@ -1206,8 +1218,7 @@ export default [
       const given = [...server.items.values()].find((one) => one.item?.account.email === THIRD).item.credential.value;
       const alive = () => app.google.oauth.refresh.has(given);
       // Alba's own access stays: what is not synchronized is not revoked.
-      await reopen(app, 'Account');
-      await turn(toggle(app, `Sincronizza ${ME}`), false);
+      await shares(app, ME, false);
       try {
         await until('her mailbox left the server', () => !server.holds(ME));
         server.devices.push(device('Tablet'));
@@ -1239,8 +1250,7 @@ export default [
         assert.ok(!alive(), 'Google still knows the access');
       } finally {
         app.google.answer = answer;
-        await reopen(app, 'Account');
-        await turn(toggle(app, `Sincronizza ${ME}`), true);
+        await shares(app, ME, true);
       }
       await until('her mailbox is back on the server', () => server.holds(ME));
     });

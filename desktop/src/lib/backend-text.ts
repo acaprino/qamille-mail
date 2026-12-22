@@ -178,7 +178,7 @@ const EXACT = new Map<string, string>([
   ['Only the local and Google address books can be exported', 'Si possono esportare solo la rubrica locale e quelle Google.'],
   ['Google withdrew the permission to change this address book. The change is kept: allow writing again in Settings.', 'Google ha tolto il permesso di modificare questa rubrica. La modifica è conservata: consenti di nuovo la scrittura nelle Impostazioni.'],
   ['Allow access to Google Contacts for this account first', "Consenti prima l'accesso ai contatti Google per questo account."],
-  ['Use Google OAuth sign-in in Settings first', 'Collega prima questo account con «Accedi con Google» nelle Impostazioni.'],
+  ['Use Google OAuth sign-in in Settings first', 'Collega prima questo account in Impostazioni → Account: «Aggiungi account», poi Google.'],
   ['Write the birthday as YYYY-MM-DD, for example 1990-04-23', 'Scrivi il compleanno come AAAA-MM-GG, per esempio 1990-04-23.'],
   ['This file has no contacts', 'Questo file non contiene contatti.'],
   ['Conflict: choose which version to keep', 'Conflitto: scegli quale versione tenere.'],

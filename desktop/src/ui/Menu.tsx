@@ -35,7 +35,7 @@ export type MenuItem = {
   icon?: string;
   /** Items of one group stay together: a separator goes between two groups. */
   group?: string;
-  /** Makes the item a switch (menuitemcheckbox): checked, it shows a check mark where the icon goes. */
+  /** Makes the item a switch (menuitemcheckbox), with its check mark in place of an icon. */
   checked?: boolean;
   /** A hint on the item, such as why it is disabled. */
   title?: string;
@@ -125,7 +125,8 @@ function Entries({ items, choose }: { items: MenuItem[]; choose: (item: MenuItem
 
 /** One item: a menu item, a menu item checkbox when it has a `checked` state, or a submenu when it has `items`. */
 function Entry({ item, choose }: { item: MenuItem; choose: (item: MenuItem) => void }) {
-  const mark = item.checked === undefined ? item.icon : item.checked ? 'check' : undefined;
+  // Sigrid draws the check mark of a switch itself, in the room kept at its start.
+  const mark = item.checked === undefined ? item.icon : undefined;
   if (item.items)
     return (
       <DropdownMenuSub>

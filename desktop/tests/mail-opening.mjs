@@ -101,7 +101,7 @@ try {
   const heading = (subject) => reader.getByRole('heading', { name: subject, exact: true });
   const row = (subject) => page.locator('.mail-row', { hasText: subject });
   const inboxCount = async (on = page) => {
-    const folders = on.getByRole('list', { name: 'Folders' });
+    const folders = on.locator('[data-slot="sidebar"]');
     // The count is the last word of the row: «Inbox 4».
     const text = await folders.getByRole('button', { name: /^Inbox\s*\d*$/ }).innerText();
     const count = /(\d+)\s*$/.exec(text);
@@ -143,7 +143,7 @@ try {
   // revalidate the previous message without silently marking it read again.
   await ready();
   const place = (name) => page.locator('[data-slot="toolbar-tabs"]').getByRole('button', { name, exact: true }).click();
-  const folders = page.getByRole('list', { name: 'Folders' });
+  const folders = page.locator('[data-slot="sidebar"]');
   await folders.getByRole('button', { name: /^To do\s*\d*$/ }).click();
   await row(subjects.a).locator('[data-mail-open]').click();
   await expect(heading(subjects.a)).toBeVisible();
@@ -227,9 +227,9 @@ try {
   console.log('PASS searching supersedes an ordinary pending read even if the previous selection still matches');
 
   await ready();
-  const accounts = page.getByRole('combobox', { name: 'Account', exact: true });
+  const accounts = page.getByRole('button', { name: /^Account · / });
   await accounts.click();
-  await page.getByRole('option', { name: /Work/ }).click();
+  await page.getByRole('menuitemradio', { name: /Work/ }).click();
   await search.fill('Dinner');
   await search.press('Enter');
   await list.getByRole('button', { name: /I can’t find it|Partial results/ }).click();
@@ -238,7 +238,7 @@ try {
   const undoQuery = list.getByRole('button', { name: 'Undo change' });
   await expect(undoQuery).toBeVisible();
   await accounts.click();
-  await page.getByRole('option', { name: /Personal/ }).click();
+  await page.getByRole('menuitemradio', { name: /Personal/ }).click();
   await expect(undoQuery).toHaveCount(0);
   await expect(row(subjects.c)).toBeVisible();
   console.log('PASS changing accounts invalidates the search undo snapshot');
@@ -250,8 +250,8 @@ try {
   });
   await place('Mail');
   await expect(reader).toHaveAttribute('aria-busy', 'true');
-  await page.getByRole('combobox', { name: 'Account', exact: true }).click();
-  await page.getByRole('option', { name: /Personal/ }).click();
+  await accounts.click();
+  await page.getByRole('menuitemradio', { name: /Personal/ }).click();
   await expect(row(subjects.c)).toBeVisible();
   await page.evaluate(() => window.resumeBody());
   await settle();
@@ -561,12 +561,13 @@ try {
   await expect.poll(async () => await narrowBack.isVisible() || await firstNarrowRow.isVisible()).toBe(true);
   if (!(await narrowBack.isVisible())) await firstNarrowRow.click();
   await expect(narrowBack).toBeVisible();
+  // While the message loads the button is in a bar of its own, which the message's bar replaces: measure the second.
+  await expect(narrowReader.locator('h2').first()).toBeVisible();
   const backHeight = await narrowBack.evaluate((button) => ({
     toolbar: button.closest('[role="toolbar"]').getBoundingClientRect().height,
     button: button.getBoundingClientRect().height,
   }));
-  assert.ok(backHeight.toolbar < backHeight.button * 2, 'Back navigation takes a single toolbar row');
-  await expect(narrowReader.locator('h2').first()).toBeVisible();
+  assert.ok(backHeight.toolbar < backHeight.button * 2, `Back navigation takes a single toolbar row: ${JSON.stringify(backHeight)}`);
   const previous = await narrowReader.locator('h2').first().textContent();
   await narrowBack.click();
   const rowFocus = () => narrow.evaluate(() => document.activeElement?.closest('[data-row-id]')?.getAttribute('data-row-id') ?? null);

@@ -1,7 +1,7 @@
 // The frame every page shares: the title bar and its navigation, the sidebar, the command palette, the appearance, a narrow window.
 const category = 'Finestra e navigazione';
 const place = (page, name) => page.getByRole('navigation', { name: 'Navigazione principale' }).getByRole('button', { name });
-const sidebar = (page) => page.getByRole('navigation', { name: 'Barra laterale' });
+const sidebar = (page) => page.locator('[data-slot="sidebar"]');
 const palette = (page) => page.getByRole('dialog', { name: 'Palette comandi' });
 const sources = ['desktop/src/App.tsx', 'desktop/src/ui/AppShell.tsx', 'desktop/src/components/Sidebar.tsx'];
 
@@ -93,22 +93,22 @@ flowchart LR
     category,
     page: 'Finestra',
     summary: 'Sceglie un account, comprime ed espande la barra laterale, apre il menu dell’utente.',
-    goal: 'La barra laterale della posta sceglie di quale account si vede la posta, porta alle cartelle e alle etichette e, in fondo, ad attività, impostazioni e al menu dell’utente. Compressa lascia solo le icone.',
+    goal: 'La barra laterale della posta sceglie di quale account si vede la posta, porta alle cartelle e alle etichette e, in fondo, nella riga dell’utente, a cronologia e impostazioni. Compressa lascia solo le icone.',
     diagram: `
 flowchart TD
   A[Barra laterale] -->|«Account»| B[Tutti gli account / un account]
   B -->|sceglie un account| C[Elenco solo di quell’account, «Seleziona un messaggio»]
   A -->|«Comprimi la barra laterale»| D[Solo icone]
   D -->|«Espandi la barra laterale»| A
-  A -->|nome dell’utente in fondo| E[Menu: Impostazioni, Cronologia delle attività]`,
+  A -->|nome dell’utente in fondo| E[Menu: Account di posta, Cronologia delle attività, Impostazioni]`,
     steps: [
       {
-        user: 'Apre «Account» in cima alla barra laterale',
+        user: 'Apre il selettore degli account in cima alla barra laterale',
         see: 'L’elenco: «Tutti gli account» e ogni account con il suo indirizzo.',
         shot: 'account',
         run: async (page) => {
-          await page.getByRole('combobox', { name: 'Account' }).click();
-          await page.getByRole('option', { name: /^Work/ }).waitFor();
+          await sidebar(page).getByRole('button', { name: /^Account · / }).click();
+          await page.getByRole('menuitemradio', { name: /^Work/ }).waitFor();
         },
       },
       {
@@ -116,8 +116,8 @@ flowchart TD
         see: 'L’elenco mostra solo la posta di Work («2 da leggere») e il pannello di lettura aspetta un messaggio. I numeri accanto alle cartelle, nell’anteprima, restano quelli di tutti gli account.',
         shot: 'un-account',
         run: async (page) => {
-          await page.getByRole('option', { name: /^Work/ }).click();
-          await page.getByRole('combobox', { name: 'Account' }).filter({ hasText: 'Work' }).waitFor();
+          await page.getByRole('menuitemradio', { name: /^Work/ }).click();
+          await sidebar(page).getByRole('button', { name: 'Account · Work', exact: true }).waitFor();
         },
       },
       {
@@ -130,18 +130,17 @@ flowchart TD
         },
       },
       {
-        user: 'La espande di nuovo e apre «Etichette»',
-        see: 'Sotto le cartelle si aprono le etichette, ognuna con il suo colore: un clic mostra i messaggi che la portano.',
+        user: 'La espande di nuovo',
+        see: 'Sotto le cartelle ci sono le etichette, ognuna con il suo colore: un clic mostra i messaggi che la portano. Il titolo «Etichette» chiude il gruppo, che parte già chiuso quando sono più di sei.',
         shot: 'etichette',
         run: async (page) => {
           await page.getByRole('button', { name: 'Espandi la barra laterale' }).click();
-          await sidebar(page).getByRole('button', { name: 'Etichette' }).click();
           await sidebar(page).getByRole('button', { name: 'Projects' }).waitFor();
         },
       },
       {
         user: 'Preme il proprio nome in fondo alla barra',
-        see: 'Il menu dell’utente: «Impostazioni» e «Cronologia delle attività».',
+        see: 'Il menu dell’utente: «Account di posta», «Cronologia delle attività» e «Impostazioni».',
         shot: 'menu-utente',
         run: async (page) => {
           await page.getByRole('complementary').getByRole('button', { name: /^Alex/ }).click();

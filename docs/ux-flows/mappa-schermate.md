@@ -94,7 +94,7 @@ flowchart TD
   list -->|«Seleziona messaggi»| multi[Selezione multipla]
   multi -->|«Seleziona i messaggi caricati»| selected[Tutte le righe caricate] -->|«Annulla selezione»| list
   list -->|tasto destro| rowmenu[Menu della riga]
-  list -->|chip Tutte / Urgenti / Notifiche / Newsletter| list
+  list -->|filtro Tutte / Urgenti / Notifiche / Newsletter| list
   list -->|«Conversazioni»| threads[Conversazioni] -->|espandi e scegli un messaggio| reader
   reader -->|Rispondi, Inoltra| composer[Compositore]
   reader -->|«Completa», «Archivia messaggio» o «Fissa messaggio»| undo[Avviso con «Annulla»]

@@ -53,13 +53,13 @@ import UndoStack from './components/UndoStack';
 import { refreshActivity } from './lib/activity-center';
 import ActivityPage from './components/ActivityPage';
 import { applyActivityEvent, type Activity } from './lib/activity';
-import { call, desktop, errorText, shortDate } from './lib/api';
+import { call, desktop, errorText } from './lib/api';
 import { syncGoogleCalendars } from './lib/calendar';
 import { readPreference, savePreference } from './lib/preferences';
 import { appearancePreference, resolvedAppearance, saveAppearance, systemPrefersDark, type Appearance } from './lib/appearance';
 import { applyLook, saveLook, savedLook } from './theme/apply-look';
 import type { Look } from './theme/look';
-import { configureRegional, configureRegionalWording, regionalLocale, regionalTimeZone } from './lib/regional';
+import { configureRegional, configureRegionalWording, regionalLocale, regionalTimeZone, rowDate } from './lib/regional';
 import { backendText, folderLabel, isItalian, setLanguageLocale, tr, useLanguage } from './lib/i18n';
 import { draftRecipients, personIndex, type PersonIndex } from './lib/people';
 import { ownAddresses, replyAllRecipients } from './lib/reply-all';
@@ -1119,6 +1119,11 @@ function MainWindow() {
         notify(errorText(e), true);
       });
   }
+  /** The settings, at one of their sections. */
+  function openSettings(section: string) {
+    navigate('Settings');
+    void tick().then(() => settingsPanel.current?.showSection(section));
+  }
   function selectAccount(id: number | null) {
     // Account buttons filter mail, so pages without mail hand over to the inbox.
     if (!isMailView()) return navigate('Inbox', { id });
@@ -1157,8 +1162,7 @@ function MainWindow() {
       case 'index':
       case 'history':
       case 'model':
-        navigate('Settings');
-        void tick().then(() => settingsPanel.current?.showSection('Search'));
+        openSettings('Search');
         break;
       case 'contacts':
         navigate('Contacts');
@@ -1929,8 +1933,8 @@ function MainWindow() {
               .catch(() => {}),
           ),
         openDrafts: () => navigate('Drafts'),
-        openAccounts: () => (navigate('Settings'), void tick().then(() => settingsPanel.current?.showSection('Accounts'))),
-        openServer: () => (navigate('Settings'), void tick().then(() => settingsPanel.current?.showSection('Compute'))),
+        openAccounts: () => openSettings('Accounts'),
+        openServer: () => openSettings('Compute'),
       }),
     );
     // Mail links to the composer: a message's, and in the desktop app those Windows hands to Qamille.
@@ -2230,6 +2234,7 @@ function MainWindow() {
                 undoActions={workspace.undo_actions}
                 openActivity={openActivity}
                 showAllActivity={() => navigate('Activity')}
+                openAccounts={() => openSettings('Accounts')}
               />
             }
           >
@@ -2306,9 +2311,7 @@ function MainWindow() {
                     }
                     accounts={workspace.accounts}
                     emptyAction={mailPanes === 1 && workspace.accounts.length === 0 && (
-                      <Button variant="primary" onClick={() => navigate('Settings', undefined, () => {
-                        void tick().then(() => settingsPanel.current?.showSection('Accounts'));
-                      })}>
+                      <Button variant="primary" onClick={() => openSettings('Accounts')}>
                         {tr('Collega un account', 'Connect an account')}
                       </Button>
                     )}
@@ -2354,10 +2357,7 @@ function MainWindow() {
                         settingsChanged(connection);
                         notify(tr('Account Google collegato', 'Google account connected'));
                       },
-                      otherWays: () => {
-                        navigate('Settings');
-                        void tick().then(() => settingsPanel.current?.showSection('Accounts'));
-                      },
+                      otherWays: () => openSettings('Accounts'),
                     }}
                   />
                 </ContentSplit>
@@ -2393,6 +2393,7 @@ function MainWindow() {
                 />
               ) : view === 'Contacts' ? (
                 <Contacts
+                  accounts={workspace.accounts}
                   notify={notify}
                   // A message to a contact is a new message with its address in «A»: the path of a mailto: link.
                   writeTo={(address) => void composeMailto({ to: [address], cc: [], bcc: [], subject: '', body: '' })}
@@ -2401,10 +2402,7 @@ function MainWindow() {
                 <Meetings
                   notify={notify}
                   settings={workspace.settings}
-                  openSettings={(section) => {
-                    navigate('Settings');
-                    void tick().then(() => settingsPanel.current?.showSection(section));
-                  }}
+                  openSettings={openSettings}
                 />
               ) : view === 'Activity' ? (
                 <ActivityPage activities={s.backendActivities} accounts={workspace.accounts} />
@@ -2438,7 +2436,7 @@ function MainWindow() {
                               leading={people.length > 1
                                 ? <AvatarGroup items={people} max={3} size="xs" label={tr('Destinatari', 'Recipients')} />
                                 : people.length ? <Avatar name={people[0].name} size="xs" decorative /> : <Icon name="edit" size={16} />}
-                              meta={<time>{shortDate(draft.updated)}</time>}
+                              meta={<time>{rowDate(draft.updated)}</time>}
                               facts={draft.send_at ? [{ text: tr('Programmata', 'Scheduled') }] : undefined}
                               onClick={() => openComposer(draft)}
                             />
@@ -2463,10 +2461,7 @@ function MainWindow() {
                   active={view === 'Calendar'}
                   notify={showNotice}
                   resume={() => navigate('Calendar')}
-                  openSettings={() => {
-                    navigate('Settings');
-                    void tick().then(() => settingsPanel.current?.showSection('Accounts'));
-                  }}
+                  openSettings={() => openSettings('Accounts')}
                 />
               )}
               {assistantVisited && (

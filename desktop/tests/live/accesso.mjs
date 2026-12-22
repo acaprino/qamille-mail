@@ -8,23 +8,24 @@ const configured = (app) => app.page.getByRole('list', { name: 'Account configur
 const signIn = (app) => app.page.getByRole('dialog', { name: 'Accedi con Google' });
 const guide = (app) => app.page.getByRole('dialog', { name: 'Come attivare l\'accesso Google' });
 const accounts = async (app) => (await app.invoke('workspace_snapshot')).accounts.map((a) => a.email);
-const question = (app, email) => app.page.locator('[data-slot="note"]').filter({ hasText: `Rimuovere ${email} da questo computer?` });
+const adding = (app) => app.page.getByRole('dialog', { name: 'Aggiungi un account' });
+const withPassword = (app) => app.page.getByRole('dialog', { name: 'Collega con una password per le app' });
+const question = (app, email) => app.page.getByRole('dialog', { name: `Rimuovere ${email} da questo computer?` });
 const waits = (app) => until('the program waits on Google’s page', () => app.invoke('google_sign_in_page')).then((page) => new URL(page));
 const arrives = (app, subject) => app.box.add(compose({ from: BRUNO, to: ALBA, subject, body: subject }));
 
 async function appPassword(app, name, email, password) {
-  await app.section('Account');
-  const field = app.field('Nome dell\'account');
-  if (!(await field.isVisible())) await app.button('Usa una password per le app di Google').click();
-  await field.fill(name);
-  await app.page.getByLabel(/^Email/).fill(email);
-  await app.page.getByLabel(/^Password per le app/).fill(password);
-  await app.button('Collega account').click();
+  const box = withPassword(app);
+  if (!(await box.isVisible())) await app.addAccount('Password per le app di Google');
+  await box.getByLabel(/^Email/).fill(email);
+  await box.getByLabel(/^Password per le app/).fill(password);
+  await app.field('Nome dell\'account', box).fill(name);
+  await app.button('Collega account', box).click();
 }
+const askToRemove = async (app, email) => (await app.mailboxMenu(email, 'Rimuovi la casella…')).click();
 async function removeMailbox(app, email) {
-  await app.section('Account');
-  await app.button(`Rimuovi la casella ${email}`).click();
-  await app.button('Rimuovi', question(app, email)).click();
+  await askToRemove(app, email);
+  await app.button('Rimuovi la casella', question(app, email)).click();
   await until(`${email} is gone`, async () => !(await accounts(app)).includes(email), { timeout: 60000 });
 }
 
@@ -39,13 +40,12 @@ export default [
   ['«Rimuovi la casella» toglie posta e bozze da qui e lascia Gmail com’è', async (app) => {
     await app.write({ subject: 'Bozza della casella', body: 'Da controllare' });
     await app.button('Salva e chiudi la bozza', app.composer).click();
-    await app.section('Account');
-    const remove = app.button(`Rimuovi la casella ${ME}`);
-    await remove.click();
+    await askToRemove(app, ME);
     await app.button('Annulla', question(app, ME)).click();
     await question(app, ME).waitFor({ state: 'hidden' });
     assert.deepEqual(await accounts(app), [ME]);
-    await remove.click();
+    await askToRemove(app, ME);
+    await question(app, ME).getByText(/Anche le bozze locali \(\d/).waitFor();
     await app.button('Controlla le bozze', question(app, ME)).click();
     await app.page.getByRole('list', { name: 'Bozze' }).getByRole('button', { name: /Bozza della casella/ }).waitFor();
     const held = app.box.messages.length;
@@ -56,7 +56,7 @@ export default [
     assert.equal(await app.row('Benvenuta in studio').count(), 0);
     assert.equal(app.box.messages.length, held);
   }],
-  ['Senza caselle: «Collega un account», la guida e «Opzioni sviluppatore»', async (app) => {
+  ['Senza caselle: «Aggiungi account» chiede il tipo, con la guida e «Opzioni sviluppatore»', async (app) => {
     const mine = app.page.getByRole('heading', { name: 'I tuoi account email' });
     await app.folder('Posta in arrivo');
     await narrow(app, async () => {
@@ -66,7 +66,13 @@ export default [
     await app.folder('Posta in arrivo');
     await app.button('Un altro indirizzo o provider').click();
     await mine.waitFor();
-    await app.button('Come attivare l\'accesso Google').click();
+    await app.page.getByText('Nessun account collegato', { exact: true }).waitFor();
+    await app.button('Aggiungi account').click();
+    await app.button(/^Posta certificata/, adding(app)).click();
+    const pec = app.page.getByRole('dialog', { name: 'Collega una casella PEC' });
+    assert.ok(await app.button('Collega la casella PEC', pec).isDisabled(), 'nothing is typed yet');
+    await app.button('Indietro', pec).click();
+    await app.button('Come attivare l\'accesso Google', adding(app)).click();
     await answering(app, 'open_link', null, async (asked) => {
       const links = await guide(app).getByRole('link').all();
       assert.ok(links.length >= 8, `${links.length} links`);
@@ -77,7 +83,8 @@ export default [
     });
     await app.button('Chiudi', guide(app)).last().click();
     await guide(app).waitFor({ state: 'hidden' });
-    await app.button('Come attivare l\'accesso Google').click();
+    await app.button('Aggiungi account').click();
+    await app.button('Come attivare l\'accesso Google', adding(app)).click();
     await app.button('Inserisci credenziali', guide(app)).click();
     const id = app.field('ID client desktop di Google');
     await until('the field has the focus', () => id.evaluate((field) => field === document.activeElement));
@@ -89,7 +96,7 @@ export default [
         const { settings, has_google_secret } = await app.invoke('workspace_snapshot');
         return settings.google_client_id === client && has_google_secret;
       });
-      await app.button('Accedi con Google').click();
+      await app.addAccount('Google');
       assert.equal((await waits(app)).searchParams.get('client_id'), client);
       await app.button('Annulla accesso', signIn(app)).click();
       await signIn(app).waitFor({ state: 'hidden' });
@@ -98,8 +105,7 @@ export default [
     await save(CLIENT.id, CLIENT.secret);
   }],
   ['«Nascondi» lascia andare avanti l’accesso, «Mostra avanzamento accesso» lo riapre', async (app) => {
-    await app.section('Account');
-    await app.button('Accedi con Google').click();
+    await app.addAccount('Google');
     await waits(app);
     await app.button('Nascondi', signIn(app)).click();
     await signIn(app).waitFor({ state: 'hidden' });
@@ -112,8 +118,7 @@ export default [
     await app.row('Benvenuta in studio').first().waitFor({ timeout: 60000 });
   }],
   ['Annullare l’accesso dalla finestra lascia le cose come sono', async (app) => {
-    await app.section('Account');
-    await app.button('Aggiungi un account Google').click();
+    await app.addAccount('Google');
     await waits(app);
     await app.button('Annulla accesso').click();
     await signIn(app).waitFor({ state: 'hidden' });
@@ -121,12 +126,11 @@ export default [
     assert.deepEqual(await accounts(app), [ME]);
   }],
   ['Un rifiuto sulla pagina di Google si legge, si apre la guida e si può riprovare', async (app) => {
-    await app.section('Account');
-    await app.button('Aggiungi un account Google').click();
+    await app.addAccount('Google');
     await app.approve(OTHER, { deny: true });
     await app.button('Come attivare l\'accesso Google', signIn(app)).click();
     await app.button('Chiudi', guide(app)).last().click();
-    await app.button('Aggiungi un account Google').click();
+    await app.addAccount('Google');
     const refused = await app.approve(OTHER, { deny: true });
     await app.button('Riprova', signIn(app)).click();
     await until('Google is asked again', async () => {
@@ -139,11 +143,13 @@ export default [
   }],
   ['Una password per le app sbagliata non collega nulla, quella giusta sì', async (app) => {
     await appPassword(app, 'Studio', OTHER, 'sbagliatasbaglia');
-    await app.page.getByText(/Google ha rifiutato questo indirizzo e questa password/).first().waitFor();
+    // The refusal is said in the window, that keeps what was typed.
+    await withPassword(app).getByText(/Google ha rifiutato questo indirizzo e questa password/).waitFor();
     assert.deepEqual(await accounts(app), [ME]);
     // As Google shows it: in four groups.
     await appPassword(app, 'Studio', OTHER, 'abcd efgh ijkl mnop');
     await until('two accounts', async () => (await accounts(app)).length === 2);
+    await withPassword(app).waitFor({ state: 'hidden' });
     await configured(app).getByText(OTHER).first().waitFor();
     await app.folder('Posta in arrivo');
     await app.row('Solo per lo studio').first().waitFor({ timeout: 60000 });

@@ -124,9 +124,27 @@ export class LiveApp {
     if (!(await this.sidebar.getByRole('button', { name: /^Posta in arrivo/ }).count())) await this.place('Posta');
     await this.sidebar.getByRole('button', { name: new RegExp(`^${name}`) }).click();
   }
+  /** Looks at one mailbox, or at all of them, from the chooser at the head of the sidebar. */
+  async account(name) {
+    await this.sidebar.getByRole('button', { name: /^Account · / }).click();
+    await this.page.getByRole('menuitemradio', { name }).click();
+  }
   async section(name) {
     if (!(await this.page.getByRole('heading', { name: 'Impostazioni', exact: true }).count())) await this.sidebar.getByRole('button', { name: 'Impostazioni', exact: true }).click();
-    await this.sidebar.getByRole('button', { name: new RegExp(`^${name}`) }).click();
+    // «Account · Tutti gli account» is the chooser at the head, not the section.
+    await this.sidebar.getByRole('button', { name: new RegExp(`^${name}(?! ·)`) }).click();
+  }
+  /** Impostazioni → Account: «Aggiungi account», then the kind of account by how its row starts. */
+  async addAccount(kind) {
+    await this.section('Account');
+    await this.button('Aggiungi account').click();
+    await this.button(new RegExp(`^${kind}`), this.page.getByRole('dialog', { name: 'Aggiungi un account' })).click();
+  }
+  /** Impostazioni → Account: the command of a mailbox, from the menu at the end of its row. */
+  async mailboxMenu(email, command) {
+    await this.section('Account');
+    await this.button(`Azioni per ${email}`).click();
+    return this.page.getByRole('menuitem', { name: command }).or(this.page.getByRole('menuitemcheckbox', { name: command }));
   }
   /** The rows that are there, not the drawing of one on its way out. */
   row(subject) { return this.page.locator('.mail-row:not([data-slot="item-exit"] *)').filter({ hasText: subject }); }

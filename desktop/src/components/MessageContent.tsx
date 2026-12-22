@@ -27,8 +27,8 @@ export function MessageAttachments({ files, currentId, onOpen }: {
   if (!files.length) return null;
   const title = tr('Allegati', 'Attachments');
   return (
-    <ItemGroup level={3} title={title} count={files.length}>
-      <ItemList aria-label={title}>
+    <ItemGroup level={3} flush title={title} count={files.length}>
+      <ItemList flush aria-label={title}>
         {files.map((file) => {
           const message = isMessageAttachment(file.name, file.mime);
           return (

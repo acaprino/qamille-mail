@@ -90,7 +90,7 @@ try {
   const search = page.getByRole('searchbox', { name: 'Search mail', exact: true });
   const head = page.locator('[data-slot="sidebar-head"]');
   await expect(head.locator('[data-slot="sidebar-collapse"]')).toBeVisible();
-  await expect(head.getByRole('combobox', { name: 'Account' })).toBeVisible();
+  await expect(head.getByRole('button', { name: /^Account · / })).toBeVisible();
   const reader = page.locator('[data-slot="content-split-main"]');
   const original = await reader.boundingBox();
   assert.ok(original);

@@ -17,7 +17,7 @@ const body = 'Ricevuto, allego la convocazione.';
 const recipient = 'qa@example.invalid';
 const original = store.emails.find((mail) => mail.id === 4);
 const row = (title) => page.locator('.mail-row', { hasText: title }).locator('[data-mail-open]');
-const folder = (name) => page.getByRole('list', { name: 'Folders' }).getByRole('button', { name }).click();
+const folder = (name) => page.locator('[data-slot="sidebar"]').getByRole('button', { name }).click();
 const composer = page.getByRole('tabpanel');
 const send = () => composer.getByRole('button', { name: 'Send', exact: true }).click();
 const files = composer.locator('[data-compose-attachments] [data-slot=item-row]');

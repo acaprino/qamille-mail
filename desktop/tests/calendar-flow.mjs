@@ -370,7 +370,7 @@ try {
 
   // The all-day band opens an event that lasts all day.
   await page.locator('[data-slot="schedule-all-day"]').getByRole('button', { name: /^Add event/ }).first().click();
-  await expect(page.getByRole('dialog', { name: 'New event' }).getByRole('checkbox', { name: 'All day' })).toBeChecked();
+  await expect(page.getByRole('dialog', { name: 'New event' }).getByRole('switch', { name: 'All day' })).toBeChecked();
   await page.getByRole('dialog', { name: 'New event' }).getByRole('button', { name: 'Cancel', exact: true }).click();
 
   // An empty hour opens the editor on that hour.
@@ -398,14 +398,14 @@ try {
   console.log('PASS changing the start keeps the duration and invalid ranges are named');
 
   // All-day shows inclusive dates and stores the exclusive end the providers expect.
-  // The checkbox is Ark's: its box covers the input, so the row (its label) takes the click.
+  // The switch is Ark's: its track covers the input, so the row's name (its label) takes the click.
   await sheet.getByText('All day', { exact: true }).click();
-  await expect(sheet.getByRole('checkbox', { name: 'All day' })).toBeChecked();
+  await expect(sheet.getByRole('switch', { name: 'All day' })).toBeChecked();
   const startDate = await dateText(sheet.getByLabel('Start date'));
   await expect(sheet.getByLabel('End date')).toHaveText(startDate);
   await expect(sheet).toContainText('1 day');
   await sheet.getByText('All day', { exact: true }).click();
-  await expect(sheet.getByRole('checkbox', { name: 'All day' })).not.toBeChecked();
+  await expect(sheet.getByRole('switch', { name: 'All day' })).not.toBeChecked();
   await expect(sheet.getByLabel('Start time')).toHaveValue('16:00');
   await expect(sheet.getByLabel('End time')).toHaveValue('17:00');
   // With Google connected, new events go to the account's own calendar; the editor offers the others.

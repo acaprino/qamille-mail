@@ -40,7 +40,7 @@ Usa il [profilo di collaudo](README.md) con Work e Personal, una conversazione c
 
 Serve una casella PEC vera, di prova, e un'altra casella PEC che faccia da destinatario. Il profilo simulato non ne ha una.
 
-1. In Impostazioni, Account, Posta certificata (PEC) scegli il gestore. Prova prima una password sbagliata. L'errore dice che il gestore l'ha rifiutata e non compare nessuna casella. Con quella giusta la casella compare e scarica la posta.
+1. In Impostazioni, Account, premi Aggiungi account, scegli Posta certificata (PEC) e poi il gestore. Prova prima una password sbagliata. L'errore dice che il gestore l'ha rifiutata e non compare nessuna casella. Con quella giusta la casella compare e scarica la posta.
 2. Apri una PEC ricevuta. Mittente, oggetto e allegati sono quelli di chi ha scritto, non del gestore. Esportala come EML e apri il file con un altro programma. Dentro ci sono la busta, `daticert.xml` e `postacert.eml`.
 3. Scrivi una PEC all'altra casella, con un PDF. Il pulsante dice Invia PEC e Ccn non c'è. Dopo l'invio lo stato passa da Nessuna ricevuta ad Accettata e poi a Consegnata. Nella webmail del gestore il messaggio è una sola volta in Inviata.
 4. Scrivi a due destinatari, di cui uno con un indirizzo PEC inesistente. Lo stato è diverso per ciascuno. Apri una ricevuta. Rispondi è disattivato.
@@ -53,7 +53,7 @@ Serve una casella PEC vera, di prova, e un'altra casella PEC che faccia da desti
 |---|---|---|
 | P01 | Account, Tutti gli account, ciascuna casella, Etichette chiuse e aperte, ciascuna etichetta. Rimuovi una casella sintetica durante il rientro con la lettura sospesa. | Origine, titolo e righe concordano. Nessun dettaglio della casella rimossa, neppure dopo la risposta tardiva o annullando una ricerca. |
 | P02 | Posta in arrivo, Da fare, Posticipati, In attesa, Bozze, Inviati, Archivio, Cestino | Verifica una riga nota presente e una esclusa, cartella vuota e ritorno. Bozze avvisa che restano su questo computer fino all’invio. Per Cestino simula anche recupero remoto. |
-| P03 | Tutte, Urgenti, Notifiche, Newsletter, secondo clic, Mostra altri messaggi | Confronta i tipi, nessun duplicato alla pagina successiva. Il filtro rimane attivo e il totale non confonde caricati e visibili. |
+| P03 | Tutte, Urgenti, Notifiche, Newsletter, Mostra altri messaggi | Confronta i tipi, nessun duplicato alla pagina successiva. Il filtro rimane attivo e il totale non confonde caricati e visibili. |
 | P04 | Email, Conversazioni, espandi e richiudi riga, apri risposta, nascondi ramo, mostra un’altra risposta | Ordine e indentazione corrispondono ai messaggi. Conteggi e stato letto si aggiornano anche oltre la prima pagina. |
 | P05 | Frecce su e giù, Apri, precedente, successivo, Torna ai messaggi | Estremi disabilitati. In vista stretta il solo spostamento del focus non marca letto. Indietro torna alla riga. |
 | P06 | Da, A, Tutti i destinatari, copia di ciascun indirizzo e oggetto, Dettagli, Nascondi e Chiudi dettagli | Controlla gli appunti di test e confronta casella, categoria, cartella e data con l’originale. |

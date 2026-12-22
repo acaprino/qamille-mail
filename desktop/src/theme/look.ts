@@ -87,12 +87,6 @@ export function qamilleColors(colors: Readonly<Record<string, string>>, over: Ov
     '--priority-bg': c('warning-soft'),
     '--priority-wash': over(c('warning-soft'), c('raised'), 0.42),
     '--danger-border': over(c('destructive'), c('destructive-soft'), 0.22),
-    // The colours of the labels: five of Sigrid's data colours (blue, violet, emerald, amber, pink).
-    '--label-1': c('mark-11'),
-    '--label-2': c('mark-14'),
-    '--label-3': c('mark-8'),
-    '--label-4': c('mark-5'),
-    '--label-5': c('mark-17'),
   };
 }
 

@@ -1,14 +1,13 @@
 import { useEffect, useRef, type ChangeEvent } from 'react';
 import Button from '../ui/Button';
 import Avatar from '../ui/Avatar';
-import Badge from '../ui/Badge';
 import Checkbox from '../ui/Checkbox';
 import ContentSplit from '../ui/ContentSplit';
 import CopyButton from '../ui/CopyButton';
 import Empty from '../ui/Empty';
 import Icon from '../ui/Icon';
 import { DescriptionList, ItemList, ItemRow } from '../ui/ItemList';
-import { Column } from '../ui/Layout';
+import { Cell, Cluster, Column, Heading, Section, Text } from '../ui/Layout';
 import Menu from '../ui/Menu';
 import Modal, { ModalFooter } from '../ui/Modal';
 import Note from '../ui/Note';
@@ -18,11 +17,13 @@ import { call, CommandError, desktop, errorText, initials } from '../lib/api';
 import { bookLabel, folderLabel, isItalian, tr } from '../lib/i18n';
 import { contactSyncNotice } from '../lib/contact-sync-notice';
 import { signInStopped } from '../lib/google-sign-in';
-import { useViewSidebar } from '../lib/view-sidebar';
+import { bookGroups } from '../lib/account-groups';
+import { useViewSidebar, type SidebarEntry } from '../lib/view-sidebar';
 import { useReactive } from '../lib/store';
 import { cn } from '../lib/utils';
 import {
   emptyContact,
+  type Account,
   type BookView,
   type ContactFields,
   type ContactPage,
@@ -39,8 +40,11 @@ import GoogleWait from './contacts/GoogleWait';
 import MergeDialog from './contacts/MergeDialog';
 
 const CONTACT_PAGE_SIZE = 500;
+const BOOK_ICONS: Record<BookView['kind'], string> = { Local: 'device', Google: 'contacts', GoogleOther: 'account', Mail: 'mail' };
 
 export type ContactsProps = {
+  /** The mailboxes, whose names head their address books in the sidebar. */
+  accounts: Account[];
   notify: (message: string, error?: boolean) => void;
   /** Opens a new message to this address. */
   writeTo: (address: string) => void;
@@ -55,7 +59,7 @@ type FormState = {
 // A plain copy (store values are proxies, which structuredClone refuses).
 const copy = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
-export default function Contacts({ notify, writeTo }: ContactsProps) {
+export default function Contacts({ accounts, notify, writeTo }: ContactsProps) {
   // Read after awaits, in the listener and in timers: a deep store, always current.
   const s = useReactive(() => ({
     books: [] as BookView[],
@@ -313,23 +317,31 @@ export default function Contacts({ notify, writeTo }: ContactsProps) {
     });
   }
   const bookName = (id: string) => s.books.find((b) => b.id === id)?.label ?? id;
+  const sideBooks = bookGroups(s.books.map((b) => ({ ...b, label: bookLabel(b.label) })), accounts);
+  const bookRow = (book: BookView, label: string): SidebarEntry => ({
+    id: book.id,
+    label,
+    name: book.label,
+    icon: BOOK_ICONS[book.kind],
+    active: s.bookFilter === book.id,
+    onSelect: () => (s.bookFilter = book.id),
+  });
   // The address books and the duplicates to sort out are the sidebar's rows while this view is in sight.
   useViewSidebar([
     {
       id: 'books',
       label: tr('Rubriche', 'Address books'),
-      className: 'contact-books',
       entries: [
         { id: 'all', label: tr('Tutte le rubriche', 'All address books'), icon: 'contacts', active: s.bookFilter === 'all', onSelect: () => (s.bookFilter = 'all') },
-        ...s.books.map((b) => ({
-          id: b.id,
-          label: bookLabel(b.label),
-          icon: 'contacts',
-          active: s.bookFilter === b.id,
-          onSelect: () => (s.bookFilter = b.id),
-        })),
+        ...sideBooks.own.map((book) => bookRow(book, book.label)),
       ],
     },
+    // One group for each mailbox, whose name its rows need not repeat.
+    ...sideBooks.groups.map((group) => ({
+      id: `books-${group.address}`,
+      label: group.heading,
+      entries: group.books.map(({ book, label }) => bookRow(book, label)),
+    })),
     ...(s.duplicates.length > 0
       ? [
           {
@@ -431,11 +443,12 @@ export default function Contacts({ notify, writeTo }: ContactsProps) {
   const primaryLine = (c: ContactView) =>
     c.fields.emails[0]?.value || c.fields.phones[0]?.value || '';
   const displayName = (c: ContactView) => c.fields.name || primaryLine(c) || '—';
-  // The row's second line: what the name line does not already say.
+  // The row's second line: what the name line does not already say, and the books the person is in.
   const detailLine = (c: ContactView) =>
     [
       c.fields.name ? primaryLine(c) : c.fields.emails[0] ? c.fields.phones[0]?.value : '',
       c.hidden ? tr('nascosto', 'hidden') : '',
+      ...c.origins.map((origin) => bookLabel(origin.label)),
     ]
       .filter(Boolean)
       .join(' · ');
@@ -530,64 +543,68 @@ export default function Contacts({ notify, writeTo }: ContactsProps) {
               aria-hidden="true"
               onChange={(event) => void importFile(event)}
             />
-            <Column pad="sm">
-              {s.authorizing && <GoogleWait />}
-              {s.consent.filter((book) => book !== s.authorizing).map((book) => (
-                <Note
-                  key={book}
-                  title={s.consentTitle || tr('Serve il tuo permesso', 'Permission needed')}
-                  actions={
-                    <Button variant="secondary" disabled={s.authorizing !== ''} onClick={() => void allowRead(book)}>
-                      {tr('Consenti la lettura', 'Allow reading')}
-                    </Button>
-                  }
-                >
-                  {tr(
-                    `Per leggere i contatti di ${bookName(book)} serve il tuo permesso.`,
-                    `Reading the contacts of ${bookName(book)} needs your permission.`,
+            <Column pad="xs" gap="xs">
+              {/* The notices stand on the line of the title, as the names under them. */}
+              {(!!s.authorizing || s.consent.length > 0 || s.undoId !== null || s.panel) && (
+                <Column pad="md" gap="md">
+                  {s.authorizing && <GoogleWait />}
+                  {s.consent.filter((book) => book !== s.authorizing).map((book) => (
+                    <Note
+                      key={book}
+                      title={s.consentTitle || tr('Serve il tuo permesso', 'Permission needed')}
+                      actions={
+                        <Button variant="secondary" disabled={s.authorizing !== ''} onClick={() => void allowRead(book)}>
+                          {tr('Consenti la lettura', 'Allow reading')}
+                        </Button>
+                      }
+                    >
+                      {tr(
+                        `Per leggere i contatti di ${bookName(book)} serve il tuo permesso.`,
+                        `Reading the contacts of ${bookName(book)} needs your permission.`,
+                      )}
+                    </Note>
+                  ))}
+                  {s.undoId !== null && (
+                    <Note
+                      tone="success"
+                      title={tr('Contatti uniti', 'Contacts merged')}
+                      actions={
+                        <>
+                          <Button variant="text" disabled={s.busy} onClick={() => void undoLastMerge()}>
+                            {tr('Annulla unione', 'Undo merge')}
+                          </Button>
+                          <Button
+                            variant="icon"
+                            aria-label={tr('Chiudi', 'Dismiss')}
+                            tip={tr('Chiudi', 'Dismiss')}
+                            onClick={() => (s.undoId = null)}
+                          >
+                            <Icon name="close" size={14} />
+                          </Button>
+                        </>
+                      }
+                    />
                   )}
-                </Note>
-              ))}
-              {s.undoId !== null && (
-                <Note
-                  tone="success"
-                  title={tr('Contatti uniti', 'Contacts merged')}
-                  actions={
-                    <>
-                      <Button variant="text" disabled={s.busy} onClick={() => void undoLastMerge()}>
-                        {tr('Annulla unione', 'Undo merge')}
-                      </Button>
-                      <Button
-                        variant="icon"
-                        aria-label={tr('Chiudi', 'Dismiss')}
-                        tip={tr('Chiudi', 'Dismiss')}
-                        onClick={() => (s.undoId = null)}
-                      >
-                        <Icon name="close" size={14} />
-                      </Button>
-                    </>
-                  }
-                />
-              )}
-              {s.panel && (
-                <DuplicatesPanel
-                  groups={s.duplicates}
-                  busy={s.busy}
-                  same={(g) => void same(g)}
-                  different={(g) => void different(g)}
-                  merge={(g) => (s.merging = g)}
-                  close={() => (s.panel = false)}
-                />
+                  {s.panel && (
+                    <DuplicatesPanel
+                      groups={s.duplicates}
+                      busy={s.busy}
+                      same={(g) => void same(g)}
+                      different={(g) => void different(g)}
+                      merge={(g) => (s.merging = g)}
+                      close={() => (s.panel = false)}
+                    />
+                  )}
+                </Column>
               )}
               {s.items.length > 0 && (
                 <ItemList aria-label={tr('Contatti', 'Contacts')}>
                   {s.items.map((c) => (
                     <ItemRow
                       key={c.id}
-                      leading={<Avatar name={displayName(c)} size="xs" decorative />}
+                      leading={<Avatar name={displayName(c)} size="sm" decorative />}
                       title={displayName(c)}
-                      description={detailLine(c) || undefined}
-                      facts={c.origins.map((origin) => ({ text: bookLabel(origin.label) }))}
+                      description={detailLine(c)}
                       current={c.id === s.selectedId}
                       onClick={() => (s.selectedId = c.id)}
                     />
@@ -595,9 +612,11 @@ export default function Contacts({ notify, writeTo }: ContactsProps) {
                 </ItemList>
               )}
               {s.nextOffset !== null && (
-                <Button variant="text" disabled={s.loadingMore} onClick={() => void load(true)}>
-                  {tr('Carica altri contatti', 'Load more contacts')}
-                </Button>
+                <Column pad="lg" align="center">
+                  <Button variant="secondary" disabled={s.loadingMore} onClick={() => void load(true)}>
+                    {tr('Carica altri contatti', 'Load more contacts')}
+                  </Button>
+                </Column>
               )}
               {s.loaded && !s.items.length && (
                 <Empty
@@ -624,24 +643,27 @@ export default function Contacts({ notify, writeTo }: ContactsProps) {
             }
           />
         ) : (
-        <article className="contact-detail" aria-live="polite">
-            <>
-              <header>
-                {s.panes === 1 && (
-                  <Button
-                    variant="icon"
-                    aria-label={tr('Torna ai contatti', 'Back to contacts')}
-                    tip={tr('Torna ai contatti', 'Back to contacts')}
-                    onClick={() => (s.selectedId = null)}
-                  >
-                    <Icon name="back" size={18} />
-                  </Button>
-                )}
-                <Avatar name={displayName(selected)} size="md" decorative />
-                <h2>{displayName(selected)}</h2>
-              </header>
+        <article aria-live="polite">
+          <Column pad="xl" gap="xl" width="page" selectable>
+            <Cluster gap="md" justify="between">
+              <Cell grow>
+                <Cluster gap="md" wrap={false}>
+                  {s.panes === 1 && (
+                    <Button
+                      variant="icon"
+                      aria-label={tr('Torna ai contatti', 'Back to contacts')}
+                      tip={tr('Torna ai contatti', 'Back to contacts')}
+                      onClick={() => (s.selectedId = null)}
+                    >
+                      <Icon name="back" size={18} />
+                    </Button>
+                  )}
+                  <Avatar name={displayName(selected)} size="md" decorative />
+                  <Heading level={2}>{displayName(selected)}</Heading>
+                </Cluster>
+              </Cell>
               {/* What one comes here to do is to write to the person: the solid action, last. The rarer ones are in the menu. */}
-              <div className="contact-detail-actions">
+              <Cluster>
                 {writableOrigins(selected).length ? (
                   <Button variant="secondary" disabled={s.busy} onClick={() => void editContact(selected)}>
                     {tr('Modifica', 'Edit')}
@@ -674,33 +696,39 @@ export default function Contacts({ notify, writeTo }: ContactsProps) {
                     {tr('Scrivi', 'Write')}
                   </Button>
                 )}
-              </div>
+              </Cluster>
+            </Cluster>
+            {contactFacts(selected.fields).length > 0 && (
+              // Whole, whatever its length: a long address wraps, and one without spaces breaks where the column ends.
               <DescriptionList
                 aria-label={tr('Recapiti e dettagli', 'Contact details')}
-                items={[
-                  selected.fields.org || selected.fields.title ? {
-                    name: tr('Azienda', 'Company'),
-                    value: [selected.fields.title, selected.fields.org].filter(Boolean).join(' · '),
-                  } : null,
-                  ...selected.fields.emails.map((entry) => contactFact(fieldLabel(entry.label, 'Email'), entry.value)),
-                  ...selected.fields.phones.map((entry) => contactFact(fieldLabel(entry.label, tr('Telefono', 'Phone')), entry.value)),
-                  ...selected.fields.addresses.map((entry) => contactFact(fieldLabel(entry.label, tr('Indirizzo', 'Address')), entry.value)),
-                  selected.fields.birthday ? { name: tr('Compleanno', 'Birthday'), value: selected.fields.birthday } : null,
-                  selected.fields.notes ? {
-                    name: tr('Note', 'Notes'),
-                    value: <span className="whitespace-pre-wrap">{selected.fields.notes}</span>,
-                  } : null,
-                ]}
+                items={contactFacts(selected.fields).map((fact) => ({
+                  name: fact.name,
+                  value: (
+                    <Cluster justify="between" align="start" wrap={false}>
+                      <Cell grow>{fact.value}</Cell>
+                      {fact.copy && <CopyButton value={fact.value} label={`${tr('Copia', 'Copy')} ${fact.value}`} size="icon-xs" />}
+                    </Cluster>
+                  ),
+                }))}
               />
-              <h3>{tr('Origini', 'Sources')}</h3>
-              <ul className="contact-sources" aria-label={tr('Origini', 'Sources')}>
+            )}
+            {selected.fields.notes && (
+              <Section title={tr('Note', 'Notes')} level={3}>
+                <Text as="p" pre>{selected.fields.notes}</Text>
+              </Section>
+            )}
+            <Section title={tr('Origini', 'Sources')} level={3}>
+              <ItemList flush divided aria-label={tr('Origini', 'Sources')}>
                 {selected.origins.map((origin) => (
-                  <li key={origin.key}>
-                    <Badge variant={origin.writable ? 'secondary' : 'outline'}>{bookLabel(origin.label)}</Badge>
-                    <small className="muted">
-                      {origin.writable ? syncLabel(origin.sync) : tr('Sola lettura', 'Read-only')}
-                    </small>
-                    {origin.sync === 'Conflict' && (
+                  <ItemRow
+                    key={origin.key}
+                    plain
+                    title={bookLabel(origin.label)}
+                    description={origin.writable ? syncLabel(origin.sync) : tr('Sola lettura', 'Read-only')}
+                    wrapDescription
+                    contextualActions={false}
+                    actions={origin.sync === 'Conflict' && (
                       <>
                         <Button variant="text" onClick={() => void resolve(origin.key, 'mine')}>
                           {tr('Tieni la mia', 'Keep mine')}
@@ -710,10 +738,11 @@ export default function Contacts({ notify, writeTo }: ContactsProps) {
                         </Button>
                       </>
                     )}
-                  </li>
+                  />
                 ))}
-              </ul>
-            </>
+              </ItemList>
+            </Section>
+          </Column>
         </article>
         )}
       </ContentSplit>
@@ -745,20 +774,22 @@ export default function Contacts({ notify, writeTo }: ContactsProps) {
       {target && (
         <Modal
           size="sm"
-          className="contact-dialog"
           aria-label={tr('Elimina contatto', 'Delete contact')}
           onClose={() => (s.deleting = null)}
         >
-          <h2>{tr('Elimina contatto', 'Delete contact')}</h2>
-          <p className="muted">
-            {tr('Scegli da quali rubriche eliminare', 'Choose which address books to delete from')}{' '}
-            {tr('«', '“')}
-            {displayName(target)}
-            {tr('».', '”.')}
-          </p>
-          {writableOrigins(target).map((origin) => (
-            <div className="merge-book" key={origin.key}>
+          <Column gap="xs">
+            <Heading level={2}>{tr('Elimina contatto', 'Delete contact')}</Heading>
+            <Text as="p" variant="muted">
+              {tr('Scegli da quali rubriche eliminare', 'Choose which address books to delete from')}{' '}
+              {tr('«', '“')}
+              {displayName(target)}
+              {tr('».', '”.')}
+            </Text>
+          </Column>
+          <Column gap="md">
+            {writableOrigins(target).map((origin) => (
               <Checkbox
+                key={origin.key}
                 checked={s.deleteBooks.includes(origin.book)}
                 onChange={(on) =>
                   (s.deleteBooks = on
@@ -768,14 +799,14 @@ export default function Contacts({ notify, writeTo }: ContactsProps) {
               >
                 {bookLabel(origin.label)}
               </Checkbox>
-            </div>
-          ))}
-          <p className="muted">
+            ))}
+          </Column>
+          <Text as="p" variant="note">
             {tr(
               'Le schede viste nella posta non si eliminano: si possono nascondere.',
               'Cards seen in mail cannot be deleted; you can hide them.',
             )}
-          </p>
+          </Text>
           <ModalFooter>
             <Button variant="secondary" onClick={() => (s.deleting = null)}>
               {tr('Annulla', 'Cancel')}
@@ -813,14 +844,18 @@ function fieldLabel(label: string, fallback: string): string {
   return known[text.toLowerCase().replace(/[\s_-]/g, '')] ?? text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-function contactFact(name: string, value: string) {
-  return {
-    name,
-    value: (
-      <>
-        <span>{value}</span>
-        <CopyButton className="ms-1" value={value} label={`${tr('Copia', 'Copy')} ${value}`} size="icon-sm" />
-      </>
-    ),
-  };
+type ContactFact = { name: string; value: string; copy?: boolean };
+
+// What the card says of a person, one line each. The notes are apart: they are a text, not a value.
+function contactFacts(fields: ContactFields): ContactFact[] {
+  const entries = (list: ContactFields['emails'], fallback: string): ContactFact[] =>
+    list.map((entry) => ({ name: fieldLabel(entry.label, fallback), value: entry.value, copy: true }));
+  const work = [fields.title, fields.org].filter(Boolean).join(' · ');
+  return [
+    ...(work ? [{ name: tr('Azienda', 'Company'), value: work }] : []),
+    ...entries(fields.emails, 'Email'),
+    ...entries(fields.phones, tr('Telefono', 'Phone')),
+    ...entries(fields.addresses, tr('Indirizzo', 'Address')),
+    ...(fields.birthday ? [{ name: tr('Compleanno', 'Birthday'), value: fields.birthday }] : []),
+  ];
 }

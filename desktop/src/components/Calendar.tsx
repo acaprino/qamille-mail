@@ -3,12 +3,13 @@ import { calendarWords as dateWords } from '../lib/calendar-words';
 import ConfirmDialog from '../ui/ConfirmDialog';
 import SidePanel, { SheetBar, SheetBody, SheetFooter, SheetHeader } from '../ui/SidePanel';
 import Button from '../ui/Button';
-import { FieldGroup, FieldRow, FormField } from '../ui/Field';
+import { FieldGroup, FieldRow, FormField, SettingRow } from '../ui/Field';
 import { Cluster, Column, Heading, Text, ToggleGroup, ToggleGroupItem } from '../ui/Layout';
 import Note from '../ui/Note';
 import { Schedule, monthWeeks, weekDays, type ScheduleSlot, type ScheduleView } from '../ui/Schedule';
 import Select from '../ui/Select';
 import Checkbox from '../ui/Checkbox';
+import Switch from '../ui/Switch';
 import DateField from '../ui/DateField';
 import Icon from '../ui/Icon';
 import { COLORS } from '../ui/colors';
@@ -59,6 +60,7 @@ import {
 import { useReactive } from '../lib/store';
 import { tick } from '../lib/tick';
 import { useDirtyCloseGuard } from '../lib/use-dirty-close-guard';
+import { accountLabel } from '../lib/account-groups';
 import { registerCloseGuard } from '../lib/window-close';
 import { useViewSidebar, type SidebarEntry, type SidebarSection } from '../lib/view-sidebar';
 import { Input, Textarea } from '../ui/Input';
@@ -71,7 +73,7 @@ export type CalendarProps = {
   resume?: () => void;
 };
 
-type Account = { id: number; email: string; kind: string; provider_id?: string };
+type Account = { id: number; name?: string; email: string; kind: string; provider_id?: string };
 type AccountState = 'loading' | 'ready' | 'connecting' | 'consent' | 'expired' | 'signin' | 'error';
 type View = 'day' | 'week' | 'month';
 type CalendarDeletion = {
@@ -386,7 +388,8 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     for (const c of s.calendars) if (c.account_id !== undefined) ids.add(c.account_id);
     for (const e of s.calendarErrors) if (e.account_id !== undefined) ids.add(e.account_id);
     return [...ids].map((id) => {
-      const email = s.accounts.find((a) => a.id === id)?.email || `Google · ${id}`;
+      const account = s.accounts.find((a) => a.id === id);
+      const name = account ? accountLabel(account, s.accounts) : `Google · ${id}`;
       const items = s.calendars.filter((c) => c.account_id === id);
       const error = s.calendarErrors.find((e) => e.account_id === id);
       const state: AccountState =
@@ -403,7 +406,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
                 : s.calendarsLoaded
                   ? 'consent'
                   : 'loading';
-      return { id, email, items, error, state };
+      return { id, name, items, error, state };
     });
   })();
   const looseErrors = s.calendarErrors.filter((e) => e.account_id === undefined);
@@ -1224,21 +1227,19 @@ export default function Calendar({ active = true, notify, openSettings, resume }
       ? [
           {
             id: 'all',
-            className: 'calendar-list',
             entries: [
               { id: 'all', label: tr('Tutti i calendari', 'All calendars'), icon: 'calendar', pressed: allShown, onSelect: toggleAllCalendars },
             ],
           },
         ]
       : []),
-    { id: 'local', label: tr('Su questo computer', 'On this computer'), className: 'calendar-list', entries: localCalendars.map(calendarEntry) },
-    ...accountGroups.map((group) => ({ id: `account-${group.id}`, label: group.email, className: 'calendar-list', entries: accountEntries(group) })),
+    { id: 'local', label: tr('Su questo computer', 'On this computer'), entries: localCalendars.map(calendarEntry) },
+    ...accountGroups.map((group) => ({ id: `account-${group.id}`, label: group.name, entries: accountEntries(group) })),
     ...(desktop && s.calendarsLoaded && !accountGroups.length && openSettings
       ? [
           {
             id: 'google',
             label: 'Google Calendar',
-            className: 'calendar-list',
             entries: [
               {
                 id: 'add',
@@ -1256,7 +1257,6 @@ export default function Calendar({ active = true, notify, openSettings, resume }
           {
             id: 'errors',
             label: tr('Impossibile caricare i calendari.', 'Couldn’t load calendars.'),
-            className: 'calendar-list',
             entries: [
               {
                 id: 'retry',
@@ -1443,13 +1443,17 @@ export default function Calendar({ active = true, notify, openSettings, resume }
                   </Note>
                 )}
 
-                <FieldGroup label={tr('Data e ora', 'Date and time')} variant="quiet">
-                  {!formCalendar && (
-                    <Note tone="error" title={tr(
-                      'Il calendario scelto non è disponibile. Scegli un altro calendario per salvare.',
-                      'The selected calendar is unavailable. Choose another calendar to save.',
-                    )} />
-                  )}
+                {!formCalendar && (
+                  <Note tone="error" title={tr(
+                    'Il calendario scelto non è disponibile. Scegli un altro calendario per salvare.',
+                    'The selected calendar is unavailable. Choose another calendar to save.',
+                  )} />
+                )}
+                <FieldGroup
+                  label={tr('Data e ora', 'Date and time')}
+                  variant="quiet"
+                  end={!timeError && <Text variant="note">{durationLabel}</Text>}
+                >
                   {!formCalendar || (!selected && writableCalendars.length > 1) ? (
                     <FieldRow label={tr('Calendario', 'Calendar')}>
                       <Select
@@ -1461,7 +1465,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
                       />
                     </FieldRow>
                   ) : (
-                    <Text variant="note">{tr('Calendario', 'Calendar')} · {formCalendar.name}</Text>
+                    <SettingRow label={tr('Calendario', 'Calendar')} control={<Text variant="muted">{formCalendar.name}</Text>} />
                   )}
 
                   {/* Each end of the event is one row: its day and, beside it, its time. */}
@@ -1471,7 +1475,8 @@ export default function Calendar({ active = true, notify, openSettings, resume }
                       s.allDay ? undefined : (
                         <Input
                           type="time"
-                          short="xs"
+                          // The narrowest step that holds «11:00 AM»: the field writes the time as Windows does.
+                          short="sm"
                           aria-label={tr('Ora di inizio', 'Start time')}
                           required
                           value={startTime()}
@@ -1494,7 +1499,8 @@ export default function Calendar({ active = true, notify, openSettings, resume }
                       s.allDay ? undefined : (
                         <Input
                           type="time"
-                          short="xs"
+                          // The narrowest step that holds «11:00 AM»: the field writes the time as Windows does.
+                          short="sm"
                           aria-label={tr('Ora di fine', 'End time')}
                           required
                           value={endTime()}
@@ -1511,18 +1517,11 @@ export default function Calendar({ active = true, notify, openSettings, resume }
                       translations={calendarWords}
                     />
                   </FieldRow>
-                  <Cluster justify="between" gap="sm">
-                    {desktop && (
-                        <Checkbox checked={s.allDay} onChange={setAllDay}>
-                          {tr('Tutto il giorno', 'All day')}
-                        </Checkbox>
-                    )}
-                    {timeError ? (
-                      <Note tone="error" title={tr('La fine deve essere dopo l’inizio', 'End must be after start')} />
-                    ) : (
-                      <Text variant="muted">{durationLabel}</Text>
-                    )}
-                  </Cluster>
+                  {desktop && (
+                    <FieldRow label={tr('Tutto il giorno', 'All day')}>
+                      <Switch checked={s.allDay} onChange={setAllDay} />
+                    </FieldRow>
+                  )}
 
                   {formGoogle && (!isInstance || (s.scope === 'series' && s.master)) && (
                     <FieldRow label={tr('Ripeti', 'Repeat')}>
@@ -1535,6 +1534,9 @@ export default function Calendar({ active = true, notify, openSettings, resume }
                     </FieldRow>
                   )}
                 </FieldGroup>
+                {timeError && (
+                  <Note tone="error" title={tr('La fine deve essere dopo l’inizio', 'End must be after start')} />
+                )}
               </Column>
               </fieldset>
 
@@ -1586,14 +1588,14 @@ export default function Calendar({ active = true, notify, openSettings, resume }
 
               <fieldset disabled={locked || s.busy}>
                 <FieldGroup label={tr('Dettagli', 'Details')} variant="quiet">
-                  <FieldRow label={tr('Luogo', 'Location')}>
+                  <FieldRow label={tr('Luogo', 'Location')} layout="fill">
                   <Input
                     value={s.location}
                     onChange={(e) => (s.location = e.target.value)}
                     placeholder={tr('Aggiungi un luogo', 'Add a location')}
                   />
                   </FieldRow>
-                  <FieldRow label={tr('Invitati', 'Guests')} help={tr('Separa gli indirizzi con una virgola, un punto e virgola o uno spazio.', 'Separate addresses with a comma, a semicolon or a space.')} layout="stack">
+                  <FieldRow label={tr('Invitati', 'Guests')} help={tr('Separa gli indirizzi con una virgola, un punto e virgola o uno spazio.', 'Separate addresses with a comma, a semicolon or a space.')} layout="fill">
                   <Input
                     value={s.attendees}
                     onChange={(e) => (s.attendees = e.target.value)}
@@ -1610,7 +1612,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
                   )}
 
                   {formLocal ? (
-                    <FieldRow label={tr('Meeting', 'Meeting')}>
+                    <FieldRow label={tr('Meeting', 'Meeting')} layout="fill">
                       <Input
                         value={s.link}
                         onChange={(e) => (s.link = e.target.value)}
@@ -1619,13 +1621,15 @@ export default function Calendar({ active = true, notify, openSettings, resume }
                       />
                     </FieldRow>
                   ) : formGoogle && !locked && !selected?.meeting_link ? (
-                        <Checkbox checked={s.online} onChange={(value) => (s.online = value)}>
-                          {tr('Aggiungi videochiamata Google Meet', 'Add Google Meet video call')}
-                        </Checkbox>
+                    <FieldRow label={tr('Meeting', 'Meeting')} layout="fill">
+                      <Checkbox checked={s.online} onChange={(value) => (s.online = value)}>
+                        {tr('Aggiungi videochiamata Google Meet', 'Add Google Meet video call')}
+                      </Checkbox>
+                    </FieldRow>
                   ) : null}
 
                   {formGoogle && !locked && (guestCount || selected?.attendees.length) ? (
-                    <FieldRow label={tr('Avvisa', 'Notify')}>
+                    <FieldRow label={tr('Avvisa', 'Notify')} layout="fill">
                       <Select
                         value={s.sendUpdates}
                         onChange={(value) => (s.sendUpdates = value)}
@@ -1635,7 +1639,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
                     </FieldRow>
                   ) : null}
 
-                  <FieldRow label={tr('Note', 'Notes')} layout="stack">
+                  <FieldRow label={tr('Note', 'Notes')} layout="fill">
                   <Textarea
                     rows={4}
                     value={s.description}

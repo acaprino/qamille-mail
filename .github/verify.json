@@ -57,7 +57,7 @@
         "cargo test --manifest-path app/Cargo.toml --locked --features test-support --no-fail-fast"
       ]
     },
-    "live": {
+    "live-a": {
       "runner": "windows-2022",
       "cargo-workspace": "desktop/src-tauri",
       "env": {
@@ -73,14 +73,14 @@
         "pwsh -NoProfile -File .github/scripts/webview2.ps1"
       ],
       "checks": [
-        "cd desktop && npm run test:live lento posta calendario contatti riavvio accesso"
+        "cd desktop && npm run test:live accesso posta"
       ],
       "artifact": {
-        "name": "live-new",
+        "name": "live-a",
         "path": "checks/live/*.*"
       }
     },
-    "before": {
+    "live-b": {
       "runner": "windows-2022",
       "cargo-workspace": "desktop/src-tauri",
       "env": {
@@ -89,8 +89,6 @@
         "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16"
       },
       "prepare": [
-        "git fetch --depth 1 origin 9dc269f284154ec19421bd263778495b5d17e07d",
-        "git checkout FETCH_HEAD -- app desktop/src desktop/src-tauri/src desktop/sigrid-legacy-style.json",
         "cd desktop && npm ci",
         "cd desktop && npm run artcraft:sync",
         "cd desktop && npm run sigrid:sync",
@@ -98,10 +96,33 @@
         "pwsh -NoProfile -File .github/scripts/webview2.ps1"
       ],
       "checks": [
-        "cd desktop && npm run test:live lento"
+        "cd desktop && npm run test:live lento calendario contatti riavvio"
       ],
       "artifact": {
-        "name": "live-before",
+        "name": "live-b",
+        "path": "checks/live/*.*"
+      }
+    },
+    "live-c": {
+      "runner": "windows-2022",
+      "cargo-workspace": "desktop/src-tauri",
+      "env": {
+        "CARGO_TARGET_DIR": "app/target",
+        "CARGO_PROFILE_RELEASE_LTO": "false",
+        "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16"
+      },
+      "prepare": [
+        "cd desktop && npm ci",
+        "cd desktop && npm run artcraft:sync",
+        "cd desktop && npm run sigrid:sync",
+        "desktop\\scripts\\release-build.cmd",
+        "pwsh -NoProfile -File .github/scripts/webview2.ps1"
+      ],
+      "checks": [
+        "cd desktop && npm run test:live scrittura ricerca impostazioni assistente riunioni"
+      ],
+      "artifact": {
+        "name": "live-c",
         "path": "checks/live/*.*"
       }
     }

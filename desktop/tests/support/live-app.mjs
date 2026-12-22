@@ -28,7 +28,7 @@ export async function until(what, check, { timeout = 30000, every = 250 } = {}) 
       if (found) return found;
       last = undefined;
     } catch (error) { last = error; }
-    if (Date.now() > deadline) throw new Error(`not in ${timeout / 1000} s: ${what}${last ? ` (${last.message.split('\n')[0]})` : ''}`);
+    if (Date.now() > deadline) throw new Error(`not in ${timeout / 1000} s: ${what}${last ? ` (${last.message.split('\n').slice(0, 12).join('\n       ')})` : ''}`);
     await delay(every);
   }
 }

@@ -2,7 +2,7 @@
 // and the recorded meetings are written in the workspace as an earlier recording left them.
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { assert, ME, until } from '../support/live-app.mjs';
+import { assert, delay, ME, out, until } from '../support/live-app.mjs';
 import { ai, answered, asked, closeErrors, hold, openSource, prompt, ready, settings, synced } from './assistente.mjs';
 
 const list = (app) => app.page.getByRole('region', { name: 'Elenco riunioni' });
@@ -466,6 +466,17 @@ export default [
       for (const name of ['Entra', 'Entra e registra']) {
         await app.button(name, chip(titles[0])).waitFor();
         assert.ok(await app.button(name, chip(titles[0])).isEnabled());
+      }
+      { // TEMP diagnosis
+        const say = async (what, run) => { const t = Date.now(); console.log('DIAG', what, Date.now() - t, JSON.stringify(await Promise.race([run(), new Promise((r) => setTimeout(r, 4000, 'no answer'))]).catch((e) => e.message.slice(0, 900)))); };
+        await delay(1500);
+        await say('page', () => reminder.evaluate(() => { const b = document.querySelector('[aria-label="Chiudi"]').getBoundingClientRect(); const at = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2); return { vis: document.visibilityState, focus: document.hasFocus(), w: innerWidth, h: innerHeight, dpr: devicePixelRatio, b, at: at?.outerHTML.slice(0, 300), chips: [...document.querySelectorAll('.chip')].map((c) => { const r = c.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }) }; }));
+        await say('raf', () => reminder.evaluate(() => new Promise((r) => { const t = performance.now(); requestAnimationFrame(() => requestAnimationFrame(() => r(performance.now() - t))); })));
+        await say('shot', async () => { await reminder.screenshot({ path: path.join(out, 'reminder.png'), timeout: 3500 }); return 'ok'; });
+        for (const [what, run] of [['click', () => app.button('Chiudi', chip(titles[0])).click({ timeout: 3500 })], ['force', () => app.button('Chiudi', chip(titles[0])).click({ timeout: 3500, force: true })], ['mouse', async () => { const b = await app.button('Chiudi', chip(titles[0])).boundingBox(); await reminder.mouse.click(b.x + b.width / 2, b.y + b.height / 2); }], ['enter', () => app.button('Chiudi', chip(titles[0])).press('Enter', { timeout: 3500 })]]) {
+          await say(what, async () => { await run(); await delay(500); return { visible: await chip(titles[0]).isVisible() }; });
+          if (!(await chip(titles[0]).isVisible())) break;
+        }
       }
       // A press in the first 600 ms is ignored, as it was meant for what was there before.
       await until('the first is closed', async () => {

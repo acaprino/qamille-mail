@@ -50,7 +50,7 @@ const SCALES = [1, 1.25, 1.5];
 const SCALE_VIEWS = ['mail', 'modal'];
 // A window of a phone's width: the panes stack and the places move.
 const NARROW = { width: 480, height: 800 };
-const NARROW_VIEWS = ['list', 'reader', 'calendar', 'settings'];
+const NARROW_VIEWS = ['list', 'reader', 'calendar', 'contacts', 'modal'];
 
 // ---------- Views ----------
 // A view is reached from a fresh load of the app. `skip(reason)` ends it without a screenshot.
@@ -61,7 +61,8 @@ const skip = (reason) => {
 
 const either = (it, en) => new RegExp(`^(?:${it}|${en})(?:\\s*\\d+)?$`, 'i');
 const button = (scope, it, en) => scope.getByRole('button', { name: either(it, en) }).first();
-const place = (page, it, en) => button(page.locator('[data-slot="toolbar-tabs"]'), it, en).click();
+// The places are in the title bar, or at the foot of a narrow window.
+const place = (page, it, en) => button(page.getByRole('navigation', { name: either('Navigazione principale', 'Main navigation') }), it, en).click();
 const visible = async (locator, ms = 4000) => {
   try {
     await locator.first().waitFor({ state: 'visible', timeout: ms });
@@ -70,7 +71,12 @@ const visible = async (locator, ms = 4000) => {
     return false;
   }
 };
+// A narrow window opens on the message: the list is one step back.
+const showList = async (page) => {
+  if (page.viewportSize().width === NARROW.width) await button(page, 'Torna ai messaggi', 'Back to messages').click();
+};
 const openMail = async (page, text) => {
+  await showList(page);
   await page.locator('[data-mail-open]', { hasText: text }).first().click();
   await page.locator('.message-title').waitFor();
 };
@@ -79,13 +85,13 @@ const section = (it, en) => ({
   async go(page) {
     await button(page, 'Impostazioni', 'Settings').click();
     await page.locator('.settings-content').waitFor();
-    await button(page, it, en).click();
+    await button(page.locator('.settings-nav'), it, en).click();
   },
 });
 
 const VIEWS = {
   // The list alone, as the app opens.
-  list: { conversation: true, async go() {} },
+  list: { conversation: true, go: showList },
   // The list with a conversation open and a message of it in the reader.
   mail: {
     conversation: true,
@@ -110,7 +116,8 @@ const VIEWS = {
   selection: {
     async go(page) {
       await button(page, 'Seleziona messaggi', 'Select messages').click();
-      const boxes = page.locator('.mail-row').getByRole('checkbox');
+      // The box covers its input, which a press never reaches.
+      const boxes = page.locator('.mail-row [data-scope="checkbox"][data-part="root"]');
       await boxes.nth(0).click();
       await boxes.nth(1).click();
     },

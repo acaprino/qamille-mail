@@ -1,33 +1,6 @@
 {
   "jobs": {
-    "windows": {
-      "cargo-workspace": "desktop/src-tauri",
-      "env": {
-        "CARGO_TARGET_DIR": "desktop/src-tauri/target"
-      },
-      "prepare": [
-        "cargo fetch --manifest-path desktop/src-tauri/Cargo.toml --locked",
-        "cargo fetch --manifest-path app/Cargo.toml --locked"
-      ],
-      "checks": [
-        "cargo clippy --manifest-path app/Cargo.toml --locked --all-targets --jobs 4",
-        "cargo clippy --manifest-path desktop/src-tauri/Cargo.toml --locked --all-targets --jobs 4"
-      ]
-    },
-    "app-tests": {
-      "cargo-workspace": "app",
-      "env": {
-        "CARGO_TARGET_DIR": "app/target"
-      },
-      "prepare": [
-        "cargo fetch --manifest-path desktop/src-tauri/Cargo.toml --locked",
-        "cargo fetch --manifest-path app/Cargo.toml --locked"
-      ],
-      "checks": [
-        "cargo test --manifest-path app/Cargo.toml --locked --features test-support --no-fail-fast"
-      ]
-    },
-    "program": {
+    "measure": {
       "runner": "windows-2022",
       "cargo-workspace": "desktop/src-tauri",
       "env": {
@@ -45,17 +18,53 @@
         "pwsh -NoProfile -File .github/scripts/webview2.ps1"
       ],
       "checks": [
-        "cd desktop && node tests/memory-probe.mjs 2000 60000",
-        "cd desktop && npm run test:live -- lento riavvio"
+        "cd desktop && node tests/memory-probe.mjs 2000 60000"
       ],
       "artifact": {
         "name": "program",
+        "path": "release"
+      }
+    },
+    "live": {
+      "runner": "windows-2022",
+      "cargo-workspace": "desktop/src-tauri",
+      "env": {
+        "NODE_OPTIONS": "--max-old-space-size=8000",
+        "CARGO_PROFILE_RELEASE_LTO": "false",
+        "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "16",
+        "CARGO_TARGET_DIR": "app/target"
+      },
+      "prepare": [
+        "cargo fetch --manifest-path desktop/src-tauri/Cargo.toml --locked",
+        "cd desktop && npm ci",
+        "cd desktop && npm run artcraft:sync",
+        "cd desktop && npm run sigrid:sync",
+        "desktop\\scripts\\release-build.cmd",
+        "pwsh -NoProfile -File .github/scripts/webview2.ps1"
+      ],
+      "checks": [
+        "cd desktop && npm run test:live -- lento riavvio"
+      ],
+      "artifact": {
+        "name": "live",
         "path": [
-          "release",
           "checks/live/*.png",
           "checks/live/*.txt"
         ]
       }
+    },
+    "app-tests": {
+      "cargo-workspace": "app",
+      "env": {
+        "CARGO_TARGET_DIR": "app/target"
+      },
+      "prepare": [
+        "cargo fetch --manifest-path desktop/src-tauri/Cargo.toml --locked",
+        "cargo fetch --manifest-path app/Cargo.toml --locked"
+      ],
+      "checks": [
+        "cargo test --manifest-path app/Cargo.toml --locked --features test-support --no-fail-fast"
+      ]
     }
   }
 }

@@ -242,7 +242,8 @@ fn first_write_without_consent_asks_for_authorization_and_fails_saving_if_refuse
 
 #[test]
 fn a_permission_that_also_writes_is_known_after_the_first_reading() {
-    let (fx, gateway) = online();
+    let gateway = Arc::new(FakeContactGateway::default());
+    let fx = fixture_with(base_store(), gateway.clone());
     gateway.writable.lock().unwrap().insert(1);
     fx.service.sync_book("google-other:1").unwrap();
     assert!(state(&fx).settings.write_granted.is_empty(), "the other contacts are never written");

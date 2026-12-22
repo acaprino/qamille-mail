@@ -404,7 +404,7 @@ fn full_store(data: &Path) -> Store {
             },
             Email { id: 102, account_id: 2, ..Default::default() },
             Email { id: 103, account_id: 1, folder: "Sent".into(), labels: vec!["Alpha".into()], ..Default::default() },
-        ],
+        ].into(),
         drafts: vec![draft(201, "first"), sparse_draft],
         events: vec![
             Event {
@@ -2056,7 +2056,7 @@ fn a_v3_database_gains_in_reply_to_for_received_mail_only() {
         mail(1, "Inbox", "<r1@x>"),
         mail(2, "Inbox", "<root@x>"),
         mail(3, "Sent", "<s1@x>"),
-    ];
+    ].into();
     save(&repo, &store);
     drop(repo);
 
@@ -2109,6 +2109,25 @@ fn the_shared_snapshot_is_reused_until_any_process_writes() {
     let unchanged = first.read_shared().unwrap();
     first.transaction(&mut |_| Ok(())).unwrap();
     assert!(Arc::ptr_eq(&unchanged, &first.read_shared().unwrap()), "an empty write moves nothing");
+}
+
+#[test]
+fn an_idle_process_lets_the_mailbox_go_and_reads_it_again_when_asked() {
+    let scratch = Scratch::new();
+    let repo = SqliteStoreRepository::open(scratch.db()).unwrap();
+    repo.transaction(&mut |store| { *store = sample_store(); Ok(()) }).unwrap();
+    let version = repo.version().unwrap();
+    assert!(version.is_some());
+    let kept = Arc::downgrade(&repo.read_shared().unwrap());
+    repo.release_memory(std::time::Duration::from_secs(3600));
+    assert!(kept.upgrade().is_some(), "used a moment ago: still kept");
+    repo.release_memory(std::time::Duration::ZERO);
+    assert!(kept.upgrade().is_none(), "nothing holds the mailbox any more");
+    assert_eq!(json(&repo.read().unwrap()), json(&SqliteStoreRepository::open(scratch.db()).unwrap().read().unwrap()), "read again, nothing lost");
+    assert_eq!(repo.version().unwrap(), version, "looking is not a change");
+    let other = SqliteStoreRepository::open(scratch.db()).unwrap();
+    other.transaction(&mut |store| { store.emails[0].subject = "Changed".into(); Ok(()) }).unwrap();
+    assert_ne!(repo.version().unwrap(), version, "another process committed");
 }
 
 #[test]

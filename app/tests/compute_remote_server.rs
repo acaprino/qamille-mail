@@ -176,7 +176,7 @@ fn sign_in_index_remotely_search_and_revoke_the_device() {
         message(2, "Treno", "Il treno regionale per Cefalù parte alle nove dal binario tre, porta l'ombrello."),
         message(3, "Riunione", "La riunione con il fornitore delle sedie è spostata a giovedì pomeriggio."),
         message(4, "Cena", "Sabato sera ceniamo da Lucia: porta tu il dolce e una bottiglia di vino."),
-    ];
+    ].into();
     std::fs::write(Store::path(), serde_json::to_vec(&store).unwrap()).unwrap();
     let repository: Arc<dyn StoreRepository> = Arc::new(JsonStoreRepository::new(Store::path()));
     let secrets: Arc<dyn SecretStore> = Arc::new(KeyringSecrets);

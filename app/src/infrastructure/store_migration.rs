@@ -1,34 +1,55 @@
-//! One-time import from `store.json` into the SQLite store, and the engine
-//! activation marker (Task 4.3, ADR-0007 decision 1).
+//! The move from `store.json` to the SQLite store, and the marker that names the
+//! active engine (Task 4.3, ADR-0007 decision 1).
 //!
-//! The migration never deletes the JSON: it stays the pre-migration backup and
-//! the demo mode's store. Activation is a separate, deliberate step — a marker
-//! file in the data directory that BOTH the desktop and the MCP process read
-//! before choosing their repository, so the two can never diverge onto two
-//! engines (a split across `store.json` and `store.sqlite` would lose mail).
-//! The marker is not written by default: this plan merges the engine dark
-//! (controller addition 4 to the 4.3 brief).
+//! A `store.json` is read and rewritten whole at every operation: with a large
+//! mailbox that is seconds and hundreds of megabytes each time. The first process
+//! that starts alone in a workspace (the window or an assistant) therefore imports
+//! it into `store.sqlite`, checks the copy and writes the marker, which EVERY
+//! process reads before choosing its repository: two processes on two engines
+//! would lose mail. While another process uses the workspace, or when the import
+//! fails, everything stays on `store.json` and the next start tries again.
+//!
+//! The JSON is never deleted: it stays as it was before the move. A demo keeps
+//! its own JSON sample store and never comes here.
+use super::{
+    meeting_repository::WorkspaceUiLock, repository::JsonStoreRepository, sqlite_store::SqliteStoreRepository,
+    workspace_guard,
+};
 use crate::application::{AppError, AppResult, ports::StoreRepository};
-use std::{fs, io::{ErrorKind, Write}, path::{Path, PathBuf}};
+use std::{
+    fs::{self, File},
+    io::{ErrorKind, Write},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, PoisonError, Weak},
+};
 
-/// What one startup call of [`migrate_if_needed`] decided and found.
-#[derive(Clone, Debug)]
+/// What one start found and did.
+#[derive(Clone, Debug, Default)]
 pub struct MigrationReport {
-    /// `store.json` was imported into a fresh `store.sqlite` by this call.
+    /// `store.json` was imported into `store.sqlite` by this start.
     pub migrated: bool,
     /// `store.json` existed but was unreadable: preserved as
-    /// `store.damaged.json`, and an empty database was created (Review
-    /// Focus 5).
+    /// `store.damaged.json`, and the workspace starts empty (Review Focus 5).
     pub damaged: bool,
-    pub emails: usize,
-    pub accounts: usize,
-    /// The SQLite engine is the active store of both processes (marker file).
+    /// The SQLite engine is the active store of every process (marker file).
     pub activated: bool,
+    /// Why the workspace is still on `store.json`: `workspace_busy` while another
+    /// process uses it, or what stopped the import.
+    pub postponed: Option<AppError>,
+}
+
+/// The store of a workspace, ready to use.
+pub struct OpenedStore {
+    pub repository: Arc<dyn StoreRepository>,
+    /// Held as long as the process uses the store: no other process changes the engine meanwhile.
+    pub guard: File,
+    pub report: MigrationReport,
 }
 
 const ENGINE_MARKER: &str = "store-engine.txt";
 const SQLITE_FILE: &str = "store.sqlite";
-const DAMAGED_FILE: &str = "store.damaged.json";
+/// The database and the two files SQLite keeps beside it.
+const SQLITE_SUFFIXES: [&str; 3] = ["", "-wal", "-shm"];
 
 pub fn sqlite_path(data_dir: &Path) -> PathBuf {
     data_dir.join(SQLITE_FILE)
@@ -48,44 +69,86 @@ pub fn sqlite_active(data_dir: &Path) -> AppResult<bool> {
     }
 }
 
-/// Activates the SQLite engine for both processes: migrates if needed, proves
-/// the database opens and reads, and only then writes the marker. Fails
-/// without writing anything when the database cannot serve the store.
-pub fn activate_sqlite(data_dir: &Path) -> AppResult<MigrationReport> {
-    // Desktop and MCP must both release the workspace before changing its engine.
-    let _ui = super::meeting_repository::WorkspaceUiLock::acquire(data_dir)?;
-    let _processes = super::workspace_guard::migration_lock(data_dir)?;
-    let json = super::repository::JsonStoreRepository::new(data_dir.join("store.json"));
+/// Opens the workspace's store for this process, after the move to SQLite when it is
+/// possible now ([`activate_if_needed`]). Waits for another process that is moving it.
+pub fn open_workspace(data_dir: &Path, ui: Option<&WorkspaceUiLock>) -> AppResult<OpenedStore> {
+    let mut report = activate_if_needed(data_dir, ui)?;
+    let guard = workspace_guard::reader_lock(data_dir)?;
+    // Read again under the lock: another process may have moved the workspace in between.
+    report.activated = sqlite_active(data_dir)?;
+    let repository: Arc<dyn StoreRepository> = if report.activated {
+        report.postponed = None;
+        active_repository(data_dir)?
+    } else {
+        Arc::new(JsonStoreRepository::new(data_dir.join("store.json")))
+    };
+    Ok(OpenedStore { repository, guard, report })
+}
+
+/// Moves a workspace still on `store.json` to SQLite, when no other process uses it: import,
+/// check, marker. `ui` is the window's own lock; without it (an assistant) an open window
+/// postpones the move, and a damaged `store.json` is left to the window, which says so.
+pub fn activate_if_needed(data_dir: &Path, ui: Option<&WorkspaceUiLock>) -> AppResult<MigrationReport> {
+    let active = MigrationReport { activated: true, ..Default::default() };
+    if sqlite_active(data_dir)? {
+        return Ok(active);
+    }
+    let postponed = |error: AppError| Ok(MigrationReport { postponed: Some(error), ..Default::default() });
+    let _processes = match workspace_guard::migration_lock(data_dir) {
+        Ok(lock) => lock,
+        Err(error) => return postponed(error),
+    };
+    if ui.is_none() {
+        // Released at once: a window that starts now waits for the lock above, not for this one.
+        if let Err(error) = WorkspaceUiLock::acquire(data_dir) {
+            return postponed(error);
+        }
+    }
+    let json = JsonStoreRepository::new(data_dir.join("store.json"));
     let _source = json.lock()?;
     if sqlite_active(data_dir)? {
-        return active_report(data_dir);
+        return Ok(active);
     }
-    let store = json.load()?;
-    let mut report = import(data_dir, store, false)?;
-    let marker = marker_path(data_dir);
-    let temporary = marker.with_extension("tmp");
-    let mut file = fs::File::create(&temporary)?;
-    file.write_all(b"sqlite\n")?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(temporary, marker)?;
-    report.activated = true;
-    Ok(report)
+    let found = json.path().try_exists()?;
+    let (store, damaged) = match json.load() {
+        Ok(store) => (store, false),
+        // A database of an earlier start may hold what the damaged file lost: nothing starts empty over it.
+        Err(error) if error.code == "store_corrupt" && ui.is_some() && !sqlite_path(data_dir).try_exists()? => {
+            // A failed rename leaves the original in place and fails startup, so a filesystem
+            // error cannot initialize an empty workspace.
+            fs::rename(json.path(), free_name(data_dir, "store.damaged", "json")?)?;
+            (crate::model::Store::default(), true)
+        }
+        Err(error) => return Err(error),
+    };
+    let imported = set_aside(data_dir).and_then(|()| {
+        import(data_dir, store, found).inspect_err(|_| {
+            // What this start wrote and nobody uses: the next one begins again.
+            for suffix in SQLITE_SUFFIXES {
+                let _ = fs::remove_file(data_dir.join(format!("{SQLITE_FILE}{suffix}")));
+            }
+        })
+    });
+    match imported {
+        Ok(()) => Ok(MigrationReport { migrated: found && !damaged, damaged, activated: true, postponed: None }),
+        Err(error) => Ok(MigrationReport { damaged, postponed: Some(error), ..Default::default() }),
+    }
 }
 
 /// Reads the store of the ACTIVE engine from a data directory whose
 /// `store.lock` the caller already holds (Task 4.3): the semantic index
 /// commits must never be served the stale JSON backup while the SQLite
-/// engine is active. No file locking happens here — the SQLite side reads
-/// through WAL, and the JSON side is parsed directly.
-pub fn read_active_store(data_dir: &Path) -> AppResult<crate::model::Store> {
+/// engine is active. No file locking happens here: the SQLite side is the
+/// repository this process already uses, with its copy in memory, and the JSON
+/// side is parsed directly.
+pub fn read_active_store(data_dir: &Path) -> AppResult<Arc<crate::model::Store>> {
     if sqlite_active(data_dir)? {
-        return active_repository(data_dir)?.read();
+        return active_repository(data_dir)?.read_shared();
     }
     let mut store: crate::model::Store =
         serde_json::from_slice(&std::fs::read(data_dir.join("store.json"))?)?;
     super::portable_files::resolve_store_paths(&mut store, data_dir)?;
-    Ok(store)
+    Ok(Arc::new(store))
 }
 
 /// Read committed settings without taking the store writer lock. The vault can need this
@@ -119,75 +182,83 @@ pub(super) fn settings_credential_receipt(data_dir: &Path) -> AppResult<Option<S
     }
 }
 
-/// Imports `store.json` into `store.sqlite` the first time (keeping the JSON
-/// untouched); every later call reports the current counts without changing
-/// anything. An unreadable JSON is preserved as `store.damaged.json` and an
-/// empty database is created (Review Focus 5). With neither file present the
-/// workspace is fresh and nothing is created: the engine choice at open time
-/// decides the first store.
-pub fn migrate_if_needed(data_dir: &Path) -> AppResult<MigrationReport> {
-    if sqlite_active(data_dir)? {
-        return active_report(data_dir);
-    }
-    let json = super::repository::JsonStoreRepository::new(data_dir.join("store.json"));
-    let _source = json.lock()?;
-    let dark_db = sqlite_path(data_dir).try_exists()?;
-    let exists = json.path().try_exists()?;
-    let store = match json.load() {
-        Ok(store) => store,
-        Err(error) if error.code == "store_corrupt" && !dark_db => {
-            // Keep each previous damaged file. A failed rename leaves the original in place
-            // and fails startup, so a filesystem error cannot initialize an empty workspace.
-            let mut damaged = data_dir.join(DAMAGED_FILE);
-            let mut number = 0u32;
-            while damaged.try_exists()? {
-                number += 1;
-                damaged = data_dir.join(format!("store.damaged.{number}.json"));
-            }
-            fs::rename(json.path(), damaged)?;
-            return import(data_dir, crate::model::Store::default(), true);
-        }
-        Err(error) => return Err(error),
-    };
-    if exists && !dark_db {
-        return import(data_dir, store, false);
-    }
-    Ok(report(&store, false))
-}
-
-pub(super) fn active_repository(data_dir: &Path) -> AppResult<super::sqlite_store::SqliteStoreRepository> {
+/// The one SQLite repository of `data_dir` in this process: the services, the semantic index
+/// and the permission checks share it, and with it the one copy of the mailbox in memory.
+pub fn active_repository(data_dir: &Path) -> AppResult<Arc<SqliteStoreRepository>> {
+    static OPEN: Mutex<Vec<(PathBuf, Weak<SqliteStoreRepository>)>> = Mutex::new(Vec::new());
     let path = sqlite_path(data_dir);
+    let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+    open.retain(|(_, repository)| repository.strong_count() > 0);
+    if let Some(repository) = open.iter().find(|(known, _)| *known == path).and_then(|(_, repository)| repository.upgrade()) {
+        return Ok(repository);
+    }
     if !path.try_exists()? {
         return Err(AppError::storage("The active SQLite mail store is missing"));
     }
-    super::sqlite_store::SqliteStoreRepository::open(path)
+    let repository = Arc::new(SqliteStoreRepository::open(path.clone())?);
+    open.push((path, Arc::downgrade(&repository)));
+    Ok(repository)
 }
 
-fn active_report(data_dir: &Path) -> AppResult<MigrationReport> {
-    Ok(report(&active_repository(data_dir)?.read()?, true))
-}
-
-fn report(store: &crate::model::Store, activated: bool) -> MigrationReport {
-    MigrationReport {
-        migrated: false,
-        damaged: false,
-        emails: store.emails.len(),
-        accounts: store.accounts.len(),
-        activated,
-    }
-}
-
-fn import(data_dir: &Path, store: crate::model::Store, damaged: bool) -> AppResult<MigrationReport> {
-    let repository = super::sqlite_store::SqliteStoreRepository::open(sqlite_path(data_dir))?;
+/// `store` in a new database, read back and counted, then the marker. Until the marker is
+/// written `store.json` stays the store, whatever happens here.
+fn import(data_dir: &Path, store: crate::model::Store, from_json: bool) -> AppResult<()> {
+    let repository = SqliteStoreRepository::open(sqlite_path(data_dir))?;
     repository.transaction(&mut |current| {
         *current = store.clone();
         Ok(())
     })?;
-    repository.record_migration_source()?;
-    repository.read()?;
-    Ok(MigrationReport {
-        migrated: true,
-        damaged,
-        ..report(&store, false)
-    })
+    if from_json {
+        repository.record_migration_source()?;
+    }
+    // Opened again: what is counted comes from the file, not from the copy in memory.
+    drop(repository);
+    let copy = SqliteStoreRepository::open(sqlite_path(data_dir))?.read_shared()?;
+    let counts = |store: &crate::model::Store| {
+        [
+            store.accounts.len(), store.emails.len(), store.drafts.len(), store.outbox.len(), store.undo_actions.len(),
+            store.events.len(), store.meetings.len(), store.signatures.len(),
+        ]
+    };
+    if counts(&copy) != counts(&store) {
+        return Err(AppError::storage("The new mail database does not hold everything the mail file has"));
+    }
+    let marker = marker_path(data_dir);
+    let temporary = marker.with_extension("tmp");
+    let mut file = File::create(&temporary)?;
+    file.write_all(b"sqlite\n")?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(temporary, marker)?;
+    Ok(())
+}
+
+/// A database that is not the store (an earlier version prepared one at its first start) makes
+/// room for the new one. Kept under another name, never deleted: a workspace that lost its marker
+/// would have its mail there.
+fn set_aside(data_dir: &Path) -> AppResult<()> {
+    if !sqlite_path(data_dir).try_exists()? {
+        return Ok(());
+    }
+    let kept = free_name(data_dir, "store.unused", "sqlite")?;
+    for suffix in SQLITE_SUFFIXES {
+        let mut target = kept.clone().into_os_string();
+        target.push(suffix);
+        match fs::rename(data_dir.join(format!("{SQLITE_FILE}{suffix}")), target) {
+            Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// `<stem>.<extension>`, or `<stem>.<number>.<extension>` when a previous one is still there.
+fn free_name(data_dir: &Path, stem: &str, extension: &str) -> AppResult<PathBuf> {
+    let mut path = data_dir.join(format!("{stem}.{extension}"));
+    let mut number = 0u32;
+    while path.try_exists()? {
+        number += 1;
+        path = data_dir.join(format!("{stem}.{number}.{extension}"));
+    }
+    Ok(path)
 }

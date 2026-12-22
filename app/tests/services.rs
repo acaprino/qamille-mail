@@ -488,7 +488,7 @@ fn server_results_are_rows_that_keep_their_local_state() {
     old.labels.clear();
     old.remote_global_id = Some(900);
     let fresh = Email { id: 0, pinned: false, read: true, labels: vec!["Clienti".into()], uid: Some(77), remote_folder: Some("[Gmail]/All Mail".into()), remote_uid_validity: Some(3), ..old.clone() };
-    store.emails = vec![old];
+    store.emails = vec![old].into();
     *gateway.batch.lock().unwrap() = vec![fresh];
     let ctx = context(store, gateway.clone());
     let service = MailService::new(ctx.clone());
@@ -822,7 +822,7 @@ fn a_completed_message_moved_back_to_the_inbox_on_the_provider_is_in_the_inbox_a
     // Completed, and the provider still lists it in the inbox: no move, so it stays completed.
     store.emails[1].uid = Some(11);
     store.emails[1].done = true;
-    let mut incoming = store.emails[..2].to_vec();
+    let mut incoming: Vec<Email> = store.emails.iter().take(2).cloned().collect();
     incoming[0].folder = "Inbox".into();
     *gateway.batch.lock().unwrap() = incoming;
     let ctx = context(store, gateway);
@@ -991,7 +991,7 @@ fn conversation_list_groups_links_before_pagination_and_keeps_accounts_separate(
     let mut other_unlinked = unlinked.clone();
     other_unlinked.id = 90006;
     other_unlinked.date -= 100;
-    store.emails = vec![latest.clone(), foreign, reply, root.clone(), unlinked, other_unlinked];
+    store.emails = vec![latest.clone(), foreign, reply, root.clone(), unlinked, other_unlinked].into();
     let service = MailService::new(context(store, Arc::new(TestMail::default())));
     let page = service.list(serde_json::from_value(serde_json::json!({
         "folder": "Inbox", "threads": true, "limit": 1
@@ -1029,7 +1029,7 @@ fn conversation_reader_includes_synced_replies_across_folders_without_network_or
     reply.message_id = "reply@test".into();
     reply.folder = "Sent".into();
     reply.date += 60;
-    store.emails = vec![reply.clone(), anchor.clone()];
+    store.emails = vec![reply.clone(), anchor.clone()].into();
     let gateway = Arc::new(TestMail::default());
     gateway.fail.store(true, Ordering::SeqCst);
     let ctx = context(store, gateway);

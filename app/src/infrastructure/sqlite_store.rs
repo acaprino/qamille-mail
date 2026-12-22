@@ -33,6 +33,7 @@ use crate::{
         ports::{ChangeFeedRow, StoreRepository},
     },
     domain::{
+        emails::{Emails, SharedEmail},
         outbox::Delivery,
         undo::UndoAction,
     },
@@ -126,6 +127,8 @@ pub struct SqliteStoreRepository {
 struct SnapshotSlot {
     kept: Option<Snapshot>,
     lent: bool,
+    /// When it was last read or written (`release_memory`).
+    used: Option<std::time::Instant>,
 }
 
 /// A committed store and the `generation` it was read or written at. Every
@@ -147,7 +150,7 @@ struct Base {
 }
 
 /// Everything but the emails, moved out of a disk-form store.
-fn split_rest(disk: &mut Store) -> (Store, Vec<Email>) {
+fn split_rest(disk: &mut Store) -> (Store, Emails) {
     let emails = std::mem::take(&mut disk.emails);
     (disk.clone(), emails)
 }
@@ -597,6 +600,7 @@ fn write_slot(&self) -> AppResult<WriteSlot<'_>> {
     /// Keeps `base` as the snapshot of `generation`, unless a newer one is kept.
     fn keep_snapshot(&self, generation: i64, base: Base) {
         let mut slot = self.slot();
+        slot.used = Some(std::time::Instant::now());
         if slot.kept.as_ref().is_none_or(|kept| kept.generation <= generation) {
             slot.kept = Some(Snapshot { generation, store: base.store, rest: base.rest });
         }
@@ -612,6 +616,7 @@ fn write_slot(&self) -> AppResult<WriteSlot<'_>> {
                 .wait_while(slot, |slot| slot.lent)
                 .unwrap_or_else(PoisonError::into_inner);
         }
+        slot.used = Some(std::time::Instant::now());
         slot.kept
             .as_ref()
             .filter(|kept| kept.generation == generation)
@@ -759,7 +764,7 @@ fn write_slot(&self) -> AppResult<WriteSlot<'_>> {
             None => base,
         };
         let before = base.store.clone();
-        let mut store = writable_copy(&before);
+        let mut store = (*before).clone();
         // An Err leaves `tx` to roll back: nothing of the operation is stored.
         op(&mut store)?;
         // HTML is reader-only: never stored, never in the snapshot either.
@@ -983,7 +988,7 @@ fn without_emails(store: &Store) -> Store {
         storage_index_rebuild_required: *storage_index_rebuild_required,
         undo_actions: undo_actions.clone(),
         accounts: accounts.clone(),
-        emails: Vec::new(),
+        emails: Emails::new(),
         drafts: drafts.clone(),
         events: events.clone(),
         meetings: meetings.clone(),
@@ -991,14 +996,6 @@ fn without_emails(store: &Store) -> Store {
         next_id: *next_id,
         signatures: signatures.clone(),
     }
-}
-
-/// A copy of `store` for an operation to change, with room to append rows
-/// (a history batch, a sync) without moving the whole message list again.
-fn writable_copy(store: &Store) -> Store {
-    let mut emails = Vec::with_capacity(store.emails.len() + store.emails.len() / 64 + 64);
-    emails.extend_from_slice(&store.emails);
-    Store { emails, ..without_emails(store) }
 }
 
 /// The snapshot, lent to one in-place write (`lend_snapshot`). Dropped
@@ -1029,6 +1026,7 @@ impl Lent<'_> {
     fn release(&self, snapshot: Option<Snapshot>) {
         let mut slot = self.repository.slot();
         slot.lent = false;
+        slot.used = Some(std::time::Instant::now());
         if let Some(snapshot) = snapshot {
             if slot.kept.as_ref().is_none_or(|kept| kept.generation <= snapshot.generation) {
                 slot.kept = Some(snapshot);
@@ -1069,10 +1067,10 @@ impl Undo {
             .map(|(at, _)| at)
             .collect();
         let mut before = without_emails(store);
-        before.emails = positions.iter().map(|at| store.emails[*at].clone()).collect();
+        before.emails = positions.iter().filter_map(|at| store.emails.get(*at).cloned()).collect();
         Self { order, positions, before }
     }
-    fn same_order(&self, emails: &[Email]) -> bool {
+    fn same_order(&self, emails: &Emails) -> bool {
         emails.len() == self.order.len() && emails.iter().zip(&self.order).all(|(email, id)| email.id == *id)
     }
     /// The difference, indexing `self.before.emails` for previous versions,
@@ -1088,11 +1086,10 @@ impl Undo {
             let listed = self.positions.get(next) == Some(&position);
             if emails.get(at).is_some_and(|email| email.id == *id) {
                 if listed {
-                    let email = &mut emails[at];
-                    if !email.body_html.is_empty() {
-                        email.body_html.clear();
+                    if !emails[at].body_html.is_empty() {
+                        emails[at].body_html.clear();
                     }
-                    if *email != self.before.emails[next] {
+                    if emails[at] != self.before.emails[next] {
                         changed.push((at, Some(next)));
                     }
                 }
@@ -1113,12 +1110,12 @@ impl Undo {
         let emails = if self.same_order(&store.emails) {
             let mut emails = store.emails.clone();
             for (at, email) in self.positions.iter().zip(saved) {
-                emails[*at] = email.clone();
+                emails[*at].clone_from(email);
             }
             emails
         } else {
-            let by_id: HashMap<u64, &Email> = store.emails.iter().map(|email| (email.id, email)).collect();
-            let mut saved = self.positions.iter().copied().zip(saved).peekable();
+            let by_id: HashMap<u64, &SharedEmail> = store.emails.shared().map(|email| (email.id, email)).collect();
+            let mut saved = self.positions.iter().copied().zip(saved.shared()).peekable();
             self.order
                 .iter()
                 .enumerate()
@@ -1126,7 +1123,7 @@ impl Undo {
                     Some((_, email)) => Some(email.clone()),
                     None => by_id.get(id).map(|email| (*email).clone()),
                 })
-                .collect::<Option<Vec<_>>>()?
+                .collect::<Option<Emails>>()?
         };
         Some(Store { emails, ..without_emails(&self.before) })
     }
@@ -1145,9 +1142,9 @@ impl Undo {
             store.emails = emails;
             return true;
         }
-        let mut by_id: HashMap<u64, Email> = emails.drain(..).map(|email| (email.id, email)).collect();
+        let mut by_id: HashMap<u64, Email> = emails.into_iter().map(|email| (email.id, email)).collect();
         let mut saved = positions.iter().copied().zip(saved).peekable();
-        let restored: Option<Vec<Email>> = order
+        let restored: Option<Emails> = order
             .iter()
             .enumerate()
             .map(|(at, id)| match saved.next_if(|(position, _)| *position == at) {
@@ -1182,6 +1179,22 @@ impl StoreRepository for SqliteStoreRepository {
             .map_err(db)?;
         let generation = generation(&tx)?;
         Ok(self.base(&tx, generation)?.store)
+    }
+
+    fn version(&self) -> AppResult<Option<i64>> {
+        generation(&*self.lease()?).map(Some)
+    }
+
+    fn release_memory(&self, idle: Duration) {
+        let released = {
+            let mut slot = self.slot();
+            if slot.lent || slot.used.is_some_and(|used| used.elapsed() < idle) {
+                return;
+            }
+            slot.kept.take()
+        };
+        // Freed with the slot already open: a large mailbox takes a moment.
+        drop(released);
     }
 
     fn transaction(&self, op: &mut dyn FnMut(&mut Store) -> AppResult<()>) -> AppResult<()> {
@@ -1986,7 +1999,7 @@ fn read_store(connection: &Connection) -> AppResult<Store> {
         storage_index_rebuild_required: flag("storage_index_rebuild_required"),
         undo_actions: select(connection, &UNDO_ACTIONS, undo_from)?,
         accounts: select(connection, &ACCOUNTS, account_from)?,
-        emails,
+        emails: emails.into(),
         drafts: select(connection, &DRAFTS, draft_from)?,
         events: select(connection, &EVENTS, event_from)?,
         meetings: select(connection, &MEETINGS, meeting_from)?,
@@ -2072,8 +2085,8 @@ fn sync<T>(
 /// scratch, whose child rows must be written whole. Keeps `seq` like `sync`.
 fn sync_emails<'a, 'b>(
     connection: &Connection,
-    old: &'b [Email],
-    new: &'a [Email],
+    old: &'b Emails,
+    new: &'a Emails,
     root: Option<&Path>,
     diff: Option<&crate::domain::storage::EmailDiff>,
     touched: &mut HashSet<i64>,
@@ -2131,7 +2144,7 @@ fn sync_emails<'a, 'b>(
     for (index, record) in new.iter().enumerate() {
         let id = record.id as i64;
         let existing = match old.get(index) {
-            Some(candidate) if candidate.id == record.id => Some(candidate),
+            Some(candidate) if candidate.id == record.id => Some(&**candidate),
             _ => by_id
                 .get_or_insert_with(|| old.iter().map(|e| (e.id, e)).collect())
                 .get(&record.id)
@@ -2242,7 +2255,7 @@ fn portable_email(email: &Email, root: Option<&Path>) -> AppResult<Email> {
     let mut email = email.clone();
     email.body_html.clear();
     if let Some(root) = root {
-        let mut single = Store { emails: vec![email], ..Default::default() };
+        let mut single = Store { emails: vec![email].into(), ..Default::default() };
         super::portable_files::persist_store_paths(&mut single, root)?;
         email = single.emails.pop().unwrap_or_default();
     }

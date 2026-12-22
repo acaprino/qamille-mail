@@ -1,12 +1,16 @@
 //! Shared stdio host. Business operations are delegated to application services.
 use crate::{
     application::{AppError, AppResult, ServiceContext, ports::StoreRepository},
+    domain::{
+        emails::SharedEmail,
+        outbox::Delivery,
+        undo::{UndoAction, UndoOperation},
+    },
     infrastructure::{
         gateways::*,
         mcp_config::{self, Profile},
-        repository::JsonStoreRepository,
     },
-    model::{Access, Store},
+    model::{Access, Account, Draft, Store},
 };
 use serde_json::{Value, json};
 use std::{
@@ -23,22 +27,10 @@ const MAX_INPUT: usize = 1024 * 1024;
 const MAX_OUTPUT: usize = 256 * 1024;
 
 pub fn context() -> AppResult<Arc<ServiceContext>> {
-    let data_dir = Store::data_dir();
-    use crate::infrastructure::workspace_guard;
-    let guard = workspace_guard::reader_lock(&data_dir)?;
-    // Task 4.3: import the JSON store on first use (idempotent), then follow
-    // the same engine marker as the desktop process — two processes on two
-    // engines would split the mail data.
-    let migration = crate::infrastructure::store_migration::migrate_if_needed(&data_dir)?;
-    let base: Arc<dyn StoreRepository> = if migration.activated {
-        Arc::new(crate::infrastructure::sqlite_store::SqliteStoreRepository::open(
-            crate::infrastructure::store_migration::sqlite_path(&data_dir),
-        )?)
-    } else {
-        Arc::new(JsonStoreRepository::new(Store::path()))
-    };
-    let repository = workspace_guard::hold_reader(base, guard);
-    repository.read()?;
+    // The engine the window uses too: two processes on two engines would split the mail data.
+    let opened = crate::infrastructure::store_migration::open_workspace(&Store::data_dir(), None)?;
+    let repository = crate::infrastructure::workspace_guard::hold_reader(opened.repository, opened.guard);
+    repository.read_shared()?;
     // The same factory as the window (D9, A11): the session is only read from the vault, and
     // only for the compute routes.
     crate::infrastructure::compute_factory::configure(repository.clone(), Arc::new(KeyringSecrets));
@@ -75,11 +67,6 @@ impl ScopedRepository {
         }
         Ok(())
     }
-    fn project(&self, store: &Store) -> AppResult<Store> {
-        let mut value = serde_json::to_value(store)?;
-        self.filter(&mut value, self.visible_accounts(store).as_ref())?;
-        Ok(serde_json::from_value(value)?)
-    }
     /// The accounts of the profile, `None` for all. Certified mailboxes are never among them.
     fn visible_accounts(&self, store: &Store) -> Option<Vec<u32>> {
         if !store.accounts.iter().any(|a| a.is_pec()) {
@@ -94,38 +81,114 @@ impl ScopedRepository {
                 .collect(),
         )
     }
-    fn filter(&self, value: &mut Value, visible: Option<&Vec<u32>>) -> AppResult<()> {
-        value["settings"]["mcp_access"] = serde_json::to_value(self.profile.access)?;
-        if let Some(ids) = visible {
-            for key in ["accounts", "emails", "drafts", "outbox"] {
-                if let Some(items) = value[key].as_array_mut() {
-                    items.retain(|item| account_id(key, item).is_some_and(|id| ids.contains(&id)));
-                }
+    /// Runs `operation` on `store` with only what the profile sees in it, then puts the rest back
+    /// where it was, also when the operation failed or left something outside the profile.
+    fn in_scope(&self, store: &mut Store, operation: &mut dyn FnMut(&mut Store) -> AppResult<()>) -> AppResult<()> {
+        self.verify(store)?;
+        let accounts = self.visible_accounts(store);
+        // The MCP profile never grants permission to elevate assistant access.
+        let access = std::mem::replace(&mut store.settings.mcp_access, self.profile.access);
+        let hidden = accounts.as_deref().map(|ids| Hidden::take(store, ids));
+        let result = operation(store).and_then(|()| {
+            let inside = store.settings.mcp_access == self.profile.access
+                && accounts.as_deref().is_none_or(|ids| Hidden::nothing_beyond(store, ids));
+            if inside {
+                return Ok(());
             }
-            let email_ids: Vec<_> = value["emails"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|e| e["id"].as_u64())
-                .collect();
-            let draft_ids: Vec<_> = value["drafts"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|d| d["id"].as_u64())
-                .collect();
-            if let Some(actions) = value["undo_actions"].as_array_mut() {
-                actions.retain(|a| {
-                    a["operation"]["email_id"]
-                        .as_u64()
-                        .is_some_and(|id| email_ids.contains(&id))
-                        || a["operation"]["draft_id"]
-                            .as_u64()
-                            .is_some_and(|id| draft_ids.contains(&id))
-                });
-            }
+            Err(AppError::new(
+                "permission_denied",
+                "An operation referenced an account or calendar outside this profile",
+            ))
+        });
+        store.settings.mcp_access = access;
+        if let Some(hidden) = hidden {
+            hidden.put_back(store);
         }
-        Ok(())
+        result
+    }
+}
+
+/// One record of a list a profile sees in part.
+enum Slot<T> {
+    Hidden(T),
+    /// The id of a record the profile sees.
+    Seen(u64),
+}
+/// Leaves in `items` those `seen` accepts, and returns what puts the others back in their places.
+fn take_hidden<T>(items: &mut Vec<T>, id: impl Fn(&T) -> u64, seen: impl Fn(&T) -> bool) -> Vec<Slot<T>> {
+    let mut visible = Vec::new();
+    let slots = std::mem::take(items)
+        .into_iter()
+        .map(|item| {
+            if !seen(&item) {
+                return Slot::Hidden(item);
+            }
+            let id = id(&item);
+            visible.push(item);
+            Slot::Seen(id)
+        })
+        .collect();
+    *items = visible;
+    slots
+}
+/// The reverse of `take_hidden`: removed records leave no gap, new ones come last.
+fn put_hidden<T>(items: &mut Vec<T>, slots: Vec<Slot<T>>, id: impl Fn(&T) -> u64) {
+    let mut visible = std::mem::take(items).into_iter().peekable();
+    for slot in slots {
+        match slot {
+            Slot::Hidden(item) => items.push(item),
+            Slot::Seen(was) => items.extend(visible.next_if(|item| id(item) == was)),
+        }
+    }
+    items.extend(visible);
+}
+
+/// The mail of the accounts a profile does not see.
+struct Hidden {
+    accounts: Vec<Slot<Account>>,
+    emails: Vec<Slot<SharedEmail>>,
+    drafts: Vec<Slot<Draft>>,
+    outbox: Vec<Slot<Delivery>>,
+    undo_actions: Vec<Slot<UndoAction>>,
+}
+impl Hidden {
+    fn take(store: &mut Store, ids: &[u32]) -> Self {
+        let mut emails: Vec<SharedEmail> = store.emails.shared().cloned().collect();
+        let mut undo_actions = std::mem::take(&mut store.undo_actions);
+        let mut hidden = Self {
+            accounts: take_hidden(&mut store.accounts, |a| u64::from(a.id), |a| ids.contains(&a.id)),
+            emails: take_hidden(&mut emails, |e| e.id, |e| ids.contains(&e.account_id)),
+            drafts: take_hidden(&mut store.drafts, |d| d.id, |d| ids.contains(&d.account_id)),
+            outbox: take_hidden(&mut store.outbox, |d| d.id, |d| ids.contains(&d.draft.account_id)),
+            undo_actions: Vec::new(),
+        };
+        store.emails = emails.into_iter().collect();
+        hidden.undo_actions = take_hidden(&mut undo_actions, |a| a.id, |a| Self::sees_action(store, a));
+        store.undo_actions = undo_actions;
+        hidden
+    }
+    /// A queued action is seen with the message or the draft it is about.
+    fn sees_action(store: &Store, action: &UndoAction) -> bool {
+        match &action.operation {
+            UndoOperation::Mail { email_id, .. } => store.email(*email_id).is_some(),
+            other => other.draft_id().is_some_and(|id| store.drafts.iter().any(|draft| draft.id == id)),
+        }
+    }
+    fn nothing_beyond(store: &Store, ids: &[u32]) -> bool {
+        store.accounts.iter().all(|a| ids.contains(&a.id))
+            && store.emails.iter().all(|e| ids.contains(&e.account_id))
+            && store.drafts.iter().all(|d| ids.contains(&d.account_id))
+            && store.outbox.iter().all(|d| ids.contains(&d.draft.account_id))
+            && store.undo_actions.iter().all(|action| Self::sees_action(store, action))
+    }
+    fn put_back(self, store: &mut Store) {
+        put_hidden(&mut store.accounts, self.accounts, |a| u64::from(a.id));
+        let mut emails: Vec<SharedEmail> = store.emails.shared().cloned().collect();
+        put_hidden(&mut emails, self.emails, |e| e.id);
+        store.emails = emails.into_iter().collect();
+        put_hidden(&mut store.drafts, self.drafts, |d| d.id);
+        put_hidden(&mut store.outbox, self.outbox, |d| d.id);
+        put_hidden(&mut store.undo_actions, self.undo_actions, |a| a.id);
     }
 }
 impl StoreRepository for ScopedRepository {
@@ -138,61 +201,20 @@ impl StoreRepository for ScopedRepository {
         self.base.append_activity(entry, at_ms)
     }
     fn read(&self) -> AppResult<Store> {
-        let store = self.base.read()?;
+        let mut store = self.base.read()?;
         self.verify(&store)?;
-        self.project(&store)
+        let accounts = self.visible_accounts(&store);
+        store.settings.mcp_access = self.profile.access;
+        if let Some(ids) = accounts {
+            Hidden::take(&mut store, &ids);
+        }
+        Ok(store)
     }
     fn transaction(&self, operation: &mut dyn FnMut(&mut Store) -> AppResult<()>) -> AppResult<()> {
-        self.base.transaction(&mut |original| {
-            self.verify(original)?;
-            let accounts = self.visible_accounts(original);
-            let mut visible = self.project(original)?;
-            let visible_undo: Vec<_> = visible.undo_actions.iter().map(|a| a.id).collect();
-            operation(&mut visible)?;
-            let mut result = serde_json::to_value(&visible)?;
-            let unfiltered = result.clone();
-            self.filter(&mut result, accounts.as_ref())?;
-            if result != unfiltered {
-                return Err(AppError::new(
-                    "permission_denied",
-                    "An operation referenced an account or calendar outside this profile",
-                ));
-            }
-            let old = serde_json::to_value(&*original)?;
-            if let Some(ids) = &accounts {
-                for key in ["accounts", "emails", "drafts", "outbox"] {
-                    if let Some(items) = old[key].as_array() {
-                        let preserved = items
-                            .iter()
-                            .filter(|item| {
-                                !account_id(key, item).is_some_and(|id| ids.contains(&id))
-                            })
-                            .cloned();
-                        if let Some(target) = result[key].as_array_mut() {
-                            target.extend(preserved);
-                        }
-                    }
-                }
-                if let Some(actions) = result["undo_actions"].as_array_mut() {
-                    actions.extend(
-                        old["undo_actions"]
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .filter(|a| {
-                                a["id"]
-                                    .as_u64()
-                                    .is_some_and(|id| !visible_undo.contains(&id))
-                            })
-                            .cloned(),
-                    );
-                }
-            }
-            // The MCP profile never grants permission to elevate assistant access.
-            result["settings"]["mcp_access"] = old["settings"]["mcp_access"].clone();
-            *original = serde_json::from_value(result)?;
-            Ok(())
-        })
+        self.base.transaction(&mut |store| self.in_scope(store, operation))
+    }
+    fn transaction_on_emails(&self, emails: &[u64], operation: &mut dyn FnMut(&mut Store) -> AppResult<()>) -> AppResult<()> {
+        self.base.transaction_on_emails(emails, &mut |store| self.in_scope(store, operation))
     }
     fn reconcile_storage(&self) -> AppResult<()> {
         self.base.reconcile_storage()
@@ -210,17 +232,6 @@ impl StoreRepository for ScopedRepository {
         self.base.draft_storage_bytes(store)
     }
 }
-fn account_id(key: &str, item: &Value) -> Option<u32> {
-    let id = if key == "accounts" {
-        &item["id"]
-    } else if key == "outbox" {
-        &item["draft"]["account_id"]
-    } else {
-        &item["account_id"]
-    };
-    id.as_u64().and_then(|n| u32::try_from(n).ok())
-}
-
 fn scoped(context: &Arc<ServiceContext>, profile: &Profile, name: &str) -> Arc<ServiceContext> {
     Arc::new(ServiceContext { compute: context.compute.clone(),
         events: Arc::new(crate::application::ports::NullSink),
@@ -798,6 +809,32 @@ pub fn serve() {
         Err(e) => eprintln!("MCP startup: {e}"),
     }
 }
+/// How long an assistant's process keeps the mailbox in memory after its last use. It stays open
+/// for as long as the assistant does, mostly with nothing to do.
+const IDLE_MEMORY: std::time::Duration = std::time::Duration::from_secs(60);
+/// How often the files the assistants no longer use are looked for: it reads the whole mailbox.
+const FILE_CLEANUP: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+/// When the scheduler has something to do: something was committed since its last pass, by any
+/// process, or a deadline it knows has come. Without a store version every pass runs.
+#[derive(Default)]
+struct Watch {
+    seen: Option<i64>,
+    deadline: Option<i64>,
+}
+impl Watch {
+    fn due(&self, version: Option<i64>, now_ms: i64) -> bool {
+        version.is_none() || version != self.seen || self.deadline.is_some_and(|at| at <= now_ms)
+    }
+    /// `version` is the one read before the pass, so that a commit made meanwhile gets another one.
+    fn done(&mut self, version: Option<i64>, deadline: Option<i64>) {
+        (self.seen, self.deadline) = (version, deadline);
+    }
+    fn failed(&mut self) {
+        self.seen = None;
+    }
+}
+
 fn worker_loop(context: Arc<ServiceContext>, stop: Arc<AtomicBool>) {
     let root = Store::data_dir();
     let _ = std::fs::create_dir_all(&root);
@@ -817,6 +854,7 @@ fn worker_loop(context: Arc<ServiceContext>, stop: Arc<AtomicBool>) {
         if lock.try_lock().is_ok() {
             break;
         }
+        context.repository.release_memory(IDLE_MEMORY);
         std::thread::sleep(std::time::Duration::from_millis(250));
     }
     let _ = std::fs::write(
@@ -826,17 +864,26 @@ fn worker_loop(context: Arc<ServiceContext>, stop: Arc<AtomicBool>) {
     let drafts = crate::application::drafts::DraftService::new(context.clone());
     let scheduler = crate::application::scheduler::SchedulerService::new(context.clone(), drafts);
     let mut next_file_cleanup = std::time::Instant::now();
+    let mut watch = Watch::default();
     while !stop.load(Ordering::Acquire) {
         let _ = super::jobs::cleanup();
         if std::time::Instant::now() >= next_file_cleanup {
             if let Err(error) = prune_managed_files(context.repository.as_ref()) {
                 eprintln!("MCP file cleanup: {}", error.code);
             }
-            next_file_cleanup = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            next_file_cleanup = std::time::Instant::now() + FILE_CLEANUP;
         }
-        if let Err(e) = scheduler.tick() {
-            eprintln!("Scheduler: {}", e.code);
+        let version = context.repository.version().unwrap_or(None);
+        if watch.due(version, scheduler.now_ms()) {
+            match scheduler.tick().and_then(|_| scheduler.next_deadline()) {
+                Ok(deadline) => watch.done(version, deadline),
+                Err(e) => {
+                    eprintln!("Scheduler: {}", e.code);
+                    watch.failed();
+                }
+            }
         }
+        context.repository.release_memory(IDLE_MEMORY);
         for _ in 0..4 {
             if stop.load(Ordering::Acquire) {
                 break;
@@ -860,10 +907,27 @@ pub fn worker() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_worker_looks_at_the_mailbox_only_when_something_changed_or_is_due() {
+        let mut watch = Watch::default();
+        assert!(watch.due(Some(7), 1_000), "the first pass always runs");
+        watch.done(Some(7), Some(5_000));
+        assert!(!watch.due(Some(7), 4_999));
+        assert!(watch.due(Some(7), 5_000), "a deadline came");
+        assert!(watch.due(Some(8), 1_000), "someone committed");
+        watch.done(Some(8), None);
+        assert!(!watch.due(Some(8), i64::MAX));
+        watch.failed();
+        assert!(watch.due(Some(8), 1_000), "a failed pass is tried again");
+        watch.done(None, None);
+        assert!(watch.due(None, 1_000), "a store without a version is always read");
+    }
+
     use crate::{
-        domain::undo::{UndoAction, UndoOperation, UndoStatus},
+        domain::undo::UndoStatus,
         infrastructure::repository::MemoryRepository,
-        model::{Account, Draft, Email},
+        model::Email,
     };
     fn fixture() -> Store {
         let mut store = Store::default();
@@ -890,7 +954,7 @@ mod tests {
                 account_id: 2,
                 ..Default::default()
             },
-        ];
+        ].into();
         store.drafts = vec![
             Draft {
                 id: 11,
@@ -972,6 +1036,44 @@ mod tests {
         assert_eq!(stored.email(20).unwrap().subject, "");
         assert_eq!(stored.undo_actions.len(), 1);
         assert_eq!(stored.undo_actions[0].id, 40);
+    }
+    /// The store keeps its order, so a database rewrites only what the operation changed.
+    #[test]
+    fn scoped_commits_keep_every_record_in_its_place() {
+        let mut store = fixture();
+        store.emails = [(1, 1), (2, 2), (3, 1), (4, 2), (5, 1)]
+            .map(|(id, account_id)| Email { id, account_id, ..Default::default() })
+            .into_iter()
+            .collect();
+        store.undo_actions.clear();
+        let base = Arc::new(MemoryRepository::new(store));
+        let profile = Profile { account_ids: Some(vec![1]), access: Access::ReadOnly, ..Default::default() };
+        let scope = ScopedRepository { base: base.clone(), name: None, profile };
+        let access = base.read().unwrap().settings.mcp_access;
+        let ids = |store: &Store| store.emails.iter().map(|email| email.id).collect::<Vec<_>>();
+        scope
+            .transaction_on_emails(&[3], &mut |store| {
+                assert_eq!(ids(store), [1, 3, 5]);
+                assert!(store.settings.mcp_access == Access::ReadOnly);
+                store.emails.retain(|email| email.id != 3);
+                store.emails.push(Email { id: 6, account_id: 1, ..Default::default() });
+                Ok(())
+            })
+            .unwrap();
+        let stored = base.read().unwrap();
+        assert_eq!(ids(&stored), [1, 2, 4, 5, 6]);
+        assert!(stored.settings.mcp_access == access, "the profile's access never replaces the user's");
+    }
+    #[test]
+    fn an_operation_cannot_raise_the_access_of_the_assistant() {
+        let base = Arc::new(MemoryRepository::new(fixture()));
+        let profile = Profile { access: Access::ReadOnly, ..Default::default() };
+        let scope = ScopedRepository { base: base.clone(), name: None, profile };
+        let raised = scope.transaction(&mut |store| {
+            store.settings.mcp_access = Access::Send;
+            Ok(())
+        });
+        assert_eq!(raised.unwrap_err().code, "permission_denied");
     }
     #[test]
     fn scoped_repository_rolls_back_cross_account_writes() {

@@ -135,10 +135,7 @@ async function assertPackagedVendors(session) {
 }
 
 async function assertEmpty(session) {
-  const store = JSON.parse(await fs.readFile(path.join(session.data, 'store.json'), 'utf8'));
-  for (const field of ['accounts', 'emails', 'drafts', 'events', 'meetings', 'signatures']) {
-    assert.equal(store[field].length, 0, `${session.name}: persisted ${field} should be empty`);
-  }
+  assert.equal((await fs.readFile(path.join(session.data, 'store-engine.txt'), 'utf8')).trim(), 'sqlite', `${session.name}: a new workspace starts on the database`);
   const workspace = await session.invoke('workspace_snapshot');
   assert.deepEqual(workspace.accounts, [], `${session.name}: normal startup created accounts`);
   assert.deepEqual(workspace.drafts, []);
@@ -437,7 +434,10 @@ try {
   const ciphertext = Buffer.from(JSON.parse(encryptedCredentials).ciphertext);
   assert.ok(ciphertext.length > 0, 'Portable credential file contains encrypted data');
   assert.equal(ciphertext.includes(Buffer.from(syntheticSecret)), false, 'Ciphertext must not expose the saved secret');
-  assert.equal((await fs.readFile(path.join(portableA, 'data', 'store.json'), 'utf8')).includes(syntheticSecret), false);
+  for (const file of ['store.sqlite', 'store.sqlite-wal']) {
+    const bytes = await fs.readFile(path.join(portableA, 'data', file));
+    assert.equal(bytes.includes(Buffer.from(syntheticSecret)), false, `${file} must not contain the saved secret`);
+  }
   await firstPortable.page.evaluate(() => localStorage.setItem('qamille:sidebar-collapsed', 'true'));
   await firstPortable.page.screenshot({ path: path.join(artifacts, 'portable-first-start.png') });
   await stop(firstPortable);

@@ -114,8 +114,7 @@ fn read_only_profile_rejects_writes_and_credential_overrides() {
         results[3]["result"]["structuredContent"]["error"]["code"],
         "permission_denied"
     );
-    let store: qamille::model::Store =
-        serde_json::from_slice(&std::fs::read(fixture.0.join("store.json")).unwrap()).unwrap();
+    let store = qamille::infrastructure::store_migration::read_active_store(&fixture.0).unwrap();
     assert!(store.drafts.is_empty());
 }
 #[test]

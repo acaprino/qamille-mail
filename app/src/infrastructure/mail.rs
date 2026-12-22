@@ -343,12 +343,7 @@ fn list_folders<T: std::io::Read + std::io::Write>(s: &mut imap::Session<T>) -> 
 /// Compatibility entry point: the same per-account policy applies to native
 /// and MCP callers. Normal synchronization only acquires metadata.
 pub fn sync_account(a: &Account, attach_dir: &std::path::Path, first_id: u64) -> Result<Vec<Email>, String> {
-    let mut store: Store = match std::fs::read(Store::path()) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| format!("Mail data cannot be read; the original file is unchanged: {error}"))?,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Store { accounts: vec![a.clone()], ..Default::default() },
-        Err(error) => return Err(error.to_string()),
-    };
-    super::portable_files::resolve_store_paths(&mut store, &Store::data_dir()).map_err(|error| error.message)?;
+    let store = super::store_migration::read_active_store(&Store::data_dir()).map_err(|error| error.message)?;
     let measured = super::rag::message_index_bytes(&Store::data_dir(), &store).map_err(|error| error.to_string())?;
     let drafts = super::repository::draft_storage_bytes(&Store::data_dir(), &store).map_err(|error| error.message)?;
     let max_bytes = a.storage_policy.admission_limit_bytes().map(|limit| {

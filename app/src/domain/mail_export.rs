@@ -12,7 +12,7 @@ pub(crate) fn key(value: &str) -> &str {
 
 /// Resolve provider thread IDs and reply chains without joining different accounts
 /// or treating missing IDs as a shared conversation.
-pub fn conversation_ids(emails: &[Email]) -> HashMap<u64, u64> {
+pub fn conversation_ids<E: std::borrow::Borrow<Email>>(emails: &[E]) -> HashMap<u64, u64> {
     fn root(parents: &mut [usize], mut index: usize) -> usize {
         while parents[index] != index {
             parents[index] = parents[parents[index]];
@@ -22,7 +22,7 @@ pub fn conversation_ids(emails: &[Email]) -> HashMap<u64, u64> {
     }
     let mut parents: Vec<_> = (0..emails.len()).collect();
     let mut links = HashMap::new();
-    for (index, email) in emails.iter().enumerate() {
+    for (index, email) in emails.iter().map(E::borrow).enumerate() {
         for link in [key(&email.message_id), key(&email.thread_id)] {
             if link.is_empty() { continue; }
             if let Some(&other) = links.get(&(email.account_id, link)) {
@@ -34,8 +34,8 @@ pub fn conversation_ids(emails: &[Email]) -> HashMap<u64, u64> {
             }
         }
     }
-    emails.iter().enumerate().map(|(index, email)| {
-        (email.id, emails[root(&mut parents, index)].id)
+    emails.iter().map(E::borrow).enumerate().map(|(index, email)| {
+        (email.id, emails[root(&mut parents, index)].borrow().id)
     }).collect()
 }
 

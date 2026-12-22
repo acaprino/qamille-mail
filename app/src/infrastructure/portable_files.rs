@@ -20,6 +20,8 @@ fn visit_paths(
     for attachment in store
         .emails
         .iter_mut()
+        // The others stay shared with the copies of the store.
+        .filter(|email| email.attachments.iter().any(|attachment| attachment.path.is_some()))
         .flat_map(|email| &mut email.attachments)
     {
         if let Some(path) = &mut attachment.path {

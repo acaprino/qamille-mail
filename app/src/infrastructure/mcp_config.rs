@@ -38,7 +38,7 @@ pub struct Config {
 }
 /// Authorization reads the same engine as desktop and the standalone worker.
 /// The JSON backup remains in place after SQLite activation.
-pub(crate) fn active_workspace(root: &std::path::Path) -> AppResult<Store> {
+pub(crate) fn active_workspace(root: &std::path::Path) -> AppResult<std::sync::Arc<Store>> {
     let lock = OpenOptions::new().read(true).write(true).create(true).truncate(false)
         .open(root.join("store.lock"))?;
     lock.lock_shared()?;
@@ -244,7 +244,7 @@ mod tests {
         let mut backup = Store::default();
         backup.settings.mcp_access = Access::Send;
         std::fs::write(f.0.join("store.json"), serde_json::to_vec(&backup).unwrap()).unwrap();
-        crate::infrastructure::store_migration::activate_sqlite(&f.0).unwrap();
+        crate::infrastructure::store_migration::activate_if_needed(&f.0, None).unwrap();
         let sqlite = crate::infrastructure::sqlite_store::SqliteStoreRepository::open(
             crate::infrastructure::store_migration::sqlite_path(&f.0)
         ).unwrap();

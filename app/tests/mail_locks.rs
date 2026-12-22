@@ -135,7 +135,7 @@ struct Fixture {
 fn fixture(accounts: &[u32], emails: Vec<Email>) -> Fixture {
     let mut store = Store::default();
     store.accounts = accounts.iter().map(|id| gmail(*id)).collect();
-    store.emails = emails;
+    store.emails = emails.into();
     let provider = Arc::new(Provider::default());
     let probe = ProbeMail::new(provider.clone());
     let context = Arc::new(ServiceContext { compute: std::sync::Arc::new(qamille::infrastructure::fake_compute::FakeCompute::default()),

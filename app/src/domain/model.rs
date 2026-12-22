@@ -723,7 +723,7 @@ pub struct Store {
     #[serde(default)]
     pub undo_actions: Vec<super::undo::UndoAction>,
     pub accounts: Vec<Account>,
-    pub emails: Vec<Email>,
+    pub emails: super::emails::Emails,
     pub drafts: Vec<Draft>,
     pub events: Vec<Event>,
     pub meetings: Vec<Meeting>,
@@ -881,7 +881,7 @@ impl Store {
         self.emails.iter().find(|e| e.id == id)
     }
     pub fn email_mut(&mut self, id: u64) -> Option<&mut Email> {
-        self.emails.iter_mut().find(|e| e.id == id)
+        self.emails.iter_mut().find(|e| e.id == id).map(|e| &mut **e)
     }
     pub fn all_labels(&self) -> Vec<String> {
         let unique: std::collections::BTreeSet<&str> =

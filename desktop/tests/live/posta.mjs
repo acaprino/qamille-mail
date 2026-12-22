@@ -767,19 +767,18 @@ const steps = [
       await app.folder(folder);
       await app.row(subject).first().waitFor();
     }
-    await app.button(/^Etichette/, app.sidebar).click();
     await app.folder('Clienti/Perù è qui');
     await app.row('Caffè perché no').first().waitFor();
   }],
   ['Le due caselle si guardano insieme o una alla volta', async (app) => {
     await studio(app);
-    await app.choose('Account', new RegExp(OTHER), app.sidebar);
+    await app.account(new RegExp(OTHER));
     await app.row('Solo per lo studio').waitFor();
     await gone(app, 'Benvenuta in studio');
-    await app.choose('Account', new RegExp(ME), app.sidebar);
+    await app.account(new RegExp(ME));
     await app.row('Benvenuta in studio').first().waitFor();
     await gone(app, 'Solo per lo studio');
-    await app.choose('Account', /Tutti gli account/, app.sidebar);
+    await app.account(/^Tutti gli account/);
     await app.row('Solo per lo studio').waitFor();
   }],
   ['La «Palette comandi» esegue ogni comando', async (app) => {

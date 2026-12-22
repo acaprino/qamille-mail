@@ -92,7 +92,7 @@ async function shot(page, name, keepPointer = false) {
 }
 const nav = (page, name) => page.locator('[data-slot="sidebar"] button', { hasText: name }).first().click();
 const settings = async (page, section) => {
-  await page.getByRole('navigation', { name: /^(Sidebar|Barra laterale)$/ }).getByRole('button', { name: /^(Settings|Impostazioni)$/ }).click();
+  await page.locator('[data-slot="sidebar"]').getByRole('button', { name: /^(Settings|Impostazioni)$/ }).click();
   await page.locator('.settings-nav').getByRole('button', { name: section, exact: true }).click();
   await page.waitForTimeout(200);
 };
@@ -254,7 +254,7 @@ try {
   // Settings: every section, then the dialogs that hang from it
   const sections = await (async () => {
     const page = await fresh();
-    await page.getByRole('navigation', { name: /^(Sidebar|Barra laterale)$/ }).getByRole('button', { name: /^(Settings|Impostazioni)$/ }).click();
+    await page.locator('[data-slot="sidebar"]').getByRole('button', { name: /^(Settings|Impostazioni)$/ }).click();
     await page.locator('.settings-nav').waitFor();
     const names = await page.locator('.settings-nav button').allInnerTexts();
     await page.context().close();
@@ -278,7 +278,7 @@ try {
     await page.getByRole('dialog', { name: /^(How to set up Google sign-in|Come attivare l'accesso Google)$/ }).waitFor({ timeout: 2500 });
   });
   await state('unsaved', {}, async (page) => {
-    await page.getByRole('navigation', { name: /^(Sidebar|Barra laterale)$/ }).getByRole('button', { name: /^(Settings|Impostazioni)$/ }).click();
+    await page.locator('[data-slot="sidebar"]').getByRole('button', { name: /^(Settings|Impostazioni)$/ }).click();
     await page.locator('.settings-nav').waitFor();
     const field = page.locator('.settings-content input[type="text"], .settings-content input:not([type])').first();
     await field.fill('Changed for the snapshot');

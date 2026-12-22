@@ -43,7 +43,7 @@ test('custom accents preserve Ashfall surfaces and the three tones match Sigridâ
 
 test('Qamilleâ€™s own colours are all there, and each is a colour', () => {
   const variables = look.lookVariables(pickOf(look.DEFAULT_LOOK, 'dark'), sigrid);
-  for (const name of ['--hover', '--accent-on-selected', '--summary-bg', '--summary-border', '--badge', '--label-bg', '--label-text', '--priority-text', '--priority-mark', '--priority-bg', '--priority-wash', '--danger-border', '--label-1', '--label-5']) {
+  for (const name of ['--hover', '--accent-on-selected', '--summary-bg', '--summary-border', '--badge', '--label-bg', '--label-text', '--priority-text', '--priority-mark', '--priority-bg', '--priority-wash', '--danger-border']) {
     assert.match(variables[name] ?? '', /^#[0-9a-f]{6}$/, name);
   }
 });

@@ -60,6 +60,7 @@ import {
 import { useReactive } from '../lib/store';
 import { tick } from '../lib/tick';
 import { useDirtyCloseGuard } from '../lib/use-dirty-close-guard';
+import { accountLabel } from '../lib/account-groups';
 import { useViewSidebar, type SidebarEntry, type SidebarSection } from '../lib/view-sidebar';
 import { Input, Textarea } from '../ui/Input';
 
@@ -70,7 +71,7 @@ export type CalendarProps = {
   resume?: () => void;
 };
 
-type Account = { id: number; email: string; kind: string; provider_id?: string };
+type Account = { id: number; name?: string; email: string; kind: string; provider_id?: string };
 type AccountState = 'loading' | 'ready' | 'connecting' | 'consent' | 'expired' | 'signin' | 'error';
 type View = 'day' | 'week' | 'month';
 type CalendarDeletion = {
@@ -367,7 +368,8 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     for (const c of s.calendars) if (c.account_id !== undefined) ids.add(c.account_id);
     for (const e of s.calendarErrors) if (e.account_id !== undefined) ids.add(e.account_id);
     return [...ids].map((id) => {
-      const email = s.accounts.find((a) => a.id === id)?.email || `Google · ${id}`;
+      const account = s.accounts.find((a) => a.id === id);
+      const name = account ? accountLabel(account, s.accounts) : `Google · ${id}`;
       const items = s.calendars.filter((c) => c.account_id === id);
       const error = s.calendarErrors.find((e) => e.account_id === id);
       const state: AccountState =
@@ -384,7 +386,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
                 : s.calendarsLoaded
                   ? 'consent'
                   : 'loading';
-      return { id, email, items, error, state };
+      return { id, name, items, error, state };
     });
   })();
   const looseErrors = s.calendarErrors.filter((e) => e.account_id === undefined);
@@ -1122,7 +1124,7 @@ export default function Calendar({ active = true, notify, openSettings, resume }
         ]
       : []),
     { id: 'local', label: tr('Su questo computer', 'On this computer'), className: 'calendar-list', entries: localCalendars.map(calendarEntry) },
-    ...accountGroups.map((group) => ({ id: `account-${group.id}`, label: group.email, className: 'calendar-list', entries: accountEntries(group) })),
+    ...accountGroups.map((group) => ({ id: `account-${group.id}`, label: group.name, className: 'calendar-list', entries: accountEntries(group) })),
     ...(desktop && s.calendarsLoaded && !accountGroups.length && openSettings
       ? [
           {

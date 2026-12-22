@@ -17,11 +17,13 @@ import { call, CommandError, desktop, errorText, initials } from '../lib/api';
 import { bookLabel, folderLabel, isItalian, tr } from '../lib/i18n';
 import { contactSyncNotice } from '../lib/contact-sync-notice';
 import { signInStopped } from '../lib/google-sign-in';
-import { useViewSidebar } from '../lib/view-sidebar';
+import { bookGroups } from '../lib/account-groups';
+import { useViewSidebar, type SidebarEntry } from '../lib/view-sidebar';
 import { useReactive } from '../lib/store';
 import { cn } from '../lib/utils';
 import {
   emptyContact,
+  type Account,
   type BookView,
   type ContactFields,
   type ContactPage,
@@ -38,8 +40,11 @@ import GoogleWait from './contacts/GoogleWait';
 import MergeDialog from './contacts/MergeDialog';
 
 const CONTACT_PAGE_SIZE = 500;
+const BOOK_ICONS: Record<BookView['kind'], string> = { Local: 'device', Google: 'contacts', GoogleOther: 'account', Mail: 'mail' };
 
 export type ContactsProps = {
+  /** The mailboxes, whose names head their address books in the sidebar. */
+  accounts: Account[];
   notify: (message: string, error?: boolean) => void;
   /** Opens a new message to this address. */
   writeTo: (address: string) => void;
@@ -54,7 +59,7 @@ type FormState = {
 // A plain copy (store values are proxies, which structuredClone refuses).
 const copy = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
-export default function Contacts({ notify, writeTo }: ContactsProps) {
+export default function Contacts({ accounts, notify, writeTo }: ContactsProps) {
   // Read after awaits, in the listener and in timers: a deep store, always current.
   const s = useReactive(() => ({
     books: [] as BookView[],
@@ -309,6 +314,15 @@ export default function Contacts({ notify, writeTo }: ContactsProps) {
     });
   }
   const bookName = (id: string) => s.books.find((b) => b.id === id)?.label ?? id;
+  const sideBooks = bookGroups(s.books.map((b) => ({ ...b, label: bookLabel(b.label) })), accounts);
+  const bookRow = (book: BookView, label: string): SidebarEntry => ({
+    id: book.id,
+    label,
+    name: book.label,
+    icon: BOOK_ICONS[book.kind],
+    active: s.bookFilter === book.id,
+    onSelect: () => (s.bookFilter = book.id),
+  });
   // The address books and the duplicates to sort out are the sidebar's rows while this view is in sight.
   useViewSidebar([
     {
@@ -317,15 +331,16 @@ export default function Contacts({ notify, writeTo }: ContactsProps) {
       className: 'contact-books',
       entries: [
         { id: 'all', label: tr('Tutte le rubriche', 'All address books'), icon: 'contacts', active: s.bookFilter === 'all', onSelect: () => (s.bookFilter = 'all') },
-        ...s.books.map((b) => ({
-          id: b.id,
-          label: bookLabel(b.label),
-          icon: 'contacts',
-          active: s.bookFilter === b.id,
-          onSelect: () => (s.bookFilter = b.id),
-        })),
+        ...sideBooks.own.map((book) => bookRow(book, book.label)),
       ],
     },
+    // One group for each mailbox, whose name its rows need not repeat.
+    ...sideBooks.groups.map((group) => ({
+      id: `books-${group.address}`,
+      label: group.heading,
+      className: 'contact-books',
+      entries: group.books.map(({ book, label }) => bookRow(book, label)),
+    })),
     ...(s.duplicates.length > 0
       ? [
           {

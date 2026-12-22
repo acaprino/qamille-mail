@@ -47,12 +47,11 @@ flowchart TD
         },
       },
       {
-        user: 'Apre il gruppo «Etichette» e sceglie «Projects»',
-        see: 'Il gruppo delle etichette è chiuso all’avvio. Scelta un’etichetta, l’elenco mostra i messaggi che la portano, di qualsiasi cartella.',
+        user: 'Sceglie l’etichetta «Projects»',
+        see: 'Fino a sei etichette il gruppo è aperto all’avvio, con più etichette lo apre il suo titolo. L’elenco mostra i messaggi che la portano, di qualsiasi cartella.',
         shot: 'etichetta',
         run: async (page) => {
           const sidebar = page.getByRole('navigation', { name: 'Barra laterale' });
-          await sidebar.getByRole('button', { name: 'Etichette' }).click();
           await sidebar.getByRole('button', { name: 'Projects' }).click();
           await page.getByRole('heading', { name: 'Projects', level: 1 }).waitFor();
         },
@@ -63,8 +62,8 @@ flowchart TD
         shot: 'selettore-account',
         run: async (page) => {
           await page.getByRole('navigation', { name: 'Barra laterale' }).getByRole('button', { name: /^Posta in arrivo/ }).click();
-          await page.getByRole('combobox', { name: 'Account' }).click();
-          await page.getByRole('option', { name: /Personal/ }).waitFor();
+          await page.getByRole('button', { name: /^Account · / }).click();
+          await page.getByRole('menuitemradio', { name: /Personal/ }).waitFor();
         },
       },
       {
@@ -72,7 +71,7 @@ flowchart TD
         see: '«Personal» ha 2 messaggi da leggere. La barra laterale ne conta 4 in tutto. A destra compare «Seleziona un messaggio».',
         shot: 'un-solo-account',
         run: async (page) => {
-          await page.getByRole('option', { name: /Personal/ }).click();
+          await page.getByRole('menuitemradio', { name: /Personal/ }).click();
           await row(page, 'Dinner on Saturday?').waitFor();
           await row(page, 'Q4 proposal').waitFor({ state: 'hidden' });
         },

@@ -124,9 +124,15 @@ export class LiveApp {
     if (!(await this.sidebar.getByRole('button', { name: /^Posta in arrivo/ }).count())) await this.place('Posta');
     await this.sidebar.getByRole('button', { name: new RegExp(`^${name}`) }).click();
   }
+  /** Looks at one mailbox, or at all of them, from the chooser at the head of the sidebar. */
+  async account(name) {
+    await this.sidebar.getByRole('button', { name: /^Account · / }).click();
+    await this.page.getByRole('menuitemradio', { name }).click();
+  }
   async section(name) {
     if (!(await this.page.getByRole('heading', { name: 'Impostazioni', exact: true }).count())) await this.sidebar.getByRole('button', { name: 'Impostazioni', exact: true }).click();
-    await this.sidebar.getByRole('button', { name: new RegExp(`^${name}`) }).click();
+    // «Account · Tutti gli account» is the chooser at the head, not the section.
+    await this.sidebar.getByRole('button', { name: new RegExp(`^${name}(?! ·)`) }).click();
   }
   /** Impostazioni → Account: «Aggiungi account», then the kind of account by how its row starts. */
   async addAccount(kind) {

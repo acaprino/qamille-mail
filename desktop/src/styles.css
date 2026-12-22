@@ -24,14 +24,6 @@
   color: var(--color-primary-foreground);
   box-shadow: var(--shadow-sm);
 }
-/* The dot of a label sits in the 16px icon slot of a sidebar row: it keeps its 8px round shape (no margin that would squeeze it). */
-.label-dot {
-  width: 8px;
-  height: 8px;
-  flex: none;
-  border-radius: 50%;
-  background: var(--dot);
-}
 .main-shell {
   position: relative;
   display: flex;

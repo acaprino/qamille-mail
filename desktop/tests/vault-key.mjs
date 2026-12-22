@@ -40,7 +40,7 @@ const { vaultText } = await import(pathToFileURL(path.join(desktop, 'src/lib/vau
 
 const TEXT = {
   'en-US': {
-    sidebar: 'Sidebar', workspace: /^Settings/, accounts: 'Accounts', credentials: 'Credentials',
+    workspace: /^Settings/, accounts: 'Accounts', credentials: 'Credentials',
     fromAnother: 'Credentials from another computer', doNotOpen: 'The credentials do not open',
     chosenThere: 'the account credentials open with the transfer passphrase chosen there',
     passphrase: 'Transfer passphrase', open: 'Open the credentials', wrong: 'The transfer passphrase is not correct.',
@@ -62,7 +62,7 @@ const TEXT = {
     storage: 'Portable credentials storage failed: Access is denied. (os error 5)',
   },
   'it-IT': {
-    sidebar: 'Barra laterale', workspace: /^Impostazioni/, accounts: 'Account', credentials: 'Credenziali',
+    workspace: /^Impostazioni/, accounts: 'Account', credentials: 'Credenziali',
     fromAnother: 'Credenziali di un altro computer', doNotOpen: 'Le credenziali non si aprono',
     chosenThere: 'le credenziali degli account si aprono con la frase di trasferimento scelta là',
     passphrase: 'Frase di trasferimento', open: 'Apri le credenziali', wrong: 'La frase di trasferimento non è corretta.',
@@ -105,7 +105,7 @@ async function open(vault, locale, server) {
 const vault = (page) => page.evaluate(() => window.__previewVault);
 const toast = (page, text) => page.locator('[data-scope="toast"][data-part="root"]').filter({ hasText: text });
 async function credentials(page, t) {
-  await page.getByRole('navigation', { name: t.sidebar }).getByRole('button', { name: t.workspace }).click();
+  await page.locator('[data-slot="sidebar"]').getByRole('button', { name: t.workspace }).click();
   await page.locator('.settings-nav').getByRole('button', { name: t.accounts, exact: true }).click();
   // Closed while the credentials open by themselves, open when they do not.
   const fold = page.getByRole('button', { name: t.credentials, exact: true });

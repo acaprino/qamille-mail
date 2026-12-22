@@ -12,7 +12,7 @@ try {
     await page.getByRole('combobox', { name: label, exact: true }).click();
     await page.getByRole('option').getByText(name, { exact: true }).click();
   };
-  await expect(page.getByRole('combobox', { name: 'Account', exact: true }).locator('[data-slot="avatar-group"]')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Account · All accounts', exact: true })).toContainText('2 mail accounts');
   await button('Settings').click();
   await button('Signatures and aliases').click();
   await button('New signature').click();

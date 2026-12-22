@@ -1,6 +1,6 @@
 // Settings: section overviews and individual actions.
 const category = 'Impostazioni';
-const sidebar = (page) => page.getByRole('navigation', { name: 'Barra laterale' });
+const sidebar = (page) => page.locator('[data-slot="sidebar"]');
 const settings = async (page, section) => {
   await sidebar(page).getByRole('button', { name: 'Impostazioni' }).click();
   await page.getByRole('heading', { name: 'Impostazioni', level: 1 }).waitFor();

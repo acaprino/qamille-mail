@@ -62,8 +62,8 @@ try {
     expect(await color(avatar('anna@example.invalid'))).toBe(firstColor);
     const secondColor = await color(avatar('alice@example.invalid'));
     expect(secondColor).not.toBe(firstColor);
-    await page.getByRole('combobox', { name: 'Account', exact: true }).click();
-    const option = page.getByRole('option', { name: /Alice/ });
+    await page.getByRole('button', { name: /^Account · / }).click();
+    const option = page.getByRole('menuitemradio', { name: /Alice/ });
     await expect(option).toBeVisible();
     expect(await color(option.locator('[data-slot=avatar]'))).toBe(secondColor);
     await page.keyboard.press('Escape');

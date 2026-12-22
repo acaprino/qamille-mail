@@ -50,7 +50,7 @@ const SCALES = [1, 1.25, 1.5];
 const SCALE_VIEWS = ['mail', 'modal'];
 // A window of a phone's width: the panes stack and the places move.
 const NARROW = { width: 480, height: 800 };
-const NARROW_VIEWS = ['list', 'reader', 'calendar', 'contacts', 'modal'];
+const NARROW_VIEWS = ['list', 'reader', 'calendar', 'contacts', 'modal', 'drawer', 'settings-accounts', 'account-add'];
 
 // ---------- Views ----------
 // A view is reached from a fresh load of the app. `skip(reason)` ends it without a screenshot.
@@ -89,6 +89,14 @@ const section = (it, en) => ({
   },
 });
 
+// Settings → Accounts, and the window that adds one.
+const accounts = section('Account', 'Accounts');
+const addAccount = async (page) => {
+  await accounts.go(page);
+  await button(page, 'Aggiungi account', 'Add account').click();
+  await page.getByRole('dialog').waitFor();
+};
+
 const VIEWS = {
   // The list alone, as the app opens.
   list: { conversation: true, go: showList },
@@ -102,6 +110,22 @@ const VIEWS = {
       if (await toggle.count()) await toggle.click();
       await row.locator('[data-mail-open]').first().click();
       await page.locator('.message-title').waitFor();
+    },
+  },
+  // The sidebar shrunk to its icons, as a drawer on a narrow window, and with the account chooser open.
+  rail: { conversation: true, go: (page) => button(page, 'Comprimi la barra laterale', 'Collapse sidebar').click() },
+  drawer: {
+    async go(page) {
+      if (page.viewportSize().width !== NARROW.width) skip('the sidebar is a drawer only on a narrow window');
+      await page.getByRole('button', { name: either('Apri il menu', 'Open menu') }).first().click();
+      await page.locator('[data-slot="workspace-switcher"]').waitFor();
+    },
+  },
+  chooser: {
+    mailboxes: true,
+    async go(page) {
+      await page.locator('[data-slot="workspace-switcher"]').click();
+      await page.getByRole('menu').waitFor();
     },
   },
   // A single message with an attachment, as the reader shows it.
@@ -214,7 +238,24 @@ const VIEWS = {
   assistant: { go: (page) => place(page, 'Assistente', 'Assistant') },
   settings: section('Generali', 'General'),
   'settings-look': section('Colori e densità', 'Colours and density'),
-  'settings-accounts': section('Account', 'Accounts'),
+  'settings-accounts': { mailboxes: true, go: accounts.go },
+  'account-menu': {
+    mailboxes: true,
+    async go(page) {
+      await accounts.go(page);
+      await page.getByRole('button', { name: /^(Azioni per|Actions for) / }).first().click();
+      await page.getByRole('menu').waitFor();
+    },
+  },
+  'account-add': { mailboxes: true, go: addAccount },
+  'account-pec': {
+    mailboxes: true,
+    async go(page) {
+      await addAccount(page);
+      await page.getByRole('dialog').getByRole('button', { name: /^(PEC|Posta certificata|Certified)/ }).click();
+      await page.getByRole('dialog').getByLabel('Password', { exact: true }).waitFor();
+    },
+  },
   'settings-signatures': section('Firme e alias', 'Signatures and aliases'),
   'settings-storage': section('Archivio locale', 'Local storage'),
   'settings-search': section('Ricerca', 'Search'),
@@ -274,6 +315,14 @@ if (!base) {
 // ---------- Capture ----------
 const sample = JSON.parse(fs.readFileSync(path.join(desktop, 'src/lib/sample.json'), 'utf8'));
 const withThread = withConversation(sample);
+// The sample's accounts are not real mailboxes: these are two of Google and a certified one, on a server that keeps them.
+const withMailboxes = {
+  ...sample,
+  accounts: [
+    ...sample.accounts.map((account) => ({ ...account, kind: 'Gmail', provider_id: 'gmail' })),
+    { ...sample.accounts[0], id: 3, name: 'Studio PEC', email: 'studio@pec.example.it', color: [56, 142, 110], kind: 'Gmail', provider_id: 'pec', imap_host: 'imaps.pec.aruba.it' },
+  ],
+};
 fs.mkdirSync(outDir, { recursive: true });
 
 const saved = [];
@@ -295,15 +344,17 @@ async function shoot(view, { theme, size, scale = 1 }, file) {
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
     await page.addInitScript(() => localStorage.setItem('qamille:mail-display', 'threads'));
+    const { conversation, mailboxes, go } = VIEWS[view];
+    if (mailboxes) await page.addInitScript(() => (window.__previewServer = { connected: true, sync: { available: true } }));
     // Swapped in place of the sample, as the tests do: it adds one conversation to the list.
     await page.route(/\/src\/lib\/sample\.json/, (route) =>
-      route.fulfill({ contentType: 'application/javascript', body: `export default ${JSON.stringify(VIEWS[view].conversation ? withThread : sample)};` }),
+      route.fulfill({ contentType: 'application/javascript', body: `export default ${JSON.stringify(conversation ? withThread : mailboxes ? withMailboxes : sample)};` }),
     );
     page.setDefaultTimeout(12_000);
     await page.goto(base);
     // Attached, not visible: a narrow window may open on the message, with the list one step back.
     await page.locator('.mail-row').first().waitFor({ state: 'attached', timeout: 60000 });
-    await VIEWS[view].go(page);
+    await go(page);
     await page.evaluate(() => document.fonts.ready);
     await page.waitForTimeout(350);
     await page.screenshot({ path: file });

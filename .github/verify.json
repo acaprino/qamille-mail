@@ -8,8 +8,9 @@
         "cd desktop && npm run sigrid:sync"
       ],
       "checks": [
-        "cd desktop && node scripts/capture-compatto.mjs --locale it-IT --only list,reader,summary,selection,contact,modal,modal-error,merge,event --out ../screens",
-        "cp -r desktop/vendor/sigrid screens/sigrid && rm -rf screens/sigrid/node_modules"
+        "cd desktop && node scripts/capture-compatto.mjs --locale it-IT --only list,mail,rail,drawer,chooser,reader,contacts,contact,calendar,history,settings,settings-accounts,account-menu,account-add,account-pec,merge --out ../screens",
+        "cd desktop && node scripts/capture-compatto.mjs --locale en-US --only list,settings-accounts,account-add,contacts --out ../screens/en",
+        "cd desktop && sed -i '/^      tints: /d' src/theme/compatto.ts && node scripts/capture-compatto.mjs --locale it-IT --only list,settings-accounts,contacts --out ../screens/classic"
       ],
       "artifact": {
         "name": "screens",
@@ -35,7 +36,7 @@
         "cd desktop && npm run check:sigrid"
       ]
     },
-    "browser-mail": {
+    "browser-a": {
       "runner": "ubuntu-latest",
       "prepare": [
         "cd desktop && npm ci",
@@ -43,10 +44,10 @@
         "cd desktop && npm run sigrid:sync"
       ],
       "checks": [
-        "cd desktop && npm run test:browser -- --group mail"
+        "cd desktop && npm run test:browser -- smoke thread-rows mail-opening mail-drag-attach search signatures shortcut-guard contacts calendar-flow"
       ]
     },
-    "browser-compose": {
+    "browser-b": {
       "runner": "ubuntu-latest",
       "prepare": [
         "cd desktop && npm ci",
@@ -54,7 +55,7 @@
         "cd desktop && npm run sigrid:sync"
       ],
       "checks": [
-        "cd desktop && npm run test:browser -- --group compose"
+        "cd desktop && npm run test:browser -- account-visibility google-sign-in mailbox-sync-ui vault-key account-storage assistant-server-ui server-connect compute-settings onboarding-professional signup-professional password-reset subscription-professional"
       ]
     }
   }

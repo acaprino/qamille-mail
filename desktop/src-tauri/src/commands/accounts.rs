@@ -15,11 +15,14 @@ pub async fn connect_google(
     sync_connected(&state, &result);
     result
 }
-/// Syncs a mailbox that signed in again now, not when its watcher next retries (up to a minute). A new
-/// mailbox has no worker yet: its first sync starts by itself (`mail_sync.rs`).
+/// Syncs a mailbox that signed in now, not when its watcher next retries (up to a minute) or, for a new
+/// one, when the coordinator next looks for new accounts (`mail_sync.rs`).
 fn sync_connected(state: &DesktopState, result: &AppResult<MailboxConnection>) {
     use qamille::application::account_worker::{Job, Priority};
     if let Ok(connection) = result {
+        if let Ok(store) = state.context().read_shared() {
+            let _ = state.workers.reconcile(&store.accounts);
+        }
         let _ = state.workers.submit(connection.account_id, Priority::Sync, Job::Sync);
     }
 }

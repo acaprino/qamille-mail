@@ -1,6 +1,7 @@
-//! One worker per account (ADR-0007 decision 3, INV-003): every mail job of an
-//! account runs on its own thread, ordered by a priority queue, so a slow sync
-//! of one account never delays a user action on another (EX-004) and no job
+//! The workers of each account (ADR-0007 decision 3, INV-003): every mail job of
+//! an account runs on its own threads, one for the person's actions and one for
+//! the downloads ([`Lane`]), each ordered by a priority queue, so a slow sync
+//! delays no user action, of its own account or of another (EX-004), and no job
 //! executes network calls under a lock shared between accounts (INV-001 — the
 //! `MailService` phase functions already keep the provider call outside the
 //! account lock).
@@ -242,7 +243,7 @@ impl AccountWorker {
             outstanding,
         })
     }
-    /// The account this worker serves (INV-003: one thread, one account;
+    /// The account this worker serves (INV-003: a thread never serves two accounts;
     /// [`DRAFTS_ACCOUNT`] for the shared drafts worker).
     pub fn account_id(&self) -> u32 {
         self.account_id
@@ -323,9 +324,23 @@ impl Drop for AccountWorker {
     }
 }
 
-/// Registry keyed by account: `reconcile` keeps one live worker per account
-/// plus the drafts worker, `submit` routes a job to its account's worker or
-/// fails with "Account".
+/// Which of an account's two workers takes a job. A download holds its thread for as long as the
+/// provider takes (minutes, on a large mailbox), so what a person asked for has a thread of its own
+/// and never waits behind it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Lane {
+    Actions,
+    Downloads,
+}
+impl Lane {
+    fn of(account_id: u32, priority: Priority) -> Self {
+        if account_id == DRAFTS_ACCOUNT || priority == Priority::UserAction { Self::Actions } else { Self::Downloads }
+    }
+}
+
+/// Registry keyed by account: `reconcile` keeps two live workers per account
+/// ([`Lane`]) plus the drafts worker, `submit` routes a job to its account's
+/// worker or fails with "Account".
 pub struct WorkerRegistry {
     mail: MailService,
     drafts: DraftService,
@@ -333,7 +348,7 @@ pub struct WorkerRegistry {
     events: Arc<dyn EventSink>,
     outcome: Arc<dyn CommitOutcome>,
     /// `Arc` so `stop_worker` can join outside the registry lock.
-    workers: Mutex<HashMap<u32, Arc<AccountWorker>>>,
+    workers: Mutex<HashMap<(u32, Lane), Arc<AccountWorker>>>,
 }
 
 impl WorkerRegistry {
@@ -357,7 +372,7 @@ impl WorkerRegistry {
             workers: Mutex::new(HashMap::new()),
         }
     }
-    /// Spawn a worker for every account that has none, respawn workers whose
+    /// Spawn the workers of every account that has none, respawn workers whose
     /// thread has finished (crashed or stopped), keep the drafts worker alive,
     /// and stop the workers of accounts no longer listed. Stops run outside
     /// the registry lock where they can block: joining an in-flight job must
@@ -366,37 +381,37 @@ impl WorkerRegistry {
         let stale = {
             let mut workers = self.workers.lock().unwrap_or_else(|e| e.into_inner());
             let wanted: HashSet<u32> = accounts.iter().map(|account| account.id).collect();
-            let stale_ids: Vec<u32> = workers
+            let stale_keys: Vec<(u32, Lane)> = workers
                 .keys()
                 .copied()
-                .filter(|id| *id != DRAFTS_ACCOUNT && !wanted.contains(id))
+                .filter(|(id, _)| *id != DRAFTS_ACCOUNT && !wanted.contains(id))
                 .collect();
-            let stale: Vec<Arc<AccountWorker>> = stale_ids
+            let stale: Vec<Arc<AccountWorker>> = stale_keys
                 .into_iter()
-                .filter_map(|id| workers.remove(&id))
+                .filter_map(|key| workers.remove(&key))
                 .collect();
-            for id in wanted
+            for key in wanted
                 .iter()
-                .copied()
-                .chain(std::iter::once(DRAFTS_ACCOUNT))
+                .flat_map(|id| [(*id, Lane::Actions), (*id, Lane::Downloads)])
+                .chain(std::iter::once((DRAFTS_ACCOUNT, Lane::Actions)))
             {
-                if workers.get(&id).is_some_and(|worker| !worker.is_finished()) {
+                if workers.get(&key).is_some_and(|worker| !worker.is_finished()) {
                     continue;
                 }
                 // A finished thread joins at once, so replacing it here cannot
                 // block submits to the other accounts.
-                if let Some(dead) = workers.remove(&id) {
+                if let Some(dead) = workers.remove(&key) {
                     dead.stop();
                 }
                 let worker = AccountWorker::spawn(
-                    id,
+                    key.0,
                     self.mail.clone(),
                     self.drafts.clone(),
                     self.context.clone(),
                     self.events.clone(),
                     self.outcome.clone(),
                 )?;
-                workers.insert(id, Arc::new(worker));
+                workers.insert(key, Arc::new(worker));
             }
             stale
         };
@@ -412,28 +427,27 @@ impl WorkerRegistry {
     pub fn submit(&self, account_id: u32, p: Priority, job: Job) -> AppResult<()> {
         let workers = self.workers.lock().unwrap_or_else(|e| e.into_inner());
         let worker = workers
-            .get(&account_id)
+            .get(&(account_id, Lane::of(account_id, p)))
             .ok_or_else(|| AppError::missing("Account"))?;
         worker.submit(p, job)
     }
-    /// Stop the worker of one account in place, keeping its entry: the thread
-    /// finishes and the next `reconcile` respawns a fresh one. Recycling seam
-    /// for a worker whose thread died; returns false when the account has no
-    /// worker. The bounded join runs outside the registry lock.
+    /// Stop the workers of one account in place, keeping their entries: the
+    /// threads finish and the next `reconcile` respawns fresh ones. Recycling
+    /// seam for a worker whose thread died; returns false when the account has
+    /// no worker. The bounded joins run outside the registry lock.
     pub fn stop_worker(&self, account_id: u32) -> bool {
-        let worker = self
+        let workers: Vec<_> = self
             .workers
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .get(&account_id)
-            .cloned();
-        match worker {
-            Some(worker) => {
-                worker.stop();
-                true
-            }
-            None => false,
+            .iter()
+            .filter(|((id, _), _)| *id == account_id)
+            .map(|(_, worker)| worker.clone())
+            .collect();
+        for worker in &workers {
+            worker.stop();
         }
+        !workers.is_empty()
     }
 }
 

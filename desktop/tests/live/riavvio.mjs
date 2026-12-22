@@ -17,16 +17,16 @@ const QUESTION = '#32770';
 const main = async (app) => (await seen(app)).find((window) => window.cls !== QUESTION && window.title.startsWith('Qamille') && window.style & 0x20000);
 const asked = async (app) => (await seen(app)).find((window) => window.cls === QUESTION);
 /** A command of the system menu of the window (Alt+Space, or a right click on the title bar). */
-const command = async (app, id) => {
+export const command = async (app, id) => {
   const { hwnd, enabled } = await until('the window is there', () => main(app));
   // Windows drops «Chiudi» for a window that waits behind a question.
   assert.ok(enabled, `the window waits behind «${(await asked(app))?.title}»`);
   await windows('post', hwnd, 0x0112, id);
 };
-const [CLOSE, RELOAD, QUIT] = [0xF060, 0x5C10, 0x5C20];
-const hidden = (app) => until('the window is hidden', async () => !(await main(app)));
+export const [CLOSE, RELOAD, QUIT] = [0xF060, 0x5C10, 0x5C20];
+export const hidden = (app) => until('the window is hidden', async () => !(await main(app)));
 /** As the icon on the desktop does: the program that runs comes back in front. */
-const again = async (app) => {
+export const again = async (app) => {
   await run(executable(), [], { env: { ...process.env, QAMILLE_DATA: app.session.data }, timeout: 30000 });
   await until('the window is back', () => main(app));
 };

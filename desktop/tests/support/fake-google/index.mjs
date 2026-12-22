@@ -105,6 +105,7 @@ export class FakeGoogle {
     this.transferred = [];
     this.refusedRecipients = new Set();
     this.uidValidity = 10;
+    this.latency = 0; // ms before every IMAP and HTTPS answer
     this.offline = false;
     this.sockets = new Set();
   }
@@ -140,7 +141,7 @@ export class FakeGoogle {
     const api = https.createServer(secure, (request, response) => {
       const chunks = [];
       request.on('data', (c) => chunks.push(c));
-      request.on('end', () => this.answer(request, Buffer.concat(chunks), response));
+      request.on('end', () => setTimeout(() => this.answer(request, Buffer.concat(chunks), response), this.latency));
     });
     const imap = tls.createServer(secure, (socket) => serveImap(socket, this));
     const smtp = tls.createServer(secure, (socket) => serveSmtp(socket, this));

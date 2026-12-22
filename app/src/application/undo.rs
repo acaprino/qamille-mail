@@ -128,7 +128,7 @@ fn restore_events(store: &Store, operation: &UndoOperation) -> Vec<AppEvent> {
     }
 }
 
-/// A message opened without a connection: its mark waits by itself, with no notice and no undo.
+/// The mark of an opened message ([`UndoService::mark_seen`]): it waits by itself, with no notice and no undo.
 fn is_quiet_read(a: &UndoAction) -> bool {
     a.expires_at_ms <= a.created_at_ms
         && matches!(&a.operation, UndoOperation::Mail { action, .. } if action == "markAsSeen")
@@ -286,16 +286,24 @@ impl UndoService {
             value,
         }, true)
     }
-    /// Opening a message marks it read at once. Without a connection the mark waits in the queue, with
-    /// no undo window: nobody asked for it, so there is nothing to undo.
+    /// Opening a message marks it read at once: the mark goes through the queue, with no undo window
+    /// (nobody asked for it, so there is nothing to undo). It never talks to the provider here: a call
+    /// of its own would hold the message for seconds and refuse whatever the person does next to it
+    /// (`mail_in_flight`). A message already read, its queued actions included, needs nothing.
     pub fn mark_seen(&self, email_id: u64) -> AppResult<()> {
-        const SEEN: &str = "markAsSeen";
-        match self.mail.act(email_id, SEEN, None) {
-            Err(error) if connectivity::is_retryable_connect_error(&error.message) => self
-                .queue(UndoOperation::Mail { email_id, action: SEEN.into(), value: None }, false)
-                .map(|_| ()),
-            result => result,
+        let operation = UndoOperation::Mail { email_id, action: "markAsSeen".into(), value: None };
+        let store = self.context.read_shared()?;
+        let read = project(Store {
+            emails: vec![store.email(email_id).cloned().ok_or_else(|| AppError::missing("Message"))?],
+            undo_actions: store.undo_actions.iter().filter(|a| a.operation.same_target(&operation)).cloned().collect(),
+            ..Store::default()
+        })
+        .email(email_id)
+        .is_some_and(|email| email.read);
+        if read {
+            return Ok(());
         }
+        self.queue(operation, false).map(|_| ())
     }
     pub fn queue_draft(
         &self,
@@ -523,7 +531,11 @@ impl UndoService {
             let mut marked = Vec::new();
             let mut failed = Vec::new();
             for action in &mut store.undo_actions {
-                if action.status == UndoStatus::Committing {
+                if action.status == UndoStatus::Committing && is_quiet_read(action) {
+                    // A read mark sent twice is the same mark: it goes out again, and nobody is told.
+                    action.status = UndoStatus::Pending;
+                    action.retry_at_ms = None;
+                } else if action.status == UndoStatus::Committing {
                     action.status = UndoStatus::Failed;
                     action.error = Some("The app closed before this action was confirmed. Check the mailbox before trying again.".into());
                     // Startup recovery announces the rows it marked (Task 3.4
@@ -763,7 +775,7 @@ impl UndoService {
         let store = self.context.read_shared()?;
         let mut left = Unsettled::default();
         for action in &store.undo_actions {
-            if action.status == UndoStatus::Pending && is_quiet_read(action) {
+            if is_quiet_read(action) {
                 continue;
             }
             let send = matches!(action.operation, UndoOperation::SendDraft { .. });
@@ -1386,6 +1398,14 @@ mod tests {
             context.read().unwrap().undo_actions.iter().map(|a| (a.id, a.status, a.expires_at_ms)).collect()
         }
 
+        fn read_mark(id: u64, status: UndoStatus) -> UndoAction {
+            UndoAction {
+                created_at_ms: NOW, expires_at_ms: NOW,
+                operation: UndoOperation::Mail { email_id: 13, action: "markAsSeen".into(), value: None },
+                ..row(id, 13, status, NOW)
+            }
+        }
+
         #[test]
         fn undo_send_now_makes_every_pending_action_due() {
             let _wakes = connectivity::test_guard();
@@ -1466,12 +1486,9 @@ mod tests {
                 // Scheduling and discarding a draft send nothing: they are actions like an archive.
                 draft(8, UndoOperation::ScheduleDraft { draft_id: 24, revision: Some(1), send_at: NOW }, UndoStatus::Pending),
                 draft(9, UndoOperation::DiscardDraft { draft_id: 25, revision: Some(1) }, UndoStatus::Committing),
-                // Opened without a connection: the mark goes out at the next start, nobody has to wait for it.
-                UndoAction {
-                    created_at_ms: NOW, expires_at_ms: NOW,
-                    operation: UndoOperation::Mail { email_id: 13, action: "markAsSeen".into(), value: None },
-                    ..row(10, 13, UndoStatus::Pending, NOW)
-                },
+                // The mark of an opened message goes out at the next start: nobody has to wait for it.
+                read_mark(10, UndoStatus::Pending),
+                read_mark(11, UndoStatus::Committing),
             ]);
             let left = undo.unsettled().unwrap();
             // Queued rows stay for the next start; rows on their way are cut off by a quit and

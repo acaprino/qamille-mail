@@ -587,6 +587,13 @@ function MainWindow() {
       if (request === v.listRequest) s.loading = false;
     }
   }
+  /** The next page, also while the list is being read again: that read is replaced by one that ends a page further. */
+  function loadMore() {
+    if (!s.loading) return void loadMail(true);
+    if (v.appending) return;
+    v.appending = s.search ? 20 : 60;
+    void loadMail(false, true);
+  }
   /** Receipts arrive while their message is open: what the provider says of it follows its row. */
   function followReceipts(rows: Pick<EmailSummary, 'id' | 'pec'>[]) {
     const pec = rows.find((row) => row.id === s.selected?.id)?.pec;
@@ -2312,7 +2319,7 @@ function MainWindow() {
                     open={(id) => void open(id)}
                     prefetch={prefetch}
                     action={(id, choice) => void rowsChoice(id, [id], choice, true)}
-                    loadMore={() => void loadMail(true)}
+                    loadMore={loadMore}
                     rowMenu={(id, at, rows) => void openRowMenu(id, at, rows)}
                     rowsAction={(rows, choice) => void rowsChoice(rows[0], rows, choice, false)}
                   />}

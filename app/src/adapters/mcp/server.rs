@@ -814,21 +814,29 @@ pub fn serve() {
 const IDLE_MEMORY: std::time::Duration = std::time::Duration::from_secs(60);
 /// How often the files the assistants no longer use are looked for: it reads the whole mailbox.
 const FILE_CLEANUP: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+/// The longest a commit of another process waits for the scheduler.
+const MAX_REST: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// When the scheduler has something to do: something was committed since its last pass, by any
-/// process, or a deadline it knows has come. Without a store version every pass runs.
+/// process, or a deadline it knows has come. A pass reads the whole mailbox: while commits follow
+/// one another (the first index of a mailbox) it rests much longer than it works. Without a store
+/// version every pass runs.
 #[derive(Default)]
 struct Watch {
     seen: Option<i64>,
     deadline: Option<i64>,
+    rest: Option<std::time::Instant>,
 }
 impl Watch {
-    fn due(&self, version: Option<i64>, now_ms: i64) -> bool {
-        version.is_none() || version != self.seen || self.deadline.is_some_and(|at| at <= now_ms)
+    fn due(&self, version: Option<i64>, now_ms: i64, now: std::time::Instant) -> bool {
+        version.is_none()
+            || self.deadline.is_some_and(|at| at <= now_ms)
+            || (version != self.seen && self.rest.is_none_or(|until| until <= now))
     }
     /// `version` is the one read before the pass, so that a commit made meanwhile gets another one.
-    fn done(&mut self, version: Option<i64>, deadline: Option<i64>) {
+    fn done(&mut self, version: Option<i64>, deadline: Option<i64>, started: std::time::Instant, ended: std::time::Instant) {
         (self.seen, self.deadline) = (version, deadline);
+        self.rest = Some(ended + ((ended - started) * 20).min(MAX_REST));
     }
     fn failed(&mut self) {
         self.seen = None;
@@ -874,9 +882,10 @@ fn worker_loop(context: Arc<ServiceContext>, stop: Arc<AtomicBool>) {
             next_file_cleanup = std::time::Instant::now() + FILE_CLEANUP;
         }
         let version = context.repository.version().unwrap_or(None);
-        if watch.due(version, scheduler.now_ms()) {
+        let started = std::time::Instant::now();
+        if watch.due(version, scheduler.now_ms(), started) {
             match scheduler.tick().and_then(|_| scheduler.next_deadline()) {
-                Ok(deadline) => watch.done(version, deadline),
+                Ok(deadline) => watch.done(version, deadline, started, std::time::Instant::now()),
                 Err(e) => {
                     eprintln!("Scheduler: {}", e.code);
                     watch.failed();
@@ -911,17 +920,31 @@ mod tests {
     #[test]
     fn the_worker_looks_at_the_mailbox_only_when_something_changed_or_is_due() {
         let mut watch = Watch::default();
-        assert!(watch.due(Some(7), 1_000), "the first pass always runs");
-        watch.done(Some(7), Some(5_000));
-        assert!(!watch.due(Some(7), 4_999));
-        assert!(watch.due(Some(7), 5_000), "a deadline came");
-        assert!(watch.due(Some(8), 1_000), "someone committed");
-        watch.done(Some(8), None);
-        assert!(!watch.due(Some(8), i64::MAX));
+        let now = std::time::Instant::now();
+        assert!(watch.due(Some(7), 1_000, now), "the first pass always runs");
+        watch.done(Some(7), Some(5_000), now, now);
+        assert!(!watch.due(Some(7), 4_999, now));
+        assert!(watch.due(Some(7), 5_000, now), "a deadline came");
+        assert!(watch.due(Some(8), 1_000, now), "someone committed");
+        watch.done(Some(8), None, now, now);
+        assert!(!watch.due(Some(8), i64::MAX, now));
         watch.failed();
-        assert!(watch.due(Some(8), 1_000), "a failed pass is tried again");
-        watch.done(None, None);
-        assert!(watch.due(None, 1_000), "a store without a version is always read");
+        assert!(watch.due(Some(8), 1_000, now), "a failed pass is tried again");
+        watch.done(None, None, now, now);
+        assert!(watch.due(None, 1_000, now), "a store without a version is always read");
+    }
+
+    #[test]
+    fn a_long_pass_is_followed_by_a_longer_rest_unless_something_is_due() {
+        let second = std::time::Duration::from_secs(1);
+        let (mut watch, started) = (Watch::default(), std::time::Instant::now());
+        let ended = started + second;
+        watch.done(Some(7), Some(5_000), started, ended);
+        assert!(!watch.due(Some(8), 1_000, ended + second * 19), "commits follow one another");
+        assert!(watch.due(Some(8), 1_000, ended + second * 20));
+        assert!(watch.due(Some(8), 5_000, ended), "a deadline never waits");
+        watch.done(Some(8), None, started, started + second * 10);
+        assert!(watch.due(Some(9), 1_000, started + second * 10 + MAX_REST), "the rest has an end");
     }
 
     use crate::{

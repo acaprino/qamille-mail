@@ -2,7 +2,7 @@
 use super::rag::{self, Index, Passage, PassageReference};
 use crate::{application::{AppError, AppResult, compute::{self, ComputeGateway}, indexing_ports::*}, model::{Email, Store}};
 use sha2::{Digest, Sha256};
-use std::{collections::HashMap, path::{Path, PathBuf}, sync::atomic::{AtomicBool, Ordering}};
+use std::{collections::HashMap, path::{Path, PathBuf}, sync::{Mutex, PoisonError, atomic::{AtomicBool, Ordering}}, time::Instant};
 
 fn path(root: &Path, account: u32, email: u64) -> PathBuf {
     root.join("search-index").join(account.to_string()).join(format!("{email}.bin"))
@@ -116,14 +116,14 @@ pub fn reset_vectors(root: &Path) -> AppResult<()> {
 }
 /// Passages per embedding request: one request per batch, cancellation between batches.
 const BATCH: usize = compute::EMBEDDING_BATCH;
-pub fn index_document(store: &Store, content: &IndexContent, cancel: &AtomicBool, compute: &dyn ComputeGateway) -> AppResult<DocumentIndexReport> {
+pub fn index_document(store: &Store, content: &IndexContent, cancel: &AtomicBool, compute: &dyn ComputeGateway, room: &Room) -> AppResult<DocumentIndexReport> {
     let email = &content.email;
     let mut report = DocumentIndexReport { indexed: false, warnings: content.warnings.clone() };
     // Upgrading the lexical index reuses already committed vectors.
     if store.email(email.id).is_some_and(|old|old.search_index.version==2 && old.search_index.content_hash==email.remote_content_hash) {
         if let Ok(index)=read(&Store::data_dir(),email.account_id,email.id) {
             let identity = rag::read_identity(&path(&Store::data_dir(), email.account_id, email.id)).ok().flatten().unwrap_or_else(compute::EmbeddingIdentity::local);
-            commit(store,email,&index,&identity)?;
+            commit(store,email,&index,&identity,room)?;
             report.indexed=true;
             return Ok(report);
         }
@@ -172,12 +172,53 @@ pub fn index_document(store: &Store, content: &IndexContent, cancel: &AtomicBool
         check_size(&index)?;
     }
     if index.passages.is_empty() { return Err(AppError::new("index_content_unreadable", "No indexable content was found")); }
-    commit(store, email, &index, &identity)?;
+    commit(store, email, &index, &identity, room)?;
     report.indexed = true;
     Ok(report)
 }
+/// What each account takes on this computer. Measuring it reads the whole mailbox, so the
+/// measure is kept for as long as the store trusts its own, with what is indexed meanwhile added.
+#[derive(Default)]
+pub struct Room(Mutex<HashMap<u32, (Instant, u64)>>);
+impl Room {
+    /// Writes the words of `email` if the account's limit leaves room for them and for `more`
+    /// bytes of vectors. Only a measure made now refuses: mail may have been removed since the last.
+    fn write_words(&self, root: &Path, store: &Store, email: &Email, more: u64) -> AppResult<()> {
+        let account = store.account(email.account_id).ok_or_else(|| AppError::missing("Account"))?;
+        let Some(limit) = account.storage_policy.admission_limit_bytes() else {
+            return super::lexical_index::write(root, email, None);
+        };
+        let before = super::lexical_index::file_bytes(root, account.id);
+        let write = |used: u64| match limit.checked_sub(used.saturating_add(more)) {
+            Some(left) => super::lexical_index::write(root, email, Some(left)),
+            None => Err(AppError::new("storage_full", "Indexing paused: increase this account's storage limit to index more mail")),
+        };
+        let mut measures = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let known = measures.remove(&account.id).filter(|(at, _)| at.elapsed() < super::sqlite_store::USAGE_TTL);
+        let written = known.map(|(at, used)| write(used).map(|()| (at, used)));
+        let (at, used) = match written {
+            Some(Ok(measure)) => measure,
+            Some(Err(error)) if error.code != "storage_full" => return Err(error),
+            _ => {
+                let measure = (Instant::now(), measured(root, store, account.id)?);
+                write(measure.1)?;
+                measure
+            }
+        };
+        let grown = super::lexical_index::file_bytes(root, account.id).saturating_sub(before);
+        measures.insert(account.id, (at, used.saturating_add(more).saturating_add(grown)));
+        Ok(())
+    }
+}
+fn measured(root: &Path, store: &Store, account: u32) -> AppResult<u64> {
+    let index = rag::message_index_bytes(root, store)?;
+    let drafts = super::repository::draft_storage_bytes(root, store)?;
+    crate::domain::storage::usage_with_storage_bytes(store, account, &index, &drafts)
+        .map(|usage| usage.used_bytes)
+        .ok_or_else(|| AppError::missing("Account"))
+}
 /// Writes the word index of one message without vectors (no search model yet).
-pub fn index_lexical(_store: &Store, content: &IndexContent, cancel: &AtomicBool) -> AppResult<DocumentIndexReport> {
+pub fn index_lexical(_store: &Store, content: &IndexContent, cancel: &AtomicBool, room: &Room) -> AppResult<DocumentIndexReport> {
     if cancel.load(Ordering::Relaxed) { return Err(AppError::new("index_paused", "Indexing paused")); }
     let email = &content.email;
     let root = Store::data_dir();
@@ -187,14 +228,7 @@ pub fn index_lexical(_store: &Store, content: &IndexContent, cancel: &AtomicBool
     let current = store.email(email.id).filter(|current| current.account_id == email.account_id && !current.storage_evicted)
         .ok_or_else(|| AppError::new("index_source_changed", "Message was removed while indexing"))?;
     if current.remote_content_hash != email.remote_content_hash { return Err(AppError::new("index_source_changed", "Message changed while indexing")); }
-    let measured = rag::message_index_bytes(&root, &store)?;
-    let drafts = super::repository::draft_storage_bytes(&root, &store)?;
-    let usage = crate::domain::storage::usage_with_storage_bytes(&store, email.account_id, &measured, &drafts).ok_or_else(|| AppError::missing("Account"))?;
-    if usage.policy.admission_limit_bytes().is_some_and(|limit| usage.used_bytes > limit) {
-        return Err(AppError::new("storage_full", "Indexing paused: increase this account's storage limit to index more mail"));
-    }
-    let remaining = usage.policy.admission_limit_bytes().map(|limit| limit.saturating_sub(usage.used_bytes));
-    super::lexical_index::write(&root, email, remaining)?;
+    room.write_words(&root, &store, email, 0)?;
     Ok(DocumentIndexReport { indexed: true, warnings: content.warnings.clone() })
 }
 fn check_size(index: &Index) -> AppResult<()> {
@@ -203,7 +237,7 @@ fn check_size(index: &Index) -> AppResult<()> {
     }
     Ok(())
 }
-fn commit(_snapshot: &Store, email: &Email, index: &Index, identity: &compute::EmbeddingIdentity) -> AppResult<()> {
+fn commit(_snapshot: &Store, email: &Email, index: &Index, identity: &compute::EmbeddingIdentity, room: &Room) -> AppResult<()> {
     let root = Store::data_dir();
     let lock = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(root.join("store.lock"))?;
     lock.lock()?;
@@ -213,16 +247,9 @@ fn commit(_snapshot: &Store, email: &Email, index: &Index, identity: &compute::E
     let current = store.email(email.id).filter(|current| current.account_id == email.account_id && !current.storage_evicted)
         .ok_or_else(|| AppError::new("index_source_changed", "Message was removed while indexing"))?;
     if current.remote_content_hash != email.remote_content_hash { return Err(AppError::new("index_source_changed", "Message changed while indexing")); }
-    let mut measured = rag::message_index_bytes(&root, &store)?;
+    // Existing + atomic replacement.
     let bytes = rag::FILE_HEADER_BYTES + index.passages.len() as u64 * (68 + rag::DIM as u64 * 4);
-    *measured.entry(email.id).or_default() += bytes; // Existing + atomic replacement.
-    let drafts = super::repository::draft_storage_bytes(&root, &store)?;
-    let usage = crate::domain::storage::usage_with_storage_bytes(&store, email.account_id, &measured, &drafts).ok_or_else(|| AppError::missing("Account"))?;
-    if usage.policy.admission_limit_bytes().is_some_and(|limit| usage.used_bytes > limit) {
-        return Err(AppError::new("storage_full", "Indexing paused: increase this account's storage limit to index more mail"));
-    }
-    let remaining=usage.policy.admission_limit_bytes().map(|limit|limit.saturating_sub(usage.used_bytes));
-    super::lexical_index::write(&root,email,remaining)?;
+    room.write_words(&root, &store, email, bytes)?;
     index.save_path_with(&path(&root, email.account_id, email.id), identity)?;
     Ok(())
 }
@@ -230,4 +257,51 @@ pub fn read(root: &Path, account: u32, id: u64) -> std::io::Result<Index> {
     let path = path(root, account, id);
     if std::fs::metadata(&path)?.len() > 10 * 1024 * 1024 { return Err(std::io::Error::other("Message index exceeds its memory budget")); }
     Ok(Index::read_at(&path)?.index)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::{model::Account, storage::StorageLimit};
+
+    fn mailbox(name: &str) -> (PathBuf, Store) {
+        let root = std::env::temp_dir().join(format!("qamille-room-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut store = Store::default();
+        store.accounts.push(Account { id: 1, ..Default::default() });
+        for id in 1..=4 {
+            store.emails.push(Email { id, account_id: 1, subject: format!("Messaggio {id}"), body: format!("parola{id} ").repeat(4_000), ..Default::default() });
+        }
+        (root, store)
+    }
+
+    #[test]
+    fn the_account_is_measured_once_and_what_is_indexed_is_added() {
+        let (root, store) = mailbox("once");
+        let room = Room::default();
+        room.write_words(&root, &store, &store.emails[0], 0).unwrap();
+        let first = room.0.lock().unwrap()[&1].0;
+        for email in store.emails.iter().skip(1) {
+            room.write_words(&root, &store, email, 0).unwrap();
+        }
+        let (at, used) = room.0.lock().unwrap()[&1];
+        assert_eq!(at, first, "one measure for every message");
+        assert_eq!(used, measured(&root, &store, 1).unwrap(), "the growth of the index is counted");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_old_measure_never_refuses_and_a_full_account_does() {
+        let (root, mut store) = mailbox("full");
+        let room = Room::default();
+        room.0.lock().unwrap().insert(1, (Instant::now(), u64::MAX));
+        room.write_words(&root, &store, &store.emails[0], 0).expect("there is room: the mail was removed since");
+        let size = super::super::lexical_index::file_bytes(&root, 1);
+        store.accounts[0].storage_policy.limit = StorageLimit::Limited { max_bytes: 10_000 };
+        let error = room.write_words(&root, &store, &store.emails[1], 0).unwrap_err();
+        assert_eq!(error.code, "storage_full");
+        assert_eq!(super::super::lexical_index::file_bytes(&root, 1), size, "nothing was written");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

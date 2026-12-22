@@ -58,7 +58,7 @@ use std::{
 };
 
 /// How long a derived quota usage is trusted before the files are measured again.
-const USAGE_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+pub(super) const USAGE_TTL: std::time::Duration = std::time::Duration::from_secs(60);
 const SCHEMA: &str = include_str!("sqlite_schema.sql");
 /// The shape recorded in `meta.schema_version`:
 /// 1 — initial tables (Task 4.1). Development databases of the tail of that

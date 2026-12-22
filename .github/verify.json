@@ -15,6 +15,25 @@
         "name": "screens",
         "path": "screens"
       }
+    },
+    "check": {
+      "runner": "ubuntu-latest",
+      "env": {
+        "QAMILLE_SHOTS_DIR": "screens"
+      },
+      "prepare": [
+        "cd desktop && npm ci",
+        "cd desktop && npm run artcraft:sync",
+        "cd desktop && npm run sigrid:sync"
+      ],
+      "checks": [
+        "cd desktop && npm run check",
+        "cd desktop && node --test tests/only-sigrid.mjs",
+        "cd desktop && npm run test:ui",
+        "cd desktop && npm run test:unit",
+        "cd desktop && npm run test:native-feel",
+        "cd desktop && npm run check:sigrid"
+      ]
     }
   }
 }

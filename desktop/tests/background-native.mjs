@@ -92,6 +92,7 @@ async function openTrayPreference(page) {
 }
 
 let failed = false;
+let running;
 const step = async (name, body) => {
   try {
     await body();
@@ -99,6 +100,8 @@ const step = async (name, body) => {
   } catch (error) {
     failed = true;
     console.error(`FAIL ${name}\n     ${String(error?.stack || error).split('\n').join('\n     ')}`);
+    // A question of Qamille over the window holds the messages posted to it: say what was open.
+    if (running) console.error(`     windows: ${JSON.stringify(await shown(running).catch(() => []))}`);
     throw error;
   }
 };
@@ -107,6 +110,7 @@ const step = async (name, body) => {
 {
   let session = await launchNative('background', { background: { close_to_tray: false, tray_notice_shown: true } });
   const { child, data } = session;
+  running = child.pid;
   try {
     const main = await until('the main window', () => mainWindowOf(child.pid));
     await until('the page drawn', async () => (await session.page.evaluate(() => document.visibilityState)) === 'visible');
@@ -193,6 +197,7 @@ const step = async (name, body) => {
     for (const enabled of [true, false]) {
       await step(`R7: a new process reads close_to_tray=${enabled} from the same Sample profile`, async () => {
         session = await session.relaunch();
+        running = session.child.pid;
         assert.equal(session.data, data);
         const main = await until('the reopened window', () => mainWindowOf(session.child.pid));
         const toggle = await openTrayPreference(session.page);
@@ -224,6 +229,7 @@ const step = async (name, body) => {
 {
   const session = await launchNative('background-autostart', { background: { close_to_tray: true, tray_notice_shown: true }, args: ['--autostart'] });
   const { child, data } = session;
+  running = child.pid;
   try {
     await step('a start with --autostart stays in the tray, draws its page, and opens no dialog', async () => {
       // DevTools off at once: attached, it would make the hidden page visible (see the top).

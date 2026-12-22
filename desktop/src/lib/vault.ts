@@ -37,6 +37,7 @@ export const VAULT_LOCKED_EVENT = 'qamille:vault-locked';
 export const SIGN_IN_COMMANDS: ReadonlySet<string> = new Set([
   'connect_google',
   'connect_password',
+  'connect_pec',
   'contacts_authorize',
   'save_settings',
   'server_connect',

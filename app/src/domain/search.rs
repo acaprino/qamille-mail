@@ -1,4 +1,5 @@
 //! A single validated grammar for desktop, native, semantic and MCP searches.
+use super::pec;
 use crate::model::{Category, Email, Store};
 use chrono::{Duration, NaiveDate, TimeZone, Utc};
 use unicode_normalization::UnicodeNormalization;
@@ -557,9 +558,7 @@ fn text_metadata_matches(email: &Email, text: &str) -> bool {
             .chain(&email.cc)
             .chain(&email.labels)
             .any(|field| normalized_contains(field, text))
-        || email
-            .attachments
-            .iter()
+        || pec::files(email)
             .any(|attachment| normalized_contains(&attachment.name, text))
 }
 
@@ -571,13 +570,13 @@ fn atom_matches(atom: &Atom, email: &Email, now: i64, semantic: bool, negative: 
             }
             text_metadata_matches(email, text)
                 || normalized_contains(&email.body, text)
-                || email.attachments.iter().any(|a| {
+                || pec::files(email).any(|a| {
                     a.inline_text.as_ref()
                         .is_some_and(|t| normalized_contains(&t, text))
                 })
                 // Under an exclusion, unreadable content cannot establish
                 // absence. Treat it as a possible match so NOT excludes it.
-                || (negative && email.attachments.iter().any(|a| {
+                || (negative && pec::files(email).any(|a| {
                     a.inline_text.as_ref().is_none_or(|t| t.trim().is_empty())
                 }))
         }
@@ -601,9 +600,9 @@ fn atom_matches(atom: &Atom, email: &Email, now: i64, semantic: bool, negative: 
         },
         Atom::Account(ids) => ids.contains(&email.account_id),
         Atom::Has(value) => match value.as_str() {
-            "attachment" => !email.attachments.is_empty(),
+            "attachment" => pec::files(email).next().is_some(),
             "reminder" => email.reminder_at.is_some(),
-            "document" => email.attachments.iter().any(|a| {
+            "document" => pec::files(email).any(|a| {
                 ["pdf", "docx", "doc", "txt"].contains(
                     &a.name
                         .rsplit('.')
@@ -613,7 +612,7 @@ fn atom_matches(atom: &Atom, email: &Email, now: i64, semantic: bool, negative: 
                         .as_str(),
                 )
             }),
-            "spreadsheet" => email.attachments.iter().any(|a| {
+            "spreadsheet" => pec::files(email).any(|a| {
                 ["xlsx", "xls", "csv"].contains(
                     &a.name
                         .rsplit('.')
@@ -623,7 +622,7 @@ fn atom_matches(atom: &Atom, email: &Email, now: i64, semantic: bool, negative: 
                         .as_str(),
                 )
             }),
-            "presentation" => email.attachments.iter().any(|a| {
+            "presentation" => pec::files(email).any(|a| {
                 ["pptx", "ppt", "key"].contains(
                     &a.name
                         .rsplit('.')
@@ -648,11 +647,9 @@ fn atom_matches(atom: &Atom, email: &Email, now: i64, semantic: bool, negative: 
         },
         Atom::Category(value) => email.category == *value,
         Atom::Label(value) => email.labels.iter().any(|l| normalized(l) == *value),
-        Atom::Filename(value) => email
-            .attachments
-            .iter()
+        Atom::Filename(value) => pec::files(email)
             .any(|a| normalized_contains(&a.name, value)),
-        Atom::FileType(value) => email.attachments.iter().any(|a| {
+        Atom::FileType(value) => pec::files(email).any(|a| {
             normalized(&a.mime) == *value
                 || a.name
                     .rsplit('.')
@@ -849,7 +846,7 @@ impl ParsedQuery {
                             let metadata = text_metadata_matches(email, text);
                             let cached_source = !email.remote_only
                                 && (normalized_contains(&email.body, text)
-                                    || email.attachments.iter().any(|attachment| {
+                                    || pec::files(email).any(|attachment| {
                                         attachment
                                             .inline_text
                                             .as_ref()

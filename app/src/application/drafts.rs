@@ -83,6 +83,9 @@ pub(crate) fn new_message(
             email.body
         );
         if !forward {
+            if email.pec.as_ref().is_some_and(|pec| pec.kind.is_receipt()) {
+                return Err(AppError::validation("A receipt cannot be answered"));
+            }
             draft.to = email.reply_recipients().join(", ");
             draft.reply_to = Some(email.id);
         }
@@ -299,7 +302,7 @@ impl DraftService {
         let store = self.context.read_shared().map_err(before_send)?;
         let id = draft.id;
         let draft = draft.clone();
-        let to = self.validate(&draft).map_err(before_send)?;
+        let to = self.validate(&store, &draft).map_err(before_send)?;
         let account = self.context.account(&store, draft.account_id).map_err(before_send)?;
         let from_addr = account.sender_address(draft.from_alias.as_deref())
             .ok_or_else(|| AppError::delivery_not_started("Choose a sender configured for this account"))?;
@@ -383,13 +386,25 @@ impl DraftService {
             .iter()
             .find(|d| d.id == id)
             .ok_or_else(|| AppError::missing("Draft"))?;
-        self.validate(draft)?;
+        self.validate(&store, draft)?;
         validate_sender(&store, draft)?;
         self.context.account(&store, draft.account_id)?;
         Ok(())
     }
-    fn validate(&self, draft: &Draft) -> AppResult<Vec<String>> {
+    fn validate(&self, store: &crate::model::Store, draft: &Draft) -> AppResult<Vec<String>> {
         let to = addresses(&draft.to);
+        if store.account(draft.account_id).is_some_and(|account| account.is_pec()) {
+            // The provider refuses these after taking the message (DM 2 November 2005, 6.3.1).
+            if !addresses(&draft.bcc).is_empty() {
+                return Err(AppError::validation("Certified mail cannot have Bcc recipients"));
+            }
+            if to.is_empty() {
+                return Err(AppError::validation("Certified mail needs at least one recipient in To"));
+            }
+            if draft.from_alias.is_some() {
+                return Err(AppError::validation("Certified mail is sent only from the address of its mailbox"));
+            }
+        }
         if to.is_empty() && addresses(&draft.cc).is_empty() && addresses(&draft.bcc).is_empty() {
             return Err(AppError::validation("Add at least one recipient"));
         }

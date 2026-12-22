@@ -578,6 +578,11 @@ fn run_job(
         // 2026-11-05): the worker adds nothing, so progress is never announced
         // twice per sync. Collected provider errors still surface as the job's
         // failure, which the loop announces once.
+        // A certified mailbox is downloaded whole, one bounded pass at a time.
+        Job::Backfill if context.read_shared()?.account(account_id).is_some_and(|a| a.is_pec()) => {
+            let report = mail.sync_account(account_id)?;
+            return Ok(report.added > 0 && super::history::due(context, account_id)?);
+        }
         Job::Backfill => return super::history::run_batch(context, account_id),
         Job::ImportAliases { reply } => {
             let result = super::workspace::WorkspaceService::new(context.clone()).import_sender_aliases(account_id);

@@ -160,6 +160,9 @@ pub struct Email {
     /// (ADR-0010). `thread_id` keeps its meaning: it is not always the direct parent.
     #[serde(default)]
     pub in_reply_to: String,
+    /// Only on the messages of a certified mailbox (`domain::pec`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pec: Option<Box<super::pec::PecInfo>>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]

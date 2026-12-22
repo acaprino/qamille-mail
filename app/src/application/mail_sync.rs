@@ -294,15 +294,22 @@ fn watch_account(
             // Sleep, a Wi-Fi change or a VPN abort the socket (os error 10053) and the next attempt
             // reconnects: only a failure that lasts reaches the person, once.
             let since = *failing_since.get_or_insert_with(Instant::now);
-            if !reported_failure && since.elapsed() >= timing.report_after {
+            // Without notifications the periodic download covers the account, and a refused
+            // sign-in is told by that download: neither is an outage, and neither is retried fast.
+            let quiet = match error.code {
+                "idle_unsupported" => Some(timing.session_lifetime),
+                "sign_in_expired" => Some(timing.retry_max),
+                _ => None,
+            };
+            if quiet.is_none() && !reported_failure && since.elapsed() >= timing.report_after {
                 *signals.error.lock().unwrap_or_else(|e| e.into_inner()) = Some(format!(
-                    "Live Gmail sync interrupted; reconnecting automatically. {}",
+                    "Live mail sync interrupted; reconnecting automatically. {}",
                     error.message
                 ));
                 let _ = wake.try_send(());
                 reported_failure = true;
             }
-            let deadline = Instant::now() + retry;
+            let deadline = Instant::now() + quiet.unwrap_or(retry);
             while !stop.load(Ordering::Relaxed) && Instant::now() < deadline {
                 std::thread::sleep(
                     deadline

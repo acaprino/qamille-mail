@@ -581,15 +581,24 @@ function MainWindow() {
       if (request === v.listRequest) s.loading = false;
     }
   }
+  /** Receipts arrive while their message is open: what the provider says of it follows its row. */
+  function followReceipts(rows: Pick<EmailSummary, 'id' | 'pec'>[]) {
+    const pec = rows.find((row) => row.id === s.selected?.id)?.pec;
+    if (s.selected && pec && JSON.stringify(pec) !== JSON.stringify(s.selected.pec)) s.selected = { ...s.selected, pec };
+  }
   async function refreshOnce() {
     try {
       await loadWorkspace();
       await loadMail(false, true);
+      if (!s.threads) followReceipts(s.page.items);
       if (s.threads && s.selected) {
         const id = s.selected.id;
         const request = v.readRequest;
         const result = await call<Email[]>('read_mail_thread', { id });
-        if (request === v.readRequest && s.selected?.id === id) s.threadEmails = result.map(emailShownAsRead);
+        if (request === v.readRequest && s.selected?.id === id) {
+          s.threadEmails = result.map(emailShownAsRead);
+          followReceipts(result);
+        }
       }
     } catch (e) {
       notify(errorText(e), true);
@@ -677,6 +686,7 @@ function MainWindow() {
       void refresh();
       return;
     }
+    followReceipts(rows.filter((row) => mine.includes(row.id)));
     const unknownCounts = s.page.next_offset !== null && s.page.unread_total != null &&
       mine.some((id) => !s.page.items.some((item) => item.id === id));
     s.page = applyRows(

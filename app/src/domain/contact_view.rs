@@ -27,7 +27,8 @@ pub fn split_person(value: &str) -> (String, String) {
 /// People seen in mail per account: senders override earlier names, recipients never do.
 pub fn observed_people(emails: &[Email]) -> Vec<ObservedPerson> {
     let mut people: BTreeMap<(u32, String), String> = BTreeMap::new();
-    for email in emails {
+    // The receipts of a certified mailbox come from the provider, not from a person.
+    for email in emails.iter().filter(|e| !e.pec.as_ref().is_some_and(|pec| pec.kind.is_receipt())) {
         let sender = email.from_addr.trim().to_lowercase();
         if !sender.is_empty() {
             people.insert((email.account_id, sender), email.from_name.clone());

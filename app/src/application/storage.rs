@@ -40,6 +40,9 @@ impl AccountStorageService {
             let drafts = self.context.repository.draft_storage_bytes(store)?;
             let account = store.accounts.iter_mut().find(|a| a.id == account_id)
                 .ok_or_else(|| AppError::missing("Account"))?;
+            if account.is_pec() && (policy.limit != StorageLimit::Unlimited || !policy.keep_all_offline) {
+                return Err(AppError::validation("A certified mailbox keeps every message on this computer"));
+            }
             // «Include Spam and Trash» belongs to Settings → Search: a storage page loaded
             // before that switch moved must not take it back.
             let mut policy = policy.clone();

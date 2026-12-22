@@ -102,7 +102,8 @@ CREATE TABLE IF NOT EXISTS emails (
     calendar             INTEGER NOT NULL,
     search_index         TEXT NOT NULL,
     in_reply_to          TEXT NOT NULL DEFAULT '',
-    reply_to_addresses   TEXT NOT NULL DEFAULT '[]'
+    reply_to_addresses   TEXT NOT NULL DEFAULT '[]',
+    pec                  TEXT NOT NULL DEFAULT 'null'
 );
 CREATE INDEX IF NOT EXISTS emails_by_folder ON emails (account_id, folder, date);
 CREATE INDEX IF NOT EXISTS emails_by_thread ON emails (account_id, thread_id);

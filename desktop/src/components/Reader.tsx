@@ -16,10 +16,12 @@ import { Toolbar, ToolbarButton, ToolbarGroup, ToolbarPager, ToolbarSeparator, T
 import { MessageAttachments, MessageBody } from './MessageContent';
 import AttachmentPanel from './AttachmentPanel';
 import AddFromMail from './contacts/AddFromMail';
+import PecStatus from './PecStatus';
 import Recipients, { Address } from './RecipientLine';
 import type { PersonIndex } from '../lib/people';
 import { call, errorText, fullDate } from '../lib/api';
 import { categoryLabel, fixedBackendText, folderLabel, tr } from '../lib/i18n';
+import { isReceipt } from '../lib/pec';
 import { cn } from '../lib/utils';
 import type { Account, Attachment, Email } from '../lib/types';
 
@@ -343,7 +345,7 @@ export default function Reader({
     });
     if (folded) {
       commands.unshift(
-        { value: 'reply-all', group: 'reply', label: tr('Rispondi a tutti', 'Reply all'), icon: 'replyAll', onSelect: () => replyAll(shown.id) },
+        { value: 'reply-all', group: 'reply', label: tr('Rispondi a tutti', 'Reply all'), icon: 'replyAll', disabled: isReceipt(shown.pec), onSelect: () => replyAll(shown.id) },
         { value: 'forward', group: 'reply', label: tr('Inoltra', 'Forward'), icon: 'forward', onSelect: () => reply(shown.id, true) },
         { ...state, value: 'archive', label: tr('Archivia messaggio', 'Archive message'), icon: 'archive',
           shortcut: singleKeyShortcuts ? 'E' : undefined, onSelect: () => action(shown.id, 'archive') },
@@ -428,13 +430,15 @@ export default function Reader({
                     shortcut={singleKeyShortcuts ? 'R' : undefined}
                     aria-keyshortcuts={singleKeyShortcuts ? 'R' : undefined}
                     variant="outline"
+                    disabled={isReceipt(email.pec)}
+                    title={isReceipt(email.pec) ? tr('A una ricevuta non si risponde', 'A receipt cannot be answered') : undefined}
                     onClick={() => reply(email.id)}
                   >
                     {tr('Rispondi', 'Reply')}
                   </ToolbarButton>
                   {!folded && (
                     <>
-                      <ToolbarButton label={tr('Rispondi a tutti', 'Reply all')} icon={<Icon name="replyAll" size={16} />} onClick={() => replyAll(email.id)} />
+                      <ToolbarButton label={tr('Rispondi a tutti', 'Reply all')} icon={<Icon name="replyAll" size={16} />} disabled={isReceipt(email.pec)} onClick={() => replyAll(email.id)} />
                       <ToolbarButton label={tr('Inoltra', 'Forward')} icon={<Icon name="forward" size={16} />} onClick={() => reply(email.id, true)} />
                     </>
                   )}
@@ -557,6 +561,7 @@ export default function Reader({
                   <Recipients key={email.id} to={email.to} cc={email.cc} index={people} />
                 </Cell>
               </Column>
+              {email.pec && <PecStatus key={`pec-${email.id}`} pec={email.pec} />}
               {details && (
                 <Cluster gap="sm">
                   <Text variant="note">

@@ -1,0 +1,138 @@
+// Certified mail (PEC): the providers a mailbox can be connected to, and the words for what the core
+// (`app/src/domain/pec.rs`) read in the provider's envelopes and receipts.
+import { tr } from './i18n';
+import type { Account, PecInfo, PecState } from './types';
+
+export const isPec = (account: Pick<Account, 'provider_id'> | undefined): boolean => account?.provider_id === 'pec';
+
+export type PecServers = { imapHost: string; imapPort: number; smtpHost: string; smtpPort: number };
+export type PecProvider = { id: string; name: string; servers: PecServers };
+const servers = (imapHost: string, smtpHost: string): PecServers => ({ imapHost, imapPort: 993, smtpHost, smtpPort: 465 });
+
+/** The person chooses the provider: many addresses are on a domain of their own, which says nothing of it. */
+export const PEC_PROVIDERS: PecProvider[] = [
+  { id: 'aruba', name: 'Aruba', servers: servers('imaps.pec.aruba.it', 'smtps.pec.aruba.it') },
+  { id: 'legalmail', name: 'Legalmail (InfoCert)', servers: servers('mbox.cert.legalmail.it', 'sendm.cert.legalmail.it') },
+  { id: 'namirial', name: 'Namirial', servers: servers('imaps.sicurezzapostale.it', 'smtps.sicurezzapostale.it') },
+  { id: 'poste', name: 'Poste Italiane', servers: servers('mail.postecertifica.it', 'mail.postecertifica.it') },
+  { id: 'register', name: 'Register.it', servers: servers('imap.pec-email.com', 'smtp.pec-email.com') },
+];
+export const OTHER_PROVIDER = 'other';
+
+/** The provider of a mailbox already connected, by its server. */
+export const providerOf = (account: Account): string =>
+  PEC_PROVIDERS.find((provider) => provider.servers.imapHost === account.imap_host)?.id ?? OTHER_PROVIDER;
+
+export function usernameHelp(provider: string): string {
+  return provider === 'legalmail'
+    ? tr('È lo User ID ricevuto da InfoCert, per esempio M7B123.', 'It is the User ID you received from InfoCert, for example M7B123.')
+    : tr('Lascialo vuoto se accedi con l’indirizzo PEC.', 'Leave it blank if you sign in with the PEC address.');
+}
+
+export function passwordHelp(provider: string): string {
+  switch (provider) {
+    case 'aruba':
+      return tr(
+        'Con la verifica in due passaggi attiva serve la password per i programmi di posta, che si crea nel pannello di Aruba.',
+        'With two-step verification on, use the password for mail programs, created in Aruba’s panel.',
+      );
+    case 'legalmail':
+      return tr('Puoi usare una Application Password, che si crea nella webmail di Legalmail.', 'You can use an Application Password, created in Legalmail’s webmail.');
+    case 'poste':
+      return tr(
+        'Serve la password per i programmi di posta, diversa da quella della webmail. Scade ogni 90 giorni.',
+        'Use the password for mail programs, not the webmail one. It expires every 90 days.',
+      );
+    default:
+      return tr(
+        'Alcuni gestori chiedono una password dedicata ai programmi di posta, che si crea nella webmail.',
+        'Some providers require a password for mail programs, created in their webmail.',
+      );
+  }
+}
+
+export type PecTone = 'success' | 'warning' | 'danger' | 'info';
+export type PecLabel = { text: string; tone?: PecTone };
+
+export function recipientLabel(state: PecState): PecLabel {
+  switch (state) {
+    case 'submitted':
+      return { text: tr('Nessuna ricevuta', 'No receipt') };
+    case 'accepted':
+      return { text: tr('Accettata', 'Accepted'), tone: 'info' };
+    case 'ordinary':
+      return { text: tr('Casella ordinaria', 'Ordinary mailbox') };
+    case 'late':
+      return { text: tr('In ritardo', 'Late'), tone: 'warning' };
+    case 'delivered':
+      return { text: tr('Consegnata', 'Delivered'), tone: 'success' };
+    case 'undelivered':
+      return { text: tr('Non consegnata', 'Not delivered'), tone: 'danger' };
+    case 'refused':
+      return { text: tr('Rifiutata', 'Refused'), tone: 'danger' };
+  }
+}
+
+/** The provider's own explanation; without one, its receipt has only a code. */
+export function pecProblem(error: string): string {
+  switch (error) {
+    case 'no-dest':
+      return tr('L’indirizzo del destinatario non esiste.', 'The recipient’s address does not exist.');
+    case 'no-dominio':
+      return tr('Il dominio del destinatario non esiste.', 'The recipient’s domain does not exist.');
+    case 'virus':
+      return tr('Il gestore ha trovato un virus nel messaggio.', 'The provider found a virus in the message.');
+    case 'altro':
+      return tr('Il gestore non ha indicato il motivo.', 'The provider did not give a reason.');
+    default:
+      return error;
+  }
+}
+
+/** The state of a sent message over all its recipients: the worst news first. */
+function sentLabel(pec: PecInfo): PecLabel {
+  const count = (state: PecState) => pec.recipients.filter((recipient) => recipient.state === state).length;
+  if (count('refused')) return recipientLabel('refused');
+  // An ordinary mailbox never gives a delivery receipt: it is not one of those to wait for.
+  const certified = pec.recipients.length - count('ordinary');
+  const some = (state: PecState): PecLabel => {
+    const label = recipientLabel(state);
+    return count(state) === certified ? label : { ...label, text: `${label.text} ${tr(`a ${count(state)} di ${certified}`, `to ${count(state)} of ${certified}`)}` };
+  };
+  if (count('undelivered')) return some('undelivered');
+  if (count('late')) return recipientLabel('late');
+  if (count('delivered')) return count('delivered') === certified ? recipientLabel('delivered') : { ...some('delivered'), tone: 'info' };
+  return recipientLabel(count('accepted') || count('ordinary') ? 'accepted' : 'submitted');
+}
+
+/** What a message of a certified mailbox is, in a word or two; nothing for a notice of the provider. */
+export function pecLabel(pec: PecInfo | undefined | null): PecLabel | null {
+  switch (pec?.kind) {
+    case 'certified':
+      return { text: 'PEC', tone: 'info' };
+    case 'anomaly':
+      return { text: tr('Non certificata', 'Not certified'), tone: 'warning' };
+    case 'sent':
+      return sentLabel(pec);
+    case 'accepted':
+      return { text: tr('Ricevuta di accettazione', 'Acceptance receipt'), tone: 'info' };
+    case 'refused':
+      return { text: tr('Avviso di non accettazione', 'Refusal notice'), tone: 'danger' };
+    case 'relayed':
+      return { text: tr('Presa in carico', 'Taken in charge'), tone: 'info' };
+    case 'delivered':
+      return { text: tr('Ricevuta di consegna', 'Delivery receipt'), tone: 'success' };
+    case 'undelivered':
+      return { text: tr('Avviso di mancata consegna', 'Non-delivery notice'), tone: 'danger' };
+    case 'late':
+      return { text: tr('Avviso di ritardo nella consegna', 'Late delivery notice'), tone: 'warning' };
+    case 'virus_found':
+      return { text: tr('Avviso di virus', 'Virus notice'), tone: 'danger' };
+    default:
+      return null;
+  }
+}
+
+/** A receipt comes from the provider's own address: there is nobody to answer. */
+export const isReceipt = (pec: PecInfo | undefined | null): boolean =>
+  !!pec && !['plain', 'certified', 'anomaly', 'sent'].includes(pec.kind);

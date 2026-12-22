@@ -461,7 +461,7 @@ fn notices(sync: &mut MailSyncService, period: Duration) -> Vec<String> {
     while Instant::now() < end {
         seen.extend(sync.step(Duration::from_millis(5)).unwrap().errors);
     }
-    seen.retain(|e| e.contains("Live Gmail sync interrupted"));
+    seen.retain(|e| e.contains("Live mail sync interrupted"));
     seen
 }
 

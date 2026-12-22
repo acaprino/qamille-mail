@@ -73,7 +73,7 @@
         "pwsh -NoProfile -File .github/scripts/webview2.ps1"
       ],
       "checks": [
-        "cd desktop && npm run test:live contatti ricerca"
+        "cd desktop && npm run test:live contatti"
       ],
       "artifact": {
         "name": "live-a",

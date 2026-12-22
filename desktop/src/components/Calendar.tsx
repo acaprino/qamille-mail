@@ -1236,10 +1236,8 @@ export default function Calendar({ active = true, notify, openSettings, resume }
         selectedEventId={s.form ? (selected ? eventKey(selected) : DRAFT) : null}
         onEventSelect={(item) => (item.source ? requestEvent(item.source) : resumeEditor())}
         onSlotSelect={selectSlot}
-        {...(desktop && {
-          onEventMove: (item, next) => void (item.source && reschedule(item.source, next)),
-          onEventResize: (item, next) => void (item.source && reschedule(item.source, { ...next, allDay: false })),
-        })}
+        onEventMove={desktop ? (item, next) => void (item.source && reschedule(item.source, next)) : undefined}
+        onEventResize={desktop ? (item, next) => void (item.source && reschedule(item.source, { ...next, allDay: false })) : undefined}
         actions={
           <>
             {hasGoogle && (

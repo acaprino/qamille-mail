@@ -4,7 +4,6 @@ import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
-import { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
 import { compose } from './support/fake-google/index.mjs';
 import { delay, startLive, until } from './support/live-app.mjs';
@@ -21,10 +20,10 @@ const run = promisify(execFile);
 const start = Date.now();
 const at = () => `${((Date.now() - start) / 1000).toFixed(0).padStart(4)} s`;
 const processes = async () => {
-  const script = "Get-CimInstance Win32_Process -Filter \"Name='Qamille.exe' or Name='msedgewebview2.exe'\" | Select-Object ProcessId,ParentProcessId,Name,CommandLine,PrivatePageCount,WorkingSetSize,KernelModeTime,UserModeTime | ConvertTo-Json -Compress";
+  const script = "Get-CimInstance Win32_Process -Filter \"Name='Qamille.exe' or Name='msedgewebview2.exe'\" | Select-Object ProcessId,ParentProcessId,Name,CommandLine,PrivatePageCount,WorkingSetSize,KernelModeTime,UserModeTime,PeakPageFileUsage | ConvertTo-Json -Compress";
   const { stdout } = await run('pwsh', ['-NoProfile', '-Command', script], { maxBuffer: 1e8 });
   return [stdout.trim() ? JSON.parse(stdout) : []].flat().map((p) => ({
-    pid: p.ProcessId, mb: p.PrivatePageCount / 1048576, set: p.WorkingSetSize / 1048576, cpu: (p.KernelModeTime + p.UserModeTime) / 1e7,
+    pid: p.ProcessId, mb: p.PrivatePageCount / 1048576, set: p.WorkingSetSize / 1048576, top: p.PeakPageFileUsage / 1024, cpu: (p.KernelModeTime + p.UserModeTime) / 1e7,
     kind: p.Name === 'Qamille.exe' ? `qamille${/--(mcp|worker)/.exec(p.CommandLine ?? '')?.[0] ?? ''}` : /--utility-sub-type=([\w.]+)/.exec(p.CommandLine)?.[1]?.split('.').at(-1) ?? /--type=([\w-]+)/.exec(p.CommandLine)?.[1] ?? 'browser',
   }));
 };
@@ -32,9 +31,9 @@ const peak = {};
 const sample = async (what) => {
   const all = await processes();
   const total = all.reduce((sum, p) => sum + p.mb, 0);
-  for (const p of all) peak[p.kind] = Math.max(peak[p.kind] ?? 0, p.mb);
+  for (const p of all) peak[p.kind] = Math.max(peak[p.kind] ?? 0, p.top);
   peak.total = Math.max(peak.total ?? 0, total);
-  if (what) console.log(`${at()} ${what}: ${total.toFixed(0)} MB private, ${all.reduce((s, p) => s + p.set, 0).toFixed(0)} MB working set\n        ${all.map((p) => `${p.kind} ${p.mb.toFixed(0)}/${p.set.toFixed(0)}${p.cpu > 5 ? ` (${p.cpu.toFixed(0)} s of CPU)` : ''}`).join(', ')}`);
+  if (what) console.log(`${at()} ${what}: ${total.toFixed(0)} MB private, ${all.reduce((s, p) => s + p.set, 0).toFixed(0)} MB working set\n        ${all.map((p) => `${p.kind} ${p.mb.toFixed(0)}/${p.set.toFixed(0)}${p.kind.startsWith('qamille') ? ` [highest ${p.top.toFixed(0)}]` : ''}${p.cpu > 5 ? ` (${p.cpu.toFixed(0)} s of CPU)` : ''}`).join(', ')}`);
   return all;
 };
 
@@ -59,26 +58,27 @@ try {
   await until('the list of the old mail is here', async () => (await app.invoke('workspace_snapshot')).accounts.find((a) => a.email === BIG)?.history?.complete, { timeout: 900_000, every: 3000 });
   await sample('the old mail is listed');
   if (LISTED) {
-    await app.restart(async () => {
-      const file = fs.readdirSync(app.session.data).map((name) => path.join(app.session.data, name)).find((name) => {
-        try { const db = new DatabaseSync(name); const has = db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'emails'").get(); db.close(); return has; } catch { return false; }
-      });
-      const db = new DatabaseSync(file);
-      const columns = db.prepare('PRAGMA table_info(emails)').all().map((c) => c.name).filter((c) => c !== 'seq');
-      const from = columns.map((c) => ({ id: 'id + $by', remote_global_id: 'remote_global_id + $by', uid: 'uid + $by', message_id: "$by || message_id", thread_id: "$by || thread_id", date: 'date - $by' })[c] ?? c);
-      const { n, top } = db.prepare('SELECT count(*) n, max(id) top FROM emails').get();
-      const step = top + 1000;
-      db.exec('BEGIN');
-      for (let copy = 1; copy * n < LISTED; copy++) db.prepare(`INSERT INTO emails (${columns}) SELECT ${from} FROM emails WHERE id <= ${top}`).run({ $by: copy * step });
-      const last = db.prepare('SELECT count(*) n, max(id) top FROM emails').get();
-      db.prepare("UPDATE meta SET value = ? WHERE name = 'next_id'").run(String(last.top + 1000));
-      db.prepare("UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE name = 'generation'").run();
-      db.exec('COMMIT');
-      console.log(`${at()} ${last.n} rows in ${path.basename(file)}, meta: ${JSON.stringify(db.prepare('SELECT name, value FROM meta').all()).slice(0, 400)}`);
-      db.close();
+    const file = path.join(app.session.data, 'store.json');
+    await app.restart(() => {
+      const store = JSON.parse(fs.readFileSync(file, 'utf8'));
+      const old = store.emails;
+      const step = Math.max(...old.map((e) => e.id)) + 1000;
+      store.emails = [];
+      for (let copy = 0; store.emails.length < LISTED; copy++) for (const e of old) store.emails.push(copy ? { ...e, id: e.id + copy * step, uid: e.uid && e.uid + copy * step, remote_global_id: e.remote_global_id && e.remote_global_id + copy * step, message_id: `${copy}${e.message_id}`, thread_id: `${copy}${e.thread_id}`, date: e.date - copy, remote_locations: e.remote_locations.map((l) => ({ ...l, uid: l.uid + copy * step })) } : e);
+      store.next_id = LISTED * 100 + step * 1000;
+      fs.writeFileSync(file, JSON.stringify(store, null, 2));
+      console.log(`${at()} ${store.emails.length} messages, store.json is ${(fs.statSync(file).size / 1048576).toFixed(0)} MB`);
+      fs.rmSync(path.join(app.session.data, 'store.sqlite'), { force: true });
     });
-    await app.page.locator('[data-mail-open]').first().waitFor({ timeout: 180_000 });
+    if (process.argv[4] === 'sqlite') {
+      // The start above has copied the mail into store.sqlite, which nothing uses without the marker.
+      await app.restart(() => { fs.writeFileSync(path.join(app.session.data, 'store-engine.txt'), 'sqlite\n'); });
+    }
+    const opened = Date.now();
+    await app.page.locator('[data-mail-open]').first().waitFor({ timeout: 300_000 });
+    console.log(`${at()} the list is on screen ${Date.now() - opened} ms after the window`);
     await sample('restarted with the long list');
+    for (let i = 0; i < 3; i++) { const from = Date.now(); await app.invoke('workspace_snapshot'); console.log(`${at()} workspace_snapshot: ${Date.now() - from} ms`); }
     await delay(30_000);
     await sample('30 s later');
   }

@@ -1,6 +1,6 @@
 {
   "jobs": {
-    "memory-50000": {
+    "20k-json": {
       "runner": "windows-2022",
       "env": {
         "NODE_OPTIONS": "--max-old-space-size=8000"
@@ -12,10 +12,10 @@
         "cd desktop && npm ci"
       ],
       "checks": [
-        "cd desktop && node tests/memory-probe.mjs 4000 50000"
+        "cd desktop && node tests/memory-probe.mjs 2000 20000 json"
       ]
     },
-    "memory-150000": {
+    "20k-sqlite": {
       "runner": "windows-2022",
       "env": {
         "NODE_OPTIONS": "--max-old-space-size=8000"
@@ -27,7 +27,37 @@
         "cd desktop && npm ci"
       ],
       "checks": [
-        "cd desktop && node tests/memory-probe.mjs 4000 150000"
+        "cd desktop && node tests/memory-probe.mjs 2000 20000 sqlite"
+      ]
+    },
+    "60k-json": {
+      "runner": "windows-2022",
+      "env": {
+        "NODE_OPTIONS": "--max-old-space-size=8000"
+      },
+      "prepare": [
+        "gh release download v0.0.11 --repo acaprino/qamille-mail --pattern *.zip --dir program",
+        "pwsh -NoProfile -Command \"Expand-Archive program/*.zip program; $exe = Get-ChildItem program -Recurse -Filter Qamille.exe | Select-Object -First 1; Copy-Item $exe.DirectoryName release -Recurse\"",
+        "pwsh -NoProfile -File .github/scripts/webview2.ps1",
+        "cd desktop && npm ci"
+      ],
+      "checks": [
+        "cd desktop && node tests/memory-probe.mjs 2000 60000 json"
+      ]
+    },
+    "60k-sqlite": {
+      "runner": "windows-2022",
+      "env": {
+        "NODE_OPTIONS": "--max-old-space-size=8000"
+      },
+      "prepare": [
+        "gh release download v0.0.11 --repo acaprino/qamille-mail --pattern *.zip --dir program",
+        "pwsh -NoProfile -Command \"Expand-Archive program/*.zip program; $exe = Get-ChildItem program -Recurse -Filter Qamille.exe | Select-Object -First 1; Copy-Item $exe.DirectoryName release -Recurse\"",
+        "pwsh -NoProfile -File .github/scripts/webview2.ps1",
+        "cd desktop && npm ci"
+      ],
+      "checks": [
+        "cd desktop && node tests/memory-probe.mjs 2000 60000 sqlite"
       ]
     }
   }

@@ -56,17 +56,20 @@ export function yearsOfMail(data, count) {
   const flags = ['local_sent', 'remote_deleted', 'remote_only', 'storage_evicted', 'date_missing', 'read', 'starred', 'pinned', 'done', 'muted', 'set_aside', 'replied', 'priority_thread', 'classified', 'bulk', 'auto_submitted', 'calendar', 'offline_sync_complete', 'signature_after_quote'];
   const documents = ['recipients_to', 'recipients_cc', 'search_index', 'reply_to_addresses', 'pec', 'reference_ids', 'color', 'signature', 'storage_policy', 'history', 'aliases'];
   const names = { recipients_to: 'to', recipients_cc: 'cc', reference_ids: 'references' };
-  const rows = (table) => db.prepare(`SELECT * FROM ${table} ORDER BY seq`).all().map((row) => Object.fromEntries(Object.entries(row).map(([name, value]) =>
-    [names[name] ?? name, flags.includes(name) ? !!value : documents.includes(name) ? JSON.parse(value) : value])));
+  // Gmail's ids are larger than the numbers of JavaScript.
+  const number = (value) => typeof value === 'bigint' && Number.isSafeInteger(Number(value)) ? Number(value) : value;
+  const all = (table) => { const query = db.prepare(`SELECT * FROM ${table} ORDER BY seq`); query.setReadBigInts(true); return query.all(); };
+  const rows = (table) => all(table).map((row) => Object.fromEntries(Object.entries(row).map(([name, value]) =>
+    [names[name] ?? name, flags.includes(name) ? !!value : documents.includes(name) ? JSON.parse(value) : number(value)])));
   const [accounts, old] = [rows('accounts'), rows('emails').map((email) => ({ ...email, attachments: [], labels: [] }))];
   const settings = JSON.parse(db.prepare('SELECT json FROM settings').get().json);
   db.close();
   const beyond = Math.max(...old.map((email) => email.id)) + 1000;
   const emails = [...old];
   for (let copy = 1; emails.length < count; copy++) {
-    for (const email of old) emails.push({ ...email, id: email.id + copy * beyond, uid: email.uid && email.uid + copy * 100_000, message_id: `${copy}${email.message_id}`, thread_id: `${copy}${email.thread_id}`, date: email.date - copy });
+    for (const email of old) emails.push({ ...email, id: email.id + copy * beyond, uid: email.uid && email.uid + copy * 100_000, remote_global_id: email.remote_global_id && BigInt(email.remote_global_id) + BigInt(copy * 100_000), message_id: `${copy}${email.message_id}`, thread_id: `${copy}${email.thread_id}`, date: email.date - copy });
   }
-  fs.writeFileSync(path.join(data, 'store.json'), JSON.stringify({ accounts, emails, drafts: [], events: [], meetings: [], settings, next_id: beyond * (count + 1) }));
+  fs.writeFileSync(path.join(data, 'store.json'), JSON.stringify({ accounts, emails, drafts: [], events: [], meetings: [], settings, next_id: beyond * (count + 1) }, (_, value) => typeof value === 'bigint' ? JSON.rawJSON(String(value)) : value));
   for (const name of ['store-engine.txt', 'store.sqlite', 'store.sqlite-wal', 'store.sqlite-shm']) fs.rmSync(path.join(data, name), { force: true });
 }
 /** Every process of Qamille and WebView2 on this computer. */

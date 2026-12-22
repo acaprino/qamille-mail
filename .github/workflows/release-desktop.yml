@@ -28,7 +28,6 @@ jobs:
     timeout-minutes: 120
     env:
       GH_TOKEN: ${{ secrets.RELEASE_TOKEN || github.token }}
-      SIGRID_DIR: ../../sigrid
     defaults:
       run:
         shell: pwsh

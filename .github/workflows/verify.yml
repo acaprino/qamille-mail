@@ -23,16 +23,12 @@ on:
   pull_request:
     branches: [develop]
   workflow_dispatch:
-    inputs:
-      jobs: { type: string, default: '' }
-      exe_run: { type: string, default: '' }
-      areas: { type: string, default: '["accesso","posta","scrittura","calendario","contatti ricerca","impostazioni","assistente riunioni","riavvio"]' }
 
 permissions:
   contents: read
 
 concurrency:
-  group: verify-${{ github.run_id }}
+  group: verify-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -49,12 +45,10 @@ jobs:
           sparse-checkout-cone-mode: false
       - id: plan
         shell: node {0}
-        env: { ONLY: '${{ inputs.jobs }}' }
         run: |
           const { readFileSync, appendFileSync } = require('node:fs');
           const { jobs } = JSON.parse(readFileSync('.github/verify.json', 'utf8'));
-          const only = (process.env.ONLY ?? '').split(',').filter(Boolean);
-          const include = Object.entries(jobs).filter(([name]) => !only.length || only.includes(name)).map(([name, job]) => {
+          const include = Object.entries(jobs).map(([name, job]) => {
             const commands = [...(job.sources ?? []), ...(job.prepare ?? []), ...(job.checks ?? [])].join('\n');
             return {
               name, runner: job.runner ?? 'windows-latest', workspace: job['cargo-workspace'] ?? '',
@@ -63,7 +57,7 @@ jobs:
               artifact: job.artifact?.name ?? '', paths: [job.artifact?.path ?? []].flat().join('\n'),
             };
           });
-          if (!include.length) include.push({ name: 'none', runner: 'ubuntu-latest', workspace: '', config: '{}', artifact: '', cache: '', sources: '', paths: '' });
+          if (!include.length) throw Error('.github/verify.json has no jobs');
           appendFileSync(process.env.GITHUB_OUTPUT, `jobs=${JSON.stringify({ include })}\n`);
 
   check:
@@ -180,38 +174,3 @@ jobs:
           path: ${{ matrix.paths }}
           if-no-files-found: warn
           retention-days: 14
-
-  exe:
-    if: contains(inputs.jobs, 'exe')
-    uses: ./.github/workflows/release-desktop.yml
-    with: { runner: windows-2022 }
-
-  live:
-    needs: exe
-    if: ${{ !cancelled() && contains(inputs.jobs, 'live') && (needs.exe.result == 'success' || inputs.exe_run != '') }}
-    runs-on: windows-2022
-    timeout-minutes: 55
-    strategy:
-      fail-fast: false
-      matrix: { area: '${{ fromJSON(inputs.areas || ''[]'') }}' }
-    permissions: { contents: read, actions: read }
-    env: { GH_TOKEN: '${{ github.token }}' }
-    defaults: { run: { shell: pwsh } }
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false }
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with: { node-version: 24 }
-      - run: |
-          $run = if ('${{ inputs.exe_run }}') { '${{ inputs.exe_run }}' } else { '${{ github.run_id }}' }
-          gh run download $run -n release-desktop -D dl
-          Expand-Archive (Get-ChildItem dl -Filter *.zip | Select-Object -First 1).FullName rel
-          $exe = Get-ChildItem rel -Recurse -Filter Qamille.exe | Select-Object -First 1
-          Copy-Item $exe.DirectoryName release -Recurse
-          Get-ChildItem release
-      - run: cd desktop; npm ci --ignore-scripts
-      - run: pwsh -NoProfile -File .github/scripts/webview2.ps1
-      - run: cd desktop; npm run test:live ${{ matrix.area }}
-      - if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: 'live-${{ strategy.job-index }}', path: checks/live, if-no-files-found: warn, retention-days: 5 }

@@ -156,25 +156,6 @@ pub(super) fn attachment_metadata(
     }
 }
 
-pub(super) fn assign_attachment_ids(email: &Email, attachments: &mut [crate::model::Attachment]) {
-    let mut used = std::collections::HashSet::new();
-    let mut reserved: std::collections::HashSet<_> = email.attachments.iter().map(|a| a.id).collect();
-    let mut next = email.id.saturating_mul(1000);
-    for attachment in attachments {
-        if let Some((index, known)) = email.attachments.iter().enumerate().find(|(index, known)| {
-            !used.contains(index) && known.name == attachment.name && known.mime.eq_ignore_ascii_case(&attachment.mime)
-        }) {
-            used.insert(index);
-            attachment.id = known.id;
-        } else {
-            while reserved.contains(&next) { next = next.saturating_add(1); }
-            attachment.id = next;
-            reserved.insert(next);
-            next = next.saturating_add(1);
-        }
-    }
-}
-
 fn same_location(left: &Email, right: &Email) -> bool {
     left.account_id == right.account_id
         && left.uid.is_some()
@@ -728,7 +709,7 @@ pub fn download_attachment(account: &Account, email: &Email, attachment_id: u64)
 fn attachment_from_original(raw: &[u8], email: &Email, attachment_id: u64) -> Result<Vec<u8>, String> {
     let mut loaded = mail::parse_message_inner(raw, email.id, email.account_id, None)
         .ok_or("Gmail message could not be read")?;
-    assign_attachment_ids(email, &mut loaded.attachments);
+    crate::domain::mail_identity::assign_attachment_ids(email, &mut loaded.attachments);
     let index = loaded
         .attachments
         .iter()
@@ -757,7 +738,7 @@ fn parse_downloaded_content(raw: &[u8], email: &Email, extract_attachments: bool
         .ok_or("Gmail message could not be read")?;
     use sha2::{Digest, Sha256};
     loaded.remote_content_hash = format!("{:x}", Sha256::digest(raw));
-    assign_attachment_ids(email, &mut loaded.attachments);
+    crate::domain::mail_identity::assign_attachment_ids(email, &mut loaded.attachments);
     if let Some(parsed) = mail_parser::MessageParser::default().parse(raw) {
         for (attachment, part) in loaded
             .attachments

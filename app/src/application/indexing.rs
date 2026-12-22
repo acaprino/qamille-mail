@@ -877,19 +877,13 @@ impl MailIndexService {
                         row.remote_global_id = content.email.remote_global_id;
                     }
                     if row.remote_only {
-                        let offset = row.id.saturating_mul(1000);
-                        row.attachments = content
-                            .email
-                            .attachments
-                            .iter()
-                            .cloned()
-                            .map(|mut part| {
-                                part.id = offset.saturating_add(part.id % 1000);
-                                part.path = None;
-                                part.inline_text = None;
-                                part
-                            })
-                            .collect();
+                        let mut parts = content.email.attachments.clone();
+                        crate::domain::mail_identity::assign_attachment_ids(row, &mut parts);
+                        for part in &mut parts {
+                            part.path = None;
+                            part.inline_text = None;
+                        }
+                        row.attachments = parts;
                     }
                 }
                 targets.push(Some(row.id));
@@ -934,13 +928,12 @@ impl MailIndexService {
             {
                 continue;
             }
-            if content.email.id != *id {
-                let offset = id.saturating_mul(1000);
-                for attachment in &mut content.email.attachments {
-                    attachment.id = offset.saturating_add(attachment.id % 1000);
-                }
-                for media in &mut content.media {
-                    media.attachment_id = offset.saturating_add(media.attachment_id % 1000);
+            // The index names an attachment by the id its row gives it.
+            let parsed: Vec<u64> = content.email.attachments.iter().map(|a| a.id).collect();
+            crate::domain::mail_identity::assign_attachment_ids(row, &mut content.email.attachments);
+            for media in &mut content.media {
+                if let Some(part) = parsed.iter().position(|id| *id == media.attachment_id) {
+                    media.attachment_id = content.email.attachments[part].id;
                 }
             }
             content.email.id = *id;
@@ -1725,6 +1718,10 @@ mod tests {
                     let mut email = email.clone();
                     email.body = format!("body {}", email.uid.unwrap());
                     email.remote_only = false;
+                    // The parser numbers the files by their place in the message: the text comes first.
+                    for (part, attachment) in email.attachments.iter_mut().enumerate() {
+                        attachment.id = 2 + part as u64;
+                    }
                     email.remote_content_hash = format!("mime-{}", email.remote_global_id.unwrap_or(u64::from(email.uid.unwrap())));
                     Ok(IndexContent { email, media: vec![], warnings: vec![] })
                 })
@@ -1754,11 +1751,13 @@ mod tests {
         needs_server: AtomicBool,
         documents: Mutex<Vec<u64>>,
         words: Mutex<Vec<u64>>,
+        attachments: Mutex<Vec<u64>>,
     }
     impl SearchGateway for WordsSearch {
         fn index_document(&self, _: &Store, content: &IndexContent, _: &AtomicBool) -> AppResult<DocumentIndexReport> {
             assert!(content.email.body.starts_with("body "), "the temporary body reaches the index");
             self.documents.lock().unwrap().push(content.email.id);
+            self.attachments.lock().unwrap().extend(content.email.attachments.iter().map(|a| a.id));
             Ok(DocumentIndexReport { indexed: true, warnings: vec![] })
         }
         fn index_lexical(&self, _: &Store, content: &IndexContent, _: &AtomicBool) -> AppResult<DocumentIndexReport> {
@@ -1970,6 +1969,25 @@ mod tests {
             h.recorder.events(),
             vec![AppEvent::IndexProgress { account_id: 4, percent: 90 }, AppEvent::IndexIdle { account_id: 4 }]
         );
+    }
+
+    #[test]
+    fn an_attachment_keeps_its_id_when_its_message_is_indexed() {
+        // A message open while it is indexed: its page asks for the files by the ids it got.
+        let h = harness(archive_of(1), true);
+        let file = |id, name: &str| crate::model::Attachment { id, name: name.into(), mime: "text/plain".into(), ..Default::default() };
+        h.data.messages.lock().unwrap().get_mut("[Gmail]/All").unwrap()[0].attachments = vec![file(0, "a.txt"), file(1, "b.txt")];
+        h.context.update(|store| {
+            let mut known = mail("[Gmail]/All", 1, 1);
+            known.id = 9;
+            known.attachments = vec![file(9_000, "a.txt"), file(9_001, "b.txt")];
+            store.emails.push(known);
+            Ok(())
+        }).unwrap();
+        run_until_idle(&h.indexer);
+        let store = h.context.read().unwrap();
+        assert_eq!(store.email(9).unwrap().attachments.iter().map(|a| a.id).collect::<Vec<_>>(), [9_000, 9_001]);
+        assert_eq!(*h.search.attachments.lock().unwrap(), [9_000, 9_001], "the index names them the same way");
     }
 
     #[test]

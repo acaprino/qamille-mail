@@ -91,7 +91,8 @@ const steps = [
       await hidden(app);
       const { transferred } = app.google;
       arrives(subject);
-      const texts = () => transferred.filter((part) => part.subject === subject && !/^HEADER/.test(part.section)).length;
+      // The parts the reader asks for: the search index takes the whole message, once, on its own.
+      const texts = () => transferred.filter((part) => part.subject === subject && /^1/.test(part.section)).length;
       await within('Qamille has the text before the click', 20, texts);
       const downloaded = texts();
       const { id: account_id } = await status(app);

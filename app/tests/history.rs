@@ -273,6 +273,36 @@ fn many_old_unread_inbox_messages_ask_once() {
 }
 
 #[test]
+fn old_unread_messages_listed_before_the_history_are_counted_too() {
+    // The synchronization and the search index list the same messages, sometimes first.
+    let (context, _) = setup(400);
+    context.update(|store| {
+        for n in (3..=390).step_by(3) {
+            let mut listed = message(n, u64::from(n), "Inbox").1;
+            listed.id = store.new_id();
+            listed.account_id = 1;
+            store.emails.push(listed);
+        }
+        Ok(())
+    }).unwrap();
+    run_all(&context);
+    let history = context.read().unwrap().accounts[0].history.clone();
+    assert_eq!(history.unread_inbox, 133);
+    assert!(history.unread_notice_shown);
+}
+
+#[test]
+fn recent_unread_messages_are_not_old_mail() {
+    let (context, gmail) = setup(400);
+    for (_, email) in gmail.messages.lock().unwrap().iter_mut() {
+        email.date = 1_800_000_000 - 86_400;
+    }
+    run_all(&context);
+    let history = context.read().unwrap().accounts[0].history.clone();
+    assert_eq!((history.unread_inbox, history.unread_notice_shown), (0, false));
+}
+
+#[test]
 fn spam_opened_on_request_arrives_with_the_next_batch() {
     let (context, gmail) = setup(10);
     run_all(&context);

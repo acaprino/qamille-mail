@@ -233,7 +233,7 @@ pub async fn set_include_spam_trash(state: State<'_, DesktopState>, account_id: 
 #[tauri::command]
 pub async fn mark_old_unread_read(state: State<'_, DesktopState>, account_id: u32) -> AppResult<usize> {
     let context = state.context();
-    let changed = blocking(move || qamille::application::history::mark_old_unread_read(&context, account_id, 30)).await?;
+    let changed = blocking(move || qamille::application::history::mark_old_unread_read(&context, account_id, qamille::domain::history::UNREAD_NOTICE_DAYS)).await?;
     queue_history(&state, account_id);
     Ok(changed)
 }

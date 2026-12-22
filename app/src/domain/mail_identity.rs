@@ -307,6 +307,27 @@ pub fn merge_remote(existing: &mut Email, incoming: &Email) {
     }
 }
 
+/// Gives `attachments`, read again from the message of `email`, the ids its row already has: a page
+/// opens an attachment by its id, so a file known by name and type keeps it. The others get new ones.
+pub fn assign_attachment_ids(email: &Email, attachments: &mut [crate::model::Attachment]) {
+    let mut used = std::collections::HashSet::new();
+    let mut reserved: std::collections::HashSet<_> = email.attachments.iter().map(|a| a.id).collect();
+    let mut next = email.id.saturating_mul(1000);
+    for attachment in attachments {
+        if let Some((index, known)) = email.attachments.iter().enumerate().find(|(index, known)| {
+            !used.contains(index) && known.name == attachment.name && known.mime.eq_ignore_ascii_case(&attachment.mime)
+        }) {
+            used.insert(index);
+            attachment.id = known.id;
+        } else {
+            while reserved.contains(&next) { next = next.saturating_add(1); }
+            attachment.id = next;
+            reserved.insert(next);
+            next = next.saturating_add(1);
+        }
+    }
+}
+
 /// Inserts or enriches metadata-only rows of one account in `store`: a known
 /// message (by `same_message`) keeps its local state and gains identity and
 /// location; a new one gets an id and no content. Returns (inserted, enriched).

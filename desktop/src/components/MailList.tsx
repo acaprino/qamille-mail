@@ -9,11 +9,11 @@ import Empty from '../ui/Empty';
 import Icon from '../ui/Icon';
 import { Cluster, Column, Dot, Heading, Loading, Skeleton, Text, ToggleGroup, ToggleGroupItem } from '../ui/Layout';
 import { SelectionToolbar, ToolbarButton } from '../ui/Toolbar';
-import { AttachmentMarks, ChipStrip, ItemGroup, ItemList, ItemRow, type ItemFact } from '../ui/ItemList';
+import { AttachmentMarks, ItemGroup, ItemList, ItemRow } from '../ui/ItemList';
 import { COLORS } from '../ui/colors';
 import ThreadReplies from './ThreadReplies';
 import { call, fullDate } from '../lib/api';
-import { dateKey, formatDateTime } from '../lib/regional';
+import { rowDate } from '../lib/regional';
 import { markedParts } from '../lib/search';
 import { presetWhen } from '../lib/schedule';
 import { rowMenuEntries, type RowMenuEntry } from '../lib/row-menu';
@@ -80,13 +80,9 @@ export type MailListProps = {
 // The row menu's group actions the bar of the ticked rows offers, with their icons, in its order.
 const BULK: Record<string, string> = { archive: 'archive', markAsDone: 'check', markAsSeen: 'mail', markAsUnseen: 'mail', moveToTrash: 'trash' };
 
-// The kinds of mail the inbox narrows to: the classifier's categories by their key, each with its dot (R10) and the
-// name its label is filed under. Amber is the urgent one's colour everywhere (the headline, the reader's badge).
-const KINDS: Record<string, { color: string; name: string }> = {
-  priority: { color: COLORS[4], name: 'Priority' },
-  notification: { color: COLORS[10], name: 'Notification' },
-  newsletter: { color: COLORS[13], name: 'Newsletter' },
-};
+// The kinds of mail the inbox narrows to: the classifier's categories by their key, each with the name its label is
+// filed under. Only the urgent one marks its rows: its dot, amber as the reader's badge, and its word.
+const KINDS: Record<string, string> = { priority: 'Priority', notification: 'Notification', newsletter: 'Newsletter' };
 // The core sends a row's category as its key («priority»), the browser preview as its name («Priority»).
 const kindOf = (email: EmailSummary) => email.category.toLowerCase();
 // «Da fare» in two groups: what has a date, the nearest first, then «Un giorno», what was set aside without one.
@@ -96,22 +92,14 @@ const taskGroups = (items: EmailSummary[]) => [
 ];
 const noAccounts: Account[] = [];
 const noPeople: PersonIndex = new Map();
-function whenText(email: EmailSummary) {
-  if (email.date_missing) return '—';
-  const day = dateKey(email.date);
-  const today = dateKey(Date.now() / 1000);
-  if (day === today) return formatDateTime(email.date, { hour: '2-digit', minute: '2-digit' });
-  return formatDateTime(email.date, day.slice(0, 4) === today.slice(0, 4)
-    ? { day: 'numeric', month: 'short' }
-    : { day: 'numeric', month: 'numeric', year: '2-digit' });
-}
 function rowDescription(email: EmailSummary) {
   const date = email.date_missing ? t('Data non disponibile', 'Date unavailable') : fullDate(email.date);
   const parts = [date];
   if (!email.read) parts.push(t('Non letto', 'Unread'));
   if (email.pinned) parts.push(t('Fissato', 'Pinned'));
-  // The kind's dot on the row is a colour only: its word is here.
-  if (Object.hasOwn(KINDS, kindOf(email))) parts.push(categoryLabel(KINDS[kindOf(email)].name));
+  if (Object.hasOwn(KINDS, kindOf(email))) parts.push(categoryLabel(KINDS[kindOf(email)]));
+  // The row keeps two lines whatever the message has: its labels are read here and in the reader.
+  parts.push(...email.labels);
   if (email.attachment_count)
     parts.push(
       `${email.attachment_count} ${email.attachment_count === 1 ? t('allegato', 'attachment') : t('allegati', 'attachments')}`,
@@ -180,7 +168,7 @@ function MailRow({
   useStore(threadState);
   // In «Da fare» a row with a date shows its date, the day it is due, not the day the message came.
   const due = !search && view === 'Tasks' && email.due != null ? email.due : null;
-  const when = due !== null ? presetWhen(due) : whenText(email);
+  const when = due !== null ? presetWhen(due) : email.date_missing ? '—' : rowDate(email.date);
   const isSelected = selected === email.id;
   const threadOpen = threads && isThreadOpen(email);
   const pinLabel = email.pinned
@@ -242,7 +230,7 @@ function MailRow({
   const context = search ? [email.folder && folderLabel(email.folder), account].filter(Boolean).join(' · ') : '';
   const senderLine = (
     <span data-mail-sender="" title={[email.from_addr || sender, context].filter(Boolean).join(' · ')}>
-      {marked(sender, terms)}{context && ` · ${context}`}
+      <Text variant="soft">{marked(sender, terms)}</Text>{context && ` · ${context}`}
     </span>
   );
   const snippet = fixedBackendText(email.snippet);
@@ -253,15 +241,13 @@ function MailRow({
   const unreadReplies = threads && replies > 0 && !threadOpen && hasUnreadReplies(email);
   const threadHint = `${threadTotal} ${t('messaggi nella conversazione', 'messages in this thread')}${unreadReplies ? t(', con messaggi non letti', ', with unread messages') : ''}`;
   const ids = dragIds(email);
-  // The row's kind, where the inbox shows every kind: its dot on the row's second line, and the word for an urgent one.
-  const kind = showKind && !search && Object.hasOwn(KINDS, kindOf(email)) ? KINDS[kindOf(email)] : undefined;
-  const facts: ItemFact[] = [];
+  // Where the inbox shows every kind, an urgent row says so at the end of its second line.
+  const urgent = showKind && !search && kindOf(email) === 'priority';
+  // What a certified message is comes before who sent it: a receipt always comes from the provider.
   const certified = pecLabel(email.pec);
-  if (certified) facts.push({ text: certified.text, tone: certified.tone === 'danger' || certified.tone === 'warning' ? 'strong' : undefined });
-  if (!search) {
-    if (showKind && kind?.name === 'Priority') facts.push({ text: categoryLabel('Priority'), tone: 'strong' });
-    for (const label of email.labels.slice(0, 2)) facts.push({ text: label });
-  }
+  const certifiedLine = certified && (
+    <><Text variant={certified.tone === 'danger' || certified.tone === 'warning' ? 'strong' : 'body'}>{certified.text}</Text>{' · '}</>
+  );
 
   return (
     <ItemRow
@@ -276,7 +262,6 @@ function MailRow({
         } else open(email.id);
       }}
       leading={!selecting && <Avatar name={sender} size="xs" decorative />}
-      wrapTitle={!search}
       title={
         <>
           <span ref={describeOpeningButton} hidden className="visually-hidden" id={descriptionId}>{rowDescription(email)}</span>
@@ -284,16 +269,20 @@ function MailRow({
           <span className="mail-subject-text" title={subject}>{marked(subject, terms)}</span>
         </>
       }
-      description={search && !excerpt ? undefined : senderLine}
+      description={excerpt ? <>{certifiedLine}{senderLine}</> : undefined}
       ledger={{
         start: <time title={due === null ? rowDescription(email) : t(`Da fare entro ${fullDate(due)}`, `To do by ${fullDate(due)}`)}>{when}</time>,
-        text: search
-          ? excerpt ? <span title={email.match_reason && backendText(email.match_reason)}>{marked(snippet, terms)}</span> : senderLine
-          : email.section !== 'Seen' && snippet ? snippet : undefined,
-        color: kind?.color,
-        end: email.attachment_count > 0 ? <AttachmentMarks kinds={[]} count={email.attachment_count} /> : undefined,
+        text: excerpt
+          ? <span title={email.match_reason && backendText(email.match_reason)}>{marked(snippet, terms)}</span>
+          : <>{certifiedLine}{senderLine}{!search && email.section !== 'Seen' && snippet && ` · ${snippet}`}</>,
+        color: urgent ? COLORS[4] : undefined,
+        end: (urgent || email.attachment_count > 0) && (
+          <Cluster gap="sm" wrap={false}>
+            {urgent && <Text variant="strong">{categoryLabel('Priority')}</Text>}
+            {email.attachment_count > 0 && <AttachmentMarks kinds={[]} count={email.attachment_count} />}
+          </Cluster>
+        ),
       }}
-      facts={facts}
       end={<>
         {matchedCount > 0 && <Count value={matchedCount} />}
         {email.pinned && !showActions && <Icon name="pin" size={14} />}
@@ -350,9 +339,10 @@ function MailRow({
               tip={threadHint}
               onClick={toggleThread}
             >
-              <Icon name={threadOpen ? 'down' : 'chevron'} size={14} />
+              <Icon name={threadOpen ? 'up' : 'down'} size={14} />
               <Count value={threadTotal} />
-              {unreadReplies && <Dot tone="spot" />}
+              {/* An unread row has its own mark: this one is for a read row over an unread reply. */}
+              {unreadReplies && email.read && <Dot tone="spot" />}
             </Button>
           )}
         </>
@@ -427,7 +417,7 @@ export default function MailList({
     sectionLocks[e.id] && !e.pinned ? { ...e, section: sectionLocks[e.id] } : e,
   );
   const narrowed = view === 'Inbox' && !search && mode !== 'all';
-  // shortcut: a chip narrows the rows already loaded (60 a page, more with «Mostra altri messaggi»), ask the server by category when a kind is routinely deeper than that
+  // shortcut: a kind narrows the rows already loaded (60 a page, more with «Mostra altri messaggi»), ask the server by category when a kind is routinely deeper than that
   const items = narrowed ? stableItems.filter((e) => kindOf(e) === mode) : stableItems;
   const checkedItems = checked.filter((id) => items.some((e) => e.id === id));
   const selectedIds = new Set(checkedItems);
@@ -617,15 +607,9 @@ export default function MailList({
                 t('Tutto letto', 'All read')
               ) : (
                 <>
-                  {headline.priority > 0 && (
-                    <>
-                      <b className="glance-priority">
-                        {headline.priority} {t(headline.priority === 1 ? 'urgente' : 'urgenti', 'urgent')}
-                      </b>
-                      {' · '}
-                    </>
-                  )}
                   <b>{headline.unread}</b> {t('da leggere', 'to read')}
+                  {/* Seen on the «Urgent» filter, whose name stays one word. */}
+                  {headline.priority > 0 && <Text srOnly>, {headline.priority} {t(headline.priority === 1 ? 'urgente' : 'urgenti', 'urgent')}</Text>}
                 </>
               )
             ) : search ? (
@@ -678,12 +662,14 @@ export default function MailList({
       {(view === 'Inbox' || search) && (
         <div className="mail-tabs">
           {search ? searchTools : (
-            <ChipStrip
-              aria-label={t('Tipo di posta', 'Kind of mail')}
-              surface="sheet"
-              items={['all', ...Object.keys(KINDS)].map((kind) => ({ value: kind, label: kindLabel(kind), color: KINDS[kind]?.color, pressed: mode === kind }))}
-              onToggle={(kind) => setMode(kind === mode ? 'all' : kind)}
-            />
+            <ToggleGroup fill value={mode} onValueChange={setMode} aria-label={t('Tipo di posta', 'Kind of mail')}>
+              {['all', ...Object.keys(KINDS)].map((kind) => (
+                <ToggleGroupItem key={kind} value={kind}>
+                  {kindLabel(kind)}
+                  {kind === 'priority' && !!headline?.priority && <span aria-hidden="true"><Count value={headline.priority} /></span>}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
           )}
         </div>
       )}
@@ -790,9 +776,11 @@ export default function MailList({
             />
         )}
         {page.next_offset !== null && (
-          <Button variant="text" className="load-more" onClick={loadMore} disabled={loading}>
-            {t('Mostra altri messaggi', 'Load more messages')}
-          </Button>
+          <Column pad="lg" align="center">
+            <Button variant="secondary" onClick={loadMore} disabled={loading}>
+              {t('Mostra altri messaggi', 'Load more messages')}
+            </Button>
+          </Column>
         )}
       </div>
     </section>

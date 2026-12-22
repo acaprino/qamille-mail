@@ -4,10 +4,11 @@ import Icon from '../ui/Icon';
 import { ItemList, ItemRow } from '../ui/ItemList';
 import { Column, Text } from '../ui/Layout';
 import { notify } from '../ui/Toaster';
-import { errorText, fullDate, shortDate } from '../lib/api';
+import { errorText, fullDate } from '../lib/api';
 import { conversationOf, repliesLeft, repliesOf, threadState } from '../lib/groups';
 import { fixedBackendText, tr } from '../lib/i18n';
 import type { PersonIndex } from '../lib/people';
+import { rowDate } from '../lib/regional';
 import { useStore } from '../lib/store';
 import { answerTarget, visibleReplies } from '../lib/thread-tree';
 import type { ConversationReply, EmailSummary } from '../lib/types';
@@ -98,7 +99,7 @@ export default function ThreadReplies({ row, index, self, selectedId, tabId, ope
                 )}
                 {target && reply.snippet ? ' · ' : ''}{fixedBackendText(reply.snippet)}
               </>}
-              meta={<time title={fullDate(reply.date)}>{shortDate(reply.date)}</time>}
+              meta={<time title={fullDate(reply.date)}>{rowDate(reply.date)}</time>}
               onClick={() => open(reply.id)}
               actions={item.hasChildren ? (
                 <Button
@@ -111,7 +112,7 @@ export default function ThreadReplies({ row, index, self, selectedId, tabId, ope
                   tip={foldLabel}
                   onClick={() => toggleFold(reply.id)}
                 >
-                  <Icon name={item.folded ? 'chevron' : 'down'} size={14} />
+                  <Icon name={item.folded ? 'down' : 'up'} size={14} />
                   {item.folded && <Text variant="caption">{item.hidden}</Text>}
                 </Button>
               ) : undefined}

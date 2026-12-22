@@ -5,12 +5,13 @@ import { useMedia } from '../ui/AppShell';
 import { messageDate } from '../lib/regional';
 import Kbd from '../ui/Kbd';
 import ConnectMailbox, { type ConnectMailboxProps } from './ConnectMailbox';
+import Avatar from '../ui/Avatar';
 import Badge from '../ui/Badge';
 import Button from '../ui/Button';
 import CopyButton from '../ui/CopyButton';
 import Icon from '../ui/Icon';
 import Empty from '../ui/Empty';
-import { Cell, Cluster, Column, Heading, Loading, Separator, Skeleton, Text } from '../ui/Layout';
+import { Card, Cell, Cluster, Column, Heading, Loading, Separator, Skeleton, Text } from '../ui/Layout';
 import Menu, { type MenuItem } from '../ui/Menu';
 import { Toolbar, ToolbarButton, ToolbarGroup, ToolbarPager, ToolbarSeparator, ToolbarSpacer } from '../ui/Toolbar';
 import { MessageAttachments, MessageBody } from './MessageContent';
@@ -528,39 +529,44 @@ export default function Reader({
                 {tr('Preparazione messaggi…', 'Preparing messages…')}
               </p>
             )}
-            <Column gap="sm">
-              <Column gap="xs" selectable>
-                <Cluster justify="between" gap="xs">
-                  <Cell grow min="sm">
-                    <Cluster gap="xs" wrap={false}>
-                      <div className="message-title">
-                        <Heading level={2} size="card">{email.subject || tr('(Senza oggetto)', '(No subject)')}</Heading>
-                      </div>
-                      {!!email.subject && (
-                        <CopyButton value={email.subject} label={tr('Copia l’oggetto', 'Copy the subject')} size="icon-xs" />
-                      )}
-                      {opening && (
-                        <span className="opening-mark" role="status" aria-label={tr('Apertura del messaggio…', 'Opening message…')}>
-                          <span className="spinning" aria-hidden="true">
-                            <Icon name="refresh" size={16} />
-                          </span>
-                        </span>
-                      )}
+            <Column gap="md">
+              <Column gap="md" selectable>
+                <Cluster gap="xs" wrap={false}>
+                  <div className="message-title">
+                    <Heading level={2} size="card">{email.subject || tr('(Senza oggetto)', '(No subject)')}</Heading>
+                  </div>
+                  {!!email.subject && (
+                    <CopyButton value={email.subject} label={tr('Copia l’oggetto', 'Copy the subject')} size="icon-xs" />
+                  )}
+                  {opening && (
+                    <span className="opening-mark" role="status" aria-label={tr('Apertura del messaggio…', 'Opening message…')}>
+                      <span className="spinning" aria-hidden="true">
+                        <Icon name="refresh" size={16} />
+                      </span>
+                    </span>
+                  )}
+                </Cluster>
+                {/* Who it is from and to, in one block beside the sender's initials; the date closes the first line. */}
+                <Cluster gap="md" align="start" wrap={false}>
+                  <Avatar name={email.from_name || email.from_addr || '?'} size="sm" decorative />
+                  <Cell grow role="group" aria-label={tr('Indirizzi', 'Addresses')}>
+                    <Cluster gap="xs">
+                      <Text srOnly>{tr('Da', 'From')}</Text>
+                      {email.from_name !== email.from_addr && email.from_name && <Text variant="strong" pre>{email.from_name}</Text>}
+                      {!email.from_name && !email.from_addr && <Text variant="strong">{tr('Mittente sconosciuto', 'Unknown sender')}</Text>}
+                      <Address address={email.from_addr} />
                     </Cluster>
+                    <Recipients key={email.id} to={email.to} cc={email.cc} index={people} />
                   </Cell>
                   <Text variant="note">
                     <time title={fullDate(email.date, email.date_missing)}>{messageDate(email.date, email.date_missing)}</time>
                   </Text>
                 </Cluster>
-                <Cell role="group" aria-label={tr('Indirizzi', 'Addresses')}>
-                  <Cluster gap="xs">
-                    <Text variant="note">{tr('Da', 'From')}</Text>
-                    {email.from_name !== email.from_addr && email.from_name && <Text variant="strong" pre>{email.from_name}</Text>}
-                    {!email.from_name && !email.from_addr && <Text variant="strong">{tr('Mittente sconosciuto', 'Unknown sender')}</Text>}
-                    <Address address={email.from_addr} />
+                {email.labels.length > 0 && (
+                  <Cluster as="ul" gap="xs" aria-label={tr('Etichette', 'Labels')}>
+                    {email.labels.map((label) => <Cell as="li" key={label}><Badge variant="outline">{label}</Badge></Cell>)}
                   </Cluster>
-                  <Recipients key={email.id} to={email.to} cc={email.cc} index={people} />
-                </Cell>
+                )}
               </Column>
               {email.pec && <PecStatus key={`pec-${email.id}`} pec={email.pec} />}
               {details && (
@@ -596,7 +602,7 @@ export default function Reader({
               )}
               <Separator />
               {showSummary && (
-                <Column gap="xs" selectable aria-live="polite">
+                <Card gap="xs" pad="md" aria-live="polite">
                   <Heading
                     size="small"
                     level={3}
@@ -610,8 +616,8 @@ export default function Reader({
                   >
                     {tr('Riassunto del messaggio', 'Message summary')}
                   </Heading>
-                  <Text as="p" pre>{fixedBackendText(summary)}</Text>
-                </Column>
+                  <Text as="p" pre selectable>{fixedBackendText(summary)}</Text>
+                </Card>
               )}
               <MessageBody email={email} dark={dark} notify={notify} />
               <MessageAttachments files={email.attachments} currentId={previewAttachment?.id} onOpen={toggleAttachment} />

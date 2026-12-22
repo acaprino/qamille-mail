@@ -48,6 +48,9 @@ const SIZES = [
 ];
 const SCALES = [1, 1.25, 1.5];
 const SCALE_VIEWS = ['mail', 'modal'];
+// A window of a phone's width: the panes stack and the places move.
+const NARROW = { width: 480, height: 800 };
+const NARROW_VIEWS = ['list', 'reader', 'calendar', 'settings'];
 
 // ---------- Views ----------
 // A view is reached from a fresh load of the app. `skip(reason)` ends it without a screenshot.
@@ -56,12 +59,9 @@ const skip = (reason) => {
   throw new Skip(reason);
 };
 
-const either = (it, en) => new RegExp(`^(${it}|${en})$`, 'i');
-const sidebarGo = async (page, label) => {
-  const button = page.locator('aside.sidebar button').filter({ hasText: label }).first();
-  if (!(await button.count())) skip(`no sidebar entry ${label}`);
-  await button.click();
-};
+const either = (it, en) => new RegExp(`^(?:${it}|${en})(?:\\s*\\d+)?$`, 'i');
+const button = (scope, it, en) => scope.getByRole('button', { name: either(it, en) }).first();
+const place = (page, it, en) => button(page.locator('[data-slot="toolbar-tabs"]'), it, en).click();
 const visible = async (locator, ms = 4000) => {
   try {
     await locator.first().waitFor({ state: 'visible', timeout: ms });
@@ -70,108 +70,136 @@ const visible = async (locator, ms = 4000) => {
     return false;
   }
 };
+const openMail = async (page, text) => {
+  await page.locator('[data-mail-open]', { hasText: text }).first().click();
+  await page.locator('.message-title').waitFor();
+};
+// A section of the settings, by its name in the sidebar.
+const section = (it, en) => ({
+  async go(page) {
+    await button(page, 'Impostazioni', 'Settings').click();
+    await page.locator('.settings-content').waitFor();
+    await button(page, it, en).click();
+  },
+});
 
 const VIEWS = {
+  // The list alone, as the app opens.
+  list: { conversation: true, async go() {} },
   // The list with a conversation open and a message of it in the reader.
   mail: {
     conversation: true,
     async go(page) {
       const row = page.locator('.mail-row', { hasText: 'Launch plan' }).first();
       if (!(await visible(row))) skip('the conversation fixture is not in the list');
-      const toggle = row.locator('.thread-toggle');
+      const toggle = row.locator('.thread-toggle').first();
       if (await toggle.count()) await toggle.click();
-      await row.locator('button.mail-open').click();
+      await row.locator('[data-mail-open]').first().click();
       await page.locator('.message-title').waitFor();
     },
   },
   // A single message with an attachment, as the reader shows it.
-  reader: {
+  reader: { go: (page) => openMail(page, 'Q4') },
+  summary: {
     async go(page) {
-      const withFile = page.locator('.mail-row', { hasText: 'Q4' }).first();
-      const row = (await withFile.count()) ? withFile : page.locator('.mail-row').first();
-      await row.locator('button.mail-open').click();
-      await page.locator('.message-title').waitFor();
+      await openMail(page, 'Q4');
+      await button(page, 'Riassumi con l’IA', 'Summarize with AI').click();
+      await page.getByRole('heading', { name: either('Riassunto del messaggio', 'Message summary') }).waitFor();
+    },
+  },
+  selection: {
+    async go(page) {
+      await button(page, 'Seleziona messaggi', 'Select messages').click();
+      const boxes = page.locator('.mail-row').getByRole('checkbox');
+      await boxes.nth(0).click();
+      await boxes.nth(1).click();
+    },
+  },
+  search: {
+    async go(page) {
+      await page.locator('.global-search').getByRole('searchbox').or(page.getByRole('searchbox')).first().fill('review');
+      await page.waitForTimeout(900);
+      await page.keyboard.press('Escape');
+    },
+  },
+  filters: {
+    async go(page) {
+      await page.getByRole('searchbox').first().click();
+      await page.locator('#search-filters-popover').waitFor();
+    },
+  },
+  tasks: { go: (page) => button(page, 'Da fare', 'Tasks').click() },
+  drafts: {
+    async go(page) {
+      await page.locator('[data-compose-main]').click();
+      await page.locator('.composer-panel').waitFor();
+      await page.getByRole('textbox', { name: either('Oggetto', 'Subject') }).fill('Note per la riunione di giovedì');
+      await button(page, 'Salva e chiudi la bozza', 'Save and close draft').click();
+      await button(page, 'Bozze', 'Drafts').click();
     },
   },
   composer: {
     async go(page) {
-      await page.locator('button.compose-main').click();
+      await page.locator('[data-compose-main]').click();
       await page.locator('.composer-panel').waitFor();
     },
   },
-  // Settings with the list of a Select open.
-  settings: {
+  undo: {
     async go(page) {
-      await page.locator('button.profile').click();
-      const content = page.locator('.settings-content');
-      await content.waitFor();
-      const trigger = content.locator('[data-scope="select"][data-part="trigger"]').first();
-      if (!(await trigger.count())) {
-        console.log('  note: Settings has no Select yet, captured without one');
-        return;
-      }
-      await trigger.click();
-      if (!(await visible(page.locator('[data-scope="select"][data-part="content"]')))) skip('the Select list did not open');
+      await openMail(page, 'Q4');
+      await button(page, 'Completa', 'Done').click();
+      await page.locator('.undo-notice').first().waitFor();
     },
   },
-  // A centred dialog: the new-contact form.
-  modal: {
+  history: {
     async go(page) {
-      await sidebarGo(page, either('Contacts', 'Rubrica'));
-      await page.locator('.contacts-page').waitFor();
-      const create = page.locator('.contacts-page button').filter({ hasText: either('New contact', 'Nuovo contatto') }).first();
-      if (!(await create.count())) skip('no "New contact" button');
-      await create.click();
-      const dialog = page.locator('[data-scope="dialog"][data-variant="modal"][data-part="content"], dialog[open]');
-      if (!(await visible(dialog))) skip('the dialog did not open');
+      await page.locator('[data-activity="toggle"]').click();
     },
   },
   // The menu behind "More actions" in the reader.
   menu: {
     async go(page) {
-      await page.locator('.mail-row').first().locator('button.mail-open').click();
-      await page.locator('.message-title').waitFor();
-      const more = page.getByRole('button', { name: either('More message actions', 'Altre azioni sul messaggio') });
-      if (!(await more.count())) skip('no "More message actions" button');
-      await more.first().click();
-      if (!(await visible(page.locator('[data-scope="menu"][data-part="content"]')))) skip('the menu did not open');
+      await openMail(page, 'Q4');
+      await page.getByRole('button', { name: either('Altre azioni sul messaggio', 'More message actions') }).first().click();
+      if (!(await visible(page.getByRole('menu')))) skip('the menu did not open');
     },
   },
-  // The hint of an icon button: hover the buttons of the reader until one shows.
-  tooltip: {
+  calendar: { go: (page) => place(page, 'Calendario', 'Calendar') },
+  event: {
     async go(page) {
-      await page.locator('.mail-row').first().locator('button.mail-open').click();
-      await page.locator('.message-title').waitFor();
-      const tip = page.locator('[data-scope="tooltip"][data-part="content"]');
-      const buttons = page.locator('section.reader button.icon-button');
-      const count = await buttons.count();
-      for (let i = 0; i < count; i++) {
-        const button = buttons.nth(i);
-        if (!(await button.isVisible()) || (await button.isDisabled())) continue;
-        await button.hover();
-        if (await visible(tip, 900)) return;
-      }
-      skip('no icon button shows a hint yet');
+      await place(page, 'Calendario', 'Calendar');
+      await button(page, 'Nuovo evento', 'New event').click();
+      await page.getByRole('dialog').first().waitFor();
     },
   },
-  calendar: {
+  meetings: { go: (page) => place(page, 'Riunioni', 'Meetings') },
+  contacts: { go: (page) => place(page, 'Rubrica', 'Contacts') },
+  contact: {
     async go(page) {
-      await sidebarGo(page, either('Calendar', 'Calendario'));
-      await page.locator('.calendar-page').waitFor();
+      await place(page, 'Rubrica', 'Contacts');
+      await page.locator('.contacts-page [data-slot=item-row]').first().click();
     },
   },
-  meetings: {
+  // A centred dialog: the new-contact form.
+  modal: {
     async go(page) {
-      await sidebarGo(page, either('Meetings', 'Meeting'));
-      await page.locator('section.meetings-page').waitFor();
+      await place(page, 'Rubrica', 'Contacts');
+      await button(page.locator('.contacts-page'), 'Nuovo contatto', 'New contact').click();
+      if (!(await visible(page.getByRole('dialog')))) skip('the dialog did not open');
     },
   },
-  contacts: {
-    async go(page) {
-      await sidebarGo(page, either('Contacts', 'Rubrica'));
-      await page.locator('section.contacts-page').waitFor();
-    },
-  },
+  assistant: { go: (page) => place(page, 'Assistente', 'Assistant') },
+  settings: section('Generali', 'General'),
+  'settings-look': section('Colori e densità', 'Colours and density'),
+  'settings-accounts': section('Account', 'Accounts'),
+  'settings-signatures': section('Firme e alias', 'Signatures and aliases'),
+  'settings-storage': section('Archivio locale', 'Local storage'),
+  'settings-search': section('Ricerca', 'Search'),
+  'settings-assistant': section('Assistente', 'Assistant'),
+  'settings-compute': section('Calcolo', 'Compute'),
+  'settings-agents': section('Accesso agenti', 'Agent access'),
+  'settings-contacts': section('Rubrica', 'Contacts'),
+  'settings-meetings': section('Riunioni', 'Meetings'),
 };
 
 const unknownViews = (onlyViews ?? []).filter((v) => !(v in VIEWS));
@@ -248,9 +276,9 @@ async function shoot(view, { theme, size, scale = 1 }, file) {
     await page.route(/\/src\/lib\/sample\.json/, (route) =>
       route.fulfill({ contentType: 'application/javascript', body: `export default ${JSON.stringify(VIEWS[view].conversation ? withThread : sample)};` }),
     );
+    page.setDefaultTimeout(12_000);
     await page.goto(base);
     await page.locator('.mail-row').first().waitFor({ timeout: 60000 });
-    if (theme === 'dark') await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'));
     await VIEWS[view].go(page);
     await page.evaluate(() => document.fonts.ready);
     await page.waitForTimeout(350);
@@ -289,6 +317,8 @@ try {
       }
     }
   }
+  for (const view of NARROW_VIEWS.filter((v) => viewNames.includes(v)))
+    await take(view, { theme: 'light', size: NARROW }, path.join(outDir, `${view}-light-${NARROW.width}x${NARROW.height}.png`));
   if (withScales) {
     const size = SIZES[0];
     for (const view of SCALE_VIEWS.filter((v) => viewNames.includes(v))) {

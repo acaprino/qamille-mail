@@ -1116,21 +1116,19 @@ export default function Calendar({ active = true, notify, openSettings, resume }
       ? [
           {
             id: 'all',
-            className: 'calendar-list',
             entries: [
               { id: 'all', label: tr('Tutti i calendari', 'All calendars'), icon: 'calendar', pressed: allShown, onSelect: toggleAllCalendars },
             ],
           },
         ]
       : []),
-    { id: 'local', label: tr('Su questo computer', 'On this computer'), className: 'calendar-list', entries: localCalendars.map(calendarEntry) },
-    ...accountGroups.map((group) => ({ id: `account-${group.id}`, label: group.name, className: 'calendar-list', entries: accountEntries(group) })),
+    { id: 'local', label: tr('Su questo computer', 'On this computer'), entries: localCalendars.map(calendarEntry) },
+    ...accountGroups.map((group) => ({ id: `account-${group.id}`, label: group.name, entries: accountEntries(group) })),
     ...(desktop && s.calendarsLoaded && !accountGroups.length && openSettings
       ? [
           {
             id: 'google',
             label: 'Google Calendar',
-            className: 'calendar-list',
             entries: [
               {
                 id: 'add',
@@ -1148,7 +1146,6 @@ export default function Calendar({ active = true, notify, openSettings, resume }
           {
             id: 'errors',
             label: tr('Impossibile caricare i calendari.', 'Couldn’t load calendars.'),
-            className: 'calendar-list',
             entries: [
               {
                 id: 'retry',

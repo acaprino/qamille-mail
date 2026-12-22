@@ -79,10 +79,10 @@ try {
     await expect(row('Ada Lovelace')).toHaveCount(0);
     await page.getByRole('searchbox', { name: 'Search contacts' }).fill('');
     // The address books are rows of the sidebar while the contacts are in sight.
-    await page.locator('.contact-books').getByRole('button', { name: 'Google · alex.home@example.org', exact: true }).click();
+    await page.locator('[data-slot="sidebar"]').getByRole('button', { name: 'Google · alex.home@example.org', exact: true }).click();
     await expect(row('Mario Rossi')).toHaveCount(1);
     await expect(row('Bea Verdi')).toHaveCount(0);
-    await page.locator('.contact-books').getByRole('button', { name: 'All address books', exact: true }).click();
+    await page.locator('[data-slot="sidebar"]').getByRole('button', { name: 'All address books', exact: true }).click();
   });
 
   await step('A new contact cannot be saved without choosing an address book', async () => {

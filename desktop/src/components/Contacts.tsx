@@ -328,7 +328,6 @@ export default function Contacts({ accounts, notify, writeTo }: ContactsProps) {
     {
       id: 'books',
       label: tr('Rubriche', 'Address books'),
-      className: 'contact-books',
       entries: [
         { id: 'all', label: tr('Tutte le rubriche', 'All address books'), icon: 'contacts', active: s.bookFilter === 'all', onSelect: () => (s.bookFilter = 'all') },
         ...sideBooks.own.map((book) => bookRow(book, book.label)),
@@ -338,7 +337,6 @@ export default function Contacts({ accounts, notify, writeTo }: ContactsProps) {
     ...sideBooks.groups.map((group) => ({
       id: `books-${group.address}`,
       label: group.heading,
-      className: 'contact-books',
       entries: group.books.map(({ book, label }) => bookRow(book, label)),
     })),
     ...(s.duplicates.length > 0

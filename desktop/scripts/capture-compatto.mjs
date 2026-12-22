@@ -113,11 +113,11 @@ const VIEWS = {
     },
   },
   // The sidebar shrunk to its icons, as a drawer on a narrow window, and with the account chooser open.
-  rail: { conversation: true, go: (page) => button(page, 'Comprimi la barra laterale', 'Collapse sidebar').click() },
+  rail: { conversation: true, go: (page) => button(page, 'Comprimi la barra laterale', 'Collapse the sidebar').click() },
   drawer: {
     async go(page) {
       if (page.viewportSize().width !== NARROW.width) skip('the sidebar is a drawer only on a narrow window');
-      await page.getByRole('button', { name: either('Apri il menu', 'Open menu') }).first().click();
+      await page.getByRole('button', { name: either('Apri il menu', 'Open the menu') }).first().click();
       await page.locator('[data-slot="workspace-switcher"]').waitFor();
     },
   },

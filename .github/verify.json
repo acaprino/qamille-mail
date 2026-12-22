@@ -77,7 +77,7 @@
       ],
       "artifact": {
         "name": "live-new",
-        "path": "desktop/checks/live/*.*"
+        "path": "checks/live/*.*"
       }
     },
     "before": {
@@ -102,7 +102,7 @@
       ],
       "artifact": {
         "name": "live-before",
-        "path": "desktop/checks/live/*.*"
+        "path": "checks/live/*.*"
       }
     }
   }

@@ -506,6 +506,29 @@ export default [
     await remove(app);
     await gone(app, 'Sopralluogo finale');
   }],
+  ['Una notifica galleggia davanti alla scheda dell’evento, sopra i suoi pulsanti, e non sposta nulla', async (app) => {
+    await day(app);
+    await fresh(app, { title: 'Sotto la notifica' });
+    const places = () => Promise.all([app.button('Salva', sheet(app)), title(app)].map((one) => one.boundingBox()));
+    await delay(1000); // the sheet has finished sliding in
+    const before = await places();
+    await through(app, unreachable, async () => {
+      // As with Enter on it: a press of the mouse outside the sheet would close it.
+      await app.button('Sincronizza i calendari visibili').evaluate((button) => button.click());
+      const notice = app.page.locator('[data-toast-id]').first();
+      await notice.waitFor();
+      await delay(1000);
+      assert.deepEqual(await places(), before);
+      const { y, height } = await notice.boundingBox();
+      assert.ok(y + height <= before[0].y, 'the notice covers «Salva»');
+      assert.ok(await notice.evaluate((node) => {
+        const box = node.getBoundingClientRect();
+        return node.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+      }), 'the notice is not in front');
+    });
+    await app.button('Scarta modifiche', sheet(app)).click();
+    await sheet(app).waitFor({ state: 'hidden' });
+  }],
   ['Dopo «Salva» ed «Elimina» il calendario risponde subito, anche se Google è lento', async (app) => {
     const next = async () => {
       await sheet(app).waitFor({ state: 'hidden' });

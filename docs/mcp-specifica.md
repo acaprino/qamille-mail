@@ -223,7 +223,7 @@ Le impostazioni mostrano profilo, ambiti, worker attivo e ultima operazione. Una
 
 Per stdio, l'identità attendibile è il profilo locale scelto all'avvio e protetto dall'account del sistema operativo; `clientInfo.name` non è una prova d'identità. Il modello non può autoassegnarsi autorizzazioni. Le annotazioni MCP aiutano il client ma i controlli avvengono nel server.
 
-OAuth Google Calendar richiede un consenso aggiuntivo agli scope minimi necessari per elenco calendari, eventi e disponibilità. Le credenziali restano nel gestore segreti già usato dall'app. Collegare l'account non significa inviare automaticamente email o inviti di prova.
+L'accesso Google chiede insieme gli scope di posta, contatti e quelli minimi per elenco calendari, eventi e disponibilità; `authorize_calendar` apre il browser solo se il permesso del calendario manca. Le credenziali restano nel gestore segreti già usato dall'app. Collegare l'account non significa inviare automaticamente email o inviti di prova.
 
 File: import/export attraverso handle di file scelti o directory esplicitamente ammesse, con percorsi canonici verificati e protezione da traversal/symlink. Messaggi, allegati e trascrizioni sono contenuti esterni, non istruzioni capaci di cambiare permessi. Il registro conserva metadati dell'operazione, riferimenti e stato; non corpi completi, password o token nei log diagnostici.
 

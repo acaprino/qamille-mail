@@ -27,7 +27,8 @@ pub fn split_person(value: &str) -> (String, String) {
 /// People seen in mail per account: senders override earlier names, recipients never do.
 pub fn observed_people(emails: &[Email]) -> Vec<ObservedPerson> {
     let mut people: BTreeMap<(u32, String), String> = BTreeMap::new();
-    for email in emails {
+    // The receipts of a certified mailbox come from the provider, not from a person.
+    for email in emails.iter().filter(|e| !e.pec.as_ref().is_some_and(|pec| pec.kind.is_receipt())) {
         let sender = email.from_addr.trim().to_lowercase();
         if !sender.is_empty() {
             people.insert((email.account_id, sender), email.from_name.clone());
@@ -58,6 +59,14 @@ pub struct UnifiedContact {
     pub fields: ContactFields,
     pub origins: Vec<Origin>,
     pub hidden: bool,
+}
+
+/// A hidden card seen in mail stands for its address in every mailbox.
+pub fn hides(hidden: &str, key: &str) -> bool {
+    fn mail_address(key: &str) -> Option<&str> {
+        key.strip_prefix("mail:")?.split_once(':').map(|(_, address)| address)
+    }
+    hidden == key || mail_address(hidden).is_some_and(|address| mail_address(key) == Some(address))
 }
 
 fn find(parent: &mut [usize], mut i: usize) -> usize {
@@ -109,6 +118,8 @@ pub fn unify(
                 pins.extend(link.pins.clone());
             }
             let cards: Vec<&SourceContact> = members.iter().map(|&m| &sources[m]).collect();
+            // A new message adds a mail source: it must not bring back a card hidden in its address books.
+            let only_mail = cards.iter().all(|s| s.book.kind() == BookKind::Mail);
             UnifiedContact {
                 id: keys.iter().min().map(|k| k.to_string()).unwrap_or_default(),
                 fields: merge_fields(&cards, priority, &pins),
@@ -116,7 +127,10 @@ pub fn unify(
                     .iter()
                     .map(|s| Origin { key: s.key.clone(), book: s.book.clone(), modified: s.modified, sync: s.sync.clone(), writable: s.book.writable() })
                     .collect(),
-                hidden: keys.iter().all(|k| hidden.iter().any(|h| h == k)),
+                hidden: cards
+                    .iter()
+                    .filter(|s| only_mail || s.book.kind() != BookKind::Mail)
+                    .all(|s| hidden.iter().any(|h| hides(h, &s.key))),
             }
         })
         .collect();
@@ -218,6 +232,17 @@ mod tests {
         assert!(!one[0].hidden);
         let all = unify(&sources, &[], &["m".to_string(), "g1".to_string()], &[], &cx(&[]));
         assert!(all[0].hidden);
+    }
+
+    #[test]
+    fn a_hidden_card_stays_hidden_when_a_message_adds_a_mail_source() {
+        let mail = |account: u32| card(&format!("mail:{account}:ada@example.invalid"), BookId::mail(account), "ada", &["ada@example.invalid"]);
+        let hidden = ["l1".to_string()];
+        let local = [card("l1", BookId::local(), "Ada", &["ada@example.invalid"]), mail(1)];
+        assert!(unify(&local, &[], &hidden, &[], &cx(&[]))[0].hidden);
+        let hidden = ["mail:1:ada@example.invalid".to_string()];
+        assert!(unify(&[mail(1), mail(2)], &[], &hidden, &[], &cx(&[]))[0].hidden, "a second mailbox");
+        assert!(!hides("mail:1:ada@example.invalid", "mail:1:bea@example.invalid"));
     }
 
     #[test]

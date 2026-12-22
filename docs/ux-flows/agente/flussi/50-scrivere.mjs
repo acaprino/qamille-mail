@@ -142,7 +142,7 @@ flowchart TD
 flowchart TD
   A[Messaggio aperto] -->|«Rispondi», o R| B[Compositore: A = Reply-To o mittente, oggetto «Re:»]
   A -->|«Rispondi a tutti»| C[Compositore: A = indirizzi di risposta e destinatari, Cc = copie]
-  A -->|«Inoltra»| D[Compositore: A vuoto, oggetto «Fwd:», messaggio citato senza allegati]
+  A -->|«Inoltra»| D[Compositore: A vuoto, oggetto «Fwd:», messaggio citato e i suoi allegati]
   B --> E[Testo sopra il messaggio citato]
   C --> E
   D --> E
@@ -171,7 +171,7 @@ flowchart TD
       },
       {
         user: 'Chiude la risposta con «Salva e chiudi la bozza» e preme «Inoltra»',
-        see: 'Un nuovo compositore con oggetto «Fwd: …», «A» vuoto e il messaggio originale citato; gli allegati del messaggio non vengono copiati.',
+        see: 'Un nuovo compositore con oggetto «Fwd: …», «A» vuoto e il messaggio originale citato; gli allegati del messaggio sono già nella bozza.',
         shot: 'inoltro',
         settle: 900,
         run: async (page) => {
@@ -289,7 +289,7 @@ flowchart TD
       'Con molte schede la striscia scorre: «Scorri le schede indietro» e «Scorri le schede in avanti».',
       'Ogni scheda ha la sua X: «Salva e chiudi» seguito dall’oggetto.',
       'Se la stessa bozza è stata cambiata altrove (un altro computer), il compositore offre «Salva modifiche come nuova bozza» o «Scarta solo le modifiche locali e chiudi».',
-      'Anche una bozza lasciata vuota resta in elenco dopo la chiusura: si toglie con «Elimina bozza».',
+      'Un messaggio nuovo chiuso senza toccarlo non lascia una bozza.',
       'Senza bozze la pagina mostra «Ancora nessuna bozza» con «Nuovo messaggio».',
     ],
     sources: [...sources, 'desktop/tests/composer-tabs.mjs'],
@@ -355,7 +355,7 @@ flowchart TD
     ],
     variants: [
       '«Formato blocco» passa da Paragrafo a Titolo e Citazione; «Rimuovi formato» pulisce la selezione.',
-      'Trascinando una riga spuntata si allegano tutte le email selezionate; durante il trascinamento il compositore mostra «Rilascia per allegare come .eml».',
+      'Trascinando una riga spuntata si allegano tutte le email selezionate; durante il trascinamento il compositore mostra «Rilascia per allegare come .eml». Un file trascinato da Esplora file o una schermata incollata diventano allegati.',
       'Le firme e la loro posizione rispetto al testo citato si gestiscono in Impostazioni → Firme e alias.',
     ],
     native: ['«Allega file» apre la finestra «Apri» di Windows: nell’anteprima non allega niente, per questo il passo usa il trascinamento.'],

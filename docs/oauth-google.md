@@ -1,6 +1,6 @@
 # Accesso Google in Qamille
 
-L'utente seleziona **Accedi con Google**, completa l'accesso e il consenso sulla pagina ufficiale Google e torna a Qamille. Email e password vengono inserite soltanto su Google. La finestra di attesa nell'app mostra lo stato; la pagina Google si apre nel browser di sistema perché Google non consente il login OAuth nei browser incorporati controllati dall'app.
+L'utente seleziona **Aggiungi account** e poi **Google**, completa l'accesso e il consenso sulla pagina ufficiale Google e torna a Qamille. Email e password vengono inserite soltanto su Google. La finestra di attesa nell'app mostra lo stato; la pagina Google si apre nel browser di sistema perché Google non consente il login OAuth nei browser incorporati controllati dall'app.
 
 Il progetto OAuth appartiene allo sviluppatore di Qamille. Si configura una volta per la distribuzione dell'app: ciascun utente non deve creare il proprio progetto. In una build personale ancora priva della configurazione dell'app, è possibile configurare un proprio client nelle opzioni sviluppatore.
 
@@ -8,14 +8,19 @@ Il progetto OAuth appartiene allo sviluppatore di Qamille. Si configura una volt
 
 1. Aprire [Google Cloud Console](https://console.cloud.google.com/) con l'account che gestisce Qamille, creare un progetto e selezionarlo.
 2. Aprire [Google Auth Platform](https://console.cloud.google.com/auth/overview). Configurare il nome dell'app e i contatti in **Branding**; scegliere il pubblico in **Audience**. Per una prova personale in modalità **Testing**, aggiungere l'indirizzo Google da collegare fra gli utenti di test. Non scegliere **Internal** per un'app destinata a utenti esterni alla propria organizzazione Workspace.
-3. In **Data Access**, configurare gli scope di posta `https://mail.google.com/` e `https://www.googleapis.com/auth/userinfo.email`. Qamille richiede i consensi di calendario e rubrica separatamente. Nello stesso progetto, abilitare i servizi usati dalle funzioni collegate:
+3. In **Data Access**, configurare gli scope che Qamille chiede, tutti insieme, a ogni accesso:
+   - posta: `https://mail.google.com/` e `https://www.googleapis.com/auth/userinfo.email`;
+   - calendario: `https://www.googleapis.com/auth/calendar.calendarlist.readonly`, `https://www.googleapis.com/auth/calendar.events` e `https://www.googleapis.com/auth/calendar.freebusy`;
+   - rubrica: `https://www.googleapis.com/auth/contacts` e `https://www.googleapis.com/auth/contacts.other.readonly`.
+
+   Nello stesso progetto, abilitare i servizi:
    - [Gmail API](https://console.cloud.google.com/apis/library/gmail.googleapis.com): bozze cloud.
    - [Google Calendar API](https://console.cloud.google.com/apis/library/calendar-json.googleapis.com): calendario.
    - [People API](https://console.cloud.google.com/apis/library/people.googleapis.com): rubrica Google (contatti e altri contatti).
 
-   Per la rubrica, Qamille chiede il consenso ai contatti separatamente (lettura al collegamento della rubrica, scrittura solo alla prima modifica che tocca Google) e lo conserva a parte, come per il calendario. In **Data Access** aggiungere `https://www.googleapis.com/auth/contacts.readonly`, `https://www.googleapis.com/auth/contacts.other.readonly` e `https://www.googleapis.com/auth/contacts`. La classificazione di questi scope per la verifica Google non è stata controllata: va verificata in Cloud Console prima di una distribuzione pubblica.
+   Sulla pagina di Google la persona può togliere la spunta a singoli permessi: senza quello della posta l'accesso non riesce; senza calendario o rubrica la casella si collega e quel servizio chiede il permesso quando lo si apre. La classificazione di questi scope per la verifica Google non è stata controllata: va verificata in Cloud Console prima di una distribuzione pubblica.
 4. In [Clients](https://console.cloud.google.com/auth/clients), scegliere **Create client**, tipo **Desktop app**, con un nome riconoscibile. Conservare l'ID e il secret assegnati a quel client. Il flusso usa un indirizzo di ritorno locale con porta casuale: non creare un client Web e non riutilizzare credenziali di altre applicazioni.
-5. Per la prova personale, aprire **Impostazioni → Account → Opzioni sviluppatore**, inserire ID e secret del client Desktop e salvare. Usare quindi **Accedi con Google** e accedere con uno degli utenti di test. La guida **Come attivare l'accesso Google** resta disponibile direttamente nella sezione Account.
+5. Per la prova personale, aprire **Impostazioni → Account → Opzioni sviluppatore**, inserire ID e secret del client Desktop e salvare. Usare quindi **Aggiungi account**, scegliere **Google** e accedere con uno degli utenti di test. La guida **Come attivare l'accesso Google** è nella stessa finestra finché non c'è un account Google.
 
 I nomi delle sezioni della console possono cambiare. La [guida ufficiale OAuth per app desktop](https://developers.google.com/identity/protocols/oauth2/native-app) documenta la registrazione, PKCE e il ritorno locale; le [policy OAuth Google](https://developers.google.com/identity/protocols/oauth2/policies) spiegano i requisiti dell'app distribuita.
 

@@ -241,6 +241,20 @@ fn first_write_without_consent_asks_for_authorization_and_fails_saving_if_refuse
 }
 
 #[test]
+fn a_permission_that_also_writes_is_known_after_the_first_reading() {
+    let gateway = Arc::new(FakeContactGateway::default());
+    let fx = fixture_with(base_store(), gateway.clone());
+    gateway.writable.lock().unwrap().insert(1);
+    fx.service.sync_book("google-other:1").unwrap();
+    assert!(state(&fx).settings.write_granted.is_empty(), "the other contacts are never written");
+    fx.service.sync_book("google:1").unwrap();
+    fx.service.sync_book("google:1").unwrap();
+    assert_eq!(state(&fx).settings.write_granted, vec!["google:1".to_string()]);
+    fx.service.create("google:1", fields("Ada", &["a@x.it"])).unwrap();
+    assert_eq!(gateway.calls("authorize"), 0, "Google is not asked again");
+}
+
+#[test]
 fn other_contacts_are_read_only_and_promote_creates_a_google_card() {
     let (fx, gateway) = online();
     gateway.other.lock().unwrap().insert(1, vec![person("otherContacts/9", "e1", "Dan Grigi", "dan@x.it")]);
@@ -279,9 +293,10 @@ fn partial_failure_is_reported_per_book_and_failed_writes_stay_queued() {
         source("c2", BookId::local(), None, mario(), 1),
     ]);
     gateway.fail_writes.lock().unwrap().insert(2, "Account 2 is unreachable".into());
-    let outcome = fx.service.merge_apply(keys(&["c1", "c2"]), keys(&["local", "google:1", "google:2"]), fields("Mario R.", &["mario@x.it"])).unwrap();
-    let by_book = |book: &str| outcome.per_book.iter().find(|o| o.book == book).unwrap().clone();
-    assert!(by_book("local").ok && by_book("google:1").ok);
+    fx.service.merge_apply(keys(&["c1", "c2"]), keys(&["local", "google:1", "google:2"]), fields("Mario R.", &["mario@x.it"])).unwrap();
+    let writes = fx.service.flush_queue().unwrap();
+    let by_book = |book: &str| writes.iter().find(|o| o.book == book).unwrap().clone();
+    assert!(by_book("google:1").ok);
     assert!(!by_book("google:2").ok);
     assert!(by_book("google:2").error.unwrap().contains("unreachable"));
     let st = state(&fx);
@@ -305,6 +320,7 @@ fn undo_after_a_later_remote_change_becomes_a_conflict_not_a_blind_restore() {
     let mut merged = mario();
     merged.org = "Acme".into();
     let outcome = fx.service.merge_apply(keys(&["c1", "c2"]), keys(&["local", "google:1"]), merged).unwrap();
+    fx.service.flush_queue().unwrap();
     {
         let mut server = gateway.server.lock().unwrap();
         let card = &mut server.get_mut(&1).unwrap()[0];
@@ -350,7 +366,8 @@ fn settings_round_trip_priority_and_roles() {
     let (fx, _) = online();
     fx.service.save_settings(keys(&["google:2", "local"]), keys(&["ciao"])).unwrap();
     let settings = fx.service.settings().unwrap();
-    assert_eq!(settings.priority, vec![BookId::google(2), BookId::local()]);
+    assert_eq!(state(&fx).settings.priority, vec![BookId::google(2), BookId::local()]);
+    assert_eq!(settings.priority, vec![BookId::google(2), BookId::local(), BookId::google(1)], "a book the order does not name comes last");
     assert_eq!(settings.roles, vec!["ciao".to_string()]);
 }
 
@@ -531,16 +548,22 @@ fn delete_during_creation_survives_a_restart_even_when_the_create_reply_is_lost(
 }
 
 #[test]
-fn a_conflict_elsewhere_does_not_spoil_the_result_of_a_merge() {
-    let (fx, gateway, _) = conflicted();
-    gateway.server.lock().unwrap().get_mut(&1).unwrap().push(person("people/9", "e1", "Mario Rossi", "mario@x.it"));
-    seed(&fx, vec![
-        source("g9", BookId::google(1), Some("people/9"), fields("Mario Rossi", &["mario@x.it"]), 1),
-        source("l9", BookId::local(), None, fields("Mario R.", &["mario@x.it"]), 1),
-    ]);
-    let outcome = fx.service.merge_apply(keys(&["g9", "l9"]), keys(&["local", "google:1"]), fields("Mario Rossi", &["mario@x.it", "m@acme.it"])).unwrap();
-    assert!(outcome.per_book.iter().all(|o| o.ok), "the unrelated conflict on Ada is not this merge's failure: {:?}", outcome.per_book);
-    assert_eq!(gateway.server.lock().unwrap()[&1].iter().find(|c| c.remote_id == "people/9").unwrap().fields.emails.len(), 2);
+fn a_merge_undone_while_its_deletion_travels_gives_google_the_card_back() {
+    let (fx, gateway) = online();
+    let mario = || fields("Mario Rossi", &["mario@x.it"]);
+    gateway.put(1, vec![FakeContactGateway::remote("people/1", "e1", mario())]);
+    seed(&fx, vec![source("c1", BookId::google(1), Some("people/1"), mario(), 1), source("c2", BookId::local(), None, mario(), 1)]);
+    let outcome = fx.service.merge_apply(keys(&["c1", "c2"]), keys(&["local"]), mario()).unwrap();
+    let service = fx.service.clone();
+    *gateway.on_write.lock().unwrap() = Some(Box::new(move || {
+        service.merge_undo(outcome.journal_id).unwrap();
+    }));
+    fx.service.flush_queue().unwrap();
+    assert!(state(&fx).sources.iter().any(|s| s.key == "c1" && !s.deleted), "the card is not lost here");
+    fx.service.flush_queue().unwrap();
+    let st = state(&fx);
+    assert!(st.queue.is_empty(), "{:?}", st.queue);
+    assert_eq!(gateway.server.lock().unwrap()[&1].iter().filter(|c| c.fields.name == "Mario Rossi" && !c.deleted).count(), 1);
 }
 
 #[test]
@@ -605,8 +628,19 @@ fn a_book_without_read_consent_is_flagged_so_the_app_can_ask_for_it() {
     // After the user allows reading, the same book syncs.
     gateway.no_read_consent.lock().unwrap().clear();
     fx.service.authorize("google:1", false).unwrap();
-    assert_eq!(gateway.calls("authorize 1 write=false"), 1);
+    assert_eq!(gateway.calls("authorize 1 write=true"), 1, "asking to read again keeps the write permission already given");
     assert!(fx.service.sync_all().unwrap().books.iter().all(|b| !b.consent_required));
+}
+
+#[test]
+fn only_a_write_that_google_refuses_is_announced() {
+    let (fx, gateway) = online();
+    fx.service.create("google:1", fields("Ada", &["ada@example.invalid"])).unwrap();
+    gateway.fail_writes.lock().unwrap().insert(1, "Permission denied".into());
+    let outcome = fx.service.flush_queue().unwrap();
+    assert_eq!(refused_write(&outcome).as_deref(), Some("A contact change did not reach Google: Permission denied"));
+    gateway.fail_writes.lock().unwrap().clear();
+    assert_eq!(refused_write(&fx.service.flush_queue().unwrap()), None);
 }
 
 #[test]
@@ -622,6 +656,7 @@ fn a_write_refused_for_missing_consent_forgets_the_grant_and_stays_pending() {
     gateway.write_without_consent.lock().unwrap().insert(1);
     let outcome = fx.service.flush_queue().unwrap();
     assert!(outcome.iter().any(|o| o.book == "google:1" && !o.ok), "{outcome:?}");
+    assert!(refused_write(&outcome).unwrap().contains("allow writing again"), "{outcome:?}");
     let st = state(&fx);
     assert!(!st.settings.write_granted.contains(&"google:1".to_string()), "the remembered grant is dropped");
     assert!(st.settings.write_granted.contains(&"google:2".to_string()), "other books keep theirs");

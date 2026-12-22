@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { copiedDraft, senderChoices, senderKey } from '../src/lib/composer.ts';
+import { copiedDraft, isBlankDraft, senderChoices, senderKey } from '../src/lib/composer.ts';
 import { ownAddresses, replyAllRecipients } from '../src/lib/reply-all.ts';
 
 const alias = { email: 'team@studio.test', name: 'Team', signature_id: 3, signature_after_quote: true };
@@ -34,6 +34,8 @@ test('automatic primary selection uses the last available signature, then the ne
   assert.equal(senderChoices([primary], signatures)[0].defaults.signature_id, 2);
   assert.equal(senderChoices([primary], signatures.slice(1))[0].defaults.signature_id, 3);
   assert.equal(senderChoices([primary], [])[0].defaults.signature_id, null);
+  // The last message was sent with no signature: the next one starts without it too.
+  assert.equal(senderChoices([{ ...primary, last_signature: 0 }], signatures)[0].defaults.signature_id, null);
 });
 
 test('reply all excludes every alias and a recovered copy keeps the manual position', () => {
@@ -45,4 +47,11 @@ test('reply all excludes every alias and a recovered copy keeps the manual posit
   assert.equal(copy.from_alias, alias.email);
   assert.equal(copy.signature_after_quote, false);
   assert.equal(copy.signature_id, 3);
+});
+
+test('a new message with only its signature is blank, one with any content is not', () => {
+  const blank = { to: '', cc: '', subject: '', body: '', quote: '', attachments: [], signature_id: 3 };
+  assert.equal(isBlankDraft(blank), true);
+  for (const content of [{ to: 'a@example.invalid' }, { bcc: 'a@example.invalid' }, { subject: 'x' }, { body: '<p>x</p>' },
+    { quote: 'On Monday' }, { attachments: ['a.eml'] }]) assert.equal(isBlankDraft({ ...blank, ...content }), false);
 });

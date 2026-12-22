@@ -345,6 +345,34 @@ fn user_action_preempts_queued_sync() {
     assert_eq!(recorder.notices(), 0);
 }
 
+/// A download holds its thread for as long as the provider takes: what the person asked for, on the
+/// same account, is done meanwhile.
+#[test]
+fn a_user_action_does_not_wait_for_the_sync_of_its_own_account() {
+    let mut store = Store::default();
+    store.accounts.push(account(1));
+    store.emails.push(email(30, 1));
+    store.undo_actions.push(queued_action(100, 30, "markAsSeen"));
+    let gateway = Gateway::new(Some(1), None);
+    let context = context(store, gateway.clone(), Arc::new(Recorder::default()));
+    let registry = registry(&context);
+    registry.reconcile(&[account(1)]).unwrap();
+    registry.submit(1, Priority::Sync, Job::Sync).unwrap();
+    assert!(wait_until(|| gateway.logged("sync-start-1-1")), "the sync never started");
+    registry.submit(1, Priority::UserAction, act(30, "markAsSeen", vec![100])).unwrap();
+    let done = wait_until(|| {
+        let store = context.read().unwrap();
+        store.email(30).is_some_and(|e| e.read) && store.undo_actions.is_empty()
+    });
+    let syncing = !gateway.logged("sync-end-1-1");
+    gateway.barrier.wait(); // Released before the assertions: a failed one must not leave the thread waiting.
+    assert!(done && syncing, "the action waited for the sync: {:?}", gateway.log.lock().unwrap());
+    assert!(wait_until(|| gateway.logged("sync-end-1-1")));
+    assert!(registry.stop_worker(1));
+    assert!(registry.submit(1, Priority::UserAction, act(30, "archive", vec![])).is_err());
+    assert!(registry.submit(1, Priority::Sync, Job::Sync).is_err());
+}
+
 #[test]
 fn error_in_one_account_does_not_stop_another() {
     let mut store = Store::default();

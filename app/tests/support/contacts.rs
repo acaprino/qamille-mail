@@ -134,6 +134,8 @@ pub struct FakeContactGateway {
     pub no_read_consent: Mutex<std::collections::BTreeSet<u32>>,
     /// Accounts whose write permission was revoked on Google's side: every write answers `consent_required`.
     pub write_without_consent: Mutex<std::collections::BTreeSet<u32>>,
+    /// Accounts whose reading permission allows writing too.
+    pub writable: Mutex<std::collections::BTreeSet<u32>>,
     pub page_size: std::sync::atomic::AtomicUsize,
     pub expire: std::sync::atomic::AtomicBool,
     pub refuse_consent: Mutex<Option<String>>,
@@ -266,5 +268,8 @@ impl ContactGateway for FakeContactGateway {
             Some(message) => Err(AppError::new("consent_required", message)),
             None => Ok(()),
         }
+    }
+    fn may_write(&self, account: &Account) -> bool {
+        self.writable.lock().unwrap().contains(&account.id)
     }
 }

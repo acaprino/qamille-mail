@@ -25,7 +25,7 @@
 #![cfg_attr(not(windows), allow(dead_code, unused_variables))]
 
 use crate::notify_rules::{self, Kind, Prefs, WindowState};
-use qamille::application::{AppError, AppResult, ServiceContext, events::AppEvent};
+use qamille::application::{AppError, AppResult, ServiceContext, events::AppEvent, mail::MailService};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::path::PathBuf;
@@ -258,7 +258,7 @@ fn apply_identity(app: &AppHandle, on: bool) -> Result<(), String> {
 
 /// From `DesktopState::new`: the thread that sends what `observe` takes. First it puts the identity in
 /// step with the switch: on writes it again, also after a manual upgrade whose uninstaller removed it.
-pub fn start(app: &AppHandle, context: Arc<ServiceContext>) {
+pub fn start(app: &AppHandle, context: Arc<ServiceContext>, mail: MailService) {
     let (facts, received) = mpsc::channel();
     if FACTS.set(facts).is_err() {
         return;
@@ -274,7 +274,7 @@ pub fn start(app: &AppHandle, context: Arc<ServiceContext>) {
             crate::native_feel::report(&format!("the notification identity was not updated: {error}"));
         }
         for fact in received {
-            announce(&app, &context, fact);
+            announce(&app, &context, &mail, fact);
         }
     });
 }
@@ -314,7 +314,7 @@ fn sender(email: &qamille::model::Email) -> &str {
     if email.from_name.trim().is_empty() { &email.from_addr } else { &email.from_name }
 }
 
-fn announce(app: &AppHandle, context: &ServiceContext, fact: AppEvent) {
+fn announce(app: &AppHandle, context: &ServiceContext, mail: &MailService, fact: AppEvent) {
     let prefs = current();
     let window = window_state(app);
     let italian = crate::window_shell::italian();
@@ -334,12 +334,10 @@ fn announce(app: &AppHandle, context: &ServiceContext, fact: AppEvent) {
                 .filter(|email| unread_inbox(email, account_id))
                 .collect();
             arrived.sort_by_key(|email| std::cmp::Reverse(email.date));
-            #[cfg(windows)]
-            let preview_account = std::cell::OnceCell::new();
             let mut ordinary_ids = Vec::new();
             for email in arrived {
                 #[cfg(windows)]
-                if let Some(code) = verification_code(context, &store, email, &preview_account) {
+                if let Some(code) = verification_code(mail, email) {
                     if !notify_rules::should_notify(Kind::NewMail, &current(), window_state(app)) {
                         return;
                     }
@@ -371,7 +369,10 @@ fn announce(app: &AppHandle, context: &ServiceContext, fact: AppEvent) {
             let items: Vec<_> = ordinary.iter()
                 .map(|email| (sender(email).to_owned(), email.subject.clone()))
                 .collect();
-            for (index, title, body) in notify_rules::new_mail_notices(&items, &account.email, italian) {
+            let notices = notify_rules::new_mail_notices(&items, &account.email, italian);
+            // What a click opens is downloaded now, so that the click finds it here.
+            let _ = mail.prefetch(notices.iter().map(|(index, ..)| ordinary[*index].id).collect());
+            for (index, title, body) in notices {
                 show(app, &title, &body, Tone::Mail,
                     json!({ "kind": "mail", "email_id": ordinary[index].id, "account_id": account_id }), None);
             }
@@ -405,12 +406,7 @@ fn announce(app: &AppHandle, context: &ServiceContext, fact: AppEvent) {
 }
 
 #[cfg(windows)]
-fn verification_code(
-    context: &ServiceContext,
-    store: &qamille::model::Store,
-    email: &qamille::model::Email,
-    preview_account: &std::cell::OnceCell<Option<qamille::model::Account>>,
-) -> Option<String> {
+fn verification_code(mail: &MailService, email: &qamille::model::Email) -> Option<String> {
     use crate::mail_otp;
 
     if !email.remote_only || mail_otp::is_reply_or_forward(&email.subject) {
@@ -418,14 +414,9 @@ fn verification_code(
     }
 
     // The usual storage policy syncs headers. Use the same read-only text preview as
-    // the reader, without fetching attachments, marking Seen or saving the body.
-    let account = preview_account.get_or_init(|| {
-        let account = context.account(store, email.account_id).ok()?;
-        context.mail.authorize_read(&account).ok()?;
-        Some(account)
-    });
-    let preview = account.as_ref()
-        .and_then(|account| context.mail.load_body_preview(account, email).ok());
+    // the reader, without fetching attachments, marking Seen or saving the body. The reader
+    // keeps it for the session: a click on the notification opens the message at once.
+    let preview = mail.read(email.id).ok();
     // A readable body can contradict a code in the subject. If the preview is
     // unavailable, the subject can still provide the code on its own.
     let body = preview.as_ref().map_or(email.body.as_str(), |preview| preview.body.as_str());

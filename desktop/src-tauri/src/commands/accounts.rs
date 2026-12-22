@@ -1,6 +1,6 @@
 use crate::runtime::{DesktopState, blocking};
-use qamille::application::{AppResult, accounts::MailboxConnection};
-use tauri::State;
+use qamille::application::{AppResult, accounts::{MailboxConnection, PecMailbox}};
+use tauri::{Manager, State};
 #[tauri::command]
 pub async fn connect_google(
     window: tauri::WebviewWindow,
@@ -12,7 +12,23 @@ pub async fn connect_google(
     back_from_browser(&window);
     // A new or renewed mailbox goes to the other computers within seconds.
     state.sync.nudge();
+    sync_connected(&state, &result);
+    if result.is_ok() {
+        // The same sign-in may open the contacts: they are here before the address book is.
+        super::contacts::read_in_background(&state, window.app_handle());
+    }
     result
+}
+/// Syncs a mailbox that signed in now, not when its watcher next retries (up to a minute) or, for a new
+/// one, when the coordinator next looks for new accounts (`mail_sync.rs`).
+fn sync_connected(state: &DesktopState, result: &AppResult<MailboxConnection>) {
+    use qamille::application::account_worker::{Job, Priority};
+    if let Ok(connection) = result {
+        if let Ok(store) = state.context().read_shared() {
+            let _ = state.workers.reconcile(&store.accounts);
+        }
+        let _ = state.workers.submit(connection.account_id, Priority::Sync, Job::Sync);
+    }
 }
 /// A sign-in ended in the browser: flash the taskbar button once, without taking the focus
 /// from the browser (audit F20, T19).
@@ -41,6 +57,16 @@ pub async fn connect_password(
     let s = state.accounts.clone();
     let result = blocking(move || s.connect_password(&name, &email, &password)).await;
     state.sync.nudge();
+    sync_connected(&state, &result);
+    result
+}
+/// Connects a certified mailbox (PEC). It stays on this computer: the synchronization does not
+/// carry it, so there is nothing to nudge.
+#[tauri::command]
+pub async fn connect_pec(state: State<'_, DesktopState>, mailbox: PecMailbox) -> AppResult<MailboxConnection> {
+    let s = state.accounts.clone();
+    let result = blocking(move || s.connect_pec(mailbox)).await;
+    sync_connected(&state, &result);
     result
 }
 

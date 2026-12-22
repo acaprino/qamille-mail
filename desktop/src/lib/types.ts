@@ -37,6 +37,11 @@ export interface Account {
   color: number[];
   kind: 'Sample' | 'Gmail';
   provider_id?: string;
+  username?: string;
+  imap_host?: string;
+  imap_port?: number;
+  smtp_host?: string;
+  smtp_port?: number;
   last_sync: number | null;
   oauth_client_id?: string;
   signature: SignatureBinding;
@@ -97,7 +102,19 @@ export interface Attachment {
   path: string | null;
   inline_text: string | null;
 }
+export type PecState = 'submitted' | 'accepted' | 'ordinary' | 'late' | 'delivered' | 'undelivered' | 'refused';
+/** What a certified mail provider wrote of a message: `PecInfo` in app/src/domain/pec.rs. Times are Unix seconds, 0 unknown. */
+export interface PecInfo {
+  kind: 'plain' | 'certified' | 'anomaly' | 'sent' | 'accepted' | 'refused' | 'relayed' | 'delivered' | 'undelivered' | 'late' | 'virus_found';
+  identifier: string;
+  reference: string;
+  at: number;
+  error: string;
+  recipients: { address: string; state: PecState; at: number }[];
+}
 export interface EmailSummary {
+  /** Present on the messages of a certified mailbox (PEC). */
+  pec?: PecInfo;
   folder?: string;
   date_missing?: boolean;
   match_reason?: string;
@@ -384,6 +401,8 @@ export type AppEvent =
   | { kind: 'sync-progress'; account_id: number; phase: SyncPhase; added: number }
   | { kind: 'index-progress'; account_id: number; percent: number }
   | { kind: 'index-waiting'; account_id: number; waiting: boolean }
+  /** Nothing more to index for now, whatever percent was reached: the activity closes. */
+  | { kind: 'index-idle'; account_id: number }
   /** History backfill (W3.1): messages brought into the list of those in All Mail. */
   | { kind: 'history-progress'; account_id: number; fetched: number; total: number; complete: boolean }
   | { kind: 'history-unread'; account_id: number; count: number }

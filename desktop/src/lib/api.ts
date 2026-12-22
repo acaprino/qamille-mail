@@ -8,11 +8,11 @@ export class CommandError extends Error {
     this.name = 'CommandError';
   }
 }
-export async function call<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
+export async function call<T>(command: string, args: Record<string, unknown> | Uint8Array = {}): Promise<T> {
   try {
     if (desktop) return await invoke<T>(command, args);
     const { previewCommand } = await import('./preview');
-    return (await previewCommand(command, args)) as T;
+    return (await previewCommand(command, args as Record<string, unknown>)) as T;
   } catch (e) {
     if (e && typeof e === 'object' && 'message' in e) {
       const error = new CommandError(String(e.message), 'code' in e ? String(e.code) : undefined);

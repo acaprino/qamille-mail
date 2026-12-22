@@ -3,18 +3,35 @@ use qamille::{
     application::{
         AppResult,
         contact_merge::{DuplicateView, MergeOutcome, MergePreview},
-        contact_sync::{Keep, SyncReport},
+        contact_sync::{Keep, SyncReport, refused_write},
         contacts::{BookView, ContactPage, ContactQuery, ContactView, ImportReport, Suggestion},
     },
     domain::contacts::{ContactFields, ContactSettings},
 };
 use tauri::{AppHandle, Emitter, State};
 
-/// Sends waiting Google writes in the background, then tells the interface to reload.
+/// Sends waiting Google writes in the background, says when Google refuses one, then tells the interface to reload.
 fn flush_in_background(state: &DesktopState, app: &AppHandle) {
     let (service, app) = (state.contacts.clone(), app.clone());
     std::thread::spawn(move || {
-        let _ = service.flush_queue();
+        let notice = match service.flush_queue() {
+            Ok(writes) => refused_write(&writes),
+            Err(error) => Some(error.message),
+        };
+        if let Some(notice) = notice {
+            let _ = app.emit_to("main", "background-notice", notice);
+        }
+        let _ = app.emit("contacts-changed", ());
+    });
+}
+
+/// Reads Google's address books in the background, then tells the interface to reload.
+pub(super) fn read_in_background(state: &DesktopState, app: &AppHandle) {
+    let (service, app) = (state.contacts.clone(), app.clone());
+    std::thread::spawn(move || {
+        if let Err(error) = service.sync_all() {
+            eprintln!("The contacts were not read after the sign-in: {error}");
+        }
         let _ = app.emit("contacts-changed", ());
     });
 }
@@ -99,7 +116,7 @@ pub async fn contacts_merge_preview(state: State<'_, DesktopState>, keys: Vec<St
 pub async fn contacts_merge_apply(state: State<'_, DesktopState>, app: AppHandle, keys: Vec<String>, keep_books: Vec<String>, fields: ContactFields) -> AppResult<MergeOutcome> {
     let s = state.contacts.clone();
     let outcome = blocking(move || s.merge_apply(keys, keep_books, fields)).await?;
-    let _ = app.emit("contacts-changed", ());
+    flush_in_background(&state, &app);
     Ok(outcome)
 }
 #[tauri::command]

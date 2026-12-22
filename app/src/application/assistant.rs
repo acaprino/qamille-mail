@@ -2,7 +2,8 @@ use super::{
     AppError, AppResult, ServiceContext,
     ports::{AssistantGateway, SearchGateway, SearchHit},
 };
-use crate::domain::rules;
+use chrono::TimeZone;
+use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use unicode_normalization::UnicodeNormalization;
@@ -45,20 +46,27 @@ pub(crate) fn normalized_words(text: &str) -> Vec<String> {
         .collect()
 }
 
+const CALENDAR_WORDS: [&str; 18] = [
+    "agenda", "calendar", "calendario", "appuntamento", "appuntamenti", "appointment", "appointments",
+    "event", "events", "evento", "eventi", "schedule",
+    "riunione", "riunioni", "meeting", "meetings", "impegno", "impegni",
+];
+
 pub(crate) fn title_in_question(question: &[String], title: &str) -> bool {
     let title = normalized_words(title);
     !title.is_empty() && question.windows(title.len()).any(|phrase| phrase == title.as_slice())
 }
 
-/// Only an agenda request may include calendar data. For a named event, use that event;
-/// for an overview, include the next few titles and dates. Notes require a named event.
-pub(crate) fn calendar_context(events: &[crate::model::Event], question: &str, now: i64) -> String {
+/// Only a question about appointments may include calendar data. For a named event, use that event;
+/// otherwise include the titles and dates of the next two weeks. Notes require a named event.
+pub(crate) fn calendar_context(events: &[crate::model::Event], question: &str, now: i64, zone: Tz) -> String {
     let words = normalized_words(question);
     let question = question.to_lowercase();
-    let calendar_named = words.iter().any(|word| matches!(word.as_str(), "agenda" | "calendar" | "calendario"
-        | "appuntamento" | "appuntamenti" | "appointment" | "appointments"
-        | "event" | "events" | "evento" | "eventi" | "schedule"));
-    if !calendar_named { return String::new(); }
+    let named_any = |names: &[&str]| words.iter().any(|word| names.contains(&word.as_str()));
+    // A day asked about without any calendar word.
+    let day_asked = ["cosa ho oggi", "cosa ho domani", "che cosa ho oggi", "che cosa ho domani",
+        "what do i have today", "what do i have tomorrow"].iter().any(|prefix| question.trim_start().starts_with(*prefix));
+    if !day_asked && !named_any(&CALENDAR_WORDS) { return String::new(); }
     // An event mentioned by title in an email request is still mail context. Only a
     // request explicitly combining both sources may bring that event into the prompt.
     if words.iter().any(|word| is_mail_word(word))
@@ -69,31 +77,39 @@ pub(crate) fn calendar_context(events: &[crate::model::Event], question: &str, n
         return String::new();
     }
     let mut upcoming: Vec<_> = events.iter().filter(|event| event.end >= now).collect();
-    let named = |event: &crate::model::Event| title_in_question(&words, &event.title);
+    // An event called just «Riunione» is not named by a question about meetings.
+    let named = |event: &crate::model::Event| title_in_question(&words, &event.title)
+        && normalized_words(&event.title).iter().any(|word| !CALENDAR_WORDS.contains(&word.as_str()));
     let has_named_event = upcoming.iter().any(|e| named(e));
-    // Merely mentioning the calendar in a mail search is not a request to open it.
-    let overview = matches!(question.trim(), "agenda" | "calendar" | "calendario")
-        || ["show my calendar", "show me my calendar", "what's on my calendar", "what is on my calendar",
-            "what's my schedule", "what is my schedule", "list my appointments", "list my events",
-            "mostra la mia agenda", "mostrami la mia agenda", "mostra il mio calendario",
-            "mostrami il mio calendario", "cosa ho in agenda", "quali appuntamenti ho",
-            "quali eventi ho", "elenca gli appuntamenti"].iter().any(|prefix| question.trim_start().starts_with(*prefix));
+    let wants_notes = named_any(&["notes", "note", "appunti"]);
+    // A transcript or minutes belong to a meeting that is over.
+    let overview = !wants_notes && !named_any(&["transcript", "transcripts", "trascrizione", "trascrizioni", "verbale", "verbali"]);
     if !has_named_event && !overview { return String::new(); }
-    let wants_notes = words.iter().any(|word| matches!(word.as_str(), "notes" | "note" | "appunti"));
     upcoming.retain(|event| if has_named_event { named(event) } else {
         event.start < now.saturating_add(14 * 86_400)
     });
     upcoming.sort_by_key(|event| (event.start, event.id));
     let mut context = String::new();
-    for event in upcoming.into_iter().take(8) {
+    for event in upcoming.into_iter().take(30) {
         let title: String = event.title.chars().take(180).collect();
-        context.push_str(&format!("Event {title} on {}\n", rules::fmt_full(event.start)));
+        context.push_str(&format!("Event {title} on {}\n", written(event.start, zone)));
         if has_named_event && wants_notes {
             context.extend(event.notes.chars().take(500));
             context.push('\n');
         }
     }
     context
+}
+
+/// An instant in the time zone of Settings, as the pages show it: the computer may be in another one.
+fn written(at: i64, zone: Tz) -> String {
+    zone.timestamp_opt(at, 0).single().map(|at| at.format("%a %d %b %Y, %H:%M").to_string()).unwrap_or_default()
+}
+
+/// The instant a question is asked, so that «today» and «yesterday» mean something to the model.
+fn asked_at(now: i64, zone: Tz) -> String {
+    let offset = zone.timestamp_opt(now, 0).single().map(|at| at.format("%:z").to_string()).unwrap_or_default();
+    format!("Current local date and time: {} (UTC{offset})", written(now, zone))
 }
 
 fn is_mail_word(word: &str) -> bool {
@@ -161,32 +177,47 @@ impl AssistantService {
             return Err(AppError::validation("Enter a question"));
         }
         let store = self.context.read_shared()?;
-        let sources = self.search.search(&store, question, 8)?;
+        // Certified mail reaches the assistant only when the person asks about that message: it is
+        // left out before the search, or it would take the places of the other mail.
+        let others = store.emails.iter().any(|e| e.pec.is_some()).then(|| {
+            let mut others = (*store).clone();
+            others.emails.retain(|e| e.pec.is_none());
+            others
+        });
+        let searched = others.as_ref().unwrap_or(&store);
+        let mut sources = self.search.search(searched, question, 8)?;
+        if sources.is_empty() && let Some(any) = any_word(question) {
+            // Without the meaning index a search wants every word, and no message holds a whole question.
+            sources = self.search.search(searched, &any, 8)?;
+        }
+        let zone = self.context.clock.regional(&store.settings).time_zone.parse::<Tz>().unwrap_or(chrono_tz::UTC);
         let mut context = String::new();
         let reader = super::mail::MailService::new(self.context.clone());
         for hit in &sources {
             if let Some(e) = store.email(hit.email_id) {
+                let date = if e.date_missing { String::new() } else { format!(" on {}", written(e.date, zone)) };
                 if hit.passage.is_empty() {
                     // A keyword match can supply current message context, never a verified quotation.
                     if hit.attachment.is_none() && hit.score == 0.0 {
-                        let body = if e.remote_only { reader.read(e.id)?.snippet(1800) } else { e.snippet(1800) };
-                        context.push_str(&format!("Message body [{}] {} from {}: {}\n", e.id, e.subject, e.from_addr, body));
+                        // A message that cannot be read any more (deleted meanwhile, no network) leaves the others their answer.
+                        let downloaded = if e.remote_only { reader.read(e.id).ok() } else { None };
+                        let body = downloaded.as_ref().unwrap_or(e).snippet(1800);
+                        context.push_str(&format!("Message body [{}] {} from {}{date}: {}\n", e.id, e.subject, e.from_addr, body));
                     }
                     continue;
                 }
                 context.push_str(&format!(
-                    "Message [{}] {} from {}: {}\n",
+                    "Message [{}] {} from {}{date}: {}\n",
                     e.id, e.subject, e.from_addr, hit.passage
                 ));
             }
         }
-        context.push_str(&calendar_context(&store.events, question, self.context.clock.now()));
+        let now = self.context.clock.now();
+        context.push_str(&calendar_context(&store.events, question, now, zone));
         let mut meeting_sources = vec![];
         if let Some(meetings) = &self.meetings && include_meeting_sources(question) {
-            let stop_words = ["the", "and", "what", "about", "meeting", "meetings", "quale", "quali", "della", "delle", "degli", "abbiamo", "sono", "cosa", "come", "per", "con", "che", "una", "del", "nel"];
             let mut seen = std::collections::HashSet::new();
-            for term in question.split(|c: char| !c.is_alphanumeric()).map(str::to_lowercase)
-                .filter(|t| t.chars().count() >= 3 && !stop_words.contains(&t.as_str())).take(12) {
+            for term in telling_words(question) {
                 for hit in meetings.search(&term)? {
                     let key = (hit.meeting_id, hit.kind.clone(), hit.version.clone(), hit.segment_id.clone(), hit.text.clone());
                     if meeting_sources.len() < 8 && seen.insert(key) { meeting_sources.push(hit); }
@@ -196,10 +227,12 @@ impl AssistantService {
         for hit in &meeting_sources {
             context.push_str(&format!("Meeting [{}] {} — fonte {} / versione {} / posizione audio {} ms: {}\n", hit.meeting_id, hit.title, hit.segment_id.as_deref().unwrap_or(&hit.kind), hit.version.as_deref().unwrap_or("legacy"), hit.at_ms.map(|t| t.to_string()).unwrap_or_else(|| "non disponibile".into()), hit.text));
         }
+        // Beside the question, not in the context: that is quoted mail, and the built-in rules show it to the person.
+        let asked = format!("{}\n\n{}", question_with_history(question, history), asked_at(now, zone));
         Ok(Answer {
             text: self
                 .assistant
-                .ask(&self.context.settings(&store)?, &question_with_history(question, history), &context)?,
+                .ask(&self.context.settings(&store)?, &asked, &context)?,
             sources,
             meeting_sources,
         })
@@ -222,6 +255,7 @@ impl AssistantService {
             .iter()
             .filter(|email| {
                 !email.storage_evicted
+                    && email.pec.is_none()
                     && !matches!(email.folder.as_str(), "Spam" | "Trash")
                     && !email.date_missing
                     && email.date >= since
@@ -298,11 +332,46 @@ impl AssistantService {
     }
 }
 
+/// The words of a question that say what it is about, at most twelve.
+fn telling_words(question: &str) -> Vec<String> {
+    const STOP_WORDS: [&str; 41] = [
+        "the", "and", "what", "about", "meeting", "meetings", "have", "today", "tomorrow", "who", "when", "does", "did",
+        "say", "says", "quale", "quali", "quando", "della", "delle", "degli", "dello", "dei", "abbiamo", "sono", "cosa",
+        "come", "per", "con", "che", "chi", "una", "del", "nel", "nella", "dice", "detto", "scritto", "oggi", "domani", "mail",
+    ];
+    question.split(|c: char| !c.is_alphanumeric()).map(str::to_lowercase)
+        .filter(|t| t.chars().count() >= 3 && !STOP_WORDS.contains(&t.as_str())).take(12).collect()
+}
+/// The search for messages that hold any of those words, the closest first.
+fn any_word(question: &str) -> Option<String> {
+    let words = telling_words(question);
+    (!words.is_empty()).then(|| words.join(" OR "))
+}
+
 #[cfg(test)]
 mod calendar_privacy_tests {
     use super::*;
     use crate::model::Event;
 
+    fn calendar_context(events: &[Event], question: &str, now: i64) -> String {
+        super::calendar_context(events, question, now, chrono_tz::UTC)
+    }
+
+    #[test]
+    fn the_model_reads_every_time_in_the_zone_of_settings() {
+        let rome = chrono_tz::Europe::Rome;
+        // 22 December 2026, 23:30 UTC: already the next day in Rome. In July Rome is two hours ahead.
+        assert_eq!(asked_at(1_797_982_200, rome), "Current local date and time: Wed 23 Dec 2026, 00:30 (UTC+01:00)");
+        assert_eq!(asked_at(1_782_907_200, rome), "Current local date and time: Wed 01 Jul 2026, 14:00 (UTC+02:00)");
+        let events = [Event { title: "Geometra".into(), start: 1_797_982_200, end: 1_797_985_800, ..Default::default() }];
+        let context = super::calendar_context(&events, "Che impegni ho domani?", 1_797_900_000, rome);
+        assert_eq!(context, "Event Geometra on Wed 23 Dec 2026, 00:30\n");
+    }
+    #[test]
+    fn a_whole_question_becomes_a_search_for_any_of_its_words() {
+        assert_eq!(super::any_word("Che cosa dice Bruno della scrivania?").as_deref(), Some("bruno OR scrivania"));
+        assert_eq!(super::any_word("Che cosa?"), None);
+    }
     #[test]
     fn calendar_notes_require_consecutive_whole_title_words() {
         let events = [
@@ -319,6 +388,24 @@ mod calendar_privacy_tests {
     }
 
     #[test]
+    fn ordinary_questions_about_appointments_get_the_coming_events() {
+        let events = [
+            Event { title: "Riunione".into(), start: 50, end: 51, ..Default::default() },
+            Event { title: "Geometra".into(), notes: "reserved".into(), start: 52, end: 53, ..Default::default() },
+        ];
+        for question in ["Che riunioni ho domani?", "Quali sono i miei prossimi appuntamenti?", "Che impegni ho oggi?",
+            "Quando è la riunione?", "Which meetings do I have tomorrow?", "Che cosa ho oggi?", "What do I have today?"] {
+            let context = calendar_context(&events, question, 42);
+            assert!(context.contains("Riunione") && context.contains("Geometra"), "{question}");
+            assert!(!context.contains("reserved"), "{question}");
+        }
+        for question in ["Che cosa dice il verbale della riunione?", "Gli appunti della riunione", "Che cosa ho comprato?",
+            "Che cosa ho oggi nella posta?"] {
+            assert!(calendar_context(&events, question, 42).is_empty(), "{question}");
+        }
+    }
+
+    #[test]
     fn mail_question_omits_agenda_and_calendar_overview_omits_private_notes() {
         let events = [
             Event { title: "Clinic".into(), notes: "sensitive".into(), start: 50, end: 51, ..Default::default() },
@@ -330,6 +417,8 @@ mod calendar_privacy_tests {
         assert!(!include_meeting_sources("Find the email about the invoice"));
         assert!(include_meeting_sources("Find email and meeting notes about the invoice"));
         let agenda = calendar_context(&events, "Mostrami la mia agenda", 42);
+        assert_eq!(calendar_context(&events, "Quali meeting ho in programma?", 42), agenda);
+        assert_eq!(calendar_context(&events, "What meetings are coming up?", 42), agenda);
         assert!(agenda.contains("Clinic") && agenda.contains("Budget review"));
         assert!(!agenda.contains("sensitive") && !agenda.contains("forecast"));
         let named = calendar_context(&events, "Calendar notes for Budget review?", 42);

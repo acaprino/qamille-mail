@@ -3,9 +3,10 @@ use super::mail::extension::GmailExtensions;
 use crate::application::ports::{PolicySyncBatch, SyncBatch, SyncRequest};
 use crate::model::{Account, Email};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     io::{Read, Write},
     path::Path,
+    time::{Duration, Instant},
 };
 
 // Bound each background pass independently from the account's disk quota.
@@ -20,7 +21,7 @@ pub fn sync_account_policy(
     let mut session = mail::connect(account)?;
     let extensions = session.extensions.clone();
     let gmail = session.capabilities().map_err(|e| e.to_string())?.has_str("X-GM-EXT-1");
-    let result = fetch_policy_extended(&mut session, account, directory, request, gmail.then_some(&extensions as &dyn GmailExtensions));
+    let result = fetch_policy_extended(&mut session, account, directory, request, gmail.then_some(&extensions as &dyn GmailExtensions), Some(&extensions));
     let _ = session.logout();
     result
 }
@@ -98,6 +99,25 @@ fn cached_content_ready(email: &Email) -> bool {
         })
 }
 
+/// The name of a part's file. The server gives the parameters as the message wrote them (`=?UTF-8?Q?…?=`,
+/// `filename*=UTF-8''…`, in pieces): the parser that reads whole messages decodes them.
+fn file_name(common: &imap_proto::BodyContentCommon<'_>) -> Option<String> {
+    use mail_parser::MimeHeaders;
+    let mut headers = String::new();
+    let disposition = common.disposition.as_ref().and_then(|disposition| disposition.params.as_ref());
+    for (header, parameters) in [("Content-Type: application/octet-stream", common.ty.params.as_ref()), ("Content-Disposition: attachment", disposition)] {
+        headers.push_str(header);
+        for (name, value) in parameters.into_iter().flatten() {
+            let value = value.replace(char::is_control, " ");
+            // An encoded parameter is a token: it takes no quotes.
+            headers.push_str(&if name.ends_with('*') { format!("; {name}={value}") } else { format!("; {name}=\"{value}\"") });
+        }
+        headers.push_str("\r\n");
+    }
+    headers.push_str("\r\n");
+    mail_parser::MessageParser::default().parse(headers.as_bytes())?.attachment_name().map(str::to_owned)
+}
+
 pub(super) fn attachment_metadata(
     structure: &imap_proto::BodyStructure<'_>,
     output: &mut Vec<crate::model::Attachment>,
@@ -114,24 +134,7 @@ pub(super) fn attachment_metadata(
         | BodyStructure::Text { common, other, .. }
         | BodyStructure::Message { common, other, .. } => (common, other),
     };
-    let filename = common
-        .disposition
-        .as_ref()
-        .and_then(|disposition| disposition.params.as_ref())
-        .and_then(|parameters| {
-            parameters
-                .iter()
-                .find(|(name, _)| name.eq_ignore_ascii_case("filename"))
-        })
-        .map(|(_, value)| *value)
-        .or_else(|| {
-            common.ty.params.as_ref().and_then(|parameters| {
-                parameters
-                    .iter()
-                    .find(|(name, _)| name.eq_ignore_ascii_case("name"))
-                    .map(|(_, value)| *value)
-            })
-        });
+    let filename = file_name(common);
     let attached = filename.is_some()
         || common
             .disposition
@@ -140,7 +143,7 @@ pub(super) fn attachment_metadata(
     if attached {
         output.push(crate::model::Attachment {
             id: output.len() as u64,
-            name: filename.unwrap_or("attachment").into(),
+            name: filename.unwrap_or_else(|| "attachment".into()),
             mime: format!(
                 "{}/{}",
                 common.ty.ty.to_lowercase(),
@@ -150,25 +153,6 @@ pub(super) fn attachment_metadata(
             path: None,
             inline_text: None,
         });
-    }
-}
-
-pub(super) fn assign_attachment_ids(email: &Email, attachments: &mut [crate::model::Attachment]) {
-    let mut used = std::collections::HashSet::new();
-    let mut reserved: std::collections::HashSet<_> = email.attachments.iter().map(|a| a.id).collect();
-    let mut next = email.id.saturating_mul(1000);
-    for attachment in attachments {
-        if let Some((index, known)) = email.attachments.iter().enumerate().find(|(index, known)| {
-            !used.contains(index) && known.name == attachment.name && known.mime.eq_ignore_ascii_case(&attachment.mime)
-        }) {
-            used.insert(index);
-            attachment.id = known.id;
-        } else {
-            while reserved.contains(&next) { next = next.saturating_add(1); }
-            attachment.id = next;
-            reserved.insert(next);
-            next = next.saturating_add(1);
-        }
     }
 }
 
@@ -228,12 +212,12 @@ fn fetch_policy<T: Read + Write>(
     directory: &Path,
     request: &SyncRequest<'_>,
 ) -> Result<PolicySyncBatch, String> {
-    fetch_policy_extended(session, account, directory, request, None)
+    fetch_policy_extended(session, account, directory, request, None, None)
 }
 
 fn fetch_policy_extended<T: Read + Write>(
     session: &mut imap::Session<T>, account: &Account, directory: &Path,
-    request: &SyncRequest<'_>, extensions: Option<&dyn GmailExtensions>,
+    request: &SyncRequest<'_>, extensions: Option<&dyn GmailExtensions>, stream: Option<&dyn GmailExtensions>,
 ) -> Result<PolicySyncBatch, String> {
     let offline = account.storage_policy.keep_all_offline;
     let (folders, archive_folder, trash_folder, mut notice) = folder_plan(session, account)?;
@@ -267,17 +251,12 @@ fn fetch_policy_extended<T: Read + Write>(
                     .collect::<Vec<_>>()
                     .join(",");
                 let global_ids = extensions.map(|extension| extension.ids(&set)).transpose()?.unwrap_or_default();
-                let metadata = session
-                    .uid_fetch(
-                        set,
-                        "(UID FLAGS RFC822.SIZE INTERNALDATE BODYSTRUCTURE BODY.PEEK[HEADER])",
-                    )
-                    .map_err(|e| e.to_string())?;
-                if metadata.len() != batch.len() {
+                let metadata = mail::fetch_rows(session, stream, batch)?;
+                if metadata.iter().map(|rows| rows.len()).sum::<usize>() != batch.len() {
                     complete = false;
                     notice.get_or_insert_with(|| "The mailbox changed during sync. Sync again to finish the offline copy.".into());
                 }
-                let mut rows: Vec<_> = metadata.iter().collect();
+                let mut rows: Vec<_> = metadata.iter().flat_map(|rows| rows.iter()).collect();
                 rows.sort_unstable_by_key(|row| std::cmp::Reverse(row.uid));
                 for row in rows {
                     let parsed = row.uid.zip(row.header()).and_then(|(uid, header)| {
@@ -296,6 +275,8 @@ fn fetch_policy_extended<T: Read + Write>(
                     if extensions.is_some() && email.remote_global_id.is_none() { return Err("Mailbox changed while verifying Gmail identities; sync again".into()); }
                     email.folder = folder.logical.clone();
                     if let Some(structure) = row.bodystructure() {
+                        // The headers alone of a message in parts read as an attachment of their own.
+                        email.attachments.clear();
                         attachment_metadata(structure, &mut email.attachments);
                     }
                     if email.date_missing {
@@ -549,68 +530,89 @@ fn reconcile_known<T: Read + Write>(
     });
     let complete_membership = ["Archive", "Trash", "Spam"].iter()
         .all(|role| folders.iter().any(|folder| folder.logical == *role));
-    for old in candidates {
-        if old.local_sent {
-            let Some(folder) = folders.iter().find(|folder| folder.logical == "Sent") else { continue };
-            let mailbox = session.examine(&folder.remote).map_err(|e| e.to_string())?;
-            let quoted = mail::imap_quote(&format!("<{}>", old.message_id.trim_matches(['<', '>'])))?;
-            let ids = session.uid_search(format!("HEADER Message-ID {quoted}")).map_err(|e| e.to_string())?;
-            // Header equality is only a candidate lookup. Multiple physical
-            // messages are ambiguous even if their contents happen to match.
-            if ids.len() != 1 { continue; }
-            let uid = *ids.iter().next().unwrap();
-            let size = session.uid_fetch(uid.to_string(), "(UID RFC822.SIZE)").map_err(|e| e.to_string())?;
-            if size.iter().find(|row| row.uid == Some(uid)).and_then(|row| row.size)
-                .is_none_or(|size| u64::from(size) > OFFLINE_PASS_BYTES) { continue; }
-            let fetched = session.uid_fetch(uid.to_string(), "(UID FLAGS BODY.PEEK[])").map_err(|e| e.to_string())?;
-            let Some(row) = fetched.iter().find(|row| row.uid == Some(uid)) else { continue };
-            let Some(raw) = row.body().filter(|raw| raw.len() as u64 <= OFFLINE_PASS_BYTES) else { continue };
-            let Some(mut incoming) = verified_sent_echo(old, raw) else { continue };
-            let Some(global) = extensions.ids(&uid.to_string())?.remove(&uid) else { continue };
-            incoming.remote_global_id = Some(global);
-            incoming.uid = Some(uid);
-            incoming.remote_uid_validity = mailbox.uid_validity;
-            incoming.remote_folder = Some(folder.remote.clone());
-            incoming.folder = "Sent".into();
-            incoming.local_sent = false;
-            incoming.keep_parent_of(old);
-            incoming.read = row.flags().iter().any(|f| matches!(f, imap::types::Flag::Seen));
-            incoming.starred = row.flags().iter().any(|f| matches!(f, imap::types::Flag::Flagged));
-            incoming.replied = row.flags().iter().any(|f| matches!(f, imap::types::Flag::Answered));
-            // Preserve the immutable local snapshot, avoiding a second disk copy.
-            if cached_content_ready(old) {
-                incoming.attachments = old.attachments.clone();
-            } else {
-                incoming.remote_only = true;
-                incoming.body.clear();
+    let (sent, moved): (Vec<&Email>, Vec<&Email>) = candidates.into_iter().partition(|old| old.local_sent);
+    for old in sent {
+        let Some(folder) = folders.iter().find(|folder| folder.logical == "Sent") else { continue };
+        let mailbox = session.examine(&folder.remote).map_err(|e| e.to_string())?;
+        let quoted = mail::imap_quote(&format!("<{}>", old.message_id.trim_matches(['<', '>'])))?;
+        let ids = session.uid_search(format!("HEADER Message-ID {quoted}")).map_err(|e| e.to_string())?;
+        // Header equality is only a candidate lookup. Multiple physical
+        // messages are ambiguous even if their contents happen to match.
+        if ids.len() != 1 { continue; }
+        let uid = *ids.iter().next().unwrap();
+        let size = session.uid_fetch(uid.to_string(), "(UID RFC822.SIZE)").map_err(|e| e.to_string())?;
+        if size.iter().find(|row| row.uid == Some(uid)).and_then(|row| row.size)
+            .is_none_or(|size| u64::from(size) > OFFLINE_PASS_BYTES) { continue; }
+        let fetched = session.uid_fetch(uid.to_string(), "(UID FLAGS BODY.PEEK[])").map_err(|e| e.to_string())?;
+        let Some(row) = fetched.iter().find(|row| row.uid == Some(uid)) else { continue };
+        let Some(raw) = row.body().filter(|raw| raw.len() as u64 <= OFFLINE_PASS_BYTES) else { continue };
+        let Some(mut incoming) = verified_sent_echo(old, raw) else { continue };
+        let Some(global) = extensions.ids(&uid.to_string())?.remove(&uid) else { continue };
+        incoming.remote_global_id = Some(global);
+        incoming.uid = Some(uid);
+        incoming.remote_uid_validity = mailbox.uid_validity;
+        incoming.remote_folder = Some(folder.remote.clone());
+        incoming.folder = "Sent".into();
+        incoming.local_sent = false;
+        incoming.keep_parent_of(old);
+        incoming.read = row.flags().iter().any(|f| matches!(f, imap::types::Flag::Seen));
+        incoming.starred = row.flags().iter().any(|f| matches!(f, imap::types::Flag::Flagged));
+        incoming.replied = row.flags().iter().any(|f| matches!(f, imap::types::Flag::Answered));
+        // Preserve the immutable local snapshot, avoiding a second disk copy.
+        if cached_content_ready(old) {
+            incoming.attachments = old.attachments.clone();
+        } else {
+            incoming.remote_only = true;
+            incoming.body.clear();
+        }
+        if let Some(existing) = output.iter_mut().find(|item| item.remote_global_id == Some(global)) {
+            *existing = incoming;
+        } else { output.push(incoming); }
+    }
+    // What does not fit in the budget waits for the next sync: new mail is merged only after this pass.
+    let deadline = Instant::now() + RECONCILE_BUDGET;
+    let mut missing: HashMap<u64, &Email> = moved.into_iter().filter_map(|old| old.remote_global_id.map(|global| (global, old))).collect();
+    // Most of them are still in the Inbox: the history lists them by their place in All Mail. The
+    // Gmail identities of the Inbox UIDs no row has say so in a few answers, instead of three
+    // requests per message, which kept a large mailbox busy for minutes at every sync.
+    let mut inbox_checked = false;
+    if let Some((Some(generation), ids)) = inbox.filter(|_| !missing.is_empty()) {
+        let placed: HashSet<u32> = known.iter().chain(output.iter())
+            .filter(|row| row.account_id == account.id && row.remote_uid_validity == Some(*generation)
+                && row.remote_folder.as_deref().is_some_and(|folder| folder.eq_ignore_ascii_case("INBOX")))
+            .filter_map(|row| row.uid).collect();
+        let mut unknown: Vec<u32> = ids.difference(&placed).copied().collect();
+        unknown.sort_unstable_by_key(|uid| std::cmp::Reverse(*uid));
+        inbox_checked = unknown.is_empty() || session.examine("INBOX").map_err(|e| e.to_string())?.uid_validity == Some(*generation);
+        if inbox_checked {
+            for chunk in unknown.chunks(IDENTITY_UIDS) {
+                if missing.is_empty() { break; }
+                if Instant::now() > deadline { return Ok(()); }
+                let here = extensions.ids(&format!("{}:{}", chunk[chunk.len() - 1], chunk[0]))?;
+                let found = here.into_iter().filter(|(uid, _)| ids.contains(uid)).collect();
+                place(session, "INBOX", "Inbox", Some(*generation), found, &mut missing, output)?;
             }
-            if let Some(existing) = output.iter_mut().find(|item| item.remote_global_id == Some(global)) {
-                *existing = incoming;
-            } else { output.push(incoming); }
-            continue;
         }
-        let global = old.remote_global_id.expect("candidate has provider identity");
-        let mut found = false;
-        for folder in &folders {
-            let mailbox = session.examine(&folder.remote).map_err(|e| e.to_string())?;
-            let ids = session.uid_search(format!("X-GM-MSGID {global}")).map_err(|e| e.to_string())?;
-            if ids.len() > 1 { return Err("Provider returned ambiguous message locations".into()); }
-            let Some(uid) = ids.into_iter().next() else { continue };
-            let fetched = session.uid_fetch(uid.to_string(), "(UID FLAGS)").map_err(|e| e.to_string())?;
-            let Some(row) = fetched.iter().find(|row| row.uid == Some(uid)) else { return Err("Mailbox changed during membership reconciliation".into()); };
-            let mut incoming = old.clone();
-            incoming.folder = folder.logical.clone();
-            incoming.uid = Some(uid);
-            incoming.remote_folder = Some(folder.remote.clone());
-            incoming.remote_uid_validity = mailbox.uid_validity;
-            incoming.read = row.flags().iter().any(|f| matches!(f, imap::types::Flag::Seen));
-            incoming.starred = row.flags().iter().any(|f| matches!(f, imap::types::Flag::Flagged));
-            incoming.replied = row.flags().iter().any(|f| matches!(f, imap::types::Flag::Answered));
-            output.push(incoming);
-            found = true;
-            break;
+    }
+    for folder in folders.iter().filter(|folder| !inbox_checked || folder.logical != "Inbox") {
+        if missing.is_empty() { break; }
+        let mailbox = session.examine(&folder.remote).map_err(|e| e.to_string())?;
+        let mut globals: Vec<u64> = missing.keys().copied().collect();
+        globals.sort_unstable();
+        for chunk in globals.chunks(IDENTITY_SEARCH) {
+            if Instant::now() > deadline { return Ok(()); }
+            let uids = session.uid_search(any_identity(chunk)).map_err(|e| e.to_string())?;
+            if uids.is_empty() { continue; }
+            if uids.len() > chunk.len() { return Err("Provider returned ambiguous message locations".into()); }
+            let found = match (chunk, uids.iter().next()) {
+                ([global], Some(uid)) => HashMap::from([(*uid, *global)]),
+                _ => extensions.ids(&uid_set(uids.iter().copied()))?,
+            };
+            place(session, &folder.remote, &folder.logical, mailbox.uid_validity, found, &mut missing, output)?;
         }
-        if !found && complete_membership {
+    }
+    if complete_membership {
+        for old in missing.into_values() {
             let mut tombstone = old.clone();
             tombstone.folder = "Trash".into();
             tombstone.remote_deleted = true;
@@ -624,15 +626,58 @@ fn reconcile_known<T: Read + Write>(
     Ok(())
 }
 
+/// How long one sync looks for messages that left the Inbox.
+const RECONCILE_BUDGET: Duration = Duration::from_secs(5);
+/// Inbox UIDs whose Gmail identity one request asks for.
+const IDENTITY_UIDS: usize = 2000;
+/// Gmail identities one search looks for: its command stays far below a server's line limit.
+const IDENTITY_SEARCH: usize = 50;
+
+fn uid_set(uids: impl Iterator<Item = u32>) -> String {
+    uids.map(|uid| uid.to_string()).collect::<Vec<_>>().join(",")
+}
+
+/// The search for the messages with any of these Gmail identities.
+fn any_identity(globals: &[u64]) -> String {
+    let mut query = "OR ".repeat(globals.len().saturating_sub(1));
+    query.push_str(&globals.iter().map(|global| format!("X-GM-MSGID {global}")).collect::<Vec<_>>().join(" "));
+    query
+}
+
+/// Takes from `missing` the messages `found` (their Gmail identity by UID) in the folder examined, and
+/// reports where they are and their flags.
+fn place<T: Read + Write>(
+    session: &mut imap::Session<T>, remote: &str, logical: &str, uid_validity: Option<u32>,
+    found: HashMap<u32, u64>, missing: &mut HashMap<u64, &Email>, output: &mut Vec<Email>,
+) -> Result<(), String> {
+    let mut found: Vec<(u32, u64)> = found.into_iter().filter(|(_, global)| missing.contains_key(global)).collect();
+    found.sort_unstable();
+    for chunk in found.chunks(500) {
+        let rows = session.uid_fetch(uid_set(chunk.iter().map(|(uid, _)| *uid)), "(UID FLAGS)").map_err(|e| e.to_string())?;
+        for (uid, global) in chunk {
+            let Some(row) = rows.iter().find(|row| row.uid == Some(*uid)) else { return Err("Mailbox changed during membership reconciliation".into()); };
+            let Some(old) = missing.remove(global) else { return Err("Provider returned ambiguous message locations".into()); };
+            let mut incoming = old.clone();
+            incoming.folder = logical.into();
+            incoming.uid = Some(*uid);
+            incoming.remote_folder = Some(remote.into());
+            incoming.remote_uid_validity = uid_validity;
+            incoming.read = row.flags().iter().any(|f| matches!(f, imap::types::Flag::Seen));
+            incoming.starred = row.flags().iter().any(|f| matches!(f, imap::types::Flag::Flagged));
+            incoming.replied = row.flags().iter().any(|f| matches!(f, imap::types::Flag::Answered));
+            output.push(incoming);
+        }
+    }
+    Ok(())
+}
+
 fn verified_sent_echo(old: &Email, raw: &[u8]) -> Option<Email> {
-    use mail_parser::MimeHeaders;
     use sha2::{Digest, Sha256};
     if !old.local_sent || old.outgoing_fingerprint.is_empty() { return None; }
     let mut incoming = mail::parse_message_inner(raw, old.id, old.account_id, None)?;
     if incoming.message_id.trim_matches(['<', '>']) != old.message_id.trim_matches(['<', '>']) { return None; }
     let parsed = mail_parser::MessageParser::default().parse(raw)?;
-    let digests = parsed.attachments().map(|part| (part.attachment_name().unwrap_or("attachment").to_string(), format!("{:x}", Sha256::digest(part.contents())))).collect::<Vec<_>>();
-    let fingerprint = crate::domain::mail_identity::outgoing_fingerprint(&incoming, &digests);
+    let fingerprint = crate::domain::mail_identity::outgoing_fingerprint(&incoming, &mail::file_digests(&parsed));
     if fingerprint != old.outgoing_fingerprint { return None; }
     incoming.outgoing_fingerprint = fingerprint;
     incoming.remote_content_hash = format!("{:x}", Sha256::digest(raw));
@@ -664,7 +709,7 @@ pub fn download_attachment(account: &Account, email: &Email, attachment_id: u64)
 fn attachment_from_original(raw: &[u8], email: &Email, attachment_id: u64) -> Result<Vec<u8>, String> {
     let mut loaded = mail::parse_message_inner(raw, email.id, email.account_id, None)
         .ok_or("Gmail message could not be read")?;
-    assign_attachment_ids(email, &mut loaded.attachments);
+    crate::domain::mail_identity::assign_attachment_ids(email, &mut loaded.attachments);
     let index = loaded
         .attachments
         .iter()
@@ -693,7 +738,7 @@ fn parse_downloaded_content(raw: &[u8], email: &Email, extract_attachments: bool
         .ok_or("Gmail message could not be read")?;
     use sha2::{Digest, Sha256};
     loaded.remote_content_hash = format!("{:x}", Sha256::digest(raw));
-    assign_attachment_ids(email, &mut loaded.attachments);
+    crate::domain::mail_identity::assign_attachment_ids(email, &mut loaded.attachments);
     if let Some(parsed) = mail_parser::MessageParser::default().parse(raw) {
         for (attachment, part) in loaded
             .attachments
@@ -805,6 +850,7 @@ mod tests {
 
     struct NoExtensions;
     impl GmailExtensions for NoExtensions {
+        fn drain(&self, _failed: &[u8]) -> Result<(), String> { Ok(()) }
         fn ids(&self, _: &str) -> Result<std::collections::HashMap<u32, u64>, String> { panic!("Membership searches already use the verified global ID") }
     }
     fn cached_inbox() -> Email {
@@ -847,6 +893,60 @@ mod tests {
         reconcile_known(&mut session, &NoExtensions, &Account { id: 3, ..Default::default() }, &[cached_inbox(), legacy], Some(&(Some(7), HashSet::from([9]))), &mut output).unwrap();
         assert!(output.is_empty());
         assert!(!String::from_utf8(commands.lock().unwrap().clone()).unwrap().contains("LIST"));
+    }
+    /// Gmail identities by UID, the answers a real `Extensions` reads beside imap.
+    struct Identities(HashMap<u32, u64>, Mutex<Vec<String>>);
+    impl GmailExtensions for Identities {
+        fn drain(&self, _failed: &[u8]) -> Result<(), String> { Ok(()) }
+        fn ids(&self, sequence: &str) -> Result<HashMap<u32, u64>, String> {
+            self.1.lock().unwrap().push(sequence.into());
+            let ranges: Vec<(u32, u32)> = sequence.split(',').map(|range| {
+                let (first, last) = range.split_once(':').unwrap_or((range, range));
+                (first.parse().unwrap(), last.parse().unwrap())
+            }).collect();
+            Ok(self.0.iter().filter(|(uid, _)| ranges.iter().any(|(first, last)| (first..=last).contains(uid))).map(|(uid, global)| (*uid, *global)).collect())
+        }
+    }
+    /// Rows as the history stores them: in the Inbox, known by their place in All Mail.
+    fn from_history(count: u64) -> Vec<Email> {
+        (1..=count).map(|n| Email { id: n, remote_folder: Some("All".into()), uid: Some(5000 + n as u32), remote_uid_validity: Some(3), remote_global_id: Some(10_000 + n), ..cached_inbox() }).collect()
+    }
+    #[test]
+    fn old_inbox_messages_from_the_history_are_verified_together() {
+        let rows: String = (1..=300).map(|n| format!("* {n} FETCH (UID {n} FLAGS ({}))\r\n", if n == 300 { "\\Seen" } else { "" })).collect();
+        let (mut session, commands) = policy_session(format!("{}* OK [UIDVALIDITY 7] stable\r\na3 OK examined\r\n{rows}a4 OK fetched\r\n", roles()));
+        let identities = Identities((1..=300).map(|n| (n, 10_000 + u64::from(n))).collect(), Mutex::default());
+        let known = from_history(300);
+        let mut output = vec![];
+        reconcile_known(&mut session, &identities, &Account { id: 3, ..Default::default() }, &known, Some(&(Some(7), (1..=300).collect())), &mut output).unwrap();
+        assert_eq!(output.len(), 300);
+        assert!(output.iter().all(|row| row.folder == "Inbox" && row.remote_folder.as_deref() == Some("INBOX") && row.remote_uid_validity == Some(7) && !row.remote_deleted));
+        assert!(output.iter().all(|row| u64::from(row.uid.unwrap()) == row.id && row.read == (row.id == 300)));
+        assert_eq!(*identities.1.lock().unwrap(), ["1:300"]);
+        // Sign-in, LIST, EXAMINE and one FETCH: three requests per message took minutes on a large mailbox.
+        assert_eq!(String::from_utf8(commands.lock().unwrap().clone()).unwrap().lines().count(), 4);
+        // Now that their place in the Inbox is known, the next sync asks nothing.
+        let (mut session, commands) = policy_session(String::new());
+        let mut again = vec![];
+        reconcile_known(&mut session, &identities, &Account { id: 3, ..Default::default() }, &output, Some(&(Some(7), (1..=300).collect())), &mut again).unwrap();
+        assert!(again.is_empty() && !String::from_utf8(commands.lock().unwrap().clone()).unwrap().contains("LIST"));
+    }
+    #[test]
+    fn messages_that_left_the_inbox_are_looked_up_together() {
+        // Three rows, none still in the Inbox: one in the bin, one archived, one deleted for good.
+        let (mut session, commands) = policy_session(format!(
+            "{}* OK [UIDVALIDITY 8] stable\r\na3 OK examined\r\n* SEARCH 41\r\na4 OK searched\r\n* 1 FETCH (UID 41 FLAGS ())\r\na5 OK fetched\r\n\
+             * 0 EXISTS\r\na6 OK examined\r\n* SEARCH\r\na7 OK searched\r\n\
+             * OK [UIDVALIDITY 12] stable\r\na8 OK examined\r\n* SEARCH 90\r\na9 OK searched\r\n* 1 FETCH (UID 90 FLAGS (\\Seen))\r\na10 OK fetched\r\n", roles()));
+        let identities = Identities(HashMap::from([(41, 10_001), (90, 10_002)]), Mutex::default());
+        let mut output = vec![];
+        reconcile_known(&mut session, &identities, &Account { id: 3, ..Default::default() }, &from_history(3), Some(&(Some(7), HashSet::new())), &mut output).unwrap();
+        output.sort_by_key(|row| row.id);
+        let places: Vec<_> = output.iter().map(|row| (row.id, row.folder.as_str(), row.uid, row.remote_deleted)).collect();
+        assert_eq!(places, [(1, "Trash", Some(41), false), (2, "Archive", Some(90), false), (3, "Trash", None, true)]);
+        let sent = String::from_utf8(commands.lock().unwrap().clone()).unwrap();
+        assert!(sent.contains("UID SEARCH OR OR X-GM-MSGID 10001 X-GM-MSGID 10002 X-GM-MSGID 10003\r\n"), "{sent}");
+        assert!(!sent.contains("INBOX"), "its whole membership is already known: {sent}");
     }
     #[test]
     fn missing_inbox_global_identity_is_found_in_archive() {
@@ -937,7 +1037,7 @@ mod tests {
         let account = Account { id: 3, ..Default::default() };
         let mut session = mail::extension::Session::new(Wire { input: Cursor::new(script.into_bytes()), output }, &account).unwrap();
         let extensions = session.extensions.clone();
-        let result = fetch_policy_extended(&mut session, &account, &std::env::temp_dir(), &SyncRequest { max_bytes: Some(100_000), known: &[] }, Some(&extensions)).unwrap();
+        let result = fetch_policy_extended(&mut session, &account, &std::env::temp_dir(), &SyncRequest { max_bytes: Some(100_000), known: &[] }, Some(&extensions), Some(&extensions)).unwrap();
         assert_eq!(result.batch.emails[0].remote_global_id, Some(700));
         assert!(result.batch.emails[0].remote_only);
         session.noop().unwrap();
@@ -1003,6 +1103,22 @@ mod tests {
         assert_eq!(attachments[0].name, "report.pdf");
         assert_eq!(attachments[0].mime, "application/pdf");
         assert!(attachments[0].path.is_none() && attachments[0].inline_text.is_none());
+
+        // The name comes as the message wrote it, in each of the forms mail programs use.
+        for parameters in [
+            vec![("FILENAME", "=?UTF-8?Q?Perch=C3=A9_no.pdf?=")],
+            vec![("FILENAME", "=?UTF-8?B?UGVyY2jDqSBuby5wZGY=?=")],
+            vec![("FILENAME*", "UTF-8''Perch%C3%A9%20no.pdf")],
+            vec![("FILENAME*0*", "UTF-8''Perch%C3%A9"), ("FILENAME*1*", "%20no.pdf")],
+        ] {
+            let common = BodyContentCommon {
+                ty: ContentType { ty: "APPLICATION", subtype: "PDF", params: None },
+                disposition: Some(ContentDisposition { ty: "ATTACHMENT", params: Some(parameters.clone()) }),
+                language: None,
+                location: None,
+            };
+            assert_eq!(file_name(&common).as_deref(), Some("Perché no.pdf"), "{parameters:?}");
+        }
     }
 
     #[test]

@@ -1,7 +1,8 @@
-// Wave 7 (sync spec S6, S9): the consent line of «Before you connect», Settings → Accounts →
+// Wave 7 (sync spec S6, S9): the consent line of «Before you connect», the menu of a mailbox in Settings → Accounts,
 // «Mailbox synchronization» and the choice to revoke the access when a device is disabled.
 // Synthetic data only; the preview plays the server.
 import { chromium, expect } from '@playwright/test';
+import assert from 'node:assert/strict';
 
 const browser = await chromium.launch({ channel: 'msedge', headless: true, args: ['--force-prefers-reduced-motion'] });
 const errors = [];
@@ -13,7 +14,7 @@ async function open(server) {
   await page.addInitScript((value) => (window.__previewServer = value), server);
   await page.goto(process.env.QAMILLE_PREVIEW_URL || 'http://127.0.0.1:1420');
   await page.getByRole('button', { name: /^New message/ }).waitFor();
-  await page.getByRole('navigation', { name: 'Sidebar' }).getByRole('button', { name: /^Settings/ }).click();
+  await page.locator('[data-slot="sidebar"]').getByRole('button', { name: /^Settings/ }).click();
   return { page, context };
 }
 async function connect(page) {
@@ -32,13 +33,18 @@ async function signIn(page, form) {
   await expect(page.getByText('User:')).toBeVisible();
 }
 
-async function checkRemovalScope(section) {
-  await section.getByRole('button', { name: 'Remove the mailbox' }).first().click();
-  await expect(section).toContainText('Pending deliveries will be cancelled');
-  await expect(section).toContainText('configuration is also removed from the Qamille server');
-  await expect(section).toContainText('other computers you can choose to keep it');
-  await expect(section).toContainText('Messages at your mail provider remain available');
-  await section.getByRole('button', { name: 'Cancel', exact: true }).click();
+const actions = (page) => page.getByRole('list', { name: 'Configured accounts' }).getByRole('button', { name: 'Actions for alex@studio-example.com' });
+async function checkRemovalScope(page) {
+  await actions(page).click();
+  await page.getByRole('menuitem', { name: 'Remove the mailbox…' }).click();
+  const question = page.getByRole('dialog', { name: 'Remove alex@studio-example.com from this computer?' });
+  await expect(question).toContainText('Pending deliveries will be cancelled');
+  await expect(question).toContainText('configuration is also removed from the Qamille server');
+  await expect(question).toContainText('other computers you can choose to keep it');
+  await expect(question).toContainText('Messages at your mail provider remain available');
+  await question.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(question).toHaveCount(0);
+  await expect(actions(page)).toBeFocused();
 }
 
 try {
@@ -46,7 +52,7 @@ try {
     // A server without sync says nothing about mailboxes.
     const { page, context } = await open({ sync: { available: false, gmail: true } });
     await page.locator('.settings-nav').getByRole('button', { name: 'Accounts', exact: true }).click();
-    await checkRemovalScope(page.getByRole('region', { name: 'Mailbox synchronization' }));
+    await checkRemovalScope(page);
     const form = await connect(page);
     await expect(form.getByText(/mailboxes you connect/)).toHaveCount(0);
     console.log('PASS a server without sync adds no line to the consent');
@@ -62,20 +68,28 @@ try {
     await expect(section.getByRole('status')).toContainText(/On\./);
     await expect(section.getByRole('alert')).toContainText('old@gmail.com was removed or switched off on another computer');
     await section.getByRole('button', { name: 'Remove here too' }).click();
-    await expect(section).toContainText('local drafts');
+    const elsewhere = page.getByRole('dialog', { name: 'Remove old@gmail.com from this computer?' });
+    await expect(elsewhere).toContainText('Downloaded mail and undoable actions will be removed from here');
     expect(await page.evaluate(() => (window.__previewCalls ?? []).includes('sync_resolve_removal'))).toBe(false);
-    await section.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await elsewhere.getByRole('button', { name: 'Cancel', exact: true }).click();
     await section.getByRole('button', { name: 'Keep it only here' }).click();
     await expect(section.getByRole('alert')).toHaveCount(0);
     const general = section.getByRole('switch', { name: /Sync my mailboxes between my computers/ });
     await expect(general).toBeChecked();
     await general.uncheck({ force: true });
     await expect(section.getByRole('status')).toContainText('credentials remain on the server');
-    await checkRemovalScope(section);
+    await checkRemovalScope(page);
     await general.click({ force: true });
     await expect(general).toBeChecked();
-    await expect(section.getByText('alex@studio-example.com')).toBeVisible();
-    await checkRemovalScope(section);
+    // Each mailbox has a switch of its own, in its menu.
+    const shared = page.getByRole('menuitemcheckbox', { name: 'Sync between my computers' });
+    for (const [was, now] of [['true', 'false'], ['false', 'true']]) {
+      await actions(page).click();
+      await expect(shared).toHaveAttribute('aria-checked', was);
+      await shared.click();
+      await expect(page.getByRole('list', { name: 'Configured accounts' }).getByText('Only on this computer')).toHaveCount(now === 'true' ? 0 : 1);
+    }
+    await checkRemovalScope(page);
     console.log('PASS consent line, status, removal scope and the switches');
     // Disabling another device offers to revoke the access.
     await page.locator('.settings-nav').getByRole('button', { name: 'Compute', exact: true }).click();

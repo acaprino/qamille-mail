@@ -11,7 +11,7 @@ import Button from '../ui/Button';
 import { Disclosure } from '../ui/Field';
 import Icon from '../ui/Icon';
 import { ChipStrip, ItemGroup, ItemList, ItemRow } from '../ui/ItemList';
-import { Cluster, Column, Section } from '../ui/Layout';
+import { Cluster, Column } from '../ui/Layout';
 import SearchFilters, { type Person } from './SearchFilters';
 
 export type SearchPanelProps = {
@@ -34,6 +34,7 @@ export type SearchPanelProps = {
 
 export default function SearchPanel({ query, locale, zone, accountId, accounts, labels, sort, closest, advanced, onadvanced, onapply, onsort }: SearchPanelProps) {
   const [people, setPeople] = useState<Person[]>([]);
+  const [frequent, setFrequent] = useState<Person[]>([]);
   const t = tr;
   const recent = recentSearches();
   const today = todayISO(zone);
@@ -43,6 +44,8 @@ export default function SearchPanel({ query, locale, zone, accountId, accounts, 
     let current = true;
     (async () => {
       try {
+        // The people of the mail, those written to most first.
+        const seen = await call<Person[]>('search_suggestions', { accountId });
         let result: Person[];
         try {
           // All accounts: the unified address book. One account: people seen in that mailbox.
@@ -52,11 +55,18 @@ export default function SearchPanel({ query, locale, zone, accountId, accounts, 
           });
           result = list.items.flatMap((c) => c.fields.emails.map((e) => ({ name: c.fields.name, address: e.value })));
         } catch {
-          result = await call<Person[]>('search_suggestions', { accountId });
+          result = seen;
         }
-        if (current) setPeople(result);
+        if (!current) return;
+        setPeople(result);
+        // Mail often has only the address of a recipient: the address book knows the name.
+        setFrequent(
+          seen.slice(0, 6).map((person) => result.find((known) => known.name && known.address.toLowerCase() === person.address.toLowerCase()) ?? person),
+        );
       } catch {
-        if (current) setPeople([]);
+        if (!current) return;
+        setPeople([]);
+        setFrequent([]);
       }
     })();
     return () => {
@@ -99,12 +109,13 @@ export default function SearchPanel({ query, locale, zone, accountId, accounts, 
     },
   ];
   const idle = !query.trim();
-  const frequent = people.slice(0, 6);
 
   return (
     <Column gap="lg">
       <ChipStrip
         aria-label={t('Filtri rapidi', 'Quick filters')}
+        wrap
+        surface="sheet"
         items={quick.map((item, index) => ({ value: String(index), label: item.label, pressed: item.on }))}
         onToggle={(value) => {
           const item = quick[Number(value)];
@@ -112,8 +123,8 @@ export default function SearchPanel({ query, locale, zone, accountId, accounts, 
         }}
       />
       {idle && recent.length > 0 && (
-        <ItemGroup title={t('Ricerche recenti', 'Recent searches')}>
-          <ItemList aria-label={t('Ricerche recenti', 'Recent searches')}>
+        <ItemGroup title={t('Ricerche recenti', 'Recent searches')} flush>
+          <ItemList flush aria-label={t('Ricerche recenti', 'Recent searches')}>
             {recent.map((item) => (
               <ItemRow key={item} title={item} leading={<Icon name="history" size={14} />} onClick={() => onapply(item)} />
             ))}
@@ -121,8 +132,8 @@ export default function SearchPanel({ query, locale, zone, accountId, accounts, 
         </ItemGroup>
       )}
       {idle && frequent.length > 0 && (
-        <Section title={t('Persone', 'People')}>
-          <Cluster gap="xs">
+        <ItemGroup title={t('Persone', 'People')} flush>
+          <Cluster>
             {frequent.map((person) => (
               <Button key={person.address} type="button" variant="secondary" onClick={() => onapply(withSearchFilter(query, 'from', person.address))}>
                 <Avatar name={person.name || person.address} size="xs" decorative />
@@ -130,7 +141,7 @@ export default function SearchPanel({ query, locale, zone, accountId, accounts, 
               </Button>
             ))}
           </Cluster>
-        </Section>
+        </ItemGroup>
       )}
       <Disclosure open={advanced} onOpenChange={onadvanced} label={t('Filtri avanzati', 'Advanced filters')}>
         {advanced && <SearchFilters query={query} locale={locale} zone={zone} people={people} accounts={accounts} labels={labels} sort={sort} closest={closest} onapply={onapply} onsort={onsort} />}

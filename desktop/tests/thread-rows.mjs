@@ -268,7 +268,10 @@ try {
   // ---- Final review, Important 1: an unread reply beyond the cap still marks the closed arrow ----
   // 35 other messages, 30 listed; the one unread message is the last of the five not listed.
   const lastBeyond = IDS.extra + 29;
-  page = await open(withConversation(sample, { extraReplies: 31, read: { [IDS.many]: true, [lastBeyond]: false } }));
+  // It is archived, so the row itself is read: an unread row has its own mark, and its arrow none.
+  const beyond = withConversation(sample, { extraReplies: 31, read: { [IDS.many]: true, [lastBeyond]: false } });
+  beyond.emails.find((email) => email.id === lastBeyond).folder = 'Archive';
+  page = await open(beyond);
   await expect(toggle(page)).toHaveAttribute('aria-expanded', 'false');
   await expect(toggle(page)).toHaveClass(/has-unread/);
   // The arrow is Sigrid's Button: what Qamille adds for an unread reply below is the spot's Dot, not a colour of its own.
@@ -322,8 +325,8 @@ try {
   // B is the last line of the conversation: the next one down the list is the next row.
   await reply(page, IDS.many).locator('[data-reply-open]').focus();
   await page.keyboard.press('e');
-  await expect(messageBody()).toContainText('the design review is now at 3 pm', { timeout: 5000 });
-  await expect(page.locator('.mail-row.selected', { hasText: 'Design review moved to 3 pm' })).toHaveCount(1);
+  await expect(messageBody()).toContainText('I attached the Q4 proposal draft', { timeout: 5000 });
+  await expect(page.locator('.mail-row.selected', { hasText: 'Q4 proposal: can you review by Thursday?' })).toHaveCount(1);
   console.log('PASS Triage from a reply moves on to the next message of the view');
 
   // ---- Final review, Minor 1 raised to Important: a Sent reply stays locked once its row is gone ----
@@ -358,8 +361,9 @@ try {
       window.__previewRowMenu = { calls: [], choice: value };
     }, choice);
   const menuCalls = () => page.evaluate(() => window.__previewRowMenu.calls);
-  // The app opens the first message at start: the conversation right-clicked is another one.
-  await expect(page.locator('.message-title')).toHaveCount(1);
+  // The app opens at start the first message still to read, which is in this conversation: read another one.
+  await page.locator('.mail-row', { hasText: 'Q4 proposal: can you review by Thursday?' }).locator('[data-mail-open]').click();
+  await expect(page.locator('.message-title')).toHaveText('Q4 proposal: can you review by Thursday?');
   await expect(row(page)).not.toHaveClass(/selected/);
   const onShow = await page.locator('.message-title').innerText();
   await page.evaluate(() => (window.__previewCalls = []));
@@ -367,6 +371,8 @@ try {
   await rowMenu(null);
   await opener.click({ button: 'right' });
   await expect(opener).toBeFocused();
+  // The press alone focuses the row: the menu is asked for a moment later, and must be this one's.
+  await expect.poll(async () => (await menuCalls()).length).toBe(1);
   await page.keyboard.press('r');
   await page.keyboard.press('e');
   assert.deepEqual(await page.evaluate(() => window.__previewCalls.filter((command) =>

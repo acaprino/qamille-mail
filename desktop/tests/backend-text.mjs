@@ -10,6 +10,7 @@ test('exact messages are translated, including final punctuation variants', () =
 });
 
 test('templates keep their captures', () => {
+  assert.equal(backendTextItalian('SMTP: permanent error (535): 5.7.8 no'), 'Il server di posta in uscita ha rifiutato il nome utente o la password.');
   assert.equal(backendTextItalian('Attachment unavailable: report.pdf'), 'Allegato non disponibile: report.pdf');
   assert.equal(backendTextItalian('Attachment: Q4 $1.pdf'), 'Allegato: Q4 $1.pdf');
   assert.equal(
@@ -19,6 +20,13 @@ test('templates keep their captures', () => {
   assert.equal(
     backendTextItalian('The Sent folder is unavailable over IMAP. Enable it in Gmail to complete this search.'),
     'La cartella Posta inviata non è disponibile via IMAP. Attivala in Gmail per completare questa ricerca.',
+  );
+});
+
+test('a send the mail server refused says why', () => {
+  assert.equal(
+    backendTextItalian('permanent error (550): 5.1.1 No such user'),
+    'Il server di posta ha rifiutato il messaggio (codice 550): 5.1.1 No such user',
   );
 });
 
@@ -99,8 +107,20 @@ test('wrappers translate the inner backend message and keep third-party text', (
 test('desktop send path and MCP settings messages are translated', () => {
   assert.equal(backendTextItalian('Operation not found'), 'Operazione non trovata.');
   assert.equal(
-    backendTextItalian('This draft already has an active or uncertain delivery. Check the outbox.'),
-    "Questa bozza ha già un invio attivo o dall'esito incerto. Controlla la posta in uscita.",
+    backendTextItalian('This draft already has an active or uncertain delivery. Check your Sent mail before sending it again.'),
+    "Questa bozza ha già un invio attivo o dall'esito incerto. Controlla la posta inviata prima di inviarla di nuovo.",
+  );
+  assert.equal(
+    backendTextItalian('Delivery has not completed. Check your Sent mail before sending again.'),
+    'L’invio non è completato. Controlla la posta inviata prima di inviare di nuovo.',
+  );
+  assert.equal(
+    backendTextItalian('The files did not arrive whole. Attach them again.'),
+    'I file non sono arrivati interi. Allegali di nuovo.',
+  );
+  assert.equal(
+    backendTextItalian('This item could not be read. Attach files, not folders.'),
+    'Impossibile leggere questo elemento. Allega file, non cartelle.',
   );
   assert.equal(
     backendTextItalian('Delivery was attempted but its result could not be saved. Do not resend. Repository lock failed'),
@@ -179,6 +199,25 @@ test('Italian exact messages become English and name the English buttons', () =>
   assert.equal(backendTextEnglish('Fuso non riconosciuto: uso UTC / Unknown time zone: using UTC'), 'Unknown time zone: using UTC');
 });
 
+test('a meeting that is not fully recorded and a failing AI service say why in both languages', () => {
+  const unrecorded = 'The meeting is open but is not being recorded: ';
+  assert.equal(
+    backendTextItalian(`${unrecorded}No audio device is available`),
+    'La riunione è aperta ma non viene registrata: Nessun dispositivo audio disponibile.',
+  );
+  assert.equal(backendTextEnglish(`${unrecorded}Una registrazione è già in corso.`), `${unrecorded}A recording is already in progress.`);
+  assert.equal(
+    backendTextItalian('The microphone is not being recorded: Audio device unavailable: blocked'),
+    'Il microfono non viene registrato: Dispositivo audio non disponibile: blocked',
+  );
+  assert.equal(
+    backendTextItalian('The computer audio is not being recorded: The selected audio source is unavailable').startsWith('L’audio del computer non viene registrato: '),
+    true,
+  );
+  assert.equal(backendTextItalian('The AI service answered 404'), 'Il servizio AI ha risposto con errore 404.');
+  assert.equal(backendTextItalian('The AI service returned an empty answer.'), 'Il servizio AI ha restituito una risposta vuota.');
+});
+
 test('Italian templates keep captures and translate an inner Italian message', () => {
   assert.equal(
     backendTextEnglish("Il servizio di trascrizione ha risposto con errore 503. L'audio rimane salvato."),
@@ -247,6 +286,10 @@ test('contacts messages have Italian text', () => {
     'Write permission not granted for this address book': 'Permesso di scrittura non concesso per questa rubrica.',
     'Contacts data is damaged; original file preserved': 'I dati dei contatti sono danneggiati; il file originale è stato conservato.',
     'Conflict: choose which version to keep': 'Conflitto: scegli quale versione tenere.',
+    'A contact change did not reach Google: Conflict: choose which version to keep': 'Una modifica ai contatti non è arrivata a Google: Conflitto: scegli quale versione tenere.',
+    'Use Google OAuth sign-in in Settings first': 'Collega prima questo account in Impostazioni → Account: «Aggiungi account», poi Google.',
+    'Write the birthday as YYYY-MM-DD, for example 1990-04-23': 'Scrivi il compleanno come AAAA-MM-GG, per esempio 1990-04-23.',
+    'This file has no contacts': 'Questo file non contiene contatti.',
     'Cards seen in mail cannot be deleted; hide them instead': 'Le schede viste nella posta non si eliminano: nascondile.',
     'Allow access to Google Contacts for this account first': "Consenti prima l'accesso ai contatti Google per questo account.",
   };
@@ -337,6 +380,13 @@ test('the errors of the server assistant are translated, also inside «AI error�
   );
 });
 
+test('an event Google already has is said in Italian', () => {
+  assert.equal(
+    backendTextItalian('This event was already created with the earlier details; open it in the calendar to correct it'),
+    'L’evento era già stato creato con i dati di prima: aprilo nel calendario per correggerlo.',
+  );
+});
+
 test('a refused server certificate is told apart from a server that does not answer', () => {
   assert.equal(backendTextItalian('The Qamille server does not answer'), 'Il server Qamille non risponde.');
   assert.equal(
@@ -364,4 +414,22 @@ test('a used-up quota and a missing acceptance of the Terms have a fixed Italian
   );
   assert.equal(backendTextItalian('Mailbox synchronization is paused: the monthly limit of your plan is used up'), 'La sincronizzazione delle caselle è ferma: il limite mensile del tuo piano è finito.');
   assert.equal(backendTextItalian('The Terms and the privacy notice must be accepted to create the account'), "Per creare l'account vanno accettati i Termini e l'informativa.");
+});
+
+test('a refused recipient and a send to check say in Italian what to do', () => {
+  assert.equal(backendTextItalian('Check the recipient address: ann@'), 'Controlla l’indirizzo del destinatario: ann@');
+  assert.match(backendTextItalian('Check whether this message was sent, then close its notice to use the draft again.'), /^Controlla se questo messaggio è partito/);
+});
+
+test('calendar errors say in Italian what to do', () => {
+  assert.match(backendTextItalian('Invalid attendee address'), /^L’indirizzo di un invitato non è valido/);
+  // Google's own words, for an address that Qamille let through.
+  assert.match(backendTextItalian('Invalid attendee email.'), /^L’indirizzo di un invitato non è valido/);
+  assert.equal(backendTextItalian('Event title is required'), 'Scrivi un titolo per l’evento.');
+  assert.equal(backendTextItalian('Event changed; read it again. Current revision: "3451"'), 'L’evento è cambiato altrove. Riaprilo e riprova.');
+  assert.match(backendTextItalian('This key was used for different event content'), /controlla il calendario/);
+  assert.match(backendTextItalian('Local calendars do not expand recurring events; use Google Calendar'), /usa un calendario Google/);
+  const split = (phase) => backendTextItalian(`Event end must be after start Calendar operation ab12, phase ${phase}. Inspect get_calendar_operation or repeat exactly this request to resume.`);
+  assert.equal(split('prepared'), 'La fine deve essere dopo l’inizio.');
+  assert.match(split('original_truncated'), /^La fine deve essere dopo l’inizio\. La modifica della serie è a metà/);
 });

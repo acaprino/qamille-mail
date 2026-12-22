@@ -1036,3 +1036,152 @@ fn send_email_supports_html_bcc_only_and_managed_attachments() {
     assert_eq!(same["operation_id"], response["operation_id"]);
     assert_eq!(mail.sent.load(Ordering::SeqCst), 1);
 }
+
+#[test]
+fn closing_the_notice_of_an_uncertain_send_frees_the_draft_and_sends_nothing() -> AppResult<()> {
+    use qamille::application::{mail::MailService, scheduler::SchedulerService, undo::UndoService};
+    for from_mcp in [false, true] {
+        let (context, mail) = setup();
+        let drafts = DraftService::new(context.clone());
+        let undo = UndoService::new(context.clone(), MailService::new(context.clone()), drafts.clone());
+        let scheduler = SchedulerService::new(context.clone(), drafts.clone());
+        mail.fail.store(true, Ordering::SeqCst);
+        if from_mcp {
+            let op = mcp_outbox::enqueue(context.clone(), 10, None, Some("assistant"), None, true, None)?;
+            assert!(mcp_outbox::execute(context.clone(), op.id).is_err());
+        } else {
+            assert!(drafts.send(10).is_err());
+        }
+        mail.fail.store(false, Ordering::SeqCst);
+        let draft = drafts.list()?.remove(0);
+        assert_eq!(drafts.save(draft.clone()).unwrap_err().code, "delivery_pending");
+        scheduler.tick()?;
+        scheduler.tick()?;
+        let notices = context.read()?.undo_actions.clone();
+        assert_eq!(notices.len(), 1, "one notice, whoever started the send");
+        assert_eq!(notices[0].operation.draft_id(), Some(10));
+
+        undo.dismiss(notices[0].id)?;
+        scheduler.tick()?;
+        mcp_outbox::tick(context.clone())?;
+        assert!(context.read()?.undo_actions.is_empty());
+        assert_eq!(mail.sent.load(Ordering::SeqCst), 1, "never sent again by itself");
+        if from_mcp {
+            drafts.save(Draft { body: "Edited".into(), ..draft })?;
+        }
+        drafts.send(10)?;
+        assert_eq!(mail.sent.load(Ordering::SeqCst), 2);
+        assert!(context.read()?.drafts.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn a_failure_the_scheduler_met_first_is_retried_like_ones_own() -> AppResult<()> {
+    let (context, mail) = setup();
+    mail.cannot_submit.store(true, Ordering::SeqCst);
+    let drafts = DraftService::new(context.clone());
+    assert!(drafts.send(10).is_err());
+    // The scheduler has claimed the retry when the queue asks for the same send, and fails too.
+    context.update(|store| {
+        store.outbox[0].status = DeliveryStatus::Sending;
+        store.outbox[0].updated_at = Time.now();
+        Ok(())
+    })?;
+    let failing = context.clone();
+    let scheduler = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        failing.update(|store| {
+            store.outbox[0].status = DeliveryStatus::Failed;
+            store.outbox[0].error = Some("Connection error: offline".into());
+            Ok(())
+        })
+    });
+    let error = drafts.send(10).unwrap_err();
+    scheduler.join().unwrap()?;
+    assert_eq!((error.code, error.message.as_str()), ("delivery_not_started", "Connection error: offline"));
+    assert_eq!(mail.sent.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[test]
+fn a_wrong_address_is_named_and_a_name_with_punctuation_passes() -> AppResult<()> {
+    let (context, _) = setup();
+    let drafts = DraftService::new(context.clone());
+    context.update(|store| { store.drafts[0].to = "Rossi (Acme) <to@example.invalid>, ann@".into(); Ok(()) })?;
+    let error = drafts.validate_send(10).unwrap_err();
+    assert_eq!((error.code, error.message.as_str()), ("validation", "Check the recipient address: ann@"));
+    context.update(|store| { store.drafts[0].to = "Rossi (Acme) <to@example.invalid>".into(); Ok(()) })?;
+    drafts.validate_send(10)?;
+    Ok(())
+}
+
+#[test]
+fn a_reply_to_ones_own_message_goes_on_with_the_conversation() -> AppResult<()> {
+    let (context, mail) = setup();
+    let drafts = DraftService::new(context.clone());
+    context.update(|store| {
+        store.settings.locale = "it-IT".into();
+        store.settings.time_zone = "Asia/Tokyo".into();
+        for (id, parent) in [(1, ""), (2, "m1@example.invalid"), (3, "m2@example.invalid")] {
+            store.emails.push(Email {
+                id, account_id: 1, message_id: format!("m{id}@example.invalid"), in_reply_to: parent.into(),
+                from_addr: "Sender@example.test".into(), to: vec!["client@example.invalid".into(), "sender@example.test".into()],
+                subject: "Prova".into(), body: "Testo".into(), read: true, ..Default::default()
+            });
+        }
+        Ok(())
+    })?;
+    let reply = drafts.create(None, Some(3), false)?;
+    assert_eq!(reply.to, "client@example.invalid");
+    // Midnight UTC is nine in Tokyo: the quote says the time of Settings, not the computer's.
+    assert_eq!(reply.quote, "Il gio 01 gen 1970, 09:00, Sender@example.test ha scritto:\nTesto");
+    let forward = drafts.create(None, Some(3), true)?;
+    assert!(forward.quote.starts_with("---------- Messaggio inoltrato ----------\nDa: Sender@example.test\n"), "{}", forward.quote);
+    context.update(|store| { store.settings.locale = "en-US".into(); Ok(()) })?;
+    assert!(drafts.create(None, Some(3), false)?.quote.contains(" wrote:\n"));
+    drafts.send(reply.id)?;
+    let messages = mail.messages.lock().unwrap();
+    assert_eq!(messages[0].in_reply_to.as_deref(), Some("m3@example.invalid"));
+    assert_eq!(messages[0].references, ["m1@example.invalid", "m2@example.invalid"]);
+    Ok(())
+}
+
+#[test]
+fn a_reply_names_also_the_messages_of_the_conversation_that_are_not_saved_here() -> AppResult<()> {
+    let (context, mail) = setup();
+    let drafts = DraftService::new(context.clone());
+    let ids = |numbers: std::ops::RangeInclusive<u32>| numbers.map(|n| format!("m{n}@example.invalid")).collect::<Vec<_>>();
+    context.update(|store| {
+        // The third came with its References; the fourth, sent from here, knows only its parent. The last names thirty.
+        for (id, parent, references) in [(3, 2, ids(1..=2)), (4, 3, vec![]), (31, 30, ids(1..=30))] {
+            store.emails.push(Email {
+                id, account_id: 1, message_id: format!("m{id}@example.invalid"), in_reply_to: format!("m{parent}@example.invalid"), references,
+                from_addr: "client@example.invalid".into(), to: vec!["sender@example.test".into()], subject: format!("Prova {id}"), read: true, ..Default::default()
+            });
+        }
+        Ok(())
+    })?;
+    for id in [4, 31] {
+        let reply = drafts.create(None, Some(id), false)?;
+        drafts.send(reply.id)?;
+    }
+    let messages = mail.messages.lock().unwrap();
+    assert_eq!(messages[0].references, ids(1..=3));
+    assert_eq!(messages[1].references, [ids(1..=1), ids(12..=30)].concat());
+    Ok(())
+}
+
+#[test]
+fn after_a_message_without_a_signature_the_next_one_starts_without_it() -> AppResult<()> {
+    let (context, _) = setup();
+    let drafts = DraftService::new(context.clone());
+    context.update(|store| {
+        store.signatures.push(Signature { id: 7, name: "Lavoro".into(), body: "Saluti".into(), ..Default::default() });
+        Ok(())
+    })?;
+    assert_eq!(drafts.create(Some(1), None, false)?.signature_id, Some(7));
+    drafts.send(10)?;
+    assert_eq!(drafts.create(Some(1), None, false)?.signature_id, None);
+    Ok(())
+}

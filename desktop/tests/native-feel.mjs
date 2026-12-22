@@ -365,6 +365,8 @@ check('14. every WebView locks its root against overscroll (rule 4, audit Q5)', 
     assert.ok(bodiesOf(css, selector).some((body) => declaration.test(body)), why);
   const system = read('src/theme/base.css');
   const reminder = read('src/reminder/reminder.css');
+  // Tailwind leaves an `@import url(…)` alone: the chip then opens without a single class of Sigrid.
+  assert.doesNotMatch(stripComments(reminder), /@import\s+url\(/, 'reminder.css: import with a plain string');
   // A precision touchpad or a touchscreen must never slide the whole view and uncover the window
   // background: on html (the scroller of the viewport) and on the document, in the main window and the chip.
   locked(system, 'html', /overscroll-behavior:\s*none/, 'system.css: html needs overscroll-behavior: none');

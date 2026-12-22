@@ -15,7 +15,8 @@ export type GoogleSignInDialogProps = {
   hide: () => void;
   cancel: () => void;
   retry: () => void;
-  setup: () => void;
+  /** Opens the guide to one's own Google client: absent where the edition carries one. */
+  setup?: () => void;
 };
 
 export default function GoogleSignInDialog({ pending, error, hide, cancel, retry, setup }: GoogleSignInDialogProps) {
@@ -50,16 +51,18 @@ export default function GoogleSignInDialog({ pending, error, hide, cancel, retry
       {error ? (
         <Column gap="sm" align="start">
           <Note tone="error" title={error} />
-          <Button variant="text" onClick={setup}>
-            {tr("Come attivare l'accesso Google", 'How to set up Google sign-in')}
-          </Button>
+          {setup && (
+            <Button variant="text" onClick={setup}>
+              {tr("Come attivare l'accesso Google", 'How to set up Google sign-in')}
+            </Button>
+          )}
         </Column>
       ) : (
         <Column gap="sm">
           <Text as="p" variant="soft">
             {tr(
-              'Inserisci email e password nella pagina di Google, poi autorizza l’accesso. Se hai già effettuato l’accesso, scegli il tuo account.',
-              'Enter your email and password on Google’s page, then approve access. If you are already signed in, just choose your account.',
+              'Scegli il tuo account nella pagina di Google e seleziona tutte le caselle: basta questo accesso per posta, calendario e contatti.',
+              'Choose your account on Google’s page and tick every box: this one sign-in covers mail, calendar and contacts.',
             )}
           </Text>
           <Text as="p" variant="muted">

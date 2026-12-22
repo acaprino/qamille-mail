@@ -20,6 +20,11 @@ export function cancelGoogle(): Promise<void> {
   return call<void>('cancel_google_sign_in');
 }
 
+/** The person stopped the wait for Google: nothing went wrong, so nothing is reported. */
+export function signInStopped(error: unknown): boolean {
+  return error instanceof Error && error.message === 'Sign-in stopped.';
+}
+
 // The Google page the sign-in waits on (null when none waits): for a browser window that never appeared.
 export function googleSignInPage(): Promise<string | null> {
   return call<string | null>('google_sign_in_page');

@@ -1,6 +1,7 @@
 //! Real accounts: IMAP download and flag sync, SMTP sending (with attachments).
 
 use crate::attach;
+use crate::domain::gmail_labels::encode_modified_utf7;
 use crate::model::{Account, AccountKind, Attachment, Email, Store};
 use lettre::message::{Attachment as LAttachment, Mailbox, MultiPart, SinglePart, header::ContentType};
 use lettre::transport::smtp::authentication::{Credentials, Mechanism};
@@ -282,8 +283,23 @@ pub(super) fn authenticate<T: std::io::Read + std::io::Write>(client: imap::Clie
     if a.oauth_client_id.is_empty() {
         return client.login(user, &a.password).map_err(|e| format!("IMAP login: {}", e.0));
     }
-    let token = crate::oauth::access_token(a)?;
-    client.authenticate("XOAUTH2", &XOAuth2 { user: user.to_string(), token }).map_err(|e| format!("IMAP login: {}", e.0))
+    sign_in_with_token(client, user, crate::oauth::access_token(a)?, || {
+        crate::oauth::forget_access_token(&a.email);
+        crate::oauth::access_token(a)
+    })
+}
+
+/// Google can cancel an access token before it runs out: a refused one is renewed once, so a revoked
+/// access is reported by the renewal and not taken for a passing IMAP error.
+fn sign_in_with_token<T: std::io::Read + std::io::Write>(client: imap::Client<T>, user: &str, token: String, renew: impl FnOnce() -> Result<String, String>) -> Result<imap::Session<T>, String> {
+    let (error, client) = match client.authenticate("XOAUTH2", &XOAuth2 { user: user.to_string(), token }) {
+        Ok(session) => return Ok(session),
+        Err(refused) => refused,
+    };
+    if !matches!(error, imap::Error::No(_)) {
+        return Err(format!("IMAP login: {error}"));
+    }
+    client.authenticate("XOAUTH2", &XOAuth2 { user: user.to_string(), token: renew()? }).map_err(|e| format!("IMAP login: {}", e.0))
 }
 
 struct XOAuth2 {
@@ -470,7 +486,10 @@ pub(super) fn parse_message_inner(raw: &[u8], id: u64, account_id: u32, attach_d
     let mut attachments = Vec::new();
     for (i, part) in msg.attachments().enumerate() {
         let name = part.attachment_name().unwrap_or("attachment").to_string();
-        let safe: String = name.chars().map(|c| if r#"\/:*?"<>|"#.contains(c) { '_' } else { c }).collect();
+        let safe: String = name.chars().map(|c| if c.is_control() || r#"\/:*?"<>|"#.contains(c) { '_' } else { c }).collect();
+        // A file name has a limit of 255: the end is kept, it holds the extension.
+        let cut = safe.char_indices().map(|(at, _)| at).find(|at| safe.len() - at <= 150).unwrap_or(0);
+        let safe = &safe[cut..];
         let bytes = part.contents();
         let path = attach_dir.and_then(|dir| {
             use sha2::{Digest, Sha256};
@@ -503,6 +522,7 @@ pub(super) fn parse_message_inner(raw: &[u8], id: u64, account_id: u32, attach_d
     let message_id = msg.message_id().unwrap_or("").to_string();
     let in_reply_to = msg.in_reply_to().as_text().map(String::from);
     let thread = in_reply_to.clone().unwrap_or_else(|| message_id.clone());
+    let references = msg.references().as_text_list().unwrap_or_default().iter().map(|id| id.to_string()).collect();
     Some(Email {
         id,
         account_id,
@@ -513,6 +533,7 @@ pub(super) fn parse_message_inner(raw: &[u8], id: u64, account_id: u32, attach_d
         from_name,
         from_addr,
         reply_to_addresses: addr_list(msg.reply_to()),
+        references,
         to: addr_list(msg.to()),
         cc: addr_list(msg.cc()),
         subject: msg.subject().unwrap_or("(no subject)").to_string(),
@@ -608,7 +629,7 @@ fn push_message_action_in<T: std::io::Read + std::io::Write>(s: &mut extension::
 fn apply_session_action<T: std::io::Read + std::io::Write>(s: &mut extension::Session<T>, uid: u32, action: Remote) -> Result<(), String> {
     match action {
         Remote::Archive => s.extensions.store_labels(uid, '-', "\\Inbox"),
-        Remote::RemoveLabel(label) => s.extensions.store_labels(uid, '-', &imap_quote(&label)?),
+        Remote::RemoveLabel(label) => s.extensions.store_labels(uid, '-', &imap_quote(&encode_modified_utf7(&label))?),
         other => apply_uid_action(&mut **s, uid, other),
     }
 }
@@ -660,7 +681,7 @@ fn resolve_identity_in<T: std::io::Read + std::io::Write>(s: &mut extension::Ses
     Ok(resolved)
 }
 
-fn apply_uid_action<T:std::io::Read+std::io::Write>(s: &mut imap::Session<T>, uid: u32, action: Remote) -> Result<(), String> {
+pub(super) fn apply_uid_action<T:std::io::Read+std::io::Write>(s: &mut imap::Session<T>, uid: u32, action: Remote) -> Result<(), String> {
     let set = uid.to_string();
     if matches!(&action,Remote::Spam){
         let folders=s.list(Some(""),Some("*")).map_err(|e|e.to_string())?;
@@ -673,14 +694,16 @@ fn apply_uid_action<T:std::io::Read+std::io::Write>(s: &mut imap::Session<T>, ui
         Remote::Flag(true) => s.uid_store(&set, "+FLAGS (\\Flagged)").map(|_| ()),
         Remote::Flag(false) => s.uid_store(&set, "-FLAGS (\\Flagged)").map(|_| ()),
         Remote::Move(folder) => s.uid_mv(&set, &folder).or_else(|_| {
-            s.uid_copy(&set, &folder)?;
+            // The crate quotes the mailbox of a MOVE and not the one of a COPY.
+            s.uid_copy(&set, format!("\"{}\"", folder.replace('\\', "\\\\").replace('"', "\\\"")))?;
             s.uid_store(&set, "+FLAGS (\\Deleted)")?;
             // Never expunge unrelated messages already marked Deleted by another client.
             s.uid_expunge(&set).map(|_| ())
         }),
         Remote::Label(label) => {
+            let label = encode_modified_utf7(&label);
             let _ = s.create(&label);
-            s.uid_copy(&set, &label)
+            s.uid_copy(&set, imap_quote(&label)?)
         }
         Remote::Archive | Remote::RemoveLabel(_) => return Err("Gmail label changes need the extension session".into()),
         Remote::Spam=>unreachable!("Spam was resolved to the provider folder before dispatch"),
@@ -763,6 +786,38 @@ pub(super) fn search_in<T: std::io::Read + std::io::Write>(
     Ok(RemoteSearchPage { emails, total, mailbox_total, next })
 }
 
+/// After a reply imap could not read, leaves the connection ready for the next command. Any other error is the result.
+pub(super) fn recover(error: &imap::Error, stream: Option<&dyn GmailExtensions>) -> Result<(), String> {
+    match (error, stream) {
+        (imap::Error::Parse(imap::error::ParseError::Invalid(read)), Some(stream)) => stream.drain(read),
+        _ => Err(error.to_string()),
+    }
+}
+
+/// Headers, flags and structure of `uids`. A message whose structure imap cannot read (a name that is
+/// not UTF-8, an odd nested message) fails the reply of its whole group, and would stop the sync of the
+/// account for good: the group is read again in halves, and that message without its structure.
+pub(super) fn fetch_rows<T: std::io::Read + std::io::Write>(
+    s: &mut imap::Session<T>,
+    stream: Option<&dyn GmailExtensions>,
+    uids: &[u32],
+) -> Result<Vec<imap::types::ZeroCopy<Vec<imap::types::Fetch>>>, String> {
+    let set = uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+    match s.uid_fetch(&set, "(UID FLAGS RFC822.SIZE INTERNALDATE BODYSTRUCTURE BODY.PEEK[HEADER])") {
+        Ok(rows) => Ok(vec![rows]),
+        Err(error) => {
+            recover(&error, stream)?;
+            if uids.len() > 1 {
+                let (first, rest) = uids.split_at(uids.len() / 2);
+                let mut rows = fetch_rows(s, stream, first)?;
+                rows.extend(fetch_rows(s, stream, rest)?);
+                return Ok(rows);
+            }
+            s.uid_fetch(&set, "(UID FLAGS RFC822.SIZE INTERNALDATE BODY.PEEK[HEADER])").map(|rows| vec![rows]).map_err(|e| e.to_string())
+        }
+    }
+}
+
 /// Metadata-only rows for `uids` of the examined `folder`: headers, flags,
 /// structure and Gmail labels in two requests, never a body (INV-1). A message
 /// deleted meanwhile is simply missing; a draft is left out.
@@ -778,10 +833,12 @@ pub(super) fn fetch_metadata<T: std::io::Read + std::io::Write>(
         return Ok(Vec::new());
     }
     let set = uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
-    let rows = s.uid_fetch(&set, "(UID FLAGS RFC822.SIZE INTERNALDATE BODYSTRUCTURE BODY.PEEK[HEADER])").map_err(|e| e.to_string())?;
+    let extensions = s.extensions.clone();
+    let rows = fetch_rows(s, Some(&extensions), uids)?;
     let gmail = s.extensions.metadata(&set)?;
     Ok(rows
         .iter()
+        .flat_map(|rows| rows.iter())
         .filter_map(|row| metadata_row(row, account_id, folder, uid_validity, logical, row.uid.and_then(|uid| gmail.get(&uid))))
         .collect())
 }
@@ -926,6 +983,8 @@ pub(super) fn metadata_row(
         email.starred |= placement.starred;
     }
     if let Some(structure) = row.bodystructure() {
+        // The headers alone of a message in parts read as an attachment of their own.
+        email.attachments.clear();
         super::mail_cache_download::attachment_metadata(structure, &mut email.attachments);
     }
     if email.date_missing {
@@ -960,9 +1019,10 @@ mod search_transport_tests {
     #[test]
     fn parse_keeps_the_in_reply_to_header() {
         let reply = parse_message_inner(
-            b"From: a@x\r\nMessage-ID: <child@x>\r\nIn-Reply-To: <parent@x>\r\nSubject: Re: s\r\n\r\nBody",
+            b"From: a@x\r\nMessage-ID: <child@x>\r\nIn-Reply-To: <parent@x>\r\nReferences: <root@x>\r\n <parent@x>\r\nSubject: Re: s\r\n\r\nBody",
             1, 1, None,
         ).unwrap();
+        assert_eq!(reply.references, ["root@x", "parent@x"]);
         assert_eq!(reply.in_reply_to, "parent@x");
         assert_eq!(reply.thread_id, "parent@x", "thread_id keeps its meaning");
         let root = parse_message_inner(b"From: a@x\r\nMessage-ID: <root@x>\r\nSubject: s\r\n\r\nBody", 2, 1, None).unwrap();
@@ -982,6 +1042,8 @@ pub struct Outgoing {
     /// When set, sent together with the plain text so every mail program can show it.
     pub html: Option<String>,
     pub in_reply_to: Option<String>,
+    /// The Message-IDs above `in_reply_to`, oldest first.
+    pub references: Vec<String>,
     pub attachments: Vec<String>,
 }
 
@@ -989,7 +1051,86 @@ pub fn split_addrs(s: &str) -> Vec<String> {
     crate::application::drafts::addresses(s)
 }
 
+/// Marks the Content-ID of the pictures that `build_delivery` moves out of the text.
+const PICTURE_ID: &str = "qamille-picture-";
+
+struct Picture {
+    id: String,
+    name: String,
+    mime: ContentType,
+    bytes: Vec<u8>,
+}
+
+/// The picture of an attribute value such as `data:image/png;base64,...`.
+fn embedded_picture(value: &str) -> Option<Picture> {
+    use sha2::{Digest, Sha256};
+    let (mime, data) = value.strip_prefix("data:")?.split_once(";base64,")?;
+    let kind = mime.strip_prefix("image/")?.split(['+', ';']).next()?;
+    let bytes = super::gmail_drafts::decode(data).ok()?;
+    Some(Picture {
+        id: format!("{PICTURE_ID}{:x}@qamille.local", Sha256::digest(&bytes)),
+        name: format!("image.{kind}"),
+        mime: ContentType::parse(mime).ok()?,
+        bytes,
+    })
+}
+
+/// The HTML with every embedded picture replaced by a `cid:` address, and the pictures, each once.
+fn detach_pictures(html: &str) -> (String, Vec<Picture>) {
+    const START: &str = "data:image/";
+    let mut text = String::new();
+    let mut pictures: Vec<Picture> = Vec::new();
+    let mut rest = html;
+    while let Some(at) = rest.find(START) {
+        let (before, value) = rest.split_at(at);
+        text.push_str(before);
+        let quote = before.chars().next_back().filter(|c| matches!(c, '"' | '\''));
+        let value = quote
+            .filter(|_| before[..before.len() - 1].ends_with("src=") && before.rfind('<') > before.rfind('>'))
+            .and_then(|quote| value.split_once(quote))
+            .map(|(value, _)| value);
+        match value.and_then(|value| Some((value.len(), embedded_picture(value)?))) {
+            Some((length, picture)) => {
+                text.push_str("cid:");
+                text.push_str(&picture.id);
+                if !pictures.iter().any(|known| known.id == picture.id) {
+                    pictures.push(picture);
+                }
+                rest = &rest[at + length..];
+            }
+            None => {
+                text.push_str(START);
+                rest = &rest[at + START.len()..];
+            }
+        }
+    }
+    text.push_str(rest);
+    (text, pictures)
+}
+
+/// Name and digest of every file a message carries, for `outgoing_fingerprint`: a detached picture
+/// belongs to the text, not to the files.
+pub(super) fn file_digests(message: &mail_parser::Message) -> Vec<(String, String)> {
+    use sha2::{Digest, Sha256};
+    message
+        .attachments()
+        .filter(|part| !part.content_id().is_some_and(|id| id.trim_start_matches('<').starts_with(PICTURE_ID)))
+        .map(|part| (part.attachment_name().unwrap_or("attachment").to_string(), format!("{:x}", Sha256::digest(part.contents()))))
+        .collect()
+}
+
+/// The message as a saved draft keeps it: embedded pictures stay in the HTML, to be edited again.
 pub fn build_message(a: &Account, from_name: &str, out: &Outgoing) -> Result<Message, String> {
+    build(a, from_name, out, |html| (html.to_string(), Vec::new()))
+}
+
+/// The message as it leaves: embedded pictures travel as parts, because Gmail does not show `data:` ones.
+pub fn build_delivery(a: &Account, from_name: &str, out: &Outgoing) -> Result<Message, String> {
+    build(a, from_name, out, detach_pictures)
+}
+
+fn build(a: &Account, from_name: &str, out: &Outgoing, pictures: fn(&str) -> (String, Vec<Picture>)) -> Result<Message, String> {
+    use crate::domain::mail_identity::parse_recipient;
     // Built from its two parts: a name like "Rossi, Mario" is not valid inside a typed-out address.
     let address = a.sender_address(out.from_alias.as_deref())
         .ok_or("Choose a sender configured for this account")?
@@ -998,30 +1139,41 @@ pub fn build_message(a: &Account, from_name: &str, out: &Outgoing) -> Result<Mes
     let mut b = Message::builder().from(from).subject(out.subject.clone());
     if let Some(id)=&out.message_id { b=b.message_id(Some(id.clone())); }
     for t in &out.to {
-        b = b.to(t.parse().map_err(|e| format!("To {t}: {e}"))?);
+        b = b.to(parse_recipient(t).map_err(|e| format!("To {t}: {e}"))?);
     }
     for c in &out.cc {
-        b = b.cc(c.parse().map_err(|e| format!("Cc {c}: {e}"))?);
+        b = b.cc(parse_recipient(c).map_err(|e| format!("Cc {c}: {e}"))?);
     }
     // lettre strips Bcc from the serialized headers while retaining its envelope recipients.
     for c in &out.bcc {
-        b = b.bcc(c.parse().map_err(|e| format!("Bcc {c}: {e}"))?);
+        b = b.bcc(parse_recipient(c).map_err(|e| format!("Bcc {c}: {e}"))?);
     }
     if let Some(r) = &out.in_reply_to {
         if !r.is_empty() {
-            let id = if r.starts_with('<') { r.clone() } else { format!("<{r}>") };
-            b = b.in_reply_to(id.clone()).references(id);
+            let bracketed = |id: &String| if id.starts_with('<') { id.clone() } else { format!("<{id}>") };
+            let conversation: Vec<_> = out.references.iter().chain([r]).map(bracketed).collect();
+            b = b.in_reply_to(bracketed(r)).references(conversation.join(" "));
         }
     }
+    let formatted = |html: &str| {
+        let (html, pictures) = pictures(html);
+        if pictures.is_empty() {
+            return MultiPart::alternative_plain_html(out.body.clone(), html);
+        }
+        let related = pictures.into_iter().fold(MultiPart::related().singlepart(SinglePart::html(html)), |part, picture| {
+            part.singlepart(LAttachment::new_inline_with_name(picture.id, picture.name).body(picture.bytes, picture.mime))
+        });
+        MultiPart::alternative().singlepart(SinglePart::plain(out.body.clone())).multipart(related)
+    };
     if out.attachments.is_empty() {
         return match &out.html {
-            Some(h) => b.multipart(MultiPart::alternative_plain_html(out.body.clone(), h.clone())),
+            Some(h) => b.multipart(formatted(h)),
             None => b.header(ContentType::TEXT_PLAIN).body(out.body.clone()),
         }
         .map_err(|e| e.to_string());
     }
     let mut mp = match &out.html {
-        Some(h) => MultiPart::mixed().multipart(MultiPart::alternative_plain_html(out.body.clone(), h.clone())),
+        Some(h) => MultiPart::mixed().multipart(formatted(h)),
         None => MultiPart::mixed().singlepart(SinglePart::plain(out.body.clone())),
     };
     for p in &out.attachments {
@@ -1057,16 +1209,37 @@ pub fn send(a: &Account, from_name: &str, out: &Outgoing) -> Result<(), String> 
 /// Failures before SMTP submission are safe to correct and retry.
 pub fn deliver(a: &Account, from_name: &str, out: &Outgoing) -> crate::application::AppResult<()> {
     use crate::application::AppError;
-    let msg = build_message(a, from_name, out).map_err(AppError::delivery_not_started)?;
-    let transport = smtp_transport(a).map_err(AppError::delivery_not_started)?;
+    let msg = build_delivery(a, from_name, out).map_err(AppError::delivery_not_started)?;
     // lettre connects, authenticates and delivers inside `send`, so a success is
     // the SMTP proof of connectivity that wakes this account's confirmations.
-    transport.send(&msg).map_err(|e| AppError::external(e.to_string()))?;
+    let mut sent = smtp_transport(a).map_err(AppError::delivery_not_started)?.send(&msg);
+    if !a.oauth_client_id.is_empty() && sent.as_ref().is_err_and(token_refused) {
+        crate::oauth::forget_access_token(&a.email);
+        sent = smtp_transport(a).map_err(AppError::delivery_not_started)?.send(&msg);
+    }
+    sent.map_err(|error| {
+        if nothing_delivered(&error) { AppError::delivery_not_started(error.to_string()) } else { AppError::external(error.to_string()) }
+    })?;
     crate::application::connectivity::note_success(a.id);
     Ok(())
 }
 
-fn smtp_transport(a: &Account) -> Result<SmtpTransport, String> {
+/// Whether an SMTP sign-in with an access token was refused, before any message. Gmail answers a
+/// refused token with a challenge, which lettre reports as a client error and not as the 535.
+fn token_refused(error: &lettre::transport::smtp::Error) -> bool {
+    error.is_client() || error.status().is_some_and(|code| u16::from(code) == 535)
+}
+
+/// Whether a failed SMTP send certainly delivered nothing: the server answered with a refusal
+/// (4xx or 5xx, at any step), lettre stopped before the message, or the connection never opened.
+/// A session that broke or timed out while open stays uncertain (INV-008).
+fn nothing_delivered(error: &lettre::transport::smtp::Error) -> bool {
+    error.status().is_some() || error.is_client() || error.is_tls()
+        // lettre has no predicate for the connection phase, only its text.
+        || error.to_string().starts_with("Connection error")
+}
+
+pub(super) fn smtp_transport(a: &Account) -> Result<SmtpTransport, String> {
     let user = if a.username.is_empty() { a.email.clone() } else { a.username.clone() };
     let port = if a.smtp_port == 0 { 465 } else { a.smtp_port };
     let builder = if port == 465 { SmtpTransport::relay(&a.smtp_host) } else { SmtpTransport::starttls_relay(&a.smtp_host) };
@@ -1167,6 +1340,14 @@ mod tests {
             if missing_identity { email.remote_global_id = None; }
             assert!(super::locate_known_message(&mut session, &email).unwrap().is_none());
         }
+    }
+    #[test]
+    fn a_label_travels_quoted_and_in_the_encoding_of_mailbox_names() {
+        let (mut session, output) = scripted_session(b"a1 OK logged in\r\na2 NO exists\r\na3 OK copied\r\n");
+        super::apply_uid_action(&mut session, 7, super::Remote::Label("Fatture \u{e8} pagate".into())).unwrap();
+        let commands = String::from_utf8(output.lock().unwrap().clone()).unwrap();
+        assert!(commands.contains("CREATE \"Fatture &AOg- pagate\"\r\n"), "{commands}");
+        assert!(commands.contains("UID COPY 7 \"Fatture &AOg- pagate\"\r\n"), "{commands}");
     }
     #[test]
     fn move_fallback_expunge_is_limited_to_the_moved_uid() {
@@ -1350,7 +1531,7 @@ mod tests {
     #[test]
     fn blind_copy_is_in_envelope_and_never_in_delivered_headers() {
         let account=crate::model::Account{email:"from@example.test".into(),..Default::default()};
-        let outgoing=super::Outgoing{from_alias:None,message_id:Some("<stable@example.test>".into()),to:vec!["to@example.test".into()],cc:vec![],bcc:vec!["private@example.test".into()],subject:"Test".into(),body:"Synthetic".into(),html:None,in_reply_to:None,attachments:vec![]};
+        let outgoing=super::Outgoing{from_alias:None,message_id:Some("<stable@example.test>".into()),to:vec!["to@example.test".into()],cc:vec![],bcc:vec!["private@example.test".into()],subject:"Test".into(),body:"Synthetic".into(),html:None,in_reply_to:None, references: vec![],attachments:vec![]};
         let message=super::build_message(&account,"Sender",&outgoing).unwrap();
         assert!(message.envelope().to().iter().any(|address|address.to_string()=="private@example.test"));
         let headers=String::from_utf8(message.formatted()).unwrap();
@@ -1492,6 +1673,30 @@ mod tests {
         assert_eq!(server.join().unwrap().trim(), "dXNlcj1tZUBnbWFpbC5jb20BYXV0aD1CZWFyZXIgQVQBAQ==");
     }
 
+    fn token_wire(script: &[u8]) -> (imap::Client<ScriptWire>, std::sync::Arc<std::sync::Mutex<Vec<u8>>>) {
+        let output = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        (imap::Client::new(ScriptWire { input: std::io::Cursor::new(script.to_vec()), output: output.clone() }), output)
+    }
+
+    #[test]
+    fn a_refused_access_token_is_renewed_once_on_the_same_connection() {
+        let (client, output) = token_wire(b"+ \r\na1 NO [AUTHENTICATIONFAILED] Invalid credentials (Failure)\r\n+ \r\na2 OK signed in\r\n");
+        assert!(super::sign_in_with_token(client, "me@example.invalid", "OLD".into(), || Ok("NEW".into())).is_ok());
+        let sent = String::from_utf8(output.lock().unwrap().clone()).unwrap();
+        assert!(sent.contains("a1 AUTHENTICATE XOAUTH2\r\n") && sent.contains("a2 AUTHENTICATE XOAUTH2\r\n"), "{sent}");
+    }
+
+    #[test]
+    fn a_renewal_google_refuses_says_that_the_sign_in_expired() {
+        let (client, _) = token_wire(b"+ \r\na1 NO [AUTHENTICATIONFAILED] Invalid credentials (Failure)\r\n");
+        let error = super::sign_in_with_token(client, "me@example.invalid", "OLD".into(), || Err(crate::oauth::SIGN_IN_EXPIRED.into())).err().unwrap();
+        assert_eq!(crate::oauth::provider_error(error).code, "sign_in_expired");
+        // A lost connection says nothing about the token.
+        let (client, _) = token_wire(b"+ \r\n");
+        let error = super::sign_in_with_token(client, "me@example.invalid", "OLD".into(), || panic!("the token was not refused")).err().unwrap();
+        assert!(error.starts_with("IMAP login: "), "{error}");
+    }
+
     #[test]
     fn attached_eml_files_are_sent_as_messages_when_seven_bit_clean() {
         let dir = std::env::temp_dir().join(format!("qamille-eml-send-{}", std::process::id()));
@@ -1503,7 +1708,7 @@ mod tests {
         let report = dir.join("report.txt");
         std::fs::write(&report, b"plain").unwrap();
         let acc = gmail_account(1, "", "me@gmail.com", "x", [0, 0, 0]);
-        let out = Outgoing { from_alias: None, message_id: None, to: vec!["a@example.com".into()], cc: vec![], bcc: vec![], subject: "S".into(), body: "ciao".into(), html: None, in_reply_to: None, attachments: [&clean, &binary, &report].iter().map(|p| p.to_string_lossy().into_owned()).collect() };
+        let out = Outgoing { from_alias: None, message_id: None, to: vec!["a@example.com".into()], cc: vec![], bcc: vec![], subject: "S".into(), body: "ciao".into(), html: None, in_reply_to: None, references: vec![], attachments: [&clean, &binary, &report].iter().map(|p| p.to_string_lossy().into_owned()).collect() };
         let raw = build_message(&acc, "Me", &out).unwrap().formatted();
         std::fs::remove_dir_all(&dir).unwrap();
         let parsed = mail_parser::MessageParser::default().parse(&raw).unwrap();
@@ -1529,7 +1734,7 @@ mod tests {
             let out = Outgoing {
                 from_alias: None, message_id: None, to: recipients("to"), cc: recipients("cc"),
                 bcc: recipients("bcc"), subject: "S".into(), body: "ciao".into(), html: None,
-                in_reply_to: None, attachments: vec![],
+                in_reply_to: None, references: vec![], attachments: vec![],
             };
             let message = build_message(&acc, "Me", &out).unwrap();
             assert_eq!(message.envelope().to().len(), 1);
@@ -1540,7 +1745,7 @@ mod tests {
     #[test]
     fn a_sender_name_with_punctuation_still_sends() {
         let acc = gmail_account(1, "", "me@gmail.com", "x", [0, 0, 0]);
-        let out = Outgoing { from_alias: None, message_id:None,to: vec!["a@example.com".into()], cc: vec![], bcc: vec![], subject: "S".into(), body: "ciao".into(), html: None, in_reply_to: None, attachments: vec![] };
+        let out = Outgoing { from_alias: None, message_id:None,to: vec!["a@example.com".into()], cc: vec![], bcc: vec![], subject: "S".into(), body: "ciao".into(), html: None, in_reply_to: None, references: vec![], attachments: vec![] };
         for name in ["Rossi, Mario", "Rossi; Mario", "Mario (Rossi)", "Mario <Rossi>", "Mario \"Il Capo\" Rossi", "Jörg Müller", ""] {
             let raw = String::from_utf8(build_message(&acc, name, &out).unwrap_or_else(|e| panic!("{name:?}: {e}")).formatted()).unwrap();
             let from = raw.lines().find(|l| l.starts_with("From:")).unwrap();
@@ -1566,12 +1771,50 @@ mod tests {
     #[test]
     fn formatted_mail_carries_both_versions() {
         let acc = gmail_account(1, "", "me@gmail.com", "x", [0, 0, 0]);
-        let mut out = Outgoing { from_alias: None, message_id:None,to: vec!["a@example.com".into()], cc: vec![], bcc: vec![], subject: "S".into(), body: "ciao".into(), html: Some("<b>ciao</b>".into()), in_reply_to: None, attachments: vec![] };
+        let mut out = Outgoing { from_alias: None, message_id:None,to: vec!["a@example.com".into()], cc: vec![], bcc: vec![], subject: "S".into(), body: "ciao".into(), html: Some("<b>ciao</b>".into()), in_reply_to: None, references: vec![], attachments: vec![] };
         let raw = String::from_utf8(build_message(&acc, "Me", &out).unwrap().formatted()).unwrap();
         assert!(raw.contains("multipart/alternative") && raw.contains("text/plain") && raw.contains("text/html"), "{raw}");
         out.html = None;
         let raw = String::from_utf8(build_message(&acc, "Me", &out).unwrap().formatted()).unwrap();
         assert!(raw.contains("text/plain") && !raw.contains("text/html"), "{raw}");
+    }
+
+    #[test]
+    fn a_picture_in_the_text_leaves_as_a_part_and_stays_inside_a_saved_draft() {
+        let acc = gmail_account(1, "", "me@example.invalid", "x", [0, 0, 0]);
+        let picture = "data:image/png;base64,UElYRUxT";
+        let html = format!("<p>uno</p><img src=\"{picture}\"><img alt=\"due\" src=\"{picture}\"><p>src=\"{picture}\"</p>");
+        let out = Outgoing { from_alias: None, message_id: None, to: vec!["a@example.invalid".into()], cc: vec![], bcc: vec![], subject: "S".into(), body: "uno".into(), html: Some(html.clone()), in_reply_to: None, references: vec![], attachments: vec![] };
+        let raw = build_delivery(&acc, "Me", &out).unwrap().formatted();
+        let sent = mail_parser::MessageParser::default().parse(&raw).unwrap();
+        let text = sent.body_html(0).unwrap();
+        assert_eq!(text.matches("src=\"cid:").count(), 2, "{text}");
+        assert!(text.contains(&format!("<p>src=\"{picture}\"</p>")), "words that look like a picture are left alone: {text}");
+        let parts: Vec<_> = sent.attachments().collect();
+        assert_eq!(parts.len(), 1, "the same picture travels once");
+        assert_eq!(parts[0].contents(), b"PIXELS");
+        let id = parts[0].content_id().unwrap().trim_matches(['<', '>']);
+        assert!(text.contains(&format!("cid:{id}")), "{id}: {text}");
+        assert!(file_digests(&sent).is_empty(), "the local copy knows no such file");
+        let raw = build_message(&acc, "Me", &out).unwrap().formatted();
+        let saved = mail_parser::MessageParser::default().parse(&raw).unwrap();
+        assert_eq!(saved.body_html(0).unwrap().trim_end(), html);
+        assert_eq!(saved.attachments().count(), 0);
+    }
+
+    #[test]
+    fn a_reply_names_the_whole_conversation_and_takes_any_recipient_name() {
+        let acc = gmail_account(1, "", "me@example.invalid", "x", [0, 0, 0]);
+        let out = Outgoing { from_alias: None, message_id: None, to: vec!["Mario Rossi (Acme) <to@example.invalid>".into()], cc: vec!["[Ufficio]: vendite <cc@example.invalid>".into()], bcc: vec!["Anna @ casa <bcc@example.invalid>".into()], subject: "S".into(), body: "ciao".into(), html: None, in_reply_to: Some("c@x.invalid".into()), references: vec!["a@x.invalid".into(), "<b@x.invalid>".into()], attachments: vec![] };
+        let message = build_message(&acc, "Me", &out).unwrap();
+        assert_eq!(message.envelope().to().len(), 3);
+        let raw = message.formatted();
+        let headers = String::from_utf8(raw.clone()).unwrap().replace("\r\n ", " ");
+        assert!(headers.contains("In-Reply-To: <c@x.invalid>\r\n"), "{headers}");
+        assert!(headers.contains("References: <a@x.invalid> <b@x.invalid> <c@x.invalid>\r\n"), "{headers}");
+        let parsed = mail_parser::MessageParser::default().parse(&raw).unwrap();
+        assert_eq!(parsed.to().unwrap().first().unwrap().name(), Some("Mario Rossi (Acme)"));
+        assert_eq!(parsed.cc().unwrap().first().unwrap().address(), Some("cc@example.invalid"));
     }
 
     #[test]
@@ -1620,6 +1863,84 @@ mod tests {
 /// and any refusal, must stay definitive.
 #[cfg(test)]
 mod retry_classification_tests {
+    /// One SMTP session that answers with `replies` in order and then hangs up.
+    fn send_to(replies: &'static [&'static str]) -> lettre::transport::smtp::Error {
+        send_with(replies, |transport| transport)
+    }
+    fn send_with(
+        replies: &'static [&'static str],
+        configure: fn(lettre::transport::smtp::SmtpTransportBuilder) -> lettre::transport::smtp::SmtpTransportBuilder,
+    ) -> lettre::transport::smtp::Error {
+        use lettre::Transport;
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            // No reply at all: the port closes before anyone connects.
+            let Some((greeting, replies)) = replies.split_first() else { return };
+            let (stream, _) = listener.accept().unwrap();
+            let mut writer = stream.try_clone().unwrap();
+            let mut reader = BufReader::new(stream);
+            write!(writer, "{greeting}\r\n").unwrap();
+            let (mut line, mut in_message) = (String::new(), false);
+            for reply in replies {
+                loop {
+                    line.clear();
+                    reader.read_line(&mut line).unwrap();
+                    if !in_message || line == ".\r\n" { break; }
+                }
+                in_message = reply.starts_with("354");
+                write!(writer, "{reply}\r\n").unwrap();
+            }
+            // The last thing the client says stays without an answer.
+            loop {
+                line.clear();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || !in_message || line == ".\r\n" { break; }
+            }
+        });
+        if replies.is_empty() { server.join().unwrap(); }
+        let message = lettre::Message::builder()
+            .from("a@example.invalid".parse().unwrap())
+            .to("b@example.invalid".parse().unwrap())
+            .subject("Test")
+            .body("Text".to_string())
+            .unwrap();
+        let transport = lettre::SmtpTransport::builder_dangerous("127.0.0.1")
+            .port(port)
+            .timeout(Some(std::time::Duration::from_secs(10)));
+        configure(transport).build().send(&message).unwrap_err()
+    }
+
+    #[test]
+    fn a_refused_access_token_is_told_from_the_other_smtp_failures() {
+        use lettre::transport::smtp::authentication::{Credentials, Mechanism};
+        // "eyJzdGF0dXMiOiI0MDEifQ==" is {"status":"401"}: how Gmail refuses a token.
+        for refusal in [
+            &["220 ready", "250-hello\r\n250 AUTH XOAUTH2", "334 eyJzdGF0dXMiOiI0MDEifQ=="][..],
+            &["220 ready", "250-hello\r\n250 AUTH XOAUTH2", "535 5.7.8 Username and Password not accepted"][..],
+        ] {
+            let error = send_with(refusal, |transport| {
+                transport.credentials(Credentials::new("me@example.invalid".into(), "OLD".into())).authentication(vec![Mechanism::Xoauth2])
+            });
+            assert!(super::token_refused(&error) && super::nothing_delivered(&error), "{error}");
+        }
+        let error = send_to(&["220 ready", "250 hello", "250 sender", "550 5.1.1 No such user"]);
+        assert!(!super::token_refused(&error), "{error}");
+    }
+
+    #[test]
+    fn a_send_is_uncertain_only_when_an_open_session_broke() {
+        for (delivered_nothing, replies) in [
+            (true, &[][..]),
+            (true, &["220 ready", "250 hello", "250 sender", "550 5.1.1 No such user"][..]),
+            (true, &["220 ready", "250 hello", "250 sender", "250 recipient", "354 go on", "552 5.7.0 Blocked"][..]),
+            (false, &["220 ready", "250 hello", "250 sender", "250 recipient", "354 go on"][..]),
+        ] {
+            let error = send_to(replies);
+            assert_eq!(super::nothing_delivered(&error), delivered_nothing, "{replies:?}: {error}");
+        }
+    }
+
     #[test]
     fn the_observed_offline_failure_is_retryable() {
         // The real error behind "Impossibile confermare: Segnato come fatto … os error 10060".

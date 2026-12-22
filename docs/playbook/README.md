@@ -31,6 +31,29 @@ Le righe **Verifica subito** indicano un avviso sopra il centro di un pulsante e
 4. Dopo ogni modifica verifica sia lo stato visibile sia la fonte autorevole, ad esempio archivio riletto, file riaperto o ricevuta del simulatore. Confronta con l’altro account. Per le azioni annullabili prova recupero immediato, scadenza, errore e riavvio.
 5. Registra una riga anche per le varianti Windows, i controlli di sistema e le azioni senza pulsante. Le ricette browser fotografano solo gli stati raggiunti e non osservano i menu nativi o chiusi.
 
+## Prova automatica sul programma vero
+
+`npm run test:live` (da `desktop`) apre il `Qamille.exe` pubblico su Windows, preme i suoi pulsanti e controlla che cosa resta in un Google simulato sullo stesso computer: posta IMAP e SMTP, Calendar, Contatti e accesso. Gira solo in GitHub Actions, perché dà a quel computer i nomi di Google, e fa parte dei controlli della [release](../../.github/release.json): se una prova fallisce non si pubblica nulla. Con il nome di una o più aree esegue solo quelle, ad esempio `npm run test:live calendario scrittura`. Per ogni prova fallita lascia l’immagine della finestra in `checks/live`.
+
+Ogni prova ha per titolo ciò che fa e i pulsanti che preme. L’elenco è nel file dell’area. Una nuova funzione riceve la sua prova lì. L’area `lento` ripete i gesti più comuni con un Google che risponde in ritardo, come quello vero, e una casella di 4.000 messaggi: ogni sua prova dice quanti secondi si può aspettare al massimo.
+
+| Scheda | Aree |
+|---|---|
+| [Visualizzazione posta e collegamento account](visualizzazione-posta.md) | [accesso](../../desktop/tests/live/accesso.mjs), [posta](../../desktop/tests/live/posta.mjs), [lento](../../desktop/tests/live/lento.mjs) |
+| [Posta, ricerca e allegati](posta.md) | [posta](../../desktop/tests/live/posta.mjs), [scrittura](../../desktop/tests/live/scrittura.mjs), [ricerca](../../desktop/tests/live/ricerca.mjs) |
+| [Calendario e account](calendario.md) | [calendario](../../desktop/tests/live/calendario.mjs), [impostazioni](../../desktop/tests/live/impostazioni.mjs) |
+| [Riunioni e Meet](riunioni.md) | [riunioni](../../desktop/tests/live/riunioni.mjs) |
+| [Rubrica, assistente e attività](rubrica.md) | [contatti](../../desktop/tests/live/contatti.mjs), [assistente](../../desktop/tests/live/assistente.mjs), [riunioni](../../desktop/tests/live/riunioni.mjs) per la cronologia |
+| [Finestre, scorciatoie e impostazioni](finestre.md) | [impostazioni](../../desktop/tests/live/impostazioni.mjs), [riavvio](../../desktop/tests/live/riavvio.mjs) |
+
+Questa prova dice che Qamille funziona con un Google simulato. Non dice nulla di una casella vera: per quella c’è la prova qui sotto.
+
+Restano da provare sul programma installato, a mano o con il [prompt](prompt.md): il recapito con un vero account Google, le caselle PEC, le schermate dell’edizione Professional, le finestre di Windows per scegliere, salvare e stampare file, la registrazione da un microfono, l’icona accanto all’orologio e le notifiche, l’apertura del browser.
+
+## Prova completa sul programma vero
+
+Il [prompt pronto da copiare](prompt.md) fa eseguire tutte le schede a un agente sul PC Windows, con clic veri nella finestra e due account Google di prova. È l’unica eccezione alle regole del profilo di collaudo: messaggi e inviti partono davvero, ma solo fra quei due account, che non contengono posta vera. L’archivio sta in una cartella a parte (`QAMILLE_DATA`). Ogni esito si controlla nel sito di Google, nell’altra casella o dopo un riavvio. I casi che chiedono un errore simulato restano **bloccati** lì e si provano in automatico.
+
 ## Regressioni da eseguire per prime
 
 | ID | Riproduzione e condizione per superare la prova | Prova mirata |
@@ -51,6 +74,8 @@ Le righe **Verifica subito** indicano un avviso sopra il centro di un pulsante e
 | R14 | Confronta la larghezza dell’oggetto prima, durante e dopo il passaggio del mouse. Apri la tabella e conta le righe occupate da «Status». | [Elenco e lettore V01–V08](visualizzazione-posta.md) |
 | R15 | Collega una seconda casella con la stessa iniziale. Tieni fermo il ricaricamento. Verifica subito colori e presenza, poi esci senza altre modifiche. | [Account A01–A04](visualizzazione-posta.md) |
 | R16 | Ripeti con una preferenza in modifica. Verifica i tre pulsanti anche a 480 px. Scarta la preferenza e riapri la casella. | [Conferma A05–A08](visualizzazione-posta.md) |
+| R17 | Collega un account Google con tutte le caselle spuntate. A fine accesso leggi la pagina del browser, ricaricala e premi Indietro. Ripeti dopo «Annulla». La pagina dice sempre com’è andata, mai «127.0.0.1 ha rifiutato la connessione». Calendario e Rubrica non chiedono un altro accesso. | [Accesso](../../desktop/tests/live/accesso.mjs) |
+| R18 | Apri un evento, segna dove sta «Salva» e fai comparire una notifica, ad esempio sincronizzando senza rete. La notifica sta davanti alla scheda, sopra i pulsanti. Titolo e pulsanti non si spostano, né quando arriva né quando va via. | [Calendario](../../desktop/tests/live/calendario.mjs) |
 
 ## Prove trasversali per ogni flusso
 
@@ -60,7 +85,7 @@ Le righe **Verifica subito** indicano un avviso sopra il centro di un pulsante e
 | Resilienza | Ripeti offline, con 2 s di ritardo, timeout, risposta fuori ordine, permesso negato e ripristino. Interrompi il solo processo di prova durante un salvataggio. Riapri e verifica ultima revisione confermata, eventuale bozza locale, coda e assenza di duplicati. |
 | Stabilità e reattività | Fai sei avvii a freddo e due serie da 25 passaggi. Misura separatamente clic → primo riscontro e clic → dati utilizzabili. Registra mediana, 95° percentile, massimo, memoria e processi residui. Confronta a parità di dati e macchina con la versione precedente. Segnala blocchi, arresti, crescita persistente e regressioni ripetibili. Niente orologio virtuale nelle misure. |
 | Schermo e accessibilità | Ripeti a 1440×900, 1024×768 e al minimo nativo, con scala 100%, 150% e 200%. In anteprima includi 859 e 619 px, tema chiaro e scuro, italiano e inglese, movimento ridotto. Verifica testo lungo, contrasto, focus, scorrimento, comandi compattati e assenza di sovrapposizioni con avvisi. |
-| Privacy | Con consenso negato, credenziali scadute e permessi minimi verifica che non partano dati, registrazioni o immagini remote indesiderate. Controlla che log e avvisi non contengano password, token o Ccn esposti. Per tutte le prove conserva solo evidenze sintetiche. |
+| Privacy | Con consenso negato, credenziali scadute e permessi minimi verifica che non partano dati o registrazioni indesiderate. Controlla che log e avvisi non contengano password, token o Ccn esposti. Per tutte le prove conserva solo evidenze sintetiche. |
 
 ## Esecuzione e registrazione
 

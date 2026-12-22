@@ -16,7 +16,7 @@ use std::{
     fs::{File, OpenOptions},
     io::{Read, Write},
     path::PathBuf,
-    sync::{Arc, Mutex, atomic::AtomicBool},
+    sync::{Arc, Mutex},
 };
 
 impl From<dates::CalendarError> for AppError {
@@ -40,8 +40,25 @@ struct CalendarState {
     creations: BTreeMap<String, Creation>,
     #[serde(default)]
     series_operations: BTreeMap<String, SeriesOperation>,
+    /// The saved events that a read with more pages has not found yet: one entry for each page still to ask.
     #[serde(default)]
-    view_seen: BTreeMap<String, Vec<String>>,
+    open_reads: Vec<(String, Vec<String>)>,
+    /// The calendars each account had when Google last answered.
+    #[serde(default)]
+    calendars: BTreeMap<u32, Vec<Value>>,
+    /// The day on which the occurrences around today were last read, for each calendar.
+    #[serde(default)]
+    occurrences_day: BTreeMap<String, i64>,
+}
+/// A read may be left halfway: only the latest ones are kept.
+const OPEN_READS: usize = 20;
+impl CalendarState {
+    fn remember_read(&mut self, page: String, missing: Vec<String>) {
+        self.open_reads.retain(|(key, _)| *key != page);
+        self.open_reads.push((page, missing));
+        let extra = self.open_reads.len().saturating_sub(OPEN_READS);
+        self.open_reads.drain(..extra);
+    }
 }
 #[derive(Serialize, Deserialize)]
 struct ProjectionBatch {
@@ -179,9 +196,9 @@ pub fn is_remote_projection(id: u64) -> AppResult<bool> {
 /// events, never saves `calendar-state.json` and never updates the workspace.
 pub struct ReminderCalendarReader {
     context: Arc<ServiceContext>,
-    /// Access tokens per account, so a reminder read is one request to Google.
-    tokens: Mutex<HashMap<u32, CachedToken>>,
 }
+/// Calendar access tokens per account, so an operation is one request to Google and not two.
+static TOKENS: Mutex<Option<HashMap<u32, CachedToken>>> = Mutex::new(None);
 struct CachedToken {
     /// The refresh credential it came from: a new calendar consent gets a new token.
     refresh: String,
@@ -193,36 +210,40 @@ const TOKEN_MARGIN_SECS: i64 = 300;
 
 impl ReminderCalendarReader {
     pub fn new(context: Arc<ServiceContext>) -> Self {
-        Self { context, tokens: Mutex::default() }
+        Self { context }
     }
+}
 
-    fn access_token(&self, store: &Store, account: u32) -> AppResult<String> {
-        let refresh = self.context.secrets.get(&format!("calendar:{account}"))?;
-        let now = self.context.clock.now();
-        if let Ok(tokens) = self.tokens.lock()
-            && let Some(token) = tokens.get(&account).filter(|t| t.refresh == refresh && now < t.until)
-        {
-            return Ok(token.access.clone());
-        }
-        let fresh = calendar_tokens(&self.context, store, account)?;
-        let lifetime = i64::try_from(fresh.expires_in).unwrap_or(0);
-        if let Ok(mut tokens) = self.tokens.lock() {
-            tokens.insert(
-                account,
-                CachedToken {
-                    refresh,
-                    access: fresh.access.clone(),
-                    until: now.saturating_add(lifetime).saturating_sub(TOKEN_MARGIN_SECS),
-                },
-            );
-        }
-        Ok(fresh.access)
+fn access_token(context: &ServiceContext, store: &Store, account: u32) -> AppResult<String> {
+    let refresh = context.secrets.get(&format!("calendar:{account}"))?;
+    let now = context.clock.now();
+    if let Ok(tokens) = TOKENS.lock()
+        && let Some(token) = tokens.as_ref().and_then(|t| t.get(&account))
+            .filter(|t| !refresh.is_empty() && t.refresh == refresh && now < t.until)
+    {
+        return Ok(token.access.clone());
     }
+    let fresh = calendar_tokens(context, store, account)?;
+    let lifetime = i64::try_from(fresh.expires_in).unwrap_or(0);
+    if let Ok(mut tokens) = TOKENS.lock() {
+        tokens.get_or_insert_default().insert(
+            account,
+            CachedToken {
+                refresh,
+                access: fresh.access.clone(),
+                until: now.saturating_add(lifetime).saturating_sub(TOKEN_MARGIN_SECS),
+            },
+        );
+    }
+    Ok(fresh.access)
+}
 
-    fn forget_token(&self, account: u32) {
-        if let Ok(mut tokens) = self.tokens.lock() {
-            tokens.remove(&account);
-        }
+/// A token Google turned away is replaced at the next request.
+fn forget_token(account: u32) {
+    if let Ok(mut tokens) = TOKENS.lock()
+        && let Some(tokens) = tokens.as_mut()
+    {
+        tokens.remove(&account);
     }
 }
 impl crate::application::meeting_reminders::ReminderCalendar for ReminderCalendarReader {
@@ -261,7 +282,7 @@ impl crate::application::meeting_reminders::ReminderCalendar for ReminderCalenda
         to: i64,
     ) -> AppResult<Vec<reminders::ReminderCandidate>> {
         let z = self.context.clock.regional(&store.settings).time_zone;
-        let api = GoogleCalendar::new(self.access_token(store, account)?);
+        let api = GoogleCalendar::new(access_token(&self.context, store, account)?);
         let params = vec![
             ("timeMin", dates::rfc3339(from)?),
             ("timeMax", dates::rfc3339(to)?),
@@ -297,7 +318,7 @@ impl crate::application::meeting_reminders::ReminderCalendar for ReminderCalenda
             let result = api
                 .request("GET", &GoogleCalendar::event_path(calendar, None), &params, None, None)
                 // A rejected or expired token is replaced on the next read.
-                .inspect_err(|_| self.forget_token(account));
+                .inspect_err(|_| forget_token(account));
             let result = match result {
                 Ok(result) => result,
                 // One unreadable secondary calendar must not hide the others.
@@ -378,7 +399,7 @@ fn calendar_tokens(context: &ServiceContext, store: &Store, id: u32) -> AppResul
             "Run authorize_calendar to grant calendar access for this account",
         ));
     }
-    // Separate refresh credential prevents calendar consent from disturbing mail access.
+    // A credential of its own: the calendar can be connected, or lost, without disturbing the mail.
     oauth::refresh(
         oauth::TOKEN_URL,
         &account.oauth_client_id,
@@ -388,16 +409,17 @@ fn calendar_tokens(context: &ServiceContext, store: &Store, id: u32) -> AppResul
         ),
         &separate,
     )
-    .map_err(AppError::external)
+    // A consent Google ended keeps its code: the calendar asks to be connected again.
+    .map_err(oauth::provider_error)
 }
 
 fn gateway(context: &ServiceContext, id: u32) -> AppResult<GoogleCalendar> {
     let store = context.read()?;
-    let tokens = calendar_tokens(context, &store, id)?;
+    let access = access_token(context, &store, id)?;
     let repository = context.repository.clone();
     let initial_access = store.settings.mcp_access;
     Ok(
-        GoogleCalendar::new(tokens.access).with_authorization(Arc::new(move || {
+        GoogleCalendar::new(access).with_authorization(Arc::new(move || {
             let current = repository.read()?;
             if current
                 .account(id)
@@ -473,7 +495,7 @@ pub fn catalog() -> Vec<Value> {
             "read_event"|"get_calendar_operation"=>matches!(k.as_str(),"account_id"|"calendar_id"|"id"),
             "find_free_slots"=>matches!(k.as_str(),"account_id"|"calendar_id"|"calendar_ids"|"date"|"from"|"to"|"minutes"|"buffer_minutes"|"work_start"|"work_end"|"weekdays"|"time_zone"),
             "delete_event"=>matches!(k.as_str(),"account_id"|"calendar_id"|"id"|"expected_revision"|"scope"|"send_updates"),
-            "respond_to_event"=>matches!(k.as_str(),"account_id"|"calendar_id"|"id"|"expected_revision"|"rsvp"|"send_updates"),
+            "respond_to_event"=>matches!(k.as_str(),"account_id"|"calendar_id"|"id"|"expected_revision"|"scope"|"rsvp"|"send_updates"),
             "import_events"=>matches!(k.as_str(),"account_id"|"calendar_id"|"ics"|"handle"|"apply"|"idempotency_key"|"send_updates"),
             _=>!matches!(k.as_str(),"cursor"|"limit"|"query"|"from"|"to"|"calendar_ids"|"rsvp"|"buffer_minutes"|"ics"|"handle"|"apply"|"work_start"|"work_end"|"weekdays")
         });}
@@ -562,22 +584,7 @@ fn call_inner(
                 "Use Google OAuth sign-in in Settings first",
             ));
         }
-        // A consent whose token could not be saved is not started; credentials of another
-        // Windows user count as none, and saving the token sets them aside.
-        context.secrets.check_writable()?;
-        let (email, tokens) = oauth::sign_in_with_scope(
-            &account.oauth_client_id,
-            &crate::infrastructure::google_oauth_config::secret_for_client(&account.oauth_client_id, &context.secrets.get_for_sign_in(GOOGLE_SECRET)?),
-            &AtomicBool::new(false),
-            oauth::CALENDAR_SCOPE,
-            &account.email,
-        )
-        .map_err(AppError::external)?;
-        if !email.eq_ignore_ascii_case(&account.email) {
-            return Err(AppError::validation(
-                "Calendar sign-in used a different email; no credentials were changed",
-            ));
-        }
+        let grant = oauth::permission(context.secrets.as_ref(), account, &format!("calendar:{id}"), oauth::CALENDAR_SCOPE)?;
         let latest = context.read()?;
         if latest.account(id).is_none() || latest.settings.mcp_access != have {
             return Err(AppError::new(
@@ -585,9 +592,7 @@ fn call_inner(
                 "Calendar authorization changed during browser consent; credentials were not saved",
             ));
         }
-        context
-            .secrets
-            .set(&format!("calendar:{id}"), &tokens.refresh)?;
+        grant.keep(context.secrets.as_ref(), id)?;
         return Ok(json!({"account_id":id,"status":"authorized","provider_id":"google"}));
     }
     let cal = calendar(args);
@@ -598,7 +603,7 @@ fn call_inner(
             "Account is outside this profile or no longer exists",
         ));
     }
-    match name {
+    let result = match name {
         "list_events" | "search_events" => list_events(&context, args, false),
         "read_event" => read_event(&context, args),
         "create_event" => create_event(&context, args),
@@ -639,7 +644,13 @@ fn call_inner(
             Ok(json!({"operation_id":args["id"],"status":record.status,"result":record.result}))
         }
         _ => Err(AppError::new("unknown_tool", "Unknown calendar tool")),
+    };
+    if let (Err(e), Ok(account)) = (&result, account_id(args))
+        && e.code == "sign_in_expired"
+    {
+        forget_token(account);
     }
+    result
 }
 
 fn list_calendars(
@@ -675,9 +686,7 @@ fn list_calendars(
                 let page = api.request("GET", "/users/me/calendarList", &params, None, None)?;
                 for item in page["items"].as_array().into_iter().flatten() {
                     let id = item["id"].as_str().unwrap_or("");
-                    if allowed(id, allow).is_ok() {
-                        all.push(json!({"id":id,"provider_id":"google","account_id":account.id,"name":item["summary"],"time_zone":item["timeZone"],"writable":matches!(item["accessRole"].as_str(),Some("owner"|"writer")),"role":item["accessRole"],"supports_recurrence":true}));
-                    }
+                    all.push(json!({"id":id,"provider_id":"google","account_id":account.id,"name":item["summary"],"time_zone":item["timeZone"],"writable":matches!(item["accessRole"].as_str(),Some("owner"|"writer")),"role":item["accessRole"],"supports_recurrence":true}));
                 }
                 match page["nextPageToken"].as_str() {
                     Some(next) => cursor = Some(next.into()),
@@ -691,12 +700,33 @@ fn list_calendars(
             }
             Ok(all)
         })();
-        match result {
-            Ok(mut found) => items.append(&mut found),
-            Err(e) => {
-                errors.push(json!({"account_id":account.id,"code":e.code,"message":e.message}))
+        let found = match result {
+            Ok(found) => {
+                // The list just read is good even when its copy for later cannot be written.
+                let _ = save_calendars(account.id, &found);
+                found
             }
-        }
+            Err(e) => {
+                if e.code == "sign_in_expired" {
+                    forget_token(account.id);
+                }
+                errors.push(json!({"account_id":account.id,"code":e.code,"message":e.message}));
+                if matches!(e.code, "sign_in_required" | "sign_in_expired" | "calendar_consent_required") {
+                    Vec::new()
+                } else {
+                    // Without a connection the saved events still have their calendars.
+                    StateFile::open()
+                        .ok()
+                        .and_then(|mut file| file.state.calendars.remove(&account.id))
+                        .unwrap_or_default()
+                }
+            }
+        };
+        items.extend(
+            found
+                .into_iter()
+                .filter(|c| allowed(c["id"].as_str().unwrap_or(""), allow).is_ok()),
+        );
     }
     items.sort_by_key(|v| {
         (
@@ -731,6 +761,24 @@ fn list_calendars(
     )
 }
 
+fn save_calendars(account: u32, found: &[Value]) -> AppResult<()> {
+    let mut file = StateFile::open()?;
+    if file.state.calendars.get(&account).map(Vec::as_slice) == Some(found) {
+        return Ok(());
+    }
+    file.state.calendars.insert(account, found.to_vec());
+    file.save()
+}
+
+/// A Google event as this adapter hands it out and saves it.
+fn google_item(mut event: Value, cal: &str) -> Value {
+    event["revision"] = event["etag"].clone();
+    event["calendar_id"] = json!(cal);
+    event["provider_id"] = json!("google");
+    event["meeting_link"] = json!(reminders::google_meeting_link(&event));
+    event
+}
+
 fn local_value(event: &Event, extra: Option<&Value>, z: &str) -> AppResult<Value> {
     let mut v = extra.cloned().unwrap_or_else(|| json!({}));
     v["id"] = json!(event.id.to_string());
@@ -752,6 +800,13 @@ fn local_value(event: &Event, extra: Option<&Value>, z: &str) -> AppResult<Value
             .collect::<Vec<_>>()
     );
     v["hangoutLink"] = json!(event.meeting_link);
+    // The person's own link stays as written: the editor shows it.
+    v["meeting_link"] = json!(
+        event
+            .meeting_link
+            .clone()
+            .or_else(|| reminders::meeting_link(&[], &event.location, &event.notes))
+    );
     v["revision"] = json!(hash(&json!({"event":event,"extra":extra})));
     Ok(v)
 }
@@ -780,17 +835,14 @@ fn read_event(context: &ServiceContext, args: &Value) -> AppResult<Value> {
     }
     let id = req(args, "id")?;
     let api = gateway(context, account_id(args)?)?;
-    let mut result = api.request(
+    let result = api.request(
         "GET",
         &GoogleCalendar::event_path(cal, Some(id)),
         &[],
         None,
         None,
     )?;
-    result["revision"] = result["etag"].clone();
-    result["calendar_id"] = json!(cal);
-    result["provider_id"] = json!("google");
-    Ok(result)
+    Ok(google_item(result, cal))
 }
 
 fn range(context: &ServiceContext, args: &Value) -> AppResult<(i64, i64)> {
@@ -808,6 +860,48 @@ fn range(context: &ServiceContext, args: &Value) -> AppResult<(i64, i64)> {
     }
     Ok((from, to))
 }
+/// What is saved of a Google calendar between `from` and `to`. A series is there as the occurrences
+/// that live reads and syncs saved; its own entry stands for its first one, unless that is saved too.
+fn cached_events(state: &CalendarState, account: u32, cal: &str, from: i64, to: i64, z: &str) -> Vec<Value> {
+    let at = |side: &Value| dates::google_timestamp(side, z).ok();
+    let saved: Vec<&Value> = state
+        .remote
+        .values()
+        .filter(|p| p.account_id == account && p.calendar_id == cal)
+        .map(|p| &p.event)
+        .collect();
+    let occurrences: HashSet<(&str, i64)> = saved
+        .iter()
+        .copied()
+        .filter_map(|e| Some((e["recurringEventId"].as_str()?, at(&e["originalStartTime"])?)))
+        .collect();
+    let mut found: Vec<(i64, Value)> = saved
+        .iter()
+        .copied()
+        .filter_map(|e| {
+            let (start, end) = (at(&e["start"])?, at(&e["end"])?);
+            let repeated = e["id"].as_str().is_some_and(|id| occurrences.contains(&(id, start)));
+            (start < to && end > from && !repeated).then(|| (start, google_item(e.clone(), cal)))
+        })
+        .collect();
+    found.sort_by_key(|(start, _)| *start);
+    found.into_iter().map(|(_, event)| event).collect()
+}
+
+/// The provider ids saved for a period: a complete read of it that misses one shows that it is gone.
+fn saved_ids(state: &CalendarState, account: u32, cal: &str, from: i64, to: i64, z: &str) -> Vec<String> {
+    state
+        .remote
+        .values()
+        .filter(|p| p.account_id == account && p.calendar_id == cal)
+        .filter(|p| {
+            dates::google_timestamp(&p.event["start"], z).is_ok_and(|s| s < to)
+                && dates::google_timestamp(&p.event["end"], z).is_ok_and(|e| e > from)
+        })
+        .filter_map(|p| p.event["id"].as_str().map(String::from))
+        .collect()
+}
+
 fn list_events(context: &ServiceContext, args: &Value, all: bool) -> AppResult<Value> {
     let cal = calendar(args);
     let (from, to) = range(context, args)?;
@@ -859,26 +953,11 @@ fn list_events(context: &ServiceContext, args: &Value, all: bool) -> AppResult<V
     if args["cached"].as_bool() == Some(true) {
         let account = account_id(args)?;
         let state = StateFile::open_ready(context)?;
-        let items: Vec<_> = state
-            .state
-            .remote
-            .values()
-            .filter(|p| p.account_id == account && p.calendar_id == cal)
-            .filter(|p| {
-                dates::google_timestamp(&p.event["start"], &z).is_ok_and(|s| s < to)
-                    && dates::google_timestamp(&p.event["end"], &z).is_ok_and(|e| e > from)
-            })
-            .map(|p| {
-                let mut v = p.event.clone();
-                v["revision"] = v["etag"].clone();
-                v["calendar_id"] = json!(cal);
-                v["provider_id"] = json!("google");
-                v
-            })
-            .collect();
+        let items = cached_events(&state.state, account, cal, from, to, &z);
         return Ok(json!({"items":items,"meta":{"source":"cache","coverage":"partial"}}));
     }
-    let api = gateway(context, account_id(args)?)?;
+    let account = account_id(args)?;
+    let api = gateway(context, account)?;
     let mut params = vec![
         ("timeMin", dates::rfc3339(from)?),
         ("timeMax", dates::rfc3339(to)?),
@@ -892,19 +971,27 @@ fn list_events(context: &ServiceContext, args: &Value, all: bool) -> AppResult<V
     if !query.is_empty() {
         params.push(("q", query.into()));
     }
-    if let Some(c) = str_arg(args, "cursor") {
-        params.push(("pageToken", c.into()));
-    }
     let mut items = Vec::new();
     let mut pages = 0;
-    let view_key = hash(
-        &json!({"account":account_id(args)?,"calendar":cal,"from":from,"to":to,"query":query}),
-    );
-    if str_arg(args, "cursor").is_none() {
-        let mut state = StateFile::open()?;
-        state.state.view_seen.insert(view_key.clone(), Vec::new());
-        state.save()?;
-    }
+    // Keyed by the page Google will be asked for, so reads that overlap never mix.
+    let read_key = |page: &str| {
+        hash(&json!({"account":account,"calendar":cal,"from":from,"to":to,"query":query,"page":page}))
+    };
+    // Saved before this read and not found by it yet; when that is not known, nothing counts as gone.
+    let mut missing = match str_arg(args, "cursor") {
+        None if query.is_empty() => Some(saved_ids(&StateFile::open()?.state, account, cal, from, to, &z)),
+        None => None,
+        Some(page) => {
+            params.push(("pageToken", page.into()));
+            let key = read_key(page);
+            StateFile::open()?
+                .state
+                .open_reads
+                .into_iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, ids)| ids)
+        }
+    };
     loop {
         let result = api.request(
             "GET",
@@ -913,52 +1000,32 @@ fn list_events(context: &ServiceContext, args: &Value, all: bool) -> AppResult<V
             None,
             None,
         )?;
-        let page_start = items.len();
-        for e in result["items"].as_array().into_iter().flatten() {
-            let mut e = e.clone();
-            e["revision"] = e["etag"].clone();
-            e["calendar_id"] = json!(cal);
-            e["provider_id"] = json!("google");
-            items.push(e);
-        }
-        project_page(context, account_id(args)?, cal, &items[page_start..], &[])?;
+        let page: Vec<Value> = result["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|e| google_item(e.clone(), cal))
+            .collect();
+        project_page(context, account, cal, &page, &[])?;
         let next = result["nextPageToken"].as_str();
-        let mut state = StateFile::open()?;
-        let seen = state.state.view_seen.entry(view_key.clone()).or_default();
-        for e in result["items"].as_array().into_iter().flatten() {
-            if let Some(id) = e["id"].as_str() {
-                if !seen.iter().any(|v| v == id) {
-                    seen.push(id.to_string());
-                }
+        if let Some(missing) = missing.as_mut() {
+            let found: HashSet<&str> = page.iter().filter_map(|e| e["id"].as_str()).collect();
+            missing.retain(|id| !found.contains(id.as_str()));
+            if next.is_none() && !missing.is_empty() {
+                // One moved out of the period while this read ran is still there.
+                let still: HashSet<String> =
+                    saved_ids(&StateFile::open()?.state, account, cal, from, to, &z).into_iter().collect();
+                missing.retain(|id| still.contains(id));
+                project_page(context, account, cal, &[], missing)?;
             }
         }
-        let stale: Vec<String> = if next.is_none() && query.is_empty() {
-            let seen = seen.clone();
-            state
-                .state
-                .remote
-                .values()
-                .filter(|p| p.account_id == account_id(args).unwrap_or(0) && p.calendar_id == cal)
-                .filter(|p| {
-                    dates::google_timestamp(&p.event["start"], &z).is_ok_and(|s| s < to)
-                        && dates::google_timestamp(&p.event["end"], &z).is_ok_and(|e| e > from)
-                })
-                .filter_map(|p| p.event["id"].as_str())
-                .filter(|id| !seen.iter().any(|s| s == id))
-                .map(String::from)
-                .collect()
-        } else {
-            Vec::new()
-        };
-        if next.is_none() {
-            state.state.view_seen.remove(&view_key);
-        }
-        state.save()?;
-        drop(state);
-        if !stale.is_empty() {
-            project_page(context, account_id(args)?, cal, &[], &stale)?;
-        }
+        items.extend(page);
         if !all || next.is_none() {
+            if let (Some(page), Some(missing)) = (next, missing) {
+                let mut state = StateFile::open()?;
+                state.state.remember_read(read_key(page), missing);
+                state.save()?;
+            }
             return Ok(
                 json!({"items":items,"next_cursor":next,"has_more":next.is_some(),"meta":{"coverage":if next.is_some(){"partial"}else{"complete_for_scope"},"source":"google","time_zone":z}}),
             );
@@ -1051,10 +1118,18 @@ fn event_body(context: &ServiceContext, args: &Value, base: Option<&Value>) -> A
         {
             return Err(AppError::validation("Invalid attendee address"));
         }
+        // Google replaces the whole list: a guest who stays keeps their answer and options.
+        let known = body["attendees"].as_array().cloned().unwrap_or_default();
         body["attendees"] = json!(
             addresses
                 .iter()
-                .map(|a| json!({"email":a}))
+                .map(|a| {
+                    known
+                        .iter()
+                        .find(|k| k["email"].as_str().is_some_and(|e| e.eq_ignore_ascii_case(a)))
+                        .cloned()
+                        .unwrap_or_else(|| json!({"email":a}))
+                })
                 .collect::<Vec<_>>()
         );
     }
@@ -1099,6 +1174,7 @@ fn event_body(context: &ServiceContext, args: &Value, base: Option<&Value>) -> A
         "revision",
         "calendar_id",
         "provider_id",
+        "meeting_link",
         "title",
         "etag",
         "created",
@@ -1114,6 +1190,26 @@ fn event_body(context: &ServiceContext, args: &Value, base: Option<&Value>) -> A
         body.as_object_mut().unwrap().remove(k);
     }
     Ok(body)
+}
+
+/// What a PATCH sends: only the fields that change. Google merges it into the event, so a time that
+/// becomes a date (or the reverse) must clear the form it had, or the event would carry both and be
+/// refused.
+fn patch_body(mut body: Value, base: &Value) -> Value {
+    if let Some(fields) = body.as_object_mut() {
+        fields.retain(|key, value| base[key.as_str()] != *value);
+    }
+    for boundary in ["start", "end"] {
+        if body[boundary]["date"].is_string() {
+            body[boundary]["dateTime"] = Value::Null;
+            body[boundary]["timeZone"] = Value::Null;
+        } else if body[boundary]["dateTime"].is_string() {
+            body[boundary]["date"] = Value::Null;
+        } else if let Some(fields) = body.as_object_mut() {
+            fields.remove(boundary);
+        }
+    }
+    body
 }
 
 fn updates(args: &Value, body: Option<&Value>) -> AppResult<String> {
@@ -1132,6 +1228,69 @@ fn updates(args: &Value, body: Option<&Value>) -> AppResult<String> {
         ));
     }
     Ok(value.into())
+}
+
+enum Attempt {
+    /// No earlier request of this creation can have reached the provider.
+    First,
+    Again,
+    Done(Value),
+}
+
+/// Opens the record of a creation. `absent` is the content of an earlier attempt that Google does not have.
+fn begin_creation(
+    creations: &mut BTreeMap<String, Creation>,
+    key: &str,
+    hash: &str,
+    local: bool,
+    absent: Option<&str>,
+) -> AppResult<Attempt> {
+    let mut attempt = Attempt::First;
+    if let Some(record) = creations.get(key) {
+        let complete = record.status == "complete";
+        if record.hash != hash && (complete || absent != Some(record.hash.as_str())) {
+            return Err(AppError::new(
+                "idempotency_conflict",
+                "This key was used for different event content",
+            ));
+        }
+        if complete {
+            return Ok(Attempt::Done(record.result.clone()));
+        }
+        if local {
+            return Err(AppError::new(
+                "operation_unknown",
+                "A previous creation was interrupted; inspect the local calendar before retrying",
+            ));
+        }
+        if record.hash == hash {
+            attempt = Attempt::Again;
+        }
+    }
+    creations.insert(
+        key.into(),
+        Creation {
+            hash: hash.into(),
+            status: "pending".into(),
+            result: Value::Null,
+        },
+    );
+    Ok(attempt)
+}
+
+/// Whether the answer to a creation proves that Google created nothing. A lost or unreadable answer
+/// and a failure on Google's side do not.
+fn refused(error: &AppError) -> bool {
+    matches!(
+        error.code,
+        "sign_in_expired"
+            | "calendar_consent_required"
+            | "calendar_permission_denied"
+            | "permission_denied"
+            | "rate_limited"
+            | "not_found"
+            | "calendar_provider_error"
+    )
 }
 
 fn create_event(context: &ServiceContext, args: &Value) -> AppResult<Value> {
@@ -1158,36 +1317,87 @@ fn create_event(context: &ServiceContext, args: &Value) -> AppResult<Value> {
             ));
         }
     }
+    let known = StateFile::open()?.state.creations.remove(&idkey);
+    if let Some(record) = &known
+        && record.status == "complete"
+        && record.hash == fingerprint
     {
-        let mut state = StateFile::open()?;
-        if let Some(record) = state.state.creations.get(&idkey) {
-            if record.hash != fingerprint {
+        return Ok(record.result.clone());
+    }
+    let event_id = format!(
+        "s{}",
+        hash(&json!({"account":account,"calendar":cal,"key":idem}))
+    );
+    // Before the record is written: what fails here has created nothing.
+    let google = if cal == "local" {
+        None
+    } else {
+        Some((gateway(context, account)?, updates(args, Some(&body))?))
+    };
+    // An attempt whose answer was lost blocks other content only if Google has its event.
+    let mut absent = None;
+    if let (Some((api, _)), Some(record)) = (&google, &known)
+        && record.status != "complete"
+        && record.hash != fingerprint
+    {
+        match api.request("GET", &GoogleCalendar::event_path(cal, Some(&event_id)), &[], None, None) {
+            Err(e) if e.code == "not_found" => absent = Some(record.hash.clone()),
+            Err(e) => return Err(e),
+            Ok(_) => {
                 return Err(AppError::new(
                     "idempotency_conflict",
-                    "This key was used for different event content",
-                ));
-            }
-            if record.status == "complete" {
-                return Ok(record.result.clone());
-            }
-            if cal == "local" {
-                return Err(AppError::new(
-                    "operation_unknown",
-                    "A previous creation was interrupted; inspect the local calendar before retrying",
+                    "This event was already created with the earlier details; open it in the calendar to correct it",
                 ));
             }
         }
-        state.state.creations.insert(
-            idkey.clone(),
-            Creation {
-                hash: fingerprint.clone(),
-                status: "pending".into(),
-                result: Value::Null,
-            },
-        );
-        state.save()?;
     }
-    let mut result = if cal == "local" {
+    let first = {
+        let mut state = StateFile::open()?;
+        let creations = &mut state.state.creations;
+        let first = match begin_creation(creations, &idkey, &fingerprint, cal == "local", absent.as_deref())? {
+            Attempt::Done(result) => return Ok(result),
+            Attempt::First => true,
+            Attempt::Again => false,
+        };
+        state.save()?;
+        first
+    };
+    let mut result = if let Some((api, send_updates)) = google {
+        let mut body = body;
+        body["id"] = json!(event_id);
+        let params = vec![
+            ("sendUpdates", send_updates),
+            ("conferenceDataVersion", "1".into()),
+        ];
+        let posted = api.request(
+            "POST",
+            &GoogleCalendar::event_path(cal, None),
+            &params,
+            Some(&body),
+            None,
+        );
+        if first
+            && let Err(e) = &posted
+            && refused(e)
+        {
+            let mut state = StateFile::open()?;
+            state.state.creations.remove(&idkey);
+            state.save()?;
+        }
+        let remote = match posted {
+            Err(e) if e.code == "already_exists" => api.request(
+                "GET",
+                &GoogleCalendar::event_path(cal, Some(&event_id)),
+                &[],
+                None,
+                None,
+            )?,
+            other => other?,
+        };
+        let remote = google_item(remote, cal);
+        project(context, account, cal, &remote)?;
+        remote
+    } else {
         if body["recurrence"].as_array().is_some_and(|v| !v.is_empty()) {
             return Err(AppError::new(
                 "unsupported_capability",
@@ -1226,39 +1436,6 @@ fn create_event(context: &ServiceContext, args: &Value) -> AppResult<Value> {
             .insert(event.id.to_string(), body.clone());
         state.save()?;
         local_value(&event, Some(&body), &z)?
-    } else {
-        let api = gateway(context, account)?;
-        let mut body = body;
-        let deterministic = format!(
-            "s{}",
-            hash(&json!({"account":account,"calendar":cal,"key":idem}))
-        );
-        body["id"] = json!(deterministic);
-        let params = vec![
-            ("sendUpdates", updates(args, Some(&body))?),
-            ("conferenceDataVersion", "1".into()),
-        ];
-        let mut remote = match api.request(
-            "POST",
-            &GoogleCalendar::event_path(cal, None),
-            &params,
-            Some(&body),
-            None,
-        ) {
-            Err(e) if e.code == "already_exists" => api.request(
-                "GET",
-                &GoogleCalendar::event_path(cal, Some(&deterministic)),
-                &[],
-                None,
-                None,
-            )?,
-            other => other?,
-        };
-        remote["revision"] = remote["etag"].clone();
-        remote["calendar_id"] = json!(cal);
-        remote["provider_id"] = json!("google");
-        project(context, account, cal, &remote)?;
-        remote
     };
     result["status"] = json!("created");
     let mut state = StateFile::open()?;
@@ -1401,13 +1578,19 @@ fn mutate_event(context: &ServiceContext, name: &str, args: &Value) -> AppResult
         ("conferenceDataVersion", "1".into()),
     ];
     if name == "delete_event" {
-        api.request(
+        match api.request(
             "DELETE",
             &GoogleCalendar::event_path(cal, Some(&id)),
             &params,
             None,
             base["etag"].as_str(),
-        )?;
+        ) {
+            // Deleted elsewhere in the meantime: what was asked for is so.
+            Err(e) if e.code == "not_found" => {}
+            other => {
+                other?;
+            }
+        }
         remove_projection(context, account, cal, &id)?;
         return Ok(json!({"id":id,"status":"deleted"}));
     }
@@ -1432,18 +1615,16 @@ fn mutate_event(context: &ServiceContext, name: &str, args: &Value) -> AppResult
         }
         json!({"attendees":attendees})
     } else {
-        event_body(context, args, Some(&base))?
+        patch_body(event_body(context, args, Some(&base))?, &base)
     };
-    let mut result = api.request(
+    let result = api.request(
         "PATCH",
         &GoogleCalendar::event_path(cal, Some(&id)),
         &params,
         Some(&body),
         base["etag"].as_str(),
     )?;
-    result["revision"] = result["etag"].clone();
-    result["calendar_id"] = json!(cal);
-    result["provider_id"] = json!("google");
+    let result = google_item(result, cal);
     project(context, account, cal, &result)?;
     Ok(result)
 }
@@ -1523,10 +1704,7 @@ fn following_events(context: &ServiceContext, name: &str, args: &Value) -> AppRe
             &operation.instance["start"]
         };
         let boundary = dates::google_timestamp(original, &zone(context)?)?;
-        let cutoff = chrono::DateTime::from_timestamp(boundary - 1, 0)
-            .ok_or_else(|| AppError::validation("Series boundary out of range"))?
-            .format("%Y%m%dT%H%M%SZ")
-            .to_string();
+        let cutoff = series_cutoff(original, boundary)?;
         let old_rule = operation.master["recurrence"][0].as_str().unwrap();
         let parts: Vec<&str> = old_rule
             .strip_prefix("RRULE:")
@@ -1667,6 +1845,16 @@ fn following_events(context: &ServiceContext, name: &str, args: &Value) -> AppRe
         }
     }
 }
+/// The UNTIL that ends a series just before `original`: a series of days ends on a day, a timed one
+/// at a UTC instant (RFC 5545, 3.3.10: UNTIL has the type of DTSTART).
+fn series_cutoff(original: &Value, boundary: i64) -> AppResult<String> {
+    let out_of_range = || AppError::validation("Series boundary out of range");
+    if let Some(day) = original["date"].as_str() {
+        let day = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").map_err(|_| out_of_range())?;
+        return Ok(day.pred_opt().ok_or_else(out_of_range)?.format("%Y%m%d").to_string());
+    }
+    Ok(chrono::DateTime::from_timestamp(boundary - 1, 0).ok_or_else(out_of_range)?.format("%Y%m%dT%H%M%SZ").to_string())
+}
 fn following_replacement(
     context: &ServiceContext,
     args: &Value,
@@ -1761,6 +1949,7 @@ fn save_series_operation(id: &str, operation: &SeriesOperation) -> AppResult<()>
 }
 
 fn projected_event(remote: &Value, zone: &str) -> AppResult<Event> {
+    let link = reminders::google_meeting_link(remote);
     let mut event = Event {
         id: 0,
         title: remote["summary"].as_str().unwrap_or("(untitled)").into(),
@@ -1768,12 +1957,12 @@ fn projected_event(remote: &Value, zone: &str) -> AppResult<Event> {
         end: dates::google_timestamp(&remote["end"], zone)?,
         location: remote["location"].as_str().unwrap_or_default().into(),
         notes: remote["description"].as_str().unwrap_or_default().into(),
-        meeting_link: remote["hangoutLink"].as_str().map(String::from),
-        conference: if remote["conferenceData"].is_object() {
+        conference: if link.as_deref().is_some_and(|l| l.starts_with("https://meet.google.com/")) {
             "googleMeet".into()
         } else {
             String::new()
         },
+        meeting_link: link,
         ..Default::default()
     };
     event.attendees = remote["attendees"]
@@ -1893,6 +2082,9 @@ fn remove_projection(context: &ServiceContext, account: u32, cal: &str, id: &str
 /// One provider sync at a time in this process: a full scan removes projections
 /// it did not see, so a concurrent sync of the same calendar must not run.
 static SYNC_LOCK: Mutex<()> = Mutex::new(());
+/// The two past weeks that Riunioni shows, and the six weeks a month's grid can show.
+const OCCURRENCES_BEFORE: i64 = 14 * 86400;
+const OCCURRENCES_AFTER: i64 = 42 * 86400;
 
 fn sync_calendar(context: &ServiceContext, args: &Value) -> AppResult<Value> {
     let cal = calendar(args);
@@ -1916,7 +2108,8 @@ fn sync_calendar(context: &ServiceContext, args: &Value) -> AppResult<Value> {
         .filter_map(|p| p.event["id"].as_str().map(String::from))
         .collect();
     let mut reset = token.is_none();
-    let mut params = vec![("maxResults", "100".into()), ("showDeleted", "true".into())];
+    // Every page rewrites the saved calendar: few large ones, or the first read of a long history takes minutes.
+    let mut params = vec![("maxResults", "1000".into()), ("showDeleted", "true".into())];
     if let Some(token) = token {
         params.push(("syncToken", token));
     }
@@ -1979,10 +2172,26 @@ fn sync_calendar(context: &ServiceContext, args: &Value) -> AppResult<Value> {
             project_page(context, account, cal, &[], &stale)?;
         }
     }
+    // The sync holds a series once: its occurrences around today are read as well, whenever something
+    // changed and once a day, for the pages that show them without a connection.
+    let now = context.clock.now();
+    let today = now / 86400;
+    let mut file = StateFile::open()?;
     if let Some(token) = next_token {
-        let mut state = StateFile::open()?;
-        state.state.sync_tokens.insert(token_key, token);
-        state.save()?;
+        file.state.sync_tokens.insert(token_key.clone(), token);
+    }
+    let due = reset || count > 0 || file.state.occurrences_day.get(&token_key) != Some(&today);
+    if due {
+        file.state.occurrences_day.remove(&token_key);
+    }
+    file.save()?;
+    drop(file);
+    if due {
+        let around = json!({"account_id":account,"calendar_id":cal,"from":dates::rfc3339(now - OCCURRENCES_BEFORE)?,"to":dates::rfc3339(now + OCCURRENCES_AFTER)?});
+        list_events(context, &around, true)?;
+        let mut file = StateFile::open()?;
+        file.state.occurrences_day.insert(token_key, today);
+        file.save()?;
     }
     Ok(
         json!({"calendar_id":cal,"account_id":account,"status":"complete","updated":count,"full_resync":reset,"updated_at":context.clock.now()}),
@@ -2315,6 +2524,121 @@ fn parse_ics(input: &str) -> AppResult<Vec<Value>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_patch_sends_what_changes_and_clears_the_other_form_of_a_time() {
+        let base = json!({"summary":"Old","etag":"v1","hangoutLink":"https://meet.google.com/x","start":{"dateTime":"2026-12-22T10:00:00+01:00","timeZone":"Europe/Rome"},"end":{"dateTime":"2026-12-22T11:00:00+01:00","timeZone":"Europe/Rome"}});
+        let mut body = base.clone();
+        body["summary"] = json!("New");
+        assert_eq!(patch_body(body.clone(), &base), json!({"summary":"New"}));
+        body["start"] = json!({"date":"2026-12-22"});
+        body["end"] = json!({"date":"2026-12-23"});
+        assert_eq!(patch_body(body, &base), json!({"summary":"New","start":{"date":"2026-12-22","dateTime":null,"timeZone":null},"end":{"date":"2026-12-23","dateTime":null,"timeZone":null}}));
+    }
+
+    #[test]
+    fn a_refused_creation_frees_its_key_and_a_lost_answer_does_not() {
+        let mut creations = BTreeMap::new();
+        assert!(matches!(begin_creation(&mut creations, "k", "wrong guest", false, None), Ok(Attempt::First)));
+        // The same content again may follow a request that arrived: a refusal now proves nothing about it.
+        assert!(matches!(begin_creation(&mut creations, "k", "wrong guest", false, None), Ok(Attempt::Again)));
+        let conflict = begin_creation(&mut creations, "k", "right guest", false, None).err().unwrap();
+        assert_eq!(conflict.code, "idempotency_conflict");
+        // Google does not have the earlier event: the corrected one takes its place.
+        assert!(matches!(begin_creation(&mut creations, "k", "right guest", false, Some("wrong guest")), Ok(Attempt::First)));
+        assert_eq!(creations["k"].hash, "right guest");
+        creations.get_mut("k").unwrap().status = "complete".into();
+        assert!(matches!(begin_creation(&mut creations, "k", "right guest", false, None), Ok(Attempt::Done(_))));
+        assert!(begin_creation(&mut creations, "k", "third", false, Some("right guest")).is_err());
+
+        for code in ["calendar_provider_error", "sign_in_expired", "calendar_consent_required", "rate_limited"] {
+            assert!(refused(&AppError::new(code, "")), "{code}");
+        }
+        for code in ["provider_unavailable", "external", "calendar_provider_busy", "already_exists"] {
+            assert!(!refused(&AppError::new(code, "")), "{code}");
+        }
+    }
+
+    #[test]
+    fn overlapping_reads_keep_their_own_missing_events() {
+        let mut state = CalendarState::default();
+        state.remember_read("first read, page 2".into(), vec!["a".into()]);
+        state.remember_read("second read, page 2".into(), vec!["a".into(), "b".into()]);
+        assert_eq!(state.open_reads[0].1, ["a"]);
+        state.remember_read("first read, page 2".into(), Vec::new());
+        assert_eq!(state.open_reads.len(), 2, "a page asked again has one entry");
+        for page in 0..OPEN_READS {
+            state.remember_read(page.to_string(), Vec::new());
+        }
+        assert_eq!(state.open_reads.len(), OPEN_READS);
+        assert_eq!(state.open_reads[0].0, "0", "the oldest reads are forgotten first");
+    }
+
+    #[test]
+    fn the_saved_calendar_shows_each_occurrence_of_a_series_once() {
+        let day = |d: u32| json!({"dateTime": format!("2026-11-{d:02}T09:00:00Z")});
+        let end = |d: u32| json!({"dateTime": format!("2026-11-{d:02}T10:00:00Z")});
+        let mut state = CalendarState::default();
+        let mut save = |account_id, event: Value| {
+            let id = event["id"].as_str().unwrap().to_owned();
+            let local_id = state.remote.len() as u64 + 1;
+            state.remote.insert(key(account_id, "work", &id), RemoteProjection {
+                local_id, account_id, calendar_id: "work".into(), event,
+            });
+        };
+        save(1, json!({"id":"weekly","etag":"m","start":day(3),"end":end(3),"recurrence":["RRULE:FREQ=WEEKLY"]}));
+        // The first occurrence was moved by a day; the third is outside the period.
+        save(1, json!({"id":"weekly_1","recurringEventId":"weekly","originalStartTime":day(3),"start":day(4),"end":end(4)}));
+        save(1, json!({"id":"weekly_2","recurringEventId":"weekly","originalStartTime":day(10),"start":day(10),"end":end(10)}));
+        save(1, json!({"id":"weekly_3","recurringEventId":"weekly","originalStartTime":day(17),"start":day(17),"end":end(17)}));
+        save(1, json!({"id":"other","etag":"o","start":day(5),"end":end(5),"recurrence":["RRULE:FREQ=WEEKLY"],"location":"https://acme.zoom.us/j/9"}));
+        save(2, json!({"id":"foreign","start":day(5),"end":end(5)}));
+        let (from, to) = (dates::timestamp("2026-11-01", "UTC").unwrap(), dates::timestamp("2026-11-15", "UTC").unwrap());
+        let events = cached_events(&state, 1, "work", from, to, "UTC");
+        let ids: Vec<_> = events.iter().map(|e| e["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["weekly_1", "other", "weekly_2"], "a series with no saved occurrence keeps its first");
+        assert_eq!(events[1]["meeting_link"], "https://acme.zoom.us/j/9");
+        assert_eq!(events[1]["revision"], "o");
+        assert!(events[0]["meeting_link"].is_null());
+        assert_eq!(saved_ids(&state, 1, "work", from, to, "UTC").len(), 4);
+    }
+
+    #[test]
+    fn a_saved_google_event_has_the_link_its_reminder_has() {
+        let mut remote = json!({"id":"e","summary":"Call","start":{"dateTime":"2026-11-03T09:00:00Z"},"end":{"dateTime":"2026-11-03T10:00:00Z"},
+            "conferenceData":{"entryPoints":[{"entryPointType":"phone","uri":"tel:+39-000"},{"entryPointType":"video","uri":"https://acme.zoom.us/j/9"}]}});
+        let zoom = projected_event(&remote, "UTC").unwrap();
+        assert_eq!(zoom.meeting_link.as_deref(), Some("https://acme.zoom.us/j/9"));
+        assert_eq!(zoom.conference, "");
+        remote["hangoutLink"] = json!("https://meet.google.com/aaa-bbbb-ccc");
+        let meet = projected_event(&remote, "UTC").unwrap();
+        assert_eq!(meet.meeting_link.as_deref(), Some("https://meet.google.com/aaa-bbbb-ccc"));
+        assert_eq!(meet.conference, "googleMeet");
+        // The link Qamille adds to what it hands out never goes back to Google.
+        let body = event_body(&calendar_context(), &json!({"title":"New"}), Some(&google_item(remote, "work"))).unwrap();
+        assert!(body.get("meeting_link").is_none());
+    }
+
+    #[test]
+    fn an_answer_to_an_occurrence_declares_its_scope() {
+        let tools = catalog();
+        let tool = tools.iter().find(|t| t["name"] == "respond_to_event").unwrap();
+        assert!(tool["inputSchema"]["properties"]["scope"].is_object());
+    }
+
+    #[test]
+    fn guests_who_stay_keep_their_answer() {
+        let context = calendar_context();
+        let base = json!({"summary":"Meeting","start":{"dateTime":"2026-12-22T10:00:00Z"},"end":{"dateTime":"2026-12-22T11:00:00Z"},"attendees":[{"email":"Anna@example.invalid","responseStatus":"accepted"},{"email":"bruno@example.invalid","responseStatus":"declined"}]});
+        let body = event_body(&context, &json!({"attendees":["anna@example.invalid","carla@example.invalid"]}), Some(&base)).unwrap();
+        assert_eq!(body["attendees"], json!([{"email":"Anna@example.invalid","responseStatus":"accepted"},{"email":"carla@example.invalid"}]));
+    }
+
+    #[test]
+    fn a_series_of_days_ends_on_a_day() {
+        assert_eq!(series_cutoff(&json!({"date":"2026-12-22"}), 0).unwrap(), "20261221");
+        assert_eq!(series_cutoff(&json!({"dateTime":"2026-12-22T09:00:00Z"}), 1_798_016_400).unwrap(), "20261223T085959Z");
+    }
 
     #[test]
     fn a_google_occurrence_links_to_its_own_or_its_series_projection() {

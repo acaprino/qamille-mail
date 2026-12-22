@@ -1,15 +1,16 @@
-// Sigrid keeps the toggle at the same spot in the header on the rail and beside the account chooser.
-// Its navigation groups hold Qamille's folders, labels and workspace shortcuts.
-import type { CSSProperties } from 'react';
+// The sidebar, in three parts that keep their places: at the head the accounts to look at (the same chooser on the rail),
+// in the middle the rows of the place one is in (the mail's folders and labels, the address books, the calendars, the
+// sections of the settings), at the foot one row for the person, with the history and the settings at its end.
 import { useAppShell } from '../ui/AppShell';
-import Avatar, { AvatarGroup } from '../ui/Avatar';
+import Avatar from '../ui/Avatar';
+import Button from '../ui/Button';
+import { COLORS } from '../ui/colors';
 import Count from '../ui/Count';
 import Icon from '../ui/Icon';
-import { Cluster } from '../ui/Layout';
+import { Dot } from '../ui/Layout';
 import Menu from '../ui/Menu';
 import { NavItem } from '../ui/NavList';
-import Select from '../ui/Select';
-import { Sidebar as ShellSidebar, SidebarAccount, SidebarGroup } from '../ui/Sidebar';
+import { Sidebar as ShellSidebar, SidebarAccount, SidebarGroup, SidebarRow, WorkspaceSwitcher } from '../ui/Sidebar';
 import { accountHex } from '../lib/account-color';
 import { desktop } from '../lib/api';
 import { activityCenter, toggleActivityPanel } from '../lib/activity-center';
@@ -18,6 +19,7 @@ import { folderLabel, tr } from '../lib/i18n';
 import { useStore } from '../lib/store';
 import { viewSidebar } from '../lib/view-sidebar';
 import type { Folder, UndoAction, Workspace } from '../lib/types';
+import { chosenName } from '../lib/user-name';
 import ActivityCenter from './ActivityCenter';
 
 export type SidebarProps = {
@@ -35,23 +37,29 @@ export type SidebarProps = {
   undoActions: UndoAction[];
   openActivity: (activity: Activity) => void;
   showAllActivity: () => void;
+  /** The mailboxes, in the settings. */
+  openAccounts: () => void;
 };
 
-const primary: [Folder, string][] = [
+// What asks for something comes first and needs no heading; the folders that keep the rest are under theirs.
+const todo: [Folder, string][] = [
   ['Inbox', 'inbox'],
   ['Tasks', 'task'],
   ['Snoozed', 'clock'],
   ['Waiting', 'waiting'],
+];
+const kept: [Folder, string][] = [
   ['Drafts', 'edit'],
   ['Sent', 'send'],
   ['Archive', 'archive'],
   ['Trash', 'trash'],
 ];
-const iconSize = 16;
-const iconStroke = 1.8;
+// Blue, violet, emerald, amber and pink, in turn.
+const labelColors = [10, 13, 7, 4, 16].map((index) => COLORS[index]);
+/** With more labels than these the group starts closed: a window of 700px still shows every folder. */
+const LABELS_OPEN = 6;
 
-/** A coloured dot for a label. */
-const dot = (color: string) => <span className="label-dot" style={{ '--dot': color } as CSSProperties} />;
+const icon = (name: string) => <Icon name={name} size={16} />;
 
 export default function Sidebar({
   workspace,
@@ -67,49 +75,88 @@ export default function Sidebar({
   undoActions,
   openActivity,
   showAllActivity,
+  openAccounts,
 }: SidebarProps) {
   const center = useStore(activityCenter);
   const extra = useStore(viewSidebar);
   // The folders and the labels are the mail's: a place that has rows of its own (the address books, the sections
   // of the settings) shows those in their place.
   const mail = extra.sections.length === 0;
-  const historyInSidebar = useAppShell().sidebar === 'full' && !collapsed;
+  const form = useAppShell().sidebar;
+  const rail = form === 'rail' || (form === 'full' && collapsed);
+  const historyInSidebar = form === 'full' && !collapsed;
   const openHistory = historyInSidebar ? toggleActivityPanel : showAllActivity;
-  const userName = workspace.settings.user_name || tr('Utente', 'User');
+  const userName = chosenName(workspace.settings.user_name) || tr('Utente', 'User');
+  const historyLabel = tr('Cronologia delle attività', 'Activity history');
   const userMenu = [
-    { value: 'settings', label: folderLabel('Settings'), icon: 'settings', onSelect: () => navigate('Settings') },
-    { value: 'history', label: tr('Cronologia delle attività', 'Activity history'), icon: 'history', onSelect: openHistory },
+    { value: 'accounts', label: tr('Account di posta', 'Mail accounts'), icon: 'mail', group: 'accounts', onSelect: openAccounts },
+    { value: 'history', label: historyLabel, icon: 'history', group: 'app', onSelect: openHistory },
+    { value: 'settings', label: folderLabel('Settings'), icon: 'settings', group: 'app', onSelect: () => navigate('Settings') },
   ];
-  const icon = (name: string) => <Icon name={name} size={iconSize} stroke={iconStroke} />;
-  const allAccounts = tr('Tutti gli account', 'All accounts');
-  // Under the person's name: the one mailbox, or how many there are.
-  const mailboxes =
-    workspace.accounts.length === 1
-      ? workspace.accounts[0].email
-      : workspace.accounts.length > 1
-        ? tr(`${workspace.accounts.length} account di posta`, `${workspace.accounts.length} mail accounts`)
-        : undefined;
-  const avatars = workspace.accounts.map((account) => ({
-    name: account.name || account.email, color: accountHex(account.color),
-  }));
-  // The account chooser is the head of the sidebar: the brand and the places are in the title bar.
-  const header = (
-    <Select
+  const { accounts, labels } = workspace;
+  const chooser = (
+    <WorkspaceSwitcher
       aria-label={tr('Account', 'Account')}
-      variant="soft"
       value={accountId === null ? 'all' : String(accountId)}
-      onChange={(value) => selectAccount(value === 'all' ? null : Number(value))}
-      items={[
-        { value: 'all', label: allAccounts, mark: avatars.length > 1
-          ? <Cluster aria-hidden="true"><AvatarGroup items={avatars} max={2} size="xs" surface="quiet" label={allAccounts} /></Cluster>
-          : undefined },
-        ...workspace.accounts.map((account, i) => ({
-          value: String(account.id), label: account.name || account.email,
+      onValueChange={(value) => selectAccount(value === 'all' ? null : Number(value))}
+      workspaces={[
+        {
+          id: 'all',
+          label: tr('Tutti gli account', 'All accounts'),
+          icon: icon('mail'),
+          description: accounts.length === 1 ? accounts[0].email : accounts.length ? tr(`${accounts.length} account di posta`, `${accounts.length} mail accounts`) : undefined,
+        },
+        ...accounts.map((account) => ({
+          id: String(account.id),
+          label: account.name || account.email,
+          icon: <Avatar name={account.name || account.email} color={accountHex(account.color)} size="xs" decorative />,
           description: account.name && account.name !== account.email ? account.email : undefined,
-          mark: <Avatar {...avatars[i]} size="xs" decorative />,
         })),
       ]}
     />
+  );
+  const folders = (rows: [Folder, string][]) =>
+    rows.map(([id, name]) => (
+      <NavItem
+        key={id}
+        active={view === id}
+        onClick={() => navigate(id)}
+        icon={icon(name)}
+        end={workspace.counts[id] ? <Count value={workspace.counts[id]} /> : undefined}
+        railIndicator
+      >
+        {folderLabel(id)}
+      </NavItem>
+    ));
+  // A count on the history means an error or a failed action the user has not seen yet. The rail has room for one mark
+  // alone: the sign of a problem in place of the clock.
+  const unseen = center.unseen > 0;
+  const historyName = unseen ? tr('Cronologia delle attività: ci sono errori da vedere', 'Activity history: there are errors to see') : historyLabel;
+  const history = (
+    <Button
+      data-activity="toggle"
+      variant={unseen && !rail ? 'text' : 'icon'}
+      tip={historyName}
+      aria-label={historyName}
+      aria-current={!historyInSidebar && view === 'Activity' ? 'page' : undefined}
+      aria-expanded={historyInSidebar ? center.open : undefined}
+      aria-controls={historyInSidebar ? 'activity-panel' : undefined}
+      onClick={openHistory}
+    >
+      {icon(unseen && rail ? 'alert' : 'history')}
+      {unseen && !rail && <Count value={center.unseen} />}
+    </Button>
+  );
+  const settings = (
+    <Button
+      variant="icon"
+      tip={folderLabel('Settings')}
+      aria-label={folderLabel('Settings')}
+      aria-current={view === 'Settings' ? 'page' : undefined}
+      onClick={() => navigate('Settings')}
+    >
+      {icon('settings')}
+    </Button>
   );
   return (
     <ShellSidebar
@@ -121,7 +168,8 @@ export default function Sidebar({
       toggle="head-start"
       storageKey="qamille:sidebar-width"
       animated
-      header={header}
+      header={chooser}
+      railHeader={chooser}
       footer={
         <>
           <ActivityCenter
@@ -131,10 +179,13 @@ export default function Sidebar({
             openActivity={openActivity}
             showAll={showAllActivity}
           />
-          {/* The person's row is the whole button of their menu; on the rail Sigrid keeps it as the avatar alone. */}
+          {/* The history and the settings are at the end of the person's row, whose button opens their menu; on the
+              rail, where Sigrid keeps the avatar alone, they stand over it. */}
+          {rail && <SidebarRow rail={history} />}
+          {rail && <SidebarRow rail={settings} />}
           <Menu
             label={tr('Menu utente', 'User menu')}
-            trigger={<SidebarAccount name={userName} description={mailboxes} />}
+            trigger={<SidebarAccount name={userName} end={<>{history}{settings}</>} />}
             items={userMenu}
           />
         </>
@@ -142,36 +193,26 @@ export default function Sidebar({
     >
       {mail && (
         <>
-        <SidebarGroup label={tr('Cartelle', 'Folders')}>
-          {primary.map(([id, name]) => (
-            <NavItem
-              key={id}
-              active={view === id}
-              onClick={() => navigate(id)}
-              icon={icon(name)}
-              end={workspace.counts[id] ? <Count value={workspace.counts[id]} /> : undefined}
-              railIndicator
+          <SidebarGroup>{folders(todo)}</SidebarGroup>
+          <SidebarGroup label={tr('Cartelle', 'Folders')}>{folders(kept)}</SidebarGroup>
+          {/* The labels all have the same mark: on the rail they are one button that opens them as a list to search,
+              and the closed heading names the label one is in. */}
+          {labels.length > 0 && (
+            <SidebarGroup
+              label={tr('Etichette', 'Labels')}
+              icon={rail ? icon('tag') : undefined}
+              collapsible
+              defaultOpen={labels.length <= LABELS_OPEN}
+              rail="menu"
+              currentLabel={view.startsWith('label:') ? view.slice('label:'.length) : false}
             >
-              {folderLabel(id)}
-            </NavItem>
-          ))}
-        </SidebarGroup>
-        {/* The labels all have the same mark: on the rail they are one button that opens them as a list to search,
-            and the closed heading names the label one is in. */}
-        <SidebarGroup
-          label={tr('Etichette', 'Labels')}
-          icon={icon('tag')}
-          collapsible
-          defaultOpen={false}
-          rail="menu"
-          currentLabel={view.startsWith('label:') ? view.slice('label:'.length) : false}
-        >
-          {workspace.labels.map((label, i) => (
-            <NavItem key={label} active={view === `label:${label}`} onClick={() => navigate(`label:${label}`)} icon={dot(`var(--label-${(i % 5) + 1})`)}>
-              {label}
-            </NavItem>
-          ))}
-        </SidebarGroup>
+              {labels.map((label, i) => (
+                <NavItem key={label} active={view === `label:${label}`} onClick={() => navigate(`label:${label}`)} icon={<Dot color={labelColors[i % labelColors.length]} />}>
+                  {label}
+                </NavItem>
+              ))}
+            </SidebarGroup>
+          )}
         </>
       )}
       {!mail &&
@@ -182,7 +223,8 @@ export default function Sidebar({
                 key={entry.id}
                 active={entry.active}
                 aria-pressed={entry.pressed}
-                icon={entry.dot ? dot(entry.dot) : entry.icon ? icon(entry.icon) : undefined}
+                aria-label={entry.name}
+                icon={entry.dot ? <Dot color={entry.dot} /> : entry.icon ? icon(entry.icon) : undefined}
                 description={entry.description}
                 end={
                   entry.count ? (
@@ -198,32 +240,6 @@ export default function Sidebar({
             ))}
           </SidebarGroup>
         ))}
-      <div className="mt-auto">
-        {/* The app's own rows: what happened, and how Qamille is set up. They are the last of the sidebar in every
-            place, so they stay where they are when the rows above change with the view (R14). */}
-        <SidebarGroup>
-          {/* A count on the history means an error or a failed action the user has not seen yet. */}
-          <NavItem
-            data-activity="toggle"
-            active={!historyInSidebar && view === 'Activity'}
-            icon={icon('history')}
-            onClick={openHistory}
-            aria-expanded={historyInSidebar ? center.open : undefined}
-            aria-controls={historyInSidebar ? 'activity-panel' : undefined}
-            aria-label={
-              center.unseen > 0
-                ? tr('Cronologia delle attività: ci sono errori da vedere', 'Activity history: there are errors to see')
-                : tr('Cronologia delle attività', 'Activity history')
-            }
-            end={center.unseen > 0 ? <Count value={center.unseen} /> : undefined}
-          >
-            {tr('Cronologia delle attività', 'Activity history')}
-          </NavItem>
-          <NavItem active={view === 'Settings'} icon={icon('settings')} onClick={() => navigate('Settings')}>
-            {folderLabel('Settings')}
-          </NavItem>
-        </SidebarGroup>
-      </div>
     </ShellSidebar>
   );
 }

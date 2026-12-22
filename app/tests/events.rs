@@ -1023,8 +1023,8 @@ fn the_index_heartbeat_follows_work_not_calls() {
     }
     assert_eq!(
         h.recorder.events(),
-        vec![zero_percent(), zero_percent()],
-        "a caught-up account sends no heartbeat"
+        vec![zero_percent(), zero_percent(), AppEvent::IndexIdle { account_id: 3 }],
+        "a caught-up account sends no heartbeat: it says once that it has stopped"
     );
 }
 
@@ -1203,7 +1203,9 @@ fn sync_taking_over_a_remote_only_body_announces_that_message() {
 /// `sync_book` bracketed by its own account.
 #[test]
 fn contacts_sync_announces_the_run_and_each_book() {
-    let h = setup();
+    let mut store = fixture();
+    store.accounts[0].oauth_client_id = "client".into();
+    let h = harness(store);
     let service = ContactService::new(
         h.context.clone(),
         Arc::new(MemoryContactStore::default()),

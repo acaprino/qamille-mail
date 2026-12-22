@@ -158,6 +158,9 @@ pub struct BookOutcome {
     pub book: String,
     pub ok: bool,
     pub error: Option<String>,
+    /// The failure passes by itself (no network, Google busy): the write only waits for its next try.
+    #[serde(default)]
+    pub retry: bool,
 }
 
 /// Cards as they were before a merge, kept so it can be undone.

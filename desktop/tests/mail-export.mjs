@@ -100,7 +100,7 @@ try {
   const rows = page.locator('.mail-row');
   const checkboxes = rows.getByRole('checkbox');
   const select = page.getByRole('button', { name: 'Select messages', exact: true });
-  // The chips over the inbox: all the mail, or one kind of it.
+  // The filter over the inbox: all the mail, or one kind of it.
   const kinds = page.getByRole('group', { name: 'Kind of mail' });
   await expect(checkboxes).toHaveCount(0);
   await expect(rows.first().locator('[data-slot=avatar]')).toBeVisible();
@@ -154,6 +154,7 @@ try {
 
   // A separate toast used to hide the bottom Undo until its countdown expired.
   await page.reload();
+  await expect(page.locator('.message-title')).toHaveText(anchor.subject);
   await select.click();
   await checkboxes.first().press('Space');
   await checkboxes.nth(1).press('Space');

@@ -1,6 +1,6 @@
 {
   "name": "qamille-desktop",
-  "version": "0.0.10",
+  "version": "0.0.11",
   "private": true,
   "type": "module",
   "scripts": {
@@ -36,6 +36,7 @@
     "test:meetings:native": "node tests/meetings-native.mjs",
     "test:startup:native": "node tests/workspace-startup-native.mjs",
     "test:release-theme": "node tests/release-theme-probe.mjs",
+    "test:live": "node tests/live.mjs",
     "test:sync:native": "node tests/mail-sync-feedback-native.mjs",
     "test:calendar": "node tests/calendar-flow.mjs",
     "test:contacts": "node tests/contacts.mjs",

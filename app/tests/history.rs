@@ -236,6 +236,21 @@ fn labels_changed_on_the_web_reach_rows_without_a_pending_action() {
 }
 
 #[test]
+fn a_completed_message_moved_back_to_the_inbox_on_the_web_is_open_again() {
+    let (context, gmail) = setup(3);
+    run_all(&context);
+    context.update(|store| {
+        store.emails.iter_mut().find(|e| e.remote_global_id == Some(1)).unwrap().done = true;
+        Ok(())
+    }).unwrap();
+    *gmail.refresh.lock().unwrap() = vec![LabelState { global_id: 1, labels: vec!["\\Inbox".into()], ..Default::default() }];
+    history::run_batch(&context, 1).unwrap();
+    let store = context.read().unwrap();
+    let row = store.emails.iter().find(|e| e.remote_global_id == Some(1)).unwrap();
+    assert!(row.folder == "Inbox" && !row.done);
+}
+
+#[test]
 fn many_old_unread_inbox_messages_ask_once() {
     // EX-9: 133 unread Inbox messages arrive; the notice is due once.
     let (context, gmail) = setup(400);
@@ -255,6 +270,36 @@ fn many_old_unread_inbox_messages_ask_once() {
     history::run_batch(&context, 1).unwrap();
     assert_eq!(gmail.requests.lock().unwrap().last().unwrap().progress.mark_read_before, before);
     assert_eq!(context.read().unwrap().accounts[0].history.mark_read_before, None);
+}
+
+#[test]
+fn old_unread_messages_listed_before_the_history_are_counted_too() {
+    // The synchronization and the search index list the same messages, sometimes first.
+    let (context, _) = setup(400);
+    context.update(|store| {
+        for n in (3..=390).step_by(3) {
+            let mut listed = message(n, u64::from(n), "Inbox").1;
+            listed.id = store.new_id();
+            listed.account_id = 1;
+            store.emails.push(listed);
+        }
+        Ok(())
+    }).unwrap();
+    run_all(&context);
+    let history = context.read().unwrap().accounts[0].history.clone();
+    assert_eq!(history.unread_inbox, 133);
+    assert!(history.unread_notice_shown);
+}
+
+#[test]
+fn recent_unread_messages_are_not_old_mail() {
+    let (context, gmail) = setup(400);
+    for (_, email) in gmail.messages.lock().unwrap().iter_mut() {
+        email.date = 1_800_000_000 - 86_400;
+    }
+    run_all(&context);
+    let history = context.read().unwrap().accounts[0].history.clone();
+    assert_eq!((history.unread_inbox, history.unread_notice_shown), (0, false));
 }
 
 #[test]

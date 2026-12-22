@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type DragEvent } from 'react';
+import { useEffect, useRef, useState, type DragEvent, type SyntheticEvent } from 'react';
 import Avatar from '../ui/Avatar';
 import Button from '../ui/Button';
 import Icon from '../ui/Icon';
@@ -10,7 +10,9 @@ import Note from '../ui/Note';
 import Select from '../ui/Select';
 import { call, errorText } from '../lib/api';
 import { accountHex } from '../lib/account-color';
-import { senderChoices, senderKey, type ComposerHandle, type ComposerState } from '../lib/composer';
+import { isPec } from '../lib/pec';
+import { isBlankDraft, senderChoices, senderKey, type ComposerHandle, type ComposerState } from '../lib/composer';
+import { carriesFiles, fileFrame } from '../lib/file-drop';
 import { isItalian, tr } from '../lib/i18n';
 import { carriesMail, droppedMailIds } from '../lib/mail-drag';
 import { useReactive } from '../lib/store';
@@ -89,6 +91,7 @@ export default function Composer(props: ComposerProps) {
     saving: false,
     saveProblem: '',
     dropDepth: 0,
+    droppingFiles: false,
     attachingMail: 0,
   }));
   // Not drawn: plain mutable values.
@@ -117,6 +120,7 @@ export default function Composer(props: ComposerProps) {
   const hasRecipient = hasRecipients(recipients);
   const senders = senderChoices(workspace.accounts, workspace.signatures,
     draft.remote_id || draft.cloud_sync_pending ? draft.account_id : undefined);
+  const certified = isPec(workspace.accounts.find((account) => account.id === draft.account_id));
   const selectedSender = senderKey(draft.account_id, draft.from_alias);
   const missingSender = !senders.some((sender) => sender.value === selectedSender);
   const signatureItems = [
@@ -183,6 +187,9 @@ export default function Composer(props: ComposerProps) {
     if (!(active && s.ready)) return;
     void tick().then(() => {
       if (!p.current.active || isLocked()) return;
+      const focused = document.activeElement;
+      // A field pressed while the draft was opening keeps the focus: what is typed goes there.
+      if (focused !== panel.current && panel.current?.contains(focused)) return;
       const last = m.lastFocus;
       if (last?.isConnected && panel.current?.contains(last)) last.focus({ preventScroll: true });
       // A reply already has its recipients: it starts in the text. A new message or a forward starts in To.
@@ -224,6 +231,11 @@ export default function Composer(props: ComposerProps) {
     clearTimeout(m.timer);
     m.timer = setTimeout(() => void persist(), 1200);
   }
+  /** The composer on screen says it itself, with what to do: a notice too would stay after the draft is settled. */
+  function saveFailed(e: unknown) {
+    s.saveProblem = errorText(e);
+    if (!p.current.active) p.current.notify(s.saveProblem, true);
+  }
   async function persist(): Promise<boolean> {
     clearTimeout(m.timer);
     if (m.pending) {
@@ -252,8 +264,7 @@ export default function Composer(props: ComposerProps) {
         return true;
       } catch (e) {
         s.status = 'failed';
-        s.saveProblem = errorText(e);
-        p.current.notify(errorText(e), true);
+        saveFailed(e);
         return false;
       } finally {
         s.saving = false;
@@ -267,7 +278,12 @@ export default function Composer(props: ComposerProps) {
     if (isLocked()) return;
     s.closing = true;
     try {
-      if (await persist()) p.current.close();
+      if (s.revision === 0 && isBlankDraft(s.draft) && !s.draft.remote_id && !s.draft.cloud_sync_pending) {
+        // Refused when the draft changed elsewhere: then it is not blank any more, and it stays.
+        await call('discard_draft', { id: s.draft.id, expectedRevision: s.draft.updated }).catch(() => {});
+        p.current.changed();
+        p.current.close();
+      } else if (await persist()) p.current.close();
     } finally {
       s.closing = false;
     }
@@ -286,8 +302,7 @@ export default function Composer(props: ComposerProps) {
       p.current.changed();
       p.current.copied(saved);
     } catch (e) {
-      s.saveProblem = errorText(e);
-      p.current.notify(s.saveProblem, true);
+      saveFailed(e);
     } finally {
       s.closing = false;
     }
@@ -351,27 +366,50 @@ export default function Composer(props: ComposerProps) {
       s.attaching = false;
     }
   }
+  async function attachFiles(files: File[]) {
+    if (isLocked() || !files.length) return;
+    s.attaching = true;
+    try {
+      adoptImport(await call<Imported>('attach_files_to_draft', await fileFrame(files, [...s.draft.attachments])));
+    } catch (e) {
+      p.current.notify(errorText(e), true);
+    } finally {
+      s.attaching = false;
+    }
+    await tick();
+    // The fields were disabled meanwhile, which takes the focus from the text being written.
+    if (p.current.active && document.activeElement === document.body) m.lastFocus?.focus({ preventScroll: true });
+  }
+  // React also sends here the events of the dialogs the editor opens elsewhere in the page: those are not the composer's.
+  function filesFor(event: SyntheticEvent, data: DataTransfer | null) {
+    return carriesFiles(data) && !!panel.current?.contains(event.target as Node);
+  }
+  function takesDrop(event: DragEvent<HTMLDivElement>) {
+    return carriesMail(event.nativeEvent) || filesFor(event, event.dataTransfer);
+  }
   function dragEnter(event: DragEvent<HTMLDivElement>) {
-    if (!carriesMail(event.nativeEvent)) return;
+    if (!takesDrop(event)) return;
     event.preventDefault();
     s.dropDepth += 1;
+    s.droppingFiles = !carriesMail(event.nativeEvent);
   }
   function dragOver(event: DragEvent<HTMLDivElement>) {
-    if (!carriesMail(event.nativeEvent)) return;
+    if (!takesDrop(event)) return;
     // Capture phase: the rich editor must not treat dropped messages as text.
     event.preventDefault();
     event.stopPropagation();
     if (event.dataTransfer) event.dataTransfer.dropEffect = isLocked() ? 'none' : 'copy';
   }
   function dragLeave(event: DragEvent<HTMLDivElement>) {
-    if (!carriesMail(event.nativeEvent)) return;
+    if (!takesDrop(event)) return;
     s.dropDepth = Math.max(0, s.dropDepth - 1);
   }
-  async function dropMail(event: DragEvent<HTMLDivElement>) {
-    if (!carriesMail(event.nativeEvent)) return;
+  async function drop(event: DragEvent<HTMLDivElement>) {
+    if (!takesDrop(event)) return;
     event.preventDefault();
     event.stopPropagation();
     s.dropDepth = 0;
+    if (!carriesMail(event.nativeEvent)) return attachFiles([...event.dataTransfer.files]);
     const ids = droppedMailIds(event.nativeEvent);
     if (isLocked() || !ids.length) return;
     s.attaching = true;
@@ -415,7 +453,13 @@ export default function Composer(props: ComposerProps) {
       onDragEnterCapture={dragEnter}
       onDragOverCapture={dragOver}
       onDragLeaveCapture={dragLeave}
-      onDropCapture={(event) => void dropMail(event)}
+      onDropCapture={(event) => void drop(event)}
+      onPasteCapture={(event) => {
+        if (!filesFor(event, event.clipboardData)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        void attachFiles([...event.clipboardData.files]);
+      }}
       onKeyDown={(event) => {
         // A layer that is open (a side panel, a dialog, a popover, a menu, a list) takes the Esc before the composer minimizes.
         // The text of the message cancels every Esc and does nothing with it (ProseMirror), unless the editor fills the
@@ -432,7 +476,7 @@ export default function Composer(props: ComposerProps) {
       {s.dropDepth > 0 && (
         <div className="mail-drop-hint" aria-hidden="true">
           <Icon name="clip" size={18} />
-          {tr('Rilascia per allegare come .eml', 'Drop to attach as .eml')}
+          {s.droppingFiles ? tr('Rilascia per allegare', 'Drop to attach') : tr('Rilascia per allegare come .eml', 'Drop to attach as .eml')}
         </div>
       )}
       <header>
@@ -510,7 +554,10 @@ export default function Composer(props: ComposerProps) {
           end={<>
             {/* A row that holds an address stays open: hidden, it would still send to it. Its button goes there. */}
             <Button variant="text" disabled={locked} aria-expanded={s.cc} onClick={() => (s.draft.cc?.trim() ? ccInput.current?.focus() : (s.cc = !s.cc))}>Cc</Button>
-            <Button variant="text" disabled={locked} aria-expanded={s.bcc} onClick={() => (s.draft.bcc?.trim() ? bccInput.current?.focus() : (s.bcc = !s.bcc))}>{tr('Ccn', 'Bcc')}</Button>
+            {/* Certified mail has no blind copies: the button stays only to clear a Bcc written before the sender was chosen. */}
+            {(!certified || s.bcc) && (
+              <Button variant="text" disabled={locked} aria-expanded={s.bcc} onClick={() => (s.draft.bcc?.trim() ? bccInput.current?.focus() : (s.bcc = !s.bcc))}>{tr('Ccn', 'Bcc')}</Button>
+            )}
           </>}
         >
           <RecipientInput
@@ -660,7 +707,7 @@ export default function Composer(props: ComposerProps) {
             onClick={() => void send()}
           >
             <Icon name="send" size={16} />
-            {s.sending ? tr('Invio…', 'Sending…') : tr('Invia', 'Send')}
+            {s.sending ? tr('Invio…', 'Sending…') : certified ? tr('Invia PEC', 'Send PEC') : tr('Invia', 'Send')}
           </Button>
           {/* Beside Send, the tools look alike and weigh less than it. */}
           <Button

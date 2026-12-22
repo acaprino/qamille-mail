@@ -68,7 +68,13 @@ function modelState(model: ServerModel): string {
   }
 }
 
-export default function ComputeSettings({ sessionChanged }: { sessionChanged: () => void }) {
+export type ComputeSettingsProps = {
+  sessionChanged: () => void;
+  /** The compute mode is one of the workspace's settings: the other sections read it from there. */
+  changed: () => void;
+};
+
+export default function ComputeSettings({ sessionChanged, changed }: ComputeSettingsProps) {
   const [edition, setEdition] = useState<AppEdition | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
   const [connecting, setConnecting] = useState<'connect' | 'change' | 'reconnect' | null>(null);
@@ -109,9 +115,13 @@ export default function ComputeSettings({ sessionChanged }: { sessionChanged: ()
       // A part that cannot be read is said, never shown as empty, and the page keeps the rest. A server
       // older than a route (`not_available`) is not a failure: that part is simply not there.
       let failed = '';
+      // The server's own address answers anyone: only a part that needs the session finds out the device is off it.
+      let unlinked = false;
       const part = <T,>(request: Promise<T>, fallback: T) =>
         request.catch((error: unknown) => {
-          if (!(error instanceof CommandError && error.code === 'not_available')) failed ||= errorText(error);
+          const code = error instanceof CommandError ? error.code : undefined;
+          if (code === 'unauthorized') unlinked = true;
+          if (code !== 'not_available') failed ||= errorText(error);
           return fallback;
         });
       const [remote, devices, account, sync] = await Promise.all([
@@ -121,12 +131,12 @@ export default function ComputeSettings({ sessionChanged }: { sessionChanged: ()
         s.connected ? part(call<SyncStatus | null>('sync_status'), null) : null,
       ]);
       if (request !== loadId.current) return;
-      setRemote(remote);
+      setRemote(remote && unlinked ? { ...remote, unlinked: true } : remote);
       setDevices(devices);
       setAccount(account);
       setMailboxSync(sync);
       // Only a failure is written: an action's error set while the parts were read stays.
-      if (failed) setError(failed);
+      if (failed && !(remote && unlinked)) setError(failed);
     } catch (e) {
       if (request === loadId.current) setError(errorText(e));
     } finally {
@@ -235,6 +245,7 @@ export default function ComputeSettings({ sessionChanged }: { sessionChanged: ()
                 void run(async () => {
                   if (mode === 'server' && !status.connected) return setConnecting('connect');
                   await call('compute_set_mode', { mode });
+                  changed();
                   await load();
                 })
               }
@@ -291,6 +302,7 @@ export default function ComputeSettings({ sessionChanged }: { sessionChanged: ()
                     onClick={() =>
                       void run(async () => {
                         await call('compute_set_mode', { mode: 'off' });
+                        changed();
                         await load();
                       })
                     }
@@ -301,7 +313,15 @@ export default function ComputeSettings({ sessionChanged }: { sessionChanged: ()
               />
             )}
             {account && status.url && (
-              <SubscriptionPanel url={status.url} account={account} computeMode={status.compute_mode} onChanged={load} />
+              <SubscriptionPanel
+                url={status.url}
+                account={account}
+                computeMode={status.compute_mode}
+                onChanged={() => {
+                  changed();
+                  return load();
+                }}
+              />
             )}
             {remote?.unlinked && (
               <Note

@@ -38,14 +38,15 @@
   - `linux` (Ubuntu): i test di `server/` e `compute/`, i test d'integrazione di `app/`
     (con `libasound2-dev` da apt, saltando con `--skip` i tre che richiedono Windows), la
     configurazione del compose, e in `desktop/` il typecheck,
-    `only-sigrid`, `test:ui`, `test:unit`, `native-feel` e `sigrid-check`, contro Sigrid costruita dal suo ramo
-    `develop` (vedi «Sigrid»);
+    `only-sigrid`, `test:ui`, `test:unit`, `native-feel` e `sigrid-check`, contro l'ultima
+    release di Sigrid (vedi «Sigrid»);
   - `windows`: solo `cargo clippy` dell'app desktop (`desktop/src-tauri`) e di `app/`, il codice che su
     Linux non si controlla. Niente test, build o installer.
 - I controlli pesanti non girano su develop. Stanno nella release (`.github/release.json`, sul runner `windows-2022`
   della release, dove l'automazione di WebView2 funziona): dopo la build i test di `desktop/src-tauri`, tutti i test di `app/`
-  (quelli unitari presuppongono Windows: DPAPI) e `npm run test:startup:native` sul `Qamille.exe` che si pubblica. Se uno fallisce non
-  si pubblica nulla.
+  (quelli unitari presuppongono Windows: DPAPI) e, sul `Qamille.exe` che si pubblica, `npm run test:startup:native` e
+  `npm run test:live`: ogni pagina e pulsante contro un Google simulato, circa mezz'ora (`docs/playbook/README.md`).
+  Se uno fallisce non si pubblica nulla.
 - Un controllo nuovo entra in Verify solo se è veloce ed economico su Linux; un test end-to-end, nativo o che
   costruisce l'app va nella release, o non entra. I test nel browser (`npm run test:browser`) non girano né in Verify
   né nella release (il proprietario, 2026-12-04): si lanciano a mano.
@@ -101,11 +102,9 @@ lo stesso bisogno. Di Qamille sono solo il layout, che segue le sue funzioni, l'
 - `SIGRID_DIR` forza un checkout locale di Sigrid (modifiche non ancora rilasciate): lo script esegue lì
   `npm run release -- --skip-test` e prende il pacchetto da `release/`. Quel comando ha bisogno delle dipendenze del
   checkout: `npm ci` una volta lì dentro, prima del primo `sigrid:sync` con `SIGRID_DIR`.
-- Il `develop` di Qamille segue il `develop` di Sigrid (il proprietario, 2026-12-15): Verify clona
-  `acaprino/sigrid` sul ramo `develop` accanto al repository e lo passa al sync con `SIGRID_DIR`
-  (`sources` ed `env` del job `linux` in `.github/verify.json`). Per lavorare qui su `develop` serve lo stesso: un
-  checkout di Sigrid su `develop` in `SIGRID_DIR`. La release prende ancora l'ultima release del `main` di Sigrid:
-  prima di rilasciare Qamille, ciò che il suo `develop` usa di Sigrid deve essere in una release di Sigrid.
+- Anche il `develop` di Qamille usa l'ultima release del `main` di Sigrid, come la release (il proprietario,
+  2026-12-22: non segue più il `develop` di Sigrid). Ciò che serve a Qamille e sta solo nel `develop` di Sigrid si usa
+  dopo che una release di Sigrid lo contiene.
 - Il pacchetto di Sigrid non contiene più le sue librerie (Ark UI, Motion, TipTap…): le dichiara in `dependencies`, e
   il sync le installa in `desktop/vendor/sigrid/node_modules` (`npm install --omit=dev --omit=peer --ignore-scripts`,
   una volta per ogni elenco: l'impronta sta in `.sigrid-dependencies`), poi toglie da lì React e i suoi tipi, che

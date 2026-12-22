@@ -158,6 +158,12 @@ impl Translation {
     }
 }
 
+/// Whether Gmail can be told the whole of `node`, leaving nothing of it to this computer.
+pub(super) fn fully_translated(node: &QueryPart<'_>) -> bool {
+    let mut translation = Translation { lossy: false, scopes: Vec::new() };
+    translation.part(node).is_some() && !translation.lossy
+}
+
 pub fn to_gmail_query(query: &ParsedQuery) -> GmailQuery {
     let mut translation = Translation { lossy: false, scopes: Vec::new() };
     let raw = translation.part(&query.tree()).filter(|text| !text.trim().is_empty());
@@ -307,5 +313,28 @@ mod tests {
         assert!(parsed.server_result_matches(&email), "text was decided by the server");
         email.folder = "Trash".into();
         assert!(!parsed.server_result_matches(&email), "trash only when asked");
+    }
+
+    #[test]
+    fn what_gmail_matched_by_name_or_without_accents_is_kept() {
+        let store = store();
+        let matches = |query: &str, email: &crate::model::Email| {
+            ParsedQuery::parse(&store, query, 1_700_000_000).unwrap().server_result_matches(email)
+        };
+        // Recipients are stored without their name; the subject keeps its accent.
+        let mut email = crate::model::Email {
+            remote_only: true,
+            folder: "Archive".into(),
+            subject: "Novità".into(),
+            to: vec!["cb@example.invalid".into()],
+            ..Default::default()
+        };
+        assert!(matches("to:\"Carla Blu\"", &email));
+        assert!(matches("subject:novita -from:anna", &email));
+        assert!(!matches("subject:novita in:inbox", &email), "the folder here still decides");
+        assert!(!matches("is:task to:\"Carla Blu\"", &email));
+        assert!(!matches("is:task OR to:\"Carla Blu\"", &email), "an alternative Gmail never saw is checked here");
+        email.set_aside = true;
+        assert!(matches("is:task to:\"Carla Blu\"", &email));
     }
 }

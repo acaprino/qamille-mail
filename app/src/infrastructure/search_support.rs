@@ -74,8 +74,9 @@ pub fn prepare_email(email: &crate::model::Email, parsed: &ParsedQuery) -> crate
     let mut email = email.clone();
     if !email.remote_only && parsed.needs_attachment_content() {
         let mut used = 0usize;
-        for attachment in &mut email.attachments {
-            if attachment.inline_text.is_none() && used < 8 * 1024 * 1024 {
+        let original = crate::domain::pec::original_at(&email);
+        for (at, attachment) in email.attachments.iter_mut().enumerate() {
+            if Some(at) != original && attachment.inline_text.is_none() && used < 8 * 1024 * 1024 {
                 attachment.inline_text = cached_attachment_text(attachment);
             }
             used += attachment.inline_text.as_ref().map_or(0, String::len);
@@ -98,8 +99,9 @@ pub fn prepare(
             if account_id.is_some_and(|id| email.account_id != id) || email.remote_only {
                 continue;
             }
-            for attachment in &mut email.attachments {
-                if attachment.inline_text.is_none() {
+            let original = crate::domain::pec::original_at(email);
+            for (at, attachment) in email.attachments.iter_mut().enumerate() {
+                if Some(at) != original && attachment.inline_text.is_none() {
                     attachment.inline_text = cached_attachment_text(attachment);
                 }
             }

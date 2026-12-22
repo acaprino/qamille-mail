@@ -156,9 +156,9 @@ fn remote_actions_run_outside_the_mail_lock() {
     let f = fixture(&[1], vec![inbox_message(30, 1, 10)]);
     f.mail.act(30, "markAsDone", None).unwrap();
     let observed = f.probe.observed();
-    // Archiving moves the message: its identity is resolved, then it is moved.
+    // Archiving moves the message: its identity is resolved, it is marked read, then moved.
     let calls: Vec<_> = observed.iter().map(|(call, _)| *call).collect();
-    assert_eq!(calls, ["resolve_identity", "apply_message"], "the action must reach the provider");
+    assert_eq!(calls, ["resolve_identity", "apply_message", "apply_message"], "the action must reach the provider");
     assert!(
         observed.iter().all(|(_, held)| !held),
         "provider calls made while the mail lock was held: {:?}",

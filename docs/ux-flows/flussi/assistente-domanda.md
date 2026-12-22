@@ -90,17 +90,17 @@ await (async (page) => {
 await finish(page, false, 700);
 ```
 
-### 2. Fa clic sul suggerimento «Riassumi la proposta del Q4»
+### 2. Fa clic sul suggerimento «Quali fatture ho ricevuto?»
 
 Il suggerimento scrive la domanda nel campo, senza inviarla: si può ancora cambiare. «Invia» si accende.
 
-![Fa clic sul suggerimento «Riassumi la proposta del Q4»](../screenshot/assistente-domanda/02-domanda-pronta.png)
+![Fa clic sul suggerimento «Quali fatture ho ricevuto?»](../screenshot/assistente-domanda/02-domanda-pronta.png)
 
 Per un agente
 
 ```js
 await (async (page) => {
-          await page.getByRole('button', { name: 'Riassumi la proposta del Q4' }).click();
+          await page.getByRole('button', { name: 'Quali fatture ho ricevuto?' }).click();
           await page.getByRole('main', { name: 'Assistente' }).getByRole('button', { name: 'Invia', exact: true, disabled: false }).waitFor();
         })(page);
 await finish(page, false, 300);

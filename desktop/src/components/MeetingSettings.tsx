@@ -125,7 +125,8 @@ export default function MeetingSettings({ settings, onSettingsChange, notify }: 
       if (!alive.current) return;
       if (available.status === 'fulfilled') s.devices = available.value;
       if (speech.status === 'fulfilled') s.models = speech.value;
-      const failed = [available, speech].find((r) => r.status === 'rejected');
+      // The models are the server's: having no server is a choice, said beside the engine, not an error.
+      const failed = [available, speech].find((r) => r.status === 'rejected' && (hasServer || r !== speech));
       if (failed?.status === 'rejected') s.loadError = errorText(failed.reason);
       s.loaded = true;
     })();

@@ -22,10 +22,14 @@ fn complete_request(request: &[u8]) -> bool {
 
 /// Real HTTP/provider boundary: neither the parser nor complete() is mocked.
 fn provider(text: &str) -> (Settings, thread::JoinHandle<()>) {
+    provider_answering("200 OK", serde_json::json!({"choices":[{"message":{"content":text}}]}).to_string())
+}
+
+/// Serves two requests with this status and body.
+fn provider_answering(status: &'static str, body: String) -> (Settings, thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     listener.set_nonblocking(true).unwrap();
-    let body = serde_json::json!({"choices":[{"message":{"content":text}}]}).to_string();
     let worker = thread::spawn(move || {
         for _ in 0..2 {
             let deadline = Instant::now() + Duration::from_secs(10);
@@ -46,7 +50,7 @@ fn provider(text: &str) -> (Settings, thread::JoinHandle<()>) {
                 request.extend_from_slice(&chunk[..read]);
                 if complete_request(&request) { break; }
             }
-            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
+            write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
         }
     });
     (Settings { ai_provider: AiProvider::OpenAiCompatible, ai_base_url: url, ai_key: "test-only".into(), ..Default::default() }, worker)
@@ -63,6 +67,18 @@ fn malformed_provider_json_uses_classification_and_meeting_fallbacks() {
         assert_eq!(ai::summarize_meeting(&settings, "Please review the invoice by Friday.", "Send the report."), summary, "{text:?}");
         worker.join().unwrap();
     }
+}
+
+#[test]
+fn a_provider_error_is_named_and_never_replaced_by_a_built_in_summary() {
+    let text = "The invoice is attached. Please pay it by Friday.";
+    let (settings, worker) = provider_answering("502 Bad Gateway", "<html>Bad gateway</html>".into());
+    assert_eq!(ai::complete(&settings, "system", "prompt").unwrap_err(), "The AI service answered 502");
+    assert_eq!(ai::summarize(&settings, "Short summary", text).unwrap_err(), "The AI service answered 502");
+    worker.join().unwrap();
+    // The built-in rules still summarise when no service is chosen.
+    let offline = Settings { ai_provider: AiProvider::Offline, ..Default::default() };
+    assert!(ai::summarize(&offline, "Short summary", text).unwrap().contains("The invoice is attached."));
 }
 
 #[test]

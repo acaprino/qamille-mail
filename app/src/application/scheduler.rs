@@ -242,6 +242,7 @@ impl SchedulerService {
                 self.report_failure(draft, &e.message, &mut notices);
             }
         }
+        super::mcp_outbox::announce_uncertain(&self.context)?;
         Ok(notices)
     }
 

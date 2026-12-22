@@ -1,0 +1,150 @@
+// One person's Gmail: messages with labels, seen through folders like Gmail's IMAP does. A folder is
+// a label, "All Mail" is everything that is not in Spam or in the bin, and the system folders carry
+// the names of the person's language (here Italian, as on the owner's account).
+import crypto from 'node:crypto';
+import { addresses, attachments, parseMime, text, words } from './mime.mjs';
+
+export const FOLDERS = [
+  { name: 'INBOX', label: '\\Inbox' },
+  { name: '[Gmail]/Tutti i messaggi', role: '\\All' },
+  { name: '[Gmail]/Posta inviata', role: '\\Sent', label: '\\Sent' },
+  { name: '[Gmail]/Bozze', role: '\\Drafts', label: '\\Draft' },
+  { name: '[Gmail]/Speciali', role: '\\Flagged', label: '\\Starred' },
+  { name: '[Gmail]/Importanti', role: '\\Important', label: '\\Important' },
+  { name: '[Gmail]/Spam', role: '\\Junk', place: 'spam' },
+  { name: '[Gmail]/Cestino', role: '\\Trash', place: 'trash' },
+];
+
+let nextId = 1_700_000_000_000_000_000n;
+
+export class Mailbox {
+  constructor(email, name) {
+    this.email = email;
+    this.name = name;
+    this.messages = [];
+    this.userLabels = new Map(); // name -> id
+    this.uids = new Map(); // folder -> { next, of: Map(message, uid) }
+    this.listeners = new Set();
+    this.revision = 0;
+  }
+  addLabel(name) {
+    if (!this.userLabels.has(name)) this.userLabels.set(name, `Label_${this.userLabels.size + 1}`);
+  }
+  folders() {
+    return [...FOLDERS, ...[...this.userLabels.keys()].map((name) => ({ name, label: name }))];
+  }
+  folder(name) {
+    return this.folders().find((f) => f.name === name || (f.name === 'INBOX' && name.toUpperCase() === 'INBOX'));
+  }
+  holds(folder, message) {
+    if (folder.place) return message.place === folder.place;
+    if (message.place !== 'all') return false;
+    return folder.role === '\\All' || (folder.label === '\\Starred' ? message.flags.has('\\Flagged') : message.labels.has(folder.label));
+  }
+  /** The messages of a folder with their UIDs, ascending. A message that comes back gets a new UID. */
+  view(folder) {
+    let known = this.uids.get(folder.name);
+    if (!known) this.uids.set(folder.name, known = { next: 1, of: new Map() });
+    const here = new Set(this.messages);
+    for (const message of [...known.of.keys()]) if (!this.holds(folder, message) || !here.has(message)) known.of.delete(message);
+    for (const message of this.messages) if (this.holds(folder, message) && !known.of.has(message)) known.of.set(message, known.next++);
+    return { next: known.next, rows: [...known.of].map(([message, uid]) => ({ uid, message })).sort((a, b) => a.uid - b.uid) };
+  }
+  /** Adds a message; `labels` are Gmail's (`\Inbox`, `\Sent`, or a user label). */
+  add(raw, { labels = ['\\Inbox'], flags = [], place = 'all', date = new Date() } = {}) {
+    const bytes = Buffer.isBuffer(raw) ? raw : Buffer.from(raw.replace(/\r?\n/g, '\r\n'));
+    const mime = parseMime(bytes);
+    const parents = `${mime.get('in-reply-to')} ${mime.get('references')}`.match(/<[^>]+>/g) ?? [];
+    const parent = parents.length && this.messages.find((m) => parents.includes(m.mime.get('message-id')));
+    const id = nextId++;
+    const message = { id, thread: parent ? parent.thread : id, raw: bytes, mime, labels: new Set(labels), flags: new Set(flags), place, date };
+    for (const label of labels) if (!label.startsWith('\\')) this.addLabel(label);
+    this.messages.push(message);
+    this.changed();
+    return message;
+  }
+  remove(message) {
+    this.messages = this.messages.filter((m) => m !== message);
+    this.changed();
+  }
+  move(message, place) {
+    message.place = place;
+    if (place !== 'all') message.labels.delete('\\Inbox');
+    this.changed();
+  }
+  changed() {
+    this.revision++;
+    for (const listener of this.listeners) listener();
+  }
+  find(subject) {
+    return this.messages.filter((m) => words(m.mime.get('subject')) === subject);
+  }
+  one(subject) {
+    const found = this.find(subject);
+    if (found.length !== 1) throw new Error(`${this.email} has ${found.length} messages called "${subject}"`);
+    return found[0];
+  }
+  /** Gmail's search box (X-GM-RAW): the operators Qamille writes. An unknown one is an error, not "no results". */
+  matches(message, query) {
+    const terms = query.match(/-?(?:[a-z_]+:)?(?:"[^"]*"|\([^)]*\)|\{[^}]*\}|[^\s"(){}]+)/gi) ?? [];
+    const lower = (value) => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase(); // Gmail ignores accents
+    const inText = (word) => lower(`${words(message.mime.get('subject'))} ${words(message.mime.get('from'))} ${message.mime.get('to')} ${text(message.mime)}`).includes(lower(word));
+    const people = (header, word) => addresses(message.mime.get(header)).some((a) => lower(`${a.name} ${a.email}`).includes(lower(word)));
+    const day = (value) => { const [y, m, d] = value.split(/[/-]/).map(Number); return Date.UTC(y, m - 1, d); };
+    const test = (term) => {
+      if (term.startsWith('-')) return !test(term.slice(1));
+      if (term.startsWith('{')) return term.slice(1, -1).trim().split(/\s+(?:OR\s+)?/).some(test);
+      const [, operator, rawValue] = term.match(/^([a-z_]+):(.*)$/is) ?? [];
+      if (!operator) return term === 'AND' || inText(term.replace(/^"|"$/g, ''));
+      if (rawValue.startsWith('(')) return rawValue.slice(1, -1).trim().split(/\s+OR\s+|\s+/).some((v) => test(`${operator}:${v}`));
+      const value = rawValue.replace(/^"|"$/g, '');
+      switch (lower(operator)) {
+        case 'from': return people('from', value);
+        case 'to': return people('to', value) || people('cc', value);
+        case 'cc': return people('cc', value);
+        case 'subject': return lower(words(message.mime.get('subject'))).includes(lower(value));
+        case 'is': return { unread: !message.flags.has('\\Seen'), read: message.flags.has('\\Seen'), starred: message.flags.has('\\Flagged') }[lower(value)] ?? unknown(term);
+        case 'in': return { inbox: message.labels.has('\\Inbox'), sent: message.labels.has('\\Sent'), anywhere: true, spam: message.place === 'spam', trash: message.place === 'trash', drafts: message.labels.has('\\Draft') }[lower(value)] ?? unknown(term);
+        case 'label': return [...message.labels].some((l) => lower(l).replace(/[ /]/g, '-') === lower(value).replace(/[ /]/g, '-'));
+        case 'has': return lower(value) === 'attachment' ? attachments(message.mime).length > 0 : unknown(term);
+        case 'filename': return attachments(message.mime).some((a) => lower(a.disposition.params.filename ?? a.params.name ?? '').includes(lower(value)));
+        case 'after': return message.date.getTime() >= (/^\d+$/.test(value) ? Number(value) * 1000 : day(value));
+        case 'before': return message.date.getTime() < (/^\d+$/.test(value) ? Number(value) * 1000 : day(value));
+        case 'larger': return message.raw.length > parseInt(value, 10) * (/m$/i.test(value) ? 1 << 20 : /k$/i.test(value) ? 1024 : 1);
+        case 'rfc822msgid': return message.mime.get('message-id').replace(/[<>]/g, '') === value;
+        default: return unknown(term);
+      }
+    };
+    // "a OR b" binds the two terms beside it.
+    const groups = [];
+    for (let i = 0; i < terms.length; i++) {
+      if (terms[i] === 'OR' && groups.length && i + 1 < terms.length) groups.at(-1).push(terms[++i]);
+      else groups.push([terms[i]]);
+    }
+    return groups.every((group) => group.some(test));
+  }
+}
+function unknown(term) {
+  throw new Error(`the fake Gmail does not know the search term ${term}`);
+}
+
+/** A message as a mail program would send it. */
+export function compose({ from, to, cc, subject, body = '', html, date = new Date(), inReplyTo, references, headers = {}, files = [], id = `${crypto.randomUUID()}@example.invalid` }) {
+  const encode = (value) => (/^[\x20-\x7e]*$/.test(value) ? value : `=?UTF-8?B?${Buffer.from(value).toString('base64')}?=`);
+  const base64 = (bytes) => Buffer.from(bytes).toString('base64').replace(/.{76}/g, '$&\r\n');
+  const textPart = (type, value) => `Content-Type: ${type}; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${base64(value)}`;
+  const multipart = (type, parts) => {
+    const boundary = `b${crypto.randomBytes(8).toString('hex')}`;
+    return `Content-Type: multipart/${type}; boundary="${boundary}"\r\n\r\n${parts.map((p) => `--${boundary}\r\n${p}\r\n`).join('')}--${boundary}--\r\n`;
+  };
+  let content = html === undefined ? textPart('text/plain', body) : multipart('alternative', [textPart('text/plain', body), textPart('text/html', html)]);
+  if (files.length) {
+    content = multipart('mixed', [content, ...files.map((f) => `Content-Type: ${f.type ?? 'application/octet-stream'}; name="${encode(f.name)}"\r\nContent-Disposition: attachment; filename="${encode(f.name)}"\r\nContent-Transfer-Encoding: base64\r\n\r\n${base64(f.bytes)}`)]);
+  }
+  const lines = [
+    `From: ${from}`, `To: ${to}`, cc && `Cc: ${cc}`, `Subject: ${encode(subject)}`, `Date: ${date.toUTCString().replace('GMT', '+0000')}`,
+    `Message-ID: <${id}>`, inReplyTo && `In-Reply-To: <${inReplyTo}>`, (references ?? inReplyTo) && `References: <${references ?? inReplyTo}>`,
+    ...Object.entries(headers).map(([k, v]) => `${k}: ${v}`), 'MIME-Version: 1.0',
+  ].filter(Boolean);
+  return Buffer.from(`${lines.join('\r\n')}\r\n${content}`);
+}

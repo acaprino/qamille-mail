@@ -75,7 +75,7 @@ Si salvano solo, in `data/contacts.json`: le schede sorgente per rubrica (con id
 | Pulsante | Effetto |
 | --- | --- |
 | **Stessa persona** | Le schede diventano una sola nella rubrica virtuale. Nessuna rubrica viene scritta. Disponibile sempre. Si annulla togliendo il collegamento. |
-| **Unisci…** | Apre la scheda risultante già compilata (3.4) e modificabile, poi **Dove tenerla?**: una casella per ogni rubrica del gruppo, scorciatoie **Solo in una** e **In tutte**. Le rubriche spuntate ricevono la scheda (creata se mancava); da quelle non spuntate la copia viene eliminata. Anteprima per rubrica e conferma. |
+| **Unisci…** | Apre la scheda risultante già compilata (3.4) e modificabile, poi **Dove tenerla?**: una casella per ogni rubrica del gruppo, scorciatoie **Solo in una** e **In tutte**. Le rubriche spuntate ricevono la scheda (creata se mancava); da quelle non spuntate la copia viene eliminata. Anteprima per rubrica e conferma. L’unione si vede subito; Google la riceve in background e un rifiuto è annunciato, con la modifica che resta in coda. |
 | **Persone diverse** | Restano separate; la coppia non viene più proposta. |
 
 Regole:
@@ -88,7 +88,7 @@ Regole:
 
 ## 5. Sincronizzazione Google
 
-- **Consenso:** separato dalla posta e dal calendario, come `CALENDAR_SCOPE` in [oauth.rs](../app/src/infrastructure/oauth.rs). Lettura (`contacts.readonly`, `contacts.other.readonly`) al collegamento della rubrica. Scrittura (`contacts`): quando l'utente salva la prima modifica che tocca quella rubrica, l'app apre subito il consenso nel browser; se viene negato o annullato, la modifica **non viene salvata** e lo dice. La coda non contiene mai scritture "in attesa di consenso". Un solo segreto `contacts:{account_id}`, sostituito dal token con ambito più ampio.
+- **Consenso:** lo stesso accesso Google della posta e del calendario (`every_scope` in [oauth.rs](../app/src/infrastructure/oauth.rs), ADR-0003 v2), con lettura e scrittura insieme (`contacts`, `contacts.other.readonly`). Se manca, perché la persona ha tolto la spunta o l'account è stato collegato prima, lo chiedono «Consenti la lettura» e il salvataggio della prima modifica che tocca quella rubrica: l'app apre il consenso nel browser; se viene negato o annullato, la modifica **non viene salvata** e lo dice. La coda non contiene mai scritture "in attesa di consenso". Un solo segreto `contacts:{account_id}`, sostituito dal token dell'ultimo accesso.
 - **Avvio della sincronizzazione:** all'avvio dell'app in background, all'apertura della Rubrica e con il pulsante **Aggiorna ora**; nessun job periodico. Ogni rubrica Google ha un interruttore di sincronizzazione nelle Impostazioni. Compositore e ricerca leggono subito il file locale, senza aspettare la rete.
 - **Lettura:** `people.connections.list` con `requestSyncToken`, `pageSize` 1000, poi `syncToken` per account. Cancellazioni con `metadata.deleted`. Token scaduto (7 giorni, `EXPIRED_SYNC_TOKEN`): risincronizzazione completa, trattata come normale e senza avviso d'errore. "Altri contatti" letti con la stessa modalità e mostrati come origine `Google · altri · account`, trattata **come "Posta"**: sola lettura, nessuna casella in Unisci…, si nasconde invece di eliminarsi; "Aggiungi ai contatti" li promuove con `copyOtherContactToMyContactsGroup`.
 - **Scrittura:** `updateContact` con `etag` e `updatePersonFields`; `createContact`; `deleteContact`. Richieste **in sequenza** per account. Etag diverso: rilettura della scheda, confronto a tre vie (base, locale, remoto) campo per campo; se entrambe le parti hanno cambiato lo stesso campo, la scheda passa "in conflitto" e l'utente sceglie **per scheda intera**, con le due versioni affiancate: **Tieni la mia** o **Tieni quella di Google**. Mai sovrascrittura cieca. La coda conserva la terna base/locale/remoto finché il conflitto non è risolto. Dopo una scrittura si applica localmente la risposta: non si rilegge via sync.
@@ -112,7 +112,7 @@ Il file `data/contacts.json` vive accanto a `store.json` nella cartella portable
 
 ## 7. Privacy
 
-Nessun contatto raggiunge un provider AI senza scelta esplicita. Consenso, messaggio e revoca Google dei contatti separati da posta e calendario. Nessun segreto nei tipi serializzati verso l'interfaccia.
+Nessun contatto raggiunge un provider AI senza scelta esplicita. Il consenso Google è uno per posta, calendario e contatti, e la revoca li toglie insieme. Nessun segreto nei tipi serializzati verso l'interfaccia.
 
 ## 8. Verifica
 

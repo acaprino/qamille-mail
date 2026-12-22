@@ -1,5 +1,6 @@
 //! A short-lived, read-only Gmail connection for message text, without attachments.
 use super::mail;
+use super::mail::extension::GmailExtensions;
 use crate::model::{Account, Email};
 use imap_proto::{BodyStructure, MessageSection, SectionPath};
 use sha2::{Digest, Sha256};
@@ -250,12 +251,18 @@ fn text_parts(structure: &BodyStructure<'_>, path: Vec<u32>) -> Vec<TextPart> {
 
 pub(super) fn read_text<T: Read + Write>(
     session: &mut imap::Session<T>,
+    stream: Option<&dyn GmailExtensions>,
     uid: u32,
     email: &Email,
 ) -> Result<Email, String> {
-    let fetched = session
-        .uid_fetch(uid.to_string(), "(UID BODYSTRUCTURE)")
-        .map_err(|e| e.to_string())?;
+    let fetched = match session.uid_fetch(uid.to_string(), "(UID BODYSTRUCTURE)") {
+        Ok(fetched) => fetched,
+        // A structure imap cannot read: the whole message says the same.
+        Err(error) => {
+            mail::recover(&error, stream)?;
+            return read_whole(session, uid, email);
+        }
+    };
     let row = fetched
         .iter()
         .find(|item| item.uid == Some(uid))
@@ -301,7 +308,7 @@ pub(super) fn read_text<T: Read + Write>(
     loaded.body.clear();
     loaded.attachments.clear();
     super::mail_cache_download::attachment_metadata(structure, &mut loaded.attachments);
-    super::mail_cache_download::assign_attachment_ids(email, &mut loaded.attachments);
+    crate::domain::mail_identity::assign_attachment_ids(email, &mut loaded.attachments);
     loaded.remote_only = false;
     // HTML alternatives come first. Fetch every part that fits the shared budget in
     // one round trip: HTML for display, plain text for summaries, replies and search.
@@ -391,6 +398,23 @@ pub(super) fn read_text<T: Read + Write>(
     Ok(loaded)
 }
 
+fn read_whole<T: Read + Write>(session: &mut imap::Session<T>, uid: u32, email: &Email) -> Result<Email, String> {
+    let fetched = session.uid_fetch(uid.to_string(), "(UID BODY.PEEK[])").map_err(|e| e.to_string())?;
+    let parsed = fetched
+        .iter()
+        .find(|item| item.uid == Some(uid))
+        .and_then(|item| item.body())
+        .and_then(|raw| mail::parse_message_inner(raw, email.id, email.account_id, None))
+        .ok_or("Gmail message text could not be read")?;
+    let mut loaded = email.clone();
+    loaded.body = parsed.body;
+    loaded.body_html = parsed.body_html;
+    loaded.attachments = parsed.attachments;
+    crate::domain::mail_identity::assign_attachment_ids(email, &mut loaded.attachments);
+    loaded.remote_only = false;
+    Ok(loaded)
+}
+
 fn read_message(
     session: &mut mail::Session,
     account: &Account,
@@ -403,7 +427,8 @@ fn read_message(
             mail::locate_message(session, &folders, email)?
         }
     };
-    read_text(session, uid, email)
+    let extensions = session.extensions.clone();
+    read_text(session, Some(&extensions), uid, email)
 }
 
 #[cfg(test)]
@@ -452,7 +477,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let loaded = read_text(&mut session, 9, &email).unwrap();
+        let loaded = read_text(&mut session, None, 9, &email).unwrap();
         assert_eq!(loaded.body, "Ciao, città!");
         assert!(loaded.body_html.is_empty(), "Plain-only mail is not converted to HTML");
         assert_eq!(
@@ -468,6 +493,22 @@ mod tests {
         assert!(commands.contains("BODY.PEEK[1.MIME] BODY.PEEK[1]"));
         assert!(!commands.contains("BODY.PEEK[]"));
         assert!(!commands.contains("BODY.PEEK[2]"));
+    }
+    #[test]
+    fn a_message_whose_structure_cannot_be_read_is_read_whole() {
+        let raw = "Content-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\n\r\nCiao\r\n--b\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"a.pdf\"\r\n\r\nPDF\r\n--b--\r\n";
+        let script = format!(
+            "* OK hello\r\na1 OK login\r\n* 1 FETCH (UID 9 BODYSTRUCTURE (NONSENSE))\r\na2 OK structure\r\n* 1 FETCH (UID 9 BODY[] {{{}}}\r\n{raw})\r\na3 OK whole\r\na4 OK noop\r\n",
+            raw.len()
+        );
+        let wire = Wire(io::Cursor::new(script.into_bytes()), Arc::new(Mutex::new(vec![])));
+        let mut session = mail::extension::Session::new(wire, &Account::default()).unwrap();
+        let extensions = session.extensions.clone();
+        let loaded = read_text(&mut session, Some(&extensions), 9, &Email::default()).unwrap();
+        assert_eq!(loaded.body.trim(), "Ciao");
+        assert_eq!(loaded.attachments[0].name, "a.pdf");
+        assert!(!loaded.remote_only);
+        session.noop().unwrap();
     }
     fn alternative_script(plain: &str, html: &str) -> String {
         let structure = format!(
@@ -494,7 +535,7 @@ mod tests {
             commands.clone(),
         ));
         let mut session = client.login("test", "test").map_err(|e| e.0).unwrap();
-        let loaded = read_text(&mut session, 9, &Email::default()).unwrap();
+        let loaded = read_text(&mut session, None, 9, &Email::default()).unwrap();
         assert_eq!(loaded.body_html, html);
         assert_eq!(loaded.body, "Merch nuovo", "Summaries and replies keep the sender's plain text");
         let commands = String::from_utf8(commands.lock().unwrap().clone()).unwrap();
@@ -511,7 +552,7 @@ mod tests {
             Arc::new(Mutex::new(vec![])),
         ));
         let mut session = client.login("test", "test").map_err(|e| e.0).unwrap();
-        let loaded = read_text(&mut session, 9, &Email::default()).unwrap();
+        let loaded = read_text(&mut session, None, 9, &Email::default()).unwrap();
         assert_eq!(loaded.body.trim(), "Il messaggio completo.");
         assert_eq!(loaded.body_html, html);
     }
@@ -523,7 +564,7 @@ mod tests {
         let commands = Arc::new(Mutex::new(Vec::new()));
         let client = imap::Client::new(Wire(io::Cursor::new(script.into_bytes()), commands.clone()));
         let mut session = client.login("test", "test").map_err(|e| e.0).unwrap();
-        let loaded = read_text(&mut session, 9, &Email::default()).unwrap();
+        let loaded = read_text(&mut session, None, 9, &Email::default()).unwrap();
         assert_eq!(loaded.body, "Ciao!");
         assert!(loaded.body_html.is_empty());
         let commands = String::from_utf8(commands.lock().unwrap().clone()).unwrap();

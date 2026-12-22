@@ -301,6 +301,28 @@ fn picker_checks_the_whole_selection_before_writing_files_or_issuing_a_lease() {
 }
 
 #[test]
+fn dropped_files_keep_name_and_bytes_and_count_the_attachments_already_there() {
+    let scratch = Scratch::new();
+    let data = scratch.0.join("data");
+    fs::create_dir(&data).unwrap();
+    fs::File::create(data.join("base.bin"))
+        .unwrap()
+        .set_len(qamille::rules::ATTACHMENT_CAP_BYTES - 4)
+        .unwrap();
+    let existing = vec!["workspace:/base.bin".to_owned()];
+    let dropped = |second: &[u8]| {
+        let files = vec![("image.png".into(), b"12".to_vec()), ("note.txt".into(), second.to_vec())];
+        portable_files::stage_dropped_draft_attachments(&data, files, &existing)
+    };
+    assert_eq!(dropped(b"345").err().unwrap().message, "Attachments exceed the 25 MB limit");
+    assert!(!data.join("draft-attachments").exists());
+    let staged = dropped(b"34").unwrap();
+    assert_eq!(Path::new(&staged.paths[0]).file_name().unwrap(), "image.png");
+    assert_eq!(fs::read(&staged.paths[1]).unwrap(), b"34");
+    portable_files::release_draft_attachment_imports(&data, &[staged.lease_id.unwrap()]).unwrap();
+}
+
+#[test]
 fn picker_keeps_distinct_files_with_the_same_name_and_skips_identical_copies() {
     let scratch = Scratch::new();
     let data = scratch.0.join("data");

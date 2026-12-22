@@ -116,24 +116,12 @@ function joined(parts: string[]): boolean {
   return parts.some((part) => part === 'OR' || part === 'AND');
 }
 
-// Quote adjacent free words for the existing phrase grammar. Keep the field and recent searches as typed.
+/** A hyphen by itself, as in a pasted subject: punctuation, not an exclusion. */
+const loneHyphen = (part: string) => /^-+$/.test(part);
+
+/** What the engine is asked: the words as typed, which it wants all present (a phrase is what stands between quotes). */
 export function mailSearchQuery(query: string): string {
-  const parts = queryParts(query);
-  if (joined(parts)) return query.trim();
-  const result: string[] = [];
-  let words: string[] = [];
-  function flush() {
-    if (words.length) result.push(words.length === 1 ? words[0] : quoteSearch(words.join(' ')));
-    words = [];
-  }
-  for (const part of parts) {
-    if (part.startsWith('-') || /[()":]/.test(part)) {
-      flush();
-      result.push(part);
-    } else words.push(part);
-  }
-  flush();
-  return result.join(' ');
+  return queryParts(query).filter((part) => !loneHyphen(part)).join(' ');
 }
 
 export function mailSearchSort(query: string, sort: string): string {
@@ -258,7 +246,7 @@ export function searchChips(query: string, locale: string): SearchChip[] {
   queryParts(query).forEach((part, index) => {
     const match = /^([a-z_]+):(.*)$/i.exec(part);
     if (!match) {
-      if (part.startsWith('-')) chips.push({ text: part, operator: '', index });
+      if (part.startsWith('-') && !loneHyphen(part)) chips.push({ text: part, operator: '', index });
       return;
     }
     const label = labels[match[1]];

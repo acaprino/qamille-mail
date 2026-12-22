@@ -2,7 +2,7 @@
 //! written with their cursor in one transaction. Never a body, never a delete.
 use super::{AppError, AppResult, ServiceContext, events::AppEvent, ports::{HistoryRequest, LabelState}};
 use crate::domain::{
-    history::{BATCH_UIDS, UNREAD_NOTICE_THRESHOLD},
+    history::{BATCH_UIDS, UNREAD_NOTICE_DAYS, UNREAD_NOTICE_THRESHOLD},
     model::{AccountKind, Email, Store},
     undo::UndoOperation,
 };
@@ -13,6 +13,7 @@ pub fn pending(context: &ServiceContext, account_id: u32) -> AppResult<bool> {
     let store = context.read_shared()?;
     Ok(store.account(account_id).is_some_and(|account| {
         account.kind == AccountKind::Gmail
+            && !account.is_pec()
             && context.mail.capabilities(account).sync
             && !account.history.complete
             && account.history.stopped_for_space.is_none()
@@ -24,7 +25,9 @@ pub fn pending(context: &ServiceContext, account_id: u32) -> AppResult<bool> {
 pub fn due(context: &ServiceContext, account_id: u32) -> AppResult<bool> {
     let store = context.read_shared()?;
     Ok(store.account(account_id).is_some_and(|account| {
-        account.kind == AccountKind::Gmail && context.mail.capabilities(account).sync
+        // The «history» of a certified mailbox is the rest of its download.
+        let wanted = !account.is_pec() || (!account.offline_sync_complete && account.offline_sync_error.is_none());
+        account.kind == AccountKind::Gmail && wanted && context.mail.capabilities(account).sync
     }))
 }
 
@@ -81,6 +84,10 @@ fn apply_refresh(store: &mut Store, snapshot: &Store, account_id: u32, states: &
         if email.folder != folder || email.labels != labels || email.read != state.read
             || email.starred != starred || email.replied != state.replied
         {
+            // Moved back to the inbox elsewhere: a completed message is in no list there.
+            if email.folder != "Inbox" && folder == "Inbox" {
+                email.done = false;
+            }
             email.folder = folder;
             email.labels = labels;
             email.read = state.read;
@@ -155,11 +162,6 @@ pub fn run_batch(context: &ServiceContext, account_id: u32) -> AppResult<bool> {
             return Ok((None, Vec::new()));
         }
         let (inserted, enriched) = crate::domain::mail_identity::merge_rows(store, account_id, &batch.emails);
-        let unread = inserted
-            .iter()
-            .filter_map(|id| store.email(*id))
-            .filter(|e| e.folder == "Inbox" && !e.read)
-            .count() as u32;
         let (extra_inserted, extra_enriched) = crate::domain::mail_identity::merge_rows(store, account_id, &batch.extra);
         let mut progress = next.clone();
         if let Some(range) = batch.range {
@@ -172,7 +174,12 @@ pub fn run_batch(context: &ServiceContext, account_id: u32) -> AppResult<bool> {
         progress.requested = current.requested.iter().filter(|r| !batch.roles_read.contains(r)).cloned().collect();
         progress.mark_read_before = current.mark_read_before.filter(|_| current.mark_read_before != account.history.mark_read_before);
         progress.unread_notice_shown = current.unread_notice_shown;
-        progress.unread_inbox = current.unread_inbox.saturating_add(unread);
+        // Counted on the rows, whoever wrote them: the synchronization and the search index list
+        // the same messages, and may get there before the history.
+        if batch.range.is_some_and(|range| range.older) {
+            let before = context.clock.now() - i64::from(UNREAD_NOTICE_DAYS) * 86_400;
+            progress.unread_inbox = store.emails.iter().filter(|e| old_unread(e, account_id, before)).count() as u32;
+        }
         // `complete` closes the activity: a walk that is done or waits for space is not running.
         let mut events = vec![AppEvent::HistoryProgress {
             account_id,
@@ -242,6 +249,10 @@ pub fn request_folder(context: &ServiceContext, account_id: u32, role: &str) -> 
         return Err(AppError::validation("Only Spam and Trash are fetched on request"));
     }
     context.update(|store| {
+        // Every folder of a certified mailbox is already downloaded.
+        if store.account(account_id).is_some_and(|a| a.is_pec()) {
+            return Ok(());
+        }
         gmail_account(store, account_id)?;
         let history = &mut store.accounts.iter_mut().find(|a| a.id == account_id).expect("checked").history;
         if !history.requested.iter().any(|r| r == role) {
@@ -260,6 +271,10 @@ pub fn set_include_spam_trash(context: &ServiceContext, account_id: u32, enabled
     })
 }
 
+fn old_unread(email: &crate::model::Email, account_id: u32, before: i64) -> bool {
+    email.account_id == account_id && email.folder == "Inbox" && !email.read && !email.date_missing && email.date < before
+}
+
 /// The choice of the unread notice: Inbox messages unread and older than
 /// `days` are marked read now in the list and on Gmail with the next batch.
 /// Returns how many rows changed.
@@ -276,9 +291,7 @@ pub fn mark_old_unread_read(context: &ServiceContext, account_id: u32, days: u32
             })
             .collect();
         let mut ids = Vec::new();
-        for email in store.emails.iter_mut().filter(|e| {
-            e.account_id == account_id && e.folder == "Inbox" && !e.read && !e.date_missing && e.date < before
-        }) {
+        for email in store.emails.iter_mut().filter(|e| old_unread(e, account_id, before)) {
             if pending.contains(&email.id) {
                 continue;
             }

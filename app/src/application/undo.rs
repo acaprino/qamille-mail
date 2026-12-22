@@ -128,16 +128,23 @@ fn restore_events(store: &Store, operation: &UndoOperation) -> Vec<AppEvent> {
     }
 }
 
-/// Whether a failed confirmation may be attempted again. Only a mail action can
-/// be replayed: a send is reconciled by the outbox, which records an uncertain
-/// result after any delivery attempt, so a second `send` answers
-/// `delivery_unknown` without contacting the provider again. The text decides
-/// the rest, and anything ambiguous stays definitive (INV-008, RA-007).
+/// The mark of an opened message ([`UndoService::mark_seen`]): it waits by itself, with no notice and no undo.
+fn is_quiet_read(a: &UndoAction) -> bool {
+    a.expires_at_ms <= a.created_at_ms
+        && matches!(&a.operation, UndoOperation::Mail { action, .. } if action == "markAsSeen")
+}
+
+/// Whether a failed confirmation may be attempted again: a connection that never
+/// opened, on a mail action or on a send. A send is replayed only when the outbox
+/// recorded that the delivery did not start (`delivery_not_started`, retried by
+/// `DraftService::send` on the same draft revision); after any other failure it
+/// answers `delivery_unknown` without contacting the provider again. The text
+/// decides the rest, and anything ambiguous stays definitive (INV-008, RA-007).
 /// `remote_applied_local_failed` is the provider having already executed the
 /// action: its message quotes a local failure that may read like a network
 /// one, and replaying it would apply the action twice.
 ///
-/// The one exception for every operation is a vault refusal (`vault_*`: the
+/// Retried for every operation is a vault refusal (`vault_*`: the
 /// credentials do not open on this Windows user, or cannot be read right now).
 /// The credentials are read before any provider contact (`ServiceContext::
 /// account`: the plan of a mail action, `validate_send` at the head of a
@@ -150,15 +157,19 @@ fn is_retryable(operation: &UndoOperation, error: &AppError) -> bool {
     if error.is_vault() {
         return true;
     }
-    matches!(operation, UndoOperation::Mail { .. })
-        && !matches!(
+    let nothing_happened = match operation {
+        UndoOperation::Mail { .. } => !matches!(
             error.code,
             "delivery_unknown"
                 | "sent_not_saved"
                 | "delivery_pending"
                 | "delivery_record_failed"
                 | "remote_applied_local_failed"
-        )
+        ),
+        UndoOperation::SendDraft { .. } => error.code == "delivery_not_started",
+        _ => false,
+    };
+    nothing_happened
         && connectivity::is_retryable_connect_error(&error.message)
 }
 
@@ -273,7 +284,26 @@ impl UndoService {
             email_id,
             action,
             value,
+        }, true)
+    }
+    /// Opening a message marks it read at once: the mark goes through the queue, with no undo window
+    /// (nobody asked for it, so there is nothing to undo). It never talks to the provider here: a call
+    /// of its own would hold the message for seconds and refuse whatever the person does next to it
+    /// (`mail_in_flight`). A message already read, its queued actions included, needs nothing.
+    pub fn mark_seen(&self, email_id: u64) -> AppResult<()> {
+        let operation = UndoOperation::Mail { email_id, action: "markAsSeen".into(), value: None };
+        let store = self.context.read_shared()?;
+        let read = project(Store {
+            emails: vec![store.email(email_id).cloned().ok_or_else(|| AppError::missing("Message"))?],
+            undo_actions: store.undo_actions.iter().filter(|a| a.operation.same_target(&operation)).cloned().collect(),
+            ..Store::default()
         })
+        .email(email_id)
+        .is_some_and(|email| email.read);
+        if read {
+            return Ok(());
+        }
+        self.queue(operation, false).map(|_| ())
     }
     pub fn queue_draft(
         &self,
@@ -313,9 +343,9 @@ impl UndoService {
             }
             _ => return Err(AppError::validation("Unknown draft action")),
         };
-        self.queue(operation)
+        self.queue(operation, true)
     }
-    fn queue(&self, operation: UndoOperation) -> AppResult<UndoAction> {
+    fn queue(&self, operation: UndoOperation, undoable: bool) -> AppResult<UndoAction> {
         // Queuing changes the queue only, never a message: no copy of the mailbox.
         let pending = self.context.update_emails_with_events(&[], |store| {
             let subject = match &operation {
@@ -355,7 +385,7 @@ impl UndoService {
                         ));
                     }
                     if super::mcp_outbox::active_delivery(store, id) {
-                        return Err(AppError::new("delivery_pending", "Cancel or reconcile the delivery before changing this draft."));
+                        return Err(super::mcp_outbox::held_by_delivery(store, id));
                     }
                     let draft = store.drafts.iter().find(|d| d.id == id)
                         .ok_or_else(|| AppError::missing("Draft"))?;
@@ -366,13 +396,13 @@ impl UndoService {
                 }
             };
             let created_at_ms = self.context.clock.now_ms();
+            let window_ms = if undoable { i64::from(store.settings.undo_seconds.clamp(5, 30)) * 1000 } else { 0 };
             let pending = UndoAction {
                 id: store.new_id(),
                 operation,
                 subject,
                 created_at_ms,
-                expires_at_ms: created_at_ms
-                    + i64::from(store.settings.undo_seconds.clamp(5, 30)) * 1000,
+                expires_at_ms: created_at_ms + window_ms,
                 status: UndoStatus::Pending,
                 error: None,
                 retry_at_ms: None,
@@ -429,7 +459,8 @@ impl UndoService {
     /// ("Rinuncia"). Giving up is the only case where the projected local state
     /// returns. An action inside its undo window belongs to `undo`; one that is
     /// expired but never attempted is the queue's first commit, not a notice to
-    /// drop, and one in flight is never removed (INV-008).
+    /// drop, and one in flight is never removed (INV-008). Closing the notice of a
+    /// failed send also frees its draft from a delivery whose outcome is unknown.
     pub fn dismiss(&self, id: u64) -> AppResult<()> {
         let gave_up = self.context.update_emails_with_events(&[], |store| {
             let now = self.context.clock.now_ms();
@@ -446,6 +477,14 @@ impl UndoService {
                         && a.expires_at_ms <= now
                 })
                 .map(|a| (a.operation.clone(), a.error.clone()));
+            let read_send = store.undo_actions.iter().find(|a| a.id == id && a.status == UndoStatus::Failed)
+                .and_then(|a| match a.operation {
+                    UndoOperation::SendDraft { draft_id, .. } => Some(draft_id),
+                    _ => None,
+                });
+            if let Some(draft_id) = read_send {
+                super::mcp_outbox::release_reviewed(store, draft_id, self.context.clock.now());
+            }
             let before = store.undo_actions.len();
             store.undo_actions.retain(|a| {
                 !(a.id == id
@@ -492,7 +531,11 @@ impl UndoService {
             let mut marked = Vec::new();
             let mut failed = Vec::new();
             for action in &mut store.undo_actions {
-                if action.status == UndoStatus::Committing {
+                if action.status == UndoStatus::Committing && is_quiet_read(action) {
+                    // A read mark sent twice is the same mark: it goes out again, and nobody is told.
+                    action.status = UndoStatus::Pending;
+                    action.retry_at_ms = None;
+                } else if action.status == UndoStatus::Committing {
                     action.status = UndoStatus::Failed;
                     action.error = Some("The app closed before this action was confirmed. Check the mailbox before trying again.".into());
                     // Startup recovery announces the rows it marked (Task 3.4
@@ -641,7 +684,7 @@ impl UndoService {
         let now = self.context.clock.now_ms();
         let changed = self.context.update_emails_with_events(&[], |store| {
             let mut events = Vec::new();
-            for action in store.undo_actions.iter_mut().filter(|a| a.status == UndoStatus::Pending) {
+            for action in store.undo_actions.iter_mut().filter(|a| a.status == UndoStatus::Pending && !is_quiet_read(a)) {
                 let undoable = action.expires_at_ms > now;
                 let backing_off = action.retry_at_ms.is_some_and(|at| at > now);
                 if !undoable && !backing_off {
@@ -716,8 +759,7 @@ impl UndoService {
     }
     /// [`unsettled`](Self::unsettled), with the sends of `started` ([`sends_in_queue`](Self::sends_in_queue)
     /// when the wait began) that failed since as `failed`: no longer in the queue, their draft still
-    /// in Drafts (a sent draft leaves Drafts). The retry rules of a send are not touched: a failed send
-    /// stays failed, it is only counted.
+    /// in Drafts (a sent draft leaves Drafts). A send that waits for the connection is still queued.
     pub fn unsettled_since(&self, started: &[u64]) -> AppResult<Unsettled> {
         let mut left = self.unsettled()?;
         let queued = self.sends_in_queue()?;
@@ -733,6 +775,9 @@ impl UndoService {
         let store = self.context.read_shared()?;
         let mut left = Unsettled::default();
         for action in &store.undo_actions {
+            if is_quiet_read(action) {
+                continue;
+            }
             let send = matches!(action.operation, UndoOperation::SendDraft { .. });
             match (action.status, send) {
                 (UndoStatus::Pending, true) => left.sends += 1,
@@ -1051,6 +1096,16 @@ impl UndoService {
                         // the row it hid comes back. A claimed batch shares
                         // one target (`same_target`), so one restore names it.
                         events.extend(restore_events(store, operation));
+                        // Nobody asked for the mark of an opened message: refused, it is said once, with no
+                        // failed action left to dismiss, and the message is unread again.
+                        store.undo_actions.retain(|a| {
+                            let refused = ids.contains(&a.id) && a.status == UndoStatus::Failed && is_quiet_read(a);
+                            if refused {
+                                events.push(AppEvent::UndoRemoved { id: a.id });
+                                events.push(AppEvent::Notice { text: error.message.clone() });
+                            }
+                            !refused
+                        });
                     }
                 }
             }
@@ -1152,8 +1207,10 @@ mod tests {
         let send = UndoOperation::SendDraft { draft_id: 2, revision: Some(1) };
         let offline = AppError::external("IMAP connect: os error 10060");
         assert!(is_retryable(&mail, &offline));
-        // A delivery is reconciled by the outbox, never replayed by this queue.
+        // A send is replayed only when it certainly did not start.
         assert!(!is_retryable(&send, &offline));
+        assert!(is_retryable(&send, &AppError::delivery_not_started("Connection error: dns error: no address found for smtp.gmail.com")));
+        assert!(!is_retryable(&send, &AppError::delivery_not_started("permanent error (550): 5.1.1 No such user")));
         for definitive in [
             AppError::external("IMAP login: [AUTHENTICATIONFAILED] Invalid credentials (Failure)"),
             AppError::external("Connection Lost"),
@@ -1351,6 +1408,14 @@ mod tests {
             context.read().unwrap().undo_actions.iter().map(|a| (a.id, a.status, a.expires_at_ms)).collect()
         }
 
+        fn read_mark(id: u64, status: UndoStatus) -> UndoAction {
+            UndoAction {
+                created_at_ms: NOW, expires_at_ms: NOW,
+                operation: UndoOperation::Mail { email_id: 13, action: "markAsSeen".into(), value: None },
+                ..row(id, 13, status, NOW)
+            }
+        }
+
         #[test]
         fn undo_send_now_makes_every_pending_action_due() {
             let _wakes = connectivity::test_guard();
@@ -1431,6 +1496,9 @@ mod tests {
                 // Scheduling and discarding a draft send nothing: they are actions like an archive.
                 draft(8, UndoOperation::ScheduleDraft { draft_id: 24, revision: Some(1), send_at: NOW }, UndoStatus::Pending),
                 draft(9, UndoOperation::DiscardDraft { draft_id: 25, revision: Some(1) }, UndoStatus::Committing),
+                // The mark of an opened message goes out at the next start: nobody has to wait for it.
+                read_mark(10, UndoStatus::Pending),
+                read_mark(11, UndoStatus::Committing),
             ]);
             let left = undo.unsettled().unwrap();
             // Queued rows stay for the next start; rows on their way are cut off by a quit and

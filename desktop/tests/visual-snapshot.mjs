@@ -92,7 +92,7 @@ async function shot(page, name, keepPointer = false) {
 }
 const nav = (page, name) => page.locator('[data-slot="sidebar"] button', { hasText: name }).first().click();
 const settings = async (page, section) => {
-  await page.getByRole('navigation', { name: /^(Sidebar|Barra laterale)$/ }).getByRole('button', { name: /^(Settings|Impostazioni)$/ }).click();
+  await page.locator('[data-slot="sidebar"]').getByRole('button', { name: /^(Settings|Impostazioni)$/ }).click();
   await page.locator('.settings-nav').getByRole('button', { name: section, exact: true }).click();
   await page.waitForTimeout(200);
 };
@@ -229,7 +229,7 @@ try {
     await nav(page, 'Contacts');
     await page.getByRole('button', { name: /^Duplicates/ }).click();
     await page.getByRole('region', { name: 'Duplicates' }).getByRole('article').first().getByRole('button', { name: 'Merge…' }).click();
-    await page.locator('.merge-dialog').waitFor();
+    await page.getByRole('dialog', { name: 'Merge contacts' }).waitFor();
   });
   await state('contact-open', {}, async (page) => {
     await nav(page, 'Contacts');
@@ -240,7 +240,7 @@ try {
     await nav(page, 'Contacts');
     await page.getByText('Ada Lovelace').first().click();
     await page.getByRole('button', { name: /^Delete/ }).first().click();
-    await page.locator('.contact-dialog').waitFor();
+    await page.getByRole('dialog', { name: 'Delete contact' }).waitFor();
   });
   // Meetings and assistant
   await state('meetings', {}, async (page) => nav(page, 'Meetings'));
@@ -254,7 +254,7 @@ try {
   // Settings: every section, then the dialogs that hang from it
   const sections = await (async () => {
     const page = await fresh();
-    await page.getByRole('navigation', { name: /^(Sidebar|Barra laterale)$/ }).getByRole('button', { name: /^(Settings|Impostazioni)$/ }).click();
+    await page.locator('[data-slot="sidebar"]').getByRole('button', { name: /^(Settings|Impostazioni)$/ }).click();
     await page.locator('.settings-nav').waitFor();
     const names = await page.locator('.settings-nav button').allInnerTexts();
     await page.context().close();
@@ -267,16 +267,18 @@ try {
   await state('google-sign-in', {}, async (page) => {
     await page.evaluate(() => (window.__previewGoogleSignIn = 'hold'));
     await settings(page, 'Accounts');
-    await page.getByRole('button', { name: 'Sign in with Google', exact: true }).first().click();
+    await page.getByRole('button', { name: 'Add account', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Add an account' }).getByRole('button', { name: /^Google/ }).first().click();
     await page.getByRole('dialog', { name: /^(Sign in with Google|Accedi con Google)$/ }).waitFor({ timeout: 2500 });
   });
   await state('google-setup', {}, async (page) => {
     await settings(page, 'Accounts');
+    await page.getByRole('button', { name: 'Add account', exact: true }).click();
     await page.getByRole('button', { name: /How to set up Google sign-in/ }).first().click();
     await page.getByRole('dialog', { name: /^(How to set up Google sign-in|Come attivare l'accesso Google)$/ }).waitFor({ timeout: 2500 });
   });
   await state('unsaved', {}, async (page) => {
-    await page.getByRole('navigation', { name: /^(Sidebar|Barra laterale)$/ }).getByRole('button', { name: /^(Settings|Impostazioni)$/ }).click();
+    await page.locator('[data-slot="sidebar"]').getByRole('button', { name: /^(Settings|Impostazioni)$/ }).click();
     await page.locator('.settings-nav').waitFor();
     const field = page.locator('.settings-content input[type="text"], .settings-content input:not([type])').first();
     await field.fill('Changed for the snapshot');

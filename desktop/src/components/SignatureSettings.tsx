@@ -3,8 +3,10 @@ import { useDirtyCloseGuard } from '../lib/use-dirty-close-guard';
 import { call, errorText } from '../lib/api';
 import { accountHex } from '../lib/account-color';
 import { tr } from '../lib/i18n';
+import { isPec } from '../lib/pec';
 import { useReactive } from '../lib/store';
 import type { Account, SenderAlias, SenderSettings, Signature, SignatureBinding, Workspace } from '../lib/types';
+import { chosenName } from '../lib/user-name';
 import Avatar from '../ui/Avatar';
 import Button from '../ui/Button';
 import ConfirmDialog from '../ui/ConfirmDialog';
@@ -265,9 +267,12 @@ export default function SignatureSettings({ workspace, changed, notify }: Props)
                 ))}
               </ItemList>
               <Cluster>
-                <Button variant="secondary" disabled={busy} onClick={() => openSender('new')}>
-                  <Icon name="plus" size={16} />{addAlias}
-                </Button>
+                {/* A certified mailbox sends only from its own address. */}
+                {!isPec(account) && (
+                  <Button variant="secondary" disabled={busy} onClick={() => openSender('new')}>
+                    <Icon name="plus" size={16} />{addAlias}
+                  </Button>
+                )}
                 {account.kind === 'Gmail' && account.oauth_client_id && (
                   <Button variant="secondary" disabled={state.importing.includes(account.id)} onClick={() => void importAliases()}>
                     {state.importing.includes(account.id) ? tr('Importazione in corso…', 'Importing…')
@@ -325,7 +330,7 @@ export default function SignatureSettings({ workspace, changed, notify }: Props)
                     <Input type="email" disabled={busy} value={edit.email} onChange={(e) => (edit.email = e.currentTarget.value)} />
                   </FieldRow>
                   <FieldRow label={tr('Nome mittente', 'Sender name')} layout="stack">
-                    <Input disabled={busy} value={edit.name} placeholder={workspace.settings.user_name}
+                    <Input disabled={busy} value={edit.name} placeholder={chosenName(workspace.settings.user_name)}
                       onChange={(e) => (edit.name = e.currentTarget.value)} />
                   </FieldRow>
                 </>}

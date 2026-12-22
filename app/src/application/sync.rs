@@ -479,7 +479,8 @@ impl SyncService {
     /// The item of a local mailbox, without its times; `None` when the mailbox cannot be shared
     /// (a sample, or a credential that is gone and must be reconnected).
     fn local(&self, store: &Store, settings: &Settings, account: &Account) -> AppResult<Option<Local>> {
-        if account.kind == AccountKind::Sample || account.resolved_provider_id() == "sample" {
+        // A certified mailbox stays on the computer where it was connected.
+        if account.kind == AccountKind::Sample || account.resolved_provider_id() == "sample" || account.is_pec() {
             return Ok(None);
         }
         let value = self.context.secrets.get(&credential_key(account))?;
@@ -1186,7 +1187,7 @@ impl SyncService {
         let mailboxes = store
             .accounts
             .iter()
-            .filter(|a| a.kind != AccountKind::Sample)
+            .filter(|a| a.kind != AccountKind::Sample && !a.is_pec())
             .map(|a| {
                 let id = item_id(a.resolved_provider_id(), &a.email);
                 let enabled = !state.disabled.contains(&id);

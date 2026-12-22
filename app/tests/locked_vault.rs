@@ -110,8 +110,8 @@ impl GoogleIdentity for Google {
         self.secrets_seen.lock().unwrap().push(client_secret.into());
         Ok(("qamille-app-client".into(), "qamille-app-secret".into()))
     }
-    fn sign_in(&self, _: &str, _: &str, _: &str) -> AppResult<(String, String)> {
-        Ok(("moved@example.test".into(), "fresh-refresh-token".into()))
+    fn sign_in(&self, _: &str, _: &str, _: &str) -> AppResult<GoogleGrant> {
+        Ok(GoogleGrant { email: "moved@example.test".into(), token: "fresh-refresh-token".into(), mail: true, ..Default::default() })
     }
     fn cancel_sign_in(&self) {}
 }

@@ -13,6 +13,7 @@ import {
   withConfirming,
 } from '../src/lib/activity.ts';
 import { applyEvent, parseAppEvent as parseAppEventForTest } from '../src/lib/events.ts';
+import { listedTotal } from '../src/lib/mail-sync.ts';
 
 const deepFreeze = (value) => {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
@@ -267,8 +268,20 @@ test('a pause of the compute server is the state of the indexing activity (INV-6
   assert.equal(list[0].percent, 40, 'the percent stays');
   list = applyActivityEvent(list, indexAt(1, 45), 20);
   assert.equal(list[0].phase, 'indexing', 'a moving percent ends the pause');
+  // Nothing more to do below 100% (no server, contents set aside, a failure): the activity leaves.
+  assert.deepEqual(ids(applyActivityEvent(list, { kind: 'index-idle', account_id: 1 }, 30)), []);
+  assert.deepEqual(parseAppEventForTest({ kind: 'index-idle', account_id: 1 }), { kind: 'index-idle', account_id: 1 });
   const none = [];
   assert.equal(applyActivityEvent(none, { kind: 'index-waiting', account_id: 2, waiting: false }, 0), none, 'nothing to end');
   assert.deepEqual(parseAppEventForTest({ kind: 'index-waiting', account_id: 1, waiting: true }), { kind: 'index-waiting', account_id: 1, waiting: true });
   assert.equal(parseAppEventForTest({ kind: 'index-waiting', account_id: 1, waiting: 'yes' }), null);
+});
+
+test('«In elenco» never counts more messages than its total', () => {
+  // The list also holds Spam, Trash and the mail that arrived after the walk of All Mail.
+  assert.equal(listedTotal(107, { total: 105, complete: true }), 107);
+  assert.equal(listedTotal(107, { total: 105, complete: false }), 107);
+  assert.equal(listedTotal(60, { total: 105, complete: false }), 105);
+  // Messages deleted since then are not missing: all the mail there is, is listed.
+  assert.equal(listedTotal(100, { total: 105, complete: true }), 100);
 });

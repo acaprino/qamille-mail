@@ -17,7 +17,6 @@ export function createLookEngine({ extendTheme, themeSpec, presetTone }: Engine)
       density,
       // The field edge must meet 3:1 on the raised surface even in dark mode.
       look: { controls: 'strong', room: ROOM[density], navMark: 'edge' },
-      tints: { sidebar: { role: 'primary', shade: 'soft', grade: -12, saturation: 45 }, titleBar: { role: 'primary', shade: 'soft', grade: -12, saturation: 45 } },
     });
   const presets = { compact: presetFor('compact'), normal: presetFor('normal'), large: presetFor('large') };
   // The default look's preset: the windows' first paint (index.html, compatto.css) is drawn from it.

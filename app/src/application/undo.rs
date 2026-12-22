@@ -1096,6 +1096,16 @@ impl UndoService {
                         // the row it hid comes back. A claimed batch shares
                         // one target (`same_target`), so one restore names it.
                         events.extend(restore_events(store, operation));
+                        // Nobody asked for the mark of an opened message: refused, it is said once, with no
+                        // failed action left to dismiss, and the message is unread again.
+                        store.undo_actions.retain(|a| {
+                            let refused = ids.contains(&a.id) && a.status == UndoStatus::Failed && is_quiet_read(a);
+                            if refused {
+                                events.push(AppEvent::UndoRemoved { id: a.id });
+                                events.push(AppEvent::Notice { text: error.message.clone() });
+                            }
+                            !refused
+                        });
                     }
                 }
             }

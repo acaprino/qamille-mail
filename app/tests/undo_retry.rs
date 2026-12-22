@@ -810,7 +810,7 @@ fn stored_actions_without_the_retry_fields_still_load() {
 }
 
 /// Opening a message never waits for the provider: it is read at once, and the mark leaves through the
-/// queue, again after a connection that failed. A refusal of the provider stays on its row.
+/// queue, again after a connection that failed.
 #[test]
 fn an_opened_message_is_read_at_once_and_its_mark_goes_through_the_queue() {
     let fixture = setup();
@@ -837,14 +837,13 @@ fn an_opened_message_is_read_at_once_and_its_mark_goes_through_the_queue() {
 }
 
 #[test]
-fn a_refused_read_mark_stays_as_a_failure_and_the_message_is_unread_again() {
+fn a_refused_read_mark_leaves_no_notice_and_the_message_is_unread_again() {
     let fixture = setup();
     fixture.gateway.fail_next("Server refused");
     fixture.undo.mark_seen(fixture.email_id).unwrap();
     assert!(fixture.undo.commit_due(&fixture.workers).unwrap());
-    settled(&fixture.context);
-    let failed = action(&fixture);
-    assert!(failed.status == UndoStatus::Failed && failed.error.is_some());
+    assert!(wait_until(|| fixture.context.read().unwrap().undo_actions.is_empty()));
+    assert!(fixture.gateway.applied().is_empty());
     assert!(!MailService::new(fixture.context.clone()).read(fixture.email_id).unwrap().read);
 }
 

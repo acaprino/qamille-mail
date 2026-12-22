@@ -95,8 +95,8 @@ const steps = [
       await within('Qamille has the text before the click', 20, texts);
       const downloaded = texts();
       const { id: account_id } = await status(app);
-      const { items } = await app.invoke('list_mail', { query: { folder: 'Inbox', account_id, search: '', offset: 0, limit: 20, threads: false, sort: '' } });
-      const message = items.find((email) => email.subject === subject);
+      const query = { folder: 'Inbox', account_id, search: '', offset: 0, limit: 20, threads: false, sort: '' };
+      const message = await until('it is in the list', async () => (await app.invoke('list_mail', { query })).items.find((email) => email.subject === subject));
       await clicked(app, { kind: 'mail', email_id: message.id, account_id });
       await within('the message is open', 2, () => app.reader.getByText(`Testo di «${subject}».`).isVisible());
       assert.equal(texts(), downloaded, 'the click downloaded the text again');

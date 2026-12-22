@@ -2463,7 +2463,7 @@ mod activity_tests {
     #[test]
     fn stable_mailbox_lookup_visits_only_candidates_for_the_incoming_identity() {
         let mut lookup = SyncLookup::default();
-        let rows: Vec<_> = (1..=10_000).map(|id| Email {
+        let rows: crate::domain::emails::Emails = (1..=10_000).map(|id| Email {
             id, account_id: 1, uid: Some(id as u32), remote_global_id: Some(id), ..Default::default()
         }).collect();
         for (index, row) in rows.iter().enumerate() {

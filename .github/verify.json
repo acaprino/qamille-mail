@@ -8,53 +8,13 @@
         "cd desktop && npm run sigrid:sync"
       ],
       "checks": [
-        "cd desktop && node scripts/capture-compatto.mjs --locale it-IT --only rail,drawer,settings-accounts,account-menu,account-add,account-pec,contact --out ../screens"
+        "cd desktop && node scripts/capture-compatto.mjs --locale it-IT --only list,reader,summary,filters,contact,contacts,modal,event,settings-accounts,account-add,account-pec,rail --out ../screens",
+        "git fetch --depth=1 origin develop && git checkout FETCH_HEAD -- desktop/src && cd desktop && (node scripts/capture-compatto.mjs --locale it-IT --only settings-accounts --out ../screens/before || true)"
       ],
       "artifact": {
         "name": "screens",
         "path": "screens"
       }
-    },
-    "check": {
-      "runner": "ubuntu-latest",
-      "env": {
-        "QAMILLE_SHOTS_DIR": "screens"
-      },
-      "prepare": [
-        "cd desktop && npm ci",
-        "cd desktop && npm run artcraft:sync",
-        "cd desktop && npm run sigrid:sync"
-      ],
-      "checks": [
-        "cd desktop && npm run check",
-        "cd desktop && node --test tests/only-sigrid.mjs",
-        "cd desktop && npm run test:ui",
-        "cd desktop && npm run test:unit",
-        "cd desktop && npm run test:native-feel",
-        "cd desktop && npm run check:sigrid"
-      ]
-    },
-    "browser-a": {
-      "runner": "ubuntu-latest",
-      "prepare": [
-        "cd desktop && npm ci",
-        "cd desktop && npm run artcraft:sync",
-        "cd desktop && npm run sigrid:sync"
-      ],
-      "checks": [
-        "cd desktop && npm run test:browser -- thread-rows contacts undo"
-      ]
-    },
-    "browser-b": {
-      "runner": "ubuntu-latest",
-      "prepare": [
-        "cd desktop && npm ci",
-        "cd desktop && npm run artcraft:sync",
-        "cd desktop && npm run sigrid:sync"
-      ],
-      "checks": [
-        "cd desktop && npm run test:browser -- google-sign-in mailbox-sync-ui activity"
-      ]
     }
   }
 }

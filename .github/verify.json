@@ -8,7 +8,7 @@
         "cd desktop && npm run sigrid:sync"
       ],
       "checks": [
-        "cd desktop && node scripts/capture-compatto.mjs --locale it-IT --out ../screens",
+        "cd desktop && node scripts/capture-compatto.mjs --locale it-IT --only list,reader,summary,selection,contact,modal,modal-error,merge,event --out ../screens",
         "cp -r desktop/vendor/sigrid screens/sigrid && rm -rf screens/sigrid/node_modules"
       ],
       "artifact": {
@@ -33,6 +33,28 @@
         "cd desktop && npm run test:unit",
         "cd desktop && npm run test:native-feel",
         "cd desktop && npm run check:sigrid"
+      ]
+    },
+    "browser-mail": {
+      "runner": "ubuntu-latest",
+      "prepare": [
+        "cd desktop && npm ci",
+        "cd desktop && npm run artcraft:sync",
+        "cd desktop && npm run sigrid:sync"
+      ],
+      "checks": [
+        "cd desktop && npm run test:browser -- --group mail"
+      ]
+    },
+    "browser-compose": {
+      "runner": "ubuntu-latest",
+      "prepare": [
+        "cd desktop && npm ci",
+        "cd desktop && npm run artcraft:sync",
+        "cd desktop && npm run sigrid:sync"
+      ],
+      "checks": [
+        "cd desktop && npm run test:browser -- --group compose"
       ]
     }
   }

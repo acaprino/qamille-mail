@@ -24,6 +24,7 @@
   ],
   "runner": "windows-2022",
   "prepare": [
+    "cd ../sigrid && npm ci",
     "cargo fetch --manifest-path desktop/src-tauri/Cargo.toml",
     "cd desktop && npm ci",
     "cd desktop && npm run artcraft:sync",
@@ -47,5 +48,8 @@
   ],
   "release": [
     "desktop/dist"
+  ],
+  "sources": [
+    "git clone --depth 1 --branch develop https://github.com/acaprino/sigrid ../sigrid"
   ]
 }

@@ -58,7 +58,9 @@ pub async fn connect_password(
 #[tauri::command]
 pub async fn connect_pec(state: State<'_, DesktopState>, mailbox: PecMailbox) -> AppResult<MailboxConnection> {
     let s = state.accounts.clone();
-    blocking(move || s.connect_pec(mailbox)).await
+    let result = blocking(move || s.connect_pec(mailbox)).await;
+    sync_connected(&state, &result);
+    result
 }
 
 #[tauri::command]

@@ -184,7 +184,8 @@ impl AccountService {
                 Some(index) => store.accounts[index].id,
                 None => store.allocate_mailbox_id().ok_or_else(|| AppError::storage("Mailbox identifiers exhausted"))?,
             };
-            changes.mailbox = Some((provider_account_key(crate::domain::pec::PROVIDER, account.id), mailbox.password.clone()));
+            let account_id = account.id;
+            changes.mailbox = Some((provider_account_key(crate::domain::pec::PROVIDER, account_id), mailbox.password.clone()));
             self.context.secrets.stage_settings_credentials(&changes)?;
             store.settings.settings_credential_receipt = Some(changes.receipt.clone());
             if let Some(index) = known {
@@ -199,6 +200,7 @@ impl AccountService {
             Ok(MailboxConnection {
                 accounts: store.accounts.clone(),
                 settings_credential_receipt: changes.receipt.clone(),
+                account_id,
             })
         });
         self.context.settle_settings_credentials(&changes, saved.is_ok());

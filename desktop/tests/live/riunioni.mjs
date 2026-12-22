@@ -2,7 +2,6 @@
 // and the recorded meetings are written in the workspace as an earlier recording left them.
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { chromium } from '@playwright/test';
 import { assert, ME, until } from '../support/live-app.mjs';
 import { ai, answered, asked, closeErrors, hold, openSource, prompt, ready, settings, synced } from './assistente.mjs';
 
@@ -77,24 +76,6 @@ async function openMeeting(app, id, title) {
   await pane(app).getByRole('heading', { name: title }).first().waitFor();
 }
 const tab = (app, name) => pane(app).getByRole('tab', { name, exact: true });
-/** The window of the reminders, by a connection of its own: WebView2 can announce it before it is a page, and the
- *  connection made at the start then leaves it out for good. */
-async function reminderWindow(app) {
-  const address = `http://127.0.0.1:${app.session.port}`;
-  let open = [];
-  const target = await until('the window of the reminders', async () => {
-    open = await (await fetch(`${address}/json/list`)).json();
-    return open.find(({ url }) => url.endsWith('reminder.html'));
-  }).catch((error) => { throw new Error(`${error.message}; open: ${open.map(({ type, url }) => `${type} ${url}`).join(', ')}`); });
-  if (target.type === 'other') process.env.PW_CHROMIUM_ATTACH_TO_OTHER = '1';
-  try {
-    const browser = await chromium.connectOverCDP(address);
-    const page = await until('its page', () => browser.contexts().flatMap((context) => context.pages()).find((one) => one.url().endsWith('reminder.html')))
-      .catch(async (error) => { await browser.close(); throw error; });
-    page.setDefaultTimeout(20000);
-    return { browser, page };
-  } finally { delete process.env.PW_CHROMIUM_ATTACH_TO_OTHER; }
-}
 const times = (from, minutes = 60) => ({ start: { dateTime: new Date(from).toISOString() }, end: { dateTime: new Date(from + minutes * 60_000).toISOString() } });
 const call = (uri) => ({ conferenceData: { entryPoints: [{ entryPointType: 'video', uri }] } });
 const toggle = (app, name) => app.page.getByRole('switch', { name }).first();
@@ -339,10 +320,12 @@ export default [
     ai.status = 429;
     try {
       const failed = pane(app).getByText(/Il modello non ha completato il verbale/);
+      const cancelled = pane(app).getByText('La sintesi è stata annullata.');
       await until('the model fails', async () => {
         if (await failed.isVisible()) return true;
-        await app.button('Riprova', pane(app)).click({ timeout: 1000 });
-      }, { every: 1500 });
+        // Refused while the cancelled work is still ending. Never the «Riprova» of the failure waited for: it would start over.
+        if (await cancelled.isVisible()) await app.button('Riprova', pane(app)).click({ timeout: 1000 });
+      }, { every: 500 });
     } finally { ai.status = 200; }
     await app.button('Riprova', pane(app)).click();
     await pane(app).getByText(MINUTES.summary).waitFor();
@@ -468,16 +451,17 @@ export default [
   })],
   ['Il promemoria di una riunione: «Entra», «Entra e registra», «Chiudi» ed Esc', async (app) => {
     const titles = ['Chiamata con Carla', 'Chiamata con Dario'];
-    const chips = async () => (await app.invoke('reminder_view')).chips.filter((chip) => titles.includes(chip.title));
+    const { calendars } = app.google;
     let browser;
-    titles.forEach((summary, i) => app.google.calendars.put(ME, { summary, hangoutLink: `https://meet.google.com/pro-memo-${i}aa`, ...times(Date.now() + 40_000 + i * 1000, 30) }));
+    titles.forEach((summary, i) => calendars.put(ME, { summary, hangoutLink: `https://meet.google.com/pro-memo-${i}aa`, ...times(Date.now() + 40_000 + i * 1000, 30) }));
     try {
       await synced(app, titles);
-      await until('both reminders', async () => (await chips()).length === 2, { timeout: 90000 });
-      const opened = await reminderWindow(app);
+      // The program reads Google's events for the reminders once a minute.
+      const opened = await app.reminders(90000);
       browser = opened.browser;
       const reminder = opened.page;
       const chip = (title) => reminder.getByRole('region', { name: `Promemoria: ${title}` });
+      for (const title of titles) await chip(title).waitFor();
       // Both open the browser of the computer: they are there, and are not pressed.
       for (const name of ['Entra', 'Entra e registra']) {
         await app.button(name, chip(titles[0])).waitFor();
@@ -485,24 +469,24 @@ export default [
       }
       // A press in the first 600 ms is ignored, as it was meant for what was there before.
       await until('the first is closed', async () => {
-        if ((await chips()).every((one) => one.title !== titles[0])) return true;
-        await app.button('Chiudi', chip(titles[0])).click({ timeout: 1000 });
+        if (await chip(titles[0]).isVisible()) await app.button('Chiudi', chip(titles[0])).click({ timeout: 1000 });
+        return !(await chip(titles[0]).isVisible());
       }, { every: 700 });
       await chip(titles[1]).waitFor();
       await reminder.keyboard.press('Escape').catch(() => {});
-      await until('no reminder is left', async () => !(await chips()).length);
-      await until('nor its window', () => reminder.isClosed());
+      await app.noReminders(reminder);
     } finally {
       await browser?.close();
-      for (const chip of await chips()) await app.invoke('reminder_dismiss', { key: chip.key });
+      for (const title of titles) for (const one of calendars.named(ME, title)) calendars.save(ME, { ...one, status: 'cancelled' });
     }
   }],
   ['La cronologia elenca ciò che è successo, i filtri la dividono e «Carica altri» la continua', async (app) => {
     const { items } = await app.invoke('list_mail', { query: { folder: 'Inbox', threads: false, offset: 0, limit: 1, search: '' } });
-    // A page is 100 rows: actions taken back at once make them without a word to Google.
+    // A page is 100 rows: actions taken back at once make them without a word to Google. A run of the same action is
+    // one row on the screen, so the oldest, which only «Carica altri» reaches, is another action.
     await app.page.evaluate(async (id) => {
       const { invoke } = window.__TAURI_INTERNALS__;
-      for (let i = 0; i < 100; i++) await invoke('undo_action', { id: (await invoke('queue_mail_action', { id, action: 'archive', value: null })).id });
+      for (let i = 0; i <= 100; i++) await invoke('undo_action', { id: (await invoke('queue_mail_action', { id, action: i ? 'archive' : 'moveToTrash', value: null })).id });
     }, items[0].id);
     await app.folder('Cronologia delle attività');
     const page = app.page.locator('section.activity-page');
@@ -511,9 +495,11 @@ export default [
     if (await all.isVisible()) await all.click();
     const rows = page.locator('[data-activity-seq]');
     await rows.first().waitFor();
+    const oldest = rows.filter({ hasText: 'Spostato nel cestino' }).filter({ hasText: 'Annullato' });
     const before = await rows.count();
+    const trashed = await oldest.count();
     await app.button('Carica altri', page).click();
-    await until('older rows', async () => (await rows.count()) > before);
+    await until('older rows', async () => (await rows.count()) > before && (await oldest.count()) > trashed);
     for (const name of ['Azioni', 'Eventi', 'Errori', 'Tutto']) {
       const filter = app.button(name, page);
       await filter.click();

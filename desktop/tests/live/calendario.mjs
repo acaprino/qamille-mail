@@ -1,5 +1,4 @@
 // The calendar: consent, reading, creating, changing and deleting, always checked on Google's side.
-import { chromium } from '@playwright/test';
 import { assert, delay, FRIEND, ME, OTHER, until } from '../support/live-app.mjs';
 import { pickDate } from '../support/dates.mjs';
 import { offset } from '../support/fake-google/calendar.mjs';
@@ -96,26 +95,6 @@ async function through(app, change, run) {
 }
 
 const unreachable = (request) => request.socket.destroy();
-
-/** A window the program opened after the start. WebView2 can announce it before it is a page, and the connection of the
- *  test then leaves it out for good: a new connection has it. */
-async function openedWindow(app, file) {
-  const address = `http://127.0.0.1:${app.session.port}`;
-  let open = [];
-  const target = await until(`the window of ${file}`, async () => {
-    open = await (await fetch(`${address}/json/list`)).json();
-    return open.find(({ url }) => url.includes(file));
-  }, { timeout: 40000 }).catch((error) => { throw new Error(`${error.message}; open: ${open.map(({ type, url }) => `${type} ${url}`).join(', ')}`); });
-  if (target.type === 'other') process.env.PW_CHROMIUM_ATTACH_TO_OTHER = '1';
-  try {
-    const browser = await chromium.connectOverCDP(address);
-    const pages = () => browser.contexts().flatMap((context) => context.pages());
-    const page = await until(`the page of ${file}`, () => pages().find((p) => p.url().includes(file)))
-      .catch(async (error) => { await browser.close(); throw error; });
-    page.setDefaultTimeout(20000);
-    return { browser, page };
-  } finally { delete process.env.PW_CHROMIUM_ATTACH_TO_OTHER; }
-}
 
 export default [
   ['«Copia il link di Google» copia la pagina, «Collegamento…» smette di aspettarla', async (app) => {
@@ -474,22 +453,23 @@ export default [
   ['Un evento rifiutato si corregge e si salva, e gli errori sono in italiano', async (app) => {
     await day(app, 1);
     await fresh(app, { title: '   ', from: '15:00', to: '16:00' });
-    let last = '';
-    const refused = async () => {
+    // Two refusals can have the same words: the one already read is marked, and the next is another alert.
+    const refused = async (words) => {
+      await problem(app).evaluateAll((alerts) => alerts.forEach((one) => one.setAttribute('data-read', '')));
       await app.button('Salva', sheet(app)).click();
-      last = await until('the refusal can be read', async () => {
-        const words = (await problem(app).allInnerTexts()).join(' ');
-        return words !== last && words;
-      });
-      return last;
+      await sheet(app).locator('[role="alert"]:not([data-read])').filter({ hasText: words }).waitFor();
     };
-    assert.doesNotMatch(await refused(), /Event title/);
+    const byGoogle = () => app.google.requests.filter((r) => r.method === 'POST' && r.path.endsWith('/events') && r.status === 400).length;
+    const before = byGoogle();
+    await refused('Scrivi un titolo per l’evento.');
     await title(app).fill('Al secondo tentativo');
     await sheet(app).getByLabel(/^Invitati/).fill('bruno');
-    assert.doesNotMatch(await refused(), /Invalid attendee/);
-    // Enough for a check of the form, not for Google.
+    await refused('L’indirizzo di un invitato non è valido.');
+    assert.equal(byGoogle(), before);
+    // Enough for the check of the program, not for Google.
     await sheet(app).getByLabel(/^Invitati/).fill('bruno@');
-    assert.doesNotMatch(await refused(), /Invalid attendee/);
+    await refused('L’indirizzo di un invitato non è valido.');
+    assert.equal(byGoogle(), before + 1);
     await sheet(app).getByLabel(/^Invitati/).fill(FRIEND);
     await save(app);
     await onGoogle(app, 'Al secondo tentativo');
@@ -692,16 +672,13 @@ export default [
         return settings.meeting_reminders === on && (!on || settings.reminder_lead_minutes === lead);
       });
     };
-    const chips = async () => (await app.invoke('reminder_view')).chips.map((chip) => chip.title);
-    const ours = async () => (await chips()).filter((name) => /^(Prima|Seconda) chiamata$/.test(name));
     let browser;
     const at = (minutes) => new Date(Date.now() + minutes * 60_000).toISOString();
     for (const [name, minutes] of [['Prima chiamata', 7], ['Seconda chiamata', 8]]) await app.calendar('create_event', { calendar_id: 'local', idempotency_key: name, title: name, start: at(minutes), end: at(minutes + 30), meeting_link: `https://meet.jit.si/prova-${minutes}` });
     try {
       await set(true, 10);
       // The program looks at the clock every 15 seconds. The reminder is a window of its own.
-      await until('both reminders are due', async () => (await ours()).length === 2, { timeout: 40000 });
-      const opened = await openedWindow(app, 'reminder.html');
+      const opened = await app.reminders(40000);
       const { page } = opened;
       browser = opened.browser;
       const first = page.getByRole('region', { name: 'Promemoria: Prima chiamata' });
@@ -712,10 +689,9 @@ export default [
         if (await first.isVisible()) await app.button('Chiudi', first).click({ timeout: 1000 });
         return !(await first.isVisible());
       });
-      assert.deepEqual(await ours(), ['Seconda chiamata']);
       await second.waitFor();
       await set(false);
-      await until('no reminder is left', async () => page.isClosed() && !(await chips()).length, { timeout: 40000 });
+      await app.noReminders(page);
     } finally {
       await browser?.close();
       await set(true, 1);

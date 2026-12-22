@@ -8,6 +8,7 @@ import fs from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { chromium } from '@playwright/test';
 import { CLIENT, FakeGoogle, HOSTS } from './fake-google/index.mjs';
 import { words } from './fake-google/mime.mjs';
 import { assertNoQamilleWindow, delay, executable, openNativeWorkspace, root } from './native-app.mjs';
@@ -75,6 +76,43 @@ export class LiveApp {
     const back = this.google.oauth.consent(page, email, choices);
     await new Promise((resolve, reject) => http.get(back, (response) => response.resume().on('end', resolve)).on('error', reject));
     return new URL(page);
+  }
+
+  /** The window of the reminders as the debugger of WebView2 lists it, and the other windows for a message. */
+  async reminderTarget() {
+    const open = await (await fetch(`http://127.0.0.1:${this.session.port}/json/list`)).json();
+    return { target: open.find(({ url }) => url.endsWith('reminder.html')), open: open.map(({ type, url }) => `${type} ${url}`).join(', ') };
+  }
+  /** The window of the reminders, once the program has opened it. Only that window may call the commands of the reminders
+   *  (capabilities/reminder.json), so they are read in it, as a person does. By a connection of its own: WebView2 can
+   *  announce a window before it is a page, and the connection made at the start then leaves it out for good. */
+  async reminders(timeout) {
+    const target = await until('the window of the reminders', async () => {
+      const { target, open } = await this.reminderTarget();
+      if (!target) throw new Error(`open: ${open}`);
+      return target;
+    }, { timeout });
+    if (target.type === 'other') process.env.PW_CHROMIUM_ATTACH_TO_OTHER = '1';
+    let browser;
+    try {
+      // Without the defaults of Playwright, that would change the main window too.
+      browser = await chromium.connectOverCDP(`http://127.0.0.1:${this.session.port}`, { noDefaults: true });
+      const page = await until('the page of the reminders', () => browser.contexts().flatMap((context) => context.pages()).find((one) => one.url().endsWith('reminder.html')));
+      page.setDefaultTimeout(20000);
+      // The window never takes the focus by itself: the keys reach it as after a click of the person.
+      await (await page.context().newCDPSession(page)).send('Emulation.setFocusEmulationEnabled', { enabled: true });
+      return { browser, page };
+    } catch (error) {
+      await browser?.close();
+      throw error;
+    } finally { delete process.env.PW_CHROMIUM_ATTACH_TO_OTHER; }
+  }
+  /** No reminder is left. The program looks every 15 s, and would open the window again for one. */
+  async noReminders(page) {
+    await until('the window of the reminders closes', () => page.isClosed(), { timeout: 40000 });
+    await delay(17_000);
+    const { target, open } = await this.reminderTarget();
+    assert.ok(!target, `the window of the reminders is back: ${open}`);
   }
 
   // The places of the program.

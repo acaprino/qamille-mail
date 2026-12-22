@@ -32,7 +32,7 @@ import type { Account, ActivityEntry, ActivityFilter } from '../lib/types';
 
 export type ActivityPageProps = { activities: Activity[]; accounts: Account[] };
 
-/** Rows per request; a shorter answer is the end of the history. */
+/** Rows shown per request. One more is asked for: only with it is there something to load. */
 const PAGE = 100;
 const words = { tr, backendText };
 const liveIcons: Record<Activity['kind'], string> = {
@@ -82,12 +82,12 @@ export default function ActivityPage({ activities, accounts }: ActivityPageProps
     try {
       const rows = await call<ActivityEntry[]>('activity_page', {
         beforeSeq: null,
-        limit: PAGE,
+        limit: PAGE + 1,
         filter: state.filter,
       });
       if (mine !== sequence.current) return;
-      state.entries = rows;
-      state.more = rows.length === PAGE;
+      state.entries = rows.slice(0, PAGE);
+      state.more = rows.length > PAGE;
       paged.current = false;
       state.moreError = false;
       state.failed = false;
@@ -114,12 +114,12 @@ export default function ActivityPage({ activities, accounts }: ActivityPageProps
     try {
       const rows = await call<ActivityEntry[]>('activity_page', {
         beforeSeq: last.seq,
-        limit: PAGE,
+        limit: PAGE + 1,
         filter: state.filter,
       });
       if (mine !== sequence.current) return;
-      state.entries = [...state.entries, ...rows];
-      state.more = rows.length === PAGE;
+      state.entries = [...state.entries, ...rows.slice(0, PAGE)];
+      state.more = rows.length > PAGE;
       state.moreError = false;
     } catch {
       // The rows already shown stay; the page says the next ones could not be read.

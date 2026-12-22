@@ -708,6 +708,7 @@ export default [
     const subject = 'Da alleggerire';
     const { id } = await studio(app);
     const usage = () => app.invoke('get_account_storage', { accountId: id });
+    const change = (policy) => app.invoke('update_account_storage', { accountId: id, policy, confirmCleanup: true });
     const { policy: before } = await usage();
     app.google.mailbox(OTHER).add(compose({ from: BRUNO, to: OTHER, subject, body: 'Una riga lunga per occupare spazio.\n'.repeat(8000) }));
     await app.button('Sincronizza posta').click();
@@ -716,6 +717,11 @@ export default [
     await app.reader.getByText('Una riga lunga per occupare spazio.').first().waitFor();
     await app.folder('Posta in arrivo');
     try {
+      // What is read online leaves no copy here: the offline copy does, and it stays when offline is turned off, until
+      // the space is needed. A sync that was already running still follows the settings of before.
+      await change({ ...before, keep_all_offline: true });
+      await until('the text is on this computer', async () => { await app.invoke('sync_mail'); return (await usage()).content_bytes > 100_000; }, { timeout: 60000 });
+      await change(before);
       const full = await until('there is something to clear', async () => { const now = await usage(); return now.reclaimable_bytes > 100_000 && now; });
       // New content stops at 90% of the limit.
       const limit = Math.round((full.protected_bytes + full.reclaimable_bytes / 2) / 0.9);
@@ -733,8 +739,11 @@ export default [
       await apply.click();
       await until('the local copies are gone', async () => { const now = await usage(); return now.policy.limit.max_bytes === limit && now.used_bytes < full.used_bytes; });
       assert.ok(app.google.mailbox(OTHER).one(subject), 'the message left Gmail');
-    } finally { await app.invoke('update_account_storage', { accountId: id, policy: before, confirmCleanup: true }); }
+    } finally { await change(before); }
     await reload(app);
+    await app.folder('Posta in arrivo');
+    // The cleanup takes the message out of the list too: it comes back from Gmail, with its text.
+    await until('the message is listed again', async () => { await app.invoke('sync_mail'); return app.row(subject).first().isVisible(); }, { timeout: 60000 });
     await app.open(subject);
     await app.reader.getByText('Una riga lunga per occupare spazio.').first().waitFor();
   }],
@@ -1033,19 +1042,23 @@ export default [
       await turn(toggle(app, 'Promemoria riunioni'), !before.meeting_reminders);
       // A runner has no sound card: the system's default is then the only choice.
       const chosen = {};
-      for (const [name, field] of [['Microfono', 'meeting_microphone'], ['Audio del computer', 'meeting_system_audio']]) {
+      const devices = await app.invoke('meeting_devices');
+      const options = app.page.getByRole('option');
+      for (const [name, field, kinds] of [['Microfono', 'meeting_microphone', ['microphone', 'input']], ['Audio del computer', 'meeting_system_audio', ['system', 'output']]]) {
+        const mine = devices.filter((one) => kinds.includes(one.kind));
+        // The list before is still closing: its options are not this one's.
+        await options.first().waitFor({ state: 'detached' });
         await app.page.getByRole('combobox', { name, exact: true }).click();
-        const options = app.page.getByRole('option');
-        await options.first().waitFor();
-        if ((await options.count()) > 1) {
+        await until(`${name}: the system's default and ${mine.length} devices`, async () => (await options.count()) === mine.length + 1);
+        if (mine.length) {
           await options.last().click();
-          chosen[field] = true;
+          chosen[field] = mine.at(-1).id;
         } else await app.page.keyboard.press('Escape');
       }
       await save(app);
       const now = await settings(app);
       assert.deepEqual([now.meeting_model, now.meeting_reminders], [other.id, !before.meeting_reminders]);
-      for (const field of Object.keys(chosen)) assert.ok(now[field], `${field} is not saved`);
+      for (const [field, id] of Object.entries(chosen)) assert.equal(now[field], id, `${field} is not saved`);
     })(app);
   }],
   ['Calcolo: «Disattiva» un altro dispositivo e «Cambia password»', async (app) => {
@@ -1187,9 +1200,11 @@ export default [
     await studio(app);
     await connected(app);
     const answer = app.google.answer;
-    const alive = () => [...app.google.oauth.refresh.values()].some((grant) => grant.email === THIRD);
     await withViola(app, async () => {
       await until('the other two mailboxes are on the server', () => server.holds(OTHER) && server.holds(THIRD), { timeout: 60000 });
+      // The access that the server gave to the other computers. Those of her earlier sign-ins are not on it any more.
+      const given = [...server.items.values()].find((one) => one.item?.account.email === THIRD).item.credential.value;
+      const alive = () => app.google.oauth.refresh.has(given);
       // Alba's own access stays: what is not synchronized is not revoked.
       await reopen(app, 'Account');
       await turn(toggle(app, `Sincronizza ${ME}`), false);

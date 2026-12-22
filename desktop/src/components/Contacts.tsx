@@ -384,7 +384,10 @@ export default function Contacts({ notify, writeTo }: ContactsProps) {
           `Imported ${report.added}, skipped ${report.skipped}`,
         ),
       );
-      if (s.duplicates.some((group) => group.level !== 'Possible')) s.panel = true;
+      // Asked here and not read from the state: a reading of the page begun meanwhile (the refresh on opening it)
+      // takes the place of the one above, which then leaves the old duplicates there.
+      const groups = await call<DuplicateView[]>('contacts_duplicates', { includePossible: true });
+      if (groups.some((group) => group.level !== 'Possible')) s.panel = true;
     });
   }
   async function exportLocal() {

@@ -179,6 +179,24 @@ fn a_broken_unused_database_does_not_stop_the_move() {
 }
 
 #[test]
+fn a_move_that_was_cut_off_starts_again_and_leaves_nothing_behind() {
+    let scratch = Scratch::new("cut-off");
+    write_json(&scratch.json(), &ex006_store());
+    // What a computer switched off in the middle of the copy leaves.
+    for name in ["store.importing.sqlite", "store.importing.sqlite-wal"] {
+        std::fs::write(scratch.data().join(name), b"half a copy").unwrap();
+    }
+
+    assert!(open_window(&scratch).activated);
+    assert_eq!(store_migration::read_active_store(&scratch.data()).unwrap().emails.len(), 67);
+    let left: Vec<_> = std::fs::read_dir(scratch.data()).unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.contains("importing") || name.contains("unused"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+#[test]
 fn an_invalid_marker_cannot_switch_the_workspace_to_the_old_json() {
     let scratch = Scratch::new("invalid-marker");
     write_json(&scratch.json(), &ex006_store());

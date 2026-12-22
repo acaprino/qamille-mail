@@ -48,6 +48,8 @@ pub struct OpenedStore {
 
 const ENGINE_MARKER: &str = "store-engine.txt";
 const SQLITE_FILE: &str = "store.sqlite";
+/// The copy while it is made: under this name nothing but an unfinished copy, thrown away at the next try.
+const IMPORT_FILE: &str = "store.importing.sqlite";
 /// The database and the two files SQLite keeps beside it.
 const SQLITE_SUFFIXES: [&str; 3] = ["", "-wal", "-shm"];
 
@@ -99,7 +101,7 @@ pub fn activate_if_needed(data_dir: &Path, ui: Option<&WorkspaceUiLock>) -> AppR
         Err(error) => return postponed(error),
     };
     if ui.is_none() {
-        // Released at once: a window that starts now waits for the lock above, not for this one.
+        // Released at once; a window that starts in this very moment tries again (`WorkspaceUiLock`).
         if let Err(error) = WorkspaceUiLock::acquire(data_dir) {
             return postponed(error);
         }
@@ -121,15 +123,7 @@ pub fn activate_if_needed(data_dir: &Path, ui: Option<&WorkspaceUiLock>) -> AppR
         }
         Err(error) => return Err(error),
     };
-    let imported = set_aside(data_dir).and_then(|()| {
-        import(data_dir, store, found).inspect_err(|_| {
-            // What this start wrote and nobody uses: the next one begins again.
-            for suffix in SQLITE_SUFFIXES {
-                let _ = fs::remove_file(data_dir.join(format!("{SQLITE_FILE}{suffix}")));
-            }
-        })
-    });
-    match imported {
+    match import(data_dir, store, found) {
         Ok(()) => Ok(MigrationReport { migrated: found && !damaged, damaged, activated: true, postponed: None }),
         Err(error) => Ok(MigrationReport { damaged, postponed: Some(error), ..Default::default() }),
     }
@@ -203,26 +197,25 @@ pub fn active_repository(data_dir: &Path) -> AppResult<Arc<SqliteStoreRepository
 /// `store` in a new database, read back and counted, then the marker. Until the marker is
 /// written `store.json` stays the store, whatever happens here.
 fn import(data_dir: &Path, store: crate::model::Store, from_json: bool) -> AppResult<()> {
-    let repository = SqliteStoreRepository::open(sqlite_path(data_dir))?;
-    repository.transaction(&mut |current| {
-        *current = store.clone();
-        Ok(())
-    })?;
-    if from_json {
-        repository.record_migration_source()?;
+    let importing = data_dir.join(IMPORT_FILE);
+    remove_database(&importing)?;
+    let copied = copy_and_check(&importing, &store, from_json);
+    if copied.is_err() {
+        // Its space back at once: the disk may be what stopped the copy.
+        let _ = remove_database(&importing);
     }
-    // Opened again: what is counted comes from the file, not from the copy in memory.
-    drop(repository);
-    let copy = SqliteStoreRepository::open(sqlite_path(data_dir))?.read_shared()?;
-    let counts = |store: &crate::model::Store| {
-        [
-            store.accounts.len(), store.emails.len(), store.drafts.len(), store.outbox.len(), store.undo_actions.len(),
-            store.events.len(), store.meetings.len(), store.signatures.len(),
-        ]
-    };
-    if counts(&copy) != counts(&store) {
-        return Err(AppError::storage("The new mail database does not hold everything the mail file has"));
+    copied?;
+    // A database that is not the store (an earlier version prepared one at its first start) makes
+    // room. Kept under another name, never deleted: a workspace that lost its marker would have
+    // its mail there.
+    let database = sqlite_path(data_dir);
+    if database.try_exists()? {
+        rename_database(&database, &free_name(data_dir, "store.unused", "sqlite")?)?;
+    } else {
+        // A log left without its database would be read as part of the new one.
+        remove_database(&database)?;
     }
+    rename_database(&importing, &database)?;
     let marker = marker_path(data_dir);
     let temporary = marker.with_extension("tmp");
     let mut file = File::create(&temporary)?;
@@ -233,23 +226,47 @@ fn import(data_dir: &Path, store: crate::model::Store, from_json: bool) -> AppRe
     Ok(())
 }
 
-/// A database that is not the store (an earlier version prepared one at its first start) makes
-/// room for the new one. Kept under another name, never deleted: a workspace that lost its marker
-/// would have its mail there.
-fn set_aside(data_dir: &Path) -> AppResult<()> {
-    if !sqlite_path(data_dir).try_exists()? {
-        return Ok(());
+fn copy_and_check(path: &Path, store: &crate::model::Store, from_json: bool) -> AppResult<()> {
+    let repository = SqliteStoreRepository::open(path)?;
+    repository.transaction(&mut |current| {
+        *current = store.clone();
+        Ok(())
+    })?;
+    if from_json {
+        repository.record_migration_source()?;
     }
-    let kept = free_name(data_dir, "store.unused", "sqlite")?;
-    for suffix in SQLITE_SUFFIXES {
-        let mut target = kept.clone().into_os_string();
-        target.push(suffix);
-        match fs::rename(data_dir.join(format!("{SQLITE_FILE}{suffix}")), target) {
-            Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
-            _ => {}
-        }
+    // Opened again: what is counted comes from the file, not from the copy in memory.
+    drop(repository);
+    let copy = SqliteStoreRepository::open(path)?.read_shared()?;
+    let counts = |store: &crate::model::Store| {
+        [
+            store.accounts.len(), store.emails.len(), store.drafts.len(), store.outbox.len(), store.undo_actions.len(),
+            store.events.len(), store.meetings.len(), store.signatures.len(),
+        ]
+    };
+    if counts(&copy) != counts(store) {
+        return Err(AppError::storage("The new mail database does not hold everything the mail file has"));
     }
     Ok(())
+}
+
+fn beside(database: &Path, suffix: &str) -> PathBuf {
+    let mut name = database.as_os_str().to_owned();
+    name.push(suffix);
+    name.into()
+}
+fn missing_is_fine(result: std::io::Result<()>) -> AppResult<()> {
+    match result {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
+}
+fn remove_database(path: &Path) -> AppResult<()> {
+    SQLITE_SUFFIXES.iter().try_for_each(|suffix| missing_is_fine(fs::remove_file(beside(path, suffix))))
+}
+/// The log first: a database without its log would open with less than it holds.
+fn rename_database(from: &Path, to: &Path) -> AppResult<()> {
+    SQLITE_SUFFIXES.iter().rev().try_for_each(|suffix| missing_is_fine(fs::rename(beside(from, suffix), beside(to, suffix))))
 }
 
 /// `<stem>.<extension>`, or `<stem>.<number>.<extension>` when a previous one is still there.

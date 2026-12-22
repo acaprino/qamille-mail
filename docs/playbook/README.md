@@ -46,7 +46,13 @@ Ogni prova ha per titolo ciò che fa e i pulsanti che preme. L’elenco è nel f
 | [Rubrica, assistente e attività](rubrica.md) | [contatti](../../desktop/tests/live/contatti.mjs), [assistente](../../desktop/tests/live/assistente.mjs), [riunioni](../../desktop/tests/live/riunioni.mjs) per la cronologia |
 | [Finestre, scorciatoie e impostazioni](finestre.md) | [impostazioni](../../desktop/tests/live/impostazioni.mjs), [riavvio](../../desktop/tests/live/riavvio.mjs) |
 
-Restano da provare a mano, sul programma installato: il recapito con un vero account Google, le caselle PEC, le schermate dell’edizione Professional, le finestre di Windows per scegliere, salvare e stampare file, la registrazione da un microfono, l’icona accanto all’orologio e le notifiche, l’apertura del browser.
+Questa prova dice che Qamille funziona con un Google simulato. Non dice nulla di una casella vera: per quella c’è la prova qui sotto.
+
+Restano da provare sul programma installato, a mano o con il [prompt](prompt.md): il recapito con un vero account Google, le caselle PEC, le schermate dell’edizione Professional, le finestre di Windows per scegliere, salvare e stampare file, la registrazione da un microfono, l’icona accanto all’orologio e le notifiche, l’apertura del browser.
+
+## Prova completa sul programma vero
+
+Il [prompt pronto da copiare](prompt.md) fa eseguire tutte le schede a un agente sul PC Windows, con clic veri nella finestra e due account Google di prova. È l’unica eccezione alle regole del profilo di collaudo: messaggi e inviti partono davvero, ma solo fra quei due account, che non contengono posta vera. L’archivio sta in una cartella a parte (`QAMILLE_DATA`). Ogni esito si controlla nel sito di Google, nell’altra casella o dopo un riavvio. I casi che chiedono un errore simulato restano **bloccati** lì e si provano in automatico.
 
 ## Regressioni da eseguire per prime
 
@@ -68,6 +74,8 @@ Restano da provare a mano, sul programma installato: il recapito con un vero acc
 | R14 | Confronta la larghezza dell’oggetto prima, durante e dopo il passaggio del mouse. Apri la tabella e conta le righe occupate da «Status». | [Elenco e lettore V01–V08](visualizzazione-posta.md) |
 | R15 | Collega una seconda casella con la stessa iniziale. Tieni fermo il ricaricamento. Verifica subito colori e presenza, poi esci senza altre modifiche. | [Account A01–A04](visualizzazione-posta.md) |
 | R16 | Ripeti con una preferenza in modifica. Verifica i tre pulsanti anche a 480 px. Scarta la preferenza e riapri la casella. | [Conferma A05–A08](visualizzazione-posta.md) |
+| R17 | Collega un account Google con tutte le caselle spuntate. A fine accesso leggi la pagina del browser, ricaricala e premi Indietro. Ripeti dopo «Annulla». La pagina dice sempre com’è andata, mai «127.0.0.1 ha rifiutato la connessione». Calendario e Rubrica non chiedono un altro accesso. | [Accesso](../../desktop/tests/live/accesso.mjs) |
+| R18 | Apri un evento, segna dove sta «Salva» e fai comparire una notifica, ad esempio sincronizzando senza rete. La notifica sta davanti alla scheda, sopra i pulsanti. Titolo e pulsanti non si spostano, né quando arriva né quando va via. | [Calendario](../../desktop/tests/live/calendario.mjs) |
 
 ## Prove trasversali per ogni flusso
 

@@ -1,5 +1,5 @@
 // The calendar: consent, reading, creating, changing and deleting, always checked on Google's side.
-import { assert, delay, FRIEND, ME, OTHER, until } from '../support/live-app.mjs';
+import { assert, CALENDAR, delay, FRIEND, ME, OTHER, until } from '../support/live-app.mjs';
 import { pickDate } from '../support/dates.mjs';
 import { offset } from '../support/fake-google/calendar.mjs';
 import { date } from './dati.mjs';
@@ -113,7 +113,7 @@ export default [
     await app.button(/^Collega Google Calendar/, app.sidebar).first().click();
     const again = app.button(/^Riprova/, app.sidebar);
     await through(app, unreachable, async () => {
-      const page = await app.approve();
+      const page = await app.approve(ME, CALENDAR);
       assert.match(page.searchParams.get('scope'), /calendar\.events/);
       await again.waitFor();
     });
@@ -506,6 +506,29 @@ export default [
     await remove(app);
     await gone(app, 'Sopralluogo finale');
   }],
+  ['Una notifica galleggia davanti alla scheda dell’evento, sopra i suoi pulsanti, e non sposta nulla', async (app) => {
+    await day(app);
+    await fresh(app, { title: 'Sotto la notifica' });
+    const places = () => Promise.all([app.button('Salva', sheet(app)), title(app)].map((one) => one.boundingBox()));
+    await delay(1000); // the sheet has finished sliding in
+    const before = await places();
+    await through(app, unreachable, async () => {
+      // As with Enter on it: a press of the mouse outside the sheet would close it.
+      await app.button('Sincronizza i calendari visibili').evaluate((button) => button.click());
+      const notice = app.page.locator('[data-toast-id]').first();
+      await notice.waitFor();
+      await delay(1000);
+      assert.deepEqual(await places(), before);
+      const { y, height } = await notice.boundingBox();
+      assert.ok(y + height <= before[0].y, 'the notice covers «Salva»');
+      assert.ok(await notice.evaluate((node) => {
+        const box = node.getBoundingClientRect();
+        return node.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+      }), 'the notice is not in front');
+    });
+    await app.button('Scarta modifiche', sheet(app)).click();
+    await sheet(app).waitFor({ state: 'hidden' });
+  }],
   ['Dopo «Salva» ed «Elimina» il calendario risponde subito, anche se Google è lento', async (app) => {
     const next = async () => {
       await sheet(app).waitFor({ state: 'hidden' });
@@ -720,7 +743,7 @@ export default [
     await again.waitFor();
     assert.equal(await app.page.getByText(/authentication credentials/).count(), 0, 'Google’s own words are not shown');
     await again.click();
-    await app.approve();
+    await app.approve(ME, CALENDAR);
     await app.page.getByText('Google Calendar collegato', { exact: true }).first().waitFor();
     await app.button(/^Calendario principale/, app.sidebar).waitFor();
     await day(app);
@@ -738,7 +761,7 @@ export default [
     await app.button(/^Collegamento…/, app.sidebar).waitFor();
     await app.place('Posta');
     await app.row('Benvenuta in studio').first().waitFor();
-    await app.approve();
+    await app.approve(ME, CALENDAR);
     await until('nothing waits any more', async () => !(await app.invoke('google_sign_in_page')));
     await enter(app);
     await app.button(/^Calendario principale/, app.sidebar).waitFor();

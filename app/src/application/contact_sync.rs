@@ -169,7 +169,12 @@ impl ContactService {
             }
         };
         let now = self.context.clock.now();
+        // The sign-in of the mail or of the calendar may have given it: the next change must not ask again.
+        let may_write = !other && self.gateway.may_write(&account);
         self.update_state(|state| {
+            if may_write && !state.settings.write_granted.contains(&id.0) {
+                state.settings.write_granted.push(id.0.clone());
+            }
             let mut report = BookSync { book: book.into(), full, ..Default::default() };
             let mut seen = HashSet::new();
             for item in &items {

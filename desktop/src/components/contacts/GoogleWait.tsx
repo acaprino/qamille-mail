@@ -17,7 +17,7 @@ export default function GoogleWait() {
         </Button>
       }
     >
-      {error || tr('Concedi l’accesso nella pagina aperta nel browser.', 'Allow access in the page opened in your browser.')}
+      {error || tr('Nella pagina aperta nel browser seleziona tutte le caselle.', 'Tick every box on the page opened in your browser.')}
     </Note>
   );
 }

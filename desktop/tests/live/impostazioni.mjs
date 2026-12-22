@@ -6,7 +6,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { compose } from '../support/fake-google/index.mjs';
 import { decoded, leaves, text, words } from '../support/fake-google/mime.mjs';
-import { assert, FRIEND, ME, OTHER, until } from '../support/live-app.mjs';
+import { assert, FRIEND, MAIL, ME, OTHER, until } from '../support/live-app.mjs';
 import { freePort } from '../support/native-app.mjs';
 import { ALBA, BRUNO, pdf } from './dati.mjs';
 import { answering } from './posta.mjs';
@@ -126,7 +126,7 @@ const withViola = async (app, work) => {
   viola(app);
   try {
     if (!(await account(app, THIRD))) {
-      const [connection] = await Promise.all([app.invoke('connect_google', { loginHint: THIRD }), app.approve(THIRD)]);
+      const [connection] = await Promise.all([app.invoke('connect_google', { loginHint: THIRD }), app.approve(THIRD, MAIL)]);
       assert.ok(connection);
     }
     await work();
@@ -930,7 +930,7 @@ export default [
     await closeNotices(app);
     await start();
     try {
-      await app.approve(THIRD);
+      await app.approve(THIRD, MAIL);
       await app.page.getByText('Account Google collegato').first().waitFor({ timeout: 60000 });
       await app.row('Per Viola').first().waitFor({ timeout: 60000 });
     } finally {

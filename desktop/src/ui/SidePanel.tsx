@@ -5,14 +5,16 @@
 // restore the focus: the panel puts it back on the element that had it when it opened (lib/focus-return.ts). `onOpen`
 // runs once it is showing, to place the focus (without it the first control gets it). The panel has its own bar with a
 // close button, so Sigrid's is off. The sheet opens at the edge of the window (it no longer fills the pane it sits in).
-// While notices show, its foot stands above them, as `Modal` does: an error stays until it is closed.
-import { useCallback, useRef, type HTMLAttributes, type Ref } from 'react';
-import { Sheet, SheetContent } from '@acaprino/sigrid/primitives';
+// A notice floats in front of it and moves nothing: the notices stand just over its foot, whose buttons stay in reach.
+import { useCallback, useRef, type ComponentProps, type HTMLAttributes, type Ref } from 'react';
+import { Sheet, SheetContent, SheetFooter as Foot } from '@acaprino/sigrid/primitives';
 
 // The parts of the panel: its head with a bar (the title, the close button at its end), the body that scrolls, the foot.
-export { SheetBar, SheetBody, SheetFooter, SheetHeader } from '@acaprino/sigrid/primitives';
+export { SheetBar, SheetBody, SheetHeader } from '@acaprino/sigrid/primitives';
 import { useReturnFocus } from '../lib/focus-return';
-import { NOTICES } from './Modal';
+import { keepUnderNotices } from '../lib/bottom-room';
+
+export const SheetFooter = (props: Omit<ComponentProps<typeof Foot>, 'ref'>) => <Foot ref={keepUnderNotices} {...props} />;
 
 export type SidePanelProps = Omit<HTMLAttributes<HTMLDivElement>, 'className' | 'style' | 'draggable'> & {
   narrow?: boolean;
@@ -53,7 +55,6 @@ export default function SidePanel({ narrow = false, ref, onScrim, onOpen, onClos
         showCloseButton={false}
         // With `onOpen` the caller chooses the focus (above), so Sigrid moves none; without it, Sigrid's first control.
         initialFocus={onOpen ? false : undefined}
-        style={{ paddingBottom: `calc(${NOTICES})` }}
         {...rest}
       >
         {children}

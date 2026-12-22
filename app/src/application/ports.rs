@@ -599,6 +599,33 @@ pub trait AssistantGateway: Send + Sync {
     ) -> AppResult<(Category, Vec<String>)>;
 }
 
+/// What a finished Google sign-in opened. One consent covers the mail, the calendar and the contacts, and the person
+/// can leave some of them out on Google's page.
+#[derive(Clone, Default)]
+pub struct GoogleGrant {
+    pub email: String,
+    /// The refresh token, the same for every service it opens.
+    pub token: String,
+    pub mail: bool,
+    pub calendar: bool,
+    pub contacts: bool,
+}
+impl GoogleGrant {
+    /// Saves the token for each service it opens, so that none of them asks for a sign-in of its own.
+    pub fn keep(&self, secrets: &dyn SecretStore, account_id: u32) -> AppResult<()> {
+        let keys = [
+            (self.mail, account_key(&self.email)),
+            (self.calendar, format!("calendar:{account_id}")),
+            (self.contacts, format!("contacts:{account_id}")),
+        ];
+        let updates: Vec<_> = keys.iter().filter(|(open, _)| *open).map(|(_, key)| (key.as_str(), self.token.as_str())).collect();
+        if !updates.is_empty() {
+            let _previous = zeroize::Zeroizing::new(secrets.replace_many(&updates)?);
+        }
+        Ok(())
+    }
+}
+
 pub trait GoogleIdentity: Send + Sync {
     fn client_credentials(&self, client_id: &str, client_secret: &str) -> AppResult<(String, String)> {
         if client_id.trim().is_empty() {
@@ -606,7 +633,8 @@ pub trait GoogleIdentity: Send + Sync {
         }
         Ok((client_id.trim().into(), client_secret.trim().into()))
     }
-    fn sign_in(&self, client_id: &str, client_secret: &str, login_hint: &str) -> AppResult<(String, String)>;
+    /// Asks for every permission Qamille uses; without the mail's it is an error.
+    fn sign_in(&self, client_id: &str, client_secret: &str, login_hint: &str) -> AppResult<GoogleGrant>;
     /// Ends a sign-in that is waiting for the browser; does nothing when none is.
     fn cancel_sign_in(&self);
     /// The address of the Google page a sign-in waits on, for a browser window that never appeared.

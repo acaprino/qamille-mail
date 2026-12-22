@@ -16,7 +16,7 @@ use std::{
     fs::{File, OpenOptions},
     io::{Read, Write},
     path::PathBuf,
-    sync::{Arc, Mutex, atomic::AtomicBool},
+    sync::{Arc, Mutex},
 };
 
 impl From<dates::CalendarError> for AppError {
@@ -399,7 +399,7 @@ fn calendar_tokens(context: &ServiceContext, store: &Store, id: u32) -> AppResul
             "Run authorize_calendar to grant calendar access for this account",
         ));
     }
-    // Separate refresh credential prevents calendar consent from disturbing mail access.
+    // A credential of its own: the calendar can be connected, or lost, without disturbing the mail.
     oauth::refresh(
         oauth::TOKEN_URL,
         &account.oauth_client_id,
@@ -584,22 +584,7 @@ fn call_inner(
                 "Use Google OAuth sign-in in Settings first",
             ));
         }
-        // A consent whose token could not be saved is not started; credentials of another
-        // Windows user count as none, and saving the token sets them aside.
-        context.secrets.check_writable()?;
-        let (email, tokens) = oauth::sign_in_with_scope(
-            &account.oauth_client_id,
-            &crate::infrastructure::google_oauth_config::secret_for_client(&account.oauth_client_id, &context.secrets.get_for_sign_in(GOOGLE_SECRET)?),
-            &AtomicBool::new(false),
-            oauth::CALENDAR_SCOPE,
-            &account.email,
-        )
-        .map_err(AppError::external)?;
-        if !email.eq_ignore_ascii_case(&account.email) {
-            return Err(AppError::validation(
-                "Calendar sign-in used a different email; no credentials were changed",
-            ));
-        }
+        let grant = oauth::permission(context.secrets.as_ref(), account, &format!("calendar:{id}"), oauth::CALENDAR_SCOPE)?;
         let latest = context.read()?;
         if latest.account(id).is_none() || latest.settings.mcp_access != have {
             return Err(AppError::new(
@@ -607,9 +592,7 @@ fn call_inner(
                 "Calendar authorization changed during browser consent; credentials were not saved",
             ));
         }
-        context
-            .secrets
-            .set(&format!("calendar:{id}"), &tokens.refresh)?;
+        grant.keep(context.secrets.as_ref(), id)?;
         return Ok(json!({"account_id":id,"status":"authorized","provider_id":"google"}));
     }
     let cal = calendar(args);

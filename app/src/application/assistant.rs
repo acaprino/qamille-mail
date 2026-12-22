@@ -199,7 +199,9 @@ impl AssistantService {
                 if hit.passage.is_empty() {
                     // A keyword match can supply current message context, never a verified quotation.
                     if hit.attachment.is_none() && hit.score == 0.0 {
-                        let body = if e.remote_only { reader.read(e.id)?.snippet(1800) } else { e.snippet(1800) };
+                        // A message that cannot be read any more (deleted meanwhile, no network) leaves the others their answer.
+                        let downloaded = if e.remote_only { reader.read(e.id).ok() } else { None };
+                        let body = downloaded.as_ref().unwrap_or(e).snippet(1800);
                         context.push_str(&format!("Message body [{}] {} from {}{date}: {}\n", e.id, e.subject, e.from_addr, body));
                     }
                     continue;

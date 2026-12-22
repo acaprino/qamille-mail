@@ -20,7 +20,7 @@ export type ModalProps = HTMLAttributes<HTMLDivElement> & {
 };
 
 /** Where the notices end, from the bottom of the window: the variables are written by Sigrid's Toasts and frame. */
-export const NOTICES = 'var(--toasts-room, 0px) + min(var(--toasts-foot, var(--bottom-bar-room, 0px)), var(--toasts-room, 0px) * 100)';
+const NOTICES = 'var(--toasts-room, 0px) + min(var(--toasts-foot, var(--bottom-bar-room, 0px)), var(--toasts-room, 0px) * 100)';
 
 export default function Modal({ size = 'md', onClose, initialFocus, 'aria-label': ariaLabel, className, style, children, ...rest }: ModalProps) {
   // The caller closes the dialog by unmounting it, which gives the dialog no chance to restore the focus.

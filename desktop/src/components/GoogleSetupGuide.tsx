@@ -9,6 +9,17 @@ import Prose from '../ui/Prose';
 import { openExternal } from '../lib/external-link';
 import { tr } from '../lib/i18n';
 
+/** What the sign-in asks for, all at once (`every_scope` in app/src/infrastructure/oauth.rs). */
+const SCOPES = [
+  'https://mail.google.com/',
+  'https://www.googleapis.com/auth/userinfo.email',
+  'https://www.googleapis.com/auth/calendar.calendarlist.readonly',
+  'https://www.googleapis.com/auth/calendar.events',
+  'https://www.googleapis.com/auth/calendar.freebusy',
+  'https://www.googleapis.com/auth/contacts',
+  'https://www.googleapis.com/auth/contacts.other.readonly',
+];
+
 export type GoogleSetupGuideProps = { close: () => void; configure: () => void };
 
 export default function GoogleSetupGuide({ close, configure }: GoogleSetupGuideProps) {
@@ -69,8 +80,8 @@ export default function GoogleSetupGuide({ close, configure }: GoogleSetupGuideP
               <strong>{tr('Abilita i servizi Google', 'Enable Google services')}</strong>
               <p>
                 {tr(
-                  'Apri Gmail API e premi Abilita. Abilita anche Google Calendar API se vuoi collegare il calendario e People API se vuoi collegare la rubrica Google.',
-                  'Open Gmail API and select Enable. Also enable Google Calendar API if you want to connect your calendar, and People API if you want to connect Google Contacts.',
+                  'Apri Gmail API e premi Abilita. Fai lo stesso con Google Calendar API, per il calendario, e People API, per i contatti.',
+                  'Open Gmail API and select Enable. Do the same with Google Calendar API, for your calendar, and People API, for your contacts.',
                 )}
               </p>
               <p>
@@ -136,17 +147,16 @@ export default function GoogleSetupGuide({ close, configure }: GoogleSetupGuideP
               </strong>
               <p>
                 {tr(
-                  'In Accesso ai dati aggiungi i due ambiti qui sotto. Poi apri Client → Crea client e scegli App desktop, con nome Qamille. Per questo tipo di client non devi inserire un indirizzo di reindirizzamento.',
-                  'Under Data Access, add the two scopes below. Then open Clients → Create client and choose Desktop app, named Qamille. You do not need to enter a redirect address for this client type.',
+                  'In Accesso ai dati aggiungi gli ambiti qui sotto. Poi apri Client → Crea client e scegli App desktop, con nome Qamille. Per questo tipo di client non devi inserire un indirizzo di reindirizzamento.',
+                  'Under Data Access, add the scopes below. Then open Clients → Create client and choose Desktop app, named Qamille. You do not need to enter a redirect address for this client type.',
                 )}
               </p>
               <ul>
-                <li>
-                  <code>https://mail.google.com/</code>
-                </li>
-                <li>
-                  <code>https://www.googleapis.com/auth/userinfo.email</code>
-                </li>
+                {SCOPES.map((scope) => (
+                  <li key={scope}>
+                    <code>{scope}</code>
+                  </li>
+                ))}
               </ul>
               <p>
                 <a

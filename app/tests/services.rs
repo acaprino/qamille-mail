@@ -1061,10 +1061,10 @@ struct LegacyGoogleIdentity {
     cancels: Mutex<u32>,
 }
 impl GoogleIdentity for LegacyGoogleIdentity {
-    fn sign_in(&self, client_id: &str, client_secret: &str, login_hint: &str) -> AppResult<(String, String)> {
+    fn sign_in(&self, client_id: &str, client_secret: &str, login_hint: &str) -> AppResult<GoogleGrant> {
         self.calls.lock().unwrap().push((client_id.into(), client_secret.into()));
         self.hints.lock().unwrap().push(login_hint.into());
-        Ok(("new-user@example.com".into(), "google-refresh-token".into()))
+        Ok(GoogleGrant { email: "new-user@example.com".into(), token: "google-refresh-token".into(), mail: true, calendar: true, contacts: true })
     }
     fn cancel_sign_in(&self) {
         *self.cancels.lock().unwrap() += 1;
@@ -1078,7 +1078,7 @@ impl GoogleIdentity for AppGoogleIdentity {
         assert!(client_secret.is_empty());
         Ok(("qamille-app-client".into(), "qamille-app-secret".into()))
     }
-    fn sign_in(&self, client_id: &str, client_secret: &str, login_hint: &str) -> AppResult<(String, String)> {
+    fn sign_in(&self, client_id: &str, client_secret: &str, login_hint: &str) -> AppResult<GoogleGrant> {
         self.0.sign_in(client_id, client_secret, login_hint)
     }
     fn cancel_sign_in(&self) {
@@ -1105,7 +1105,9 @@ fn google_connect_uses_app_client_without_user_configuration_and_keeps_tokens_pr
     assert_eq!(account.oauth_client_id, "qamille-app-client");
     assert!(account.password.is_empty());
     assert!(saved.settings.google_client_id.is_empty());
-    assert_eq!(ctx.secrets.get(&account_key(&account.email)).unwrap(), "google-refresh-token");
+    for key in [account_key(&account.email), format!("calendar:{}", account.id), format!("contacts:{}", account.id)] {
+        assert_eq!(ctx.secrets.get(&key).unwrap(), "google-refresh-token", "{key}: one sign-in is enough");
+    }
     assert_eq!(*identity.0.calls.lock().unwrap(), vec![("qamille-app-client".into(), "qamille-app-secret".into())]);
     let json = serde_json::to_string(&WorkspaceService::new(ctx).snapshot().unwrap()).unwrap();
     assert!(!json.contains("google-refresh-token"));

@@ -12,6 +12,13 @@ version the files hold is the release's notes on GitHub; the pull request into m
   waits for the one before it. If Google refuses a change, Qamille puts it back and tells you.
 - On the first start the newest messages appear while the rest of the mailbox is still downloading.
 - Clicking a notification opens its message straight away.
+- A notice over an open event floats in front of it, above its buttons, and moves nothing.
+
+**Google sign-in**
+
+- One sign-in with Google covers mail, calendar and contacts. Keep every box ticked on Google's page. An account
+  connected before needs one last sign-in, from the calendar, the contacts or "Reconnect", which covers them all.
+- The browser no longer ends the sign-in on "127.0.0.1 refused to connect".
 
 **Calendar**
 

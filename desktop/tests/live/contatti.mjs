@@ -2,7 +2,7 @@
 // and in what Qamille stores.
 import crypto from 'node:crypto';
 import { compose } from '../support/fake-google/index.mjs';
-import { assert, FRIEND, ME, until } from '../support/live-app.mjs';
+import { assert, CONTACTS, FRIEND, ME, until } from '../support/live-app.mjs';
 
 const GOOGLE = `Google · ${ME}`;
 const SCOPE = 'https://www.googleapis.com/auth/contacts';
@@ -93,15 +93,42 @@ async function merging(app, name) {
 }
 
 export default [
-  ['«Consenti la lettura» porta i contatti di Google; l’attesa di Google si può interrompere', async (app) => {
+  ['L’attesa di Google aperta da «Consenti la lettura» si può interrompere', async (app) => {
     await enter(app);
-    const allow = app.button('Consenti la lettura').first();
+    await app.button('Consenti la lettura').first().click();
+    await stopWaiting(app);
+    await app.button('Consenti la lettura').first().waitFor();
+  }],
+  ['Salvare in una rubrica Google senza permesso: si interrompe l’attesa e nulla è salvato', async (app) => {
+    assert.equal(await writable(app), false);
+    await enter(app);
+    const dialog = await form(app);
+    await app.choose('Rubrica', book, dialog);
+    await fill(app, dialog, { Nome: 'Mai Salvata' });
+    await app.button('Salva', dialog).click();
+    await stopWaiting(app);
+    await app.button('Annulla', dialog).click();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.equal((await cards(app, 'Mai Salvata')).length + people(app, 'Mai Salvata').length, 0);
+    assert.equal(await writable(app), false);
+  }],
+  ['«Consenti la scrittura» nelle impostazioni della rubrica', async (app) => {
+    await app.section('Rubrica');
+    const allow = app.button('Consenti la scrittura');
     await allow.click();
     await stopWaiting(app);
+    assert.equal(await writable(app), false);
     await allow.click();
-    await app.approve();
+    const page = await app.approve(ME, CONTACTS);
+    assert.match(page.searchParams.get('scope'), /auth\/contacts( |$)/);
+    await until('the permission is stored', () => writable(app));
+    await app.page.getByText('Scrittura consentita').first().waitFor();
+  }],
+  ['Lo stesso permesso porta i contatti di Google', async (app) => {
+    await enter(app);
     await until('the three contacts of Google', async () => (await cards(app, '', (await bookOf(app, GOOGLE)).id)).length >= 3, { timeout: 60000 });
     for (const name of ['Bruno Verdi', 'Carla Blu', 'Niccolò Però', 'Dario Rosa']) await contact(app, name).first().waitFor();
+    assert.equal(await app.button('Consenti la lettura').count(), 0);
   }],
   ['«Esporta .vcf» con la rubrica locale vuota lo dice', async (app) => {
     // With a contact in it the button opens the «Save as» window of Windows.
@@ -140,31 +167,6 @@ export default [
     await contact(app, 'Carla Blu').first().waitFor();
     assert.equal(await field.inputValue(), '');
     await erase(app, ['Zoë Àgosti']);
-  }],
-  ['Salvare in una rubrica Google senza permesso: si interrompe l’attesa e nulla è salvato', async (app) => {
-    assert.equal(await writable(app), false);
-    await enter(app);
-    const dialog = await form(app);
-    await app.choose('Rubrica', book, dialog);
-    await fill(app, dialog, { Nome: 'Mai Salvata' });
-    await app.button('Salva', dialog).click();
-    await stopWaiting(app);
-    await app.button('Annulla', dialog).click();
-    await dialog.waitFor({ state: 'hidden' });
-    assert.equal((await cards(app, 'Mai Salvata')).length + people(app, 'Mai Salvata').length, 0);
-    assert.equal(await writable(app), false);
-  }],
-  ['«Consenti la scrittura» nelle impostazioni della rubrica', async (app) => {
-    await app.section('Rubrica');
-    const allow = app.button('Consenti la scrittura');
-    await allow.click();
-    await stopWaiting(app);
-    assert.equal(await writable(app), false);
-    await allow.click();
-    const page = await app.approve();
-    assert.match(page.searchParams.get('scope'), /auth\/contacts( |$)/);
-    await until('the permission is stored', () => writable(app));
-    await app.page.getByText('Scrittura consentita').first().waitFor();
   }],
   ['Un contatto nuovo con tutti i campi, modificato ed eliminato lo è anche su Google', async (app) => {
     await enter(app);
@@ -452,7 +454,7 @@ export default [
     const { dialog } = await merging(app, 'Lia Consenso');
     await dialog.getByText('permesso di scrittura non concesso').waitFor();
     await app.button('Consenti', dialog).click();
-    await app.approve();
+    await app.approve(ME, CONTACTS);
     await app.button('Consenti', dialog).waitFor({ state: 'hidden' });
     await app.button('In tutte', dialog).click();
     await app.button('Unisci', dialog).click();
@@ -468,7 +470,7 @@ export default [
       google.oauth.revoke(ME, SCOPE);
       await enter(app);
       await app.button('Consenti la lettura').click();
-      assert.match((await app.approve()).searchParams.get('scope'), /auth\/contacts( |$)/);
+      assert.match((await app.approve(ME, CONTACTS)).searchParams.get('scope'), /auth\/contacts( |$)/);
       await app.button('Consenti la lettura').waitFor({ state: 'hidden' });
       await edit(app, 'Olga Rete', { Azienda: 'Con permesso' });
       await until('written without asking again', () => people(app, 'Olga Rete')[0].organizations?.[0]?.name === 'Con permesso');

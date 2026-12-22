@@ -315,7 +315,7 @@ fn mail_question_sends_only_its_mail_context_to_the_configured_provider() {
                 attachment: None,
             }, SearchHit { email_id: 8, passage: String::new(), score: 0.9, subject: None,
                 attachment: Some(qamille::application::ports::SearchAttachment { id: 1, name: "invoice.pdf".into() }),
-            }])
+            }, SearchHit { email_id: 9, passage: String::new(), score: 0.0, subject: None, attachment: None }])
         }
         fn index(&self, _: &Store) -> AppResult<String> { unreachable!() }
         fn installed(&self) -> bool { true }
@@ -328,6 +328,8 @@ fn mail_question_sends_only_its_mail_context_to_the_configured_provider() {
     let received = 1_794_000_000;
     store.emails.push(Email { id: 7, subject: "Invoice".into(), date: received, ..Default::default() });
     store.emails.push(Email { id: 8, body: "unrelated email body".into(), ..Default::default() });
+    // Found by its words, but its body cannot be downloaded any more: the answer uses what is known of it.
+    store.emails.push(Email { id: 9, subject: "Invoice deleted meanwhile".into(), remote_only: true, ..Default::default() });
     let tomorrow = chrono::Utc::now().timestamp() + 86_400;
     store.events.push(qamille::model::Event { title: "private calendar entry".into(),
         notes: "private calendar note".into(), start: tomorrow, end: tomorrow + 1800, ..Default::default() });
@@ -345,6 +347,7 @@ fn mail_question_sends_only_its_mail_context_to_the_configured_provider() {
     assert!(chats[0].body.contains("The invoice was paid"));
     assert!(chats[0].body.contains(&format!("on {}: The invoice was paid", qamille::rules::fmt_full(received))));
     assert!(chats[0].body.contains("Current local date and time: "), "the model is told when the question is asked");
+    assert!(chats[0].body.contains("Message body [9] Invoice deleted meanwhile"));
     assert!(!chats[0].body.contains("unrelated email body"));
     assert!(!chats[0].body.contains("private calendar"));
 

@@ -79,6 +79,7 @@ export default function UndoStack({ actions, undo, dismiss }: UndoStackProps) {
     <section
       ref={keepRoom}
       className="undo-stack"
+      style={{ marginBottom: 'var(--panel-foot, 0px)' }}
       aria-label={tr('Azioni recenti sulle email', 'Recent email actions')}
     >
       <Presence>

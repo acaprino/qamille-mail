@@ -2,7 +2,7 @@
 adr_id: ADR-0003
 version: 1
 title: Sincronizzazione contatti Google con People API
-status: Accepted
+status: Superseded
 author: Alfio Caprino
 scope:
   paths:
@@ -22,14 +22,14 @@ last_verified_sha: null
 retired_on: null
 retired_reason: null
 supersedes:
-superseded_by: null
+superseded_by: ADR-0003 v2
 changes:
 ---
 
 # ADR-0003: Sincronizzazione contatti Google con People API
 
 <!-- adr-header:start -->
-Version 1 · Accepted 2026-11-03 before the first commit · proposed 2026-11-03 by Alfio Caprino
+Version 1 · Superseded by ADR-0003 v2 · Accepted 2026-11-03 before the first commit · proposed 2026-11-03 by Alfio Caprino
 <!-- adr-header:end -->
 
 ## Context and Problem Statement

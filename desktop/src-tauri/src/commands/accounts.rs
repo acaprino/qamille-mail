@@ -1,6 +1,6 @@
 use crate::runtime::{DesktopState, blocking};
 use qamille::application::{AppResult, accounts::{MailboxConnection, PecMailbox}};
-use tauri::State;
+use tauri::{Manager, State};
 #[tauri::command]
 pub async fn connect_google(
     window: tauri::WebviewWindow,
@@ -13,6 +13,10 @@ pub async fn connect_google(
     // A new or renewed mailbox goes to the other computers within seconds.
     state.sync.nudge();
     sync_connected(&state, &result);
+    if result.is_ok() {
+        // The same sign-in may open the contacts: they are here before the address book is.
+        super::contacts::read_in_background(&state, window.app_handle());
+    }
     result
 }
 /// Syncs a mailbox that signed in now, not when its watcher next retries (up to a minute) or, for a new

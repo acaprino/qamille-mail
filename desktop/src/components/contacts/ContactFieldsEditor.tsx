@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import Button from '../../ui/Button';
 import { FormField } from '../../ui/Field';
 import Icon from '../../ui/Icon';
+import { Cell, Cluster, Column, Grid, Text } from '../../ui/Layout';
 import { tr } from '../../lib/i18n';
 import type { ContactFields, Labeled } from '../../lib/types';
 import { Input, Textarea } from '../../ui/Input';
@@ -37,23 +38,34 @@ export default function ContactFieldsEditor({ fields, onFieldsChange }: ContactF
     change({ [key]: fields[key].map((item, i) => (i === index ? { ...item, ...patch } : item)) });
 
   const group = (title: string, single: string, key: ListKey, addLabel: string) => (
-    <fieldset className="contact-group">
-      <legend>{title}</legend>
+    <Column role="group" aria-label={title} gap="sm">
+      <Cluster justify="between" wrap={false}>
+        <Text variant="strong">{title}</Text>
+        <Button type="button" variant="text" aria-label={addLabel} onClick={() => add(key)}>
+          <Icon name="plus" size={14} />
+          {tr('Aggiungi', 'Add')}
+        </Button>
+      </Cluster>
       {fields[key].map((item, index) => (
-        <div className="contact-item" key={index}>
-          <Input
-            className="contact-item-label"
-            aria-label={`${single} ${index + 1} ${tr('etichetta', 'label')}`}
-            placeholder={tr('lavoro, casa…', 'work, home…')}
-            value={item.label}
-            onChange={(event) => edit(key, index, { label: event.currentTarget.value })}
-          />
-          <Input
-            aria-label={`${single} ${index + 1}`}
-            value={item.value}
-            onChange={(event) => edit(key, index, { value: event.currentTarget.value })}
-            autoComplete="off"
-          />
+        <Cluster key={index} wrap={false}>
+          <Cell grow>
+            <Grid min="xs" maxColumns={3} gap="sm">
+              <Input
+                aria-label={`${single} ${index + 1} ${tr('etichetta', 'label')}`}
+                placeholder={tr('lavoro, casa…', 'work, home…')}
+                value={item.label}
+                onChange={(event) => edit(key, index, { label: event.currentTarget.value })}
+              />
+              <Cell span={2}>
+                <Input
+                  aria-label={`${single} ${index + 1}`}
+                  value={item.value}
+                  onChange={(event) => edit(key, index, { value: event.currentTarget.value })}
+                  autoComplete="off"
+                />
+              </Cell>
+            </Grid>
+          </Cell>
           <Button
             type="button"
             variant="icon"
@@ -63,16 +75,13 @@ export default function ContactFieldsEditor({ fields, onFieldsChange }: ContactF
           >
             <Icon name="close" size={14} />
           </Button>
-        </div>
+        </Cluster>
       ))}
-      <Button type="button" variant="text" onClick={() => add(key)}>
-        <Icon name="plus" size={13} /> {addLabel}
-      </Button>
-    </fieldset>
+    </Column>
   );
 
   return (
-    <div className="contact-fields">
+    <Column gap="lg">
       <FormField label={tr('Nome', 'Name')}>
         <Input
           value={fields.name}
@@ -80,7 +89,7 @@ export default function ContactFieldsEditor({ fields, onFieldsChange }: ContactF
           autoComplete="off"
         />
       </FormField>
-      <div className="contact-row-pair">
+      <Grid min="sm" maxColumns={2}>
         <FormField label={tr('Azienda', 'Company')}>
           <Input
             value={fields.org}
@@ -95,7 +104,7 @@ export default function ContactFieldsEditor({ fields, onFieldsChange }: ContactF
             autoComplete="off"
           />
         </FormField>
-      </div>
+      </Grid>
       {group(tr('Email', 'Emails'), 'Email', 'emails', tr('Aggiungi email', 'Add email'))}
       {group(
         tr('Telefoni', 'Phones'),
@@ -123,6 +132,6 @@ export default function ContactFieldsEditor({ fields, onFieldsChange }: ContactF
           onChange={(event) => change({ notes: event.currentTarget.value })}
         />
       </FormField>
-    </div>
+    </Column>
   );
 }

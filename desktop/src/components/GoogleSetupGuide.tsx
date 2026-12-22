@@ -171,8 +171,8 @@ export default function GoogleSetupGuide({ close, configure }: GoogleSetupGuideP
               <strong>{tr('Collega Qamille', 'Connect Qamille')}</strong>
               <p>
                 {tr(
-                  'Copia l’ID client e il client secret mostrati da Google. Premi Inserisci credenziali qui sotto, incollali nei due campi e salva la configurazione. Infine premi Accedi con Google: email e password si inseriscono nella pagina di Google.',
-                  'Copy the client ID and client secret shown by Google. Select Enter credentials below, paste them into the two fields and save the configuration. Finally select Sign in with Google: enter your email and password on Google’s page.',
+                  'Copia l’ID client e il client secret mostrati da Google. Premi Inserisci credenziali qui sotto, incollali nei due campi e salva la configurazione. Infine premi Aggiungi account e scegli Google: email e password si inseriscono nella pagina di Google.',
+                  'Copy the client ID and client secret shown by Google. Select Enter credentials below, paste them into the two fields and save the configuration. Finally select Add account and choose Google: enter your email and password on Google’s page.',
                 )}
               </p>
             </li>

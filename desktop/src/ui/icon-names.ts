@@ -42,6 +42,7 @@ export const ICON_MAP = {
   plus: 'plus',
   chevron: 'chevron',
   down: 'chevronDown',
+  up: 'chevronUp',
   pin: 'pin',
   clip: 'attach',
   refresh: 'refresh',

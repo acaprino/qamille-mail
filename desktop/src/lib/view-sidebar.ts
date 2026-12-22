@@ -9,6 +9,8 @@ import { reactive } from './store';
 export type SidebarEntry = {
   id: string;
   label: string;
+  /** The whole name for a screen reader, where the heading of the group says a part of it. */
+  name?: string;
   /** An icon by its name, or… */
   icon?: string;
   /** …a colour the person gave to the thing: an 8px dot (R10). */

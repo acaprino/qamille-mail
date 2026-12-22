@@ -90,21 +90,22 @@ try {
   // The expectation is computed from the messages as the backend holds them, one by one, because which messages
   // are read depends on what the app opened by itself:
   // unread = messages not read; priority = unread, not pinned, category Priority (the Priority group).
-  const headline = async () => text(page.locator('.list-heading .muted'));
+  // The whole text: how many are urgent is said to a screen reader only (the eye has it on the «Urgent» filter).
+  const headline = async () => (await page.locator('.list-heading .muted').textContent()).replace(/\s+/g, ' ').trim();
   const everyMessage = async () => (await app.invoke('list_mail', { query: { folder: 'Inbox', threads: false, limit: 100, offset: 0 } })).items;
   const expected = async () => {
     const all = await everyMessage();
     const unread = all.filter((m) => !m.read);
     return { unread: unread.length, priority: unread.filter((m) => !m.pinned && m.category === 'priority').length };
   };
-  const sentence = ({ unread, priority }) => (unread === 0 ? 'All read' : priority > 0 ? `${priority} urgent · ${unread} to read` : `${unread} to read`);
+  const sentence = ({ unread, priority }) => (unread === 0 ? 'All read' : priority > 0 ? `${unread} to read, ${priority} urgent` : `${unread} to read`);
   const start = await expected();
   assert.ok(start.unread >= 5 && start.unread <= 7, `a sample inbox with a few unread messages (${start.unread})`);
   await expect.poll(headline, { timeout: 15000 }).toBe(sentence(await expected()));
   assert.ok(!/messages?$/.test(await headline()), 'no total of messages in the headline');
   console.log(`PASS The Inbox headline in Email mode: "${await headline()}", from the unread and priority messages, not a total`);
 
-  // ---- 4. The inbox is one list: no group is closed, and the chips narrow it to a kind ----
+  // ---- 4. The inbox is one list: no group is closed, and the filter narrows it to a kind ----
   await expect(page.locator('[data-slot=item-group-heading] button[aria-expanded="false"]')).toHaveCount(0);
   const kinds = page.getByRole('group', { name: 'Kind of mail' });
   await expect(kinds.getByRole('button', { name: 'All', exact: true })).toHaveAttribute('aria-pressed', 'true');
@@ -112,7 +113,7 @@ try {
   assert.equal(await page.locator('.mail-row:not([data-section="notifications"])').count(), 0,
     '«Notifications» shows only notifications');
   await kinds.getByRole('button', { name: 'All', exact: true }).click();
-  console.log('PASS The inbox has no closed group; the Notifications chip narrows the list and All brings it back');
+  console.log('PASS The inbox has no closed group; the Notifications filter narrows the list and All brings it back');
 
   // ---- 5. Conversations mode ----
   const modeButton = page.getByRole('button', { name: 'Threads', exact: true });

@@ -1,13 +1,15 @@
 import { useEffect } from 'react';
 import Button from '../../ui/Button';
 import Checkbox from '../../ui/Checkbox';
-import Field from '../../ui/Field';
+import { FormField } from '../../ui/Field';
 import Icon from '../../ui/Icon';
+import { ItemList, ItemRow } from '../../ui/ItemList';
+import { Cluster, Column, Heading, Section, Text } from '../../ui/Layout';
 import { call, errorText } from '../../lib/api';
 import { bookLabel, tr } from '../../lib/i18n';
 import { contactSyncNotice } from '../../lib/contact-sync-notice';
 import { signInStopped } from '../../lib/google-sign-in';
-import { formatDateTime } from '../../lib/regional';
+import { rowDate } from '../../lib/regional';
 import { useSectionDraft, type SectionDraft } from '../../lib/section-draft';
 import { useReactive } from '../../lib/store';
 import type { BookView, ContactSettings, ContactSyncReport } from '../../lib/types';
@@ -124,124 +126,135 @@ export default function ContactsSettings({ notify, onDraft }: ContactsSettingsPr
 
   return (
     <>
-      <h2>{tr('Rubrica', 'Contacts')}</h2>
-      <p className="muted">
-        {tr(
-          'La rubrica unificata riunisce le rubriche qui sotto e le persone viste nella posta. Nulla viene scritto su Google senza il tuo permesso.',
-          'The unified address book combines the books below and the people seen in your mail. Nothing is written to Google without your permission.',
-        )}
-      </p>
+      <Heading level={2}>{tr('Rubrica', 'Contacts')}</Heading>
+      <Column gap="xl">
+        <Text as="p" variant="muted">
+          {tr(
+            'La rubrica unificata riunisce le rubriche qui sotto e le persone viste nella posta. Nulla viene scritto su Google senza il tuo permesso.',
+            'The unified address book combines the books below and the people seen in your mail. Nothing is written to Google without your permission.',
+          )}
+        </Text>
 
-      <h3>{tr('Rubriche', 'Address books')}</h3>
-      <ul
-        className="contacts-settings-books"
-        aria-label={tr('Rubriche collegate', 'Connected address books')}
-      >
-        {googleBooks.length ? (
-          googleBooks.map((book) => (
-            <li key={book.id}>
-              <Checkbox
-                checked={book.sync_enabled}
-                disabled={s.busy}
-                onChange={(on) => void toggle(book, on)}
-              >
-                {bookLabel(book.label)}
-              </Checkbox>
-              <small className="muted">
-                {book.last_sync
-                  ? `${tr('Ultimo aggiornamento', 'Last updated')}: ${formatDateTime(book.last_sync)}`
-                  : tr('Mai sincronizzata', 'Never synchronized')}
-              </small>
-              {book.kind === 'Google' &&
-                (book.write_granted ? (
-                  <small className="muted">{tr('Scrittura consentita', 'Write allowed')}</small>
-                ) : (
-                  <Button variant="text" disabled={s.busy} onClick={() => void allow(book)}>
-                    {tr('Consenti la scrittura', 'Allow writing')}
-                  </Button>
-                ))}
-            </li>
-          ))
-        ) : (
-          <li className="muted">
+        <Section
+          title={tr('Rubriche', 'Address books')}
+          level={3}
+          end={
+            <Button variant="secondary" disabled={s.busy} onClick={() => void syncNow()}>
+              {tr('Aggiorna ora', 'Refresh now')}
+            </Button>
+          }
+        >
+          {googleBooks.length ? (
+            <Column as="ul" gap="md" aria-label={tr('Rubriche collegate', 'Connected address books')}>
+              {googleBooks.map((book) => (
+                <Cluster key={book.id} as="li" justify="between" gap="md">
+                  <Checkbox
+                    checked={book.sync_enabled}
+                    disabled={s.busy}
+                    onChange={(on) => void toggle(book, on)}
+                  >
+                    {bookLabel(book.label)}
+                  </Checkbox>
+                  <Cluster gap="md">
+                    <Text variant="note">
+                      {book.last_sync
+                        ? `${tr('Aggiornata', 'Updated')}: ${rowDate(book.last_sync)}`
+                        : tr('Mai sincronizzata', 'Never synchronized')}
+                    </Text>
+                    {book.kind === 'Google' &&
+                      (book.write_granted ? (
+                        <Text variant="note">{tr('Scrittura consentita', 'Write allowed')}</Text>
+                      ) : (
+                        <Button variant="text" disabled={s.busy} onClick={() => void allow(book)}>
+                          {tr('Consenti la scrittura', 'Allow writing')}
+                        </Button>
+                      ))}
+                  </Cluster>
+                </Cluster>
+              ))}
+            </Column>
+          ) : (
+            <Text as="p" variant="muted">
+              {tr(
+                'Nessun account Google collegato: resta la rubrica locale.',
+                'No Google account connected: only the local address book is used.',
+              )}
+            </Text>
+          )}
+          {s.authorizing && <GoogleWait />}
+        </Section>
+
+        <Section title={tr('Ordine di priorità', 'Priority order')} level={3}>
+          <Text as="p" variant="muted">
             {tr(
-              'Nessun account Google collegato: resta la rubrica locale.',
-              'No Google account connected: only the local address book is used.',
+              'Se lo stesso dato (per esempio l’azienda) è diverso tra due rubriche, vince quella più in alto. Le persone viste nella posta contano per ultime.',
+              'When the same detail (such as the company) differs between two books, the one higher up wins. People seen in mail always come last.',
             )}
-          </li>
-        )}
-      </ul>
-      {s.authorizing && <GoogleWait />}
-      <Button variant="secondary" disabled={s.busy} onClick={() => void syncNow()}>
-        {tr('Aggiorna ora', 'Refresh now')}
-      </Button>
+          </Text>
+          <ItemList flush divided aria-label={tr('Ordine delle rubriche', 'Order of address books')}>
+            {s.priority.map((id, index) => (
+              <ItemRow
+                key={id}
+                plain
+                title={labelOf(id)}
+                contextualActions={false}
+                actions={
+                  <>
+                    <Button
+                      variant="icon"
+                      disabled={index === 0}
+                      aria-label={`${tr('Sposta su', 'Move up')}: ${labelOf(id)}`}
+                      onClick={() => move(index, -1)}
+                    >
+                      <Icon name="up" size={16} />
+                    </Button>
+                    <Button
+                      variant="icon"
+                      disabled={index === s.priority.length - 1}
+                      aria-label={`${tr('Sposta giù', 'Move down')}: ${labelOf(id)}`}
+                      onClick={() => move(index, 1)}
+                    >
+                      <Icon name="down" size={16} />
+                    </Button>
+                  </>
+                }
+              />
+            ))}
+          </ItemList>
+        </Section>
 
-      <h3>{tr('Ordine di priorità', 'Priority order')}</h3>
-      <p className="field-help">
-        {tr(
-          'Se lo stesso dato (per esempio l’azienda) è diverso tra due rubriche, vince quella più in alto. Le persone viste nella posta contano per ultime.',
-          'When the same detail (such as the company) differs between two books, the one higher up wins. People seen in mail always come last.',
-        )}
-      </p>
-      <ol
-        className="contacts-priority"
-        aria-label={tr('Ordine delle rubriche', 'Order of address books')}
-      >
-        {s.priority.map((id, index) => (
-          <li key={id}>
-            <span>{labelOf(id)}</span>
-            <Button
-              variant="icon"
-              disabled={index === 0}
-              aria-label={`${tr('Sposta su', 'Move up')}: ${labelOf(id)}`}
-              onClick={() => move(index, -1)}
-            >
-              <span className="chevron-up">
-                <Icon name="chevron" size={16} />
-              </span>
-            </Button>
-            <Button
-              variant="icon"
-              disabled={index === s.priority.length - 1}
-              aria-label={`${tr('Sposta giù', 'Move down')}: ${labelOf(id)}`}
-              onClick={() => move(index, 1)}
-            >
-              <span className="chevron-down">
-                <Icon name="chevron" size={16} />
-              </span>
-            </Button>
-          </li>
-        ))}
-      </ol>
+        <Section title={tr('Indirizzi condivisi', 'Shared addresses')} level={3}>
+          <FormField
+            label={tr(
+              'Parti iniziali da non considerare della stessa persona (separate da virgola)',
+              'Address names never treated as one person (comma-separated)',
+            )}
+            help={tr(
+              'Indirizzi come info@ o segreteria@ sono usati da più persone: non vengono mai proposti come duplicati.',
+              'Addresses such as info@ or office@ are shared by several people: they are never proposed as duplicates.',
+            )}
+          >
+            <Input
+              value={s.roles}
+              placeholder={tr('info, vendite, segreteria', 'info, sales, office')}
+              onChange={(event) => {
+                s.roles = event.currentTarget.value;
+                s.saved = false;
+              }}
+            />
+          </FormField>
+        </Section>
 
-      <h3>{tr('Indirizzi condivisi', 'Shared addresses')}</h3>
-      <Field>
-        {tr(
-          'Parti iniziali da non considerare della stessa persona (separate da virgola)',
-          'Address names never treated as one person (comma-separated)',
-        )}
-        <Input
-          value={s.roles}
-          placeholder={tr('info, vendite, segreteria', 'info, sales, office')}
-          onChange={(event) => {
-            s.roles = event.currentTarget.value;
-            s.saved = false;
-          }}
-        />
-      </Field>
-      <p className="field-help">
-        {tr(
-          'Indirizzi come info@ o segreteria@ sono usati da più persone: non vengono mai proposti come duplicati.',
-          'Addresses such as info@ or office@ are shared by several people: they are never proposed as duplicates.',
-        )}
-      </p>
-      <Button
-        variant="primary"
-        disabled={s.busy || writable.length === 0}
-        onClick={() => void save()}
-      >
-        {s.saved ? tr('Salvato', 'Saved') : tr('Salva', 'Save')}
-      </Button>
+        <Cluster>
+          <Button
+            variant="primary"
+            disabled={s.busy || writable.length === 0}
+            onClick={() => void save()}
+          >
+            {s.saved ? tr('Salvato', 'Saved') : tr('Salva', 'Save')}
+          </Button>
+        </Cluster>
+      </Column>
     </>
   );
 }

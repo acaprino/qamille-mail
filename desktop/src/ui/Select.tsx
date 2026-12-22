@@ -1,12 +1,13 @@
 // A choice from a short list, drawn by Sigrid's Select (Base UI's select): a button, as high as a control, that shows the
 // chosen item's label, and a list that opens under it. Keyboard: Enter, Space or the arrows open it; arrows move, Enter
 // chooses, Escape closes and the focus stays on the button; typing a letter jumps to the item that starts with it.
-// `label` is the visible label and the button's name, and the open list carries it too; without it pass `aria-label`, or put it
-// in Sigrid's `FieldRow`, which names it and links its help (`id`, `aria-describedby`). `onChange` is told the new value
-// ('' = nothing chosen). `className` goes on the button. The native form uses Sigrid’s required flag.
+// `label` is the visible label, drawn by Sigrid's `FormField`, and the button's name, and the open list carries it too; without
+// it pass `aria-label`, or put it in Sigrid's `FieldRow`, which names it and links its help (`id`, `aria-describedby`).
+// `onChange` is told the new value ('' = nothing chosen). `className` goes on the button of
+// a field without a `label`. The native form uses Sigrid’s required flag.
 import { useId, type ReactNode } from 'react';
+import { FormField } from '@acaprino/sigrid/components';
 import { Select as SigridSelect } from '@acaprino/sigrid/primitives';
-import { cn } from './cn';
 
 export { SearchableSelect } from '@acaprino/sigrid/components';
 
@@ -57,11 +58,8 @@ export default function Select({ id: controlId, value, onChange, items, label, p
   );
   if (!label) return select;
   return (
-    <div className={cn('flex flex-col gap-1.5', className)}>
-      <label htmlFor={id} className="text-sm font-medium text-ink">
-        {label}
-      </label>
+    <FormField id={id} label={label}>
       {select}
-    </div>
+    </FormField>
   );
 }

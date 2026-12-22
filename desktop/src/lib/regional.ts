@@ -132,6 +132,16 @@ export function shortDate(timestamp: number, missing = false): string {
   );
 }
 
+/** The date of a row of a list, in the width of its column: the time today, else the day, with the year only across a year boundary. */
+export function rowDate(timestamp: number): string {
+  const day = dateKey(timestamp);
+  const today = dateKey(Date.now() / 1000);
+  if (day === today) return formatDateTime(timestamp, { hour: '2-digit', minute: '2-digit' });
+  return formatDateTime(timestamp, day.slice(0, 4) === today.slice(0, 4)
+    ? { day: 'numeric', month: 'short' }
+    : { day: 'numeric', month: 'numeric', year: '2-digit' });
+}
+
 /** Keep the time visible on older mail, with the year only across a year boundary. */
 export function messageDate(timestamp: number, missing = false): string {
   if (missing) return fullDate(timestamp, true);

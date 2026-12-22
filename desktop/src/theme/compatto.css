@@ -198,11 +198,6 @@
   --priority-bg: #fdf4e3;
   --priority-wash: #fefaf3;
   --danger-border: #ecc5c1;
-  --label-1: #2f76b1;
-  --label-2: #675ed0;
-  --label-3: #138561;
-  --label-4: #916a00;
-  --label-5: #af457f;
 }
 
 :root[data-scheme='dark'] {
@@ -387,9 +382,4 @@
   --priority-bg: #3a2c12;
   --priority-wash: #262118;
   --danger-border: #683a34;
-  --label-1: #5fa5e2;
-  --label-2: #918eff;
-  --label-3: #50b48d;
-  --label-4: #c99406;
-  --label-5: #e274ac;
 }

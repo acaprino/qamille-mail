@@ -35,8 +35,8 @@ if (native) {
   await page.getByRole('button', { name: /^New message/ }).waitFor();
 }
 // Native windows retain navigation preferences between runs.
-await page.getByRole('combobox', { name: 'Account' }).click();
-await page.getByRole('option', { name: 'All accounts', exact: true }).click();
+await page.getByRole('button', { name: /^Account · / }).click();
+await page.getByRole('menuitemradio', { name: /^All accounts/ }).click();
 await page.getByRole('button', { name: 'Emails', exact: true }).click();
 await page.getByRole('button', { name: /^Inbox\s*\d*$/ }).click();
 // The quiet groups start closed, and the message opened at startup moves into one of them.
@@ -148,7 +148,7 @@ try {
       await draft.press('Enter');
       const chat = page.getByRole('main', { name: 'Assistant' });
       await chat.getByRole('button', { name: 'Stop', exact: true }).click();
-      const stopped = page.locator('[data-slot="note-title"]', { hasText: 'Stopped' });
+      const stopped = chat.getByText('Stopped', { exact: true });
       await stopped.waitFor();
       await page.evaluate(() => window.finishAssistant());
       await draft.fill('Free again');

@@ -74,7 +74,14 @@ await page.route('**/__first-mailbox-test*', route => route.fulfill({
 }));
 
 const dialog = () => page.getByRole('dialog', { name: 'Sign in with Google', exact: true });
-const signIn = () => page.getByRole('button', { name: 'Sign in with Google', exact: true });
+const add = () => page.getByRole('button', { name: 'Add account', exact: true });
+const adding = () => page.getByRole('dialog', { name: 'Add an account', exact: true });
+// «Add account» asks for the kind first: Google opens its page at once.
+async function signIn() {
+  await add().click();
+  await adding().getByRole('button', { name: /^Google/ }).first().click();
+  await expect(dialog()).toBeVisible();
+}
 // The Settings page reads its own status when it opens: those reads are not what this test is about.
 const STATUS = ['notifications_get', 'mail_handler_status', 'close_to_tray_get', 'autostart_status', 'app_edition', 'server_llm_status', 'sync_status', 'vault_status'];
 const calls = () => page.evaluate((status) => window.signInCalls.map(call => call.command).filter((command) => !status.includes(command)), STATUS);
@@ -87,11 +94,12 @@ async function openAccounts(query = '') {
 
 try {
   await openAccounts();
-  await expect(signIn()).toBeVisible({ timeout: 3000 });
+  await expect(add()).toBeVisible({ timeout: 3000 });
   await expect(page.getByRole('textbox', { name: 'Google desktop client ID', exact: true })).toBeHidden();
   await expect(page.getByLabel('Google client secret', { exact: true })).toBeHidden();
-  await signIn().click();
+  await signIn();
   await expect(dialog()).toBeVisible();
+  await expect(adding()).toHaveCount(0);
   await expect(dialog()).toContainText(/browser/i);
   assert.deepEqual(await calls(), ['connect_google'], 'Sign-in does not require saving settings');
   await dialog().getByRole('button', { name: 'Hide', exact: true }).click();
@@ -107,13 +115,13 @@ try {
   assert.deepEqual(await calls(), ['connect_google'], 'Hiding and reopening must not launch another OAuth request');
   await page.evaluate(() => window.finishGoogleSignIn());
   await expect(dialog()).toBeHidden();
-  await expect(signIn()).toBeEnabled();
+  await expect(add()).toBeEnabled();
   assert.equal(await page.evaluate(() => window.workspaceChanges), 1);
   assert.deepEqual(await page.evaluate(() => window.signInNotices), [{ message: 'Google account connected', error: false }]);
   console.log('PASS direct Google sign-in, waiting dialog, hide/reopen and successful refresh');
 
   await openAccounts('?failure');
-  await signIn().click();
+  await signIn();
   await page.evaluate(() => window.finishGoogleSignIn('Synthetic Google sign-in failed'));
   await expect(dialog().getByRole('alert')).toContainText('Synthetic Google sign-in failed');
   await dialog().getByRole('button', { name: 'How to set up Google sign-in', exact: true }).click();
@@ -140,7 +148,7 @@ try {
   console.log('PASS failed sign-in links to five-step setup guide and credential entry');
 
   await openAccounts('?retry');
-  await signIn().click();
+  await signIn();
   await page.evaluate(() => window.finishGoogleSignIn('Synthetic Google sign-in failed'));
   await expect(dialog().getByRole('alert')).toContainText('Synthetic Google sign-in failed');
   await dialog().getByRole('button', { name: 'Try again', exact: true }).click();
@@ -172,7 +180,8 @@ try {
   console.log('PASS reconnect is per mailbox, keeps its login hint on retry and clears on a clean sync');
 
   await openAccounts('?guide');
-  await page.getByRole('button', { name: 'How to set up Google sign-in', exact: true }).click();
+  await add().click();
+  await adding().getByRole('button', { name: 'How to set up Google sign-in', exact: true }).click();
   await expect(setup).toBeVisible();
   await expect(setup.locator('ol > li')).toHaveCount(5);
   await expect(setup.locator(`a[href="${projectUrl}"]`)).toBeVisible();
@@ -184,22 +193,22 @@ try {
   console.log('PASS setup is accessible directly from Accounts without starting sign-in');
 
   await openAccounts('?remount');
-  await signIn().click();
+  await signIn();
   await dialog().getByRole('button', { name: 'Hide', exact: true }).click();
   await page.evaluate(() => window.remountSettings());
   await page.evaluate(() => window.selectAccounts());
-  await signIn().click();
+  await signIn();
   await expect(dialog()).toBeVisible();
   assert.deepEqual(await calls(), ['connect_google'], 'Returning to Settings must reuse the pending OAuth request');
   await page.evaluate(() => window.finishGoogleSignIn());
   await expect(dialog()).toBeHidden();
-  await expect(signIn()).toBeEnabled();
+  await expect(add()).toBeEnabled();
   assert.equal(await page.evaluate(() => window.workspaceChanges), 1, 'A pending sign-in completed after remount refreshes the workspace once');
   console.log('PASS returning to Settings reuses the pending sign-in without opening another browser');
 
   for (const failure of [null, 'Synthetic Google sign-in failed']) {
     await openAccounts('?closed');
-    await signIn().click();
+    await signIn();
     await dialog().getByRole('button', { name: 'Hide', exact: true }).click();
     await page.evaluate(() => window.remountSettings());
     await page.evaluate((message) => window.finishGoogleSignIn(message), failure);
@@ -211,8 +220,12 @@ try {
 
   await openAccounts('?professional');
   // The guide's own link goes once the edition is known.
-  await expect(page.getByRole('button', { name: 'How to set up Google sign-in', exact: true })).toHaveCount(0);
-  await signIn().click();
+  await add().click();
+  await expect(adding().getByRole('button', { name: /^Google/ }).first()).toBeVisible();
+  await expect(adding().getByRole('button', { name: 'How to set up Google sign-in', exact: true })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(adding()).toHaveCount(0);
+  await signIn();
   await page.evaluate(() => window.finishGoogleSignIn('Synthetic Google sign-in failed'));
   await expect(dialog().getByRole('button', { name: 'Try again', exact: true })).toBeVisible();
   await expect(dialog().getByRole('button', { name: 'How to set up Google sign-in', exact: true })).toHaveCount(0);
@@ -230,21 +243,21 @@ try {
   console.log('PASS the first screen can stop waiting for Google and start again');
 
   await openAccounts('?cancel');
-  await signIn().click();
+  await signIn();
   await dialog().getByRole('button', { name: 'Cancel sign-in', exact: true }).click();
   await expect(dialog()).toBeHidden();
-  await expect(signIn()).toBeEnabled();
+  await expect(add()).toBeEnabled();
   assert.deepEqual(await calls(), ['connect_google', 'cancel_google_sign_in']);
   assert.deepEqual(await page.evaluate(() => window.signInNotices), [], 'A cancelled sign-in is not an error');
   assert.equal(await page.evaluate(() => window.workspaceChanges), 0);
-  await signIn().click();
+  await signIn();
   assert.deepEqual(await calls(), ['connect_google', 'cancel_google_sign_in', 'connect_google'], 'After cancelling, a new sign-in can start');
   await page.evaluate(() => window.finishGoogleSignIn());
   await expect(dialog()).toBeHidden();
   console.log('PASS cancelling a waiting sign-in closes it quietly and a new one can start');
 
   await openAccounts('?late');
-  await signIn().click();
+  await signIn();
   await dialog().getByRole('button', { name: 'Cancel sign-in', exact: true }).click();
   await expect(dialog()).toBeHidden();
   assert.equal(await page.evaluate(() => window.workspaceChanges), 1);
@@ -255,6 +268,7 @@ try {
     const { setLanguageChoice } = await import('/src/lib/i18n.ts');
     setLanguageChoice('it');
   });
+  await page.getByRole('button', { name: 'Aggiungi account', exact: true }).click();
   await page.getByRole('button', { name: "Come attivare l'accesso Google", exact: true }).click();
   const italianGuide = page.getByRole('dialog', { name: "Come attivare l'accesso Google", exact: true });
   await expect(italianGuide).toBeVisible();
@@ -265,7 +279,7 @@ try {
   console.log('PASS Italian setup guide renders; screenshot saved to checks/google-setup-guide.png');
 
   await openAccounts('?preview');
-  await signIn().click();
+  await signIn();
   await expect(dialog().getByRole('alert')).toContainText(/desktop app|preview/i);
   assert.equal(await page.evaluate(() => window.workspaceChanges), 0);
   assert.equal(await page.evaluate(() => window.signInNotices.some(notice => !notice.error)), false);

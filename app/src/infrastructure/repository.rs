@@ -833,7 +833,7 @@ mod tests {
                 body: "Plain".into(),
                 body_html: "<p>Tracked <img src=\"https://pixel.example/x\"></p>".into(),
                 ..Default::default()
-            }],
+            }].into(),
             ..Default::default()
         };
         fixture.repository.save(&store).unwrap();
@@ -988,7 +988,7 @@ mod tests {
         let mut store = fixture.repository.read().unwrap();
         store.accounts[0].kind = crate::model::AccountKind::Gmail;
         store.accounts[0].storage_policy = AccountStoragePolicy::legacy();
-        store.emails = vec![remote(1), remote(2)];
+        store.emails = vec![remote(1), remote(2)].into();
         if small_indexed {
             seed_index(&fixture, &mut store, 1, "tiny old document");
         }
@@ -1094,7 +1094,7 @@ mod tests {
                     account_id: 2,
                     ..remote(2)
                 },
-            ];
+            ].into();
             seed_index(&fixture, &mut store, 1, "first account body");
             seed_index(&fixture, &mut store, 2, "second account body");
             store.drafts.push(Draft {
@@ -1200,7 +1200,7 @@ mod tests {
         let mut store = fixture.repository.read().unwrap();
         store.accounts[0].kind = crate::model::AccountKind::Gmail;
         store.accounts[0].storage_policy = AccountStoragePolicy::legacy();
-        store.emails = vec![remote(1), remote(2)];
+        store.emails = vec![remote(1), remote(2)].into();
         store.emails[1].pinned = true;
         let huge = (0..30000).map(|n| format!("term{n} ")).collect::<String>();
         seed_index(&fixture, &mut store, 1, &huge);
@@ -1240,7 +1240,7 @@ mod tests {
             keep_all_offline: false,
             include_spam_trash: false,
         };
-        store.emails = vec![remote(1)];
+        store.emails = vec![remote(1)].into();
         store.emails[0].pinned = true;
         store.drafts.push(Draft {
             id: 90,

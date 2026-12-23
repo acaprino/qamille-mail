@@ -69,7 +69,7 @@ fn fixture() -> Store {
             date: timestamp("2026-10-22T00:00:00Z"),
             ..Default::default()
         },
-    ];
+    ].into();
     store
 }
 fn ids(store: &Store, query: &str) -> Vec<u64> {

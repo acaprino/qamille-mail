@@ -580,9 +580,9 @@ fn commit_index(root: &Path, index: &mut Index) -> Result<(), String> {
 }
 
 /// `persisted` owns disk usage; `hydrated` is bounded, temporary content supplied by the caller.
-pub fn update_index_for_store(
+pub fn update_index_for_store<E: std::borrow::Borrow<Email>>(
     persisted: &Store,
-    hydrated: &[Email],
+    hydrated: &[E],
     cancel: &AtomicBool,
     progress: &(dyn Fn(usize, usize) + Sync),
     compute: &dyn ComputeGateway,
@@ -600,6 +600,7 @@ pub fn update_index_for_store(
         .collect();
     let available: HashMap<u64, &Email> = hydrated
         .iter()
+        .map(E::borrow)
         .filter(|e| !e.remote_only || !e.body.is_empty())
         .map(|e| (e.id, e))
         .collect();
@@ -616,6 +617,7 @@ pub fn update_index_for_store(
     let removed_emails = before.iter().filter(|id| !wanted.contains_key(id)).count();
     let todo: Vec<&Email> = hydrated
         .iter()
+        .map(E::borrow)
         .filter(|e| {
             available.contains_key(&e.id)
                 && wanted
@@ -1208,7 +1210,7 @@ mod tests {
                 account_id: 1,
                 remote_only: true,
                 ..Default::default()
-            }],
+            }].into(),
             ..Default::default()
         };
         assert_eq!(
@@ -1254,7 +1256,7 @@ mod tests {
                 from_name: "Alice".into(),
                 body: "città verified".into(),
                 ..Default::default()
-            }],
+            }].into(),
             ..Default::default()
         };
         let source = format!("From Alice. {}", store.emails[0].body);
@@ -1305,7 +1307,7 @@ mod tests {
                 account_id: 1,
                 remote_only: true,
                 ..Default::default()
-            }],
+            }].into(),
             ..Default::default()
         };
         let next = Index {
@@ -1358,7 +1360,7 @@ mod tests {
                     remote_only: true,
                     ..Default::default()
                 },
-            ],
+            ].into(),
             ..Default::default()
         };
         let mut pending = Index {

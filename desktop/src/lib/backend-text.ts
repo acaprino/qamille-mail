@@ -19,6 +19,10 @@ const FOLDERS: Record<string, string> = {
 };
 
 const EXACT = new Map<string, string>([
+  // The mail store at startup (src-tauri/src/main.rs)
+  ['The mail data file store.json was unreadable; it was preserved as store.damaged.json and the workspace started empty.', 'Il file della posta store.json non era leggibile: è stato conservato come store.damaged.json e Qamille è partito vuoto.'],
+  ['Qamille uses less memory after its mail moves to a new database. To let it move, close the assistants connected to Qamille, quit Qamille and open it again.', 'Qamille usa meno memoria dopo lo spostamento della posta in un nuovo database. Per farlo, chiudi gli assistenti collegati a Qamille, esci da Qamille e riaprilo.'],
+  ['The mail could not move to the new database, so Qamille keeps using the old file. Nothing was lost; Qamille tries again at the next start.', 'La posta non si è potuta spostare nel nuovo database: Qamille continua a usare il file di prima. Non si è perso nulla; ci riprova al prossimo avvio.'],
   ['Local search index is being rebuilt', 'Ricostruzione dell’indice di ricerca in corso.'],
   ['Local search index needs rebuilding; the original mail is unchanged', 'L’indice di ricerca deve essere ricostruito. Le email originali sono conservate.'],
   ['Audio contains missing intervals; see the recording timeline', 'La registrazione contiene intervalli audio mancanti; verifica la timeline.'],

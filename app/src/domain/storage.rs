@@ -4,7 +4,10 @@ use super::{
     undo::{UndoAction, UndoOperation},
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::{
+    borrow::Borrow,
+    collections::{HashMap, HashSet},
+};
 
 pub const DEFAULT_ACCOUNT_LIMIT_BYTES: u64 = 2_000_000_000;
 
@@ -776,7 +779,7 @@ mod tests {
     #[test]
     fn index_usage_and_shared_attachment_bytes_are_counted_once_per_message_or_file() {
         let mut store = mailbox();
-        for email in &mut store.emails[..2] {
+        for email in store.emails.iter_mut().take(2) {
             email.attachments.push(Attachment {
                 name: "file.txt".into(),
                 path: Some("cache/same.txt".into()),
@@ -960,12 +963,14 @@ pub struct EmailDiff {
     pub order_kept: bool,
 }
 
-pub fn diff_emails(old: &[Email], new: &[Email]) -> EmailDiff {
+/// `E` is `Email` or `SharedEmail`, whose copies of one message compare equal at once.
+pub fn diff_emails<E: Borrow<Email> + PartialEq + Sync>(old: &[E], new: &[E]) -> EmailDiff {
     diff_in_place(old, new).unwrap_or_else(|| diff_by_id(old, new))
 }
 
 /// `diff_emails` for any shape of change, on one thread.
-fn diff_by_id(old: &[Email], new: &[Email]) -> EmailDiff {
+fn diff_by_id<E: Borrow<Email> + PartialEq>(old: &[E], new: &[E]) -> EmailDiff {
+    let id = |email: &E| email.borrow().id;
     let mut by_id: Option<HashMap<u64, usize>> = None;
     let mut changed = Vec::new();
     let mut seen = 0usize;
@@ -979,10 +984,10 @@ fn diff_by_id(old: &[Email], new: &[Email]) -> EmailDiff {
     for (index, email) in new.iter().enumerate() {
         // By position first (the order rarely changes), by id otherwise.
         let previous = match old.get(index) {
-            Some(candidate) if candidate.id == email.id => Some(index),
+            Some(candidate) if id(candidate) == id(email) => Some(index),
             _ => by_id
-                .get_or_insert_with(|| old.iter().enumerate().map(|(i, e)| (e.id, i)).collect())
-                .get(&email.id)
+                .get_or_insert_with(|| old.iter().enumerate().map(|(i, e)| (id(e), i)).collect())
+                .get(&id(email))
                 .copied(),
         };
         match previous {
@@ -990,7 +995,7 @@ fn diff_by_id(old: &[Email], new: &[Email]) -> EmailDiff {
                 order_kept &= fresh.is_empty() && last_old.is_none_or(|last| last < previous);
                 last_old = Some(previous);
             }
-            None => order_kept &= fresh.insert(email.id),
+            None => order_kept &= fresh.insert(id(email)),
         }
         seen += usize::from(previous.is_some());
         if previous.is_none_or(|previous| old[previous] != *email) {
@@ -1000,8 +1005,8 @@ fn diff_by_id(old: &[Email], new: &[Email]) -> EmailDiff {
     let removed = if seen == old.len() {
         Vec::new()
     } else {
-        let present: HashSet<u64> = new.iter().map(|e| e.id).collect();
-        old.iter().enumerate().filter(|(_, e)| !present.contains(&e.id)).map(|(i, _)| i).collect()
+        let present: HashSet<u64> = new.iter().map(id).collect();
+        old.iter().enumerate().filter(|(_, e)| !present.contains(&id(e))).map(|(i, _)| i).collect()
     };
     EmailDiff { changed, removed, order_kept }
 }
@@ -1012,19 +1017,20 @@ const PARALLEL_DIFF_MIN: usize = 20_000;
 /// `diff_emails` for the usual shape of a change: every message of the
 /// shorter list sits at the same position in both, so rows were only edited,
 /// appended with new ids, or dropped from the end. `None` for any other shape.
-fn diff_in_place(old: &[Email], new: &[Email]) -> Option<EmailDiff> {
+fn diff_in_place<E: Borrow<Email> + PartialEq + Sync>(old: &[E], new: &[E]) -> Option<EmailDiff> {
+    let id = |email: &E| email.borrow().id;
     let common = old.len().min(new.len());
     let appended = &new[common..];
     if !appended.is_empty() {
         // A new row reuses no id, of another new row or of the old list.
         let mut fresh = HashSet::with_capacity(appended.len());
-        if !appended.iter().all(|email| fresh.insert(email.id)) {
+        if !appended.iter().all(|email| fresh.insert(id(email))) {
             return None;
         }
-        let newest = old.iter().map(|email| email.id).max();
-        if appended.iter().any(|email| newest.is_some_and(|newest| email.id <= newest)) {
-            let known: HashSet<u64> = old.iter().map(|email| email.id).collect();
-            if appended.iter().any(|email| known.contains(&email.id)) {
+        let newest = old.iter().map(id).max();
+        if appended.iter().any(|email| newest.is_some_and(|newest| id(email) <= newest)) {
+            let known: HashSet<u64> = old.iter().map(id).collect();
+            if appended.iter().any(|email| known.contains(&id(email))) {
                 return None;
             }
         }
@@ -1039,11 +1045,11 @@ fn diff_in_place(old: &[Email], new: &[Email]) -> Option<EmailDiff> {
 /// position holds two different ids. Comparing 100,000 messages is, after
 /// copying them, the largest cost of a write: a long list is compared in parts
 /// on up to four threads.
-fn edited(old: &[Email], new: &[Email]) -> Option<Vec<usize>> {
-    fn part(offset: usize, old: &[Email], new: &[Email]) -> Option<Vec<usize>> {
+fn edited<E: Borrow<Email> + PartialEq + Sync>(old: &[E], new: &[E]) -> Option<Vec<usize>> {
+    fn part<E: Borrow<Email> + PartialEq>(offset: usize, old: &[E], new: &[E]) -> Option<Vec<usize>> {
         let mut edited = Vec::new();
         for (at, (old, new)) in old.iter().zip(new).enumerate() {
-            if old.id != new.id {
+            if old.borrow().id != new.borrow().id {
                 return None;
             }
             if old != new {

@@ -74,10 +74,19 @@ when upgrading. Set `QAMILLE_DATA` to the same directory for any standalone
 MCP process installed elsewhere that should share the desktop's mail history.
 
 Desktop and MCP use `src/infrastructure/store_migration.rs` to select the
-active store. Without `store-engine.txt` they read and write `store.json`,
-even if a SQLite import already exists. The marker `sqlite` selects
-`store.sqlite`. Activation keeps the JSON as a snapshot. An invalid or
-unreadable marker stops startup to avoid reopening stale mail.
+active store. The marker `store-engine.txt` with `sqlite` selects
+`store.sqlite`; an invalid or unreadable marker stops startup to avoid
+reopening stale mail. Without the marker the first process that starts alone in
+the workspace moves `store.json` into the database, checks the copy and writes
+the marker; `store.json` stays as it was that day. While another process uses
+the workspace, or when the move fails, everything stays on `store.json` and the
+next start tries again. The sample workspace (`QAMILLE_DEMO`) always uses JSON.
+
+One process holds one `SqliteStoreRepository` per workspace
+(`store_migration::active_repository`), and with it one copy of the mailbox in
+memory: messages are shared (`domain/emails.rs`) between the store, its
+snapshots and its transactions, and only a changed message is copied. An
+assistant's process lets the copy go after a minute without use.
 
 ## Test surface
 

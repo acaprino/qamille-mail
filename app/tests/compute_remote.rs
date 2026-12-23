@@ -359,7 +359,7 @@ fn indexing_search_model_identity_and_mcp_with_a_remote_server() {
         message(2, "Treno", "Il treno regionale per Cefalù parte alle nove."),
         message(3, "Riunione", "La riunione con il fornitore è spostata a giovedì."),
         message(4, "Sedie", "Le sedie nuove arrivano lunedì mattina."),
-    ];
+    ].into();
     std::fs::write(Store::path(), serde_json::to_vec(&store).unwrap()).unwrap();
     let repository: Arc<dyn StoreRepository> = Arc::new(JsonStoreRepository::new(Store::path()));
     let vault = Arc::new(Vault::default());

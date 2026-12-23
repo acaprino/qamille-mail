@@ -21,7 +21,9 @@
 //! - Closing the main window: the page decides (its close guards save or ask),
 //!   so a page that does not answer within `CLOSE_ANSWER`, or a close still
 //!   running after `CLOSE_STUCK` when the person asks again, gets a choice here:
-//!   wait, or close Qamille without the page.
+//!   wait, or close Qamille without the page. With the window in the tray («Esci» from the
+//!   icon) nobody sees that the close is still running: after `HIDDEN_CLOSE` the window comes
+//!   back with that choice by itself.
 //!
 //! Every way out that leaves without the page (`exit_app`, `restart_app`, the forced
 //! close, a failed start) first stops and saves a running recording and sends the undo
@@ -66,6 +68,9 @@ const CLOSE_ANSWER: Duration = Duration::from_secs(3);
 /// A close asked again after this long, while the first is still running,
 /// may be stuck in a guard (a save that never ends): offer the way out.
 const CLOSE_STUCK: Duration = Duration::from_secs(10);
+/// A close of a window in the tray still running after this long: longer than the wait of the
+/// undo queue (`QUIT_WAIT_MS`, 10 s, in `src/lib/undo-close.ts`), whose own question comes first.
+const HIDDEN_CLOSE: Duration = Duration::from_secs(15);
 
 /// The page draws within this after the window shows or reloads, or the app offers a reload.
 const STARTUP_WAIT: Duration = Duration::from_secs(15);
@@ -478,7 +483,10 @@ pub fn close_requested(app: &AppHandle) {
         if !stuck {
             std::thread::sleep(CLOSE_ANSWER);
             // Answered, or already closed (no listener yet at startup: Tauri closed it).
-            if CLOSE_SEEN.load(Ordering::SeqCst) >= request || window.app_handle().get_webview_window("main").is_none() {
+            if window.app_handle().get_webview_window("main").is_none() {
+                return;
+            }
+            if CLOSE_SEEN.load(Ordering::SeqCst) >= request && !hangs_in_the_tray(&window, since) {
                 return;
             }
         }
@@ -507,6 +515,24 @@ pub fn close_requested(app: &AppHandle) {
             }
         });
     });
+}
+
+/// Whether the close asked at `since`, which the page is running, is still running after
+/// `HIDDEN_CLOSE` with the window never in view. Waits for the answer. A window in view needs
+/// nothing: the person sees it, and a second close asks (`CLOSE_STUCK`).
+fn hangs_in_the_tray(window: &WebviewWindow, since: Instant) -> bool {
+    loop {
+        let running = window.app_handle().get_webview_window("main").is_some()
+            && *CLOSING_SINCE.lock().unwrap_or_else(|e| e.into_inner()) == Some(since);
+        if !running || window.is_visible().unwrap_or(true) {
+            return false;
+        }
+        if since.elapsed() >= HIDDEN_CLOSE {
+            crate::native_feel::report("«Esci» is still running with the window in the tray: the window comes back");
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
 }
 
 /// The page got the close request: it is alive. `true`: its guards run and it closes the window;

@@ -69,16 +69,19 @@ fn compose_local_pins_the_image_by_digest() {
 fn both_builds_start_after_plan_and_gate_publication() {
     let workflow = read(".github/workflows/release.yml");
     let (_, jobs) = workflow.split_once("\n  desktop:\n").expect("desktop job");
-    let (desktop, jobs) = jobs.split_once("\n  server:\n").expect("server job");
+    let (desktop, jobs) = jobs.split_once("\n  live:\n").expect("live job");
+    let (live, jobs) = jobs.split_once("\n  server:\n").expect("server job");
     let (server, jobs) = jobs.split_once("\n  publish:\n").expect("publish job");
     let (publish, _) = jobs.split_once("\n  image:\n").expect("image job");
     for build in [desktop, server] {
         assert!(build.contains("needs: plan\n") && build.contains("if: needs.plan.outputs.mode != 'pull-request'"));
         assert!(!build.contains(": write"));
     }
+    assert!(live.contains("needs: [plan, desktop]\n") && live.contains("name: release-desktop\n") && live.contains("npm run test:live"));
+    assert!(!live.contains(": write") && !live.contains("continue-on-error"));
     assert!(server.contains("config imageBuild") && server.contains("docker save") && !server.contains("docker push"));
     assert!(server.contains("name: server-image-${{ github.run_attempt }}"));
-    assert!(publish.contains("needs: [plan, desktop, server]"));
+    assert!(publish.contains("needs: [plan, desktop, live, server]"));
     assert!(publish.contains("if: needs.plan.outputs.mode != 'pull-request'\n"));
     assert!(read(".github/workflows/release-publish.yml").contains("pattern: release-*"));
 }

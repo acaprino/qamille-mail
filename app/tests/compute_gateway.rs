@@ -45,7 +45,7 @@ fn indexing_and_search_go_through_the_compute_gateway() {
     let trip = email(2, "Viaggio", "Il treno per Cefalù parte alle nove dal binario tre.");
     let mut store = Store::default();
     store.accounts.push(Account { id: 1, email: "me@example.com".into(), ..Default::default() });
-    store.emails = vec![invoice.clone(), trip.clone()];
+    store.emails = vec![invoice.clone(), trip.clone()].into();
     std::fs::write(Store::path(), serde_json::to_vec(&store).unwrap()).unwrap();
 
     let fake = Arc::new(FakeCompute::default());

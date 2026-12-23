@@ -510,7 +510,7 @@ fn fetch_policy_extended<T: Read + Write>(
 /// membership distinguishes an old message outside the window from a move.
 fn reconcile_known<T: Read + Write>(
     session: &mut imap::Session<T>, extensions: &dyn GmailExtensions,
-    account: &Account, known: &[Email], inbox: Option<&(Option<u32>, HashSet<u32>)>,
+    account: &Account, known: &crate::domain::emails::Emails, inbox: Option<&(Option<u32>, HashSet<u32>)>,
     output: &mut Vec<Email>,
 ) -> Result<(), String> {
     let candidates: Vec<_> = known.iter().filter(|old| old.account_id == account.id).filter(|old| {
@@ -866,7 +866,7 @@ mod tests {
     fn authoritative_absence_retains_cache_tasks_as_local_trash() {
         let (mut session, _) = policy_session(format!("{}{}", roles(), absent_responses(3, 4)));
         let mut output = vec![];
-        reconcile_known(&mut session, &NoExtensions, &Account { id: 3, ..Default::default() }, &[cached_inbox()], Some(&(Some(7), HashSet::new())), &mut output).unwrap();
+        reconcile_known(&mut session, &NoExtensions, &Account { id: 3, ..Default::default() }, &vec![cached_inbox()].into(), Some(&(Some(7), HashSet::new())), &mut output).unwrap();
         assert_eq!(output.len(), 1);
         assert_eq!(output[0].folder, "Trash");
         assert!(output[0].remote_deleted && output[0].pinned);
@@ -878,10 +878,10 @@ mod tests {
         let (mut session, _) = policy_session(format!("* LIST (\\All) \"/\" \"All\"\r\na2 OK listed\r\n{}", absent_responses(3, 2)));
         let mut output = vec![];
         let account = Account { id: 3, ..Default::default() };
-        reconcile_known(&mut session, &NoExtensions, &account, &[cached_inbox()], None, &mut output).unwrap();
+        reconcile_known(&mut session, &NoExtensions, &account, &vec![cached_inbox()].into(), None, &mut output).unwrap();
         assert!(output.is_empty());
         let (mut session, _) = policy_session(format!("{}* 0 EXISTS\r\na3 OK examined\r\na4 NO retry later\r\n", roles()));
-        assert!(reconcile_known(&mut session, &NoExtensions, &account, &[cached_inbox()], None, &mut output).is_err());
+        assert!(reconcile_known(&mut session, &NoExtensions, &account, &vec![cached_inbox()].into(), None, &mut output).is_err());
         assert!(output.is_empty());
     }
     #[test]
@@ -890,7 +890,7 @@ mod tests {
         let mut legacy = cached_inbox();
         legacy.remote_global_id = None;
         let mut output = vec![];
-        reconcile_known(&mut session, &NoExtensions, &Account { id: 3, ..Default::default() }, &[cached_inbox(), legacy], Some(&(Some(7), HashSet::from([9]))), &mut output).unwrap();
+        reconcile_known(&mut session, &NoExtensions, &Account { id: 3, ..Default::default() }, &vec![cached_inbox(), legacy].into(), Some(&(Some(7), HashSet::from([9]))), &mut output).unwrap();
         assert!(output.is_empty());
         assert!(!String::from_utf8(commands.lock().unwrap().clone()).unwrap().contains("LIST"));
     }
@@ -916,7 +916,7 @@ mod tests {
         let rows: String = (1..=300).map(|n| format!("* {n} FETCH (UID {n} FLAGS ({}))\r\n", if n == 300 { "\\Seen" } else { "" })).collect();
         let (mut session, commands) = policy_session(format!("{}* OK [UIDVALIDITY 7] stable\r\na3 OK examined\r\n{rows}a4 OK fetched\r\n", roles()));
         let identities = Identities((1..=300).map(|n| (n, 10_000 + u64::from(n))).collect(), Mutex::default());
-        let known = from_history(300);
+        let known = from_history(300).into();
         let mut output = vec![];
         reconcile_known(&mut session, &identities, &Account { id: 3, ..Default::default() }, &known, Some(&(Some(7), (1..=300).collect())), &mut output).unwrap();
         assert_eq!(output.len(), 300);
@@ -928,7 +928,7 @@ mod tests {
         // Now that their place in the Inbox is known, the next sync asks nothing.
         let (mut session, commands) = policy_session(String::new());
         let mut again = vec![];
-        reconcile_known(&mut session, &identities, &Account { id: 3, ..Default::default() }, &output, Some(&(Some(7), (1..=300).collect())), &mut again).unwrap();
+        reconcile_known(&mut session, &identities, &Account { id: 3, ..Default::default() }, &output.clone().into(), Some(&(Some(7), (1..=300).collect())), &mut again).unwrap();
         assert!(again.is_empty() && !String::from_utf8(commands.lock().unwrap().clone()).unwrap().contains("LIST"));
     }
     #[test]
@@ -940,7 +940,7 @@ mod tests {
              * OK [UIDVALIDITY 12] stable\r\na8 OK examined\r\n* SEARCH 90\r\na9 OK searched\r\n* 1 FETCH (UID 90 FLAGS (\\Seen))\r\na10 OK fetched\r\n", roles()));
         let identities = Identities(HashMap::from([(41, 10_001), (90, 10_002)]), Mutex::default());
         let mut output = vec![];
-        reconcile_known(&mut session, &identities, &Account { id: 3, ..Default::default() }, &from_history(3), Some(&(Some(7), HashSet::new())), &mut output).unwrap();
+        reconcile_known(&mut session, &identities, &Account { id: 3, ..Default::default() }, &from_history(3).into(), Some(&(Some(7), HashSet::new())), &mut output).unwrap();
         output.sort_by_key(|row| row.id);
         let places: Vec<_> = output.iter().map(|row| (row.id, row.folder.as_str(), row.uid, row.remote_deleted)).collect();
         assert_eq!(places, [(1, "Trash", Some(41), false), (2, "Archive", Some(90), false), (3, "Trash", None, true)]);
@@ -952,7 +952,7 @@ mod tests {
     fn missing_inbox_global_identity_is_found_in_archive() {
         let (mut session, _) = policy_session(format!("{}{}* OK [UIDVALIDITY 12] stable\r\na9 OK examined\r\n* SEARCH 90\r\na10 OK searched\r\n* 1 FETCH (UID 90 FLAGS (\\Seen))\r\na11 OK fetched\r\n", roles(), absent_responses(3, 3)));
         let mut output = vec![];
-        reconcile_known(&mut session, &NoExtensions, &Account { id: 3, ..Default::default() }, &[cached_inbox()], None, &mut output).unwrap();
+        reconcile_known(&mut session, &NoExtensions, &Account { id: 3, ..Default::default() }, &vec![cached_inbox()].into(), None, &mut output).unwrap();
         assert_eq!(output[0].folder, "Archive");
         assert_eq!(output[0].uid, Some(90));
         assert_eq!(output[0].remote_uid_validity, Some(12));
@@ -995,7 +995,7 @@ mod tests {
             &std::env::temp_dir(),
             &SyncRequest {
                 max_bytes: Some(100_000),
-                known: &[],
+                known: &Default::default(),
             },
         )
         .unwrap();
@@ -1021,7 +1021,7 @@ mod tests {
         let account = Account { id: 3, ..Default::default() };
         let result = fetch_policy(
             &mut session, &account, &std::env::temp_dir(),
-            &SyncRequest { max_bytes: Some(100_000), known: &[] },
+            &SyncRequest { max_bytes: Some(100_000), known: &Default::default() },
         ).unwrap();
         assert_eq!(result.batch.emails.len(), 1);
         assert_eq!(result.batch.emails[0].uid, Some(9));
@@ -1037,7 +1037,7 @@ mod tests {
         let account = Account { id: 3, ..Default::default() };
         let mut session = mail::extension::Session::new(Wire { input: Cursor::new(script.into_bytes()), output }, &account).unwrap();
         let extensions = session.extensions.clone();
-        let result = fetch_policy_extended(&mut session, &account, &std::env::temp_dir(), &SyncRequest { max_bytes: Some(100_000), known: &[] }, Some(&extensions), Some(&extensions)).unwrap();
+        let result = fetch_policy_extended(&mut session, &account, &std::env::temp_dir(), &SyncRequest { max_bytes: Some(100_000), known: &Default::default() }, Some(&extensions), Some(&extensions)).unwrap();
         assert_eq!(result.batch.emails[0].remote_global_id, Some(700));
         assert!(result.batch.emails[0].remote_only);
         session.noop().unwrap();
@@ -1139,7 +1139,7 @@ mod tests {
             &std::env::temp_dir(),
             &SyncRequest {
                 max_bytes: Some(10_000),
-                known: &[],
+                known: &Default::default(),
             },
         )
         .unwrap();

@@ -1,6 +1,7 @@
 name: Release
 
-# The desktop and server build side by side. Both must succeed before the desktop release can be published.
+# The desktop and server build side by side; then live presses every button of the program of the zip, in parts that run
+# side by side. All must succeed before the desktop release can be published.
 # Only after publication does the server image go to GHCR.
 #   the pull request into main   plan is the check "version and changelog"; nothing is built
 #   the merge into main          the release <tagPrefix><version>, built with the release profile of Cargo.toml
@@ -37,6 +38,60 @@ jobs:
     with:
       runner: ${{ needs.plan.outputs.runner }}
     secrets: inherit
+
+  # The program of the zip that is published, on a computer of its own for each part (PARTS of desktop/tests/live.mjs).
+  # A part that failed can be run again alone: the zip stays for a day.
+  live:
+    needs: [plan, desktop]
+    if: needs.plan.outputs.mode != 'pull-request'
+    runs-on: ${{ needs.plan.outputs.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-desktop
+          path: ${{ runner.temp }}/zip
+
+      - name: Unpack the program
+        run: |
+          Expand-Archive -Path (Get-Item "$env:RUNNER_TEMP/zip/*-windows-x64.zip").FullName -DestinationPath "$env:RUNNER_TEMP/program"
+          "QAMILLE_NATIVE_EXE=$((Get-Item "$env:RUNNER_TEMP/program/*/Qamille.exe").FullName)" >> $env:GITHUB_ENV
+
+      - run: ./.github/scripts/webview2.ps1
+
+      - run: npm ci
+        working-directory: desktop
+
+      - run: npm run test:live -- --part=${{ matrix.part }}/${{ strategy.job-total }}
+        working-directory: desktop
+
+      # The window and what Google was asked at each failure: only invented people and messages.
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: live-${{ matrix.part }}-${{ github.run_attempt }}
+          path: |
+            checks/live/*.png
+            checks/live/*.txt
+          if-no-files-found: ignore
+          retention-days: 7
 
   server:
     needs: plan
@@ -79,7 +134,7 @@ jobs:
           retention-days: 30
 
   publish:
-    needs: [plan, desktop, server]
+    needs: [plan, desktop, live, server]
     if: needs.plan.outputs.mode != 'pull-request'
     permissions:
       contents: write

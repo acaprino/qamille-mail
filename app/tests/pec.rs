@@ -335,7 +335,7 @@ impl Mailbox {
         (report.added, report.errors.join("; "))
     }
     fn emails(&self) -> Vec<Email> {
-        self.context.read_shared().unwrap().emails.clone()
+        self.context.read_shared().unwrap().emails.iter().cloned().collect()
     }
     fn kind(&self, kind: PecKind) -> Email {
         self.emails().into_iter().find(|e| e.pec.as_ref().is_some_and(|p| p.kind == kind)).unwrap()

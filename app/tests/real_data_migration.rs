@@ -332,8 +332,8 @@ fn a_real_schema_3_mailbox_migrates_to_4_and_lists_conversations() {
 
 /// ADR-0010 / spec §5.2: for mail already stored, "the parent of RECEIVED mail is derived from `thread_id`
 /// when it differs from `message_id`". The migration does it for a schema 3 SQLite database (test above).
-/// The user's real workspace, though, runs on `store.json` (no `store-engine.txt`), and the import into a
-/// fresh SQLite store writes the model as it is. This test counts what each of those two paths gives.
+/// A workspace still on `store.json` moves to a fresh SQLite store at its first start, and that import
+/// writes the model as it is. This test counts what each of those two paths gives.
 ///
 /// D-DATA (found on a real copy, counts only): neither the JSON engine nor the import into SQLite
 /// stores `in_reply_to` for the received mail written before this change, so the list used to hang
@@ -357,7 +357,7 @@ fn a_real_json_store_gets_parents_for_received_mail() {
         e.folder != "Sent" && !e.local_sent && !e.thread_id.is_empty() && trim(&e.thread_id) != trim(&e.message_id)
     };
 
-    // ---- 1. the JSON engine, as the app runs it today ----
+    // ---- 1. the JSON engine, before the move ----
     let json = Arc::new(JsonStoreRepository::new(dir.join("store.json")));
     let store = json.read().expect("the JSON store reads");
     let total = store.emails.len();
@@ -374,9 +374,9 @@ fn a_real_json_store_gets_parents_for_received_mail() {
     println!("JSON engine: {json_checked} replies name a message of their own row, {json_wrong} of them hang elsewhere");
     drop(store);
 
-    // ---- 2. the import into a fresh SQLite store (the way to the SQLite engine) ----
-    let imported = store_migration::migrate_if_needed(&dir).expect("the JSON store imports");
-    assert!(imported.migrated && imported.emails == total, "the import carried every message");
+    // ---- 2. the import into a fresh SQLite store (what the first start does) ----
+    let imported = store_migration::activate_if_needed(&dir, None).expect("the JSON store imports");
+    assert!(imported.migrated && imported.activated, "{imported:?}");
     let table = rows(&plain(&dir.join("store.sqlite")));
     assert_eq!(table.len(), total, "no message lost by the import");
     let sqlite_expected = table.values().filter(|r| !expected_parent(r).is_empty()).count();

@@ -16,6 +16,13 @@ pub trait StoreRepository: Send + Sync {
     fn read_shared(&self) -> AppResult<std::sync::Arc<Store>> {
         self.read().map(std::sync::Arc::new)
     }
+    /// A number that moves with every committed change, by any process, read without the store:
+    /// a process that only waits for work looks at this instead of at the mailbox. `None` when the
+    /// adapter has no such number, and the caller has to read.
+    fn version(&self) -> AppResult<Option<i64>> { Ok(None) }
+    /// Lets go of the committed store kept for `read_shared` when nothing asked for it for `idle`;
+    /// the next read loads it again. For a process nobody is using right now.
+    fn release_memory(&self, _idle: std::time::Duration) {}
     fn transaction(&self, operation: &mut dyn FnMut(&mut Store) -> AppResult<()>) -> AppResult<()>;
     /// `transaction` for an operation that changes no message except those
     /// whose id is in `emails` (it may change or remove them); everything else
@@ -405,7 +412,7 @@ pub struct PolicySyncBatch {
 
 pub struct SyncRequest<'a> {
     pub max_bytes: Option<u64>,
-    pub known: &'a [Email],
+    pub known: &'a crate::domain::emails::Emails,
 }
 
 pub struct OutgoingMessage {

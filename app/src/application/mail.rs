@@ -379,7 +379,7 @@ struct SyncSnapshot {
     authenticated: AppResult<crate::domain::model::Account>,
     max_bytes: Option<u64>,
     /// Messages belonging to this account when the sync started.
-    known: Vec<Email>,
+    known: crate::domain::emails::Emails,
 }
 /// Candidate keys for same_message. A key alone is never evidence of identity.
 /// Positions stay valid because a merge updates in place or appends.
@@ -412,7 +412,7 @@ impl SyncLookup {
         }
     }
 
-    fn find(&self, rows: &[Email], email: &Email) -> Option<usize> {
+    fn find(&self, rows: &crate::domain::emails::Emails, email: &Email) -> Option<usize> {
         Self::keys(email)
             .filter_map(|key| self.0.get(&key))
             .flatten()
@@ -1761,7 +1761,7 @@ impl MailService {
         }
         // The commands touch this message alone: they are validated on a
         // scratch store that holds only a copy of it.
-        let mut scratch = crate::model::Store { emails: vec![email.clone()], ..Default::default() };
+        let mut scratch = crate::model::Store { emails: vec![email.clone()].into(), ..Default::default() };
         for (action, value) in commands {
             actions::apply_at(&mut scratch, id, action, *value, now, &regional.time_zone, &regional.locale).map_err(AppError::validation)?;
         }
@@ -2023,7 +2023,7 @@ impl MailService {
             )
         });
         let authenticated = self.context.account(&store, account_id);
-        let known = store.emails.iter().filter(|email| email.account_id == account_id).cloned().collect();
+        let known = store.emails.shared().filter(|email| email.account_id == account_id).cloned().collect();
         Ok(Some(SyncSnapshot { account, authenticated, max_bytes, known }))
     }
     fn sync_selected(&self, account_id: Option<u32>) -> AppResult<SyncReport> {
@@ -2463,7 +2463,7 @@ mod activity_tests {
     #[test]
     fn stable_mailbox_lookup_visits_only_candidates_for_the_incoming_identity() {
         let mut lookup = SyncLookup::default();
-        let rows: Vec<_> = (1..=10_000).map(|id| Email {
+        let rows: crate::domain::emails::Emails = (1..=10_000).map(|id| Email {
             id, account_id: 1, uid: Some(id as u32), remote_global_id: Some(id), ..Default::default()
         }).collect();
         for (index, row) in rows.iter().enumerate() {

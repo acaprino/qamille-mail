@@ -8,7 +8,8 @@ use qamille::{
     application::ports::StoreRepository,
     domain::model::{Store, sample_store},
     infrastructure::{
-        repository::JsonStoreRepository, sqlite_store::SqliteStoreRepository, store_migration,
+        meeting_repository::WorkspaceUiLock, repository::JsonStoreRepository,
+        sqlite_store::SqliteStoreRepository, store_migration,
     },
 };
 use std::path::{Path, PathBuf};
@@ -76,130 +77,123 @@ fn serde_equal(left: &Store, right: &Store) {
     );
 }
 
+/// The window's start: it holds its own lock and may move the workspace.
+fn open_window(scratch: &Scratch) -> store_migration::MigrationReport {
+    let ui = WorkspaceUiLock::acquire(&scratch.data()).unwrap();
+    store_migration::activate_if_needed(&scratch.data(), Some(&ui)).unwrap()
+}
+
 #[test]
-fn ex006_json_store_migrates_with_its_counts_and_stays_readable() {
+fn ex006_json_store_moves_to_sqlite_and_the_json_stays_as_it_was() {
     let scratch = Scratch::new("ex006");
     write_json(&scratch.json(), &ex006_store());
     let bytes_before = std::fs::read(scratch.json()).unwrap();
+    assert!(!store_migration::sqlite_active(&scratch.data()).unwrap());
 
-    let report = store_migration::migrate_if_needed(&scratch.data()).unwrap();
-    assert!(report.migrated, "the first call imports");
-    assert!(!report.damaged);
-    assert_eq!(report.emails, 67);
-    assert_eq!(report.accounts, 2);
-    assert!(!report.activated, "the engine stays dark until activation");
+    let report = open_window(&scratch);
+    assert!(report.migrated && report.activated, "{report:?}");
+    assert!(!report.damaged && report.postponed.is_none(), "{report:?}");
+    assert!(store_migration::sqlite_active(&scratch.data()).unwrap());
 
-    // The JSON original is preserved untouched, and both stores now answer
-    // with the same content.
+    // The JSON original is preserved untouched, and both stores answer with the same content.
     assert_eq!(std::fs::read(scratch.json()).unwrap(), bytes_before);
     let json_read = JsonStoreRepository::new(scratch.json()).read().unwrap();
-    let sqlite_read = SqliteStoreRepository::open(scratch.db())
-        .unwrap()
-        .read()
-        .unwrap();
+    let sqlite_read = store_migration::read_active_store(&scratch.data()).unwrap();
     serde_equal(&json_read, &sqlite_read);
-    assert_eq!(sqlite_read.emails.len(), 67);
+    assert_eq!((sqlite_read.emails.len(), sqlite_read.accounts.len()), (67, 2));
 
     // The import records its provenance.
     let source: String = Connection::open(scratch.db())
         .unwrap()
-        .query_row(
-            "SELECT value FROM meta WHERE name = 'migrated_from'",
-            [],
-            |row| row.get(0),
-        )
+        .query_row("SELECT value FROM meta WHERE name = 'migrated_from'", [], |row| row.get(0))
         .unwrap();
     assert_eq!(source, "store.json");
 
-    // The second call migrates nothing and changes nothing.
-    let again = store_migration::migrate_if_needed(&scratch.data()).unwrap();
-    assert!(!again.migrated);
-    assert!(!again.damaged);
-    assert_eq!(again.emails, 67);
-    assert_eq!(again.accounts, 2);
+    // The next start finds the database in use and imports nothing.
+    let again = open_window(&scratch);
+    assert!(again.activated && !again.migrated && !again.damaged, "{again:?}");
     assert_eq!(std::fs::read(scratch.json()).unwrap(), bytes_before);
 }
 
 #[test]
-fn an_unreadable_json_is_preserved_and_an_empty_database_created() {
+fn an_unreadable_json_is_preserved_and_the_window_starts_empty() {
     let scratch = Scratch::new("damaged");
     std::fs::write(scratch.json(), b"{ this is not json").unwrap();
+    // An assistant has nowhere to say it: it stops, and the file stays where it is.
+    let refused = store_migration::activate_if_needed(&scratch.data(), None);
+    assert_eq!(refused.err().unwrap().code, "store_corrupt");
+    assert!(scratch.json().exists() && !scratch.db().exists());
 
-    let report = store_migration::migrate_if_needed(&scratch.data()).unwrap();
-    assert!(report.migrated);
-    assert!(report.damaged, "Review Focus 5: the damage is reported");
-    assert_eq!(report.emails, 0);
+    let report = open_window(&scratch);
+    assert!(report.damaged && report.activated, "Review Focus 5: the damage is reported: {report:?}");
+    assert_eq!(std::fs::read(scratch.data().join("store.damaged.json")).unwrap(), b"{ this is not json");
+    assert!(!scratch.json().exists(), "the unreadable file was renamed aside");
+    assert!(store_migration::read_active_store(&scratch.data()).unwrap().emails.is_empty());
 
-    let damaged = scratch.data().join("store.damaged.json");
-    assert_eq!(std::fs::read(&damaged).unwrap(), b"{ this is not json");
-    assert!(
-        !scratch.json().exists(),
-        "the unreadable file was renamed aside"
-    );
-    let store = SqliteStoreRepository::open(scratch.db())
-        .unwrap()
-        .read()
-        .unwrap();
-    assert!(store.emails.is_empty());
-
-    let again = store_migration::migrate_if_needed(&scratch.data()).unwrap();
-    assert!(!again.migrated && !again.damaged);
+    let again = open_window(&scratch);
+    assert!(again.activated && !again.damaged, "said once: {again:?}");
 }
 
 #[test]
-fn a_fresh_directory_migrates_nothing_and_creates_nothing() {
+fn a_new_workspace_starts_on_sqlite() {
     let scratch = Scratch::new("fresh");
-    let report = store_migration::migrate_if_needed(&scratch.data()).unwrap();
-    assert!(!report.migrated);
-    assert!(!report.damaged);
-    assert!(
-        !scratch.db().exists(),
-        "the engine choice at open time decides the first store"
-    );
+    let report = open_window(&scratch);
+    assert!(report.activated && !report.migrated && !report.damaged, "{report:?}");
+    assert!(!scratch.json().exists());
+    assert!(store_migration::read_active_store(&scratch.data()).unwrap().accounts.is_empty());
 }
 
 #[test]
-fn activation_proves_the_store_and_writes_the_marker_both_processes_read() {
-    let scratch = Scratch::new("activate");
-    write_json(&scratch.json(), &ex006_store());
-    assert!(!store_migration::sqlite_active(&scratch.data()).unwrap());
-
-    let report = store_migration::activate_sqlite(&scratch.data()).unwrap();
-    assert!(report.activated);
-    assert!(report.migrated, "activation imports whatever is still pending");
-    assert!(store_migration::sqlite_active(&scratch.data()).unwrap());
-
-    // Every later startup call sees the active engine.
-    let again = store_migration::migrate_if_needed(&scratch.data()).unwrap();
-    assert!(again.activated);
-    assert!(!again.migrated);
-    assert_eq!(again.emails, 67);
-}
-
-#[test]
-fn an_inactive_database_does_not_block_the_json_workspace() {
+fn a_database_nobody_uses_makes_room_and_is_kept() {
+    // An earlier version prepared `store.sqlite` at its first start and went on with `store.json`.
     let scratch = Scratch::new("dark-db");
+    let mut old = ex006_store();
+    old.emails[0].subject = "Before".into();
+    SqliteStoreRepository::open(scratch.db())
+        .unwrap()
+        .transaction(&mut |current| {
+            *current = old.clone();
+            Ok(())
+        })
+        .unwrap();
+    let mut store = old.clone();
+    store.emails[0].subject = "Updated since".into();
+    write_json(&scratch.json(), &store);
+
+    assert!(open_window(&scratch).activated);
+    let active = store_migration::read_active_store(&scratch.data()).unwrap();
+    assert_eq!(active.emails[0].subject, "Updated since", "the mail in use is what moved");
+    let kept = SqliteStoreRepository::open(scratch.data().join("store.unused.sqlite")).unwrap().read().unwrap();
+    assert_eq!(kept.emails[0].subject, "Before");
+}
+
+#[test]
+fn a_broken_unused_database_does_not_stop_the_move() {
+    let scratch = Scratch::new("broken-db");
     write_json(&scratch.json(), &ex006_store());
     std::fs::write(scratch.db(), b"broken staging database").unwrap();
 
-    let report = store_migration::migrate_if_needed(&scratch.data()).unwrap();
-
-    assert!(!report.activated && !report.damaged);
-    assert_eq!(report.emails, 67);
+    assert!(open_window(&scratch).activated);
+    assert_eq!(store_migration::read_active_store(&scratch.data()).unwrap().emails.len(), 67);
+    assert_eq!(std::fs::read(scratch.data().join("store.unused.sqlite")).unwrap(), b"broken staging database");
 }
 
 #[test]
-fn activation_imports_changes_since_a_dark_import() {
-    let scratch = Scratch::new("changed-while-dark");
-    let mut store = ex006_store();
-    write_json(&scratch.json(), &store);
-    store_migration::migrate_if_needed(&scratch.data()).unwrap();
-    store.emails[0].subject = "Updated after the dark import".into();
-    write_json(&scratch.json(), &store);
+fn a_move_that_was_cut_off_starts_again_and_leaves_nothing_behind() {
+    let scratch = Scratch::new("cut-off");
+    write_json(&scratch.json(), &ex006_store());
+    // What a computer switched off in the middle of the copy leaves.
+    for name in ["store.importing.sqlite", "store.importing.sqlite-wal"] {
+        std::fs::write(scratch.data().join(name), b"half a copy").unwrap();
+    }
 
-    store_migration::activate_sqlite(&scratch.data()).unwrap();
-    let active = store_migration::read_active_store(&scratch.data()).unwrap();
-    assert_eq!(active.emails[0].subject, store.emails[0].subject);
+    assert!(open_window(&scratch).activated);
+    assert_eq!(store_migration::read_active_store(&scratch.data()).unwrap().emails.len(), 67);
+    let left: Vec<_> = std::fs::read_dir(scratch.data()).unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.contains("importing") || name.contains("unused"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
 }
 
 #[test]
@@ -208,8 +202,31 @@ fn an_invalid_marker_cannot_switch_the_workspace_to_the_old_json() {
     write_json(&scratch.json(), &ex006_store());
     std::fs::write(scratch.data().join("store-engine.txt"), b"sql").unwrap();
 
-    assert!(store_migration::migrate_if_needed(&scratch.data()).is_err());
+    assert!(store_migration::activate_if_needed(&scratch.data(), None).is_err());
     assert!(!scratch.db().exists());
+}
+
+#[test]
+fn an_assistant_moves_the_workspace_only_when_the_window_is_closed() {
+    let scratch = Scratch::new("assistant");
+    write_json(&scratch.json(), &ex006_store());
+    let window = WorkspaceUiLock::acquire(&scratch.data()).unwrap();
+    let report = store_migration::activate_if_needed(&scratch.data(), None).unwrap();
+    assert!(!report.activated && report.postponed.is_some(), "{report:?}");
+    assert!(!scratch.db().exists());
+    drop(window);
+    assert!(store_migration::activate_if_needed(&scratch.data(), None).unwrap().activated);
+}
+
+#[test]
+fn every_part_of_a_process_shares_one_copy_of_the_mailbox() {
+    let scratch = Scratch::new("one-copy");
+    write_json(&scratch.json(), &ex006_store());
+    let opened = store_migration::open_workspace(&scratch.data(), None).unwrap();
+    assert!(opened.report.activated);
+    let services = opened.repository.read_shared().unwrap();
+    let index = store_migration::read_active_store(&scratch.data()).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&services, &index));
 }
 
 #[test]
@@ -330,10 +347,8 @@ fn real_store_json_migrates_losslessly() {
     std::fs::copy(&source, scratch.json()).unwrap();
     let bytes_before = std::fs::read(scratch.json()).unwrap();
 
-    let report = store_migration::migrate_if_needed(&scratch.data()).unwrap();
+    let report = open_window(&scratch);
     assert!(report.migrated && !report.damaged, "{report:?}");
-    assert!(report.emails > 0, "the real store has mail: {report:?}");
-    assert!(report.accounts > 0);
 
     let json_read = JsonStoreRepository::new(scratch.json()).read().unwrap();
     let sqlite_read = SqliteStoreRepository::open(scratch.db())
@@ -341,8 +356,7 @@ fn real_store_json_migrates_losslessly() {
         .read()
         .unwrap();
     serde_equal(&json_read, &sqlite_read);
-    assert_eq!(report.emails, json_read.emails.len());
-    assert_eq!(report.accounts, json_read.accounts.len());
+    assert!(!json_read.emails.is_empty() && !json_read.accounts.is_empty(), "the real store has mail");
 
     // The gate names drafts, undo rows and labels explicitly.
     assert_eq!(sqlite_read.drafts.len(), json_read.drafts.len());
@@ -368,9 +382,9 @@ fn the_engine_cannot_change_while_an_mcp_reader_owns_the_workspace() {
         .open(scratch.data().join("workspace-engine.lock"))
         .unwrap();
     reader.try_lock_shared().unwrap();
-    let result = store_migration::activate_sqlite(&scratch.data());
-    assert_eq!(result.err().unwrap().code, "workspace_busy");
+    let report = open_window(&scratch);
+    assert_eq!(report.postponed.unwrap().code, "workspace_busy");
     assert!(!store_migration::sqlite_active(&scratch.data()).unwrap());
     drop(reader);
-    assert!(store_migration::activate_sqlite(&scratch.data()).unwrap().activated);
+    assert!(open_window(&scratch).activated);
 }

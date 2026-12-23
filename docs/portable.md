@@ -5,8 +5,9 @@ Apri **Qamille.exe**. Se crei un nuovo archivio, aggiungi il tuo account da
 
 Per conservare lo storico della posta durante un aggiornamento, mantieni
 **l'intera cartella data**. Se usi `QAMILLE_DATA`, continua a indicare la
-stessa cartella. Copiare il solo `store.json` può lasciare fuori messaggi
-più recenti, allegati e credenziali.
+stessa cartella. La posta è nel database `store.sqlite`; `store.json`, se c'è,
+è la copia di com'era prima del passaggio al database. Copiare un solo file può
+lasciare fuori messaggi più recenti, allegati e credenziali.
 
 Per impostazione predefinita, i dati sono nella cartella **data** accanto all'eseguibile:
 posta, bozze, allegati copiati, registrazioni, indice di ricerca, preferenze,

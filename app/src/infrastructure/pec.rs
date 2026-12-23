@@ -279,7 +279,7 @@ fn read_message(raw: &[u8], account: &Account, role: &str, root: Option<&Path>) 
 /// which play the server.
 #[doc(hidden)]
 pub fn sync_in<T: Read + Write>(
-    session: &mut imap::Session<T>, account: &Account, root: &Path, known: &[Email], budget: u64,
+    session: &mut imap::Session<T>, account: &Account, root: &Path, known: &crate::domain::emails::Emails, budget: u64,
 ) -> AppResult<PolicySyncBatch> {
     let folders = list(session).map_err(AppError::external)?;
     let mut seen: HashMap<RemoteKey, Flags> = HashMap::new();

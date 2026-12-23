@@ -7,7 +7,7 @@ use qamille::{
     },
     infrastructure::{
         contact_repository::FileContactStore, gateways::*, google_people::GooglePeopleGateway,
-        repository::JsonStoreRepository, sqlite_store::SqliteStoreRepository, store_migration,
+        repository::JsonStoreRepository, store_migration,
     },
     model::Store,
 };
@@ -59,8 +59,10 @@ pub async fn read_rows(
 pub struct DesktopState {
     context: Arc<ServiceContext>,
     _workspace_lock: Arc<qamille::infrastructure::meeting_repository::WorkspaceUiLock>,
-    /// What the startup migration found or did (Task 4.3): `main.rs` surfaces
-    /// a damaged or freshly imported store once, as background notices.
+    /// The engine of the store does not change while the window is open.
+    _engine_lock: Option<Arc<std::fs::File>>,
+    /// What the startup found or did (Task 4.3): `main.rs` tells once about a damaged store,
+    /// or one that could not move to the database yet.
     pub migration: store_migration::MigrationReport,
     /// Whether the shared store is the SQLite database with the change feed
     /// (Task 4.3). When true, the desktop bridges cross-process writes with
@@ -105,23 +107,21 @@ impl DesktopState {
     pub fn new(app: tauri::AppHandle) -> AppResult<Self> {
         let workspace_lock = Arc::new(qamille::infrastructure::meeting_repository::WorkspaceUiLock::acquire(&Store::data_dir())?);
         let data_dir = Store::data_dir();
-        // Task 4.3: import the JSON store once (idempotent) and read the
-        // engine marker the MCP process reads too, so the two processes can
-        // never sit on two different stores.
-        let migration = store_migration::migrate_if_needed(&data_dir)?;
-        let demo = demo_requested(std::env::var_os("QAMILLE_DEMO").as_deref());
-        let sqlite_engine = migration.activated && !demo;
-        let repository: Arc<dyn StoreRepository> = if demo {
-            Arc::new(JsonStoreRepository::demo(Store::path()))
-        } else if sqlite_engine {
-            Arc::new(SqliteStoreRepository::open(
-                store_migration::sqlite_path(&data_dir),
-            )?)
+        // The engine the MCP processes use too, moved to SQLite when nothing else uses the
+        // workspace; a demo keeps its own JSON sample.
+        let (repository, engine_lock, migration) = if demo_requested(std::env::var_os("QAMILLE_DEMO").as_deref()) {
+            let demo: Arc<dyn StoreRepository> = Arc::new(JsonStoreRepository::demo(Store::path()));
+            (demo, None, store_migration::MigrationReport::default())
         } else {
-            Arc::new(JsonStoreRepository::new(Store::path()))
+            let opened = store_migration::open_workspace(&data_dir, Some(&*workspace_lock))?;
+            (opened.repository, Some(Arc::new(opened.guard)), opened.report)
         };
+        if let Some(error) = &migration.postponed {
+            crate::native_feel::report(&format!("the mail stays in store.json: {} ({})", error.message, error.code));
+        }
+        let sqlite_engine = migration.activated;
         // Fail before starting workers when data is unreadable.
-        repository.read()?;
+        repository.read_shared()?;
         // The compute factory chooses from the settings and the vault session at every step,
         // search and job (spec D3, A1).
         qamille::infrastructure::compute_factory::configure(repository.clone(), Arc::new(KeyringSecrets));
@@ -154,7 +154,7 @@ impl DesktopState {
             context.events.clone(),
             Arc::new(undo.clone()) as Arc<dyn CommitOutcome>,
         ));
-        workers.reconcile(&context.read()?.accounts)?;
+        workers.reconcile(&context.read_shared()?.accounts)?;
         let meetings = application::meetings::MeetingService::new(
             context.clone(),
             Arc::new(qamille::infrastructure::meeting_repository::FileMeetingRepository::new(Store::data_dir().join("meetings"))),
@@ -200,6 +200,7 @@ impl DesktopState {
         Ok(Self {
             context: context.clone(),
             _workspace_lock: workspace_lock,
+            _engine_lock: engine_lock,
             migration,
             sqlite_engine,
             // Startup recovery (undo + meetings) is deferred to the

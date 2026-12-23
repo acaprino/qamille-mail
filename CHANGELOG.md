@@ -3,6 +3,23 @@
 One section per release, newest first: `## <version>` and what changed for whoever uses the app. The section of the
 version the files hold is the release's notes on GitHub; the pull request into main is refused without it.
 
+## 0.0.12
+
+**Memory and speed with a large mailbox**
+
+- With the window closed Qamille takes much less memory: 300 to 390 MB in our tests with 60,000 messages, where
+  0.0.11 took 600 or more.
+- **Quit** (the icon by the clock) ends Qamille within a few seconds, and nothing of it keeps running. If something
+  still holds it after 15 seconds, the window comes back and tells you.
+- Preparing the search index no longer keeps a whole processor busy for hours.
+- An assistant connected to Qamille gives its memory back a minute after its last use.
+
+**Before you update**
+
+- Close any assistant connected to Qamille (Claude, for example) before the first start of this version.
+- At that start your mail moves to a database by itself. The old file, `store.json`, stays in the data folder as a
+  backup: it is no longer updated, and it still holds the mail of an account you remove later.
+
 ## 0.0.11
 
 **Speed**

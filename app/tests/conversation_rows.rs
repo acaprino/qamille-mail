@@ -55,7 +55,7 @@ impl MailGateway for NoMail {
 
 fn service(emails: Vec<Email>) -> MailService {
     let mut store = sample_store();
-    store.emails = emails;
+    store.emails = emails.into();
     MailService::new(Arc::new(ServiceContext { compute: std::sync::Arc::new(qamille::infrastructure::fake_compute::FakeCompute::default()),
         events: Arc::new(NullSink),
         repository: Arc::new(MemoryRepository::new(store)),

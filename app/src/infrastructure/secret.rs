@@ -1273,11 +1273,11 @@ mod tests {
         use crate::application::ports::{GOOGLE_SECRET, STAGED_SETTINGS_CREDENTIALS, SettingsCredentials, StoreRepository};
         for sqlite in [false, true] {
             let workspace = Workspace::new();
-            let repository: Box<dyn StoreRepository> = if sqlite {
-                super::super::store_migration::activate_sqlite(&workspace.0).unwrap();
-                Box::new(super::super::store_migration::active_repository(&workspace.0).unwrap())
+            let repository: std::sync::Arc<dyn StoreRepository> = if sqlite {
+                super::super::store_migration::activate_if_needed(&workspace.0, None).unwrap();
+                super::super::store_migration::active_repository(&workspace.0).unwrap()
             } else {
-                Box::new(super::super::repository::JsonStoreRepository::new(workspace.path("store.json")))
+                std::sync::Arc::new(super::super::repository::JsonStoreRepository::new(workspace.path("store.json")))
             };
             let stage = |receipt: &str, ai_key: &str| {
                 let credentials = SettingsCredentials {

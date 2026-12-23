@@ -426,23 +426,20 @@ fn setup_app(
                 }
                 Err(error) => { let _ = startup_handle.emit_to("main", "background-notice", error.message); }
             }
-            // The one-time migration report (Task 4.3) is announced
-            // after recovery, when the window's listeners are up: a
-            // damaged store must never pass silently, and a fresh
-            // import says that the JSON original was preserved.
-            if startup_state.migration.damaged {
-                let _ = startup_handle.emit_to(
-                    "main", "background-notice",
-                    "The mail data file store.json was unreadable; it was preserved as store.damaged.json and the workspace started empty.",
-                );
-            } else if startup_state.migration.migrated {
-                let _ = startup_handle.emit_to(
-                    "main", "background-notice",
-                    format!(
-                        "Mail data imported into the SQLite store ({} emails, {} accounts); store.json is preserved as a backup.",
-                        startup_state.migration.emails, startup_state.migration.accounts
-                    ),
-                );
+            // Said after recovery, when the window's listeners are up: a damaged store must never
+            // pass silently, and a mailbox still on the slow file says how to get off it. The words
+            // are translated in `src/lib/backend-text.ts`.
+            let migration = &startup_state.migration;
+            let notice = if migration.damaged {
+                Some("The mail data file store.json was unreadable; it was preserved as store.damaged.json and the workspace started empty.")
+            } else {
+                migration.postponed.as_ref().map(|error| match error.code {
+                    "workspace_busy" => "Qamille uses less memory after its mail moves to a new database. To let it move, close the assistants connected to Qamille, quit Qamille and open it again.",
+                    _ => "The mail could not move to the new database, so Qamille keeps using the old file. Nothing was lost; Qamille tries again at the next start.",
+                })
+            };
+            if let Some(notice) = notice {
+                let _ = startup_handle.emit_to("main", "background-notice", notice);
             }
         })?;
     // Storage maintenance: deadline sleep + one pass, never inside a

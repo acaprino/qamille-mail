@@ -81,7 +81,7 @@ fn conversation_follows_parent_links_across_folders_without_merging_accounts_or_
     let mut other_account = email(4, "root", "root");
     other_account.account_id = 2;
     let mut store = Store::default();
-    store.emails = vec![last.clone(), reply, email(5, "", ""), other_account, root];
+    store.emails = vec![last.clone(), reply, email(5, "", ""), other_account, root].into();
     assert_eq!(
         mail_export::thread(&store, &last)
             .iter()

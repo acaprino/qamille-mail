@@ -37,17 +37,31 @@ pub fn prepare_main_window(window: &WebviewWindow) {
 /// Tells WebView2 whether its window is on screen (`ICoreWebView2Controller::SetIsVisible`): hiding
 /// or minimizing the host window does not, and a webview told it is hidden stops drawing, slows its
 /// timers and reports `document.visibilityState` "hidden". `background.rs` calls it when the window
-/// goes to the tray or is minimized, and with `true` before the window shows again.
+/// goes to the tray or is minimized, and with `true` before the window shows again. A hidden webview
+/// is also asked to give back the memory it can (`MemoryUsageTargetLevel`): the page keeps running.
 pub fn set_webview_visible(window: &WebviewWindow, visible: bool) {
     #[cfg(windows)]
     {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL, ICoreWebView2_19,
+        };
+        use windows_core::Interface;
         let label = window.label().to_owned();
         let result = window.with_webview(move |webview| {
+            let controller = webview.controller();
             // SAFETY: the controller belongs to this live webview and is used on the thread that owns
             // it, which is where `with_webview` runs.
-            if let Err(error) = unsafe { webview.controller().SetIsVisible(visible) } {
+            if let Err(error) = unsafe { controller.SetIsVisible(visible) } {
                 report(&format!("could not tell the webview of {label} it is {}: {error}", if visible { "visible" } else { "hidden" }));
             }
+            let level = if visible { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL } else { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW };
+            // SAFETY: as above. A WebView2 older than this interface only keeps its memory.
+            let _ = unsafe {
+                controller
+                    .CoreWebView2()
+                    .and_then(|core| core.cast::<ICoreWebView2_19>())
+                    .and_then(|core| core.SetMemoryUsageTargetLevel(level))
+            };
         });
         if let Err(error) = result {
             report(&format!("webview {} unavailable to show or hide: {error}", window.label()));

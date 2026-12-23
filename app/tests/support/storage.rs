@@ -21,7 +21,7 @@ fn storage_fixture() -> Store {
     email.attachments.clear();
     email.pinned = true; // Its task identity must survive local content eviction.
     email.message_id = "quota-test@example.com".into();
-    store.emails = vec![email];
+    store.emails = vec![email].into();
     store.drafts.clear();
     store.undo_actions.clear();
     store

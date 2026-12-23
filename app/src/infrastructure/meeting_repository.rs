@@ -884,12 +884,16 @@ impl WorkspaceUiLock {
             .read(true)
             .write(true)
             .open(data.join("ui.lock"))?;
-        file.try_lock().map_err(|_| {
-            AppError::new(
-                "workspace_busy",
-                "Questa cartella è già aperta in un'altra interfaccia Qamille.",
-            )
-        })?;
-        Ok(Self { _file: file })
+        // An assistant that starts holds it for an instant, to see whether a window is open.
+        for _ in 0..5 {
+            if file.try_lock().is_ok() {
+                return Ok(Self { _file: file });
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        Err(AppError::new(
+            "workspace_busy",
+            "Questa cartella è già aperta in un'altra interfaccia Qamille.",
+        ))
     }
 }

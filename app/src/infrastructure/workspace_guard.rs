@@ -1,4 +1,4 @@
-//! Exclude engine migrations while MCP processes use the workspace.
+//! Exclude a change of the store engine while any process uses the workspace.
 use crate::application::{AppError, AppResult, ports::StoreRepository};
 use crate::model::Store;
 use std::{
@@ -21,19 +21,16 @@ fn engine_lock(root: &Path) -> AppResult<File> {
 pub(super) fn migration_lock(root: &Path) -> AppResult<File> {
     let file = engine_lock(root)?;
     file.try_lock().map_err(|_| {
-        AppError::new("workspace_busy", "Close MCP clients and background workers before migrating the workspace")
+        AppError::new("workspace_busy", "Another Qamille process is using this workspace")
     })?;
     Ok(file)
 }
 
+/// Held by every process for as long as it uses the store. Waits for one that is moving the
+/// workspace to the other engine, which ends by itself.
 pub(crate) fn reader_lock(root: &Path) -> AppResult<File> {
     let file = engine_lock(root)?;
-    file.try_lock_shared().map_err(|_| {
-        AppError::new(
-            "workspace_busy",
-            "Wait for workspace migration to finish before connecting MCP",
-        )
-    })?;
+    file.lock_shared()?;
     Ok(file)
 }
 
@@ -59,6 +56,12 @@ impl StoreRepository for WorkspaceReader {
     }
     fn read_shared(&self) -> AppResult<Arc<Store>> {
         self.base.read_shared()
+    }
+    fn version(&self) -> AppResult<Option<i64>> {
+        self.base.version()
+    }
+    fn release_memory(&self, idle: std::time::Duration) {
+        self.base.release_memory(idle)
     }
     fn transaction(&self, f: &mut dyn FnMut(&mut Store) -> AppResult<()>) -> AppResult<()> {
         self.base.transaction(f)

@@ -294,7 +294,7 @@ impl UndoService {
         let operation = UndoOperation::Mail { email_id, action: "markAsSeen".into(), value: None };
         let store = self.context.read_shared()?;
         let read = project(Store {
-            emails: vec![store.email(email_id).cloned().ok_or_else(|| AppError::missing("Message"))?],
+            emails: vec![store.email(email_id).cloned().ok_or_else(|| AppError::missing("Message"))?].into(),
             undo_actions: store.undo_actions.iter().filter(|a| a.operation.same_target(&operation)).cloned().collect(),
             ..Store::default()
         })
@@ -679,19 +679,24 @@ impl UndoService {
     /// (`expires_at_ms` = now) and one backing off after a failed connection is attempted now,
     /// so the queue's next pass sends what would otherwise wait for the next start. `Committing`
     /// rows are already on their way and `Failed` ones are notices: both are left alone. Wakes
-    /// the deadline thread, like a queue writer. Returns how many rows it changed.
+    /// the deadline thread, like a queue writer. Writes only when there is a row to change: a
+    /// write waits for the ones under way (a sync, the index), and «Esci» with it. Returns how
+    /// many rows it changed.
     pub fn send_now(&self) -> AppResult<usize> {
         let now = self.context.clock.now_ms();
+        let undoable = |action: &UndoAction| action.expires_at_ms > now;
+        let backing_off = |action: &UndoAction| action.retry_at_ms.is_some_and(|at| at > now);
+        let waiting = |action: &UndoAction| {
+            action.status == UndoStatus::Pending && !is_quiet_read(action) && (undoable(action) || backing_off(action))
+        };
+        if !self.context.read_shared()?.undo_actions.iter().any(waiting) {
+            return Ok(0);
+        }
         let changed = self.context.update_emails_with_events(&[], |store| {
             let mut events = Vec::new();
-            for action in store.undo_actions.iter_mut().filter(|a| a.status == UndoStatus::Pending && !is_quiet_read(a)) {
-                let undoable = action.expires_at_ms > now;
-                let backing_off = action.retry_at_ms.is_some_and(|at| at > now);
-                if !undoable && !backing_off {
-                    continue;
-                }
+            for action in store.undo_actions.iter_mut().filter(|a| waiting(a)) {
                 action.expires_at_ms = action.expires_at_ms.min(now);
-                if backing_off {
+                if backing_off(action) {
                     action.retry_at_ms = Some(now);
                 }
                 // The notice stops counting down: the action cannot be undone any more.
@@ -1480,6 +1485,39 @@ mod tests {
             assert_eq!(undo.send_now().unwrap(), 0);
             assert_eq!(statuses(&context), [(1, UndoStatus::Failed, NOW + 20_000)]);
             assert!(recorder.0.lock().unwrap().is_empty());
+        }
+
+        /// «Esci» with nothing waiting asks the store for no write: a write waits behind a sync or
+        /// the index, and copies the whole mailbox where the store is one file.
+        #[test]
+        fn undo_send_now_writes_nothing_when_nothing_waits() {
+            struct RefusesWrites(Store);
+            impl StoreRepository for RefusesWrites {
+                fn read(&self) -> AppResult<Store> {
+                    Ok(self.0.clone())
+                }
+                fn transaction(&self, _: &mut dyn FnMut(&mut Store) -> AppResult<()>) -> AppResult<()> {
+                    Err(AppError::storage("written"))
+                }
+            }
+            let with = |actions: Vec<UndoAction>| {
+                let (_, context, _) = service(actions);
+                let context = Arc::new(ServiceContext {
+                    repository: Arc::new(RefusesWrites(context.read().unwrap())),
+                    mail: context.mail.clone(),
+                    secrets: context.secrets.clone(),
+                    clock: context.clock.clone(),
+                    attachments: context.attachments.clone(),
+                    events: context.events.clone(),
+                    compute: context.compute.clone(),
+                });
+                UndoService::new(context.clone(), MailService::new(context.clone()), DraftService::new(context))
+            };
+            assert_eq!(with(vec![]).send_now().unwrap(), 0);
+            let settled = vec![row(1, 10, UndoStatus::Failed, NOW + 20_000), row(2, 11, UndoStatus::Committing, NOW + 20_000)];
+            assert_eq!(with(settled).send_now().unwrap(), 0);
+            let waiting = vec![row(1, 10, UndoStatus::Pending, NOW + 20_000)];
+            assert_eq!(with(waiting).send_now().unwrap_err().message, "written");
         }
 
         #[test]

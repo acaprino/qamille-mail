@@ -349,17 +349,18 @@ pub fn link(store: &mut Store, account_id: u32) -> Vec<u64> {
         if !state.identifier.is_empty() {
             identifiers.insert(state.identifier.clone(), owner);
         }
-        let email = &mut store.emails[owner];
-        if email.pec.as_deref() != Some(&state) {
-            email.pec = Some(Box::new(state));
-            touched.push(email.id);
+        if store.emails[owner].pec.as_deref() != Some(&state) {
+            store.emails[owner].pec = Some(Box::new(state));
+            touched.push(store.emails[owner].id);
         }
+        let email = &store.emails[owner];
         let (thread, parent) = (email.thread_id.clone(), key(&email.message_id).to_string());
         for index in found {
-            let email = &mut store.emails[index];
+            let email = &store.emails[index];
             if email.in_reply_to == parent && email.thread_id == thread {
                 continue;
             }
+            let email = &mut store.emails[index];
             email.thread_id.clone_from(&thread);
             email.in_reply_to.clone_from(&parent);
             // Once, when it is first recognized: a person who moves it back keeps it there.

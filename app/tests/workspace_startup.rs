@@ -143,7 +143,7 @@ fn reopening_the_active_workspace_reads_latest_mail_and_preserves_the_original_j
     let id = store.emails[0].id;
     let original = serde_json::to_vec(&store).unwrap();
     std::fs::write(workspace.path(), &original).unwrap();
-    store_migration::activate_sqlite(&workspace.0).unwrap();
+    store_migration::activate_if_needed(&workspace.0, None).unwrap();
     SqliteStoreRepository::open(store_migration::sqlite_path(&workspace.0))
         .unwrap()
         .transaction(&mut |current| {

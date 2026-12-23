@@ -157,6 +157,9 @@ fn configure(db: &Connection) -> AppResult<()> {
     db.execute_batch("PRAGMA cache_size=-8192; PRAGMA temp_store=FILE; PRAGMA journal_mode=DELETE;")
         .map_err(error)
 }
+pub fn file_bytes(root: &Path, account: u32) -> u64 {
+    std::fs::metadata(path(root, account)).map_or(0, |file| file.len())
+}
 pub fn write(root: &Path, email: &Email, remaining: Option<u64>) -> AppResult<()> {
     let target = path(root, email.account_id);
     let fresh = !target.exists();

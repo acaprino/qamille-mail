@@ -14,14 +14,15 @@ const windows = async (action, target, ...values) => (await run('pwsh', ['-NoPro
 const seen = async (app) => [JSON.parse((await windows('windows', app.session.child.pid)) || '[]')].flat();
 const QUESTION = '#32770';
 // The reminder of a meeting is a «Qamille» too, but without a minimize box (WS_MINIMIZEBOX).
-const main = async (app) => (await seen(app)).find((window) => window.cls !== QUESTION && window.title.startsWith('Qamille') && window.style & 0x20000);
+export const main = async (app) => (await seen(app)).find((window) => window.cls !== QUESTION && window.title.startsWith('Qamille') && window.style & 0x20000);
 const asked = async (app) => (await seen(app)).find((window) => window.cls === QUESTION);
+export const post = (hwnd, id) => windows('post', hwnd, 0x0112, id);
 /** A command of the system menu of the window (Alt+Space, or a right click on the title bar). */
 export const command = async (app, id) => {
   const { hwnd, enabled } = await until('the window is there', () => main(app));
   // Windows drops «Chiudi» for a window that waits behind a question.
   assert.ok(enabled, `the window waits behind «${(await asked(app))?.title}»`);
-  await windows('post', hwnd, 0x0112, id);
+  await post(hwnd, id);
 };
 export const [CLOSE, RELOAD, QUIT] = [0xF060, 0x5C10, 0x5C20];
 export const hidden = (app) => until('the window is hidden', async () => !(await main(app)));

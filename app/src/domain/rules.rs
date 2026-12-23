@@ -188,15 +188,16 @@ pub fn section_with_lock(e: &Email, _locked: Option<(u64, Section)>) -> Section 
 
 /// The messages with a follow-up reminder whose wait is over because an answer came: a later message of
 /// the same conversation written by someone else. The answer itself is ordinary new mail.
-pub fn answered_while_waiting(emails: &[Email]) -> std::collections::HashSet<u64> {
+pub fn answered_while_waiting<E: std::borrow::Borrow<Email>>(emails: &[E]) -> std::collections::HashSet<u64> {
     let mut answered = std::collections::HashSet::new();
-    if emails.iter().all(|e| e.reminder_at.is_none()) {
+    let messages = || emails.iter().map(E::borrow);
+    if messages().all(|e| e.reminder_at.is_none()) {
         return answered;
     }
     let conversations = super::mail_export::conversation_ids(emails);
-    for waiting in emails.iter().filter(|e| e.reminder_at.is_some()) {
+    for waiting in messages().filter(|e| e.reminder_at.is_some()) {
         let conversation = conversations[&waiting.id];
-        let came = emails.iter().any(|other| {
+        let came = messages().any(|other| {
             other.id != waiting.id
                 && conversations[&other.id] == conversation
                 && other.date > waiting.date
@@ -238,7 +239,7 @@ pub fn tokens(q: &str) -> Vec<String> {
 
 /// True if the email matches every operator in the query. Free words are returned for ranking.
 pub fn matches(e: &Email, query: &str, now: i64, _attachment_text: &dyn Fn(&Email) -> String) -> (bool, Vec<String>) {
-    let store = crate::model::Store { emails: vec![e.clone()], ..Default::default() };
+    let store = crate::model::Store { emails: vec![e.clone()].into(), ..Default::default() };
     match super::search::ParsedQuery::parse(&store, query, now) {
         Ok(parsed) => (parsed.matches(e, &store), parsed.words()),
         Err(_) => (false, Vec::new()),

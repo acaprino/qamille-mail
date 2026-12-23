@@ -25,6 +25,11 @@ pub fn note_schedule_change() {
     *flag.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = true;
     condvar.notify_all();
 }
+/// Whether this process announced a change since the last time this was asked, for a loop that
+/// does not sleep on it.
+pub fn take_schedule_change() -> bool {
+    std::mem::take(&mut *waker().0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()))
+}
 
 /// Timing belongs to the host; the use case is deterministic and has no UI loop.
 /// Failed scheduled sends are disarmed to avoid repeated SMTP attempts. A send

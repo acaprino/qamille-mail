@@ -231,6 +231,27 @@ try {
   await page.keyboard.press('e');
   await expect.poll(archived).toBeGreaterThan(before);
 
+  // A message that sets its page as tall as its window still sets the height of the frame: without padding the frame
+  // stayed at its first height and the message scrolled inside it, with padding it grew without end.
+  for (const [id, subject, css] of [
+    [12, 'Photos from the trip', 'html,body{height:100%!important;margin:0!important;padding:0!important}'],
+    [11, 'Invoice #2291 for October', 'html,body{height:100%!important;min-height:100vh}'],
+  ]) {
+    await page.evaluate(([target, html]) => window.__previewEdit(target, { body_html: html }),
+      [id, `<html><head><style>${css}</style></head><body><h1>${subject}</h1><div style="height:1100px">Space</div></body></html>`]);
+    await page.getByText(subject, { exact: true }).first().click();
+    await expect(frame.locator('h1')).toHaveText(subject);
+    const heights = () => iframe.evaluate(element => ({
+      frame: element.getBoundingClientRect().height,
+      hidden: element.contentDocument.body.scrollHeight - element.contentDocument.body.clientHeight,
+    }));
+    await expect.poll(async () => (await heights()).frame, `${css}: the frame is as tall as its message`).toBeGreaterThan(1100);
+    await page.waitForTimeout(500);
+    const settled = await heights();
+    assert.ok(settled.frame < 1300, `${css}: the frame stops growing: ${JSON.stringify(settled)}`);
+    assert.ok(settled.hidden <= 1, `${css}: nothing scrolls inside the frame: ${JSON.stringify(settled)}`);
+  }
+
   assert.deepEqual(errors, []);
   console.log('mail-html: all checks passed');
 } finally {

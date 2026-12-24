@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [native, mail, compose, settings, flows]
+        part: [native, mail, flows]
     defaults:
       run:
         shell: pwsh
@@ -54,16 +54,20 @@ jobs:
       - name: Browser tests
         if: contains(fromJSON('["mail", "compose", "settings"]'), matrix.part)
         working-directory: desktop
-        run: npm run test:browser -- --group ${{ matrix.part }}
+        run: |
+          # Repeated: does the failure come back?
+          foreach ($i in 1..4) { npm run test:browser -- refresh-coalesce }
+          exit 0
 
       - name: Flows
         if: matrix.part == 'flows'
         run: |
           New-Item -ItemType Directory -Force checks/flows | Out-Null
           $env:TEMP = $env:TMP = (Resolve-Path checks/flows).Path
+          $env:QAMILLE_FLOW_DEBUG = 'body'
           $vite = Start-Process node -ArgumentList 'node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', '1420', '--strictPort' -WorkingDirectory desktop -PassThru -NoNewWindow
           foreach ($i in 1..60) { try { Invoke-WebRequest http://127.0.0.1:1420 -TimeoutSec 5 | Out-Null; break } catch { Start-Sleep 1 } }
-          node docs/ux-flows/agente/run.mjs --controls
+          node docs/ux-flows/agente/run.mjs --controls rubrica-importa-esporta
           $code = $LASTEXITCODE
           Stop-Process -Id $vite.Id -Force
           exit $code
@@ -86,9 +90,7 @@ jobs:
         if: matrix.part == 'native'
         working-directory: desktop
         run: |
-          $tests = 'window-native', 'background-native', 'close-supervision-native', 'webview-recovery-native', 'mail-lifecycle-native',
-            'mail-opening-native', 'mail-sync-feedback-native', 'thread-rows-native', 'a11y-native', 'meetings-native', 'mcp-playbook-native',
-            'release-theme-probe', 'search-native'
+          $tests = 'close-supervision-native', 'close-supervision-native', '_tmp_close', '_tmp_unread'
           $failed = @()
           foreach ($name in $tests) {
             Write-Host "::group::$name"

@@ -46,7 +46,6 @@ permissions = [
   "allow-meeting-audio-range",
   "allow-meeting-audio",
   "allow-meeting-audio-release",
-  "allow-meeting-models",
   "allow-meeting-confirm-close",
   "allow-meeting-cancel-all-jobs",
   "allow-meeting-readiness",

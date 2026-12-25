@@ -295,6 +295,12 @@ pub struct ServerAccountService {
     llm_info_ttl: Duration,
 }
 
+/// Where an account computes: on its server, unless that server sells subscriptions and the
+/// account has none. Remote would only pause then, while without it words are still indexed here.
+fn mode_of(info: &AccountInfo) -> ComputeMode {
+    if info.billing_enabled && !info.subscription.as_ref().is_some_and(|s| s.entitled) { ComputeMode::Off } else { ComputeMode::Server }
+}
+
 fn url_error(error: ServerUrlError) -> AppError {
     AppError::new(error.code(), error.message())
 }
@@ -545,19 +551,14 @@ impl ServerAccountService {
         };
         let value = serde_json::to_string(&session).map_err(|_| AppError::storage("The server session could not be saved"))?;
         self.context.secrets.set(SERVER_SESSION, &value)?;
-        // A server that sells subscriptions, and an account without one: the computation stays
-        // on this computer until the person subscribes (remote would only pause). Any other
-        // answer, or none, keeps the rule of A8: remote after signing in.
+        // No answer keeps the rule of A8: remote after signing in.
         let probe = RemoteEndpoint {
             url: session.url.clone(),
             device_key: session.device_key.clone(),
             ca_pem: address.ca_pem.clone(),
             timeout: Duration::from_secs(10),
         };
-        let mode = match self.account.account(&probe) {
-            Ok(info) if info.billing_enabled && !info.subscription.as_ref().is_some_and(|s| s.entitled) => ComputeMode::Off,
-            _ => ComputeMode::Server,
-        };
+        let mode = self.account.account(&probe).map_or(ComputeMode::Server, |info| mode_of(&info));
         // The CA is bound to its address (`compute_ca_url`): between the two writes the new
         // session is never paired with the old server's CA, whichever is read first.
         let ca = address.ca_pem.clone();
@@ -841,9 +842,20 @@ impl ServerAccountService {
         self.browser_outcome(pending, outcome)
     }
 
-    /// `GET /v1/account` of the session.
+    /// `GET /v1/account` of the session. In Professional nobody chooses where the computation
+    /// runs: the mode follows what the account says, also when it was switched off by an older
+    /// version or the subscription changed since the sign-in.
     pub fn account_info(&self) -> AppResult<AccountInfo> {
-        self.account.account(&self.require_endpoint()?)
+        let endpoint = self.require_endpoint()?;
+        let info = self.account.account(&endpoint)?;
+        let mode = mode_of(&info);
+        if self.edition.preset().is_some()
+            && self.context.read_shared()?.settings.compute_mode != mode
+            && self.session()?.is_some_and(|session| session.device_key == endpoint.device_key)
+        {
+            self.set_mode(mode)?;
+        }
+        Ok(info)
     }
 
     /// The processor's payment page for a plan, to open in the browser.

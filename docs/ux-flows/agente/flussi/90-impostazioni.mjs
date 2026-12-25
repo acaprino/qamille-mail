@@ -345,7 +345,7 @@ flowchart TD
       },
     ],
     variants: [
-      'Senza server ogni casella dice «Ricerca per significato: serve un server»; il server si collega in Impostazioni → «Calcolo».',
+      'Senza server ogni casella dice «Ricerca per significato: serve un server»; il server si collega in Impostazioni → «Calcolo». In Professional la riga dice «Ricerca per significato: serve un abbonamento attivo».',
       '«Includi Spam e Cestino» compare nella sezione di recupero dello storico di Gmail, quando disponibile. Per mostrarla nell’anteprima imposta `window.__previewHistory = { state: "running", total: 100 }` prima dell’avvio.',
       'L’avanzamento dell’indicizzazione compare anche in Cronologia delle attività.',
     ],
@@ -459,8 +459,8 @@ flowchart TD
       'Esiti della verifica: server non raggiungibile, non è un server Qamille, versione incompatibile.',
       'All’accesso: password sbagliata, password temporanea da cambiare, limite di dispositivi raggiunto (se ne disattiva uno).',
       'Per un server con un certificato della propria organizzazione si apre «Autorità di certificazione personalizzata», si incolla il «Certificato PEM della tua organizzazione» e si preme «Usa questo certificato».',
-      'Da collegati la sezione mostra il server, i propri dispositivi («Disattiva»), «Cambia password», «Esci da questo dispositivo» ed «Elimina account».',
-      'Nell’edizione Professional il server è già scelto e la sezione mostra l’abbonamento, il consumo del mese e i piani.',
+      'Da collegati la sezione mostra il server, che cosa fa («Ricerca per significato», «Trascrizione delle riunioni», «Assistente»: attiva, in preparazione o non configurata, senza nomi né misure di modelli), i propri dispositivi («Disattiva»), «Cambia password», «Esci da questo dispositivo» ed «Elimina account». Come si ottiene ogni funzione lo decide chi gestisce il server, nella sua pagina `/admin`.',
+      'Nell’edizione Professional il server è già pronto: la sezione si chiama «Account Qamille», non ha la scelta del calcolo né le funzioni del server e mostra l’abbonamento, il consumo del mese, i piani e l’account.',
     ],
     sources: [...base, 'desktop/src/components/ComputeSettings.tsx', 'desktop/src/components/server-connect/ServerConnect.tsx', 'desktop/src/components/SubscriptionPanel.tsx', 'desktop/src/lib/server-connect.ts', 'desktop/tests/server-connect.mjs', 'docs/server-sul-pc.md'],
   },
@@ -565,10 +565,10 @@ flowchart TD
     category,
     page: 'Impostazioni › Riunioni',
     summary: 'Consulta le preferenze per le riunioni e apre la scelta del motore di trascrizione.',
-    goal: 'Tutto ciò che serve a registrare e trascrivere: la lingua, il motore (server di calcolo o servizio esterno compatibile con OpenAI) e il modello, microfono e audio del computer, il promemoria prima delle riunioni e la conservazione dell’audio.',
+    goal: 'Tutto ciò che serve a registrare e trascrivere: la lingua, il motore (server di calcolo o servizio esterno compatibile con OpenAI), microfono e audio del computer, il promemoria prima delle riunioni e la conservazione dell’audio.',
     diagram: `
 flowchart TD
-  A[Impostazioni → «Riunioni»] --> B[Trascrizione: lingua, motore, modello]
+  A[Impostazioni → «Riunioni»] --> B[Trascrizione: lingua, motore]
   A --> C[Dispositivi: microfono, audio del computer]
   A --> D[Promemoria: acceso/spento, anticipo]
   A --> E[Audio delle riunioni: «Conserva l’audio»]
@@ -599,7 +599,7 @@ flowchart TD
       },
     ],
     variants: [
-      '«Modello» mostra il nome e la dimensione in MB oppure «installato». La lingua della trascrizione si sceglie separatamente.',
+      'Con il server di calcolo non c’è un modello da scegliere: trascrive quello del server. In Professional manca anche «Motore di trascrizione», salvo che fosse già scelto il servizio esterno.',
       'Il motore esterno invia l’audio al provider compatibile con OpenAI impostato in Assistente. Richiede «Modello remoto». Con il server di calcolo l’audio va invece a quel server.',
       'Un dispositivo scelto e poi scollegato è segnalato come «Dispositivo non collegato».',
       '«Conserva l’audio» riguarda le nuove registrazioni. La pulizia dell’audio già salvato è separata e chiede conferma per le riunioni già trascritte. Le trascrizioni restano.',

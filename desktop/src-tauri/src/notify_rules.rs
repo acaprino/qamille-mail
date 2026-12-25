@@ -144,11 +144,11 @@ pub fn sign_in_text(account: Option<&str>, italian: bool) -> (String, String) {
         ),
         (None, true) => (
             "Accedi di nuovo al server Qamille".into(),
-            "Il server non riconosce più questo computer: le caselle non si sincronizzano. Apri Impostazioni → Calcolo.".into(),
+            "Il server non riconosce più questo computer: le caselle non si sincronizzano. Apri le Impostazioni.".into(),
         ),
         (None, false) => (
             "Sign in to the Qamille server again".into(),
-            "The server no longer recognizes this computer: the mailboxes are not synchronized. Open Settings → Compute.".into(),
+            "The server no longer recognizes this computer: the mailboxes are not synchronized. Open Settings.".into(),
         ),
     }
 }
@@ -257,11 +257,11 @@ mod tests {
         );
         assert_eq!(
             sign_in_text(None, true),
-            ("Accedi di nuovo al server Qamille".into(), "Il server non riconosce più questo computer: le caselle non si sincronizzano. Apri Impostazioni → Calcolo.".into())
+            ("Accedi di nuovo al server Qamille".into(), "Il server non riconosce più questo computer: le caselle non si sincronizzano. Apri le Impostazioni.".into())
         );
         assert_eq!(
             sign_in_text(None, false),
-            ("Sign in to the Qamille server again".into(), "The server no longer recognizes this computer: the mailboxes are not synchronized. Open Settings → Compute.".into())
+            ("Sign in to the Qamille server again".into(), "The server no longer recognizes this computer: the mailboxes are not synchronized. Open Settings.".into())
         );
     }
 }

@@ -170,12 +170,6 @@ impl MeetingProcessor for Processor {
             Err(AppError::new("permission_denied", "synthetic revoked grant"))
         } else { Ok(()) }
     }
-    fn models(&self) -> AppResult<Vec<SpeechModel>> {
-        Ok(vec![SpeechModel {
-            id: "fixture".into(),
-            ..Default::default()
-        }])
-    }
     fn transcription_blocker(&self, options: &TranscribeOptions, _: &Settings) -> Option<String> {
         if !self.ready.load(Ordering::SeqCst) {
             Some("Trascrizione non configurata.".into())
@@ -268,9 +262,6 @@ impl MeetingProcessor for Processor {
 /// nothing about readiness gets.
 struct Bare;
 impl MeetingProcessor for Bare {
-    fn models(&self) -> AppResult<Vec<SpeechModel>> {
-        Ok(vec![])
-    }
     fn transcribe(
         &self,
         _: &Path,

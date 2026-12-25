@@ -110,6 +110,7 @@ impl LlmModels for Models {
 
     fn details(&self, _: &str) -> Option<LlmDetails> {
         Some(LlmDetails {
+            name: "gemma-test-q4_0".to_owned(),
             ram_required_mb: 9000,
             disk_required_bytes: 2_700_000_000,
             context: 8192,

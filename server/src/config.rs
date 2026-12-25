@@ -145,6 +145,9 @@ pub struct Config {
     pub llm: LlmConfig,
     /// Specchio di Hugging Face e GitHub per i modelli e i motori (`models_mirror_url`).
     pub models_mirror_url: Option<String>,
+    /// All'avvio il server installa da sé ciò che serve alla ricerca per significato e alla
+    /// trascrizione (`models_auto_install`), se manca; spento: li installa l'amministratore.
+    pub models_auto_install: bool,
     /// Il token di Hugging Face, solo da `QAMILLE_HF_TOKEN` (mai dal file): solo per le voci
     /// del catalogo che lo dichiarano, solo verso `huggingface.co`.
     pub hf_token: Option<HfToken>,
@@ -188,6 +191,7 @@ impl Config {
             compute_max_auth_failures_per_origin: 120,
             llm: LlmConfig::default(),
             models_mirror_url: None,
+            models_auto_install: false,
             hf_token: None,
             sync: SyncConfig::default(),
             embedding_switch_pause_secs: 660,
@@ -344,6 +348,9 @@ impl Config {
         if let Some(v) = &file.models_mirror_url {
             config.models_mirror_url = non_empty(v);
         }
+        if let Some(v) = file.models_auto_install {
+            config.models_auto_install = v;
+        }
         if let Some(v) = file.bind {
             config.bind = parse_socket("bind", &v)?;
         }
@@ -484,6 +491,9 @@ impl Config {
         llm_from_env(&mut config.llm, &set)?;
         if let Some(v) = set("QAMILLE_MODELS_MIRROR_URL") {
             config.models_mirror_url = non_empty(&v);
+        }
+        if let Some(v) = set("QAMILLE_MODELS_AUTO_INSTALL") {
+            config.models_auto_install = parse_flag("QAMILLE_MODELS_AUTO_INSTALL", &v)?;
         }
         config.hf_token = set("QAMILLE_HF_TOKEN").and_then(|v| HfToken::new(&v));
         sync_from_env(&mut config.sync, &set)?;
@@ -650,6 +660,7 @@ struct FileConfig {
     llm_builtin_program: Option<String>,
     llm_accept_license: Option<String>,
     models_mirror_url: Option<String>,
+    models_auto_install: Option<bool>,
 }
 
 impl FileConfig {
@@ -872,6 +883,7 @@ const CORE_FILE_KEYS: &[&str] = &[
     "llm_builtin_program",
     "llm_accept_license",
     "models_mirror_url",
+    "models_auto_install",
 ];
 
 /// Legge il file: le chiavi del core, e la tabella di tutte le altre.

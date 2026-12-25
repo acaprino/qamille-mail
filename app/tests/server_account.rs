@@ -685,6 +685,34 @@ fn without_a_subscription_the_computation_stays_on_this_computer() {
 }
 
 #[test]
+fn in_professional_the_mode_follows_the_account_and_is_never_a_choice() {
+    let (service, server, _, context) = setup(professional());
+    let mode = || context.read_shared().unwrap().settings.compute_mode;
+    service.record_consent(SERVER).unwrap();
+    service.connect(SERVER, &credentials()).unwrap();
+    // «No server», saved by a version that let the person choose it.
+    service.set_mode(ComputeMode::Off).unwrap();
+    *server.account.lock().unwrap() = Some(account_with(false, None));
+    service.account_info().unwrap();
+    assert_eq!(mode(), ComputeMode::Server);
+    // The subscription ended, then came back.
+    for (entitled, expected) in [(false, ComputeMode::Off), (true, ComputeMode::Server)] {
+        *server.account.lock().unwrap() = Some(account_with(true, Some(entitled)));
+        service.account_info().unwrap();
+        assert_eq!(mode(), expected);
+    }
+
+    // In a self-hosted build the person chooses, and reading the account changes nothing.
+    let (service, server, _, context) = setup(Edition::SelfHosted);
+    service.record_consent(SERVER).unwrap();
+    service.connect(SERVER, &credentials()).unwrap();
+    service.set_mode(ComputeMode::Off).unwrap();
+    *server.account.lock().unwrap() = Some(account_with(false, None));
+    service.account_info().unwrap();
+    assert_eq!(context.read_shared().unwrap().settings.compute_mode, ComputeMode::Off);
+}
+
+#[test]
 fn billing_pages_open_only_on_safe_addresses() {
     let (service, server, _, _) = setup(professional());
     service.record_consent(SERVER).unwrap();

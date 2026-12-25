@@ -9,7 +9,7 @@
 | Id | `impostazioni-riunioni` |
 | Riproduzione su una macchina autorizzata | `node docs/ux-flows/agente/run.mjs impostazioni-riunioni` |
 
-Tutto ciò che serve a registrare e trascrivere: la lingua, il motore (server di calcolo o servizio esterno compatibile con OpenAI) e il modello, microfono e audio del computer, il promemoria prima delle riunioni e la conservazione dell’audio.
+Tutto ciò che serve a registrare e trascrivere: la lingua, il motore (server di calcolo o servizio esterno compatibile con OpenAI), microfono e audio del computer, il promemoria prima delle riunioni e la conservazione dell’audio.
 
 ## Punto di partenza
 
@@ -62,7 +62,7 @@ const main = (page) => page.getByRole('main', { name: 'Impostazioni' });
 
 ```mermaid
 flowchart TD
-  A[Impostazioni → «Riunioni»] --> B[Trascrizione: lingua, motore, modello]
+  A[Impostazioni → «Riunioni»] --> B[Trascrizione: lingua, motore]
   A --> C[Dispositivi: microfono, audio del computer]
   A --> D[Promemoria: acceso/spento, anticipo]
   A --> E[Audio delle riunioni: «Conserva l’audio»]
@@ -111,7 +111,7 @@ Alla fine del flusso chiudi il contesto con `await context.close()`.
 
 ## Varianti e casi limite
 
-- «Modello» mostra il nome e la dimensione in MB oppure «installato». La lingua della trascrizione si sceglie separatamente.
+- Con il server di calcolo non c’è un modello da scegliere: trascrive quello del server. In Professional manca anche «Motore di trascrizione», salvo che fosse già scelto il servizio esterno.
 - Il motore esterno invia l’audio al provider compatibile con OpenAI impostato in Assistente. Richiede «Modello remoto». Con il server di calcolo l’audio va invece a quel server.
 - Un dispositivo scelto e poi scollegato è segnalato come «Dispositivo non collegato».
 - «Conserva l’audio» riguarda le nuove registrazioni. La pulizia dell’audio già salvato è separata e chiede conferma per le riunioni già trascritte. Le trascrizioni restano.

@@ -213,12 +213,16 @@ fn compute_keys_of_the_remote_mode() {
     assert_eq!(config.models_dir(), dir.path().join("models"));
     assert_eq!(config.speech_models_dir(), dir.path().join("models").join("speech"));
     assert_eq!(config.transcription_parallelism, None);
+    assert!(!config.models_auto_install);
     let file = dir.path().join("server.toml");
-    std::fs::write(&file, "models_dir = \"/srv/models\"\ncompute_max_in_flight_per_user = 4\n").unwrap();
+    std::fs::write(&file, "models_dir = \"/srv/models\"\ncompute_max_in_flight_per_user = 4\nmodels_auto_install = true\n").unwrap();
     let config = Config::load_with(Some(&file), env_of(&[("QAMILLE_TRANSCRIPTION_PARALLELISM", "3")])).unwrap();
     assert_eq!(config.models_dir(), std::path::PathBuf::from("/srv/models"));
     assert_eq!(config.compute_max_in_flight_per_user, 4);
     assert_eq!(config.transcription_parallelism, Some(3));
+    assert!(config.models_auto_install);
+    assert!(!Config::load_with(Some(&file), env_of(&[("QAMILLE_MODELS_AUTO_INSTALL", "0")])).unwrap().models_auto_install);
+    assert!(Config::load_with(Some(&file), env_of(&[("QAMILLE_MODELS_AUTO_INSTALL", "forse")])).is_err());
     let config = Config::load_with(Some(&file), env_of(&[("QAMILLE_MODELS_DIR", "/data/m"), ("QAMILLE_SPEECH_MODELS_DIR", "/data/s")])).unwrap();
     assert_eq!(config.models_dir(), std::path::PathBuf::from("/data/m"));
     assert_eq!(config.speech_models_dir(), std::path::PathBuf::from("/data/s"));
@@ -476,6 +480,7 @@ mod llm_config {
             "http://10.0.0.2/v1",
             "http://[fd00::1]:8000/v1",
             "http://ollama:11434/v1",
+            "http://host.docker.internal:11434/v1",
             "https://api.openai.com/v1",
         ] {
             assert!(valid(ok), "{ok}");
@@ -484,6 +489,7 @@ mod llm_config {
             "http://api.openai.com/v1",
             "http://8.8.8.8/v1",
             "http://ollama.example.com/v1",
+            "http://host.docker.internal.example.com/v1",
             "http://[2001:db8::1]/v1",
             "http://134744072/v1",
             "http://0x08080808/v1",

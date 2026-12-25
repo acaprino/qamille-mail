@@ -111,7 +111,7 @@ impl ComputeGateway for FakeCompute {
             });
         }
         let embedding = self.embedding.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        Ok(ComputeHealth { version: "fake".into(), models, embedding })
+        Ok(ComputeHealth { version: "fake".into(), models, embedding, ..Default::default() })
     }
     fn transcribe_window(&self, wav: &[u8], model: &str, language: &str, _cancel: &AtomicBool) -> AppResult<Vec<SpeechSegment>> {
         self.record(format!("transcribe:{model}:{language}"))?;

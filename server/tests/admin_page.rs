@@ -443,6 +443,26 @@ fn the_embedding_section_is_hidden_until_the_key_is_given_and_uses_the_admin_api
 }
 
 #[test]
+fn the_transcription_section_works_like_the_embedding_one() {
+    let html = page_html();
+    let at = html.find("id=\"transcription-section\"").expect("la sezione");
+    let tag = &html[html[..at].rfind('<').unwrap()..at + html[at..].find('>').unwrap()];
+    assert!(tag.contains("hidden"), "{tag}");
+    let script = page_script();
+    for call in ["api('GET', '/transcription')", "api('PUT', '/transcription', body)"] {
+        assert_eq!(script.matches(call).count(), 1, "{call}");
+    }
+    assert!(html.contains("id=\"transcription-key\" type=\"password\" autocomplete=\"off\""));
+    assert!(function_text(script, "renderTranscription").contains("byId('transcription-key').value = ''"));
+    let lock = function_text(script, "lock");
+    assert!(lock.contains("byId('transcription-section').hidden = true") && lock.contains("byId('transcription-key').value = ''"));
+    assert!(function_text(script, "loadTranscription").contains("byId('transcription-form').hidden = true;"));
+    // Un modello installato da «Modelli» si vede qui, senza toccare il modulo che si sta scrivendo.
+    assert!(function_text(script, "loadModels").contains("loadTranscription(true)"));
+    assert!(!function_text(script, "renderTranscriptionNow").contains(".value = "));
+}
+
+#[test]
 fn another_embedding_model_asks_for_a_second_click() {
     let script = page_script();
     // The form asks before it runs the save, and the save is the only place that sends.
@@ -514,7 +534,7 @@ fn an_answer_that_arrives_after_esci_draws_nothing() {
 #[test]
 fn a_section_that_does_not_load_says_so_instead_of_vanishing() {
     let script = page_script();
-    for (load, section) in [("loadModels", "models"), ("loadLlm", "llm"), ("loadEmbedding", "embedding")] {
+    for (load, section) in [("loadModels", "models"), ("loadLlm", "llm"), ("loadEmbedding", "embedding"), ("loadTranscription", "transcription")] {
         let text = function_text(script, load);
         assert!(text.contains(&format!("byId('{section}-section').hidden = e.status === 404;")), "{load}");
         assert!(text.contains("syncNav();"), "{load}");

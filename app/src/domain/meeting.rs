@@ -386,15 +386,6 @@ pub struct MeetingListPage {
     pub next_offset: Option<usize>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Default)]
-pub struct SpeechModel {
-    pub id: String,
-    pub name: String,
-    pub bytes: u64,
-    pub installed: bool,
-    pub license: String,
-}
-
 /// «Server di calcolo»: whisper.cpp in `qamille-server`, the one of Settings > Compute (the
 /// local child or the remote server), through the compute gateway (spec D7).
 pub const ENGINE_COMPUTE: &str = "compute";
@@ -405,7 +396,8 @@ pub const ENGINE_EXTERNAL: &str = "external";
 /// endpoint. Read as their new names; never written again.
 pub const LEGACY_ENGINE_LOCAL: &str = "local";
 pub const LEGACY_ENGINE_REMOTE: &str = "remote";
-/// Ids of the Whisper models of the compute server (`whisper-<id>` on the server).
+/// Whisper models of the compute server (`whisper-<id>` there) that `meeting_model` could name.
+/// The server chooses its own now: kept to read the saved settings and the cached windows.
 pub const LOCAL_SPEECH_MODELS: &[&str] = &["tiny", "base", "small"];
 
 /// The current name of an engine value, old names included; other values stay as they are

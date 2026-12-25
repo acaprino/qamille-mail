@@ -425,7 +425,8 @@ export default [
       await app.button('Annulla modifiche').click();
       await until('as saved', () => app.page.getByRole('combobox', { name: 'Anticipo del promemoria' }).isEnabled());
       await app.choose('Motore di trascrizione', 'Server di calcolo');
-      await app.page.getByRole('combobox', { name: 'Modello', exact: true }).waitFor();
+      await app.field('Modello remoto').waitFor({ state: 'hidden' });
+      assert.equal(await app.page.getByRole('combobox', { name: 'Modello', exact: true }).count(), 0, 'the server chooses the model');
       await app.choose('Lingua della trascrizione', 'Italiano');
       await save(app);
       assert.deepEqual(kept(await settings(app)).slice(0, 2), ['it', 'compute']);

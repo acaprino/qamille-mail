@@ -1493,6 +1493,8 @@ function previewServer(command: string, args: Record<string, unknown>) {
       return previewServer('server_connect_browser', { url: server.session?.url ?? PRESET, deviceName: 'Qamille' });
     case 'server_account_info': {
       const current = session();
+      // Like the backend: in Professional the account decides where the computation runs.
+      if (professional) settings.compute_mode = options.billing && !entitled() ? 'off' : 'server';
       return {
         user_id: 'u1',
         username: current.username,
@@ -1541,7 +1543,7 @@ function previewServer(command: string, args: Record<string, unknown>) {
     case 'compute_status': {
       const mode = computeMode();
       if (mode !== 'server' || !server.session)
-        return { route: mode === 'server' ? 'not_connected' : 'off', url: null, reachable: false, unlinked: false, version: null, models: [], model_mismatch: null };
+        return { route: mode === 'server' ? 'not_connected' : 'off', url: null, reachable: false, unlinked: false, version: null, search: null, transcription: null, assistant: null, model_mismatch: null };
       const unlinked = !!options.unlinked && !server.relinked;
       return {
         route: 'server',
@@ -1549,20 +1551,10 @@ function previewServer(command: string, args: Record<string, unknown>) {
         reachable: !unlinked,
         unlinked,
         version: unlinked ? null : '1.0.0',
-        models: unlinked
-          ? []
-          : [
-              { id: 'embeddinggemma-2', state: 'ready', percent: 100 },
-              { id: 'whisper-base', state: 'downloading', percent: 40 },
-              { id: 'whisper-small', state: 'missing', percent: null },
-            ],
-        model_mismatch:
-          options.mismatch && !server.reindexed && !unlinked
-            ? {
-                server: { model: 'nomic-embed-text', dimensions: 768, quantization: 'fp16' },
-                index: { model: 'embeddinggemma-2', dimensions: 256, quantization: 'q4f16' },
-              }
-            : null,
+        search: unlinked ? null : { state: 'ready', percent: 100 },
+        transcription: unlinked ? null : { state: 'downloading', percent: 40 },
+        assistant: null,
+        model_mismatch: options.mismatch && !server.reindexed && !unlinked ? {} : null,
       };
     }
     case 'search_reindex':

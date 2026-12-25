@@ -81,7 +81,6 @@ pub trait MeetingProcessor: Send + Sync {
             Ok(())
         }
     }
-    fn models(&self) -> AppResult<Vec<SpeechModel>>;
     /// Why `options` cannot transcribe right now, in words for the person, or `None` when
     /// it can. The default fails closed: an engine that does not say stays blocked.
     fn transcription_blocker(&self, _options: &TranscribeOptions, _settings: &Settings) -> Option<String> {

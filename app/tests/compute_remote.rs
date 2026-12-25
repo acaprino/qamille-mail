@@ -104,6 +104,8 @@ fn serve(mut stream: std::net::TcpStream, state: &Mutex<ServerState>) {
                 "models": [{"id": state.model, "state": "ready", "percent": 100, "done_bytes": 1, "total_bytes": 1, "dimensions": 256, "quantization": "q4f16"},
                            {"id": "whisper-base", "state": "downloading", "percent": 40, "done_bytes": 4, "total_bytes": 10, "dimensions": 0, "quantization": "ggml"}],
                 "embedding": {"model": state.model, "dimensions": 256, "quantization": "q4f16"},
+                "transcription": {"model": "whisper-base"},
+                "assistant": {"model": "a-connected-service"},
             })),
             "/health" => (200, json!({"status": "ok", "version": "test"})),
             _ if !known => refused,
@@ -441,7 +443,9 @@ fn indexing_search_model_identity_and_mcp_with_a_remote_server() {
     assert_eq!(events.notices(compute::MODEL_MISMATCH_MESSAGE), 1);
     let status = factory.status();
     assert_eq!(status.model_mismatch.as_ref().map(|m| m.server.model.as_str()), Some("other-model"));
-    assert_eq!(status.models.iter().find(|m| m.id == "whisper-base").map(|m| m.percent), Some(Some(40)));
+    assert_eq!(status.search.as_ref().map(|m| m.state.as_str()), Some("ready"));
+    assert_eq!(status.transcription.as_ref().map(|m| m.percent), Some(Some(40)));
+    assert_eq!(status.assistant, None, "not one of the server's own models");
     let before = server.log().iter().filter(|(path, _)| path == "/v1/embeddings").count();
     let hits = search.search(&after, "Cefalù", 10).unwrap();
     assert_eq!(hits.first().map(|h| h.email_id), Some(2), "words only");

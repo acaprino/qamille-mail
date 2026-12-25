@@ -1,7 +1,8 @@
-// Settings > Meetings: how a recording is transcribed (language, engine, model), which devices it
+// Settings > Meetings: how a recording is transcribed (language, engine), which devices it
 // uses, the meeting reminders, whether the audio is kept and the one-shot audio cleanup. It edits the `meeting_*` fields of
 // the Settings form (handed back through `onSettingsChange`), which the Save bar of Settings saves.
-// The transcription models live on the server: the app installs nothing.
+// The server transcribes with its own model: there is none to choose here. In Professional the engine is not a choice
+// either, unless an external one was saved before.
 import { useEffect, useRef } from 'react';
 import Button from '../ui/Button';
 import ConfirmDialog from '../ui/ConfirmDialog';
@@ -17,7 +18,6 @@ import {
   meetingCall,
   type AudioCleanup,
   type AudioDevice,
-  type SpeechModel,
 } from '../lib/meetings';
 import { meetingEngine } from '../lib/meeting-engine';
 import { isMicrophone, isSystemAudio } from '../lib/meetings-view';
@@ -27,6 +27,7 @@ import type { Settings } from '../lib/types';
 import { Input } from '../ui/Input';
 
 export type MeetingSettingsProps = {
+  professional: boolean;
   settings: Settings;
   /** The form with one field changed (was `bind:settings`). */
   onSettingsChange?: (value: Settings) => void;
@@ -50,11 +51,10 @@ function megabytes(bytes: number): string {
   })} MB`;
 }
 
-export default function MeetingSettings({ settings, onSettingsChange, notify }: MeetingSettingsProps) {
+export default function MeetingSettings({ professional, settings, onSettingsChange, notify }: MeetingSettingsProps) {
   // Read after awaits and in the download timer: a deep-reactive store is always current.
   const s = useReactive(() => ({
     devices: [] as AudioDevice[],
-    models: [] as SpeechModel[],
     loaded: false,
     loadError: '',
     preview: null as AudioCleanup | null,
@@ -66,8 +66,6 @@ export default function MeetingSettings({ settings, onSettingsChange, notify }: 
   /** One field of the form changes; the rest stays as it is. */
   const set = (patch: Partial<Settings>) =>
     latest.current.onSettingsChange?.({ ...latest.current.settings, ...patch });
-
-  const chosen = s.models.find((model) => model.id === settings.meeting_model);
 
   const languageItems = withSaved(
     [
@@ -83,18 +81,11 @@ export default function MeetingSettings({ settings, onSettingsChange, notify }: 
   // external engine is the OpenAI-compatible endpoint of Assistant. Older names read as these.
   const engine = meetingEngine(settings.meeting_engine);
   const hasServer = settings.compute_mode === 'server';
+  const ownServer = professional && engine === 'compute';
   const engineItems = [
     { value: 'compute', label: tr('Server di calcolo', 'Compute server') },
     { value: 'external', label: tr('Esterno compatibile OpenAI', 'External OpenAI-compatible') },
   ];
-  const modelItems = (() => {
-    const items = s.models.map((model) => ({
-      value: model.id,
-      label: `${model.name} · ${model.installed ? tr('installato', 'installed') : `${Math.round(model.bytes / MB)} MB`}`,
-    }));
-    // Before the list is read every model would look unknown.
-    return s.loaded ? withSaved(items, settings.meeting_model) : items;
-  })();
   const leadItems = [1, 2, 5, 10].map((minutes) => ({
     value: String(minutes),
     label: tr(
@@ -118,16 +109,14 @@ export default function MeetingSettings({ settings, onSettingsChange, notify }: 
   useEffect(() => {
     alive.current = true;
     void (async () => {
-      const [available, speech] = await Promise.allSettled([
-        meetingCall<AudioDevice[]>('meeting_devices'),
-        meetingCall<SpeechModel[]>('meeting_models'),
-      ]);
-      if (!alive.current) return;
-      if (available.status === 'fulfilled') s.devices = available.value;
-      if (speech.status === 'fulfilled') s.models = speech.value;
-      // The models are the server's: having no server is a choice, said beside the engine, not an error.
-      const failed = [available, speech].find((r) => r.status === 'rejected' && (hasServer || r !== speech));
-      if (failed?.status === 'rejected') s.loadError = errorText(failed.reason);
+      try {
+        const devices = await meetingCall<AudioDevice[]>('meeting_devices');
+        if (!alive.current) return;
+        s.devices = devices;
+      } catch (e) {
+        if (!alive.current) return;
+        s.loadError = errorText(e);
+      }
       s.loaded = true;
     })();
     return () => {
@@ -193,42 +182,30 @@ export default function MeetingSettings({ settings, onSettingsChange, notify }: 
             <FieldRow label={tr('Lingua della trascrizione', 'Transcription language')}>
               <Select value={settings.meeting_language} items={languageItems} onChange={(value) => set({ meeting_language: value })} />
             </FieldRow>
-            <FieldRow
-              label={tr('Motore di trascrizione', 'Transcription engine')}
-              help={
-                engine === 'compute'
-                  ? hasServer
-                    ? tr(
-                        'Trascrive il server indicato in Impostazioni → Calcolo: l’audio delle riunioni viene inviato a quel server.',
-                        'The server set in Settings → Compute transcribes: the meeting audio is sent to that server.',
-                      )
-                    : tr(
-                        'Senza server le registrazioni restano da trascrivere e si trascrivono quando ne colleghi uno.',
-                        'Without a server the recordings wait to be transcribed and are transcribed when you connect one.',
-                      )
-                  : tr(
-                      "L'audio viene inviato al provider compatibile con OpenAI impostato in Assistente, con la sua chiave API.",
-                      'The audio is sent to the OpenAI-compatible provider set in Assistant, with its API key.',
-                    )
-              }
-            >
-              <Select value={engine} items={engineItems} onChange={(value) => set({ meeting_engine: meetingEngine(value) })} />
-            </FieldRow>
-            {engine === 'compute' ? (
+            {!ownServer && (
               <FieldRow
-                label={tr('Modello', 'Model')}
+                label={tr('Motore di trascrizione', 'Transcription engine')}
                 help={
-                  hasServer && s.loaded && chosen && !chosen.installed
-                    ? tr(
-                        'Questo modello non è installato sul server: lo installa chi lo amministra.',
-                        'This model is not installed on the server: its administrator installs it.',
+                  engine === 'compute'
+                    ? hasServer
+                      ? tr(
+                          'Trascrive il server indicato in Impostazioni → Calcolo: l’audio delle riunioni viene inviato a quel server.',
+                          'The server set in Settings → Compute transcribes: the meeting audio is sent to that server.',
+                        )
+                      : tr(
+                          'Senza server le registrazioni restano da trascrivere e si trascrivono quando ne colleghi uno.',
+                          'Without a server the recordings wait to be transcribed and are transcribed when you connect one.',
+                        )
+                    : tr(
+                        "L'audio viene inviato al provider compatibile con OpenAI impostato in Assistente, con la sua chiave API.",
+                        'The audio is sent to the OpenAI-compatible provider set in Assistant, with its API key.',
                       )
-                    : undefined
                 }
               >
-                <Select value={settings.meeting_model} items={modelItems} onChange={(value) => set({ meeting_model: value })} />
+                <Select value={engine} items={engineItems} onChange={(value) => set({ meeting_engine: meetingEngine(value) })} />
               </FieldRow>
-            ) : (
+            )}
+            {engine === 'external' && (
               <FieldRow
                 label={tr('Modello remoto', 'Remote model')}
                 layout="stack"
@@ -244,6 +221,19 @@ export default function MeetingSettings({ settings, onSettingsChange, notify }: 
               </FieldRow>
             )}
           </FieldGroup>
+          {ownServer && (
+            <Text as="p" variant="muted">
+              {hasServer
+                ? tr(
+                    'Trascrive il server di Qamille: l’audio delle riunioni viene inviato lì.',
+                    'The Qamille server transcribes: the meeting audio is sent there.',
+                  )
+                : tr(
+                    'Senza un abbonamento attivo le registrazioni restano da trascrivere e si trascrivono quando lo attivi.',
+                    'Without an active subscription the recordings wait to be transcribed and are transcribed when you have one.',
+                  )}
+            </Text>
+          )}
           {engine !== 'compute' && remoteMissing && (
             <Note
               tone="warning"

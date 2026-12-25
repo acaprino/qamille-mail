@@ -81,11 +81,3 @@ export function reconsentText(status: LlmStatus | null): Text | null {
     en: `The server now uses another provider (${status.label}${external ? ', an external service' : ''}): confirm to continue.`,
   };
 }
-
-/** A friendly name for the `llm-*` models of `GET /health`; null for any other model. */
-export function llmModelName(id: string): Text | null {
-  const size = /^llm-(piccolo|medio|grande)$/.exec(id)?.[1];
-  if (!size) return id.startsWith('llm-') ? { it: id, en: id } : null;
-  const english = size === 'piccolo' ? 'small' : size === 'medio' ? 'medium' : 'large';
-  return { it: `Assistente ${size}`, en: `Assistant ${english}` };
-}

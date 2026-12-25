@@ -406,6 +406,8 @@ impl HttpCompute {
                 "quantization": answer["embedding"]["quantization"].as_str().unwrap_or_default(),
             }))
             .ok(),
+            transcription: answer["transcription"]["model"].as_str().map(str::to_owned),
+            assistant: answer["assistant"]["model"].as_str().map(str::to_owned),
         };
         if let Ok(mut cached) = self.client.health.lock() {
             *cached = Some((Instant::now(), health.clone()));

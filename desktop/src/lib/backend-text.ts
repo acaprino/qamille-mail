@@ -461,7 +461,7 @@ const EXACT = new Map<string, string>([
   ['The local sign-in address could not be opened', "Non è stato possibile aprire l'indirizzo locale per l'accesso."],
   ['The local sign-in address stopped', "L'indirizzo locale per l'accesso si è fermato."],
   ['The browser could not be opened', 'Non è stato possibile aprire il browser.'],
-  ['Your Qamille subscription is not active: compute on the server is paused. Subscribe in Settings → Compute, or continue without a server.', 'Il tuo abbonamento Qamille non è attivo: il calcolo sul server è in pausa. Abbonati da Impostazioni → Calcolo, oppure continua senza server.'],
+  ['Your Qamille subscription is not active: compute on the server is paused. Subscribe in Settings.', 'Il tuo abbonamento Qamille non è attivo: il calcolo sul server è in pausa. Abbonati dalle Impostazioni.'],
   ['The search tokens of your plan are used up for this month: indexing and semantic search on the server are paused until they renew.', "I token di ricerca del tuo piano sono finiti per questo mese: indicizzazione e ricerca per significato sul server sono ferme finché non si rinnovano."],
   ['The transcription minutes of your plan are used up for this month: transcription on the server is paused until they renew.', 'I minuti di trascrizione del tuo piano sono finiti per questo mese: la trascrizione sul server è ferma finché non si rinnovano.'],
   ['The assistant tokens of your plan are used up for this month: the assistant on the server is paused until they renew.', "I token dell'assistente del tuo piano sono finiti per questo mese: l'assistente sul server è fermo finché non si rinnovano."],
@@ -560,7 +560,6 @@ const EXACT = new Map<string, string>([
   ['Search by meaning is not available: showing word matches only', 'Ricerca per significato non disponibile: risultati solo per parola.'],
   ['The server uses a different model from the index: reindex to search by meaning again', "Il server usa un modello diverso dall'indice: reindicizza per tornare a cercare per significato."],
   ['Not connected to the Qamille server', 'Non collegato al server Qamille.'],
-  ['The remote server does not have the EmbeddingGemma 2 model', 'Il server remoto non ha il modello EmbeddingGemma 2.'],
   ['Models on this server are installed by its administrator.', "I modelli di questo server li installa il suo amministratore."],
   ['The semantic search model is still downloading.', 'Il modello di ricerca semantica è ancora in download.'],
   ['The semantic search model could not be installed.', 'Impossibile installare il modello di ricerca semantica.'],
@@ -586,6 +585,7 @@ const EXACT = new Map<string, string>([
 
   // Transcription in the compute server (whisper.cpp)
   ['The speech recognizer whisper-cli is not installed on the compute server.', 'Sul server di calcolo non è installato il riconoscitore vocale whisper-cli.'],
+  ['The transcription service of this server is not answering. Try again in a few minutes.', 'Il servizio di trascrizione del server non risponde. Riprova tra qualche minuto.'],
   ['Install the transcription model before transcribing.', 'Installa il modello di trascrizione prima di trascrivere.'],
   ['Install or reinstall the transcription model: it includes the Whisper engine.', 'Installa o reinstalla il modello di trascrizione: comprende il motore Whisper.'],
   ['The transcription model has the wrong size. Reinstall the model.', 'Il modello di trascrizione ha una dimensione errata. Reinstalla il modello.'],
@@ -1072,9 +1072,6 @@ const EXACT_ENGLISH = new Map<string, string>([
   ['Campione audio non valido.', 'Invalid audio sample.'],
 
   // Speech models
-  ['Whisper Tiny · multilingue', 'Whisper Tiny · multilingual'],
-  ['Whisper Base · multilingue', 'Whisper Base · multilingual'],
-  ['Whisper Small · multilingue', 'Whisper Small · multilingual'],
   ['Modello di trascrizione non supportato.', 'Unsupported transcription model.'],
   ['Installa o reinstalla il modello locale: comprende il motore Whisper.', 'Install or reinstall the local model: it includes the Whisper engine.'],
   ['Dimensione del modello non valida. Reinstalla il modello.', 'Invalid model size. Reinstall the model.'],
@@ -1095,7 +1092,7 @@ const EXACT_ENGLISH = new Map<string, string>([
   ['Non ci sono blocchi audio da trascrivere.', 'There are no audio chunks to transcribe.'],
   ['Lingua di trascrizione non valida.', 'Invalid transcription language.'],
   ['La registrazione è vuota.', 'The recording is empty.'],
-  ['Installa il modello locale prima della trascrizione.', 'Install the local model before transcribing.'],
+  ['La trascrizione non è ancora pronta sul server.', 'Transcription is not ready on the server yet.'],
   ['La trascrizione remota richiede un endpoint compatibile OpenAI configurato.', 'Remote transcription needs a configured OpenAI-compatible endpoint.'],
   ['Nome del modello remoto non valido.', 'Invalid remote model name.'],
   ['Provider di trascrizione sconosciuto.', 'Unknown transcription provider.'],

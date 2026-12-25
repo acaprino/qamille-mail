@@ -1031,27 +1031,25 @@ export default [
   }],
   ['Calcolo: «Nessun server» e «Un server Qamille», e Riunioni lo sa subito', async (app) => {
     await connected(app);
-    const { meeting_model } = await settings(app);
     for (const [choice, mode, help] of [['Nessun server', 'off', /Senza server le registrazioni/], ['Un server Qamille', 'server', /Trascrive il server indicato/]]) {
       await app.section('Calcolo');
       await app.choose('Calcolo', choice);
       await until(`the mode is ${mode}`, async () => (await status(app)).compute_mode === mode);
+      // What the server does and whether it is on: never which models it has.
+      if (mode === 'server') await content(app).getByText('Trascrizione delle riunioni', { exact: true }).waitFor();
+      assert.equal(await content(app).getByText(/Whisper|Gemma/i).count(), 0);
       await app.section('Riunioni');
       await app.page.getByText(help).waitFor();
-      // The model has its name once the lists are read. Having no server is a choice, not an error.
-      await app.page.getByRole('combobox', { name: 'Modello', exact: true }).filter({ hasText: meeting_model }).waitFor();
+      // The server transcribes with its own model. Having no server is a choice, not an error.
+      assert.equal(await app.page.getByRole('combobox', { name: 'Modello', exact: true }).count(), 0);
       assert.equal(await note(app, /collegato al server/i).count(), 0);
     }
   }],
-  ['Riunioni: promemoria, «Modello», «Microfono» e «Audio del computer» si salvano; senza audio non c’è nulla da eliminare', async (app) => {
-    // The models are the server's.
-    await connected(app);
+  ['Riunioni: promemoria, «Microfono» e «Audio del computer» si salvano; senza audio non c’è nulla da eliminare', async (app) => {
     await restoring(async (app, before) => {
       await app.section('Riunioni');
       await app.button('Elimina l\'audio…').click();
       await app.page.getByText('Non c’è audio da eliminare.').first().waitFor();
-      const other = (await app.invoke('meeting_models')).find((model) => model.id !== before.meeting_model);
-      await app.choose('Modello', `${other.name} ·`);
       await turn(toggle(app, 'Promemoria riunioni'), !before.meeting_reminders);
       // A runner has no sound card: the system's default is then the only choice.
       const chosen = {};
@@ -1070,7 +1068,7 @@ export default [
       }
       await save(app);
       const now = await settings(app);
-      assert.deepEqual([now.meeting_model, now.meeting_reminders], [other.id, !before.meeting_reminders]);
+      assert.equal(now.meeting_reminders, !before.meeting_reminders);
       for (const [field, id] of Object.entries(chosen)) assert.equal(now[field], id, `${field} is not saved`);
     })(app);
   }],

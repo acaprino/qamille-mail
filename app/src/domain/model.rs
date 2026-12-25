@@ -576,7 +576,8 @@ pub struct Settings {
     /// these (`meeting::canonical_engine`).
     #[serde(default = "default_meeting_engine", deserialize_with = "super::meeting::deserialize_engine")]
     pub meeting_engine: String,
-    /// Id of the local model: one of `meeting::LOCAL_SPEECH_MODELS`.
+    /// One of `meeting::LOCAL_SPEECH_MODELS`. The server transcribes with its own model: no
+    /// longer used, kept for the files that hold it.
     #[serde(default = "default_meeting_model")]
     pub meeting_model: String,
     /// Model name sent to the remote endpoint: letters, digits and `-_./:` up to 200 characters

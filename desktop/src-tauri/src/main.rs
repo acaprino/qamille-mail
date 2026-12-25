@@ -167,7 +167,6 @@ fn main() {
             meeting_update, meeting_delete, meeting_import, meeting_transcribe,
             meeting_summarize, meeting_cancel_job, meeting_retry_job,
             meeting_toggle_action, meeting_search, meeting_audio_range, meeting_audio, meeting_audio_release,
-            meeting_models,
             meeting_confirm_close, meeting_cancel_all_jobs,
             meeting_readiness, meeting_transcribe_default, meeting_summarize_default, meeting_discard_audio,
             meeting_audio_cleanup_preview, meeting_audio_cleanup,

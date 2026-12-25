@@ -1,7 +1,7 @@
 // The assistant «Server Qamille» (gateway LLM, wave 5): consent text, provider choice, new consent.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { aiKeyUpdate, assistantEndpoint, assistantSession, consentText, llmModelName, needsReconsent, providerItems, reconsentText } from '../src/lib/assistant-server.ts';
+import { aiKeyUpdate, assistantEndpoint, assistantSession, consentText, needsReconsent, providerItems, reconsentText } from '../src/lib/assistant-server.ts';
 
 test('a provider or endpoint change never implicitly reuses a saved credential', () => {
   const saved = { ai_provider: 'OpenAiCompatible', ai_base_url: 'https://proxy.example/v1' };
@@ -51,10 +51,4 @@ test('a changed provider asks for a new consent', () => {
   assert.equal(needsReconsent(null), false);
   assert.match(reconsentText({ kind: 'consent_needed', label: 'OpenAI', external: true }).it, /OpenAI.*conferma per continuare/);
   assert.equal(reconsentText({ kind: 'ready', label: 'x', external: false }), null);
-});
-
-test('the models of the built-in assistant have a readable name', () => {
-  assert.equal(llmModelName('llm-medio').it, 'Assistente medio');
-  assert.equal(llmModelName('llm-grande').en, 'Assistant large');
-  assert.equal(llmModelName('embeddinggemma-2'), null);
 });

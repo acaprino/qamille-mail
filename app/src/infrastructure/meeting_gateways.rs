@@ -95,14 +95,11 @@ impl MeetingProcessor for ProcessingEngine {
         }
         Ok(())
     }
-    fn models(&self) -> AppResult<Vec<SpeechModel>> {
-        self.models()
-    }
     fn transcription_blocker(&self, options: &TranscribeOptions, settings: &Settings) -> Option<String> {
         match canonical_engine(&options.provider) {
-            // A server that does not answer says why; its models are then unknown.
-            ENGINE_COMPUTE => match self.models() {
-                Ok(models) => meeting_processing::local_blocker(&models, &options.model),
+            // A server that does not answer says why.
+            ENGINE_COMPUTE => match self.server_transcribes() {
+                Ok(ready) => (!ready).then(|| meeting_processing::SERVER_NOT_READY.into()),
                 Err(error) if error.code == crate::application::compute::codes::NOT_CONNECTED => {
                     Some(crate::application::meeting_ports::NO_SERVER_BLOCKER.into())
                 }

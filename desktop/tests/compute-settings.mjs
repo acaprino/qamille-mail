@@ -31,6 +31,12 @@ try {
   {
     const { page, context } = await connected({ offline: true });
     await expect(page.getByText('this device', { exact: true })).toBeVisible();
+    // The server's functions and their state, never a model's name or size.
+    const functions = page.getByLabel('What the server does', { exact: true }).first();
+    await expect(functions).toContainText('Semantic search');
+    await expect(functions).toContainText('getting ready, 40%');
+    await expect(functions).toContainText('not set up');
+    assert.equal(await page.getByText(/Whisper|Gemma/).count(), 0);
     await page.getByRole('listitem').filter({ hasText: 'Portatile di casa' }).getByRole('button', { name: 'Disable' }).click();
     await expect(page.getByText('Portatile di casa')).toHaveCount(0);
     await page.getByRole('button', { name: 'Sign out of this device', exact: true }).click();

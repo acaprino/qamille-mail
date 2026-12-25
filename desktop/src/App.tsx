@@ -170,6 +170,8 @@ interface AppState {
   fetchingFolder: number[];
   /** The Professional build's first start (spec A8): shown before the main window. */
   startup: { phase: 'checking' | 'ready' } | { phase: 'sign-in'; edition: AppEdition };
+  /** The Professional build: its server is its own and already set up. */
+  professional: boolean;
   fatal: string;
   // A message opened as shown-only stays so until the view changes (see shownOnly).
   openedShownOnly: Set<number>;
@@ -271,6 +273,7 @@ function MainWindow() {
     historyUnread: [],
     fetchingFolder: [],
     startup: { phase: 'checking' },
+    professional: false,
     fatal: '',
     openedShownOnly: new Set(),
   }));
@@ -818,6 +821,7 @@ function MainWindow() {
         throw new Error(tr('Edizione di Qamille sconosciuta.', 'Unrecognized Qamille edition.'));
       }
       if (request !== v.startupRequest) return;
+      s.professional = edition.kind === 'professional';
       await loadWorkspace();
       if (request !== v.startupRequest) return;
       if (signIn) {
@@ -825,6 +829,8 @@ function MainWindow() {
         return;
       }
       s.startup = { phase: 'ready' };
+      // In Professional the account decides where the computation runs: reading it once sets right a mode saved otherwise.
+      if (s.professional) void call('server_account_info').then(loadWorkspace).catch(() => {});
       await loadMail();
       void loadPeople();
       await tick();
@@ -2362,6 +2368,7 @@ function MainWindow() {
               ) : view === 'Settings' ? (
                 <Settings
                   ref={settingsPanel}
+                  professional={s.professional}
                   syncStatus={s.syncStatus}
                   sessionChanged={() => setServerSession((current) => current + 1)}
                   openDrafts={() => navigate('Drafts')}

@@ -496,6 +496,12 @@ pub struct ComputeStatus {
     pub version: Option<String>,
     /// The models of the remote server (ready, downloading with a percentage, missing).
     pub models: Vec<crate::application::compute::ComputeModel>,
+    /// What makes search by meaning, transcription and the assistant work on the server: the person
+    /// sees the function and its state, never which model does it. `None`: not set up, or (the
+    /// assistant only) a connected service the server does not list.
+    pub search: Option<crate::application::compute::ComputeModel>,
+    pub transcription: Option<crate::application::compute::ComputeModel>,
+    pub assistant: Option<crate::application::compute::ComputeModel>,
     /// D4: the server's embedding model and the index's, when they differ.
     pub model_mismatch: Option<ModelMismatch>,
 }
@@ -533,8 +539,11 @@ impl ComputeFactory {
                 if let Some(index) = super::rag_segments::index_identity(&Store::data_dir())
                     && !index.same_vectors(&server)
                 {
-                    status.model_mismatch = Some(ModelMismatch { server, index });
+                    status.model_mismatch = Some(ModelMismatch { server: server.clone(), index });
                 }
+                status.search = health.model(&server.model).cloned();
+                status.transcription = health.speech_model().cloned();
+                status.assistant = health.assistant.as_deref().and_then(|id| health.model(id)).cloned();
                 status.models = health.models;
             }
             Err(error) if error.code == codes::UNAUTHORIZED => status.unlinked = true,

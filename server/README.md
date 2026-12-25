@@ -97,11 +97,12 @@ L'audio delle riunioni lo trascrive questo server con whisper.cpp, usando il mod
 
 - **Il server prova prima di salvare**, con un secondo di silenzio e 20 secondi per rispondere. Se la risposta non è una trascrizione nulla cambia.
 - **Solo indirizzi interni**, controllati a ogni connessione come per il modello di embedding: con un servizio esterno l'audio delle riunioni uscirebbe dal server, e l'app non può ancora chiedere il consenso degli utenti.
-- **Ogni trascrizione va al servizio**, qualunque `model` chieda l'app. Il server chiede `verbose_json`. Un servizio che risponde solo con `text` dà un unico segmento lungo quanto l'audio.
+- **Ogni trascrizione va al servizio**, qualunque `model` chieda l'app. Il server chiede `verbose_json`. Se il servizio lo rifiuta perché il suo modello non dà i tempi (Voxtral, Qwen3-ASR), chiede solo il testo: ogni richiesta dà allora un unico segmento lungo quanto l'audio.
+- **Al servizio arrivano solo i campioni contati** per le quote, in un file WAV nuovo. Una chiamata dura al massimo otto volte l'audio, tra 2 e 10 minuti.
 - **Il nome del modello** ha al massimo 128 caratteri ASCII senza spazi e non può essere quello di un modello di questo server (`whisper-tiny`, `whisper-base`, `whisper-small`, `embeddinggemma-2`, `llm-…`).
-- **Un errore del servizio è una pausa**: l'app riceve `503 model_missing` con il motivo, un `429` del servizio resta `429 rate_limited`, un audio che il servizio rifiuta mentre accetta quello di prova è `422 document_unreadable`. Il pannello mostra l'ultimo errore finché una chiamata riesce.
+- **Un errore del servizio è una pausa**: l'app riceve `503 model_missing` con il motivo, un `429` del servizio resta `429 rate_limited`, un audio che il servizio rifiuta mentre accetta quello di prova è `422 document_unreadable`. Il pannello mostra l'ultimo errore finché una chiamata riesce. Mentre il servizio è fermo `/health` lo dichiara ancora pronto: una riunione che ci prova allora resta con il motivo e il pulsante «Riprova», non riparte da sola.
 
-API: `GET`, `PUT` e `DELETE` su `/admin/api/transcription`, con gli stessi campi di `/admin/api/embedding` meno `dimensions`. `active` e `builtin` hanno solo `model`, che è `null` se nessun modello è installato.
+API: `GET`, `PUT` e `DELETE` su `/admin/api/transcription`, con gli stessi campi di `/admin/api/embedding` meno `dimensions`. `active` ha solo `model`, `builtin` ha `model` e `state` (`ready`, o `downloading` mentre il primo modello arriva): sono `null` se nessun modello è installato o in arrivo.
 
 ### Modelli predefiniti
 

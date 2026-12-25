@@ -119,14 +119,18 @@ fn whisper(ready: &[&str]) -> Arc<Models> {
 /// Un finto servizio di trascrizione: ciò che risponde e ciò che ha ricevuto.
 struct Service {
     status: AtomicU16,
+    /// Risponde 400 alle richieste che contengono questo testo.
+    refuses: Mutex<Option<&'static str>>,
     answer: Mutex<Value>,
     seen: Mutex<Vec<(Option<String>, String)>>,
 }
 
 async fn transcriptions(State(service): State<Arc<Service>>, headers: HeaderMap, body: Bytes) -> Response {
     let authorization = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).map(str::to_owned);
-    service.seen.lock().unwrap().push((authorization, String::from_utf8_lossy(&body).into_owned()));
-    let status = StatusCode::from_u16(service.status.load(Ordering::SeqCst)).unwrap();
+    let body = String::from_utf8_lossy(&body).into_owned();
+    let refused = service.refuses.lock().unwrap().is_some_and(|text| body.contains(text));
+    service.seen.lock().unwrap().push((authorization, body));
+    let status = StatusCode::from_u16(if refused { 400 } else { service.status.load(Ordering::SeqCst) }).unwrap();
     let answer = service.answer.lock().unwrap().to_string();
     (status, [(header::CONTENT_TYPE, "application/json")], answer).into_response()
 }
@@ -134,7 +138,7 @@ async fn transcriptions(State(service): State<Arc<Service>>, headers: HeaderMap,
 /// Il servizio su `127.0.0.1` e il suo indirizzo di base.
 async fn service() -> (Arc<Service>, String) {
     let answer = json!({"text": "buongiorno a tutti", "segments": [{"start": 0.25, "end": 0.75, "text": " buongiorno a tutti"}]});
-    let state = Arc::new(Service { status: AtomicU16::new(200), answer: Mutex::new(answer), seen: Mutex::new(Vec::new()) });
+    let state = Arc::new(Service { status: AtomicU16::new(200), refuses: Mutex::new(None), answer: Mutex::new(answer), seen: Mutex::new(Vec::new()) });
     let router = Router::new().route("/v1/audio/transcriptions", post(transcriptions)).with_state(Arc::clone(&state));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("porta del finto servizio");
     let port = listener.local_addr().unwrap().port();
@@ -167,7 +171,7 @@ async fn health(ts: &TestServer, device_key: &str) -> Value {
     request(&ts.public, "GET", "/health", None, loopback(), &[("authorization", &bearer(device_key))]).await.body
 }
 
-/// Un secondo di audio (16 kHz, mono, 16 bit).
+/// Un secondo di audio (16 kHz, mono, 16 bit), poi un secondo blocco `data` che la quota non conta.
 fn wav() -> Vec<u8> {
     let data = 32_000_u32;
     let mut out = b"RIFF".to_vec();
@@ -178,6 +182,7 @@ fn wav() -> Vec<u8> {
     out.extend_from_slice(b"\x02\0\x10\0data");
     out.extend_from_slice(&data.to_le_bytes());
     out.resize(44 + data as usize, 1);
+    out.extend_from_slice(b"data\x08\0\0\0NASCOSTO");
     out
 }
 
@@ -218,7 +223,7 @@ async fn the_server_declares_the_largest_model_it_has_and_the_panel_needs_the_ke
         "model": null,
         "api_key": null,
         "active": {"model": "whisper-base"},
-        "builtin": {"model": "whisper-base"},
+        "builtin": {"model": "whisper-base", "state": "ready"},
         "last_error": null,
     }), "{}", view.text);
     let declared = health(&ts, &login.device_key).await;
@@ -287,6 +292,7 @@ async fn a_good_service_is_saved_declared_used_and_removed() {
     }
     let last = service.seen.lock().unwrap().last().cloned().unwrap().1;
     assert!(last.contains(&format!("name=\"model\"\r\n\r\n{REMOTE_MODEL}\r\n")) && last.contains("name=\"language\"\r\n\r\nit\r\n"));
+    assert!(!last.contains("NASCOSTO"), "solo l'audio che la quota conta");
 
     // Un salvataggio senza chiave tiene quella salvata; un riavvio riparte dal servizio.
     let mut again = settings(&url);
@@ -311,6 +317,40 @@ async fn a_good_service_is_saved_declared_used_and_removed() {
     assert_eq!(reset.body["active"], json!({"model": "whisper-base"}), "{}", reset.text);
     assert!(!settings_file(&ts).exists());
     assert_eq!(transcribe(&ts, &login.device_key, "whisper-base").await.body["text"], "qui con whisper-base");
+}
+
+#[tokio::test]
+async fn a_model_without_timestamps_is_asked_for_the_text_alone() {
+    let ts = server(whisper(&[]));
+    let login = user_with_device(&ts, "mario", "una password lunga").await;
+    let (service, url) = service().await;
+    // Come vLLM con Voxtral o Qwen3-ASR.
+    *service.refuses.lock().unwrap() = Some("verbose_json");
+    *service.answer.lock().unwrap() = json!({"text": "solo testo"});
+    let saved = admin(&ts, "PUT", Some(settings(&url))).await;
+    assert_eq!(saved.status, 200, "{}", saved.text);
+    let answer = transcribe(&ts, &login.device_key, REMOTE_MODEL).await;
+    assert_eq!((answer.status.as_u16(), answer.body["segments"][0]["end"].as_f64()), (200, Some(1.0)), "{}", answer.text);
+    assert_eq!(answer.body["text"], "solo testo");
+    // La prova l'ha già scoperto: nessuna richiesta persa.
+    let formats: Vec<bool> = service.seen.lock().unwrap().iter().map(|(_, body)| body.contains("verbose_json")).collect();
+    assert_eq!(formats, [true, false, false]);
+}
+
+#[tokio::test]
+async fn a_refused_audio_is_told_apart_from_a_refusing_service() {
+    let ts = server(whisper(&[]));
+    let login = user_with_device(&ts, "mario", "una password lunga").await;
+    let (service, url) = service().await;
+    assert_eq!(admin(&ts, "PUT", Some(settings(&url))).await.status, 200);
+    // La prova non dice la lingua: il servizio la accetta e rifiuta solo l'audio dell'app.
+    *service.refuses.lock().unwrap() = Some("name=\"language\"");
+    let refused = transcribe(&ts, &login.device_key, REMOTE_MODEL).await;
+    assert_eq!((refused.status.as_u16(), refused.code()), (422, Some("document_unreadable")), "{}", refused.text);
+    assert_eq!(refused.body["error"]["message"], qamille_server::transcription::REFUSED);
+    service.status.store(400, Ordering::SeqCst);
+    let paused = transcribe(&ts, &login.device_key, REMOTE_MODEL).await;
+    assert_eq!((paused.status.as_u16(), paused.code()), (503, Some("model_missing")), "{}", paused.text);
 }
 
 fn wait_until(what: &str, done: impl Fn() -> bool) {

@@ -39,7 +39,7 @@ Il comando stampa la password provvisoria: l'app la chiede al primo accesso e ne
 
 L'app mostra soltanto se queste tre funzioni sono attive. Come ottenerle si sceglie sul server, per ciascuna, in uno di questi modi:
 
-- **Collegare un servizio compatibile con OpenAI** che hai già (Ollama, vLLM, faster-whisper, LocalAI…), con il modello che vuoi. In `http://127.0.0.1:8788/admin`, con la chiave amministratore, usa le sezioni «Embedding», «Trascrizione» e «Assistente»: indirizzo, nome del modello e, se serve, la chiave. Per ricerca e trascrizione il servizio deve stare su questo PC o nella tua rete. Dal container questo PC si raggiunge come `host.docker.internal`.
+- **Collegare un servizio compatibile con OpenAI** che hai già (Ollama, vLLM, faster-whisper, LocalAI…), con il modello che vuoi. In `http://127.0.0.1:8788/admin`, con la chiave amministratore, usa le sezioni «Embedding», «Trascrizione» e «Assistente»: indirizzo, nome del modello e, se serve, la chiave. Per ricerca e trascrizione il servizio deve stare su questo PC o nella tua rete. La ricerca vuole anche il modello `embeddinggemma-2` installato sul server, che divide i testi in passaggi, e un modello capace di dare vettori di 256 valori ([Modello di embedding](../server/README.md#modello-di-embedding)). Dal container questo PC si raggiunge come `host.docker.internal`.
 - **Installare un modello sul server**, dalla sezione «Modelli» della stessa pagina.
 - **Lasciar fare al server**: con `QAMILLE_MODELS_AUTO_INSTALL=1` in `.env` scarica da sé, al primo avvio, un modello per la ricerca e uno per la trascrizione. L'assistente resta una scelta tua.
 

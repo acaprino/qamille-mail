@@ -169,6 +169,8 @@ pub(crate) fn service_agent(timeout: Duration) -> ureq::Agent {
     internal_agent(
         ureq::Agent::config_builder()
             .timeout_global(Some(timeout))
+            // Una macchina spenta si scopre subito, senza aspettare il sistema operativo.
+            .timeout_connect(Some(Duration::from_secs(5)))
             .max_redirects(0)
             .max_redirects_will_error(false)
             .http_status_as_error(false)

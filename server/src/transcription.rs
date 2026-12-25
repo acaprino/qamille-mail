@@ -11,7 +11,7 @@
 //! Nel log: mai chiavi, audio o testi.
 
 use std::fmt;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
@@ -35,6 +35,8 @@ const MAX_MODEL_BYTES: usize = 128;
 /// Ciò che l'app riceve quando il servizio non risponde o risponde male (`503 model_missing`, una
 /// pausa); tradotto in `desktop/src/lib/backend-text.ts`.
 pub const UNAVAILABLE: &str = "The transcription service of this server is not answering. Try again in a few minutes.";
+/// Ciò che l'app riceve di un audio che il servizio rifiuta (`422`); tradotto nello stesso file.
+pub const REFUSED: &str = "The transcription service refused this audio.";
 
 /// Ciò che il pannello dice di una chiamata non riuscita.
 fn explain(error: &RemoteError) -> String {
@@ -83,10 +85,16 @@ fn parse_answer(raw: &[u8], duration_ms: u64) -> Result<Vec<Segment>, RemoteErro
         .collect())
 }
 
+/// Quanto può durare una chiamata: otto volte l'audio, tra due e dieci minuti. Finché dura tiene
+/// un posto tra le richieste dell'utente e tra i caricamenti del server.
+fn call_limit(seconds: f64) -> Duration {
+    Duration::from_secs_f64((seconds * 8.0).clamp(120.0, whisper::WINDOW_LIMIT.as_secs_f64()))
+}
+
 /// Il corpo della richiesta: `file` (WAV), `model`, `response_format`, e `language` se è scelta.
-fn multipart(audio: &[u8], model: &str, language: &str) -> (String, Vec<u8>) {
+fn multipart(audio: &[u8], model: &str, language: &str, format: &str) -> (String, Vec<u8>) {
     let boundary = format!("qamille-{}", uuid::Uuid::new_v4().simple());
-    let mut fields = vec![("model", model), ("response_format", "verbose_json")];
+    let mut fields = vec![("model", model), ("response_format", format)];
     if language != "auto" {
         fields.push(("language", language));
     }
@@ -102,26 +110,6 @@ fn multipart(audio: &[u8], model: &str, language: &str) -> (String, Vec<u8>) {
     (format!("multipart/form-data; boundary={boundary}"), body)
 }
 
-/// L'audio di prova: un secondo di silenzio (16 kHz, mono, 16 bit), mai la voce di qualcuno.
-fn silence() -> Vec<u8> {
-    const BYTES: u32 = 32_000;
-    let mut wav = Vec::with_capacity(44 + BYTES as usize);
-    wav.extend_from_slice(b"RIFF");
-    wav.extend_from_slice(&(36 + BYTES).to_le_bytes());
-    wav.extend_from_slice(b"WAVEfmt ");
-    wav.extend_from_slice(&16_u32.to_le_bytes());
-    wav.extend_from_slice(&1_u16.to_le_bytes());
-    wav.extend_from_slice(&1_u16.to_le_bytes());
-    wav.extend_from_slice(&16_000_u32.to_le_bytes());
-    wav.extend_from_slice(&32_000_u32.to_le_bytes());
-    wav.extend_from_slice(&2_u16.to_le_bytes());
-    wav.extend_from_slice(&16_u16.to_le_bytes());
-    wav.extend_from_slice(b"data");
-    wav.extend_from_slice(&BYTES.to_le_bytes());
-    wav.resize(44 + BYTES as usize, 0);
-    wav
-}
-
 /// Il servizio compatibile con OpenAI che trascrive.
 struct RemoteTranscriber {
     url: String,
@@ -130,6 +118,9 @@ struct RemoteTranscriber {
     model: String,
     key: Option<ApiKey>,
     agent: ureq::Agent,
+    /// Il modello non dà i tempi e rifiuta `verbose_json` (Voxtral, Qwen3-ASR in vLLM): si chiede
+    /// solo il testo.
+    text_only: AtomicBool,
     /// L'ultima chiamata non riuscita, finché una riesce: ciò che il pannello mostra.
     last_error: Mutex<Option<(String, chrono::DateTime<chrono::Utc>)>>,
 }
@@ -139,9 +130,26 @@ impl RemoteTranscriber {
         self.last_error.lock().unwrap_or_else(|p| p.into_inner()).clone()
     }
 
-    fn transcribe(&self, audio: &[u8], language: &str) -> Result<Vec<Segment>, RemoteError> {
+    /// La prova: un secondo di silenzio, mai la voce di qualcuno.
+    fn probe(&self) -> Result<(), RemoteError> {
+        self.transcribe(&whisper::silent_second(), "auto", PROBE_TIMEOUT).map(drop)
+    }
+
+    fn transcribe(&self, audio: &[u8], language: &str, limit: Duration) -> Result<Vec<Segment>, RemoteError> {
+        if !self.text_only.load(Ordering::Relaxed) {
+            match self.call(audio, language, "verbose_json", limit) {
+                Err(RemoteError::Status(400 | 422)) => {}
+                answer => return answer,
+            }
+        }
+        let segments = self.call(audio, language, "json", limit)?;
+        self.text_only.store(true, Ordering::Relaxed);
+        Ok(segments)
+    }
+
+    fn call(&self, audio: &[u8], language: &str, format: &str, limit: Duration) -> Result<Vec<Segment>, RemoteError> {
         let duration_ms = (whisper::wav_seconds(audio).unwrap_or(0.0) * 1000.0) as u64;
-        let (content_type, body) = multipart(audio, &self.model, language);
+        let (content_type, body) = multipart(audio, &self.model, language, format);
         let mut request = self
             .agent
             .post(&self.url)
@@ -150,6 +158,7 @@ impl RemoteTranscriber {
         if let Some(key) = &self.key {
             request = request.header("Authorization", format!("Bearer {}", key.expose()));
         }
+        let request = request.config().timeout_global(Some(limit)).build();
         let mut response = request.send(&body[..]).map_err(|error| transport_error(&error, &self.host))?;
         let status = response.status().as_u16();
         if !(200..300).contains(&status) {
@@ -162,15 +171,17 @@ impl RemoteTranscriber {
     /// Per la richiesta di un'app. Un errore del servizio è una pausa, e resta scritto per il
     /// pannello finché una chiamata riesce.
     fn serve(&self, input: &TranscriptionInput) -> Result<Vec<Segment>, ComputeError> {
-        let failure = match self.transcribe(&input.audio, &input.language) {
+        // Solo i campioni che la quota conta: ffmpeg, dietro molti servizi, leggerebbe anche il resto del file.
+        let unreadable = || ComputeError::DocumentUnreadable(REFUSED.to_owned());
+        let audio = whisper::counted_wav(&input.audio).ok_or_else(unreadable)?;
+        let limit = call_limit(whisper::wav_seconds(&audio).unwrap_or(0.0));
+        let failure = match self.transcribe(&audio, &input.language, limit) {
             Ok(segments) => {
                 *self.last_error.lock().unwrap_or_else(|p| p.into_inner()) = None;
                 return Ok(segments);
             }
             // Il servizio rifiuta questo audio ma non quello di prova: riprovare non servirebbe.
-            Err(RemoteError::Status(400 | 422)) if self.transcribe(&silence(), "auto").is_ok() => {
-                return Err(ComputeError::DocumentUnreadable("The transcription service refused this audio.".to_owned()));
-            }
+            Err(RemoteError::Status(400 | 422)) if self.probe().is_ok() => return Err(unreadable()),
             Err(failure) => failure,
         };
         tracing::warn!(reason = failure.label(), "il servizio di trascrizione non ha risposto bene");
@@ -241,7 +252,7 @@ impl SpeechBackend for SwitchableSpeech {
 
     fn transcribe(&self, input: &TranscriptionInput, cancel: &AtomicBool) -> Result<Vec<Segment>, ComputeError> {
         match self.remote.get() {
-            // shortcut: a cancelled request still runs to its end at the service, stop it when windows get longer than the app's 15 seconds
+            // shortcut: a cancelled request still runs to its end at the service (at most `call_limit`), stop it when windows get longer than the app's 15 seconds
             Some(remote) => remote.serve(input),
             None => self.local.transcribe(input, cancel),
         }
@@ -296,14 +307,15 @@ impl Settings {
         Ok((base, model))
     }
 
-    fn transcriber(&self, timeout: Duration) -> Result<RemoteTranscriber, String> {
+    fn transcriber(&self) -> Result<RemoteTranscriber, String> {
         let (base, model) = self.checked()?;
         Ok(RemoteTranscriber {
             url: base.endpoint("/audio/transcriptions"),
             host: base.host,
             model,
             key: self.api_key.as_deref().and_then(ApiKey::new),
-            agent: service_agent(timeout),
+            agent: service_agent(whisper::WINDOW_LIMIT),
+            text_only: AtomicBool::new(false),
             last_error: Mutex::new(None),
         })
     }
@@ -328,7 +340,7 @@ impl TranscriptionAdmin {
     /// Con le impostazioni salvate già applicate, senza prova: il servizio può non essere ancora partito.
     pub(crate) fn new(holder: TranscriptionHolder, local: Arc<dyn SpeechBackend>, file: crate::settings::File) -> TranscriptionAdmin {
         if let Some(settings) = Settings::load(&file) {
-            match settings.transcriber(whisper::WINDOW_LIMIT) {
+            match settings.transcriber() {
                 Ok(remote) => {
                     tracing::info!(model = %remote.model, "servizio di trascrizione scelto dal pannello");
                     holder.replace(Some(Arc::new(remote)));
@@ -345,13 +357,14 @@ impl TranscriptionAdmin {
         let saved = Settings::load(&self.file).filter(|_| remote.is_some());
         let key = saved.as_ref().and_then(|settings| settings.api_key.as_deref()).and_then(ApiKey::new);
         let builtin = self.local.active();
+        let state = self.local.models().into_iter().find(|model| Some(&model.id) == builtin.as_ref()).map(|model| model.state);
         serde_json::json!({
             "provider": if saved.is_some() { PROVIDER_OPENAI } else { PROVIDER_BUILTIN },
             "base_url": saved.as_ref().and_then(|settings| trimmed(settings.base_url.as_deref())),
             "model": saved.as_ref().and_then(|settings| trimmed(settings.model.as_deref())),
             "api_key": key.map(|key| serde_json::json!({"hint": key_hint(&key)})),
             "active": {"model": remote.as_ref().map(|remote| remote.model.clone()).or_else(|| builtin.clone())},
-            "builtin": {"model": builtin},
+            "builtin": {"model": builtin, "state": state},
             "last_error": remote
                 .and_then(|remote| remote.last_error())
                 .map(|(message, at)| serde_json::json!({"message": message, "at": at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)})),
@@ -375,11 +388,11 @@ impl TranscriptionAdmin {
                 .or_else(|| Settings::load(&self.file).filter(|saved| trimmed(saved.base_url.as_deref()) == base_url).and_then(|saved| saved.api_key))
         };
         let settings = Settings { base_url, model: trimmed(input.model.as_deref()), api_key };
-        settings.transcriber(PROBE_TIMEOUT)?.transcribe(&silence(), "auto").map_err(|error| match error {
+        let remote = settings.transcriber()?;
+        remote.probe().map_err(|error| match error {
             RemoteError::Unreachable => PROBE_UNREACHABLE.to_owned(),
             other => explain(&other),
         })?;
-        let remote = settings.transcriber(whisper::WINDOW_LIMIT)?;
         let body = serde_json::to_vec_pretty(&settings).map_err(|_| "Le impostazioni non si possono salvare.".to_owned())?;
         self.file
             .save(&zeroize::Zeroizing::new(body), settings.api_key.is_some())
@@ -427,9 +440,8 @@ mod tests {
     }
 
     #[test]
-    fn the_probe_is_a_second_of_audio_the_route_itself_would_accept() {
-        assert!(whisper::looks_like_wav(&silence()));
-        assert_eq!(whisper::wav_seconds(&silence()), Some(1.0));
+    fn a_call_lasts_as_long_as_its_audio_deserves() {
+        assert_eq!([1.0, 15.0, 40.0, 7200.0].map(|seconds| call_limit(seconds).as_secs()), [120, 120, 320, 600]);
     }
 
     #[test]

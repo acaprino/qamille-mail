@@ -457,6 +457,9 @@ fn the_transcription_section_works_like_the_embedding_one() {
     let lock = function_text(script, "lock");
     assert!(lock.contains("byId('transcription-section').hidden = true") && lock.contains("byId('transcription-key').value = ''"));
     assert!(function_text(script, "loadTranscription").contains("byId('transcription-form').hidden = true;"));
+    // Un modello installato da «Modelli» si vede qui, senza toccare il modulo che si sta scrivendo.
+    assert!(function_text(script, "loadModels").contains("loadTranscription(true)"));
+    assert!(!function_text(script, "renderTranscriptionNow").contains(".value = "));
 }
 
 #[test]

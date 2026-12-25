@@ -709,7 +709,10 @@
       return;
     }
     setModelsError('');
+    const speech = (models) => models.filter((m) => m.kind === 'speech').map((m) => m.state).join();
+    const speechChanged = lastModels.length > 0 && speech(lastModels) !== speech(data.models || []);
     lastModels = data.models || [];
+    if (speechChanged) loadTranscription(true).catch(() => {});
     byId('models-section').hidden = false;
     const host = data.host || {};
     const parts = [];
@@ -991,16 +994,25 @@
     byId('transcription-openai').hidden = transcriptionProvider() !== 'openai-compatible';
   }
 
+  // Chi trascrive ora, senza toccare il modulo: anche dopo un'installazione dalla sezione «Modelli».
+  function renderTranscriptionNow(data) {
+    const failure = data.last_error;
+    note('transcription-last-error', failure ? 'Ultimo errore del servizio (' + formatDate(failure.at) + '): ' + failure.message : '');
+    let now = data.active.model + ' · tramite ' + data.base_url;
+    if (data.provider === 'builtin') {
+      now = 'Nessun modello: le app non trascrivono sul server';
+      if (data.builtin.model) now = data.builtin.model + (data.builtin.state === 'ready' ? ' · modello di questo server' : ' · in arrivo su questo server');
+    }
+    byId('transcription-now').textContent = now;
+    byId('transcription-builtin-note').hidden = data.provider !== 'builtin' || data.builtin.model !== null;
+  }
+
   function renderTranscription(data) {
     setTranscriptionError('');
     note('transcription-load-error', '');
     byId('transcription-form').hidden = false;
     byId('transcription-section').hidden = false;
-    const failure = data.last_error;
-    note('transcription-last-error', failure ? 'Ultimo errore del servizio (' + formatDate(failure.at) + '): ' + failure.message : '');
-    byId('transcription-now').textContent = data.provider === 'builtin'
-      ? (data.active.model ? data.active.model + ' · modello di questo server' : 'Nessun modello: le app non trascrivono sul server')
-      : data.active.model + ' · tramite ' + data.base_url;
+    renderTranscriptionNow(data);
     for (const radio of document.querySelectorAll('input[name="transcription-provider"]')) {
       radio.checked = radio.value === data.provider;
     }
@@ -1013,16 +1025,16 @@
       ? 'Chiave salvata (' + key.hint + '). Lascia il campo vuoto per tenerla.'
       : 'Nessuna chiave salvata: molti servizi interni non la chiedono.';
     byId('transcription-key-remove-label').hidden = !key;
-    byId('transcription-builtin-note').hidden = data.provider !== 'builtin' || data.builtin.model !== null;
     showTranscriptionFields();
   }
 
-  async function loadTranscription() {
+  // `nowOnly`: il modulo resta com'è, con ciò che si sta scrivendo.
+  async function loadTranscription(nowOnly) {
     let data;
     try {
       data = await api('GET', '/transcription');
     } catch (e) {
-      if (e instanceof Unauthorized) throw e;
+      if (e instanceof Unauthorized || nowOnly) throw e;
       // Come «Embedding»: senza le rotte di calcolo la sezione non c'è, un altro errore si legge qui.
       byId('transcription-section').hidden = e.status === 404;
       byId('transcription-form').hidden = true;
@@ -1031,7 +1043,8 @@
       syncNav();
       return;
     }
-    renderTranscription(data);
+    if (nowOnly) renderTranscriptionNow(data);
+    else renderTranscription(data);
   }
 
   async function saveTranscription() {

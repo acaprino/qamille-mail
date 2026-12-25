@@ -521,16 +521,28 @@ pub fn looks_like_wav(bytes: &[u8]) -> bool {
     bytes.len() > 44 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WAVE"
 }
 
-/// Duration in seconds of a PCM or float WAV, for the quota and `verbose_json`. It comes from
-/// what the decoder will really read: the rate, channels and bits per sample of the `fmt ` chunk
-/// and the bytes actually present in `data` (never the `byte_rate` or the sizes the client
-/// declares). `None` when the header does not allow that: the caller refuses the audio.
-pub fn wav_seconds(bytes: &[u8]) -> Option<f64> {
+/// The samples of a WAV and how to read them: the `fmt ` fields and the first `data` chunk.
+struct Pcm<'a> {
+    /// 1 integers, 3 IEEE float.
+    tag: u16,
+    channels: u16,
+    rate: u32,
+    bits: u16,
+    /// Bytes of one frame (channels x bits).
+    frame: u16,
+    /// Whole frames only.
+    data: &'a [u8],
+}
+
+/// The end of the SubFormat of `WAVE_FORMAT_EXTENSIBLE`, after the two bytes of the real encoding.
+const SUBFORMAT_TAIL: [u8; 14] = [0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71];
+
+fn pcm(bytes: &[u8]) -> Option<Pcm<'_>> {
     if !looks_like_wav(bytes) {
         return None;
     }
     let mut position = 12usize;
-    let mut format: Option<(u32, u64)> = None; // (sample rate, bytes of one frame)
+    let mut format: Option<Pcm<'_>> = None;
     while position.checked_add(8)? <= bytes.len() {
         let id = &bytes[position..position + 4];
         let size = u32::from_le_bytes(bytes[position + 4..position + 8].try_into().ok()?) as usize;
@@ -539,27 +551,73 @@ pub fn wav_seconds(bytes: &[u8]) -> Option<f64> {
             if size < 16 || body.checked_add(16)? > bytes.len() {
                 return None;
             }
-            let tag = u16::from_le_bytes(bytes[body..body + 2].try_into().ok()?);
-            let channels = u16::from_le_bytes(bytes[body + 2..body + 4].try_into().ok()?) as u64;
+            let mut tag = u16::from_le_bytes(bytes[body..body + 2].try_into().ok()?);
+            let channels = u16::from_le_bytes(bytes[body + 2..body + 4].try_into().ok()?);
             let rate = u32::from_le_bytes(bytes[body + 4..body + 8].try_into().ok()?);
-            let bits = u16::from_le_bytes(bytes[body + 14..body + 16].try_into().ok()?) as u64;
-            // PCM, IEEE float, extensible: the encodings whose frame size is channels x bits.
+            let bits = u16::from_le_bytes(bytes[body + 14..body + 16].try_into().ok()?);
+            // Extensible: the encoding is in the SubFormat.
+            if tag == 0xFFFE {
+                let sub_format = bytes.get(body + 24..body + 40).filter(|sub| size >= 40 && sub[2..] == SUBFORMAT_TAIL)?;
+                tag = u16::from_le_bytes([sub_format[0], sub_format[1]]);
+            }
+            // PCM and IEEE float: the encodings whose frame size is channels x bits.
             // Compressed ones (ADPCM...) would decode to more samples than their size says.
-            if !matches!(tag, 1 | 3 | 0xFFFE) || channels == 0 || rate == 0 || bits == 0 || bits % 8 != 0 || bits > 64 {
+            if !matches!(tag, 1 | 3) || channels == 0 || rate == 0 || bits == 0 || bits % 8 != 0 || bits > 64 {
                 return None;
             }
-            format = Some((rate, channels * bits / 8));
+            format = Some(Pcm { tag, channels, rate, bits, frame: channels.checked_mul(bits / 8)?, data: &[] });
         } else if id == b"data" {
-            let (rate, frame) = format?;
-            let length = size.min(bytes.len().saturating_sub(body)) as u64;
-            if length < frame {
-                return None;
-            }
-            return Some((length / frame) as f64 / rate as f64);
+            let format = format?;
+            let length = size.min(bytes.len().saturating_sub(body));
+            let whole = length - length % usize::from(format.frame);
+            return (whole > 0).then(|| Pcm { data: &bytes[body..body + whole], ..format });
         }
         position = body.checked_add(size)?.checked_add(size % 2)?;
     }
     None
+}
+
+/// Duration in seconds of a PCM or float WAV, for the quota and `verbose_json`. It comes from
+/// what the decoder will really read: the rate, channels and bits per sample of the `fmt ` chunk
+/// and the bytes actually present in `data` (never the `byte_rate` or the sizes the client
+/// declares). `None` when the header does not allow that: the caller refuses the audio.
+pub fn wav_seconds(bytes: &[u8]) -> Option<f64> {
+    pcm(bytes).map(|pcm| (pcm.data.len() / usize::from(pcm.frame)) as f64 / f64::from(pcm.rate))
+}
+
+/// The same audio in a new file that holds only the samples [`wav_seconds`] counted. For a decoder
+/// that is not `whisper-cli`: ffmpeg also reads the `data` chunks after the first.
+pub fn counted_wav(bytes: &[u8]) -> Option<Vec<u8>> {
+    let pcm = pcm(bytes)?;
+    Some(wav_file(pcm.tag, pcm.channels, pcm.rate, pcm.bits, pcm.data))
+}
+
+/// One second of silence (16 kHz, mono, 16 bits): what a service is tried with.
+pub fn silent_second() -> Vec<u8> {
+    wav_file(1, 1, 16_000, 16, &[0; 32_000])
+}
+
+fn wav_file(tag: u16, channels: u16, rate: u32, bits: u16, data: &[u8]) -> Vec<u8> {
+    let frame = channels * (bits / 8);
+    // An upload is a few tens of megabytes: its length fits.
+    let length = data.len() as u32;
+    let padding = length % 2;
+    let mut wav = Vec::with_capacity(45 + data.len());
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + length + padding).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&tag.to_le_bytes());
+    wav.extend_from_slice(&channels.to_le_bytes());
+    wav.extend_from_slice(&rate.to_le_bytes());
+    wav.extend_from_slice(&rate.saturating_mul(u32::from(frame)).to_le_bytes());
+    wav.extend_from_slice(&frame.to_le_bytes());
+    wav.extend_from_slice(&bits.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&length.to_le_bytes());
+    wav.extend_from_slice(data);
+    wav.resize(wav.len() + padding as usize, 0);
+    wav
 }
 
 #[cfg(test)]
@@ -714,5 +772,44 @@ mod mirror_tests {
         adpcm[20..22].copy_from_slice(&2u16.to_le_bytes());
         assert_eq!(wav_seconds(&adpcm), None);
         assert_eq!(wav_seconds(&wav_with(32_000, 0, 100)), None);
+    }
+
+    /// [`wav_with`] of one second as `WAVE_FORMAT_EXTENSIBLE`, with the encoding `sub_format`.
+    fn extensible(sub_format: u16) -> Vec<u8> {
+        let mut wav = wav_with(32_000, 32_000, 32_000);
+        // 24 more bytes at the end of `fmt `.
+        wav[16..20].copy_from_slice(&40u32.to_le_bytes());
+        wav[20..22].copy_from_slice(&0xFFFEu16.to_le_bytes());
+        let mut extension = vec![22, 0, 16, 0, 4, 0, 0, 0];
+        extension.extend_from_slice(&sub_format.to_le_bytes());
+        extension.extend_from_slice(&SUBFORMAT_TAIL);
+        [&wav[..36], &extension, &wav[36..]].concat()
+    }
+
+    #[test]
+    fn an_extensible_wav_is_read_by_its_sub_format() {
+        assert_eq!(wav_seconds(&extensible(1)), Some(1.0));
+        // MP3 inside: hours of audio in the bytes of a second.
+        assert_eq!(wav_seconds(&extensible(0x55)), None);
+        let mut cut = extensible(1);
+        cut[16..20].copy_from_slice(&16u32.to_le_bytes());
+        assert_eq!(wav_seconds(&cut), None, "no SubFormat");
+    }
+
+    #[test]
+    fn a_counted_wav_holds_only_the_samples_the_quota_counted() {
+        let one = wav_with(0, 32_000, 32_000);
+        let mut two = one.clone();
+        two.extend_from_slice(b"data");
+        two.extend_from_slice(&320_000u32.to_le_bytes());
+        two.resize(two.len() + 320_000, 7);
+        assert_eq!(wav_seconds(&two), Some(1.0));
+        let counted = counted_wav(&two).unwrap();
+        assert_eq!(counted, silent_second());
+        assert_eq!((counted.len(), wav_seconds(&counted)), (44 + 32_000, Some(1.0)));
+        assert_eq!(counted_wav(&extensible(1)).unwrap(), counted, "the plain header of the same samples");
+        // Half a frame at the end is no sample.
+        assert_eq!(counted_wav(&wav_with(32_000, 32_001, 32_001)).unwrap(), counted);
+        assert_eq!(counted_wav(b"ID3"), None);
     }
 }

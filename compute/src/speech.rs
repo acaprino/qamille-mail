@@ -498,7 +498,7 @@ pub fn parse_output(value: &serde_json::Value) -> Result<Vec<Segment>, SpeechErr
     let mut out = Vec::new();
     for row in rows {
         let text = row["text"].as_str().unwrap_or("").trim();
-        if text.is_empty() || text.starts_with("[_") || text == "[BLANK_AUDIO]" {
+        if is_blank(text) {
             continue;
         }
         let from = row["offsets"]["from"].as_u64().ok_or_else(|| failed("The speech recognizer returned invalid timestamps."))?;
@@ -509,6 +509,11 @@ pub fn parse_output(value: &serde_json::Value) -> Result<Vec<Segment>, SpeechErr
         out.push(Segment { start_ms: from, end_ms: to, text: text.to_owned() });
     }
     Ok(out)
+}
+
+/// A row without speech: no text, or a marker of whisper.cpp (`[BLANK_AUDIO]`, `[_…]`).
+pub fn is_blank(text: &str) -> bool {
+    text.is_empty() || text.starts_with("[_") || text == "[BLANK_AUDIO]"
 }
 
 /// A RIFF/WAVE header: the only container `whisper-cli` reads here.

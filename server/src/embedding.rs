@@ -58,8 +58,8 @@ pub const IMAGES_UNAVAILABLE: &str = "Images are not searched with this server's
 const TIMEOUT: Duration = Duration::from_secs(60);
 /// La chiamata di prova finisce prima della richiesta del pannello (30 s), che altrimenti
 /// direbbe «tempo scaduto» mentre il server cambia modello lo stesso.
-const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
-const PROBE_UNREACHABLE: &str = "Il servizio non ha risposto entro 20 secondi a questo indirizzo: se sta ancora caricando il modello, riprova tra un minuto.";
+pub(crate) const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
+pub(crate) const PROBE_UNREACHABLE: &str = "Il servizio non ha risposto entro 20 secondi a questo indirizzo: se sta ancora caricando il modello, riprova tra un minuto.";
 const SAVE_IN_PROGRESS: &str = "Un altro salvataggio è in corso: riprova tra poco.";
 /// Sotto questa somiglianza tra due vettori della stessa frase di prova, dietro il nome non c'è
 /// più lo stesso modello.
@@ -90,7 +90,7 @@ pub enum RemoteError {
 
 impl RemoteError {
     /// Per il log: mai un contenuto.
-    fn label(&self) -> &'static str {
+    pub(crate) fn label(&self) -> &'static str {
         match self {
             RemoteError::NotResolved(_) => "not_resolved",
             RemoteError::PublicAddress(_) => "public_address",
@@ -164,8 +164,35 @@ pub(crate) fn internal_agent(config: ureq::config::Config) -> ureq::Agent {
     ureq::Agent::with_parts(config, DefaultConnector::new(), InternalOnly::<DefaultResolver>::default())
 }
 
+/// Il client verso un servizio interno scelto dal pannello (embedding, trascrizione).
+pub(crate) fn service_agent(timeout: Duration) -> ureq::Agent {
+    internal_agent(
+        ureq::Agent::config_builder()
+            .timeout_global(Some(timeout))
+            .max_redirects(0)
+            .max_redirects_will_error(false)
+            .http_status_as_error(false)
+            // Mai il proxy dell'ambiente (HTTP_PROXY...): l'indirizzo lo sceglie l'operatore.
+            .proxy(None)
+            .build(),
+    )
+}
+
+/// Una risposta del servizio che non è un successo.
+pub(crate) fn status_error(status: u16, headers: &ureq::http::HeaderMap) -> RemoteError {
+    match status {
+        401 | 403 => RemoteError::KeyRefused,
+        413 => RemoteError::TooLarge,
+        429 => RemoteError::RateLimited {
+            retry_after_s: headers.get("retry-after").and_then(|value| value.to_str().ok()).and_then(|value| value.trim().parse::<u64>().ok()),
+        },
+        // Anche un redirect: non si segue mai.
+        other => RemoteError::Status(other),
+    }
+}
+
 /// Perché la richiesta non è partita: il nome, poi tutto il resto (nessun dettaglio di rete).
-fn transport_error(error: &ureq::Error, host: &str) -> RemoteError {
+pub(crate) fn transport_error(error: &ureq::Error, host: &str) -> RemoteError {
     match error {
         ureq::Error::HostNotFound => RemoteError::NotResolved(host.to_owned()),
         ureq::Error::Io(io) if io.get_ref().is_some_and(|inner| inner.is::<PublicAddressFound>()) => RemoteError::PublicAddress(host.to_owned()),
@@ -278,15 +305,7 @@ impl fmt::Debug for RemoteEmbedder {
 
 impl RemoteEmbedder {
     fn new(base: &BaseUrl, model: String, identity: String, key: Option<ApiKey>, timeout: Duration) -> RemoteEmbedder {
-        let config = ureq::Agent::config_builder()
-            .timeout_global(Some(timeout))
-            .max_redirects(0)
-            .max_redirects_will_error(false)
-            .http_status_as_error(false)
-            // Mai il proxy dell'ambiente (HTTP_PROXY...): l'indirizzo lo sceglie l'operatore.
-            .proxy(None)
-            .build();
-        let agent = internal_agent(config);
+        let agent = service_agent(timeout);
         RemoteEmbedder { url: base.endpoint("/embeddings"), host: base.host.clone(), model, identity, key, agent, last_error: Mutex::new(None) }
     }
 
@@ -338,19 +357,7 @@ impl RemoteEmbedder {
         let mut response = request.send(&body[..]).map_err(|error| transport_error(&error, &self.host))?;
         let status = response.status().as_u16();
         if !(200..300).contains(&status) {
-            return Err(match status {
-                401 | 403 => RemoteError::KeyRefused,
-                413 => RemoteError::TooLarge,
-                429 => RemoteError::RateLimited {
-                    retry_after_s: response
-                        .headers()
-                        .get("retry-after")
-                        .and_then(|value| value.to_str().ok())
-                        .and_then(|value| value.trim().parse::<u64>().ok()),
-                },
-                // Anche un redirect: non si segue mai.
-                other => RemoteError::Status(other),
-            });
+            return Err(status_error(status, response.headers()));
         }
         let raw = response
             .body_mut()
@@ -698,9 +705,10 @@ impl Records {
     }
 }
 
-/// Il corpo di `PUT /admin/api/embedding`. Mai in un `Debug`: può portare la chiave.
+/// Il corpo di `PUT /admin/api/embedding` e `/admin/api/transcription`. Mai in un `Debug`: può
+/// portare la chiave.
 #[derive(Deserialize)]
-pub struct EmbeddingSettingsInput {
+pub struct ServiceSettingsInput {
     pub provider: String,
     #[serde(default)]
     pub base_url: Option<String>,
@@ -711,6 +719,15 @@ pub struct EmbeddingSettingsInput {
     pub api_key: Option<String>,
     #[serde(default)]
     pub remove_api_key: bool,
+}
+
+/// Un salvataggio alla volta; il secondo non aspetta il primo (la sua prova può durare 20 s).
+pub(crate) fn one_at_a_time(lock: &Mutex<()>) -> Result<MutexGuard<'_, ()>, String> {
+    match lock.try_lock() {
+        Ok(guard) => Ok(guard),
+        Err(TryLockError::Poisoned(poisoned)) => Ok(poisoned.into_inner()),
+        Err(TryLockError::WouldBlock) => Err(SAVE_IN_PROGRESS.to_owned()),
+    }
 }
 
 /// Il modello di embedding dal pannello: cosa è salvato, cosa gira, e il cambio a caldo.
@@ -755,15 +772,6 @@ impl EmbeddingAdmin {
             holder.quiet_for(left);
         }
         EmbeddingAdmin { holder, local, file, records_path, pause, lock: Mutex::new(()) }
-    }
-
-    /// Un salvataggio alla volta; il secondo non aspetta il primo (la sua prova può durare 20 s).
-    fn one_at_a_time(&self) -> Result<MutexGuard<'_, ()>, String> {
-        match self.lock.try_lock() {
-            Ok(guard) => Ok(guard),
-            Err(TryLockError::Poisoned(poisoned)) => Ok(poisoned.into_inner()),
-            Err(TryLockError::WouldBlock) => Err(SAVE_IN_PROGRESS.to_owned()),
-        }
     }
 
     /// Il nome che le app vedono con `remote` in uso (`None`: il modello locale).
@@ -817,8 +825,8 @@ impl EmbeddingAdmin {
     }
 
     /// Prova il servizio, poi salva e applica: se la prova non riesce non cambia nulla.
-    pub fn update(&self, input: EmbeddingSettingsInput) -> Result<serde_json::Value, String> {
-        let _one_at_a_time = self.one_at_a_time()?;
+    pub fn update(&self, input: ServiceSettingsInput) -> Result<serde_json::Value, String> {
+        let _one_at_a_time = one_at_a_time(&self.lock)?;
         let provider = input.provider.trim();
         if provider == PROVIDER_BUILTIN {
             return self.back_to_builtin();
@@ -869,7 +877,7 @@ impl EmbeddingAdmin {
 
     /// Cancella le impostazioni salvate: torna il modello locale.
     pub fn reset(&self) -> Result<serde_json::Value, String> {
-        let _one_at_a_time = self.one_at_a_time()?;
+        let _one_at_a_time = one_at_a_time(&self.lock)?;
         self.back_to_builtin()
     }
 

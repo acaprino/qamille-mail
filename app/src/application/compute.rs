@@ -21,6 +21,8 @@ pub const EMBEDDING_BATCH: usize = 16;
 pub const LOCAL_IDENTITY: &str = "local";
 /// Prefix of the speech models of the server (`whisper-base`).
 pub const SPEECH_MODEL_PREFIX: &str = "whisper-";
+/// Prefix of the assistant's own models of the server (`llm-piccolo`).
+pub const ASSISTANT_MODEL_PREFIX: &str = "llm-";
 /// Quantization of the local model's files (D4: recorded, never blocking).
 pub const EMBEDDING_QUANTIZATION: &str = "q4f16";
 
@@ -205,6 +207,14 @@ impl ComputeHealth {
         let speech: Vec<&ComputeModel> = self.models.iter().filter(|model| model.id.starts_with(SPEECH_MODEL_PREFIX)).collect();
         speech.iter().rev().find(|model| model.ready()).or_else(|| speech.iter().find(|model| model.state == "downloading")).copied()
     }
+    /// The assistant's model, when the server lists it: the one it declares or, on a server older
+    /// than that, one on its way. `None` with a connected service.
+    pub fn assistant_model(&self) -> Option<&ComputeModel> {
+        match &self.assistant {
+            Some(id) => self.model(id),
+            None => self.models.iter().find(|model| model.id.starts_with(ASSISTANT_MODEL_PREFIX) && model.state == "downloading"),
+        }
+    }
 }
 
 pub trait ComputeGateway: Send + Sync {
@@ -310,5 +320,20 @@ mod tests {
         health.models.push(model("our-speech", "ready"));
         health.transcription = Some("our-speech".into());
         assert_eq!(speech(&health).as_deref(), Some("our-speech"));
+    }
+
+    #[test]
+    fn the_assistant_model_is_the_declared_one_or_one_on_its_way() {
+        let model = |id: &str, state: &str| ComputeModel { id: id.into(), state: state.into(), ..Default::default() };
+        let assistant = |health: &ComputeHealth| health.assistant_model().map(|m| m.id.clone());
+        let mut health = ComputeHealth { models: vec![model("llm-piccolo", "missing"), model("llm-medio", "missing")], ..Default::default() };
+        // An older server lists its whole catalog, also with a connected service: missing says nothing.
+        assert_eq!(assistant(&health), None);
+        health.models[1].state = "downloading".into();
+        assert_eq!(assistant(&health).as_deref(), Some("llm-medio"));
+        health.assistant = Some("llm-piccolo".into());
+        assert_eq!(assistant(&health).as_deref(), Some("llm-piccolo"));
+        health.assistant = Some("a-connected-service".into());
+        assert_eq!(assistant(&health), None);
     }
 }

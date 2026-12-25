@@ -543,7 +543,7 @@ impl ComputeFactory {
                 }
                 status.search = health.model(&server.model).cloned();
                 status.transcription = health.speech_model().cloned();
-                status.assistant = health.assistant.as_deref().and_then(|id| health.model(id)).cloned();
+                status.assistant = health.assistant_model().cloned();
                 status.models = health.models;
             }
             Err(error) if error.code == codes::UNAUTHORIZED => status.unlinked = true,

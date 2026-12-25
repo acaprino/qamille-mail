@@ -8,6 +8,8 @@ use std::{
 /// Why the server's engine cannot transcribe when no server is connected. A module constant
 /// (not an associated one) so that `MeetingProcessor` stays usable as a trait object.
 pub const NO_SERVER_BLOCKER: &str = "Collega un server Qamille in Impostazioni per trascrivere con il motore del server.";
+/// The same in Professional, where the server is fixed and only the subscription can be missing.
+pub const NO_SUBSCRIPTION_BLOCKER: &str = "Per trascrivere serve un abbonamento Qamille attivo: lo attivi dalle Impostazioni.";
 
 /// Held until a worker exits. The operating system releases it after a crash.
 pub trait MeetingJobLease: Send + Sync {

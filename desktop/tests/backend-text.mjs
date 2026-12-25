@@ -299,6 +299,10 @@ test('the messages of the simple Meetings page are translated to English', () =>
   const expected = {
     'Installa il modello di trascrizione in Impostazioni.': 'Install the transcription model in Settings.',
     'La trascrizione non è ancora pronta sul server.': 'Transcription is not ready on the server yet.',
+    'Collega un server Qamille in Impostazioni per trascrivere con il motore del server.': 'Connect a Qamille server in Settings to transcribe with the engine of the server.',
+    'Per trascrivere serve un abbonamento Qamille attivo: lo attivi dalle Impostazioni.': 'Transcribing needs an active Qamille subscription: start one in Settings.',
+    // Written in a job that failed before the update.
+    'Installa il modello locale prima della trascrizione.': 'Transcription is not ready on the server yet.',
     'Configura un endpoint compatibile OpenAI in Impostazioni per trascrivere in remoto.': 'Set up an OpenAI-compatible endpoint in Settings to transcribe remotely.',
     "L'audio di questa riunione è stato eliminato dopo la trascrizione.": 'The audio of this meeting was deleted after transcription.',
     "Non c'è audio da eliminare.": 'There is no audio to delete.',

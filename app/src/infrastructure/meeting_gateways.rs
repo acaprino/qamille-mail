@@ -8,6 +8,7 @@ use crate::{
         meeting::*,
         model::{AiProvider, Settings},
     },
+    edition::{Edition, edition},
 };
 use std::{
     path::{Path, PathBuf},
@@ -101,7 +102,10 @@ impl MeetingProcessor for ProcessingEngine {
             ENGINE_COMPUTE => match self.server_transcribes() {
                 Ok(ready) => (!ready).then(|| meeting_processing::SERVER_NOT_READY.into()),
                 Err(error) if error.code == crate::application::compute::codes::NOT_CONNECTED => {
-                    Some(crate::application::meeting_ports::NO_SERVER_BLOCKER.into())
+                    Some(match edition() {
+                        Edition::SelfHosted => NO_SERVER_BLOCKER.into(),
+                        Edition::Professional { .. } => NO_SUBSCRIPTION_BLOCKER.into(),
+                    })
                 }
                 Err(error) => Some(error.message),
             },

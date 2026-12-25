@@ -462,6 +462,8 @@ const EXACT = new Map<string, string>([
   ['The local sign-in address stopped', "L'indirizzo locale per l'accesso si è fermato."],
   ['The browser could not be opened', 'Non è stato possibile aprire il browser.'],
   ['Your Qamille subscription is not active: compute on the server is paused. Subscribe in Settings.', 'Il tuo abbonamento Qamille non è attivo: il calcolo sul server è in pausa. Abbonati dalle Impostazioni.'],
+  // Not said any more, but still written in the transcriptions that failed before the update.
+  ['Your Qamille subscription is not active: compute on the server is paused. Subscribe in Settings → Compute, or continue without a server.', 'Il tuo abbonamento Qamille non è attivo: il calcolo sul server è in pausa. Abbonati dalle Impostazioni.'],
   ['The search tokens of your plan are used up for this month: indexing and semantic search on the server are paused until they renew.', "I token di ricerca del tuo piano sono finiti per questo mese: indicizzazione e ricerca per significato sul server sono ferme finché non si rinnovano."],
   ['The transcription minutes of your plan are used up for this month: transcription on the server is paused until they renew.', 'I minuti di trascrizione del tuo piano sono finiti per questo mese: la trascrizione sul server è ferma finché non si rinnovano.'],
   ['The assistant tokens of your plan are used up for this month: the assistant on the server is paused until they renew.', "I token dell'assistente del tuo piano sono finiti per questo mese: l'assistente sul server è fermo finché non si rinnovano."],
@@ -586,6 +588,7 @@ const EXACT = new Map<string, string>([
   // Transcription in the compute server (whisper.cpp)
   ['The speech recognizer whisper-cli is not installed on the compute server.', 'Sul server di calcolo non è installato il riconoscitore vocale whisper-cli.'],
   ['The transcription service of this server is not answering. Try again in a few minutes.', 'Il servizio di trascrizione del server non risponde. Riprova tra qualche minuto.'],
+  ['The transcription service refused this audio.', 'Il servizio di trascrizione ha rifiutato questo audio.'],
   ['Install the transcription model before transcribing.', 'Installa il modello di trascrizione prima di trascrivere.'],
   ['Install or reinstall the transcription model: it includes the Whisper engine.', 'Installa o reinstalla il modello di trascrizione: comprende il motore Whisper.'],
   ['The transcription model has the wrong size. Reinstall the model.', 'Il modello di trascrizione ha una dimensione errata. Reinstalla il modello.'],
@@ -1093,6 +1096,10 @@ const EXACT_ENGLISH = new Map<string, string>([
   ['Lingua di trascrizione non valida.', 'Invalid transcription language.'],
   ['La registrazione è vuota.', 'The recording is empty.'],
   ['La trascrizione non è ancora pronta sul server.', 'Transcription is not ready on the server yet.'],
+  // Not said any more, but still written in the transcriptions that failed before the update.
+  ['Installa il modello locale prima della trascrizione.', 'Transcription is not ready on the server yet.'],
+  ['Collega un server Qamille in Impostazioni per trascrivere con il motore del server.', 'Connect a Qamille server in Settings to transcribe with the engine of the server.'],
+  ['Per trascrivere serve un abbonamento Qamille attivo: lo attivi dalle Impostazioni.', 'Transcribing needs an active Qamille subscription: start one in Settings.'],
   ['La trascrizione remota richiede un endpoint compatibile OpenAI configurato.', 'Remote transcription needs a configured OpenAI-compatible endpoint.'],
   ['Nome del modello remoto non valido.', 'Invalid remote model name.'],
   ['Provider di trascrizione sconosciuto.', 'Unknown transcription provider.'],

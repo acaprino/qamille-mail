@@ -104,7 +104,7 @@ nuovi accessi) si perdono: conserva prima, da qualche parte, i file che sostitui
 
 ## Collegamento a un server Qamille
 
-Se hai collegato Qamille a un server (Impostazioni → Calcolo), il collegamento
+Se hai collegato Qamille a un server (Impostazioni → Calcolo, o Account Qamille in Professional), il collegamento
 è salvato nelle credenziali di data, voce `server-session`, insieme
 all'identità di questo dispositivo. La password non viene mai salvata.
 
@@ -112,7 +112,7 @@ Copiare la cartella sullo stesso utente di Windows, o altrove con la frase di
 trasferimento, copia anche il collegamento e l'identità del dispositivo:
 per il server le due copie sono **un solo dispositivo**, e disattivarne una
 scollega anche l'altra. Prima di dare la cartella a un'altra persona usa
-**Esci da questo dispositivo** in Impostazioni → Calcolo.
+**Esci da questo dispositivo** in Impostazioni → Calcolo (Account Qamille in Professional).
 
 L'edizione Professional (installata in `D:\Software\Qamille-Professional`, e l'installer per
 utente) si collega solo al proprio server; aprendo con essa una cartella data che

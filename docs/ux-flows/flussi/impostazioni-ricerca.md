@@ -92,7 +92,7 @@ Alla fine del flusso chiudi il contesto con `await context.close()`.
 
 ## Varianti e casi limite
 
-- Senza server ogni casella dice «Ricerca per significato: serve un server»; il server si collega in Impostazioni → «Calcolo».
+- Senza server ogni casella dice «Ricerca per significato: serve un server»; il server si collega in Impostazioni → «Calcolo». In Professional la riga dice «Ricerca per significato: serve un abbonamento attivo».
 - «Includi Spam e Cestino» compare nella sezione di recupero dello storico di Gmail, quando disponibile. Per mostrarla nell’anteprima imposta `window.__previewHistory = { state: "running", total: 100 }` prima dell’avvio.
 - L’avanzamento dell’indicizzazione compare anche in Cronologia delle attività.
 

@@ -35,9 +35,15 @@ docker compose -f compose.local.yaml run --rm server user create <nome>
 
 Il comando stampa la password provvisoria: l'app la chiede al primo accesso e ne fa scegliere una tua.
 
-## 6. Scaricare i modelli
+## 6. Dare al server ricerca, trascrizione e assistente
 
-Apri `http://127.0.0.1:8788/admin`, accedi con la chiave amministratore e installa EmbeddingGemma e Whisper. Per l'assistente interno scrivi in `.env` `QAMILLE_LLM_PROVIDER=builtin`, `QAMILLE_LLM_BUILTIN_MODEL=llm-piccolo` e `QAMILLE_LLM_ACCEPT_LICENSE=gemma` (accetti le condizioni del modello) e riavvia il server: scarica da solo `llm-piccolo` in background (circa 5,4 GB; finché non ha finito, l'assistente risponde «in preparazione», e i progressi si vedono nella pagina `/admin`). Se preferisci installarlo a mano, lascia `QAMILLE_LLM_ACCEPT_LICENSE` vuota e installa `llm-piccolo` dalla stessa pagina (sezione «Modelli», che mostra memoria e disco richiesti accanto a quelli liberi, e la licenza del modello con l'indirizzo delle sue condizioni: Gemma 4 è Apache-2.0) oppure con `docker compose -f compose.local.yaml exec server qamille-server model install llm-piccolo`. Solo l'amministratore installa i modelli; l'app non può farlo. Poi nell'app, Calcolo, l'assistente è «questo server».
+L'app mostra soltanto se queste tre funzioni sono attive. Come ottenerle si sceglie sul server, per ciascuna, in uno di questi modi:
+
+- **Collegare un servizio compatibile con OpenAI** che hai già (Ollama, vLLM, faster-whisper, LocalAI…), con il modello che vuoi. In `http://127.0.0.1:8788/admin`, con la chiave amministratore, usa le sezioni «Embedding», «Trascrizione» e «Assistente»: indirizzo, nome del modello e, se serve, la chiave. Per ricerca e trascrizione il servizio deve stare su questo PC o nella tua rete. Dal container questo PC si raggiunge come `host.docker.internal`.
+- **Installare un modello sul server**, dalla sezione «Modelli» della stessa pagina.
+- **Lasciar fare al server**: con `QAMILLE_MODELS_AUTO_INSTALL=1` in `.env` scarica da sé, al primo avvio, un modello per la ricerca e uno per la trascrizione. L'assistente resta una scelta tua.
+
+Per l'assistente interno scrivi in `.env` `QAMILLE_LLM_PROVIDER=builtin`, `QAMILLE_LLM_BUILTIN_MODEL=llm-piccolo` e `QAMILLE_LLM_ACCEPT_LICENSE=gemma` (accetti le condizioni del modello) e riavvia il server: scarica da solo `llm-piccolo` in background (circa 5,4 GB; finché non ha finito, l'assistente risponde «in preparazione», e i progressi si vedono nella pagina `/admin`). Se preferisci installarlo a mano, lascia `QAMILLE_LLM_ACCEPT_LICENSE` vuota e installa `llm-piccolo` dalla stessa pagina (sezione «Modelli», che mostra memoria e disco richiesti accanto a quelli liberi, e la licenza del modello con l'indirizzo delle sue condizioni: Gemma 4 è Apache-2.0) oppure con `docker compose -f compose.local.yaml exec server qamille-server model install llm-piccolo`. Solo l'amministratore installa i modelli; l'app non può farlo. Poi nell'app, in Impostazioni, Calcolo, «Che cosa fa il server» dice che cosa è attivo.
 
 Se vuoi che le caselle di posta si ritrovino su ogni computer, genera una chiave una volta sola con `docker compose -f compose.local.yaml run --rm server sync keygen` e scrivila in `.env` come `QAMILLE_SYNC_KEY=...`: è la chiave con cui il server cifra le caselle salvate, e il backup di `server.db` da solo non basta a leggerle (conserva anche la chiave). Senza chiave la sincronizzazione è spenta.
 

@@ -140,7 +140,7 @@ Senza Google e senza posta, con il processore finto:
    ```
 
 2. App Professional che punta a quel server: `set QAMILLE_SERVER=http://127.0.0.1:8787` e `build-release.bat` (`http://` è ammesso solo verso il computer stesso).
-3. Primo avvio: «Accedi», consenso, `mario` con la provvisoria, nuova password. Mario non ha la prova (l'ha creato l'amministratore): la modalità resta «Su questo computer» e Calcolo → Abbonamento mostra i piani.
+3. Primo avvio: «Accedi», consenso, `mario` con la provvisoria, nuova password. Mario non ha la prova (l'ha creato l'amministratore): il calcolo sul server resta in pausa e Impostazioni → Account Qamille mostra i piani.
 4. «Abbonati»: si apre `http://127.0.0.1:8787/billing/fake/checkout/…`; «Paga (riuscito)». L'app dice «Abbonamento attivo» e passa il calcolo al server.
 5. «Gestisci abbonamento» apre la pagina finta di gestione: «Disdici», «Simula rinnovo non riuscito», «Termina subito» mostrano gli altri stati.
 6. `http://127.0.0.1:8788/admin` con la chiave: colonna «Abbonamento», concessioni a mano e prove.

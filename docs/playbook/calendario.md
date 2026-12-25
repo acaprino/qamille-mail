@@ -92,7 +92,7 @@ Usa due profili isolati P1 e P2 e un server Qamille simulato. Prepara una casell
 1. Parti senza sessione. Fai fallire la verifica iniziale e ripristina il servizio. Premi «Riprova», «Crea account», leggi le condizioni, accetta e inserisci una mail di prova. Richiedi il codice, recuperalo dalla posta simulata, completa i campi e crea l’account. Una sola identità e una sola sessione.
 2. Scegli «Accedi» dopo un’uscita, completa il consenso, specifica username o email, password e nome dispositivo. Al successivo avvio con sessione valida si apre la Posta. Ripeti con accesso Google simulato, saltando e poi concedendo separatamente l’accesso alla posta.
 3. Esegui l’accesso su P2. Da P1 usa «Password dimenticata?» e imposta la nuova password con il codice simulato. Controlla la disconnessione degli altri dispositivi nel simulatore e il rifiuto della vecchia password. Rientra con la nuova.
-4. Esegui l’uscita da Impostazioni → Calcolo e riavvia. Professional richiede nuovamente accesso. Ripeti senza rete controllando l’avviso di disconnessione locale. Nell’edizione autonoma verifica l’accesso allo spazio locale senza server.
+4. Esegui l’uscita da Impostazioni → Calcolo (Account Qamille in Professional) e riavvia. Professional richiede nuovamente accesso. Ripeti senza rete controllando l’avviso di disconnessione locale. Nell’edizione autonoma verifica l’accesso allo spazio locale senza server.
 
 ### ACC-E2 · Ripristinare una sola casella · R4
 

@@ -95,7 +95,7 @@ flowchart TD
       'Con una sessione già salvata (`connected: true`) l’avvio va dritto alla posta.',
       '«Cambia» accanto a «Questo computer» rinomina il dispositivo che il server vedrà.',
       'Il pulsante di Google c’è solo se il server lo offre (`google: true`): si chiama «Continua con Google» se il server accetta anche registrazioni con Google (nel gancio `google` e `signup` insieme), altrimenti «Accedi con Google». Nell’app installata apre il browser del sistema.',
-      'Per uscire: Impostazioni → Calcolo → «Esci da questo dispositivo»; l’app torna a questa schermata ([Impostazioni: calcolo](impostazioni-calcolo.md)).',
+      'Per uscire: Impostazioni → Account Qamille → «Esci da questo dispositivo»; l’app torna a questa schermata ([Impostazioni: calcolo](impostazioni-calcolo.md)).',
       'Il server non risponde: vedi [Il server non risponde](avvio-server-non-risponde.md).',
     ],
     native: ['Nell’app la finestra non ha cornice: la schermata porta la barra del titolo con i comandi della finestra.'],

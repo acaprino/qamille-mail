@@ -439,6 +439,7 @@ pub trait MailWatch: Send {
 pub const PICTURES_AT_ONCE: usize = 8 * 1024 * 1024;
 
 pub trait MailGateway: Send + Sync {
+    fn retry_scheduled_delivery(&self, _account: &Account, _reason: &str) -> bool { false }
     fn send_warnings(&self, _account: &Account, _sender: &str, _message: OutgoingMessage)
         -> AppResult<Vec<crate::domain::outbox::SendWarning>> {
         Ok(Vec::new())

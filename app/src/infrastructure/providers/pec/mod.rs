@@ -7,6 +7,7 @@ use crate::infrastructure::providers::imap::{protocol, self as common};
 use super::Remote;
 pub mod catalog;
 mod aruba;
+mod legalmail;
 use crate::application::{AppError, AppResult, ports::*};
 use crate::domain::{
     mail_export::key,
@@ -579,6 +580,9 @@ fn sending_failed(not_taken: bool, error: &str, copy: &Path) -> AppError {
 }
 
 impl MailGateway for PecGateway {
+    fn retry_scheduled_delivery(&self, account: &Account, reason: &str) -> bool {
+        catalog::for_host(&account.imap_host).retry_scheduled_delivery(reason)
+    }
     fn retry_refused_delivery(&self, account: &Account, reason: &str) -> bool {
         catalog::for_host(&account.imap_host).retry_refused_delivery(reason)
     }

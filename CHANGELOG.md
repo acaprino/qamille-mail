@@ -5,6 +5,8 @@ version the files hold is the release's notes on GitHub; the pull request into m
 
 ## Unreleased
 
+- A scheduled Legalmail message refused for sending too fast gets one more attempt after two minutes. A refused password requires a new sign-in.
+
 - Before sending through Aruba PEC, Qamille warns about recipient counts, the encoded size for all recipients and blocked attachment types. You can edit the draft or send anyway.
 - Reconnecting a certified mailbox keeps its saved servers when the provider stays the same.
 

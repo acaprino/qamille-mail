@@ -38,6 +38,7 @@ pub trait PecProvider: Sync {
     }
     /// The common one-hour minimum applies independently of the operator.
     fn retry_password(&self) -> bool { true }
+    fn retry_scheduled_delivery(&self, _reason: &str) -> bool { false }
 }
 
 impl PecProvider for Entry {
@@ -47,7 +48,7 @@ impl PecProvider for Entry {
 static GENERIC: Entry = Entry::new("other", "", "", "");
 static OPERATORS: &[&dyn PecProvider] = &[
     &super::aruba::Aruba,
-    &Entry::new("legalmail", "Legalmail (InfoCert)", "mbox.cert.legalmail.it", "sendm.cert.legalmail.it"),
+    &super::legalmail::Legalmail,
     &Entry::new("namirial", "Namirial", "imaps.sicurezzapostale.it", "smtps.sicurezzapostale.it"),
     &Entry::new("postecertifica", "Postecertifica (Poste Italiane)", "mail.postecertifica.it", "mail.postecertifica.it"),
     &Entry::new("postecert", "Postecert (Poste Italiane)", "mail.postecert.it", "mail.postecert.it"),

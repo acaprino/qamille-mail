@@ -356,3 +356,28 @@ fn scheduled_password_refusal_and_uncertain_delivery_are_never_replayed() {
         assert!(fixture.context.read().unwrap().drafts[0].send_at.is_none());
     }
 }
+
+#[test]
+fn legalmail_never_retries_a_second_refusal_or_a_cancelled_schedule() {
+    for cancel in [false, true] {
+        let refusal = qamille::application::AppError::delivery_not_started(
+            "SMTP: transient error (421): sending rate exceeded");
+        let fixture = legalmail(refusal.clone());
+        fixture.scheduler.send_due().unwrap();
+        *fixture.gateway.refusal.lock().unwrap() = Some(refusal);
+        if cancel {
+            fixture.context.update(|store| {
+                store.drafts[0].send_at = None;
+                store.drafts[0].updated += 1;
+                Ok(())
+            }).unwrap();
+        }
+        fixture.clock.advance(120_000);
+        let failures = fixture.scheduler.send_due().unwrap();
+        assert_eq!(failures.len(), usize::from(!cancel));
+        fixture.clock.advance(180_000);
+        fixture.scheduler.send_due().unwrap();
+        assert_eq!(fixture.gateway.sends.load(Ordering::SeqCst), if cancel { 1 } else { 2 });
+        assert!(fixture.context.read().unwrap().drafts[0].send_at.is_none());
+    }
+}

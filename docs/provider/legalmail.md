@@ -17,3 +17,14 @@ per Legalmail Maxi. Il valore di sei invii al minuto riportato nella proposta in
 richiede conferma per lo specifico piano. Evitare un tetto universale. Nel simulatore distinguere
 una risposta temporanea per frequenza eccessiva da un rifiuto delle credenziali. Verificare anche
 un invio programmato che deve conservare la propria scadenza durante l'attesa.
+
+### Politica di Qamille
+
+Il gestore in `providers/pec/legalmail.rs` segue ADR-0016. Un rifiuto della password
+richiede un nuovo accesso esplicito. La [RFC 5321 §4.2.1](https://www.rfc-editor.org/rfc/rfc5321#section-4.2.1)
+(consultata il 26 dicembre 2026) distingue i rifiuti temporanei 4xx da quelli
+permanenti 5xx. Per l’invio programmato locale, solo un rifiuto SMTP temporaneo
+che indica un invio troppo frequente consente un nuovo tentativo dopo due minuti.
+L’intervallo è una scelta di Qamille. Le frasi di prova sono sintetiche. Restano
+esclusi gli esiti incerti e i messaggi modificati. La data originale rimane sulla
+bozza. Il secondo tentativo usa gli stessi allegati e identificativi.

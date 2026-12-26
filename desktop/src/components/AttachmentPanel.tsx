@@ -113,6 +113,7 @@ export default function AttachmentPanel({ emailId, attachment, notify, dark, clo
       attachment={{ ...attachment, name: current.name, size: current.size, mime: current.mime }}
       path={current.path}
       notify={notify}
+      fill={presentation !== 'tab'}
     />
   );
   // The way back names where it leads: the level the shown one was opened from. An attached message is often named
@@ -152,7 +153,8 @@ export default function AttachmentPanel({ emailId, attachment, notify, dark, clo
         }
         tools={backTo}
       >
-        <Column pad="lg">{content}</Column>
+        {/* A preview has its own room at the edges: the height of the panel reaches only the part right inside it. */}
+        {current.message ? <Column pad="lg">{content}</Column> : content}
       </Panel>
     </SidePanel>
   );

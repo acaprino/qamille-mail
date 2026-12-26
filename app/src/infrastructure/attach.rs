@@ -3,6 +3,7 @@
 //! to the compute server (spec D3: the document readers live in `qamille-server`).
 
 use crate::application::compute::codes;
+use crate::application::document_preview_ports::content_type;
 use crate::application::{AppError, AppResult};
 use crate::model::Attachment;
 use crate::rules::ATTACHMENT_CAP_BYTES;
@@ -22,9 +23,9 @@ fn extension(name: &str) -> String {
 }
 
 /// Text of a file that needs no document reader, as the former in-process reader gave it;
-/// `None` for the formats of [`needs_reader`].
+/// `None` for the formats of [`needs_reader`] and for a PDF, whatever its name.
 pub fn plain_text(name: &str, bytes: &[u8]) -> Option<Result<String, String>> {
-    if needs_reader(name) {
+    if needs_reader(name) || content_type(bytes) == Some("application/pdf") {
         return None;
     }
     let text = match extension(name).as_str() {
@@ -38,8 +39,12 @@ pub fn plain_text(name: &str, bytes: &[u8]) -> Option<Result<String, String>> {
         "wav" | "mp3" | "m4a" | "ogg" => return Some(Err("Audio file: open it to listen.".into())),
         _ => {
             let s = decode_text(bytes);
-            let printable = s.chars().filter(|c| !c.is_control() || c.is_whitespace()).count();
-            if printable * 10 > s.chars().count() * 9 { s } else { return Some(Err("Binary file, no text preview.".into())) }
+            // What was not understood is a sign too, and no text has a zero.
+            let signs = s.chars().filter(|c| *c == char::REPLACEMENT_CHARACTER || (c.is_control() && !c.is_whitespace())).count();
+            if s.contains('\0') || signs * 10 >= s.chars().count() {
+                return Some(Err("Binary file, no text preview.".into()));
+            }
+            s
         }
     };
     Some(Ok(text.trim().to_string()))
@@ -53,7 +58,11 @@ pub fn document_text(name: &str, bytes: &[u8]) -> AppResult<String> {
     }
     match plain_text(name, bytes) {
         Some(result) => result.map_err(|message| AppError::new(codes::DOCUMENT_UNREADABLE, message)),
-        None => super::compute_factory::current().extract_document(name, bytes),
+        None => {
+            // The server goes by the name: a PDF known only by its first bytes takes it here.
+            let known = if needs_reader(name) { name.to_string() } else { format!("{name}.pdf") };
+            super::compute_factory::current().extract_document(&known, bytes)
+        }
     }
 }
 

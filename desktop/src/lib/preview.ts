@@ -985,6 +985,8 @@ export async function previewCommand(
         message: 'The browser preview cannot open saved files. Open the desktop app.',
         code: 'preview_unsupported',
       };
+    case 'message_pictures':
+      return [];
     case 'attachment_preview_source':
       throw {
         message: 'The browser preview cannot read attachment files. Open the desktop app.',

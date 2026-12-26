@@ -717,3 +717,34 @@ fn the_desktop_catalog_and_the_mail_adapter_agree_on_every_host() {
         assert_eq!(for_host(host).entry().id, "other");
     }
 }
+
+#[test]
+fn aruba_advises_before_sending_without_blocking_ordinary_validation() {
+    use qamille::domain::outbox::SendWarning;
+    let mailbox = Mailbox::new(u64::MAX);
+    let drafts = DraftService::new(mailbox.context.clone());
+    let file = mailbox.root.join("allegato.ExE");
+    std::fs::write(&file, b"example").unwrap();
+    mailbox.context.update(|store| {
+        store.accounts[0].imap_host = "imap.pec.it".into();
+        store.drafts = vec![Draft {
+            id: 5, account_id: 1, updated: 20,
+            to: (0..500).map(|id| format!("test{id}@example.org")).collect::<Vec<_>>().join(","),
+            cc: "studio@example.org".into(),
+            attachments: vec![file.to_string_lossy().into_owned()],
+            ..Default::default()
+        }];
+        Ok(())
+    }).unwrap();
+    assert!(drafts.send_warnings(5, 19).is_err());
+    let warnings = drafts.send_warnings(5, 20).unwrap();
+    assert!(warnings.contains(&SendWarning::Recipients { actual: 501, limit: 500 }));
+    assert!(warnings.contains(&SendWarning::File { name: "allegato.ExE".into() }));
+    assert!(drafts.validate_send(5).is_ok());
+    mailbox.context.update(|store| {
+        store.accounts[0].imap_host = "imap.private.example".into();
+        Ok(())
+    }).unwrap();
+    assert!(drafts.send_warnings(5, 20).unwrap().is_empty());
+    assert!(mailbox.server().commands.is_empty());
+}

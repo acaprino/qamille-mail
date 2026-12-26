@@ -5,20 +5,25 @@ use lettre::transport::smtp::authentication::{Credentials, Mechanism};
 use lettre::SmtpTransport;
 
 pub(crate) fn connect_stream(a: &Account) -> Result<native_tls::TlsStream<std::net::TcpStream>, String> {
+    let port = if a.imap_port == 0 { 993 } else { a.imap_port };
+    connect_tls(&a.imap_host, port, "IMAP")
+}
+
+pub(super) fn connect_tls(host: &str, port: u16, service: &str)
+    -> Result<native_tls::TlsStream<std::net::TcpStream>, String> {
     use std::net::{TcpStream, ToSocketAddrs};
     use std::time::Duration;
     let tls = native_tls::TlsConnector::builder().build().map_err(|e| e.to_string())?;
-    let port = if a.imap_port == 0 { 993 } else { a.imap_port };
-    let addresses = (a.imap_host.as_str(), port).to_socket_addrs().map_err(|e| format!("IMAP connect: {e}"))?;
-    let mut last_error = "IMAP server has no address".to_string();
+    let addresses = (host, port).to_socket_addrs().map_err(|e| format!("{service} connect: {e}"))?;
+    let mut last_error = format!("{service} server has no address");
     for address in addresses {
         match TcpStream::connect_timeout(&address, Duration::from_secs(15)) {
             Ok(stream) => {
                 stream.set_read_timeout(Some(Duration::from_secs(30))).map_err(|e| e.to_string())?;
                 stream.set_write_timeout(Some(Duration::from_secs(30))).map_err(|e| e.to_string())?;
-                return tls.connect(&a.imap_host, stream).map_err(|e| format!("IMAP TLS: {e}"));
+                return tls.connect(host, stream).map_err(|e| format!("{service} TLS: {e}"));
             }
-            Err(error) => last_error = format!("IMAP connect: {error}"),
+            Err(error) => last_error = format!("{service} connect: {error}"),
         }
     }
     Err(last_error)

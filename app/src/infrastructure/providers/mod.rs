@@ -1,5 +1,6 @@
 //! Mail provider adapters and their shared transports.
 pub mod imap;
+pub mod report;
 pub mod gmail;
 pub mod pec;
 

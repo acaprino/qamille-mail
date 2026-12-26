@@ -92,6 +92,9 @@ impl IndexSource for ProviderRegistry {
     }
 }
 impl MailGateway for ProviderRegistry {
+    fn provider_report(&self, account: &Account) -> AppResult<serde_json::Value> {
+        self.adapter(account)?.provider_report(account)
+    }
     fn retry_scheduled_delivery(&self, account: &Account, reason: &str) -> bool {
         self.adapter(account).is_ok_and(|adapter| adapter.retry_scheduled_delivery(account, reason))
     }

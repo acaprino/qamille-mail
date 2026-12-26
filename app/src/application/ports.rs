@@ -439,6 +439,8 @@ pub trait MailWatch: Send {
 pub const PICTURES_AT_ONCE: usize = 8 * 1024 * 1024;
 
 pub trait MailGateway: Send + Sync {
+    fn configure(&self, _account: &mut Account) -> AppResult<()> { Ok(()) }
+    fn index_source(&self, _account: &Account) -> Option<&dyn super::indexing_ports::IndexSource> { None }
     fn list_sender_aliases(&self, _account: &Account) -> AppResult<Vec<crate::model::SenderAlias>> {
         Err(AppError::new("unsupported_capability", "Sender import is unavailable for this account"))
     }
@@ -452,8 +454,8 @@ pub trait MailGateway: Send + Sync {
     fn list_labels(&self,_account:&Account)->AppResult<serde_json::Value>{Err(super::AppError::new("unsupported_capability","Provider label management is unavailable"))}
     fn manage_label(&self,_account:&Account,_action:&str,_name:&str,_new_name:Option<&str>)->AppResult<serde_json::Value>{Err(super::AppError::new("unsupported_capability","Provider label management is unavailable"))}
     fn capabilities(&self, account: &Account) -> crate::domain::outbox::ProviderCapabilities {
-        let gmail=account.resolved_provider_id()=="gmail";
-        crate::domain::outbox::ProviderCapabilities { provider_id: account.resolved_provider_id().into(), sync:gmail,remote_actions:gmail,remote_search:gmail, send: true, max_attachment_bytes: crate::rules::ATTACHMENT_CAP_BYTES, ..Default::default() }
+        let remote = account.is_real() && !account.is_pec();
+        crate::domain::outbox::ProviderCapabilities { provider_id: account.resolved_provider_id().into(), sync: remote, history: remote, find_sent: remote, remote_actions: remote, remote_search: remote, send: true, max_attachment_bytes: crate::rules::ATTACHMENT_CAP_BYTES, ..Default::default() }
     }
     fn list_remote_drafts(&self, _account: &Account) -> AppResult<Vec<crate::domain::outbox::RemoteDraft>> {
         Err(super::AppError::new("unsupported_capability", "This provider does not support cloud drafts"))
@@ -664,7 +666,7 @@ pub const AI_KEY: &str = "ai-key";
 pub const GOOGLE_SECRET: &str = "google-client-secret";
 pub const GOOGLE_NOT_CONFIGURED: &str = "Google sign-in is not configured in this version of Qamille. Contact the app developer.";
 pub fn account_key(email: &str) -> String {
-    format!("gmail:{}", email.to_lowercase())
+    Account::credential_key_for("gmail", 0, email)
 }
 pub fn provider_account_key(provider:&str,account_id:u32)->String {format!("provider:{provider}:{account_id}")}
 

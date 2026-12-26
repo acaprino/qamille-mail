@@ -38,3 +38,5 @@ La [risorsa sendAs](https://developers.google.com/workspace/gmail/api/reference/
 distingue `accepted` da `pending`. Provare separatamente alias verificato, in attesa, assente e
 accesso con sola password per app. In quest'ultimo caso manca il consenso all'API per verificare
 l'alias. Per il consenso vedere [Accesso con Google](../oauth-google.md).
+
+Il codice di Gmail è in `app/src/infrastructure/providers/gmail/`. Il registro sceglie anche la sorgente dell’indice.

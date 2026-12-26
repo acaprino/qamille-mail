@@ -10,3 +10,5 @@ Controlla lo stato alla sincronizzazione seguente e annota nella guida la fonte 
 Segui `AGENTS.md` per le prove su GitHub. I casi reali richiedono il consenso del proprietario.
 
 Per il trasporto comune usa `app/src/infrastructure/providers/imap/` e `app/tests/imap_protocol.rs`.
+
+Modifica il codice di Gmail in `app/src/infrastructure/providers/gmail/` e prova anche il registro per l’indice.

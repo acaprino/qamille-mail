@@ -5,6 +5,8 @@ use crate::{
     domain::outbox::{ProviderCapabilities, RemoteDraft},
     model::{Account, Email, Store},
 };
+use crate::application::indexing_ports::{IndexSource, IndexSession, IndexPage, IndexContent};
+use crate::domain::indexing::FolderProgress;
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
@@ -66,7 +68,33 @@ impl ProviderRegistry {
         Self { adapters }
     }
 }
+impl ProviderRegistry {
+    fn index(&self, account: &Account) -> AppResult<&dyn IndexSource> {
+        self.adapter(account)?.index_source(account).ok_or_else(||
+            AppError::new("unsupported_capability", "No remote index for this account"))
+    }
+}
+impl IndexSource for ProviderRegistry {
+    fn inventory_total(&self, account: &Account, folders: &[FolderProgress], cancel: &AtomicBool) -> AppResult<Option<u64>> {
+        self.index(account)?.inventory_total(account, folders, cancel)
+    }
+    fn folders(&self, account: &Account) -> AppResult<Vec<FolderProgress>> {
+        self.index(account)?.folders(account)
+    }
+    fn open(&self, account: &Account) -> AppResult<Option<Box<dyn IndexSession>>> {
+        self.index(account)?.open(account)
+    }
+    fn next(&self, account: &Account, folder: &FolderProgress, cancel: &AtomicBool) -> AppResult<IndexPage> {
+        self.index(account)?.next(account, folder, cancel)
+    }
+    fn content(&self, account: &Account, email: &Email, cancel: &AtomicBool) -> AppResult<IndexContent> {
+        self.index(account)?.content(account, email, cancel)
+    }
+}
 impl MailGateway for ProviderRegistry {
+    fn configure(&self, account: &mut Account) -> AppResult<()> {
+        self.adapter(account)?.configure(account)
+    }
     fn list_sender_aliases(&self, account: &Account) -> AppResult<Vec<crate::model::SenderAlias>> {
         self.adapter(account)?.list_sender_aliases(account)
     }

@@ -441,6 +441,26 @@ impl std::fmt::Debug for Account {
 }
 
 impl Account {
+    pub fn is_real(&self) -> bool {
+        self.resolved_provider_id() != "sample"
+    }
+    pub fn has_google_login(&self) -> bool {
+        self.resolved_provider_id() == "gmail" && !self.oauth_client_id.is_empty()
+    }
+    pub fn credential_key(&self) -> String {
+        Self::credential_key_for(self.resolved_provider_id(), self.id, &self.email)
+    }
+    pub fn credential_key_for(provider: &str, id: u32, email: &str) -> String {
+        if Self::uses_email_key(provider) {
+            format!("gmail:{}", email.to_lowercase())
+        } else {
+            format!("provider:{provider}:{id}")
+        }
+    }
+    pub fn uses_email_key(provider: &str) -> bool {
+        provider == "gmail"
+    }
+
     pub fn alias(&self, email: &str) -> Option<&SenderAlias> {
         self.aliases.iter().find(|alias| alias.email.eq_ignore_ascii_case(email))
     }

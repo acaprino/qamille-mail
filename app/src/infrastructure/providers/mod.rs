@@ -1,2 +1,14 @@
 //! Mail provider adapters and their shared transports.
 pub mod imap;
+pub mod gmail;
+
+/// Push a local action to the server (best effort).
+pub enum Remote {
+    Seen(bool),
+    Flag(bool),
+    Move(String),
+    Archive,
+    Label(String),
+    RemoveLabel(String),
+    Spam,
+}

@@ -3,8 +3,8 @@
 //! The whole mailbox is kept on this computer: each message is stored once, as the provider
 //! delivered it, and shown as the message its sender wrote. Nothing is deleted here because it
 //! disappeared from the server: the originals are the person's proof.
-use crate::infrastructure::providers::imap::{protocol as imap, self as common};
-use super::mail;
+use crate::infrastructure::providers::imap::{protocol, self as common};
+use super::providers::Remote;
 use crate::application::{AppError, AppResult, ports::*};
 use crate::domain::{
     mail_export::key,
@@ -82,16 +82,16 @@ struct Flags {
     answered: bool,
 }
 impl Flags {
-    fn of(row: &imap::types::Fetch) -> Self {
+    fn of(row: &protocol::types::Fetch) -> Self {
         let has = |flag| row.flags().contains(&flag);
-        Self { seen: has(imap::types::Flag::Seen), flagged: has(imap::types::Flag::Flagged), answered: has(imap::types::Flag::Answered) }
+        Self { seen: has(protocol::types::Flag::Seen), flagged: has(protocol::types::Flag::Flagged), answered: has(protocol::types::Flag::Answered) }
     }
 }
 
 /// The role of a server folder; `None` for one whose messages are not mail to keep.
 /// The server's own marks win; few providers send them, so the usual names follow.
-fn role(name: &imap::types::Name) -> Option<&'static str> {
-    use imap::types::NameAttribute;
+fn role(name: &protocol::types::Name) -> Option<&'static str> {
+    use protocol::types::NameAttribute;
     for attribute in name.attributes() {
         match attribute {
             NameAttribute::NoSelect => return None,
@@ -120,7 +120,7 @@ fn role(name: &imap::types::Name) -> Option<&'static str> {
     })
 }
 
-fn list<T: Read + Write>(session: &mut imap::Session<T>) -> Result<Vec<Folder>, String> {
+fn list<T: Read + Write>(session: &mut protocol::Session<T>) -> Result<Vec<Folder>, String> {
     let names = session.list(Some(""), Some("*")).map_err(|e| e.to_string())?;
     let mut folders: Vec<_> = names.iter()
         .filter_map(|name| Some(Folder { name: name.name().to_string(), role: role(name)?, validity: None, messages: BTreeMap::new() }))
@@ -132,7 +132,7 @@ fn list<T: Read + Write>(session: &mut imap::Session<T>) -> Result<Vec<Folder>, 
         let common::Mailbox { uid_validity: validity, exists, .. } = match common::open(session, common::Mode::Read, &folder.name) {
             Ok(opened) => opened,
             // A folder this user may not open does not stop the others.
-            Err(imap::Error::No(_)) if folder.role != "Inbox" => continue,
+            Err(protocol::Error::No(_)) if folder.role != "Inbox" => continue,
             Err(error) => return Err(error.to_string()),
         };
         folder.validity = validity;
@@ -181,7 +181,7 @@ fn read_message(raw: &[u8], account: &Account, role: &str, root: Option<&Path>) 
         keep(&path, raw)?;
         original = Some(path.to_string_lossy().into_owned());
     }
-    let parse = |bytes: &[u8], root| mail::parse_message_inner(bytes, 0, account.id, root);
+    let parse = |bytes: &[u8], root| super::attach::parse_message_inner(bytes, 0, account.id, root);
     let envelope = pec::open(raw);
     let mut email = match envelope.as_ref().and_then(|e| e.inner.as_deref()).and_then(|inner| parse(inner, root)) {
         Some(mut inner) => {
@@ -235,7 +235,7 @@ fn read_message(raw: &[u8], account: &Account, role: &str, root: Option<&Path>) 
 /// which play the server.
 #[doc(hidden)]
 pub fn sync_in<T: Read + Write>(
-    session: &mut imap::Session<T>, account: &Account, root: &Path, known: &crate::domain::emails::Emails, budget: u64,
+    session: &mut protocol::Session<T>, account: &Account, root: &Path, known: &crate::domain::emails::Emails, budget: u64,
 ) -> AppResult<PolicySyncBatch> {
     let folders = list(session).map_err(AppError::external)?;
     let mut seen: HashMap<RemoteKey, Flags> = HashMap::new();
@@ -301,7 +301,7 @@ pub fn sync_in<T: Read + Write>(
             let rows = match session.uid_fetch(uid.to_string(), "(UID FLAGS INTERNALDATE BODY.PEEK[])") {
                 Ok(rows) => rows,
                 // One message the server cannot give does not hold back the older ones.
-                Err(error @ (imap::Error::No(_) | imap::Error::Bad(_))) => {
+                Err(error @ (protocol::Error::No(_) | protocol::Error::Bad(_))) => {
                     refused = Some(error.to_string());
                     sent_known &= folder.role != "Sent";
                     continue;
@@ -443,7 +443,7 @@ fn copy_name(message_id: &str) -> String {
 /// Gives back what the person must know when a copy could not be filed. It never stops the pass:
 /// the mail just downloaded matters more, and the copy is tried again at the next one. When it gives
 /// something back nothing may use the session any more: the server may still wait for a copy.
-fn file_sent_copies<T: Read + Write>(session: &mut imap::Session<T>, dir: &Path, rows: &[&Email], sent_folder: Option<&str>) -> Option<String> {
+fn file_sent_copies<T: Read + Write>(session: &mut protocol::Session<T>, dir: &Path, rows: &[&Email], sent_folder: Option<&str>) -> Option<String> {
     let mut waiting: Vec<String> = match std::fs::read_dir(dir) {
         Ok(entries) => entries.filter_map(|entry| entry.ok()?.file_name().into_string().ok()).collect(),
         Err(_) => return None,
@@ -492,7 +492,7 @@ fn file_sent_copies<T: Read + Write>(session: &mut imap::Session<T>, dir: &Path,
                     continue;
                 }
             };
-            match session.append_with_flags(folder, raw, &[imap::types::Flag::Seen]) {
+            match session.append_with_flags(folder, raw, &[protocol::types::Flag::Seen]) {
                 // Not renamed, it is recognized on the server at the next pass.
                 Ok(()) => drop(std::fs::rename(&path, dir.join(format!("{name}.filed")))),
                 // Even a tagged refusal ends this pass and puts this copy last.
@@ -500,7 +500,7 @@ fn file_sent_copies<T: Read + Write>(session: &mut imap::Session<T>, dir: &Path,
                 Err(error) => {
                     let _ = std::fs::OpenOptions::new().write(true).open(&path).and_then(|file| file.set_modified(std::time::SystemTime::now()));
                     return match error {
-                        imap::Error::Append => failed(&"the server did not take it. Qamille will try again by itself."),
+                        protocol::Error::Append => failed(&"the server did not take it. Qamille will try again by itself."),
                         error => failed(&error),
                     };
                 }
@@ -513,19 +513,19 @@ fn file_sent_copies<T: Read + Write>(session: &mut imap::Session<T>, dir: &Path,
 // ---- Actions ----
 
 #[doc(hidden)]
-pub fn apply_in<T: Read + Write>(session: &mut imap::Session<T>, email: &Email, action: mail::Remote) -> Result<(), String> {
+pub fn apply_in<T: Read + Write>(session: &mut protocol::Session<T>, email: &Email, action: Remote) -> Result<(), String> {
     for location in locations(email) {
         let validity = match common::open(session, common::Mode::Write, &location.folder) {
             Ok(folder) => folder.uid_validity,
-            Err(imap::Error::No(_)) => continue,
+            Err(protocol::Error::No(_)) => continue,
             Err(error) => return Err(error.to_string()),
         };
         if validity != location.uid_validity
-            || !mail::search_uids(session, format!("UID {}", location.uid))?.contains(&location.uid)
+            || !common::search_uids(session, format!("UID {}", location.uid))?.contains(&location.uid)
         {
             continue;
         }
-        if let mail::Remote::Move(folder) = &action {
+        if let Remote::Move(folder) = &action {
             if same_folder(folder, &location.folder) {
                 return Ok(());
             }
@@ -539,11 +539,15 @@ pub fn apply_in<T: Read + Write>(session: &mut imap::Session<T>, email: &Email, 
             }
             return common::move_with_uidplus(session, location.uid, folder);
         }
-        return mail::apply_uid_action(session, location.uid, action);
+        return match action {
+            Remote::Seen(value) => common::apply_flag(session, location.uid, true, value),
+            Remote::Flag(value) => common::apply_flag(session, location.uid, false, value),
+            _ => return Err("Unsupported certified mailbox action".into()),
+        }.map_err(|error| error.to_string());
     }
     // Moved from here a moment ago: its new place is known only after a synchronization. Opening it
     // meanwhile is no error: at worst it is shown as unread again.
-    if !matches!(action, mail::Remote::Seen(true)) && email.uid.is_none() && !email.remote_locations.is_empty() {
+    if !matches!(action, Remote::Seen(true)) && email.uid.is_none() && !email.remote_locations.is_empty() {
         return Err("Sync this message before applying a server action".into());
     }
     // The server no longer has it: only the copy on this computer changes.
@@ -616,15 +620,15 @@ impl MailGateway for PecGateway {
             // Archive and labels are only here: the provider has no equivalent.
             RemoteAction::Archive | RemoteAction::Label(_) | RemoteAction::RemoveLabel(_) => return Ok(()),
             RemoteAction::Spam => return Err(AppError::validation("Certified mail cannot be marked as spam")),
-            RemoteAction::Seen(value) => mail::Remote::Seen(value),
-            RemoteAction::Flag(value) => mail::Remote::Flag(value),
+            RemoteAction::Seen(value) => Remote::Seen(value),
+            RemoteAction::Flag(value) => Remote::Flag(value),
             // Out of the Trash, with no archive on the server: back where it arrived. Into a Trash
             // the server does not have: only here.
             RemoteAction::Move(folder) if folder.is_empty() => match email.folder.as_str() {
-                "Trash" | "Spam" => mail::Remote::Move("INBOX".into()),
+                "Trash" | "Spam" => Remote::Move("INBOX".into()),
                 _ => return Ok(()),
             },
-            RemoteAction::Move(folder) => mail::Remote::Move(folder),
+            RemoteAction::Move(folder) => Remote::Move(folder),
         };
         let mut session = connect(account)?;
         let result = apply_in(&mut session, email, action);
@@ -640,7 +644,7 @@ impl MailGateway for PecGateway {
             return Err(not_started(refusal));
         }
         let message_id = message.message_id.clone().unwrap_or_default();
-        let message = mail::build_message(account, sender_name, &message.into()).map_err(not_started)?;
+        let message = super::mail_sender::build_message(account, sender_name, &message.into()).map_err(not_started)?;
         let raw = message.formatted();
         let transport = common::smtp_transport(account, None).map_err(not_started)?;
         // Connecting and signing in on their own first: whatever fails here sent nothing.

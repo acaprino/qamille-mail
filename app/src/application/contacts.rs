@@ -121,7 +121,7 @@ pub(crate) fn book_label(book: &BookId, accounts: &[Account]) -> String {
 
 /// Google contacts need Google's sign-in: an account connected with an app password has none.
 pub(crate) fn has_google_contacts(account: &Account) -> bool {
-    account.resolved_provider_id() == "gmail" && !account.oauth_client_id.is_empty()
+    account.has_google_login()
 }
 
 /// The birthday to save. One that was already there passes as it is, even if an import wrote it in another form.

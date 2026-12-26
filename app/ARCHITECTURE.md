@@ -60,7 +60,7 @@ the notification socket. Folder roles and vendor extensions stay in the adapters
 
 Gmail sync, history and indexing use `mail::connect_background`. Its meter sits
 between TLS and the IMAP shared buffer, so interrupted replies, messages and
-metadata are charged once. `infrastructure/gmail_downloads.rs` reserves bytes
+metadata are charged once. `infrastructure/providers/gmail/gmail_downloads.rs` reserves bytes
 before a body request. SQLite serializes reservations across sessions and
 processes in `gmail-downloads.sqlite3` under the workspace root. Only a
 mailbox digest, five-minute time slots and byte counts are stored. The local
@@ -147,3 +147,12 @@ assistant's process lets the copy go after a minute without use.
 memory repository and fake providers. It covers failed actions, stale drafts,
 failed/successful sends, deduplication, scheduler retries, secret exclusion,
 pagination, rollback, corrupted data and concurrent commits.
+
+### Google mail
+
+`infrastructure/providers/gmail/` owns the Google servers, sign-in for IMAP,
+labels, history, remote drafts, message reads, quota and index sessions.
+`ProviderRegistry` routes both `MailGateway` and `IndexSource` by account.
+The example account shares the gateway but has no remote index. Account
+credentials keep the original lookup keys. Polling history and locating a
+recently sent message are independent capabilities.

@@ -7,7 +7,7 @@
 use super::{
     AppError, AppResult, ServiceContext,
     events::AppEvent,
-    ports::{SettingsCredentials, account_key, provider_account_key},
+    ports::SettingsCredentials,
     server_account::{RemoteEndpoint, ServerAccountService},
 };
 use crate::domain::{
@@ -300,11 +300,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// The vault key of the credential of a mailbox.
 pub fn credential_key(account: &Account) -> String {
-    if account.resolved_provider_id() == "gmail" {
-        account_key(&account.email)
-    } else {
-        provider_account_key(account.resolved_provider_id(), account.id)
-    }
+    account.credential_key()
 }
 
 /// A remote edit for one primary address must leave all other bindings intact.
@@ -480,7 +476,7 @@ impl SyncService {
     /// (a sample, or a credential that is gone and must be reconnected).
     fn local(&self, store: &Store, settings: &Settings, account: &Account) -> AppResult<Option<Local>> {
         // A certified mailbox stays on the computer where it was connected.
-        if account.kind == AccountKind::Sample || account.resolved_provider_id() == "sample" || account.is_pec() {
+        if !account.is_real() || account.is_pec() {
             return Ok(None);
         }
         let value = self.context.secrets.get(&credential_key(account))?;
@@ -975,7 +971,7 @@ impl SyncService {
                 Ok((id, false))
             })?,
         };
-        let key = if provider == "gmail" { account_key(&item.account.email) } else { provider_account_key(provider, id) };
+        let key = Account::credential_key_for(provider, id, &item.account.email);
         let mut settings_credentials = None;
         let saved = self.context.update(|store| {
             if store.settings.mailbox_sync_disabled.as_ref().is_some_and(|ids| ids.contains(&item.id())) {
@@ -1061,7 +1057,7 @@ impl SyncService {
         });
         if let Some(changes) = settings_credentials {
             self.context.settle_settings_credentials(&changes, saved.is_ok());
-            if saved.is_ok() && changes.mailbox.is_some() && (provider == "gmail" || !item.account.oauth_client_id.is_empty()) {
+            if saved.is_ok() && changes.mailbox.is_some() && (Account::uses_email_key(provider) || !item.account.oauth_client_id.is_empty()) {
                 forget_access_hook(&item.account.email);
             }
         }
@@ -1106,7 +1102,7 @@ impl SyncService {
         let synchronized = store
             .accounts
             .iter()
-            .filter(|a| a.kind != AccountKind::Sample && a.resolved_provider_id() != "sample")
+            .filter(|a| a.is_real())
             .filter(|a| state.items.contains_key(&item_id(a.resolved_provider_id(), &a.email)));
         Ok(synchronized
             .map(|a| {
@@ -1187,7 +1183,7 @@ impl SyncService {
         let mailboxes = store
             .accounts
             .iter()
-            .filter(|a| a.kind != AccountKind::Sample && !a.is_pec())
+            .filter(|a| a.is_real() && !a.is_pec())
             .map(|a| {
                 let id = item_id(a.resolved_provider_id(), &a.email);
                 let enabled = !state.disabled.contains(&id);

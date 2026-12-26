@@ -1,13 +1,13 @@
 //! Real accounts: IMAP download and flag sync, SMTP sending (with attachments).
 
-use crate::infrastructure::providers::imap::{protocol as imap, self as common};
+use crate::infrastructure::providers::imap::{protocol, self as common};
 use crate::domain::message::Message as ParsedMessage;
 use crate::domain::gmail_labels::encode_modified_utf7;
 use crate::model::{Account, AccountKind, Email, Store};
 use lettre::{SmtpTransport, Transport};
-pub use super::mail_sender::{Outgoing, build_delivery, build_message};
+pub use crate::infrastructure::mail_sender::{Outgoing, build_delivery, build_message};
 #[cfg(feature = "test-support")]
-pub use super::mail_sender::{cloud_delivery, cloud_draft};
+pub use crate::infrastructure::mail_sender::{cloud_delivery, cloud_draft};
 #[cfg(feature = "test-support")]
 pub use super::mail_cache_download::{listed_files, fetch_policy};
 
@@ -17,26 +17,31 @@ pub const SMTP_HOST: &str = "smtp.gmail.com";
 pub const SMTP_PORT: u16 = 465;
 pub const APP_PASSWORD_HELP: &str = "https://myaccount.google.com/apppasswords";
 
+pub(super) fn configure(account: &mut Account) {
+    account.imap_host = IMAP_HOST.into();
+    account.imap_port = IMAP_PORT;
+    account.smtp_host = SMTP_HOST.into();
+    account.smtp_port = SMTP_PORT;
+    account.archive_folder = "[Gmail]/All Mail".into();
+    account.trash_folder = "[Gmail]/Trash".into();
+}
+
 /// Sets up a Google account (Gmail or Workspace). Google shows app passwords with spaces.
 pub fn gmail_account(id: u32, name: &str, email: &str, app_password: &str, color: [u8; 3]) -> Account {
-    Account {
+    let mut account = Account {
         provider_id:"gmail".into(),
         id,
         name: if name.trim().is_empty() { email.trim().to_string() } else { name.trim().to_string() },
         email: email.trim().to_string(),
         color,
         kind: AccountKind::Gmail,
-        imap_host: IMAP_HOST.into(),
-        imap_port: IMAP_PORT,
-        smtp_host: SMTP_HOST.into(),
-        smtp_port: SMTP_PORT,
         username: email.trim().to_string(),
         password: app_password.chars().filter(|c| !c.is_whitespace()).collect(),
-        archive_folder: "[Gmail]/All Mail".into(),
-        trash_folder: "[Gmail]/Trash".into(),
         fetch_count: 200,
         ..Default::default()
-    }
+    };
+    configure(&mut account);
+    account
 }
 
 pub fn looks_like_email(s: &str) -> bool {
@@ -54,13 +59,13 @@ pub(super) type Session = extension::Session<native_tls::TlsStream<std::net::Tcp
 
 pub(crate) use common::{imap_quote, search_uids, connect_stream, fetch_rows, recover};
 // All Mail includes sent and archived mail. Trash and Junk are separate in Gmail.
-pub(super) fn export_folders<T: std::io::Read + std::io::Write>(s: &mut imap::Session<T>, a: &Account, require_all_mail: bool) -> Result<Vec<String>, String> {
+pub(super) fn export_folders<T: std::io::Read + std::io::Write>(s: &mut protocol::Session<T>, a: &Account, require_all_mail: bool) -> Result<Vec<String>, String> {
     let names = s.list(Some(""), Some("*")).map_err(|e| e.to_string())?;
     let mut folders = Vec::new();
     let mut all_mail = false;
     for name in names.iter() {
-        all_mail |= name.attributes().iter().any(|attr| matches!(attr, imap::types::NameAttribute::Custom(role) if role.as_ref() == "\\All"));
-        if name.attributes().iter().any(|attr| matches!(attr, imap::types::NameAttribute::Custom(role) if matches!(role.as_ref(), "\\All" | "\\Trash" | "\\Junk"))) {
+        all_mail |= name.attributes().iter().any(|attr| matches!(attr, protocol::types::NameAttribute::Custom(role) if role.as_ref() == "\\All"));
+        if name.attributes().iter().any(|attr| matches!(attr, protocol::types::NameAttribute::Custom(role) if matches!(role.as_ref(), "\\All" | "\\Trash" | "\\Junk"))) {
             folders.push(name.name().to_owned());
         }
     }
@@ -75,7 +80,7 @@ pub(super) fn export_folders<T: std::io::Read + std::io::Write>(s: &mut imap::Se
     Ok(folders)
 }
 
-pub(super) fn locate_message<T: std::io::Read + std::io::Write>(s: &mut imap::Session<T>, folders: &[String], email: &Email) -> Result<(String, u32), String> {
+pub(super) fn locate_message<T: std::io::Read + std::io::Write>(s: &mut protocol::Session<T>, folders: &[String], email: &Email) -> Result<(String, u32), String> {
     if let Some(global) = email.remote_global_id {
         for folder in folders {
             common::open(s, common::Mode::Read, folder).map_err(|e| e.to_string())?;
@@ -140,7 +145,7 @@ pub(super) fn locate_message<T: std::io::Read + std::io::Write>(s: &mut imap::Se
 // A mailbox generation, UID and provider ID verify the exact saved location.
 // This avoids listing and searching unrelated folders for every click.
 pub(super) fn locate_known_message<T: std::io::Read + std::io::Write>(
-    s: &mut imap::Session<T>, email: &Email,
+    s: &mut protocol::Session<T>, email: &Email,
 ) -> Result<Option<(String, u32)>, String> {
     let Some(global) = email.remote_global_id else { return Ok(None) };
     let locations = std::iter::once((email.remote_folder.as_deref().unwrap_or("INBOX"), email.uid, email.remote_uid_validity))
@@ -195,10 +200,10 @@ fn gmail_thread_id(response: &[u8], uid: u32) -> Option<u64> {
 // unparsed response. Consume this dedicated session: its tagged completion may
 // still be buffered, so it must never be reused for another command or logout.
 #[cfg(test)]
-fn fetch_thread_id<T: std::io::Read + std::io::Write>(mut s: imap::Session<T>, uid: u32) -> Result<u64, String> {
+fn fetch_thread_id<T: std::io::Read + std::io::Write>(mut s: protocol::Session<T>, uid: u32) -> Result<u64, String> {
     let response = match s.run_command_and_read_response(format!("UID FETCH {uid} (X-GM-THRID)")) {
         Ok(response) => response,
-        Err(imap::Error::Parse(imap::error::ParseError::Invalid(response))) => response,
+        Err(protocol::Error::Parse(protocol::error::ParseError::Invalid(response))) => response,
         Err(error) => return Err(error.to_string()),
     };
     gmail_thread_id(&response, uid).ok_or_else(|| "The server did not provide a conversation ID".into())
@@ -249,7 +254,7 @@ pub fn download_thread(a: &Account, email: &Email) -> Result<Vec<Email>, String>
 
 /// The connection of whatever is not a sign-in asked for by hand (`check_login`): after a refusal it waits.
 pub(super) fn connect(a: &Account) -> Result<Session, String> {
-    super::refused_sign_in::attempt(a, || sign_in(a).map_err(|e| sign_in_error(a, crate::oauth::provider_error(e)))).map_err(|e| e.message)
+    crate::infrastructure::refused_sign_in::attempt(a, || sign_in(a).map_err(|e| sign_in_error(a, crate::oauth::provider_error(e)))).map_err(|e| e.message)
 }
 
 type Background = extension::Session<super::gmail_downloads::Meter<native_tls::TlsStream<std::net::TcpStream>>>;
@@ -257,7 +262,7 @@ type Background = extension::Session<super::gmail_downloads::Meter<native_tls::T
 /// Cache, sent-copy reconciliation and indexing share one allowance. Explicit
 /// requests from the reader and exports still use the ordinary connection.
 pub(super) fn connect_background(a: &Account) -> Result<Background, String> {
-    super::refused_sign_in::attempt(a, || {
+    crate::infrastructure::refused_sign_in::attempt(a, || {
         let budget = super::gmail_downloads::Budget::for_account(a);
         budget.reserve(1024).map_err(crate::application::AppError::external)?;
         let tls = connect_stream(a).map_err(crate::application::AppError::external)?;
@@ -287,7 +292,7 @@ fn sign_in(a: &Account) -> Result<Session, String> {
     Ok(session)
 }
 
-pub(super) fn authenticate<T: std::io::Read + std::io::Write>(client: imap::Client<T>, a: &Account) -> Result<imap::Session<T>, String> {
+pub(super) fn authenticate<T: std::io::Read + std::io::Write>(client: protocol::Client<T>, a: &Account) -> Result<protocol::Session<T>, String> {
     let user = if a.username.is_empty() { a.email.as_str() } else { a.username.as_str() };
     if a.oauth_client_id.is_empty() {
         return common::password(client, a);
@@ -300,12 +305,12 @@ pub(super) fn authenticate<T: std::io::Read + std::io::Write>(client: imap::Clie
 
 /// Google can cancel an access token before it runs out: a refused one is renewed once, so a revoked
 /// access is reported by the renewal and not taken for a passing IMAP error.
-fn sign_in_with_token<T: std::io::Read + std::io::Write>(client: imap::Client<T>, user: &str, token: String, renew: impl FnOnce() -> Result<String, String>) -> Result<imap::Session<T>, String> {
+fn sign_in_with_token<T: std::io::Read + std::io::Write>(client: protocol::Client<T>, user: &str, token: String, renew: impl FnOnce() -> Result<String, String>) -> Result<protocol::Session<T>, String> {
     let (error, client) = match client.authenticate("XOAUTH2", &XOAuth2 { user: user.to_string(), token }) {
         Ok(session) => return Ok(session),
         Err(refused) => refused,
     };
-    if !matches!(error, imap::Error::No(_)) {
+    if !matches!(error, protocol::Error::No(_)) {
         return Err(format!("IMAP login: {error}"));
     }
     client.authenticate("XOAUTH2", &XOAuth2 { user: user.to_string(), token: renew()? }).map_err(|e| format!("IMAP login: {}", e.0))
@@ -316,7 +321,7 @@ struct XOAuth2 {
     token: String,
 }
 
-impl imap::Authenticator for XOAuth2 {
+impl protocol::Authenticator for XOAuth2 {
     type Response = String;
     /// On failure Google sends a challenge with the reason and expects an empty answer.
     fn process(&self, challenge: &[u8]) -> String {
@@ -332,12 +337,12 @@ pub fn gmail_folders(a: &Account) -> Result<(Option<String>, Option<String>), St
     out
 }
 
-fn list_folders<T: std::io::Read + std::io::Write>(s: &mut imap::Session<T>) -> Result<(Option<String>, Option<String>), String> {
+fn list_folders<T: std::io::Read + std::io::Write>(s: &mut protocol::Session<T>) -> Result<(Option<String>, Option<String>), String> {
     let names = s.list(Some(""), Some("*")).map_err(|e| e.to_string())?;
     let (mut all, mut trash) = (None, None);
     for n in names.iter() {
         for attr in n.attributes() {
-            if let imap::types::NameAttribute::Custom(c) = attr {
+            if let protocol::types::NameAttribute::Custom(c) = attr {
                 match c.as_ref() {
                     "\\All" => all = Some(n.name().to_string()),
                     "\\Trash" => trash = Some(n.name().to_string()),
@@ -352,9 +357,9 @@ fn list_folders<T: std::io::Read + std::io::Write>(s: &mut imap::Session<T>) -> 
 /// Compatibility entry point: the same per-account policy applies to native
 /// and MCP callers. Normal synchronization only acquires metadata.
 pub fn sync_account(a: &Account, attach_dir: &std::path::Path, first_id: u64) -> Result<Vec<Email>, String> {
-    let store = super::store_migration::read_active_store(&Store::data_dir()).map_err(|error| error.message)?;
-    let measured = super::rag::message_index_bytes(&Store::data_dir(), &store).map_err(|error| error.to_string())?;
-    let drafts = super::repository::draft_storage_bytes(&Store::data_dir(), &store).map_err(|error| error.message)?;
+    let store = crate::infrastructure::store_migration::read_active_store(&Store::data_dir()).map_err(|error| error.message)?;
+    let measured = crate::infrastructure::rag::message_index_bytes(&Store::data_dir(), &store).map_err(|error| error.to_string())?;
+    let drafts = crate::infrastructure::repository::draft_storage_bytes(&Store::data_dir(), &store).map_err(|error| error.message)?;
     let max_bytes = a.storage_policy.admission_limit_bytes().map(|limit| {
         limit.saturating_sub(crate::domain::storage::usage_with_storage_bytes(&store, a.id, &measured, &drafts).map_or(0, |usage| usage.used_bytes))
     });
@@ -367,7 +372,7 @@ pub fn sync_account(a: &Account, attach_dir: &std::path::Path, first_id: u64) ->
 }
 
 #[cfg(test)]
-fn fetch_inbox<T: std::io::Read + std::io::Write>(s: &mut imap::Session<T>, a: &Account, attach_dir: &std::path::Path, first_id: u64) -> Result<Vec<Email>, String> {
+fn fetch_inbox<T: std::io::Read + std::io::Write>(s: &mut protocol::Session<T>, a: &Account, attach_dir: &std::path::Path, first_id: u64) -> Result<Vec<Email>, String> {
     let mbox = common::open(s, common::Mode::Write, "INBOX").map_err(|e| e.to_string())?;
     let mut out = Vec::new();
     if mbox.exists > 0 {
@@ -378,9 +383,9 @@ fn fetch_inbox<T: std::io::Read + std::io::Write>(s: &mut imap::Session<T>, a: &
         for m in msgs.iter() {
             let Some(raw) = m.body() else { continue };
             next += 1;
-            let seen = m.flags().iter().any(|f| matches!(f, imap::types::Flag::Seen));
-            let flagged = m.flags().iter().any(|f| matches!(f, imap::types::Flag::Flagged));
-            let answered = m.flags().iter().any(|f| matches!(f, imap::types::Flag::Answered));
+            let seen = m.flags().iter().any(|f| matches!(f, protocol::types::Flag::Seen));
+            let flagged = m.flags().iter().any(|f| matches!(f, protocol::types::Flag::Flagged));
+            let answered = m.flags().iter().any(|f| matches!(f, protocol::types::Flag::Answered));
             if let Some(mut e) = parse_message(raw, next, a.id, attach_dir) {
                 e.uid = m.uid;
                 e.read = seen;
@@ -398,7 +403,7 @@ pub fn check_login(a: &Account) -> Result<(), String> {
     let oauth = !a.oauth_client_id.is_empty();
     let mut s = sign_in(a).map_err(|e| friendly_login_error(&e, oauth))?;
     let _ = s.logout();
-    super::refused_sign_in::forget(a);
+    crate::infrastructure::refused_sign_in::forget(a);
     match smtp_transport(a).and_then(|t| t.test_connection().map_err(|e| format!("SMTP: {e}"))) {
         Ok(true) => {
             // The sending transport connected and signed in: the account is reachable.
@@ -459,21 +464,8 @@ pub fn is_retryable_connect_error(message: &str) -> bool {
     crate::application::connectivity::is_retryable_connect_error(message)
 }
 
-pub fn parse_message(raw: &[u8], id: u64, account_id: u32, attach_dir: &std::path::Path) -> Option<Email> {
-    let mut email = parse_message_inner(raw, id, account_id, Some(attach_dir))?;
-    use sha2::{Digest, Sha256};
-    email.remote_content_hash = format!("{:x}", Sha256::digest(raw));
-    Some(email)
-}
-
-pub(super) fn parse_message_inner(raw: &[u8], id: u64, account_id: u32, attach_dir: Option<&std::path::Path>) -> Option<Email> {
-    let message = ParsedMessage::parse(raw)?;
-    let mut email = message.email(id, account_id);
-    if let Some(dir) = attach_dir {
-        super::attach::save_parts(&message, raw, &mut email, dir);
-    }
-    Some(email)
-}
+pub use crate::infrastructure::attach::parse_message;
+pub(crate) use crate::infrastructure::attach::parse_message_inner;
 
 /// Merge freshly downloaded mail into the store, keeping local task state for known messages.
 pub fn merge(store: &mut Store, account_id: u32, fresh: Vec<Email>) -> Vec<u64> {
@@ -507,18 +499,7 @@ pub fn merge(store: &mut Store, account_id: u32, fresh: Vec<Email>) -> Vec<u64> 
     added
 }
 
-/// Push a local action to the server (best effort).
-pub enum Remote {
-    Seen(bool),
-    Flag(bool),
-    Move(String),
-    /// Gmail archive: drops the Inbox label, in All Mail (`labels_place`).
-    Archive,
-    /// Adds a Gmail label: copying into a label's folder is how IMAP does it.
-    Label(String),
-    RemoveLabel(String),
-    Spam,
-}
+pub use crate::infrastructure::providers::Remote;
 
 pub fn push_action(a: &Account, uid: u32, action: Remote) -> Result<(), String> {
     let mut s = connect(a)?;
@@ -673,13 +654,13 @@ fn resolve_identity_in<T: std::io::Read + std::io::Write>(s: &mut extension::Ses
 }
 
 /// The provider's folder for spam, whatever its name.
-fn spam_folder<T:std::io::Read+std::io::Write>(s: &mut imap::Session<T>) -> Result<String, String> {
+fn spam_folder<T:std::io::Read+std::io::Write>(s: &mut protocol::Session<T>) -> Result<String, String> {
     let folders=s.list(Some(""),Some("*")).map_err(|e|e.to_string())?;
-    let folder=folders.iter().find(|folder|folder.attributes().iter().any(|attr|matches!(attr,imap::types::NameAttribute::Custom(role) if role.as_ref()=="\\Junk"))).map(|folder|folder.name().to_string());
+    let folder=folders.iter().find(|folder|folder.attributes().iter().any(|attr|matches!(attr,protocol::types::NameAttribute::Custom(role) if role.as_ref()=="\\Junk"))).map(|folder|folder.name().to_string());
     folder.ok_or_else(||"The provider did not expose its spam folder over IMAP".into())
 }
 
-pub fn apply_uid_action<T:std::io::Read+std::io::Write>(s: &mut imap::Session<T>, uid: u32, action: Remote) -> Result<(), String> {
+pub fn apply_uid_action<T:std::io::Read+std::io::Write>(s: &mut protocol::Session<T>, uid: u32, action: Remote) -> Result<(), String> {
     let set = uid.to_string();
     if matches!(&action,Remote::Spam){
         let folder=spam_folder(s)?;
@@ -727,7 +708,7 @@ pub(super) fn search_in<T: std::io::Read + std::io::Write>(
     use std::sync::atomic::Ordering;
     let stop = || if cancel.load(Ordering::Relaxed) { Err("Server search cancelled".to_string()) } else { Ok(()) };
     let names = s.list(Some(""), Some("*")).map_err(|e| e.to_string())?;
-    let role = |wanted: &str| names.iter().find(|name| name.attributes().iter().any(|attr| matches!(attr, imap::types::NameAttribute::Custom(r) if r.as_ref() == wanted))).map(|n| n.name().to_string());
+    let role = |wanted: &str| names.iter().find(|name| name.attributes().iter().any(|attr| matches!(attr, protocol::types::NameAttribute::Custom(r) if r.as_ref() == wanted))).map(|n| n.name().to_string());
     let all = role("\\All")
         .or_else(|| names.iter().find(|n| n.name() == a.archive_folder && !a.archive_folder.eq_ignore_ascii_case("INBOX")).map(|n| n.name().to_string()))
         .ok_or("Enable \"All Mail\" in Gmail (Settings, Labels, Show in IMAP) to search the server")?;
@@ -822,7 +803,7 @@ pub(super) fn history_in<T: std::io::Read + std::io::Write>(
     let names = s.list(Some(""), Some("*")).map_err(|e| e.to_string())?;
     let folder = names
         .iter()
-        .find(|name| name.attributes().iter().any(|attr| matches!(attr, imap::types::NameAttribute::Custom(r) if r.as_ref() == "\\All")))
+        .find(|name| name.attributes().iter().any(|attr| matches!(attr, protocol::types::NameAttribute::Custom(r) if r.as_ref() == "\\All")))
         .map(|n| n.name().to_string())
         .or_else(|| names.iter().find(|n| n.name() == a.archive_folder && !a.archive_folder.eq_ignore_ascii_case("INBOX")).map(|n| n.name().to_string()))
         .ok_or("Enable \"All Mail\" in Gmail (Settings, Labels, Show in IMAP) to bring older mail into the list")?;
@@ -855,7 +836,7 @@ pub(super) fn history_in<T: std::io::Read + std::io::Write>(
     // Spam and Trash are not in All Mail: their newest messages, when asked.
     for role in &request.roles {
         let attribute = match role.as_str() { "Spam" => "\\Junk", "Trash" => "\\Trash", _ => continue };
-        let Some(name) = names.iter().find(|n| n.attributes().iter().any(|attr| matches!(attr, imap::types::NameAttribute::Custom(r) if r.as_ref() == attribute))) else { continue };
+        let Some(name) = names.iter().find(|n| n.attributes().iter().any(|attr| matches!(attr, protocol::types::NameAttribute::Custom(r) if r.as_ref() == attribute))) else { continue };
         let name = name.name().to_string();
         let examined = common::open(s, common::Mode::Read, &name).map_err(|e| e.to_string())?;
         let mut uids: Vec<u32> = search_uids(s, "ALL")?.into_iter().collect();
@@ -900,9 +881,9 @@ fn label_window<T: std::io::Read + std::io::Write>(
             Some(crate::application::ports::LabelState {
                 global_id: metadata.global_id?,
                 labels: metadata.labels.clone(),
-                read: flags.iter().any(|f| matches!(f, imap::types::Flag::Seen)),
-                starred: flags.iter().any(|f| matches!(f, imap::types::Flag::Flagged)),
-                replied: flags.iter().any(|f| matches!(f, imap::types::Flag::Answered)),
+                read: flags.iter().any(|f| matches!(f, protocol::types::Flag::Seen)),
+                starred: flags.iter().any(|f| matches!(f, protocol::types::Flag::Flagged)),
+                replied: flags.iter().any(|f| matches!(f, protocol::types::Flag::Answered)),
             })
         })
         .collect())
@@ -928,7 +909,7 @@ pub(super) fn listing(header: &[u8], account_id: u32) -> Email {
 /// Gmail labels. `logical` is the role of the folder searched: Spam and Trash
 /// keep it whatever the labels say.
 pub(super) fn metadata_row(
-    row: &imap::types::Fetch,
+    row: &protocol::types::Fetch,
     account_id: u32,
     folder: &str,
     uid_validity: Option<u32>,
@@ -945,9 +926,9 @@ pub(super) fn metadata_row(
     email.remote_uid_validity = uid_validity;
     email.remote_global_id = gmail.and_then(|g| g.global_id);
     let flags = row.flags();
-    email.read = flags.iter().any(|f| matches!(f, imap::types::Flag::Seen));
-    email.replied = flags.iter().any(|f| matches!(f, imap::types::Flag::Answered));
-    email.starred = flags.iter().any(|f| matches!(f, imap::types::Flag::Flagged));
+    email.read = flags.iter().any(|f| matches!(f, protocol::types::Flag::Seen));
+    email.replied = flags.iter().any(|f| matches!(f, protocol::types::Flag::Answered));
+    email.starred = flags.iter().any(|f| matches!(f, protocol::types::Flag::Flagged));
     email.folder = logical.to_string();
     if let Some(placement) = placement {
         if !matches!(logical, "Spam" | "Trash") { email.folder = placement.folder; }
@@ -1013,7 +994,7 @@ pub fn send(a: &Account, from_name: &str, out: &Outgoing) -> Result<(), String> 
 pub fn deliver(a: &Account, from_name: &str, out: &Outgoing) -> crate::application::AppResult<()> {
     use crate::application::AppError;
     // With IMAP switched off the password is still good: sending works.
-    if let Some(refusal) = super::refused_sign_in::held(a).filter(|text| !text.starts_with(IMAP_OFF)) {
+    if let Some(refusal) = crate::infrastructure::refused_sign_in::held(a).filter(|text| !text.starts_with(IMAP_OFF)) {
         return Err(AppError::delivery_not_started(refusal));
     }
     let msg = build_delivery(a, from_name, out).map_err(AppError::delivery_not_started)?;
@@ -1025,7 +1006,7 @@ pub fn deliver(a: &Account, from_name: &str, out: &Outgoing) -> crate::applicati
         sent = smtp_transport(a).map_err(AppError::delivery_not_started)?.send(&msg);
     }
     sent.map_err(|error| {
-        super::refused_sign_in::smtp(a, error.status().map(u16::from), || friendly_login_error("Invalid credentials", !a.oauth_client_id.is_empty()));
+        crate::infrastructure::refused_sign_in::smtp(a, error.status().map(u16::from), || friendly_login_error("Invalid credentials", !a.oauth_client_id.is_empty()));
         if nothing_delivered(&error) { AppError::delivery_not_started(error.to_string()) } else { AppError::external(error.to_string()) }
     })?;
     crate::application::connectivity::note_success(a.id);
@@ -1067,7 +1048,7 @@ mod tests {
         assert!(!account.password.is_empty(), "Saved account credentials are required");
         if std::env::var_os("QAMILLE_PROBE_READER").is_some() {
             use crate::application::ports::MailGateway;
-            let reader = super::super::gateways::GmailGateway::new(std::path::PathBuf::new());
+            let reader = crate::infrastructure::providers::gmail::GmailGateway::new(std::path::PathBuf::new());
             for (index, email) in std::iter::once(email).chain(store.emails.iter().filter(|other| other.account_id == account.id && other.id != id).take(1)).enumerate() {
                 let phase = Instant::now();
                 let loaded = reader.load_body_preview(&account, email).unwrap();
@@ -1113,9 +1094,9 @@ mod tests {
         fn write(&mut self,bytes:&[u8])->std::io::Result<usize>{self.output.lock().unwrap().extend_from_slice(bytes);Ok(bytes.len())}
         fn flush(&mut self)->std::io::Result<()>{Ok(())}
     }
-    fn scripted_session(script:&[u8])->(imap::Session<ScriptWire>,std::sync::Arc<std::sync::Mutex<Vec<u8>>>) {
+    fn scripted_session(script:&[u8])->(protocol::Session<ScriptWire>,std::sync::Arc<std::sync::Mutex<Vec<u8>>>) {
         let output=std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let client=imap::Client::new(ScriptWire{input:std::io::Cursor::new(script.to_vec()),output:output.clone()});
+        let client=protocol::Client::new(ScriptWire{input:std::io::Cursor::new(script.to_vec()),output:output.clone()});
         let session=client.login("sample","sample").map_err(|e|e.0).unwrap();(session,output)
     }
     #[test]
@@ -1486,7 +1467,7 @@ mod tests {
             fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
         }
         let response = b"a1 OK logged in\r\n* 1 FETCH (X-GM-THRID 1278455344230334865 UID 9)\r\na2 OK done\r\n";
-        let client = imap::Client::new(Wire(std::io::Cursor::new(response.to_vec())));
+        let client = protocol::Client::new(Wire(std::io::Cursor::new(response.to_vec())));
         let session = client.login("sample", "sample").unwrap();
         assert_eq!(super::fetch_thread_id(session, 9).unwrap(), 1278455344230334865);
     }
@@ -1564,7 +1545,7 @@ mod tests {
     #[test]
     fn after_login_gmail_replies_are_understood() {
         let tcp = std::net::TcpStream::connect(fake_gmail()).unwrap();
-        let mut client = imap::Client::new(tcp);
+        let mut client = protocol::Client::new(tcp);
         client.read_greeting().unwrap();
         let mut s = client.login("me@gmail.com", "abcdabcdabcdabcd").map_err(|e| e.0.to_string()).unwrap();
         let (all, trash) = list_folders(&mut s).unwrap();
@@ -1601,7 +1582,7 @@ mod tests {
             w.write_all(format!("{tag} OK me@gmail.com authenticated (Success)\r\n").as_bytes()).unwrap();
             proof
         });
-        let mut client = imap::Client::new(std::net::TcpStream::connect(addr).unwrap());
+        let mut client = protocol::Client::new(std::net::TcpStream::connect(addr).unwrap());
         client.read_greeting().unwrap();
         let auth = XOAuth2 { user: "me@gmail.com".into(), token: "AT".into() };
         let session = client.authenticate("XOAUTH2", &auth).map_err(|e| e.0.to_string()).unwrap();
@@ -1610,9 +1591,9 @@ mod tests {
         assert_eq!(server.join().unwrap().trim(), "dXNlcj1tZUBnbWFpbC5jb20BYXV0aD1CZWFyZXIgQVQBAQ==");
     }
 
-    fn token_wire(script: &[u8]) -> (imap::Client<ScriptWire>, std::sync::Arc<std::sync::Mutex<Vec<u8>>>) {
+    fn token_wire(script: &[u8]) -> (protocol::Client<ScriptWire>, std::sync::Arc<std::sync::Mutex<Vec<u8>>>) {
         let output = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        (imap::Client::new(ScriptWire { input: std::io::Cursor::new(script.to_vec()), output: output.clone() }), output)
+        (protocol::Client::new(ScriptWire { input: std::io::Cursor::new(script.to_vec()), output: output.clone() }), output)
     }
 
     #[test]
@@ -1934,7 +1915,7 @@ mod retry_classification_tests {
     #[test]
     fn a_refused_or_lost_result_after_a_command_started_is_never_retryable() {
         for message in [
-            // The session broke while a mutation was in flight (imap::Error).
+            // The session broke while a mutation was in flight (protocol::Error).
             "Connection Lost",
             "No Response: [TRYCREATE] UID MOVE failed",
             "Bad Response: b'NO [CANNOT] Message not found'",

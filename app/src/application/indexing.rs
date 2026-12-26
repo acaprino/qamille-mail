@@ -7,7 +7,7 @@ use super::{
 use crate::domain::{
     activity::{ActivityKind, NewActivity, code},
     indexing::*,
-    model::{Account, AccountKind, Email},
+    model::{Account, Email},
 };
 use std::sync::{
     Arc, Mutex,
@@ -129,13 +129,13 @@ impl MailIndexService {
             .iter()
             // Certified mail is whole on this computer: the search reads it without an index.
             .filter(|account| !account.is_pec())
-            .map(|account| Self::account_status(&store, account, self.words_only.load(Ordering::Relaxed)))
+            .map(|account| self.account_status(&store, account, self.words_only.load(Ordering::Relaxed)))
             .collect())
     }
     /// One account's status, from the store alone. `status()` and the
     /// `IndexProgress` emission share it, so an announced percent can never
     /// disagree with a polled one.
-    fn account_status(store: &crate::model::Store, account: &Account, words_only: bool) -> AccountIndexStatus {
+    fn account_status(&self, store: &crate::model::Store, account: &Account, words_only: bool) -> AccountIndexStatus {
         let identity = |email: &Email| {
             (
                 email.remote_global_id,
@@ -177,7 +177,7 @@ impl MailIndexService {
             .len() as u64;
         // All Mail is a view while the history walks it (W3.1): the folders are not all
         // listed until the walk is complete, whatever their cursors say.
-        let history_running = account.kind == AccountKind::Gmail && !account.history.folder.is_empty() && !account.history.complete;
+        let history_running = self.context.mail.capabilities(account).history && !account.history.folder.is_empty() && !account.history.complete;
         let scanned_all = !progress.folders.is_empty()
             && progress.folders.iter().all(|folder| folder.complete)
             && !history_running;
@@ -185,7 +185,7 @@ impl MailIndexService {
             .inventory_total
             .map(|total| total.max(known.len() as u64))
             .or_else(|| {
-                (account.kind == AccountKind::Sample
+                (!account.is_real()
                     || (scanned_all
                         && progress.inventory_attempted
                         && !progress.storage_limited))
@@ -211,7 +211,7 @@ impl MailIndexService {
             total,
             percent,
             listed: known.len(),
-            history: (account.kind == AccountKind::Gmail).then(|| account.history.clone()),
+            history: (self.context.mail.capabilities(account).history).then(|| account.history.clone()),
             include_spam_trash: account.storage_policy.include_spam_trash,
         }
     }
@@ -232,7 +232,7 @@ impl MailIndexService {
         let words_only = self.words_only.load(Ordering::Relaxed);
         let percent = store
             .account(account_id)
-            .and_then(|account| Self::account_status(&store, account, words_only).percent);
+            .and_then(|account| self.account_status(&store, account, words_only).percent);
         let now = self.context.clock.now();
         // A pass that only met a pause of the server did no work.
         let waits = self.waiting.lock().unwrap_or_else(|e| e.into_inner()).contains(&account_id);
@@ -501,7 +501,7 @@ impl MailIndexService {
             // Closed here, outside the map's lock.
             drop(session);
         }
-        if account.kind == AccountKind::Sample {
+        if !account.is_real() {
             return Ok(Box::new(SampleSession));
         }
         self.sessions_opened.fetch_add(1, Ordering::Relaxed);
@@ -569,7 +569,7 @@ impl MailIndexService {
         // another model stops the account here, before any content is read.
         let semantic = self.search.semantic_readiness()?;
         self.words_only.store(!semantic && self.search.needs_server(), Ordering::Relaxed);
-        if account.kind != AccountKind::Sample
+        if account.is_real()
             && !account.search_index.inventory_attempted
             && !account.search_index.folders.is_empty()
         {
@@ -596,7 +596,7 @@ impl MailIndexService {
             return Ok(true);
         }
         // Alternate arrivals and historical batches so neither can starve the other.
-        let history_due = account.kind != AccountKind::Sample
+        let history_due = account.is_real()
             && account.search_index.prefer_history
             && (account.search_index.folders.is_empty()
                 || account.search_index.folders.iter().any(|f| !f.complete && !f.view));
@@ -613,7 +613,7 @@ impl MailIndexService {
                         || (semantic && email.search_index.semantic_pending))
             })
             .filter(|email| {
-                account.kind == AccountKind::Sample
+                !account.is_real()
                     || (email.uid.is_some() && email.remote_uid_validity.is_some())
                     || place_in_all_mail(account, email).is_some()
             })
@@ -647,7 +647,7 @@ impl MailIndexService {
             return Ok(true);
         }
         drop(store);
-        if account.kind == AccountKind::Sample {
+        if !account.is_real() {
             return self.set_idle(account.id);
         }
         if account.search_index.folders.is_empty()
@@ -693,7 +693,7 @@ impl MailIndexService {
                 // With the history backfill running (W3.1) the rows of All Mail
                 // come from it: the indexer only reads their contents (the
                 // pending batches), never scans the folder again.
-                if current.kind == AccountKind::Gmail && !current.history.folder.is_empty() {
+                if self.context.mail.capabilities(current).history && !current.history.folder.is_empty() {
                     for folder in current.search_index.folders.iter_mut().filter(|f| f.role == "Archive") {
                         folder.view = true;
                         folder.complete = true;
@@ -1308,7 +1308,7 @@ mod tests {
         let mut store = Store::default();
         store.accounts.push(Account {
             id: 5,
-            kind: AccountKind::Gmail,
+            kind: crate::model::AccountKind::Gmail,
             email: "half@example.com".into(),
             search_index: IndexProgress {
                 inventory_total: Some(2),
@@ -1644,7 +1644,7 @@ mod tests {
         let mut store = Store::default();
         store.accounts.push(Account {
             id: 5,
-            kind: AccountKind::Gmail,
+            kind: crate::model::AccountKind::Gmail,
             email: "down@example.com".into(),
             search_index: IndexProgress {
                 folders: vec![FolderProgress { name: "INBOX".into(), ..Default::default() }],
@@ -1830,7 +1830,7 @@ mod tests {
         let mut store = Store::default();
         store.accounts.push(Account {
             id: 4,
-            kind: AccountKind::Gmail,
+            kind: crate::model::AccountKind::Gmail,
             provider_id: "gmail".into(),
             email: "batch@example.com".into(),
             search_index: IndexProgress {

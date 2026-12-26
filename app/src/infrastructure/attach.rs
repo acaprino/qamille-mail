@@ -270,3 +270,22 @@ mod tests {
         assert_eq!(plain_text("programma.out", log).unwrap().unwrap(), "Città e perché: \u{1b}[31mrosso\u{1b}[0m, e poi ancora altre parole \u{fffd}");
     }
 }
+
+use crate::domain::message::Message as ParsedMessage;
+use crate::model::Email;
+
+pub fn parse_message(raw: &[u8], id: u64, account_id: u32, attach_dir: &std::path::Path) -> Option<Email> {
+    let mut email = parse_message_inner(raw, id, account_id, Some(attach_dir))?;
+    use sha2::{Digest, Sha256};
+    email.remote_content_hash = format!("{:x}", Sha256::digest(raw));
+    Some(email)
+}
+
+pub(crate) fn parse_message_inner(raw: &[u8], id: u64, account_id: u32, attach_dir: Option<&std::path::Path>) -> Option<Email> {
+    let message = ParsedMessage::parse(raw)?;
+    let mut email = message.email(id, account_id);
+    if let Some(dir) = attach_dir {
+        save_parts(&message, raw, &mut email, dir);
+    }
+    Some(email)
+}

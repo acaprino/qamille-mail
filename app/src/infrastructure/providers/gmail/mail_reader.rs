@@ -1,8 +1,8 @@
 //! A short-lived, read-only Gmail connection for message text and the pictures inside it, without attachments.
-use crate::infrastructure::providers::imap::{protocol as imap, syntax as imap_proto, ResponseStream};
+use crate::infrastructure::providers::imap::{protocol, syntax, ResponseStream};
 use super::mail;
 use crate::model::{Account, Email};
-use imap_proto::{BodyStructure, MessageSection, SectionPath};
+use syntax::{BodyStructure, MessageSection, SectionPath};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
@@ -273,7 +273,7 @@ fn asked(path: &[u32]) -> String {
 }
 
 /// A part as a message of its own, from the answer to `asked`.
-fn part_source(row: &imap::types::Fetch, path: &[u32]) -> Result<Vec<u8>, String> {
+fn part_source(row: &protocol::types::Fetch, path: &[u32]) -> Result<Vec<u8>, String> {
     let mime = row
         .section(&SectionPath::Part(path.to_vec(), Some(MessageSection::Mime)))
         .ok_or("Gmail did not return the text encoding")?;
@@ -289,7 +289,7 @@ fn part_source(row: &imap::types::Fetch, path: &[u32]) -> Result<Vec<u8>, String
 }
 
 pub(super) fn read_text<T: Read + Write>(
-    session: &mut imap::Session<T>,
+    session: &mut protocol::Session<T>,
     stream: Option<&dyn ResponseStream>,
     uid: u32,
     email: &Email,
@@ -410,7 +410,7 @@ pub(super) fn read_text<T: Read + Write>(
     Ok(loaded)
 }
 
-fn read_whole<T: Read + Write>(session: &mut imap::Session<T>, uid: u32, email: &Email) -> Result<Email, String> {
+fn read_whole<T: Read + Write>(session: &mut protocol::Session<T>, uid: u32, email: &Email) -> Result<Email, String> {
     let fetched = session.uid_fetch(uid.to_string(), "(UID BODY.PEEK[])").map_err(|e| e.to_string())?;
     let parsed = fetched
         .iter()
@@ -446,7 +446,7 @@ fn named_parts<'a>(structure: &'a BodyStructure<'_>, path: Vec<u32>, found: &mut
 }
 
 /// `domain::attached_message::pictures`, downloading those parts alone.
-fn read_pictures<T: Read + Write>(session: &mut imap::Session<T>, stream: Option<&dyn ResponseStream>, uid: u32, ids: &[String], at_once: usize) -> Result<Vec<(String, Vec<u8>)>, String> {
+fn read_pictures<T: Read + Write>(session: &mut protocol::Session<T>, stream: Option<&dyn ResponseStream>, uid: u32, ids: &[String], at_once: usize) -> Result<Vec<(String, Vec<u8>)>, String> {
     let fetched = match session.uid_fetch(uid.to_string(), "(UID BODYSTRUCTURE)") {
         Ok(fetched) => fetched,
         // As for the text: the whole message has them too.
@@ -534,7 +534,7 @@ mod tests {
         let script = format!("a1 OK login\r\n* 1 FETCH (UID 9 BODYSTRUCTURE {structure})\r\na2 OK metadata\r\n* 1 FETCH (UID 9 BODY[1.MIME] {{{}}}\r\n{mime} BODY[1] {{{}}}\r\n{body})\r\na3 OK text\r\na4 OK noop\r\n", mime.len(), body.len());
         let commands = Arc::new(Mutex::new(Vec::new()));
         let client =
-            imap::Client::new(Wire(io::Cursor::new(script.into_bytes()), commands.clone()));
+            protocol::Client::new(Wire(io::Cursor::new(script.into_bytes()), commands.clone()));
         let mut session = client.login("test", "test").map_err(|e| e.0).unwrap();
         let email = Email {
             attachments: vec![
@@ -607,7 +607,7 @@ mod tests {
     fn html_alternative_is_kept_for_display_beside_the_plain_text() {
         let html = "<p>Merch <b>nuovo</b></p>";
         let commands = Arc::new(Mutex::new(Vec::new()));
-        let client = imap::Client::new(Wire(
+        let client = protocol::Client::new(Wire(
             io::Cursor::new(alternative_script("Merch nuovo", html).into_bytes()),
             commands.clone(),
         ));
@@ -626,7 +626,7 @@ mod tests {
         let html = "<p>Testo</p>";
         let script = alternative_script("Testo", html)
             .replace(r#""HTML" ("CHARSET" "UTF-8")"#, r#""HTML" ("CHARSET" "UTF-8" "NAME" "pagina.html")"#);
-        let client = imap::Client::new(Wire(
+        let client = protocol::Client::new(Wire(
             io::Cursor::new(script.into_bytes()),
             Arc::new(Mutex::new(vec![])),
         ));
@@ -638,7 +638,7 @@ mod tests {
     #[test]
     fn empty_plain_text_falls_back_to_html_in_an_alternative_message() {
         let html = "<p>Il messaggio completo.</p>";
-        let client = imap::Client::new(Wire(
+        let client = protocol::Client::new(Wire(
             io::Cursor::new(alternative_script("", html).into_bytes()),
             Arc::new(Mutex::new(vec![])),
         ));
@@ -653,7 +653,7 @@ mod tests {
         let mime = "Content-Type: text/plain; charset=UTF-8\r\n\r\n";
         let script = format!("a1 OK login\r\n* 1 FETCH (UID 9 BODYSTRUCTURE {structure})\r\na2 OK metadata\r\n* 1 FETCH (UID 9 BODY[1.MIME] {{{}}}\r\n{mime} BODY[1] {{5}}\r\nCiao!)\r\na3 OK text\r\n", mime.len());
         let commands = Arc::new(Mutex::new(Vec::new()));
-        let client = imap::Client::new(Wire(io::Cursor::new(script.into_bytes()), commands.clone()));
+        let client = protocol::Client::new(Wire(io::Cursor::new(script.into_bytes()), commands.clone()));
         let mut session = client.login("test", "test").map_err(|e| e.0).unwrap();
         let loaded = read_text(&mut session, None, 9, &Email::default()).unwrap();
         assert_eq!(loaded.body, "Ciao!");
@@ -670,7 +670,7 @@ mod tests {
             mime.len(), body.len()
         );
         let commands = Arc::new(Mutex::new(Vec::new()));
-        let client = imap::Client::new(Wire(io::Cursor::new(script.into_bytes()), commands.clone()));
+        let client = protocol::Client::new(Wire(io::Cursor::new(script.into_bytes()), commands.clone()));
         let mut session = client.login("test", "test").map_err(|e| e.0).unwrap();
         let asked = ["assente@studio", "logo@studio", "foto@studio"].map(String::from);
         let found = read_pictures(&mut session, None, 9, &asked, 100).unwrap();
@@ -686,7 +686,7 @@ mod tests {
         let sections = (1..=50).map(|n| format!("BODY[{n}.MIME] {{{}}}\r\n{mime} BODY[{n}] {{1}}\r\nx", mime.len())).collect::<Vec<_>>().join(" ");
         let script = format!("a1 OK login\r\n* 1 FETCH (UID 9 BODYSTRUCTURE ({parts} \"RELATED\"))\r\na2 OK structure\r\n* 1 FETCH (UID 9 {sections})\r\na3 OK pictures\r\n");
         let commands = Arc::new(Mutex::new(Vec::new()));
-        let client = imap::Client::new(Wire(io::Cursor::new(script.into_bytes()), commands.clone()));
+        let client = protocol::Client::new(Wire(io::Cursor::new(script.into_bytes()), commands.clone()));
         let mut session = client.login("test", "test").map_err(|e| e.0).unwrap();
         let found = read_pictures(&mut session, None, 9, &names, 100).unwrap();
         assert_eq!(found, names[..50].iter().map(|name| (name.clone(), b"x".to_vec())).collect::<Vec<_>>());
@@ -697,7 +697,7 @@ mod tests {
     fn a_picture_of_an_attached_message_is_not_downloaded() {
         let structure = r#"(("TEXT" "HTML" NIL NIL NIL "7BIT" 40 1)("MESSAGE" "RFC822" NIL NIL NIL "7BIT" 342 (NIL NIL NIL NIL NIL NIL NIL NIL NIL NIL) ("IMAGE" "PNG" NIL "<logo@studio>" NIL "BASE64" 12 NIL NIL NIL NIL) 9 NIL NIL NIL NIL) "MIXED")"#;
         let script = format!("a1 OK login\r\n* 1 FETCH (UID 9 BODYSTRUCTURE {structure})\r\na2 OK structure\r\na3 OK noop\r\n");
-        let client = imap::Client::new(Wire(io::Cursor::new(script.into_bytes()), Arc::new(Mutex::new(vec![]))));
+        let client = protocol::Client::new(Wire(io::Cursor::new(script.into_bytes()), Arc::new(Mutex::new(vec![]))));
         let mut session = client.login("test", "test").map_err(|e| e.0).unwrap();
         assert!(read_pictures(&mut session, None, 9, &["logo@studio".to_string()], 100).unwrap().is_empty());
         session.noop().unwrap();

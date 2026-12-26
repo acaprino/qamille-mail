@@ -3,7 +3,7 @@
 use super::{AppError, AppResult, ServiceContext, events::AppEvent, ports::{HistoryRequest, LabelState}};
 use crate::domain::{
     history::{BATCH_UIDS, UNREAD_NOTICE_DAYS, UNREAD_NOTICE_THRESHOLD},
-    model::{AccountKind, Email, Store},
+    model::{Email, Store},
     undo::UndoOperation,
 };
 use std::collections::{HashMap, HashSet};
@@ -12,9 +12,7 @@ use std::collections::{HashMap, HashSet};
 pub fn pending(context: &ServiceContext, account_id: u32) -> AppResult<bool> {
     let store = context.read_shared()?;
     Ok(store.account(account_id).is_some_and(|account| {
-        account.kind == AccountKind::Gmail
-            && !account.is_pec()
-            && context.mail.capabilities(account).sync
+        context.mail.capabilities(account).history
             && !account.history.complete
             && account.history.stopped_for_space.is_none()
     }))
@@ -26,8 +24,12 @@ pub fn due(context: &ServiceContext, account_id: u32) -> AppResult<bool> {
     let store = context.read_shared()?;
     Ok(store.account(account_id).is_some_and(|account| {
         // The «history» of a certified mailbox is the rest of its download.
-        let wanted = !account.is_pec() || (!account.offline_sync_complete && account.offline_sync_error.is_none());
-        account.kind == AccountKind::Gmail && wanted && context.mail.capabilities(account).sync
+        let capabilities = context.mail.capabilities(account);
+        if account.is_pec() {
+            capabilities.sync && !account.offline_sync_complete && account.offline_sync_error.is_none()
+        } else {
+            capabilities.history
+        }
     }))
 }
 
@@ -103,7 +105,7 @@ fn apply_refresh(store: &mut Store, snapshot: &Store, account_id: u32, states: &
 pub fn run_batch(context: &ServiceContext, account_id: u32) -> AppResult<bool> {
     let store = context.read_shared()?;
     let Some(account) = store.account(account_id).cloned() else { return Ok(false) };
-    if account.kind != AccountKind::Gmail || !context.mail.capabilities(&account).sync {
+    if !context.mail.capabilities(&account).history {
         return Ok(false);
     }
     let authenticated = context.account(&store, account_id)?;
@@ -234,9 +236,9 @@ pub fn run_batch(context: &ServiceContext, account_id: u32) -> AppResult<bool> {
     Ok(progress.plan(batch.uid_next, BATCH_UIDS).is_some_and(|range| range.older))
 }
 
-fn gmail_account(store: &Store, account_id: u32) -> AppResult<()> {
+fn require_history(context: &ServiceContext, store: &Store, account_id: u32) -> AppResult<()> {
     match store.account(account_id) {
-        Some(account) if account.kind == AccountKind::Gmail => Ok(()),
+        Some(account) if context.mail.capabilities(account).history => Ok(()),
         Some(_) => Err(AppError::validation("Only Gmail accounts have a server history")),
         None => Err(AppError::missing("Account")),
     }
@@ -253,7 +255,7 @@ pub fn request_folder(context: &ServiceContext, account_id: u32, role: &str) -> 
         if store.account(account_id).is_some_and(|a| a.is_pec()) {
             return Ok(());
         }
-        gmail_account(store, account_id)?;
+        require_history(context, store, account_id)?;
         let history = &mut store.accounts.iter_mut().find(|a| a.id == account_id).expect("checked").history;
         if !history.requested.iter().any(|r| r == role) {
             history.requested.push(role.into());
@@ -265,7 +267,7 @@ pub fn request_folder(context: &ServiceContext, account_id: u32, role: &str) -> 
 /// Lists Spam and Trash with the history of an account, or stops doing so.
 pub fn set_include_spam_trash(context: &ServiceContext, account_id: u32, enabled: bool) -> AppResult<()> {
     context.update(|store| {
-        gmail_account(store, account_id)?;
+        require_history(context, store, account_id)?;
         store.accounts.iter_mut().find(|a| a.id == account_id).expect("checked").storage_policy.include_spam_trash = enabled;
         Ok(())
     })
@@ -281,7 +283,7 @@ fn old_unread(email: &crate::model::Email, account_id: u32, before: i64) -> bool
 pub fn mark_old_unread_read(context: &ServiceContext, account_id: u32, days: u32) -> AppResult<usize> {
     let before = context.clock.now() - i64::from(days) * 86_400;
     context.update_with_events(|store| {
-        gmail_account(store, account_id)?;
+        require_history(context, store, account_id)?;
         let pending: HashSet<u64> = store
             .undo_actions
             .iter()

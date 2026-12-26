@@ -1,5 +1,5 @@
 //! Full-mailbox indexing uses read-only IMAP requests and keeps MIME in memory.
-use crate::infrastructure::providers::imap::{protocol as imap, self as common, ResponseStream};
+use crate::infrastructure::providers::imap::{protocol, self as common, ResponseStream};
 use crate::{
     application::{AppError, AppResult, compute, indexing_ports::*},
     domain::{
@@ -105,7 +105,7 @@ impl IndexSource for GmailIndexSource {
                 if name
                     .attributes()
                     .iter()
-                    .any(|attribute| matches!(attribute, imap::types::NameAttribute::NoSelect))
+                    .any(|attribute| matches!(attribute, protocol::types::NameAttribute::NoSelect))
                 {
                     continue;
                 }
@@ -113,7 +113,7 @@ impl IndexSource for GmailIndexSource {
                     .attributes()
                     .iter()
                     .find_map(|attribute| match attribute {
-                        imap::types::NameAttribute::Custom(value) => match value.as_ref() {
+                        protocol::types::NameAttribute::Custom(value) => match value.as_ref() {
                             "\\All" => Some("Archive"),
                             "\\Sent" => Some("Sent"),
                             "\\Drafts" => Some("Drafts"),
@@ -473,7 +473,7 @@ pub fn parse_content(raw: &[u8], original: &Email) -> AppResult<IndexContent> {
         } else {
             // Documents are read by the compute server's parser process; a pause there says
             // nothing about this message and must not cost it an attempt (INV-3).
-            let extracted = super::attach::document_text(&name, &bytes).and_then(|text| {
+            let extracted = crate::infrastructure::attach::document_text(&name, &bytes).and_then(|text| {
                 if text.len() > 4 * 1024 * 1024 {
                     Err(AppError::new(compute::codes::DOCUMENT_UNREADABLE, "Extracted text exceeds the 4 MiB working budget"))
                 } else {

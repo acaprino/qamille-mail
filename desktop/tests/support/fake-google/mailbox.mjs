@@ -129,7 +129,7 @@ function unknown(term) {
 }
 
 /** A message as a mail program would send it. */
-export function compose({ from, to, cc, subject, body = '', html, date = new Date(), inReplyTo, references, headers = {}, files = [], id = `${crypto.randomUUID()}@example.invalid` }) {
+export function compose({ from, to, cc, subject, body = '', html, date = new Date(), inReplyTo, references, headers = {}, files = [], pictures = [], id = `${crypto.randomUUID()}@example.invalid` }) {
   const encode = (value) => (/^[\x20-\x7e]*$/.test(value) ? value : `=?UTF-8?B?${Buffer.from(value).toString('base64')}?=`);
   const base64 = (bytes) => Buffer.from(bytes).toString('base64').replace(/.{76}/g, '$&\r\n');
   const textPart = (type, value) => `Content-Type: ${type}; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${base64(value)}`;
@@ -137,7 +137,10 @@ export function compose({ from, to, cc, subject, body = '', html, date = new Dat
     const boundary = `b${crypto.randomBytes(8).toString('hex')}`;
     return `Content-Type: multipart/${type}; boundary="${boundary}"\r\n\r\n${parts.map((p) => `--${boundary}\r\n${p}\r\n`).join('')}--${boundary}--\r\n`;
   };
-  let content = html === undefined ? textPart('text/plain', body) : multipart('alternative', [textPart('text/plain', body), textPart('text/html', html)]);
+  const written = () => pictures.length
+    ? multipart('related', [textPart('text/html', html), ...pictures.map((p) => `Content-Type: ${p.type}\r\nContent-ID: <${p.id}>\r\nContent-Disposition: inline; filename="${p.name}"\r\nContent-Transfer-Encoding: base64\r\n\r\n${base64(p.bytes)}`)])
+    : textPart('text/html', html);
+  let content = html === undefined ? textPart('text/plain', body) : multipart('alternative', [textPart('text/plain', body), written()]);
   if (files.length) {
     content = multipart('mixed', [content, ...files.map((f) => `Content-Type: ${f.type ?? 'application/octet-stream'}; name="${encode(f.name)}"\r\nContent-Disposition: attachment; filename="${encode(f.name)}"\r\nContent-Transfer-Encoding: base64\r\n\r\n${base64(f.bytes)}`)]);
   }

@@ -194,6 +194,12 @@ pub struct AttachmentDocument {
     pub name: String,
     pub bytes: Vec<u8>,
 }
+/// A picture a message carries in its text. No `src`: a kind Qamille does not draw.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct InlinePicture {
+    pub cid: String,
+    pub src: Option<String>,
+}
 #[derive(Default, Serialize)]
 pub struct SyncReport {
     pub added: usize,
@@ -1638,6 +1644,11 @@ impl MailService {
         self.context
             .attachments
             .text_from_bytes(&document.name, &document.bytes)
+    }
+    /// The pictures the text of a message asks for (`cid:`), or of the message attached there (`attached`, addressed as in
+    /// `attached_document`). Some of them each time: an empty answer means there are no others.
+    pub fn pictures(&self, _id: u64, _attached: Option<(u64, &[u32])>, _cids: &[String]) -> AppResult<Vec<InlinePicture>> {
+        todo!()
     }
     /// The presets of a schedule menu (`snooze`, `reminder`, `sendLater`), first those the menu shows, each with its
     /// label (the value `snooze`, `changeReminder` and `setDue` take) and the moment it lands at in the person's zone.

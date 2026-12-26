@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, VecDeque},
     io::{Read, Write},
-    sync::{Condvar, Mutex},
+    sync::{Arc, Condvar, Mutex},
     time::{Duration, Instant},
 };
 
@@ -75,6 +75,12 @@ fn connection_key(account: &Account) -> Result<String, String> {
             .map_err(|e| e.to_string())?
         )
     ))
+}
+
+/// The turn of an account to download pictures, one download at a time: its other read slot stays free for the text of the
+/// next message, and an account that does not answer holds up no other (INV-001).
+fn picture_turn(_account_id: u32) -> Arc<Mutex<()>> {
+    todo!()
 }
 
 impl MailReader {
@@ -415,6 +421,10 @@ fn read_whole<T: Read + Write>(session: &mut imap::Session<T>, uid: u32, email: 
     Ok(loaded)
 }
 
+fn read_pictures<T: Read + Write>(_session: &mut imap::Session<T>, _stream: Option<&dyn GmailExtensions>, _uid: u32, _ids: &[String], _at_once: usize) -> Result<Vec<(String, Vec<u8>)>, String> {
+    todo!()
+}
+
 fn read_message(
     session: &mut mail::Session,
     account: &Account,
@@ -571,6 +581,61 @@ mod tests {
         let commands = String::from_utf8(commands.lock().unwrap().clone()).unwrap();
         assert!(!commands.contains("BODY.PEEK[2]"), "The oversized HTML part is not transferred");
     }
+    #[test]
+    fn only_the_pictures_the_text_asks_for_are_downloaded() {
+        let structure = r#"((("TEXT" "PLAIN" NIL NIL NIL "7BIT" 4 1)(("TEXT" "HTML" NIL NIL NIL "7BIT" 40 1)("IMAGE" "PNG" ("NAME" "logo.png") "<logo@studio>" NIL "BASE64" 12 NIL ("INLINE" ("FILENAME" "logo.png")) NIL NIL)("IMAGE" "PNG" ("NAME" "foto.png") "<foto@studio>" NIL "BASE64" 900 NIL NIL NIL NIL) "RELATED") "ALTERNATIVE")("APPLICATION" "PDF" ("NAME" "listino.pdf") NIL NIL "BASE64" 1700000 NIL ("ATTACHMENT" ("FILENAME" "listino.pdf")) NIL NIL) "MIXED")"#;
+        let (mime, body) = ("Content-Type: image/png\r\nContent-Transfer-Encoding: base64\r\nContent-ID: <logo@studio>\r\n\r\n", "iVBORw0KGgo=");
+        let script = format!(
+            "a1 OK login\r\n* 1 FETCH (UID 9 BODYSTRUCTURE {structure})\r\na2 OK structure\r\n* 1 FETCH (UID 9 BODY[1.2.2.MIME] {{{}}}\r\n{mime} BODY[1.2.2] {{{}}}\r\n{body})\r\na3 OK pictures\r\n",
+            mime.len(), body.len()
+        );
+        let commands = Arc::new(Mutex::new(Vec::new()));
+        let client = imap::Client::new(Wire(io::Cursor::new(script.into_bytes()), commands.clone()));
+        let mut session = client.login("test", "test").map_err(|e| e.0).unwrap();
+        let asked = ["assente@studio", "logo@studio", "foto@studio"].map(String::from);
+        let found = read_pictures(&mut session, None, 9, &asked, 100).unwrap();
+        assert_eq!(found, [("logo@studio".to_string(), b"\x89PNG\r\n\x1a\n".to_vec())], "the second waits for the next answer");
+        let commands = String::from_utf8(commands.lock().unwrap().clone()).unwrap();
+        assert!(commands.contains("(UID BODY.PEEK[1.2.2.MIME] BODY.PEEK[1.2.2])"), "{commands}");
+    }
+    #[test]
+    fn pictures_are_asked_for_fifty_at_a_time() {
+        let names: Vec<_> = (1..=51).map(|n| format!("{n}@studio")).collect();
+        let parts: String = names.iter().map(|name| format!(r#"("IMAGE" "GIF" NIL "<{name}>" NIL "7BIT" 1 NIL NIL NIL NIL)"#)).collect();
+        let mime = "Content-Type: image/gif\r\n\r\n";
+        let sections = (1..=50).map(|n| format!("BODY[{n}.MIME] {{{}}}\r\n{mime} BODY[{n}] {{1}}\r\nx", mime.len())).collect::<Vec<_>>().join(" ");
+        let script = format!("a1 OK login\r\n* 1 FETCH (UID 9 BODYSTRUCTURE ({parts} \"RELATED\"))\r\na2 OK structure\r\n* 1 FETCH (UID 9 {sections})\r\na3 OK pictures\r\n");
+        let commands = Arc::new(Mutex::new(Vec::new()));
+        let client = imap::Client::new(Wire(io::Cursor::new(script.into_bytes()), commands.clone()));
+        let mut session = client.login("test", "test").map_err(|e| e.0).unwrap();
+        let found = read_pictures(&mut session, None, 9, &names, 100).unwrap();
+        assert_eq!(found, names[..50].iter().map(|name| (name.clone(), b"x".to_vec())).collect::<Vec<_>>());
+        let commands = String::from_utf8(commands.lock().unwrap().clone()).unwrap();
+        assert!(!commands.contains("BODY.PEEK[51"), "{commands}");
+    }
+    #[test]
+    fn a_picture_of_an_attached_message_is_not_downloaded() {
+        let structure = r#"(("TEXT" "HTML" NIL NIL NIL "7BIT" 40 1)("MESSAGE" "RFC822" NIL NIL NIL "7BIT" 342 (NIL NIL NIL NIL NIL NIL NIL NIL NIL NIL) ("IMAGE" "PNG" NIL "<logo@studio>" NIL "BASE64" 12 NIL NIL NIL NIL) 9 NIL NIL NIL NIL) "MIXED")"#;
+        let script = format!("a1 OK login\r\n* 1 FETCH (UID 9 BODYSTRUCTURE {structure})\r\na2 OK structure\r\na3 OK noop\r\n");
+        let client = imap::Client::new(Wire(io::Cursor::new(script.into_bytes()), Arc::new(Mutex::new(vec![]))));
+        let mut session = client.login("test", "test").map_err(|e| e.0).unwrap();
+        assert!(read_pictures(&mut session, None, 9, &["logo@studio".to_string()], 100).unwrap().is_empty());
+        session.noop().unwrap();
+    }
+    #[test]
+    fn a_message_whose_structure_cannot_be_read_gives_its_pictures_from_the_whole() {
+        let raw = "Content-Type: multipart/related; boundary=r\r\n\r\n--r\r\nContent-Type: text/html\r\n\r\n<img src=\"cid:logo@studio\">\r\n--r\r\nContent-Type: image/png\r\nContent-ID: <logo@studio>\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n--r--\r\n";
+        let script = format!(
+            "* OK hello\r\na1 OK login\r\n* 1 FETCH (UID 9 BODYSTRUCTURE (NONSENSE))\r\na2 OK structure\r\n* 1 FETCH (UID 9 BODY[] {{{}}}\r\n{raw})\r\na3 OK whole\r\na4 OK noop\r\n",
+            raw.len()
+        );
+        let wire = Wire(io::Cursor::new(script.into_bytes()), Arc::new(Mutex::new(vec![])));
+        let mut session = mail::extension::Session::new(wire, &Account::default()).unwrap();
+        let extensions = session.extensions.clone();
+        let found = read_pictures(&mut session, Some(&extensions), 9, &["logo@studio".to_string()], 100).unwrap();
+        assert_eq!(found, [("logo@studio".to_string(), b"\x89PNG\r\n\x1a\n".to_vec())]);
+        session.noop().unwrap();
+    }
     // The reader pool is exercised with fake sessions: a "connection" is just its serial number.
     use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
     fn account(id: u32) -> Account {
@@ -712,6 +777,14 @@ mod tests {
             elapsed < Duration::from_millis(500),
             "A slow connect on one account must not hold up another account: {elapsed:?}"
         );
+    }
+
+    #[test]
+    fn the_pictures_of_one_account_do_not_wait_for_those_of_another() {
+        let turn = picture_turn(1);
+        let _downloading = turn.lock().unwrap();
+        assert!(picture_turn(1).try_lock().is_err(), "One download at a time for each account");
+        assert!(picture_turn(2).try_lock().is_ok(), "An account that does not answer must not hold up another account");
     }
 
     fn wait_for(condition: impl Fn() -> bool) {

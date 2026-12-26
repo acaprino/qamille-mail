@@ -2221,6 +2221,52 @@ fn an_online_message_attachment_opens_with_its_original_bytes() {
 }
 
 #[test]
+fn the_pictures_of_a_message_come_ready_for_the_page() {
+    use qamille::application::mail::InlinePicture;
+    let letter = "From: ada@example.com\r\nSubject: Saluti\r\nMIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=r\r\n\r\n--r\r\nContent-Type: text/html\r\n\r\n<img src=\"cid:logo@studio\">\r\n\
+--r\r\nContent-Type: application/octet-stream; name=logo\r\nContent-ID: <logo@studio>\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n\
+--r\r\nContent-Type: image/png; name=disegno.png\r\nContent-ID: <disegno@studio>\r\n\r\n<svg onload=\"x()\"/>\r\n--r--\r\n";
+    let inside = |headers: &str, name: &str| format!("From: a@example.com\r\nSubject: Fuori\r\n{headers}MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=m\r\n\r\n--m\r\nContent-Type: message/rfc822; name={name}\r\nContent-Disposition: attachment; filename={name}\r\n\r\n{letter}\r\n--m--\r\n");
+    let asked = ["disegno@studio", "assente@studio", "logo@studio"].map(String::from);
+    // The first bytes say what a picture is, never the sender: a drawing that can carry code has no address.
+    let expected = [
+        InlinePicture { cid: "disegno@studio".into(), src: None },
+        InlinePicture { cid: "logo@studio".into(), src: Some("data:image/png;base64,iVBORw0KGgo=".into()) },
+    ];
+    for (what, original, remote_only, attached) in [
+        ("on Gmail", letter.to_string(), true, None),
+        ("certified, on this computer", inside("X-Trasporto: posta-certificata\r\n", "postacert.eml"), false, None),
+        ("attached to another", inside("", "forward.eml"), true, Some((505, &[] as &[u32]))),
+    ] {
+        let mail = OnlineMail::with_original(original.into_bytes());
+        let (store, id) = online_only_store(remote_only, vec![listed_attachment(505, "forward.eml", "message/rfc822", 400)]);
+        let service = MailService::new(online_context(store, mail));
+        assert_eq!(service.pictures(id, attached, &asked).unwrap(), expected, "{what}");
+        assert!(service.pictures(id, attached, &asked[1..2]).unwrap().is_empty(), "{what}");
+    }
+}
+
+#[test]
+fn a_forward_carries_the_pictures_the_text_shows() {
+    let letter = |picture: &str| format!("From: ada@example.com\r\nSubject: Saluti\r\nMIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=r\r\n\r\n--r\r\nContent-Type: text/html\r\n\r\n<img src=\"cid:logo@studio\">\r\n{picture}--r--\r\n");
+    let unnamed = "--r\r\nContent-Type: image/png\r\nContent-ID: <logo@studio>\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n";
+    let png = vec![(std::ffi::OsString::from("attachment.png"), b"\x89PNG\r\n\x1a\n".to_vec())];
+    for (what, original, html, expected, downloads) in [
+        ("a picture without a name", letter(unnamed), "<img src=\"CID:logo@studio\">", png, 1),
+        // The quoted text of a reply keeps the names of pictures it no longer carries: nothing is missing.
+        ("a name nothing answers to", letter(""), "<img src=\"cid:logo@studio\">", vec![], 1),
+        ("no picture", letter(""), "<p>Saluti</p>", vec![], 0),
+    ] {
+        let mail = OnlineMail::with_original(original.into_bytes());
+        let (mut store, id) = online_only_store(true, vec![]);
+        store.email_mut(id).unwrap().body_html = html.into();
+        let service = MailService::new(online_context(store, mail.clone()));
+        assert_eq!(service.attachment_files(id).unwrap(), expected, "{what}");
+        assert_eq!(mail.original_downloads.load(Ordering::SeqCst), downloads, "{what}");
+    }
+}
+
+#[test]
 fn same_named_online_attachments_are_not_swapped() {
     let mail = OnlineMail::new();
     let (store, id) = online_only_store(true, online_attachments());

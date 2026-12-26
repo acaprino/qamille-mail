@@ -516,6 +516,10 @@ pub trait MailGateway: Send + Sync {
             "Attachment bytes unavailable for this provider",
         ))
     }
+    /// See `domain::attached_message::pictures`. An adapter that can download only those parts overrides this.
+    fn inline_pictures(&self, _account: &Account, _email: &Email, _ids: &[String]) -> AppResult<Vec<(String, Vec<u8>)>> {
+        todo!()
+    }
     fn thread(&self, _account: &Account, _email: &Email) -> AppResult<Vec<Email>> {
         Err(super::AppError::external(
             "The complete conversation could not be downloaded",

@@ -727,6 +727,15 @@ const steps = [
       await discard(app);
     } finally { app.page.off('request', spy); }
   }],
+  ['Un’immagine contenuta nel messaggio si vede al suo posto, e si scarica solo lei', async (app) => {
+    const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
+    await fresh(app, ['Con il logo'], { html: '<p>Saluti</p><img src="cid:logo%40studio" alt="Logo">', pictures: [{ id: 'logo@studio', name: 'logo.gif', type: 'image/gif', bytes: gif }], files: [{ name: 'grande.bin', bytes: Buffer.alloc(300_000, 7) }] });
+    await app.open('Con il logo');
+    const logo = app.page.frameLocator('iframe[title="Contenuto del messaggio"]').getByRole('img', { name: 'Logo' });
+    await until('the logo is drawn', () => logo.evaluate((image) => image.naturalWidth === 1));
+    // The search index takes the whole message on its own: what counts is that the picture was asked alone.
+    assert.ok(app.google.transferred.some((part) => part.subject === 'Con il logo' && part.section === '1.2.2'));
+  }],
   ['Stampa di un messaggio e di tutta la conversazione', async (app) => {
     const preview = app.page.getByRole('dialog', { name: 'Anteprima di stampa dell’email' });
     for (const [subject, command, pages, words] of [['Benvenuta in studio', 'Stampa email', 1, 'la scrivania è pronta'], ['Riunione di progetto', 'Stampa conversazione', 3, 'Va bene giovedì.']]) {

@@ -176,6 +176,12 @@ pub fn files(raw: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
     Ok(message.attachments().map(|part| (part_name(part), part_bytes(&message, part).into_owned())).collect())
 }
 
+/// The pictures the text of a message asks for (`cid:`), by Content-ID and in the order asked: as many as fit in
+/// `at_once` bytes, and always the first. What the message does not carry is left out.
+pub fn pictures(_raw: &[u8], _ids: &[String], _at_once: usize) -> Vec<(String, Vec<u8>)> {
+    todo!()
+}
+
 pub fn parse(raw: &[u8]) -> Result<AttachedMessage, String> {
     let message = parsed(raw)?;
     let (from_name, from_addr) = message
@@ -444,5 +450,28 @@ data\r\n\
         // An empty message in the last place does not take the closing line of the one that holds it.
         let empty = b"Content-Type: message/rfc822\r\nContent-Disposition: attachment; filename=vuoto.eml\r\n\r\n";
         assert_eq!(only_file(&with_file(empty, "--b--\r\n")), b"");
+    }
+
+    #[test]
+    fn the_pictures_of_a_text_come_by_name_a_few_at_a_time() {
+        let raw = b"From: a@example.com\r\nMIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=r\r\n\r\n--r\r\nContent-Type: text/html\r\n\r\n<img src=\"cid:uno@studio\">\r\n\
+--r\r\nContent-Type: image/png\r\nContent-ID: <uno@studio>\r\nContent-Transfer-Encoding: base64\r\n\r\nMTIzNA==\r\n\
+--r\r\nContent-Type: image/png\r\nContent-ID: <due@studio>\r\nContent-Transfer-Encoding: base64\r\n\r\nNTY3OA==\r\n--r--\r\n";
+        let ids = |names: &[&str]| names.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+        let (one, two) = (("uno@studio".to_string(), b"1234".to_vec()), ("due@studio".to_string(), b"5678".to_vec()));
+        assert_eq!(pictures(raw, &ids(&["due@studio", "assente@studio", "uno@studio"]), 8), [two.clone(), one.clone()]);
+        assert_eq!(pictures(raw, &ids(&["due@studio", "uno@studio"]), 7), [two], "the second waits for the next answer");
+        assert_eq!(pictures(raw, &ids(&["uno@studio"]), 0), [one], "a picture larger than an answer still arrives");
+        assert!(pictures(raw, &ids(&["assente@studio"]), 8).is_empty() && pictures(b"", &ids(&["uno@studio"]), 8).is_empty());
+    }
+
+    #[test]
+    fn the_pictures_of_an_attached_message_are_its_own() {
+        let inner = b"Content-Type: message/rfc822\r\n\r\nFrom: b@example.com\r\nMIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=r\r\n\r\n\
+--r\r\nContent-Type: image/png\r\nContent-ID: <uno@studio>\r\nContent-Transfer-Encoding: base64\r\n\r\nMTIzNA==\r\n--r--\r\n";
+        let raw = with_file(inner, "\r\n--b--\r\n");
+        let ids = ["uno@studio".to_string()];
+        assert!(pictures(&raw, &ids, 8).is_empty(), "a message shows only what it carries itself");
+        assert_eq!(pictures(&nested(&raw, &[0]).unwrap().1, &ids, 8), [(ids[0].clone(), b"1234".to_vec())]);
     }
 }

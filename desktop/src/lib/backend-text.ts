@@ -481,6 +481,7 @@ const EXACT = new Map<string, string>([
   // Offline copy
   ['Offline copy could not verify the mailbox identity. Sync again before relying on complete offline coverage.', "La copia offline non ha potuto verificare l'identità della casella. Sincronizza di nuovo prima di contare su una copertura offline completa."],
   ['The mailbox changed during sync. Sync again to finish the offline copy.', 'La casella è cambiata durante la sincronizzazione. Sincronizza di nuovo per completare la copia offline.'],
+  ['Gmail did not identify the messages of this folder; sync again', 'Gmail non ha dato gli identificativi dei messaggi di questa cartella; sincronizza di nuovo.'],
   ['Gmail did not provide readable headers for some messages. Sync again to finish the offline copy.', 'Gmail non ha fornito intestazioni leggibili per alcuni messaggi. Sincronizza di nuovo per completare la copia offline.'],
   ['Gmail did not provide a message UID', 'Gmail non ha fornito un UID del messaggio.'],
   ['Gmail did not provide message headers', 'Gmail non ha fornito le intestazioni del messaggio.'],

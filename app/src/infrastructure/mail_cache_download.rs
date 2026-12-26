@@ -12,6 +12,8 @@ use std::{
 // Bound each background pass independently from the account's disk quota.
 // Later passes reuse confirmed content and continue with the missing messages.
 const OFFLINE_PASS_BYTES: u64 = 64 * 1024 * 1024;
+/// Said only for an offline copy, which promises to have everything. Online, the next sync finds where a message went.
+const MAILBOX_CHANGED: &str = "The mailbox changed during sync. Sync again to finish the offline copy.";
 
 pub fn sync_account_policy(
     account: &Account,
@@ -256,12 +258,18 @@ fn fetch_policy_extended<T: Read + Write>(
                     .join(",");
                 let global_ids = extensions.map(|extension| extension.ids(&set)).transpose()?.unwrap_or_default();
                 let metadata = mail::fetch_rows(session, stream, batch)?;
-                if metadata.iter().map(|rows| rows.len()).sum::<usize>() != batch.len() {
-                    complete = false;
-                    notice.get_or_insert_with(|| "The mailbox changed during sync. Sync again to finish the offline copy.".into());
+                // A flag that changes meanwhile comes as a row of its own, without headers, also for a message nobody asked for:
+                // the rows kept are those asked for, each with its headers.
+                let mut rows: Vec<_> = metadata.iter().flat_map(|rows| rows.iter()).filter(|row| row.uid.is_some_and(|uid| batch.contains(&uid))).collect();
+                rows.sort_unstable_by_key(|row| (std::cmp::Reverse(row.uid), row.header().is_none()));
+                rows.dedup_by_key(|row| row.uid);
+                if extensions.is_some() && global_ids.is_empty() && !rows.is_empty() {
+                    return Err("Gmail did not identify the messages of this folder; sync again".into());
                 }
-                let mut rows: Vec<_> = metadata.iter().flat_map(|rows| rows.iter()).collect();
-                rows.sort_unstable_by_key(|row| std::cmp::Reverse(row.uid));
+                if rows.len() != batch.len() {
+                    complete = false;
+                    if offline { notice.get_or_insert_with(|| MAILBOX_CHANGED.into()); }
+                }
                 for row in rows {
                     let parsed = row.uid.zip(row.header()).and_then(|(uid, header)| {
                         mail::parse_message_inner(header, 0, account.id, None).map(|email| (uid, email))
@@ -276,7 +284,11 @@ fn fetch_policy_extended<T: Read + Write>(
                     email.remote_folder = Some(folder.remote.clone());
                     email.remote_uid_validity = mailbox.uid_validity;
                     email.remote_global_id = global_ids.get(&uid).copied();
-                    if extensions.is_some() && email.remote_global_id.is_none() { return Err("Mailbox changed while verifying Gmail identities; sync again".into()); }
+                    if extensions.is_some() && email.remote_global_id.is_none() {
+                        complete = false;
+                        if offline { notice.get_or_insert_with(|| MAILBOX_CHANGED.into()); }
+                        continue;
+                    }
                     email.folder = folder.logical.clone();
                     if let Some(structure) = row.bodystructure() {
                         // The headers alone of a message in parts read as an attachment of their own.
@@ -360,11 +372,15 @@ fn fetch_policy_extended<T: Read + Write>(
                                     let fetched = session
                                         .uid_fetch(uid.to_string(), "BODY.PEEK[]")
                                         .map_err(|e| e.to_string())?;
-                                    let raw = fetched
+                                    let Some(raw) = fetched
                                         .iter()
-                                        .find(|message| message.uid == Some(uid))
-                                        .and_then(|message| message.body())
-                                        .ok_or("Gmail did not return a complete message")?;
+                                        .filter(|message| message.uid == Some(uid))
+                                        .find_map(|message| message.body())
+                                    else {
+                                        complete = false;
+                                        notice.get_or_insert_with(|| MAILBOX_CHANGED.into());
+                                        continue;
+                                    };
                                     // Validate actual size before any managed file write.
                                     let mut preview =
                                         mail::parse_message_inner(raw, 0, account.id, None)
@@ -576,6 +592,7 @@ fn reconcile_known<T: Read + Write>(
     // What does not fit in the budget waits for the next sync: new mail is merged only after this pass.
     let deadline = Instant::now() + RECONCILE_BUDGET;
     let mut missing: HashMap<u64, &Email> = moved.into_iter().filter_map(|old| old.remote_global_id.map(|global| (global, old))).collect();
+    let mut moved_again = false;
     // Most of them are still in the Inbox: the history lists them by their place in All Mail. The
     // Gmail identities of the Inbox UIDs no row has say so in a few answers, instead of three
     // requests per message, which kept a large mailbox busy for minutes at every sync.
@@ -598,7 +615,9 @@ fn reconcile_known<T: Read + Write>(
             }
         }
     }
-    for folder in folders.iter().filter(|folder| !inbox_checked || folder.logical != "Inbox") {
+    // The bin and spam again at the end: one that goes there from All Mail meanwhile would be found nowhere, and called deleted.
+    let again = folders.iter().filter(|folder| matches!(folder.logical.as_str(), "Trash" | "Spam"));
+    for folder in folders.iter().filter(|folder| !inbox_checked || folder.logical != "Inbox").chain(again) {
         if missing.is_empty() { break; }
         let mailbox = session.examine(&folder.remote).map_err(|e| e.to_string())?;
         let mut globals: Vec<u64> = missing.keys().copied().collect();
@@ -612,10 +631,12 @@ fn reconcile_known<T: Read + Write>(
                 ([global], Some(uid)) => HashMap::from([(*uid, *global)]),
                 _ => extensions.ids(&uid_set(uids.iter().copied()))?,
             };
+            moved_again |= found.len() < uids.len();
             place(session, &folder.remote, &folder.logical, mailbox.uid_validity, found, &mut missing, output)?;
         }
     }
-    if complete_membership {
+    // One found and gone before it said which it was may be any of those still missing: none is called deleted this time.
+    if complete_membership && !moved_again {
         for old in missing.into_values() {
             let mut tombstone = old.clone();
             tombstone.folder = "Trash".into();
@@ -649,7 +670,7 @@ fn any_identity(globals: &[u64]) -> String {
 }
 
 /// Takes from `missing` the messages `found` (their Gmail identity by UID) in the folder examined, and
-/// reports where they are and their flags.
+/// reports where they are and their flags. One that has moved again meanwhile waits for the next sync.
 fn place<T: Read + Write>(
     session: &mut imap::Session<T>, remote: &str, logical: &str, uid_validity: Option<u32>,
     found: HashMap<u32, u64>, missing: &mut HashMap<u64, &Email>, output: &mut Vec<Email>,
@@ -659,7 +680,8 @@ fn place<T: Read + Write>(
     for chunk in found.chunks(500) {
         let rows = session.uid_fetch(uid_set(chunk.iter().map(|(uid, _)| *uid)), "(UID FLAGS)").map_err(|e| e.to_string())?;
         for (uid, global) in chunk {
-            let Some(row) = rows.iter().find(|row| row.uid == Some(*uid)) else { return Err("Mailbox changed during membership reconciliation".into()); };
+            // What stays in `missing` is taken for deleted.
+            let Some(row) = rows.iter().find(|row| row.uid == Some(*uid)) else { missing.remove(global); continue; };
             let Some(old) = missing.remove(global) else { return Err("Provider returned ambiguous message locations".into()); };
             let mut incoming = old.clone();
             incoming.folder = logical.into();

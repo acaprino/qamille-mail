@@ -1,5 +1,6 @@
 //! Message format shared by the reader, drafts, saved mail, PEC and the index.
 //! No I/O. A parsed message owns its structure and borrows the input bytes.
+mod body;
 mod encoding;
 mod files;
 mod metadata;
@@ -13,7 +14,7 @@ pub(crate) use files::{file_name, parameter_name};
 pub(crate) use files::joined_words;
 
 use super::model::Email;
-use mail_parser::{Address, MessageParser, MimeHeaders, PartType};
+use mail_parser::{AddressList, MessageParser};
 use std::borrow::Cow;
 
 pub(crate) fn key(value: &str) -> &str {
@@ -43,7 +44,7 @@ impl<'a> Message<'a> {
     }
 
     pub fn subject(&self) -> Option<&str> {
-        self.inner.subject()
+        self.inner.subject().filter(|s| !s.trim().is_empty())
     }
 
     pub fn message_id(&self) -> Option<&str> {
@@ -51,13 +52,13 @@ impl<'a> Message<'a> {
     }
 
     pub fn header(&self, name: &'static str) -> Option<&str> {
-        self.inner.header_raw(name)
+        std::str::from_utf8(self.inner.headers().get(name)?.raw_value()).ok()
     }
 
     /// For an editable draft or an explicit request for HTML, plain text can
     /// be converted. The message reader only shows HTML sent by the author.
     pub fn html(&self) -> Option<Cow<'_, str>> {
-        self.inner.body_html(0)
+        self.original_html().or_else(|| self.inner.body_html(0))
     }
 
     /// Drafts saved before the two renamings may still have the older headers.
@@ -74,55 +75,46 @@ impl<'a> Message<'a> {
         (people(self.inner.to()), people(self.inner.cc()))
     }
 
-    /// A named HTML alternative can be both displayed and saved. Relying
-    /// solely on the parser's attachment list would drop it from the index.
+    /// Global part IDs include nested messages. File positions in the index
+    /// are local to the current message, including its multipart containers.
+    fn parts(&self) -> impl Iterator<Item = Part<'_>> {
+        self.inner.root().parts().enumerate().map(|(index, part)| Part { part, index })
+    }
+
     pub fn files(&self) -> impl Iterator<Item = Part<'_>> {
-        self.inner.parts.iter().enumerate().filter_map(move |(index, part)| {
-            if matches!(part.body, PartType::Multipart(_)) {
-                return None;
+        self.parts().filter(|item| {
+            let part = item.part;
+            if part.is_multipart() {
+                return false;
             }
             let (major, minor) = part.content_type()
                 .map(|ty| (ty.ctype(), ty.subtype().unwrap_or_default()))
                 .unwrap_or(("text", "plain"));
             let named = part.attachment_name().is_some();
             let attached = part.content_disposition().is_some_and(|d| d.is_attachment());
-            // Keep unnamed parts recovered by the parser, including damaged text.
-            if lists_file(major, minor, named, attached)
-                || self.inner.attachments.binary_search(&(index as u32)).is_ok()
-            {
-                self.part(index)
-            } else {
-                None
-            }
+            lists_file(major, minor, named, attached) || part.is_attachment() || part.is_message()
         })
     }
 
-    fn part(&self, index: usize) -> Option<Part<'_>> {
-        Some(Part { message: &self.inner, part: self.inner.parts.get(index)?, index })
-    }
-
-    /// PEC identifies its envelope parts by header, including parts which
-    /// appear inline. Never descend into an attached message.
+    /// The certification of an attached email never belongs to its envelope.
     pub(crate) fn named(&self, names: &[&str]) -> Option<Part<'_>> {
-        let index = self.inner.parts.iter().position(|part| {
-            part.attachment_name().is_some_and(|name| names.iter().any(|n| name.trim().eq_ignore_ascii_case(n)))
-        })?;
-        self.part(index)
+        self.parts().find(|item| {
+            item.part.attachment_name().is_some_and(|name| names.iter().any(|n| name.trim().eq_ignore_ascii_case(n)))
+        })
     }
 
     pub(crate) fn embedded_message(&self) -> Option<Part<'_>> {
-        let index = self.inner.parts.iter().position(|part| matches!(part.body, PartType::Message(_)))?;
-        self.part(index)
+        self.parts().find(|item| item.part.is_message())
     }
 
     pub(crate) fn part_count(&self) -> usize {
-        self.inner.parts.len()
+        self.parts().count()
     }
 
     pub fn email(&self, id: u64, account_id: u32) -> Email {
         let mut email = self.envelope(id, account_id);
         email.attachments = self.files().enumerate().map(|(i, part)| {
-            part.info().attachment(id.saturating_mul(100).saturating_add(i as u64))
+            part.descriptor(Vec::new()).attachment(id.saturating_mul(100).saturating_add(i as u64))
         }).collect();
         email
     }
@@ -139,26 +131,17 @@ impl<'a> Message<'a> {
                 (f.name().map(String::from).unwrap_or_else(|| addr.clone()), addr)
             })
             .unwrap_or_default();
-        let mut body = msg.body_text(0).map(|t| t.to_string()).unwrap_or_default();
-        if body.trim().is_empty() && let Some(h) = msg.body_html(0) {
-            body = super::text::html_to_text(&h);
-        }
-        // `body_html` would also convert a plain-only message; keep real HTML parts only.
-        let body_html = match msg.html_part(0).map(|part| &part.body) {
-            Some(mail_parser::PartType::Html(html)) if !html.trim().is_empty() => html.to_string(),
-            _ => String::new(),
-        };
-        // The same headers the original reads for its machine-mail checks.
-        let header = |name: &str| msg.header_raw(name).map(|v| v.trim().to_lowercase());
+        let (body, body_html) = self.bodies();
+        let header = |name| self.header(name).map(|v| v.trim().to_lowercase());
         let precedence = header("Precedence").unwrap_or_default();
         let bulk = header("List-Unsubscribe").is_some() || precedence == "bulk" || precedence == "list";
         let auto_submitted = header("Auto-Submitted").is_some_and(|v| !v.starts_with("no"));
-        let calendar = msg.parts.iter().any(|p| p.content_type().is_some_and(|c| c.ctype().eq_ignore_ascii_case("text") && c.subtype().is_some_and(|x| x.eq_ignore_ascii_case("calendar"))))
+        let calendar = msg.root().parts().any(|p| p.content_type().is_some_and(|c| c.ctype().eq_ignore_ascii_case("text") && c.subtype().is_some_and(|x| x.eq_ignore_ascii_case("calendar"))))
             || msg.attachments().any(|p| p.attachment_name().is_some_and(|name| name.to_ascii_lowercase().ends_with(".ics")));
         let message_id = msg.message_id().unwrap_or("").to_string();
-        let in_reply_to = msg.in_reply_to().as_text().map(String::from);
+        let in_reply_to = msg.in_reply_to().and_then(|ids| ids.first()).map(String::from);
         let thread = in_reply_to.clone().unwrap_or_else(|| message_id.clone());
-        let references = msg.references().as_text_list().unwrap_or_default().iter().map(|id| id.to_string()).collect();
+        let references = msg.references().into_iter().flat_map(|ids| ids.iter()).map(str::to_owned).collect();
         Email {
             id,
             account_id,
@@ -172,7 +155,7 @@ impl<'a> Message<'a> {
             references,
             to: addresses(msg.to()),
             cc: addresses(msg.cc()),
-            subject: msg.subject().unwrap_or("(no subject)").to_string(),
+            subject: self.subject().unwrap_or("(no subject)").to_string(),
             body,
             body_html,
             date: msg.date().map(|d| d.to_timestamp()).unwrap_or(0),
@@ -195,17 +178,17 @@ pub(crate) fn lists_file(major: &str, minor: &str, named: bool, attached: bool) 
 /// An IMAP section with its MIME headers, already selected by the server.
 pub(crate) fn section_bytes(raw: &[u8]) -> Option<Vec<u8>> {
     let parsed = Message::parse(raw)?;
-    Some(parsed.part(0)?.bytes().into_owned())
+    Some(parsed.parts().next()?.bytes().into_owned())
 }
 
-fn addresses(list: Option<&Address>) -> Vec<String> {
-    list.map(|x| x.iter().filter_map(|p| p.address().map(String::from)).collect()).unwrap_or_default()
+fn addresses(list: Option<AddressList<'_>>) -> Vec<String> {
+    list.map(|x| x.mailboxes().filter_map(|p| p.address().map(String::from)).collect()).unwrap_or_default()
 }
 
-fn people(address: Option<&Address>) -> Vec<String> {
+fn people(address: Option<AddressList<'_>>) -> Vec<String> {
     address
         .map(|list| {
-            list.iter()
+            list.mailboxes()
                 .filter_map(|person| {
                     let addr = person.address()?.trim();
                     Some(match person.name().map(str::trim) {

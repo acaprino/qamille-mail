@@ -9,7 +9,7 @@ pub use super::mail_sender::{Outgoing, build_delivery, build_message};
 #[cfg(feature = "test-support")]
 pub use super::mail_sender::{cloud_delivery, cloud_draft};
 #[cfg(feature = "test-support")]
-pub use super::mail_cache_download::listed_files;
+pub use super::mail_cache_download::{listed_files, fetch_policy};
 
 pub const IMAP_HOST: &str = "imap.gmail.com";
 pub const IMAP_PORT: u16 = 993;
@@ -976,6 +976,22 @@ fn label_window<T: std::io::Read + std::io::Write>(
         .collect())
 }
 
+/// A damaged header literal is distinct from a flag-only row with no
+/// header at all. Keep its IMAP identity even when MIME parsing fails.
+pub(super) fn listing(header: &[u8], account_id: u32) -> Email {
+    if let Some(message) = ParsedMessage::parse(header) {
+        let mut email = message.envelope(0, account_id);
+        email.body.clear();
+        email.body_html.clear();
+        email
+    } else {
+        Email {
+            account_id, subject: "(no subject)".into(), date_missing: true,
+            body: "Gmail message could not be read".into(), ..Default::default()
+        }
+    }
+}
+
 /// A metadata-only row from a FETCH of headers, flags and structure, placed by its
 /// Gmail labels. `logical` is the role of the folder searched: Spam and Trash
 /// keep it whatever the labels say.
@@ -988,12 +1004,10 @@ pub(super) fn metadata_row(
     gmail: Option<&extension::GmailMetadata>,
 ) -> Option<Email> {
     let uid = row.uid?;
-    let mut email = ParsedMessage::parse(row.header()?)?.envelope(0, account_id);
+    let mut email = listing(row.header()?, account_id);
     let placement = gmail.map(|g| crate::domain::gmail_labels::classify(&g.labels));
     if placement.as_ref().is_some_and(|p| p.skip) { return None; }
     email.remote_only = true;
-    email.body.clear();
-    email.body_html.clear();
     email.uid = Some(uid);
     email.remote_folder = Some(folder.to_string());
     email.remote_uid_validity = uid_validity;
@@ -1115,7 +1129,6 @@ pub(super) fn smtp_transport(a: &Account) -> Result<SmtpTransport, String> {
 
 #[cfg(test)]
 mod tests {
-    use mail_parser::MimeHeaders;
     #[test]
     #[ignore = "Explicit read-only live mailbox diagnostic; requires QAMILLE_PROBE_ID and QAMILLE_DATA"]
     fn live_read_latency_probe() {
@@ -1719,7 +1732,7 @@ mod tests {
             })
             .collect();
         assert_eq!(types, ["message/rfc822", "application/octet-stream", "application/octet-stream"]);
-        let forwarded = parsed.attachment(0).unwrap().message().expect("parsed as a nested message");
+        let forwarded = parsed.attachments().next().unwrap().nested().expect("parsed as a nested message");
         assert_eq!(forwarded.subject(), Some("Avviso"));
     }
 
@@ -1776,6 +1789,7 @@ mod tests {
         out.html = None;
         let raw = String::from_utf8(build_message(&acc, "Me", &out).unwrap().formatted()).unwrap();
         assert!(raw.contains("text/plain") && !raw.contains("text/html"), "{raw}");
+        assert!(raw.contains("MIME-Version: 1.0\r\n"), "without it a mail program may show the letters with an accent as codes: {raw}");
     }
 
     #[test]
@@ -1791,7 +1805,7 @@ mod tests {
         assert!(text.contains(&format!("<p>src=\"{picture}\"</p>")), "words that look like a picture are left alone: {text}");
         let parts: Vec<_> = sent.attachments().collect();
         assert_eq!(parts.len(), 1, "the same picture travels once");
-        assert_eq!(parts[0].contents(), b"PIXELS");
+        assert_eq!(parts[0].decoded().as_ref(), b"PIXELS");
         let id = parts[0].content_id().unwrap().trim_matches(['<', '>']);
         assert!(text.contains(&format!("cid:{id}")), "{id}: {text}");
         assert!(ParsedMessage::parse(&raw).unwrap().file_digests().is_empty(), "the local copy knows no such file");

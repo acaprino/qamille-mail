@@ -2354,7 +2354,10 @@ fn a_text_file_in_a_message_keeps_the_bytes_it_was_sent_with() {
     for (charset, note, words) in [
         ("koi8-r", &b"\xF0\xD2\xC9\xD7\xC5\xD4"[..], "Привет"),
         ("iso-8859-15", &b"Totale 15 \xA4"[..], "Totale 15 €"),
-        ("iso-8859-7", &b"\xD4\xE9\xEC\xDE: 10 \xA4"[..], "Τιμή: 10 \u{fffd}"),
+        // ISO 8859-7:2003 assigns the euro sign to A4. AE remains unassigned.
+        // https://www.unicode.org/Public/MAPPINGS/ISO8859/8859-7.TXT
+        ("iso-8859-7", &b"\xD4\xE9\xEC\xDE: 10 \xA4"[..], "Τιμή: 10 €"),
+        ("iso-8859-7", &b"\xD4\xE9\xEC\xDE: 10 \xAE"[..], "Τιμή: 10 \u{fffd}"),
         ("iso-8859-1", "città".as_bytes(), "città"),
         ("iso-8859-1", &b"\xFF\xFEc\0i\0t\0t\0\xE0\0"[..], "città"),
     ] {

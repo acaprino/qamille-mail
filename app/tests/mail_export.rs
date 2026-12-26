@@ -22,7 +22,6 @@ fn email(id: u64, message: &str, thread: &str) -> Email {
 
 #[test]
 fn eml_round_trips_unicode_headers_body_and_binary_attachment() {
-    use mail_parser::MimeHeaders;
     let mut email = email(1, "original@example.com", "");
     email.attachments.push(Attachment {
         name: "report.pdf".into(),
@@ -49,7 +48,7 @@ fn eml_round_trips_unicode_headers_body_and_binary_attachment() {
     );
     let file = parsed.attachments().next().unwrap();
     assert_eq!(file.attachment_name(), Some("report.pdf"));
-    assert_eq!(file.contents(), binary);
+    assert_eq!(file.decoded().as_ref(), binary);
 }
 
 #[test]

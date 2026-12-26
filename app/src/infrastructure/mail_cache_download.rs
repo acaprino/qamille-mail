@@ -218,8 +218,8 @@ fn add_location(target: &mut Email, source: &Email) {
     }
 }
 
-#[cfg(test)]
-fn fetch_policy<T: Read + Write>(
+#[cfg(any(test, feature = "test-support"))]
+pub fn fetch_policy<T: Read + Write>(
     session: &mut imap::Session<T>,
     account: &Account,
     directory: &Path,
@@ -273,15 +273,16 @@ fn fetch_policy_extended<T: Read + Write>(
                     complete = false;
                     if offline { notice.get_or_insert_with(|| MAILBOX_CHANGED.into()); }
                 }
-                for row in rows {
-                    let parsed = row.uid.zip(row.header()).and_then(|(uid, header)| {
-                        Message::parse(header).map(|message| (uid, message.envelope(0, account.id)))
-                    });
-                    let Some((uid, mut email)) = parsed else {
+                'rows: for row in rows {
+                    let Some((uid, header)) = row.uid.zip(row.header()) else {
                         complete = false;
                         notice.get_or_insert_with(|| "Gmail did not provide readable headers for some messages. Sync again to finish the offline copy.".into());
                         continue;
                     };
+                    let mut email = mail::listing(header, account.id);
+                    if !email.body.is_empty() {
+                        notice.get_or_insert_with(|| email.body.clone());
+                    }
                     email.remote_only = true;
                     email.uid = Some(uid);
                     email.remote_folder = Some(folder.remote.clone());
@@ -379,7 +380,7 @@ fn fetch_policy_extended<T: Read + Write>(
                                 Err(error) => {
                                     notice.get_or_insert(error.message);
                                 }
-                                Ok(_reservation) => {
+                                Ok(_reservation) => 'download: {
                                     let fetched = session
                                         .uid_fetch(uid.to_string(), "BODY.PEEK[]")
                                         .map_err(|e| e.to_string())?;
@@ -390,12 +391,16 @@ fn fetch_policy_extended<T: Read + Write>(
                                     else {
                                         complete = false;
                                         notice.get_or_insert_with(|| MAILBOX_CHANGED.into());
-                                        continue;
+                                        continue 'rows;
                                     };
                                     // Validate actual size before any managed file write.
-                                    let mut preview =
-                                        mail::parse_message_inner(raw, 0, account.id, None)
-                                            .ok_or("Gmail message could not be read")?;
+                                    let Some(mut preview) = mail::parse_message_inner(raw, 0, account.id, None) else {
+                                        // Keep this row and process the next UID even if the body is corrupt.
+                                        pass_remaining = pass_remaining.saturating_sub(raw.len() as u64);
+                                        email.body = "Gmail message could not be read".into();
+                                        notice.get_or_insert_with(|| email.body.clone());
+                                        break 'download;
+                                    };
                                     use sha2::{Digest, Sha256};
                                     preview.remote_content_hash =
                                         format!("{:x}", Sha256::digest(raw));
@@ -417,7 +422,7 @@ fn fetch_policy_extended<T: Read + Write>(
                                         add_location(previous, &preview);
                                         pass_remaining =
                                             pass_remaining.saturating_sub(raw.len() as u64);
-                                        continue;
+                                        continue 'rows;
                                     }
                                     let verified_copy = request.known.iter().find(|old| {
                                         old.remote_content_hash == preview.remote_content_hash

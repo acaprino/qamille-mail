@@ -134,6 +134,8 @@ try {
   const image = visual.locator('[data-slot="attachment-viewer"] [data-page] img');
   await expect(image).toBeVisible();
   await expect(visual.getByText('Page 1 of 1', { exact: true })).toBeVisible();
+  // On a page that scrolls (the assistant's tab) the pages stop at Sigrid's bounded height: 48 % of 900.
+  assert.ok((await visual.locator('[data-slot="attachment-viewer"]').boundingBox()).height <= 433);
   // The viewer's zoom widens the column: the page is drawn again, sharper.
   const widthAtColumn = await image.evaluate((img) => img.naturalWidth);
   await visual.getByRole('button', { name: 'Zoom in' }).click();

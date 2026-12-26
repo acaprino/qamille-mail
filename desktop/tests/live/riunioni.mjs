@@ -90,6 +90,7 @@ export default [
       ['Riunione di cantiere', 'Google Meet', { hangoutLink: 'https://meet.google.com/abc-test-xyz', ...call('https://meet.google.com/abc-test-xyz') }],
       ['Riunione su Teams', 'Microsoft Teams', call('https://teams.microsoft.com/l/meetup-join/prova/0')],
       ['Riunione su Zoom', 'Zoom', { location: 'https://studio.zoom.us/j/9123456789' }],
+      ['Riunione settimanale con il gruppo di progetto', 'Google Meet', { hangoutLink: 'https://meet.google.com/lun-test-xyz', ...call('https://meet.google.com/lun-test-xyz') }],
     ];
     for (const [summary, , more] of meetings) app.google.calendars.put(ME, { summary, ...more, ...times(Date.now() + 2 * 3_600_000) });
     await synced(app, meetings.map(([title]) => title));
@@ -98,6 +99,8 @@ export default [
       const event = list(app).locator('[data-row-key^="e:"]').filter({ hasText: title });
       await app.button(`Partecipa e registra: ${title}`, event).waitFor();
       await event.getByText(service).first().waitFor();
+      const part = await event.locator('[data-slot="item-row-title"]').evaluate((el) => el.clientWidth / el.scrollWidth);
+      assert.ok(part >= 0.5, `${title}: ${Math.round(part * 100)} % of the name is shown`);
     }
   }],
   ['«Cerca nelle trascrizioni» apre la riunione sul passaggio trovato, e lo dice quando non c’è nulla', withMeeting('Consegna dei materiali', { lines: LINES }, async (app, id) => {

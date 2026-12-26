@@ -639,6 +639,9 @@ const steps = [
         await turned(0);
       }
       if (name.endsWith('.pdf')) {
+        // The pages reach the foot of the panel.
+        const empty = await panel.evaluate((node) => (node.getBoundingClientRect().bottom - node.querySelector('[data-slot="attachment-viewer"]').getBoundingClientRect().bottom) / window.innerHeight);
+        assert.ok(empty <= 0.1, `${Math.round(empty * 100)} % of the window is empty under the pages`);
         // The words of a PDF come from the Qamille server, which this workspace does not have: it says so, and the pages stay.
         await toggle('Testo', panel).click();
         await panel.getByText(/Non collegato al server Qamille/).first().waitFor();

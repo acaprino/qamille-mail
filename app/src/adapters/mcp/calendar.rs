@@ -355,6 +355,11 @@ fn stored_all_day(extra: Option<&Value>, event: &Event, z: &str) -> bool {
     })
 }
 
+/// What each event was given as start and end, by its id in the workspace: a whole day has dates there.
+pub fn event_dates() -> BTreeMap<u64, Value> {
+    todo!()
+}
+
 /// The local copy of a Google occurrence: its own projection, otherwise the
 /// projection of its recurring series. Projections are keyed by the account's
 /// calendar id, not `primary`, so only the account is compared.

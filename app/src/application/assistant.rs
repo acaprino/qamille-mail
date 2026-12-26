@@ -5,6 +5,8 @@ use super::{
 use chrono::TimeZone;
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use unicode_normalization::UnicodeNormalization;
 
@@ -59,7 +61,7 @@ pub(crate) fn title_in_question(question: &[String], title: &str) -> bool {
 
 /// Only a question about appointments may include calendar data. For a named event, use that event;
 /// otherwise include the titles and dates of the next two weeks. Notes require a named event.
-pub(crate) fn calendar_context(events: &[crate::model::Event], question: &str, now: i64, zone: Tz) -> String {
+pub(crate) fn calendar_context(events: &[crate::model::Event], _dates: impl FnOnce() -> BTreeMap<u64, Value>, question: &str, now: i64, zone: Tz) -> String {
     let words = normalized_words(question);
     let question = question.to_lowercase();
     let named_any = |names: &[&str]| words.iter().any(|word| names.contains(&word.as_str()));
@@ -213,7 +215,7 @@ impl AssistantService {
             }
         }
         let now = self.context.clock.now();
-        context.push_str(&calendar_context(&store.events, question, now, zone));
+        context.push_str(&calendar_context(&store.events, BTreeMap::new, question, now, zone));
         let mut meeting_sources = vec![];
         if let Some(meetings) = &self.meetings && include_meeting_sources(question) {
             let mut seen = std::collections::HashSet::new();
@@ -354,7 +356,7 @@ mod calendar_privacy_tests {
     use crate::model::Event;
 
     fn calendar_context(events: &[Event], question: &str, now: i64) -> String {
-        super::calendar_context(events, question, now, chrono_tz::UTC)
+        super::calendar_context(events, BTreeMap::new, question, now, chrono_tz::UTC)
     }
 
     #[test]
@@ -364,8 +366,18 @@ mod calendar_privacy_tests {
         assert_eq!(asked_at(1_797_982_200, rome), "Current local date and time: Wed 23 Dec 2026, 00:30 (UTC+01:00)");
         assert_eq!(asked_at(1_782_907_200, rome), "Current local date and time: Wed 01 Jul 2026, 14:00 (UTC+02:00)");
         let events = [Event { title: "Geometra".into(), start: 1_797_982_200, end: 1_797_985_800, ..Default::default() }];
-        let context = super::calendar_context(&events, "Che impegni ho domani?", 1_797_900_000, rome);
+        let context = super::calendar_context(&events, BTreeMap::new, "Che impegni ho domani?", 1_797_900_000, rome);
         assert_eq!(context, "Event Geometra on Wed 23 Dec 2026, 00:30\n");
+    }
+    #[test]
+    fn a_whole_day_keeps_its_date_in_every_time_zone() {
+        // Saved in Rome: the 25th of October 2026, a day of 25 hours.
+        let events = [Event { id: 7, title: "Fiera".into(), start: 1_792_879_200, end: 1_792_969_200, ..Default::default() }];
+        let dates = || BTreeMap::from([(7, serde_json::json!({"start": {"date": "2026-10-25"}, "end": {"date": "2026-10-26"}}))]);
+        for zone in [chrono_tz::America::New_York, chrono_tz::Asia::Tokyo, chrono_tz::Europe::Rome] {
+            let context = super::calendar_context(&events, dates, "Che impegni ho domani?", 1_792_800_000, zone);
+            assert_eq!(context, "Event Fiera on Sun 25 Oct 2026, all day\n", "{zone}");
+        }
     }
     #[test]
     fn a_whole_question_becomes_a_search_for_any_of_its_words() {

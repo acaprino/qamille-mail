@@ -168,5 +168,43 @@ fn local_lifecycle_revisions_profiles_import_and_concurrent_creation() {
     );
     // Deliberate desktop edits are independent of external-assistant permissions.
     assert!(calendar::call_desktop(context.clone(),"create_event",&json!({"title":"Desktop","start":"2026-11-02T11:00:00+01:00","end":"2026-11-02T12:00:00+01:00","idempotency_key":"desktop"})).is_ok());
+    // A whole day stays on its date in every time zone, also one saved in another.
+    let zone = |name: &str| context.update(|s| { s.settings.time_zone = name.into(); Ok(()) }).unwrap();
+    let day = calendar::call_desktop(context.clone(), "create_event", &json!({"calendar_id":"local","title":"Whole day","start":"2026-10-25","end":"2026-10-26","all_day":true,"idempotency_key":"whole-day"})).unwrap();
+    let read = || calendar::call(context.clone(), "read_event", &json!({"id":day["id"]})).unwrap();
+    for name in ["Asia/Tokyo", "Pacific/Kiritimati", "Etc/GMT+12"] {
+        zone(name);
+        let there = read();
+        assert_eq!(there["start"], json!({"date":"2026-10-25"}), "{name}");
+        assert_eq!(there["end"], json!({"date":"2026-10-26"}), "{name}");
+        assert_eq!(there["revision"], day["revision"]);
+    }
+    zone("Asia/Tokyo");
+    let found = |from: &str, to: &str| calendar::call(context.clone(), "list_events", &json!({"from":from,"to":to})).unwrap()["total"].clone();
+    assert_eq!((found("2026-10-25", "2026-10-26"), found("2026-10-26", "2026-10-27")), (json!(1), json!(0)));
+    let free = calendar::call(context.clone(), "find_free_slots", &json!({"from":"2026-10-26","to":"2026-10-27","time_zone":"Asia/Tokyo","work_start":"00:00","work_end":"08:00","weekdays":[1]})).unwrap();
+    assert_eq!(free["slots"][0]["start"], "2026-10-25T15:00:00+00:00");
+    // Changed there, it is still a whole day, there and back.
+    let renamed = calendar::call_desktop(context.clone(), "update_event", &json!({"id":day["id"],"expected_revision":day["revision"],"title":"Renamed"})).unwrap();
+    assert_eq!(renamed["start"], json!({"date":"2026-10-25"}));
+    zone("Europe/Rome");
+    assert_eq!(read()["start"], json!({"date":"2026-10-25"}));
+    // Hours given by another writer count more than the date kept beside them.
+    let id: u64 = day["id"].as_str().unwrap().parse().unwrap();
+    context.update(|s| {
+        let event = s.events.iter_mut().find(|e| e.id == id).unwrap();
+        event.start += 10 * 3600;
+        event.end = event.start + 3600;
+        Ok(())
+    }).unwrap();
+    assert!(read()["start"]["dateTime"].is_string());
+    // The assistant asks for the dates alone: those of an event of this computer, and of one that Google gave.
+    let path = root.join("calendar-state.json");
+    let mut state: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    state["remote"]["any"] = json!({"local_id":4242,"account_id":1,"calendar_id":"x","event":{"start":{"date":"2026-12-24"},"end":{"date":"2026-12-25"}}});
+    std::fs::write(&path, state.to_string()).unwrap();
+    let dates = calendar::event_dates();
+    assert_eq!(dates[&id]["start"], json!({"date":"2026-10-25"}));
+    assert_eq!(dates[&4242]["start"], json!({"date":"2026-12-24"}));
     assert!(root.join("calendar-state.json").exists());
 }

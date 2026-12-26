@@ -9,7 +9,7 @@ use crate::model::Attachment;
 use crate::rules::ATTACHMENT_CAP_BYTES;
 
 pub use crate::domain::text::html_to_text;
-use crate::domain::text::{decode_text, rtf_to_text};
+use crate::domain::text::{decode_text, rtf_to_text, signed_content};
 
 /// Formats that need a document reader. Those run only in the compute server's parser
 /// process (spec D2, INV-11); the app reads plain text itself. The same list as
@@ -28,6 +28,19 @@ pub fn plain_text(name: &str, bytes: &[u8]) -> Option<Result<String, String>> {
     if needs_reader(name) || content_type(bytes) == Some("application/pdf") {
         return None;
     }
+    let binary = || Some(Err("Binary file, no text preview.".to_string()));
+    // A signed file has the words of the document it carries, unless only the server can read that one.
+    let mut document = name;
+    while let Some((before, end)) = document.rsplit_once('.')
+        && end.eq_ignore_ascii_case("p7m")
+    {
+        document = before;
+    }
+    if document.len() < name.len()
+        && let Some(content) = signed_content(bytes)
+    {
+        return plain_text(document, &content).or_else(binary);
+    }
     let text = match extension(name).as_str() {
         "html" | "htm" => html_to_text(&decode_text(bytes)),
         "txt" | "md" | "csv" | "tsv" | "json" | "xml" | "ics" | "log" | "eml" | "yaml" | "yml" => decode_text(bytes),
@@ -42,7 +55,7 @@ pub fn plain_text(name: &str, bytes: &[u8]) -> Option<Result<String, String>> {
             // What was not understood is a sign too, and no text has a zero.
             let signs = s.chars().filter(|c| *c == char::REPLACEMENT_CHARACTER || (c.is_control() && !c.is_whitespace())).count();
             if s.contains('\0') || signs * 10 >= s.chars().count() {
-                return Some(Err("Binary file, no text preview.".into()));
+                return binary();
             }
             s
         }
@@ -151,12 +164,58 @@ mod tests {
     }
 
     #[test]
+    fn a_signed_invoice_has_the_words_of_the_invoice() {
+        fn with_length(tag: u8, parts: &[&[u8]]) -> Vec<u8> {
+            let inside = parts.concat();
+            [&[tag, 0x82][..], &(inside.len() as u16).to_be_bytes()[..], &inside[..]].concat()
+        }
+        // The form of a program that signs while it reads.
+        fn until_zeros(tag: u8, parts: &[&[u8]]) -> Vec<u8> {
+            [&[tag, 0x80][..], &parts.concat()[..], &[0, 0][..]].concat()
+        }
+        fn signed(value: fn(u8, &[&[u8]]) -> Vec<u8>, content: &[u8]) -> Vec<u8> {
+            let carried = value(0x30, &[b"\x06\x09\x2A\x86\x48\x86\xF7\x0D\x01\x07\x01", content]);
+            let version = b"\x02\x01\x01\x31\x0F\x30\x0D\x06\x09\x60\x86\x48\x01\x65\x03\x04\x02\x01\x05\0";
+            let data = value(0x30, &[version, &carried, &[0xB7; 300]]);
+            value(0x30, &[b"\x06\x09\x2A\x86\x48\x86\xF7\x0D\x01\x07\x02", &value(0xA0, &[&data])])
+        }
+        let invoice = format!("<?xml version=\"1.0\"?>\n<Fattura>{}</Fattura>", "<Nota>Città, perché</Nota>\n".repeat(40));
+        // Pieces that end in the middle of a letter.
+        let pieces: Vec<Vec<u8>> = invoice.as_bytes().chunks(7).map(|piece| with_length(0x04, &[piece])).collect();
+        let pieces: Vec<&[u8]> = pieces.iter().map(Vec::as_slice).collect();
+        let whole = signed(with_length, &with_length(0xA0, &[&with_length(0x04, &[invoice.as_bytes()])]));
+        let in_pieces = signed(until_zeros, &until_zeros(0xA0, &[&until_zeros(0x24, &pieces)]));
+        let twice = signed(until_zeros, &until_zeros(0xA0, &[&with_length(0x04, &[&whole])]));
+        let letters = crate::domain::text::base64(&whole).into_bytes().chunks(64).collect::<Vec<_>>().join(&b"\r\n"[..]);
+        for (name, bytes) in [
+            ("fattura.xml.p7m", &whole),
+            ("FATTURA.XML.P7M", &in_pieces),
+            ("fattura.xml.p7m.p7m", &twice),
+            ("due firme e un solo nome.xml.p7m", &twice),
+            ("in lettere.xml.p7m", &letters),
+        ] {
+            assert_eq!(plain_text(name, bytes).unwrap().as_deref(), Ok(invoice.as_str()), "{name}");
+        }
+        let contract = signed(with_length, &with_length(0xA0, &[&with_length(0x04, &[b"%PDF-1.7"])]));
+        let endless = (0..9).fold(whole.clone(), |inside, _| signed(with_length, &with_length(0xA0, &[&with_length(0x04, &[&inside])])));
+        for (what, name, bytes) in [
+            ("a signature alone", "fattura.xml.p7m", signed(with_length, b"")),
+            ("cut short", "fattura.xml.p7m", whole[..whole.len() - 9].to_vec()),
+            ("cut short after a piece", "fattura.xml.p7m", in_pieces[..in_pieces.len() / 2].to_vec()),
+            ("more signatures than anyone puts", "fattura.xml.p7m", endless),
+            ("a document that only the server reads", "contratto.pdf.p7m", contract),
+        ] {
+            assert_eq!(plain_text(name, &bytes).unwrap().unwrap_err(), "Binary file, no text preview.", "{what}");
+        }
+    }
+
+    #[test]
     fn a_file_that_is_no_text_is_never_read_as_signs() {
         let invoice = "<Fattura>Citt\u{e0}</Fattura>\n".repeat(20);
         for (what, bytes) in [
             ("a fax", [&b"II*\0\x08\0\0\0"[..], &[0xE3u8; 400]].concat()),
             ("a picture of Paint", [&b"BM\x36\xEE\x36\0\0\0\0\0\x36\0\0\0"[..], &[0xFFu8; 3000]].concat()),
-            ("a signed invoice", [&b"\x30\x82\x24\xC7\x06\x09\x2A\x86\x48\x86\xF7\x0D\x01\x07\x02\x05\0"[..], invoice.as_bytes(), &[0xB7u8; 200]].concat()),
+            ("a signed invoice cut short", [&b"\x30\x82\x24\xC7\x06\x09\x2A\x86\x48\x86\xF7\x0D\x01\x07\x02\x05\0"[..], invoice.as_bytes(), &[0xB7u8; 200]].concat()),
             ("no order, and no zero", (1..=255u8).cycle().take(2550).collect()),
         ] {
             for name in ["senza nome", "fattura.xml.p7m"] {

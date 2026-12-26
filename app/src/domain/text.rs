@@ -169,6 +169,75 @@ pub fn rtf_to_text(rtf: &str) -> String {
     String::from_utf16_lossy(&out)
 }
 
+/// The document that a signed file (`.p7m`) carries, without its signatures. `None` when it carries none, is encrypted
+/// or is cut short.
+pub fn signed_content(bytes: &[u8]) -> Option<Vec<u8>> {
+    // Some programs write the file in base64.
+    let mut content = envelope(bytes).or_else(|| envelope(&mail_parser::decoders::base64::base64_decode(bytes)?))?;
+    // Signed again, one envelope is inside the other: a few times, never as often as a sender likes.
+    for _ in 1..crate::domain::attached_message::MAX_DEPTH {
+        let Some(inner) = envelope(&content) else { return Some(content) };
+        content = inner;
+    }
+    None
+}
+
+/// What one envelope holds: CMS signed data (RFC 5652 5.1, 5.2) in BER.
+fn envelope(bytes: &[u8]) -> Option<Vec<u8>> {
+    type Value<'a> = (u8, &'a [u8], Option<&'a [u8]>);
+    /// The first value: its tag, what it holds, what comes after it. One without a length ends with two zeros: it holds
+    /// all that follows, and what comes after it is not known yet.
+    fn value(bytes: &[u8]) -> Option<Value<'_>> {
+        let (&tag, rest) = bytes.split_first()?;
+        let (&length, rest) = rest.split_first()?;
+        if length == 0x80 {
+            return Some((tag, rest, None));
+        }
+        let (size, rest) = if length < 0x80 {
+            (usize::from(length), rest)
+        } else {
+            let (size, rest) = rest.split_at_checked(usize::from(length & 0x7F))?;
+            (size.iter().try_fold(0usize, |total, byte| total.checked_mul(256)?.checked_add(usize::from(*byte)))?, rest)
+        };
+        let (inside, next) = rest.split_at_checked(size)?;
+        Some((tag, inside, Some(next)))
+    }
+    fn enter(bytes: &[u8], tag: u8) -> Option<&[u8]> {
+        value(bytes).filter(|found| found.0 == tag).map(|found| found.1)
+    }
+    fn after(bytes: &[u8]) -> Option<&[u8]> {
+        let (mut rest, mut open) = (bytes, 0usize);
+        loop {
+            let (tag, inside, next) = value(rest)?;
+            rest = next.unwrap_or(inside);
+            if next.is_none() {
+                open += 1;
+            } else if tag == 0 {
+                open = open.checked_sub(1)?;
+            }
+            if open == 0 {
+                return Some(rest);
+            }
+        }
+    }
+    let signed = enter(enter(after(enter(bytes, 0x30)?)?, 0xA0)?, 0x30)?;
+    let carried = enter(after(after(signed)?)?, 0x30)?;
+    match value(enter(after(carried)?, 0xA0)?)? {
+        (0x04, content, _) => Some(content.to_vec()),
+        // A program that signs while it reads writes the document in pieces, each with its own length.
+        (0x24, mut rest, next) => {
+            let mut content = Vec::new();
+            while let Some((0x04, piece, Some(following))) = value(rest) {
+                content.extend_from_slice(piece);
+                rest = following;
+            }
+            let whole = if next.is_some() { rest.is_empty() } else { rest.starts_with(&[0, 0]) };
+            whole.then_some(content)
+        }
+        _ => None,
+    }
+}
+
 pub fn base64(bytes: &[u8]) -> String {
     const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();

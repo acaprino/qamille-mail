@@ -88,8 +88,16 @@ pub fn restore(saved: &SavedPlacement, monitors: &[WorkArea], min_logical: (u32,
     })
 }
 
+/// `least` inside the frame. Windows counts the invisible frame in the minimum it enforces; the saved size is the one
+/// inside. Rounded down: a window as small as Windows allows is never made larger.
 pub fn without_frame(least: (u32, u32), outer: (u32, u32), inner: (u32, u32), scale: f64) -> (u32, u32) {
-    todo!()
+    if !usable_scale(scale) {
+        return least;
+    }
+    let inside = |least: u32, outer: u32, inner: u32| {
+        least.saturating_sub((f64::from(outer.saturating_sub(inner)) / scale).ceil() as u32).max(1)
+    };
+    (inside(least.0, outer.0, inner.0), inside(least.1, outer.1, inner.1))
 }
 
 /// A scale factor Windows can really report.

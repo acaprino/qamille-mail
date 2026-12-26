@@ -11,8 +11,8 @@
 //!   before: `quit` raises `QUITTING`, which makes `hides_on_close` false, and calls `close()`. A guard
 //!   that keeps the window brings it back (`restore_main_window`, from `window-close.ts`), and
 //!   `close_settled` lowers `QUITTING` again.
-//! - Everything that brings the window back comes through `restore`: the tray, a second start,
-//!   notifications, mail links.
+//! - Everything that brings the window back comes through `restore`: the tray, a second start (on a
+//!   thread of its own), notifications, mail links.
 //! - Start at sign-in is a value Qamille writes under `HKCU\…\CurrentVersion\Run` (`startup`):
 //!   `"<exe>" --autostart`, the path in quotes, never machine-wide. Such a start stays in the tray
 //!   (`main.rs`). Its state is always read from Windows, Task Manager's switch included. It replaces
@@ -216,11 +216,16 @@ pub fn quit(app: &AppHandle) {
 }
 
 /// Qamille started again while it runs: the window comes back, then a mailto: link it was started
-/// with goes to the composer (`launch_args`). `args` and `cwd` are the second start's.
-pub fn second_instance(app: &AppHandle, args: Vec<String>, cwd: String) {
-    let _ = &cwd;
-    restore(app);
-    crate::launch_args::route(app, &args);
+/// with goes to the composer (`launch_args`). `args` are the second start's. This runs inside the
+/// window procedure that receives them: it only starts a thread. Restoring there would let another
+/// start in while `SetIsVisible` shows the page, and that one would wait for ever on the lock
+/// `with_webview` still holds.
+pub fn second_instance(app: &AppHandle, args: Vec<String>, _cwd: String) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        restore(&app);
+        crate::launch_args::route(&app, &args);
+    });
 }
 
 /// Whether this is the installed Professional: Tauri's NSIS installer writes `uninstall.exe` beside

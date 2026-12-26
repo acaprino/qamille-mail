@@ -442,6 +442,16 @@ fn a_message_sent_from_here_is_filed_once_in_the_sent_folder_of_the_server() {
 }
 
 #[test]
+fn spedite_is_a_sent_folder() {
+    // Its name in the webmail of Legalmail, which does not say that it marks it.
+    let mailbox = Mailbox::new(u64::MAX);
+    mailbox.server().folder("INBOX/Posta inviata").name = "INBOX/Spedite";
+    mailbox.server().put("INBOX/Spedite", "\\Seen", mine());
+    mailbox.sync();
+    assert_eq!(mailbox.kind(PecKind::Sent).folder, "Sent");
+}
+
+#[test]
 fn moves_follow_both_ways_and_nothing_is_lost_when_the_server_deletes() {
     let mailbox = Mailbox::new(u64::MAX);
     mailbox.server().put("INBOX", "", certified("opec1", "Uno"));

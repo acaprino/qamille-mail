@@ -91,6 +91,8 @@ fn get(url: &str, token: &str) -> AppResult<Value> {
         .read_json()
         .map_err(|e| AppError::external(e.to_string()))
 }
+/// It can stop a save, so it says what to check.
+const ALIASES_UNREADABLE: &str = "Could not read Gmail aliases. Check the connection and try again. If you use your own Google project, check that Gmail API is enabled.";
 pub fn list_sender_aliases(account: &Account) -> AppResult<Vec<SenderAlias>> {
     if account.resolved_provider_id() != "gmail" || account.oauth_client_id.is_empty() {
         return Err(AppError::validation("Sign in with Google to import aliases"));
@@ -99,12 +101,12 @@ pub fn list_sender_aliases(account: &Account) -> AppResult<Vec<SenderAlias>> {
     let value = get(
         "https://gmail.googleapis.com/gmail/v1/users/me/settings/sendAs?fields=sendAs(sendAsEmail,displayName,isPrimary,verificationStatus)",
         &token,
-    ).map_err(|_| AppError::external("Could not read Gmail aliases"))?;
+    ).map_err(|_| AppError::external(ALIASES_UNREADABLE))?;
     verified_aliases(&value)
 }
 
 fn verified_aliases(value: &Value) -> AppResult<Vec<SenderAlias>> {
-    let entries = value["sendAs"].as_array().ok_or_else(|| AppError::external("Could not read Gmail aliases"))?;
+    let entries = value["sendAs"].as_array().ok_or_else(|| AppError::external(ALIASES_UNREADABLE))?;
     Ok(entries.iter()
         .filter(|a| a["isPrimary"] != true && a["verificationStatus"] == "accepted")
         .filter_map(|a| Some(SenderAlias {

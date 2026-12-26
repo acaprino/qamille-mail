@@ -14,7 +14,7 @@ Il progetto OAuth appartiene allo sviluppatore di Qamille. Si configura una volt
    - rubrica: `https://www.googleapis.com/auth/contacts` e `https://www.googleapis.com/auth/contacts.other.readonly`.
 
    Nello stesso progetto, abilitare i servizi:
-   - [Gmail API](https://console.cloud.google.com/apis/library/gmail.googleapis.com): bozze cloud.
+   - [Gmail API](https://console.cloud.google.com/apis/library/gmail.googleapis.com): bozze cloud e alias. Senza, non si può aggiungere un alias.
    - [Google Calendar API](https://console.cloud.google.com/apis/library/calendar-json.googleapis.com): calendario.
    - [People API](https://console.cloud.google.com/apis/library/people.googleapis.com): rubrica Google (contatti e altri contatti).
 

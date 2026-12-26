@@ -284,12 +284,36 @@ impl WorkspaceService {
         })
     }
 
+    /// The addresses these settings add to a mailbox signed in with Google. An app password does not open Gmail's list: the page says so beside the field.
+    fn to_confirm(&self, account_id: u32, settings: &SenderSettings) -> AppResult<Vec<String>> {
+        let store = self.context.read_shared()?;
+        let account = store.account(account_id).ok_or_else(|| AppError::missing("Account"))?;
+        if account.oauth_client_id.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(settings.aliases.iter().map(|alias| alias.email.trim())
+            .filter(|email| !account.email.eq_ignore_ascii_case(email) && account.alias(email).is_none())
+            .map(str::to_owned).collect())
+    }
+
     /// Whether these settings add a sender that Gmail has to confirm: the save then belongs to the account's worker (ADR-0007, INV-003).
-    pub fn asks_gmail(&self, _account_id: u32, _settings: &SenderSettings) -> AppResult<bool> {
-        todo!()
+    pub fn asks_gmail(&self, account_id: u32, settings: &SenderSettings) -> AppResult<bool> {
+        Ok(!self.to_confirm(account_id, settings)?.is_empty())
     }
 
     pub fn save_sender_settings(&self, account_id: u32, expected: SenderSettings, mut settings: SenderSettings) -> AppResult<()> {
+        for alias in &mut settings.aliases {
+            validate_alias(alias)?;
+        }
+        let added = self.to_confirm(account_id, &settings)?;
+        if !added.is_empty() {
+            let account = self.context.account(self.context.read_shared()?.as_ref(), account_id)?;
+            // Before the transaction, which no network call may hold open (ADR-0007, INV-001).
+            let verified = self.context.mail.list_sender_aliases(&account)?;
+            if let Some(email) = added.iter().find(|email| !verified.iter().any(|alias| alias.email.eq_ignore_ascii_case(email))) {
+                return Err(AppError::validation(format!("Gmail has not verified {email}: recipients would see your main address. Add it in Gmail on the web (Settings, Accounts and Import, Send mail as), confirm it from the message Gmail sends there, then save again.")));
+            }
+        }
         self.context.update(|store| {
             let account = store.account(account_id).ok_or_else(|| AppError::missing("Account"))?;
             if account.signature != expected.signature || account.signature_after_quote != expected.signature_after_quote
@@ -298,8 +322,7 @@ impl WorkspaceService {
                 return Err(AppError::new("conflict", "Sender settings changed. Review the addresses and save again."));
             }
             let mut addresses = std::collections::HashSet::from([account.email.to_ascii_lowercase()]);
-            for alias in &mut settings.aliases {
-                validate_alias(alias)?;
+            for alias in &settings.aliases {
                 if !addresses.insert(alias.email.to_ascii_lowercase()) {
                     return Err(AppError::validation("This sender address is already listed"));
                 }

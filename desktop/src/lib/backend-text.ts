@@ -274,7 +274,8 @@ const EXACT = new Map<string, string>([
   ['Choose a sender configured for this account', 'Scegli un mittente configurato per questo account.'],
   ['Change the sender of drafts using this alias before removing it', 'Prima di rimuovere questo alias, cambia il mittente nelle bozze che lo usano.'],
   ['Sign in with Google to import aliases', 'Accedi con Google per importare gli alias.'],
-  ['Could not read Gmail aliases', 'Impossibile leggere gli alias di Gmail. Riprova o aggiungili manualmente.'],
+  ['Could not read Gmail aliases. Check the connection and try again. If you use your own Google project, check that Gmail API is enabled.', 'Impossibile leggere gli alias di Gmail. Controlla la connessione e riprova. Se usi un tuo progetto Google, controlla che Gmail API sia abilitata.'],
+  ['The mail queue of this account is full; retry shortly', 'Questa casella ha troppe azioni in attesa. Riprova tra poco.'],
   ['Sender import is unavailable for this account', 'Questo account non supporta l’importazione degli alias.'],
   ['This link type is not supported', 'Questo tipo di link non è supportato.'],
   ['The operation stopped unexpectedly. Retry the operation.', "L'operazione si è interrotta inaspettatamente. Riprova."],
@@ -892,6 +893,10 @@ const TEMPLATES: [RegExp, Replacement][] = [
     'Impossibile leggere i dati della posta. Il file originale non è stato modificato: $1',
   ],
   [/^Invalid sender: (.+)$/, 'Mittente non valido: $1'],
+  [
+    /^Gmail has not verified (\S+): recipients would see your main address\. Add it in Gmail on the web \(Settings, Accounts and Import, Send mail as\), confirm it from the message Gmail sends there, then save again\.$/,
+    'Gmail non ha verificato $1: chi riceve vedrebbe il tuo indirizzo principale. Aggiungilo in Gmail sul web (Impostazioni, Account e importazione, Invia messaggio come), confermalo dal messaggio che Gmail manda a quell’indirizzo, poi salva di nuovo.',
+  ],
   [/^Invalid recipient: (.+)$/, 'Destinatario non valido: $1'],
 
   // Sign-in

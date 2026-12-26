@@ -11,6 +11,9 @@ Il modulo `app/src/domain/message/` lavora in memoria. I client recuperano i dat
   alternative resta visibile e scaricabile. Un file HTML inviato come allegato resta separato.
 - Si leggono anche Shift_JIS, GB18030 ed EUC-KR. I file salvati e inoltrati conservano i byte
   nella codifica di origine. Gli spazi dell'oggetto e del testo ricavato da HTML possono cambiare.
+- Per il greco si applica [ISO 8859-7 del 2003](https://www.unicode.org/Public/MAPPINGS/ISO8859/8859-7.TXT).
+  In anteprima e nella ricerca il byte `A4` diventa «€». Il byte `AE` resta senza assegnazione
+  e dà il carattere sostitutivo. Il salvataggio conserva entrambi i byte.
 - Se la codifica di trasporto è danneggiata si conservano i byte ricevuti. Nei casi di escape
   incompleto o base64 impossibile, il vecchio lettore poteva inserire caratteri sostitutivi.
 - Una riga Gmail con intestazioni illeggibili mantiene l'identità sul server e un avviso.

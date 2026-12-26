@@ -1,0 +1,33 @@
+From: Ada <ada@example.invalid>
+To: Mia <mia@example.invalid>
+Subject: Prova
+Message-ID: <busta@example.invalid>
+MIME-Version: 1.0
+X-Trasporto: posta-certificata
+X-Riferimento-Message-ID: <esterno@example.invalid>
+Content-Type: multipart/mixed; boundary=prova
+
+--prova
+Content-Type: text/plain
+
+In allegato.
+--prova
+Content-Type: message/rfc822
+Content-Disposition: attachment; filename="postacert.eml"
+
+From: Mia <mia@example.invalid>
+Subject: Inoltro
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary=dentro
+
+--dentro
+Content-Type: text/plain
+
+Nel messaggio allegato
+--dentro
+Content-Type: application/xml
+Content-Disposition: attachment; filename="daticert.xml"
+
+<postacert><dati><identificativo>interno</identificativo><msgid>interno@example.invalid</msgid></dati></postacert>
+--dentro--
+--prova--

@@ -1,0 +1,24 @@
+From: Ada <ada@example.invalid>
+To: Mia <mia@example.invalid>
+Subject: Prova
+Message-ID: <omonimi@example.invalid>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary=prova
+
+--prova
+Content-Type: text/plain
+
+In allegato.
+--prova
+Content-Type: text/plain; charset=utf-8
+Content-Disposition: attachment; filename="nota.txt"
+Content-Transfer-Encoding: base64
+
+cm9zc28=
+--prova
+Content-Type: text/plain; charset=utf-8
+Content-Disposition: attachment; filename="nota.txt"
+Content-Transfer-Encoding: base64
+
+dmVyZGU=
+--prova--

@@ -3,9 +3,10 @@
 //! A nested part is addressed by the attachment indexes walked from the outer
 //! attachment, so `[]` is the attachment itself and `[1, 0]` is the first
 //! attachment of the second attachment of that message.
-use mail_parser::{Address, MessageParser, MimeHeaders, PartType};
+use super::message::Message;
+pub use super::message::is_message;
 use serde::Serialize;
-use std::{borrow::Cow, collections::HashMap};
+use std::collections::HashMap;
 
 /// Deeper chains are refused: real forwards nest two or three levels.
 pub const MAX_DEPTH: usize = 8;
@@ -34,155 +35,19 @@ pub struct AttachedMessage {
     pub attachments: Vec<AttachedPart>,
 }
 
-/// Whether an attachment should open as a message rather than a document.
-/// Keep in step with `desktop/src/lib/attached-message.ts`.
-pub fn is_message(name: &str, mime: &str) -> bool {
-    let mime = mime.trim();
-    mime.eq_ignore_ascii_case("message/rfc822")
-        || mime.eq_ignore_ascii_case("message/global")
-        || name
-            .rsplit_once('.')
-            .is_some_and(|(_, extension)| extension.trim().eq_ignore_ascii_case("eml"))
-}
-
-fn people(address: Option<&Address>) -> Vec<String> {
-    address
-        .map(|list| {
-            list.iter()
-                .filter_map(|person| {
-                    let addr = person.address()?.trim();
-                    Some(match person.name().map(str::trim) {
-                        Some(name) if !name.is_empty() && name != addr => format!("{name} <{addr}>"),
-                        _ => addr.to_string(),
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-fn part_mime(part: &mail_parser::MessagePart) -> String {
-    part.content_type()
-        .map(|c| format!("{}/{}", c.ctype(), c.subtype().unwrap_or("octet-stream")))
-        .unwrap_or_else(|| "application/octet-stream".into())
-        .to_ascii_lowercase()
-}
-
-/// Extension for an unnamed part, so previews and text extraction, which pick
-/// a format by extension, still recognise it.
-fn extension_for(mime: &str) -> Option<&'static str> {
-    Some(match mime {
-        "message/rfc822" | "message/global" => "eml",
-        "application/pdf" => "pdf",
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => "docx",
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => "xlsx",
-        "application/vnd.openxmlformats-officedocument.presentationml.presentation" => "pptx",
-        "application/vnd.oasis.opendocument.text" => "odt",
-        "application/vnd.oasis.opendocument.spreadsheet" => "ods",
-        "application/vnd.oasis.opendocument.presentation" => "odp",
-        "application/xml" | "text/xml" => "xml",
-        "application/json" => "json",
-        "text/plain" => "txt",
-        "text/html" => "html",
-        "text/csv" => "csv",
-        "text/calendar" => "ics",
-        "image/png" => "png",
-        "image/jpeg" => "jpg",
-        "image/gif" => "gif",
-        "image/webp" => "webp",
-        _ => return None,
-    })
-}
-
-fn part_name(part: &mail_parser::MessagePart) -> String {
-    if let Some(name) = part.attachment_name().map(str::trim).filter(|n| !n.is_empty()) {
-        return name.to_string();
-    }
-    let mime = if matches!(part.body, PartType::Message(_)) {
-        "message/rfc822".to_string()
-    } else {
-        part_mime(part)
-    };
-    match extension_for(&mime) {
-        Some("eml") => "message.eml".into(),
-        Some(extension) => format!("attachment.{extension}"),
-        None => "attachment".into(),
-    }
-}
-
-/// The bytes of a part as they were sent. The parser turns every `text/*` into UTF-8 and puts a sign where it does not
-/// understand: good to read, wrong for a file to keep or to send on. What cannot be decoded for sure stays as the parser
-/// gives it. `message` is the one that holds the part.
-pub fn part_bytes<'a>(message: &'a mail_parser::Message<'_>, part: &'a mail_parser::MessagePart<'_>) -> Cow<'a, [u8]> {
-    use mail_parser::{Encoding, decoders::{base64::base64_decode, quoted_printable::quoted_printable_decode}};
-    let (start, end) = (part.raw_body_offset() as usize, part.raw_end_offset() as usize);
-    let sent: Option<Cow<'a, [u8]>> = match (&part.body, message.raw_message.get(start..end)) {
-        // A broken part that is UTF-8 may have been cut by the parser, which does not move its end.
-        (PartType::Text(_) | PartType::Html(_), Some(raw)) if !part.is_encoding_problem || std::str::from_utf8(raw).is_err() => match part.encoding {
-            Encoding::None => Some(raw.into()),
-            // Four letters are three bytes: one alone is none, and the parser may make one up.
-            Encoding::Base64 if raw.split(|byte| *byte == b'=').any(|run| run.iter().filter(|byte| !byte.is_ascii_whitespace()).count() % 4 == 1) => None,
-            Encoding::Base64 => base64_decode(raw).map(Cow::Owned),
-            Encoding::QuotedPrintable => {
-                let mut raw = raw;
-                if matches!(message.raw_message.get(end), Some(b'\r' | b'\n')) {
-                    // Blanks before a line break were added on the way (RFC 2045, 6.7), and a last `=` only breaks the line.
-                    while let [rest @ .., b' ' | b'\t' | b'\r' | b'\x0C'] = raw {
-                        raw = rest;
-                    }
-                    raw = raw.strip_suffix(b"=").unwrap_or(raw);
-                }
-                // The decoder says nothing of an escape cut short at the end: the `=` added here makes it refuse one.
-                quoted_printable_decode(&[raw, b"="].concat()).map(Cow::Owned)
-            }
-        },
-        _ => None,
-    };
-    sent.unwrap_or_else(|| part.contents().into())
-}
-
-/// What to read the words of a part from: as the parser converted them, because it knows the alphabet the message
-/// declares, or as they were sent, when the file says its own (UTF-8, or the mark of UTF-16) or the parser did not know
-/// the one declared and lost some.
-pub fn part_text<'a>(message: &'a mail_parser::Message<'_>, part: &'a mail_parser::MessagePart<'_>) -> Cow<'a, [u8]> {
-    let (PartType::Text(text) | PartType::Html(text)) = &part.body else { return part.contents().into() };
-    let sent = part_bytes(message, part);
-    let own = sent.starts_with(&[0xFF, 0xFE]) || sent.starts_with(&[0xFE, 0xFF]) || (!sent.is_ascii() && std::str::from_utf8(&sent).is_ok());
-    // A byte that an alphabet the parser knows does not have is lost alone: read in another, every letter would be wrong.
-    let known = part.content_type().and_then(|kind| kind.attribute("charset"))
-        .is_some_and(|name| mail_parser::decoders::charsets::map::charset_decoder(name.as_bytes()).is_some());
-    if own || (!known && text.contains(char::REPLACEMENT_CHARACTER)) { sent } else { part.contents().into() }
-}
-
-fn parsed(raw: &[u8]) -> Result<mail_parser::Message<'_>, String> {
-    let message = MessageParser::default()
-        .parse(raw)
-        .ok_or("The attached message could not be read.")?;
-    // The parser accepts any text; a message needs at least one real mail header.
-    let looks_like_mail = message.from().is_some()
-        || message.to().is_some()
-        || message.subject().is_some()
-        || message.date().is_some()
-        || message.message_id().is_some();
-    if !looks_like_mail {
-        return Err("The attachment is not an email message.".into());
-    }
-    Ok(message)
-}
-
 /// The files of a whole message, in the order its attachments are listed.
 pub fn files(raw: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
-    let message = parsed(raw)?;
-    Ok(message.attachments().map(|part| (part_name(part), part_bytes(&message, part).into_owned())).collect())
+    let message = Message::attached(raw)?;
+    Ok(message.files().map(|part| (part.name(), part.bytes().into_owned())).collect())
 }
 
 /// The pictures the text of a message asks for (`cid:`), by Content-ID and in the order asked: as many as fit in
 /// `at_once` bytes, and always the first. What the message does not carry is left out.
 pub fn pictures(raw: &[u8], ids: &[String], at_once: usize) -> Vec<(String, Vec<u8>)> {
-    let Some(message) = MessageParser::default().parse(raw) else { return Vec::new() };
+    let Some(message) = Message::parse(raw) else { return Vec::new() };
     // By name, once: the sender chooses how many names and how many parts there are.
     let mut parts = HashMap::new();
-    for part in message.attachments() {
+    for part in message.files() {
         if let Some(id) = part.content_id() {
             parts.entry(id).or_insert(part);
         }
@@ -191,45 +56,27 @@ pub fn pictures(raw: &[u8], ids: &[String], at_once: usize) -> Vec<(String, Vec<
     let mut used = 0;
     for id in ids {
         let Some(part) = parts.get(id.as_str()) else { continue };
-        used += part.contents().len();
+        let bytes = part.bytes();
+        used += bytes.len();
         if !found.is_empty() && used > at_once {
             break;
         }
-        found.push((id.clone(), part.contents().to_vec()));
+        found.push((id.clone(), bytes.into_owned()));
     }
     found
 }
 
 pub fn parse(raw: &[u8]) -> Result<AttachedMessage, String> {
-    let message = parsed(raw)?;
-    let (from_name, from_addr) = message
-        .from()
-        .and_then(|from| from.first())
-        .map(|person| {
-            let addr = person.address().unwrap_or("").trim().to_string();
-            let name = person.name().map(str::trim).filter(|n| !n.is_empty());
-            (name.map(String::from).unwrap_or_else(|| addr.clone()), addr)
-        })
-        .unwrap_or_default();
-    let body_html = match message.html_part(0).map(|part| &part.body) {
-        Some(PartType::Html(html)) if !html.trim().is_empty() => html.to_string(),
-        _ => String::new(),
-    };
-    let attachments = message
-        .attachments()
-        .enumerate()
-        .map(|(index, part)| {
-            let name = part_name(part);
-            let mime = part_mime(part);
-            AttachedPart {
-                index: index as u32,
-                size: part_bytes(&message, part).len() as u64,
-                message: matches!(part.body, PartType::Message(_)) || is_message(&name, &mime),
-                name,
-                mime,
-            }
-        })
-        .collect();
+    let message = Message::attached(raw)?;
+    let email = message.envelope(0, 0);
+    let (to, cc) = message.recipients();
+    let attachments = message.files().enumerate().map(|(index, part)| AttachedPart {
+        index: index as u32,
+        size: part.bytes().len() as u64,
+        message: part.is_message(),
+        name: part.name(),
+        mime: part.mime(),
+    }).collect();
     Ok(AttachedMessage {
         subject: message
             .subject()
@@ -237,13 +84,13 @@ pub fn parse(raw: &[u8]) -> Result<AttachedMessage, String> {
             .filter(|s| !s.is_empty())
             .unwrap_or("(no subject)")
             .to_string(),
-        from_name,
-        from_addr,
-        to: people(message.to()),
-        cc: people(message.cc()),
-        date: message.date().map(|d| d.to_timestamp()),
-        body: message.body_text(0).map(|t| t.to_string()).unwrap_or_default(),
-        body_html,
+        from_name: email.from_name.trim().to_owned(),
+        from_addr: email.from_addr.trim().to_owned(),
+        to,
+        cc,
+        date: (!email.date_missing).then_some(email.date),
+        body: email.body,
+        body_html: email.body_html,
         attachments,
     })
 }
@@ -258,11 +105,11 @@ pub fn nested(raw: &[u8], path: &[u32]) -> Result<(Option<String>, Vec<u8>), Str
     let mut current = raw.to_vec();
     for &index in path {
         let (next_name, next) = {
-            let message = parsed(&current)?;
+            let message = Message::attached(&current)?;
             let part = message
-                .attachment(index)
+                .files().nth(index as usize)
                 .ok_or("The attachment is no longer available.")?;
-            (part_name(part), part_bytes(&message, part).into_owned())
+            (part.name(), part.bytes().into_owned())
         };
         name = Some(next_name);
         current = next;

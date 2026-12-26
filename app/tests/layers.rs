@@ -4,8 +4,15 @@ fn sources(dir: &Path) -> Vec<String> {
     std::fs::read_dir(dir)
         .unwrap()
         .map(|entry| entry.unwrap().path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "rs"))
-        .map(|path| std::fs::read_to_string(path).unwrap())
+        .flat_map(|path| {
+            if path.is_dir() {
+                sources(&path)
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                vec![std::fs::read_to_string(path).unwrap()]
+            } else {
+                vec![]
+            }
+        })
         .collect()
 }
 
@@ -51,4 +58,43 @@ fn services_use_ports_instead_of_concrete_adapters() {
             );
         }
     }
+}
+
+#[test]
+fn the_mime_parser_belongs_to_the_message_module() {
+    fn check(dir: &Path, allowed: &Path) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path == allowed {
+                continue;
+            }
+            if path.is_dir() {
+                check(&path, allowed);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                let source = std::fs::read_to_string(&path).unwrap();
+                // Top-level inline test modules end with an unindented brace.
+                let mut test_attribute = false;
+                let mut test_module = false;
+                for (line_no, line) in source.lines().enumerate() {
+                    let code = line.split("//").next().unwrap().trim_end();
+                    if test_module {
+                        if code == "}" { test_module = false; }
+                        continue;
+                    }
+                    if code.is_empty() { continue; }
+                    if code == "#[cfg(test)]" {
+                        test_attribute = true;
+                        continue;
+                    }
+                    if test_attribute && code.starts_with("mod ") && code.ends_with('{') {
+                        test_module = true;
+                    }
+                    test_attribute = false;
+                    assert!(!code.contains("mail_parser"), "{}:{} imports the MIME parser", path.display(), line_no + 1);
+                }
+            }
+        }
+    }
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    check(&src, &src.join("domain/message"));
 }

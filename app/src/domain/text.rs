@@ -104,8 +104,8 @@ pub fn decode_text(bytes: &[u8]) -> String {
         }
         b"windows-1252"
     };
-    mail_parser::decoders::charsets::map::charset_decoder(charset)
-        .map_or_else(|| String::from_utf8_lossy(bytes).into_owned(), |decode| decode(bytes))
+    super::message::decode_charset(charset, bytes)
+        .unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned())
 }
 
 /// The words of an RTF document (RTF 1.9.1), without its formatting, its fonts, its pictures and its properties.
@@ -173,7 +173,7 @@ pub fn rtf_to_text(rtf: &str) -> String {
 /// or is cut short.
 pub fn signed_content(bytes: &[u8]) -> Option<Vec<u8>> {
     // Some programs write the file in base64.
-    let mut content = envelope(bytes).or_else(|| envelope(&mail_parser::decoders::base64::base64_decode(bytes)?))?;
+    let mut content = envelope(bytes).or_else(|| envelope(&super::message::decode_base64(bytes)?))?;
     // Signed again, one envelope is inside the other: a few times, never as often as a sender likes.
     for _ in 1..crate::domain::attached_message::MAX_DEPTH {
         let Some(inner) = envelope(&content) else { return Some(content) };

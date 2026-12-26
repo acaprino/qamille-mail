@@ -899,10 +899,9 @@ fn read_email(mail: &MailService, a: &Value) -> AppResult<Value> {
             v["body"] = Value::Null;
             v["headers"] = text_page(&raw[..end], a)?;
         } else {
-            let message = mail_parser::MessageParser::default()
-                .parse(&export.bytes)
+            let message = crate::domain::message::Message::parse(&export.bytes)
                 .ok_or_else(|| AppError::external("Original MIME could not be parsed"))?;
-            let html = message.body_html(0).ok_or_else(|| {
+            let html = message.html().ok_or_else(|| {
                 AppError::new(
                     "unsupported_capability",
                     "This original message has no HTML body",

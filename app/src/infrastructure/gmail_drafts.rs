@@ -6,7 +6,7 @@ use crate::{
         outbox::RemoteDraft,
     },
 };
-use mail_parser::MimeHeaders;
+use crate::domain::message::Message;
 use serde_json::{Value, json};
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
@@ -142,35 +142,25 @@ fn parse_at(value: &Value, account: &Account, root: &std::path::Path) -> AppResu
         .unwrap_or_default()
         .to_string();
     let bytes = decode(&raw)?;
-    let email = super::mail::parse_message_inner(&bytes, 0, account.id, None)
+    let parsed = Message::parse(&bytes)
         .ok_or_else(|| AppError::external("Gmail draft contains invalid MIME"))?;
-    let parsed = mail_parser::MessageParser::default()
-        .parse(&bytes)
-        .ok_or_else(|| AppError::external("Cannot parse cloud draft"))?;
+    let email = parsed.envelope(0, account.id);
     // A draft is editable. Never import only the writable parts of one and
     // later overwrite its complete provider copy. Keep the MIME name as basename.
     let mut files = Vec::new();
-    for part in parsed.attachments() {
-        let name = part.attachment_name().unwrap_or("attachment");
+    for part in parsed.files() {
+        let name = part.name();
         if name.chars().any(|ch| ch.is_control() || r#"\/:*?"<>|"#.contains(ch)) {
             return Err(AppError::validation("The cloud draft contains an invalid attachment name"));
         }
-        files.push((std::ffi::OsString::from(name), crate::domain::attached_message::part_bytes(&parsed, part).into_owned()));
+        files.push((std::ffi::OsString::from(name), part.bytes().into_owned()));
     }
     let staged = super::portable_files::stage_draft_attachment_bytes(root, files)?;
-    let bcc = parsed
-        .bcc()
-        .map(|a| {
-            a.iter()
-                .filter_map(|a| a.address().map(String::from))
-                .collect::<Vec<_>>()
-                .join(", ")
-        })
-        .unwrap_or_default();
-    let html = parsed.body_html(0).map(|h| h.to_string());
+    let bcc = parsed.blind_copies().join(", ");
+    let html = parsed.html().map(|h| h.into_owned());
     let draft = Draft {
         account_id: account.id,
-        from_alias: parsed.from().and_then(|a| a.first()).and_then(|a| a.address())
+        from_alias: Some(email.from_addr.as_str()).filter(|address| !address.is_empty())
             .filter(|email| !email.eq_ignore_ascii_case(&account.email)).map(str::to_owned),
         to: email.to.join(", "),
         cc: email.cc.join(", "),
@@ -184,10 +174,10 @@ fn parse_at(value: &Value, account: &Account, root: &std::path::Path) -> AppResu
         },
         attachments: staged.paths,
         cloud_sync_key: parsed
-            .header_raw("X-Qamille-Draft-Id")
+            .header("X-Qamille-Draft-Id")
             // Drafts saved before the rebrandings carry an old header.
-            .or_else(|| parsed.header_raw("X-Qemille-Draft-Id"))
-            .or_else(|| parsed.header_raw("X-Sparklone-Draft-Id"))
+            .or_else(|| parsed.header("X-Qemille-Draft-Id"))
+            .or_else(|| parsed.header("X-Sparklone-Draft-Id"))
             .unwrap_or_default()
             .trim()
             .to_string(),

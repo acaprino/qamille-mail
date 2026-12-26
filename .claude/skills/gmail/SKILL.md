@@ -1,0 +1,10 @@
+---
+name: gmail
+description: Guida alle modifiche alla posta Gmail di Qamille, incluse etichette, cache, indice, alias e invio.
+---
+
+Leggi `docs/provider/gmail.md`, `docs/provider/imap.md` e ADR-0016.
+Per il contenuto MIME segui anche `docs/formato-email.md`.
+Riproduci il caso in `desktop/tests/support/fake-google/` prima di correggere il client.
+Controlla lo stato alla sincronizzazione seguente e annota nella guida la fonte e la data.
+Segui `AGENTS.md` per le prove su GitHub. I casi reali richiedono il consenso del proprietario.

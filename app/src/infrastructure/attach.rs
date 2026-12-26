@@ -11,6 +11,40 @@ use crate::rules::ATTACHMENT_CAP_BYTES;
 pub use crate::domain::text::html_to_text;
 use crate::domain::text::{decode_text, rtf_to_text, signed_content};
 
+/// Materialise exactly the files listed by the shared MIME reader. The ordinal
+/// is part of the cache key so that equal basenames never overwrite each other.
+pub(super) fn save_parts(
+    message: &crate::domain::message::Message<'_>,
+    raw: &[u8],
+    email: &mut crate::model::Email,
+    dir: &std::path::Path,
+) {
+    use sha2::{Digest, Sha256};
+    if email.attachments.is_empty() || std::fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    let key = format!("{:x}", Sha256::digest(raw));
+    for (i, (file, part)) in email.attachments.iter_mut().zip(message.files()).enumerate() {
+        let safe: String = file.name.chars().map(|c| {
+            if c.is_control() || r#"\/:*?"<>|"#.contains(c) { '_' } else { c }
+        }).collect();
+        // Keep the extension and cut only at a UTF-8 boundary.
+        let cut = safe.char_indices().map(|(at, _)| at).find(|at| safe.len() - at <= 150).unwrap_or(0);
+        let path = dir.join(format!("{}{}-{key}-{i}-{}", super::mail_cache::PREFIX, email.account_id, &safe[cut..]));
+        let bytes = part.bytes();
+        if std::fs::write(&path, &bytes).is_err() {
+            continue;
+        }
+        file.path = Some(path.to_string_lossy().into_owned());
+        // Retain words when the file alone would lose the declared charset.
+        let declared = part.text_bytes();
+        if declared != bytes {
+            let words = |value: &[u8]| plain_text(&file.name, value).and_then(Result::ok);
+            file.inline_text = words(&declared).filter(|text| text.len() <= 4 * 1024 * 1024 && words(&bytes).as_ref() != Some(text));
+        }
+    }
+}
+
 /// Formats that need a document reader. Those run only in the compute server's parser
 /// process (spec D2, INV-11); the app reads plain text itself. The same list as
 /// `qamille_compute::extract::needs_reader` (the app does not link that crate, INV-1).

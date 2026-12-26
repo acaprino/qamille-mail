@@ -6,7 +6,7 @@
 //! "verified"; add the check against AgID CA1 before the interface claims it.
 use super::mail_export::key;
 use super::model::{Account, Attachment, Email, Store};
-use mail_parser::{MessageParser, MimeHeaders, PartType};
+use super::message::Message;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -107,8 +107,8 @@ pub struct Envelope {
 
 /// Reads the provider's envelope or receipt; `None` for a message without one.
 pub fn open(raw: &[u8]) -> Option<Envelope> {
-    let message = MessageParser::default().parse(raw)?;
-    let header = |name: &'static str| message.header_raw(name).map(|v| v.trim().to_lowercase());
+    let message = Message::parse(raw)?;
+    let header = |name: &'static str| message.header(name).map(|v| v.trim().to_lowercase());
     let kind = match header("X-Ricevuta").as_deref() {
         Some("accettazione") => PecKind::Accepted,
         Some("non-accettazione") => PecKind::Refused,
@@ -123,25 +123,20 @@ pub fn open(raw: &[u8]) -> Option<Envelope> {
             _ => return None,
         },
     };
-    let named = |names: &[&str]| {
-        message.parts.iter().find(|part| {
-            part.attachment_name().is_some_and(|name| names.iter().any(|n| name.trim().eq_ignore_ascii_case(n)))
-        })
-    };
     // Found by name or type, never by position: the order is free and providers add parts.
     // `certdata.xml` is the name RFC 6109 gives to the same file.
-    let xml = named(&["daticert.xml", "certdata.xml"])
-        .map(|part| String::from_utf8_lossy(part.contents()).into_owned())
+    let xml = message.named(&["daticert.xml", "certdata.xml"])
+        .map(|part| String::from_utf8_lossy(&part.text_bytes()).into_owned())
         .unwrap_or_default();
     let mut info = certification(&xml, kind);
     if info.reference.is_empty() {
-        info.reference = message.header_raw("X-Riferimento-Message-ID").map(key).unwrap_or_default().to_string();
+        info.reference = message.header("X-Riferimento-Message-ID").map(key).unwrap_or_default().to_string();
     }
     let inner = matches!(kind, PecKind::Certified | PecKind::Anomaly)
         .then(|| {
-            named(&["postacert.eml"])
-                .or_else(|| message.parts.iter().find(|part| matches!(part.body, PartType::Message(_))))
-                .map(|part| part.contents().to_vec())
+            message.named(&["postacert.eml"])
+                .or_else(|| message.embedded_message())
+                .map(|part| part.bytes().into_owned())
         })
         .flatten()
         .filter(|bytes| !bytes.is_empty());

@@ -30,6 +30,14 @@ test('a send the mail server refused says why', () => {
   );
 });
 
+test('a copy the provider does not take for its Sent folder is tried again, and the person reads so', () => {
+  const told = "studio@example.com: The copy of a sent certified message could not be put in the provider's Sent folder: the server did not take it. Qamille will try again by itself.";
+  const read = 'studio@example.com: La copia di una PEC inviata non è entrata nella cartella Inviata del gestore: il server non l’ha presa. Qamille riprova da solo.';
+  assert.equal(backendTextItalian(told), read);
+  // The notice of a pass that started by itself (account_worker.rs).
+  assert.equal(backendTextItalian(`Account 1: sync failed: ${told}`), `Sincronizzazione non completata: ${read}`);
+});
+
 test('attachment visual preview messages are translated', () => {
   assert.equal(
     backendTextItalian('Install WordCraft CLI and PdfCraft CLI to preview this attachment.'),

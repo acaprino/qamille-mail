@@ -155,14 +155,15 @@ fn decode(s: &str) -> String {
     String::from_utf8_lossy(&out).to_string()
 }
 
-/// `login_hint` makes Google's page start on that account instead of the browser's current one.
+/// `login_hint` makes Google's page start on that account instead of the browser's current one. Without it the person
+/// chooses: asked only for the consent, Google goes on with the account that is already open.
 pub fn auth_url(client_id: &str, redirect: &str, state: &str, challenge: &str, login_hint: &str) -> String {
-    let hint = match login_hint.trim() {
-        "" => String::new(),
-        h => format!("&login_hint={}", encode(h)),
+    let prompt = match login_hint.trim() {
+        "" => "select_account%20consent".to_string(),
+        hint => format!("consent&login_hint={}", encode(hint)),
     };
     format!(
-        "{AUTH_URL}?response_type=code&client_id={}&redirect_uri={}&scope={}&state={}&code_challenge={}&code_challenge_method=S256&access_type=offline&prompt=consent{hint}",
+        "{AUTH_URL}?response_type=code&client_id={}&redirect_uri={}&scope={}&state={}&code_challenge={}&code_challenge_method=S256&access_type=offline&prompt={prompt}",
         encode(client_id),
         encode(redirect),
         encode(&every_scope()),

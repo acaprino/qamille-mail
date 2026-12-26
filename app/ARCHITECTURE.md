@@ -44,6 +44,22 @@ writes files, and `infrastructure/mail_cache.rs` owns the shared cache prefix.
 See [ADR-0017](../docs/adr/ADR-0017-formato-dei-messaggi.md) and the
 [synthetic mail cases](../docs/formato-email.md).
 
+## Background IMAP and sign-in
+
+Gmail sync, history and indexing use `mail::connect_background`. Its meter sits
+between TLS and the IMAP shared buffer, so interrupted replies, messages and
+metadata are charged once. `infrastructure/gmail_downloads.rs` reserves bytes
+before a body request. SQLite serializes reservations across sessions and
+processes in `gmail-downloads.sqlite3` under the workspace root. Only a
+mailbox digest, five-minute time slots and byte counts are stored. The local
+limit is 2,000 MB in a rolling day. Interactive reads and other mail clients
+are outside this count. See [the Gmail guide](../docs/provider/gmail.md).
+
+`infrastructure/refused_sign_in.rs` keeps authentication refusals in the
+credential vault for one hour. Automatic sign-in checks the same pause for
+incoming and outgoing mail. A password change or a successful manual sign-in
+allows an immediate retry. A delivery refusal alone never starts a pause.
+
 ## Writing mail
 
 `infrastructure/mail_sender.rs` resolves the account's sender and selects the output mode.

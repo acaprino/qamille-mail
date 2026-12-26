@@ -304,3 +304,19 @@ fn every_mailbox_waits_for_itself_and_a_passing_trouble_makes_none_wait() {
     assert_eq!(error.code, "external");
     assert_eq!(refused_sign_in::attempt(&mailboxes[0], || Ok("in")), Ok("in"));
 }
+
+#[test]
+fn only_an_explicit_smtp_credentials_refusal_starts_the_pause() {
+    let _workspace = Workspace::new();
+    for (provider, _) in gateways() {
+        let account = mailbox(provider, "old", 0);
+        for status in [None, Some(421), Some(454), Some(550), Some(552)] {
+            refused_sign_in::smtp(&account, status, || REFUSED.into());
+            assert!(refused_sign_in::held(&account).is_none());
+        }
+        refused_sign_in::smtp(&account, Some(535), || REFUSED.into());
+        assert_eq!(refused_sign_in::held(&account).as_deref(), Some(REFUSED));
+        assert!(refused_sign_in::held(&mailbox(provider, "new", 0)).is_none());
+        refused_sign_in::forget(&account);
+    }
+}

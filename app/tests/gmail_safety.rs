@@ -131,3 +131,30 @@ fn a_missing_ledger_directory_cannot_disable_the_limit() {
     let budget = Budget::for_test(&dir.0.join("missing"), "test@example.invalid", 4096, 10_000);
     assert!(budget.reserve(1).unwrap_err().contains("unavailable"));
 }
+
+#[test]
+fn over_budget_offline_sync_keeps_the_headers_and_never_asks_for_the_body() {
+    use qamille::{infrastructure::metered_sync, model::Account};
+    let dir = Folder::new();
+    let budget = Budget::for_test(&dir.0, "test@example.invalid", 4096, 10_000);
+    let written = Arc::new(Mutex::new(Vec::new()));
+    let header = "From: test@example.invalid\r\nSubject: Available online\r\n\r\n";
+    let replies = format!(concat!(
+        "* OK hello\r\na1 OK logged in\r\na2 OK listed\r\n",
+        "* 1 EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\na3 OK examined\r\n",
+        "* SEARCH 9\r\na4 OK searched\r\n",
+        "* 1 FETCH (UID 9 FLAGS () RFC822.SIZE 5000 BODY[HEADER] {{{}}}\r\n{})\r\na5 OK fetched\r\n"
+    ), header.len(), header);
+    let wire = Wire(Cursor::new(replies.into_bytes()), written.clone());
+    let mut account = Account { id: 2, ..Default::default() };
+    account.storage_policy.keep_all_offline = true;
+    let sync = metered_sync(wire, budget, &account, &dir.0).unwrap();
+    assert!(!sync.offline_complete);
+    assert!(sync.notice.unwrap().contains("daily limit"));
+    assert_eq!(sync.batch.emails.len(), 1);
+    assert!(sync.batch.emails[0].remote_only);
+    assert_eq!(sync.batch.emails[0].subject, "Available online");
+    let commands = String::from_utf8(written.lock().unwrap().clone()).unwrap();
+    assert!(commands.contains("BODY.PEEK[HEADER]"), "{commands}");
+    assert!(!commands.contains("BODY.PEEK[]"), "{commands}");
+}

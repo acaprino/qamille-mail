@@ -75,8 +75,8 @@ fn record(account: &Account, text: String) {
 
 /// Only an explicit SMTP authentication refusal starts a pause. In particular
 /// a temporary delivery refusal or a bad recipient cannot lock out IMAP.
-pub(super) fn smtp(account: &Account, error: &lettre::transport::smtp::Error, text: impl FnOnce() -> String) {
-    if error.status().is_some_and(|code| u16::from(code) == 535) {
+pub fn smtp(account: &Account, status: Option<u16>, text: impl FnOnce() -> String) {
+    if status == Some(535) {
         record(account, text());
     }
 }

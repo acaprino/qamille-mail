@@ -32,6 +32,8 @@ pub mod gateways;
 pub mod idle;
 pub mod mail_cache;
 mod mail_cache_download;
+#[cfg(feature = "test-support")]
+pub use mail_cache_download::metered_sync;
 pub mod timezone;
 pub mod search_support;
 pub mod meeting_repository;

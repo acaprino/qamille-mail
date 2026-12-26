@@ -31,6 +31,18 @@ pub fn sync_account_policy(
     result
 }
 
+#[cfg(feature = "test-support")]
+pub fn metered_sync<T: Read + Write>(
+    stream: T, budget: super::gmail_downloads::Budget, account: &Account, directory: &Path,
+) -> Result<PolicySyncBatch, String> {
+    let stream = super::gmail_downloads::Meter::new(stream, budget.clone());
+    let mut session = mail::extension::Session::new(stream, account)?;
+    session.extensions.budget = Some(budget);
+    let extensions = session.extensions.clone();
+    let request = SyncRequest { max_bytes: None, known: &Default::default() };
+    fetch_policy_extended(&mut session, account, directory, &request, None, Some(&extensions))
+}
+
 #[derive(Clone)]
 struct Folder {
     remote: String,
@@ -357,6 +369,7 @@ fn fetch_policy_extended<T: Read + Write>(
                                 if let Some(stream) = stream {
                                     stream.reserve_body(estimated).map_err(|text| {
                                         pass_remaining = 0;
+                                        notice = Some(text.clone());
                                         crate::application::AppError::external(text)
                                     })?;
                                 }

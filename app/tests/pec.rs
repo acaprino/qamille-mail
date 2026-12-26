@@ -88,6 +88,8 @@ struct Server {
     commands: Vec<String>,
     /// A warning comes before the `+` of an upload.
     warns_before_upload: bool,
+    /// The server refuses the next complete literal, after accepting its size.
+    rejects_literal: bool,
     /// A longer upload is refused in place of the `+`: until then a server knows its size, not its text.
     largest_upload: Option<usize>,
     /// The body of this message is refused.
@@ -177,8 +179,13 @@ impl Write for Wire {
                 let raw: Vec<u8> = self.input.drain(..length + 2).take(*length).collect();
                 // Only a client out of step sends more than it announced: the rest is no command.
                 self.input.clear();
-                self.server.lock().unwrap().put(folder, "\\Seen", raw);
-                self.output.extend(format!("{tag} OK appended\r\n").bytes());
+                let reject = std::mem::take(&mut self.server.lock().unwrap().rejects_literal);
+                if reject {
+                    self.output.extend(format!("{tag} NO [OVERQUOTA] cannot save\r\n").bytes());
+                } else {
+                    self.server.lock().unwrap().put(folder, "\\Seen", raw);
+                    self.output.extend(format!("{tag} OK appended\r\n").bytes());
+                }
                 self.append = None;
                 continue;
             }
@@ -676,4 +683,24 @@ fn an_envelope_is_known_by_its_headers_never_by_its_subject() {
     // A provider's notice without its XML file is still linked through the header.
     let bare = pec::open(b"X-Ricevuta: non-accettazione\r\nX-Riferimento-Message-ID: <mio-1@pec.example>\r\n\r\nno").unwrap();
     assert_eq!((bare.info.kind, bare.info.reference.as_str()), (PecKind::Refused, "mio-1@pec.example"));
+}
+
+#[test]
+fn a_refusal_after_upload_ends_the_session_without_losing_any_mail() {
+    let mailbox = Mailbox::new(u64::MAX);
+    let copies = ["mio-1", "mio-2"].map(|id| leave_copy(&mailbox, id, ""));
+    mailbox.server().put("INBOX", "", certified("opec1", "Uno"));
+    mailbox.server().rejects_literal = true;
+    let (added, told) = mailbox.troubled_sync();
+    assert_eq!(added, 1);
+    assert!(told.contains("Sent folder"), "{told}");
+    assert_eq!(mailbox.server().commands.iter().filter(|c| *c == "APPEND").count(), 1);
+    assert!(filed(&mailbox).is_empty());
+    assert_eq!(copies_left(&mailbox), 2);
+    mailbox.sync();
+    let mut both = filed(&mailbox);
+    both.sort();
+    assert_eq!(both, copies);
+    mailbox.sync();
+    assert_eq!(copies_left(&mailbox), 0);
 }

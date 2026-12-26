@@ -512,7 +512,7 @@ fn file_sent_copies<T: Read + Write>(session: &mut imap::Session<T>, dir: &Path,
             match session.append_with_flags(folder, raw, &[imap::types::Flag::Seen]) {
                 // Not renamed, it is recognized on the server at the next pass.
                 Ok(()) => drop(std::fs::rename(&path, dir.join(format!("{name}.filed")))),
-                Err(error @ (imap::Error::No(_) | imap::Error::Bad(_))) => trouble = failed(&error),
+                // Even a tagged refusal ends this pass and puts this copy last.
                 // `Append` may be only a warning before the `+`: the server then takes any other command for the text of this copy.
                 Err(error) => {
                     let _ = std::fs::OpenOptions::new().write(true).open(&path).and_then(|file| file.set_modified(std::time::SystemTime::now()));
@@ -676,7 +676,7 @@ impl MailGateway for PecGateway {
             Ok(true) => {}
             Ok(false) => return Err(not_started("The provider did not answer. Try again in a minute.".into())),
             Err(error) => {
-                super::refused_sign_in::smtp(account, &error, || REFUSED.into());
+                super::refused_sign_in::smtp(account, error.status().map(u16::from), || REFUSED.into());
                 return Err(not_started(format!("SMTP: {error}")));
             }
         }
@@ -691,7 +691,7 @@ impl MailGateway for PecGateway {
             // The provider answered no, or the library stopped before the content (an address it
             // cannot send): the message was not taken.
             Err(error) => {
-                super::refused_sign_in::smtp(account, &error, || REFUSED.into());
+                super::refused_sign_in::smtp(account, error.status().map(u16::from), || REFUSED.into());
                 Err(sending_failed(error.is_permanent() || error.is_transient() || error.is_client(), &error.to_string(), &copy))
             }
         }

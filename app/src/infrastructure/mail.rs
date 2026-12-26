@@ -1079,7 +1079,7 @@ pub fn deliver(a: &Account, from_name: &str, out: &Outgoing) -> crate::applicati
         sent = smtp_transport(a).map_err(AppError::delivery_not_started)?.send(&msg);
     }
     sent.map_err(|error| {
-        super::refused_sign_in::smtp(a, &error, || friendly_login_error("Invalid credentials", !a.oauth_client_id.is_empty()));
+        super::refused_sign_in::smtp(a, error.status().map(u16::from), || friendly_login_error("Invalid credentials", !a.oauth_client_id.is_empty()));
         if nothing_delivered(&error) { AppError::delivery_not_started(error.to_string()) } else { AppError::external(error.to_string()) }
     })?;
     crate::application::connectivity::note_success(a.id);

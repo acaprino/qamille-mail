@@ -503,3 +503,8 @@ test('calendar errors say in Italian what to do', () => {
   assert.equal(split('prepared'), 'La fine deve essere dopo l’inizio.');
   assert.match(split('original_truncated'), /^La fine deve essere dopo l’inizio\. La modifica della serie è a metà/);
 });
+
+test('Gmail distinguishes a daily pause from an unavailable download counter', () => {
+  assert.match(backendTextItalian('Gmail background downloads are paused for the daily limit. They will resume automatically.'), /limite giornaliero/);
+  assert.match(backendTextItalian('Gmail background downloads are paused because the download counter is unavailable.'), /contatore/);
+});

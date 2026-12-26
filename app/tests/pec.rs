@@ -582,17 +582,11 @@ fn filed(mailbox: &Mailbox) -> Vec<Vec<u8>> {
 }
 
 #[test]
-fn a_server_that_warns_before_it_takes_a_copy_is_sent_nothing_else_and_the_mail_is_kept() {
+fn a_warning_before_the_continuation_does_not_cancel_or_duplicate_a_sent_copy() {
     let mailbox = Mailbox::new(u64::MAX);
     let copies = ["mio-1", "mio-2"].map(|id| leave_copy(&mailbox, id, ""));
     mailbox.server().put("INBOX", "", certified("opec1", "Uno"));
-    // After the warning it waits for the text of the first copy, and a second command would become part of it.
     mailbox.server().warns_before_upload = true;
-    let (added, told) = mailbox.troubled_sync();
-    assert_eq!(added, 1);
-    assert!(told.ends_with("Sent folder: the server did not take it. Qamille will try again by itself."), "{told}");
-    assert!(filed(&mailbox).is_empty());
-    mailbox.server().warns_before_upload = false;
     mailbox.sync();
     let mut both = filed(&mailbox);
     both.sort();

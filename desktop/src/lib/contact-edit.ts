@@ -13,6 +13,10 @@ export function vcfText(bytes: BufferSource): string {
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   } catch {
-    return new TextDecoder('windows-1252').decode(bytes);
+    const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes);
+    if (text.startsWith('\uFEFF')) return text; // The mark of UTF-8, which the reader of the cards leaves out.
+    // As `decode_text` in app/src/domain/text.rs: a few broken bytes among UTF-8 accents do not make it a Windows file.
+    const count = (sign: RegExp) => text.match(sign)?.length ?? 0;
+    return count(/\uFFFD/g) > count(/[\u0080-\uFFFC]/g) ? new TextDecoder('windows-1252').decode(bytes) : text;
   }
 }

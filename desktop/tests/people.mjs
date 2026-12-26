@@ -63,6 +63,12 @@ test('a .vcf received by mail is read in the alphabet it was sent in', () => {
   const card = 'BEGIN:VCARD\r\nFN:Niccolò\r\nEND:VCARD\r\n';
   assert.equal(vcfText(Buffer.from(card)), card);
   assert.equal(vcfText(Buffer.from(card, 'latin1')), card);
+  // One letter cut in half is lost alone, not every accent of the address book.
+  const cut = Buffer.from('ò').subarray(0, 1);
+  assert.equal(vcfText(Buffer.concat([Buffer.from(card), cut])), `${card}\uFFFD`);
+  // The mark at the start says UTF-8, whatever is broken after it.
+  const marked = '\uFEFFBEGIN:VCARD\r\nFN:Anna\r\nEND:VCARD\r\n';
+  assert.equal(vcfText(Buffer.concat([Buffer.from(marked), cut, cut])), `${marked}\uFFFD\uFFFD`);
 });
 
 test('a contact containing a comma, semicolon or quoted name stays one address', () => {

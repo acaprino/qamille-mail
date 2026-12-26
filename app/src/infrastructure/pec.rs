@@ -74,11 +74,12 @@ fn login_error(account: &Account, text: &str) -> AppError {
 }
 
 fn sign_in(account: &Account) -> AppResult<mail::Session> {
-    let session = mail::Session::open(mail::connect_stream(account).map_err(AppError::external)?, |mut client| {
+    let mut session = mail::Session::open(mail::connect_stream(account).map_err(AppError::external)?, |mut client| {
         client.read_greeting().map_err(|e| AppError::external(format!("IMAP connect: {e}")))?;
         let user = if account.username.is_empty() { &account.email } else { &account.username };
         client.login(user, &account.password).map_err(|(error, _)| login_error(account, &error.to_string()))
     })?;
+    session.socket = Some(native_tls::TlsStream::get_ref);
     REFUSALS.lock().unwrap_or_else(PoisonError::into_inner).remove(&account.id);
     crate::application::connectivity::note_success(account.id);
     Ok(session)

@@ -250,7 +250,8 @@ pub fn download_thread(a: &Account, email: &Email) -> Result<Vec<Email>, String>
 }
 
 pub(super) fn connect(a: &Account) -> Result<Session, String> {
-    let session = extension::Session::new(connect_stream(a)?, a)?;
+    let mut session = extension::Session::new(connect_stream(a)?, a)?;
+    session.socket = Some(native_tls::TlsStream::get_ref);
     // A signed-in connection is the proof that this account is reachable again:
     // wake its queued confirmations instead of letting them wait for their backoff
     // (ADR-0007 v3, decision 8 / EX-009).

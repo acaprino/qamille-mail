@@ -13,6 +13,9 @@ use std::{
 };
 
 const OUT_OF_STEP: &str = "The mail server did not finish its answer. Try again.";
+/// How long the answer to the goodbye is waited for. The work is over and the server has confirmed it, but for hours Gmail let the
+/// whole 30 seconds of a read pass here (two real mailboxes, December 2026).
+const GOODBYE: std::time::Duration = std::time::Duration::from_secs(2);
 
 pub(crate) struct LineStream<T>(Arc<Mutex<BufReader<T>>>, Arc<AtomicBool>);
 impl<T> LineStream<T> {
@@ -473,6 +476,9 @@ impl<T: Read + Write> Session<T> {
     }
     /// Says goodbye. imap's own `logout` panics when a command that failed half way left its answer to read.
     pub(crate) fn logout(&mut self) -> Result<(), String> {
+        if let (Some(socket), Ok(stream)) = (self.socket, self.extensions.stream.lock()) {
+            let _ = socket(stream.get_ref()).set_read_timeout(Some(GOODBYE));
+        }
         self.extensions.run("LOGOUT", |_| {})
     }
 }

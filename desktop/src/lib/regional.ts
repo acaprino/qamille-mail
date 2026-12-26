@@ -184,9 +184,10 @@ export function parseLocalDateTime(value: string, timeZone = regionalTimeZone())
   }
   if (!candidates.size)
     throw new Error(
-      regionalLocale().startsWith('it')
-        ? 'Questo orario non esiste nel fuso selezionato. Scegli un altro orario.'
-        : 'This time does not exist in the selected time zone. Choose another time.',
+      wording(
+        'Questo orario non esiste nel fuso selezionato. Scegli un altro orario.',
+        'This time does not exist in the selected time zone. Choose another time.',
+      ),
     );
   return Math.min(...candidates);
 }

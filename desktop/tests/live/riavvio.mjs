@@ -1,11 +1,14 @@
 // Quitting and starting again: nothing is lost and nothing has to be set up twice. Then what Windows asks of the
-// window: closed to the notification area, back with a second start, reloaded and quit from its own menu.
-import { execFile } from 'node:child_process';
+// window: closed to the notification area, back with a second start, reloaded and quit from its own menu. Last, what
+// goes wrong meanwhile: a scheduled message that cannot leave, a page that is stuck, two starts at once.
+import { execFile, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { chromium } from '@playwright/test';
 import { compose } from '../support/fake-google/index.mjs';
-import { assert, FRIEND, until } from '../support/live-app.mjs';
+import { assert, delay, FRIEND, until } from '../support/live-app.mjs';
 import { executable } from '../support/native-app.mjs';
 import { ALBA, BRUNO } from './dati.mjs';
 
@@ -56,6 +59,15 @@ const firstClose = async (app, button) => {
   // Alone on the screen: every other question of Qamille belongs to its window.
   assert.deepEqual([title, owner], ['Qamille', 0]);
   await windows('post', hwnd, 0x466, button); // TDM_CLICK_BUTTON
+};
+/** Whether the page is drawn again after its process ended. By a connection of its own, since the first one went with
+ *  the process: a try on a page still stuck ends by itself. */
+const drawnAgain = async (app) => {
+  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${app.session.port}`, { timeout: 3000, noDefaults: true });
+  try {
+    const page = browser.contexts()[0]?.pages().find((one) => URL.parse(one.url())?.pathname === '/');
+    return page && await Promise.race([page.evaluate(() => !window.__before && !!document.querySelector('[data-compose-main]')), delay(3000)]);
+  } finally { await browser.close(); }
 };
 
 export default [
@@ -156,5 +168,62 @@ export default [
       if (app.session.child.exitCode === null) await app.invoke('close_to_tray_set', { on: false });
     }
     await app.row('Benvenuta in studio').first().waitFor();
+  }],
+  ['L’ora di una bozza senza destinatari passa a Qamille chiuso, e all’avvio si legge perché non è partita', async (app) => {
+    const subject = 'Programmata senza destinatari';
+    const at = Date.now() + 30_000;
+    const draft = await app.invoke('create_draft', { accountId: null, replyTo: null, forward: false });
+    await app.invoke('save_draft', { draft: { ...draft, subject, body: '<p>Nessuno la riceve</p>', send_at: Math.floor(at / 1000) }, importLeaseIds: [] });
+    await app.restart(() => until('the hour passes', () => Date.now() > at + 1000, { timeout: 60000 }));
+    await app.page.getByText(`Messaggio programmato ‘${subject}’: Aggiungi almeno un destinatario.`).first().waitFor({ timeout: 15000 });
+    const left = await kept(app, subject);
+    assert.equal(left.send_at, null);
+    await app.button(/^Chiudi la notifica/).first().click();
+    await app.invoke('discard_draft', { id: left.id });
+  }],
+  ['Una pagina bloccata si ricarica con «Ricarica adesso» mentre è ancora bloccata', async (app) => {
+    const subject = 'Bozza prima del blocco';
+    await app.write({ to: FRIEND, subject, body: 'Salvata prima' });
+    await until('the draft is saved', async () => (await kept(app, subject))?.body.includes('Salvata prima'));
+    const { hwnd } = await until('the window is there', () => main(app));
+    const free = Date.now() + 75_000;
+    void app.page.evaluate((end) => { window.__before = true; while (Date.now() < end); }, free).catch(() => {});
+    await command(app, RELOAD);
+    const question = await until('Windows asks', () => asked(app)); // After ten seconds without an answer.
+    assert.match(question.title, /^(La finestra non ha risposto|Qamille non risponde)$/);
+    await windows('post', question.hwnd, 0x466, 1001); // «Ricarica adesso»
+    try { await until('the page is drawn again', () => drawnAgain(app)); } catch (error) {
+      // The next step needs a window that answers: the page frees itself, and the question left behind is answered.
+      await delay(free - Date.now());
+      for (let left; (left = await asked(app)); await delay(1000)) await windows('post', left.hwnd, 0x466, 1000);
+      throw error;
+    }
+    assert.ok(Date.now() < free, 'the page came back while the old one was still stuck');
+    assert.equal((await main(app)).hwnd, hwnd);
+    assert.equal((await asked(app))?.title, undefined, 'nothing more is asked');
+    await quits(app, () => command(app, QUIT));
+    const draft = await kept(app, subject);
+    assert.match(draft?.body ?? '', /Salvata prima/);
+    await app.invoke('discard_draft', { id: draft.id });
+  }],
+  ['Due avvii insieme con la finestra nascosta la riportano, e Qamille risponde ancora', async (app) => {
+    const { hwnd } = await until('the window is there', () => main(app));
+    await app.invoke('close_to_tray_set', { on: true });
+    await command(app, CLOSE);
+    await hidden(app);
+    // While the window's thread stands still both starts wait on it, so it finds the second one while it works on the first.
+    const held = spawn('pwsh', ['-NoProfile', '-File', path.join(import.meta.dirname, '../support/win-windows.ps1'), 'hold', String(hwnd), '8000'], { stdio: ['ignore', 'pipe', 'inherit'] });
+    await once(held.stdout, 'readable');
+    assert.match(String(held.stdout.read()), /held/);
+    const starts = [1, 2].map(() => spawn(executable(), [], { env: { ...process.env, QAMILLE_DATA: app.session.data }, stdio: 'ignore' }));
+    await delay(5000); // Still held; a start gives up after ten seconds.
+    assert.deepEqual(starts.map((start) => start.exitCode), [null, null], 'both starts wait for the window');
+    try { await until('the window is back', () => main(app)); } catch (error) {
+      app.session.child.kill(); // Stuck for good: asked to close, it would never answer.
+      throw error;
+    }
+    await until('both starts are over', () => starts.every((start) => start.exitCode === 0), { timeout: 15000 });
+    assert.equal(await app.invoke('close_to_tray_get'), true); // The window's thread answers.
+    await app.invoke('close_to_tray_set', { on: false });
   }],
 ];

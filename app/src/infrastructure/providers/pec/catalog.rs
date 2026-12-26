@@ -52,7 +52,7 @@ static OPERATORS: &[&dyn PecProvider] = &[
     &super::namirial::Namirial,
     &super::poste::CERTIFICA,
     &super::poste::CERT,
-    &Entry::new("register", "Register.it", "imap.pec-email.com", "smtp.pec-email.com"),
+    &super::register::REGISTER,
 ];
 
 pub fn entries() -> Vec<Entry> {

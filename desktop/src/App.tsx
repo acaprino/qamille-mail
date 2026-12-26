@@ -2073,7 +2073,7 @@ function MainWindow() {
           dragProps={{ 'data-tauri-drag-region': '' }}
           windowControls={<WindowControls onerror={(message) => notify(message, true)} />}
         >
-          <QamilleBrand />
+          <Toolbar aria-label="Qamille"><QamilleBrand /></Toolbar>
         </TitleBar>
       )}
       {s.fatal ? (

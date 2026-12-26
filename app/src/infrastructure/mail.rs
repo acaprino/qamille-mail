@@ -1997,6 +1997,7 @@ mod tests {
         out.html = None;
         let raw = String::from_utf8(build_message(&acc, "Me", &out).unwrap().formatted()).unwrap();
         assert!(raw.contains("text/plain") && !raw.contains("text/html"), "{raw}");
+        assert!(raw.contains("MIME-Version: 1.0\r\n"), "without it a mail program may show the letters with an accent as codes: {raw}");
     }
 
     #[test]

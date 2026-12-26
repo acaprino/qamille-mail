@@ -1,3 +1,4 @@
+import preview from './pec-preview.json' with { type: 'json' };
 // Certified mail (PEC): the providers a mailbox can be connected to, and the words for what the core
 // (`app/src/domain/pec.rs`) read in the provider's envelopes and receipts.
 import { tr } from './i18n';
@@ -7,23 +8,16 @@ export const isPec = (account: Pick<Account, 'provider_id'> | undefined): boolea
 
 export type PecServers = { imapHost: string; imapPort: number; smtpHost: string; smtpPort: number };
 export type PecProvider = { id: string; name: string; servers: PecServers };
-const servers = (imapHost: string, smtpHost: string): PecServers => ({ imapHost, imapPort: 993, smtpHost, smtpPort: 465 });
-
-/** The person chooses the provider: many addresses are on a domain of their own, which says nothing of it. */
-export const PEC_PROVIDERS: PecProvider[] = [
-  { id: 'aruba', name: 'Aruba', servers: servers('imaps.pec.aruba.it', 'smtps.pec.aruba.it') },
-  { id: 'legalmail', name: 'Legalmail (InfoCert)', servers: servers('mbox.cert.legalmail.it', 'sendm.cert.legalmail.it') },
-  { id: 'namirial', name: 'Namirial', servers: servers('imaps.sicurezzapostale.it', 'smtps.sicurezzapostale.it') },
-  // Poste has two services, on different servers: a mailbox of one is refused by the other.
-  { id: 'postecertifica', name: 'Postecertifica (Poste Italiane)', servers: servers('mail.postecertifica.it', 'mail.postecertifica.it') },
-  { id: 'postecert', name: 'Postecert (Poste Italiane)', servers: servers('mail.postecert.it', 'mail.postecert.it') },
-  { id: 'register', name: 'Register.it', servers: servers('imap.pec-email.com', 'smtp.pec-email.com') },
-];
+// The browser preview uses the same cases as the core's serialization test.
+export let PEC_PROVIDERS: PecProvider[] = preview;
+export function installPecCatalog(providers: PecProvider[]) {
+  if (providers.length) PEC_PROVIDERS = providers;
+}
 export const OTHER_PROVIDER = 'other';
 
 /** The provider of a mailbox already connected, by its server. */
 export const providerOf = (account: Account): string =>
-  PEC_PROVIDERS.find((provider) => provider.servers.imapHost === account.imap_host)?.id ?? OTHER_PROVIDER;
+  PEC_PROVIDERS.find((provider) => provider.servers.imapHost === account.imap_host?.toLowerCase())?.id ?? OTHER_PROVIDER;
 
 /** The form of a PEC mailbox, as it is typed. */
 export type PecForm = Record<'provider' | 'name' | 'email' | 'username' | 'password' | 'imapHost' | 'imapPort' | 'smtpHost' | 'smtpPort', string>;

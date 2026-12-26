@@ -156,3 +156,13 @@ labels, history, remote drafts, message reads, quota and index sessions.
 The example account shares the gateway but has no remote index. Account
 credentials keep the original lookup keys. Polling history and locating a
 recently sent message are independent capabilities.
+
+### Certified mail
+
+The generic adapter in `infrastructure/providers/pec/mod.rs` keeps originals
+and sent copies. Its `catalog.rs` selects a `PecProvider` by IMAP host,
+including two distinct Poste services. A private host uses the generic rules.
+The desktop reads the list from `pec_catalog`. Its offline preview fixture is
+checked against the serialized catalog. Every operator keeps the same PEC
+account ID and credential scheme. Retry policy applies only to a delivery
+known to have failed before acceptance.

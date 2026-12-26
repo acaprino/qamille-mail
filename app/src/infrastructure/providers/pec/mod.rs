@@ -4,7 +4,8 @@
 //! delivered it, and shown as the message its sender wrote. Nothing is deleted here because it
 //! disappeared from the server: the originals are the person's proof.
 use crate::infrastructure::providers::imap::{protocol, self as common};
-use super::providers::Remote;
+use super::Remote;
+pub mod catalog;
 use crate::application::{AppError, AppResult, ports::*};
 use crate::domain::{
     mail_export::key,
@@ -55,7 +56,7 @@ fn login_error(error: AppError) -> AppError {
 fn sign_in(account: &Account) -> AppResult<common::Session> {
     let mut session = common::Session::open(common::connect_stream(account).map_err(AppError::external)?, |mut client| {
         client.read_greeting().map_err(|e| AppError::external(format!("IMAP connect: {e}")))?;
-        common::password(client, account).map_err(|e| login_error(super::oauth::provider_error(e)))
+        common::password(client, account).map_err(|e| login_error(crate::infrastructure::oauth::provider_error(e)))
     })?;
     session.socket = Some(native_tls::TlsStream::get_ref);
     crate::application::connectivity::note_success(account.id);
@@ -63,7 +64,7 @@ fn sign_in(account: &Account) -> AppResult<common::Session> {
 }
 
 fn connect(account: &Account) -> AppResult<common::Session> {
-    super::refused_sign_in::attempt(account, || sign_in(account))
+    crate::infrastructure::refused_sign_in::attempt(account, || sign_in(account))
 }
 
 // ---- Folders and messages ----
@@ -177,11 +178,11 @@ fn read_message(raw: &[u8], account: &Account, role: &str, root: Option<&Path>) 
     if let Some(root) = root {
         // First of all: a message whose proof cannot be kept is not taken as downloaded.
         std::fs::create_dir_all(root)?;
-        let path = root.join(format!("{}{}-{content_hash}-original.eml", super::mail_cache::PREFIX, account.id));
+        let path = root.join(format!("{}{}-{content_hash}-original.eml", crate::infrastructure::mail_cache::PREFIX, account.id));
         keep(&path, raw)?;
         original = Some(path.to_string_lossy().into_owned());
     }
-    let parse = |bytes: &[u8], root| super::attach::parse_message_inner(bytes, 0, account.id, root);
+    let parse = |bytes: &[u8], root| crate::infrastructure::attach::parse_message_inner(bytes, 0, account.id, root);
     let envelope = pec::open(raw);
     let mut email = match envelope.as_ref().and_then(|e| e.inner.as_deref()).and_then(|inner| parse(inner, root)) {
         Some(mut inner) => {
@@ -577,6 +578,9 @@ fn sending_failed(not_taken: bool, error: &str, copy: &Path) -> AppError {
 }
 
 impl MailGateway for PecGateway {
+    fn retry_refused_delivery(&self, account: &Account, reason: &str) -> bool {
+        catalog::for_host(&account.imap_host).retry_refused_delivery(reason)
+    }
     fn capabilities(&self, _account: &Account) -> ProviderCapabilities {
         ProviderCapabilities {
             provider_id: pec::PROVIDER.into(),
@@ -607,7 +611,7 @@ impl MailGateway for PecGateway {
         emails.iter().map(read_original).collect()
     }
     fn watch(&self, account: &Account) -> AppResult<Box<dyn MailWatch>> {
-        super::refused_sign_in::attempt(account, || super::idle::watch(account, |client, a| common::password(client, a)).map_err(login_error))
+        crate::infrastructure::refused_sign_in::attempt(account, || crate::infrastructure::idle::watch(account, |client, a| common::password(client, a)).map_err(login_error))
     }
     /// The place is kept beside the row before a move or an archive clears it.
     fn resolve_identity(&self, _account: &Account, email: &Email) -> AppResult<Email> {
@@ -640,11 +644,11 @@ impl MailGateway for PecGateway {
     }
     fn send(&self, account: &Account, sender_name: &str, message: OutgoingMessage) -> AppResult<()> {
         let not_started = |text: String| AppError::delivery_not_started(text);
-        if let Some(refusal) = super::refused_sign_in::held(account) {
+        if let Some(refusal) = crate::infrastructure::refused_sign_in::held(account) {
             return Err(not_started(refusal));
         }
         let message_id = message.message_id.clone().unwrap_or_default();
-        let message = super::mail_sender::build_message(account, sender_name, &message.into()).map_err(not_started)?;
+        let message = crate::infrastructure::mail_sender::build_message(account, sender_name, &message.into()).map_err(not_started)?;
         let raw = message.formatted();
         let transport = common::smtp_transport(account, None).map_err(not_started)?;
         // Connecting and signing in on their own first: whatever fails here sent nothing.
@@ -652,7 +656,7 @@ impl MailGateway for PecGateway {
             Ok(true) => {}
             Ok(false) => return Err(not_started("The provider did not answer. Try again in a minute.".into())),
             Err(error) => {
-                super::refused_sign_in::smtp(account, error.status().map(u16::from), || REFUSED.into());
+                crate::infrastructure::refused_sign_in::smtp(account, error.status().map(u16::from), || REFUSED.into());
                 return Err(not_started(format!("SMTP: {error}")));
             }
         }
@@ -667,14 +671,14 @@ impl MailGateway for PecGateway {
             // The provider answered no, or the library stopped before the content (an address it
             // cannot send): the message was not taken.
             Err(error) => {
-                super::refused_sign_in::smtp(account, error.status().map(u16::from), || REFUSED.into());
+                crate::infrastructure::refused_sign_in::smtp(account, error.status().map(u16::from), || REFUSED.into());
                 Err(sending_failed(error.is_permanent() || error.is_transient() || error.is_client(), &error.to_string(), &copy))
             }
         }
     }
     fn check_login(&self, account: &Account) -> AppResult<()> {
         let _ = sign_in(account)?.logout();
-        super::refused_sign_in::forget(account);
+        crate::infrastructure::refused_sign_in::forget(account);
         match common::smtp_transport(account, None).and_then(|t| t.test_connection().map_err(|e| e.to_string())) {
             Ok(true) => Ok(()),
             Ok(false) => Err(AppError::external("The provider did not answer the sending check. Try again in a minute.")),

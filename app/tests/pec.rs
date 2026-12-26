@@ -705,3 +705,21 @@ fn a_refusal_after_upload_ends_the_session_without_losing_any_mail() {
     mailbox.sync();
     assert_eq!(copies_left(&mailbox), 0);
 }
+
+#[test]
+fn the_desktop_catalog_and_the_mail_adapter_agree_on_every_host() {
+    use gateway::catalog::{entries, for_host};
+    let catalog = entries();
+    let preview: serde_json::Value = serde_json::from_str(include_str!("../../desktop/src/lib/pec-preview.json")).unwrap();
+    assert_eq!(serde_json::to_value(&catalog).unwrap(), preview);
+    for item in catalog {
+        let operator = for_host(&item.servers.imap_host.to_uppercase());
+        assert_eq!(operator.entry().id, item.id);
+        assert!(operator.retry_password());
+        assert!(!operator.retry_refused_delivery("SMTP: permanent error (550): bad address"));
+        assert!(operator.retry_refused_delivery("SMTP: transient error (421): unavailable"));
+    }
+    for host in ["imap.studio.example", "imaps.pec.aruba.it.example", ""] {
+        assert_eq!(for_host(host).entry().id, "other");
+    }
+}

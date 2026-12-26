@@ -52,6 +52,6 @@ pub mod assistant_packages;
 pub mod google_calendar;
 pub mod workspace_guard;
 pub mod provider_registry;
-pub mod pec;
+pub use providers::pec;
 pub mod refused_sign_in;
 pub mod portable_files;

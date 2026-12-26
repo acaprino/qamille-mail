@@ -92,6 +92,9 @@ impl IndexSource for ProviderRegistry {
     }
 }
 impl MailGateway for ProviderRegistry {
+    fn retry_refused_delivery(&self, account: &Account, reason: &str) -> bool {
+        self.adapter(account).is_ok_and(|adapter| adapter.retry_refused_delivery(account, reason))
+    }
     fn configure(&self, account: &mut Account) -> AppResult<()> {
         self.adapter(account)?.configure(account)
     }

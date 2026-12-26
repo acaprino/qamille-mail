@@ -34,3 +34,5 @@ Questa ricognizione documentale non comprende prove con PEC reali.
    la sessione e ritentare solo la copia. Un nuovo invio SMTP produrrebbe un duplicato.
 4. Dopo un rifiuto di credenziali, verificare la pausa anche all'avvio successivo e durante l'invio.
    Il tentativo esplicito con una password aggiornata è un caso distinto.
+
+Il catalogo dei gestori e le regole comuni sono in `app/src/infrastructure/providers/pec/catalog.rs`. La pagina li riceve con `pec_catalog`.

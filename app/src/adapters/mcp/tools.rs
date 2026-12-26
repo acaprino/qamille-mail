@@ -1308,14 +1308,19 @@ fn create_draft(context: Arc<ServiceContext>, a: &Value) -> AppResult<Draft> {
         d.attachments = staged.paths;
         d.request_id = request_id.clone();
         if let Some(e) = source.as_ref().filter(|_| mode == "reply_all") {
-            let mut seen: HashSet<_> = store.accounts.iter()
-                .flat_map(|account| std::iter::once(&account.email).chain(account.aliases.iter().map(|alias| &alias.email)))
-                .chain(e.reply_recipients().iter())
+            let own = |to: &str| !crate::application::drafts::owners(store, to).is_empty();
+            // A plain reply can go to another mailbox of the person. To everyone they all stay out, as in the window
+            // (lib/reply-all.ts), unless nobody else is in To.
+            let others: Vec<_> = e.to.iter().filter(|to| !own(to)).cloned().collect();
+            if own(&e.from_addr) && e.reply_to_addresses.iter().all(|to| own(to)) && !others.is_empty() {
+                d.to = others.join(", ");
+            }
+            let mut seen: HashSet<_> = e.reply_recipients().iter()
                 .chain(crate::application::drafts::addresses(&d.to).iter())
                 .map(|address| address.to_lowercase())
                 .collect();
             d.cc = e.to.iter().chain(&e.cc)
-                .filter(|s| seen.insert(s.to_lowercase()))
+                .filter(|s| !own(s) && seen.insert(s.to_lowercase()))
                 .cloned().collect::<Vec<_>>().join(", ");
         }
         patch(&mut d, a)?;

@@ -805,7 +805,7 @@ export async function previewCommand(
           address === addressOf(account.email) || account.aliases?.some((a) => addressOf(a.email) === address))
         : null;
       const sender = choices.find((c) => c.value === senderKey(accountId, recipient)) ?? choices[0];
-      const own = ownAddresses(store.accounts);
+      const own = ownAddresses(store.accounts.filter((one) => one.id === email?.account_id));
       const others = email && own.has(addressOf(email.from_addr))
         ? email.to.filter((to) => !own.has(addressOf(to))) : [];
       const date = email ? fullDate(email.date, email.date_missing) : '';

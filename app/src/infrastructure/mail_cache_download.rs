@@ -23,7 +23,7 @@ pub fn sync_account_policy(
     directory: &Path,
     request: &SyncRequest<'_>,
 ) -> Result<PolicySyncBatch, String> {
-    let mut session = mail::connect(account)?;
+    let mut session = mail::connect_background(account)?;
     let extensions = session.extensions.clone();
     let gmail = session.capabilities().map_err(|e| e.to_string())?.has_str("X-GM-EXT-1");
     let result = fetch_policy_extended(&mut session, account, directory, request, gmail.then_some(&extensions as &dyn GmailExtensions), Some(&extensions));
@@ -350,10 +350,19 @@ fn fetch_policy_extended<T: Read + Write>(
                         {
                             // A label copy can be verified in RAM even when its bytes
                             // already fill the account quota; no second file is needed.
-                            match super::storage_fs::reserve(
+                            let reservation = super::storage_fs::reserve(
                                 directory,
                                 if possible_label_copy { 0 } else { estimated },
-                            ) {
+                            ).and_then(|space| {
+                                if let Some(stream) = stream {
+                                    stream.reserve_body(estimated).map_err(|text| {
+                                        pass_remaining = 0;
+                                        crate::application::AppError::external(text)
+                                    })?;
+                                }
+                                Ok(space)
+                            });
+                            match reservation {
                                 Err(error) => {
                                     notice.get_or_insert(error.message);
                                 }
@@ -550,8 +559,9 @@ fn reconcile_known<T: Read + Write>(
         if ids.len() != 1 { continue; }
         let uid = *ids.iter().next().unwrap();
         let size = session.uid_fetch(uid.to_string(), "(UID RFC822.SIZE)").map_err(|e| e.to_string())?;
-        if size.iter().find(|row| row.uid == Some(uid)).and_then(|row| row.size)
-            .is_none_or(|size| u64::from(size) > OFFLINE_PASS_BYTES) { continue; }
+        let Some(size) = size.iter().find(|row| row.uid == Some(uid)).and_then(|row| row.size) else { continue };
+        if u64::from(size) > OFFLINE_PASS_BYTES { continue; }
+        extensions.reserve_body(u64::from(size))?;
         let fetched = session.uid_fetch(uid.to_string(), "(UID FLAGS BODY.PEEK[])").map_err(|e| e.to_string())?;
         let Some(row) = fetched.iter().find(|row| row.uid == Some(uid)) else { continue };
         let Some(raw) = row.body().filter(|raw| raw.len() as u64 <= OFFLINE_PASS_BYTES) else { continue };

@@ -62,11 +62,23 @@ pub fn attempt<T>(account: &Account, sign_in: impl FnOnce() -> AppResult<T>) -> 
     }
     sign_in().inspect_err(|error| {
         if error.code == "sign_in_expired" {
-            change(|refusals| {
-                refusals.insert(name(account), Refusal { at: now_ts(), text: error.message.clone() });
-            });
+            record(account, error.message.clone());
         }
     })
+}
+
+fn record(account: &Account, text: String) {
+    change(|refusals| {
+        refusals.insert(name(account), Refusal { at: now_ts(), text });
+    });
+}
+
+/// Only an explicit SMTP authentication refusal starts a pause. In particular
+/// a temporary delivery refusal or a bad recipient cannot lock out IMAP.
+pub(super) fn smtp(account: &Account, error: &lettre::transport::smtp::Error, text: impl FnOnce() -> String) {
+    if error.status().is_some_and(|code| u16::from(code) == 535) {
+        record(account, text());
+    }
 }
 
 /// The person signed in by hand with these credentials: they are good again.

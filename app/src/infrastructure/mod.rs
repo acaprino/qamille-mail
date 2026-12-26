@@ -1,5 +1,9 @@
 //! Concrete adapters for storage, Gmail, credentials, AI, search and audio.
 pub mod mail;
+#[cfg(feature = "test-support")]
+pub mod gmail_downloads;
+#[cfg(not(feature = "test-support"))]
+mod gmail_downloads;
 mod mail_reader;
 mod mail_sender;
 pub mod oauth;

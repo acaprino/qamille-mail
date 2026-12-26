@@ -68,12 +68,14 @@ impl<T: Write> Write for LineStream<T> {
 }
 
 pub(crate) trait GmailExtensions {
+    fn reserve_body(&self, _bytes: u64) -> Result<(), String> { Ok(()) }
     fn ids(&self, sequence: &str) -> Result<HashMap<u32, u64>, String>;
     /// Reads away the rest of a reply imap gave up on, whose last line read is `failed`. Without it the next command
     /// would take what is left as its own answer, and imap panics on the completion of the old one.
     fn drain(&self, failed: &[u8]) -> Result<(), String>;
 }
 pub(crate) struct Extensions<T> {
+    pub(crate) budget: Option<super::super::gmail_downloads::Budget>,
     stream: Arc<Mutex<BufReader<T>>>,
     counter: Arc<Mutex<u64>>,
     poisoned: Arc<AtomicBool>,
@@ -81,6 +83,7 @@ pub(crate) struct Extensions<T> {
 impl<T> Clone for Extensions<T> {
     fn clone(&self) -> Self {
         Self {
+            budget: self.budget.clone(),
             stream: self.stream.clone(),
             counter: self.counter.clone(),
             poisoned: self.poisoned.clone(),
@@ -426,6 +429,11 @@ fn literal_size(line: &[u8]) -> Option<usize> {
 }
 
 impl<T: Read + Write> GmailExtensions for Extensions<T> {
+    fn reserve_body(&self, bytes: u64) -> Result<(), String> {
+        // Leave room for the response framing before issuing a body request.
+        self.budget.as_ref().map_or(Ok(()), |b| b.reserve(bytes.saturating_add(1024)))
+    }
+
     fn ids(&self, sequence: &str) -> Result<HashMap<u32, u64>, String> {
         self.numeric_fetch(sequence, "X-GM-MSGID")
     }
@@ -467,6 +475,7 @@ impl<T: Read + Write> Session<T> {
         Ok(Self {
             inner,
             extensions: Extensions {
+                budget: None,
                 stream,
                 counter: Arc::new(Mutex::new(0)),
                 poisoned,

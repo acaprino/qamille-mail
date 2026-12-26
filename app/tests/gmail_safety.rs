@@ -101,3 +101,33 @@ fn concurrent_reservations_cannot_claim_the_same_bytes() {
     let successes = handles.into_iter().map(|h| h.join().unwrap()).filter(|ok| *ok).count();
     assert_eq!(successes, 1);
 }
+
+#[test]
+fn the_index_checks_size_before_requesting_a_body() {
+    use qamille::{application::indexing_ports::IndexSession, infrastructure::mail_index_source::metered_session, model::Email};
+    let dir = Folder::new();
+    let budget = Budget::for_test(&dir.0, "test@example.invalid", 4096, 10_000);
+    let written = Arc::new(Mutex::new(Vec::new()));
+    let wire = Wire(Cursor::new(concat!(
+        "* OK hello\r\na1 OK logged in\r\n",
+        "* CAPABILITY IMAP4rev1 X-GM-EXT-1\r\na2 OK caps\r\n",
+        "* 1 EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\na3 OK examined\r\n",
+        "* 1 FETCH (UID 9 RFC822.SIZE 5000)\r\na4 OK sizes\r\n",
+        "* BYE done\r\na5 OK logout\r\n",
+    ).as_bytes().to_vec()), written.clone());
+    let mut session = metered_session(wire, budget).unwrap();
+    let email = Email { uid: Some(9), remote_uid_validity: Some(7), ..Email::default() };
+    let results = session.contents(&[email], &std::sync::atomic::AtomicBool::new(false));
+    let err = results[0].as_ref().err().unwrap();
+    assert!(err.message.contains("daily limit"), "{err:?}");
+    let commands = String::from_utf8(written.lock().unwrap().clone()).unwrap();
+    assert!(commands.contains("RFC822.SIZE"), "{commands}");
+    assert!(!commands.contains("BODY.PEEK"), "{commands}");
+}
+
+#[test]
+fn a_missing_ledger_directory_cannot_disable_the_limit() {
+    let dir = Folder::new();
+    let budget = Budget::for_test(&dir.0.join("missing"), "test@example.invalid", 4096, 10_000);
+    assert!(budget.reserve(1).unwrap_err().contains("unavailable"));
+}

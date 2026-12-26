@@ -267,6 +267,25 @@ pub(super) fn connect(a: &Account) -> Result<Session, String> {
     super::refused_sign_in::attempt(a, || sign_in(a).map_err(|e| sign_in_error(a, crate::oauth::provider_error(e)))).map_err(|e| e.message)
 }
 
+type Background = extension::Session<super::gmail_downloads::Meter<native_tls::TlsStream<std::net::TcpStream>>>;
+
+/// Cache, sent-copy reconciliation and indexing share one allowance. Explicit
+/// requests from the reader and exports still use the ordinary connection.
+pub(super) fn connect_background(a: &Account) -> Result<Background, String> {
+    super::refused_sign_in::attempt(a, || {
+        let budget = super::gmail_downloads::Budget::for_account(a);
+        budget.reserve(1024).map_err(crate::application::AppError::external)?;
+        let tls = connect_stream(a).map_err(crate::application::AppError::external)?;
+        let stream = super::gmail_downloads::Meter::new(tls, budget.clone());
+        let mut session = extension::Session::new(stream, a)
+            .map_err(|e| sign_in_error(a, crate::oauth::provider_error(e)))?;
+        session.extensions.budget = Some(budget);
+        session.socket = Some(|stream| stream.inner.get_ref());
+        crate::application::connectivity::note_success(a.id);
+        Ok(session)
+    }).map_err(|e| e.message)
+}
+
 /// A refused sign-in says what to do; any other error stays as it is.
 pub(super) fn sign_in_error(a: &Account, mut error: crate::application::AppError) -> crate::application::AppError {
     if error.code == "sign_in_expired" { error.message = friendly_login_error(&error.message, !a.oauth_client_id.is_empty()); }
@@ -611,7 +630,7 @@ fn push_message_action_in<T: std::io::Read + std::io::Write>(s: &mut extension::
     let archive = matches!(action, Remote::Archive);
     let (folder, uid) = if archive || matches!(action, Remote::RemoveLabel(_)) { labels_place(s, a, email, folder, uid, archive)? } else { (folder, uid) };
     let action = if matches!(action, Remote::Spam) { Remote::Move(spam_folder(&mut **s)?) } else { action };
-    // Already there. Refused, the move would become a copy and a deletion, and what Gmail deletes from its bin is gone for good.
+    // A move to the current folder is already complete.
     if matches!(&action, Remote::Move(target) if crate::domain::mail_identity::same_folder(target, &folder)) { return Ok(()); }
     s.select(folder).map_err(|e| e.to_string())?;
     apply_session_action(s, uid, action)
@@ -695,7 +714,7 @@ fn spam_folder<T:std::io::Read+std::io::Write>(s: &mut imap::Session<T>) -> Resu
     folder.ok_or_else(||"The provider did not expose its spam folder over IMAP".into())
 }
 
-pub(super) fn apply_uid_action<T:std::io::Read+std::io::Write>(s: &mut imap::Session<T>, uid: u32, action: Remote) -> Result<(), String> {
+pub fn apply_uid_action<T:std::io::Read+std::io::Write>(s: &mut imap::Session<T>, uid: u32, action: Remote) -> Result<(), String> {
     let set = uid.to_string();
     if matches!(&action,Remote::Spam){
         let folder=spam_folder(s)?;
@@ -706,13 +725,9 @@ pub(super) fn apply_uid_action<T:std::io::Read+std::io::Write>(s: &mut imap::Ses
         Remote::Seen(false) => s.uid_store(&set, "-FLAGS (\\Seen)").map(|_| ()),
         Remote::Flag(true) => s.uid_store(&set, "+FLAGS (\\Flagged)").map(|_| ()),
         Remote::Flag(false) => s.uid_store(&set, "-FLAGS (\\Flagged)").map(|_| ()),
-        Remote::Move(folder) => s.uid_mv(&set, &folder).or_else(|_| {
-            // The crate quotes the mailbox of a MOVE and not the one of a COPY.
-            s.uid_copy(&set, format!("\"{}\"", folder.replace('\\', "\\\\").replace('"', "\\\"")))?;
-            s.uid_store(&set, "+FLAGS (\\Deleted)")?;
-            // Never expunge unrelated messages already marked Deleted by another client.
-            s.uid_expunge(&set).map(|_| ())
-        }),
+        // A refusal is final. In Gmail, deleting the source may also
+        // delete the copy, permanently when moving out of Spam or Trash.
+        Remote::Move(folder) => s.uid_mv(&set, &folder),
         Remote::Label(label) => {
             let label = encode_modified_utf7(&label);
             let _ = s.create(&label);
@@ -1064,6 +1079,7 @@ pub fn deliver(a: &Account, from_name: &str, out: &Outgoing) -> crate::applicati
         sent = smtp_transport(a).map_err(AppError::delivery_not_started)?.send(&msg);
     }
     sent.map_err(|error| {
+        super::refused_sign_in::smtp(a, &error, || friendly_login_error("Invalid credentials", !a.oauth_client_id.is_empty()));
         if nothing_delivered(&error) { AppError::delivery_not_started(error.to_string()) } else { AppError::external(error.to_string()) }
     })?;
     crate::application::connectivity::note_success(a.id);
@@ -1197,9 +1213,9 @@ mod tests {
         assert!(commands.contains("UID COPY 7 \"Fatture &AOg- pagate\"\r\n"), "{commands}");
     }
     #[test]
-    fn move_fallback_expunge_is_limited_to_the_moved_uid() {
-        let (mut session,output)=scripted_session(b"a1 OK logged in\r\na2 NO MOVE unavailable\r\na3 OK copied\r\na4 OK flagged\r\na5 OK expunged\r\n");
-        super::apply_uid_action(&mut session,7,super::Remote::Move("Archive".into())).unwrap();
+    fn pec_without_move_expunge_is_limited_to_the_moved_uid() {
+        let (mut session,output)=scripted_session(b"a1 OK logged in\r\na2 OK copied\r\na3 OK flagged\r\na4 OK expunged\r\n");
+        crate::infrastructure::pec::move_with_uidplus(&mut session, 7, "Archive").unwrap();
         let commands=String::from_utf8(output.lock().unwrap().clone()).unwrap();
         assert!(commands.contains("UID COPY 7"));assert!(commands.contains("UID STORE 7 +FLAGS (\\Deleted)"));assert!(commands.contains("UID EXPUNGE 7\r\n"));
         assert!(!commands.lines().any(|line|line.split_whitespace().nth(1)==Some("EXPUNGE")),"No mailbox-wide EXPUNGE may remove unrelated Deleted messages: {commands}");

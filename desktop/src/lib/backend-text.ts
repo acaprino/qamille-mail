@@ -39,6 +39,8 @@ const EXACT = new Map<string, string>([
   ['Meeting not found', 'Meeting non trovato.'],
   ['Message not found', 'Messaggio non trovato.'],
   ['Another action on this message is in progress', 'Un’altra azione su questo messaggio è ancora in corso.'],
+  ['Gmail background downloads are paused for the daily limit. They will resume automatically.', 'Download automatici di Gmail in pausa per il limite giornaliero. Riprenderanno automaticamente.'],
+  ['Gmail background downloads are paused because the download counter is unavailable.', 'Download automatici di Gmail in pausa perché il contatore dei dati scaricati non è disponibile.'],
   ['Gmail does not list this message yet. Try again in a moment.', 'Gmail non elenca ancora questo messaggio. Riprova tra un momento.'],
   ['Passaggio not found', 'Passaggio non trovato.'],
   ['Recording not found', 'Registrazione non trovata.'],

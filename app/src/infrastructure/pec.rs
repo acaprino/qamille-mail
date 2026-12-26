@@ -529,6 +529,17 @@ fn file_sent_copies<T: Read + Write>(session: &mut imap::Session<T>, dir: &Path,
 
 // ---- Actions ----
 
+/// Only PEC servers that advertise UIDPLUS but lack MOVE use this path.
+/// A rejected MOVE never authorizes a second, destructive strategy.
+pub(super) fn move_with_uidplus<T: Read + Write>(
+    session: &mut imap::Session<T>, uid: u32, folder: &str,
+) -> Result<(), String> {
+    let set = uid.to_string();
+    session.uid_copy(&set, mail::imap_quote(folder)?).map_err(|e| e.to_string())?;
+    session.uid_store(&set, "+FLAGS (\\Deleted)").map_err(|e| e.to_string())?;
+    session.uid_expunge(&set).map(|_| ()).map_err(|e| e.to_string())
+}
+
 #[doc(hidden)]
 pub fn apply_in<T: Read + Write>(session: &mut imap::Session<T>, email: &Email, action: mail::Remote) -> Result<(), String> {
     for location in locations(email) {
@@ -554,6 +565,7 @@ pub fn apply_in<T: Read + Write>(session: &mut imap::Session<T>, email: &Email, 
             if !capabilities.has_str("UIDPLUS") {
                 return Err("This provider cannot move messages safely. Move it from the provider's website.".into());
             }
+            return move_with_uidplus(session, location.uid, folder);
         }
         return mail::apply_uid_action(session, location.uid, action);
     }
@@ -663,7 +675,10 @@ impl MailGateway for PecGateway {
         match transport.test_connection() {
             Ok(true) => {}
             Ok(false) => return Err(not_started("The provider did not answer. Try again in a minute.".into())),
-            Err(error) => return Err(not_started(format!("SMTP: {error}"))),
+            Err(error) => {
+                super::refused_sign_in::smtp(account, &error, || REFUSED.into());
+                return Err(not_started(format!("SMTP: {error}")));
+            }
         }
         let dir = copies_dir(&self.attachments, account.id);
         let copy = dir.join(copy_name(&message_id));
@@ -675,7 +690,10 @@ impl MailGateway for PecGateway {
             }
             // The provider answered no, or the library stopped before the content (an address it
             // cannot send): the message was not taken.
-            Err(error) => Err(sending_failed(error.is_permanent() || error.is_transient() || error.is_client(), &error.to_string(), &copy)),
+            Err(error) => {
+                super::refused_sign_in::smtp(account, &error, || REFUSED.into());
+                Err(sending_failed(error.is_permanent() || error.is_transient() || error.is_client(), &error.to_string(), &copy))
+            }
         }
     }
     fn check_login(&self, account: &Account) -> AppResult<()> {

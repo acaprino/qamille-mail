@@ -132,6 +132,12 @@ fn file_name(common: &imap_proto::BodyContentCommon<'_>) -> Option<String> {
     mail_parser::MessageParser::default().parse(headers.as_bytes())?.attachment_name().map(str::to_owned)
 }
 
+/// What a part weighs once decoded. The server counts it as it travels: in base64, 78 bytes a line for 57 of the file.
+fn file_size(part: &imap_proto::BodyContentSinglePart<'_>) -> u64 {
+    let travels = u64::from(part.octets);
+    if matches!(part.transfer_encoding, imap_proto::ContentEncoding::Base64) { travels * 57 / 78 } else { travels }
+}
+
 pub(super) fn attachment_metadata(
     structure: &imap_proto::BodyStructure<'_>,
     output: &mut Vec<crate::model::Attachment>,
@@ -163,7 +169,7 @@ pub(super) fn attachment_metadata(
                 common.ty.ty.to_lowercase(),
                 common.ty.subtype.to_lowercase()
             ),
-            size: u64::from(other.octets),
+            size: file_size(other),
             path: None,
             inline_text: None,
         });

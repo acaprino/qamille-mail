@@ -436,7 +436,7 @@ fn named_parts<'a>(structure: &'a BodyStructure<'_>, path: Vec<u32>, found: &mut
             }
         }
         BodyStructure::Basic { other, .. } => {
-            if let Some(id) = other.id {
+            if let Some(id) = other.id.as_deref() {
                 let path = if path.is_empty() { vec![1] } else { path };
                 found.entry(id.trim().trim_matches(['<', '>'])).or_insert((path, other.octets as usize));
             }

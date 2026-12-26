@@ -494,7 +494,7 @@ fn file_sent_copies<T: Read + Write>(session: &mut protocol::Session<T>, dir: &P
                     continue;
                 }
             };
-            match session.append_with_flags(folder, raw, &[protocol::types::Flag::Seen]) {
+            match session.append_with_flags(folder, &raw, &[protocol::types::Flag::Seen]) {
                 // Not renamed, it is recognized on the server at the next pass.
                 Ok(()) => drop(std::fs::rename(&path, dir.join(format!("{name}.filed")))),
                 // Even a tagged refusal ends this pass and puts this copy last.

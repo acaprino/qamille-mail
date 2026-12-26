@@ -156,7 +156,7 @@ fn sent_record_and_local_eml_keep_exact_outbound_identity_and_attachment_bytes()
         parsed.message_id(),
         Some(email.message_id.trim_matches(['<', '>']))
     );
-    assert_eq!(parsed.attachment(0).unwrap().contents(), b"invoice");
+    assert_eq!(parsed.attachments().next().unwrap().decoded().as_ref(), b"invoice");
 }
 
 #[test]

@@ -241,8 +241,8 @@ impl<T: std::io::Read + std::io::Write> GmailIndexSession<T> {
         let extensions = self.imap()?.extensions.clone();
         let fetched = super::mail::fetch_rows(self.imap()?, Some(&extensions), &uids).map_err(AppError::external)?;
         let mut emails = Vec::new();
-        // Walk order. A message whose headers cannot be read, a draft, or one
-        // expunged since the search is passed over: the cursor already moved.
+        // Keep a damaged header literal with its UID. A flag-only row,
+        // a draft or a message expunged since the search is passed over.
         for uid in &uids {
             let Some(row) = fetched.iter().flat_map(|rows| rows.iter()).find(|row| row.uid == Some(*uid) && row.header().is_some()) else { continue };
             let metadata = gmail.get(uid);

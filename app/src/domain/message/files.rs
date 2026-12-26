@@ -1,5 +1,5 @@
 //! Keep the decoded file distinct from any text produced for display or indexing.
-use mail_parser::{MessagePart, MimeHeaders, PartType};
+use mail_parser::{Charset, Encoding, MessagePart};
 use std::borrow::Cow;
 
 /// Whether an attachment should open as a message rather than a document.
@@ -61,17 +61,16 @@ pub(crate) fn file_name(name: Option<&str>, mime: &str) -> String {
 /// Its own parts belong to another message and may reuse all the same names.
 #[derive(Clone, Copy)]
 pub struct Part<'a> {
-    pub(super) message: &'a mail_parser::Message<'a>,
-    pub(super) part: &'a MessagePart<'a>,
+    pub(super) part: MessagePart<'a>,
     pub(super) index: usize,
 }
 
 impl<'a> Part<'a> {
     pub fn mime(self) -> String {
-        if matches!(self.part.body, PartType::Message(_)) && self.part.content_type().is_none() {
+        if self.part.is_message() && self.part.content_type().is_none() {
             "message/rfc822".into()
         } else {
-            part_mime(self.part)
+            part_mime(&self.part)
         }
     }
 
@@ -83,10 +82,8 @@ impl<'a> Part<'a> {
         // Fix separators only in MIME headers. Rewriting the whole message
         // would also change offsets and bytes inside a file.
         let name = self.part.attachment_name();
+        let headers = self.part.raw_headers();
         if let Some(name) = name
-            && let Some(headers) = self.message.raw_message.get(
-                self.part.raw_header_offset() as usize..self.part.raw_body_offset() as usize
-            )
             && headers.windows(2).any(|s| s == b"?=")
             && let Ok(raw) = std::str::from_utf8(headers)
         {
@@ -107,15 +104,15 @@ impl<'a> Part<'a> {
     }
 
     pub fn is_message(self) -> bool {
-        matches!(self.part.body, PartType::Message(_)) || is_message(&self.name(), &self.mime())
+        self.part.is_message() || is_message(&self.name(), &self.mime())
     }
 
     pub fn bytes(self) -> Cow<'a, [u8]> {
-        part_bytes(self.message, self.part)
+        part_bytes(self.part)
     }
 
     pub fn text_bytes(self) -> Cow<'a, [u8]> {
-        part_text(self.message, self.part)
+        part_text(self.part)
     }
 
     /// The existing index uses the ordinal of the MIME node, including containers.
@@ -124,48 +121,43 @@ impl<'a> Part<'a> {
     }
 }
 
-/// The bytes of a part as they were sent. The parser turns every `text/*` into UTF-8 and puts a sign where it does not
-/// understand: good to read, wrong for a file to keep or to send on. What cannot be decoded for sure stays as the parser
-/// gives it. `message` is the one that holds the part.
-fn part_bytes<'a>(message: &'a mail_parser::Message<'_>, part: &'a mail_parser::MessagePart<'_>) -> Cow<'a, [u8]> {
-    use mail_parser::{Encoding, decoders::{base64::base64_decode, quoted_printable::quoted_printable_decode}};
-    let (start, end) = (part.raw_body_offset() as usize, part.raw_end_offset() as usize);
-    let sent: Option<Cow<'a, [u8]>> = match (&part.body, message.raw_message.get(start..end)) {
-        // A broken part that is UTF-8 may have been cut by the parser, which does not move its end.
-        (PartType::Text(_) | PartType::Html(_), Some(raw)) if !part.is_encoding_problem || std::str::from_utf8(raw).is_err() => match part.encoding {
-            Encoding::None => Some(raw.into()),
-            // Four letters are three bytes: one alone is none, and the parser may make one up.
-            Encoding::Base64 if raw.split(|byte| *byte == b'=').any(|run| run.iter().filter(|byte| !byte.is_ascii_whitespace()).count() % 4 == 1) => None,
-            Encoding::Base64 => base64_decode(raw).map(Cow::Owned),
-            Encoding::QuotedPrintable => {
-                let mut raw = raw;
-                if matches!(message.raw_message.get(end), Some(b'\r' | b'\n')) {
-                    // Blanks before a line break were added on the way (RFC 2045, 6.7), and a last `=` only breaks the line.
-                    while let [rest @ .., b' ' | b'\t' | b'\r' | b'\x0C'] = raw {
-                        raw = rest;
-                    }
-                    raw = raw.strip_suffix(b"=").unwrap_or(raw);
-                }
-                // The decoder says nothing of an escape cut short at the end: the `=` added here makes it refuse one.
-                quoted_printable_decode(&[raw, b"="].concat()).map(Cow::Owned)
+/// Decode transport only. If a sender declares a false encoding, the
+/// original bytes are safer than the decoder's best guess.
+fn part_bytes(part: MessagePart<'_>) -> Cow<'_, [u8]> {
+    let raw = part.raw_body();
+    if part.encoding() == Encoding::QuotedPrintable {
+        // The delimiter owns the final CRLF. On a real line ending remove
+        // transport padding and the soft break, never an escaped space.
+        let line_end = matches!(part.message().source_bytes().get(part.offset_end() as usize), Some(b'\r' | b'\n'));
+        if line_end {
+            let mut line = raw;
+            while let [rest @ .., b' ' | b'\t' | b'\r' | b'\x0C'] = line {
+                line = rest;
             }
-        },
-        _ => None,
-    };
-    sent.unwrap_or_else(|| part.contents().into())
+            line = line.strip_suffix(b"=").unwrap_or(line);
+            if line.len() != raw.len() {
+                let (decoded, broken) = Encoding::QuotedPrintable.decode_checked(line);
+                return if broken { raw.into() } else { decoded };
+            }
+        }
+    }
+    let (decoded, problems) = part.decoded_checked();
+    if problems.is_empty() { decoded } else { raw.into() }
 }
 
-/// What to read the words of a part from: as the parser converted them, because it knows the alphabet the message
-/// declares, or as they were sent, when the file says its own (UTF-8, or the mark of UTF-16) or the parser did not know
-/// the one declared and lost some.
-fn part_text<'a>(message: &'a mail_parser::Message<'_>, part: &'a mail_parser::MessagePart<'_>) -> Cow<'a, [u8]> {
-    let (PartType::Text(text) | PartType::Html(text)) = &part.body else { return part.contents().into() };
-    let sent = part_bytes(message, part);
-    let own = sent.starts_with(&[0xFF, 0xFE]) || sent.starts_with(&[0xFE, 0xFF]) || (!sent.is_ascii() && std::str::from_utf8(&sent).is_ok());
-    // A byte that an alphabet the parser knows does not have is lost alone: read in another, every letter would be wrong.
-    let known = part.content_type().and_then(|kind| kind.attribute("charset"))
-        .is_some_and(|name| mail_parser::decoders::charsets::map::charset_decoder(name.as_bytes()).is_some());
-    if own || (!known && text.contains(char::REPLACEMENT_CHARACTER)) { sent } else { part.contents().into() }
+/// Preview and search use the declared alphabet. A UTF-16 mark or valid
+/// non-ASCII UTF-8 already identifies the file. Keep unknown bytes available
+/// to the document reader if the conversion would have lost characters.
+fn part_text(part: MessagePart<'_>) -> Cow<'_, [u8]> {
+    let sent = part_bytes(part);
+    if !part.is_text() || sent.starts_with(&[0xFF, 0xFE]) || sent.starts_with(&[0xFE, 0xFF])
+        || (!sent.is_ascii() && std::str::from_utf8(&sent).is_ok()) {
+        return sent;
+    }
+    let charset = part.content_type().and_then(|kind| kind.attribute("charset"))
+        .and_then(|label| Charset::from_label(label.as_bytes()));
+    let Some(charset) = charset else { return sent };
+    Cow::Owned(charset.decode(&sent).into_owned().into_bytes())
 }
 
 /// The white space between two encoded words only separates them (RFC 2047, 6.2), and the parser keeps it inside quotes.

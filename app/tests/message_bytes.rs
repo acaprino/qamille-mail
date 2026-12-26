@@ -28,15 +28,21 @@ fn a_text_file_keeps_its_bytes_whatever_way_it_travels() {
         ("base64 in lines", "base64", b"Y2l0\r\ndOA=", latin),
         ("base64 without its last sign", "base64", b"Y2l0dOA", latin),
         ("not the base64 it declares", "base64", b"citt\xE0, 15", b"citt\xE0, 15"),
-        // What only the parser could make sense of stays as it gave it.
-        ("not the quoted-printable it declares", "quoted-printable", b"citt\xE0 =ZZ", "citt\u{fffd} =ZZ".as_bytes()),
-        ("an escape cut short", "quoted-printable", b"citt=E0=4", "citt\u{fffd}\r\n".as_bytes()),
-        ("one letter too many", "base64", b"Y2l0dOA7c=", "citt\u{fffd};p".as_bytes()),
+        // A malformed transfer keeps the wire bytes, including incomplete escapes.
+        ("not the quoted-printable it declares", "quoted-printable", b"citt\xE0 =ZZ", b"citt\xE0 =ZZ"),
+        ("an escape cut short", "quoted-printable", b"citt=E0=4", b"citt=E0=4"),
+        ("one letter too many", "base64", b"Y2l0dOA7c=", b"Y2l0dOA7c="),
     ];
     for &(what, encoding, sent, file) in cases {
         let part = [format!("Content-Type: text/csv\r\nContent-Disposition: attachment; filename=conti.csv\r\nContent-Transfer-Encoding: {encoding}\r\n\r\n").as_bytes(), sent].concat();
         for end in ["\r\n--b--\r\n", "\r\n--b--"] {
-            assert_eq!(only_file(&with_file(&part, end)), file, "{what}, {end:?}");
+            let raw = with_file(&part, end);
+            assert_eq!(only_file(&raw), file, "{what}, {end:?}");
+            let message = qamille::domain::message::Message::parse(&raw).unwrap();
+            let part = message.files().next().unwrap();
+            assert_eq!(part.name(), "conti.csv");
+            assert_eq!(part.section(), [2]);
+            assert_eq!(part.info().size.bytes(), file.len() as u64);
         }
     }
     // An alphabet that is wrong, or that nobody knows, says nothing about the file.

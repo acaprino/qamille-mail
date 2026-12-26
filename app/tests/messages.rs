@@ -260,3 +260,77 @@ fn three_imap_servers_and_the_original_agree_on_the_files() {
         assert!(responses.is_empty(), "Unconsumed response from {server}");
     }
 }
+
+#[test]
+fn asian_character_sets_are_readable_but_saving_preserves_the_original_encoding() {
+    let dir = Scratch::new("multibyte");
+    let cases: &[(&str, &[u8], &str)] = &[
+        ("Shift_JIS", b"\x93\xfa\x96\x7b\x8c\xea", "日本語"),
+        ("GB18030", b"\xd6\xd0\xce\xc4\xd3\xca\xbc\xfe", "中文邮件"),
+        ("EUC-KR", b"\xc7\xd1\xb1\xb9\xbe\xee", "한국어"),
+    ];
+    for &(charset, bytes, words) in cases {
+        let start = format!("From: a@example.invalid\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain; charset={charset}\r\n\r\n");
+        let file = format!("\r\n--b\r\nContent-Type: text/plain; charset={charset}\r\nContent-Disposition: attachment; filename=words.txt\r\n\r\n");
+        let raw = [start.as_bytes(), bytes, file.as_bytes(), bytes, b"\r\n--b--\r\n"].concat();
+        let email = mail::parse_message(&raw, 7, 2, &dir.0).unwrap();
+        assert_eq!(email.body, words, "{charset}");
+        assert_eq!(email.subject, "(no subject)");
+        let saved = &email.attachments[0];
+        assert_eq!(std::fs::read(saved.path.as_ref().unwrap()).unwrap(), bytes);
+        assert_eq!(attached_message::files(&raw).unwrap()[0].1, bytes);
+        assert_eq!(indexed(&raw).attachments[0].inline_text.as_deref(), Some(words), "{charset}");
+    }
+}
+
+#[test]
+fn two_texts_are_read_in_order_and_an_attached_page_does_not_replace_them() {
+    let raw = concat!(
+        "From: a@example.invalid\r\nSubject: \r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n",
+        "--b\r\nContent-Type: text/plain\r\n\r\nPrimo",
+        "\r\n--b\r\nContent-Type: text/plain\r\n\r\nSecondo",
+        "\r\n--b\r\nContent-Type: text/html\r\nContent-Disposition: attachment; filename=terzo.html\r\n\r\n<p>Terzo</p>",
+        "\r\n--b--\r\n"
+    );
+    let email = indexed(raw.as_bytes());
+    assert_eq!(email.subject, "(no subject)");
+    assert_eq!(email.body, "Primo\nSecondo");
+    assert!(email.body_html.is_empty());
+    assert_eq!(email.attachments[0].name, "terzo.html");
+}
+
+#[test]
+fn a_damaged_header_keeps_its_uid_and_does_not_hide_the_following_message() {
+    use qamille::application::ports::SyncRequest;
+    use std::io::{Cursor, Read, Write};
+    struct Wire(Cursor<Vec<u8>>);
+    impl Read for Wire {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> { self.0.read(out) }
+    }
+    impl Write for Wire {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> { Ok(data.len()) }
+        fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+    }
+    let valid = "From: test@example.invalid\r\nSubject: Dopo\r\n\r\n";
+    let replies = format!(concat!(
+        "* OK hello\r\na1 OK login\r\na2 OK listed\r\n* 2 EXISTS\r\n* OK [UIDVALIDITY 13] ok\r\na3 OK examined\r\n",
+        "* SEARCH 8 9\r\na4 OK searched\r\n",
+        "* 1 FETCH (UID 9 FLAGS (\\Seen) RFC822.SIZE 12 BODY[HEADER] {{0}}\r\n)\r\n",
+        "* 2 FETCH (UID 8 FLAGS () RFC822.SIZE 120 BODY[HEADER] {{{}}}\r\n{})\r\na5 OK fetched\r\n"
+    ), valid.len(), valid);
+    let mut client = imap::Client::new(Wire(Cursor::new(replies.into_bytes())));
+    client.read_greeting().unwrap();
+    let mut session = client.login("test", "test").map_err(|e| e.0).unwrap();
+    let mut account = Account { id: 3, ..Default::default() };
+    account.storage_policy.keep_all_offline = false;
+    let result = mail::fetch_policy(&mut session, &account, &std::env::temp_dir(),
+        &SyncRequest { max_bytes: None, known: &Default::default() }).unwrap();
+    let rows = result.batch.emails;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].uid, Some(9));
+    assert_eq!(rows[0].remote_uid_validity, Some(13));
+    assert!(rows[0].read && rows[0].remote_only);
+    assert_eq!(rows[0].subject, "(no subject)");
+    assert!(rows[0].body.contains("could not be read"));
+    assert_eq!(rows[1].subject, "Dopo");
+}

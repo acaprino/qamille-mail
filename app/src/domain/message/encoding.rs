@@ -1,10 +1,11 @@
 //! Character sets, transfer encodings and URL-safe payloads.
 pub(crate) fn decode_charset(charset: &[u8], bytes: &[u8]) -> Option<String> {
-    mail_parser::decoders::charsets::map::charset_decoder(charset).map(|decode| decode(bytes))
+    mail_parser::Charset::from_label(charset).map(|charset| charset.decode(bytes).into_owned())
 }
 
 pub(crate) fn decode_base64(bytes: &[u8]) -> Option<Vec<u8>> {
-    mail_parser::decoders::base64::base64_decode(bytes)
+    let (decoded, malformed) = mail_parser::Encoding::Base64.decode_checked(bytes);
+    (!malformed).then(|| decoded.into_owned())
 }
 
 /// Unpadded URL-safe data and ordinary base64 embedded in HTML.

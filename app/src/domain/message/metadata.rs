@@ -73,33 +73,31 @@ impl FileInfo {
 }
 
 impl Part<'_> {
-    /// Parser ordinals are depth first. Each child starts a contiguous
-    /// subtree. An attached message starts a new numbering of its own.
+    /// IMAP numbers direct children starting at one. The root of a
+    /// single-part message is section 1. Never count descendants of an EML.
     pub fn section(self) -> Vec<u32> {
-        if self.index == 0 {
-            return vec![1];
-        }
         let mut path = Vec::new();
-        let mut parent = 0;
-        while parent < self.index {
-            let Some(children) = self.message.parts.get(parent).and_then(|part| part.sub_parts()) else {
+        let mut child = self.part;
+        while let Some(parent) = child.parent() {
+            let Some(pos) = parent.children().position(|p| p.id() == child.id()) else {
                 return Vec::new();
             };
-            let n = children.partition_point(|&id| id as usize <= self.index);
-            if n == 0 || children[n - 1] as usize <= parent {
-                // Incomplete tree. Do not invent a section for a broken part.
-                return Vec::new();
-            }
-            path.push(n as u32);
-            parent = children[n - 1] as usize;
+            path.push(pos as u32 + 1);
+            child = parent;
         }
+        if path.is_empty() { path.push(1); }
+        path.reverse();
         path
     }
 
     pub fn info(self) -> FileInfo {
+        self.descriptor(self.section())
+    }
+
+    pub(super) fn descriptor(self, section: Vec<u32>) -> FileInfo {
         let mime = self.mime();
         FileInfo::new(
-            self.section(), self.name_for(&mime), mime, self.content_id(),
+            section, self.name_for(&mime), mime, self.content_id(),
             Size::Exact(self.bytes().len() as u64),
         )
     }

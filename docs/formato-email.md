@@ -1,8 +1,23 @@
 # Il formato dei messaggi
 
-[ADR-0017](adr/ADR-0017-formato-dei-messaggi.md) definisce il risultato finale. La prima estrazione
-mantiene `mail-parser` 0.11.9 per isolare i cambiamenti del lettore da quelli della libreria.
+[ADR-0017](adr/ADR-0017-formato-dei-messaggi.md) descrive la separazione fra formato e trasporto.
+La lettura usa `mail-parser` 1.1.2 con `full_encoding`. La prima estrazione con la 0.11.9
+rimane il riferimento per il confronto sui messaggi di prova.
 Il modulo `app/src/domain/message/` lavora in memoria. I client recuperano i dati e salvano i file.
+
+## Differenze rispetto alla 0.11.9
+
+- Il corpo include i testi successivi nello stesso messaggio. Una pagina con nome fra le
+  alternative resta visibile e scaricabile. Un file HTML inviato come allegato resta separato.
+- Si leggono anche Shift_JIS, GB18030 ed EUC-KR. I file salvati e inoltrati conservano i byte
+  nella codifica di origine. Gli spazi dell'oggetto e del testo ricavato da HTML possono cambiare.
+- Se la codifica di trasporto è danneggiata si conservano i byte ricevuti. Nei casi di escape
+  incompleto o base64 impossibile, il vecchio lettore poteva inserire caratteri sostitutivi.
+- Una riga Gmail con intestazioni illeggibili mantiene l'identità sul server e un avviso.
+  Una risposta con i soli flag non crea una riga. L'oggetto mancante resta «(no subject)».
+- I numeri delle parti nell'indice restano locali alla busta. La lettura non attraversa un
+  messaggio allegato finché non viene aperto. Le prove in [message_bytes.rs](../app/tests/message_bytes.rs)
+  si aggiungono al confronto sugli undici messaggi e sulle trentatré risposte IMAP.
 
 ## Tre operazioni da tenere distinte
 
@@ -29,7 +44,7 @@ passa al modulo solo il nome finale e i byte di ogni allegato, nell'ordine scelt
 | Salvataggio della bozza Gmail | Nell'intestazione `Bcc` | Incorporate e modificabili | `X-Qamille-Draft-Id` se presente |
 | Invio della bozza tramite API | Nell'intestazione `Bcc` richiesta dal servizio | Riferimenti `cid:` come per SMTP | Assente |
 
-La libreria [lettre 0.11.24](https://docs.rs/lettre/0.11.24/lettre/message/struct.MessageBuilder.html#method.keep_bcc)
+La libreria [lettre 0.11.26](https://docs.rs/lettre/0.11.26/lettre/message/struct.MessageBuilder.html#method.keep_bcc)
 costruisce le intestazioni anche quando l'API riceve i Ccn. Le bozze delle edizioni precedenti
 si riconoscono ancora dai due vecchi nomi dell'intestazione. Il codice rifiuta una chiave di
 bozza che contiene caratteri di controllo.

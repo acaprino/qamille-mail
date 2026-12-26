@@ -37,7 +37,9 @@ that just duplicate all of their methods.
 `domain/message/` owns MIME parsing. `Message::files` yields each attached file in order,
 including inline images. `Part::bytes` is the payload to save or forward. `Part::text_bytes`
 is input to preview and search. Only open a nested message when the caller enters that
-attachment. `domain/pec.rs` interprets the envelope and receipts, `infrastructure/attach.rs`
+attachment. The IMAP listing and the complete message both produce `FileInfo`.
+Sections belong to the source that numbered them. Only decoded payloads have exact sizes.
+`domain/pec.rs` interprets the envelope and receipts, `infrastructure/attach.rs`
 writes files, and `infrastructure/mail_cache.rs` owns the shared cache prefix.
 See [ADR-0017](../docs/adr/ADR-0017-formato-dei-messaggi.md) and the
 [synthetic mail cases](../docs/formato-email.md).

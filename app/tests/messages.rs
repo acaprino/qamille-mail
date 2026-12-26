@@ -1,7 +1,7 @@
 //! Synthetic mail only. Check both the bytes a user can take away and the
 //! words the application can find, including a real SQLite FTS round trip.
 use qamille::{
-    domain::{attached_message, mail_identity::assign_attachment_ids, message::Message, pec},
+    domain::{attached_message, mail_identity::assign_attachment_ids, message::{Message, Size}, pec},
     infrastructure::{lexical_index, mail, mail_index_source},
     model::{Account, Attachment, Email, Store},
 };
@@ -11,6 +11,7 @@ const DUPLICATES: &[u8] = include_bytes!("messages/omonimi.eml");
 const PICTURE: &[u8] = include_bytes!("messages/immagine.eml");
 const INVOICE: &[u8] = include_bytes!("messages/fattura.eml");
 const TEXT: &[u8] = include_bytes!("messages/testo.eml");
+const NAMES: &[u8] = include_bytes!("messages/nomi.eml");
 const ENVELOPE: &[u8] = include_bytes!("messages/busta.eml");
 
 struct Scratch(PathBuf);
@@ -153,7 +154,41 @@ fn an_ambiguous_partial_list_does_not_hand_out_the_first_file_twice() {
 
 #[test]
 fn only_spaces_between_encoded_words_are_removed() {
-    let raw = b"From: ada@example.invalid\r\nSubject: Nota\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nNota\r\n--b\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=\"=?UTF-8?Q?Perch=C3=A9?= =?UTF-8?Q?_no.txt?=\"\r\n\r\n?= =?\r\n--b--\r\n";
-    let files = attached_message::files(raw).unwrap();
-    assert_eq!(files, [("Perché no.txt".to_owned(), b"?= =?".to_vec())]);
+    let files = attached_message::files(NAMES).unwrap();
+    assert_eq!(files[0], ("Perché no.txt".to_owned(), b"?= =?".to_vec()));
+    assert_eq!(files[1].0, "Città nuova.txt");
+    assert_eq!(files[2].0, "due  spazi.txt");
+}
+
+#[test]
+fn three_imap_servers_and_the_original_agree_on_the_files() {
+    use imap_proto::{AttributeValue, Response};
+    for (server, mut responses) in [
+        ("Dovecot 2.3", &include_bytes!("messages/dovecot-2.3.imap")[..]),
+        ("Dovecot 2.4", &include_bytes!("messages/dovecot-2.4.imap")[..]),
+        ("Cyrus 3.8", &include_bytes!("messages/cyrus-3.8.imap")[..]),
+    ] {
+        for (i, raw) in [ENVELOPE, INVOICE, PICTURE, DUPLICATES, TEXT, NAMES].into_iter().enumerate() {
+            // A literal may span several lines. Consume one whole FETCH at a time.
+            let (remaining, response) = imap_proto::parse_response(responses)
+                .unwrap_or_else(|e| panic!("{server} message {}: {e:?}", i + 1));
+            responses = remaining;
+            let Response::Fetch(seq, values) = response else { panic!("Expected FETCH from {server}") };
+            assert_eq!(seq, i as u32 + 1);
+            let [AttributeValue::Rfc822Size(size), AttributeValue::BodyStructure(structure)] = values.as_slice()
+                else { panic!("Missing size or structure for {server} message {seq}") };
+            assert_eq!(*size as usize, raw.len());
+            let listed = mail::listed_files(structure);
+            let message = Message::parse(raw).unwrap();
+            let files: Vec<_> = message.files().map(|part| part.info()).collect();
+            assert_eq!(listed.len(), files.len(), "{server} message {seq}");
+            for (mut before, after) in listed.into_iter().zip(files) {
+                assert!(matches!(before.size, Size::Estimate(_)));
+                assert!(matches!(after.size, Size::Exact(_)));
+                before.size = after.size;
+                assert_eq!(before, after, "{server} message {seq}");
+            }
+        }
+        assert!(responses.is_empty(), "Unconsumed response from {server}");
+    }
 }

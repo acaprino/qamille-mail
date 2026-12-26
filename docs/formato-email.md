@@ -27,11 +27,29 @@ perché i fine riga fanno parte della prova.
 | [Fattura](../app/tests/messages/fattura.eml) | La ricerca trova una parola presente solo nell'XML della busta CMS sintetica. |
 | [Testo](../app/tests/messages/testo.eml) | I byte Latin-1 sono salvati senza conversioni e il testo per la ricerca contiene gli accenti. |
 | [PEC inoltrata](../app/tests/messages/busta.eml) | Il file di certificazione interno non fornisce i dati della busta esterna. |
+| [Nomi](../app/tests/messages/nomi.eml) | Si uniscono le parole codificate e le parti del parametro RFC 2231. Rimangono i due spazi di `due  spazi.txt` e i byte `?= =?` nell'allegato. |
 
-Per estendere la prova a `BODYSTRUCTURE` usare i medesimi file in caselle di laboratorio.
-Registrare software, versione, risposta e divergenze nei nomi o nelle sezioni. Mancano ancora
-le acquisizioni di Dovecot 2.3 e 2.4 e Cyrus 3.8. Una struttura costruita a mano può provare
-la traduzione dei campi, ma non dimostra il comportamento del server.
+## Dal server al messaggio intero
+
+Il 26 dicembre 2026 abbiamo caricato gli stessi sei messaggi in tre caselle temporanee
+isolate. I file seguenti contengono solo le risposte `FETCH` originali. Git li tratta come
+binari per conservare i fine riga e le lunghezze dei valori letterali.
+
+- [Dovecot 2.3.19.1](../app/tests/messages/dovecot-2.3.imap) su Debian 12
+- [Dovecot 2.4.1](../app/tests/messages/dovecot-2.4.imap) su Debian 13
+- [Cyrus 3.8.2](../app/tests/messages/cyrus-3.8.imap) su Ubuntu 24.04
+
+Per ripetere l'acquisizione usare una INBOX vuota. Inserire in ordine `busta.eml`, `fattura.eml`,
+`immagine.eml`, `omonimi.eml`, `testo.eml`, `nomi.eml` (Maildir su Dovecot, `APPEND` su Cyrus).
+Eseguire `EXAMINE INBOX` e `FETCH 1:6 (RFC822.SIZE BODYSTRUCTURE)`. Conservare le sei risposte
+senza tag, inclusi i valori che proseguono sulla riga successiva. La prova in GitHub legge
+questi file senza aprire connessioni.
+
+Dovecot 2.3 e Cyrus 3.8 riuniscono i due segmenti del nome `Città nuova.txt` in un solo
+`filename*`, ancora codificato. Dovecot 2.4 restituisce direttamente i 16 byte UTF-8 del nome
+in `filename`. La prova confronta ordine, sezione, nome, tipo, Content-ID e ruolo dei file
+con quelli ricavati dal messaggio intero. Controlla la dimensione totale del messaggio.
+Per il singolo allegato distingue la stima del server dalla lunghezza esatta dopo la decodifica.
 
 Riferimenti consultati il 26 dicembre 2026:
 [RFC 2045 §6](https://www.rfc-editor.org/rfc/rfc2045#section-6),

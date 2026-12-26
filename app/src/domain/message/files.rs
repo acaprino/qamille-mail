@@ -76,6 +76,10 @@ impl<'a> Part<'a> {
     }
 
     pub fn name(self) -> String {
+        self.name_for(&self.mime())
+    }
+
+    pub(super) fn name_for(self, mime: &str) -> String {
         // Fix separators only in MIME headers. Rewriting the whole message
         // would also change offsets and bytes inside a file.
         let name = self.part.attachment_name();
@@ -92,10 +96,10 @@ impl<'a> Part<'a> {
                 && let Some(corrected) = parsed.attachment_name()
                 && crate::domain::mail_identity::same_words(name, corrected)
             {
-                return file_name(Some(corrected), &self.mime());
+                return file_name(Some(corrected), mime);
             }
         }
-        file_name(name, &self.mime())
+        file_name(name, mime)
     }
 
     pub fn content_id(self) -> Option<&'a str> {

@@ -1,12 +1,14 @@
 //! Message format shared by the reader, drafts, saved mail, PEC and the index.
 //! No I/O. A parsed message owns its structure and borrows the input bytes.
 mod files;
+mod metadata;
+pub use metadata::{FileInfo, FileRole, Size};
 pub use files::{Part, is_message};
 pub(crate) use files::{file_name, parameter_name};
 #[cfg(test)]
 pub(crate) use files::joined_words;
 
-use super::model::{Attachment, Email};
+use super::model::Email;
 use mail_parser::{Address, MessageParser, MimeHeaders, PartType};
 use std::borrow::Cow;
 
@@ -84,12 +86,8 @@ impl<'a> Message<'a> {
 
     pub fn email(&self, id: u64, account_id: u32) -> Email {
         let mut email = self.envelope(id, account_id);
-        email.attachments = self.files().enumerate().map(|(i, part)| Attachment {
-            id: id.saturating_mul(100).saturating_add(i as u64),
-            name: part.name(),
-            size: part.bytes().len() as u64,
-            mime: part.mime(),
-            ..Default::default()
+        email.attachments = self.files().enumerate().map(|(i, part)| {
+            part.info().attachment(id.saturating_mul(100).saturating_add(i as u64))
         }).collect();
         email
     }
@@ -107,10 +105,8 @@ impl<'a> Message<'a> {
             })
             .unwrap_or_default();
         let mut body = msg.body_text(0).map(|t| t.to_string()).unwrap_or_default();
-        if body.trim().is_empty() {
-            if let Some(h) = msg.body_html(0) {
-                body = super::text::html_to_text(&h);
-            }
+        if body.trim().is_empty() && let Some(h) = msg.body_html(0) {
+            body = super::text::html_to_text(&h);
         }
         // `body_html` would also convert a plain-only message; keep real HTML parts only.
         let body_html = match msg.html_part(0).map(|part| &part.body) {

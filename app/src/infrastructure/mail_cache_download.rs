@@ -112,40 +112,48 @@ fn file_name(common: &imap_proto::BodyContentCommon<'_>) -> Option<String> {
     message::parameter_name(common.ty.params.as_deref().unwrap_or_default(), disposition.unwrap_or_default())
 }
 
-/// What a part weighs once decoded. The server counts it as it travels: in base64, 78 bytes a line for 57 of the file.
-fn file_size(part: &imap_proto::BodyContentSinglePart<'_>) -> u64 {
-    let travels = u64::from(part.octets);
-    if matches!(part.transfer_encoding, imap_proto::ContentEncoding::Base64) { travels * 57 / 78 } else { travels }
+/// Decode only the current message. A message/rfc822 leaf is one file even
+/// when its own structure contains attachments with the same names.
+pub fn listed_files(structure: &imap_proto::BodyStructure<'_>) -> Vec<message::FileInfo> {
+    use imap_proto::{BodyStructure, ContentEncoding};
+    let mut files = Vec::new();
+    let mut pending = vec![(structure, Vec::new())];
+    while let Some((node, mut section)) = pending.pop() {
+        let (common, other) = match node {
+            BodyStructure::Multipart { bodies, .. } => {
+                for (i, body) in bodies.iter().enumerate().rev() {
+                    let mut child = section.clone();
+                    child.push(i as u32 + 1);
+                    pending.push((body, child));
+                }
+                continue;
+            }
+            BodyStructure::Basic { common, other, .. }
+            | BodyStructure::Text { common, other, .. }
+            | BodyStructure::Message { common, other, .. } => (common, other),
+        };
+        let name = file_name(common);
+        let mime = format!("{}/{}", common.ty.ty.to_ascii_lowercase(), common.ty.subtype.to_ascii_lowercase());
+        let attached = common.disposition.as_ref().is_some_and(|d| d.ty.eq_ignore_ascii_case("attachment"));
+        if !attached && name.is_none() && matches!(mime.as_str(), "text/plain" | "text/html") {
+            continue;
+        }
+        if section.is_empty() {
+            section.push(1);
+        }
+        let size = message::Size::from_wire(other.octets, matches!(other.transfer_encoding, ContentEncoding::Base64));
+        let name = message::file_name(name.as_deref(), &mime);
+        files.push(message::FileInfo::new(section, name, mime, other.id, size));
+    }
+    files
 }
 
 pub(super) fn attachment_metadata(
     structure: &imap_proto::BodyStructure<'_>,
     output: &mut Vec<crate::model::Attachment>,
 ) {
-    use imap_proto::BodyStructure;
-    let (common, other) = match structure {
-        BodyStructure::Multipart { bodies, .. } => {
-            for body in bodies {
-                attachment_metadata(body, output);
-            }
-            return;
-        }
-        BodyStructure::Basic { common, other, .. }
-        | BodyStructure::Text { common, other, .. }
-        | BodyStructure::Message { common, other, .. } => (common, other),
-    };
-    let filename = file_name(common);
-    let mime = format!("{}/{}", common.ty.ty.to_ascii_lowercase(), common.ty.subtype.to_ascii_lowercase());
-    let attached = common.disposition.as_ref().is_some_and(|d| d.ty.eq_ignore_ascii_case("attachment"));
-    if attached || filename.is_some() || !matches!(mime.as_str(), "text/plain" | "text/html") {
-        output.push(crate::model::Attachment {
-            id: output.len() as u64,
-            name: message::file_name(filename.as_deref(), &mime),
-            mime,
-            size: file_size(other),
-            path: None,
-            inline_text: None,
-        });
+    for file in listed_files(structure) {
+        output.push(file.attachment(output.len() as u64));
     }
 }
 

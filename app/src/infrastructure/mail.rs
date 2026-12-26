@@ -6,7 +6,8 @@ use crate::model::{Account, AccountKind, Email, Store};
 use lettre::message::{Attachment as LAttachment, Mailbox, MultiPart, SinglePart, header::ContentType};
 use lettre::transport::smtp::authentication::{Credentials, Mechanism};
 use lettre::{Message, SmtpTransport, Transport};
-
+#[cfg(feature = "test-support")]
+pub use super::mail_cache_download::listed_files;
 
 pub const IMAP_HOST: &str = "imap.gmail.com";
 pub const IMAP_PORT: u16 = 993;

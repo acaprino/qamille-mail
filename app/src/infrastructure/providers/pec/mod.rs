@@ -9,6 +9,7 @@ pub mod catalog;
 mod aruba;
 mod legalmail;
 mod namirial;
+mod poste;
 use crate::application::{AppError, AppResult, ports::*};
 use crate::domain::{
     mail_export::key,

@@ -50,8 +50,8 @@ static OPERATORS: &[&dyn PecProvider] = &[
     &super::aruba::Aruba,
     &super::legalmail::Legalmail,
     &super::namirial::Namirial,
-    &Entry::new("postecertifica", "Postecertifica (Poste Italiane)", "mail.postecertifica.it", "mail.postecertifica.it"),
-    &Entry::new("postecert", "Postecert (Poste Italiane)", "mail.postecert.it", "mail.postecert.it"),
+    &super::poste::CERTIFICA,
+    &super::poste::CERT,
     &Entry::new("register", "Register.it", "imap.pec-email.com", "smtp.pec-email.com"),
 ];
 

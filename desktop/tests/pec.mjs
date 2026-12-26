@@ -97,3 +97,14 @@ test('Aruba alternate servers stay in place on reconnect and do not match an unr
 test('Namirial explains the application password used for two-step verification', () => {
   assert.match(passwordHelp('namirial'), /two-step verification.*90 days/i);
 });
+
+test('switching Poste services uses only the explicitly selected servers', () => {
+  const account = { email: 'studio@pec.example', imap_host: 'mail.postecertifica.it', imap_port: 993, smtp_host: 'mail.postecertifica.it', smtp_port: 465 };
+  const form = { ...pecForm(account), password: 'synthetic' };
+  const same = pecMailbox(form);
+  const changed = pecMailbox({ ...form, provider: 'postecert' });
+  assert.equal(same.imapHost, 'mail.postecertifica.it');
+  assert.equal(same.smtpHost, 'mail.postecertifica.it');
+  assert.equal(changed.imapHost, 'mail.postecert.it');
+  assert.equal(changed.smtpHost, 'mail.postecert.it');
+});

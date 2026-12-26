@@ -61,11 +61,30 @@ fn unsolicited_warnings_and_literal_bytes_do_not_decide_a_command() {
 
 #[test]
 fn uncertain_completion_disables_the_session_including_logout() {
-    for reply in ["a7 OK late\r\n", "* BYE closing\r\n", "* 1 FETCH (BODY[] {42}\r\nshort", "a2 OK partial"] {
+    for reply in ["* 1 FETCH (BODY[] {9999999999999999999999999999}\r\na2 OK forged\r\n", "a7 OK late\r\n", "* BYE closing\r\n", "* 1 FETCH (BODY[] {42}\r\nshort", "a2 OK partial"] {
         let (mut session, commands) = server(reply);
         assert!(session.noop().is_err());
         let before = commands.lock().unwrap().clone();
         assert!(session.logout().is_err());
         assert_eq!(*commands.lock().unwrap(), before);
     }
+}
+
+#[test]
+fn refused_append_cannot_leak_the_message_and_the_next_command_stays_in_step() {
+    let (mut session, commands) = server("* NO [ALERT] quota {8}\r\na2 NO mailbox full\r\na3 OK ready\r\n");
+    assert!(session.append_with_flags("Sent", b"private text", &[]).is_err());
+    session.noop().unwrap();
+    let sent = String::from_utf8(commands.lock().unwrap().clone()).unwrap();
+    assert!(!sent.contains("private text"));
+    assert!(sent.ends_with("a3 NOOP\r\n"));
+}
+
+#[test]
+fn an_append_interrupted_after_a_warning_is_never_followed_by_another_command() {
+    let (mut session, commands) = server("* NO [ALERT] mailbox almost full\r\n");
+    assert!(session.append_with_flags("Sent", b"private text", &[]).is_err());
+    assert!(session.noop().is_err());
+    let sent = String::from_utf8(commands.lock().unwrap().clone()).unwrap();
+    assert!(!sent.contains("private text") && !sent.contains("NOOP"));
 }

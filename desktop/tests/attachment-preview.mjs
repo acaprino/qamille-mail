@@ -213,6 +213,18 @@ try {
   await corrupt.close();
   console.log('PASS a document the engine rejects shows an error and offers the text fallback');
 
+  const damaged = await openFixture('corrupt', pdf, { language: 'it' });
+  await expect(damaged.getByRole('alert')).toContainText('Il file è danneggiato o non è un PDF.');
+  await damaged.close();
+  // A sentence nobody translated: the engines are updated on their own.
+  const unknown = await openFixture('visual', pdf, { language: 'it' });
+  await expect(unknown.locator('[data-slot="attachment-viewer"] [data-page] img')).toBeVisible();
+  await unknown.evaluate(() => (window.failPreviewPage = true));
+  await unknown.getByRole('button', { name: 'Zoom in' }).click();
+  await expect(unknown.getByRole('alert')).toContainText('L’anteprima di questo documento non è riuscita: scaricalo per aprirlo.');
+  await unknown.close();
+  console.log('PASS in Italian an engine never speaks English');
+
   const picture = await openFixture('picture', file(12, 'photo.gif', { mime: 'image/gif' }));
   const photo = picture.locator('[data-slot="attachment-viewer"] [data-page] img');
   await expect.poll(() => photo.evaluate((img) => img.complete && img.naturalWidth)).toBe(1);

@@ -46,6 +46,26 @@ test('attachment visual preview messages are translated', () => {
   );
 });
 
+test('what a document engine says is translated without its technical tail', () => {
+  for (const [english, italian] of [
+    ['the document is protected by a password', 'Il documento è protetto da una password. Scaricalo per aprirlo.'],
+    ['encryption not supported: V=6 R=9', 'Il documento è protetto in un modo che l’anteprima non sa aprire: scaricalo per aprirlo.'],
+    ['the file is not a readable PDF: the document has no pages', 'Il file è danneggiato o non è un PDF.'],
+    ['The file is not a valid DOCX package.', 'Il file non è un documento di Word leggibile: può essere danneggiato o protetto da una password.'],
+    ['The document exceeds the preview limit of 1000 pages.', 'L’anteprima mostra al massimo 1000 pagine: scarica il documento per aprirlo.'],
+    ['Wordcraft uses bundled fonts. Unavailable original fonts can change the layout.', 'I caratteri che mancano sono sostituiti: l’impaginazione può essere diversa.'],
+  ]) {
+    assert.equal(backendTextItalian(english), italian);
+    assert.equal(backendTextEnglish(english), english);
+  }
+  // The spreadsheet engine writes its own sentences in Italian.
+  assert.equal(
+    backendTextEnglish('I font non disponibili vengono sostituiti; alcune funzioni e oggetti possono differire da Excel.'),
+    'Unavailable fonts are replaced; some functions and objects may look different from Excel.',
+  );
+  assert.equal(backendTextEnglish("Immagini non supportate omesse dall'anteprima: 3."), 'Pictures the preview cannot draw: 3.');
+});
+
 test('a saved attachment that Windows security removed is explained in both languages', () => {
   // The Rust literal is REMOVED_BY_WINDOWS_SECURITY in src-tauri/src/zone.rs.
   const removed = 'Windows security removed the saved file. Check Windows Security.';

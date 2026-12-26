@@ -782,6 +782,57 @@ fn successful_reply_uses_signature_and_keeps_thread() {
     );
 }
 #[test]
+fn a_reply_treats_only_the_mailbox_of_the_message_as_ones_own() {
+    let (work, home, client) = ("alex@studio-example.com", "alex.home@example.org", "maria@client-example.com");
+    let named = "Maria Rossi <maria@client-example.com>";
+    let mut store = fixture();
+    let mut asked = Vec::new();
+    for (account_id, from, to, reply_to, expected) in [
+        (1, work, vec![home], vec![], home.to_string()),
+        (1, work, vec![home, named], vec![], format!("{home}, {named}")),
+        (2, work, vec![home], vec![], work.into()),
+        (1, home, vec![work, client], vec![], home.into()),
+        (1, work, vec![work], vec![], work.into()),
+        (1, work, vec![work], vec![client], client.into()),
+    ] {
+        let id = store.new_id();
+        store.emails.push(Email {
+            id, account_id, from_addr: from.into(), to: to.into_iter().map(String::from).collect(),
+            reply_to_addresses: reply_to.into_iter().map(String::from).collect(), subject: "Prova".into(), body: "Testo".into(), ..Default::default()
+        });
+        asked.push((id, expected));
+    }
+    let service = DraftService::new(context(store, Arc::new(TestMail::default())));
+    for (id, expected) in asked {
+        assert_eq!(service.create(None, Some(id), false).unwrap().to, expected);
+    }
+}
+#[test]
+fn a_reply_between_ones_own_mailboxes_does_not_change_when_one_can_write_as_the_other() {
+    let (work, home, client) = ("alex@studio-example.com", "alex.home@example.org", "maria@client-example.com");
+    for (alias, folder, from, to, expected) in [
+        // Sent from the webmail with the address of the other mailbox.
+        (false, "Sent", home, vec![client], (client, None)),
+        // Sent from here with it, then deleted before the provider's copy came back.
+        (true, "Trash", home, vec![client], (client, None)),
+        (true, "Sent", work, vec![home], (home, None)),
+        (true, "Inbox", home, vec![work, client], (home, None)),
+        (true, "Inbox", client, vec![home], (client, Some(home))),
+    ] {
+        let mut store = fixture();
+        if alias {
+            store.accounts[0].aliases = vec![SenderAlias { email: home.into(), ..Default::default() }];
+        }
+        let id = store.new_id();
+        store.emails.push(Email {
+            id, account_id: 1, folder: folder.into(), local_sent: folder == "Trash", from_addr: from.into(),
+            to: to.into_iter().map(String::from).collect(), subject: "Prova".into(), body: "Testo".into(), ..Default::default()
+        });
+        let draft = DraftService::new(context(store, Arc::new(TestMail::default()))).create(None, Some(id), false).unwrap();
+        assert_eq!((&*draft.to, draft.from_alias.as_deref()), expected, "{folder}, from {from}, alias {alias}");
+    }
+}
+#[test]
 fn sync_deduplicates_and_preserves_local_tasks() {
     let gateway = Arc::new(TestMail::default());
     let mut s = fixture();

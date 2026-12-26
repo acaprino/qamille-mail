@@ -42,6 +42,9 @@ pub struct ContactQuery {
     pub offset: usize,
     #[serde(default)]
     pub limit: usize,
+    /// The page grows until it holds this contact: one just saved may come after the first page.
+    #[serde(default)]
+    pub reach: Option<String>,
 }
 
 #[derive(Serialize, Clone, Debug)]

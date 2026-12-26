@@ -4,7 +4,7 @@ import { setLanguageChoice } from '../src/lib/i18n.ts';
 import AttachmentPreview from '../src/components/AttachmentPreview.tsx';
 
 const parameters = new URLSearchParams(window.location.search);
-setLanguageChoice('en');
+setLanguageChoice(parameters.get('language') ?? 'en');
 
 const component = mount(AttachmentPreview, {
   target: document.querySelector('#fixture'),

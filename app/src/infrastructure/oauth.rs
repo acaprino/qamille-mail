@@ -490,9 +490,11 @@ mod tests {
 
     #[test]
     fn the_browser_is_told_which_account_to_use() {
-        let u = auth_url("id.apps", "http://127.0.0.1:5000", "st", "ch", " a.caprino@tri-tech.it ");
-        assert!(u.contains("&login_hint=a.caprino%40tri-tech.it"), "{u}");
-        assert!(!auth_url("id.apps", "http://127.0.0.1:5000", "st", "ch", "  ").contains("login_hint"));
+        let u = auth_url("id.apps", "http://127.0.0.1:5000", "st", "ch", " ada@example.com ");
+        assert!(u.ends_with("&prompt=consent&login_hint=ada%40example.com"), "{u}");
+        // Nobody named an account: the person chooses, even when the browser has one open already.
+        let u = auth_url("id.apps", "http://127.0.0.1:5000", "st", "ch", "  ");
+        assert!(u.ends_with("&prompt=select_account%20consent"), "{u}");
     }
 
     #[test]

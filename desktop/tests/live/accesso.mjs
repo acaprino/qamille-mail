@@ -35,6 +35,7 @@ export default [
     // Only the mail: the areas of the calendar and of the contacts, that may run after this step alone, start without theirs.
     const page = await app.approve(ME, MAIL);
     assert.equal(page.searchParams.get('access_type'), 'offline');
+    assert.equal(page.searchParams.get('prompt'), 'select_account consent');
     await app.row('Benvenuta in studio').first().waitFor({ timeout: 60000 });
     assert.deepEqual(await accounts(app), [ME]);
   }],
@@ -184,6 +185,7 @@ export default [
     await again.click();
     const page = await app.approve(ME, MAIL);
     assert.equal(page.searchParams.get('login_hint'), ME);
+    assert.equal(page.searchParams.get('prompt'), 'consent');
     await again.waitFor({ state: 'hidden', timeout: 60000 });
     await app.folder('Posta in arrivo');
     await app.row('Dopo il nuovo accesso').waitFor({ timeout: 60000 });

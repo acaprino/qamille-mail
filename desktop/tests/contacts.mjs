@@ -330,6 +330,27 @@ try {
     await search.fill('');
   });
 
+  await step('A contact saved after the first page opens and is in the list', async () => {
+    const opened = (name) => page.getByRole('heading', { level: 2, name, exact: true });
+    await expect(row('Ada Lovelace')).toHaveCount(1); // the search of the step before is over: the whole list is back
+    await page.getByRole('button', { name: 'New contact' }).click();
+    const created = page.getByRole('dialog', { name: 'New contact' });
+    await created.getByLabel('Name', { exact: true }).fill('Zz last of all');
+    await created.getByRole('button', { name: 'Save' }).click();
+    await expect(opened('Zz last of all')).toBeVisible();
+    await expect(row('Zz last of all')).toHaveCount(1);
+    await expect(row('Page fixture 500')).toHaveCount(1); // the ones in between are there too
+    // Another reading that nobody asked for, as the program starts after every save: «Refresh now» is there again when it is over.
+    const actions = page.getByRole('button', { name: 'More address book actions' });
+    await actions.click();
+    await page.getByRole('menuitem', { name: 'Refresh now' }).click();
+    await expect(actions).toHaveAttribute('aria-expanded', 'false');
+    await actions.click();
+    await expect(page.getByRole('menuitem', { name: 'Refresh now' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(opened('Zz last of all')).toBeVisible();
+  });
+
   await step('The composer completes recipients from the unified book', async () => {
     await page.getByRole('button', { name: /^New message/ }).click();
     const to = page.getByRole('combobox', { name: 'To', exact: true });

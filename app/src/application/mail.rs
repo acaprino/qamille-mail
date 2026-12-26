@@ -1773,7 +1773,10 @@ impl MailService {
         let mut moved = false;
         let mut remote = Vec::new();
         let mut authenticated = None;
-        if email.uid.is_some() || email.remote_folder.is_some() {
+        // Sent a moment ago, it has no place until a sync finds it. Gmail has it already: `resolve_identity` looks it up.
+        let just_sent = email.local_sent && !email.outgoing_fingerprint.is_empty()
+            && store.account(email.account_id).is_some_and(|account| account.resolved_provider_id() == "gmail");
+        if email.uid.is_some() || email.remote_folder.is_some() || just_sent {
             let account = store
                 .account(email.account_id)
                 .ok_or_else(|| AppError::missing("Account"))?;
@@ -1882,17 +1885,22 @@ impl MailService {
             moved,
         })
     }
-    /// Phase 2, no lock: everything that talks to the provider. A move first
-    /// resolves the verified provider identity and saves it, in its own short
-    /// transaction, so a later network or storage failure cannot lose the locator
+    /// Phase 2, no lock: everything that talks to the provider. A move, and anything on a
+    /// message just sent, first resolves the verified provider identity and saves it, in its
+    /// own short transaction, so a later network or storage failure cannot lose the locator
     /// of a message the provider has already moved.
     fn run_remote_actions(&self, plan: &ActionPlan) -> AppResult<RemoteOutcome> {
         let Some(account) = &plan.authenticated else {
             return Ok(RemoteOutcome { moved: false });
         };
         let mut email = plan.email.clone();
-        if plan.moved {
+        let unplaced = email.uid.is_none() && email.remote_folder.is_none();
+        if plan.moved || unplaced {
             email = self.context.mail.resolve_identity(account, &email)?;
+            // Deleted there before any sync: only the copy on this computer changes.
+            if unplaced && email.remote_global_id.is_none() {
+                return Ok(RemoteOutcome { moved: false });
+            }
             // Commit identity before the destructive provider move, so a
             // later network/storage failure cannot discard our locator.
             let lock = self.account_lock(plan.account_id);
@@ -1905,6 +1913,13 @@ impl MailService {
                     return Err(AppError::new("remote_message_deleted", "This message was deleted on the provider. Its cached local copy cannot be moved back to the server."));
                 }
                 target.remote_global_id = email.remote_global_id.or(target.remote_global_id);
+                // Found at the provider, it is a row like those a sync finds: the next one does not look for it among the sent.
+                if email.remote_global_id.is_some() { target.local_sent = false; }
+                if unplaced {
+                    target.remote_folder = email.remote_folder.clone();
+                    target.uid = email.uid;
+                    target.remote_uid_validity = email.remote_uid_validity;
+                }
                 if !email.remote_content_hash.is_empty() { target.remote_content_hash = email.remote_content_hash.clone(); }
                 for location in &email.remote_locations {
                     if !target.remote_locations.contains(location) { target.remote_locations.push(location.clone()); }
@@ -2184,7 +2199,8 @@ impl MailService {
                                 if let Some(index) = position {
                                     let old = &mut current.emails[index];
                                     let seen = before.get(&old.id);
-                                    let moved_since = seen.is_some_and(|b| b.folder != old.folder || b.uid != old.uid);
+                                    // A row written after the snapshot was moved too if it has a folder at the provider and no UID.
+                                    let moved_since = seen.map_or(old.uid.is_none() && old.remote_folder.is_some(), |b| b.folder != old.folder || b.uid != old.uid);
                                     let mut changed = false;
                                     if !email.reply_to_addresses.is_empty() && old.reply_to_addresses != email.reply_to_addresses {
                                         old.reply_to_addresses.clone_from(&email.reply_to_addresses);

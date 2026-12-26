@@ -31,9 +31,10 @@ fn backoff_ms(attempts: u32) -> i64 {
 /// Deferrals, not failures: no attempt is counted, no notice is shown, and the
 /// undo window (`expires_at_ms`) is left alone — the rows go back to `Pending`
 /// with a short retry time. `mail_in_flight` is another action on the same
-/// message; the queue codes are a worker that cannot accept the job right now
-/// (full, throttled, or stopping). A dispatch refusal never became a provider
-/// contact, so it must never look like a provider failure (INV-010).
+/// message, or a message sent a moment ago that the provider does not list yet;
+/// the queue codes are a worker that cannot accept the job right now (full,
+/// throttled, or stopping). A dispatch refusal never became a provider contact,
+/// so it must never look like a provider failure (INV-010).
 const DEFERRAL_CODES: [&str; 4] = [
     "mail_in_flight",
     "queue_full",

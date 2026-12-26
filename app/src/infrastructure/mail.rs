@@ -606,6 +606,32 @@ pub fn push_message_action(a: &Account, email: &Email, action: Remote) -> Result
     result
 }
 
+/// Gmail's All Mail, open for reading: the only folder where a message is once, whatever labels it has.
+fn all_mail<T: std::io::Read + std::io::Write>(s: &mut extension::Session<T>, a: &Account) -> Result<String, String> {
+    let mut all = a.archive_folder.clone();
+    if all.is_empty() || all.eq_ignore_ascii_case("INBOX") || s.examine(&all).is_err() {
+        all = list_folders(&mut **s)?.0.ok_or("Enable \"All Mail\" in Gmail (Settings, Labels, Show in IMAP) to archive messages and remove labels")?;
+        s.examine(&all).map_err(|e| e.to_string())?;
+    }
+    Ok(all)
+}
+
+/// Where Gmail keeps a message Qamille has just sent, and the hash of its content there. `None`: it is not there, or what is there is not it.
+fn sent_place<T: std::io::Read + std::io::Write>(s: &mut extension::Session<T>, a: &Account, email: &Email) -> Result<Option<(String, u32, String)>, String> {
+    let all = all_mail(s, a)?;
+    let query = format!("HEADER Message-ID {}", imap_quote(&format!("<{}>", email.message_id.trim_matches(['<', '>'])))?);
+    let found: Vec<u32> = s.uid_search(query).map_err(|e| e.to_string())?.into_iter().collect();
+    // Gmail lists a message a moment after it has taken it, and `date` is from before the transfer, which takes minutes with large
+    // files. Taken for deleted, it would change here alone, and the next sync would undo the change.
+    if found.is_empty() && (crate::model::now_ts() - email.date).abs() < 600 { return Err(NOT_LISTED_YET.into()); }
+    let [uid] = found[..] else { return Ok(None) };
+    let fetched = s.uid_fetch(uid.to_string(), "BODY.PEEK[]").map_err(|e| e.to_string())?;
+    // A flag that changes meanwhile comes as a row of its own, without the content.
+    let echo = fetched.iter().filter(|row| row.uid == Some(uid)).find_map(|row| row.body())
+        .and_then(|raw| super::mail_cache_download::verified_sent_echo(email, raw));
+    Ok(echo.map(|echo| (all, uid, echo.remote_content_hash)))
+}
+
 /// Where a label comes off `email`. With INBOX open Gmail answers OK to the removal of `\Inbox` and keeps the message there (seen on
 /// two real mailboxes, December 2026), so the message is looked up in All Mail. One in Trash or Spam is not there: a label comes off
 /// where it is, and an archive, which would leave it there and answer OK, is refused.
@@ -615,11 +641,7 @@ fn labels_place<T: std::io::Read + std::io::Write>(s: &mut extension::Session<T>
         Some(global) => global,
         None => s.extensions.ids(&uid.to_string())?.remove(&uid).ok_or("Gmail did not verify the message identity before changing its labels")?,
     };
-    let mut all = a.archive_folder.clone();
-    if all.is_empty() || all.eq_ignore_ascii_case("INBOX") || s.examine(&all).is_err() {
-        all = list_folders(&mut **s)?.0.ok_or("Enable \"All Mail\" in Gmail (Settings, Labels, Show in IMAP) to archive messages and remove labels")?;
-        s.examine(&all).map_err(|e| e.to_string())?;
-    }
+    let all = all_mail(s, a)?;
     let found: Vec<u32> = s.uid_search(format!("X-GM-MSGID {global}")).map_err(|e| e.to_string())?.into_iter().collect();
     match found[..] {
         [one] => Ok((all, one)),
@@ -654,9 +676,12 @@ fn apply_session_action<T: std::io::Read + std::io::Write>(s: &mut extension::Se
     }
 }
 
-/// The error of `resolve_identity`, which travels as text.
+/// A message sent a moment ago, which Gmail has and does not list yet.
+const NOT_LISTED_YET: &str = "Gmail does not list this message yet. Try again in a moment.";
+/// The error of `resolve_identity`, which travels as text. For a message not listed yet it is a wait and no failure: the queue asks again.
 pub fn identity_error(message: String) -> crate::application::AppError {
-    crate::application::AppError::external(message)
+    use crate::application::AppError;
+    if message == NOT_LISTED_YET { AppError::new("mail_in_flight", message) } else { AppError::external(message) }
 }
 
 /// Verify a stable Gmail identity while the source UID is still valid.
@@ -670,8 +695,14 @@ pub fn resolve_identity(a: &Account, email: &Email) -> Result<Email, String> {
 fn resolve_identity_in<T: std::io::Read + std::io::Write>(s: &mut extension::Session<T>, a: &Account, email: &Email) -> Result<Email, String> {
     // The saved location, mailbox generation and Gmail ID identify the message
     // exactly; only an unverified location needs the scan of every folder.
+    let mut sent_hash = None;
     let (folder, uid) = match locate_known_message(&mut **s, email)? {
         Some(location) => location,
+        None if email.local_sent && email.uid.is_none() && email.remote_folder.is_none() => {
+            let Some((folder, uid, hash)) = sent_place(s, a, email)? else { return Ok(email.clone()) };
+            sent_hash = Some(hash);
+            (folder, uid)
+        }
         None => {
             let folders = export_folders(&mut **s, a, true)?;
             locate_message(&mut **s, &folders, email)?
@@ -683,7 +714,8 @@ fn resolve_identity_in<T: std::io::Read + std::io::Write>(s: &mut extension::Ses
             known_uid == Some(uid) && known_generation.is_some() && known_generation == generation
                 && crate::domain::mail_identity::same_folder(known_folder, &folder)
         };
-        let verified = same(email.remote_folder.as_deref().unwrap_or("INBOX"), email.uid, email.remote_uid_validity)
+        let verified = sent_hash.is_some()
+            || same(email.remote_folder.as_deref().unwrap_or("INBOX"), email.uid, email.remote_uid_validity)
             || email.remote_locations.iter().any(|location| same(&location.folder, Some(location.uid), location.uid_validity));
         if !verified {
             if email.remote_content_hash.is_empty() { return Err("Sync this message to verify its provider identity before moving it".into()); }
@@ -701,6 +733,7 @@ fn resolve_identity_in<T: std::io::Read + std::io::Write>(s: &mut extension::Ses
     resolved.remote_folder = Some(folder.clone());
     resolved.uid = Some(uid);
     resolved.remote_uid_validity = generation;
+    if let Some(hash) = sent_hash { resolved.remote_content_hash = hash; }
     let location = crate::model::RemoteLocation { folder, uid, uid_validity: generation };
     if !resolved.remote_locations.contains(&location) { resolved.remote_locations.push(location); }
     Ok(resolved)

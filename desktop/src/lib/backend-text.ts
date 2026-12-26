@@ -39,6 +39,7 @@ const EXACT = new Map<string, string>([
   ['Meeting not found', 'Meeting non trovato.'],
   ['Message not found', 'Messaggio non trovato.'],
   ['Another action on this message is in progress', 'Un’altra azione su questo messaggio è ancora in corso.'],
+  ['Gmail does not list this message yet. Try again in a moment.', 'Gmail non elenca ancora questo messaggio. Riprova tra un momento.'],
   ['Passaggio not found', 'Passaggio non trovato.'],
   ['Recording not found', 'Registrazione non trovata.'],
   ['Selected message not found', 'Messaggio selezionato non trovato.'],

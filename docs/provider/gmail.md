@@ -21,6 +21,13 @@ Copia, cancellazione e svuotamento possono eliminare anche la copia che si inten
 di download IMAP di 2.500 MB al giorno. Una sospensione dura di solito un'ora e può arrivare
 a 24 ore. La soglia è documentata per Workspace. Anche altri client possono consumare banda.
 
+Qamille riserva al massimo 2.000 MB per casella nelle ultime 24 ore per la sincronizzazione
+automatica e la ricerca in secondo piano. Le due attività condividono un contatore locale
+in SQLite. Contano anche le intestazioni e le risposte interrotte. La finestra include per
+intero i primi cinque minuti a cavallo della scadenza. Se il contatore non è disponibile,
+i download automatici si fermano. I 500 MB di margine possono servire per richieste manuali,
+altri dispositivi e altri programmi. Il contatore non conosce il loro consumo.
+
 Nel simulatore sommare i byte letti per cache e indice della stessa casella. Provare due sessioni,
 un riavvio e un messaggio più grande del margine residuo. Verificare che a soglia raggiunta
 il lavoro in background si fermi e che le altre caselle proseguano. Non saturare una casella reale.

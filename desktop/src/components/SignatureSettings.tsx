@@ -292,8 +292,11 @@ export default function SignatureSettings({ workspace, changed, notify }: Props)
           description={edit.kind === 'sender' ? edit.primary ? edit.email : tr(`Invia tramite ${account?.email}`, `Send via ${account?.email}`) : undefined}
           footer={<>
             <Button variant="text" disabled={busy} onClick={close}>{tr('Annulla', 'Cancel')}</Button>
-            <Button variant="primary" disabled={busy || (edit.kind === 'signature'
-              ? !edit.signature.name.trim() || !edit.signature.body.trim() : !edit.email.trim())} onClick={() => void save()}>
+            <Button variant="primary" loading={busy}
+              loadingText={edit.kind === 'sender' && !edit.primary && !edit.original && account?.oauth_client_id
+                ? tr('Controllo in Gmail…', 'Checking with Gmail…') : tr('Salvataggio…', 'Saving…')}
+              disabled={edit.kind === 'signature'
+                ? !edit.signature.name.trim() || !edit.signature.body.trim() : !edit.email.trim()} onClick={() => void save()}>
               {edit.kind === 'signature' ? tr('Salva firma', 'Save signature') : tr('Salva mittente', 'Save sender')}
             </Button>
           </>}>
@@ -325,8 +328,11 @@ export default function SignatureSettings({ workspace, changed, notify }: Props)
               <FieldGroup variant="quiet" aria-label={editSender}>
                 {!edit.primary && <>
                   <FieldRow label={tr('Indirizzo alias', 'Alias address')} layout="stack" required
-                    help={tr('Usa un indirizzo già autorizzato in “Invia messaggio come” di Gmail.',
-                      'Use an address already authorized under “Send mail as” in Gmail.')}>
+                    help={account?.oauth_client_id
+                      ? tr('Usa un indirizzo già autorizzato in “Invia messaggio come” di Gmail.',
+                        'Use an address already authorized under “Send mail as” in Gmail.')
+                      : tr('Usa un indirizzo già autorizzato in “Invia messaggio come” di Gmail. Con una password per le app Qamille non può controllarlo: se non lo è, chi riceve vede il tuo indirizzo principale.',
+                        'Use an address already authorized under “Send mail as” in Gmail. With an app password Qamille cannot check it: if it is not, recipients see your main address.')}>
                     <Input type="email" disabled={busy} value={edit.email} onChange={(e) => (edit.email = e.currentTarget.value)} />
                   </FieldRow>
                   <FieldRow label={tr('Nome mittente', 'Sender name')} layout="stack">

@@ -39,6 +39,8 @@ const EXACT = new Map<string, string>([
   ['Meeting not found', 'Meeting non trovato.'],
   ['Message not found', 'Messaggio non trovato.'],
   ['Another action on this message is in progress', 'Un’altra azione su questo messaggio è ancora in corso.'],
+  ['Gmail background downloads are paused for the daily limit. They will resume automatically.', 'Download automatici di Gmail in pausa per il limite giornaliero. Riprenderanno automaticamente.'],
+  ['Gmail background downloads are paused because the download counter is unavailable.', 'Download automatici di Gmail in pausa perché il contatore dei dati scaricati non è disponibile.'],
   ['Gmail does not list this message yet. Try again in a moment.', 'Gmail non elenca ancora questo messaggio. Riprova tra un momento.'],
   ['Passaggio not found', 'Passaggio non trovato.'],
   ['Recording not found', 'Registrazione non trovata.'],
@@ -74,7 +76,7 @@ const EXACT = new Map<string, string>([
   ['Google refused the Qamille sign-in. Sign in with Google again and tick the Gmail box on the permissions page.', "Google ha rifiutato l'accesso di Qamille. Accedi di nuovo con Google e spunta la casella Gmail nella pagina dei permessi."],
   ["You didn't give Qamille access to Gmail. Try again and tick the Gmail box on Google's permissions page.", "Non hai dato a Qamille l'accesso a Gmail. Riprova e spunta la casella Gmail nella pagina dei permessi di Google."],
   ["Google didn't grant every permission Qamille asked for. Try again and tick all the boxes on Google's permissions page.", 'Google non ha concesso tutti i permessi richiesti da Qamille. Riprova e spunta tutte le caselle nella pagina dei permessi di Google.'],
-  ['Google wants you to confirm this sign-in in your browser. Open Gmail on the web once, then try again.', 'Google chiede di confermare questo accesso nel browser. Apri Gmail sul web una volta, poi riprova.'],
+  ['Google wants you to confirm this sign-in in your browser. Open Gmail on the web once, then connect the account again.', "Google chiede di confermare questo accesso nel browser. Apri Gmail sul web una volta, poi collega di nuovo l'account."],
   ['Google is limiting this account for now. Wait a few minutes and try again.', 'Google sta limitando questo account per il momento. Attendi qualche minuto e riprova.'],
   ['IMAP access is switched off for this account. On a work account, your administrator can turn it on.', "L'accesso IMAP è disattivato per questo account. Su un account di lavoro può attivarlo l'amministratore."],
   ["Couldn't reach Google. Check the internet connection and any firewall or antivirus.", "Impossibile raggiungere Google. Controlla la connessione a Internet e l'eventuale firewall o antivirus."],
@@ -150,6 +152,7 @@ const EXACT = new Map<string, string>([
   ['The provider did not answer. Try again in a minute.', 'Il gestore non ha risposto. Riprova tra un minuto.'],
   ['The provider did not answer the sending check. Try again in a minute.', 'Il gestore non ha risposto alla prova di invio. Riprova tra un minuto.'],
   ['The provider has no Sent folder: create one named Sent on its website to keep there the messages you send', 'Il gestore non ha una cartella Inviata: creane una con questo nome dal suo sito, per tenere lì i messaggi che invii.'],
+  ['the server did not take it. Qamille will try again by itself.', 'il server non l’ha presa. Qamille riprova da solo.'],
   ['Assistants cannot send certified mail', 'Gli assistenti non possono inviare messaggi PEC.'],
   ['Check the recipient addresses', 'Controlla gli indirizzi dei destinatari.'],
   ['Attachments exceed the 25 MB limit', 'Gli allegati superano il limite di 25 MB.'],
@@ -274,7 +277,8 @@ const EXACT = new Map<string, string>([
   ['Choose a sender configured for this account', 'Scegli un mittente configurato per questo account.'],
   ['Change the sender of drafts using this alias before removing it', 'Prima di rimuovere questo alias, cambia il mittente nelle bozze che lo usano.'],
   ['Sign in with Google to import aliases', 'Accedi con Google per importare gli alias.'],
-  ['Could not read Gmail aliases', 'Impossibile leggere gli alias di Gmail. Riprova o aggiungili manualmente.'],
+  ['Could not read Gmail aliases. Check the connection and try again. If you use your own Google project, check that Gmail API is enabled.', 'Impossibile leggere gli alias di Gmail. Controlla la connessione e riprova. Se usi un tuo progetto Google, controlla che Gmail API sia abilitata.'],
+  ['The mail queue of this account is full; retry shortly', 'Questa casella ha troppe azioni in attesa. Riprova tra poco.'],
   ['Sender import is unavailable for this account', 'Questo account non supporta l’importazione degli alias.'],
   ['This link type is not supported', 'Questo tipo di link non è supportato.'],
   ['The operation stopped unexpectedly. Retry the operation.', "L'operazione si è interrotta inaspettatamente. Riprova."],
@@ -843,6 +847,8 @@ const TEMPLATES: [RegExp, Replacement][] = [
     /^(.+) \(Google said: (.+)\)$/,
     (hint, said) => `${translateLine(hint)} (Google ha risposto: ${said})`,
   ],
+  // The notice of a pass that started by itself (account_worker.rs), in the words of the alert (App.tsx): the address is in the error.
+  [/^Account \d+: sync failed: (.+)$/, (error) => `Sincronizzazione non completata: ${translateLine(error)}`],
   // Sync and server search report each failure as "<account email>: <message>".
   [/^([^\s:@]+@[^\s:@]+): (.+)$/, (email, error) => `${email}: ${translateLine(error)}`],
 
@@ -876,7 +882,7 @@ const TEMPLATES: [RegExp, Replacement][] = [
   [/^SMTP: (.+)$/, 'Invio SMTP: $1'],
   [
     /^The copy of a sent certified message could not be put in the provider's Sent folder: (.+)$/,
-    'La copia di una PEC inviata non è entrata nella cartella Inviata del gestore: $1',
+    (error) => `La copia di una PEC inviata non è entrata nella cartella Inviata del gestore: ${translateLine(error)}`,
   ],
   [
     /^An attachment of “(.*)” could not be saved\. It is still inside the original message, which you can export\.$/,
@@ -892,6 +898,10 @@ const TEMPLATES: [RegExp, Replacement][] = [
     'Impossibile leggere i dati della posta. Il file originale non è stato modificato: $1',
   ],
   [/^Invalid sender: (.+)$/, 'Mittente non valido: $1'],
+  [
+    /^Gmail has not verified (\S+): recipients would see your main address\. Add it in Gmail on the web \(Settings, Accounts and Import, Send mail as\), confirm it from the message Gmail sends there, then save again\.$/,
+    'Gmail non ha verificato $1: chi riceve vedrebbe il tuo indirizzo principale. Aggiungilo in Gmail sul web (Impostazioni, Account e importazione, Invia messaggio come), confermalo dal messaggio che Gmail manda a quell’indirizzo, poi salva di nuovo.',
+  ],
   [/^Invalid recipient: (.+)$/, 'Destinatario non valido: $1'],
 
   // Sign-in

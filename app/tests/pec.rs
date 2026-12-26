@@ -86,6 +86,12 @@ struct Server {
     selected: usize,
     capabilities: &'static str,
     commands: Vec<String>,
+    /// A warning comes before the `+` of an upload.
+    warns_before_upload: bool,
+    /// The server refuses the next complete literal, after accepting its size.
+    rejects_literal: bool,
+    /// A longer upload is refused in place of the `+`: until then a server knows its size, not its text.
+    largest_upload: Option<usize>,
     /// The body of this message is refused.
     refused: Option<u32>,
     /// The connection drops during the next upload.
@@ -171,8 +177,15 @@ impl Write for Wire {
                     break;
                 }
                 let raw: Vec<u8> = self.input.drain(..length + 2).take(*length).collect();
-                self.server.lock().unwrap().put(folder, "\\Seen", raw);
-                self.output.extend(format!("{tag} OK appended\r\n").bytes());
+                // Only a client out of step sends more than it announced: the rest is no command.
+                self.input.clear();
+                let reject = std::mem::take(&mut self.server.lock().unwrap().rejects_literal);
+                if reject {
+                    self.output.extend(format!("{tag} NO [OVERQUOTA] cannot save\r\n").bytes());
+                } else {
+                    self.server.lock().unwrap().put(folder, "\\Seen", raw);
+                    self.output.extend(format!("{tag} OK appended\r\n").bytes());
+                }
                 self.append = None;
                 continue;
             }
@@ -184,7 +197,14 @@ impl Write for Wire {
                 if std::mem::take(&mut self.server.lock().unwrap().drops_upload) {
                     return Ok(bytes.len());
                 }
-                let length = line.rsplit_once('{').unwrap().1.trim_end_matches('}').parse().unwrap();
+                let length: usize = line.rsplit_once('{').unwrap().1.trim_end_matches('}').parse().unwrap();
+                if self.server.lock().unwrap().largest_upload.is_some_and(|largest| length > largest) {
+                    self.output.extend(format!("{} NO [TOOBIG] too large\r\n", line.split(' ').next().unwrap()).bytes());
+                    continue;
+                }
+                if self.server.lock().unwrap().warns_before_upload {
+                    self.output.extend(b"* NO Disk is 98% full\r\n");
+                }
                 self.append = Some((line.split(' ').next().unwrap().into(), line.split('"').nth(1).unwrap().into(), length));
                 self.output.extend(b"+ go\r\n");
             } else {
@@ -442,6 +462,16 @@ fn a_message_sent_from_here_is_filed_once_in_the_sent_folder_of_the_server() {
 }
 
 #[test]
+fn spedite_is_a_sent_folder() {
+    // Its name in the webmail of Legalmail, which does not say that it marks it.
+    let mailbox = Mailbox::new(u64::MAX);
+    mailbox.server().folder("INBOX/Posta inviata").name = "INBOX/Spedite";
+    mailbox.server().put("INBOX/Spedite", "\\Seen", mine());
+    mailbox.sync();
+    assert_eq!(mailbox.kind(PecKind::Sent).folder, "Sent");
+}
+
+#[test]
 fn moves_follow_both_ways_and_nothing_is_lost_when_the_server_deletes() {
     let mailbox = Mailbox::new(u64::MAX);
     mailbox.server().put("INBOX", "", certified("opec1", "Uno"));
@@ -526,6 +556,71 @@ fn a_message_the_server_refuses_does_not_hold_back_the_others() {
     assert_eq!(mailbox.sync(), 1);
 }
 
+/// A message sent from here, whose copy waits for the server. Gives back its text, which ends with `more`.
+fn leave_copy(mailbox: &Mailbox, id: &str, more: &str) -> Vec<u8> {
+    let raw = (String::from_utf8(mine()).unwrap().replace("mio-1", id) + more).into_bytes();
+    let copies = mailbox.root.join("pec-outbox/1");
+    std::fs::create_dir_all(&copies).unwrap();
+    std::fs::write(copies.join(format!("{:x}.eml", Sha256::digest(format!("{id}@pec.example")))), &raw).unwrap();
+    mailbox.context.update(|store| {
+        let row = store.new_id();
+        store.emails.push(Email {
+            id: row, account_id: 1, folder: "Sent".into(), message_id: format!("<{id}@pec.example>"), thread_id: format!("{id}@pec.example"),
+            local_sent: true, read: true, from_addr: ME.into(), to: vec!["a@pec.example".into()], subject: "Diffida".into(), ..Default::default()
+        });
+        Ok(())
+    }).unwrap();
+    raw
+}
+fn copies_left(mailbox: &Mailbox) -> usize {
+    std::fs::read_dir(mailbox.root.join("pec-outbox/1")).unwrap().count()
+}
+/// The texts in the sent folder of the server.
+fn filed(mailbox: &Mailbox) -> Vec<Vec<u8>> {
+    mailbox.server().folder("INBOX/Posta inviata").mail.iter().map(|m| m.raw.clone()).collect()
+}
+
+#[test]
+fn a_server_that_warns_before_it_takes_a_copy_is_sent_nothing_else_and_the_mail_is_kept() {
+    let mailbox = Mailbox::new(u64::MAX);
+    let copies = ["mio-1", "mio-2"].map(|id| leave_copy(&mailbox, id, ""));
+    mailbox.server().put("INBOX", "", certified("opec1", "Uno"));
+    // After the warning it waits for the text of the first copy, and a second command would become part of it.
+    mailbox.server().warns_before_upload = true;
+    let (added, told) = mailbox.troubled_sync();
+    assert_eq!(added, 1);
+    assert!(told.ends_with("Sent folder: the server did not take it. Qamille will try again by itself."), "{told}");
+    assert!(filed(&mailbox).is_empty());
+    mailbox.server().warns_before_upload = false;
+    mailbox.sync();
+    let mut both = filed(&mailbox);
+    both.sort();
+    assert_eq!(both, copies, "each of them once and whole");
+    mailbox.sync();
+    assert_eq!(copies_left(&mailbox), 0);
+}
+
+#[test]
+fn a_sent_copy_the_server_refuses_does_not_hold_back_the_others() {
+    let long = "Testo\r\n".repeat(100);
+    // Both ways round: the order of the files in a folder is not the same on every disk.
+    for refused in ["mio-1", "mio-2"] {
+        let mailbox = Mailbox::new(u64::MAX);
+        let copies = ["mio-1", "mio-2"].map(|id| leave_copy(&mailbox, id, if id == refused { long.as_str() } else { "" }));
+        let largest = mine().len();
+        mailbox.server().largest_upload = Some(largest);
+        for _ in 0..2 {
+            let (_, told) = mailbox.troubled_sync();
+            assert!(told.contains("Sent folder"), "{told}");
+        }
+        assert_eq!(filed(&mailbox), copies.iter().filter(|raw| raw.len() == largest).cloned().collect::<Vec<_>>(), "{refused}");
+        mailbox.server().largest_upload = None;
+        mailbox.sync();
+        mailbox.sync();
+        assert_eq!((filed(&mailbox).len(), copies_left(&mailbox)), (2, 0), "{refused}");
+    }
+}
+
 #[test]
 fn the_reason_of_a_delay_goes_away_with_the_delivery() {
     let mailbox = Mailbox::new(u64::MAX);
@@ -588,4 +683,24 @@ fn an_envelope_is_known_by_its_headers_never_by_its_subject() {
     // A provider's notice without its XML file is still linked through the header.
     let bare = pec::open(b"X-Ricevuta: non-accettazione\r\nX-Riferimento-Message-ID: <mio-1@pec.example>\r\n\r\nno").unwrap();
     assert_eq!((bare.info.kind, bare.info.reference.as_str()), (PecKind::Refused, "mio-1@pec.example"));
+}
+
+#[test]
+fn a_refusal_after_upload_ends_the_session_without_losing_any_mail() {
+    let mailbox = Mailbox::new(u64::MAX);
+    let copies = ["mio-1", "mio-2"].map(|id| leave_copy(&mailbox, id, ""));
+    mailbox.server().put("INBOX", "", certified("opec1", "Uno"));
+    mailbox.server().rejects_literal = true;
+    let (added, told) = mailbox.troubled_sync();
+    assert_eq!(added, 1);
+    assert!(told.contains("Sent folder"), "{told}");
+    assert_eq!(mailbox.server().commands.iter().filter(|c| *c == "APPEND").count(), 1);
+    assert!(filed(&mailbox).is_empty());
+    assert_eq!(copies_left(&mailbox), 2);
+    mailbox.sync();
+    let mut both = filed(&mailbox);
+    both.sort();
+    assert_eq!(both, copies);
+    mailbox.sync();
+    assert_eq!(copies_left(&mailbox), 0);
 }

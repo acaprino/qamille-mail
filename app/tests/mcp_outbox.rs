@@ -50,9 +50,15 @@ struct Mail {
     fail: AtomicBool,
     cannot_submit: AtomicBool,
     messages: Mutex<Vec<OutgoingMessage>>,
+    alias_reads: AtomicU64,
+    aliases_unreadable: AtomicBool,
 }
 impl MailGateway for Mail {
     fn list_sender_aliases(&self, _: &Account) -> AppResult<Vec<SenderAlias>> {
+        self.alias_reads.fetch_add(1, Ordering::SeqCst);
+        if self.aliases_unreadable.load(Ordering::SeqCst) {
+            return Err(AppError::external("Could not read Gmail aliases"));
+        }
         Ok(["Sender@example.test", "Team@example.test", "sales@example.test", "SALES@example.test"]
             .into_iter().map(|email| SenderAlias { email: email.into(), ..Default::default() }).collect())
     }
@@ -270,6 +276,62 @@ fn unconfigured_senders_duplicates_and_stale_signature_references_are_rejected()
         }).is_err());
     }
     assert!(context.read()?.accounts[0].aliases.is_empty());
+    Ok(())
+}
+
+/// What the page sends when a person types one alias.
+fn typed(email: &str, name: &str) -> qamille::application::workspace::SenderSettings {
+    qamille::application::workspace::SenderSettings {
+        aliases: vec![SenderAlias { email: email.into(), name: name.into(), ..Default::default() }],
+        ..Default::default()
+    }
+}
+
+/// Gmail replaces such a sender with the main address and delivers without an error.
+#[test]
+fn an_alias_gmail_has_not_verified_is_refused_and_nothing_is_saved() -> AppResult<()> {
+    use qamille::application::workspace::{SenderSettings, WorkspaceService};
+    let (context, mail) = setup();
+    context.update(|store| {
+        store.accounts[0].oauth_client_id = "client".into();
+        Ok(())
+    })?;
+    let workspace = WorkspaceService::new(context.clone());
+    let refused = workspace.save_sender_settings(1, SenderSettings::default(), typed("unlisted@example.test", "")).unwrap_err();
+    assert_eq!(refused.code, "validation");
+    assert!(refused.message.starts_with("Gmail has not verified unlisted@example.test: "), "{refused}");
+    // Without Gmail's answer nobody knows, so the person tries again.
+    mail.aliases_unreadable.store(true, Ordering::SeqCst);
+    let unknown = workspace.save_sender_settings(1, SenderSettings::default(), typed("team@example.test", "")).unwrap_err();
+    assert_eq!(unknown.code, "external");
+    assert!(context.read()?.accounts[0].aliases.is_empty());
+    Ok(())
+}
+
+#[test]
+fn gmail_is_asked_only_about_an_address_added_to_a_google_sign_in() -> AppResult<()> {
+    use qamille::application::workspace::{SenderSettings, WorkspaceService};
+    let (context, mail) = setup();
+    let workspace = WorkspaceService::new(context.clone());
+    // An app password does not open Gmail's list: the alias is saved, and the page says that nobody checked it.
+    assert!(!workspace.asks_gmail(1, &typed("unlisted@example.test", ""))?);
+    workspace.save_sender_settings(1, SenderSettings::default(), typed("unlisted@example.test", ""))?;
+    // The same mailbox now signs in with Google: an alias saved before is renamed and removed as always.
+    context.update(|store| {
+        store.accounts[0].oauth_client_id = "client".into();
+        Ok(())
+    })?;
+    mail.aliases_unreadable.store(true, Ordering::SeqCst);
+    assert!(!workspace.asks_gmail(1, &typed("Unlisted@example.test", "Support"))?);
+    workspace.save_sender_settings(1, typed("unlisted@example.test", ""), typed("Unlisted@example.test", "Support"))?;
+    workspace.save_sender_settings(1, typed("Unlisted@example.test", "Support"), SenderSettings::default())?;
+    assert_eq!(mail.alias_reads.load(Ordering::SeqCst), 0);
+    // An address Gmail has verified is saved however it is typed.
+    mail.aliases_unreadable.store(false, Ordering::SeqCst);
+    assert!(workspace.asks_gmail(1, &typed("TEAM@example.test", ""))?);
+    workspace.save_sender_settings(1, SenderSettings::default(), typed(" TEAM@example.test ", ""))?;
+    assert_eq!(mail.alias_reads.load(Ordering::SeqCst), 1);
+    assert_eq!(context.read()?.accounts[0].aliases[0].email, "TEAM@example.test");
     Ok(())
 }
 

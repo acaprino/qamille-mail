@@ -262,7 +262,37 @@ pub fn download_thread(a: &Account, email: &Email) -> Result<Vec<Email>, String>
     result
 }
 
+/// The connection of whatever is not a sign-in asked for by hand (`check_login`): after a refusal it waits.
 pub(super) fn connect(a: &Account) -> Result<Session, String> {
+    super::refused_sign_in::attempt(a, || sign_in(a).map_err(|e| sign_in_error(a, crate::oauth::provider_error(e)))).map_err(|e| e.message)
+}
+
+type Background = extension::Session<super::gmail_downloads::Meter<native_tls::TlsStream<std::net::TcpStream>>>;
+
+/// Cache, sent-copy reconciliation and indexing share one allowance. Explicit
+/// requests from the reader and exports still use the ordinary connection.
+pub(super) fn connect_background(a: &Account) -> Result<Background, String> {
+    super::refused_sign_in::attempt(a, || {
+        let budget = super::gmail_downloads::Budget::for_account(a);
+        budget.reserve(1024).map_err(crate::application::AppError::external)?;
+        let tls = connect_stream(a).map_err(crate::application::AppError::external)?;
+        let stream = super::gmail_downloads::Meter::new(tls, budget.clone());
+        let mut session = extension::Session::new(stream, a)
+            .map_err(|e| sign_in_error(a, crate::oauth::provider_error(e)))?;
+        session.extensions.budget = Some(budget);
+        session.socket = Some(|stream| stream.inner.get_ref());
+        crate::application::connectivity::note_success(a.id);
+        Ok(session)
+    }).map_err(|e| e.message)
+}
+
+/// A refused sign-in says what to do; any other error stays as it is.
+pub(super) fn sign_in_error(a: &Account, mut error: crate::application::AppError) -> crate::application::AppError {
+    if error.code == "sign_in_expired" { error.message = friendly_login_error(&error.message, !a.oauth_client_id.is_empty()); }
+    error
+}
+
+fn sign_in(a: &Account) -> Result<Session, String> {
     let mut session = extension::Session::new(connect_stream(a)?, a)?;
     session.socket = Some(native_tls::TlsStream::get_ref);
     // A signed-in connection is the proof that this account is reachable again:
@@ -401,8 +431,9 @@ fn fetch_inbox<T: std::io::Read + std::io::Write>(s: &mut imap::Session<T>, a: &
 /// Really signs in to Google for receiving and for sending, without changing anything.
 pub fn check_login(a: &Account) -> Result<(), String> {
     let oauth = !a.oauth_client_id.is_empty();
-    let mut s = connect(a).map_err(|e| friendly_login_error(&e, oauth))?;
+    let mut s = sign_in(a).map_err(|e| friendly_login_error(&e, oauth))?;
     let _ = s.logout();
+    super::refused_sign_in::forget(a);
     match smtp_transport(a).and_then(|t| t.test_connection().map_err(|e| format!("SMTP: {e}"))) {
         Ok(true) => {
             // The sending transport connected and signed in: the account is reachable.
@@ -422,6 +453,8 @@ pub fn oauth_account(id: u32, email: &str, client_id: &str, refresh_token: &str,
     a
 }
 
+const IMAP_OFF: &str = "IMAP access is switched off for this account. On a work account, your administrator can turn it on.";
+
 /// Says what to do about a failed sign-in, keeping Google's own words at the end.
 /// `oauth` is true for accounts connected with "Sign in with Google", which have no password to blame.
 pub fn friendly_login_error(raw: &str, oauth: bool) -> String {
@@ -434,12 +467,12 @@ pub fn friendly_login_error(raw: &str, oauth: bool) -> String {
         } else {
             "Google refused this address and password. Use an app password from Google's page, not your normal password; it needs 2-Step Verification turned on."
         }
-    } else if l.contains("web login required") || l.contains("534") || l.contains("alert") {
-        "Google wants you to confirm this sign-in in your browser. Open Gmail on the web once, then try again."
+    } else if l.contains("web login required") || l.contains("534") || l.contains("web browser") {
+        "Google wants you to confirm this sign-in in your browser. Open Gmail on the web once, then connect the account again."
     } else if l.contains("too many") || l.contains("overquota") || l.contains("limit") {
         "Google is limiting this account for now. Wait a few minutes and try again."
     } else if l.contains("disabled") || l.contains("not enabled") {
-        "IMAP access is switched off for this account. On a work account, your administrator can turn it on."
+        IMAP_OFF
     } else if l.contains("connect") || l.contains("dns") || l.contains("timed out") || l.contains("resolve") || l.contains("os error") {
         "Couldn't reach Google. Check the internet connection and any firewall or antivirus."
     } else {
@@ -597,7 +630,7 @@ fn push_message_action_in<T: std::io::Read + std::io::Write>(s: &mut extension::
     let archive = matches!(action, Remote::Archive);
     let (folder, uid) = if archive || matches!(action, Remote::RemoveLabel(_)) { labels_place(s, a, email, folder, uid, archive)? } else { (folder, uid) };
     let action = if matches!(action, Remote::Spam) { Remote::Move(spam_folder(&mut **s)?) } else { action };
-    // Already there. Refused, the move would become a copy and a deletion, and what Gmail deletes from its bin is gone for good.
+    // A move to the current folder is already complete.
     if matches!(&action, Remote::Move(target) if crate::domain::mail_identity::same_folder(target, &folder)) { return Ok(()); }
     s.select(folder).map_err(|e| e.to_string())?;
     apply_session_action(s, uid, action)
@@ -681,7 +714,7 @@ fn spam_folder<T:std::io::Read+std::io::Write>(s: &mut imap::Session<T>) -> Resu
     folder.ok_or_else(||"The provider did not expose its spam folder over IMAP".into())
 }
 
-pub(super) fn apply_uid_action<T:std::io::Read+std::io::Write>(s: &mut imap::Session<T>, uid: u32, action: Remote) -> Result<(), String> {
+pub fn apply_uid_action<T:std::io::Read+std::io::Write>(s: &mut imap::Session<T>, uid: u32, action: Remote) -> Result<(), String> {
     let set = uid.to_string();
     if matches!(&action,Remote::Spam){
         let folder=spam_folder(s)?;
@@ -692,13 +725,9 @@ pub(super) fn apply_uid_action<T:std::io::Read+std::io::Write>(s: &mut imap::Ses
         Remote::Seen(false) => s.uid_store(&set, "-FLAGS (\\Seen)").map(|_| ()),
         Remote::Flag(true) => s.uid_store(&set, "+FLAGS (\\Flagged)").map(|_| ()),
         Remote::Flag(false) => s.uid_store(&set, "-FLAGS (\\Flagged)").map(|_| ()),
-        Remote::Move(folder) => s.uid_mv(&set, &folder).or_else(|_| {
-            // The crate quotes the mailbox of a MOVE and not the one of a COPY.
-            s.uid_copy(&set, format!("\"{}\"", folder.replace('\\', "\\\\").replace('"', "\\\"")))?;
-            s.uid_store(&set, "+FLAGS (\\Deleted)")?;
-            // Never expunge unrelated messages already marked Deleted by another client.
-            s.uid_expunge(&set).map(|_| ())
-        }),
+        // A refusal is final. In Gmail, deleting the source may also
+        // delete the copy, permanently when moving out of Spam or Trash.
+        Remote::Move(folder) => s.uid_mv(&set, &folder),
         Remote::Label(label) => {
             let label = encode_modified_utf7(&label);
             let _ = s.create(&label);
@@ -847,7 +876,7 @@ pub fn history_batch(
     a: &Account,
     request: &crate::application::ports::HistoryRequest,
 ) -> Result<crate::application::ports::HistoryBatch, String> {
-    let mut s = connect(a)?;
+    let mut s = connect_background(a)?;
     let result = history_in(&mut s, a, request);
     let _ = s.logout();
     result
@@ -1037,6 +1066,10 @@ pub fn send(a: &Account, from_name: &str, out: &Outgoing) -> Result<(), String> 
 /// Failures before SMTP submission are safe to correct and retry.
 pub fn deliver(a: &Account, from_name: &str, out: &Outgoing) -> crate::application::AppResult<()> {
     use crate::application::AppError;
+    // With IMAP switched off the password is still good: sending works.
+    if let Some(refusal) = super::refused_sign_in::held(a).filter(|text| !text.starts_with(IMAP_OFF)) {
+        return Err(AppError::delivery_not_started(refusal));
+    }
     let msg = build_delivery(a, from_name, out).map_err(AppError::delivery_not_started)?;
     // lettre connects, authenticates and delivers inside `send`, so a success is
     // the SMTP proof of connectivity that wakes this account's confirmations.
@@ -1046,6 +1079,7 @@ pub fn deliver(a: &Account, from_name: &str, out: &Outgoing) -> crate::applicati
         sent = smtp_transport(a).map_err(AppError::delivery_not_started)?.send(&msg);
     }
     sent.map_err(|error| {
+        super::refused_sign_in::smtp(a, error.status().map(u16::from), || friendly_login_error("Invalid credentials", !a.oauth_client_id.is_empty()));
         if nothing_delivered(&error) { AppError::delivery_not_started(error.to_string()) } else { AppError::external(error.to_string()) }
     })?;
     crate::application::connectivity::note_success(a.id);
@@ -1179,9 +1213,9 @@ mod tests {
         assert!(commands.contains("UID COPY 7 \"Fatture &AOg- pagate\"\r\n"), "{commands}");
     }
     #[test]
-    fn move_fallback_expunge_is_limited_to_the_moved_uid() {
-        let (mut session,output)=scripted_session(b"a1 OK logged in\r\na2 NO MOVE unavailable\r\na3 OK copied\r\na4 OK flagged\r\na5 OK expunged\r\n");
-        super::apply_uid_action(&mut session,7,super::Remote::Move("Archive".into())).unwrap();
+    fn pec_without_move_expunge_is_limited_to_the_moved_uid() {
+        let (mut session,output)=scripted_session(b"a1 OK logged in\r\na2 OK copied\r\na3 OK flagged\r\na4 OK expunged\r\n");
+        crate::infrastructure::pec::move_with_uidplus(&mut session, 7, "Archive").unwrap();
         let commands=String::from_utf8(output.lock().unwrap().clone()).unwrap();
         assert!(commands.contains("UID COPY 7"));assert!(commands.contains("UID STORE 7 +FLAGS (\\Deleted)"));assert!(commands.contains("UID EXPUNGE 7\r\n"));
         assert!(!commands.lines().any(|line|line.split_whitespace().nth(1)==Some("EXPUNGE")),"No mailbox-wide EXPUNGE may remove unrelated Deleted messages: {commands}");
@@ -1810,7 +1844,7 @@ mod tests {
     #[ignore]
     fn gmail_refuses_a_wrong_password() {
         let a = gmail_account(1, "", "qamille-no-such-user-000@gmail.com", "wrong", [0, 0, 0]);
-        let err = connect(&a).err().expect("login must fail");
+        let err = sign_in(&a).err().expect("login must fail");
         assert!(err.starts_with("IMAP login"), "{err}");
         let full = check_login(&a).expect_err("the check must fail");
         println!("{full}");
@@ -1920,7 +1954,7 @@ mod retry_classification_tests {
         for message in [
             "IMAP login: [AUTHENTICATIONFAILED] Invalid credentials (Failure)",
             "IMAP login: Invalid credentials (Failure)",
-            "IMAP login: [ALERT] Please log in via your web browser: https://support.google.com/mail/answer/78754 (Failure)",
+            "IMAP login: No Response: Please log in via your web browser: https://support.google.com/mail/accounts/answer/78754 (Failure)",
             "SMTP: permanent error (535): 5.7.8 Username and Password not accepted",
             "SMTP: permanent error (534): 5.7.9 Application-specific password required",
             "Google refused the Qamille sign-in. Sign in with Google again and tick the Gmail box on the permissions page. (Google said: IMAP login: no)",

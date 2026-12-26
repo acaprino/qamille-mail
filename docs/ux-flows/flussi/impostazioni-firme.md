@@ -126,7 +126,7 @@ Alla fine del flusso chiudi il contesto con `await context.close()`.
 ## Varianti e casi limite
 
 - La firma predefinita può essere «Ultima usata» (solo per l’indirizzo principale), una firma precisa o «Nessuna firma».
-- Gli alias di Gmail si possono importare dall’account.
+- Gli alias di Gmail si possono importare dall’account. Uno scritto a mano si salva solo se Gmail lo ha verificato; con una password per le app Qamille non può controllarlo, e lo dice sotto l’indirizzo.
 - Nel compositore la firma si cambia messaggio per messaggio dal selettore «Firma».
 
 ## Codice

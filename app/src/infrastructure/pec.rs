@@ -17,13 +17,9 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
-use std::time::{Duration, Instant};
 
 /// One pass downloads about this much, then saves; the next pass continues.
 const PASS_BYTES: u64 = 64 * 1024 * 1024;
-/// A refused password is not tried again for this long: providers lock the mailbox.
-const REFUSAL_PAUSE: Duration = Duration::from_secs(3600);
 const REFUSED: &str = "The certified mail provider refused the user name or the password. Enter the password again.";
 /// Order of download; every other folder of the server counts as "Archive".
 const ROLES: [&str; 5] = ["Inbox", "Sent", "Archive", "Trash", "Spam"];
@@ -50,46 +46,23 @@ fn hash(bytes: &[u8]) -> String {
 
 // ---- Signing in ----
 
-/// The last refused password of each account, as a hash, and when it was refused.
-static REFUSALS: Mutex<BTreeMap<u32, (String, Instant)>> = Mutex::new(BTreeMap::new());
-
-fn refused_recently(account: &Account) -> bool {
-    REFUSALS.lock().unwrap_or_else(PoisonError::into_inner).get(&account.id)
-        .is_some_and(|(password, at)| *password == hash(account.password.as_bytes()) && at.elapsed() < REFUSAL_PAUSE)
-}
-
-/// Tells a refused password from a passing trouble. `text` is the error of the IMAP library.
-fn login_error(account: &Account, text: &str) -> AppError {
-    let lower = text.to_lowercase();
-    let answered = lower.starts_with("no response") || lower.starts_with("bad response");
-    let passing = ["unavailable", "try again", "too many", "tempora", "inuse", "limit"].iter().any(|word| lower.contains(word));
-    if !answered || passing {
-        return AppError::external(format!("IMAP login: {text}"));
-    }
-    if account.id != 0 {
-        REFUSALS.lock().unwrap_or_else(PoisonError::into_inner)
-            .insert(account.id, (hash(account.password.as_bytes()), Instant::now()));
-    }
-    AppError::new("sign_in_expired", REFUSED)
+/// A refusal reads the same whatever the provider wrote; any other error stays as it is.
+fn login_error(error: AppError) -> AppError {
+    if error.code == "sign_in_expired" { AppError::new(error.code, REFUSED) } else { error }
 }
 
 fn sign_in(account: &Account) -> AppResult<mail::Session> {
     let mut session = mail::Session::open(mail::connect_stream(account).map_err(AppError::external)?, |mut client| {
         client.read_greeting().map_err(|e| AppError::external(format!("IMAP connect: {e}")))?;
-        let user = if account.username.is_empty() { &account.email } else { &account.username };
-        client.login(user, &account.password).map_err(|(error, _)| login_error(account, &error.to_string()))
+        mail::authenticate(client, account).map_err(|e| login_error(super::oauth::provider_error(e)))
     })?;
     session.socket = Some(native_tls::TlsStream::get_ref);
-    REFUSALS.lock().unwrap_or_else(PoisonError::into_inner).remove(&account.id);
     crate::application::connectivity::note_success(account.id);
     Ok(session)
 }
 
 fn connect(account: &Account) -> AppResult<mail::Session> {
-    if refused_recently(account) {
-        return Err(AppError::new("sign_in_expired", REFUSED));
-    }
-    sign_in(account)
+    super::refused_sign_in::attempt(account, || sign_in(account))
 }
 
 // ---- Folders and messages ----
@@ -139,7 +112,7 @@ fn role(name: &imap::types::Name) -> Option<&'static str> {
     Some(match leaf.to_lowercase().as_str() {
         _ if path.eq_ignore_ascii_case("INBOX") => "Inbox",
         "drafts" | "draft" | "bozze" => return None,
-        "sent" | "sent items" | "sent messages" | "sent mail" | "inviata" | "inviati" | "inviate" | "posta inviata" | "messaggi inviati" | "elementi inviati" => "Sent",
+        "sent" | "sent items" | "sent messages" | "sent mail" | "inviata" | "inviati" | "inviate" | "posta inviata" | "messaggi inviati" | "elementi inviati" | "spedite" => "Sent",
         "trash" | "cestino" | "deleted items" | "deleted messages" | "posta eliminata" => "Trash",
         "spam" | "junk" | "junk e-mail" | "junk mail" | "posta indesiderata" => "Spam",
         _ => "Archive",
@@ -485,15 +458,18 @@ fn copy_name(message_id: &str) -> String {
 }
 
 /// Gives back what the person must know when a copy could not be filed. It never stops the pass:
-/// the mail just downloaded matters more, and the copy is tried again at the next one.
+/// the mail just downloaded matters more, and the copy is tried again at the next one. When it gives
+/// something back nothing may use the session any more: the server may still wait for a copy.
 fn file_sent_copies<T: Read + Write>(session: &mut imap::Session<T>, dir: &Path, rows: &[&Email], sent_folder: Option<&str>) -> Option<String> {
-    let waiting: Vec<String> = match std::fs::read_dir(dir) {
+    let mut waiting: Vec<String> = match std::fs::read_dir(dir) {
         Ok(entries) => entries.filter_map(|entry| entry.ok()?.file_name().into_string().ok()).collect(),
         Err(_) => return None,
     };
     if waiting.is_empty() {
         return None;
     }
+    // A queue: the copy that stops the uploads below gets a new time, and the next pass starts from the others.
+    waiting.sort_by_cached_key(|file| dir.join(file).metadata().and_then(|file| file.modified()).ok());
     let failed = |error: &dyn std::fmt::Display| Some(format!("The copy of a sent certified message could not be put in the provider's Sent folder: {error}"));
     let mut trouble = None;
     let mut on_server = HashSet::new();
@@ -536,8 +512,15 @@ fn file_sent_copies<T: Read + Write>(session: &mut imap::Session<T>, dir: &Path,
             match session.append_with_flags(folder, raw, &[imap::types::Flag::Seen]) {
                 // Not renamed, it is recognized on the server at the next pass.
                 Ok(()) => drop(std::fs::rename(&path, dir.join(format!("{name}.filed")))),
-                Err(error @ (imap::Error::No(_) | imap::Error::Bad(_) | imap::Error::Append)) => trouble = failed(&error),
-                Err(error) => return failed(&error),
+                // Even a tagged refusal ends this pass and puts this copy last.
+                // `Append` may be only a warning before the `+`: the server then takes any other command for the text of this copy.
+                Err(error) => {
+                    let _ = std::fs::OpenOptions::new().write(true).open(&path).and_then(|file| file.set_modified(std::time::SystemTime::now()));
+                    return match error {
+                        imap::Error::Append => failed(&"the server did not take it. Qamille will try again by itself."),
+                        error => failed(&error),
+                    };
+                }
             }
         }
     }
@@ -545,6 +528,17 @@ fn file_sent_copies<T: Read + Write>(session: &mut imap::Session<T>, dir: &Path,
 }
 
 // ---- Actions ----
+
+/// Only PEC servers that advertise UIDPLUS but lack MOVE use this path.
+/// A rejected MOVE never authorizes a second, destructive strategy.
+pub(super) fn move_with_uidplus<T: Read + Write>(
+    session: &mut imap::Session<T>, uid: u32, folder: &str,
+) -> Result<(), String> {
+    let set = uid.to_string();
+    session.uid_copy(&set, mail::imap_quote(folder)?).map_err(|e| e.to_string())?;
+    session.uid_store(&set, "+FLAGS (\\Deleted)").map_err(|e| e.to_string())?;
+    session.uid_expunge(&set).map(|_| ()).map_err(|e| e.to_string())
+}
 
 #[doc(hidden)]
 pub fn apply_in<T: Read + Write>(session: &mut imap::Session<T>, email: &Email, action: mail::Remote) -> Result<(), String> {
@@ -571,6 +565,7 @@ pub fn apply_in<T: Read + Write>(session: &mut imap::Session<T>, email: &Email, 
             if !capabilities.has_str("UIDPLUS") {
                 return Err("This provider cannot move messages safely. Move it from the provider's website.".into());
             }
+            return move_with_uidplus(session, location.uid, folder);
         }
         return mail::apply_uid_action(session, location.uid, action);
     }
@@ -619,7 +614,10 @@ impl MailGateway for PecGateway {
     fn sync_with_policy(&self, account: &Account, request: &SyncRequest<'_>) -> AppResult<PolicySyncBatch> {
         let mut session = connect(account)?;
         let result = sync_in(&mut session, account, &self.attachments, request.known, PASS_BYTES);
-        let _ = session.logout();
+        // After a trouble the server may take the goodbye for the text of a copy (`file_sent_copies`).
+        if result.as_ref().is_ok_and(|pass| pass.notice.is_none()) {
+            let _ = session.logout();
+        }
         result
     }
     fn sync(&self, _account: &Account) -> AppResult<SyncBatch> {
@@ -633,13 +631,7 @@ impl MailGateway for PecGateway {
         emails.iter().map(read_original).collect()
     }
     fn watch(&self, account: &Account) -> AppResult<Box<dyn MailWatch>> {
-        if refused_recently(account) {
-            return Err(AppError::new("sign_in_expired", REFUSED));
-        }
-        super::idle::watch(account).map_err(|error| match error.message.strip_prefix("IMAP login: ") {
-            Some(text) => login_error(account, text),
-            None => error,
-        })
+        super::refused_sign_in::attempt(account, || super::idle::watch(account).map_err(login_error))
     }
     /// The place is kept beside the row before a move or an archive clears it.
     fn resolve_identity(&self, _account: &Account, email: &Email) -> AppResult<Email> {
@@ -672,6 +664,9 @@ impl MailGateway for PecGateway {
     }
     fn send(&self, account: &Account, sender_name: &str, message: OutgoingMessage) -> AppResult<()> {
         let not_started = |text: String| AppError::delivery_not_started(text);
+        if let Some(refusal) = super::refused_sign_in::held(account) {
+            return Err(not_started(refusal));
+        }
         let message_id = message.message_id.clone().unwrap_or_default();
         let message = mail::build_message(account, sender_name, &message.into()).map_err(not_started)?;
         let raw = message.formatted();
@@ -680,7 +675,10 @@ impl MailGateway for PecGateway {
         match transport.test_connection() {
             Ok(true) => {}
             Ok(false) => return Err(not_started("The provider did not answer. Try again in a minute.".into())),
-            Err(error) => return Err(not_started(format!("SMTP: {error}"))),
+            Err(error) => {
+                super::refused_sign_in::smtp(account, error.status().map(u16::from), || REFUSED.into());
+                return Err(not_started(format!("SMTP: {error}")));
+            }
         }
         let dir = copies_dir(&self.attachments, account.id);
         let copy = dir.join(copy_name(&message_id));
@@ -692,11 +690,15 @@ impl MailGateway for PecGateway {
             }
             // The provider answered no, or the library stopped before the content (an address it
             // cannot send): the message was not taken.
-            Err(error) => Err(sending_failed(error.is_permanent() || error.is_transient() || error.is_client(), &error.to_string(), &copy)),
+            Err(error) => {
+                super::refused_sign_in::smtp(account, error.status().map(u16::from), || REFUSED.into());
+                Err(sending_failed(error.is_permanent() || error.is_transient() || error.is_client(), &error.to_string(), &copy))
+            }
         }
     }
     fn check_login(&self, account: &Account) -> AppResult<()> {
         let _ = sign_in(account)?.logout();
+        super::refused_sign_in::forget(account);
         match mail::smtp_transport(account).and_then(|t| t.test_connection().map_err(|e| e.to_string())) {
             Ok(true) => Ok(()),
             Ok(false) => Err(AppError::external("The provider did not answer the sending check. Try again in a minute.")),
@@ -710,15 +712,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_refused_password_is_not_tried_again_and_a_passing_trouble_is() {
-        let account = |password: &str| Account { id: 990_001, password: password.into(), ..Default::default() };
+    fn a_refused_password_asks_for_it_again_and_a_passing_trouble_does_not() {
+        let told = |text: &str| login_error(crate::oauth::provider_error(format!("IMAP login: {text}")));
         for passing in ["No Response: [UNAVAILABLE] later", "No Response: too many connections", "Broken pipe"] {
-            assert_ne!(login_error(&account("old"), passing).code, "sign_in_expired", "{passing}");
-            assert!(!refused_recently(&account("old")));
+            assert_eq!(told(passing), AppError::external(format!("IMAP login: {passing}")));
         }
-        assert_eq!(login_error(&account("old"), "No Response: [AUTHENTICATIONFAILED] wrong").code, "sign_in_expired");
-        assert!(refused_recently(&account("old")));
-        assert!(!refused_recently(&account("new")), "a new password is tried at once");
+        assert_eq!(told("No Response: [AUTHENTICATIONFAILED] wrong"), AppError::new("sign_in_expired", REFUSED));
     }
 
     #[test]

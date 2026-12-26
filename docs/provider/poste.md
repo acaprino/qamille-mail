@@ -10,8 +10,8 @@ due configurazioni. Per entrambe IMAP usa la porta 993 e SMTP la 465, con TLS.
 | Postecertifica | `mail.postecertifica.it` | La password del programma di posta scade dopo 90 giorni. |
 | Postecert | `mail.postecert.it` | Verificare che la configurazione mantenga questo host anche dopo «Ricollega». |
 
-In `21cff8e` la voce «Poste Italiane» del [catalogo](../../desktop/src/lib/pec.ts)
-punta a Postecertifica. Prima di attribuire il rifiuto alla password controllare il servizio.
+Il [catalogo](../../desktop/src/lib/pec.ts) distingue i due servizi. La vecchia voce
+«Poste Italiane» corrisponde a Postecertifica. Prima di attribuire il rifiuto alla password controllare il servizio.
 Nel simulatore usare due server distinti e assicurarsi che Qamille invii le credenziali solo
 a quello scelto.
 

@@ -30,6 +30,14 @@ test('a send the mail server refused says why', () => {
   );
 });
 
+test('a copy the provider does not take for its Sent folder is tried again, and the person reads so', () => {
+  const told = "studio@example.com: The copy of a sent certified message could not be put in the provider's Sent folder: the server did not take it. Qamille will try again by itself.";
+  const read = 'studio@example.com: La copia di una PEC inviata non è entrata nella cartella Inviata del gestore: il server non l’ha presa. Qamille riprova da solo.';
+  assert.equal(backendTextItalian(told), read);
+  // The notice of a pass that started by itself (account_worker.rs).
+  assert.equal(backendTextItalian(`Account 1: sync failed: ${told}`), `Sincronizzazione non completata: ${read}`);
+});
+
 test('attachment visual preview messages are translated', () => {
   assert.equal(
     backendTextItalian('Install WordCraft CLI and PdfCraft CLI to preview this attachment.'),
@@ -113,6 +121,11 @@ test('wrappers translate the inner backend message and keep third-party text', (
   assert.equal(
     backendTextItalian('Sign-in failed. (Google said: AUTHENTICATE failed)'),
     'Accesso non riuscito. (Google ha risposto: AUTHENTICATE failed)',
+  );
+  const said = 'IMAP login: No Response: Please log in via your web browser: https://support.google.com/mail/accounts/answer/78754 (Failure)';
+  assert.equal(
+    backendTextItalian(`studio@example.com: Google wants you to confirm this sign-in in your browser. Open Gmail on the web once, then connect the account again. (Google said: ${said})`),
+    `studio@example.com: Google chiede di confermare questo accesso nel browser. Apri Gmail sul web una volta, poi collega di nuovo l'account. (Google ha risposto: ${said})`,
   );
   assert.equal(
     backendTextItalian('Sync stopped before completion: connection reset. Confirmed downloads are retained; sync again to continue.'),
@@ -468,6 +481,16 @@ test('a refused recipient and a send to check say in Italian what to do', () => 
   assert.match(backendTextItalian('Check whether this message was sent, then close its notice to use the draft again.'), /^Controlla se questo messaggio è partito/);
 });
 
+test('an alias Gmail has not verified says in Italian how to verify it', () => {
+  assert.equal(
+    backendTextItalian('Gmail has not verified info@example.com: recipients would see your main address. Add it in Gmail on the web (Settings, Accounts and Import, Send mail as), confirm it from the message Gmail sends there, then save again.'),
+    'Gmail non ha verificato info@example.com: chi riceve vedrebbe il tuo indirizzo principale. Aggiungilo in Gmail sul web (Impostazioni, Account e importazione, Invia messaggio come), confermalo dal messaggio che Gmail manda a quell’indirizzo, poi salva di nuovo.',
+  );
+  // Without Gmail's answer it cannot be added by hand either, and the question waits its turn behind the actions on the mail.
+  assert.equal(backendTextItalian('Could not read Gmail aliases. Check the connection and try again. If you use your own Google project, check that Gmail API is enabled.'), 'Impossibile leggere gli alias di Gmail. Controlla la connessione e riprova. Se usi un tuo progetto Google, controlla che Gmail API sia abilitata.');
+  assert.equal(backendTextItalian('The mail queue of this account is full; retry shortly'), 'Questa casella ha troppe azioni in attesa. Riprova tra poco.');
+});
+
 test('calendar errors say in Italian what to do', () => {
   assert.match(backendTextItalian('Invalid attendee address'), /^L’indirizzo di un invitato non è valido/);
   // Google's own words, for an address that Qamille let through.
@@ -479,4 +502,9 @@ test('calendar errors say in Italian what to do', () => {
   const split = (phase) => backendTextItalian(`Event end must be after start Calendar operation ab12, phase ${phase}. Inspect get_calendar_operation or repeat exactly this request to resume.`);
   assert.equal(split('prepared'), 'La fine deve essere dopo l’inizio.');
   assert.match(split('original_truncated'), /^La fine deve essere dopo l’inizio\. La modifica della serie è a metà/);
+});
+
+test('Gmail distinguishes a daily pause from an unavailable download counter', () => {
+  assert.match(backendTextItalian('Gmail background downloads are paused for the daily limit. They will resume automatically.'), /limite giornaliero/);
+  assert.match(backendTextItalian('Gmail background downloads are paused because the download counter is unavailable.'), /contatore/);
 });

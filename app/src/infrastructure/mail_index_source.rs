@@ -50,7 +50,7 @@ impl IndexSource for GmailIndexSource {
         folders: &[FolderProgress],
         cancel: &AtomicBool,
     ) -> AppResult<Option<u64>> {
-        let mut session = super::mail::connect(account).map_err(AppError::external)?;
+        let mut session = super::mail::connect_background(account).map_err(AppError::external)?;
         let result = (|| {
             if !session
                 .capabilities()
@@ -95,7 +95,7 @@ impl IndexSource for GmailIndexSource {
         result
     }
     fn folders(&self, account: &Account) -> AppResult<Vec<FolderProgress>> {
-        let mut session = super::mail::connect(account).map_err(AppError::external)?;
+        let mut session = super::mail::connect_background(account).map_err(AppError::external)?;
         let result = (|| {
             let names = session
                 .list(Some(""), Some("*"))
@@ -151,9 +151,20 @@ impl IndexSource for GmailIndexSource {
         result
     }
     fn open(&self, account: &Account) -> AppResult<Option<Box<dyn IndexSession>>> {
-        let session = super::mail::connect(account).map_err(AppError::external)?;
+        let session = super::mail::connect_background(account).map_err(AppError::external)?;
         Ok(Some(Box::new(GmailIndexSession::new(session, account.clone())?)))
     }
+}
+
+#[cfg(feature = "test-support")]
+pub fn metered_session<T: std::io::Read + std::io::Write + Send>(
+    stream: T, budget: super::gmail_downloads::Budget,
+) -> AppResult<impl IndexSession> {
+    let account = Account::default();
+    let stream = super::gmail_downloads::Meter::new(stream, budget.clone());
+    let mut session = super::mail::extension::Session::new(stream, &account).map_err(AppError::external)?;
+    session.extensions.budget = Some(budget);
+    GmailIndexSession::new(session, account)
 }
 
 /// How long one connection is reused, and for how many messages (W1.2).
@@ -282,14 +293,14 @@ impl<T: std::io::Read + std::io::Write> GmailIndexSession<T> {
         for (index, uid) in wanted.iter().enumerate() {
             let size = u64::from(sizes[uid]);
             if !group.is_empty() && group_bytes + size > u64::from(MAX_MIME) {
-                self.parse_group(&group, emails, &mut parsed, cancel)?;
+                self.parse_group(&group, group_bytes, emails, &mut parsed, cancel)?;
                 group.clear();
                 group_bytes = 0;
             }
             group.push(*uid);
             group_bytes += size;
             if index + 1 == wanted.len() {
-                self.parse_group(&group, emails, &mut parsed, cancel)?;
+                self.parse_group(&group, group_bytes, emails, &mut parsed, cancel)?;
             }
         }
         Ok(emails
@@ -308,12 +319,20 @@ impl<T: std::io::Read + std::io::Write> GmailIndexSession<T> {
     fn parse_group(
         &mut self,
         uids: &[u32],
+        group_bytes: u64,
         emails: &[&Email],
         parsed: &mut std::collections::HashMap<u32, AppResult<IndexContent>>,
         cancel: &AtomicBool,
     ) -> AppResult<()> {
         stopped(cancel)?;
         let set = uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+        if let Err(text) = self.imap()?.extensions.reserve_body(group_bytes) {
+            // Keep the content of earlier groups. The remaining UIDs can be retried.
+            for uid in uids {
+                parsed.insert(*uid, Err(AppError::new("index_transient", text.clone())));
+            }
+            return Ok(());
+        }
         let fetched = self.imap()?.uid_fetch(&set, "(UID BODY.PEEK[])").map_err(|e| AppError::external(e.to_string()))?;
         for row in fetched.iter() {
             let (Some(uid), Some(raw)) = (row.uid, row.body()) else { continue };

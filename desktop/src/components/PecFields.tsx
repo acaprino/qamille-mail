@@ -5,7 +5,7 @@ import { Input } from '../ui/Input';
 import { Column } from '../ui/Layout';
 import Select from '../ui/Select';
 import { tr } from '../lib/i18n';
-import { OTHER_PROVIDER, PEC_PROVIDERS, passwordHelp, usernameHelp, type PecForm } from '../lib/pec';
+import { OTHER_PROVIDER, PEC_PROVIDERS, passwordHelp, providerHelp, usernameHelp, type PecForm } from '../lib/pec';
 
 export type PecFieldsProps = {
   form: PecForm;
@@ -18,7 +18,7 @@ export default function PecFields({ form, onChange, renewing }: PecFieldsProps) 
   const set = (change: Partial<PecForm>) => onChange({ ...form, ...change });
   return (
     <Column gap="md">
-      <FormField label={tr('Gestore', 'Provider')}>
+      <FormField label={tr('Gestore', 'Provider')} help={providerHelp(form.provider)}>
         <Select
           value={form.provider}
           items={[

@@ -1,12 +1,19 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { call } from '../lib/api';
 import { tr } from '../lib/i18n';
-import { messageDocument } from '../lib/message-html';
+import { contentId, messageDocument } from '../lib/message-html';
 import { externalAddress, fragmentOf, installBrowserGuards, linkHref } from '../lib/browser-guards';
 import { openExternal } from '../lib/external-link';
 import { isMailto, parseMailto, requestCompose } from '../lib/mailto';
+import type { InlinePicture } from '../lib/types';
 
 // The keys that read and select stay in the frame, where they scroll the message and move the selection.
 const READING_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End', ' ', 'Tab']);
+/** How many answers the pictures of one message can take: how many it asks for is up to its sender. */
+const PICTURE_ANSWERS = 20;
+/** How many characters of pictures one document takes, about 100 MB of them: each place reads the whole address of its picture
+ *  again, and a large one named in thousands of places would stop the window. */
+const PICTURE_CHARACTERS = 128 * 1024 * 1024;
 
 /** A link to a part of the message, as the browser would follow it: the element whose `id` is the
  *  fragment, else the `a` it names with `name`, else the top (an empty fragment, or `top`). The
@@ -26,15 +33,20 @@ function scrollToFragment(doc: Document, fragment: string) {
 
 export type MessageHtmlProps = {
   html: string;
+  /** Whose text it is, to ask for the pictures it carries: a message, or the one attached to it there. */
+  source: { emailId: number; attachmentId?: number; path?: number[] };
   notify: (message: string, error?: boolean) => void;
   dark: boolean;
 };
 
-export default function MessageHtml({ html, notify, dark }: MessageHtmlProps) {
+export default function MessageHtml({ html, source, notify, dark }: MessageHtmlProps) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(160);
   const srcDoc = useMemo(() => messageDocument(html, dark), [html, dark]);
   const wired = useRef<Document | null>(null);
+  // What became of the pictures the message carries, by Content-ID (`null`: not there, or not drawn). A change of scheme
+  // makes another document, and they are not asked again.
+  const pictures = useRef(new Map<string, string | null>());
   const waiting = useRef(0);
   const notifyRef = useRef(notify);
   notifyRef.current = notify;
@@ -92,6 +104,35 @@ export default function MessageHtml({ html, notify, dark }: MessageHtmlProps) {
     host.dispatchEvent(copy);
     if (copy.defaultPrevented) event.preventDefault();
   }
+  /** Puts the pictures the message carries in their places, after its text. One that does not arrive leaves its place empty, as a
+   *  remote one would, and is asked again when the message is opened again. */
+  async function showPictures(doc: Document) {
+    const known = pictures.current;
+    let places = Array.from(doc.images).flatMap((image) => {
+      const cid = contentId(image.getAttribute('src'));
+      return cid === null ? [] : [{ image, cid }];
+    });
+    let room = PICTURE_CHARACTERS;
+    for (let answers = 0; ; answers++) {
+      places = places.filter(({ image, cid }) => {
+        const src = known.get(cid);
+        if (src && src.length <= room) {
+          image.src = src;
+          room -= src.length;
+        }
+        return src === undefined;
+      });
+      if (!places.length || answers === PICTURE_ANSWERS) return;
+      const cids = [...new Set(places.map(({ cid }) => cid))];
+      const found = await call<InlinePicture[]>('message_pictures', { ...source, cids }).catch(() => null);
+      if (!found) return;
+      for (const { cid, src } of found) known.set(cid, src);
+      // An empty answer: the message has none of these.
+      if (!found.length) for (const cid of cids) known.set(cid, null);
+      // Another document is in the frame by now, or none.
+      if (frame.current?.contentDocument !== doc) return;
+    }
+  }
   function wire() {
     const doc = frame.current?.contentDocument;
     if (!doc || wired.current === doc) return;
@@ -106,6 +147,7 @@ export default function MessageHtml({ html, notify, dark }: MessageHtmlProps) {
     if (view) installBrowserGuards(view);
     if (view?.ResizeObserver) new view.ResizeObserver(measure).observe(doc.documentElement);
     measure();
+    void showPictures(doc);
   }
   // The frame's `load` waits for every remote image: until a slow one answers, the message would be cut at
   // its first height and a link would navigate the frame. It is wired as soon as its document is parsed.

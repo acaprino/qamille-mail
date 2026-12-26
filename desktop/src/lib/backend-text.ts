@@ -338,6 +338,18 @@ const EXACT = new Map<string, string>([
   ['Install the ArtCraft preview engines to open a visual attachment preview.', "Installa i motori di anteprima ArtCraft per aprire un'anteprima visiva dell'allegato."],
   ['The browser preview cannot render document pages. Open the desktop app.', "L'anteprima nel browser non può renderizzare le pagine del documento. Apri l'app desktop."],
 
+  // The document engines (artcraft-web)
+  ['the document is protected by a password', 'Il documento è protetto da una password. Scaricalo per aprirlo.'],
+  ['The file is not a valid DOCX package.', 'Il file non è un documento di Word leggibile: può essere danneggiato o protetto da una password.'],
+  ['The file is not a valid PPTX package.', 'Il file non è una presentazione di PowerPoint leggibile: può essere danneggiato o protetto da una password.'],
+  ['The requested page image is too large. Reduce the zoom.', 'La pagina è troppo grande per questo ingrandimento: riducilo.'],
+  ['The requested slide image is too large. Reduce the zoom.', 'La diapositiva è troppo grande per questo ingrandimento: riducilo.'],
+  ['Wordcraft uses bundled fonts. Unavailable original fonts can change the layout.', 'I caratteri che mancano sono sostituiti: l’impaginazione può essere diversa.'],
+  ['Deckcraft uses bundled fonts. Unavailable original fonts can change the layout.', 'I caratteri che mancano sono sostituiti: l’impaginazione può essere diversa.'],
+  ['Some fonts embedded in the document could not be used (unreadable, or over the preview limit); that text draws in a substitute.', 'Alcuni caratteri contenuti nel documento non si possono usare: quel testo è disegnato con un altro.'],
+  ['Some fonts embedded in the presentation could not be used (unreadable, or over the preview limit); that text draws in a substitute.', 'Alcuni caratteri contenuti nella presentazione non si possono usare: quel testo è disegnato con un altro.'],
+  ['The preview took too long and was stopped.', 'L’anteprima ha impiegato troppo ed è stata fermata.'],
+
   // Mail notifications
   ['This mail server does not support IDLE; periodic sync remains active', 'Questo server di posta non supporta IDLE; la sincronizzazione periodica resta attiva.'],
   ['The mail notification response is too large', 'La risposta delle notifiche di posta è troppo grande.'],
@@ -736,6 +748,17 @@ const TEMPLATES: [RegExp, Replacement][] = [
   [
     /^PdfCraft CLI returned unreadable document information: (.+)$/,
     'PdfCraft CLI ha restituito informazioni sul documento illeggibili: $1',
+  ],
+  // The document engines (artcraft-web)
+  [/^the file is not a readable PDF: .*$/, 'Il file è danneggiato o non è un PDF.'],
+  [/^encryption not supported: .*$/, 'Il documento è protetto in un modo che l’anteprima non sa aprire: scaricalo per aprirlo.'],
+  [
+    /^The document (?:exceeds the preview limit of|must have between 1 and) (\d+) pages\.$/,
+    'L’anteprima mostra al massimo $1 pagine: scarica il documento per aprirlo.',
+  ],
+  [
+    /^The presentation must have between 1 and (\d+) slides\.$/,
+    'L’anteprima mostra al massimo $1 diapositive: scarica la presentazione per aprirla.',
   ],
 
   // Italian Rust wrappers can carry an English inner message from the audio layer.
@@ -1149,6 +1172,12 @@ const EXACT_ENGLISH = new Map<string, string>([
   ['Il blocco supera il contesto del modello. Scegli un modello con un contesto più ampio.', "The chunk exceeds the model's context. Choose a model with a larger context."],
   ['Il modello non ha completato il verbale. Riprova; i risultati precedenti sono conservati.', 'The model did not complete the summary. Try again; the previous results are kept.'],
   ['Un blocco del verbale supera il budget previsto.', 'A summary chunk exceeds the expected budget.'],
+
+  // The spreadsheet engine (artcraft-web) writes in Italian
+  ['I font non disponibili vengono sostituiti; alcune funzioni e oggetti possono differire da Excel.', 'Unavailable fonts are replaced; some functions and objects may look different from Excel.'],
+  ["Il foglio supera il limite di 1000 riquadri dell'anteprima: aprilo con l'applicazione", 'The sheet is too large for the preview: open it in its own program.'],
+  ['Il documento non contiene fogli visibili', 'The workbook has no visible sheet.'],
+  ['Il documento supera il limite di 100 MB', 'The file is larger than 100 MB.'],
 ]);
 
 const clauseEnglish = (message: string) => translateLineEnglish(message).replace(/\.$/, '');
@@ -1193,6 +1222,9 @@ const TEMPLATES_ENGLISH: [RegExp, Replacement][] = [
     (id, title, source, version, position, text) =>
       `Meeting [${id}] ${title} — source ${source} / version ${version} / audio position ${position === 'non disponibile' ? 'unavailable' : position} ms: ${text}`,
   ],
+  // The spreadsheet engine (artcraft-web)
+  [/^Immagini non supportate omesse dall'anteprima: (\d+)\.$/, 'Pictures the preview cannot draw: $1.'],
+  [/^Altre (\d+) limitazioni segnalate dal motore\.$/, '$1 more notes from the engine.'],
 ];
 
 function lookup(line: string, exact: Map<string, string>, templates: [RegExp, Replacement][]): string | null {

@@ -206,6 +206,20 @@ pub async fn read_attached_message(
     let path = path.unwrap_or_default();
     blocking(move || s.attached_message(email_id, attachment_id, &path)).await
 }
+/// The pictures a message carries in its text (`cid:`), for the frame that shows it; with `attachment_id`, those of the
+/// message attached there.
+#[tauri::command]
+pub async fn message_pictures(
+    state: State<'_, DesktopState>,
+    email_id: u64,
+    attachment_id: Option<u64>,
+    path: Option<Vec<u32>>,
+    cids: Vec<String>,
+) -> AppResult<Vec<qamille::application::mail::InlinePicture>> {
+    let s = state.mail.clone();
+    let path = path.unwrap_or_default();
+    blocking(move || s.pictures(email_id, attachment_id.map(|id| (id, path.as_slice())), &cids)).await
+}
 
 /// Queues one history batch for the account: it runs after the account's other work.
 fn queue_history(state: &DesktopState, account_id: u32) {

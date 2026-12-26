@@ -32,7 +32,7 @@ const GROUPS = {
 };
 // These are written for node --test; the rest are plain scripts.
 const NODE_TEST = new Set([
-  'activity', 'assistant-server', 'backend-text', 'calendar-gate', 'close-guards', 'calendar-series', 'conversation-rows', 'events', 'file-drop', 'github-release',
+  'activity', 'assistant-server', 'backend-text', 'background-notices', 'calendar-gate', 'close-guards', 'calendar-series', 'conversation-rows', 'events', 'file-drop', 'github-release',
   'meetings-follow', 'meetings-highlight', 'meetings-view', 'pec', 'people', 'preview-search', 'regional', 'reply-all', 'search-query', 'shortcut-guard', 'thread-tree',
   'senders', 'sigrid-sync', 'sigrid-wiring', 'theme-css', 'undo-notices', 'undo-close', 'mailto', 'row-menu', 'notification-open',
 ]);

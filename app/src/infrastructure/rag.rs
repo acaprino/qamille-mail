@@ -954,6 +954,7 @@ pub fn hydrate_hits(store: &Store, hits: &mut [Hit]) {
         let Some(email) = store.email(hit.email_id) else {
             continue;
         };
+        let hash = |text: &str| -> [u8; 32] { Sha256::digest(text.as_bytes()).into() };
         let source = if hit.attachment_id == 0 {
             if email.remote_only && email.body.is_empty() {
                 continue;
@@ -967,10 +968,10 @@ pub fn hydrate_hits(store: &Store, hits: &mut [Hit]) {
             let Ok(text) = attach::read_text(attachment) else {
                 continue;
             };
-            text
+            // Without this a file indexed by an older version would leave the answers until it is indexed again.
+            if hash(&text) == reference.source_hash { text } else { attach::former_text(attachment).unwrap_or(text) }
         };
-        let hash: [u8; 32] = Sha256::digest(source.as_bytes()).into();
-        if hash != reference.source_hash {
+        if hash(&source) != reference.source_hash {
             continue;
         }
         if let Some(text) = source.get(reference.start as usize..reference.end as usize) {
@@ -1281,6 +1282,29 @@ mod tests {
         store.emails[0].remote_only = true;
         hydrate_hits(&store, &mut hits);
         assert!(hits[0].passage.is_empty());
+    }
+
+    #[test]
+    fn a_file_indexed_before_its_alphabet_was_looked_for_is_still_quoted() {
+        let root = temporary_root();
+        for (name, bytes, then) in [
+            ("conti.csv", &b"\xEF\xBB\xBFcitt\xC3\xA0;15"[..], "\u{feff}città;15"),
+            ("pagina.html", &b"<p>citt\xE0;15</p>"[..], "citt\u{fffd};15"),
+        ] {
+            let path = root.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            let file = crate::model::Attachment { id: 70, name: name.into(), path: Some(path.to_string_lossy().into_owned()), ..Default::default() };
+            let store = Store { emails: vec![Email { id: 7, attachments: vec![file], ..Default::default() }].into(), ..Default::default() };
+            // The text it has now, and the one it had when the passage was indexed.
+            for source in ["città;15", then] {
+                let start = source.find("citt").unwrap();
+                let reference = PassageReference { start: start as u32, end: source.len() as u32, source_hash: Sha256::digest(source.as_bytes()).into() };
+                let mut hits = [Hit { attachment_id: 70, reference: Some(reference), ..hit(7, 0.8) }];
+                hydrate_hits(&store, &mut hits);
+                assert_eq!(hits[0].passage, &source[start..], "{name}");
+            }
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

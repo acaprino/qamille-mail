@@ -496,14 +496,23 @@ pub(super) fn parse_message_inner(raw: &[u8], id: u64, account_id: u32, attach_d
         // A file name has a limit of 255: the end is kept, it holds the extension.
         let cut = safe.char_indices().map(|(at, _)| at).find(|at| safe.len() - at <= 150).unwrap_or(0);
         let safe = &safe[cut..];
-        let bytes = part.contents();
+        let bytes = crate::domain::attached_message::part_bytes(&msg, part);
         let path = attach_dir.and_then(|dir| {
             use sha2::{Digest, Sha256};
             let key = format!("{:x}", Sha256::digest(raw));
             let path = dir.join(format!("gmail-{account_id}-{key}-{i}-{safe}"));
             std::fs::create_dir_all(dir).ok()?;
-            std::fs::write(&path, bytes).ok()?;
+            std::fs::write(&path, &bytes).ok()?;
             Some(path.to_string_lossy().to_string())
+        });
+        // The words of a file whose alphabet only the message declares: read from the file alone, they would be others.
+        let inline_text = path.as_ref().and_then(|_| {
+            let declared = crate::domain::attached_message::part_text(&msg, part);
+            if declared == bytes {
+                return None;
+            }
+            let words = |bytes: &[u8]| attach::plain_text(&name, bytes).and_then(Result::ok);
+            words(&declared).filter(|text| text.len() <= 4 * 1024 * 1024 && words(&bytes).as_ref() != Some(text))
         });
         let mime = part
             .content_type()
@@ -515,7 +524,7 @@ pub(super) fn parse_message_inner(raw: &[u8], id: u64, account_id: u32, attach_d
             size: bytes.len() as u64,
             mime,
             path,
-            inline_text: None,
+            inline_text,
         });
     }
     // The same headers the original reads for its machine-mail checks.

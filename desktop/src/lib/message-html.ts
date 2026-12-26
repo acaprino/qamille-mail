@@ -53,3 +53,15 @@ export function messageDocument(html: string, dark = false): string {
   parsed.head.prepend(policy, referrer, style);
   return `<!doctype html>${parsed.documentElement.outerHTML}`;
 }
+
+/** The part of the message a picture asks for (`cid:`), named as its Content-ID; `null` for any other address. */
+export function contentId(src: string | null): string | null {
+  const name = /^\s*cid:(.*\S)/is.exec(src ?? '')?.[1];
+  if (!name) return null;
+  try {
+    return decodeURIComponent(name);
+  } catch {
+    // Not percent-encoded: the name as written.
+    return name;
+  }
+}

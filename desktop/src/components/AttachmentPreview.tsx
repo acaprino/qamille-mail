@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { useMedia } from '../ui/AppShell';
 import AttachmentViewer, { type ViewerPage } from '../ui/AttachmentViewer';
 import Button from '../ui/Button';
 import Icon from '../ui/Icon';
@@ -8,7 +9,7 @@ import { CommandError, call, errorText } from '../lib/api';
 import { decodeSourceFrame } from '../lib/embedded-preview/source-frame';
 import { EmbeddedPreviewSession } from '../lib/embedded-preview/session';
 import { humanSize } from '../lib/file-size';
-import { fixedBackendText, isItalian, tr } from '../lib/i18n';
+import { engineText, fixedBackendText, isItalian, tr } from '../lib/i18n';
 import { savedFileActions, savedFileNotice } from '../lib/saved-file';
 import { useReactive } from '../lib/store';
 import type { NoticeAction } from '../ui/Toaster';
@@ -25,6 +26,11 @@ export type AttachmentPreviewProps = {
   /** A document inside an attached message: attachment indexes from `attachment`. */
   path?: number[];
   notify: (message: string, error?: boolean, actions?: NoticeAction[]) => void;
+  /**
+   * The preview is the whole body of a panel: it has its own room at the edges, and the pages take the height the panel has
+   * left. Absent (a tab, whose page scrolls), they stop at the height Sigrid gives a viewer inside a page.
+   */
+  fill?: boolean;
 };
 
 /** A4 upright: the place of a page until the first one drawn gives the real measures. */
@@ -48,8 +54,10 @@ const noPath: number[] = [];
 function uniqueWarnings(values: string[]): string[] {
   return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
 }
+const engineError = (error: unknown) =>
+  engineText(error instanceof Error ? error.message : String(error), 'L’anteprima di questo documento non è riuscita: scaricalo per aprirlo.');
 
-export default function AttachmentPreview({ emailId, attachment, path = noPath, notify }: AttachmentPreviewProps) {
+export default function AttachmentPreview({ emailId, attachment, path = noPath, notify, fill = false }: AttachmentPreviewProps) {
   // Everything here is read again after awaits: it lives in one always-current object.
   const s = useReactive(() => ({
     status: 'loading' as 'loading' | 'visual' | 'text' | 'error',
@@ -145,7 +153,7 @@ export default function AttachmentPreview({ emailId, attachment, path = noPath, 
         return;
       }
       s.status = 'error';
-      s.errorMessage = errorText(error);
+      s.errorMessage = next ? engineError(error) : errorText(error);
     }
   }
 
@@ -195,7 +203,7 @@ export default function AttachmentPreview({ emailId, attachment, path = noPath, 
       return true;
     } catch (error) {
       if (expectedOpen !== tokens.current.open) return false;
-      s.pageError = errorText(error);
+      s.pageError = engineError(error);
       return false;
     }
   }
@@ -298,6 +306,16 @@ export default function AttachmentPreview({ emailId, attachment, path = noPath, 
   }
 
   const { status, session, pages, zoom, rotation, pageError, text, textLoading } = s;
+  // As they are read: in Italian the notes without a translation are one sentence.
+  const notes = uniqueWarnings(
+    s.warnings.map((note) => engineText(note, 'Alcune parti del documento non si vedono nell’anteprima: ci sono nel file scaricato.')),
+  );
+  // Text, a wait and an error scroll with the panel. So does a document with many notes over it, or with any in a window
+  // shorter than 620 px, as the app's zoom can make it (at 100 % the smallest has 630): they do not shrink, and could
+  // leave its pages no height.
+  const tall = useMedia('(height >= 620px)');
+  const noteCount = notes.length + (s.errorMessage ? 1 : 0) + (pageError ? 1 : 0);
+  const filled = fill && status === 'visual' && noteCount <= (tall ? 4 : 0);
   const shown =
     status === 'text'
       ? tr('Testo estratto', 'Extracted text')
@@ -306,7 +324,7 @@ export default function AttachmentPreview({ emailId, attachment, path = noPath, 
         : tr('Anteprima', 'Preview');
 
   return (
-    <Column as="section" gap="md" aria-label={tr('Anteprima dell’allegato', 'Attachment preview')}>
+    <Column as="section" gap="md" pad={fill ? 'lg' : undefined} fill={filled} aria-label={tr('Anteprima dell’allegato', 'Attachment preview')}>
       {/* The panel shows the name: a screen reader also hears the size and what is shown. */}
       <Text srOnly>{`${attachment.name}, ${humanSize(attachment.size)} · ${shown}`}</Text>
       <Cluster>
@@ -351,9 +369,7 @@ export default function AttachmentPreview({ emailId, attachment, path = noPath, 
           )}
         />
       )}
-      {!!s.warnings.length && (
-        <Note title={tr('Note sull’anteprima', 'Preview notes')} items={s.warnings.map(fixedBackendText)} />
-      )}
+      {!!notes.length && <Note title={tr('Note sull’anteprima', 'Preview notes')} items={notes} />}
 
       {status === 'loading' ? (
         <Loading label={textLoading ? tr('Estrazione del testo…', 'Extracting text…') : tr('Preparazione dell’anteprima…', 'Preparing preview…')}>
@@ -375,7 +391,7 @@ export default function AttachmentPreview({ emailId, attachment, path = noPath, 
           {/* The panel names the file: the viewer's own head says what it shows and the page one is at. */}
           <AttachmentViewer
             presentation="inline"
-            bounded
+            bounded={!filled}
             title={shown}
             status={{ kind: 'ready' }}
             pages={pages}

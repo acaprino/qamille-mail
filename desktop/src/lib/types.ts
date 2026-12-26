@@ -94,6 +94,11 @@ export interface AttachedMessage {
   body_html: string;
   attachments: AttachedPart[];
 }
+/** A picture a message carries in its text (`cid:`). No `src`: a kind Qamille does not draw. */
+export interface InlinePicture {
+  cid: string;
+  src: string | null;
+}
 export interface Attachment {
   id: number;
   name: string;

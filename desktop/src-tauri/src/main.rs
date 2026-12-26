@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod commands;
 mod native_feel;
+mod notices;
 mod recovery;
 mod reminders;
 mod runtime;
@@ -249,6 +250,7 @@ fn main() {
             mail_sync_status,
             read_attachment,
             read_attached_message,
+            message_pictures,
             attachment_preview_source,
             attachment_save,
             saved_files::saved_file_open, saved_files::saved_file_reveal,
@@ -271,7 +273,7 @@ fn main() {
             import_sender_aliases,
             save_sender_settings,
             open_link,
-            launch_args::take_launch_mailto, mail_handler::mail_handler_status, mail_handler::mail_handler_register, mail_handler::mail_handler_unregister,
+            launch_args::take_launch_mailto, notices::take_background_notices, mail_handler::mail_handler_status, mail_handler::mail_handler_register, mail_handler::mail_handler_unregister,
             summarize_mail,
             ask_assistant,
             indexing_status,
@@ -423,11 +425,11 @@ fn setup_app(
                 Ok(()) => {
                     let _ = startup_handle.emit("startup-recovery-done", ());
                 }
-                Err(error) => { let _ = startup_handle.emit_to("main", "background-notice", error.message); }
+                Err(error) => notices::say(&startup_handle, error.message),
             }
-            // Said after recovery, when the window's listeners are up: a damaged store must never
-            // pass silently, and a mailbox still on the slow file says how to get off it. The words
-            // are translated in `src/lib/backend-text.ts`.
+            // Said after recovery, and kept until the page listens (`notices.rs`): a damaged store
+            // must never pass silently, and a mailbox still on the slow file says how to get off it.
+            // The words are translated in `src/lib/backend-text.ts`.
             let migration = &startup_state.migration;
             let notice = if migration.damaged {
                 Some("The mail data file store.json was unreadable; it was preserved as store.damaged.json and the workspace started empty.")
@@ -438,12 +440,12 @@ fn setup_app(
                 })
             };
             if let Some(notice) = notice {
-                let _ = startup_handle.emit_to("main", "background-notice", notice);
+                notices::say(&startup_handle, notice);
             }
         })?;
     // Storage maintenance: deadline sleep + one pass, never inside a
     // user write (ADR-0007 decision 2). Errors surface like every other
-    // background thread's, via `background-notice`.
+    // background thread's, via `notices::say`.
     let maintenance = state.maintenance.clone();
     let maintenance_repository = state.repository();
     let maintenance_handle = handle.clone();
@@ -452,7 +454,7 @@ fn setup_app(
         .spawn(move || loop {
             maintenance.wait_until_due();
             if let Err(error) = maintenance.run_once() {
-                let _ = maintenance_handle.emit_to("main", "background-notice", error.message);
+                notices::say(&maintenance_handle, error.message);
             }
             if let Err(error) = qamille::mcp::server::prune_managed_files(maintenance_repository.as_ref()) {
                 native_feel::report(&format!("MCP file cleanup: {}", error.code));
@@ -463,7 +465,7 @@ fn setup_app(
     std::thread::Builder::new().name("qamille-mail-index".into()).spawn(move || {
         // Once at startup; afterwards the maintenance thread keeps storage reconciled.
         if let Err(error) = indexer.reconcile_storage() {
-            let _ = index_handle.emit_to("main", "background-notice", error.message);
+            notices::say(&index_handle, error.message);
         }
         // `indexing-changed` at most once a second while batches follow each other.
         let mut announced: Option<std::time::Instant> = None;
@@ -473,8 +475,8 @@ fn setup_app(
             let worked = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| indexer.step())) {
                 Ok(Ok(true)) => true,
                 Ok(Ok(false)) => false,
-                Ok(Err(error)) => { let _ = index_handle.emit_to("main", "background-notice", error.message); false }
-                Err(_) => { let _ = index_handle.emit_to("main", "background-notice", "Indexing hit an unexpected error and will continue."); false }
+                Ok(Err(error)) => { notices::say(&index_handle, error.message); false }
+                Err(_) => { notices::say(&index_handle, "Indexing hit an unexpected error and will continue."); false }
             };
             unannounced |= worked;
             if unannounced && (!worked || announced.is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(1))) {
@@ -510,7 +512,7 @@ fn setup_app(
                 Ok(_) => last_error.clear(),
                 Err(error) if error.message != last_error => {
                     last_error = error.message.clone();
-                    let _ = meeting_handle.emit_to("main", "background-notice", error.message);
+                    notices::say(&meeting_handle, error.message);
                 }
                 Err(_) => {}
             }
@@ -540,14 +542,14 @@ fn setup_app(
             let deadline = match undo.next_deadline() {
                 Ok(deadline) => deadline,
                 Err(error) => {
-                    let _ = undo_handle.emit_to("main", "background-notice", error.message);
+                    notices::say(&undo_handle, error.message);
                     std::thread::sleep(std::time::Duration::from_secs(5));
                     continue;
                 }
             };
             undo.wait_for_work(deadline);
             if let Err(error) = undo.commit_due(&workers) {
-                let _ = undo_handle.emit_to("main", "background-notice", error.message);
+                notices::say(&undo_handle, error.message);
                 std::thread::sleep(std::time::Duration::from_secs(5));
             }
         }
@@ -559,7 +561,8 @@ fn setup_app(
         let sync = state.sync.clone();
         let sync_handle = handle.clone();
         std::thread::Builder::new().name("qamille-mailbox-sync".into()).spawn(move || {
-            // Let the main window attach its listeners, so the first notice is not lost.
+            // Let the main window attach its listeners: a notice waits for it (`notices.rs`), an
+            // `app-event` does not.
             std::thread::sleep(std::time::Duration::from_secs(8));
             let mut last = String::new();
             loop {
@@ -570,7 +573,7 @@ fn setup_app(
                     Ok(None) => {}
                     Err(error) => {
                         if error.message != last {
-                            let _ = sync_handle.emit_to("main", "background-notice", error.message.clone());
+                            notices::say(&sync_handle, error.message.clone());
                             last = error.message;
                         }
                     }
@@ -585,7 +588,8 @@ fn setup_app(
         // Every enabled Google book is read at startup and then every 10 minutes;
         // each distinct failure reaches the main window once.
         let mut last = String::new();
-        // Let the main window attach its listeners, so the first notice is not lost.
+        // Let the main window attach its listeners: a notice waits for it (`notices.rs`),
+        // `contacts-changed` does not.
         std::thread::sleep(std::time::Duration::from_secs(5));
         loop {
             let message = match contacts.sync_all() {
@@ -596,7 +600,7 @@ fn setup_app(
             };
             if message != last {
                 if !message.is_empty() {
-                    let _ = contacts_handle.emit_to("main", "background-notice", message.clone());
+                    notices::say(&contacts_handle, message.clone());
                 }
                 last = message;
             }
@@ -614,10 +618,10 @@ fn setup_app(
             // thread only surfaces the errors as notices.
             match sync.step(std::time::Duration::from_secs(1)) {
                 Ok(report) => {
-                    for error in report.errors { let _ = sync_handle.emit_to("main", "background-notice", error); }
+                    for error in report.errors { notices::say(&sync_handle, error); }
                 }
                 Err(error) => {
-                    let _ = sync_handle.emit_to("main", "background-notice", error.message);
+                    notices::say(&sync_handle, error.message);
                     std::thread::sleep(std::time::Duration::from_secs(5));
                 }
             }
@@ -705,7 +709,7 @@ fn setup_app(
                 let deadline = match state.scheduler.next_deadline() {
                     Ok(deadline) => deadline,
                     Err(e) => {
-                        let _ = handle.emit_to("main", "background-notice", e.message);
+                        notices::say(&handle, e.message);
                         std::thread::sleep(std::time::Duration::from_secs(5));
                         continue;
                     }
@@ -718,13 +722,13 @@ fn setup_app(
                 };
                 state.scheduler.wait_for_deadline(wait);
                 match state.scheduler.tick() {
-                    Ok(notices) => {
-                        for note in notices {
-                            let _ = handle.emit_to("main", "background-notice", note);
+                    Ok(notes) => {
+                        for note in notes {
+                            notices::say(&handle, note);
                         }
                     }
                     Err(e) => {
-                        let _ = handle.emit_to("main", "background-notice", e.message);
+                        notices::say(&handle, e.message);
                     }
                 }
             }

@@ -155,14 +155,15 @@ fn decode(s: &str) -> String {
     String::from_utf8_lossy(&out).to_string()
 }
 
-/// `login_hint` makes Google's page start on that account instead of the browser's current one.
+/// `login_hint` makes Google's page start on that account instead of the browser's current one. Without it the person
+/// chooses: asked only for the consent, Google goes on with the account that is already open.
 pub fn auth_url(client_id: &str, redirect: &str, state: &str, challenge: &str, login_hint: &str) -> String {
-    let hint = match login_hint.trim() {
-        "" => String::new(),
-        h => format!("&login_hint={}", encode(h)),
+    let prompt = match login_hint.trim() {
+        "" => "select_account%20consent".to_string(),
+        hint => format!("consent&login_hint={}", encode(hint)),
     };
     format!(
-        "{AUTH_URL}?response_type=code&client_id={}&redirect_uri={}&scope={}&state={}&code_challenge={}&code_challenge_method=S256&access_type=offline&prompt=consent{hint}",
+        "{AUTH_URL}?response_type=code&client_id={}&redirect_uri={}&scope={}&state={}&code_challenge={}&code_challenge_method=S256&access_type=offline&prompt={prompt}",
         encode(client_id),
         encode(redirect),
         encode(&every_scope()),
@@ -490,9 +491,11 @@ mod tests {
 
     #[test]
     fn the_browser_is_told_which_account_to_use() {
-        let u = auth_url("id.apps", "http://127.0.0.1:5000", "st", "ch", " a.caprino@tri-tech.it ");
-        assert!(u.contains("&login_hint=a.caprino%40tri-tech.it"), "{u}");
-        assert!(!auth_url("id.apps", "http://127.0.0.1:5000", "st", "ch", "  ").contains("login_hint"));
+        let u = auth_url("id.apps", "http://127.0.0.1:5000", "st", "ch", " ada@example.com ");
+        assert!(u.ends_with("&prompt=consent&login_hint=ada%40example.com"), "{u}");
+        // Nobody named an account: the person chooses, even when the browser has one open already.
+        let u = auth_url("id.apps", "http://127.0.0.1:5000", "st", "ch", "  ");
+        assert!(u.ends_with("&prompt=select_account%20consent"), "{u}");
     }
 
     #[test]

@@ -164,12 +164,17 @@ pub fn apply_startup_preferences(window: &WebviewWindow) -> bool {
 }
 
 /// The least the main window may measure, in logical pixels: `minWidth` and
-/// `minHeight` of its window config (1000 x 640 in `tauri.conf.json`).
+/// `minHeight` of its window config (1000 x 640 in `tauri.conf.json`), without
+/// the window's invisible frame.
 fn min_logical_size(window: &WebviewWindow) -> (u32, u32) {
     let config = window.app_handle().config();
     let main = config.app.windows.iter().find(|candidate| candidate.label == window.label());
     let least = |value: Option<f64>, fallback: u32| value.filter(|v| v.is_finite() && *v > 0.0).map_or(fallback, |v| v.ceil() as u32);
-    (least(main.and_then(|m| m.min_width), 1000), least(main.and_then(|m| m.min_height), 640))
+    let whole = (least(main.and_then(|m| m.min_width), 1000), least(main.and_then(|m| m.min_height), 640));
+    match (window.outer_size(), window.inner_size(), window.scale_factor()) {
+        (Ok(outer), Ok(inner), Ok(scale)) => placement::without_frame(whole, (outer.width, outer.height), (inner.width, inner.height), scale),
+        _ => whole,
+    }
 }
 
 /// Puts the hidden window where it was, if that is still on a connected monitor

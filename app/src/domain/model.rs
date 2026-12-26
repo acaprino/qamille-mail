@@ -61,7 +61,7 @@ pub struct Attachment {
     pub mime: String,
     /// File saved on disk (real mail).
     pub path: Option<String>,
-    /// Inline text for sample mail.
+    /// Inline text for sample mail, and the words of a kept file whose alphabet only its message declares.
     pub inline_text: Option<String>,
 }
 

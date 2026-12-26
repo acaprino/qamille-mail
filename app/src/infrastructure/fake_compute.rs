@@ -89,8 +89,11 @@ impl ComputeGateway for FakeCompute {
         }
         Ok(bag_of_words("image picture photo"))
     }
-    fn extract_document(&self, _name: &str, bytes: &[u8]) -> AppResult<String> {
+    fn extract_document(&self, name: &str, bytes: &[u8]) -> AppResult<String> {
         self.record("extract")?;
+        if !super::attach::needs_reader(name) {
+            return Err(AppError::new(codes::DOCUMENT_UNREADABLE, "Binary file, no text preview."));
+        }
         Ok(String::from_utf8_lossy(bytes).trim().to_owned())
     }
     fn health(&self) -> AppResult<ComputeHealth> {

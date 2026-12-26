@@ -218,7 +218,7 @@ impl DesktopState {
                 context.clone(),
                 Arc::new(ConfiguredAssistant),
                 search.clone(),
-            ).with_meetings(meetings),
+            ).with_meetings(meetings).with_event_dates(qamille::mcp::calendar::event_dates),
             accounts: application::accounts::AccountService::new(
                 context.clone(),
                 Arc::new(GoogleOAuth),

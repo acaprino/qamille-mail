@@ -760,7 +760,7 @@ fn attachment_from_original(raw: &[u8], email: &Email, attachment_id: u64) -> Re
     parsed
         .attachments()
         .nth(index)
-        .map(|part| part.contents().to_vec())
+        .map(|part| crate::domain::attached_message::part_bytes(&parsed, part).into_owned())
         .ok_or_else(|| "The attachment is no longer in this message".into())
 }
 
@@ -786,7 +786,7 @@ fn parse_downloaded_content(raw: &[u8], email: &Email, extract_attachments: bool
         {
             if extract_attachments {
                 attachment.inline_text =
-                    super::attach::bytes_to_text(&attachment.name, part.contents()).ok();
+                    super::attach::bytes_to_text(&attachment.name, &crate::domain::attached_message::part_text(&parsed, part)).ok();
             }
         }
     }
@@ -828,6 +828,19 @@ fn an_online_attachment_is_the_part_its_id_names_even_when_names_repeat() {
     assert_eq!(attachment_from_original(raw, &email, 10).unwrap(), b"second");
     assert_eq!(attachment_from_original(raw, &email, 20).unwrap(), [0xFF, 0xD8, 0xFF, 0xD9]);
     assert!(attachment_from_original(raw, &email, 99).is_err());
+}
+
+#[cfg(test)]
+#[test]
+fn an_online_text_file_keeps_its_bytes_and_is_read_with_its_accents() {
+    let raw = b"From: ada@example.com\r\nSubject: Conti\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nEcco.\r\n--b\r\nContent-Type: text/csv; name=conti.csv\r\nContent-Disposition: attachment; filename=conti.csv\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\ncitt=E0;perch=E9\r\n--b--\r\n";
+    let listed = crate::model::Attachment { id: 20, name: "conti.csv".into(), mime: "text/csv".into(), ..Default::default() };
+    let email = Email { id: 9, attachments: vec![listed], ..Default::default() };
+    assert_eq!(attachment_from_original(raw, &email, 20).unwrap(), b"citt\xE0;perch\xE9");
+    assert_eq!(parse_downloaded_content(raw, &email, true).unwrap().attachments[0].inline_text.as_deref(), Some("città;perché"));
+    // An alphabet only the message declares is still read.
+    let raw = b"From: ada@example.com\r\nSubject: Nota\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nEcco.\r\n--b\r\nContent-Type: text/plain; name=nota.txt; charset=koi8-r\r\nContent-Disposition: attachment; filename=nota.txt\r\n\r\n\xF0\xD2\xC9\xD7\xC5\xD4\r\n--b--\r\n";
+    assert_eq!(parse_downloaded_content(raw, &email, true).unwrap().attachments[0].inline_text.as_deref(), Some("Привет"));
 }
 
 #[cfg(test)]

@@ -69,6 +69,17 @@ export function fixedBackendText(value: string): string {
   return value.includes('\n') ? value : backendText(value);
 }
 
+/**
+ * A sentence of a document engine in the interface language. The engines are updated on their own: in Italian one with
+ * no translation here becomes `otherwise`, never their English.
+ */
+export function engineText(message: string, otherwise: string): string {
+  const shown = fixedBackendText(message);
+  // One its engine wrote in Italian also comes back unchanged, but it has an English text.
+  const known = shown !== message || backendTextEnglish(message) !== message;
+  return isItalian() && !known ? otherwise : shown;
+}
+
 const FOLDERS: Record<string, [string, string]> = {
   Inbox: ['Posta in arrivo', 'Inbox'],
   Tasks: ['Da fare', 'To do'],

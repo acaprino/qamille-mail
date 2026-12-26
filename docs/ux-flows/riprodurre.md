@@ -175,8 +175,9 @@ L’interfaccia è fatta solo di componenti di Sigrid. Qualche cosa da sapere pe
   accanto (Completa, Fissa) sono fratelli del pulsante della riga.
 - **Caselle di spunta e radio**: l’`<input>` di Sigrid è nascosto alla vista. Si fa clic su `[data-slot=checkbox]`, sul
   testo dell’etichetta o sul `<label>` che contiene il radio; `getByRole('checkbox')` serve per leggere lo stato.
-- **Navigazione**: le cinque pagine sono in `navigation "Navigazione principale"`; cartelle, sezioni delle impostazioni,
-  attività e impostazioni sono in `navigation "Barra laterale"`.
+- **Navigazione**: le cinque pagine sono in `[data-slot=toolbar-tabs]` a ogni larghezza, ma in
+  `navigation "Navigazione principale"` solo da 1140 px in su o, nell’anteprima, sotto i 620 px; cartelle, sezioni delle
+  impostazioni, attività e impostazioni sono in `navigation "Barra laterale"`.
 - **Compositore**: `.composer-panel`; le bozze aperte in basso sono `.composer-dock`.
 - **Ricerca**: il campo è `searchbox "Cerca email"` (si legge «Cerca nella posta»), il pannello sotto è
   `#search-filters-popover`.

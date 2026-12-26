@@ -512,6 +512,7 @@ fn normalize(v: &mut Value) {
             m.remove("path");
             m.remove("audio_path");
             m.remove("password");
+            m.remove("inline_text"); // read_attachment gives it in pages
             for (k, v) in m {
                 if (k == "id" || k.ends_with("_id")) && v.is_number() {
                     *v = Value::String(v.to_string());
@@ -1307,14 +1308,19 @@ fn create_draft(context: Arc<ServiceContext>, a: &Value) -> AppResult<Draft> {
         d.attachments = staged.paths;
         d.request_id = request_id.clone();
         if let Some(e) = source.as_ref().filter(|_| mode == "reply_all") {
-            let mut seen: HashSet<_> = store.accounts.iter()
-                .flat_map(|account| std::iter::once(&account.email).chain(account.aliases.iter().map(|alias| &alias.email)))
-                .chain(e.reply_recipients().iter())
+            let own = |to: &str| !crate::application::drafts::owners(store, to).is_empty();
+            // A plain reply can go to another mailbox of the person. To everyone they all stay out, as in the window
+            // (lib/reply-all.ts), unless nobody else is in To.
+            let others: Vec<_> = e.to.iter().filter(|to| !own(to)).cloned().collect();
+            if own(&e.from_addr) && e.reply_to_addresses.iter().all(|to| own(to)) && !others.is_empty() {
+                d.to = others.join(", ");
+            }
+            let mut seen: HashSet<_> = e.reply_recipients().iter()
                 .chain(crate::application::drafts::addresses(&d.to).iter())
                 .map(|address| address.to_lowercase())
                 .collect();
             d.cc = e.to.iter().chain(&e.cc)
-                .filter(|s| seen.insert(s.to_lowercase()))
+                .filter(|s| !own(s) && seen.insert(s.to_lowercase()))
                 .cloned().collect::<Vec<_>>().join(", ");
         }
         patch(&mut d, a)?;
@@ -2168,6 +2174,21 @@ mod tests {
             false
         );
         assert!(call(ctx, "read_email", &json!({"id":8,"account_id":2})).is_err());
+    }
+    #[test]
+    fn the_files_of_a_message_are_listed_without_their_text() {
+        let ctx = context();
+        ctx.update(|store| {
+            store.emails[0].attachments = vec![crate::model::Attachment { id: 41, name: "nota.txt".into(), inline_text: Some("Totale 15 €".into()), ..Default::default() }];
+            Ok(())
+        })
+        .unwrap();
+        let listed = call(ctx.clone(), "list_attachments", &json!({"email_id":8})).unwrap();
+        let read = call(ctx, "read_email", &json!({"id":8})).unwrap();
+        for file in [&listed["data"]["items"][0], &read["data"]["attachments"][0]] {
+            assert_eq!(file["name"], "nota.txt");
+            assert!(file.get("inline_text").is_none());
+        }
     }
     #[test]
     fn file_task_storage_is_tested_in_an_isolated_child() {

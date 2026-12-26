@@ -184,9 +184,10 @@ export function parseLocalDateTime(value: string, timeZone = regionalTimeZone())
   }
   if (!candidates.size)
     throw new Error(
-      regionalLocale().startsWith('it')
-        ? 'Questo orario non esiste nel fuso selezionato. Scegli un altro orario.'
-        : 'This time does not exist in the selected time zone. Choose another time.',
+      wording(
+        'Questo orario non esiste nel fuso selezionato. Scegli un altro orario.',
+        'This time does not exist in the selected time zone. Choose another time.',
+      ),
     );
   return Math.min(...candidates);
 }
@@ -219,6 +220,19 @@ const cityNames: Record<string, string> = {
   'America/Los_Angeles': 'Los Angeles',
   'Asia/Tokyo': 'Tokyo',
   UTC: 'UTC',
+  // Renamed since: WebView2 still lists the old identifier, which is the one saved.
+  'Asia/Calcutta': 'Kolkata · Calcutta',
+  'Europe/Kiev': 'Kyiv · Kiev',
+  'Asia/Saigon': 'Ho Chi Minh · Saigon',
+  'Asia/Katmandu': 'Kathmandu · Katmandu',
+  'Asia/Rangoon': 'Yangon · Rangoon',
+  'America/Godthab': 'Nuuk · Godthab',
+  'America/Coral_Harbour': 'Atikokan · Coral Harbour',
+  'Africa/Asmera': 'Asmara · Asmera',
+  'Atlantic/Faeroe': 'Faroe · Faeroe',
+  'Pacific/Enderbury': 'Kanton · Enderbury',
+  'Pacific/Ponape': 'Pohnpei · Ponape',
+  'Pacific/Truk': 'Chuuk · Truk',
 };
 
 /** Browser-bundled IANA names: no geolocation, permission, or network needed. */

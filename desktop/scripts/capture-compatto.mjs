@@ -61,8 +61,8 @@ const skip = (reason) => {
 
 const either = (it, en) => new RegExp(`^(?:${it}|${en})(?:\\s*\\d+)?$`, 'i');
 const button = (scope, it, en) => scope.getByRole('button', { name: either(it, en) }).first();
-// The places are in the title bar, or at the foot of a narrow window.
-const place = (page, it, en) => button(page.getByRole('navigation', { name: either('Navigazione principale', 'Main navigation') }), it, en).click();
+// The places are in the title bar, in a row under it, or at the foot of a narrow window.
+const place = (page, it, en) => button(page.locator('[data-slot="toolbar-tabs"]'), it, en).click();
 const visible = async (locator, ms = 4000) => {
   try {
     await locator.first().waitFor({ state: 'visible', timeout: ms });

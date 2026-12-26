@@ -64,6 +64,9 @@ impl MailGateway for Adapter {
             .push((format!("{}:login", self.provider), a.id));
         Ok(())
     }
+    fn inline_pictures(&self, _: &Account, _: &Email, _: &[String]) -> AppResult<Vec<(String, Vec<u8>)>> {
+        Ok(vec![(self.provider.into(), vec![])])
+    }
 }
 struct Secrets(HashMap<String, String>);
 impl SecretStore for Secrets {
@@ -175,6 +178,8 @@ fn one_context_routes_accounts_to_distinct_adapters_and_capabilities() {
         context.mail.list_remote_drafts(&beta).unwrap_err().code,
         "unsupported_capability"
     );
+    // A provider answers for its own pictures: the general way downloads whole messages.
+    assert_eq!(context.mail.inline_pictures(&beta, &Email::default(), &[]).unwrap(), [("beta".to_string(), vec![])]);
 }
 
 #[test]

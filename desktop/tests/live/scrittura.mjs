@@ -217,11 +217,12 @@ export default [
     await filled('Dal browser');
   }],
   ['Una bozza si salva, si riapre e si elimina', async (app) => {
-    await app.write({ to: FRIEND, subject: 'Bozza da riprendere', body: 'Metà del testo' });
+    await app.write({ to: FRIEND, subject: 'Bozza da riprendere', body: 'Metà  del testo' });
     await app.button('Salva e chiudi la bozza', app.composer).click();
     await reopen(app, 'Bozza da riprendere');
     await app.page.getByText('Le bozze restano su questo computer finché non le invii.').waitFor();
     await app.composer.getByText('Metà del testo').waitFor();
+    assert.match(await app.field('Corpo del messaggio', app.composer).evaluate((node) => node.textContent), /Metà[ \u00a0]{2}del testo/);
     assert.equal(await app.field('Oggetto', app.composer).inputValue(), 'Bozza da riprendere');
     await discard(app, 'Bozza da riprendere');
   }],

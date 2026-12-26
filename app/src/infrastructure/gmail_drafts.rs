@@ -155,7 +155,7 @@ fn parse_at(value: &Value, account: &Account, root: &std::path::Path) -> AppResu
         if name.chars().any(|ch| ch.is_control() || r#"\/:*?"<>|"#.contains(ch)) {
             return Err(AppError::validation("The cloud draft contains an invalid attachment name"));
         }
-        files.push((std::ffi::OsString::from(name), part.contents().to_vec()));
+        files.push((std::ffi::OsString::from(name), crate::domain::attached_message::part_bytes(&parsed, part).into_owned()));
     }
     let staged = super::portable_files::stage_draft_attachment_bytes(root, files)?;
     let bcc = parsed
@@ -491,7 +491,10 @@ mod tests {
         for (path, name) in again.draft.attachments.iter().zip(["first.txt", "second.txt"]) {
             assert_eq!(std::path::Path::new(path).file_name().unwrap(), name);
         }
-        drop((first, again));
+        // A text file comes back with its own bytes, whatever its alphabet.
+        let sheet = parse(b"From: me@example.com\r\nSubject: Files\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nBody\r\n--b\r\nContent-Type: text/csv; name=conti.csv\r\nContent-Disposition: attachment; filename=conti.csv\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\ncitt=E0\r\n--b--\r\n").unwrap();
+        assert_eq!(std::fs::read(&sheet.draft.attachments[0]).unwrap(), b"citt\xE0");
+        drop((first, again, sheet));
         std::fs::remove_dir_all(root).unwrap();
     }
 

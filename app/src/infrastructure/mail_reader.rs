@@ -1,13 +1,13 @@
-//! A short-lived, read-only Gmail connection for message text, without attachments.
+//! A short-lived, read-only Gmail connection for message text and the pictures inside it, without attachments.
 use super::mail;
 use super::mail::extension::GmailExtensions;
 use crate::model::{Account, Email};
 use imap_proto::{BodyStructure, MessageSection, SectionPath};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{BTreeMap, HashMap, VecDeque},
     io::{Read, Write},
-    sync::{Condvar, Mutex},
+    sync::{Arc, Condvar, Mutex},
     time::{Duration, Instant},
 };
 
@@ -19,6 +19,8 @@ const POOLED_PER_ACCOUNT: usize = 2;
 /// The most reads in flight per account, so reader sockets (in use plus idle) stay at
 /// `POOLED_PER_ACCOUNT` and INV-003 keeps the rest of the 4 for the worker and the sync.
 const MAX_IN_FLIGHT: usize = POOLED_PER_ACCOUNT;
+/// How many pictures one command asks for: a server limits how long a command can be.
+const PICTURES_PER_COMMAND: usize = 50;
 
 /// Read-only sessions pooled per account: `.0` the idle sessions, `.1` the reads in flight per
 /// account, `.2` signalled when a read finishes. The locks only guard those maps: they are never
@@ -77,20 +79,38 @@ fn connection_key(account: &Account) -> Result<String, String> {
     ))
 }
 
+/// The turn of an account to download pictures, one download at a time: its other read slot stays free for the text of the
+/// next message, and an account that does not answer holds up no other (INV-001).
+fn picture_turn(account_id: u32) -> Arc<Mutex<()>> {
+    static TURNS: Mutex<BTreeMap<u32, Arc<Mutex<()>>>> = Mutex::new(BTreeMap::new());
+    TURNS.lock().unwrap_or_else(|e| e.into_inner()).entry(account_id).or_default().clone()
+}
+
 impl MailReader {
     pub fn read(&self, account: &Account, email: &Email) -> Result<Email, String> {
         self.read_with(account, email, mail::connect, read_message)
     }
+
+    /// See `MailGateway::inline_pictures`.
+    pub fn pictures(&self, account: &Account, email: &Email, ids: &[String]) -> Result<Vec<(String, Vec<u8>)>, String> {
+        let turn = picture_turn(account.id);
+        let _turn = turn.lock().unwrap_or_else(|e| e.into_inner());
+        self.read_with(account, email, mail::connect, |session, account, email| {
+            let uid = locate(session, account, email)?;
+            let extensions = session.extensions.clone();
+            read_pictures(session, Some(&extensions), uid, ids, crate::application::ports::PICTURES_AT_ONCE)
+        })
+    }
 }
 
 impl<S> MailReader<S> {
-    fn read_with(
+    fn read_with<R>(
         &self,
         account: &Account,
         email: &Email,
         connect: impl Fn(&Account) -> Result<S, String>,
-        fetch: impl Fn(&mut S, &Account, &Email) -> Result<Email, String>,
-    ) -> Result<Email, String> {
+        fetch: impl Fn(&mut S, &Account, &Email) -> Result<R, String>,
+    ) -> Result<R, String> {
         let key = connection_key(account)?;
         // Held until the session is back in the pool, so at most MAX_IN_FLIGHT sockets per account.
         let _permit = self.acquire(account.id)?;
@@ -249,6 +269,28 @@ fn text_parts(structure: &BodyStructure<'_>, path: Vec<u32>) -> Vec<TextPart> {
     }
 }
 
+/// What to ask for to have a part: its headers, which say how it is encoded, and its bytes.
+fn asked(path: &[u32]) -> String {
+    let path = path.iter().map(u32::to_string).collect::<Vec<_>>().join(".");
+    format!("BODY.PEEK[{path}.MIME] BODY.PEEK[{path}]")
+}
+
+/// A part as a message of its own, from the answer to `asked`.
+fn part_source(row: &imap::types::Fetch, path: &[u32]) -> Result<Vec<u8>, String> {
+    let mime = row
+        .section(&SectionPath::Part(path.to_vec(), Some(MessageSection::Mime)))
+        .ok_or("Gmail did not return the text encoding")?;
+    let body = row
+        .section(&SectionPath::Part(path.to_vec(), None))
+        .ok_or("Gmail did not return the message text")?;
+    let mut raw = mime.to_vec();
+    if !raw.ends_with(b"\r\n\r\n") {
+        raw.extend_from_slice(b"\r\n");
+    }
+    raw.extend_from_slice(body);
+    Ok(raw)
+}
+
 pub(super) fn read_text<T: Read + Write>(
     session: &mut imap::Session<T>,
     stream: Option<&dyn GmailExtensions>,
@@ -330,21 +372,7 @@ pub(super) fn read_text<T: Read + Write>(
     if wanted.is_empty() {
         return Ok(loaded);
     }
-    let dotted = |part: &TextPart| {
-        part.path
-            .iter()
-            .map(u32::to_string)
-            .collect::<Vec<_>>()
-            .join(".")
-    };
-    let sections = wanted
-        .iter()
-        .map(|part| {
-            let path = dotted(part);
-            format!("BODY.PEEK[{path}.MIME] BODY.PEEK[{path}]")
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
+    let sections = wanted.iter().map(|part| asked(&part.path)).collect::<Vec<_>>().join(" ");
     let fetched = session
         .uid_fetch(uid.to_string(), format!("(UID {sections})"))
         .map_err(|e| e.to_string())?;
@@ -354,26 +382,13 @@ pub(super) fn read_text<T: Read + Write>(
         .ok_or("Gmail did not return the message text")?;
     let mut html_text = String::new();
     for part in wanted {
-        let mime = row
-            .section(&SectionPath::Part(
-                part.path.clone(),
-                Some(MessageSection::Mime),
-            ))
-            .ok_or("Gmail did not return the text encoding")?;
-        let body = row
-            .section(&SectionPath::Part(part.path.clone(), None))
-            .ok_or("Gmail did not return the message text")?;
-        let mut raw = mime.to_vec();
-        if !raw.ends_with(b"\r\n\r\n") {
-            raw.extend_from_slice(b"\r\n");
-        }
-        raw.extend_from_slice(body);
+        let raw = part_source(row, &part.path)?;
         #[cfg(test)]
         if std::env::var_os("QAMILLE_PROBE_READER").is_some() {
             let parsed = mail_parser::MessageParser::default().parse(&raw).unwrap();
             eprintln!(
                 "mail_probe encoded_bytes={} plain={} html={} attachments={}",
-                body.len(),
+                raw.len(),
                 parsed.body_text(0).is_some(),
                 parsed.body_html(0).is_some(),
                 parsed.attachments().count()
@@ -415,11 +430,66 @@ fn read_whole<T: Read + Write>(session: &mut imap::Session<T>, uid: u32, email: 
     Ok(loaded)
 }
 
-fn read_message(
-    session: &mut mail::Session,
-    account: &Account,
-    email: &Email,
-) -> Result<Email, String> {
+/// The parts of a message that have a Content-ID: their place and their size. Not those of an attached message.
+fn named_parts<'a>(structure: &'a BodyStructure<'_>, path: Vec<u32>, found: &mut HashMap<&'a str, (Vec<u32>, usize)>) {
+    match structure {
+        BodyStructure::Multipart { bodies, .. } => {
+            for (index, body) in bodies.iter().enumerate() {
+                named_parts(body, [&path[..], &[index as u32 + 1]].concat(), found);
+            }
+        }
+        BodyStructure::Basic { other, .. } => {
+            if let Some(id) = other.id {
+                let path = if path.is_empty() { vec![1] } else { path };
+                found.entry(id.trim().trim_matches(['<', '>'])).or_insert((path, other.octets as usize));
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `domain::attached_message::pictures`, downloading those parts alone.
+fn read_pictures<T: Read + Write>(session: &mut imap::Session<T>, stream: Option<&dyn GmailExtensions>, uid: u32, ids: &[String], at_once: usize) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let fetched = match session.uid_fetch(uid.to_string(), "(UID BODYSTRUCTURE)") {
+        Ok(fetched) => fetched,
+        // As for the text: the whole message has them too.
+        Err(error) => {
+            mail::recover(&error, stream)?;
+            let fetched = session.uid_fetch(uid.to_string(), "(UID BODY.PEEK[])").map_err(|e| e.to_string())?;
+            let raw = fetched.iter().find(|item| item.uid == Some(uid)).and_then(|item| item.body())
+                .ok_or("Gmail did not return the message pictures")?;
+            return Ok(crate::domain::attached_message::pictures(raw, ids, at_once));
+        }
+    };
+    let structure = fetched.iter().find(|item| item.uid == Some(uid)).and_then(|item| item.bodystructure())
+        .ok_or("Gmail did not return the message structure")?;
+    let mut parts = HashMap::new();
+    named_parts(structure, vec![], &mut parts);
+    let mut wanted = Vec::new();
+    let mut used = 0usize;
+    for id in ids {
+        let Some((path, octets)) = parts.get(id.as_str()) else { continue };
+        used = used.saturating_add(*octets);
+        if !wanted.is_empty() && (used > at_once || wanted.len() == PICTURES_PER_COMMAND) {
+            break;
+        }
+        wanted.push((id, path));
+    }
+    if wanted.is_empty() {
+        return Ok(Vec::new());
+    }
+    let sections = wanted.iter().map(|(_, path)| asked(path)).collect::<Vec<_>>().join(" ");
+    let fetched = session.uid_fetch(uid.to_string(), format!("(UID {sections})")).map_err(|e| e.to_string())?;
+    let row = fetched.iter().find(|item| item.uid == Some(uid)).ok_or("Gmail did not return the message pictures")?;
+    wanted.into_iter().map(|(id, path)| {
+        let raw = part_source(row, path)?;
+        let part = mail_parser::MessageParser::default().parse(&raw).ok_or("A picture of the message could not be read")?;
+        Ok((id.clone(), part.parts[0].contents().to_vec()))
+    }).collect()
+}
+
+/// Opens the folder that holds the message, and gives its number there.
+fn locate(session: &mut mail::Session, account: &Account, email: &Email) -> Result<u32, String> {
     let (_, uid) = match mail::locate_known_message(session, email)? {
         Some(location) => location,
         None => {
@@ -427,6 +497,15 @@ fn read_message(
             mail::locate_message(session, &folders, email)?
         }
     };
+    Ok(uid)
+}
+
+fn read_message(
+    session: &mut mail::Session,
+    account: &Account,
+    email: &Email,
+) -> Result<Email, String> {
+    let uid = locate(session, account, email)?;
     let extensions = session.extensions.clone();
     read_text(session, Some(&extensions), uid, email)
 }
@@ -571,6 +650,61 @@ mod tests {
         let commands = String::from_utf8(commands.lock().unwrap().clone()).unwrap();
         assert!(!commands.contains("BODY.PEEK[2]"), "The oversized HTML part is not transferred");
     }
+    #[test]
+    fn only_the_pictures_the_text_asks_for_are_downloaded() {
+        let structure = r#"((("TEXT" "PLAIN" NIL NIL NIL "7BIT" 4 1)(("TEXT" "HTML" NIL NIL NIL "7BIT" 40 1)("IMAGE" "PNG" ("NAME" "logo.png") "<logo@studio>" NIL "BASE64" 12 NIL ("INLINE" ("FILENAME" "logo.png")) NIL NIL)("IMAGE" "PNG" ("NAME" "foto.png") "<foto@studio>" NIL "BASE64" 900 NIL NIL NIL NIL) "RELATED") "ALTERNATIVE")("APPLICATION" "PDF" ("NAME" "listino.pdf") NIL NIL "BASE64" 1700000 NIL ("ATTACHMENT" ("FILENAME" "listino.pdf")) NIL NIL) "MIXED")"#;
+        let (mime, body) = ("Content-Type: image/png\r\nContent-Transfer-Encoding: base64\r\nContent-ID: <logo@studio>\r\n\r\n", "iVBORw0KGgo=");
+        let script = format!(
+            "a1 OK login\r\n* 1 FETCH (UID 9 BODYSTRUCTURE {structure})\r\na2 OK structure\r\n* 1 FETCH (UID 9 BODY[1.2.2.MIME] {{{}}}\r\n{mime} BODY[1.2.2] {{{}}}\r\n{body})\r\na3 OK pictures\r\n",
+            mime.len(), body.len()
+        );
+        let commands = Arc::new(Mutex::new(Vec::new()));
+        let client = imap::Client::new(Wire(io::Cursor::new(script.into_bytes()), commands.clone()));
+        let mut session = client.login("test", "test").map_err(|e| e.0).unwrap();
+        let asked = ["assente@studio", "logo@studio", "foto@studio"].map(String::from);
+        let found = read_pictures(&mut session, None, 9, &asked, 100).unwrap();
+        assert_eq!(found, [("logo@studio".to_string(), b"\x89PNG\r\n\x1a\n".to_vec())], "the second waits for the next answer");
+        let commands = String::from_utf8(commands.lock().unwrap().clone()).unwrap();
+        assert!(commands.contains("(UID BODY.PEEK[1.2.2.MIME] BODY.PEEK[1.2.2])"), "{commands}");
+    }
+    #[test]
+    fn pictures_are_asked_for_fifty_at_a_time() {
+        let names: Vec<_> = (1..=51).map(|n| format!("{n}@studio")).collect();
+        let parts: String = names.iter().map(|name| format!(r#"("IMAGE" "GIF" NIL "<{name}>" NIL "7BIT" 1 NIL NIL NIL NIL)"#)).collect();
+        let mime = "Content-Type: image/gif\r\n\r\n";
+        let sections = (1..=50).map(|n| format!("BODY[{n}.MIME] {{{}}}\r\n{mime} BODY[{n}] {{1}}\r\nx", mime.len())).collect::<Vec<_>>().join(" ");
+        let script = format!("a1 OK login\r\n* 1 FETCH (UID 9 BODYSTRUCTURE ({parts} \"RELATED\"))\r\na2 OK structure\r\n* 1 FETCH (UID 9 {sections})\r\na3 OK pictures\r\n");
+        let commands = Arc::new(Mutex::new(Vec::new()));
+        let client = imap::Client::new(Wire(io::Cursor::new(script.into_bytes()), commands.clone()));
+        let mut session = client.login("test", "test").map_err(|e| e.0).unwrap();
+        let found = read_pictures(&mut session, None, 9, &names, 100).unwrap();
+        assert_eq!(found, names[..50].iter().map(|name| (name.clone(), b"x".to_vec())).collect::<Vec<_>>());
+        let commands = String::from_utf8(commands.lock().unwrap().clone()).unwrap();
+        assert!(!commands.contains("BODY.PEEK[51"), "{commands}");
+    }
+    #[test]
+    fn a_picture_of_an_attached_message_is_not_downloaded() {
+        let structure = r#"(("TEXT" "HTML" NIL NIL NIL "7BIT" 40 1)("MESSAGE" "RFC822" NIL NIL NIL "7BIT" 342 (NIL NIL NIL NIL NIL NIL NIL NIL NIL NIL) ("IMAGE" "PNG" NIL "<logo@studio>" NIL "BASE64" 12 NIL NIL NIL NIL) 9 NIL NIL NIL NIL) "MIXED")"#;
+        let script = format!("a1 OK login\r\n* 1 FETCH (UID 9 BODYSTRUCTURE {structure})\r\na2 OK structure\r\na3 OK noop\r\n");
+        let client = imap::Client::new(Wire(io::Cursor::new(script.into_bytes()), Arc::new(Mutex::new(vec![]))));
+        let mut session = client.login("test", "test").map_err(|e| e.0).unwrap();
+        assert!(read_pictures(&mut session, None, 9, &["logo@studio".to_string()], 100).unwrap().is_empty());
+        session.noop().unwrap();
+    }
+    #[test]
+    fn a_message_whose_structure_cannot_be_read_gives_its_pictures_from_the_whole() {
+        let raw = "Content-Type: multipart/related; boundary=r\r\n\r\n--r\r\nContent-Type: text/html\r\n\r\n<img src=\"cid:logo@studio\">\r\n--r\r\nContent-Type: image/png\r\nContent-ID: <logo@studio>\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n--r--\r\n";
+        let script = format!(
+            "* OK hello\r\na1 OK login\r\n* 1 FETCH (UID 9 BODYSTRUCTURE (NONSENSE))\r\na2 OK structure\r\n* 1 FETCH (UID 9 BODY[] {{{}}}\r\n{raw})\r\na3 OK whole\r\na4 OK noop\r\n",
+            raw.len()
+        );
+        let wire = Wire(io::Cursor::new(script.into_bytes()), Arc::new(Mutex::new(vec![])));
+        let mut session = mail::extension::Session::new(wire, &Account::default()).unwrap();
+        let extensions = session.extensions.clone();
+        let found = read_pictures(&mut session, Some(&extensions), 9, &["logo@studio".to_string()], 100).unwrap();
+        assert_eq!(found, [("logo@studio".to_string(), b"\x89PNG\r\n\x1a\n".to_vec())]);
+        session.noop().unwrap();
+    }
     // The reader pool is exercised with fake sessions: a "connection" is just its serial number.
     use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
     fn account(id: u32) -> Account {
@@ -712,6 +846,14 @@ mod tests {
             elapsed < Duration::from_millis(500),
             "A slow connect on one account must not hold up another account: {elapsed:?}"
         );
+    }
+
+    #[test]
+    fn the_pictures_of_one_account_do_not_wait_for_those_of_another() {
+        let turn = picture_turn(1);
+        let _downloading = turn.lock().unwrap();
+        assert!(picture_turn(1).try_lock().is_err(), "One download at a time for each account");
+        assert!(picture_turn(2).try_lock().is_ok(), "An account that does not answer must not hold up another account");
     }
 
     fn wait_for(condition: impl Fn() -> bool) {

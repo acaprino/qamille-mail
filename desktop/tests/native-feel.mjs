@@ -205,7 +205,9 @@ check('8. the custom title bar keeps what a Windows title bar does (audit F2 F4 
   for (const file of fs.readdirSync(path.join(desktop, 'src-tauri/src'), { recursive: true }).filter((f) => f.endsWith('.rs'))) {
     const text = stripComments(read(path.join('src-tauri/src', file)));
     assert.ok(!/\.emit\(\s*"(app-event|background-notice)"/.test(text), `${file}: app-event and background-notice need emit_to("main", …)`);
+    assert.ok(file === 'notices.rs' || !text.includes('"background-notice"'), `${file}: a notice goes through notices::say, which keeps it until the page listens`);
   }
+  assert.match(rustItem(read('src-tauri/src/recovery.rs'), 'pub fn page_load('), /crate::notices::page_started\(\);/, 'a page that loads again asks for its notices again');
 });
 
 // Node strips the type annotations of these dependency-free modules.
@@ -335,9 +337,19 @@ check('12. a failed start and a blank page reach a message (rule 21, audit Q2 Q1
   // Esc and the X reload: only "Chiudi Qamille" leaves, and nothing leaves the window blank.
   assert.match(
     item(recovery, 'fn offer_reload('),
-    /== Some\(false\);\s*if close \{\s*exit_app\(window\.app_handle\(\)\)\s*\} else \{\s*reload\(window\)\s*\}/,
+    /== Some\(false\);\s*if close \{\s*exit_app\(window\.app_handle\(\)\)\s*\} else \{\s*reload_stuck\(window\)\s*\}/,
     'Esc on the dialog of an empty page reloads',
   );
+  // A stuck page cannot serve a reload: its process is ended, and the page starts again with the exit.
+  const stuck = item(recovery, 'fn reload_stuck(');
+  assert.match(stuck, /watch_startup\(window\)[\s\S]*ENDING_PAGE\.store\(true[\s\S]*if !crate::native_feel::end_page_processes\(window\) \{[^}]*ENDING_PAGE\.store\(false[^}]*\breload\(window\);[^}]*return;/, 'reload_stuck ends the page, and only asks for a reload when it cannot');
+  // Only other pages may have had a process left to end: no exit comes for this window then.
+  assert.match(stuck, /if ENDING_PAGE\.swap\(false, Ordering::SeqCst\) \{\s*reload\(window\);/, 'a window whose own page was already gone reloads all the same');
+  assert.match(stuck, /PENDING_RELOAD\.store\(0, Ordering::SeqCst\);/, 'a reload still waiting for the answer of the page asks nothing more once the page is ended');
+  assert.match(item(recovery, 'pub fn process_failed('), /if \(main && ENDING_PAGE\.swap\(false, Ordering::SeqCst\)\) \|\| reload_by_itself\(window\.label\(\)\)/, 'a page ended on request reloads, and is not counted among the automatic reloads');
+  assert.match(item(recovery, 'pub fn process_failed('), /if reload_now \{\s*reload_stuck\(window\);/, '«Reload now» on «Qamille is not responding» ends the page');
+  assert.match(item(recovery, 'pub fn reload_requested('), /reload_stuck\(window\)/, 'so does the one on «The window did not answer»');
+  assert.match(rustItem(read('src-tauri/src/native_feel.rs'), 'pub unsafe fn end_pages('), /if kind != COREWEBVIEW2_PROCESS_KIND_RENDERER \{\s*continue;/, 'only the pages end, never the browser or the graphics process');
   assert.match(item(recovery, 'fn ask_once('), /STOPPED_ASKING\.load\(/, 'ask_once opens nothing once a failed start stopped asking');
   assert.match(recovery, /Failure::EngineExited if main => \{\s*if STOPPED_ASKING\.load\(/, 'nor does the restart question');
   assert.match(item(recovery, 'pub fn watch_startup('), /offer_reload\(/, 'the 15 s watch asks with offer_reload');
@@ -541,7 +553,9 @@ check('19. the close button hides, and one restore path brings the window back (
   const background = read('src-tauri/src/background.rs');
   // A second start, the tray, a notification and a mail link all come back through background::restore.
   assert.match(main, /\.plugin\(tauri_plugin_single_instance::init\(background::second_instance\)\)/, 'the single-instance callback must be background::second_instance');
-  assert.match(rustItem(background, 'pub fn second_instance('), /\brestore\(app\)/, 'a second start restores the window');
+  const start = rustItem(background, 'pub fn second_instance(');
+  assert.match(start, /std::thread::spawn\(move \|\| \{\s*restore\(&app\);\s*crate::launch_args::route\(&app, &args\);\s*\}\);/, 'a second start works on a thread of its own, then routes its mailto: argument');
+  assert.equal((start.match(/\b(?:restore|route)\(/g) ?? []).length, 2, 'nothing of a second start runs inside the window procedure that receives it');
   // The close button hides only while hides_on_close() says so; otherwise the page's guards decide.
   const events = main.slice(main.indexOf('.on_window_event('), main.indexOf('.invoke_handler('));
   assert.match(
@@ -738,6 +752,7 @@ check('21. the saved placement is applied before the first show and only on a co
   assert.match(apply, /\.work_area\(\)/, 'apply_placement must use the work area of each monitor');
   assert.match(apply, /\bplacement::restore\(/, 'apply_placement must decide with placement::restore');
   assert.match(apply, /\bmin_logical_size\(/, 'apply_placement must pass the minimum size of the window config');
+  assert.match(rustItem(shell, 'fn min_logical_size('), /placement::without_frame\(/, 'the least size is counted without the frame, as the saved size is');
   assert.match(apply, /\.set_position\([\s\S]*\.set_size\(/, 'position first (a move to another scale settles), then size');
   assert.ok(!/\.show\(|\.maximize\(/.test(apply), 'apply_placement only places: it neither shows nor maximizes');
   // The normal rectangle is applied and remembered while hidden; a maximized one is the first show's to open.
@@ -980,7 +995,7 @@ check("26. a mailto link opens Qamille's composer, and the installer registers e
     'a page that starts loading in the main window makes the links wait for its take_launch_mailto',
   );
   // Another program's link: at a cold start it waits for the page (not after a restart, which keeps the
-  // first start's arguments); a second start's comes after background::restore.
+  // first start's arguments); a second start's comes after background::restore (check 19).
   const mainRs = read('src-tauri/src/main.rs');
   const setup = rustItem(mainRs, 'fn setup_app(');
   assert.match(
@@ -995,8 +1010,6 @@ check("26. a mailto link opens Qamille's composer, and the installer registers e
   const effective = start.indexOf('let args = launch_args::effective(std::env::args().collect());');
   assert.ok(effective >= 0 && effective < start.indexOf('"--skill"'), 'main reads launch_args::effective before the --skill, --mcp and --worker branches');
   assert.ok(!/std::env::args(?:_os)?\(\)\.(?:nth|any)\(/.test(start), 'main picks its mode from launch_args::effective, never from the raw arguments');
-  const second = rustItem(read('src-tauri/src/background.rs'), 'pub fn second_instance(');
-  assert.ok(/\brestore\(app\);\s*crate::launch_args::route\(app, &args\);/.test(second), 'a second start restores the window, then routes its mailto: argument');
   assert.match(rustItem(launch, 'pub fn take_launch_mailto('), /\.take\(\)/, 'the page takes the waiting link');
 
   // Qamille never makes itself the default (Windows lets only the person choose): it registers what it
@@ -1263,6 +1276,23 @@ check('28. the first maximized show is cloaked by DWM only through a guard that 
 check("29. Qamille's base keeps the arrow on Sigrid's disabled and busy controls (rule 3)", () => {
   const system = stripComments(read('src/theme/base.css'));
   assert.match(system, /\[class\*='cursor-not-allowed'\],\s*\[class\*='cursor-progress'\]\s*\{\s*cursor:\s*default;/, "system.css must keep the arrow on Sigrid's disabled and busy controls");
+});
+
+check('30. every title bar holds a Toolbar, which keeps the window buttons at its end', () => {
+  for (const [file, count] of [['src/App.tsx', 2], ['src/components/Onboarding.tsx', 1]]) {
+    const bars = read(file).match(/<TitleBar\b[\s\S]*?<\/TitleBar>/g) ?? [];
+    assert.equal(bars.length, count, `${file}: ${bars.length} title bars`);
+    for (const bar of bars) assert.match(bar, /\}\s*>\s*<Toolbar\b/, `${file}: a title bar without a Toolbar leaves the window buttons at the start`);
+  }
+});
+
+check('31. the views leave the title bar before the search field has no room', () => {
+  const app = read('src/App.tsx');
+  const [{ minWidth }] = JSON.parse(read('src-tauri/tauri.conf.json')).app.windows;
+  const from = Number(app.match(/const viewsInTitleBar = useMedia\('\(width >= (\d+)px\)'\);/)?.[1]);
+  assert.ok(from > minWidth, `the views stay in the title bar from ${from} px: the smallest window is ${minWidth} px wide`);
+  assert.match(app, /step=\{twoPanes \? undefined : Infinity\}/, 'the list and the message are side by side by a width of their own');
+  assert.match(app, /className="global-search w-48 min-w-24 shrink"/, 'the search field keeps a least width');
 });
 
 if (failures.length) {

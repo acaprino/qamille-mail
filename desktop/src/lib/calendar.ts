@@ -58,7 +58,11 @@ export function syncGoogleCalendars(known?: CalendarChoice[]): Promise<CalendarS
 }
 export function calendarArgs(calendar: CalendarChoice) { return { calendar_id: calendar.id, ...(calendar.account_id === undefined ? {} : { account_id: String(calendar.account_id) }) }; }
 export async function calendarCall<T>(action: string, args: Record<string, unknown> = {}): Promise<T> { return call<T>('calendar_mcp', { action, args }); }
-export function eventTimestamp(date: { dateTime?: string; date?: string }) { return date.dateTime ? Date.parse(date.dateTime) / 1000 : parseLocalDateTime(`${date.date}T00:00`); }
+export function eventTimestamp(date: { dateTime?: string; date?: string }) {
+  if (date.dateTime) return Date.parse(date.dateTime) / 1000;
+  // Where the clock change skips midnight the day begins at one, as for `day_start` in app/src/domain/regional.rs.
+  try { return parseLocalDateTime(`${date.date}T00:00`); } catch { return parseLocalDateTime(`${date.date}T01:00`); }
+}
 const RSVP: Record<string, CalendarEvent['rsvp']> = { accepted: 'Accepted', tentative: 'Maybe', declined: 'Declined' };
 export function visibleEvent(raw: ProviderEvent): VisibleCalendarEvent {
   return { id: raw.id, title: raw.summary || raw.title || '', start: eventTimestamp(raw.start), end: eventTimestamp(raw.end), location: raw.location || '', attendees: raw.attendees?.map(a => a.email) || [], meeting_link: raw.meeting_link || raw.hangoutLink || null, conference: raw.hangoutLink ? 'googleMeet' : '', notes: raw.provider_id === 'local' ? raw.description || '' : plainNotes(raw.description || ''), color: [65, 106, 219], rsvp: RSVP[raw.attendees?.find(a => a.self)?.responseStatus ?? ''] ?? 'None', raw };

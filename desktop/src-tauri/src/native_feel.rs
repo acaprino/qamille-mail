@@ -71,6 +71,30 @@ pub fn set_webview_visible(window: &WebviewWindow, visible: bool) {
     let _ = (window, visible);
 }
 
+/// Ends the processes that draw this Qamille's pages (`recovery::reload_stuck`). False when none was
+/// ended. Waits at most 2 s for the main thread, which asks WebView2.
+pub fn end_page_processes(window: &WebviewWindow) -> bool {
+    #[cfg(windows)]
+    {
+        let (done, ended) = std::sync::mpsc::channel();
+        let asked = window.with_webview(move |webview| {
+            // SAFETY: the environment of a live webview, used on the thread that owns it, which is where
+            // `with_webview` runs.
+            let result = unsafe { webview2::end_pages(&webview.environment()) };
+            let _ = done.send(result.unwrap_or_else(|error| {
+                report(&format!("WebView2 did not list its processes: {error}"));
+                false
+            }));
+        });
+        asked.is_ok() && ended.recv_timeout(std::time::Duration::from_secs(2)).unwrap_or(false)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+        false
+    }
+}
+
 /// The `on_navigation` hook of every window: only the app's own page stays in
 /// it. A web link the page tries to open there goes to the browser and a mail link to Qamille's
 /// composer (`open_outside`, the main window), or nowhere (the reminder chip).
@@ -261,14 +285,17 @@ mod webview2 {
         COREWEBVIEW2_NAVIGATION_KIND, COREWEBVIEW2_NAVIGATION_KIND_BACK_OR_FORWARD, COREWEBVIEW2_PERMISSION_KIND,
         COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ, COREWEBVIEW2_PERMISSION_STATE, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
         COREWEBVIEW2_PERMISSION_STATE_DEFAULT, COREWEBVIEW2_PERMISSION_STATE_DENY, COREWEBVIEW2_PROCESS_FAILED_KIND,
-        COREWEBVIEW2_WEB_ERROR_STATUS, COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED, ICoreWebView2_11,
-        ICoreWebView2ContextMenuRequestedEventArgs, ICoreWebView2Controller, ICoreWebView2NavigationStartingEventArgs,
+        COREWEBVIEW2_PROCESS_KIND, COREWEBVIEW2_PROCESS_KIND_RENDERER, COREWEBVIEW2_WEB_ERROR_STATUS,
+        COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED, ICoreWebView2_11, ICoreWebView2ContextMenuRequestedEventArgs,
+        ICoreWebView2Controller, ICoreWebView2Environment, ICoreWebView2Environment8, ICoreWebView2NavigationStartingEventArgs,
         ICoreWebView2NavigationStartingEventArgs3, ICoreWebView2PermissionRequestedEventArgs3, ICoreWebView2Settings3,
     };
     use webview2_com::{
         ContextMenuRequestedEventHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler,
         PermissionRequestedEventHandler, ProcessFailedEventHandler, take_pwstr,
     };
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
     use windows_core::{BOOL, Interface, PWSTR};
 
     /// The menu entry names already in `native.log` from this run (`names_to_log`).
@@ -413,6 +440,32 @@ mod webview2 {
                 core.Navigate(&windows_core::HSTRING::from(page.as_str()))?;
             }
             Ok(())
+        }
+    }
+
+    /// Ends the processes that draw pages, those of every window and any that WebView2 keeps ready;
+    /// true when one was ended. The list holds only the processes of this copy's own profile folder.
+    pub unsafe fn end_pages(environment: &ICoreWebView2Environment) -> windows_core::Result<bool> {
+        unsafe {
+            let processes = environment.cast::<ICoreWebView2Environment8>()?.GetProcessInfos()?;
+            let mut count = 0u32;
+            processes.Count(&mut count)?;
+            let mut ended = false;
+            for index in 0..count {
+                let process = processes.GetValueAtIndex(index)?;
+                let mut kind = COREWEBVIEW2_PROCESS_KIND::default();
+                process.Kind(&mut kind)?;
+                if kind != COREWEBVIEW2_PROCESS_KIND_RENDERER {
+                    continue;
+                }
+                let mut id = 0i32;
+                process.ProcessId(&mut id)?;
+                // One that has just ended by itself cannot be opened: the others still count.
+                let Ok(handle) = OpenProcess(PROCESS_TERMINATE, false, id as u32) else { continue };
+                ended |= TerminateProcess(handle, 1).is_ok();
+                let _ = CloseHandle(handle);
+            }
+            Ok(ended)
         }
     }
 

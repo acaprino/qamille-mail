@@ -360,6 +360,16 @@ const steps = [
     await until('smaller', async () => await user() < 1 && await ratio() < drawn);
     await app.page.keyboard.press('Control+0');
     await until('as before', async () => await user() === 1 && await ratio() === drawn);
+    // With the caret in the text of a message too, which stays as it is.
+    await app.write({ to: FRIEND, subject: 'Zoom mentre si scrive', body: 'prima' });
+    const body = app.field('Corpo del messaggio', app.composer);
+    await body.click();
+    await app.page.keyboard.press('Control+=');
+    await until('larger while writing', async () => await user() > normal);
+    assert.equal(await body.locator('sub').count(), 0);
+    await app.page.keyboard.press('Control+0');
+    await until('back again', async () => await user() === 1);
+    await discard(app);
   }],
 
   // Rows and groups of rows.
@@ -639,6 +649,9 @@ const steps = [
         await turned(0);
       }
       if (name.endsWith('.pdf')) {
+        // The pages reach the foot of the panel.
+        const empty = await panel.evaluate((node) => (node.getBoundingClientRect().bottom - node.querySelector('[data-slot="attachment-viewer"]').getBoundingClientRect().bottom) / window.innerHeight);
+        assert.ok(empty <= 0.1, `${Math.round(empty * 100)} % of the window is empty under the pages`);
         // The words of a PDF come from the Qamille server, which this workspace does not have: it says so, and the pages stay.
         await toggle('Testo', panel).click();
         await panel.getByText(/Non collegato al server Qamille/).first().waitFor();
@@ -723,6 +736,15 @@ const steps = [
       await app.composer.getByText(/carla\.blu@example\.invalid|Carla Blu/).first().waitFor();
       await discard(app);
     } finally { app.page.off('request', spy); }
+  }],
+  ['Un’immagine contenuta nel messaggio si vede al suo posto, e si scarica solo lei', async (app) => {
+    const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
+    await fresh(app, ['Con il logo'], { html: '<p>Saluti</p><img src="cid:logo%40studio" alt="Logo">', pictures: [{ id: 'logo@studio', name: 'logo.gif', type: 'image/gif', bytes: gif }], files: [{ name: 'grande.bin', bytes: Buffer.alloc(300_000, 7) }] });
+    await app.open('Con il logo');
+    const logo = app.page.frameLocator('iframe[title="Contenuto del messaggio"]').getByRole('img', { name: 'Logo' });
+    await until('the logo is drawn', () => logo.evaluate((image) => image.naturalWidth === 1));
+    // The search index takes the whole message on its own: what counts is that the picture was asked alone.
+    assert.ok(app.google.transferred.some((part) => part.subject === 'Con il logo' && part.section === '1.2.2'));
   }],
   ['Stampa di un messaggio e di tutta la conversazione', async (app) => {
     const preview = app.page.getByRole('dialog', { name: 'Anteprima di stampa dell’email' });

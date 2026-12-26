@@ -1148,6 +1148,41 @@ fn a_reply_to_ones_own_message_goes_on_with_the_conversation() -> AppResult<()> 
 }
 
 #[test]
+fn an_assisted_reply_to_everyone_leaves_ones_own_mailboxes_out_unless_nobody_else_is_there() -> AppResult<()> {
+    let (context, _) = setup();
+    let (work, home, client, colleague) = ("sender@example.test", "home@example.test", "client@example.test", "colleague@example.test");
+    context.update(|store| {
+        store.accounts.push(Account { id: 2, email: home.into(), ..Default::default() });
+        Ok(())
+    })?;
+    let list = |people: Vec<&str>| people.into_iter().map(String::from).collect::<Vec<_>>();
+    for (id, from, to, cc, reply_to, expected) in [
+        (21u64, work, vec![home], vec![], vec![], (home, "")),
+        (22, work, vec![home], vec![client], vec![], (home, client)),
+        (23, work, vec![home, client], vec![], vec![], (client, "")),
+        (24, work, vec!["Home <home@example.test>", client], vec![], vec![], (client, "")),
+        (25, home, vec![work, client], vec![colleague], vec![], (client, colleague)),
+        (26, client, vec![work, colleague], vec![], vec![], (client, colleague)),
+        // A form of one's own site names who asked in Reply-To.
+        (27, work, vec![work, colleague], vec![], vec![client], (client, colleague)),
+    ] {
+        context.update(|store| {
+            store.emails.push(Email {
+                id, account_id: 1, from_addr: from.into(), to: list(to), cc: list(cc), reply_to_addresses: list(reply_to),
+                subject: "Prova".into(), body: "Testo".into(), read: true, ..Default::default()
+            });
+            Ok(())
+        })?;
+        qamille::mcp::tools::call(context.clone(), "create_draft", &serde_json::json!({
+            "mode": "reply_all", "reply_to": id.to_string(), "idempotency_key": format!("everyone-{id}")
+        }))?;
+        let draft = context.read()?.drafts.pop().unwrap();
+        assert_eq!((&*draft.to, &*draft.cc), expected, "message {id}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_reply_names_also_the_messages_of_the_conversation_that_are_not_saved_here() -> AppResult<()> {
     let (context, mail) = setup();
     let drafts = DraftService::new(context.clone());

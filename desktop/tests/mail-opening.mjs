@@ -442,7 +442,8 @@ try {
   const openedUnread = scanned[2].unread;
   const scanBefore = await inboxCount();
   await page.evaluate(() => (window.__previewCommandDelay = { read_mail: [1500, 1500, 0] }));
-  await page.locator('body').click({ position: { x: 700, y: 45 } });
+  // From the message's title, which answers to no press: on a control the arrows would be its own.
+  await heading(subjects.a).click();
   const samples = [];
   const sample = async () =>
     samples.push({

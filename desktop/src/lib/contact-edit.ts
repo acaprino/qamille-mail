@@ -7,3 +7,12 @@ export function contactPatch(before: ContactFields, after: ContactFields): Parti
     .filter((key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]))
     .map((key) => [key, after[key]]));
 }
+
+/** The text of a `.vcf` file. One received by mail has the alphabet it was sent in: UTF-8, or the one of Windows. */
+export function vcfText(bytes: BufferSource): string {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return new TextDecoder('windows-1252').decode(bytes);
+  }
+}

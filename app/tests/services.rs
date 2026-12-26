@@ -340,12 +340,17 @@ fn document_preview_service_returns_the_kind_and_bytes_of_previewable_attachment
         attachment(79, "Letter.DOCX", "PK"),
         attachment(80, "notes.txt", "plain"),
         attachment(81, "Foto.JPG", "JFIF"),
+        attachment(82, "documento senza tipo", "%PDF-1.7"),
+        attachment(83, "scansione", "GIF89a"),
     ];
     let mail = MailService::new(context(store, Arc::new(TestMail::default())));
     let previews = DocumentPreviewService::new(mail);
     assert_eq!(previews.document_source(id, 77, &[]).unwrap(), ("pdf", b"%PDF".to_vec()));
     assert_eq!(previews.document_source(id, 79, &[]).unwrap(), ("docx", b"PK".to_vec()));
     assert_eq!(previews.document_source(id, 81, &[]).unwrap(), ("image", b"JFIF".to_vec()));
+    // Without an extension the first bytes say it.
+    assert_eq!(previews.document_source(id, 82, &[]).unwrap(), ("pdf", b"%PDF-1.7".to_vec()));
+    assert_eq!(previews.document_source(id, 83, &[]).unwrap(), ("image", b"GIF89a".to_vec()));
     assert_eq!(previews.document_source(id, 80, &[]).unwrap_err().code, "preview_unsupported");
     assert_eq!(previews.document_source(id, 78, &[]).unwrap_err().code, "validation");
     assert_eq!(previews.document_source(id, 99, &[]).unwrap_err().code, "not_found");
@@ -775,6 +780,57 @@ fn successful_reply_uses_signature_and_keeps_thread() {
         gateway.sent.lock().unwrap()[0].in_reply_to,
         Some(email.message_id)
     );
+}
+#[test]
+fn a_reply_treats_only_the_mailbox_of_the_message_as_ones_own() {
+    let (work, home, client) = ("alex@studio-example.com", "alex.home@example.org", "maria@client-example.com");
+    let named = "Maria Rossi <maria@client-example.com>";
+    let mut store = fixture();
+    let mut asked = Vec::new();
+    for (account_id, from, to, reply_to, expected) in [
+        (1, work, vec![home], vec![], home.to_string()),
+        (1, work, vec![home, named], vec![], format!("{home}, {named}")),
+        (2, work, vec![home], vec![], work.into()),
+        (1, home, vec![work, client], vec![], home.into()),
+        (1, work, vec![work], vec![], work.into()),
+        (1, work, vec![work], vec![client], client.into()),
+    ] {
+        let id = store.new_id();
+        store.emails.push(Email {
+            id, account_id, from_addr: from.into(), to: to.into_iter().map(String::from).collect(),
+            reply_to_addresses: reply_to.into_iter().map(String::from).collect(), subject: "Prova".into(), body: "Testo".into(), ..Default::default()
+        });
+        asked.push((id, expected));
+    }
+    let service = DraftService::new(context(store, Arc::new(TestMail::default())));
+    for (id, expected) in asked {
+        assert_eq!(service.create(None, Some(id), false).unwrap().to, expected);
+    }
+}
+#[test]
+fn a_reply_between_ones_own_mailboxes_does_not_change_when_one_can_write_as_the_other() {
+    let (work, home, client) = ("alex@studio-example.com", "alex.home@example.org", "maria@client-example.com");
+    for (alias, folder, from, to, expected) in [
+        // Sent from the webmail with the address of the other mailbox.
+        (false, "Sent", home, vec![client], (client, None)),
+        // Sent from here with it, then deleted before the provider's copy came back.
+        (true, "Trash", home, vec![client], (client, None)),
+        (true, "Sent", work, vec![home], (home, None)),
+        (true, "Inbox", home, vec![work, client], (home, None)),
+        (true, "Inbox", client, vec![home], (client, Some(home))),
+    ] {
+        let mut store = fixture();
+        if alias {
+            store.accounts[0].aliases = vec![SenderAlias { email: home.into(), ..Default::default() }];
+        }
+        let id = store.new_id();
+        store.emails.push(Email {
+            id, account_id: 1, folder: folder.into(), local_sent: folder == "Trash", from_addr: from.into(),
+            to: to.into_iter().map(String::from).collect(), subject: "Prova".into(), body: "Testo".into(), ..Default::default()
+        });
+        let draft = DraftService::new(context(store, Arc::new(TestMail::default()))).create(None, Some(id), false).unwrap();
+        assert_eq!((&*draft.to, draft.from_alias.as_deref()), expected, "{folder}, from {from}, alias {alias}");
+    }
 }
 #[test]
 fn sync_deduplicates_and_preserves_local_tasks() {
@@ -2165,6 +2221,52 @@ fn an_online_message_attachment_opens_with_its_original_bytes() {
 }
 
 #[test]
+fn the_pictures_of_a_message_come_ready_for_the_page() {
+    use qamille::application::mail::InlinePicture;
+    let letter = "From: ada@example.com\r\nSubject: Saluti\r\nMIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=r\r\n\r\n--r\r\nContent-Type: text/html\r\n\r\n<img src=\"cid:logo@studio\">\r\n\
+--r\r\nContent-Type: application/octet-stream; name=logo\r\nContent-ID: <logo@studio>\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n\
+--r\r\nContent-Type: image/png; name=disegno.png\r\nContent-ID: <disegno@studio>\r\n\r\n<svg onload=\"x()\"/>\r\n--r--\r\n";
+    let inside = |headers: &str, name: &str| format!("From: a@example.com\r\nSubject: Fuori\r\n{headers}MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=m\r\n\r\n--m\r\nContent-Type: message/rfc822; name={name}\r\nContent-Disposition: attachment; filename={name}\r\n\r\n{letter}\r\n--m--\r\n");
+    let asked = ["disegno@studio", "assente@studio", "logo@studio"].map(String::from);
+    // The first bytes say what a picture is, never the sender: a drawing that can carry code has no address.
+    let expected = [
+        InlinePicture { cid: "disegno@studio".into(), src: None },
+        InlinePicture { cid: "logo@studio".into(), src: Some("data:image/png;base64,iVBORw0KGgo=".into()) },
+    ];
+    for (what, original, remote_only, attached) in [
+        ("on Gmail", letter.to_string(), true, None),
+        ("certified, on this computer", inside("X-Trasporto: posta-certificata\r\n", "postacert.eml"), false, None),
+        ("attached to another", inside("", "forward.eml"), true, Some((505, &[] as &[u32]))),
+    ] {
+        let mail = OnlineMail::with_original(original.into_bytes());
+        let (store, id) = online_only_store(remote_only, vec![listed_attachment(505, "forward.eml", "message/rfc822", 400)]);
+        let service = MailService::new(online_context(store, mail));
+        assert_eq!(service.pictures(id, attached, &asked).unwrap(), expected, "{what}");
+        assert!(service.pictures(id, attached, &asked[1..2]).unwrap().is_empty(), "{what}");
+    }
+}
+
+#[test]
+fn a_forward_carries_the_pictures_the_text_shows() {
+    let letter = |picture: &str| format!("From: ada@example.com\r\nSubject: Saluti\r\nMIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=r\r\n\r\n--r\r\nContent-Type: text/html\r\n\r\n<img src=\"cid:logo@studio\">\r\n{picture}--r--\r\n");
+    let unnamed = "--r\r\nContent-Type: image/png\r\nContent-ID: <logo@studio>\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n";
+    let png = vec![(std::ffi::OsString::from("attachment.png"), b"\x89PNG\r\n\x1a\n".to_vec())];
+    for (what, original, html, expected, downloads) in [
+        ("a picture without a name", letter(unnamed), "<img src=\"CID:logo@studio\">", png, 1),
+        // The quoted text of a reply keeps the names of pictures it no longer carries: nothing is missing.
+        ("a name nothing answers to", letter(""), "<img src=\"cid:logo@studio\">", vec![], 1),
+        ("no picture", letter(""), "<p>Saluti</p>", vec![], 0),
+    ] {
+        let mail = OnlineMail::with_original(original.into_bytes());
+        let (mut store, id) = online_only_store(true, vec![]);
+        store.email_mut(id).unwrap().body_html = html.into();
+        let service = MailService::new(online_context(store, mail.clone()));
+        assert_eq!(service.attachment_files(id).unwrap(), expected, "{what}");
+        assert_eq!(mail.original_downloads.load(Ordering::SeqCst), downloads, "{what}");
+    }
+}
+
+#[test]
 fn same_named_online_attachments_are_not_swapped() {
     let mail = OnlineMail::new();
     let (store, id) = online_only_store(true, online_attachments());
@@ -2216,6 +2318,57 @@ fn an_attachment_with_a_local_file_still_reads_from_disk() {
     assert_eq!(mail.original_downloads.load(Ordering::SeqCst), 0);
 }
 
+#[test]
+fn a_text_file_in_a_message_keeps_the_bytes_it_was_sent_with() {
+    use qamille::domain::attached_message::{files, nested, parse};
+    use qamille::infrastructure::{attach::read_text, mail::parse_message, mail_index_source::parse_content};
+    let message = |boundary: &str, part: &[u8]| [
+        format!("From: ada@example.com\r\nSubject: Conti\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary={boundary}\r\n\r\n--{boundary}\r\nContent-Type: text/plain\r\n\r\nEcco.\r\n--{boundary}\r\n").as_bytes(),
+        part,
+        format!("\r\n--{boundary}--\r\n").as_bytes(),
+    ].concat();
+    let indexed = |raw: &[u8]| parse_content(raw, &Email::default()).unwrap().email.attachments.remove(0);
+    let dir = std::env::temp_dir().join(format!("qamille-text-file-{}", std::process::id()));
+    let csv = b"citt\xE0;perch\xE9";
+    for (encoding, body) in [("8bit", &csv[..]), ("quoted-printable", &b"citt=E0;perch=E9"[..]), ("base64", &b"Y2l0dOA7cGVyY2jp"[..])] {
+        for charset in ["", "; charset=iso-8859-1"] {
+            let what = format!("{encoding}{charset}");
+            let head = format!("Content-Type: text/csv; name=conti.csv{charset}\r\nContent-Disposition: attachment; filename=conti.csv\r\nContent-Transfer-Encoding: {encoding}\r\n\r\n");
+            let raw = message("in", &[head.as_bytes(), body].concat());
+            assert_eq!(files(&raw).unwrap(), [("conti.csv".to_string(), csv.to_vec())], "forwarded, {what}");
+            assert_eq!(parse(&raw).unwrap().attachments[0].size, 12, "{what}");
+            // Inside another message: the places are counted on the message that holds the part.
+            let outer = message("out", &[&b"Content-Type: message/rfc822\r\n\r\n"[..], &raw[..]].concat());
+            assert_eq!(nested(&outer, &[0, 0]).unwrap().1, csv, "of an attached message, {what}");
+            let kept = parse_message(&raw, 1, 1, &dir).unwrap().attachments.remove(0);
+            assert_eq!(std::fs::read(kept.path.unwrap()).unwrap(), csv, "on this computer, {what}");
+            assert_eq!(kept.size, 12, "{what}");
+            assert!(kept.inline_text.is_none(), "its words are in the file alone, {what}");
+            let listed = indexed(&raw);
+            assert_eq!(listed.inline_text.as_deref(), Some("città;perché"), "found by the search, {what}");
+            assert_eq!(listed.size, 12, "listed by the index, {what}");
+        }
+    }
+    // An alphabet only the message declares: the file keeps its bytes, and its words are still read. A byte that alphabet
+    // does not have is lost alone, and a file that is UTF-8, or has the mark of UTF-16, is read so all the same.
+    for (charset, note, words) in [
+        ("koi8-r", &b"\xF0\xD2\xC9\xD7\xC5\xD4"[..], "Привет"),
+        ("iso-8859-15", &b"Totale 15 \xA4"[..], "Totale 15 €"),
+        ("iso-8859-7", &b"\xD4\xE9\xEC\xDE: 10 \xA4"[..], "Τιμή: 10 \u{fffd}"),
+        ("iso-8859-1", "città".as_bytes(), "città"),
+        ("iso-8859-1", &b"\xFF\xFEc\0i\0t\0t\0\xE0\0"[..], "città"),
+    ] {
+        let head = format!("Content-Type: text/plain; name=nota.txt; charset={charset}\r\nContent-Disposition: attachment; filename=nota.txt\r\n\r\n");
+        let raw = message("in", &[head.as_bytes(), note].concat());
+        assert_eq!(files(&raw).unwrap()[0].1, note, "{charset}");
+        assert_eq!(indexed(&raw).inline_text.as_deref(), Some(words), "{charset}");
+        let kept = parse_message(&raw, 1, 1, &dir).unwrap().attachments.remove(0);
+        // The assistant quotes a kept file only if it reads there what was indexed.
+        assert_eq!(read_text(&kept).as_deref(), Ok(words), "on this computer, {charset}");
+        assert_eq!(std::fs::read(kept.path.unwrap()).unwrap(), note, "on this computer, {charset}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
 
 #[test]
 fn default_gateway_attachment_bytes_errors() {

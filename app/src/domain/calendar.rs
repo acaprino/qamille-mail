@@ -13,6 +13,7 @@ impl std::fmt::Display for CalendarError {
 }
 impl std::error::Error for CalendarError {}
 pub type CalendarResult<T> = Result<T, CalendarError>;
+use super::model::Event;
 use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -63,6 +64,25 @@ pub fn google_timestamp(value: &Value, zone: &str) -> CalendarResult<i64> {
             .ok_or_else(|| CalendarError::validation("Calendar event has no date"))?,
         value["timeZone"].as_str().unwrap_or(zone),
     )
+}
+
+/// When an event of the workspace is in `z`, and whether it is a whole day: then these are the midnights of its dates in
+/// `z`, whatever the zone it was saved in. `given` is the event as the calendar keeps it, with `{"date"}` at both ends.
+/// The dates hold only while the event keeps the midnights of some zone: another writer changes the hours and leaves them.
+pub fn local_times(event: &Event, given: Option<&Value>, z: &str) -> (i64, i64, bool) {
+    let timed = (event.start, event.end, false);
+    let midnight = |side: &str, zone: &str| timestamp(given?[side]["date"].as_str()?, zone).ok();
+    let (Some(from), Some(to)) = (midnight("start", "UTC"), midnight("end", "UTC")) else { return timed };
+    // The offset of the zone it was saved in: the same at both ends, but for a clock change.
+    let (first, last) = (from - event.start, to - event.end);
+    let world = -12 * 3600..=14 * 3600;
+    if !world.contains(&first) || !world.contains(&last) || (first - last).abs() > 2 * 3600 {
+        return timed;
+    }
+    match (midnight("start", z), midnight("end", z)) {
+        (Some(start), Some(end)) => (start, end, true),
+        _ => timed,
+    }
 }
 
 pub fn rfc3339(ts: i64) -> CalendarResult<String> {

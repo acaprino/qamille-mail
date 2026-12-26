@@ -84,14 +84,27 @@ fn quoted(email: &Email, forward: bool, regional: &RegionalSettings) -> String {
     text + "\n" + &email.body
 }
 
+/// The person's mailboxes an address belongs to: the one it names or, when it names none, those that can write as it.
+pub(crate) fn owners(store: &Store, to: &str) -> Vec<u32> {
+    let Ok(mailbox) = parse_recipient(to) else { return Vec::new() };
+    let address = mailbox.email.to_string();
+    let named: Vec<_> = store.accounts.iter().filter(|account| account.email.eq_ignore_ascii_case(&address)).map(|account| account.id).collect();
+    if !named.is_empty() {
+        return named;
+    }
+    store.accounts.iter().filter(|account| account.alias(&address).is_some()).map(|account| account.id).collect()
+}
+
 /// Who a reply goes to: whoever wrote the message or, for one the person sent, whoever they sent it to.
 fn reply_target(store: &Store, email: &Email) -> String {
-    let own = |address: &str| store.accounts.iter()
-        .any(|account| account.email.eq_ignore_ascii_case(address) || account.alias(address).is_some());
-    let is_own = |to: &str| parse_recipient(to).is_ok_and(|mailbox| own(&mailbox.email.to_string()));
+    let own = |to: &str| !owners(store, to).is_empty();
+    // Another mailbox of the person is somebody to write to, even when the one the message sits in can write as it.
+    let here = |to: &str| owners(store, to).contains(&email.account_id);
+    // A message among the sent left from here, whichever of the person's addresses it carries.
+    let sent = here(&email.from_addr) || ((email.local_sent || email.folder == "Sent") && own(&email.from_addr));
     // A form of one's own site writes as oneself and names who asked in Reply-To.
-    if own(&email.from_addr) && email.reply_to_addresses.iter().all(|to| is_own(to)) {
-        let others: Vec<_> = email.to.iter().map(String::as_str).filter(|to| !is_own(to)).collect();
+    if sent && email.reply_to_addresses.iter().all(|to| own(to)) {
+        let others: Vec<_> = email.to.iter().map(String::as_str).filter(|to| !here(to)).collect();
         if !others.is_empty() {
             return others.join(", ");
         }
@@ -165,7 +178,11 @@ pub(crate) fn new_message(
             let recipient = email.to.iter().chain(&email.cc).find(|address| {
                 account.email.eq_ignore_ascii_case(address) || account.alias(address).is_some()
             });
-            if let Some(alias) = recipient.and_then(|address| account.alias(address)) {
+            // The other mailbox a reply goes to can be an alias of this one too: it does not write to itself.
+            let alias = recipient.and_then(|address| account.alias(address)).filter(|alias| {
+                owners(store, &alias.email).contains(&account_id) || !addresses(&draft.to).iter().any(|to| to.eq_ignore_ascii_case(&alias.email))
+            });
+            if let Some(alias) = alias {
                 draft.from_alias = Some(alias.email.clone());
                 draft.signature_id = alias.signature_id;
                 draft.signature_after_quote = alias.signature_after_quote;

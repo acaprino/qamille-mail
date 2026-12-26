@@ -5,6 +5,7 @@
 //! attachment of the second attachment of that message.
 use mail_parser::{Address, MessageParser, MimeHeaders, PartType};
 use serde::Serialize;
+use std::{borrow::Cow, collections::HashMap};
 
 /// Deeper chains are refused: real forwards nest two or three levels.
 pub const MAX_DEPTH: usize = 8;
@@ -109,6 +110,50 @@ fn part_name(part: &mail_parser::MessagePart) -> String {
     }
 }
 
+/// The bytes of a part as they were sent. The parser turns every `text/*` into UTF-8 and puts a sign where it does not
+/// understand: good to read, wrong for a file to keep or to send on. What cannot be decoded for sure stays as the parser
+/// gives it. `message` is the one that holds the part.
+pub fn part_bytes<'a>(message: &'a mail_parser::Message<'_>, part: &'a mail_parser::MessagePart<'_>) -> Cow<'a, [u8]> {
+    use mail_parser::{Encoding, decoders::{base64::base64_decode, quoted_printable::quoted_printable_decode}};
+    let (start, end) = (part.raw_body_offset() as usize, part.raw_end_offset() as usize);
+    let sent: Option<Cow<'a, [u8]>> = match (&part.body, message.raw_message.get(start..end)) {
+        // A broken part that is UTF-8 may have been cut by the parser, which does not move its end.
+        (PartType::Text(_) | PartType::Html(_), Some(raw)) if !part.is_encoding_problem || std::str::from_utf8(raw).is_err() => match part.encoding {
+            Encoding::None => Some(raw.into()),
+            // Four letters are three bytes: one alone is none, and the parser may make one up.
+            Encoding::Base64 if raw.split(|byte| *byte == b'=').any(|run| run.iter().filter(|byte| !byte.is_ascii_whitespace()).count() % 4 == 1) => None,
+            Encoding::Base64 => base64_decode(raw).map(Cow::Owned),
+            Encoding::QuotedPrintable => {
+                let mut raw = raw;
+                if matches!(message.raw_message.get(end), Some(b'\r' | b'\n')) {
+                    // Blanks before a line break were added on the way (RFC 2045, 6.7), and a last `=` only breaks the line.
+                    while let [rest @ .., b' ' | b'\t' | b'\r' | b'\x0C'] = raw {
+                        raw = rest;
+                    }
+                    raw = raw.strip_suffix(b"=").unwrap_or(raw);
+                }
+                // The decoder says nothing of an escape cut short at the end: the `=` added here makes it refuse one.
+                quoted_printable_decode(&[raw, b"="].concat()).map(Cow::Owned)
+            }
+        },
+        _ => None,
+    };
+    sent.unwrap_or_else(|| part.contents().into())
+}
+
+/// What to read the words of a part from: as the parser converted them, because it knows the alphabet the message
+/// declares, or as they were sent, when the file says its own (UTF-8, or the mark of UTF-16) or the parser did not know
+/// the one declared and lost some.
+pub fn part_text<'a>(message: &'a mail_parser::Message<'_>, part: &'a mail_parser::MessagePart<'_>) -> Cow<'a, [u8]> {
+    let (PartType::Text(text) | PartType::Html(text)) = &part.body else { return part.contents().into() };
+    let sent = part_bytes(message, part);
+    let own = sent.starts_with(&[0xFF, 0xFE]) || sent.starts_with(&[0xFE, 0xFF]) || (!sent.is_ascii() && std::str::from_utf8(&sent).is_ok());
+    // A byte that an alphabet the parser knows does not have is lost alone: read in another, every letter would be wrong.
+    let known = part.content_type().and_then(|kind| kind.attribute("charset"))
+        .is_some_and(|name| mail_parser::decoders::charsets::map::charset_decoder(name.as_bytes()).is_some());
+    if own || (!known && text.contains(char::REPLACEMENT_CHARACTER)) { sent } else { part.contents().into() }
+}
+
 fn parsed(raw: &[u8]) -> Result<mail_parser::Message<'_>, String> {
     let message = MessageParser::default()
         .parse(raw)
@@ -127,7 +172,32 @@ fn parsed(raw: &[u8]) -> Result<mail_parser::Message<'_>, String> {
 
 /// The files of a whole message, in the order its attachments are listed.
 pub fn files(raw: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
-    Ok(parsed(raw)?.attachments().map(|part| (part_name(part), part.contents().to_vec())).collect())
+    let message = parsed(raw)?;
+    Ok(message.attachments().map(|part| (part_name(part), part_bytes(&message, part).into_owned())).collect())
+}
+
+/// The pictures the text of a message asks for (`cid:`), by Content-ID and in the order asked: as many as fit in
+/// `at_once` bytes, and always the first. What the message does not carry is left out.
+pub fn pictures(raw: &[u8], ids: &[String], at_once: usize) -> Vec<(String, Vec<u8>)> {
+    let Some(message) = MessageParser::default().parse(raw) else { return Vec::new() };
+    // By name, once: the sender chooses how many names and how many parts there are.
+    let mut parts = HashMap::new();
+    for part in message.attachments() {
+        if let Some(id) = part.content_id() {
+            parts.entry(id).or_insert(part);
+        }
+    }
+    let mut found: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut used = 0;
+    for id in ids {
+        let Some(part) = parts.get(id.as_str()) else { continue };
+        used += part.contents().len();
+        if !found.is_empty() && used > at_once {
+            break;
+        }
+        found.push((id.clone(), part.contents().to_vec()));
+    }
+    found
 }
 
 pub fn parse(raw: &[u8]) -> Result<AttachedMessage, String> {
@@ -153,7 +223,7 @@ pub fn parse(raw: &[u8]) -> Result<AttachedMessage, String> {
             let mime = part_mime(part);
             AttachedPart {
                 index: index as u32,
-                size: part.contents().len() as u64,
+                size: part_bytes(&message, part).len() as u64,
                 message: matches!(part.body, PartType::Message(_)) || is_message(&name, &mime),
                 name,
                 mime,
@@ -192,7 +262,7 @@ pub fn nested(raw: &[u8], path: &[u32]) -> Result<(Option<String>, Vec<u8>), Str
             let part = message
                 .attachment(index)
                 .ok_or("The attachment is no longer available.")?;
-            (part_name(part), part.contents().to_vec())
+            (part_name(part), part_bytes(&message, part).into_owned())
         };
         name = Some(next_name);
         current = next;
@@ -333,5 +403,93 @@ data\r\n\
         assert!(nested(&pec(), &[0; MAX_DEPTH + 1]).is_err());
         let (_, xml) = nested(&pec(), &[0]).unwrap();
         assert!(nested(&xml, &[0]).is_err());
+    }
+
+    /// A message with a line of text and one file: `part` is its headers and its bytes, `end` what closes the message.
+    fn with_file(part: &[u8], end: &str) -> Vec<u8> {
+        let head = b"From: a@example.com\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nbody\r\n--b\r\n";
+        [&head[..], part, end.as_bytes()].concat()
+    }
+
+    fn only_file(raw: &[u8]) -> Vec<u8> {
+        let mut files = files(raw).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(parse(raw).unwrap().attachments[0].size, files[0].1.len() as u64);
+        files.remove(0).1
+    }
+
+    #[test]
+    fn a_text_file_keeps_its_bytes_whatever_way_it_travels() {
+        let latin: &[u8] = b"citt\xE0";
+        let cases: &[(&str, &str, &[u8], &[u8])] = &[
+            ("lines of both kinds, the last one empty", "8bit", b"citt\xE0\nuno\r\n", b"citt\xE0\nuno\r\n"),
+            ("not the 7bit it declares", "7bit", latin, latin),
+            ("a zero", "binary", b"citt\xE0\0", b"citt\xE0\0"),
+            ("blanks added on the way", "quoted-printable", b"citt=E0 \t", latin),
+            ("blanks the parser drops too", "quoted-printable", b"citt=E0 \x0C\r", latin),
+            ("a blank of its own", "quoted-printable", b"citt=E0=20", b"citt\xE0 "),
+            ("a soft line break at the end", "quoted-printable", b"citt=E0=", latin),
+            ("base64 in lines", "base64", b"Y2l0\r\ndOA=", latin),
+            ("base64 without its last sign", "base64", b"Y2l0dOA", latin),
+            ("not the base64 it declares", "base64", b"citt\xE0, 15", b"citt\xE0, 15"),
+            // What only the parser could make sense of stays as it gave it.
+            ("not the quoted-printable it declares", "quoted-printable", b"citt\xE0 =ZZ", "citt\u{fffd} =ZZ".as_bytes()),
+            ("an escape cut short", "quoted-printable", b"citt=E0=4", "citt\u{fffd}\r\n".as_bytes()),
+            ("one letter too many", "base64", b"Y2l0dOA7c=", "citt\u{fffd};p".as_bytes()),
+        ];
+        for &(what, encoding, sent, file) in cases {
+            let part = [format!("Content-Type: text/csv\r\nContent-Disposition: attachment; filename=conti.csv\r\nContent-Transfer-Encoding: {encoding}\r\n\r\n").as_bytes(), sent].concat();
+            for end in ["\r\n--b--\r\n", "\r\n--b--"] {
+                assert_eq!(only_file(&with_file(&part, end)), file, "{what}, {end:?}");
+            }
+        }
+        // An alphabet that is wrong, or that nobody knows, says nothing about the file.
+        for kind in ["text/csv; charset=utf-8", "text/csv; charset=x-invented", "text/xml; charset=utf-16", "text/html"] {
+            let part = [format!("Content-Type: {kind}\r\nContent-Disposition: attachment; filename=conti.csv\r\n\r\n").as_bytes(), latin].concat();
+            assert_eq!(only_file(&with_file(&part, "\r\n--b--\r\n")), latin, "{kind}");
+        }
+    }
+
+    #[test]
+    fn a_text_file_keeps_its_bytes_wherever_its_message_ends() {
+        let part = b"Content-Type: text/csv; name=conti.csv\r\nContent-Disposition: attachment; filename=conti.csv\r\n\r\ncitt\xE0";
+        assert_eq!(only_file(&with_file(part, "")), b"citt\xE0", "the closing line never came");
+        // Before a boundary on the same line, a last `=` breaks no line and stays, as the parser gives it.
+        let glued = b"Content-Type: text/csv; name=conti.csv\r\nContent-Disposition: attachment\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nperch=C3=A9 =";
+        assert_eq!(only_file(&with_file(glued, "--b--\r\n")), "perché =".as_bytes());
+        // The file is the whole message.
+        for end in ["", "\r\n"] {
+            let raw = [&b"From: a@example.com\r\n"[..], part, end.as_bytes()].concat();
+            assert_eq!(only_file(&raw), [&b"citt\xE0"[..], end.as_bytes()].concat(), "{end:?}");
+        }
+        // The same message inside another one, in base64: the places are counted on its own bytes.
+        let inner = b"Content-Type: message/rfc822\r\nContent-Transfer-Encoding: base64\r\n\r\nRnJvbTogYUBleGFtcGxlLmNvbQ0KQ29udGVudC1UeXBlOiB0ZXh0L2NzdjsgbmFtZT1jb250aS5jc3YNCkNvbnRlbnQtRGlzcG9zaXRpb246IGF0dGFjaG1lbnQ7IGZpbGVuYW1lPWNvbnRpLmNzdg0KDQpjaXR04A==";
+        assert_eq!(nested(&with_file(inner, "\r\n--b--\r\n"), &[0, 0]).unwrap().1, b"citt\xE0");
+        // An empty message in the last place does not take the closing line of the one that holds it.
+        let empty = b"Content-Type: message/rfc822\r\nContent-Disposition: attachment; filename=vuoto.eml\r\n\r\n";
+        assert_eq!(only_file(&with_file(empty, "--b--\r\n")), b"");
+    }
+
+    #[test]
+    fn the_pictures_of_a_text_come_by_name_a_few_at_a_time() {
+        let raw = b"From: a@example.com\r\nMIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=r\r\n\r\n--r\r\nContent-Type: text/html\r\n\r\n<img src=\"cid:uno@studio\">\r\n\
+--r\r\nContent-Type: image/png\r\nContent-ID: <uno@studio>\r\nContent-Transfer-Encoding: base64\r\n\r\nMTIzNA==\r\n\
+--r\r\nContent-Type: image/png\r\nContent-ID: <due@studio>\r\nContent-Transfer-Encoding: base64\r\n\r\nNTY3OA==\r\n--r--\r\n";
+        let ids = |names: &[&str]| names.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+        let (one, two) = (("uno@studio".to_string(), b"1234".to_vec()), ("due@studio".to_string(), b"5678".to_vec()));
+        assert_eq!(pictures(raw, &ids(&["due@studio", "assente@studio", "uno@studio"]), 8), [two.clone(), one.clone()]);
+        assert_eq!(pictures(raw, &ids(&["due@studio", "uno@studio"]), 7), [two], "the second waits for the next answer");
+        assert_eq!(pictures(raw, &ids(&["uno@studio"]), 0), [one], "a picture larger than an answer still arrives");
+        assert!(pictures(raw, &ids(&["assente@studio"]), 8).is_empty() && pictures(b"", &ids(&["uno@studio"]), 8).is_empty());
+    }
+
+    #[test]
+    fn the_pictures_of_an_attached_message_are_its_own() {
+        let inner = b"Content-Type: message/rfc822\r\n\r\nFrom: b@example.com\r\nMIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=r\r\n\r\n\
+--r\r\nContent-Type: image/png\r\nContent-ID: <uno@studio>\r\nContent-Transfer-Encoding: base64\r\n\r\nMTIzNA==\r\n--r--\r\n";
+        let raw = with_file(inner, "\r\n--b--\r\n");
+        let ids = ["uno@studio".to_string()];
+        assert!(pictures(&raw, &ids, 8).is_empty(), "a message shows only what it carries itself");
+        assert_eq!(pictures(&nested(&raw, &[0]).unwrap().1, &ids, 8), [(ids[0].clone(), b"1234".to_vec())]);
     }
 }

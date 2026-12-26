@@ -805,7 +805,7 @@ export async function previewCommand(
           address === addressOf(account.email) || account.aliases?.some((a) => addressOf(a.email) === address))
         : null;
       const sender = choices.find((c) => c.value === senderKey(accountId, recipient)) ?? choices[0];
-      const own = ownAddresses(store.accounts);
+      const own = ownAddresses(store.accounts.filter((one) => one.id === email?.account_id));
       const others = email && own.has(addressOf(email.from_addr))
         ? email.to.filter((to) => !own.has(addressOf(to))) : [];
       const date = email ? fullDate(email.date, email.date_missing) : '';
@@ -985,6 +985,8 @@ export async function previewCommand(
         message: 'The browser preview cannot open saved files. Open the desktop app.',
         code: 'preview_unsupported',
       };
+    case 'message_pictures':
+      return [];
     case 'attachment_preview_source':
       throw {
         message: 'The browser preview cannot read attachment files. Open the desktop app.',
@@ -1127,6 +1129,9 @@ export async function previewCommand(
       return previewServer(command, args);
     case 'configure_indexing':
       throw new Error('Open the desktop app to configure local mail indexing.');
+    // Said by the program's background work (src-tauri/src/notices.rs): a browser has none.
+    case 'take_background_notices':
+      return [];
     // mailto: links from outside the page (src-tauri/src/launch_args.rs, mail_handler.rs): a browser
     // has no other program to hand one over, and no Windows to offer Qamille to.
     case 'take_launch_mailto':

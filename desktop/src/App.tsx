@@ -47,6 +47,7 @@ import { installWindowCloseHandler, registerCloseGuard } from './lib/window-clos
 import { paintWindowBackground } from './lib/native-window';
 import { installWindowShell, windowAppearance, zoomWindow } from './lib/window-shell';
 import { installNotificationOpen } from './lib/notification-open';
+import { installBackgroundNotices } from './lib/background-notices';
 import Icon from './ui/Icon';
 import Avatar, { AvatarGroup } from './ui/Avatar';
 import UndoStack from './components/UndoStack';
@@ -1513,9 +1514,9 @@ function MainWindow() {
         // A message put away from its row without being opened comes back as it was: opening it would mark it read.
         if (s.page.items.some((e) => e.read && e.message_ids.includes(op.email_id))) await open(op.email_id);
       } else {
-        // The refresh keeps only the newest snapshot, and that one can still be on its way: the draft is asked for then.
-        const back = (workspace: Workspace | null) => workspace?.drafts.find((d) => d.id === op.draft_id);
-        const draft = back(s.workspace) ?? back(await call<Workspace>('workspace_snapshot'));
+        // The page may still wait for its newest snapshot: what it holds can be older than the last save, or miss the draft.
+        const { drafts } = await call<Workspace>('workspace_snapshot');
+        const draft = drafts.find((d) => d.id === op.draft_id);
         if (draft) openComposer(draft);
       }
     } catch (error) {
@@ -1974,16 +1975,19 @@ function MainWindow() {
       void listen('startup-recovery-done', () => void refresh())
         .then((unsubscribe) => (disposed ? unsubscribe() : unsubscribers.push(unsubscribe)))
         .catch((error) => notify(errorText(error), true));
-      for (const [name, handler] of [
-        ['workspace-changed', () => void refresh()],
-        ['background-notice', (event: { payload: string }) => notify(backendText(event.payload), true)],
-      ] as const) {
-        void listen<string>(name, handler).then((unsubscribe) => {
-          if (disposed) return unsubscribe();
-          unsubscribers.push(unsubscribe);
-          if (name === 'workspace-changed') void refresh();
-        });
-      }
+      void listen('workspace-changed', () => void refresh()).then((unsubscribe) => {
+        if (disposed) return unsubscribe();
+        unsubscribers.push(unsubscribe);
+        void refresh();
+      });
+      unsubscribers.push(
+        installBackgroundNotices({
+          say: (text) => notify(backendText(text), true),
+          failed: (error) => notify(errorText(error), true),
+          listen,
+          call,
+        }),
+      );
     }
     // Google calendars are read into the local cache at startup and every 5 minutes, so the
     // calendar page already shows every appointment when it opens.
@@ -2019,7 +2023,8 @@ function MainWindow() {
   useCommand({ id: 'mail.compose', label: tr('Nuovo messaggio', 'New message'), run: () => compose() });
   useCommand({ id: 'mail.sync', label: tr('Sincronizza posta', 'Sync mail'), when: !syncingNow, run: sync });
   useMotionChoiceCommands();
-  const viewsInTitleBar = useMedia('(width >= 860px)');
+  const viewsInTitleBar = useMedia('(width >= 1140px)'); // What the bar needs in Italian with the views in it.
+  const twoPanes = useMedia('(width >= 860px)');
   const stackedViews = useMedia('(width < 620px)');
   const viewsAtFoot = stackedViews && !desktop;
   const lastFocused = useRef<EventTarget | null>(null);
@@ -2069,7 +2074,7 @@ function MainWindow() {
           dragProps={{ 'data-tauri-drag-region': '' }}
           windowControls={<WindowControls onerror={(message) => notify(message, true)} />}
         >
-          <QamilleBrand />
+          <Toolbar aria-label="Qamille"><QamilleBrand /></Toolbar>
         </TitleBar>
       )}
       {s.fatal ? (
@@ -2133,7 +2138,7 @@ function MainWindow() {
                   )}
                   {mailView && (
                   <SearchField
-                    className="global-search w-48 shrink"
+                    className="global-search w-48 min-w-24 shrink"
                     variant="inset"
                     ref={searchElement}
                     value={s.searchInput}
@@ -2265,7 +2270,7 @@ function MainWindow() {
                 <ContentSplit
                   asideLabel={tr('Posta', 'Mail')}
                   width="lg"
-                  step={viewsInTitleBar ? undefined : Infinity}
+                  step={twoPanes ? undefined : Infinity}
                   show={showReader && (s.selected || s.openingId !== null) ? 'main' : 'aside'}
                   onPanesChange={setMailPanes}
                   aside={<MailList

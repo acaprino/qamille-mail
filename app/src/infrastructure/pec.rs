@@ -673,19 +673,7 @@ impl MailGateway for PecGateway {
     fn send(&self, account: &Account, sender_name: &str, message: OutgoingMessage) -> AppResult<()> {
         let not_started = |text: String| AppError::delivery_not_started(text);
         let message_id = message.message_id.clone().unwrap_or_default();
-        let message = mail::build_message(account, sender_name, &mail::Outgoing {
-            from_alias: message.from_alias,
-            message_id: message.message_id,
-            to: message.to,
-            cc: message.cc,
-            bcc: message.bcc,
-            subject: message.subject,
-            body: message.plain,
-            html: message.html,
-            in_reply_to: message.in_reply_to,
-            references: message.references,
-            attachments: message.attachments,
-        }).map_err(not_started)?;
+        let message = mail::build_message(account, sender_name, &message.into()).map_err(not_started)?;
         let raw = message.formatted();
         let transport = mail::smtp_transport(account).map_err(not_started)?;
         // Connecting and signing in on their own first: whatever fails here sent nothing.

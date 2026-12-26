@@ -1,7 +1,11 @@
 //! Message format shared by the reader, drafts, saved mail, PEC and the index.
 //! No I/O. A parsed message owns its structure and borrows the input bytes.
+mod encoding;
 mod files;
 mod metadata;
+mod pictures;
+pub(crate) mod write;
+pub(crate) use encoding::{decode_base64, decode_charset, decode_web_base64};
 pub use metadata::{FileInfo, FileRole, Size};
 pub use files::{Part, is_message};
 pub(crate) use files::{file_name, parameter_name};
@@ -11,6 +15,12 @@ pub(crate) use files::joined_words;
 use super::model::Email;
 use mail_parser::{Address, MessageParser, MimeHeaders, PartType};
 use std::borrow::Cow;
+
+pub(crate) fn key(value: &str) -> &str {
+    value.trim().trim_start_matches('<').trim_end_matches('>')
+}
+
+const DRAFT_ID: &str = "X-Qamille-Draft-Id";
 
 pub struct Message<'a> {
     inner: mail_parser::Message<'a>,
@@ -48,6 +58,12 @@ impl<'a> Message<'a> {
     /// be converted. The message reader only shows HTML sent by the author.
     pub fn html(&self) -> Option<Cow<'_, str>> {
         self.inner.body_html(0)
+    }
+
+    /// Drafts saved before the two renamings may still have the older headers.
+    pub fn draft_key(&self) -> Option<&str> {
+        [DRAFT_ID, "X-Qemille-Draft-Id", "X-Sparklone-Draft-Id"]
+            .into_iter().find_map(|name| self.header(name)).map(str::trim)
     }
 
     pub(crate) fn blind_copies(&self) -> Vec<String> {
@@ -180,14 +196,6 @@ pub(crate) fn lists_file(major: &str, minor: &str, named: bool, attached: bool) 
 pub(crate) fn section_bytes(raw: &[u8]) -> Option<Vec<u8>> {
     let parsed = Message::parse(raw)?;
     Some(parsed.part(0)?.bytes().into_owned())
-}
-
-pub(crate) fn decode_charset(charset: &[u8], bytes: &[u8]) -> Option<String> {
-    mail_parser::decoders::charsets::map::charset_decoder(charset).map(|decode| decode(bytes))
-}
-
-pub(crate) fn decode_base64(bytes: &[u8]) -> Option<Vec<u8>> {
-    mail_parser::decoders::base64::base64_decode(bytes)
 }
 
 fn addresses(list: Option<&Address>) -> Vec<String> {

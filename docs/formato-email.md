@@ -15,6 +15,30 @@ Il modulo `app/src/domain/message/` lavora in memoria. I client recuperano i dat
    struttura letta. L'indice di un allegato nel pannello parte da zero, la sezione IMAP parte da uno.
    I file di un messaggio allegato diventano visibili quando lo si apre.
 
+## Scrivere un messaggio
+
+[Il modulo di scrittura](../app/src/domain/message/write.rs) riceve i destinatari, il contenuto e
+i file già letti. [Il codice di invio](../app/src/infrastructure/mail_sender.rs) controlla
+l'alias e sceglie come preparare il messaggio. [La gestione dei file](../app/src/infrastructure/attach.rs)
+passa al modulo solo il nome finale e i byte di ogni allegato, nell'ordine scelto.
+
+| Destinazione | Ccn | Immagini nel testo | Identificativo della bozza |
+|---|---|---|---|
+| SMTP ordinario | Solo nella busta SMTP | Ogni immagine viaggia una volta sola, richiamata con `cid:` | Assente |
+| PEC | Qamille esclude i Ccn prima dell'invio | Incorporate come nella copia certificata | Assente |
+| Salvataggio della bozza Gmail | Nell'intestazione `Bcc` | Incorporate e modificabili | `X-Qamille-Draft-Id` se presente |
+| Invio della bozza tramite API | Nell'intestazione `Bcc` richiesta dal servizio | Riferimenti `cid:` come per SMTP | Assente |
+
+La libreria [lettre 0.11.24](https://docs.rs/lettre/0.11.24/lettre/message/struct.MessageBuilder.html#method.keep_bcc)
+costruisce le intestazioni anche quando l'API riceve i Ccn. Le bozze delle edizioni precedenti
+si riconoscono ancora dai due vecchi nomi dell'intestazione. Il codice rifiuta una chiave di
+bozza che contiene caratteri di controllo.
+
+Per esportare una mail ricevuta si conserva l'originale. Solo la posta locale o di esempio
+si ricostruisce con la data e i tipi degli allegati registrati. Nelle [prove di scrittura](../app/tests/message_writer.rs)
+i messaggi vengono riletti prima della consegna. Per la fattura si confronta l'intera busta
+`.xml.p7m` byte per byte.
+
 ## Messaggi inventati
 
 Le attese sono in [messages.rs](../app/tests/messages.rs). I file `.eml` sono binari per Git

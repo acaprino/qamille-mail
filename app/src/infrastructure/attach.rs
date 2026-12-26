@@ -11,6 +11,15 @@ use crate::rules::ATTACHMENT_CAP_BYTES;
 pub use crate::domain::text::html_to_text;
 use crate::domain::text::{decode_text, rtf_to_text, signed_content};
 
+/// Read one outgoing file at a time. Never expose a local directory in MIME.
+pub(super) fn read_outgoing(path: &str) -> Result<(String, Vec<u8>), String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+    let name = std::path::Path::new(path).file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".into());
+    Ok((name, bytes))
+}
+
 /// Materialise exactly the files listed by the shared MIME reader. The ordinal
 /// is part of the cache key so that equal basenames never overwrite each other.
 pub(super) fn save_parts(

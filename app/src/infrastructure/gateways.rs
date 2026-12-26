@@ -271,23 +271,7 @@ impl MailGateway for GmailGateway {
         if a.resolved_provider_id() == "sample" {
             return Ok(());
         }
-        mail::deliver(
-            a,
-            name,
-            &mail::Outgoing {
-                from_alias: message.from_alias,
-                message_id:message.message_id,
-                to: message.to,
-                cc: message.cc,
-                bcc: message.bcc,
-                subject: message.subject,
-                body: message.plain,
-                html: message.html,
-                in_reply_to: message.in_reply_to,
-                references: message.references,
-                attachments: message.attachments,
-            },
-        )
+        mail::deliver(a, name, &message.into())
     }
     fn check_login(&self, a: &Account) -> AppResult<()> {
         mail::check_login(a).map_err(AppError::external)

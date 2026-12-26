@@ -3,9 +3,11 @@
 use crate::domain::message::Message as ParsedMessage;
 use crate::domain::gmail_labels::encode_modified_utf7;
 use crate::model::{Account, AccountKind, Email, Store};
-use lettre::message::{Attachment as LAttachment, Mailbox, MultiPart, SinglePart, header::ContentType};
 use lettre::transport::smtp::authentication::{Credentials, Mechanism};
-use lettre::{Message, SmtpTransport, Transport};
+use lettre::{SmtpTransport, Transport};
+pub use super::mail_sender::{Outgoing, build_delivery, build_message};
+#[cfg(feature = "test-support")]
+pub use super::mail_sender::{cloud_delivery, cloud_draft};
 #[cfg(feature = "test-support")]
 pub use super::mail_cache_download::listed_files;
 
@@ -1024,174 +1026,8 @@ mod search_transport_tests {
     }
 }
 
-pub struct Outgoing {
-    pub from_alias: Option<String>,
-    pub message_id: Option<String>,
-    pub to: Vec<String>,
-    pub cc: Vec<String>,
-    pub bcc: Vec<String>,
-    pub subject: String,
-    pub body: String,
-    /// When set, sent together with the plain text so every mail program can show it.
-    pub html: Option<String>,
-    pub in_reply_to: Option<String>,
-    /// The Message-IDs above `in_reply_to`, oldest first.
-    pub references: Vec<String>,
-    pub attachments: Vec<String>,
-}
-
 pub fn split_addrs(s: &str) -> Vec<String> {
     crate::application::drafts::addresses(s)
-}
-
-/// Marks the Content-ID of the pictures that `build_delivery` moves out of the text.
-const PICTURE_ID: &str = "qamille-picture-";
-
-struct Picture {
-    id: String,
-    name: String,
-    mime: ContentType,
-    bytes: Vec<u8>,
-}
-
-/// The picture of an attribute value such as `data:image/png;base64,...`.
-fn embedded_picture(value: &str) -> Option<Picture> {
-    use sha2::{Digest, Sha256};
-    let (mime, data) = value.strip_prefix("data:")?.split_once(";base64,")?;
-    let kind = mime.strip_prefix("image/")?.split(['+', ';']).next()?;
-    let bytes = super::gmail_drafts::decode(data).ok()?;
-    Some(Picture {
-        id: format!("{PICTURE_ID}{:x}@qamille.local", Sha256::digest(&bytes)),
-        name: format!("image.{kind}"),
-        mime: ContentType::parse(mime).ok()?,
-        bytes,
-    })
-}
-
-/// The HTML with every embedded picture replaced by a `cid:` address, and the pictures, each once.
-fn detach_pictures(html: &str) -> (String, Vec<Picture>) {
-    const START: &str = "data:image/";
-    let mut text = String::new();
-    let mut pictures: Vec<Picture> = Vec::new();
-    let mut rest = html;
-    while let Some(at) = rest.find(START) {
-        let (before, value) = rest.split_at(at);
-        text.push_str(before);
-        let quote = before.chars().next_back().filter(|c| matches!(c, '"' | '\''));
-        let value = quote
-            .filter(|_| before[..before.len() - 1].ends_with("src=") && before.rfind('<') > before.rfind('>'))
-            .and_then(|quote| value.split_once(quote))
-            .map(|(value, _)| value);
-        match value.and_then(|value| Some((value.len(), embedded_picture(value)?))) {
-            Some((length, picture)) => {
-                text.push_str("cid:");
-                text.push_str(&picture.id);
-                if !pictures.iter().any(|known| known.id == picture.id) {
-                    pictures.push(picture);
-                }
-                rest = &rest[at + length..];
-            }
-            None => {
-                text.push_str(START);
-                rest = &rest[at + START.len()..];
-            }
-        }
-    }
-    text.push_str(rest);
-    (text, pictures)
-}
-
-/// Name and digest of every file a message carries, for `outgoing_fingerprint`: a detached picture
-/// belongs to the text, not to the files.
-pub(super) fn file_digests(message: &ParsedMessage<'_>) -> Vec<(String, String)> {
-    use sha2::{Digest, Sha256};
-    message.files()
-        .filter(|part| !part.content_id().is_some_and(|id| id.starts_with(PICTURE_ID)))
-        .map(|part| (part.name(), format!("{:x}", Sha256::digest(part.bytes().as_ref()))))
-        .collect()
-}
-
-/// The message as a saved draft keeps it: embedded pictures stay in the HTML, to be edited again.
-pub fn build_message(a: &Account, from_name: &str, out: &Outgoing) -> Result<Message, String> {
-    build(a, from_name, out, |html| (html.to_string(), Vec::new()))
-}
-
-/// The message as it leaves: embedded pictures travel as parts, because Gmail does not show `data:` ones.
-pub fn build_delivery(a: &Account, from_name: &str, out: &Outgoing) -> Result<Message, String> {
-    build(a, from_name, out, detach_pictures)
-}
-
-fn build(a: &Account, from_name: &str, out: &Outgoing, pictures: fn(&str) -> (String, Vec<Picture>)) -> Result<Message, String> {
-    use crate::domain::mail_identity::parse_recipient;
-    // Built from its two parts: a name like "Rossi, Mario" is not valid inside a typed-out address.
-    let address = a.sender_address(out.from_alias.as_deref())
-        .ok_or("Choose a sender configured for this account")?
-        .parse().map_err(|e| format!("From: {e}"))?;
-    let from = Mailbox::new(Some(from_name.trim().to_string()).filter(|n| !n.is_empty()), address);
-    let mut b = Message::builder().from(from).subject(out.subject.clone());
-    if let Some(id)=&out.message_id { b=b.message_id(Some(id.clone())); }
-    for t in &out.to {
-        b = b.to(parse_recipient(t).map_err(|e| format!("To {t}: {e}"))?);
-    }
-    for c in &out.cc {
-        b = b.cc(parse_recipient(c).map_err(|e| format!("Cc {c}: {e}"))?);
-    }
-    // lettre strips Bcc from the serialized headers while retaining its envelope recipients.
-    for c in &out.bcc {
-        b = b.bcc(parse_recipient(c).map_err(|e| format!("Bcc {c}: {e}"))?);
-    }
-    if let Some(r) = &out.in_reply_to {
-        if !r.is_empty() {
-            let bracketed = |id: &String| if id.starts_with('<') { id.clone() } else { format!("<{id}>") };
-            let conversation: Vec<_> = out.references.iter().chain([r]).map(bracketed).collect();
-            b = b.in_reply_to(bracketed(r)).references(conversation.join(" "));
-        }
-    }
-    let formatted = |html: &str| {
-        let (html, pictures) = pictures(html);
-        if pictures.is_empty() {
-            return MultiPart::alternative_plain_html(out.body.clone(), html);
-        }
-        let related = pictures.into_iter().fold(MultiPart::related().singlepart(SinglePart::html(html)), |part, picture| {
-            part.singlepart(LAttachment::new_inline_with_name(picture.id, picture.name).body(picture.bytes, picture.mime))
-        });
-        MultiPart::alternative().singlepart(SinglePart::plain(out.body.clone())).multipart(related)
-    };
-    if out.attachments.is_empty() {
-        return match &out.html {
-            Some(h) => b.multipart(formatted(h)),
-            None => b.header(ContentType::TEXT_PLAIN).body(out.body.clone()),
-        }
-        .map_err(|e| e.to_string());
-    }
-    let mut mp = match &out.html {
-        Some(h) => MultiPart::mixed().multipart(formatted(h)),
-        None => MultiPart::mixed().singlepart(SinglePart::plain(out.body.clone())),
-    };
-    for p in &out.attachments {
-        let bytes = std::fs::read(p).map_err(|e| format!("{p}: {e}"))?;
-        let name = std::path::Path::new(p).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "file".into());
-        mp = mp.singlepart(attachment_part(name, bytes));
-    }
-    b.multipart(mp).map_err(|e| e.to_string())
-}
-
-/// An attached `.eml` travels as `message/rfc822` so mail programs show it as a
-/// message. RFC 2046 forbids base64 for that type, so a message that is not
-/// 7-bit clean goes as a plain file, exactly as before.
-fn attachment_part(name: String, bytes: Vec<u8>) -> SinglePart {
-    use lettre::message::{Body, header::ContentTransferEncoding};
-    let bytes = if crate::domain::attached_message::is_message(&name, "") {
-        match Body::new_with_encoding(bytes, ContentTransferEncoding::SevenBit) {
-            Ok(body) => {
-                return LAttachment::new(name).body(body, ContentType::parse("message/rfc822").unwrap());
-            }
-            Err(bytes) => bytes,
-        }
-    } else {
-        bytes
-    };
-    LAttachment::new(name).body(bytes, ContentType::parse("application/octet-stream").unwrap())
 }
 
 pub fn send(a: &Account, from_name: &str, out: &Outgoing) -> Result<(), String> {
@@ -1924,7 +1760,7 @@ mod tests {
         assert_eq!(parts[0].contents(), b"PIXELS");
         let id = parts[0].content_id().unwrap().trim_matches(['<', '>']);
         assert!(text.contains(&format!("cid:{id}")), "{id}: {text}");
-        assert!(file_digests(&ParsedMessage::parse(&raw).unwrap()).is_empty(), "the local copy knows no such file");
+        assert!(ParsedMessage::parse(&raw).unwrap().file_digests().is_empty(), "the local copy knows no such file");
         let raw = build_message(&acc, "Me", &out).unwrap().formatted();
         let saved = mail_parser::MessageParser::default().parse(&raw).unwrap();
         assert_eq!(saved.body_html(0).unwrap().trim_end(), html);

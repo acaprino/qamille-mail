@@ -44,6 +44,19 @@ writes files, and `infrastructure/mail_cache.rs` owns the shared cache prefix.
 See [ADR-0017](../docs/adr/ADR-0017-formato-dei-messaggi.md) and the
 [synthetic mail cases](../docs/formato-email.md).
 
+## Writing mail
+
+`infrastructure/mail_sender.rs` resolves the account's sender and selects the output mode.
+`infrastructure/attach.rs` reads each file. Only a basename and its bytes reach
+`domain/message/write.rs`, the shared MIME writer. It validates recipients before the first
+file is read. `pictures.rs` builds the HTML alternative with embedded or related pictures.
+The SMTP transport gets blind recipients in its envelope. Only API draft and submission
+bytes contain the Bcc header. The draft key remains private to the editor.
+
+`domain/mail_export.rs` handles conversations, names and the mbox container. Its `eml`
+entry point uses the shared writer for local and sample mail. Received originals bypass
+the writer. See the [writer tests](tests/message_writer.rs).
+
 ## Storage and concurrency
 
 `StoreRepository::transaction` is one atomic read-modify-write of the aggregate.

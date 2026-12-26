@@ -2176,7 +2176,7 @@ mod retry_classification_tests {
         for message in [
             "IMAP login: [AUTHENTICATIONFAILED] Invalid credentials (Failure)",
             "IMAP login: Invalid credentials (Failure)",
-            "IMAP login: [ALERT] Please log in via your web browser: https://support.google.com/mail/answer/78754 (Failure)",
+            "IMAP login: No Response: Please log in via your web browser: https://support.google.com/mail/accounts/answer/78754 (Failure)",
             "SMTP: permanent error (535): 5.7.8 Username and Password not accepted",
             "SMTP: permanent error (534): 5.7.9 Application-specific password required",
             "Google refused the Qamille sign-in. Sign in with Google again and tick the Gmail box on the permissions page. (Google said: IMAP login: no)",

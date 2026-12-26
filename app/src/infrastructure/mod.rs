@@ -53,4 +53,5 @@ pub mod gmail_drafts;
 pub mod workspace_guard;
 pub mod provider_registry;
 pub mod pec;
+pub mod refused_sign_in;
 pub mod portable_files;

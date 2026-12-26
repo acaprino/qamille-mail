@@ -44,6 +44,9 @@ export async function startLive(seed) {
   const certificate = path.join(data, 'google.pfx');
   const { stdout } = await promisify(execFile)('pwsh', ['-NoProfile', '-File', path.join(import.meta.dirname, 'live-google.ps1'), '-Folder', data, '-Password', passphrase, '-Names', HOSTS.join(',')]);
   console.log(stdout.trim());
+  // In the corner of the screen: a menu of Windows that opens under the pointer can start from the entry there, and
+  // the arrows of a step then choose another one.
+  await promisify(execFile)('pwsh', ['-NoProfile', '-File', path.join(import.meta.dirname, 'win-windows.ps1'), 'pointer', '32767', '32767']);
   const google = new FakeGoogle();
   google.addPerson(ME, 'Alba Neri');
   google.addPerson(OTHER, 'Studio Neri', { password: 'abcdefghijklmnop' });

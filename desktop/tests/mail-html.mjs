@@ -273,7 +273,7 @@ try {
   await page.evaluate(([id, html]) => window.__previewEdit(id, { body_html: html }), [7, '<img src="cid:grande@studio" alt="">'.repeat(40)]);
   await page.getByText('Your monthly statement is ready', { exact: true }).first().click();
   const filled = () => iframe.evaluate((element) =>
-    Array.from(element.contentDocument.images, (image) => image.getAttribute('src').startsWith('data:')));
+    Array.from(element.contentDocument?.images ?? [], (image) => image.getAttribute('src').startsWith('data:'))); // The frame of the message before has no document any more.
   await expect.poll(async () => (await filled())[0], { message: 'A large picture is shown', timeout: 30_000 }).toBe(true);
   assert.equal((await filled()).at(-1), false, 'A large picture does not fill every place that names it');
 

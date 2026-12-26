@@ -1190,8 +1190,8 @@ fn google_connect_tells_the_browser_which_account_to_use() {
     store.settings.google_client_id = "legacy-client".into();
     let ctx = context(store, Arc::new(TestMail::default()));
     let identity = Arc::new(LegacyGoogleIdentity { calls: Mutex::new(Vec::new()), hints: Mutex::new(Vec::new()), cancels: Mutex::new(0) });
-    AccountService::new(ctx, identity.clone()).connect_google("a.caprino@tri-tech.it").unwrap();
-    assert_eq!(*identity.hints.lock().unwrap(), vec!["a.caprino@tri-tech.it".to_string()]);
+    AccountService::new(ctx, identity.clone()).connect_google("work@example.com").unwrap();
+    assert_eq!(*identity.hints.lock().unwrap(), vec!["work@example.com".to_string()]);
 }
 
 #[test]

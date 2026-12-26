@@ -9,7 +9,7 @@
 | Id | `finestra-navigazione` |
 | Riproduzione su una macchina autorizzata | `node docs/ux-flows/agente/run.mjs finestra-navigazione` |
 
-Da 860 px in su le cinque pagine di Qamille stanno nella barra del titolo. Tra 620 e 859 px occupano una riga a parte. Calendario e Rubrica hanno la loro barra laterale, Riunioni e Assistente tengono quella della posta; la barra del titolo, con la sincronizzazione e «Nuovo messaggio», resta la stessa, mentre la ricerca della posta c’è solo nella Posta.
+Da 1140 px in su le cinque pagine di Qamille stanno nella barra del titolo. Tra 620 e 1139 px occupano una riga a parte. Calendario e Rubrica hanno la loro barra laterale, Riunioni e Assistente tengono quella della posta; la barra del titolo, con la sincronizzazione e «Nuovo messaggio», resta la stessa, mentre la ricerca della posta c’è solo nella Posta.
 
 ## Punto di partenza
 

@@ -7,8 +7,8 @@ Percorsi in Qamille con i passi, le immagini disponibili e le istruzioni per rip
 - [Playbook dei test](../playbook/README.md) con controlli per pulsante, casi di errore e prove complete fino alla persistenza.
 - [Come riprodurre i flussi](riprodurre.md): avviare l’anteprima, lanciare un flusso, scriverne uno nuovo.
 - [Mappa delle schermate](mappa-schermate.md): le pagine dell’app e come si passa dall’una all’altra.
-- 60 flussi, 177 screenshot pubblicati dall’anteprima con i dati di esempio (`desktop/src/lib/sample.json`).
-- Restano da acquisire 30 immagini. I passi interessati lo indicano. Le richieste al backend verranno rilevate alla prossima acquisizione.
+- 60 flussi, 176 screenshot pubblicati dall’anteprima con i dati di esempio (`desktop/src/lib/sample.json`).
+- Restano da acquisire 31 immagini. I passi interessati lo indicano. Le richieste al backend verranno rilevate alla prossima acquisizione.
 
 ## Per categoria
 

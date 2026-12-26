@@ -2023,7 +2023,8 @@ function MainWindow() {
   useCommand({ id: 'mail.compose', label: tr('Nuovo messaggio', 'New message'), run: () => compose() });
   useCommand({ id: 'mail.sync', label: tr('Sincronizza posta', 'Sync mail'), when: !syncingNow, run: sync });
   useMotionChoiceCommands();
-  const viewsInTitleBar = useMedia('(width >= 860px)');
+  const viewsInTitleBar = useMedia('(width >= 1140px)'); // What the bar needs in Italian with the views in it.
+  const twoPanes = useMedia('(width >= 860px)');
   const stackedViews = useMedia('(width < 620px)');
   const viewsAtFoot = stackedViews && !desktop;
   const lastFocused = useRef<EventTarget | null>(null);
@@ -2137,7 +2138,7 @@ function MainWindow() {
                   )}
                   {mailView && (
                   <SearchField
-                    className="global-search w-48 shrink"
+                    className="global-search w-48 min-w-24 shrink"
                     variant="inset"
                     ref={searchElement}
                     value={s.searchInput}
@@ -2269,7 +2270,7 @@ function MainWindow() {
                 <ContentSplit
                   asideLabel={tr('Posta', 'Mail')}
                   width="lg"
-                  step={viewsInTitleBar ? undefined : Infinity}
+                  step={twoPanes ? undefined : Infinity}
                   show={showReader && (s.selected || s.openingId !== null) ? 'main' : 'aside'}
                   onPanesChange={setMailPanes}
                   aside={<MailList

@@ -93,3 +93,7 @@ test('Aruba alternate servers stay in place on reconnect and do not match an unr
   assert.equal(changed.imapHost, 'mbox.cert.legalmail.it');
   assert.equal(changed.smtpHost, 'sendm.cert.legalmail.it');
 });
+
+test('Namirial explains the application password used for two-step verification', () => {
+  assert.match(passwordHelp('namirial'), /two-step verification.*90 days/i);
+});

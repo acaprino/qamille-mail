@@ -73,6 +73,11 @@ export function usernameHelp(provider: string): string {
 
 export function passwordHelp(provider: string): string {
   switch (provider) {
+    case 'namirial':
+      return tr(
+        'Con la verifica in due passaggi usa la password per i programmi di posta. Dura 90 giorni.',
+        'With two-step verification, use the password for mail programs. It lasts 90 days.',
+      );
     case 'aruba':
       return tr(
         'Con la verifica in due passaggi attiva serve la password per i programmi di posta, che si crea nel pannello di Aruba.',

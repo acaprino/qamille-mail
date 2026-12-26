@@ -713,7 +713,7 @@ fn the_desktop_catalog_and_the_mail_adapter_agree_on_every_host() {
     for item in catalog {
         let operator = for_host(&item.servers.imap_host.to_uppercase());
         assert_eq!(operator.entry().id, item.id);
-        assert_eq!(operator.retry_password(), item.id != "legalmail");
+        assert_eq!(operator.retry_password(), !matches!(item.id, "legalmail" | "namirial"));
         assert!(!operator.retry_refused_delivery("SMTP: permanent error (550): bad address"));
         assert!(operator.retry_refused_delivery("SMTP: transient error (421): unavailable"));
     }

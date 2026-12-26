@@ -201,7 +201,8 @@ export function serveImap(socket, google) {
       } else {
         for (const item of values) {
           const label = fromUtf7(item);
-          if (sign === '-') message.labels.delete(label);
+          // With INBOX open Gmail answers OK and keeps the message there (seen on two real mailboxes, December 2026).
+          if (sign === '-') { if (label !== '\\Inbox' || selected.folder.label !== label) message.labels.delete(label); }
           else { if (!label.startsWith('\\')) box.addLabel(label); message.labels.add(label); }
         }
         if (!silent) send(`* ${seq} FETCH (X-GM-LABELS (${labelsOf(message)}) UID ${uid})\r\n`);

@@ -664,6 +664,9 @@ fn push_message_action_in<T: std::io::Read + std::io::Write>(s: &mut extension::
     };
     let archive = matches!(action, Remote::Archive);
     let (folder, uid) = if archive || matches!(action, Remote::RemoveLabel(_)) { labels_place(s, a, email, folder, uid, archive)? } else { (folder, uid) };
+    let action = if matches!(action, Remote::Spam) { Remote::Move(spam_folder(&mut **s)?) } else { action };
+    // Already there. Refused, the move would become a copy and a deletion, and what Gmail deletes from its bin is gone for good.
+    if matches!(&action, Remote::Move(target) if crate::domain::mail_identity::same_folder(target, &folder)) { return Ok(()); }
     s.select(folder).map_err(|e| e.to_string())?;
     apply_session_action(s, uid, action)
 }
@@ -739,11 +742,17 @@ fn resolve_identity_in<T: std::io::Read + std::io::Write>(s: &mut extension::Ses
     Ok(resolved)
 }
 
+/// The provider's folder for spam, whatever its name.
+fn spam_folder<T:std::io::Read+std::io::Write>(s: &mut imap::Session<T>) -> Result<String, String> {
+    let folders=s.list(Some(""),Some("*")).map_err(|e|e.to_string())?;
+    let folder=folders.iter().find(|folder|folder.attributes().iter().any(|attr|matches!(attr,imap::types::NameAttribute::Custom(role) if role.as_ref()=="\\Junk"))).map(|folder|folder.name().to_string());
+    folder.ok_or_else(||"The provider did not expose its spam folder over IMAP".into())
+}
+
 pub(super) fn apply_uid_action<T:std::io::Read+std::io::Write>(s: &mut imap::Session<T>, uid: u32, action: Remote) -> Result<(), String> {
     let set = uid.to_string();
     if matches!(&action,Remote::Spam){
-        let folders=s.list(Some(""),Some("*")).map_err(|e|e.to_string())?;
-        let folder=folders.iter().find(|folder|folder.attributes().iter().any(|attr|matches!(attr,imap::types::NameAttribute::Custom(role) if role.as_ref()=="\\Junk"))).map(|folder|folder.name().to_string()).ok_or("The provider did not expose its spam folder over IMAP")?;
+        let folder=spam_folder(s)?;
         return apply_uid_action(s,uid,Remote::Move(folder));
     }
     match action {

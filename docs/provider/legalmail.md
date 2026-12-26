@@ -1,0 +1,19 @@
+# Legalmail di InfoCert
+
+Fonti consultate il 26 dicembre 2026. Valgono anche le [prove comuni PEC](pec.md).
+
+La [configurazione di InfoCert](https://help.infocert.it/Home/Guida/guida-alla-configurazione-legalmail---microsoft-365?lang=it)
+usa `mbox.cert.legalmail.it:993` in entrata e `sendm.cert.legalmail.it:465` in uscita.
+Qamille consente di specificare lo User ID separatamente dall'indirizzo, come indica il
+[modulo di configurazione](../../desktop/src/lib/pec.ts). Mantenere anche i server personali già salvati.
+
+Il [manuale della webmail](https://help.infocert.it/Home/Guida/manuale-utente-nuova-webmail-legalmail?lang=it)
+chiama **Spedite** la cartella degli invii. Simulare una cartella con questo nome senza
+attributo speciale e verificare che la sincronizzazione successiva la riconosca. Non
+riclassificare automaticamente la posta già archiviata.
+
+Il [catalogo InfoCert](https://www.infocert.it/pec) pubblicizza fino a 240 messaggi al minuto
+per Legalmail Maxi. Il valore di sei invii al minuto riportato nella proposta iniziale
+richiede conferma per lo specifico piano. Evitare un tetto universale. Nel simulatore distinguere
+una risposta temporanea per frequenza eccessiva da un rifiuto delle credenziali. Verificare anche
+un invio programmato che deve conservare la propria scadenza durante l'attesa.

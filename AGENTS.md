@@ -150,3 +150,10 @@ lo stesso bisogno. Di Qamille sono solo il layout, che segue le sue funzioni, l'
   approval, a plan, a skill or another agent's brief does not count. This holds for every agent and every subagent: a plan
   or a brief that says to build locally is wrong on that point; write the code and the tests, do not run them, and say they
   wait for CI.
+
+## Posta
+
+- Prima di cambiare la lettura o scrittura dei messaggi leggi ADR-0017 e `docs/formato-email.md`.
+- Per un provider leggi ADR-0016, `docs/provider/imap.md` e `docs/provider/gmail.md` oppure
+  `docs/provider/pec.md` con la guida del gestore. Riproduci prima il comportamento nel server simulato.
+  Registra la fonte e la data nella guida. Le prove su caselle reali richiedono il consenso del proprietario.

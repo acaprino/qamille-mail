@@ -752,6 +752,7 @@ check('21. the saved placement is applied before the first show and only on a co
   assert.match(apply, /\.work_area\(\)/, 'apply_placement must use the work area of each monitor');
   assert.match(apply, /\bplacement::restore\(/, 'apply_placement must decide with placement::restore');
   assert.match(apply, /\bmin_logical_size\(/, 'apply_placement must pass the minimum size of the window config');
+  assert.match(rustItem(shell, 'fn min_logical_size('), /placement::without_frame\(/, 'the least size is counted without the frame, as the saved size is');
   assert.match(apply, /\.set_position\([\s\S]*\.set_size\(/, 'position first (a move to another scale settles), then size');
   assert.ok(!/\.show\(|\.maximize\(/.test(apply), 'apply_placement only places: it neither shows nor maximizes');
   // The normal rectangle is applied and remembered while hidden; a maximized one is the first show's to open.
@@ -1275,6 +1276,23 @@ check('28. the first maximized show is cloaked by DWM only through a guard that 
 check("29. Qamille's base keeps the arrow on Sigrid's disabled and busy controls (rule 3)", () => {
   const system = stripComments(read('src/theme/base.css'));
   assert.match(system, /\[class\*='cursor-not-allowed'\],\s*\[class\*='cursor-progress'\]\s*\{\s*cursor:\s*default;/, "system.css must keep the arrow on Sigrid's disabled and busy controls");
+});
+
+check('30. every title bar holds a Toolbar, which keeps the window buttons at its end', () => {
+  for (const [file, count] of [['src/App.tsx', 2], ['src/components/Onboarding.tsx', 1]]) {
+    const bars = read(file).match(/<TitleBar\b[\s\S]*?<\/TitleBar>/g) ?? [];
+    assert.equal(bars.length, count, `${file}: ${bars.length} title bars`);
+    for (const bar of bars) assert.match(bar, /\}\s*>\s*<Toolbar\b/, `${file}: a title bar without a Toolbar leaves the window buttons at the start`);
+  }
+});
+
+check('31. the views leave the title bar before the search field has no room', () => {
+  const app = read('src/App.tsx');
+  const [{ minWidth }] = JSON.parse(read('src-tauri/tauri.conf.json')).app.windows;
+  const from = Number(app.match(/const viewsInTitleBar = useMedia\('\(width >= (\d+)px\)'\);/)?.[1]);
+  assert.ok(from > minWidth, `the views stay in the title bar from ${from} px: the smallest window is ${minWidth} px wide`);
+  assert.match(app, /step=\{twoPanes \? undefined : Infinity\}/, 'the list and the message are side by side by a width of their own');
+  assert.match(app, /className="global-search w-48 min-w-24 shrink"/, 'the search field keeps a least width');
 });
 
 if (failures.length) {

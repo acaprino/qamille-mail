@@ -468,6 +468,16 @@ test('a refused recipient and a send to check say in Italian what to do', () => 
   assert.match(backendTextItalian('Check whether this message was sent, then close its notice to use the draft again.'), /^Controlla se questo messaggio è partito/);
 });
 
+test('an alias Gmail has not verified says in Italian how to verify it', () => {
+  assert.equal(
+    backendTextItalian('Gmail has not verified info@example.com: recipients would see your main address. Add it in Gmail on the web (Settings, Accounts and Import, Send mail as), confirm it from the message Gmail sends there, then save again.'),
+    'Gmail non ha verificato info@example.com: chi riceve vedrebbe il tuo indirizzo principale. Aggiungilo in Gmail sul web (Impostazioni, Account e importazione, Invia messaggio come), confermalo dal messaggio che Gmail manda a quell’indirizzo, poi salva di nuovo.',
+  );
+  // Without Gmail's answer it cannot be added by hand either, and the question waits its turn behind the actions on the mail.
+  assert.equal(backendTextItalian('Could not read Gmail aliases. Check the connection and try again. If you use your own Google project, check that Gmail API is enabled.'), 'Impossibile leggere gli alias di Gmail. Controlla la connessione e riprova. Se usi un tuo progetto Google, controlla che Gmail API sia abilitata.');
+  assert.equal(backendTextItalian('The mail queue of this account is full; retry shortly'), 'Questa casella ha troppe azioni in attesa. Riprova tra poco.');
+});
+
 test('calendar errors say in Italian what to do', () => {
   assert.match(backendTextItalian('Invalid attendee address'), /^L’indirizzo di un invitato non è valido/);
   // Google's own words, for an address that Qamille let through.

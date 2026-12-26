@@ -284,6 +284,11 @@ impl WorkspaceService {
         })
     }
 
+    /// Whether these settings add a sender that Gmail has to confirm: the save then belongs to the account's worker (ADR-0007, INV-003).
+    pub fn asks_gmail(&self, _account_id: u32, _settings: &SenderSettings) -> AppResult<bool> {
+        todo!()
+    }
+
     pub fn save_sender_settings(&self, account_id: u32, expected: SenderSettings, mut settings: SenderSettings) -> AppResult<()> {
         self.context.update(|store| {
             let account = store.account(account_id).ok_or_else(|| AppError::missing("Account"))?;

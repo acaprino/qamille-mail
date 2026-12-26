@@ -28,6 +28,7 @@ use super::{
     events::AppEvent,
     mail::{MailQuery, MailService},
     ports::EventSink,
+    workspace::SenderSettings,
 };
 use crate::domain::model::Account;
 use std::cmp::Reverse;
@@ -98,6 +99,8 @@ pub enum Job {
     Sync,
     /// Fetch verified Gmail aliases on this account's worker and return the number added.
     ImportAliases { reply: mpsc::Sender<AppResult<usize>> },
+    /// Save senders that Gmail has to confirm, asked on this account's worker (`WorkspaceService::asks_gmail`).
+    SaveSenders { expected: SenderSettings, settings: SenderSettings, reply: mpsc::Sender<AppResult<()>> },
     /// One batch of the history backfill (W3.1); the worker queues the next
     /// one itself while its queue is otherwise empty.
     Backfill,
@@ -125,6 +128,7 @@ fn job_label(job: &Job) -> &'static str {
         Job::Act { .. } => "action",
         Job::Sync => "sync",
         Job::ImportAliases { .. } => "import_aliases",
+        Job::SaveSenders { .. } => "save_senders",
         Job::Backfill => "history",
         Job::ReadBody { .. } => "read",
         Job::Prefetch { .. } => "prefetch",
@@ -146,7 +150,7 @@ fn job_pending_ids(job: &Job) -> &[u64] {
         | Job::SendDraft { pending_ids, .. }
         | Job::DiscardDraft { pending_ids, .. }
         | Job::ScheduleDraft { pending_ids, .. } => pending_ids,
-        Job::Sync | Job::ImportAliases { .. } | Job::Backfill | Job::ReadBody { .. } | Job::Prefetch { .. } | Job::Index { .. } => &[],
+        Job::Sync | Job::ImportAliases { .. } | Job::SaveSenders { .. } | Job::Backfill | Job::ReadBody { .. } | Job::Prefetch { .. } | Job::Index { .. } => &[],
     }
 }
 
@@ -604,6 +608,7 @@ fn run_job(
             let _ = reply.send(result);
             Ok(())
         }
+        Job::SaveSenders { .. } => todo!(),
         Job::Sync => mail.sync_account(account_id).and_then(|report| {
             if report.errors.is_empty() {
                 Ok(())

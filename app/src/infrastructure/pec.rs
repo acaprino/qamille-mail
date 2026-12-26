@@ -1,9 +1,9 @@
 //! Certified mailboxes (PEC) over the standard IMAP and SMTP every Italian provider offers.
 //!
 //! The whole mailbox is kept on this computer: each message is stored once, as the provider
-//! delivered it, and shown as the message its sender wrote. Nothing is deleted here because crate::infrastructure::providers::imap::{protocol as imap, self as common};
-use it
+//! delivered it, and shown as the message its sender wrote. Nothing is deleted here because it
 //! disappeared from the server: the originals are the person's proof.
+use crate::infrastructure::providers::imap::{protocol as imap, self as common};
 use super::mail;
 use crate::application::{AppError, AppResult, ports::*};
 use crate::domain::{

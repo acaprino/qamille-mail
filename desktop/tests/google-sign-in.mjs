@@ -45,6 +45,7 @@ await page.route('**/__google-sign-in-test*', route => route.fulfill({
         undo_seconds: 10 } };
     const panel = { current: null };
     const mountSettings = () => mount(Component, { target: document.querySelector('#fixture'), props: { workspace, ref: panel,
+      professional: window.location.search.includes('professional'),
       changed: () => window.workspaceChanges++, notify: (message, error) => { if (!/^Unexpected command: /.test(message)) window.signInNotices.push({ message, error: !!error }); } } });
     let component = mountSettings();
     window.selectAccounts = () => panel.current.showSection('Accounts');
@@ -219,7 +220,7 @@ try {
   console.log('PASS a sign-in that ends after the settings are closed still says how it went');
 
   await openAccounts('?professional');
-  // The guide's own link goes once the edition is known.
+  // The app tells the settings its edition: no link to the guide.
   await add().click();
   await expect(adding().getByRole('button', { name: /^Google/ }).first()).toBeVisible();
   await expect(adding().getByRole('button', { name: 'How to set up Google sign-in', exact: true })).toHaveCount(0);

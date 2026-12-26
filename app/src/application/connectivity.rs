@@ -313,7 +313,7 @@ mod tests {
             "IMAP TLS: certificate has expired",
             "IMAP TLS: hostname mismatch: certificate is not valid for imap.example.com",
             "tls error: the certificate has expired",
-            "IMAP login: [ALERT] Please log in via your web browser",
+            "IMAP login: No Response: Please log in via your web browser: https://support.google.com/mail/accounts/answer/78754 (Failure)",
             "SMTP: permanent error (535): Username and Password not accepted",
             "Connection Lost",
             "No Response: [TRYCREATE] UID MOVE failed",

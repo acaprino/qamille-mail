@@ -203,6 +203,11 @@ mod tests {
             socket.write_all(b"* OK ready\r\n").unwrap();
             let mut idle_tag = String::new();
             let supports_idle = updates.first().is_none_or(|update| update != "no-idle");
+            let login = if updates.first().is_some_and(|update| update == "refused") {
+                "NO [AUTHENTICATIONFAILED] Invalid credentials (Failure)"
+            } else {
+                "OK login"
+            };
             let mut updates = updates.into_iter();
             let mut during_done = false;
             let mut partial = false;
@@ -214,7 +219,7 @@ mod tests {
                 let tag = line.split_whitespace().next().unwrap();
                 if line.contains(" LOGIN ") {
                     socket
-                        .write_all(format!("{tag} OK login\r\n").as_bytes())
+                        .write_all(format!("{tag} {login}\r\n").as_bytes())
                         .unwrap();
                 } else if line.contains(" CAPABILITY") {
                     let idle = if supports_idle { " IDLE" } else { "" };
@@ -361,6 +366,17 @@ mod tests {
             super::super::mail::gmail_account(1, "", "sample@example.com", "synthetic", [0, 0, 0]);
         assert!(
             matches!(IdleWatch::new(socket, &account), Err(error) if error.code == "idle_unsupported")
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn a_refused_sign_in_keeps_its_code() {
+        let (socket, server) = server(&["refused"]);
+        let account =
+            super::super::mail::gmail_account(1, "", "sample@example.com", "synthetic", [0, 0, 0]);
+        assert!(
+            matches!(IdleWatch::new(socket, &account), Err(error) if error.code == "sign_in_expired")
         );
         server.join().unwrap();
     }

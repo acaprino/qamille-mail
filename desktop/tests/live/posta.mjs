@@ -952,6 +952,7 @@ const steps = [
     await fresh(app, subjects, { box, to: OTHER });
     const ids = await Promise.all(subjects.map((subject) => idOf(app, subject)));
     const failed = async () => (await actions(app)).filter((a) => a.status === 'failed').length;
+    const signIns = () => app.google.imapLog.filter((line) => line.startsWith('LOGIN')).length;
     const password = app.google.passwords.get(OTHER);
     app.google.passwords.set(OTHER, 'cambiata altrove');
     try {
@@ -964,12 +965,16 @@ const steps = [
       await app.notices.getByText(/^Impossibile confermare/).waitFor();
       await app.button('Ignora l’azione non riuscita', app.notices).click();
       await until('nothing left to say', async () => !(await failed()));
+      const before = signIns();
       await archive(1, 3);
       await app.notices.getByText('2 azioni non confermate').waitFor();
+      assert.equal(signIns(), before, 'a refused password is not tried again');
       await app.button('Ignora tutte', app.notices).click();
       await until('nothing left again', async () => !(await failed()));
     } finally { app.google.passwords.set(OTHER, password); }
     assert.ok(subjects.every((subject) => box.one(subject).labels.has(inbox)));
+    // Qamille would try it again in an hour: the person who gives it again does not wait.
+    await app.invoke('connect_password', { name: 'Studio', email: OTHER, password });
     await app.button('Sincronizza posta').click();
     for (const subject of subjects) await app.row(subject).waitFor();
     await app.page.getByText('Sincronizzazione non riuscita', { exact: true }).waitFor({ state: 'hidden', timeout: 60000 });

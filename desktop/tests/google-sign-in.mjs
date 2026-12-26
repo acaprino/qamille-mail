@@ -49,9 +49,9 @@ await page.route('**/__google-sign-in-test*', route => route.fulfill({
       changed: () => window.workspaceChanges++, notify: (message, error) => { if (!/^Unexpected command: /.test(message)) window.signInNotices.push({ message, error: !!error }); } } });
     let component = mountSettings();
     window.selectAccounts = () => panel.current.showSection('Accounts');
-    window.setSync = (reconnect) => component.update({ ...component.props,
+    window.setSync = (reconnect, oauth_client_id = 'synthetic.apps.googleusercontent.com') => component.update({ ...component.props,
       workspace: { ...workspace, accounts: ['offline', 'expired', 'other', 'sample'].map((name, id) => ({
-        id, name, email: name + '@example.test', color: [0, 0, 0], kind: id === 3 ? 'Sample' : 'Gmail',
+        id, name, email: name + '@example.test', color: [0, 0, 0], kind: id === 3 ? 'Sample' : 'Gmail', oauth_client_id,
       })) },
       syncStatus: { revision: reconnect ? 1 : 2, accounts: [
         { account_id: 1, phase: reconnect ? 'error' : 'complete', errors: reconnect ? ['synthetic'] : [], needs_reconnect: reconnect, added: 0 },
@@ -179,6 +179,15 @@ try {
   await expect(reconnect).toHaveCount(0);
   await expect(accounts.getByText('Sync incomplete', { exact: true })).toHaveCount(1);
   console.log('PASS reconnect is per mailbox, keeps its login hint on retry and clears on a clean sync');
+
+  await openAccounts('?app-password');
+  await page.evaluate(() => window.setSync(true, ''));
+  await reconnect.click();
+  const renewing = page.getByRole('dialog', { name: 'Reconnect expired@example.test', exact: true });
+  await expect(renewing.getByLabel(/^Email/)).toHaveValue('expired@example.test');
+  await expect(renewing.getByLabel(/^App password/)).toHaveValue('');
+  assert.deepEqual(await calls(), [], 'The browser has nothing to ask');
+  console.log('PASS a mailbox with an app password asks for the new one');
 
   await openAccounts('?guide');
   await add().click();

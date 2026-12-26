@@ -190,6 +190,26 @@ export default [
     await app.folder('Posta in arrivo');
     await app.row('Dopo il nuovo accesso').waitFor({ timeout: 60000 });
   }],
+  ['Con una password per le app revocata «Ricollega» chiede quella nuova, e la posta torna subito', async (app) => {
+    const password = app.google.passwords.get(OTHER);
+    const again = app.button(`Ricollega ${OTHER}`);
+    app.google.passwords.set(OTHER, 'cambiata altrove');
+    try {
+      await app.section('Account');
+      await app.button('Sincronizza posta').click();
+      await again.waitFor({ timeout: 60000 });
+    } finally { app.google.passwords.set(OTHER, password); }
+    app.google.mailbox(OTHER).add(compose({ from: BRUNO, to: OTHER, subject: 'Con la password nuova', body: 'Di nuovo qui.' }));
+    await again.click();
+    const box = app.page.getByRole('dialog', { name: `Ricollega ${OTHER}` });
+    assert.equal(await box.getByLabel(/^Email/).inputValue(), OTHER);
+    await box.getByLabel(/^Password per le app/).fill(password);
+    await app.button('Collega account', box).click();
+    await box.waitFor({ state: 'hidden' });
+    await again.waitFor({ state: 'hidden', timeout: 60000 });
+    await app.folder('Posta in arrivo');
+    await app.row('Con la password nuova').waitFor({ timeout: 60000 });
+  }],
   ['Una sincronizzazione non riuscita si legge, l’avviso si chiude e «Riprova» porta la posta', async (app) => {
     const failed = app.page.getByText('Sincronizzazione non riuscita', { exact: true });
     await answering(app, 'sync_mail', { code: 'mail', message: 'Prova di errore' }, async () => {

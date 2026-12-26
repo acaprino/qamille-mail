@@ -114,6 +114,11 @@ test('wrappers translate the inner backend message and keep third-party text', (
     backendTextItalian('Sign-in failed. (Google said: AUTHENTICATE failed)'),
     'Accesso non riuscito. (Google ha risposto: AUTHENTICATE failed)',
   );
+  const said = 'IMAP login: No Response: Please log in via your web browser: https://support.google.com/mail/accounts/answer/78754 (Failure)';
+  assert.equal(
+    backendTextItalian(`studio@example.com: Google wants you to confirm this sign-in in your browser. Open Gmail on the web once, then connect the account again. (Google said: ${said})`),
+    `studio@example.com: Google chiede di confermare questo accesso nel browser. Apri Gmail sul web una volta, poi collega di nuovo l'account. (Google ha risposto: ${said})`,
+  );
   assert.equal(
     backendTextItalian('Sync stopped before completion: connection reset. Confirmed downloads are retained; sync again to continue.'),
     'Sincronizzazione interrotta prima del completamento: connection reset. I download confermati sono conservati; sincronizza di nuovo per continuare.',

@@ -12,19 +12,27 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+const OUT_OF_STEP: &str = "The mail server did not finish its answer. Try again.";
+
 pub(crate) struct LineStream<T>(Arc<Mutex<BufReader<T>>>, Arc<AtomicBool>);
+impl<T> LineStream<T> {
+    /// The answer may still come. Read as the one of the next command it makes imap panic, so nothing else uses this connection.
+    fn out_of_step(&self, error: &io::Error) {
+        if error.kind() != io::ErrorKind::Interrupted {
+            self.1.store(true, Ordering::Relaxed);
+        }
+    }
+}
 impl<T: Read> Read for LineStream<T> {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
         if self.1.load(Ordering::Relaxed) {
-            return Err(io::Error::other(
-                "IMAP extension response was not completed",
-            ));
+            return Err(io::Error::other(OUT_OF_STEP));
         }
         let mut reader = self
             .0
             .lock()
             .map_err(|_| io::Error::other("IMAP stream lock failed"))?;
-        let available = reader.fill_buf()?;
+        let available = reader.fill_buf().inspect_err(|error| self.out_of_step(error))?;
         let len = available
             .iter()
             .position(|b| *b == b'\n')
@@ -38,15 +46,14 @@ impl<T: Read> Read for LineStream<T> {
 impl<T: Write> Write for LineStream<T> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         if self.1.load(Ordering::Relaxed) {
-            return Err(io::Error::other(
-                "IMAP extension response was not completed",
-            ));
+            return Err(io::Error::other(OUT_OF_STEP));
         }
         self.0
             .lock()
             .map_err(|_| io::Error::other("IMAP stream lock failed"))?
             .get_mut()
             .write(bytes)
+            .inspect_err(|error| self.out_of_step(error))
     }
     fn flush(&mut self) -> io::Result<()> {
         self.0
@@ -137,7 +144,7 @@ impl<T: Read + Write> Extensions<T> {
             .lock()
             .map_err(|_| "IMAP extension lock failed")?;
         if self.poisoned.swap(true, Ordering::Relaxed) {
-            return Err("IMAP extension response was not completed".into());
+            return Err(OUT_OF_STEP.into());
         }
         *counter += 1;
         let tag = format!("gmail{}", *counter);
@@ -444,11 +451,16 @@ pub(crate) struct Session<T: Read + Write> {
 }
 impl<T: Read + Write> Session<T> {
     pub(crate) fn new(stream: T, account: &Account) -> Result<Self, String> {
+        Self::open(stream, |mut client| {
+            client.read_greeting().map_err(|e| e.to_string())?;
+            super::authenticate(client, account)
+        })
+    }
+    /// `sign_in` starts from the server's greeting.
+    pub(crate) fn open<E>(stream: T, sign_in: impl FnOnce(imap::Client<LineStream<T>>) -> Result<imap::Session<LineStream<T>>, E>) -> Result<Self, E> {
         let stream = Arc::new(Mutex::new(BufReader::new(stream)));
         let poisoned = Arc::new(AtomicBool::new(false));
-        let mut client = imap::Client::new(LineStream(stream.clone(), poisoned.clone()));
-        client.read_greeting().map_err(|e| e.to_string())?;
-        let inner = super::authenticate(client, account)?;
+        let inner = sign_in(imap::Client::new(LineStream(stream.clone(), poisoned.clone())))?;
         Ok(Self {
             inner,
             extensions: Extensions {
@@ -458,6 +470,10 @@ impl<T: Read + Write> Session<T> {
             },
             socket: None,
         })
+    }
+    /// Says goodbye. imap's own `logout` panics when a command that failed half way left its answer to read.
+    pub(crate) fn logout(&mut self) -> Result<(), String> {
+        self.extensions.run("LOGOUT", |_| {})
     }
 }
 impl<T: Read + Write> Deref for Session<T> {

@@ -360,6 +360,7 @@ const EXACT = new Map<string, string>([
   ['Original provider message is no longer available', 'Il messaggio originale non è più disponibile sul server.'],
   ['IMAP server has no address', 'Il server IMAP non ha un indirizzo.'],
   ['The mail server closed the connection during a reply', 'Il server di posta ha chiuso la connessione durante una risposta.'],
+  ['The mail server did not finish its answer. Try again.', 'Il server di posta non ha completato la risposta. Riprova.'],
   ['Enable Gmail All Mail over IMAP to search the complete mailbox', 'Attiva via IMAP la cartella Tutti i messaggi di Gmail per cercare in tutta la casella.'],
   ['Enable "All Mail" in Gmail (Settings, Labels, Show in IMAP) to search the server', 'Attiva «Tutti i messaggi» in Gmail (Impostazioni, Etichette, Mostra in IMAP) per cercare sul server.'],
   ['Enable "All Mail" in Gmail (Settings, Labels, Show in IMAP) to bring older mail into the list', 'Attiva «Tutti i messaggi» in Gmail (Impostazioni, Etichette, Mostra in IMAP) per portare in elenco la posta precedente.'],

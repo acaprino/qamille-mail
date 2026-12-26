@@ -73,19 +73,18 @@ fn login_error(account: &Account, text: &str) -> AppError {
     AppError::new("sign_in_expired", REFUSED)
 }
 
-type Session = imap::Session<native_tls::TlsStream<std::net::TcpStream>>;
-
-fn sign_in(account: &Account) -> AppResult<Session> {
-    let mut client = imap::Client::new(mail::connect_stream(account).map_err(AppError::external)?);
-    client.read_greeting().map_err(|e| AppError::external(format!("IMAP connect: {e}")))?;
-    let user = if account.username.is_empty() { &account.email } else { &account.username };
-    let session = client.login(user, &account.password).map_err(|(error, _)| login_error(account, &error.to_string()))?;
+fn sign_in(account: &Account) -> AppResult<mail::Session> {
+    let session = mail::Session::open(mail::connect_stream(account).map_err(AppError::external)?, |mut client| {
+        client.read_greeting().map_err(|e| AppError::external(format!("IMAP connect: {e}")))?;
+        let user = if account.username.is_empty() { &account.email } else { &account.username };
+        client.login(user, &account.password).map_err(|(error, _)| login_error(account, &error.to_string()))
+    })?;
     REFUSALS.lock().unwrap_or_else(PoisonError::into_inner).remove(&account.id);
     crate::application::connectivity::note_success(account.id);
     Ok(session)
 }
 
-fn connect(account: &Account) -> AppResult<Session> {
+fn connect(account: &Account) -> AppResult<mail::Session> {
     if refused_recently(account) {
         return Err(AppError::new("sign_in_expired", REFUSED));
     }

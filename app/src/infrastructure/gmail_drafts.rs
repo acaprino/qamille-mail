@@ -36,31 +36,8 @@ pub fn encode(bytes: &[u8]) -> String {
     out
 }
 pub fn decode(text: &str) -> AppResult<Vec<u8>> {
-    let mut out = Vec::new();
-    let mut bits = 0u32;
-    let mut n = 0;
-    for ch in text.bytes().filter(|c| *c != b'=') {
-        let v = match ch {
-            b'A'..=b'Z' => ch - b'A',
-            b'a'..=b'z' => ch - b'a' + 26,
-            b'0'..=b'9' => ch - b'0' + 52,
-            b'-' | b'+' => 62,
-            b'_' | b'/' => 63,
-            _ => {
-                return Err(AppError::external(
-                    "Invalid base64 draft returned by provider",
-                ));
-            }
-        };
-        bits = (bits << 6) | u32::from(v);
-        n += 6;
-        if n >= 8 {
-            n -= 8;
-            out.push((bits >> n) as u8);
-            bits &= (1 << n) - 1;
-        }
-    }
-    Ok(out)
+    crate::domain::message::decode_web_base64(text)
+        .ok_or_else(|| AppError::external("Invalid base64 draft returned by provider"))
 }
 fn token(account: &Account) -> AppResult<String> {
     if account.oauth_client_id.is_empty() {
@@ -173,14 +150,7 @@ fn parse_at(value: &Value, account: &Account, root: &std::path::Path) -> AppResu
             BodyFormat::Plain
         },
         attachments: staged.paths,
-        cloud_sync_key: parsed
-            .header("X-Qamille-Draft-Id")
-            // Drafts saved before the rebrandings carry an old header.
-            .or_else(|| parsed.header("X-Qemille-Draft-Id"))
-            .or_else(|| parsed.header("X-Sparklone-Draft-Id"))
-            .unwrap_or_default()
-            .trim()
-            .to_string(),
+        cloud_sync_key: parsed.draft_key().unwrap_or_default().to_owned(),
         ..Default::default()
     };
     Ok(RemoteDraft {
@@ -291,20 +261,8 @@ fn prepare_save(account: &Account, draft: &RemoteDraft) -> AppResult<(String, Va
         attachments: d.attachments.clone(),
     };
     let name = account.sender_name(d.from_alias.as_deref(), "");
-    let message = super::mail::build_message(account, name, &outgoing).map_err(AppError::validation)?;
-    let mut bytes = message.formatted();
-    if !d.cloud_sync_key.is_empty() {
-        let mut header = format!("X-Qamille-Draft-Id: {}\r\n", d.cloud_sync_key).into_bytes();
-        header.extend(bytes);
-        bytes = header;
-    }
-    // For an unsent draft, Bcc is stored in MIME. SMTP's built message still strips it.
-    if !d.bcc.is_empty() {
-        let header = format!("Bcc: {}\r\n", d.bcc);
-        let mut with_bcc = header.into_bytes();
-        with_bcc.extend(bytes);
-        bytes = with_bcc;
-    }
+    let bytes = super::mail_sender::cloud_draft(account, name, &outgoing, &d.cloud_sync_key)
+        .map_err(AppError::validation)?;
     Ok((token, json!({"message":{"raw":encode(&bytes)}})))
 }
 pub fn delete(account: &Account, id: &str) -> AppResult<()> {
@@ -401,28 +359,8 @@ pub fn send_snapshot(
                 "The cloud draft changed after it was queued; review it before sending",
             ));
         }
-        let bcc = message.bcc.join(", ");
-        let outgoing = super::mail::Outgoing {
-            from_alias: message.from_alias,
-            message_id: message.message_id,
-            to: message.to,
-            cc: message.cc,
-            bcc: message.bcc,
-            subject: message.subject,
-            body: message.plain,
-            html: message.html,
-            in_reply_to: message.in_reply_to,
-            references: message.references,
-            attachments: message.attachments,
-        };
-        let mut bytes = super::mail::build_delivery(account, name, &outgoing)
-            .map_err(AppError::validation)?
-            .formatted();
-        if !bcc.is_empty() {
-            let mut header = format!("Bcc: {bcc}\r\n").into_bytes();
-            header.extend(bytes);
-            bytes = header;
-        }
+        let bytes = super::mail_sender::cloud_delivery(account, name, &message.into())
+            .map_err(AppError::validation)?;
         agent()
             .put(&url)
             .header("Authorization", format!("Bearer {auth}"))

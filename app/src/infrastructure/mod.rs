@@ -1,6 +1,7 @@
 //! Concrete adapters for storage, Gmail, credentials, AI, search and audio.
 pub mod mail;
 mod mail_reader;
+mod mail_sender;
 pub mod oauth;
 pub mod google_oauth_config;
 pub mod ai;

@@ -203,3 +203,15 @@ pub(crate) fn parameter_name(content: &[(&str, &str)], disposition: &[(&str, &st
     headers.push_str("\r\n");
     mail_parser::MessageParser::default().parse(headers.as_bytes())?.attachment_name().map(str::to_owned)
 }
+
+impl super::Message<'_> {
+    /// Compare sent files in MIME order. Images created from our HTML
+    /// already belong to the body of the local copy.
+    pub(crate) fn file_digests(&self) -> Vec<(String, String)> {
+        use sha2::{Digest, Sha256};
+        self.files()
+            .filter(|part| !part.content_id().is_some_and(|id| id.starts_with(super::pictures::PICTURE_ID)))
+            .map(|part| (part.name(), format!("{:x}", Sha256::digest(part.bytes().as_ref()))))
+            .collect()
+    }
+}

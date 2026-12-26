@@ -695,7 +695,7 @@ pub(super) fn verified_sent_echo(old: &Email, raw: &[u8]) -> Option<Email> {
     if incoming.message_id.trim_matches(['<', '>']) != old.message_id.trim_matches(['<', '>']) { return None; }
     // Its line in the message does not keep every space, and a subject without text is read as a stand-in: it stays as it was written.
     if crate::domain::mail_identity::same_words(parsed.subject().unwrap_or_default(), &old.subject) { incoming.subject.clone_from(&old.subject); }
-    let fingerprint = crate::domain::mail_identity::outgoing_fingerprint(&incoming, &mail::file_digests(&parsed));
+    let fingerprint = crate::domain::mail_identity::outgoing_fingerprint(&incoming, &parsed.file_digests());
     if fingerprint != old.outgoing_fingerprint { return None; }
     incoming.outgoing_fingerprint = fingerprint;
     incoming.remote_content_hash = format!("{:x}", Sha256::digest(raw));

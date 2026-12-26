@@ -1,14 +1,8 @@
 //! Portable message exports and account-scoped conversation membership.
 use super::model::{Email, Store};
-use lettre::{
-    Message,
-    message::{Attachment, Mailbox, MultiPart, SinglePart, header::ContentType},
-};
+pub use super::message::write::eml;
+pub(crate) use super::message::key;
 use std::collections::HashMap;
-
-pub(crate) fn key(value: &str) -> &str {
-    value.trim().trim_start_matches('<').trim_end_matches('>')
-}
 
 /// Resolve provider thread IDs and reply chains without joining different accounts
 /// or treating missing IDs as a shared conversation.
@@ -71,51 +65,6 @@ pub fn filename(subject: &str, id: u64, extension: &str) -> String {
         if safe.is_empty() { "message" } else { safe },
         extension
     )
-}
-
-/// Rebuild local/sample mail with standards-compliant MIME encoding. Received mail
-/// uses the original server bytes instead, preserving HTML, headers and attachments.
-pub fn eml(email: &Email, attachments: Vec<Vec<u8>>) -> Result<Vec<u8>, String> {
-    if attachments.len() != email.attachments.len() {
-        return Err("Missing attachment data".into());
-    }
-    let mut message = Message::builder()
-        .from(Mailbox::new(
-            Some(email.from_name.replace(['\r', '\n'], " ")),
-            email
-                .from_addr
-                .parse()
-                .map_err(|e| format!("Invalid sender: {e}"))?,
-        ))
-        .subject(email.subject.replace(['\r', '\n'], " "));
-    for to in &email.to {
-        message = message.to(super::mail_identity::parse_recipient(to).map_err(|e| format!("Invalid recipient: {e}"))?);
-    }
-    for cc in &email.cc {
-        message = message.cc(super::mail_identity::parse_recipient(cc).map_err(|e| format!("Invalid recipient: {e}"))?);
-    }
-    let date = chrono::DateTime::from_timestamp(email.date, 0).ok_or("Invalid message date")?;
-    message = message.date(date.into());
-    if !email.message_id.is_empty() && !email.message_id.contains(['\r', '\n']) {
-        message = message.message_id(Some(format!("<{}>", key(&email.message_id))));
-    }
-    let plain = SinglePart::plain(email.body.clone());
-    let result = if attachments.is_empty() {
-        message.singlepart(plain)
-    } else {
-        let mut multipart = MultiPart::mixed().singlepart(plain);
-        for (meta, bytes) in email.attachments.iter().zip(attachments) {
-            let mime = meta
-                .mime
-                .parse::<ContentType>()
-                .unwrap_or(ContentType::parse("application/octet-stream").unwrap());
-            multipart = multipart.singlepart(
-                Attachment::new(meta.name.replace(['\r', '\n'], "_")).body(bytes, mime),
-            );
-        }
-        message.multipart(multipart)
-    };
-    result.map(|m| m.formatted()).map_err(|e| e.to_string())
 }
 
 /// mboxrd: LF separators and one extra '>' before every body line matching >*From.

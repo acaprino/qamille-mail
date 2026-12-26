@@ -629,6 +629,11 @@ fn apply_session_action<T: std::io::Read + std::io::Write>(s: &mut extension::Se
     }
 }
 
+/// The error of `resolve_identity`, which travels as text.
+pub fn identity_error(message: String) -> crate::application::AppError {
+    crate::application::AppError::external(message)
+}
+
 /// Verify a stable Gmail identity while the source UID is still valid.
 pub fn resolve_identity(a: &Account, email: &Email) -> Result<Email, String> {
     let mut s = connect(a)?;
@@ -1470,22 +1475,158 @@ mod tests {
         assert!(commands.contains("UID SEARCH UID 7 X-GM-MSGID 900"), "{commands}");
         assert!(!commands.contains("LIST"), "Done must not list and search every folder: {commands}");
     }
+    fn italian_gmail() -> crate::model::Account {
+        crate::model::Account { archive_folder: "[Gmail]/Tutti i messaggi".into(), ..Default::default() }
+    }
+    const KNOWN_IN_INBOX: &str = "* OK [UIDVALIDITY 1] valid\r\na2 OK examined\r\n* SEARCH 7\r\na3 OK found\r\n";
     #[test]
-    fn done_archives_from_the_verified_saved_location_without_listing_folders() {
-        let (mut session, output) = gmail_session(b"* OK [UIDVALIDITY 1] valid\r\na2 OK examined\r\n* SEARCH 7\r\na3 OK found\r\n* OK [UIDVALIDITY 1] valid\r\na4 OK [READ-WRITE] selected\r\n* 1 FETCH (X-GM-LABELS () UID 7)\r\n* 1 EXPUNGE\r\ngmail1 OK removed\r\n");
-        super::push_message_action_in(&mut session, &crate::model::Account::default(), &saved_inbox_message(), super::Remote::Archive).unwrap();
+    fn archiving_a_message_of_the_inbox_takes_the_label_off_in_all_mail() {
+        let script = [KNOWN_IN_INBOX,
+            "* OK [UIDVALIDITY 5] valid\r\na4 OK examined\r\n* SEARCH 31\r\na5 OK found\r\n",
+            "* OK [UIDVALIDITY 5] valid\r\na6 OK [READ-WRITE] selected\r\n* 3 FETCH (X-GM-LABELS () UID 31)\r\ngmail1 OK removed\r\n"].concat();
+        let (mut session, output) = gmail_session(script.as_bytes());
+        let archived = super::push_message_action_in(&mut session, &italian_gmail(), &saved_inbox_message(), super::Remote::Archive);
         let commands = String::from_utf8(output.lock().unwrap().clone()).unwrap();
-        assert!(commands.contains("SELECT \"INBOX\""), "{commands}");
-        assert!(commands.contains("gmail1 UID STORE 7 -X-GM-LABELS (\\Inbox)\r\n"), "{commands}");
+        assert!(commands.contains("UID SEARCH X-GM-MSGID 900"), "{commands}");
+        assert!(commands.contains("SELECT \"[Gmail]/Tutti i messaggi\""), "{commands}");
+        assert!(commands.contains("gmail1 UID STORE 31 -X-GM-LABELS (\\Inbox)\r\n"), "{commands}");
         assert!(!commands.contains("LIST"), "Done must not list and search every folder: {commands}");
+        archived.unwrap();
+    }
+    #[test]
+    fn archive_asks_for_all_mail_by_its_role_when_the_saved_name_is_not_there() {
+        let script = [KNOWN_IN_INBOX,
+            "a4 NO unknown mailbox\r\n* LIST (\\HasNoChildren \\All) \"/\" \"[Gmail]/All Mail\"\r\na5 OK listed\r\n",
+            "* OK [UIDVALIDITY 5] valid\r\na6 OK examined\r\n* SEARCH 31\r\na7 OK found\r\n",
+            "* OK [UIDVALIDITY 5] valid\r\na8 OK [READ-WRITE] selected\r\ngmail1 OK removed\r\n"].concat();
+        let (mut session, output) = gmail_session(script.as_bytes());
+        super::push_message_action_in(&mut session, &italian_gmail(), &saved_inbox_message(), super::Remote::Archive).unwrap();
+        let commands = String::from_utf8(output.lock().unwrap().clone()).unwrap();
+        assert!(commands.contains("SELECT \"[Gmail]/All Mail\""), "{commands}");
+        assert!(commands.contains("gmail1 UID STORE 31 -X-GM-LABELS (\\Inbox)\r\n"), "{commands}");
+    }
+    #[test]
+    fn a_label_comes_off_a_message_in_the_trash_where_the_message_is() {
+        let script = [KNOWN_IN_INBOX,
+            "* OK [UIDVALIDITY 5] valid\r\na4 OK examined\r\n* SEARCH\r\na5 OK none\r\n",
+            "* OK [UIDVALIDITY 1] valid\r\na6 OK [READ-WRITE] selected\r\ngmail1 OK removed\r\n"].concat();
+        let (mut session, output) = gmail_session(script.as_bytes());
+        let binned = crate::model::Email { remote_folder: Some("[Gmail]/Cestino".into()), folder: "Trash".into(), ..saved_inbox_message() };
+        super::push_message_action_in(&mut session, &italian_gmail(), &binned, super::Remote::RemoveLabel("Clienti".into())).unwrap();
+        let commands = String::from_utf8(output.lock().unwrap().clone()).unwrap();
+        assert!(commands.contains("SELECT \"[Gmail]/Cestino\""), "{commands}");
+        assert!(commands.contains("gmail1 UID STORE 7 -X-GM-LABELS (\"Clienti\")\r\n"), "{commands}");
+    }
+    #[test]
+    fn a_message_of_the_inbox_that_all_mail_does_not_have_is_an_error_and_changes_nothing() {
+        let script = [KNOWN_IN_INBOX, "* OK [UIDVALIDITY 5] valid\r\na4 OK examined\r\n* SEARCH\r\na5 OK none\r\n"].concat();
+        let (mut session, output) = gmail_session(script.as_bytes());
+        let error = super::push_message_action_in(&mut session, &italian_gmail(), &saved_inbox_message(), super::Remote::Archive).unwrap_err();
+        assert_eq!(error, "Gmail did not find this message in All Mail");
+        assert!(!String::from_utf8(output.lock().unwrap().clone()).unwrap().contains("UID STORE"));
+    }
+    /// Qamille knows the message in the inbox, and Gmail has it in `place`, outside All Mail: it was moved elsewhere, or the answer
+    /// to the move was lost.
+    fn moved_elsewhere(role: &str, place: &str) -> String {
+        format!("* OK [UIDVALIDITY 1] valid\r\na2 OK examined\r\n* SEARCH\r\na3 OK none\r\n\
+            * LIST (\\HasNoChildren \\All) \"/\" \"[Gmail]/Tutti i messaggi\"\r\n* LIST (\\HasNoChildren {role}) \"/\" \"{place}\"\r\na4 OK listed\r\n\
+            * OK [UIDVALIDITY 1] valid\r\na5 OK examined\r\n* SEARCH\r\na6 OK none\r\n\
+            * OK [UIDVALIDITY 5] valid\r\na7 OK examined\r\n* SEARCH\r\na8 OK none\r\n\
+            * OK [UIDVALIDITY 9] valid\r\na9 OK examined\r\n* SEARCH 4\r\na10 OK found\r\n")
+    }
+    #[test]
+    fn a_message_gmail_has_in_the_bin_is_not_called_archived() {
+        let script = moved_elsewhere("\\Trash", "[Gmail]/Cestino") + "* OK [UIDVALIDITY 5] valid\r\na11 OK examined\r\n* SEARCH\r\na12 OK none\r\n\
+            * OK [UIDVALIDITY 9] valid\r\na13 OK [READ-WRITE] selected\r\ngmail1 OK removed\r\n";
+        let (mut session, output) = gmail_session(script.as_bytes());
+        let error = super::push_message_action_in(&mut session, &italian_gmail(), &saved_inbox_message(), super::Remote::Archive).unwrap_err();
+        assert_eq!(error, "Gmail did not find this message in All Mail");
+        assert!(!String::from_utf8(output.lock().unwrap().clone()).unwrap().contains("UID STORE"));
+    }
+    #[test]
+    fn a_message_already_in_the_bin_or_in_spam_is_not_moved_there_again() {
+        for (action, role, place) in [
+            (super::Remote::Move("[Gmail]/Cestino".into()), "\\Trash", "[Gmail]/Cestino"),
+            (super::Remote::Spam, "\\Junk", "[Gmail]/Posta indesiderata"),
+        ] {
+            let script = moved_elsewhere(role, place) + &format!("* LIST (\\HasNoChildren {role}) \"/\" \"{place}\"\r\na11 OK listed\r\n");
+            let (mut session, output) = gmail_session(script.as_bytes());
+            super::push_message_action_in(&mut session, &italian_gmail(), &saved_inbox_message(), action).unwrap();
+            let commands = String::from_utf8(output.lock().unwrap().clone()).unwrap();
+            assert!(!["MOVE", "COPY", "STORE", "EXPUNGE"].iter().any(|word| commands.contains(word)), "{commands}");
+        }
+    }
+    #[test]
+    fn a_message_gmail_has_archived_goes_back_to_the_inbox_and_can_be_archived_again() {
+        // Qamille knows it in the inbox, where it no longer is: it was archived, or the answer to the archive was lost.
+        let found = ["* OK [UIDVALIDITY 1] valid\r\na2 OK examined\r\n* SEARCH\r\na3 OK none\r\n",
+            "* LIST (\\HasNoChildren \\All) \"/\" \"[Gmail]/Tutti i messaggi\"\r\na4 OK listed\r\n",
+            "* OK [UIDVALIDITY 1] valid\r\na5 OK examined\r\n* SEARCH\r\na6 OK none\r\n",
+            "* OK [UIDVALIDITY 5] valid\r\na7 OK examined\r\n* SEARCH 31\r\na8 OK found\r\n",
+            "* OK [UIDVALIDITY 5] valid\r\na9 OK [READ-WRITE] selected\r\n"].concat();
+        for (action, reply, command) in [
+            (super::Remote::Move("INBOX".into()), "a10 OK moved\r\n", "UID MOVE 31 \"INBOX\""),
+            (super::Remote::Archive, "gmail1 OK removed\r\n", "gmail1 UID STORE 31 -X-GM-LABELS (\\Inbox)"),
+        ] {
+            let (mut session, output) = gmail_session((found.clone() + reply).as_bytes());
+            super::push_message_action_in(&mut session, &italian_gmail(), &saved_inbox_message(), action).unwrap();
+            let commands = String::from_utf8(output.lock().unwrap().clone()).unwrap();
+            assert!(commands.contains(command), "{commands}");
+        }
+    }
+    /// A message sent from here that no sync has found yet.
+    fn sent_from_here(subject: &str) -> crate::model::Email {
+        let mut sent = crate::model::Email {
+            id: 71, account_id: 3, local_sent: true, folder: "Sent".into(), message_id: "<qamille-opaque@qamille.local>".into(),
+            from_addr: "sender@example.com".into(), to: vec!["receiver@example.com".into()], subject: subject.into(), body: "Hello".into(),
+            date: 2_000_000_000, ..Default::default()
+        };
+        sent.outgoing_fingerprint = crate::domain::mail_identity::outgoing_fingerprint(&sent, &[]);
+        sent
+    }
+    /// Looks for `sent` in an All Mail that has `found` for its Message-ID, with the text `body`.
+    fn look_for(sent: &crate::model::Email, found: &str, body: &str) -> Result<crate::model::Email, String> {
+        let raw = crate::domain::mail_export::eml(&crate::model::Email { body: body.into(), ..sent.clone() }, vec![]).unwrap();
+        let script = [
+            // A flag that changes meanwhile comes first, as a row of its own.
+            format!("* OK [UIDVALIDITY 5] valid\r\na2 OK examined\r\n* SEARCH{found}\r\na3 OK searched\r\n* 1 FETCH (UID 31 FLAGS (\\Seen))\r\n* 1 FETCH (UID 31 BODY[] {{{}}}\r\n", raw.len()).into_bytes(),
+            raw,
+            b")\r\na4 OK fetched\r\n* OK [UIDVALIDITY 5] valid\r\na5 OK examined\r\n* 1 FETCH (UID 31 X-GM-MSGID 900)\r\ngmail1 OK fetched\r\n".to_vec(),
+        ].concat();
+        super::resolve_identity_in(&mut gmail_session(&script).0, &italian_gmail(), sent)
+    }
+    #[test]
+    fn a_message_just_sent_is_found_in_all_mail_and_nothing_else_is_taken_for_it() {
+        // The subject line of a message keeps neither every space nor a subject without text.
+        for subject in ["Invoice", "", " Fattura  è pronta", "Perché  è così"] {
+            let found = look_for(&sent_from_here(subject), " 31", "Hello").unwrap();
+            assert_eq!((found.remote_folder.as_deref(), found.uid, found.remote_uid_validity, found.remote_global_id),
+                (Some("[Gmail]/Tutti i messaggi"), Some(31), Some(5), Some(900)), "{subject:?}");
+            assert!(!found.remote_content_hash.is_empty(), "an offline copy keeps the files already here only when it knows the content");
+        }
+        // Deleted there meanwhile, or another message with the same header: nothing there is touched.
+        let sent = sent_from_here("Invoice");
+        for (uid, body) in [("", "Hello"), (" 31", "Changed")] {
+            assert_eq!(look_for(&sent, uid, body).unwrap(), sent);
+        }
+    }
+    #[test]
+    fn a_message_gmail_does_not_list_yet_is_not_taken_for_deleted() {
+        let sent = crate::model::Email { date: crate::model::now_ts(), ..sent_from_here("Invoice") };
+        let error = super::identity_error(look_for(&sent, "", "Hello").unwrap_err());
+        assert_eq!(error.code, "mail_in_flight", "the queue asks again, without a notice: {}", error.message);
     }
     #[test]
     fn done_still_scans_the_mailbox_when_the_saved_location_changed() {
-        let (mut session, output) = gmail_session(b"* OK [UIDVALIDITY 2] changed\r\na2 OK examined\r\n* LIST (\\HasNoChildren \\All) \"/\" \"[Gmail]/All Mail\"\r\na3 OK listed\r\n* OK [UIDVALIDITY 5] valid\r\na4 OK examined\r\n* SEARCH 31\r\na5 OK found\r\n* OK [UIDVALIDITY 5] valid\r\na6 OK examined\r\n* 3 FETCH (UID 31 X-GM-MSGID 900)\r\ngmail1 OK fetched\r\n");
-        let resolved = super::resolve_identity_in(&mut session, &crate::model::Account::default(), &saved_inbox_message()).unwrap();
-        assert_eq!((resolved.remote_folder.as_deref(), resolved.uid, resolved.remote_uid_validity), (Some("[Gmail]/All Mail"), Some(31), Some(5)));
-        let commands = String::from_utf8(output.lock().unwrap().clone()).unwrap();
-        assert!(commands.contains("LIST"), "{commands}");
+        // Sent from here or not: Gmail's identity says which message it is.
+        for local_sent in [false, true] {
+            let (mut session, output) = gmail_session(b"* OK [UIDVALIDITY 2] changed\r\na2 OK examined\r\n* LIST (\\HasNoChildren \\All) \"/\" \"[Gmail]/All Mail\"\r\na3 OK listed\r\n* OK [UIDVALIDITY 5] valid\r\na4 OK examined\r\n* SEARCH 31\r\na5 OK found\r\n* OK [UIDVALIDITY 5] valid\r\na6 OK examined\r\n* 3 FETCH (UID 31 X-GM-MSGID 900)\r\ngmail1 OK fetched\r\n");
+            let email = crate::model::Email { local_sent, ..saved_inbox_message() };
+            let resolved = super::resolve_identity_in(&mut session, &crate::model::Account::default(), &email).unwrap();
+            assert_eq!((resolved.remote_folder.as_deref(), resolved.uid, resolved.remote_uid_validity), (Some("[Gmail]/All Mail"), Some(31), Some(5)));
+            let commands = String::from_utf8(output.lock().unwrap().clone()).unwrap();
+            assert!(commands.contains("LIST"), "{commands}");
+        }
     }
     #[test]
     fn archive_removes_the_gmail_inbox_label_and_reads_gmails_label_reply() {

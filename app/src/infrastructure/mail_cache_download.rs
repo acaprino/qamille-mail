@@ -99,6 +99,10 @@ fn cached_content_ready(email: &Email) -> bool {
         })
 }
 
+fn joined_words(_value: &str) -> String {
+    todo!()
+}
+
 /// The name of a part's file. The server gives the parameters as the message wrote them (`=?UTF-8?Q?…?=`,
 /// `filename*=UTF-8''…`, in pieces): the parser that reads whole messages decodes them.
 fn file_name(common: &imap_proto::BodyContentCommon<'_>) -> Option<String> {
@@ -809,6 +813,23 @@ fn an_online_attachment_is_found_by_the_ids_the_reader_listed_even_with_an_unnam
 }
 
 #[cfg(test)]
+#[test]
+fn an_online_attachment_is_found_also_when_its_name_is_read_with_other_spaces() {
+    let listed = |id, name: &str, mime: &str| crate::model::Attachment { id, name: name.into(), mime: mime.into(), ..Default::default() };
+    // Two encoded words on one line: the server's list gives the name without the space between them, the whole message with it.
+    let raw = b"From: test@example.com\r\nSubject: Report\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=parts\r\n\r\n--parts\r\nContent-Type: text/plain\r\n\r\nBody.\r\n--parts\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"=?UTF-8?Q?Perch=C3=A9?= =?UTF-8?Q?_no=2Epdf?=\"\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERi0=\r\n--parts--\r\n";
+    for name in ["Perché no.pdf", "Perché  no.pdf"] {
+        let email = Email { id: 9, attachments: vec![listed(30, name, "application/pdf")], ..Default::default() };
+        assert_eq!(attachment_from_original(raw, &email, 30).as_deref(), Ok(&b"%PDF-"[..]), "{name}");
+    }
+    // Two files whose names differ only in a space stay apart, in whatever order the row has them.
+    let raw = b"From: test@example.com\r\nSubject: Scans\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=parts\r\n\r\n--parts\r\nContent-Type: text/plain\r\n\r\nBody.\r\n--parts\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=\"a b.txt\"\r\n\r\nfirst\r\n--parts\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=ab.txt\r\n\r\nsecond\r\n--parts--\r\n";
+    let email = Email { id: 9, attachments: vec![listed(30, "ab.txt", "text/plain"), listed(20, "a b.txt", "text/plain")], ..Default::default() };
+    assert_eq!(attachment_from_original(raw, &email, 20).unwrap(), b"first");
+    assert_eq!(attachment_from_original(raw, &email, 30).unwrap(), b"second");
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::{
@@ -864,7 +885,7 @@ mod tests {
     }
     #[test]
     fn authoritative_absence_retains_cache_tasks_as_local_trash() {
-        let (mut session, _) = policy_session(format!("{}{}", roles(), absent_responses(3, 4)));
+        let (mut session, _) = policy_session(format!("{}{}", roles(), absent_responses(3, 5)));
         let mut output = vec![];
         reconcile_known(&mut session, &NoExtensions, &Account { id: 3, ..Default::default() }, &vec![cached_inbox()].into(), Some(&(Some(7), HashSet::new())), &mut output).unwrap();
         assert_eq!(output.len(), 1);
@@ -937,7 +958,7 @@ mod tests {
         let (mut session, commands) = policy_session(format!(
             "{}* OK [UIDVALIDITY 8] stable\r\na3 OK examined\r\n* SEARCH 41\r\na4 OK searched\r\n* 1 FETCH (UID 41 FLAGS ())\r\na5 OK fetched\r\n\
              * 0 EXISTS\r\na6 OK examined\r\n* SEARCH\r\na7 OK searched\r\n\
-             * OK [UIDVALIDITY 12] stable\r\na8 OK examined\r\n* SEARCH 90\r\na9 OK searched\r\n* 1 FETCH (UID 90 FLAGS (\\Seen))\r\na10 OK fetched\r\n", roles()));
+             * OK [UIDVALIDITY 12] stable\r\na8 OK examined\r\n* SEARCH 90\r\na9 OK searched\r\n* 1 FETCH (UID 90 FLAGS (\\Seen))\r\na10 OK fetched\r\n{}", roles(), absent_responses(11, 2)));
         let identities = Identities(HashMap::from([(41, 10_001), (90, 10_002)]), Mutex::default());
         let mut output = vec![];
         reconcile_known(&mut session, &identities, &Account { id: 3, ..Default::default() }, &from_history(3).into(), Some(&(Some(7), HashSet::new())), &mut output).unwrap();
@@ -958,6 +979,97 @@ mod tests {
         assert_eq!(output[0].remote_uid_validity, Some(12));
         assert!(output[0].pinned && output[0].read);
         assert!(!output[0].remote_deleted);
+    }
+    #[test]
+    fn a_message_binned_while_it_is_looked_for_is_in_the_bin_and_not_deleted() {
+        // In All Mail while the bin is searched, in the bin while All Mail is.
+        let (mut session, _) = policy_session(format!(
+            "{}{}* OK [UIDVALIDITY 8] stable\r\na9 OK examined\r\n* SEARCH 41\r\na10 OK searched\r\n* 1 FETCH (UID 41 FLAGS ())\r\na11 OK fetched\r\n", roles(), absent_responses(3, 3)));
+        let mut output = vec![];
+        reconcile_known(&mut session, &NoExtensions, &Account { id: 3, ..Default::default() }, &from_history(1).into(), Some(&(Some(7), HashSet::new())), &mut output).unwrap();
+        assert_eq!(output.iter().map(|row| (row.folder.as_str(), row.uid, row.remote_deleted)).collect::<Vec<_>>(), [("Trash", Some(41), false)]);
+    }
+    #[test]
+    fn a_message_that_moves_again_while_it_is_looked_for_is_neither_an_error_nor_deleted() {
+        // Found in the bin by the search, no longer there when its flags are asked for.
+        let (mut session, _) = policy_session(format!("{}* OK [UIDVALIDITY 8] stable\r\na3 OK examined\r\n* SEARCH 41\r\na4 OK searched\r\na5 OK fetched\r\n", roles()));
+        let mut output = vec![];
+        reconcile_known(&mut session, &NoExtensions, &Account { id: 3, ..Default::default() }, &from_history(1).into(), Some(&(Some(7), HashSet::new())), &mut output).unwrap();
+        assert!(output.is_empty(), "it stays as it was until the next sync: {output:?}");
+        // Of two found together, one leaves before its identity is asked for.
+        let (mut session, _) = policy_session(format!(
+            "{}* OK [UIDVALIDITY 8] stable\r\na3 OK examined\r\n* SEARCH 41 42\r\na4 OK searched\r\n* 1 FETCH (UID 41 FLAGS ())\r\na5 OK fetched\r\n{}", roles(), absent_responses(6, 4)));
+        let one = Identities(HashMap::from([(41, 10_001)]), Mutex::default());
+        reconcile_known(&mut session, &one, &Account { id: 3, ..Default::default() }, &from_history(2).into(), Some(&(Some(7), HashSet::new())), &mut output).unwrap();
+        assert_eq!(output.iter().map(|row| (row.id, row.folder.as_str(), row.remote_deleted)).collect::<Vec<_>>(), [(1, "Trash", false)]);
+    }
+    const ONE_ROW: &str = "From: sender@example.com\r\nSubject: Online\r\nMessage-ID: <online@example.com>\r\nDate: Sun, 01 Nov 2026 10:00:00 +0000\r\n\r\n";
+    const EVERY_FOLDER: &str = "* LIST (\\All) \"/\" \"All\"\r\n* LIST (\\Sent) \"/\" \"Sent\"\r\n* LIST (\\Trash) \"/\" \"Bin\"\r\n* LIST (\\Junk) \"/\" \"Junk\"\r\n* LIST (\\Drafts) \"/\" \"Drafts\"\r\na2 OK listed\r\n";
+    /// Two messages in the inbox, and the answer that carries the headers of `uids` alone.
+    fn inbox_of_two(list: &str, uids: &[u32]) -> String {
+        let rows: String = uids.iter().map(|uid| format!("* 1 FETCH (UID {uid} FLAGS () RFC822.SIZE 200 BODY[HEADER] {{{}}}\r\n{ONE_ROW})\r\n", ONE_ROW.len())).collect();
+        format!("{list}* OK [UIDVALIDITY 7] stable\r\n* 2 EXISTS\r\na3 OK examined\r\n* SEARCH 8 9\r\na4 OK searched\r\n{rows}a5 OK fetched\r\n")
+    }
+    fn sync_two(offline: bool, max_bytes: u64, replies: String, identities: &Identities) -> Result<PolicySyncBatch, String> {
+        let (mut session, _) = policy_session(replies);
+        let mut account = Account { id: 3, ..Default::default() };
+        account.storage_policy.keep_all_offline = offline;
+        fetch_policy_extended(&mut session, &account, &std::env::temp_dir(), &SyncRequest { max_bytes: Some(max_bytes), known: &Default::default() }, Some(identities), None)
+    }
+    fn both() -> Identities {
+        Identities(HashMap::from([(8, 10_008), (9, 10_009)]), Mutex::default())
+    }
+    #[test]
+    fn a_message_that_leaves_during_the_sync_is_no_trouble_for_an_online_account() {
+        let result = sync_two(false, 100_000, inbox_of_two("a2 OK listed\r\n", &[9]), &both()).unwrap();
+        assert_eq!(result.batch.emails.iter().map(|row| row.uid).collect::<Vec<_>>(), [Some(9)]);
+        assert_eq!(result.notice, None);
+    }
+    #[test]
+    fn a_flag_that_changes_during_the_sync_is_no_trouble() {
+        // The server says it in the middle of another answer, with the UID or without, and for a message that is not being read too.
+        for news in ["* 2 FETCH (FLAGS (\\Seen))\r\n", "* 2 FETCH (UID 9 FLAGS (\\Seen))\r\n", "* 1 FETCH (UID 7 FLAGS (\\Seen))\r\n"] {
+            let replies = inbox_of_two("a2 OK listed\r\n", &[8, 9]).replace("a4 OK searched\r\n", &format!("a4 OK searched\r\n{news}"));
+            let result = sync_two(false, 100_000, replies, &both()).unwrap();
+            assert_eq!(result.batch.emails.iter().map(|row| row.uid).collect::<Vec<_>>(), [Some(9), Some(8)], "{news}");
+            assert_eq!(result.notice, None, "{news}");
+        }
+    }
+    #[test]
+    fn a_flag_that_changes_during_a_search_is_no_trouble() {
+        // Said inside the list of the messages, which is then asked for again.
+        let replies = inbox_of_two("a2 OK listed\r\n", &[8, 9]).replace("a5 OK", "a6 OK").replace("a4 OK searched\r\n",
+            "* 2 FETCH (UID 9 FLAGS (\\Seen))\r\na4 OK searched\r\n* SEARCH 8 9\r\na5 OK searched\r\n");
+        let result = sync_two(false, 100_000, replies, &both()).unwrap();
+        assert_eq!(result.batch.emails.iter().map(|row| row.uid).collect::<Vec<_>>(), [Some(9), Some(8)]);
+        assert_eq!(result.notice, None);
+    }
+    #[test]
+    fn a_message_that_leaves_during_the_sync_leaves_the_offline_copy_unfinished() {
+        let result = sync_two(true, 0, inbox_of_two(EVERY_FOLDER, &[9]) + &absent_responses(6, 5), &both()).unwrap();
+        assert_eq!(result.notice.as_deref(), Some("The mailbox changed during sync. Sync again to finish the offline copy."));
+        assert!(!result.offline_complete);
+    }
+    #[test]
+    fn a_message_that_leaves_before_its_content_comes_does_not_stop_the_offline_copy() {
+        let whole = format!("{ONE_ROW}Hello\r\n");
+        let contents = format!("a6 OK fetched\r\n* 1 FETCH (UID 8 BODY[] {{{}}}\r\n{whole})\r\na7 OK fetched\r\n", whole.len());
+        let result = sync_two(true, 100_000, inbox_of_two(EVERY_FOLDER, &[8, 9]) + &contents + &absent_responses(8, 5), &both()).unwrap();
+        assert_eq!(result.batch.emails.iter().map(|row| (row.uid, row.body.trim())).collect::<Vec<_>>(), [(Some(8), "Hello")]);
+        assert_eq!(result.notice.as_deref(), Some("The mailbox changed during sync. Sync again to finish the offline copy."));
+        assert!(!result.offline_complete);
+    }
+    #[test]
+    fn a_row_without_its_gmail_identity_waits_for_the_next_sync_and_the_others_are_kept() {
+        let one = Identities(HashMap::from([(8, 10_008)]), Mutex::default());
+        let result = sync_two(false, 100_000, inbox_of_two("a2 OK listed\r\n", &[8, 9]), &one).unwrap();
+        assert_eq!(result.batch.emails.iter().map(|row| (row.uid, row.remote_global_id)).collect::<Vec<_>>(), [(Some(8), Some(10_008))]);
+        assert_eq!(result.notice, None);
+    }
+    #[test]
+    fn no_identity_at_all_is_a_failure_that_is_said() {
+        let none = Identities(HashMap::new(), Mutex::default());
+        assert_eq!(sync_two(false, 100_000, inbox_of_two("a2 OK listed\r\n", &[8, 9]), &none).err().as_deref(), Some("Gmail did not identify the messages of this folder; sync again"));
     }
     #[test]
     fn sent_echo_requires_full_payload_not_just_matching_headers() {
@@ -1068,13 +1180,12 @@ mod tests {
         assert!(notice.unwrap().contains("partial"));
     }
 
-    #[test]
-    fn attachment_descriptors_do_not_require_content_or_local_files() {
+    /// A PDF as the server describes it: how it travels, and how many bytes that takes.
+    fn listed_pdf(transfer_encoding: imap_proto::ContentEncoding<'static>, octets: u32) -> imap_proto::BodyStructure<'static> {
         use imap_proto::{
-            BodyContentCommon, BodyContentSinglePart, BodyStructure, ContentDisposition,
-            ContentEncoding, ContentType,
+            BodyContentCommon, BodyContentSinglePart, BodyStructure, ContentDisposition, ContentType,
         };
-        let structure = BodyStructure::Basic {
+        BodyStructure::Basic {
             common: BodyContentCommon {
                 ty: ContentType {
                     ty: "APPLICATION",
@@ -1092,13 +1203,34 @@ mod tests {
                 id: None,
                 md5: None,
                 description: None,
-                transfer_encoding: ContentEncoding::Base64,
-                octets: 20_000_000,
+                transfer_encoding,
+                octets,
             },
             extension: None,
-        };
+        }
+    }
+
+    #[test]
+    fn the_size_of_a_listed_file_is_the_files_own() {
+        use imap_proto::ContentEncoding;
+        // The server counts a part as it travels: in base64 a file of 10 MB is 14 348 936 bytes.
+        for (encoding, octets, size) in [
+            (ContentEncoding::Base64, 14_348_936, 10_485_760),
+            (ContentEncoding::Base64, 0, 0),
+            (ContentEncoding::SevenBit, 1_000, 1_000),
+            (ContentEncoding::QuotedPrintable, 1_000, 1_000),
+        ] {
+            let mut listed = Vec::new();
+            attachment_metadata(&listed_pdf(encoding, octets), &mut listed);
+            assert_eq!(listed[0].size, size);
+        }
+    }
+
+    #[test]
+    fn attachment_descriptors_do_not_require_content_or_local_files() {
+        use imap_proto::{BodyContentCommon, ContentDisposition, ContentEncoding, ContentType};
         let mut attachments = Vec::new();
-        attachment_metadata(&structure, &mut attachments);
+        attachment_metadata(&listed_pdf(ContentEncoding::Base64, 20_000_000), &mut attachments);
         assert_eq!(attachments.len(), 1);
         assert_eq!(attachments[0].name, "report.pdf");
         assert_eq!(attachments[0].mime, "application/pdf");
@@ -1110,6 +1242,8 @@ mod tests {
             vec![("FILENAME", "=?UTF-8?B?UGVyY2jDqSBuby5wZGY=?=")],
             vec![("FILENAME*", "UTF-8''Perch%C3%A9%20no.pdf")],
             vec![("FILENAME*0*", "UTF-8''Perch%C3%A9"), ("FILENAME*1*", "%20no.pdf")],
+            vec![("FILENAME", "=?UTF-8?Q?Perch=C3=A9?= =?UTF-8?Q?_no=2Epdf?=")],
+            vec![("FILENAME", "=?UTF-8?Q?Perch=C3=A9?=\r\n =?UTF-8?B?IG5vLnBkZg==?=")],
         ] {
             let common = BodyContentCommon {
                 ty: ContentType { ty: "APPLICATION", subtype: "PDF", params: None },
@@ -1119,6 +1253,8 @@ mod tests {
             };
             assert_eq!(file_name(&common).as_deref(), Some("Perché no.pdf"), "{parameters:?}");
         }
+        // The spaces the sender did write stay.
+        assert_eq!(joined_words("due  spazi, =?UTF-8?Q?citt=C3=A0?= e altro"), "due  spazi, =?UTF-8?Q?citt=C3=A0?= e altro");
     }
 
     #[test]

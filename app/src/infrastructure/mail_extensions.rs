@@ -439,6 +439,8 @@ impl<T: Read + Write> GmailExtensions for Extensions<T> {
 pub(crate) struct Session<T: Read + Write> {
     inner: imap::Session<LineStream<T>>,
     pub(crate) extensions: Extensions<T>,
+    /// The connection itself, for the time a goodbye may take.
+    pub(crate) socket: Option<fn(&T) -> &std::net::TcpStream>,
 }
 impl<T: Read + Write> Session<T> {
     pub(crate) fn new(stream: T, account: &Account) -> Result<Self, String> {
@@ -454,6 +456,7 @@ impl<T: Read + Write> Session<T> {
                 counter: Arc::new(Mutex::new(0)),
                 poisoned,
             },
+            socket: None,
         })
     }
 }
@@ -472,6 +475,7 @@ impl<T: Read + Write> DerefMut for Session<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{Duration, Instant};
     struct Wire(io::Cursor<Vec<u8>>);
     impl Read for Wire {
         fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
@@ -660,5 +664,69 @@ mod tests {
         assert_eq!(fetched.iter().next().unwrap().body(), Some(raw.as_bytes()));
         assert_eq!(session.extensions.ids("9").unwrap()[&9], 42);
         session.noop().unwrap();
+    }
+    /// A server that answers in pieces; `None` is a read that ran out of time, and so does the write of this number.
+    struct Pieces(std::collections::VecDeque<Option<&'static str>>, usize);
+    impl Read for Pieces {
+        fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+            match self.0.pop_front() {
+                Some(Some(piece)) => {
+                    out[..piece.len()].copy_from_slice(piece.as_bytes());
+                    Ok(piece.len())
+                }
+                Some(None) => Err(io::ErrorKind::TimedOut.into()),
+                None => Ok(0),
+            }
+        }
+    }
+    impl Write for Pieces {
+        fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+            self.1 = self.1.wrapping_sub(1);
+            if self.1 == 0 { Err(io::ErrorKind::TimedOut.into()) } else { Ok(b.len()) }
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    #[test]
+    fn a_late_answer_is_never_taken_for_the_one_of_the_next_command() {
+        let late = vec![Some("* OK hello\r\n"), Some("a1 OK login\r\n"), None, Some("a2 OK noop\r\n")];
+        // Or the command itself, the second one written, does not leave in time.
+        let unsent = vec![Some("* OK hello\r\n"), Some("a1 OK login\r\n"), Some("a2 OK noop\r\n")];
+        for (pieces, failing_write) in [(late, 0), (unsent, 2)] {
+            let mut session = Session::new(Pieces(pieces.into(), failing_write), &Account::default()).unwrap();
+            assert!(session.noop().is_err());
+            assert!(session.noop().is_err(), "the connection is out of step");
+            assert!(session.logout().is_err());
+        }
+    }
+    #[test]
+    fn a_reply_that_cannot_be_read_ends_with_an_error_and_not_with_a_panic() {
+        let mut session = session("* ??? not imap\r\na2 OK listed\r\n");
+        assert!(session.list(Some(""), Some("*")).is_err());
+        assert!(session.logout().is_err());
+    }
+    #[test]
+    fn a_goodbye_without_an_answer_does_not_hold_the_next_operation() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket.write_all(b"* OK hello\r\n").unwrap();
+            let mut lines = BufReader::new(socket.try_clone().unwrap()).lines();
+            let sign_in = lines.next().unwrap().unwrap();
+            socket.write_all(format!("{} OK login\r\n", sign_in.split(' ').next().unwrap()).as_bytes()).unwrap();
+            // The goodbye is read, and nothing is said until who said it has gone.
+            lines.map_while(Result::ok).last().unwrap_or_default()
+        });
+        let stream = std::net::TcpStream::connect(address).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+        let mut session = Session::new(stream, &Account::default()).unwrap();
+        session.socket = Some(|stream| stream);
+        let start = Instant::now();
+        assert!(session.logout().is_err());
+        assert!(start.elapsed() < Duration::from_secs(5), "waited {:?}", start.elapsed());
+        drop(session);
+        assert!(server.join().unwrap().ends_with("LOGOUT"));
     }
 }

@@ -42,6 +42,8 @@ struct Mail {
     batch: Mutex<Vec<Email>>,
     sent: Mutex<Vec<OutgoingMessage>>,
     moved: Mutex<Vec<Option<u64>>>,
+    /// The message just sent is no longer at the provider.
+    gone: Mutex<bool>,
 }
 impl MailGateway for Mail {
     fn sync(&self, _: &Account) -> AppResult<SyncBatch> {
@@ -52,10 +54,16 @@ impl MailGateway for Mail {
         })
     }
     fn resolve_identity(&self, _: &Account, email: &Email) -> AppResult<Email> {
-        Ok(Email {
-            remote_global_id: Some(700),
-            ..email.clone()
-        })
+        let mut found = email.clone();
+        if *self.gone.lock().unwrap() {
+            return Ok(found);
+        }
+        found.remote_global_id = Some(700);
+        // A message just sent has no place yet: the provider finds it.
+        if email.local_sent {
+            (found.remote_folder, found.uid, found.remote_uid_validity) = (Some("All Mail".into()), Some(31), Some(5));
+        }
+        Ok(found)
     }
     fn apply(&self, _: &Account, _: u32, _: RemoteAction) -> AppResult<()> {
         Ok(())
@@ -177,6 +185,43 @@ fn archive_inbox_roundtrip_retains_provider_identity_and_local_tasks() {
     assert_eq!(stored.emails[0].uid, Some(90));
     assert!(stored.emails[0].pinned);
     assert_eq!(stored.emails[0].due, Some(2_000_100_000));
+}
+
+#[test]
+fn a_message_just_sent_is_moved_at_the_provider_too_unless_it_is_no_longer_there() {
+    // Not listed yet, no longer there, or listed by the history and not by a sync.
+    for (gone, listed) in [(false, false), (true, false), (false, true)] {
+        let mut store = Store::default();
+        store.drafts.push(Draft {
+            id: 10,
+            account_id: 1,
+            to: "receiver@example.com".into(),
+            subject: "Invoice".into(),
+            body: "Hello".into(),
+            updated: 1,
+            ..Default::default()
+        });
+        let (context, gateway) = setup(store);
+        *gateway.gone.lock().unwrap() = gone;
+        DraftService::new(context.clone()).send(10).unwrap();
+        let id = context.read().unwrap().emails[0].id;
+        if listed {
+            context.update(|store| {
+                let row = store.email_mut(id).unwrap();
+                (row.remote_global_id, row.uid, row.remote_folder, row.remote_uid_validity) = (Some(700), Some(31), Some("All Mail".into()), Some(5));
+                Ok(())
+            }).unwrap();
+        }
+        let service = MailService::new(context.clone());
+        // The pin first: the move that follows must still know where the message is.
+        service.act(id, "pin", None).unwrap();
+        service.act(id, "moveToTrash", None).unwrap();
+        let told = gateway.moved.lock().unwrap().clone();
+        let stored = context.read().unwrap();
+        let row = stored.email(id).unwrap();
+        assert_eq!((row.folder.as_str(), row.pinned, row.uid), ("Trash", true, None));
+        assert_eq!((told, row.local_sent), if gone { (vec![], true) } else { (vec![Some(700), Some(700)], false) });
+    }
 }
 
 #[test]

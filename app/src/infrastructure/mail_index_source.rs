@@ -556,7 +556,8 @@ mod tests {
             "* 3 EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\n* OK [UIDNEXT 31] next\r\na3 OK examined\r\n".to_string(),
             "* SEARCH 10 20 30\r\na4 OK searched\r\n".into(),
             "* 1 FETCH (UID 30 X-GM-MSGID 300 X-GM-THRID 1 X-GM-LABELS (\\Inbox \"Clienti\"))\r\n* 2 FETCH (UID 20 X-GM-MSGID 200 X-GM-THRID 2 X-GM-LABELS (\\Draft))\r\n* 3 FETCH (UID 10 X-GM-MSGID 100 X-GM-THRID 3 X-GM-LABELS ())\r\ngmail1 OK done\r\n".into(),
-            format!("{}{}{}a5 OK fetched\r\n", fetch(1, 10), fetch(2, 20), fetch(3, 30)),
+            // A flag that changes meanwhile comes first, as a row of its own.
+            format!("* 3 FETCH (UID 30 FLAGS (\\Seen))\r\n{}{}{}a5 OK fetched\r\n", fetch(1, 10), fetch(2, 20), fetch(3, 30)),
         ].concat();
         let (mut session, written) = session(&script);
         let folder = FolderProgress { name: "[Gmail]/All".into(), role: "Archive".into(), ..Default::default() };

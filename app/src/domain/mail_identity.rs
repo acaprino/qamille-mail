@@ -165,6 +165,23 @@ mod tests {
         assert!(!same_message(&left, &right));
     }
     #[test]
+    fn a_message_sent_from_here_is_the_one_gmail_lists_among_the_sent() {
+        let local = Email { local_sent: true, folder: "Sent".into(), uid: None, message_id: "<same-header@example.com>".into(), ..email() };
+        let listed = Email { folder: "Sent".into(), remote_folder: Some("All Mail".into()), remote_global_id: Some(1), date: 101, ..email() };
+        assert!(same_message(&local, &listed) && same_message(&listed, &local));
+        for other in [
+            Email { folder: "Inbox".into(), ..listed.clone() },
+            Email { message_id: "another@example.com".into(), ..listed.clone() },
+            Email { account_id: 2, ..listed.clone() },
+            Email { remote_global_id: None, ..listed.clone() },
+        ] {
+            assert!(!same_message(&local, &other));
+        }
+        assert!(!same_message(&Email { local_sent: false, ..local.clone() }, &listed), "a header alone still proves nothing");
+        let unnamed = |row: &Email| Email { message_id: String::new(), ..row.clone() };
+        assert!(!same_message(&unnamed(&local), &unnamed(&listed)));
+    }
+    #[test]
     fn outgoing_fingerprint_normalizes_display_names_and_domain_case_only() {
         let mut sent = email();
         sent.to = vec!["Recipient Name <Recipient@EXAMPLE.COM>".into()];

@@ -223,7 +223,7 @@ impl MailGateway for GmailGateway {
         mail::push_message_action(account, email, action).map_err(AppError::external)
     }
     fn resolve_identity(&self, account: &Account, email: &Email) -> AppResult<Email> {
-        mail::resolve_identity(account, email).map_err(AppError::external)
+        mail::resolve_identity(account, email).map_err(mail::identity_error)
     }
     fn watch(&self, account: &Account) -> AppResult<Box<dyn MailWatch>> {
         super::idle::watch(account)

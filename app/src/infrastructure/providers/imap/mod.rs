@@ -1,0 +1,14 @@
+//! Shared IMAP operations. Authentication policy, folder roles and
+//! extension commands are supplied by the adapter.
+pub use ::imap as protocol;
+pub use imap_proto as syntax;
+pub mod idle;
+pub(crate) mod wire;
+mod transport;
+mod fetch;
+mod folders;
+pub use folders::{Mode, Mailbox, open};
+pub(crate) use folders::{imap_quote, search_uids, move_with_uidplus, apply_flag};
+pub(crate) use transport::{connect_stream, password, smtp_transport};
+pub(crate) use fetch::{ResponseStream, recover, fetch_rows};
+pub(crate) type Session = wire::Session<native_tls::TlsStream<std::net::TcpStream>>;

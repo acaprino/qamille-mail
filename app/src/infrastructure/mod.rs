@@ -29,7 +29,8 @@ pub mod store_migration;
 pub mod contact_repository;
 pub mod google_people;
 pub mod gateways;
-pub mod idle;
+pub mod providers;
+pub use providers::imap::idle;
 pub mod mail_cache;
 mod mail_cache_download;
 #[cfg(feature = "test-support")]

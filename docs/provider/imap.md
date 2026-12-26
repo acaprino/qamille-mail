@@ -10,8 +10,13 @@ descrive IMAP4rev2. Con un server rev1 verificare le estensioni annunciate prima
 | Dentro un letterale ci sono ritorni a capo (§4.3) | Contare gli ottetti dichiarati. Un testo simile alla fine del comando può far parte del messaggio. | Interrompere un letterale a metà. Il comando successivo deve partire su un'altra connessione. |
 | Si legge una sola parte (§6.4.5) | Usare `BODY.PEEK` per evitare di segnare come letto il messaggio. Recuperare intestazioni MIME e contenuto della stessa sezione. | Verificare che il flag di lettura non cambi e che la seconda parte omonima dia i suoi byte. |
 
-Il codice attuale in [mail_extensions.rs](../../app/src/infrastructure/mail_extensions.rs)
-riunisce i letterali prima di interpretare la risposta. La sostituzione di `imap` è il passo 5
+La [base comune](../../app/src/infrastructure/providers/imap/) usa lo stesso percorso
+per aprire una cartella in lettura o scrittura su tutti i server. Il [simulatore](../../app/tests/imap_protocol.rs)
+riproduce il caso della RFC 9051 §7.1, consultata il 26 dicembre 2026. Un avviso seguito
+da OK conserva UIDVALIDITY, UIDNEXT e il numero di messaggi. Se arriva un rifiuto
+con l'etichetta del comando l'apertura fallisce.
+
+La sostituzione di `imap` è il passo 5
 di [ADR-0016](../adr/ADR-0016-adapter-per-provider.md). Prima di cambiare libreria, ripetere
 gli stessi casi con [Gmail](gmail.md) e con la [PEC](pec.md). Un esito incerto di un'operazione
 che modifica la casella richiede una verifica dello stato prima di un altro tentativo.

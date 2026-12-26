@@ -8,3 +8,5 @@ Per il contenuto MIME segui anche `docs/formato-email.md`.
 Riproduci il caso in `desktop/tests/support/fake-google/` prima di correggere il client.
 Controlla lo stato alla sincronizzazione seguente e annota nella guida la fonte e la data.
 Segui `AGENTS.md` per le prove su GitHub. I casi reali richiedono il consenso del proprietario.
+
+Per il trasporto comune usa `app/src/infrastructure/providers/imap/` e `app/tests/imap_protocol.rs`.

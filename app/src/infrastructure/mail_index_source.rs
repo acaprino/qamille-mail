@@ -1,4 +1,5 @@
 //! Full-mailbox indexing uses read-only IMAP requests and keeps MIME in memory.
+use crate::infrastructure::providers::imap::{protocol as imap, self as common, ResponseStream};
 use crate::{
     application::{AppError, AppResult, compute, indexing_ports::*},
     domain::{
@@ -62,8 +63,7 @@ impl IndexSource for GmailIndexSource {
             let mut unique = std::collections::HashSet::new();
             for folder in folders {
                 stopped(cancel)?;
-                let mailbox = session
-                    .examine(&folder.name)
+                let mailbox = common::open(&mut session, common::Mode::Read, &folder.name)
                     .map_err(|e| AppError::external(e.to_string()))?;
                 if mailbox.exists > 2_000_000 {
                     return Ok(None);
@@ -163,7 +163,7 @@ pub fn metered_session<T: std::io::Read + std::io::Write + Send>(
     let account = Account::default();
     let stream = super::gmail_downloads::Meter::new(stream, budget.clone());
     let mut session = super::mail::extension::Session::new(stream, &account).map_err(AppError::external)?;
-    session.extensions.budget = Some(budget);
+    session.extensions.budget = Some(std::sync::Arc::new(budget));
     GmailIndexSession::new(session, account)
 }
 
@@ -206,7 +206,7 @@ impl<T: std::io::Read + std::io::Write> GmailIndexSession<T> {
                 return Ok((*validity, *exists, *next));
             }
         }
-        let mailbox = self.imap()?.examine(folder).map_err(|e| AppError::external(e.to_string()))?;
+        let mailbox = common::open(self.imap()?, common::Mode::Read, folder).map_err(|e| AppError::external(e.to_string()))?;
         self.examined = Some((folder.to_string(), mailbox.uid_validity, mailbox.exists, mailbox.uid_next));
         Ok((mailbox.uid_validity, mailbox.exists, mailbox.uid_next))
     }
@@ -542,7 +542,7 @@ mod tests {
         let script = [
             "* 3 EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\n* OK [UIDNEXT 31] next\r\na3 OK examined\r\n".to_string(),
             "* SEARCH 10 20 30\r\na4 OK searched\r\n".into(),
-            "* 1 FETCH (UID 30 X-GM-MSGID 300 X-GM-THRID 1 X-GM-LABELS (\\Inbox \"Clienti\"))\r\n* 2 FETCH (UID 20 X-GM-MSGID 200 X-GM-THRID 2 X-GM-LABELS (\\Draft))\r\n* 3 FETCH (UID 10 X-GM-MSGID 100 X-GM-THRID 3 X-GM-LABELS ())\r\ngmail1 OK done\r\n".into(),
+            "* 1 FETCH (UID 30 X-GM-MSGID 300 X-GM-THRID 1 X-GM-LABELS (\\Inbox \"Clienti\"))\r\n* 2 FETCH (UID 20 X-GM-MSGID 200 X-GM-THRID 2 X-GM-LABELS (\\Draft))\r\n* 3 FETCH (UID 10 X-GM-MSGID 100 X-GM-THRID 3 X-GM-LABELS ())\r\nimapx1 OK done\r\n".into(),
             // A flag that changes meanwhile comes first, as a row of its own.
             format!("* 3 FETCH (UID 30 FLAGS (\\Seen))\r\n{}{}{}a5 OK fetched\r\n", fetch(1, 10), fetch(2, 20), fetch(3, 30)),
         ].concat();

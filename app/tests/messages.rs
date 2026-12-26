@@ -1,5 +1,6 @@
 //! Synthetic mail only. Check both the bytes a user can take away and the
 //! words the application can find, including a real SQLite FTS round trip.
+use qamille::infrastructure::providers::imap::protocol as imap;
 use qamille::{
     domain::{attached_message, mail_identity::assign_attachment_ids, message::{FileRole, Message, Size}, pec},
     infrastructure::{lexical_index, mail, mail_index_source},
@@ -209,6 +210,7 @@ fn detached_signature_and_tnef_are_downloadable_files() {
 
 #[test]
 fn three_imap_servers_and_the_original_agree_on_the_files() {
+    use qamille::infrastructure::providers::imap::syntax as imap_proto;
     use imap_proto::{AttributeValue, Response};
     for (server, mut responses) in [
         ("Dovecot 2.3", &include_bytes!("messages/dovecot-2.3.imap")[..]),

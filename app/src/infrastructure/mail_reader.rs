@@ -1,6 +1,6 @@
 //! A short-lived, read-only Gmail connection for message text and the pictures inside it, without attachments.
+use crate::infrastructure::providers::imap::{protocol as imap, syntax as imap_proto, ResponseStream};
 use super::mail;
-use super::mail::extension::GmailExtensions;
 use crate::model::{Account, Email};
 use imap_proto::{BodyStructure, MessageSection, SectionPath};
 use sha2::{Digest, Sha256};
@@ -290,7 +290,7 @@ fn part_source(row: &imap::types::Fetch, path: &[u32]) -> Result<Vec<u8>, String
 
 pub(super) fn read_text<T: Read + Write>(
     session: &mut imap::Session<T>,
-    stream: Option<&dyn GmailExtensions>,
+    stream: Option<&dyn ResponseStream>,
     uid: u32,
     email: &Email,
 ) -> Result<Email, String> {
@@ -446,7 +446,7 @@ fn named_parts<'a>(structure: &'a BodyStructure<'_>, path: Vec<u32>, found: &mut
 }
 
 /// `domain::attached_message::pictures`, downloading those parts alone.
-fn read_pictures<T: Read + Write>(session: &mut imap::Session<T>, stream: Option<&dyn GmailExtensions>, uid: u32, ids: &[String], at_once: usize) -> Result<Vec<(String, Vec<u8>)>, String> {
+fn read_pictures<T: Read + Write>(session: &mut imap::Session<T>, stream: Option<&dyn ResponseStream>, uid: u32, ids: &[String], at_once: usize) -> Result<Vec<(String, Vec<u8>)>, String> {
     let fetched = match session.uid_fetch(uid.to_string(), "(UID BODYSTRUCTURE)") {
         Ok(fetched) => fetched,
         // As for the text: the whole message has them too.

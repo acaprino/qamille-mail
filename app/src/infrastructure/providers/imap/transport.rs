@@ -1,0 +1,44 @@
+//! TLS and authentication primitives shared by the mail transports.
+use super::protocol;
+use crate::model::Account;
+use lettre::transport::smtp::authentication::{Credentials, Mechanism};
+use lettre::SmtpTransport;
+
+pub(crate) fn connect_stream(a: &Account) -> Result<native_tls::TlsStream<std::net::TcpStream>, String> {
+    use std::net::{TcpStream, ToSocketAddrs};
+    use std::time::Duration;
+    let tls = native_tls::TlsConnector::builder().build().map_err(|e| e.to_string())?;
+    let port = if a.imap_port == 0 { 993 } else { a.imap_port };
+    let addresses = (a.imap_host.as_str(), port).to_socket_addrs().map_err(|e| format!("IMAP connect: {e}"))?;
+    let mut last_error = "IMAP server has no address".to_string();
+    for address in addresses {
+        match TcpStream::connect_timeout(&address, Duration::from_secs(15)) {
+            Ok(stream) => {
+                stream.set_read_timeout(Some(Duration::from_secs(30))).map_err(|e| e.to_string())?;
+                stream.set_write_timeout(Some(Duration::from_secs(30))).map_err(|e| e.to_string())?;
+                return tls.connect(&a.imap_host, stream).map_err(|e| format!("IMAP TLS: {e}"));
+            }
+            Err(error) => last_error = format!("IMAP connect: {error}"),
+        }
+    }
+    Err(last_error)
+}
+
+pub(crate) fn password<T: std::io::Read + std::io::Write>(
+    client: protocol::Client<T>, a: &Account,
+) -> Result<protocol::Session<T>, String> {
+    let user = if a.username.is_empty() { &a.email } else { &a.username };
+    client.login(user, &a.password).map_err(|e| format!("IMAP login: {}", e.0))
+}
+
+pub(crate) fn smtp_transport(a: &Account, token: Option<String>) -> Result<SmtpTransport, String> {
+    let user = if a.username.is_empty() { a.email.clone() } else { a.username.clone() };
+    let port = if a.smtp_port == 0 { 465 } else { a.smtp_port };
+    let builder = if port == 465 { SmtpTransport::relay(&a.smtp_host) } else { SmtpTransport::starttls_relay(&a.smtp_host) };
+    let builder = builder.map_err(|e| e.to_string())?.port(port).timeout(Some(std::time::Duration::from_secs(30)));
+    Ok(if let Some(token) = token {
+        builder.credentials(Credentials::new(user, token)).authentication(vec![Mechanism::Xoauth2]).build()
+    } else {
+        builder.credentials(Credentials::new(user, a.password.clone())).build()
+    })
+}

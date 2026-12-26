@@ -69,3 +69,39 @@ fn uncertain_completion_disables_the_session_including_logout() {
         assert_eq!(*commands.lock().unwrap(), before);
     }
 }
+
+#[test]
+fn provider_report_reads_only_advertised_features_and_folder_names() {
+    let (mut session, commands) = server(concat!(
+        "* CAPABILITY IMAP4rev1 IDLE QUOTA APPENDLIMIT=12000000\r\na2 OK ready\r\n",
+        "* LIST (\\Sent \\HasNoChildren) \"/\" \"Spedite\"\r\na3 OK listed\r\n",
+        "* QUOTAROOT INBOX \"\"\r\n* QUOTA \"\" (STORAGE 12 512)\r\na4 OK quota\r\n",
+    ));
+    let report = common::report::imap(&mut session).unwrap();
+    assert_eq!(report["folders"][0]["name"], "Spedite");
+    assert_eq!(report["folders"][0]["attributes"][0], "\\Sent");
+    assert_eq!(report["storage_kib"][0]["used"], 12);
+    assert_eq!(report["storage_kib"][0]["limit"], 512);
+    assert_eq!(report["append_limit_bytes"], 12_000_000);
+    let sent = String::from_utf8(commands.lock().unwrap().clone()).unwrap();
+    let commands: Vec<_> = sent.lines().map(|line| line.split_whitespace().nth(1).unwrap()).collect();
+    assert_eq!(commands, ["LOGIN", "CAPABILITY", "LIST", "GETQUOTAROOT"]);
+    assert!(!report.to_string().contains("synthetic"));
+}
+
+#[test]
+fn smtp_report_stops_after_the_size_announcement_without_logging_in() {
+    let commands = Arc::new(Mutex::new(Vec::new()));
+    let wire = Wire(Cursor::new(b"220 Ready\r\n250-example.org\r\n250-SIZE 50000000\r\n250 SMTPUTF8\r\n".to_vec()), commands.clone());
+    assert_eq!(common::report::smtp_size(wire).unwrap(), Some(50_000_000));
+    let sent = String::from_utf8(commands.lock().unwrap().clone()).unwrap();
+    assert_eq!(sent, "EHLO [127.0.0.1]\r\nQUIT\r\n");
+}
+
+#[test]
+fn missing_quota_is_unknown_and_never_queried_when_not_advertised() {
+    let (mut session, commands) = server("* CAPABILITY IMAP4rev1\r\na2 OK done\r\na3 OK empty\r\n");
+    let result = common::report::imap(&mut session).unwrap();
+    assert!(result["storage_kib"].is_null() && result["append_limit_bytes"].is_null());
+    assert!(!String::from_utf8(commands.lock().unwrap().clone()).unwrap().contains("GETQUOTA"));
+}

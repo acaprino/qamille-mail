@@ -581,7 +581,7 @@ pub enum Remote {
     Seen(bool),
     Flag(bool),
     Move(String),
-    /// Gmail archive: drops the Inbox label wherever the message is found.
+    /// Gmail archive: drops the Inbox label, in All Mail (`labels_place`).
     Archive,
     /// Adds a Gmail label: copying into a label's folder is how IMAP does it.
     Label(String),
@@ -605,6 +605,28 @@ pub fn push_message_action(a: &Account, email: &Email, action: Remote) -> Result
     result
 }
 
+/// Where a label comes off `email`. With INBOX open Gmail answers OK to the removal of `\Inbox` and keeps the message there (seen on
+/// two real mailboxes, December 2026), so the message is looked up in All Mail. One in Trash or Spam is not there: a label comes off
+/// where it is, and an archive, which would leave it there and answer OK, is refused.
+fn labels_place<T: std::io::Read + std::io::Write>(s: &mut extension::Session<T>, a: &Account, email: &Email, folder: String, uid: u32, archive: bool) -> Result<(String, u32), String> {
+    if folder == a.archive_folder { return Ok((folder, uid)); }
+    let global = match email.remote_global_id {
+        Some(global) => global,
+        None => s.extensions.ids(&uid.to_string())?.remove(&uid).ok_or("Gmail did not verify the message identity before changing its labels")?,
+    };
+    let mut all = a.archive_folder.clone();
+    if all.is_empty() || all.eq_ignore_ascii_case("INBOX") || s.examine(&all).is_err() {
+        all = list_folders(&mut **s)?.0.ok_or("Enable \"All Mail\" in Gmail (Settings, Labels, Show in IMAP) to archive messages and remove labels")?;
+        s.examine(&all).map_err(|e| e.to_string())?;
+    }
+    let found: Vec<u32> = s.uid_search(format!("X-GM-MSGID {global}")).map_err(|e| e.to_string())?.into_iter().collect();
+    match found[..] {
+        [one] => Ok((all, one)),
+        [] if !archive && !folder.eq_ignore_ascii_case("INBOX") => Ok((folder, uid)),
+        _ => Err("Gmail did not find this message in All Mail".into()),
+    }
+}
+
 fn push_message_action_in<T: std::io::Read + std::io::Write>(s: &mut extension::Session<T>, a: &Account, email: &Email, action: Remote) -> Result<(), String> {
     let (folder, uid) = match locate_known_message(&mut **s, email)? {
         Some(location) => location,
@@ -617,6 +639,8 @@ fn push_message_action_in<T: std::io::Read + std::io::Write>(s: &mut extension::
             locate_message(&mut **s, &folders, email)?
         }
     };
+    let archive = matches!(action, Remote::Archive);
+    let (folder, uid) = if archive || matches!(action, Remote::RemoveLabel(_)) { labels_place(s, a, email, folder, uid, archive)? } else { (folder, uid) };
     s.select(folder).map_err(|e| e.to_string())?;
     apply_session_action(s, uid, action)
 }

@@ -68,11 +68,7 @@ impl IndexSource for GmailIndexSource {
                 if mailbox.exists > 2_000_000 {
                     return Ok(None);
                 }
-                let mut ids: Vec<_> = session
-                    .uid_search("ALL")
-                    .map_err(|e| AppError::external(e.to_string()))?
-                    .into_iter()
-                    .collect();
+                let mut ids: Vec<_> = super::mail::search_uids(&mut session, "ALL").map_err(AppError::external)?.into_iter().collect();
                 ids.sort_unstable();
                 for page in ids.chunks(500) {
                     stopped(cancel)?;
@@ -229,10 +225,7 @@ impl<T: std::io::Read + std::io::Write> GmailIndexSession<T> {
         for _ in 0..WINDOWS_PER_BATCH {
             let Some(window) = progress.plan(upper, UID_WINDOW) else { break };
             stopped(cancel)?;
-            let listed = self
-                .imap()?
-                .uid_search(format!("UID {}:{}", window.start, window.end))
-                .map_err(|e| AppError::external(e.to_string()))?;
+            let listed = super::mail::search_uids(self.imap()?, format!("UID {}:{}", window.start, window.end)).map_err(AppError::external)?;
             uids.extend(progress.advance_many(window, listed, upper, max - uids.len()));
             if uids.len() >= max || progress.complete {
                 break;
@@ -251,7 +244,7 @@ impl<T: std::io::Read + std::io::Write> GmailIndexSession<T> {
         // Walk order. A message whose headers cannot be read, a draft, or one
         // expunged since the search is passed over: the cursor already moved.
         for uid in &uids {
-            let Some(row) = fetched.iter().flat_map(|rows| rows.iter()).find(|row| row.uid == Some(*uid)) else { continue };
+            let Some(row) = fetched.iter().flat_map(|rows| rows.iter()).find(|row| row.uid == Some(*uid) && row.header().is_some()) else { continue };
             let metadata = gmail.get(uid);
             if self.gmail && metadata.and_then(|m| m.global_id).is_none() {
                 // The batch is not saved: the same position is read again.

@@ -254,11 +254,7 @@ fn fetch_policy_extended<T: Read + Write>(
                 complete = false;
                 notice.get_or_insert_with(|| "Offline copy could not verify the mailbox identity. Sync again before relying on complete offline coverage.".into());
             }
-            let mut ids: Vec<_> = session
-                .uid_search("ALL")
-                .map_err(|e| e.to_string())?
-                .into_iter()
-                .collect();
+            let mut ids: Vec<_> = mail::search_uids(session, "ALL")?.into_iter().collect();
             ids.sort_unstable_by_key(|uid| std::cmp::Reverse(*uid));
             if folder.logical == "Inbox" { inbox_membership = Some((mailbox.uid_validity, ids.iter().copied().collect::<HashSet<_>>())); }
             if !offline {
@@ -569,7 +565,7 @@ fn reconcile_known<T: Read + Write>(
         let Some(folder) = folders.iter().find(|folder| folder.logical == "Sent") else { continue };
         let mailbox = session.examine(&folder.remote).map_err(|e| e.to_string())?;
         let quoted = mail::imap_quote(&format!("<{}>", old.message_id.trim_matches(['<', '>'])))?;
-        let ids = session.uid_search(format!("HEADER Message-ID {quoted}")).map_err(|e| e.to_string())?;
+        let ids = mail::search_uids(session, format!("HEADER Message-ID {quoted}"))?;
         // Header equality is only a candidate lookup. Multiple physical
         // messages are ambiguous even if their contents happen to match.
         if ids.len() != 1 { continue; }
@@ -638,7 +634,7 @@ fn reconcile_known<T: Read + Write>(
         globals.sort_unstable();
         for chunk in globals.chunks(IDENTITY_SEARCH) {
             if Instant::now() > deadline { return Ok(()); }
-            let uids = session.uid_search(any_identity(chunk)).map_err(|e| e.to_string())?;
+            let uids = mail::search_uids(session, any_identity(chunk))?;
             if uids.is_empty() { continue; }
             if uids.len() > chunk.len() { return Err("Provider returned ambiguous message locations".into()); }
             let found = match (chunk, uids.iter().next()) {

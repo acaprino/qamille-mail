@@ -555,7 +555,7 @@ pub fn apply_in<T: Read + Write>(session: &mut imap::Session<T>, email: &Email, 
             Err(error) => return Err(error.to_string()),
         };
         if validity != location.uid_validity
-            || !session.uid_search(format!("UID {}", location.uid)).map_err(|e| e.to_string())?.contains(&location.uid)
+            || !mail::search_uids(session, format!("UID {}", location.uid))?.contains(&location.uid)
         {
             continue;
         }

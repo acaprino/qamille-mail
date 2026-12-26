@@ -54,6 +54,17 @@ pub(super) fn imap_quote(value: &str) -> Result<String, String> {
     Ok(format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\"")))
 }
 
+/// The UIDs the open folder has for `query`. The server may say in the middle of this answer that a flag has changed, and imap
+/// refuses the whole answer: it has been read to its end, so the search is asked once more.
+pub(super) fn search_uids<T: std::io::Read + std::io::Write>(s: &mut imap::Session<T>, query: impl AsRef<str>) -> Result<std::collections::HashSet<u32>, String> {
+    let query = query.as_ref();
+    match s.uid_search(query) {
+        Err(imap::Error::Parse(imap::error::ParseError::Unexpected(_))) => s.uid_search(query),
+        found => found,
+    }
+    .map_err(|e| e.to_string())
+}
+
 // All Mail includes sent and archived mail. Trash and Junk are separate in Gmail.
 pub(super) fn export_folders<T: std::io::Read + std::io::Write>(s: &mut imap::Session<T>, a: &Account, require_all_mail: bool) -> Result<Vec<String>, String> {
     let names = s.list(Some(""), Some("*")).map_err(|e| e.to_string())?;
@@ -80,7 +91,7 @@ pub(super) fn locate_message<T: std::io::Read + std::io::Write>(s: &mut imap::Se
     if let Some(global) = email.remote_global_id {
         for folder in folders {
             s.examine(folder).map_err(|e| e.to_string())?;
-            let ids = s.uid_search(format!("X-GM-MSGID {global}")).map_err(|e| e.to_string())?;
+            let ids = search_uids(s, format!("X-GM-MSGID {global}"))?;
             if ids.len() > 1 { return Err("Provider returned ambiguous message identities".into()); }
             if let Some(uid) = ids.into_iter().next() { return Ok((folder.clone(), uid)); }
         }
@@ -106,7 +117,7 @@ pub(super) fn locate_message<T: std::io::Read + std::io::Write>(s: &mut imap::Se
         let mut found = None;
         for folder in folders {
             s.examine(folder).map_err(|e| e.to_string())?;
-            let ids = s.uid_search(&query).map_err(|e| e.to_string())?;
+            let ids = search_uids(s, &query)?;
             for id in ids {
                 let fetched = s.uid_fetch(id.to_string(), "BODY.PEEK[HEADER]").map_err(|e| e.to_string())?;
                 if fetched.iter().filter_map(|m| m.header()).any(|raw| {
@@ -150,7 +161,7 @@ pub(super) fn locate_known_message<T: std::io::Read + std::io::Write>(
         let (Some(uid), Some(generation)) = (uid, generation) else { continue };
         let Ok(mailbox) = s.examine(folder) else { continue };
         if mailbox.uid_validity != Some(generation) { continue; }
-        let ids = s.uid_search(format!("UID {uid} X-GM-MSGID {global}")).map_err(|e| e.to_string())?;
+        let ids = search_uids(s, format!("UID {uid} X-GM-MSGID {global}"))?;
         if ids.len() == 1 && ids.contains(&uid) { return Ok(Some((folder.to_owned(), uid))); }
     }
     Ok(None)
@@ -224,8 +235,7 @@ pub fn download_thread(a: &Account, email: &Email) -> Result<Vec<Email>, String>
         let mut seen = std::collections::HashSet::new();
         for folder in folders {
             s.examine(&folder).map_err(|e| e.to_string())?;
-            let ids = s.uid_search(format!("X-GM-THRID {thread_id}")).map_err(|e| e.to_string())?;
-            let mut ids: Vec<_> = ids.into_iter().collect();
+            let mut ids: Vec<_> = search_uids(&mut s, format!("X-GM-THRID {thread_id}"))?.into_iter().collect();
             ids.sort_unstable();
             for batch in ids.chunks(50) {
                 let set = batch.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
@@ -620,7 +630,7 @@ fn all_mail<T: std::io::Read + std::io::Write>(s: &mut extension::Session<T>, a:
 fn sent_place<T: std::io::Read + std::io::Write>(s: &mut extension::Session<T>, a: &Account, email: &Email) -> Result<Option<(String, u32, String)>, String> {
     let all = all_mail(s, a)?;
     let query = format!("HEADER Message-ID {}", imap_quote(&format!("<{}>", email.message_id.trim_matches(['<', '>'])))?);
-    let found: Vec<u32> = s.uid_search(query).map_err(|e| e.to_string())?.into_iter().collect();
+    let found: Vec<u32> = search_uids(s, query)?.into_iter().collect();
     // Gmail lists a message a moment after it has taken it, and `date` is from before the transfer, which takes minutes with large
     // files. Taken for deleted, it would change here alone, and the next sync would undo the change.
     if found.is_empty() && (crate::model::now_ts() - email.date).abs() < 600 { return Err(NOT_LISTED_YET.into()); }
@@ -642,7 +652,7 @@ fn labels_place<T: std::io::Read + std::io::Write>(s: &mut extension::Session<T>
         None => s.extensions.ids(&uid.to_string())?.remove(&uid).ok_or("Gmail did not verify the message identity before changing its labels")?,
     };
     let all = all_mail(s, a)?;
-    let found: Vec<u32> = s.uid_search(format!("X-GM-MSGID {global}")).map_err(|e| e.to_string())?.into_iter().collect();
+    let found: Vec<u32> = search_uids(s, format!("X-GM-MSGID {global}"))?.into_iter().collect();
     match found[..] {
         [one] => Ok((all, one)),
         [] if !archive && !folder.eq_ignore_ascii_case("INBOX") => Ok((folder, uid)),
@@ -948,9 +958,7 @@ pub(super) fn history_in<T: std::io::Read + std::io::Write>(
         batch.marked_read = mark_inbox_read_before(s, before)?;
     }
     if let Some(range) = range {
-        let mut uids: Vec<u32> = s
-            .uid_search(format!("UID {}:{}", range.start, range.end))
-            .map_err(|e| e.to_string())?
+        let mut uids: Vec<u32> = search_uids(s, format!("UID {}:{}", range.start, range.end))?
             .into_iter()
             .filter(|uid| (range.start..=range.end).contains(uid))
             .collect();
@@ -967,7 +975,7 @@ pub(super) fn history_in<T: std::io::Read + std::io::Write>(
         let Some(name) = names.iter().find(|n| n.attributes().iter().any(|attr| matches!(attr, imap::types::NameAttribute::Custom(r) if r.as_ref() == attribute))) else { continue };
         let name = name.name().to_string();
         let examined = s.examine(&name).map_err(|e| e.to_string())?;
-        let mut uids: Vec<u32> = s.uid_search("ALL").map_err(|e| e.to_string())?.into_iter().collect();
+        let mut uids: Vec<u32> = search_uids(s, "ALL")?.into_iter().collect();
         uids.sort_unstable_by(|a, b| b.cmp(a));
         uids.truncate(REFRESH_UIDS as usize);
         batch.extra.extend(fetch_metadata(s, a.id, &name, examined.uid_validity, role, &uids)?);

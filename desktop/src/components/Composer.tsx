@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type DragEvent, type SyntheticEvent } from 'react';
 import Avatar from '../ui/Avatar';
 import Button from '../ui/Button';
+import ConfirmDialog from '../ui/ConfirmDialog';
 import Icon from '../ui/Icon';
 import { Disclosure, FieldGroup, FieldRow } from '../ui/Field';
 import { ItemList, ItemRow } from '../ui/ItemList';
@@ -10,7 +11,7 @@ import Note from '../ui/Note';
 import Select from '../ui/Select';
 import { call, errorText } from '../lib/api';
 import { accountHex } from '../lib/account-color';
-import { isPec } from '../lib/pec';
+import { isPec, warningText, type SendWarning } from '../lib/pec';
 import { isBlankDraft, senderChoices, senderKey, type ComposerHandle, type ComposerState } from '../lib/composer';
 import { carriesFiles, fileFrame } from '../lib/file-drop';
 import { isItalian, tr } from '../lib/i18n';
@@ -68,6 +69,7 @@ const openLayer = () => [...document.querySelectorAll(OPEN_LAYER)].some((layer) 
 export default function Composer(props: ComposerProps) {
   const { initial, workspace, active, windowClosing, minimize } = props;
   // The callbacks and flags as they are now, for timers, awaits and the handle given to the dock.
+  const [warning, setWarning] = useState<{ revision: number; description: string } | null>(null);
   const p = useRef(props);
   p.current = props;
 
@@ -311,15 +313,26 @@ export default function Composer(props: ComposerProps) {
     action: 'send' | 'discard',
     sendAt: number | null,
     commit: boolean,
+    acceptedRevision?: number,
   ) {
+    if (s.sending) return;
     s.sending = true;
     try {
       if (commit) commitPending();
       if (!(await persist())) return;
+      const revision = s.draft.updated;
+      if (action === 'send' && certified && acceptedRevision !== revision) {
+        const warnings = await call<SendWarning[]>('send_warnings', { id: s.draft.id, revision });
+        if (m.unmounted) return;
+        if (warnings.length) {
+          setWarning({ revision, description: warnings.map(warningText).join(' ') });
+          return;
+        }
+      }
       p.current.queued(
         await call<UndoAction>('queue_draft_action', {
           id: s.draft.id,
-          expectedRevision: s.draft.updated,
+          expectedRevision: revision,
           action,
           sendAt,
         }),
@@ -744,6 +757,20 @@ export default function Composer(props: ComposerProps) {
           <Icon name="trash" size={18} />
         </Button>
       </footer>
+      <ConfirmDialog
+        open={warning !== null}
+        onOpenChange={(open) => { if (!open) setWarning(null); }}
+        title={tr('Il gestore potrebbe rifiutare la PEC', 'The provider may reject this certified message')}
+        description={warning?.description ?? ''}
+        cancelLabel={tr('Torna alla bozza', 'Back to draft')}
+        confirmLabel={tr('Invia comunque', 'Send anyway')}
+        destructive={false}
+        onConfirm={() => {
+          if (!warning || isLocked()) return;
+          setWarning(null);
+          void queue('send', null, false, warning.revision);
+        }}
+      />
     </div>
   );
 }

@@ -255,6 +255,7 @@ fn main() {
             attachment_save,
             saved_files::saved_file_open, saved_files::saved_file_reveal,
             list_drafts,
+            send_warnings,
             create_draft,
             save_draft,
             discard_draft,

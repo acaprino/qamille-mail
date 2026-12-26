@@ -439,6 +439,10 @@ pub trait MailWatch: Send {
 pub const PICTURES_AT_ONCE: usize = 8 * 1024 * 1024;
 
 pub trait MailGateway: Send + Sync {
+    fn send_warnings(&self, _account: &Account, _sender: &str, _message: OutgoingMessage)
+        -> AppResult<Vec<crate::domain::outbox::SendWarning>> {
+        Ok(Vec::new())
+    }
     /// Pure policy for a known non-delivery. Never contacts a server.
     fn retry_refused_delivery(&self, _account: &Account, reason: &str) -> bool {
         super::connectivity::is_retryable_connect_error(reason)

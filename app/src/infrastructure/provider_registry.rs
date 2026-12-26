@@ -92,6 +92,10 @@ impl IndexSource for ProviderRegistry {
     }
 }
 impl MailGateway for ProviderRegistry {
+    fn send_warnings(&self, account: &Account, sender: &str, message: OutgoingMessage)
+        -> AppResult<Vec<crate::domain::outbox::SendWarning>> {
+        self.adapter(account)?.send_warnings(account, sender, message)
+    }
     fn retry_refused_delivery(&self, account: &Account, reason: &str) -> bool {
         self.adapter(account).is_ok_and(|adapter| adapter.retry_refused_delivery(account, reason))
     }

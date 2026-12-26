@@ -6,6 +6,7 @@
 use crate::infrastructure::providers::imap::{protocol, self as common};
 use super::Remote;
 pub mod catalog;
+mod aruba;
 use crate::application::{AppError, AppResult, ports::*};
 use crate::domain::{
     mail_export::key,
@@ -581,8 +582,19 @@ impl MailGateway for PecGateway {
     fn retry_refused_delivery(&self, account: &Account, reason: &str) -> bool {
         catalog::for_host(&account.imap_host).retry_refused_delivery(reason)
     }
-    fn capabilities(&self, _account: &Account) -> ProviderCapabilities {
+    fn send_warnings(&self, account: &Account, sender: &str, message: OutgoingMessage)
+        -> AppResult<Vec<crate::domain::outbox::SendWarning>> {
+        let Some(limits) = self.capabilities(account).send_limits else { return Ok(Vec::new()) };
+        let fields = [message.to.len(), message.cc.len(), message.bcc.len()];
+        let outgoing = message.into();
+        let mime = crate::infrastructure::mail_sender::build_message(account, sender, &outgoing)
+            .map_err(AppError::validation)?;
+        let bytes = mime.formatted().len() as u64;
+        Ok(limits.warnings(fields, bytes, &outgoing.attachments))
+    }
+    fn capabilities(&self, account: &Account) -> ProviderCapabilities {
         ProviderCapabilities {
+            send_limits: catalog::for_host(&account.imap_host).send_limits(),
             provider_id: pec::PROVIDER.into(),
             sync: true,
             remote_actions: true,

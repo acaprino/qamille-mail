@@ -5,6 +5,9 @@ version the files hold is the release's notes on GitHub; the pull request into m
 
 ## Unreleased
 
+- Before sending through Aruba PEC, Qamille warns about recipient counts, the encoded size for all recipients and blocked attachment types. You can edit the draft or send anyway.
+- Reconnecting a certified mailbox keeps its saved servers when the provider stays the same.
+
 - A mailbox warning such as “disk almost full” no longer interrupts a successful search, download, flag change or save to Sent.
 
 ## 0.0.12

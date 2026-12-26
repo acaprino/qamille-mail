@@ -4,8 +4,7 @@ Fonti consultate il 26 dicembre 2026. Valgono anche le [prove comuni PEC](pec.md
 
 I [parametri Aruba](https://guide.aruba.it/pec/configurazione-programmi-di-posta/client-posta-e-dispositivi-mobili)
 sono `imaps.pec.aruba.it:993` e `smtps.pec.aruba.it:465` su TLS. Aruba ammette anche
-`imap.pec.it` e `smtp.pec.it`. Quando Qamille riconoscerà questi nomi, verificare che
-«Ricollega» mantenga il server scelto. Con la verifica in due passaggi la
+`imap.pec.it` e `smtp.pec.it`. «Ricollega» mantiene i server salvati se il gestore resta lo stesso. Con la verifica in due passaggi la
 [password per i programmi](https://guide.aruba.it/pec/account-e-sicurezza/password/generare-password-programmi-posta)
 vale sei mesi e si può prorogare o rigenerare.
 
@@ -22,3 +21,9 @@ Nel simulatore provare 500 e 501 destinatari, 50 MB per due e per tre persone, u
 estensione vietata anche in maiuscolo e una normale fattura `.xml.p7m`. L'avviso lascia
 la decisione alla persona. Per la misura effettiva fa fede la risposta del gestore.
 La prova manuale viene dopo la sostituzione della libreria IMAP.
+
+L’[adapter](../../app/src/infrastructure/providers/pec/aruba.rs) usa 100 MB decimali
+(100.000.000 byte). L’avviso riguarda il messaggio composto, incluse firma, citazioni
+e codifica degli allegati. Per i tipi vietati confronta l’ultima estensione dei file
+allegati, ignorando le maiuscole. Aruba applica il blocco anche ai file dentro gli
+archivi compressi. Qamille non apre gli archivi durante questa verifica.

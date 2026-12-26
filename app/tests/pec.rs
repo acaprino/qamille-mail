@@ -234,6 +234,10 @@ impl Gateway {
     }
 }
 impl MailGateway for Gateway {
+    fn send_warnings(&self, account: &Account, sender: &str, message: OutgoingMessage)
+        -> AppResult<Vec<qamille::domain::outbox::SendWarning>> {
+        self.local.send_warnings(account, sender, message)
+    }
     fn capabilities(&self, account: &Account) -> qamille::domain::outbox::ProviderCapabilities {
         self.local.capabilities(account)
     }
@@ -747,4 +751,19 @@ fn aruba_advises_before_sending_without_blocking_ordinary_validation() {
     }).unwrap();
     assert!(drafts.send_warnings(5, 20).unwrap().is_empty());
     assert!(mailbox.server().commands.is_empty());
+}
+
+#[test]
+fn aruba_counts_each_recipient_and_the_entire_encoded_message() {
+    use gateway::catalog::for_host;
+    use qamille::domain::outbox::SendWarning;
+    for host in ["imaps.pec.aruba.it", "IMAP.PEC.IT"] {
+        let limits = for_host(host).send_limits().unwrap();
+        assert!(limits.warnings([499, 1, 0], 200_000, &["fattura.xml.p7m".into()]).is_empty());
+        assert!(limits.warnings([1, 1, 0], 50_000_000, &[]).is_empty());
+        assert_eq!(limits.warnings([1, 2, 0], 50_000_000, &[]),
+            [SendWarning::Size { bytes: 50_000_000, recipients: 3, limit: 100_000_000 }]);
+        assert_eq!(limits.warnings([1, 0, 0], 100_000_001, &["C:\\office\\report.Ps1".into()]).len(), 2);
+    }
+    assert!(for_host("imap.pec.it.example").send_limits().is_none());
 }

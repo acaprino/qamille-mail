@@ -432,20 +432,7 @@ impl DraftService {
             read: true, classified: true, attachments, ..Default::default()
         };
         sent.outgoing_fingerprint = crate::domain::mail_identity::outgoing_fingerprint(&sent, &digests);
-        let parent = draft.reply_to.and_then(|id| store.email(id));
-        let message = OutgoingMessage {
-            from_alias: draft.from_alias.clone(),
-            message_id:Some(message_id),
-            to: to.clone(),
-            cc: addresses(&draft.cc),
-            bcc: addresses(&draft.bcc),
-            subject: draft.subject.clone(),
-            plain: rendered.plain.clone(),
-            html: rendered.html,
-            in_reply_to: parent.map(|e| e.message_id.clone()),
-            references: parent.map(|e| ancestors(&store, e)).unwrap_or_default(),
-            attachments: draft.attachments.clone(),
-        };
+        let message = Self::outgoing(&store, &draft, to, message_id, rendered);
         if let Some(remote)=&draft.remote_id {
             self.context.mail.send_remote_draft(&account,sender_name,message,remote,draft.remote_revision.as_deref().unwrap_or_default())?;
         } else {
@@ -498,6 +485,40 @@ impl DraftService {
             Ok(((), events))
         }).map_err(|e| AppError::new("sent_not_saved", format!("Message was sent but the local copy could not be saved. Do not send it again. {}", e.message)))
     }
+    fn outgoing(store: &Store, draft: &Draft, to: Vec<String>, message_id: String, rendered: richtext::Rendered) -> OutgoingMessage {
+        let parent = draft.reply_to.and_then(|id| store.email(id));
+        OutgoingMessage {
+            from_alias: draft.from_alias.clone(),
+            message_id:Some(message_id),
+            to,
+            cc: addresses(&draft.cc),
+            bcc: addresses(&draft.bcc),
+            subject: draft.subject.clone(),
+            plain: rendered.plain,
+            html: rendered.html,
+            in_reply_to: parent.map(|e| e.message_id.clone()),
+            references: parent.map(|e| ancestors(store, e)).unwrap_or_default(),
+            attachments: draft.attachments.clone(),
+        }
+    }
+
+    /// The composer asks before queueing this exact revision. No credentials,
+    /// outgoing snapshot, network operation or automatic retry is involved.
+    pub fn send_warnings(&self, id: u64, revision: i64) -> AppResult<Vec<crate::domain::outbox::SendWarning>> {
+        let store = self.context.read_shared()?;
+        let draft = store.drafts.iter().find(|draft| draft.id == id)
+            .ok_or_else(|| AppError::missing("Draft"))?;
+        if draft.updated != revision { return Err(AppError::validation("The draft has changed")); }
+        let account = store.account(draft.account_id).ok_or_else(|| AppError::missing("Account"))?;
+        if self.context.mail.capabilities(account).send_limits.is_none() { return Ok(Vec::new()); }
+        let to = self.validate(&store, draft)?;
+        let sender = account.sender_name(draft.from_alias.as_deref(), &store.settings.user_name);
+        let id = super::mcp_outbox::message_id(draft, self.context.attachments.as_ref())?;
+        let rendered = richtext::render_draft(&store, draft);
+        let message = Self::outgoing(&store, draft, to, id, rendered);
+        self.context.mail.send_warnings(account, sender, message)
+    }
+
     pub fn validate_send(&self, id: u64) -> AppResult<()> {
         let store = self.context.read_shared()?;
         let draft = store

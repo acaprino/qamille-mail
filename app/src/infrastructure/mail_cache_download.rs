@@ -101,8 +101,16 @@ fn cached_content_ready(email: &Email) -> bool {
         })
 }
 
-fn joined_words(_value: &str) -> String {
-    todo!()
+/// The white space between two encoded words only separates them (RFC 2047, 6.2), and the parser keeps it inside quotes.
+fn joined_words(value: &str) -> String {
+    let mut parts = value.split("?=");
+    let mut joined = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        joined.push_str("?=");
+        let next = part.trim_start();
+        joined.push_str(if next.starts_with("=?") { next } else { part });
+    }
+    joined
 }
 
 /// The name of a part's file. The server gives the parameters as the message wrote them (`=?UTF-8?Q?…?=`,
@@ -114,7 +122,7 @@ fn file_name(common: &imap_proto::BodyContentCommon<'_>) -> Option<String> {
     for (header, parameters) in [("Content-Type: application/octet-stream", common.ty.params.as_ref()), ("Content-Disposition: attachment", disposition)] {
         headers.push_str(header);
         for (name, value) in parameters.into_iter().flatten() {
-            let value = value.replace(char::is_control, " ");
+            let value = joined_words(&value.replace(char::is_control, " "));
             // An encoded parameter is a token: it takes no quotes.
             headers.push_str(&if name.ends_with('*') { format!("; {name}={value}") } else { format!("; {name}=\"{value}\"") });
         }

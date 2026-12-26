@@ -324,6 +324,11 @@ pub fn merge_remote(existing: &mut Email, incoming: &Email) {
     }
 }
 
+/// A subject or a file name comes back from a header with other spaces between its words, or with none: the rest says if it is the same.
+pub fn same_words(left: &str, right: &str) -> bool {
+    left.chars().filter(|c| !c.is_whitespace()).eq(right.chars().filter(|c| !c.is_whitespace()))
+}
+
 /// Gives `attachments`, read again from the message of `email`, the ids its row already has: a page
 /// opens an attachment by its id, so a file known by name and type keeps it. The others get new ones.
 pub fn assign_attachment_ids(email: &Email, attachments: &mut [crate::model::Attachment]) {
@@ -331,9 +336,10 @@ pub fn assign_attachment_ids(email: &Email, attachments: &mut [crate::model::Att
     let mut reserved: std::collections::HashSet<_> = email.attachments.iter().map(|a| a.id).collect();
     let mut next = email.id.saturating_mul(1000);
     for attachment in attachments {
-        if let Some((index, known)) = email.attachments.iter().enumerate().find(|(index, known)| {
-            !used.contains(index) && known.name == attachment.name && known.mime.eq_ignore_ascii_case(&attachment.mime)
-        }) {
+        // The very same name first: two files may differ only in a space.
+        if let Some((index, known)) = email.attachments.iter().enumerate().filter(|(index, known)| {
+            !used.contains(index) && same_words(&known.name, &attachment.name) && known.mime.eq_ignore_ascii_case(&attachment.mime)
+        }).min_by_key(|(_, known)| known.name != attachment.name) {
             used.insert(index);
             attachment.id = known.id;
         } else {

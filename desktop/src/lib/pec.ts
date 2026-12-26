@@ -14,7 +14,9 @@ export const PEC_PROVIDERS: PecProvider[] = [
   { id: 'aruba', name: 'Aruba', servers: servers('imaps.pec.aruba.it', 'smtps.pec.aruba.it') },
   { id: 'legalmail', name: 'Legalmail (InfoCert)', servers: servers('mbox.cert.legalmail.it', 'sendm.cert.legalmail.it') },
   { id: 'namirial', name: 'Namirial', servers: servers('imaps.sicurezzapostale.it', 'smtps.sicurezzapostale.it') },
-  { id: 'poste', name: 'Poste Italiane', servers: servers('mail.postecertifica.it', 'mail.postecertifica.it') },
+  // Poste has two services, on different servers: a mailbox of one is refused by the other.
+  { id: 'postecertifica', name: 'Postecertifica (Poste Italiane)', servers: servers('mail.postecertifica.it', 'mail.postecertifica.it') },
+  { id: 'postecert', name: 'Postecert (Poste Italiane)', servers: servers('mail.postecert.it', 'mail.postecert.it') },
   { id: 'register', name: 'Register.it', servers: servers('imap.pec-email.com', 'smtp.pec-email.com') },
 ];
 export const OTHER_PROVIDER = 'other';
@@ -49,10 +51,25 @@ export function pecMailbox({ provider, name, email, username, password, ...typed
   return ready ? { name, email, username, password, ...chosen } : null;
 }
 
+/** The two services of Poste have similar names: the address says which one a mailbox belongs to. */
+export function providerHelp(provider: string): string | undefined {
+  return provider === 'postecertifica' || provider === 'postecert'
+    ? tr(
+        'Gli indirizzi @postecertifica.it sono di Postecertifica, gli altri di solito di Postecert.',
+        'Addresses ending in @postecertifica.it belong to Postecertifica, the others usually to Postecert.',
+      )
+    : undefined;
+}
+
 export function usernameHelp(provider: string): string {
-  return provider === 'legalmail'
-    ? tr('È lo User ID ricevuto da InfoCert, per esempio M7B123.', 'It is the User ID you received from InfoCert, for example M7B123.')
-    : tr('Lascialo vuoto se accedi con l’indirizzo PEC.', 'Leave it blank if you sign in with the PEC address.');
+  switch (provider) {
+    case 'legalmail':
+      return tr('È lo User ID ricevuto da InfoCert, per esempio M7B123.', 'It is the User ID you received from InfoCert, for example M7B123.');
+    case 'postecertifica':
+      return tr('Lascialo vuoto: di solito è l’indirizzo PEC, non il nome utente di poste.it.', 'Leave it blank: it is usually the PEC address, not your poste.it user name.');
+    default:
+      return tr('Lascialo vuoto se accedi con l’indirizzo PEC.', 'Leave it blank if you sign in with the PEC address.');
+  }
 }
 
 export function passwordHelp(provider: string): string {
@@ -64,10 +81,15 @@ export function passwordHelp(provider: string): string {
       );
     case 'legalmail':
       return tr('Puoi usare una Application Password, che si crea nella webmail di Legalmail.', 'You can use an Application Password, created in Legalmail’s webmail.');
-    case 'poste':
+    case 'postecertifica':
       return tr(
-        'Serve la password per i programmi di posta, diversa da quella della webmail. Scade ogni 90 giorni.',
-        'Use the password for mail programs, not the webmail one. It expires every 90 days.',
+        'Non è quella della webmail: creala su postel.poste.it/postecertifica/dashboard, con «Genera password». Ogni 90 giorni ne serve una nuova.',
+        'It is not the webmail one: create it at postel.poste.it/postecertifica/dashboard, with “Genera password”. You need a new one every 90 days.',
+      );
+    case 'postecert':
+      return tr(
+        'È quella della webmail. Se è scaduta, cambiala su webmail.postecert.it. Se la nuova è rifiutata, riprova dopo qualche minuto.',
+        'It is the webmail one. If it expired, change it at webmail.postecert.it. If the new one is refused, try again after a few minutes.',
       );
     default:
       return tr(

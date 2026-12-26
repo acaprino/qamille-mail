@@ -1584,24 +1584,46 @@ fn google_is_read_once_per_minute_and_each_error_is_reported_once() {
     assert!(service.refresh_google().unwrap().notices.is_empty());
     assert_eq!(service.tick().unwrap().view.chips.len(), 1);
 
+    // The network can come up after Qamille: the first failure stays quiet, the next one is said, once.
+    let read_again = |service: &MeetingReminderService, lead: u32| {
+        // A new lead time reads at once, as a minute that has passed does.
+        f.context.update(|s| { s.settings.reminder_lead_minutes = lead; Ok(()) }).unwrap();
+        service.refresh_google().unwrap().notices
+    };
+    let unreachable = || Some(AppError::external("Google is unreachable"));
     let calendars = Arc::new(Calendars::default());
-    *calendars.google_error.lock().unwrap() = Some(AppError::external("Google is unreachable"));
+    *calendars.google_error.lock().unwrap() = unreachable();
     let service = reminders(&f, &calendars);
-    assert_eq!(service.refresh_google().unwrap().notices, ["Google is unreachable"]);
     assert!(service.refresh_google().unwrap().notices.is_empty());
+    assert_eq!(read_again(&service, 2), ["Google is unreachable"]);
+    assert!(read_again(&service, 5).is_empty());
+    *calendars.google_error.lock().unwrap() = None;
+    assert!(read_again(&service, 2).is_empty());
+    *calendars.google_error.lock().unwrap() = unreachable();
+    assert!(read_again(&service, 5).is_empty(), "after a read that worked, one failure is quiet again");
+    assert_eq!(read_again(&service, 2), ["Google is unreachable"]);
 
     // The same failure in three accounts is one notice.
     let calendars = Arc::new(Calendars::default());
     *calendars.accounts.lock().unwrap() = Some(vec![1, 2, 3]);
-    *calendars.google_error.lock().unwrap() = Some(AppError::external("Google is unreachable"));
+    *calendars.google_error.lock().unwrap() = unreachable();
     let service = reminders(&f, &calendars);
-    assert_eq!(service.refresh_google().unwrap().notices, ["Google is unreachable"]);
+    assert!(service.refresh_google().unwrap().notices.is_empty());
     assert_eq!(calendars.google_reads.load(Ordering::SeqCst), 3);
+    assert_eq!(read_again(&service, 5), ["Google is unreachable"]);
 
     let calendars = Arc::new(Calendars::default());
     *calendars.google_error.lock().unwrap() = Some(AppError::new("calendar_consent_required", "consent"));
     let service = reminders(&f, &calendars);
-    assert!(service.refresh_google().unwrap().notices.is_empty(), "accounts without consent stay quiet");
+    assert!(service.refresh_google().unwrap().notices.is_empty());
+    assert!(read_again(&service, 2).is_empty(), "accounts without consent stay quiet");
+
+    // A sign-in that Google ended is said: without it no reminder comes.
+    let calendars = Arc::new(Calendars::default());
+    *calendars.google_error.lock().unwrap() = Some(AppError::new("sign_in_expired", "ended"));
+    let service = reminders(&f, &calendars);
+    assert!(service.refresh_google().unwrap().notices.is_empty());
+    assert_eq!(read_again(&service, 5), ["ended"]);
 }
 
 #[test]

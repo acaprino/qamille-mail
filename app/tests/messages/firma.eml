@@ -1,0 +1,18 @@
+From: Ada <ada@example.invalid>
+To: Mia <mia@example.invalid>
+Subject: Prova
+Message-ID: <firma@example.invalid>
+MIME-Version: 1.0
+Content-Type: multipart/signed; protocol="application/pkcs7-signature"; micalg=sha-256; boundary=prova
+
+--prova
+Content-Type: text/plain; charset=utf-8
+
+Documento di prova.
+--prova
+Content-Type: application/pkcs7-signature; name="smime.p7s"
+Content-Disposition: attachment; filename="smime.p7s"
+Content-Transfer-Encoding: base64
+
+MCMGCSqGSIb3DQEHAqAWMBQCAQExADALBgkqhkiG9w0BBwExAA==
+--prova--

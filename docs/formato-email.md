@@ -28,10 +28,15 @@ perché i fine riga fanno parte della prova.
 | [Testo](../app/tests/messages/testo.eml) | I byte Latin-1 sono salvati senza conversioni e il testo per la ricerca contiene gli accenti. |
 | [PEC inoltrata](../app/tests/messages/busta.eml) | Il file di certificazione interno non fornisce i dati della busta esterna. |
 | [Nomi](../app/tests/messages/nomi.eml) | Si uniscono le parole codificate e le parti del parametro RFC 2231. Rimangono i due spazi di `due  spazi.txt` e i byte `?= =?` nell'allegato. |
+| [Pagina con nome](../app/tests/messages/pagina.eml) | La versione HTML si vede nel messaggio. Si può anche salvare e ritrovare come `pagina.html`. |
+| [Invito](../app/tests/messages/invito.eml) | Il testo resta leggibile e il calendario senza nome si salva come `attachment.ics`. |
+| [Mancata consegna](../app/tests/messages/consegna.eml) | La spiegazione e i dati tecnici rimangono separati. La parte `message/delivery-status` conserva il codice 5.1.1. |
+| [Firma separata](../app/tests/messages/firma.eml) | `smime.p7s` si salva come file. La busta sintetica non contiene firmatari. |
+| [TNEF](../app/tests/messages/winmail.eml) | Si salva `winmail.dat` con i suoi byte. Il campione contiene solo l'intestazione TNEF. |
 
 ## Dal server al messaggio intero
 
-Il 26 dicembre 2026 abbiamo caricato gli stessi sei messaggi in tre caselle temporanee
+Il 26 dicembre 2026 abbiamo caricato gli stessi undici messaggi in tre caselle temporanee
 isolate. I file seguenti contengono solo le risposte `FETCH` originali. Git li tratta come
 binari per conservare i fine riga e le lunghezze dei valori letterali.
 
@@ -40,8 +45,9 @@ binari per conservare i fine riga e le lunghezze dei valori letterali.
 - [Cyrus 3.8.2](../app/tests/messages/cyrus-3.8.imap) su Ubuntu 24.04
 
 Per ripetere l'acquisizione usare una INBOX vuota. Inserire in ordine `busta.eml`, `fattura.eml`,
-`immagine.eml`, `omonimi.eml`, `testo.eml`, `nomi.eml` (Maildir su Dovecot, `APPEND` su Cyrus).
-Eseguire `EXAMINE INBOX` e `FETCH 1:6 (RFC822.SIZE BODYSTRUCTURE)`. Conservare le sei risposte
+`immagine.eml`, `omonimi.eml`, `testo.eml`, `nomi.eml`, `pagina.eml`, `invito.eml`, `consegna.eml`,
+`firma.eml`, `winmail.eml` (Maildir su Dovecot, `APPEND` su Cyrus).
+Eseguire `EXAMINE INBOX` e `FETCH 1:11 (RFC822.SIZE BODYSTRUCTURE)`. Conservare le undici risposte
 senza tag, inclusi i valori che proseguono sulla riga successiva. La prova in GitHub legge
 questi file senza aprire connessioni.
 

@@ -135,7 +135,7 @@ pub fn listed_files(structure: &imap_proto::BodyStructure<'_>) -> Vec<message::F
         let name = file_name(common);
         let mime = format!("{}/{}", common.ty.ty.to_ascii_lowercase(), common.ty.subtype.to_ascii_lowercase());
         let attached = common.disposition.as_ref().is_some_and(|d| d.ty.eq_ignore_ascii_case("attachment"));
-        if !attached && name.is_none() && matches!(mime.as_str(), "text/plain" | "text/html") {
+        if !message::lists_file(common.ty.ty, common.ty.subtype, name.is_some(), attached) {
             continue;
         }
         if section.is_empty() {

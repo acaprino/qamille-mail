@@ -1,7 +1,7 @@
 //! Synthetic mail only. Check both the bytes a user can take away and the
 //! words the application can find, including a real SQLite FTS round trip.
 use qamille::{
-    domain::{attached_message, mail_identity::assign_attachment_ids, message::{Message, Size}, pec},
+    domain::{attached_message, mail_identity::assign_attachment_ids, message::{FileRole, Message, Size}, pec},
     infrastructure::{lexical_index, mail, mail_index_source},
     model::{Account, Attachment, Email, Store},
 };
@@ -13,6 +13,11 @@ const INVOICE: &[u8] = include_bytes!("messages/fattura.eml");
 const TEXT: &[u8] = include_bytes!("messages/testo.eml");
 const NAMES: &[u8] = include_bytes!("messages/nomi.eml");
 const ENVELOPE: &[u8] = include_bytes!("messages/busta.eml");
+const PAGE: &[u8] = include_bytes!("messages/pagina.eml");
+const INVITATION: &[u8] = include_bytes!("messages/invito.eml");
+const FAILURE: &[u8] = include_bytes!("messages/consegna.eml");
+const SIGNED: &[u8] = include_bytes!("messages/firma.eml");
+const TNEF: &[u8] = include_bytes!("messages/winmail.eml");
 
 struct Scratch(PathBuf);
 impl Scratch {
@@ -161,6 +166,48 @@ fn only_spaces_between_encoded_words_are_removed() {
 }
 
 #[test]
+fn a_named_alternative_stays_visible_saveable_and_searchable() {
+    let email = indexed(PAGE);
+    assert_eq!(email.body, "Riunione in sala.");
+    assert_eq!(email.body_html, "<p>Riunione in <b>sala</b>.</p>");
+    assert_eq!(email.attachments.len(), 1);
+    let file = &email.attachments[0];
+    assert_eq!(file.name, "pagina.html");
+    assert!(file.inline_text.as_deref().unwrap().contains("Riunione"));
+    assert_eq!(attached_message::files(PAGE).unwrap()[0].1, email.body_html.as_bytes());
+}
+
+#[test]
+fn an_invitation_and_a_failure_notice_keep_their_machine_readable_parts() {
+    let invitation = Message::parse(INVITATION).unwrap().email(7, 2);
+    assert!(invitation.calendar);
+    assert_eq!(invitation.attachments[0].name, "attachment.ics");
+    let calendar = attached_message::files(INVITATION).unwrap();
+    assert!(calendar[0].1.starts_with(b"BEGIN:VCALENDAR"));
+    let failure = Message::parse(FAILURE).unwrap().email(7, 2);
+    assert_eq!(failure.body, "Recapito non riuscito.");
+    assert_eq!(failure.attachments[0].mime, "message/delivery-status");
+    let report = attached_message::files(FAILURE).unwrap();
+    assert!(String::from_utf8_lossy(&report[0].1).contains("Status: 5.1.1"));
+}
+
+#[test]
+fn detached_signature_and_tnef_are_downloadable_files() {
+    for (raw, name, mime, size) in [
+        (SIGNED, "smime.p7s", "application/pkcs7-signature", 37),
+        (TNEF, "winmail.dat", "application/ms-tnef", 6),
+    ] {
+        let message = Message::parse(raw).unwrap();
+        let files = message.files().collect::<Vec<_>>();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].name(), name);
+        assert_eq!(files[0].mime(), mime);
+        assert_eq!(files[0].info().size, Size::Exact(size));
+        assert_eq!(attached_message::nested(raw, &[0]).unwrap().1, files[0].bytes().as_ref());
+    }
+}
+
+#[test]
 fn three_imap_servers_and_the_original_agree_on_the_files() {
     use imap_proto::{AttributeValue, Response};
     for (server, mut responses) in [
@@ -168,7 +215,11 @@ fn three_imap_servers_and_the_original_agree_on_the_files() {
         ("Dovecot 2.4", &include_bytes!("messages/dovecot-2.4.imap")[..]),
         ("Cyrus 3.8", &include_bytes!("messages/cyrus-3.8.imap")[..]),
     ] {
-        for (i, raw) in [ENVELOPE, INVOICE, PICTURE, DUPLICATES, TEXT, NAMES].into_iter().enumerate() {
+        let originals = [
+            ENVELOPE, INVOICE, PICTURE, DUPLICATES, TEXT, NAMES,
+            PAGE, INVITATION, FAILURE, SIGNED, TNEF,
+        ];
+        for (i, raw) in originals.into_iter().enumerate() {
             // A literal may span several lines. Consume one whole FETCH at a time.
             let (remaining, response) = imap_proto::parse_response(responses)
                 .unwrap_or_else(|e| panic!("{server} message {}: {e:?}", i + 1));
@@ -182,7 +233,24 @@ fn three_imap_servers_and_the_original_agree_on_the_files() {
             let message = Message::parse(raw).unwrap();
             let files: Vec<_> = message.files().map(|part| part.info()).collect();
             assert_eq!(listed.len(), files.len(), "{server} message {seq}");
-            for (mut before, after) in listed.into_iter().zip(files) {
+            for (n, (mut before, after)) in listed.into_iter().zip(files).enumerate() {
+                let role = match seq {
+                    1 => FileRole::AttachedMessage,
+                    3 => FileRole::InlinePicture,
+                    _ => FileRole::Attachment,
+                };
+                assert_eq!(after.role, role, "{server} message {seq}");
+                if seq == 3 {
+                    assert_eq!(after.section, [1, 2]);
+                    assert_eq!(after.content_id.as_deref(), Some("logo@example.invalid"));
+                } else {
+                    assert_eq!(after.section, [2 + n as u32]);
+                }
+                if seq == 5 {
+                    // Citt=E0 on the wire, Città as five Latin-1 bytes.
+                    assert_eq!(before.size, Size::Estimate(7));
+                    assert_eq!(after.size, Size::Exact(5));
+                }
                 assert!(matches!(before.size, Size::Estimate(_)));
                 assert!(matches!(after.size, Size::Exact(_)));
                 before.size = after.size;

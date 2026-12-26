@@ -58,8 +58,27 @@ impl<'a> Message<'a> {
         (people(self.inner.to()), people(self.inner.cc()))
     }
 
+    /// A named HTML alternative can be both displayed and saved. Relying
+    /// solely on the parser's attachment list would drop it from the index.
     pub fn files(&self) -> impl Iterator<Item = Part<'_>> {
-        self.inner.attachments.iter().filter_map(move |&id| self.part(id as usize))
+        self.inner.parts.iter().enumerate().filter_map(move |(index, part)| {
+            if matches!(part.body, PartType::Multipart(_)) {
+                return None;
+            }
+            let (major, minor) = part.content_type()
+                .map(|ty| (ty.ctype(), ty.subtype().unwrap_or_default()))
+                .unwrap_or(("text", "plain"));
+            let named = part.attachment_name().is_some();
+            let attached = part.content_disposition().is_some_and(|d| d.is_attachment());
+            // Keep unnamed parts recovered by the parser, including damaged text.
+            if lists_file(major, minor, named, attached)
+                || self.inner.attachments.binary_search(&(index as u32)).is_ok()
+            {
+                self.part(index)
+            } else {
+                None
+            }
+        })
     }
 
     fn part(&self, index: usize) -> Option<Part<'_>> {
@@ -148,6 +167,13 @@ impl<'a> Message<'a> {
             ..Default::default()
         }
     }
+}
+
+/// Apply the same rule to the fields available in both MIME and BODYSTRUCTURE.
+/// Only unnamed body text can be left out of the list of downloadable files.
+pub(crate) fn lists_file(major: &str, minor: &str, named: bool, attached: bool) -> bool {
+    named || attached || !major.eq_ignore_ascii_case("text")
+        || !(minor.eq_ignore_ascii_case("plain") || minor.eq_ignore_ascii_case("html"))
 }
 
 /// An IMAP section with its MIME headers, already selected by the server.

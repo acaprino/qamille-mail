@@ -212,7 +212,7 @@ struct TextPart {
     html: bool,
     octets: u32,
 }
-fn text_parts(structure: &BodyStructure<'_>, path: Vec<u32>) -> Vec<TextPart> {
+fn text_parts(structure: &BodyStructure<'_>, path: Vec<u32>, alternative: bool) -> Vec<TextPart> {
     match structure {
         BodyStructure::Multipart { common, bodies, .. } => {
             if common
@@ -222,16 +222,17 @@ fn text_parts(structure: &BodyStructure<'_>, path: Vec<u32>) -> Vec<TextPart> {
             {
                 return vec![];
             }
+            let is_alternative = common.ty.subtype.eq_ignore_ascii_case("alternative");
             let mut parts = bodies.iter().enumerate().filter_map(|(index, body)| {
                 let mut child = path.clone();
                 child.push(index as u32 + 1);
-                let parts = text_parts(body, child);
+                let parts = text_parts(body, child, is_alternative);
                 (!parts.is_empty()).then_some(parts)
             });
             let Some(first) = parts.next() else {
                 return vec![];
             };
-            if common.ty.subtype.eq_ignore_ascii_case("alternative") {
+            if is_alternative {
                 let mut alternatives: Vec<_> =
                     std::iter::once(first).chain(parts).flatten().collect();
                 // Show the sender's HTML when present; plain text stays as the fallback.
@@ -242,19 +243,15 @@ fn text_parts(structure: &BodyStructure<'_>, path: Vec<u32>) -> Vec<TextPart> {
             }
         }
         BodyStructure::Text { common, other, .. } => {
-            let attachment = common
-                .disposition
-                .as_ref()
-                .is_some_and(|d| d.ty.eq_ignore_ascii_case("attachment"))
-                || common
-                    .ty
-                    .params
-                    .as_ref()
-                    .is_some_and(|p| p.iter().any(|(key, _)| key.eq_ignore_ascii_case("name")));
-            if attachment {
+            let html = common.ty.subtype.eq_ignore_ascii_case("html");
+            let attached = common.disposition.as_ref().is_some_and(|d| d.ty.eq_ignore_ascii_case("attachment"));
+            let named = common.ty.params.as_ref()
+                .is_some_and(|p| p.iter().any(|(key, _)| key.eq_ignore_ascii_case("name")));
+            // A named HTML alternative is still the sender's display version.
+            // An explicit attachment must never become the body.
+            if attached || (named && !(alternative && html)) {
                 return vec![];
             }
-            let html = common.ty.subtype.eq_ignore_ascii_case("html");
             if !html && !common.ty.subtype.eq_ignore_ascii_case("plain") {
                 return vec![];
             }
@@ -312,7 +309,7 @@ pub(super) fn read_text<T: Read + Write>(
     let structure = row
         .bodystructure()
         .ok_or("Gmail did not return the message structure")?;
-    let parts = text_parts(structure, vec![]);
+    let parts = text_parts(structure, vec![], false);
     #[cfg(test)]
     if std::env::var_os("QAMILLE_PROBE_READER").is_some() {
         fn outline(body: &BodyStructure<'_>) -> String {
@@ -623,6 +620,20 @@ mod tests {
             commands.contains("(UID BODY.PEEK[2.MIME] BODY.PEEK[2] BODY.PEEK[1.MIME] BODY.PEEK[1])"),
             "Both parts arrive in one round trip, HTML first: {commands}"
         );
+    }
+    #[test]
+    fn a_named_html_alternative_is_displayed_and_can_be_downloaded() {
+        let html = "<p>Testo</p>";
+        let script = alternative_script("Testo", html)
+            .replace(r#""HTML" ("CHARSET" "UTF-8")"#, r#""HTML" ("CHARSET" "UTF-8" "NAME" "pagina.html")"#);
+        let client = imap::Client::new(Wire(
+            io::Cursor::new(script.into_bytes()),
+            Arc::new(Mutex::new(vec![])),
+        ));
+        let mut session = client.login("test", "test").map_err(|e| e.0).unwrap();
+        let loaded = read_text(&mut session, None, 9, &Email::default()).unwrap();
+        assert_eq!(loaded.body_html, html);
+        assert_eq!(loaded.attachments[0].name, "pagina.html");
     }
     #[test]
     fn empty_plain_text_falls_back_to_html_in_an_alternative_message() {

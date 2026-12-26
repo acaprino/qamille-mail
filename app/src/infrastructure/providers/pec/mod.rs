@@ -499,7 +499,7 @@ fn file_sent_copies<T: Read + Write>(session: &mut protocol::Session<T>, dir: &P
                 // Not renamed, it is recognized on the server at the next pass.
                 Ok(()) => drop(std::fs::rename(&path, dir.join(format!("{name}.filed")))),
                 // Even a tagged refusal ends this pass and puts this copy last.
-                // `Append` may be only a warning before the `+`: the server then takes any other command for the text of this copy.
+                // Only a tagged confirmation proves that the server kept this copy.
                 Err(error) => {
                     let _ = std::fs::OpenOptions::new().write(true).open(&path).and_then(|file| file.set_modified(std::time::SystemTime::now()));
                     return match error {

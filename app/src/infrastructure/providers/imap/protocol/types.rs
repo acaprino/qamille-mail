@@ -71,6 +71,7 @@ impl Fetch {
 #[derive(Debug)]
 pub enum NameAttribute {
     NoSelect,
+    Standard(&'static str),
     Custom(Cow<'static, str>),
 }
 #[derive(Debug)]
@@ -85,6 +86,9 @@ impl Name {
         use NameAttribute::{Custom, NoSelect};
         let attributes = data.name_attributes.into_iter().filter_map(|attr| Some(match attr {
             A::NoSelect => NoSelect,
+            A::NoInferiors => NameAttribute::Standard("\\NoInferiors"),
+            A::Marked => NameAttribute::Standard("\\Marked"),
+            A::Unmarked => NameAttribute::Standard("\\Unmarked"),
             A::All => Custom("\\All".into()),
             A::Archive => Custom("\\Archive".into()),
             A::Drafts => Custom("\\Drafts".into()),

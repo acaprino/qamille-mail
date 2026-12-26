@@ -763,9 +763,15 @@ const steps = [
 
   // Places and window.
   ['Le cartelle: Inviati, Archivio, Cestino ed etichette', async (app) => {
+    const more = app.button('Mostra altri messaggi');
     for (const [folder, subject] of [['Inviati', 'Riunione di progetto'], ['Archivio', 'Già archiviato'], ['Cestino', 'Nel cestino']]) {
       await app.folder(folder);
-      await app.row(subject).first().waitFor();
+      await list(app).getByRole('heading', { name: folder }).waitFor();
+      // The Trash holds all that the steps before threw away: on a slow computer the row is past the first page.
+      await until(`${subject} in ${folder}`, async () => {
+        if (await app.row(subject).first().isVisible()) return true;
+        if (await more.isVisible()) await more.click();
+      });
     }
     await app.folder('Clienti/Perù è qui');
     await app.row('Caffè perché no').first().waitFor();

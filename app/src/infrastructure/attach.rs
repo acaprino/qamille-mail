@@ -1,4 +1,4 @@
-//! Attachment reading: turns PDF, Word, Excel, text, CSV, HTML and calendar files into plain text
+//! Attachment reading: turns PDF, Word, Excel, RTF, text, CSV, HTML and calendar files into plain text
 //! for preview, search, AI and the MCP server. Plain text is read here; PDF and Office files go
 //! to the compute server (spec D3: the document readers live in `qamille-server`).
 
@@ -8,7 +8,7 @@ use crate::model::Attachment;
 use crate::rules::ATTACHMENT_CAP_BYTES;
 
 pub use crate::domain::text::html_to_text;
-use crate::domain::text::decode_text;
+use crate::domain::text::{decode_text, rtf_to_text};
 
 /// Formats that need a document reader. Those run only in the compute server's parser
 /// process (spec D2, INV-11); the app reads plain text itself. The same list as
@@ -29,7 +29,11 @@ pub fn plain_text(name: &str, bytes: &[u8]) -> Option<Result<String, String>> {
     }
     let text = match extension(name).as_str() {
         "html" | "htm" => html_to_text(&decode_text(bytes)),
-        "txt" | "md" | "csv" | "tsv" | "json" | "xml" | "ics" | "log" | "eml" | "rtf" | "yaml" | "yml" => decode_text(bytes),
+        "txt" | "md" | "csv" | "tsv" | "json" | "xml" | "ics" | "log" | "eml" | "yaml" | "yml" => decode_text(bytes),
+        "rtf" => {
+            let text = decode_text(bytes);
+            if text.trim_start().starts_with("{\\rtf") { rtf_to_text(&text) } else { text }
+        }
         "png" | "jpg" | "jpeg" | "gif" | "webp" => return Some(Err("Image file (no text to read).".into())),
         "wav" | "mp3" | "m4a" | "ogg" => return Some(Err("Audio file: open it to listen.".into())),
         _ => {

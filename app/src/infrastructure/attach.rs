@@ -8,6 +8,7 @@ use crate::model::Attachment;
 use crate::rules::ATTACHMENT_CAP_BYTES;
 
 pub use crate::domain::text::html_to_text;
+use crate::domain::text::decode_text;
 
 /// Formats that need a document reader. Those run only in the compute server's parser
 /// process (spec D2, INV-11); the app reads plain text itself. The same list as
@@ -27,16 +28,14 @@ pub fn plain_text(name: &str, bytes: &[u8]) -> Option<Result<String, String>> {
         return None;
     }
     let text = match extension(name).as_str() {
-        "html" | "htm" => html_to_text(&String::from_utf8_lossy(bytes)),
-        "txt" | "md" | "csv" | "tsv" | "json" | "xml" | "ics" | "log" | "eml" | "rtf" | "yaml" | "yml" => {
-            String::from_utf8_lossy(bytes).to_string()
-        }
+        "html" | "htm" => html_to_text(&decode_text(bytes)),
+        "txt" | "md" | "csv" | "tsv" | "json" | "xml" | "ics" | "log" | "eml" | "rtf" | "yaml" | "yml" => decode_text(bytes),
         "png" | "jpg" | "jpeg" | "gif" | "webp" => return Some(Err("Image file (no text to read).".into())),
         "wav" | "mp3" | "m4a" | "ogg" => return Some(Err("Audio file: open it to listen.".into())),
         _ => {
-            let s = String::from_utf8_lossy(bytes);
+            let s = decode_text(bytes);
             let printable = s.chars().filter(|c| !c.is_control() || c.is_whitespace()).count();
-            if printable * 10 > s.chars().count() * 9 { s.to_string() } else { return Some(Err("Binary file, no text preview.".into())) }
+            if printable * 10 > s.chars().count() * 9 { s } else { return Some(Err("Binary file, no text preview.".into())) }
         }
     };
     Some(Ok(text.trim().to_string()))
@@ -65,6 +64,17 @@ pub fn read_text(a: &Attachment) -> Result<String, String> {
     let p = a.path.as_ref().ok_or("Attachment not downloaded.")?;
     let bytes = std::fs::read(p).map_err(|e| e.to_string())?;
     bytes_to_text(&a.name, &bytes)
+}
+
+/// The text [`read_text`] gave of a saved file before [`decode_text`] looked for its alphabet. The passages indexed
+/// then are quoted from it.
+pub fn former_text(a: &Attachment) -> Option<String> {
+    if needs_reader(&a.name) {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&std::fs::read(a.path.as_ref()?).ok()?).into_owned();
+    let text = if matches!(extension(&a.name).as_str(), "html" | "htm") { html_to_text(&text) } else { text };
+    Some(text.trim().to_string())
 }
 
 pub fn human_size(n: u64) -> String {

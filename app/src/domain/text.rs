@@ -89,3 +89,21 @@ pub fn html_to_text(html: &str) -> String {
     out.trim().to_string()
 }
 
+/// The text of a file, whose encoding nobody declares: the one its first bytes name, else UTF-8, else the one Excel and
+/// Notepad still write on Windows, which covers Latin-1 too.
+pub fn decode_text(bytes: &[u8]) -> String {
+    let charset: &[u8] = if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) {
+        b"utf-16"
+    } else {
+        // A few broken bytes in a text full of UTF-8 accents do not make it a Windows one.
+        let (broken, accents) = bytes.utf8_chunks().fold((0usize, 0usize), |(broken, accents), chunk| {
+            (broken + usize::from(!chunk.invalid().is_empty()), accents + chunk.valid().chars().filter(|c| !c.is_ascii()).count())
+        });
+        if broken <= accents {
+            return String::from_utf8_lossy(bytes).trim_start_matches('\u{feff}').to_string();
+        }
+        b"windows-1252"
+    };
+    mail_parser::decoders::charsets::map::charset_decoder(charset)
+        .map_or_else(|| String::from_utf8_lossy(bytes).into_owned(), |decode| decode(bytes))
+}

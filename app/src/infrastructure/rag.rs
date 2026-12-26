@@ -954,6 +954,7 @@ pub fn hydrate_hits(store: &Store, hits: &mut [Hit]) {
         let Some(email) = store.email(hit.email_id) else {
             continue;
         };
+        let hash = |text: &str| -> [u8; 32] { Sha256::digest(text.as_bytes()).into() };
         let source = if hit.attachment_id == 0 {
             if email.remote_only && email.body.is_empty() {
                 continue;
@@ -967,10 +968,10 @@ pub fn hydrate_hits(store: &Store, hits: &mut [Hit]) {
             let Ok(text) = attach::read_text(attachment) else {
                 continue;
             };
-            text
+            // Without this a file indexed by an older version would leave the answers until it is indexed again.
+            if hash(&text) == reference.source_hash { text } else { attach::former_text(attachment).unwrap_or(text) }
         };
-        let hash: [u8; 32] = Sha256::digest(source.as_bytes()).into();
-        if hash != reference.source_hash {
+        if hash(&source) != reference.source_hash {
             continue;
         }
         if let Some(text) = source.get(reference.start as usize..reference.end as usize) {

@@ -876,7 +876,7 @@ pub fn history_batch(
     a: &Account,
     request: &crate::application::ports::HistoryRequest,
 ) -> Result<crate::application::ports::HistoryBatch, String> {
-    let mut s = connect(a)?;
+    let mut s = connect_background(a)?;
     let result = history_in(&mut s, a, request);
     let _ = s.logout();
     result

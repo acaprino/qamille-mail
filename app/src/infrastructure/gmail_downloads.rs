@@ -53,7 +53,7 @@ impl Credit {
         if self.left != 0 {
             self.open()?.execute(
                 "UPDATE downloads SET bytes = bytes - ?3 WHERE mailbox = ?1 AND slot = ?2 AND bytes >= ?3",
-                params![self.mailbox, self.slot, self.left],
+                params![self.mailbox, self.slot, self.left as i64],
             )?;
             self.left = 0;
         }
@@ -73,14 +73,14 @@ impl Credit {
         // Keep the entire bucket overlapping the start of the rolling day.
         // A clock rollback cannot make future reservations disappear.
         tx.execute("DELETE FROM downloads WHERE slot < ?1", [slot - DAY / SLOT])?;
-        let used: u64 = tx.query_row("SELECT COALESCE(SUM(bytes), 0) FROM downloads WHERE mailbox = ?1",
+        let used: i64 = tx.query_row("SELECT COALESCE(SUM(bytes), 0) FROM downloads WHERE mailbox = ?1",
             [&self.mailbox], |row| row.get(0))?;
-        let available = self.limit.saturating_sub(used);
+        let available = self.limit.saturating_sub(used as u64);
         if needed > available { return Ok(false); }
         let grant = needed.max(BLOCK).min(available);
         tx.execute("INSERT INTO downloads(mailbox, slot, bytes) VALUES (?1, ?2, ?3)
             ON CONFLICT(mailbox, slot) DO UPDATE SET bytes = bytes + excluded.bytes",
-            params![self.mailbox, slot, grant])?;
+            params![self.mailbox, slot, grant as i64])?;
         tx.commit()?;
         self.left += grant;
         Ok(true)
@@ -106,7 +106,7 @@ impl Budget {
     fn new(root: &Path, user: &str, limit: u64) -> Self {
         let mailbox = format!("{:x}", Sha256::digest(user.trim().to_ascii_lowercase().as_bytes()));
         Self(Arc::new(Mutex::new(Credit {
-            path: root.join("gmail-downloads.sqlite3"), mailbox, limit, slot: 0, left: 0,
+            path: root.join("gmail-downloads.sqlite3"), mailbox, limit: limit.min(i64::MAX as u64), slot: 0, left: 0,
             #[cfg(feature = "test-support")]
             clock: None,
         })))

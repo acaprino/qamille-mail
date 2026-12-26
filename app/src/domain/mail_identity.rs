@@ -341,25 +341,66 @@ pub fn same_words(left: &str, right: &str) -> bool {
     left.chars().filter(|c| !c.is_whitespace()).eq(right.chars().filter(|c| !c.is_whitespace()))
 }
 
-/// Gives `attachments`, read again from the message of `email`, the ids its row already has: a page
-/// opens an attachment by its id, so a file known by name and type keeps it. The others get new ones.
+/// Reuse IDs in MIME order within a group of equal files. Match exact names
+/// before allowing differences in header spacing, so a near match cannot
+/// consume the ID of an exact match later in the same message.
 pub fn assign_attachment_ids(email: &Email, attachments: &mut [crate::model::Attachment]) {
-    let mut used = std::collections::HashSet::new();
-    let mut reserved: std::collections::HashSet<_> = email.attachments.iter().map(|a| a.id).collect();
-    let mut next = email.id.saturating_mul(1000);
-    for attachment in attachments {
-        // The very same name first: two files may differ only in a space.
-        if let Some((index, known)) = email.attachments.iter().enumerate().filter(|(index, known)| {
-            !used.contains(index) && same_words(&known.name, &attachment.name) && known.mime.eq_ignore_ascii_case(&attachment.mime)
-        }).min_by_key(|(_, known)| known.name != attachment.name) {
-            used.insert(index);
-            attachment.id = known.id;
-        } else {
-            while reserved.contains(&next) { next = next.saturating_add(1); }
-            attachment.id = next;
-            reserved.insert(next);
-            next = next.saturating_add(1);
+    use std::collections::{HashMap, HashSet};
+    let mut matched = vec![None; attachments.len()];
+    let mut used = HashSet::new();
+    for exact in [true, false] {
+        let key = |a: &crate::model::Attachment| {
+            let name = if exact { a.name.clone() } else { a.name.chars().filter(|c| !c.is_whitespace()).collect() };
+            (a.mime.to_ascii_lowercase(), name)
+        };
+        let mut known = HashMap::<_, Vec<usize>>::new();
+        let mut incoming = HashMap::<_, Vec<usize>>::new();
+        for (i, file) in email.attachments.iter().enumerate() {
+            if !used.contains(&i) {
+                known.entry(key(file)).or_default().push(i);
+            }
         }
+        for (i, file) in attachments.iter().enumerate() {
+            if matched[i].is_none() {
+                incoming.entry(key(file)).or_default().push(i);
+            }
+        }
+        for (name, indices) in incoming {
+            let Some(previous) = known.get(&name) else { continue };
+            // A missing occurrence makes every following ID in this group ambiguous.
+            if previous.len() != indices.len() || (!exact && indices.len() > 1) {
+                continue;
+            }
+            for (i, &old) in indices.into_iter().zip(previous) {
+                matched[i] = Some(email.attachments[old].id);
+                used.insert(old);
+            }
+        }
+    }
+
+    // Before the common reader, unnamed files appeared as "attachment" or
+    // "inline-N.subtype". Reuse those IDs only in the same complete listing.
+    if attachments.len() == email.attachments.len() {
+        for (i, (file, old)) in attachments.iter().zip(&email.attachments).enumerate() {
+            if matched[i].is_some() || used.contains(&i) || !file.mime.eq_ignore_ascii_case(&old.mime) {
+                continue;
+            }
+            let fallback = super::message::file_name(None, &file.mime);
+            let legacy = |name: &str| name == "attachment" || name.strip_prefix("inline-")
+                .and_then(|s| s.split_once('.'))
+                .is_some_and(|(n, ext)| n.parse::<u32>().is_ok() && file.mime.split_once('/').is_some_and(|(_, sub)| sub.eq_ignore_ascii_case(ext)));
+            if (file.name == fallback && legacy(&old.name)) || (old.name == fallback && legacy(&file.name)) {
+                matched[i] = Some(old.id);
+            }
+        }
+    }
+    let mut reserved: HashSet<_> = email.attachments.iter().map(|a| a.id).collect();
+    let mut next = email.id.saturating_mul(1000);
+    for (file, known) in attachments.iter_mut().zip(matched) {
+        file.id = known.unwrap_or_else(|| {
+            while !reserved.insert(next) { next = next.wrapping_add(1); }
+            next
+        });
     }
 }
 

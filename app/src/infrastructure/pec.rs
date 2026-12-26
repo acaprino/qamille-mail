@@ -221,7 +221,7 @@ fn read_message(raw: &[u8], account: &Account, role: &str, root: Option<&Path>) 
     if let Some(root) = root {
         // First of all: a message whose proof cannot be kept is not taken as downloaded.
         std::fs::create_dir_all(root)?;
-        let path = root.join(format!("gmail-{}-{content_hash}-original.eml", account.id));
+        let path = root.join(format!("{}{}-{content_hash}-original.eml", super::mail_cache::PREFIX, account.id));
         keep(&path, raw)?;
         original = Some(path.to_string_lossy().into_owned());
     }

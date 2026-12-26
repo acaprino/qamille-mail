@@ -1,4 +1,7 @@
 use super::mail;
+use crate::domain::message::{self, Message};
+#[cfg(test)]
+use crate::domain::message::joined_words;
 use super::mail::extension::GmailExtensions;
 use crate::application::ports::{PolicySyncBatch, SyncBatch, SyncRequest};
 use crate::model::{Account, Email};
@@ -101,35 +104,12 @@ fn cached_content_ready(email: &Email) -> bool {
         })
 }
 
-/// The white space between two encoded words only separates them (RFC 2047, 6.2), and the parser keeps it inside quotes.
-fn joined_words(value: &str) -> String {
-    let mut parts = value.split("?=");
-    let mut joined = parts.next().unwrap_or_default().to_owned();
-    for part in parts {
-        joined.push_str("?=");
-        let next = part.trim_start();
-        joined.push_str(if next.starts_with("=?") { next } else { part });
-    }
-    joined
-}
-
-/// The name of a part's file. The server gives the parameters as the message wrote them (`=?UTF-8?Q?…?=`,
-/// `filename*=UTF-8''…`, in pieces): the parser that reads whole messages decodes them.
 fn file_name(common: &imap_proto::BodyContentCommon<'_>) -> Option<String> {
-    use mail_parser::MimeHeaders;
-    let mut headers = String::new();
-    let disposition = common.disposition.as_ref().and_then(|disposition| disposition.params.as_ref());
-    for (header, parameters) in [("Content-Type: application/octet-stream", common.ty.params.as_ref()), ("Content-Disposition: attachment", disposition)] {
-        headers.push_str(header);
-        for (name, value) in parameters.into_iter().flatten() {
-            let value = joined_words(&value.replace(char::is_control, " "));
-            // An encoded parameter is a token: it takes no quotes.
-            headers.push_str(&if name.ends_with('*') { format!("; {name}={value}") } else { format!("; {name}=\"{value}\"") });
-        }
-        headers.push_str("\r\n");
+    let disposition = common.disposition.as_ref().and_then(|d| d.params.as_deref());
+    if common.ty.params.is_none() && disposition.is_none() {
+        return None;
     }
-    headers.push_str("\r\n");
-    mail_parser::MessageParser::default().parse(headers.as_bytes())?.attachment_name().map(str::to_owned)
+    message::parameter_name(common.ty.params.as_deref().unwrap_or_default(), disposition.unwrap_or_default())
 }
 
 /// What a part weighs once decoded. The server counts it as it travels: in base64, 78 bytes a line for 57 of the file.
@@ -155,20 +135,13 @@ pub(super) fn attachment_metadata(
         | BodyStructure::Message { common, other, .. } => (common, other),
     };
     let filename = file_name(common);
-    let attached = filename.is_some()
-        || common
-            .disposition
-            .as_ref()
-            .is_some_and(|disposition| disposition.ty.eq_ignore_ascii_case("attachment"));
-    if attached {
+    let mime = format!("{}/{}", common.ty.ty.to_ascii_lowercase(), common.ty.subtype.to_ascii_lowercase());
+    let attached = common.disposition.as_ref().is_some_and(|d| d.ty.eq_ignore_ascii_case("attachment"));
+    if attached || filename.is_some() || !matches!(mime.as_str(), "text/plain" | "text/html") {
         output.push(crate::model::Attachment {
             id: output.len() as u64,
-            name: filename.unwrap_or_else(|| "attachment".into()),
-            mime: format!(
-                "{}/{}",
-                common.ty.ty.to_lowercase(),
-                common.ty.subtype.to_lowercase()
-            ),
+            name: message::file_name(filename.as_deref(), &mime),
+            mime,
             size: file_size(other),
             path: None,
             inline_text: None,
@@ -282,7 +255,7 @@ fn fetch_policy_extended<T: Read + Write>(
                 }
                 for row in rows {
                     let parsed = row.uid.zip(row.header()).and_then(|(uid, header)| {
-                        mail::parse_message_inner(header, 0, account.id, None).map(|email| (uid, email))
+                        Message::parse(header).map(|message| (uid, message.envelope(0, account.id)))
                     });
                     let Some((uid, mut email)) = parsed else {
                         complete = false;
@@ -301,8 +274,6 @@ fn fetch_policy_extended<T: Read + Write>(
                     }
                     email.folder = folder.logical.clone();
                     if let Some(structure) = row.bodystructure() {
-                        // The headers alone of a message in parts read as an attachment of their own.
-                        email.attachments.clear();
                         attachment_metadata(structure, &mut email.attachments);
                     }
                     if email.date_missing {
@@ -711,9 +682,9 @@ fn place<T: Read + Write>(
 pub(super) fn verified_sent_echo(old: &Email, raw: &[u8]) -> Option<Email> {
     use sha2::{Digest, Sha256};
     if !old.local_sent || old.outgoing_fingerprint.is_empty() { return None; }
-    let mut incoming = mail::parse_message_inner(raw, old.id, old.account_id, None)?;
+    let parsed = Message::parse(raw)?;
+    let mut incoming = parsed.email(old.id, old.account_id);
     if incoming.message_id.trim_matches(['<', '>']) != old.message_id.trim_matches(['<', '>']) { return None; }
-    let parsed = mail_parser::MessageParser::default().parse(raw)?;
     // Its line in the message does not keep every space, and a subject without text is read as a stand-in: it stays as it was written.
     if crate::domain::mail_identity::same_words(parsed.subject().unwrap_or_default(), &old.subject) { incoming.subject.clone_from(&old.subject); }
     let fingerprint = crate::domain::mail_identity::outgoing_fingerprint(&incoming, &mail::file_digests(&parsed));
@@ -746,21 +717,16 @@ pub fn download_attachment(account: &Account, email: &Email, attachment_id: u64)
 /// part at the same position. The position of `attachment_id` therefore
 /// selects its part; names and sizes never do, so same-named files stay apart.
 fn attachment_from_original(raw: &[u8], email: &Email, attachment_id: u64) -> Result<Vec<u8>, String> {
-    let mut loaded = mail::parse_message_inner(raw, email.id, email.account_id, None)
-        .ok_or("Gmail message could not be read")?;
+    let parsed = Message::parse(raw).ok_or("Gmail message could not be read")?;
+    let mut loaded = parsed.email(email.id, email.account_id);
     crate::domain::mail_identity::assign_attachment_ids(email, &mut loaded.attachments);
     let index = loaded
         .attachments
         .iter()
         .position(|attachment| attachment.id == attachment_id)
         .ok_or("The attachment is no longer in this message")?;
-    let parsed = mail_parser::MessageParser::default()
-        .parse(raw)
-        .ok_or("Gmail message could not be read")?;
-    parsed
-        .attachments()
-        .nth(index)
-        .map(|part| crate::domain::attached_message::part_bytes(&parsed, part).into_owned())
+    parsed.files().nth(index)
+        .map(|part| part.bytes().into_owned())
         .ok_or_else(|| "The attachment is no longer in this message".into())
 }
 
@@ -773,21 +739,14 @@ fn download_content(account: &Account, email: &Email, extract_attachments: bool)
 }
 
 fn parse_downloaded_content(raw: &[u8], email: &Email, extract_attachments: bool) -> Result<Email, String> {
-    let mut loaded = mail::parse_message_inner(raw, email.id, email.account_id, None)
-        .ok_or("Gmail message could not be read")?;
+    let parsed = Message::parse(raw).ok_or("Gmail message could not be read")?;
+    let mut loaded = parsed.email(email.id, email.account_id);
     use sha2::{Digest, Sha256};
     loaded.remote_content_hash = format!("{:x}", Sha256::digest(raw));
     crate::domain::mail_identity::assign_attachment_ids(email, &mut loaded.attachments);
-    if let Some(parsed) = mail_parser::MessageParser::default().parse(raw) {
-        for (attachment, part) in loaded
-            .attachments
-            .iter_mut()
-            .zip(parsed.attachments())
-        {
-            if extract_attachments {
-                attachment.inline_text =
-                    super::attach::bytes_to_text(&attachment.name, &crate::domain::attached_message::part_text(&parsed, part)).ok();
-            }
+    if extract_attachments {
+        for (attachment, part) in loaded.attachments.iter_mut().zip(parsed.files()) {
+            attachment.inline_text = super::attach::bytes_to_text(&attachment.name, &part.text_bytes()).ok();
         }
     }
     Ok(loaded)

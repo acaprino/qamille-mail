@@ -385,13 +385,13 @@ pub(super) fn read_text<T: Read + Write>(
         let raw = part_source(row, &part.path)?;
         #[cfg(test)]
         if std::env::var_os("QAMILLE_PROBE_READER").is_some() {
-            let parsed = mail_parser::MessageParser::default().parse(&raw).unwrap();
+            let parsed = crate::domain::message::Message::parse(&raw).unwrap().email(email.id, email.account_id);
             eprintln!(
                 "mail_probe encoded_bytes={} plain={} html={} attachments={}",
                 raw.len(),
-                parsed.body_text(0).is_some(),
-                parsed.body_html(0).is_some(),
-                parsed.attachments().count()
+                !parsed.body.is_empty(),
+                !parsed.body_html.is_empty(),
+                parsed.attachments.len()
             );
         }
         let parsed = mail::parse_message_inner(&raw, email.id, email.account_id, None)
@@ -483,8 +483,8 @@ fn read_pictures<T: Read + Write>(session: &mut imap::Session<T>, stream: Option
     let row = fetched.iter().find(|item| item.uid == Some(uid)).ok_or("Gmail did not return the message pictures")?;
     wanted.into_iter().map(|(id, path)| {
         let raw = part_source(row, path)?;
-        let part = mail_parser::MessageParser::default().parse(&raw).ok_or("A picture of the message could not be read")?;
-        Ok((id.clone(), part.parts[0].contents().to_vec()))
+        let bytes = crate::domain::message::section_bytes(&raw).ok_or("A picture of the message could not be read")?;
+        Ok((id.clone(), bytes))
     }).collect()
 }
 

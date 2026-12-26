@@ -10,6 +10,7 @@ pub mod undo;
 pub mod activity;
 pub mod mail_export;
 pub mod conversation;
+pub mod message;
 pub mod attached_message;
 pub mod search;
 pub mod search_remote;

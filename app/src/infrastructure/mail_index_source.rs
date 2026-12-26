@@ -2,12 +2,11 @@
 use crate::{
     application::{AppError, AppResult, compute, indexing_ports::*},
     domain::{
-        attached_message,
+        message::Message,
         indexing::FolderProgress,
         model::{Account, Attachment, Email},
     },
 };
-use mail_parser::MimeHeaders;
 use super::mail::extension::GmailExtensions;
 use sha2::{Digest, Sha256};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -388,11 +387,9 @@ impl<T: std::io::Read + std::io::Write> Drop for GmailIndexSession<T> {
 }
 
 pub fn parse_content(raw: &[u8], original: &Email) -> AppResult<IndexContent> {
-    let message = mail_parser::MessageParser::default()
-        .parse(raw)
+    let message = Message::parse(raw)
         .ok_or_else(|| AppError::new("index_content_unreadable", "Unreadable MIME message"))?;
-    let mut email = super::mail::parse_message_inner(raw, original.id, original.account_id, None)
-        .ok_or_else(|| AppError::new("index_content_unreadable", "Unreadable message"))?;
+    let mut email = message.envelope(original.id, original.account_id);
     email.folder = original.folder.clone();
     email.uid = original.uid;
     email.remote_folder = original.remote_folder.clone();
@@ -404,47 +401,24 @@ pub fn parse_content(raw: &[u8], original: &Email) -> AppResult<IndexContent> {
     // original local Sent ID; matching headers alone never set this proof.
     email.outgoing_fingerprint = crate::domain::mail_identity::outgoing_fingerprint(&email, &super::mail::file_digests(&message));
     email.remote_only = false;
-    email.attachments.clear();
     let mut media = Vec::new();
     let mut warnings = Vec::new();
     let mut extracted_bytes = 0;
-    for (index, part) in message.parts.iter().enumerate() {
-        if index >= 1000 {
-            warnings
-                .push("Message has more than 1000 MIME parts; remaining parts were skipped".into());
-            break;
-        }
-        let mime = part
-            .content_type()
-            .map(|kind| {
-                format!(
-                    "{}/{}",
-                    kind.ctype(),
-                    kind.subtype().unwrap_or("octet-stream")
-                )
-            })
-            .unwrap_or_default();
+    if message.part_count() > 1000 {
+        warnings.push("Message has more than 1000 MIME parts; remaining parts were skipped".into());
+    }
+    for part in message.files().take_while(|part| part.ordinal() < 1000) {
+        let index = part.ordinal();
+        let name = part.name();
+        let mime = part.mime();
         let image = mime.starts_with("image/");
-        let attached = part.attachment_name().is_some()
-            || part
-                .content_disposition()
-                .is_some_and(|value| value.is_attachment());
-        if !image && !attached {
-            continue;
-        }
-        let name = part
-            .attachment_name()
-            .map(str::to_string)
-            .unwrap_or_else(|| {
-                format!("inline-{index}.{}", mime.split('/').nth(1).unwrap_or("bin"))
-            });
-        let bytes = attached_message::part_text(&message, part);
+        let bytes = part.text_bytes();
         let attachment_id = email.id.saturating_mul(1000).saturating_add(index as u64);
         let mut attachment = Attachment {
             id: attachment_id,
             name: name.clone(),
             mime: mime.clone(),
-            size: attached_message::part_bytes(&message, part).len() as u64,
+            size: part.bytes().len() as u64,
             path: None,
             inline_text: None,
         };

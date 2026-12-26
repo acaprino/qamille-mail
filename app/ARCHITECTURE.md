@@ -32,6 +32,16 @@ Services accept their dependencies; they do not construct platform implementatio
 Traits model replaceable I/O. The services themselves do not need redundant traits
 that just duplicate all of their methods.
 
+## Reading mail
+
+`domain/message/` owns MIME parsing. `Message::files` yields each attached file in order,
+including inline images. `Part::bytes` is the payload to save or forward. `Part::text_bytes`
+is input to preview and search. Only open a nested message when the caller enters that
+attachment. `domain/pec.rs` interprets the envelope and receipts, `infrastructure/attach.rs`
+writes files, and `infrastructure/mail_cache.rs` owns the shared cache prefix.
+See [ADR-0017](../docs/adr/ADR-0017-formato-dei-messaggi.md) and the
+[synthetic mail cases](../docs/formato-email.md).
+
 ## Storage and concurrency
 
 `StoreRepository::transaction` is one atomic read-modify-write of the aggregate.

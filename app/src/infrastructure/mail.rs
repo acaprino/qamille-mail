@@ -1,12 +1,12 @@
 //! Real accounts: IMAP download and flag sync, SMTP sending (with attachments).
 
-use crate::attach;
+use crate::domain::message::Message as ParsedMessage;
 use crate::domain::gmail_labels::encode_modified_utf7;
-use crate::model::{Account, AccountKind, Attachment, Email, Store};
+use crate::model::{Account, AccountKind, Email, Store};
 use lettre::message::{Attachment as LAttachment, Mailbox, MultiPart, SinglePart, header::ContentType};
 use lettre::transport::smtp::authentication::{Credentials, Mechanism};
 use lettre::{Message, SmtpTransport, Transport};
-use mail_parser::MimeHeaders;
+
 
 pub const IMAP_HOST: &str = "imap.gmail.com";
 pub const IMAP_PORT: u16 = 993;
@@ -121,7 +121,7 @@ pub(super) fn locate_message<T: std::io::Read + std::io::Write>(s: &mut imap::Se
             for id in ids {
                 let fetched = s.uid_fetch(id.to_string(), "BODY.PEEK[HEADER]").map_err(|e| e.to_string())?;
                 if fetched.iter().filter_map(|m| m.header()).any(|raw| {
-                    mail_parser::MessageParser::default().parse(raw).and_then(|m| m.message_id().map(str::to_owned))
+                    ParsedMessage::parse(raw).and_then(|m| m.message_id().map(str::to_owned))
                         .is_some_and(|id| id == email.message_id.trim_matches(['<', '>']))
                 }) {
                     if found.is_some() {
@@ -466,102 +466,12 @@ pub fn parse_message(raw: &[u8], id: u64, account_id: u32, attach_dir: &std::pat
 }
 
 pub(super) fn parse_message_inner(raw: &[u8], id: u64, account_id: u32, attach_dir: Option<&std::path::Path>) -> Option<Email> {
-    let msg = mail_parser::MessageParser::default().parse(raw)?;
-    let addr_list = |a: Option<&mail_parser::Address>| -> Vec<String> {
-        a.map(|x| x.iter().filter_map(|p| p.address().map(String::from)).collect()).unwrap_or_default()
-    };
-    let (from_name, from_addr) = msg
-        .from()
-        .and_then(|f| f.first())
-        .map(|f| {
-            let addr = f.address().unwrap_or("").to_string();
-            (f.name().map(String::from).unwrap_or_else(|| addr.clone()), addr)
-        })
-        .unwrap_or_default();
-    let mut body = msg.body_text(0).map(|t| t.to_string()).unwrap_or_default();
-    if body.trim().is_empty() {
-        if let Some(h) = msg.body_html(0) {
-            body = attach::html_to_text(&h);
-        }
+    let message = ParsedMessage::parse(raw)?;
+    let mut email = message.email(id, account_id);
+    if let Some(dir) = attach_dir {
+        super::attach::save_parts(&message, raw, &mut email, dir);
     }
-    // `body_html` would also convert a plain-only message; keep real HTML parts only.
-    let body_html = match msg.html_part(0).map(|part| &part.body) {
-        Some(mail_parser::PartType::Html(html)) if !html.trim().is_empty() => html.to_string(),
-        _ => String::new(),
-    };
-    let mut attachments = Vec::new();
-    for (i, part) in msg.attachments().enumerate() {
-        let name = part.attachment_name().unwrap_or("attachment").to_string();
-        let safe: String = name.chars().map(|c| if c.is_control() || r#"\/:*?"<>|"#.contains(c) { '_' } else { c }).collect();
-        // A file name has a limit of 255: the end is kept, it holds the extension.
-        let cut = safe.char_indices().map(|(at, _)| at).find(|at| safe.len() - at <= 150).unwrap_or(0);
-        let safe = &safe[cut..];
-        let bytes = crate::domain::attached_message::part_bytes(&msg, part);
-        let path = attach_dir.and_then(|dir| {
-            use sha2::{Digest, Sha256};
-            let key = format!("{:x}", Sha256::digest(raw));
-            let path = dir.join(format!("gmail-{account_id}-{key}-{i}-{safe}"));
-            std::fs::create_dir_all(dir).ok()?;
-            std::fs::write(&path, &bytes).ok()?;
-            Some(path.to_string_lossy().to_string())
-        });
-        // The words of a file whose alphabet only the message declares: read from the file alone, they would be others.
-        let inline_text = path.as_ref().and_then(|_| {
-            let declared = crate::domain::attached_message::part_text(&msg, part);
-            if declared == bytes {
-                return None;
-            }
-            let words = |bytes: &[u8]| attach::plain_text(&name, bytes).and_then(Result::ok);
-            words(&declared).filter(|text| text.len() <= 4 * 1024 * 1024 && words(&bytes).as_ref() != Some(text))
-        });
-        let mime = part
-            .content_type()
-            .map(|c| format!("{}/{}", c.ctype(), c.subtype().unwrap_or("octet-stream")))
-            .unwrap_or_else(|| "application/octet-stream".into());
-        attachments.push(Attachment {
-            id: id * 100 + i as u64,
-            name,
-            size: bytes.len() as u64,
-            mime,
-            path,
-            inline_text,
-        });
-    }
-    // The same headers the original reads for its machine-mail checks.
-    let header = |name: &str| msg.header_raw(name).map(|v| v.trim().to_lowercase());
-    let precedence = header("Precedence").unwrap_or_default();
-    let bulk = header("List-Unsubscribe").is_some() || precedence == "bulk" || precedence == "list";
-    let auto_submitted = header("Auto-Submitted").is_some_and(|v| !v.starts_with("no"));
-    let calendar = msg.parts.iter().any(|p| p.content_type().is_some_and(|c| c.ctype().eq_ignore_ascii_case("text") && c.subtype().is_some_and(|x| x.eq_ignore_ascii_case("calendar"))))
-        || attachments.iter().any(|a: &Attachment| a.name.to_lowercase().ends_with(".ics"));
-    let message_id = msg.message_id().unwrap_or("").to_string();
-    let in_reply_to = msg.in_reply_to().as_text().map(String::from);
-    let thread = in_reply_to.clone().unwrap_or_else(|| message_id.clone());
-    let references = msg.references().as_text_list().unwrap_or_default().iter().map(|id| id.to_string()).collect();
-    Some(Email {
-        id,
-        account_id,
-        folder: "Inbox".into(),
-        thread_id: thread,
-        message_id,
-        in_reply_to: in_reply_to.unwrap_or_default(),
-        from_name,
-        from_addr,
-        reply_to_addresses: addr_list(msg.reply_to()),
-        references,
-        to: addr_list(msg.to()),
-        cc: addr_list(msg.cc()),
-        subject: msg.subject().unwrap_or("(no subject)").to_string(),
-        body,
-        body_html,
-        date: msg.date().map(|d| d.to_timestamp()).unwrap_or(0),
-        date_missing: msg.date().is_none(),
-        attachments,
-        bulk,
-        auto_submitted,
-        calendar,
-        ..Default::default()
-    })
+    Some(email)
 }
 
 /// Merge freshly downloaded mail into the store, keeping local task state for known messages.
@@ -1046,7 +956,7 @@ pub(super) fn metadata_row(
     gmail: Option<&extension::GmailMetadata>,
 ) -> Option<Email> {
     let uid = row.uid?;
-    let mut email = parse_message_inner(row.header()?, 0, account_id, None)?;
+    let mut email = ParsedMessage::parse(row.header()?)?.envelope(0, account_id);
     let placement = gmail.map(|g| crate::domain::gmail_labels::classify(&g.labels));
     if placement.as_ref().is_some_and(|p| p.skip) { return None; }
     email.remote_only = true;
@@ -1067,8 +977,6 @@ pub(super) fn metadata_row(
         email.starred |= placement.starred;
     }
     if let Some(structure) = row.bodystructure() {
-        // The headers alone of a message in parts read as an attachment of their own.
-        email.attachments.clear();
         super::mail_cache_download::attachment_metadata(structure, &mut email.attachments);
     }
     if email.date_missing {
@@ -1194,12 +1102,11 @@ fn detach_pictures(html: &str) -> (String, Vec<Picture>) {
 
 /// Name and digest of every file a message carries, for `outgoing_fingerprint`: a detached picture
 /// belongs to the text, not to the files.
-pub(super) fn file_digests(message: &mail_parser::Message) -> Vec<(String, String)> {
+pub(super) fn file_digests(message: &ParsedMessage<'_>) -> Vec<(String, String)> {
     use sha2::{Digest, Sha256};
-    message
-        .attachments()
-        .filter(|part| !part.content_id().is_some_and(|id| id.trim_start_matches('<').starts_with(PICTURE_ID)))
-        .map(|part| (part.attachment_name().unwrap_or("attachment").to_string(), format!("{:x}", Sha256::digest(part.contents()))))
+    message.files()
+        .filter(|part| !part.content_id().is_some_and(|id| id.starts_with(PICTURE_ID)))
+        .map(|part| (part.name(), format!("{:x}", Sha256::digest(part.bytes().as_ref()))))
         .collect()
 }
 
@@ -1337,6 +1244,7 @@ pub(super) fn smtp_transport(a: &Account) -> Result<SmtpTransport, String> {
 
 #[cfg(test)]
 mod tests {
+    use mail_parser::MimeHeaders;
     #[test]
     #[ignore = "Explicit read-only live mailbox diagnostic; requires QAMILLE_PROBE_ID and QAMILLE_DATA"]
     fn live_read_latency_probe() {
@@ -2015,7 +1923,7 @@ mod tests {
         assert_eq!(parts[0].contents(), b"PIXELS");
         let id = parts[0].content_id().unwrap().trim_matches(['<', '>']);
         assert!(text.contains(&format!("cid:{id}")), "{id}: {text}");
-        assert!(file_digests(&sent).is_empty(), "the local copy knows no such file");
+        assert!(file_digests(&ParsedMessage::parse(&raw).unwrap()).is_empty(), "the local copy knows no such file");
         let raw = build_message(&acc, "Me", &out).unwrap().formatted();
         let saved = mail_parser::MessageParser::default().parse(&raw).unwrap();
         assert_eq!(saved.body_html(0).unwrap().trim_end(), html);

@@ -13,11 +13,11 @@ scope:
     - app/src/domain/mail_export.rs
     - app/src/domain/pec.rs
     - app/src/domain/text.rs
-    - app/src/infrastructure/mail.rs
-    - app/src/infrastructure/mail_reader.rs
-    - app/src/infrastructure/mail_cache_download.rs
-    - app/src/infrastructure/mail_index_source.rs
-    - app/src/infrastructure/gmail_drafts.rs
+    - app/src/infrastructure/providers/gmail/mail.rs
+    - app/src/infrastructure/providers/gmail/mail_reader.rs
+    - app/src/infrastructure/providers/gmail/mail_cache_download.rs
+    - app/src/infrastructure/providers/gmail/mail_index_source.rs
+    - app/src/infrastructure/providers/gmail/gmail_drafts.rs
     - app/src/adapters/mcp/tools.rs
     - app/Cargo.toml
     - app/tests/layers.rs
@@ -57,8 +57,8 @@ Version 1 · Accepted 2026-12-26 at 21cff8e · proposed 2026-12-26 by Claude Cod
 
 Un messaggio di posta è un albero di parti: testi, pagine HTML, immagini dentro il testo, file, altri messaggi. Ogni
 parte ha un nome scritto in modi diversi, una codifica per viaggiare e una per i caratteri. Oggi otto file lo leggono
-ognuno per conto suo: `infrastructure/mail.rs`, `mail_reader.rs`, `mail_cache_download.rs`, `mail_index_source.rs`,
-`gmail_drafts.rs`, `domain/pec.rs`, `domain/attached_message.rs` e `adapters/mcp/tools.rs`. Quasi tutti decidono da sé
+ognuno per conto suo: `infrastructure/providers/gmail/mail.rs`, `providers/gmail/mail_reader.rs`, `providers/gmail/mail_cache_download.rs`, `providers/gmail/mail_index_source.rs`,
+`providers/gmail/gmail_drafts.rs`, `domain/pec.rs`, `domain/attached_message.rs` e `adapters/mcp/tools.rs`. Quasi tutti decidono da sé
 che cosa è un allegato, come si chiama e quanto pesa. Un PDF senza nome si chiama `attachment` nella posta,
 `attachment.pdf` dentro un messaggio allegato e `inline-3.pdf` nell'indice della ricerca.
 
@@ -113,7 +113,7 @@ Il formato vive in `app/src/domain/message/`, senza rete e senza disco. È l'uni
    modulo, una volta sola, in due commit. Il primo fa il modulo e i messaggi di prova con la 0.11. Il secondo passa alla
    1.1 e spiega ogni differenza che quei messaggi mostrano.
 5. **Scrittura con `lettre`,** come oggi, ma da un punto solo, nel modulo. Oggi i punti sono due, l'invio
-   (`infrastructure/mail.rs`) e l'esportazione (`domain/mail_export.rs`), e `gmail_drafts.rs` aggiunge due intestazioni
+   (`infrastructure/providers/gmail/mail.rs`) e l'esportazione (`domain/mail_export.rs`), e `providers/gmail/gmail_drafts.rs` aggiunge due intestazioni
    a mano. Il modulo riceve i byte dei file già letti, perché non tocca il disco. Leggere i file da inviare e scrivere
    quelli ricevuti sta in `infrastructure/attach.rs`, uno solo per Gmail e per la PEC: oggi sta nel codice di Gmail.
 6. **Messaggi di prova.** `app/tests/messages/` raccoglie file `.eml` inventati, uno per ogni caso strano, con accanto

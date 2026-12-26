@@ -131,6 +131,8 @@ fn mail_provider_boundaries() {
         let base = name.contains("/providers/imap/");
         let gmail = name.contains("/providers/gmail/");
         let pec = name.contains("/providers/pec/") || name.ends_with("/infrastructure/pec.rs");
+        let mut test_attribute = false;
+        let mut tests = false;
         for (number, line) in text.lines().enumerate() {
             let code = line.split("//").next().unwrap_or("").replace([' ', '\t'], "");
             if code.is_empty() { continue; }
@@ -139,7 +141,21 @@ fn mail_provider_boundaries() {
                 let imports = code.replace("providers::imap::", "");
                 assert!(!imports.contains("imap_proto") && !imports.contains("imap::"), "{at}");
             }
-            if name.contains("/tests/") || line.trim() == "#[cfg(test)]" { continue; }
+            // The import restriction also covers test modules. The service
+            // and provider rules below apply only to production code.
+            if name.contains("/tests/") { continue; }
+            if tests {
+                if line.trim_end() == "}" { tests = false; }
+                continue;
+            }
+            if code == "#[cfg(test)]" {
+                test_attribute = true;
+                continue;
+            }
+            if test_attribute && line.starts_with("mod ") && code.ends_with('{') {
+                tests = true;
+            }
+            test_attribute = false;
             if (name.contains("/application/") || name.contains("/adapters/"))
                 && !name.ends_with("/calendar.rs") && !name.ends_with("/contacts.rs") {
                 for op in ["==", "!="] {
@@ -152,8 +168,11 @@ fn mail_provider_boundaries() {
                 }
             }
             if !gmail { assert!(!code.contains("X-GM-"), "{at}"); }
-            if base && !text.lines().take(number).any(|l| l.trim() == "#[cfg(test)]") {
-                assert!(!code.to_lowercase().contains("gmail") && !code.contains("pec::"), "{at}");
+            if base {
+                let lower = code.to_lowercase();
+                for provider in ["gmail", "pec::", "aruba", "legalmail", "namirial", "postecert", "register.it"] {
+                    assert!(!lower.contains(provider), "{at}");
+                }
             }
             if gmail { assert!(!code.contains("::pec::"), "{at}"); }
             if pec { assert!(!code.contains("::gmail::"), "{at}"); }

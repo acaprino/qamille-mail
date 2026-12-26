@@ -196,3 +196,12 @@ Namirial waits for an explicit sign-in after the server refuses an expiring
 application password. Poste keeps two separate presets. Register.it keeps its
 two-host preset while its documented single host can be entered manually.
 An operator changes only rules supported by its provider guide.
+
+### Local provider report
+
+The installed desktop command `--provider-report <account-id>` dispatches
+through the registry to `providers/imap/report.rs`. Only the local
+`data/provider-reports` directory receives the JSON file. It contains the
+folder names, capabilities, quota, append limit and the SMTP SIZE advertised
+on implicit TLS port 465. It contains no message data or authentication
+secrets. See [the common test cases](../docs/provider/imap.md).

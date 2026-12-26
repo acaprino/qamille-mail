@@ -22,3 +22,33 @@ di byte dichiarato e aspetta l’etichetta del comando. Tratta un rifiuto esplic
 e una risposta interrotta in modo diverso. Nel secondo caso chiude la sessione
 anche per i comandi estesi. Prima di ripetere una modifica incerta occorre
 verificare lo stato della casella.
+
+## Scheda locale del gestore
+
+Solo con il consenso del proprietario, eseguire `Qamille.exe --provider-report 7`
+sostituendo `7` con l’identificativo locale della casella. La scheda è in
+`data/provider-reports/account-7-<istante>.json`. Non pubblicare il file. I nomi
+delle cartelle possono identificare clienti.
+
+La scheda usa una sessione IMAP con `CAPABILITY` e `LIST`. Chiede `GETQUOTAROOT INBOX`
+solo se il server annuncia `QUOTA`. Riporta lo spazio in KiB e distingue il limite
+IMAP `APPENDLIMIT` dal limite di invio SMTP `SIZE` in byte. Per SMTP interroga
+`EHLO` su TLS diretto alla porta 465, senza autenticazione. Per le altre porte o
+se il server tace, il valore è `null`. Nessuna cartella viene selezionata e nessun
+messaggio viene aperto o inviato.
+
+## Casi comuni per ogni adapter
+
+| Operazione | Gmail | PEC |
+| --- | --- | --- |
+| Aprire e segnare | Avviso prima del risultato di SELECT e STORE | Conservare UIDVALIDITY anche con un avviso |
+| Spostare | Un rifiuto di MOVE non deve causare una cancellazione | Usare MOVE o UIDPLUS e fermarsi se entrambi mancano |
+| Inviare | Confermare la bozza, poi ritrovare il messaggio spedito | Verificare To e Cc, inviare una sola volta e archiviare la copia |
+| Interrompere | Nessun comando dopo una risposta incompleta | Interrompere APPEND e ritentare solo la copia |
+| Cercare | Identificativi, etichette e ricerca remota | Ricerca locale negli originali acquisiti |
+| Accedere | Un token rifiutato si rinnova una volta | Una password scaduta richiede l’intervento previsto dal gestore |
+
+Le [prove del protocollo](../../app/tests/imap_protocol.rs) girano con i test
+[Gmail](../../app/tests/gmail_safety.rs), [PEC](../../app/tests/pec.rs) e
+[invii programmati](../../app/tests/scheduler.rs). Il collaudo del programma
+usa il [server Google simulato](../../desktop/tests/support/fake-google/).

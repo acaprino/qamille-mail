@@ -9,12 +9,12 @@ scope:
     - app/src/infrastructure/providers/**
     - app/src/infrastructure/provider_registry.rs
     - app/src/infrastructure/gateways.rs
-    - app/src/infrastructure/mail.rs
-    - app/src/infrastructure/mail_extensions.rs
-    - app/src/infrastructure/mail_reader.rs
-    - app/src/infrastructure/mail_cache_download.rs
-    - app/src/infrastructure/mail_index_source.rs
-    - app/src/infrastructure/gmail_drafts.rs
+    - app/src/infrastructure/providers/gmail/mail.rs
+    - app/src/infrastructure/providers/gmail/mail_extensions.rs
+    - app/src/infrastructure/providers/gmail/mail_reader.rs
+    - app/src/infrastructure/providers/gmail/mail_cache_download.rs
+    - app/src/infrastructure/providers/gmail/mail_index_source.rs
+    - app/src/infrastructure/providers/gmail/gmail_drafts.rs
     - app/src/infrastructure/providers/imap/idle.rs
     - app/src/infrastructure/providers/pec/mod.rs
     - app/src/application/ports.rs

@@ -31,7 +31,7 @@ impl Budget {
             }
             // Status text is free text. A trailing "{42}" there is not a literal.
             if start == 0 && !may_have_literal(&data) { break; }
-            let Some(size) = super::super::wire::literal_size(&data[start..]) else { break };
+            let Some(size) = super::super::wire::literal_size(&data[start..]).map_err(|_| Error::Incomplete)? else { break };
             self.charge(size)?;
             let previous = data.len();
             data.resize(previous + size, 0);
@@ -46,9 +46,6 @@ impl Budget {
 
 fn may_have_literal(line: &[u8]) -> bool {
     let Some(rest) = line.strip_prefix(b"* ") else { return false };
-    let mut fields = rest.split(|b| b.is_ascii_whitespace());
-    let first = fields.next().unwrap_or_default();
-    let kind = if first.iter().all(u8::is_ascii_digit) { fields.next().unwrap_or_default() } else { first };
-    [b"FETCH" as &[u8], b"LIST", b"LSUB", b"STATUS", b"ID", b"NAMESPACE", b"METADATA"]
-        .iter().any(|name| kind.eq_ignore_ascii_case(name))
+    let kind = rest.split(|b| b.is_ascii_whitespace()).next().unwrap_or_default();
+    ![b"OK" as &[u8], b"NO", b"BAD", b"BYE", b"PREAUTH"].iter().any(|name| kind.eq_ignore_ascii_case(name))
 }

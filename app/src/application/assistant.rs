@@ -2,6 +2,7 @@ use super::{
     AppError, AppResult, ServiceContext,
     ports::{AssistantGateway, SearchGateway, SearchHit},
 };
+use crate::domain::calendar::local_times;
 use chrono::TimeZone;
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
@@ -61,7 +62,8 @@ pub(crate) fn title_in_question(question: &[String], title: &str) -> bool {
 
 /// Only a question about appointments may include calendar data. For a named event, use that event;
 /// otherwise include the titles and dates of the next two weeks. Notes require a named event.
-pub(crate) fn calendar_context(events: &[crate::model::Event], _dates: impl FnOnce() -> BTreeMap<u64, Value>, question: &str, now: i64, zone: Tz) -> String {
+/// `dates` reads a file to say which events are whole days (`local_times`): only such a question asks for it.
+pub(crate) fn calendar_context(events: &[crate::model::Event], dates: impl FnOnce() -> BTreeMap<u64, Value>, question: &str, now: i64, zone: Tz) -> String {
     let words = normalized_words(question);
     let question = question.to_lowercase();
     let named_any = |names: &[&str]| words.iter().any(|word| names.contains(&word.as_str()));
@@ -78,23 +80,27 @@ pub(crate) fn calendar_context(events: &[crate::model::Event], _dates: impl FnOn
     {
         return String::new();
     }
-    let mut upcoming: Vec<_> = events.iter().filter(|event| event.end >= now).collect();
+    let dates = dates();
+    let mut upcoming: Vec<_> = events.iter()
+        .map(|event| (event, local_times(event, dates.get(&event.id), zone.name())))
+        .filter(|(_, (_, end, _))| *end >= now).collect();
     // An event called just «Riunione» is not named by a question about meetings.
     let named = |event: &crate::model::Event| title_in_question(&words, &event.title)
         && normalized_words(&event.title).iter().any(|word| !CALENDAR_WORDS.contains(&word.as_str()));
-    let has_named_event = upcoming.iter().any(|e| named(e));
+    let has_named_event = upcoming.iter().any(|(event, _)| named(event));
     let wants_notes = named_any(&["notes", "note", "appunti"]);
     // A transcript or minutes belong to a meeting that is over.
     let overview = !wants_notes && !named_any(&["transcript", "transcripts", "trascrizione", "trascrizioni", "verbale", "verbali"]);
     if !has_named_event && !overview { return String::new(); }
-    upcoming.retain(|event| if has_named_event { named(event) } else {
-        event.start < now.saturating_add(14 * 86_400)
+    upcoming.retain(|(event, (start, ..))| if has_named_event { named(event) } else {
+        *start < now.saturating_add(14 * 86_400)
     });
-    upcoming.sort_by_key(|event| (event.start, event.id));
+    upcoming.sort_by_key(|(event, (start, ..))| (*start, event.id));
     let mut context = String::new();
-    for event in upcoming.into_iter().take(30) {
+    for (event, (start, _, all_day)) in upcoming.into_iter().take(30) {
         let title: String = event.title.chars().take(180).collect();
-        context.push_str(&format!("Event {title} on {}\n", written(event.start, zone)));
+        let when = if all_day { day(start, zone) } else { written(start, zone) };
+        context.push_str(&format!("Event {title} on {when}\n"));
         if has_named_event && wants_notes {
             context.extend(event.notes.chars().take(500));
             context.push('\n');
@@ -106,6 +112,11 @@ pub(crate) fn calendar_context(events: &[crate::model::Event], _dates: impl FnOn
 /// An instant in the time zone of Settings, as the pages show it: the computer may be in another one.
 fn written(at: i64, zone: Tz) -> String {
     zone.timestamp_opt(at, 0).single().map(|at| at.format("%a %d %b %Y, %H:%M").to_string()).unwrap_or_default()
+}
+
+/// A whole day says its date and no hour: with «00:00» the model would say midnight.
+fn day(at: i64, zone: Tz) -> String {
+    zone.timestamp_opt(at, 0).single().map(|at| at.format("%a %d %b %Y, all day").to_string()).unwrap_or_default()
 }
 
 /// The instant a question is asked, so that «today» and «yesterday» mean something to the model.
@@ -136,6 +147,8 @@ pub struct AssistantService {
     assistant: Arc<dyn AssistantGateway>,
     search: Arc<dyn SearchGateway>,
     meetings: Option<super::meetings::MeetingService>,
+    /// The start and end each event was given: `Event` keeps only the instants, and a whole day is its dates.
+    event_dates: fn() -> BTreeMap<u64, Value>,
 }
 impl AssistantService {
     pub fn new(
@@ -148,10 +161,15 @@ impl AssistantService {
             assistant,
             search,
             meetings: None,
+            event_dates: BTreeMap::new,
         }
     }
     pub fn with_meetings(mut self, meetings: super::meetings::MeetingService) -> Self {
         self.meetings = Some(meetings);
+        self
+    }
+    pub fn with_event_dates(mut self, dates: fn() -> BTreeMap<u64, Value>) -> Self {
+        self.event_dates = dates;
         self
     }
     pub fn summarize(&self, id: u64) -> AppResult<String> {
@@ -215,7 +233,7 @@ impl AssistantService {
             }
         }
         let now = self.context.clock.now();
-        context.push_str(&calendar_context(&store.events, BTreeMap::new, question, now, zone));
+        context.push_str(&calendar_context(&store.events, self.event_dates, question, now, zone));
         let mut meeting_sources = vec![];
         if let Some(meetings) = &self.meetings && include_meeting_sources(question) {
             let mut seen = std::collections::HashSet::new();

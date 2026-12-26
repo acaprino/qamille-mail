@@ -111,6 +111,7 @@ export function serveImap(socket, google) {
   function open(tag, item, readOnly) {
     const folder = folderOf(item);
     if (!folder) { selected = null; return send(`${tag} NO [NONEXISTENT] Unknown Mailbox: ${str(item)} (Failure)\r\n`); }
+    if (google.folderWarning) send('* NO [ALERT] Storage almost full\r\n');
     const { next, rows } = box.view(folder);
     selected = { folder, readOnly, uids: rows.map((r) => r.uid) };
     const validity = 1 + box.folders().findIndex((f) => f.name === folder.name) + google.uidValidity;
@@ -286,6 +287,7 @@ export function serveImap(socket, google) {
     if (selected.readOnly) return send(`${tag} NO [READ-ONLY] ${name} not permitted on EXAMINEd folder (Failure)\r\n`);
     if (name === 'STORE' && args.length === 3) { store(rowsOf(args[0], byUid), args[1], args[2]); return ok('Success'); }
     if ((name === 'COPY' || name === 'MOVE') && args.length === 2) {
+      if (name === 'MOVE' && google.refuseMove) return send(tag + ' NO [CANNOT] Move refused\r\n');
       const folder = folderOf(args[1]);
       if (!folder) return send(`${tag} NO [TRYCREATE] No folder ${str(args[1])} (Failure)\r\n`);
       for (const { message } of rowsOf(args[0], byUid)) {

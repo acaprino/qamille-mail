@@ -237,3 +237,21 @@ fn provider_identity_survives_serialization_and_legacy_defaults() {
         provider_account_key("beta", 1)
     );
 }
+
+#[test]
+fn the_index_and_history_belong_to_the_selected_adapter() {
+    use qamille::application::indexing_ports::IndexSource;
+    let registry = ProviderRegistry::initial(Default::default());
+    let mut account = Account { kind: AccountKind::Gmail, ..Default::default() };
+    let capabilities = registry.capabilities(&account);
+    assert!(capabilities.history && capabilities.find_sent);
+    registry.configure(&mut account).unwrap();
+    assert_eq!((&*account.imap_host, &*account.smtp_host), ("imap.gmail.com", "smtp.gmail.com"));
+    for id in ["pec", "sample", "uninstalled"] {
+        account.provider_id = id.into();
+        let capabilities = registry.capabilities(&account);
+        assert!(!capabilities.history && !capabilities.find_sent, "{id}");
+        assert!(registry.folders(&account).is_err(), "{id}");
+        assert!(registry.open(&account).is_err(), "{id}");
+    }
+}

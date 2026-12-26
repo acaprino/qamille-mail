@@ -139,7 +139,7 @@ fn role(name: &imap::types::Name) -> Option<&'static str> {
     Some(match leaf.to_lowercase().as_str() {
         _ if path.eq_ignore_ascii_case("INBOX") => "Inbox",
         "drafts" | "draft" | "bozze" => return None,
-        "sent" | "sent items" | "sent messages" | "sent mail" | "inviata" | "inviati" | "inviate" | "posta inviata" | "messaggi inviati" | "elementi inviati" => "Sent",
+        "sent" | "sent items" | "sent messages" | "sent mail" | "inviata" | "inviati" | "inviate" | "posta inviata" | "messaggi inviati" | "elementi inviati" | "spedite" => "Sent",
         "trash" | "cestino" | "deleted items" | "deleted messages" | "posta eliminata" => "Trash",
         "spam" | "junk" | "junk e-mail" | "junk mail" | "posta indesiderata" => "Spam",
         _ => "Archive",

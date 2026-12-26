@@ -234,6 +234,9 @@ impl MailGateway for GmailGateway {
     fn attachment_bytes(&self, account: &Account, email: &Email, attachment_id: u64) -> AppResult<Vec<u8>> {
         super::mail_cache_download::download_attachment(account, email, attachment_id).map_err(AppError::external)
     }
+    fn inline_pictures(&self, account: &Account, email: &Email, ids: &[String]) -> AppResult<Vec<(String, Vec<u8>)>> {
+        self.reader.pictures(account, email, ids).map_err(AppError::external)
+    }
     fn thread(&self, account: &Account, email: &Email) -> AppResult<Vec<Email>> {
         mail::download_thread(account, email).map_err(AppError::external)
     }

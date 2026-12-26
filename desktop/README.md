@@ -83,7 +83,8 @@ Reducing a limit previews cleanup and requires an explicit **Apply limit** actio
 
 Normal Gmail sync retrieves headers and attachment descriptions. Opening an online
 message verifies its saved Gmail location first and retrieves only its text MIME part,
-without transferring or extracting attachments. The reader reuses a dedicated read-only
+without transferring or extracting attachments. The pictures its text carries (`cid:`)
+follow it, with a request of their own. The reader reuses a dedicated read-only
 Gmail connection; a stale connection reconnects on demand. When a message has an HTML
 alternative, the reader fetches it together with the plain text in one request and displays
 it sanitized in a sandboxed frame; remote images load as soon as the message opens, and

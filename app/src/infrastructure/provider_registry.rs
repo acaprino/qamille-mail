@@ -187,6 +187,9 @@ impl MailGateway for ProviderRegistry {
     fn attachment_bytes(&self, a: &Account, email: &Email, attachment_id: u64) -> AppResult<Vec<u8>> {
         self.adapter(a)?.attachment_bytes(a, email, attachment_id)
     }
+    fn inline_pictures(&self, a: &Account, email: &Email, ids: &[String]) -> AppResult<Vec<(String, Vec<u8>)>> {
+        self.adapter(a)?.inline_pictures(a, email, ids)
+    }
     fn thread(&self, a: &Account, email: &Email) -> AppResult<Vec<Email>> {
         self.adapter(a)?.thread(a, email)
     }

@@ -360,6 +360,16 @@ const steps = [
     await until('smaller', async () => await user() < 1 && await ratio() < drawn);
     await app.page.keyboard.press('Control+0');
     await until('as before', async () => await user() === 1 && await ratio() === drawn);
+    // With the caret in the text of a message too, which stays as it is.
+    await app.write({ to: FRIEND, subject: 'Zoom mentre si scrive', body: 'prima' });
+    const body = app.field('Corpo del messaggio', app.composer);
+    await body.click();
+    await app.page.keyboard.press('Control+=');
+    await until('larger while writing', async () => await user() > normal);
+    assert.equal(await body.locator('sub').count(), 0);
+    await app.page.keyboard.press('Control+0');
+    await until('back again', async () => await user() === 1);
+    await discard(app);
   }],
 
   // Rows and groups of rows.

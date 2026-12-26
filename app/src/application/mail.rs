@@ -388,6 +388,7 @@ enum SyncKey {
     Global(u64),
     Uid(u32),
     Fingerprint(String),
+    OwnSent(String),
     Content(String),
 }
 
@@ -400,6 +401,8 @@ impl SyncLookup {
             .chain(email.uid.map(SyncKey::Uid))
             .chain(email.remote_locations.iter().map(|location| SyncKey::Uid(location.uid)))
             .chain((!email.outgoing_fingerprint.is_empty()).then(|| SyncKey::Fingerprint(email.outgoing_fingerprint.clone())))
+            .chain(((email.local_sent || email.folder == "Sent") && !email.message_id.is_empty())
+                .then(|| SyncKey::OwnSent(email.message_id.trim_matches(['<', '>']).to_string())))
             .chain((!email.remote_content_hash.is_empty()).then(|| SyncKey::Content(email.remote_content_hash.clone())))
     }
 
@@ -418,7 +421,9 @@ impl SyncLookup {
             .flatten()
             .copied()
             .filter(|&pos| crate::domain::mail_identity::same_message(&rows[pos], email))
-            .min()
+            // What the sync says of a known row carries its id: that row comes first. The copy written here at the send comes last:
+            // another row of the same message has its place at the provider.
+            .min_by_key(|&pos| (rows[pos].id != email.id, rows[pos].local_sent, pos))
     }
 }
 
@@ -2476,6 +2481,22 @@ mod activity_tests {
         assert_eq!(candidates, rows.len() * 2);
         let different = Email { remote_global_id: Some(11_001), ..rows[0].clone() };
         assert_eq!(lookup.find(&rows, &different), None, "a shared UID is not enough");
+    }
+
+    #[test]
+    fn a_message_to_oneself_archived_elsewhere_leaves_the_inbox_here() {
+        // The copy written when it left, and the one that arrived.
+        let sent = Email { id: 1, account_id: 1, folder: "Sent".into(), local_sent: true, message_id: "<own@example.com>".into(), ..Default::default() };
+        let arrived = Email { id: 2, folder: "Inbox".into(), local_sent: false, remote_global_id: Some(700), ..sent.clone() };
+        let rows: crate::domain::emails::Emails = vec![sent, arrived.clone()].into();
+        let mut lookup = SyncLookup::default();
+        for (index, row) in rows.iter().enumerate() {
+            lookup.add(index, row);
+        }
+        // As the sync says it: of a row it knows, or of a message the folder of the sent ones lists.
+        for id in [2, 0] {
+            assert_eq!(lookup.find(&rows, &Email { id, folder: "Sent".into(), ..arrived.clone() }), Some(1), "{id}");
+        }
     }
 
     #[test]

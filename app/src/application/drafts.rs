@@ -439,14 +439,22 @@ impl DraftService {
             let had_draft = current.drafts.iter().any(|d| d.id == id);
             current.drafts.retain(|d| d.id != id || d.updated != draft.updated);
             let draft_removed = had_draft && !current.drafts.iter().any(|d| d.id == id);
-            let sent_id = current.new_id();
+            let listed = current.emails.iter().position(|row| crate::domain::mail_identity::same_message(row, &sent));
+            let sent_id = match listed { Some(at) => current.emails[at].id, None => current.new_id() };
             sent.id = sent_id;
             sent.thread_id = draft.reply_to.and_then(|r| current.email(r)).map(|e| e.thread_id.clone()).unwrap_or_else(|| sent.message_id.trim_matches(['<', '>']).to_string());
             // thread_id copies the parent's thread, which is one level too high for a reply to a
             // reply, so the direct parent is recorded on its own (ADR-0010).
             sent.in_reply_to = draft.reply_to.and_then(|r| current.email(r)).map(|e| e.message_id.trim_matches(['<', '>']).to_string()).unwrap_or_default();
             for (index, attachment) in sent.attachments.iter_mut().enumerate() { attachment.id = sent_id.saturating_mul(1000).saturating_add(index as u64); }
-            current.emails.push(sent);
+            match listed {
+                // Gmail listed it before this write: one message, one row, with the text and the files written here.
+                Some(at) => {
+                    crate::domain::mail_identity::merge_remote(&mut sent, &current.emails[at]);
+                    current.emails[at] = sent;
+                }
+                None => current.emails.push(sent),
+            }
             let mut touched = vec![sent_id];
             if let Some(e) = draft.reply_to.and_then(|r| current.email_mut(r)) {
                 e.replied = true;

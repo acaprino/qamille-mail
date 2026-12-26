@@ -28,10 +28,21 @@ fn verified_location(location: &RemoteLocation, email: &Email) -> bool {
         && location.uid_validity == email.remote_uid_validity
 }
 
+/// The copy written here when a message left, and Gmail's own among the sent as a listing gives it: without its text,
+/// so without its fingerprint. Qamille wrote that Message-ID for that one delivery, and only the owner puts messages
+/// among the sent.
+fn own_sent(local: &Email, listed: &Email) -> bool {
+    local.local_sent && local.remote_global_id.is_none()
+        && listed.remote_global_id.is_some() && listed.folder == "Sent"
+        && !local.message_id.is_empty()
+        && local.message_id.trim_matches(['<', '>']) == listed.message_id.trim_matches(['<', '>'])
+}
+
 /// The same IMAP location may be matched while upgrading legacy records that
 /// lack UIDVALIDITY. Reusing cached payload still requires the provider to verify
 /// that generation and content. Across folders, only a verified alias or a full
 /// content hash is accepted; identical RFC headers alone never merge messages.
+/// The one exception is a message sent from here (`own_sent`).
 pub fn same_message(left: &Email, right: &Email) -> bool {
     if left.account_id != right.account_id || !compatible_hashes(left, right) {
         return false;
@@ -43,6 +54,7 @@ pub fn same_message(left: &Email, right: &Email) -> bool {
         && !left.message_id.is_empty()
         && left.message_id.trim_matches(['<', '>']) == right.message_id.trim_matches(['<', '>'])
     { return true; }
+    if own_sent(left, right) || own_sent(right, left) { return true; }
     let same_canonical_folder = same_folder(
         left.remote_folder.as_deref().unwrap_or("INBOX"),
         right.remote_folder.as_deref().unwrap_or("INBOX"),

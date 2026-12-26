@@ -68,11 +68,7 @@ impl IndexSource for GmailIndexSource {
                 if mailbox.exists > 2_000_000 {
                     return Ok(None);
                 }
-                let mut ids: Vec<_> = session
-                    .uid_search("ALL")
-                    .map_err(|e| AppError::external(e.to_string()))?
-                    .into_iter()
-                    .collect();
+                let mut ids: Vec<_> = super::mail::search_uids(&mut session, "ALL").map_err(AppError::external)?.into_iter().collect();
                 ids.sort_unstable();
                 for page in ids.chunks(500) {
                     stopped(cancel)?;
@@ -229,10 +225,7 @@ impl<T: std::io::Read + std::io::Write> GmailIndexSession<T> {
         for _ in 0..WINDOWS_PER_BATCH {
             let Some(window) = progress.plan(upper, UID_WINDOW) else { break };
             stopped(cancel)?;
-            let listed = self
-                .imap()?
-                .uid_search(format!("UID {}:{}", window.start, window.end))
-                .map_err(|e| AppError::external(e.to_string()))?;
+            let listed = super::mail::search_uids(self.imap()?, format!("UID {}:{}", window.start, window.end)).map_err(AppError::external)?;
             uids.extend(progress.advance_many(window, listed, upper, max - uids.len()));
             if uids.len() >= max || progress.complete {
                 break;
@@ -251,7 +244,7 @@ impl<T: std::io::Read + std::io::Write> GmailIndexSession<T> {
         // Walk order. A message whose headers cannot be read, a draft, or one
         // expunged since the search is passed over: the cursor already moved.
         for uid in &uids {
-            let Some(row) = fetched.iter().flat_map(|rows| rows.iter()).find(|row| row.uid == Some(*uid)) else { continue };
+            let Some(row) = fetched.iter().flat_map(|rows| rows.iter()).find(|row| row.uid == Some(*uid) && row.header().is_some()) else { continue };
             let metadata = gmail.get(uid);
             if self.gmail && metadata.and_then(|m| m.global_id).is_none() {
                 // The batch is not saved: the same position is read again.
@@ -556,7 +549,8 @@ mod tests {
             "* 3 EXISTS\r\n* OK [UIDVALIDITY 7] ok\r\n* OK [UIDNEXT 31] next\r\na3 OK examined\r\n".to_string(),
             "* SEARCH 10 20 30\r\na4 OK searched\r\n".into(),
             "* 1 FETCH (UID 30 X-GM-MSGID 300 X-GM-THRID 1 X-GM-LABELS (\\Inbox \"Clienti\"))\r\n* 2 FETCH (UID 20 X-GM-MSGID 200 X-GM-THRID 2 X-GM-LABELS (\\Draft))\r\n* 3 FETCH (UID 10 X-GM-MSGID 100 X-GM-THRID 3 X-GM-LABELS ())\r\ngmail1 OK done\r\n".into(),
-            format!("{}{}{}a5 OK fetched\r\n", fetch(1, 10), fetch(2, 20), fetch(3, 30)),
+            // A flag that changes meanwhile comes first, as a row of its own.
+            format!("* 3 FETCH (UID 30 FLAGS (\\Seen))\r\n{}{}{}a5 OK fetched\r\n", fetch(1, 10), fetch(2, 20), fetch(3, 30)),
         ].concat();
         let (mut session, written) = session(&script);
         let folder = FolderProgress { name: "[Gmail]/All".into(), role: "Archive".into(), ..Default::default() };

@@ -475,9 +475,11 @@ export default [
       await until(what, async () => { const now = await read('qamille:motion'); return JSON.stringify(now) !== old && kept(now); });
     };
     await app.section('Colori e densità');
+    // Those of the step before lie over the cards at the bottom, and would take the press.
+    await closeNotices(app);
     try {
       for (const [name, id] of [['Ampia', 'large'], ['Normale', 'normal'], ['Compatta', 'compact']]) {
-        await radio(name).click({ force: true });
+        await radio(name).click();
         await until(`the density ${id}`, async () => (await read('qamille:look')).density === id && (await app.page.evaluate(() => document.documentElement.dataset.density)) === id);
       }
       const swatches = await content(app).locator('[data-slot="radio-group-item"][data-color]').all();
@@ -486,14 +488,14 @@ export default [
         const color = await swatch.getAttribute('data-color');
         await paints(`the colour ${color}`, () => swatch.click(), (look) => look.accent === color);
       }
-      for (const [name, id] of [['Tenue', 'calm'], ['Vivace', 'vivid'], ['Equilibrato', 'balanced']]) await paints(`the tone ${id}`, () => radio(name).click({ force: true }), (look) => look.tone === id);
+      for (const [name, id] of [['Tenue', 'calm'], ['Vivace', 'vivid'], ['Equilibrato', 'balanced']]) await paints(`the tone ${id}`, () => radio(name).click(), (look) => look.tone === id);
       await paints('the colour of Qamille', () => app.button('Blu oceano di Qamille').click(), (look) => look.accent === null);
 
       await turn(toggle(app, 'Animazioni'), false);
       assert.equal((await read('qamille:motion')).enabled, false);
       await turn(toggle(app, 'Animazioni'), true);
       await app.button('Preset, curva e ritmo').click();
-      for (const [name, id] of [['Minimo', 'quiet'], ['Calmo', 'calm'], ['Ricco', 'premium']]) await moves(`the preset ${id}`, () => radio(name).click({ force: true }), (motion) => motion.settings.preset === id);
+      for (const [name, id] of [['Minimo', 'quiet'], ['Calmo', 'calm'], ['Ricco', 'premium']]) await moves(`the preset ${id}`, () => radio(name).click(), (motion) => motion.settings.preset === id);
       for (const name of ['Rimbalzo', 'Uno dopo l\'altro', 'Assestamento', 'Rifiuto ampio', 'Si muove da solo', 'Segue il puntatore', 'Segnali da altrove']) await moves(name, () => toggle(app, name, content(app)).press('Space'));
       await moves('the curve', () => app.page.getByRole('radio', { name: 'ease-in-out', exact: true }).click({ force: true }), (motion) => motion.ease === 'ease-in-out');
       await moves('the curve of the preset', () => app.button('Ripristina', content(app)).click(), (motion) => motion.ease !== 'ease-in-out');

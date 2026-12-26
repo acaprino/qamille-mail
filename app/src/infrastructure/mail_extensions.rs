@@ -12,19 +12,30 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+const OUT_OF_STEP: &str = "The mail server did not finish its answer. Try again.";
+/// How long the answer to the goodbye is waited for. The work is over and the server has confirmed it, but for hours Gmail let the
+/// whole 30 seconds of a read pass here (two real mailboxes, December 2026).
+const GOODBYE: std::time::Duration = std::time::Duration::from_secs(2);
+
 pub(crate) struct LineStream<T>(Arc<Mutex<BufReader<T>>>, Arc<AtomicBool>);
+impl<T> LineStream<T> {
+    /// The answer may still come. Read as the one of the next command it makes imap panic, so nothing else uses this connection.
+    fn out_of_step(&self, error: &io::Error) {
+        if error.kind() != io::ErrorKind::Interrupted {
+            self.1.store(true, Ordering::Relaxed);
+        }
+    }
+}
 impl<T: Read> Read for LineStream<T> {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
         if self.1.load(Ordering::Relaxed) {
-            return Err(io::Error::other(
-                "IMAP extension response was not completed",
-            ));
+            return Err(io::Error::other(OUT_OF_STEP));
         }
         let mut reader = self
             .0
             .lock()
             .map_err(|_| io::Error::other("IMAP stream lock failed"))?;
-        let available = reader.fill_buf()?;
+        let available = reader.fill_buf().inspect_err(|error| self.out_of_step(error))?;
         let len = available
             .iter()
             .position(|b| *b == b'\n')
@@ -38,15 +49,14 @@ impl<T: Read> Read for LineStream<T> {
 impl<T: Write> Write for LineStream<T> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         if self.1.load(Ordering::Relaxed) {
-            return Err(io::Error::other(
-                "IMAP extension response was not completed",
-            ));
+            return Err(io::Error::other(OUT_OF_STEP));
         }
         self.0
             .lock()
             .map_err(|_| io::Error::other("IMAP stream lock failed"))?
             .get_mut()
             .write(bytes)
+            .inspect_err(|error| self.out_of_step(error))
     }
     fn flush(&mut self) -> io::Result<()> {
         self.0
@@ -137,7 +147,7 @@ impl<T: Read + Write> Extensions<T> {
             .lock()
             .map_err(|_| "IMAP extension lock failed")?;
         if self.poisoned.swap(true, Ordering::Relaxed) {
-            return Err("IMAP extension response was not completed".into());
+            return Err(OUT_OF_STEP.into());
         }
         *counter += 1;
         let tag = format!("gmail{}", *counter);
@@ -439,14 +449,21 @@ impl<T: Read + Write> GmailExtensions for Extensions<T> {
 pub(crate) struct Session<T: Read + Write> {
     inner: imap::Session<LineStream<T>>,
     pub(crate) extensions: Extensions<T>,
+    /// The connection itself, for the time a goodbye may take.
+    pub(crate) socket: Option<fn(&T) -> &std::net::TcpStream>,
 }
 impl<T: Read + Write> Session<T> {
     pub(crate) fn new(stream: T, account: &Account) -> Result<Self, String> {
+        Self::open(stream, |mut client| {
+            client.read_greeting().map_err(|e| e.to_string())?;
+            super::authenticate(client, account)
+        })
+    }
+    /// `sign_in` starts from the server's greeting.
+    pub(crate) fn open<E>(stream: T, sign_in: impl FnOnce(imap::Client<LineStream<T>>) -> Result<imap::Session<LineStream<T>>, E>) -> Result<Self, E> {
         let stream = Arc::new(Mutex::new(BufReader::new(stream)));
         let poisoned = Arc::new(AtomicBool::new(false));
-        let mut client = imap::Client::new(LineStream(stream.clone(), poisoned.clone()));
-        client.read_greeting().map_err(|e| e.to_string())?;
-        let inner = super::authenticate(client, account)?;
+        let inner = sign_in(imap::Client::new(LineStream(stream.clone(), poisoned.clone())))?;
         Ok(Self {
             inner,
             extensions: Extensions {
@@ -454,7 +471,15 @@ impl<T: Read + Write> Session<T> {
                 counter: Arc::new(Mutex::new(0)),
                 poisoned,
             },
+            socket: None,
         })
+    }
+    /// Says goodbye. imap's own `logout` panics when a command that failed half way left its answer to read.
+    pub(crate) fn logout(&mut self) -> Result<(), String> {
+        if let (Some(socket), Ok(stream)) = (self.socket, self.extensions.stream.lock()) {
+            let _ = socket(stream.get_ref()).set_read_timeout(Some(GOODBYE));
+        }
+        self.extensions.run("LOGOUT", |_| {})
     }
 }
 impl<T: Read + Write> Deref for Session<T> {
@@ -472,6 +497,7 @@ impl<T: Read + Write> DerefMut for Session<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{Duration, Instant};
     struct Wire(io::Cursor<Vec<u8>>);
     impl Read for Wire {
         fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
@@ -660,5 +686,69 @@ mod tests {
         assert_eq!(fetched.iter().next().unwrap().body(), Some(raw.as_bytes()));
         assert_eq!(session.extensions.ids("9").unwrap()[&9], 42);
         session.noop().unwrap();
+    }
+    /// A server that answers in pieces; `None` is a read that ran out of time, and so does the write of this number.
+    struct Pieces(std::collections::VecDeque<Option<&'static str>>, usize);
+    impl Read for Pieces {
+        fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+            match self.0.pop_front() {
+                Some(Some(piece)) => {
+                    out[..piece.len()].copy_from_slice(piece.as_bytes());
+                    Ok(piece.len())
+                }
+                Some(None) => Err(io::ErrorKind::TimedOut.into()),
+                None => Ok(0),
+            }
+        }
+    }
+    impl Write for Pieces {
+        fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+            self.1 = self.1.wrapping_sub(1);
+            if self.1 == 0 { Err(io::ErrorKind::TimedOut.into()) } else { Ok(b.len()) }
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    #[test]
+    fn a_late_answer_is_never_taken_for_the_one_of_the_next_command() {
+        let late = vec![Some("* OK hello\r\n"), Some("a1 OK login\r\n"), None, Some("a2 OK noop\r\n")];
+        // Or the command itself, the second one written, does not leave in time.
+        let unsent = vec![Some("* OK hello\r\n"), Some("a1 OK login\r\n"), Some("a2 OK noop\r\n")];
+        for (pieces, failing_write) in [(late, 0), (unsent, 2)] {
+            let mut session = Session::new(Pieces(pieces.into(), failing_write), &Account::default()).unwrap();
+            assert!(session.noop().is_err());
+            assert!(session.noop().is_err(), "the connection is out of step");
+            assert!(session.logout().is_err());
+        }
+    }
+    #[test]
+    fn a_reply_that_cannot_be_read_ends_with_an_error_and_not_with_a_panic() {
+        let mut session = session("* ??? not imap\r\na2 OK listed\r\n");
+        assert!(session.list(Some(""), Some("*")).is_err());
+        assert!(session.logout().is_err());
+    }
+    #[test]
+    fn a_goodbye_without_an_answer_does_not_hold_the_next_operation() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket.write_all(b"* OK hello\r\n").unwrap();
+            let mut lines = BufReader::new(socket.try_clone().unwrap()).lines();
+            let sign_in = lines.next().unwrap().unwrap();
+            socket.write_all(format!("{} OK login\r\n", sign_in.split(' ').next().unwrap()).as_bytes()).unwrap();
+            // The goodbye is read, and nothing is said until who said it has gone.
+            lines.map_while(Result::ok).last().unwrap_or_default()
+        });
+        let stream = std::net::TcpStream::connect(address).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+        let mut session = Session::new(stream, &Account::default()).unwrap();
+        session.socket = Some(|stream| stream);
+        let start = Instant::now();
+        assert!(session.logout().is_err());
+        assert!(start.elapsed() < Duration::from_secs(5), "waited {:?}", start.elapsed());
+        drop(session);
+        assert!(server.join().unwrap().ends_with("LOGOUT"));
     }
 }

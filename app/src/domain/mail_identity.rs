@@ -28,10 +28,21 @@ fn verified_location(location: &RemoteLocation, email: &Email) -> bool {
         && location.uid_validity == email.remote_uid_validity
 }
 
+/// The copy written here when a message left, and Gmail's own among the sent as a listing gives it: without its text,
+/// so without its fingerprint. Qamille wrote that Message-ID for that one delivery, and only the owner puts messages
+/// among the sent.
+fn own_sent(local: &Email, listed: &Email) -> bool {
+    local.local_sent && local.remote_global_id.is_none()
+        && listed.remote_global_id.is_some() && listed.folder == "Sent"
+        && !local.message_id.is_empty()
+        && local.message_id.trim_matches(['<', '>']) == listed.message_id.trim_matches(['<', '>'])
+}
+
 /// The same IMAP location may be matched while upgrading legacy records that
 /// lack UIDVALIDITY. Reusing cached payload still requires the provider to verify
 /// that generation and content. Across folders, only a verified alias or a full
 /// content hash is accepted; identical RFC headers alone never merge messages.
+/// The one exception is a message sent from here (`own_sent`).
 pub fn same_message(left: &Email, right: &Email) -> bool {
     if left.account_id != right.account_id || !compatible_hashes(left, right) {
         return false;
@@ -43,6 +54,7 @@ pub fn same_message(left: &Email, right: &Email) -> bool {
         && !left.message_id.is_empty()
         && left.message_id.trim_matches(['<', '>']) == right.message_id.trim_matches(['<', '>'])
     { return true; }
+    if own_sent(left, right) || own_sent(right, left) { return true; }
     let same_canonical_folder = same_folder(
         left.remote_folder.as_deref().unwrap_or("INBOX"),
         right.remote_folder.as_deref().unwrap_or("INBOX"),
@@ -163,6 +175,23 @@ mod tests {
         right.remote_folder = Some("Archive".into());
         right.uid = Some(20);
         assert!(!same_message(&left, &right));
+    }
+    #[test]
+    fn a_message_sent_from_here_is_the_one_gmail_lists_among_the_sent() {
+        let local = Email { local_sent: true, folder: "Sent".into(), uid: None, message_id: "<same-header@example.com>".into(), ..email() };
+        let listed = Email { folder: "Sent".into(), remote_folder: Some("All Mail".into()), remote_global_id: Some(1), date: 101, ..email() };
+        assert!(same_message(&local, &listed) && same_message(&listed, &local));
+        for other in [
+            Email { folder: "Inbox".into(), ..listed.clone() },
+            Email { message_id: "another@example.com".into(), ..listed.clone() },
+            Email { account_id: 2, ..listed.clone() },
+            Email { remote_global_id: None, ..listed.clone() },
+        ] {
+            assert!(!same_message(&local, &other));
+        }
+        assert!(!same_message(&Email { local_sent: false, ..local.clone() }, &listed), "a header alone still proves nothing");
+        let unnamed = |row: &Email| Email { message_id: String::new(), ..row.clone() };
+        assert!(!same_message(&unnamed(&local), &unnamed(&listed)));
     }
     #[test]
     fn outgoing_fingerprint_normalizes_display_names_and_domain_case_only() {
@@ -307,6 +336,11 @@ pub fn merge_remote(existing: &mut Email, incoming: &Email) {
     }
 }
 
+/// A subject or a file name comes back from a header with other spaces between its words, or with none: the rest says if it is the same.
+pub fn same_words(left: &str, right: &str) -> bool {
+    left.chars().filter(|c| !c.is_whitespace()).eq(right.chars().filter(|c| !c.is_whitespace()))
+}
+
 /// Gives `attachments`, read again from the message of `email`, the ids its row already has: a page
 /// opens an attachment by its id, so a file known by name and type keeps it. The others get new ones.
 pub fn assign_attachment_ids(email: &Email, attachments: &mut [crate::model::Attachment]) {
@@ -314,9 +348,10 @@ pub fn assign_attachment_ids(email: &Email, attachments: &mut [crate::model::Att
     let mut reserved: std::collections::HashSet<_> = email.attachments.iter().map(|a| a.id).collect();
     let mut next = email.id.saturating_mul(1000);
     for attachment in attachments {
-        if let Some((index, known)) = email.attachments.iter().enumerate().find(|(index, known)| {
-            !used.contains(index) && known.name == attachment.name && known.mime.eq_ignore_ascii_case(&attachment.mime)
-        }) {
+        // The very same name first: two files may differ only in a space.
+        if let Some((index, known)) = email.attachments.iter().enumerate().filter(|(index, known)| {
+            !used.contains(index) && same_words(&known.name, &attachment.name) && known.mime.eq_ignore_ascii_case(&attachment.mime)
+        }).min_by_key(|(_, known)| known.name != attachment.name) {
             used.insert(index);
             attachment.id = known.id;
         } else {

@@ -388,6 +388,7 @@ enum SyncKey {
     Global(u64),
     Uid(u32),
     Fingerprint(String),
+    OwnSent(String),
     Content(String),
 }
 
@@ -400,6 +401,8 @@ impl SyncLookup {
             .chain(email.uid.map(SyncKey::Uid))
             .chain(email.remote_locations.iter().map(|location| SyncKey::Uid(location.uid)))
             .chain((!email.outgoing_fingerprint.is_empty()).then(|| SyncKey::Fingerprint(email.outgoing_fingerprint.clone())))
+            .chain(((email.local_sent || email.folder == "Sent") && !email.message_id.is_empty())
+                .then(|| SyncKey::OwnSent(email.message_id.trim_matches(['<', '>']).to_string())))
             .chain((!email.remote_content_hash.is_empty()).then(|| SyncKey::Content(email.remote_content_hash.clone())))
     }
 
@@ -418,7 +421,9 @@ impl SyncLookup {
             .flatten()
             .copied()
             .filter(|&pos| crate::domain::mail_identity::same_message(&rows[pos], email))
-            .min()
+            // What the sync says of a known row carries its id: that row comes first. The copy written here at the send comes last:
+            // another row of the same message has its place at the provider.
+            .min_by_key(|&pos| (rows[pos].id != email.id, rows[pos].local_sent, pos))
     }
 }
 
@@ -1480,9 +1485,8 @@ impl MailService {
             return Ok(Vec::new());
         }
         let stored = self.context.read_shared()?.email(id).cloned().ok_or_else(|| AppError::missing("Message"))?;
-        // An online message declares its files as they travel, in base64: a third more than they weigh.
         let declared = shown.iter().map(|a| a.size).fold(0u64, u64::saturating_add);
-        if (if stored.remote_only { declared / 4 * 3 } else { declared }) > crate::rules::ATTACHMENT_CAP_BYTES {
+        if declared > crate::rules::ATTACHMENT_CAP_BYTES {
             return Err(AppError::validation(TOO_LARGE));
         }
         // Nothing of an online message is on disk: one download gives all its files.
@@ -1769,7 +1773,10 @@ impl MailService {
         let mut moved = false;
         let mut remote = Vec::new();
         let mut authenticated = None;
-        if email.uid.is_some() || email.remote_folder.is_some() {
+        // Sent a moment ago, it has no place until a sync finds it. Gmail has it already: `resolve_identity` looks it up.
+        let just_sent = email.local_sent && !email.outgoing_fingerprint.is_empty()
+            && store.account(email.account_id).is_some_and(|account| account.resolved_provider_id() == "gmail");
+        if email.uid.is_some() || email.remote_folder.is_some() || just_sent {
             let account = store
                 .account(email.account_id)
                 .ok_or_else(|| AppError::missing("Account"))?;
@@ -1878,17 +1885,22 @@ impl MailService {
             moved,
         })
     }
-    /// Phase 2, no lock: everything that talks to the provider. A move first
-    /// resolves the verified provider identity and saves it, in its own short
-    /// transaction, so a later network or storage failure cannot lose the locator
+    /// Phase 2, no lock: everything that talks to the provider. A move, and anything on a
+    /// message just sent, first resolves the verified provider identity and saves it, in its
+    /// own short transaction, so a later network or storage failure cannot lose the locator
     /// of a message the provider has already moved.
     fn run_remote_actions(&self, plan: &ActionPlan) -> AppResult<RemoteOutcome> {
         let Some(account) = &plan.authenticated else {
             return Ok(RemoteOutcome { moved: false });
         };
         let mut email = plan.email.clone();
-        if plan.moved {
+        let unplaced = email.uid.is_none() && email.remote_folder.is_none();
+        if plan.moved || unplaced {
             email = self.context.mail.resolve_identity(account, &email)?;
+            // Deleted there before any sync: only the copy on this computer changes.
+            if unplaced && email.remote_global_id.is_none() {
+                return Ok(RemoteOutcome { moved: false });
+            }
             // Commit identity before the destructive provider move, so a
             // later network/storage failure cannot discard our locator.
             let lock = self.account_lock(plan.account_id);
@@ -1901,6 +1913,13 @@ impl MailService {
                     return Err(AppError::new("remote_message_deleted", "This message was deleted on the provider. Its cached local copy cannot be moved back to the server."));
                 }
                 target.remote_global_id = email.remote_global_id.or(target.remote_global_id);
+                // Found at the provider, it is a row like those a sync finds: the next one does not look for it among the sent.
+                if email.remote_global_id.is_some() { target.local_sent = false; }
+                if unplaced {
+                    target.remote_folder = email.remote_folder.clone();
+                    target.uid = email.uid;
+                    target.remote_uid_validity = email.remote_uid_validity;
+                }
                 if !email.remote_content_hash.is_empty() { target.remote_content_hash = email.remote_content_hash.clone(); }
                 for location in &email.remote_locations {
                     if !target.remote_locations.contains(location) { target.remote_locations.push(location.clone()); }
@@ -2180,7 +2199,8 @@ impl MailService {
                                 if let Some(index) = position {
                                     let old = &mut current.emails[index];
                                     let seen = before.get(&old.id);
-                                    let moved_since = seen.is_some_and(|b| b.folder != old.folder || b.uid != old.uid);
+                                    // A row written after the snapshot was moved too if it has a folder at the provider and no UID.
+                                    let moved_since = seen.map_or(old.uid.is_none() && old.remote_folder.is_some(), |b| b.folder != old.folder || b.uid != old.uid);
                                     let mut changed = false;
                                     if !email.reply_to_addresses.is_empty() && old.reply_to_addresses != email.reply_to_addresses {
                                         old.reply_to_addresses.clone_from(&email.reply_to_addresses);
@@ -2477,6 +2497,22 @@ mod activity_tests {
         assert_eq!(candidates, rows.len() * 2);
         let different = Email { remote_global_id: Some(11_001), ..rows[0].clone() };
         assert_eq!(lookup.find(&rows, &different), None, "a shared UID is not enough");
+    }
+
+    #[test]
+    fn a_message_to_oneself_archived_elsewhere_leaves_the_inbox_here() {
+        // The copy written when it left, and the one that arrived.
+        let sent = Email { id: 1, account_id: 1, folder: "Sent".into(), local_sent: true, message_id: "<own@example.com>".into(), ..Default::default() };
+        let arrived = Email { id: 2, folder: "Inbox".into(), local_sent: false, remote_global_id: Some(700), ..sent.clone() };
+        let rows: crate::domain::emails::Emails = vec![sent, arrived.clone()].into();
+        let mut lookup = SyncLookup::default();
+        for (index, row) in rows.iter().enumerate() {
+            lookup.add(index, row);
+        }
+        // As the sync says it: of a row it knows, or of a message the folder of the sent ones lists.
+        for id in [2, 0] {
+            assert_eq!(lookup.find(&rows, &Email { id, folder: "Sent".into(), ..arrived.clone() }), Some(1), "{id}");
+        }
     }
 
     #[test]

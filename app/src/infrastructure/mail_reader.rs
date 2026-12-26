@@ -486,7 +486,8 @@ mod tests {
             "Discard the header-only placeholder"
         );
         assert_eq!(loaded.attachments[0].id, 33);
-        assert_eq!(loaded.attachments[0].size, 1700000);
+        // The server says 1 700 000 bytes in base64: this is what the file weighs.
+        assert_eq!(loaded.attachments[0].size, 1_242_307);
         assert!(loaded.attachments[0].inline_text.is_none());
         session.noop().unwrap();
         let commands = String::from_utf8(commands.lock().unwrap().clone()).unwrap();

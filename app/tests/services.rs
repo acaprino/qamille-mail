@@ -1310,6 +1310,66 @@ fn sending_preserves_an_external_edit_made_during_delivery() {
 }
 
 #[test]
+fn a_message_gmail_lists_before_the_send_is_written_here_stays_one_row() {
+    let gateway = Arc::new(TestMail::default());
+    let ctx = context(fixture(), gateway.clone());
+    let service = DraftService::new(ctx.clone());
+    let mut draft = service.create(Some(1), None, false).unwrap();
+    draft.to = "recipient@example.com".into();
+    draft.body = "Version being sent".into();
+    let draft = service.save(draft).unwrap();
+    let (listing, gmail) = (ctx.clone(), gateway.clone());
+    *gateway.during_send.lock().unwrap() = Some(Box::new(move || {
+        let message_id = gmail.sent.lock().unwrap().last().unwrap().message_id.clone().unwrap();
+        listing
+            .update(|store| {
+                let id = store.new_id();
+                store.emails.push(Email {
+                    id, account_id: 1, folder: "Sent".into(), message_id, uid: Some(4), remote_folder: Some("[Gmail]/All Mail".into()),
+                    remote_uid_validity: Some(1), remote_global_id: Some(4_000), remote_only: true, ..Default::default()
+                });
+                Ok(())
+            })
+            .unwrap();
+    }));
+    service.send(draft.id).unwrap();
+    let store = ctx.read().unwrap();
+    let sent: Vec<_> = store.emails.iter().filter(|e| e.local_sent || e.remote_global_id == Some(4_000)).collect();
+    assert_eq!(sent.len(), 1);
+    assert_eq!((sent[0].remote_global_id, sent[0].uid, sent[0].remote_only), (Some(4_000), Some(4), false));
+    assert!(sent[0].body.contains("Version being sent"));
+}
+
+/// The number of the draft is in its Message-ID: the same words sent twice are two messages, each with its own copy.
+#[test]
+fn the_same_words_sent_twice_on_purpose_stay_two_rows() {
+    let gateway = Arc::new(TestMail::default());
+    let ctx = context(fixture(), gateway.clone());
+    let service = DraftService::new(ctx.clone());
+    for _ in 0..2 {
+        let mut draft = service.create(Some(1), None, false).unwrap();
+        draft.to = "recipient@example.com".into();
+        draft.body = "Ci vediamo alle nove.".into();
+        let draft = service.save(draft).unwrap();
+        service.send(draft.id).unwrap();
+    }
+    let names: Vec<_> = gateway.sent.lock().unwrap().iter().map(|message| message.message_id.clone().unwrap()).collect();
+    // The history lists the newest first, with the headers only.
+    let listed = [(&names[1], 5_000), (&names[0], 4_000)].map(|(message_id, uid)| Email {
+        folder: "Sent".into(), message_id: message_id.clone(), uid: Some(uid), remote_folder: Some("[Gmail]/All Mail".into()),
+        remote_uid_validity: Some(1), remote_global_id: Some(u64::from(uid)), remote_only: true, ..Default::default()
+    });
+    ctx.update(|store| {
+        qamille::domain::mail_identity::merge_rows(store, 1, &listed);
+        Ok(())
+    })
+    .unwrap();
+    let store = ctx.read().unwrap();
+    let sent: Vec<_> = store.emails.iter().filter(|e| names.contains(&e.message_id)).map(|e| (&e.message_id, e.remote_global_id)).collect();
+    assert_eq!(sent, [(&names[0], Some(4_000)), (&names[1], Some(5_000))]);
+}
+
+#[test]
 fn local_task_actions_work_without_network_credentials() {
     let ctx = context(fixture(), Arc::new(TestMail::default()));
     let store = ctx.read().unwrap();
@@ -2134,6 +2194,9 @@ fn an_oversize_online_attachment_is_refused_before_the_original_is_downloaded() 
     let error = service.attachment_document(id, 501).err().expect("An oversize file is refused");
     assert_eq!(error.code, "validation");
     assert!(error.message.contains("25 MB"), "{}", error.message);
+    assert_eq!(mail.original_downloads.load(Ordering::SeqCst), 0);
+    // Forwarded together they are refused too, and nothing is downloaded: the sizes listed are those of the files.
+    assert_eq!(service.attachment_files(id).unwrap_err().code, "validation");
     assert_eq!(mail.original_downloads.load(Ordering::SeqCst), 0);
 }
 

@@ -12,6 +12,8 @@ use std::{
 // Bound each background pass independently from the account's disk quota.
 // Later passes reuse confirmed content and continue with the missing messages.
 const OFFLINE_PASS_BYTES: u64 = 64 * 1024 * 1024;
+/// Said only for an offline copy, which promises to have everything. Online, the next sync finds where a message went.
+const MAILBOX_CHANGED: &str = "The mailbox changed during sync. Sync again to finish the offline copy.";
 
 pub fn sync_account_policy(
     account: &Account,
@@ -99,6 +101,18 @@ fn cached_content_ready(email: &Email) -> bool {
         })
 }
 
+/// The white space between two encoded words only separates them (RFC 2047, 6.2), and the parser keeps it inside quotes.
+fn joined_words(value: &str) -> String {
+    let mut parts = value.split("?=");
+    let mut joined = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        joined.push_str("?=");
+        let next = part.trim_start();
+        joined.push_str(if next.starts_with("=?") { next } else { part });
+    }
+    joined
+}
+
 /// The name of a part's file. The server gives the parameters as the message wrote them (`=?UTF-8?Q?…?=`,
 /// `filename*=UTF-8''…`, in pieces): the parser that reads whole messages decodes them.
 fn file_name(common: &imap_proto::BodyContentCommon<'_>) -> Option<String> {
@@ -108,7 +122,7 @@ fn file_name(common: &imap_proto::BodyContentCommon<'_>) -> Option<String> {
     for (header, parameters) in [("Content-Type: application/octet-stream", common.ty.params.as_ref()), ("Content-Disposition: attachment", disposition)] {
         headers.push_str(header);
         for (name, value) in parameters.into_iter().flatten() {
-            let value = value.replace(char::is_control, " ");
+            let value = joined_words(&value.replace(char::is_control, " "));
             // An encoded parameter is a token: it takes no quotes.
             headers.push_str(&if name.ends_with('*') { format!("; {name}={value}") } else { format!("; {name}=\"{value}\"") });
         }
@@ -116,6 +130,12 @@ fn file_name(common: &imap_proto::BodyContentCommon<'_>) -> Option<String> {
     }
     headers.push_str("\r\n");
     mail_parser::MessageParser::default().parse(headers.as_bytes())?.attachment_name().map(str::to_owned)
+}
+
+/// What a part weighs once decoded. The server counts it as it travels: in base64, 78 bytes a line for 57 of the file.
+fn file_size(part: &imap_proto::BodyContentSinglePart<'_>) -> u64 {
+    let travels = u64::from(part.octets);
+    if matches!(part.transfer_encoding, imap_proto::ContentEncoding::Base64) { travels * 57 / 78 } else { travels }
 }
 
 pub(super) fn attachment_metadata(
@@ -149,7 +169,7 @@ pub(super) fn attachment_metadata(
                 common.ty.ty.to_lowercase(),
                 common.ty.subtype.to_lowercase()
             ),
-            size: u64::from(other.octets),
+            size: file_size(other),
             path: None,
             inline_text: None,
         });
@@ -234,11 +254,7 @@ fn fetch_policy_extended<T: Read + Write>(
                 complete = false;
                 notice.get_or_insert_with(|| "Offline copy could not verify the mailbox identity. Sync again before relying on complete offline coverage.".into());
             }
-            let mut ids: Vec<_> = session
-                .uid_search("ALL")
-                .map_err(|e| e.to_string())?
-                .into_iter()
-                .collect();
+            let mut ids: Vec<_> = mail::search_uids(session, "ALL")?.into_iter().collect();
             ids.sort_unstable_by_key(|uid| std::cmp::Reverse(*uid));
             if folder.logical == "Inbox" { inbox_membership = Some((mailbox.uid_validity, ids.iter().copied().collect::<HashSet<_>>())); }
             if !offline {
@@ -252,12 +268,18 @@ fn fetch_policy_extended<T: Read + Write>(
                     .join(",");
                 let global_ids = extensions.map(|extension| extension.ids(&set)).transpose()?.unwrap_or_default();
                 let metadata = mail::fetch_rows(session, stream, batch)?;
-                if metadata.iter().map(|rows| rows.len()).sum::<usize>() != batch.len() {
-                    complete = false;
-                    notice.get_or_insert_with(|| "The mailbox changed during sync. Sync again to finish the offline copy.".into());
+                // A flag that changes meanwhile comes as a row of its own, without headers, also for a message nobody asked for:
+                // the rows kept are those asked for, each with its headers.
+                let mut rows: Vec<_> = metadata.iter().flat_map(|rows| rows.iter()).filter(|row| row.uid.is_some_and(|uid| batch.contains(&uid))).collect();
+                rows.sort_unstable_by_key(|row| (std::cmp::Reverse(row.uid), row.header().is_none()));
+                rows.dedup_by_key(|row| row.uid);
+                if extensions.is_some() && global_ids.is_empty() && !rows.is_empty() {
+                    return Err("Gmail did not identify the messages of this folder; sync again".into());
                 }
-                let mut rows: Vec<_> = metadata.iter().flat_map(|rows| rows.iter()).collect();
-                rows.sort_unstable_by_key(|row| std::cmp::Reverse(row.uid));
+                if rows.len() != batch.len() {
+                    complete = false;
+                    if offline { notice.get_or_insert_with(|| MAILBOX_CHANGED.into()); }
+                }
                 for row in rows {
                     let parsed = row.uid.zip(row.header()).and_then(|(uid, header)| {
                         mail::parse_message_inner(header, 0, account.id, None).map(|email| (uid, email))
@@ -272,7 +294,11 @@ fn fetch_policy_extended<T: Read + Write>(
                     email.remote_folder = Some(folder.remote.clone());
                     email.remote_uid_validity = mailbox.uid_validity;
                     email.remote_global_id = global_ids.get(&uid).copied();
-                    if extensions.is_some() && email.remote_global_id.is_none() { return Err("Mailbox changed while verifying Gmail identities; sync again".into()); }
+                    if extensions.is_some() && email.remote_global_id.is_none() {
+                        complete = false;
+                        if offline { notice.get_or_insert_with(|| MAILBOX_CHANGED.into()); }
+                        continue;
+                    }
                     email.folder = folder.logical.clone();
                     if let Some(structure) = row.bodystructure() {
                         // The headers alone of a message in parts read as an attachment of their own.
@@ -356,11 +382,15 @@ fn fetch_policy_extended<T: Read + Write>(
                                     let fetched = session
                                         .uid_fetch(uid.to_string(), "BODY.PEEK[]")
                                         .map_err(|e| e.to_string())?;
-                                    let raw = fetched
+                                    let Some(raw) = fetched
                                         .iter()
-                                        .find(|message| message.uid == Some(uid))
-                                        .and_then(|message| message.body())
-                                        .ok_or("Gmail did not return a complete message")?;
+                                        .filter(|message| message.uid == Some(uid))
+                                        .find_map(|message| message.body())
+                                    else {
+                                        complete = false;
+                                        notice.get_or_insert_with(|| MAILBOX_CHANGED.into());
+                                        continue;
+                                    };
                                     // Validate actual size before any managed file write.
                                     let mut preview =
                                         mail::parse_message_inner(raw, 0, account.id, None)
@@ -535,7 +565,7 @@ fn reconcile_known<T: Read + Write>(
         let Some(folder) = folders.iter().find(|folder| folder.logical == "Sent") else { continue };
         let mailbox = session.examine(&folder.remote).map_err(|e| e.to_string())?;
         let quoted = mail::imap_quote(&format!("<{}>", old.message_id.trim_matches(['<', '>'])))?;
-        let ids = session.uid_search(format!("HEADER Message-ID {quoted}")).map_err(|e| e.to_string())?;
+        let ids = mail::search_uids(session, format!("HEADER Message-ID {quoted}"))?;
         // Header equality is only a candidate lookup. Multiple physical
         // messages are ambiguous even if their contents happen to match.
         if ids.len() != 1 { continue; }
@@ -572,6 +602,7 @@ fn reconcile_known<T: Read + Write>(
     // What does not fit in the budget waits for the next sync: new mail is merged only after this pass.
     let deadline = Instant::now() + RECONCILE_BUDGET;
     let mut missing: HashMap<u64, &Email> = moved.into_iter().filter_map(|old| old.remote_global_id.map(|global| (global, old))).collect();
+    let mut moved_again = false;
     // Most of them are still in the Inbox: the history lists them by their place in All Mail. The
     // Gmail identities of the Inbox UIDs no row has say so in a few answers, instead of three
     // requests per message, which kept a large mailbox busy for minutes at every sync.
@@ -594,24 +625,28 @@ fn reconcile_known<T: Read + Write>(
             }
         }
     }
-    for folder in folders.iter().filter(|folder| !inbox_checked || folder.logical != "Inbox") {
+    // The bin and spam again at the end: one that goes there from All Mail meanwhile would be found nowhere, and called deleted.
+    let again = folders.iter().filter(|folder| matches!(folder.logical.as_str(), "Trash" | "Spam"));
+    for folder in folders.iter().filter(|folder| !inbox_checked || folder.logical != "Inbox").chain(again) {
         if missing.is_empty() { break; }
         let mailbox = session.examine(&folder.remote).map_err(|e| e.to_string())?;
         let mut globals: Vec<u64> = missing.keys().copied().collect();
         globals.sort_unstable();
         for chunk in globals.chunks(IDENTITY_SEARCH) {
             if Instant::now() > deadline { return Ok(()); }
-            let uids = session.uid_search(any_identity(chunk)).map_err(|e| e.to_string())?;
+            let uids = mail::search_uids(session, any_identity(chunk))?;
             if uids.is_empty() { continue; }
             if uids.len() > chunk.len() { return Err("Provider returned ambiguous message locations".into()); }
             let found = match (chunk, uids.iter().next()) {
                 ([global], Some(uid)) => HashMap::from([(*uid, *global)]),
                 _ => extensions.ids(&uid_set(uids.iter().copied()))?,
             };
+            moved_again |= found.len() < uids.len();
             place(session, &folder.remote, &folder.logical, mailbox.uid_validity, found, &mut missing, output)?;
         }
     }
-    if complete_membership {
+    // One found and gone before it said which it was may be any of those still missing: none is called deleted this time.
+    if complete_membership && !moved_again {
         for old in missing.into_values() {
             let mut tombstone = old.clone();
             tombstone.folder = "Trash".into();
@@ -645,7 +680,7 @@ fn any_identity(globals: &[u64]) -> String {
 }
 
 /// Takes from `missing` the messages `found` (their Gmail identity by UID) in the folder examined, and
-/// reports where they are and their flags.
+/// reports where they are and their flags. One that has moved again meanwhile waits for the next sync.
 fn place<T: Read + Write>(
     session: &mut imap::Session<T>, remote: &str, logical: &str, uid_validity: Option<u32>,
     found: HashMap<u32, u64>, missing: &mut HashMap<u64, &Email>, output: &mut Vec<Email>,
@@ -655,7 +690,8 @@ fn place<T: Read + Write>(
     for chunk in found.chunks(500) {
         let rows = session.uid_fetch(uid_set(chunk.iter().map(|(uid, _)| *uid)), "(UID FLAGS)").map_err(|e| e.to_string())?;
         for (uid, global) in chunk {
-            let Some(row) = rows.iter().find(|row| row.uid == Some(*uid)) else { return Err("Mailbox changed during membership reconciliation".into()); };
+            // What stays in `missing` is taken for deleted.
+            let Some(row) = rows.iter().find(|row| row.uid == Some(*uid)) else { missing.remove(global); continue; };
             let Some(old) = missing.remove(global) else { return Err("Provider returned ambiguous message locations".into()); };
             let mut incoming = old.clone();
             incoming.folder = logical.into();
@@ -671,12 +707,15 @@ fn place<T: Read + Write>(
     Ok(())
 }
 
-fn verified_sent_echo(old: &Email, raw: &[u8]) -> Option<Email> {
+/// The copy of `old`, sent from here, that `raw` is at the provider: same Message-ID, sender, recipients, subject, text and files.
+pub(super) fn verified_sent_echo(old: &Email, raw: &[u8]) -> Option<Email> {
     use sha2::{Digest, Sha256};
     if !old.local_sent || old.outgoing_fingerprint.is_empty() { return None; }
     let mut incoming = mail::parse_message_inner(raw, old.id, old.account_id, None)?;
     if incoming.message_id.trim_matches(['<', '>']) != old.message_id.trim_matches(['<', '>']) { return None; }
     let parsed = mail_parser::MessageParser::default().parse(raw)?;
+    // Its line in the message does not keep every space, and a subject without text is read as a stand-in: it stays as it was written.
+    if crate::domain::mail_identity::same_words(parsed.subject().unwrap_or_default(), &old.subject) { incoming.subject.clone_from(&old.subject); }
     let fingerprint = crate::domain::mail_identity::outgoing_fingerprint(&incoming, &mail::file_digests(&parsed));
     if fingerprint != old.outgoing_fingerprint { return None; }
     incoming.outgoing_fingerprint = fingerprint;
@@ -809,6 +848,23 @@ fn an_online_attachment_is_found_by_the_ids_the_reader_listed_even_with_an_unnam
 }
 
 #[cfg(test)]
+#[test]
+fn an_online_attachment_is_found_also_when_its_name_is_read_with_other_spaces() {
+    let listed = |id, name: &str, mime: &str| crate::model::Attachment { id, name: name.into(), mime: mime.into(), ..Default::default() };
+    // Two encoded words on one line: the server's list gives the name without the space between them, the whole message with it.
+    let raw = b"From: test@example.com\r\nSubject: Report\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=parts\r\n\r\n--parts\r\nContent-Type: text/plain\r\n\r\nBody.\r\n--parts\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"=?UTF-8?Q?Perch=C3=A9?= =?UTF-8?Q?_no=2Epdf?=\"\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERi0=\r\n--parts--\r\n";
+    for name in ["Perché no.pdf", "Perché  no.pdf"] {
+        let email = Email { id: 9, attachments: vec![listed(30, name, "application/pdf")], ..Default::default() };
+        assert_eq!(attachment_from_original(raw, &email, 30).as_deref(), Ok(&b"%PDF-"[..]), "{name}");
+    }
+    // Two files whose names differ only in a space stay apart, in whatever order the row has them.
+    let raw = b"From: test@example.com\r\nSubject: Scans\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=parts\r\n\r\n--parts\r\nContent-Type: text/plain\r\n\r\nBody.\r\n--parts\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=\"a b.txt\"\r\n\r\nfirst\r\n--parts\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename=ab.txt\r\n\r\nsecond\r\n--parts--\r\n";
+    let email = Email { id: 9, attachments: vec![listed(30, "ab.txt", "text/plain"), listed(20, "a b.txt", "text/plain")], ..Default::default() };
+    assert_eq!(attachment_from_original(raw, &email, 20).unwrap(), b"first");
+    assert_eq!(attachment_from_original(raw, &email, 30).unwrap(), b"second");
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::{
@@ -864,7 +920,7 @@ mod tests {
     }
     #[test]
     fn authoritative_absence_retains_cache_tasks_as_local_trash() {
-        let (mut session, _) = policy_session(format!("{}{}", roles(), absent_responses(3, 4)));
+        let (mut session, _) = policy_session(format!("{}{}", roles(), absent_responses(3, 5)));
         let mut output = vec![];
         reconcile_known(&mut session, &NoExtensions, &Account { id: 3, ..Default::default() }, &vec![cached_inbox()].into(), Some(&(Some(7), HashSet::new())), &mut output).unwrap();
         assert_eq!(output.len(), 1);
@@ -937,7 +993,7 @@ mod tests {
         let (mut session, commands) = policy_session(format!(
             "{}* OK [UIDVALIDITY 8] stable\r\na3 OK examined\r\n* SEARCH 41\r\na4 OK searched\r\n* 1 FETCH (UID 41 FLAGS ())\r\na5 OK fetched\r\n\
              * 0 EXISTS\r\na6 OK examined\r\n* SEARCH\r\na7 OK searched\r\n\
-             * OK [UIDVALIDITY 12] stable\r\na8 OK examined\r\n* SEARCH 90\r\na9 OK searched\r\n* 1 FETCH (UID 90 FLAGS (\\Seen))\r\na10 OK fetched\r\n", roles()));
+             * OK [UIDVALIDITY 12] stable\r\na8 OK examined\r\n* SEARCH 90\r\na9 OK searched\r\n* 1 FETCH (UID 90 FLAGS (\\Seen))\r\na10 OK fetched\r\n{}", roles(), absent_responses(11, 2)));
         let identities = Identities(HashMap::from([(41, 10_001), (90, 10_002)]), Mutex::default());
         let mut output = vec![];
         reconcile_known(&mut session, &identities, &Account { id: 3, ..Default::default() }, &from_history(3).into(), Some(&(Some(7), HashSet::new())), &mut output).unwrap();
@@ -958,6 +1014,97 @@ mod tests {
         assert_eq!(output[0].remote_uid_validity, Some(12));
         assert!(output[0].pinned && output[0].read);
         assert!(!output[0].remote_deleted);
+    }
+    #[test]
+    fn a_message_binned_while_it_is_looked_for_is_in_the_bin_and_not_deleted() {
+        // In All Mail while the bin is searched, in the bin while All Mail is.
+        let (mut session, _) = policy_session(format!(
+            "{}{}* OK [UIDVALIDITY 8] stable\r\na9 OK examined\r\n* SEARCH 41\r\na10 OK searched\r\n* 1 FETCH (UID 41 FLAGS ())\r\na11 OK fetched\r\n", roles(), absent_responses(3, 3)));
+        let mut output = vec![];
+        reconcile_known(&mut session, &NoExtensions, &Account { id: 3, ..Default::default() }, &from_history(1).into(), Some(&(Some(7), HashSet::new())), &mut output).unwrap();
+        assert_eq!(output.iter().map(|row| (row.folder.as_str(), row.uid, row.remote_deleted)).collect::<Vec<_>>(), [("Trash", Some(41), false)]);
+    }
+    #[test]
+    fn a_message_that_moves_again_while_it_is_looked_for_is_neither_an_error_nor_deleted() {
+        // Found in the bin by the search, no longer there when its flags are asked for.
+        let (mut session, _) = policy_session(format!("{}* OK [UIDVALIDITY 8] stable\r\na3 OK examined\r\n* SEARCH 41\r\na4 OK searched\r\na5 OK fetched\r\n", roles()));
+        let mut output = vec![];
+        reconcile_known(&mut session, &NoExtensions, &Account { id: 3, ..Default::default() }, &from_history(1).into(), Some(&(Some(7), HashSet::new())), &mut output).unwrap();
+        assert!(output.is_empty(), "it stays as it was until the next sync: {output:?}");
+        // Of two found together, one leaves before its identity is asked for.
+        let (mut session, _) = policy_session(format!(
+            "{}* OK [UIDVALIDITY 8] stable\r\na3 OK examined\r\n* SEARCH 41 42\r\na4 OK searched\r\n* 1 FETCH (UID 41 FLAGS ())\r\na5 OK fetched\r\n{}", roles(), absent_responses(6, 4)));
+        let one = Identities(HashMap::from([(41, 10_001)]), Mutex::default());
+        reconcile_known(&mut session, &one, &Account { id: 3, ..Default::default() }, &from_history(2).into(), Some(&(Some(7), HashSet::new())), &mut output).unwrap();
+        assert_eq!(output.iter().map(|row| (row.id, row.folder.as_str(), row.remote_deleted)).collect::<Vec<_>>(), [(1, "Trash", false)]);
+    }
+    const ONE_ROW: &str = "From: sender@example.com\r\nSubject: Online\r\nMessage-ID: <online@example.com>\r\nDate: Sun, 01 Nov 2026 10:00:00 +0000\r\n\r\n";
+    const EVERY_FOLDER: &str = "* LIST (\\All) \"/\" \"All\"\r\n* LIST (\\Sent) \"/\" \"Sent\"\r\n* LIST (\\Trash) \"/\" \"Bin\"\r\n* LIST (\\Junk) \"/\" \"Junk\"\r\n* LIST (\\Drafts) \"/\" \"Drafts\"\r\na2 OK listed\r\n";
+    /// Two messages in the inbox, and the answer that carries the headers of `uids` alone.
+    fn inbox_of_two(list: &str, uids: &[u32]) -> String {
+        let rows: String = uids.iter().map(|uid| format!("* 1 FETCH (UID {uid} FLAGS () RFC822.SIZE 200 BODY[HEADER] {{{}}}\r\n{ONE_ROW})\r\n", ONE_ROW.len())).collect();
+        format!("{list}* OK [UIDVALIDITY 7] stable\r\n* 2 EXISTS\r\na3 OK examined\r\n* SEARCH 8 9\r\na4 OK searched\r\n{rows}a5 OK fetched\r\n")
+    }
+    fn sync_two(offline: bool, max_bytes: u64, replies: String, identities: &Identities) -> Result<PolicySyncBatch, String> {
+        let (mut session, _) = policy_session(replies);
+        let mut account = Account { id: 3, ..Default::default() };
+        account.storage_policy.keep_all_offline = offline;
+        fetch_policy_extended(&mut session, &account, &std::env::temp_dir(), &SyncRequest { max_bytes: Some(max_bytes), known: &Default::default() }, Some(identities), None)
+    }
+    fn both() -> Identities {
+        Identities(HashMap::from([(8, 10_008), (9, 10_009)]), Mutex::default())
+    }
+    #[test]
+    fn a_message_that_leaves_during_the_sync_is_no_trouble_for_an_online_account() {
+        let result = sync_two(false, 100_000, inbox_of_two("a2 OK listed\r\n", &[9]), &both()).unwrap();
+        assert_eq!(result.batch.emails.iter().map(|row| row.uid).collect::<Vec<_>>(), [Some(9)]);
+        assert_eq!(result.notice, None);
+    }
+    #[test]
+    fn a_flag_that_changes_during_the_sync_is_no_trouble() {
+        // The server says it in the middle of another answer, with the UID or without, and for a message that is not being read too.
+        for news in ["* 2 FETCH (FLAGS (\\Seen))\r\n", "* 2 FETCH (UID 9 FLAGS (\\Seen))\r\n", "* 1 FETCH (UID 7 FLAGS (\\Seen))\r\n"] {
+            let replies = inbox_of_two("a2 OK listed\r\n", &[8, 9]).replace("a4 OK searched\r\n", &format!("a4 OK searched\r\n{news}"));
+            let result = sync_two(false, 100_000, replies, &both()).unwrap();
+            assert_eq!(result.batch.emails.iter().map(|row| row.uid).collect::<Vec<_>>(), [Some(9), Some(8)], "{news}");
+            assert_eq!(result.notice, None, "{news}");
+        }
+    }
+    #[test]
+    fn a_flag_that_changes_during_a_search_is_no_trouble() {
+        // Said inside the list of the messages, which is then asked for again.
+        let replies = inbox_of_two("a2 OK listed\r\n", &[8, 9]).replace("a5 OK", "a6 OK").replace("a4 OK searched\r\n",
+            "* 2 FETCH (UID 9 FLAGS (\\Seen))\r\na4 OK searched\r\n* SEARCH 8 9\r\na5 OK searched\r\n");
+        let result = sync_two(false, 100_000, replies, &both()).unwrap();
+        assert_eq!(result.batch.emails.iter().map(|row| row.uid).collect::<Vec<_>>(), [Some(9), Some(8)]);
+        assert_eq!(result.notice, None);
+    }
+    #[test]
+    fn a_message_that_leaves_during_the_sync_leaves_the_offline_copy_unfinished() {
+        let result = sync_two(true, 0, inbox_of_two(EVERY_FOLDER, &[9]) + &absent_responses(6, 5), &both()).unwrap();
+        assert_eq!(result.notice.as_deref(), Some("The mailbox changed during sync. Sync again to finish the offline copy."));
+        assert!(!result.offline_complete);
+    }
+    #[test]
+    fn a_message_that_leaves_before_its_content_comes_does_not_stop_the_offline_copy() {
+        let whole = format!("{ONE_ROW}Hello\r\n");
+        let contents = format!("a6 OK fetched\r\n* 1 FETCH (UID 8 BODY[] {{{}}}\r\n{whole})\r\na7 OK fetched\r\n", whole.len());
+        let result = sync_two(true, 100_000, inbox_of_two(EVERY_FOLDER, &[8, 9]) + &contents + &absent_responses(8, 5), &both()).unwrap();
+        assert_eq!(result.batch.emails.iter().map(|row| (row.uid, row.body.trim())).collect::<Vec<_>>(), [(Some(8), "Hello")]);
+        assert_eq!(result.notice.as_deref(), Some("The mailbox changed during sync. Sync again to finish the offline copy."));
+        assert!(!result.offline_complete);
+    }
+    #[test]
+    fn a_row_without_its_gmail_identity_waits_for_the_next_sync_and_the_others_are_kept() {
+        let one = Identities(HashMap::from([(8, 10_008)]), Mutex::default());
+        let result = sync_two(false, 100_000, inbox_of_two("a2 OK listed\r\n", &[8, 9]), &one).unwrap();
+        assert_eq!(result.batch.emails.iter().map(|row| (row.uid, row.remote_global_id)).collect::<Vec<_>>(), [(Some(8), Some(10_008))]);
+        assert_eq!(result.notice, None);
+    }
+    #[test]
+    fn no_identity_at_all_is_a_failure_that_is_said() {
+        let none = Identities(HashMap::new(), Mutex::default());
+        assert_eq!(sync_two(false, 100_000, inbox_of_two("a2 OK listed\r\n", &[8, 9]), &none).err().as_deref(), Some("Gmail did not identify the messages of this folder; sync again"));
     }
     #[test]
     fn sent_echo_requires_full_payload_not_just_matching_headers() {
@@ -1068,13 +1215,12 @@ mod tests {
         assert!(notice.unwrap().contains("partial"));
     }
 
-    #[test]
-    fn attachment_descriptors_do_not_require_content_or_local_files() {
+    /// A PDF as the server describes it: how it travels, and how many bytes that takes.
+    fn listed_pdf(transfer_encoding: imap_proto::ContentEncoding<'static>, octets: u32) -> imap_proto::BodyStructure<'static> {
         use imap_proto::{
-            BodyContentCommon, BodyContentSinglePart, BodyStructure, ContentDisposition,
-            ContentEncoding, ContentType,
+            BodyContentCommon, BodyContentSinglePart, BodyStructure, ContentDisposition, ContentType,
         };
-        let structure = BodyStructure::Basic {
+        BodyStructure::Basic {
             common: BodyContentCommon {
                 ty: ContentType {
                     ty: "APPLICATION",
@@ -1092,13 +1238,34 @@ mod tests {
                 id: None,
                 md5: None,
                 description: None,
-                transfer_encoding: ContentEncoding::Base64,
-                octets: 20_000_000,
+                transfer_encoding,
+                octets,
             },
             extension: None,
-        };
+        }
+    }
+
+    #[test]
+    fn the_size_of_a_listed_file_is_the_files_own() {
+        use imap_proto::ContentEncoding;
+        // The server counts a part as it travels: in base64 a file of 10 MB is 14 348 936 bytes.
+        for (encoding, octets, size) in [
+            (ContentEncoding::Base64, 14_348_936, 10_485_760),
+            (ContentEncoding::Base64, 0, 0),
+            (ContentEncoding::SevenBit, 1_000, 1_000),
+            (ContentEncoding::QuotedPrintable, 1_000, 1_000),
+        ] {
+            let mut listed = Vec::new();
+            attachment_metadata(&listed_pdf(encoding, octets), &mut listed);
+            assert_eq!(listed[0].size, size);
+        }
+    }
+
+    #[test]
+    fn attachment_descriptors_do_not_require_content_or_local_files() {
+        use imap_proto::{BodyContentCommon, ContentDisposition, ContentEncoding, ContentType};
         let mut attachments = Vec::new();
-        attachment_metadata(&structure, &mut attachments);
+        attachment_metadata(&listed_pdf(ContentEncoding::Base64, 20_000_000), &mut attachments);
         assert_eq!(attachments.len(), 1);
         assert_eq!(attachments[0].name, "report.pdf");
         assert_eq!(attachments[0].mime, "application/pdf");
@@ -1110,6 +1277,8 @@ mod tests {
             vec![("FILENAME", "=?UTF-8?B?UGVyY2jDqSBuby5wZGY=?=")],
             vec![("FILENAME*", "UTF-8''Perch%C3%A9%20no.pdf")],
             vec![("FILENAME*0*", "UTF-8''Perch%C3%A9"), ("FILENAME*1*", "%20no.pdf")],
+            vec![("FILENAME", "=?UTF-8?Q?Perch=C3=A9?= =?UTF-8?Q?_no=2Epdf?=")],
+            vec![("FILENAME", "=?UTF-8?Q?Perch=C3=A9?=\r\n =?UTF-8?B?IG5vLnBkZg==?=")],
         ] {
             let common = BodyContentCommon {
                 ty: ContentType { ty: "APPLICATION", subtype: "PDF", params: None },
@@ -1119,6 +1288,8 @@ mod tests {
             };
             assert_eq!(file_name(&common).as_deref(), Some("Perché no.pdf"), "{parameters:?}");
         }
+        // The spaces the sender did write stay.
+        assert_eq!(joined_words("due  spazi, =?UTF-8?Q?citt=C3=A0?= e altro"), "due  spazi, =?UTF-8?Q?citt=C3=A0?= e altro");
     }
 
     #[test]

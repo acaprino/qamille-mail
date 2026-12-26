@@ -102,6 +102,29 @@ test('wrappers translate the inner backend message and keep third-party text', (
     backendTextItalian('Sync stopped before completion: Gmail message could not be read. Confirmed downloads are retained; sync again to continue.'),
     'Sincronizzazione interrotta prima del completamento: Impossibile leggere il messaggio di Gmail. I download confermati sono conservati; sincronizza di nuovo per continuare.',
   );
+  assert.equal(
+    backendTextItalian('Gmail did not identify the messages of this folder; sync again'),
+    'Gmail non ha dato gli identificativi dei messaggi di questa cartella; sincronizza di nuovo.',
+  );
+  assert.equal(
+    backendTextItalian('The mail server did not finish its answer. Try again.'),
+    'Il server di posta non ha completato la risposta. Riprova.',
+  );
+});
+
+test('an archive Gmail cannot do says how to go on', () => {
+  assert.equal(
+    backendTextItalian('Gmail does not list this message yet. Try again in a moment.'),
+    'Gmail non elenca ancora questo messaggio. Riprova tra un momento.',
+  );
+  assert.equal(
+    backendTextItalian('Enable "All Mail" in Gmail (Settings, Labels, Show in IMAP) to archive messages and remove labels'),
+    'Attiva «Tutti i messaggi» in Gmail (Impostazioni, Etichette, Mostra in IMAP) per archiviare i messaggi e togliere le etichette.',
+  );
+  assert.equal(
+    backendTextItalian('Gmail did not find this message in All Mail'),
+    'Gmail non trova questo messaggio in «Tutti i messaggi». Sincronizza e riprova.',
+  );
 });
 
 test('desktop send path and MCP settings messages are translated', () => {

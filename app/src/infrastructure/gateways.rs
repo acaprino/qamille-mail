@@ -1,8 +1,10 @@
 use super::{ai, oauth, rag, secret};
 #[cfg(test)]
 use super::mail;
+#[cfg(test)]
+use crate::domain::model::Account;
 use crate::application::{AppError, AppResult, ports::*};
-use crate::domain::model::{Account, Category, Email, Settings, Store};
+use crate::domain::model::{Category, Email, Settings, Store};
 use std::sync::{Arc, atomic::AtomicBool};
 
 pub struct SystemClock;

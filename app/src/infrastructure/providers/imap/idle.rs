@@ -95,7 +95,7 @@ impl<T: Read + Write + SetReadTimeout> IdleWatch<T> {
         self.stream
             .get_mut()
             .set_read_timeout(Some(remaining))
-            .map_err(external)?;
+            .map_err(io_error)?;
         let limit = (64 * 1024 + 1 - self.partial.len()) as u64;
         let read = self
             .stream

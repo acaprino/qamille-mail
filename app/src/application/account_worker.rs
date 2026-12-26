@@ -608,7 +608,12 @@ fn run_job(
             let _ = reply.send(result);
             Ok(())
         }
-        Job::SaveSenders { .. } => todo!(),
+        Job::SaveSenders { expected, settings, reply } => {
+            let result = super::workspace::WorkspaceService::new(context.clone()).save_sender_settings(account_id, expected, settings);
+            // As above: the dialog that asked shows the error.
+            let _ = reply.send(result);
+            Ok(())
+        }
         Job::Sync => mail.sync_account(account_id).and_then(|report| {
             if report.errors.is_empty() {
                 Ok(())

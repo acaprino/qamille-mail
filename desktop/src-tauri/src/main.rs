@@ -565,17 +565,23 @@ fn setup_app(
             // `app-event` does not.
             std::thread::sleep(std::time::Duration::from_secs(8));
             let mut last = String::new();
+            // The network can come up after Qamille: a failure is said when the next pass fails too.
+            let mut failing = false;
             loop {
                 match sync.tick(std::time::Instant::now()) {
                     // Only a pass that ran says the failure is over: `Ok(None)` (nothing was
                     // due) must not make the same error come back every five minutes.
-                    Ok(Some(_)) => last.clear(),
+                    Ok(Some(_)) => {
+                        failing = false;
+                        last.clear();
+                    }
                     Ok(None) => {}
                     Err(error) => {
-                        if error.message != last {
+                        if failing && error.message != last {
                             notices::say(&sync_handle, error.message.clone());
                             last = error.message;
                         }
+                        failing = true;
                     }
                 }
                 std::thread::sleep(std::time::Duration::from_secs(1));
@@ -588,16 +594,22 @@ fn setup_app(
         // Every enabled Google book is read at startup and then every 10 minutes;
         // each distinct failure reaches the main window once.
         let mut last = String::new();
+        // The network can come up after Qamille: a book that cannot be read is said when the
+        // next read, a minute later, fails too.
+        let mut failing = false;
         // Let the main window attach its listeners: a notice waits for it (`notices.rs`),
         // `contacts-changed` does not.
         std::thread::sleep(std::time::Duration::from_secs(5));
         loop {
-            let message = match contacts.sync_all() {
-                Ok(report) => qamille::application::contact_sync::refused_write(&report.writes)
-                    .or_else(|| report.books.iter().filter(|b| !b.consent_required).find_map(|b| b.error.clone()))
-                    .unwrap_or_default(),
-                Err(error) => error.message,
+            let (refused, unread) = match contacts.sync_all() {
+                Ok(report) => (
+                    qamille::application::contact_sync::refused_write(&report.writes),
+                    report.books.iter().filter(|b| !b.consent_required).find_map(|b| b.error.clone()),
+                ),
+                Err(error) => (None, Some(error.message)),
             };
+            let lasts = std::mem::replace(&mut failing, unread.is_some());
+            let message = refused.or(unread.filter(|_| lasts)).unwrap_or_default();
             if message != last {
                 if !message.is_empty() {
                     notices::say(&contacts_handle, message.clone());
@@ -605,7 +617,7 @@ fn setup_app(
                 last = message;
             }
             let _ = contacts_handle.emit("contacts-changed", ());
-            std::thread::sleep(std::time::Duration::from_secs(600));
+            std::thread::sleep(std::time::Duration::from_secs(if failing && !lasts { 60 } else { 600 }));
         }
     })?;
     let sync_state = state.clone();

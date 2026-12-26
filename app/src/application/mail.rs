@@ -1486,8 +1486,11 @@ impl MailService {
     pub fn attachment_files(&self, id: u64) -> AppResult<Vec<(std::ffi::OsString, Vec<u8>)>> {
         const TOO_LARGE: &str = "Attachments exceed the 25 MB limit";
         const NOT_DOWNLOADED: &str = "Some messages could not be downloaded. Nothing was attached.";
-        let shown = self.read(id)?.attachments;
-        if shown.is_empty() {
+        let read = self.read(id)?;
+        let shown = read.attachments;
+        // A picture without a name is in the text and not in the list: only the original has it.
+        let pictures = read.body_html.to_ascii_lowercase().contains("cid:");
+        if shown.is_empty() && !pictures {
             return Ok(Vec::new());
         }
         let stored = self.context.read_shared()?.email(id).cloned().ok_or_else(|| AppError::missing("Message"))?;
@@ -1504,7 +1507,7 @@ impl MailService {
         let files = match original {
             Some(raw) => {
                 let files = crate::domain::attached_message::files(&raw).map_err(AppError::validation)?;
-                if files.is_empty() {
+                if files.is_empty() && !shown.is_empty() {
                     return Err(AppError::external(NOT_DOWNLOADED));
                 }
                 files

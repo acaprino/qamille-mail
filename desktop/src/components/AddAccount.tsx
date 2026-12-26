@@ -1,6 +1,6 @@
 // «Aggiungi account»: one window that first asks what kind of mailbox it is, then only for what that kind needs. Google
 // asks for nothing here: its page opens in the browser. A connection goes on if the window is closed meanwhile: a notice
-// says how it ended, and what was typed is still here if it failed. For a certified mailbox whose password expired the
+// says how it ended, and what was typed is still here if it failed. For a mailbox whose password is no longer good the
 // window is its form alone.
 import { useEffect, useId, useRef, useState, type ComponentProps, type FormEvent } from 'react';
 import Button from '../ui/Button';
@@ -15,7 +15,7 @@ import Note from '../ui/Note';
 import { call, errorText } from '../lib/api';
 import { useReturnFocus } from '../lib/focus-return';
 import { tr } from '../lib/i18n';
-import { PEC_PROVIDERS, pecForm, pecMailbox } from '../lib/pec';
+import { PEC_PROVIDERS, isPec, pecForm, pecMailbox } from '../lib/pec';
 import { tick } from '../lib/tick';
 import type { Account, MailboxConnection } from '../lib/types';
 import PecFields from './PecFields';
@@ -25,7 +25,7 @@ type Step = 'kind' | 'pec' | 'password';
 export type AddAccountProps = {
   open: boolean;
   close: () => void;
-  /** The certified mailbox to give a new password to; absent to add one. */
+  /** The mailbox to give a new password to; absent to add one. */
   renewing?: Account;
   signInWithGoogle: () => void;
   /** The guide to one's own Google client, for the first Google account; absent where it is not needed. */
@@ -41,10 +41,10 @@ function Window(props: Omit<ComponentProps<typeof Dialog>, 'open'>) {
 }
 
 export default function AddAccount({ open, close, renewing, signInWithGoogle, googleGuide, connected, notify }: AddAccountProps) {
-  const first: Step = renewing ? 'pec' : 'kind';
+  const first: Step = !renewing ? 'kind' : isPec(renewing) ? 'pec' : 'password';
   const [step, setStep] = useState<Step>(first);
   const [pec, setPec] = useState(() => pecForm(renewing));
-  const [login, setLogin] = useState({ name: '', email: '', password: '' });
+  const [login, setLogin] = useState({ name: renewing?.name ?? '', email: renewing?.email ?? '', password: '' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const formId = useId();
@@ -95,7 +95,7 @@ export default function AddAccount({ open, close, renewing, signInWithGoogle, go
         if (!renewing) setPec(pecForm());
       } else {
         connected(await call<MailboxConnection>('connect_password', login), tr('Account collegato', 'Account connected'));
-        setLogin({ name: '', email: '', password: '' });
+        if (!renewing) setLogin({ name: '', email: '', password: '' });
       }
       reset();
       if (shown.current) close();
@@ -202,10 +202,10 @@ export default function AddAccount({ open, close, renewing, signInWithGoogle, go
           ) : (
             <Column gap="md">
               <FormField label="Email" required>
-                <Input type="email" value={login.email} onChange={(e) => setLogin({ ...login, email: e.currentTarget.value })} />
+                <Input type="email" value={login.email} onChange={(e) => setLogin({ ...login, email: e.currentTarget.value })} disabled={!!renewing} />
               </FormField>
               <FormField label={tr('Password per le app', 'App password')} required>
-                <Input type="password" value={login.password} onChange={(e) => setLogin({ ...login, password: e.currentTarget.value })} autoComplete="off" />
+                <Input type="password" autoFocus={!!renewing} value={login.password} onChange={(e) => setLogin({ ...login, password: e.currentTarget.value })} autoComplete="off" />
               </FormField>
               <FormField label={tr("Nome dell'account", 'Account name')} help={tr('Facoltativo: è il nome che vedi in Qamille.', 'Optional: the name you see in Qamille.')}>
                 <Input value={login.name} onChange={(e) => setLogin({ ...login, name: e.currentTarget.value })} />

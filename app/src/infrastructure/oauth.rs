@@ -201,10 +201,10 @@ fn agent() -> ureq::Agent {
 pub const SIGN_IN_EXPIRED: &str = "Google no longer accepts this sign-in. Please sign in with Google again. With a project in Testing mode this happens every 7 days.";
 
 /// The error of a mail provider call whose failure travels as text: `sign_in_expired` when it carries
-/// Google's refusal of the sign-in (`SIGN_IN_EXPIRED`, also inside "IMAP login: …"), else `external`.
-/// The mail sync tells a sign-in to renew from a network error by this code.
+/// a refusal of the sign-in (`SIGN_IN_EXPIRED`, or the answer of the mail server after "IMAP login: "),
+/// else `external`. The mail sync tells a sign-in to renew from a network error by this code.
 pub fn provider_error(message: String) -> AppError {
-    if message.contains(SIGN_IN_EXPIRED) {
+    if message.contains(SIGN_IN_EXPIRED) || crate::application::connectivity::sign_in_refused(&message) {
         AppError::new("sign_in_expired", message)
     } else {
         AppError::external(message)

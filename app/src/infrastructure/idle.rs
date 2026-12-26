@@ -44,7 +44,7 @@ impl<T: Read + Write + SetReadTimeout> IdleWatch<T> {
             let mut client = imap::Client::new(CommandStream(&mut stream));
             client.read_greeting().map_err(external)?;
             let mut session =
-                super::mail::authenticate(client, account).map_err(AppError::external)?;
+                super::mail::authenticate(client, account).map_err(super::oauth::provider_error)?;
             if !session.capabilities().map_err(external)?.has_str("IDLE") {
                 return Err(AppError::new(
                     "idle_unsupported",

@@ -1704,17 +1704,20 @@ fn concurrent_writers_both_commit() {
     let writer = |tag: &'static str| {
         let repo = SqliteStoreRepository::open_with_busy_timeout(scratch.db(), Duration::ZERO).unwrap();
         thread::spawn(move || {
+            let mut last = Duration::ZERO;
             for round in 0..ROUNDS {
-                // A small gap keeps the two writers from pinning the lock at a
-                // near-100% duty cycle; collisions stay frequent (they must be,
-                // or the test proves nothing) while a retry round always finds
-                // a free moment.
-                thread::sleep(Duration::from_millis(50));
+                // A gap as long as the last write keeps the two writers from
+                // pinning the lock at a near-100% duty cycle, on a slow disk
+                // too; collisions stay frequent (they must be, or the test
+                // proves nothing) while a retry round always finds a free moment.
+                thread::sleep(last.max(Duration::from_millis(50)));
+                let started = Instant::now();
                 repo.transaction(&mut |s| {
                     s.emails[0].labels.push(format!("{tag}-{round}"));
                     Ok(())
                 })
                 .unwrap_or_else(|error| panic!("{tag}-{round} failed: {}", error.message));
+                last = started.elapsed();
             }
         })
     };

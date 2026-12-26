@@ -1514,9 +1514,9 @@ function MainWindow() {
         // A message put away from its row without being opened comes back as it was: opening it would mark it read.
         if (s.page.items.some((e) => e.read && e.message_ids.includes(op.email_id))) await open(op.email_id);
       } else {
-        // The refresh keeps only the newest snapshot, and that one can still be on its way: the draft is asked for then.
-        const back = (workspace: Workspace | null) => workspace?.drafts.find((d) => d.id === op.draft_id);
-        const draft = back(s.workspace) ?? back(await call<Workspace>('workspace_snapshot'));
+        // The page may still wait for its newest snapshot: what it holds can be older than the last save, or miss the draft.
+        const { drafts } = await call<Workspace>('workspace_snapshot');
+        const draft = drafts.find((d) => d.id === op.draft_id);
         if (draft) openComposer(draft);
       }
     } catch (error) {

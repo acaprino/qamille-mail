@@ -5,7 +5,7 @@
 //! attachment of the second attachment of that message.
 use mail_parser::{Address, MessageParser, MimeHeaders, PartType};
 use serde::Serialize;
-use std::borrow::Cow;
+use std::{borrow::Cow, collections::HashMap};
 
 /// Deeper chains are refused: real forwards nest two or three levels.
 pub const MAX_DEPTH: usize = 8;
@@ -178,8 +178,26 @@ pub fn files(raw: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
 
 /// The pictures the text of a message asks for (`cid:`), by Content-ID and in the order asked: as many as fit in
 /// `at_once` bytes, and always the first. What the message does not carry is left out.
-pub fn pictures(_raw: &[u8], _ids: &[String], _at_once: usize) -> Vec<(String, Vec<u8>)> {
-    todo!()
+pub fn pictures(raw: &[u8], ids: &[String], at_once: usize) -> Vec<(String, Vec<u8>)> {
+    let Some(message) = MessageParser::default().parse(raw) else { return Vec::new() };
+    // By name, once: the sender chooses how many names and how many parts there are.
+    let mut parts = HashMap::new();
+    for part in message.attachments() {
+        if let Some(id) = part.content_id() {
+            parts.entry(id).or_insert(part);
+        }
+    }
+    let mut found: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut used = 0;
+    for id in ids {
+        let Some(part) = parts.get(id.as_str()) else { continue };
+        used += part.contents().len();
+        if !found.is_empty() && used > at_once {
+            break;
+        }
+        found.push((id.clone(), part.contents().to_vec()));
+    }
+    found
 }
 
 pub fn parse(raw: &[u8]) -> Result<AttachedMessage, String> {

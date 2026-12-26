@@ -1647,8 +1647,26 @@ impl MailService {
     }
     /// The pictures the text of a message asks for (`cid:`), or of the message attached there (`attached`, addressed as in
     /// `attached_document`). Some of them each time: an empty answer means there are no others.
-    pub fn pictures(&self, _id: u64, _attached: Option<(u64, &[u32])>, _cids: &[String]) -> AppResult<Vec<InlinePicture>> {
-        todo!()
+    pub fn pictures(&self, id: u64, attached: Option<(u64, &[u32])>, cids: &[String]) -> AppResult<Vec<InlinePicture>> {
+        let found = if let Some((attachment_id, path)) = attached {
+            let document = self.attached_document(id, attachment_id, path)?;
+            crate::domain::attached_message::pictures(&document.bytes, cids, super::ports::PICTURES_AT_ONCE)
+        } else {
+            let store = crate::domain::undo::project_shared(self.context.read_shared()?);
+            let email = store.email(id).cloned().ok_or_else(|| AppError::missing("Message"))?;
+            let account = if email.remote_only {
+                self.context.account(&store, email.account_id)?
+            } else {
+                // A certified message is read from this computer, with no sign-in.
+                store.account(email.account_id).cloned().ok_or_else(|| AppError::missing("Account"))?
+            };
+            self.context.mail.inline_pictures(&account, &email, cids)?
+        };
+        Ok(found.into_iter().map(|(cid, bytes)| {
+            // The first bytes say what it is, never the sender.
+            let kind = super::document_preview_ports::content_type(&bytes).filter(|kind| kind.starts_with("image/"));
+            InlinePicture { cid, src: kind.map(|kind| format!("data:{kind};base64,{}", crate::domain::text::base64(&bytes))) }
+        }).collect())
     }
     /// The presets of a schedule menu (`snooze`, `reminder`, `sendLater`), first those the menu shows, each with its
     /// label (the value `snooze`, `changeReminder` and `setDue` take) and the moment it lands at in the person's zone.

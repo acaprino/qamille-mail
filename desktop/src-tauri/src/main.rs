@@ -250,6 +250,7 @@ fn main() {
             mail_sync_status,
             read_attachment,
             read_attached_message,
+            message_pictures,
             attachment_preview_source,
             attachment_save,
             saved_files::saved_file_open, saved_files::saved_file_reveal,

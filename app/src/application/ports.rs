@@ -435,6 +435,9 @@ pub trait MailWatch: Send {
     fn wait(&mut self, timeout: std::time::Duration) -> AppResult<bool>;
 }
 
+/// How many bytes of pictures one answer to the page carries: they cross to it as text, a third larger.
+pub const PICTURES_AT_ONCE: usize = 8 * 1024 * 1024;
+
 pub trait MailGateway: Send + Sync {
     fn list_sender_aliases(&self, _account: &Account) -> AppResult<Vec<crate::model::SenderAlias>> {
         Err(AppError::new("unsupported_capability", "Sender import is unavailable for this account"))
@@ -517,8 +520,11 @@ pub trait MailGateway: Send + Sync {
         ))
     }
     /// See `domain::attached_message::pictures`. An adapter that can download only those parts overrides this.
-    fn inline_pictures(&self, _account: &Account, _email: &Email, _ids: &[String]) -> AppResult<Vec<(String, Vec<u8>)>> {
-        todo!()
+    fn inline_pictures(&self, account: &Account, email: &Email, ids: &[String]) -> AppResult<Vec<(String, Vec<u8>)>> {
+        let raw = self.originals(account, std::slice::from_ref(email))?.pop().unwrap_or_default();
+        // The message its sender wrote travels inside the certified one.
+        let raw = crate::domain::pec::open(&raw).and_then(|envelope| envelope.inner).unwrap_or(raw);
+        Ok(crate::domain::attached_message::pictures(&raw, ids, PICTURES_AT_ONCE))
     }
     fn thread(&self, _account: &Account, _email: &Email) -> AppResult<Vec<Email>> {
         Err(super::AppError::external(

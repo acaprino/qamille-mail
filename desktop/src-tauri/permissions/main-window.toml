@@ -139,6 +139,7 @@ permissions = [
   "allow-mail-sync-status",
   "allow-read-attachment",
   "allow-read-attached-message",
+  "allow-message-pictures",
   "allow-attachment-preview-source",
   "allow-attachment-save",
   "allow-saved-file-open",

@@ -124,6 +124,12 @@ fn local_lifecycle_revisions_profiles_import_and_concurrent_creation() {
         calendar::call(context.clone(), "import_events", &json!({"handle":handle})).unwrap();
     assert_eq!(preview["count"], 1);
     assert_eq!(context.read().unwrap().events.len(), 1);
+    // A calendar file received by mail has the alphabet it was sent in.
+    let received = imports.join("visita.ics");
+    std::fs::write(&received, b"BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:Visita in citt\xE0\r\nDTSTART;VALUE=DATE:20261102\r\nDTEND;VALUE=DATE:20261103\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n").unwrap();
+    let received = qamille::mcp::files::register(&received).unwrap();
+    let preview = calendar::call(context.clone(), "import_events", &json!({"handle":received["handle"]})).unwrap();
+    assert_eq!(preview["events"][0]["title"], "Visita in città");
     let range = json!({"from":"2026-10-24","to":"2026-10-27","limit":1});
     assert_eq!(
         calendar::call(context.clone(), "list_events", &range).unwrap()["total"],

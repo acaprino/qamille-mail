@@ -340,12 +340,17 @@ fn document_preview_service_returns_the_kind_and_bytes_of_previewable_attachment
         attachment(79, "Letter.DOCX", "PK"),
         attachment(80, "notes.txt", "plain"),
         attachment(81, "Foto.JPG", "JFIF"),
+        attachment(82, "documento senza tipo", "%PDF-1.7"),
+        attachment(83, "scansione", "GIF89a"),
     ];
     let mail = MailService::new(context(store, Arc::new(TestMail::default())));
     let previews = DocumentPreviewService::new(mail);
     assert_eq!(previews.document_source(id, 77, &[]).unwrap(), ("pdf", b"%PDF".to_vec()));
     assert_eq!(previews.document_source(id, 79, &[]).unwrap(), ("docx", b"PK".to_vec()));
     assert_eq!(previews.document_source(id, 81, &[]).unwrap(), ("image", b"JFIF".to_vec()));
+    // Without an extension the first bytes say it.
+    assert_eq!(previews.document_source(id, 82, &[]).unwrap(), ("pdf", b"%PDF-1.7".to_vec()));
+    assert_eq!(previews.document_source(id, 83, &[]).unwrap(), ("image", b"GIF89a".to_vec()));
     assert_eq!(previews.document_source(id, 80, &[]).unwrap_err().code, "preview_unsupported");
     assert_eq!(previews.document_source(id, 78, &[]).unwrap_err().code, "validation");
     assert_eq!(previews.document_source(id, 99, &[]).unwrap_err().code, "not_found");
@@ -2216,6 +2221,57 @@ fn an_attachment_with_a_local_file_still_reads_from_disk() {
     assert_eq!(mail.original_downloads.load(Ordering::SeqCst), 0);
 }
 
+#[test]
+fn a_text_file_in_a_message_keeps_the_bytes_it_was_sent_with() {
+    use qamille::domain::attached_message::{files, nested, parse};
+    use qamille::infrastructure::{attach::read_text, mail::parse_message, mail_index_source::parse_content};
+    let message = |boundary: &str, part: &[u8]| [
+        format!("From: ada@example.com\r\nSubject: Conti\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary={boundary}\r\n\r\n--{boundary}\r\nContent-Type: text/plain\r\n\r\nEcco.\r\n--{boundary}\r\n").as_bytes(),
+        part,
+        format!("\r\n--{boundary}--\r\n").as_bytes(),
+    ].concat();
+    let indexed = |raw: &[u8]| parse_content(raw, &Email::default()).unwrap().email.attachments.remove(0);
+    let dir = std::env::temp_dir().join(format!("qamille-text-file-{}", std::process::id()));
+    let csv = b"citt\xE0;perch\xE9";
+    for (encoding, body) in [("8bit", &csv[..]), ("quoted-printable", &b"citt=E0;perch=E9"[..]), ("base64", &b"Y2l0dOA7cGVyY2jp"[..])] {
+        for charset in ["", "; charset=iso-8859-1"] {
+            let what = format!("{encoding}{charset}");
+            let head = format!("Content-Type: text/csv; name=conti.csv{charset}\r\nContent-Disposition: attachment; filename=conti.csv\r\nContent-Transfer-Encoding: {encoding}\r\n\r\n");
+            let raw = message("in", &[head.as_bytes(), body].concat());
+            assert_eq!(files(&raw).unwrap(), [("conti.csv".to_string(), csv.to_vec())], "forwarded, {what}");
+            assert_eq!(parse(&raw).unwrap().attachments[0].size, 12, "{what}");
+            // Inside another message: the places are counted on the message that holds the part.
+            let outer = message("out", &[&b"Content-Type: message/rfc822\r\n\r\n"[..], &raw[..]].concat());
+            assert_eq!(nested(&outer, &[0, 0]).unwrap().1, csv, "of an attached message, {what}");
+            let kept = parse_message(&raw, 1, 1, &dir).unwrap().attachments.remove(0);
+            assert_eq!(std::fs::read(kept.path.unwrap()).unwrap(), csv, "on this computer, {what}");
+            assert_eq!(kept.size, 12, "{what}");
+            assert!(kept.inline_text.is_none(), "its words are in the file alone, {what}");
+            let listed = indexed(&raw);
+            assert_eq!(listed.inline_text.as_deref(), Some("città;perché"), "found by the search, {what}");
+            assert_eq!(listed.size, 12, "listed by the index, {what}");
+        }
+    }
+    // An alphabet only the message declares: the file keeps its bytes, and its words are still read. A byte that alphabet
+    // does not have is lost alone, and a file that is UTF-8, or has the mark of UTF-16, is read so all the same.
+    for (charset, note, words) in [
+        ("koi8-r", &b"\xF0\xD2\xC9\xD7\xC5\xD4"[..], "Привет"),
+        ("iso-8859-15", &b"Totale 15 \xA4"[..], "Totale 15 €"),
+        ("iso-8859-7", &b"\xD4\xE9\xEC\xDE: 10 \xA4"[..], "Τιμή: 10 \u{fffd}"),
+        ("iso-8859-1", "città".as_bytes(), "città"),
+        ("iso-8859-1", &b"\xFF\xFEc\0i\0t\0t\0\xE0\0"[..], "città"),
+    ] {
+        let head = format!("Content-Type: text/plain; name=nota.txt; charset={charset}\r\nContent-Disposition: attachment; filename=nota.txt\r\n\r\n");
+        let raw = message("in", &[head.as_bytes(), note].concat());
+        assert_eq!(files(&raw).unwrap()[0].1, note, "{charset}");
+        assert_eq!(indexed(&raw).inline_text.as_deref(), Some(words), "{charset}");
+        let kept = parse_message(&raw, 1, 1, &dir).unwrap().attachments.remove(0);
+        // The assistant quotes a kept file only if it reads there what was indexed.
+        assert_eq!(read_text(&kept).as_deref(), Ok(words), "on this computer, {charset}");
+        assert_eq!(std::fs::read(kept.path.unwrap()).unwrap(), note, "on this computer, {charset}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
 
 #[test]
 fn default_gateway_attachment_bytes_errors() {

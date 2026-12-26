@@ -1284,6 +1284,29 @@ mod tests {
     }
 
     #[test]
+    fn a_file_indexed_before_its_alphabet_was_looked_for_is_still_quoted() {
+        let root = temporary_root();
+        for (name, bytes, then) in [
+            ("conti.csv", &b"\xEF\xBB\xBFcitt\xC3\xA0;15"[..], "\u{feff}città;15"),
+            ("pagina.html", &b"<p>citt\xE0;15</p>"[..], "citt\u{fffd};15"),
+        ] {
+            let path = root.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            let file = crate::model::Attachment { id: 70, name: name.into(), path: Some(path.to_string_lossy().into_owned()), ..Default::default() };
+            let store = Store { emails: vec![Email { id: 7, attachments: vec![file], ..Default::default() }].into(), ..Default::default() };
+            // The text it has now, and the one it had when the passage was indexed.
+            for source in ["città;15", then] {
+                let start = source.find("citt").unwrap();
+                let reference = PassageReference { start: start as u32, end: source.len() as u32, source_hash: Sha256::digest(source.as_bytes()).into() };
+                let mut hits = [Hit { attachment_id: 70, reference: Some(reference), ..hit(7, 0.8) }];
+                hydrate_hits(&store, &mut hits);
+                assert_eq!(hits[0].passage, &source[start..], "{name}");
+            }
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn index_peak_admission_includes_old_and_new_records_per_account() {
         use crate::domain::{
             model::Account,

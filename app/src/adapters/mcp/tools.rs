@@ -2170,6 +2170,21 @@ mod tests {
         assert!(call(ctx, "read_email", &json!({"id":8,"account_id":2})).is_err());
     }
     #[test]
+    fn the_files_of_a_message_are_listed_without_their_text() {
+        let ctx = context();
+        ctx.update(|store| {
+            store.emails[0].attachments = vec![crate::model::Attachment { id: 41, name: "nota.txt".into(), inline_text: Some("Totale 15 €".into()), ..Default::default() }];
+            Ok(())
+        })
+        .unwrap();
+        let listed = call(ctx.clone(), "list_attachments", &json!({"email_id":8})).unwrap();
+        let read = call(ctx, "read_email", &json!({"id":8})).unwrap();
+        for file in [&listed["data"]["items"][0], &read["data"]["attachments"][0]] {
+            assert_eq!(file["name"], "nota.txt");
+            assert!(file.get("inline_text").is_none());
+        }
+    }
+    #[test]
     fn file_task_storage_is_tested_in_an_isolated_child() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../checks")

@@ -10,7 +10,7 @@ test('autosave and chips keep the same first recipient, including a quoted name'
   assert.deepEqual(uniqueRecipients([first, ...splitRecipients('JANE@example.invalid; other@example.invalid')]),
     [first, 'other@example.invalid']);
 });
-import { contactPatch } from '../src/lib/contact-edit.ts';
+import { contactPatch, vcfText } from '../src/lib/contact-edit.ts';
 import { emptyContact } from '../src/lib/types.ts';
 
 test('a contact edit preserves independent updates and rejects conflicting fields or changed sources', () => {
@@ -57,6 +57,12 @@ test('contact search ignores accents, a hidden contact stays hidden and a file w
   command('contacts_hide', { id: card.id, hidden: false }, [mail]);
   assert.equal(found([mail]), 1);
   assert.throws(() => command('contacts_import_vcf', { text: 'not a vcard' }), { message: 'This file has no contacts' });
+});
+
+test('a .vcf received by mail is read in the alphabet it was sent in', () => {
+  const card = 'BEGIN:VCARD\r\nFN:Niccolò\r\nEND:VCARD\r\n';
+  assert.equal(vcfText(Buffer.from(card)), card);
+  assert.equal(vcfText(Buffer.from(card, 'latin1')), card);
 });
 
 test('a contact containing a comma, semicolon or quoted name stays one address', () => {

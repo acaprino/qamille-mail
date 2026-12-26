@@ -832,6 +832,19 @@ fn an_online_attachment_is_the_part_its_id_names_even_when_names_repeat() {
 
 #[cfg(test)]
 #[test]
+fn an_online_text_file_keeps_its_bytes_and_is_read_with_its_accents() {
+    let raw = b"From: ada@example.com\r\nSubject: Conti\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nEcco.\r\n--b\r\nContent-Type: text/csv; name=conti.csv\r\nContent-Disposition: attachment; filename=conti.csv\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\ncitt=E0;perch=E9\r\n--b--\r\n";
+    let listed = crate::model::Attachment { id: 20, name: "conti.csv".into(), mime: "text/csv".into(), ..Default::default() };
+    let email = Email { id: 9, attachments: vec![listed], ..Default::default() };
+    assert_eq!(attachment_from_original(raw, &email, 20).unwrap(), b"citt\xE0;perch\xE9");
+    assert_eq!(parse_downloaded_content(raw, &email, true).unwrap().attachments[0].inline_text.as_deref(), Some("città;perché"));
+    // An alphabet only the message declares is still read.
+    let raw = b"From: ada@example.com\r\nSubject: Nota\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nEcco.\r\n--b\r\nContent-Type: text/plain; name=nota.txt; charset=koi8-r\r\nContent-Disposition: attachment; filename=nota.txt\r\n\r\n\xF0\xD2\xC9\xD7\xC5\xD4\r\n--b--\r\n";
+    assert_eq!(parse_downloaded_content(raw, &email, true).unwrap().attachments[0].inline_text.as_deref(), Some("Привет"));
+}
+
+#[cfg(test)]
+#[test]
 fn an_online_attachment_is_found_by_the_ids_the_reader_listed_even_with_an_unnamed_part() {
     // The calendar part has no file name, so the server structure does not
     // list it and the stored ids skip it, while the parser counts it first.

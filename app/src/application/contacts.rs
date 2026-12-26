@@ -341,7 +341,8 @@ impl ContactService {
             .map(|c| self.view(&snapshot, c))
             .collect();
         let total = matching.len();
-        let limit = if query.limit == 0 { 60 } else { query.limit };
+        let reached = query.reach.as_ref().and_then(|id| matching.iter().position(|c| &c.id == id)).map_or(0, |at| (at + 1).saturating_sub(query.offset));
+        let limit = (if query.limit == 0 { 60 } else { query.limit }).max(reached);
         let end = (query.offset + limit).min(total);
         let items = matching.into_iter().skip(query.offset).take(limit).collect();
         Ok(ContactPage { items, total, next_offset: (end < total).then_some(end) })

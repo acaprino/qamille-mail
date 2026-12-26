@@ -93,7 +93,7 @@ export default function Contacts({ accounts, notify, writeTo }: ContactsProps) {
   }));
   const fileInput = useRef<HTMLInputElement>(null);
   const sequence = useRef(0);
-  const requested = useRef({ query: '', limit: CONTACT_PAGE_SIZE });
+  const requested = useRef<{ query: string; limit: number; reach?: string }>({ query: '', limit: CONTACT_PAGE_SIZE });
   const notifyRef = useRef(notify);
   notifyRef.current = notify;
   const say = (message: string, error?: boolean) => notifyRef.current(message, error);
@@ -123,6 +123,7 @@ export default function Contacts({ accounts, notify, writeTo }: ContactsProps) {
             include_hidden: showHidden,
             offset,
             limit,
+            reach: requested.current.reach,
           },
         }),
         call<DuplicateView[]>('contacts_duplicates', { includePossible: true }),
@@ -248,6 +249,7 @@ export default function Contacts({ accounts, notify, writeTo }: ContactsProps) {
           });
     s.form = null;
     s.selectedId = result.id;
+    requested.current.reach = result.id; // also for the reading that `contacts-changed` starts
     await load();
   }
   function askDelete(c: ContactView) {

@@ -16,7 +16,9 @@ riproduce il caso della RFC 9051 §7.1, consultata il 26 dicembre 2026. Un avvis
 da OK conserva UIDVALIDITY, UIDNEXT e il numero di messaggi. Se arriva un rifiuto
 con l'etichetta del comando l'apertura fallisce.
 
-La sostituzione di `imap` è il passo 5
-di [ADR-0016](../adr/ADR-0016-adapter-per-provider.md). Prima di cambiare libreria, ripetere
-gli stessi casi con [Gmail](gmail.md) e con la [PEC](pec.md). Un esito incerto di un'operazione
-che modifica la casella richiede una verifica dello stato prima di un altro tentativo.
+Il [lettore dei comandi](../../app/src/infrastructure/providers/imap/protocol/)
+usa `imap-proto` 0.17 per i dati delle risposte. Consuma i letterali per il numero
+di byte dichiarato e aspetta l’etichetta del comando. Tratta un rifiuto esplicito
+e una risposta interrotta in modo diverso. Nel secondo caso chiude la sessione
+anche per i comandi estesi. Prima di ripetere una modifica incerta occorre
+verificare lo stato della casella.

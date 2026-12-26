@@ -212,25 +212,10 @@ impl<T: Read + Write> Extensions<T> {
             }
         }
     }
-    pub(crate) fn drain_reply(&self, failed: &[u8]) -> Result<(), String> {
-        let mut stream = self.stream.lock().map_err(|_| "IMAP stream lock failed")?;
-        // Until the completion is read nobody else may use this connection.
-        self.poisoned.store(true, Ordering::Relaxed);
-        if let Some(size) = literal_size(failed) {
-            let skipped = io::copy(&mut stream.by_ref().take(size as u64), &mut io::sink()).map_err(|e| e.to_string())?;
-            if skipped != size as u64 {
-                return Err("The mail server closed the connection during a reply".into());
-            }
-            Self::read_line(&mut stream, &mut 0)?;
-        }
-        while Self::read_line(&mut stream, &mut 0)?.starts_with(b"* ") {}
-        self.poisoned.store(false, Ordering::Relaxed);
-        Ok(())
-    }
 }
 
 /// Size of an IMAP literal (`{n}` or `{n+}`) that ends a response line.
-fn literal_size(line: &[u8]) -> Option<usize> {
+pub(super) fn literal_size(line: &[u8]) -> Option<usize> {
     let line = line.strip_suffix(b"}\r\n")?;
     let open = line.iter().rposition(|b| *b == b'{')?;
     let digits = line[open + 1..].strip_suffix(b"+").unwrap_or(&line[open + 1..]);
@@ -251,7 +236,7 @@ impl<T: Read + Write> Session<T> {
     pub(crate) fn open<E>(stream: T, sign_in: impl FnOnce(protocol::Client<LineStream<T>>) -> Result<protocol::Session<LineStream<T>>, E>) -> Result<Self, E> {
         let stream = Arc::new(Mutex::new(BufReader::new(stream)));
         let poisoned = Arc::new(AtomicBool::new(false));
-        let inner = sign_in(protocol::Client::new(LineStream(stream.clone(), poisoned.clone())))?;
+        let inner = sign_in(protocol::Client::with_state(LineStream(stream.clone(), poisoned.clone()), poisoned.clone()))?;
         Ok(Self {
             inner,
             extensions: Extensions {
@@ -263,7 +248,7 @@ impl<T: Read + Write> Session<T> {
             socket: None,
         })
     }
-    /// Says goodbye. imap's own `logout` panics when a command that failed half way left its answer to read.
+    /// A failed or incomplete exchange makes the connection unusable, even for logout.
     pub(crate) fn logout(&mut self) -> Result<(), String> {
         if let (Some(socket), Ok(stream)) = (self.socket, self.extensions.stream.lock()) {
             let socket = socket(stream.get_ref());

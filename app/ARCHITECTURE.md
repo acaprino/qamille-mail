@@ -166,3 +166,11 @@ The desktop reads the list from `pec_catalog`. Its offline preview fixture is
 checked against the serialized catalog. Every operator keeps the same PEC
 account ID and credential scheme. Retry policy applies only to a delivery
 known to have failed before acceptance.
+
+### IMAP responses
+
+`infrastructure/providers/imap/protocol/` owns the commands, tagged replies
+and literal boundaries. `reader.rs` bounds time and response size.
+`types.rs` exposes the parsed values consumed by mail adapters. Only a
+completed reply may trigger a fallback for malformed message structure.
+A framing error invalidates both standard commands and extensions.

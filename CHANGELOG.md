@@ -3,6 +3,10 @@
 One section per release, newest first: `## <version>` and what changed for whoever uses the app. The section of the
 version the files hold is the release's notes on GitHub; the pull request into main is refused without it.
 
+## Unreleased
+
+- A mailbox warning such as “disk almost full” no longer interrupts a successful search, download, flag change or save to Sent.
+
 ## 0.0.12
 
 **Memory and speed with a large mailbox**

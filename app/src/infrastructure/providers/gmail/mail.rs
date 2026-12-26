@@ -196,14 +196,10 @@ fn gmail_thread_id(response: &[u8], uid: u32) -> Option<u64> {
     None
 }
 
-// imap 2.x rejects X-GM-THRID while reading FETCH, but exposes the complete
-// unparsed response. Consume this dedicated session: its tagged completion may
-// still be buffered, so it must never be reused for another command or logout.
 #[cfg(test)]
 fn fetch_thread_id<T: std::io::Read + std::io::Write>(mut s: protocol::Session<T>, uid: u32) -> Result<u64, String> {
     let response = match s.run_command_and_read_response(format!("UID FETCH {uid} (X-GM-THRID)")) {
         Ok(response) => response,
-        Err(protocol::Error::Parse(protocol::error::ParseError::Invalid(response))) => response,
         Err(error) => return Err(error.to_string()),
     };
     gmail_thread_id(&response, uid).ok_or_else(|| "The server did not provide a conversation ID".into())
@@ -675,7 +671,7 @@ pub fn apply_uid_action<T:std::io::Read+std::io::Write>(s: &mut protocol::Sessio
         Remote::Label(label) => {
             let label = encode_modified_utf7(&label);
             let _ = s.create(&label);
-            s.uid_copy(&set, imap_quote(&label)?)
+            s.uid_copy(&set, &label)
         }
         Remote::Archive | Remote::RemoveLabel(_) => return Err("Gmail label changes need the extension session".into()),
         Remote::Spam=>unreachable!("Spam was resolved to the provider folder before dispatch"),

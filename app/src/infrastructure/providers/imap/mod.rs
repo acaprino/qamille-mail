@@ -1,6 +1,6 @@
 //! Shared IMAP operations. Authentication policy, folder roles and
 //! extension commands are supplied by the adapter.
-pub use ::imap as protocol;
+pub mod protocol;
 pub use imap_proto as syntax;
 pub mod idle;
 pub(crate) mod wire;

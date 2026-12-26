@@ -223,7 +223,7 @@ fn three_imap_servers_and_the_original_agree_on_the_files() {
         ];
         for (i, raw) in originals.into_iter().enumerate() {
             // A literal may span several lines. Consume one whole FETCH at a time.
-            let (remaining, response) = syntax::parse_response(responses)
+            let (remaining, response) = syntax::Response::parse(responses)
                 .unwrap_or_else(|e| panic!("{server} message {}: {e:?}", i + 1));
             responses = remaining;
             let Response::Fetch(seq, values) = response else { panic!("Expected FETCH from {server}") };

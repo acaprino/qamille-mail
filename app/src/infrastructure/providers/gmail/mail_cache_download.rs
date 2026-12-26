@@ -915,7 +915,6 @@ mod tests {
 
     struct NoExtensions;
     impl ResponseStream for NoExtensions {
-        fn drain(&self, _failed: &[u8]) -> Result<(), String> { Ok(()) }
     }
     impl GmailExtensions for NoExtensions {
         fn ids(&self, _: &str) -> Result<std::collections::HashMap<u32, u64>, String> { panic!("Membership searches already use the verified global ID") }
@@ -964,7 +963,6 @@ mod tests {
     /// Gmail identities by UID, the answers a real `Extensions` reads beside imap.
     struct Identities(HashMap<u32, u64>, Mutex<Vec<String>>);
     impl ResponseStream for Identities {
-        fn drain(&self, _failed: &[u8]) -> Result<(), String> { Ok(()) }
     }
     impl GmailExtensions for Identities {
         fn ids(&self, sequence: &str) -> Result<HashMap<u32, u64>, String> {

@@ -8,7 +8,7 @@ import { CommandError, call, errorText } from '../lib/api';
 import { decodeSourceFrame } from '../lib/embedded-preview/source-frame';
 import { EmbeddedPreviewSession } from '../lib/embedded-preview/session';
 import { humanSize } from '../lib/file-size';
-import { fixedBackendText, isItalian, tr } from '../lib/i18n';
+import { engineText, fixedBackendText, isItalian, tr } from '../lib/i18n';
 import { savedFileActions, savedFileNotice } from '../lib/saved-file';
 import { useReactive } from '../lib/store';
 import type { NoticeAction } from '../ui/Toaster';
@@ -48,6 +48,8 @@ const noPath: number[] = [];
 function uniqueWarnings(values: string[]): string[] {
   return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
 }
+const engineError = (error: unknown) =>
+  engineText(error instanceof Error ? error.message : String(error), 'L’anteprima di questo documento non è riuscita: scaricalo per aprirlo.');
 
 export default function AttachmentPreview({ emailId, attachment, path = noPath, notify }: AttachmentPreviewProps) {
   // Everything here is read again after awaits: it lives in one always-current object.
@@ -145,7 +147,7 @@ export default function AttachmentPreview({ emailId, attachment, path = noPath, 
         return;
       }
       s.status = 'error';
-      s.errorMessage = errorText(error);
+      s.errorMessage = next ? engineError(error) : errorText(error);
     }
   }
 
@@ -195,7 +197,7 @@ export default function AttachmentPreview({ emailId, attachment, path = noPath, 
       return true;
     } catch (error) {
       if (expectedOpen !== tokens.current.open) return false;
-      s.pageError = errorText(error);
+      s.pageError = engineError(error);
       return false;
     }
   }
@@ -352,7 +354,12 @@ export default function AttachmentPreview({ emailId, attachment, path = noPath, 
         />
       )}
       {!!s.warnings.length && (
-        <Note title={tr('Note sull’anteprima', 'Preview notes')} items={s.warnings.map(fixedBackendText)} />
+        <Note
+          title={tr('Note sull’anteprima', 'Preview notes')}
+          items={uniqueWarnings(
+            s.warnings.map((note) => engineText(note, 'Alcune parti del documento non si vedono nell’anteprima: ci sono nel file scaricato.')),
+          )}
+        />
       )}
 
       {status === 'loading' ? (

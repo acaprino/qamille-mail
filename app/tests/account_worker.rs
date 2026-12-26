@@ -740,3 +740,26 @@ fn repeated_history_failure_waits_for_another_sync() {
     worker.stop();
     assert_eq!(gateway.history_calls.load(Ordering::SeqCst), 1);
 }
+
+/// The dialog that asked shows the refusal: a notice would say it a second time.
+#[test]
+fn a_refused_sender_save_answers_only_who_asked() {
+    use qamille::application::workspace::SenderSettings;
+    let mut store = Store::default();
+    store.accounts.push(Account { oauth_client_id: "client".into(), ..account(1) });
+    let recorder = Arc::new(Recorder::default());
+    // This gateway cannot list the verified senders, so nothing is saved.
+    let context = context(store, Gateway::new(None, None), recorder.clone());
+    let worker = spawn_worker(1, &context);
+    let (reply, answer) = std::sync::mpsc::channel();
+    let settings = SenderSettings {
+        aliases: vec![SenderAlias { email: "team@example.com".into(), ..Default::default() }],
+        ..Default::default()
+    };
+    worker.submit(Priority::UserAction, Job::SaveSenders { expected: SenderSettings::default(), settings, reply }).unwrap();
+    let refused = answer.recv_timeout(Duration::from_secs(10)).expect("the worker did not answer").unwrap_err();
+    worker.stop();
+    assert_eq!(refused.code, "unsupported_capability");
+    assert!(context.read().unwrap().accounts[0].aliases.is_empty());
+    assert_eq!(recorder.notices(), 0, "{:?}", recorder.notice_texts());
+}

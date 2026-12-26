@@ -651,6 +651,18 @@ export default [
     await box.getByLabel(/^Indirizzo alias/).fill(email);
     await app.field('Nome mittente', box).fill('Assistenza');
     await app.choose('Firma predefinita', 'Studio', box);
+    assert.equal(await box.getByText('Qamille non può controllarlo').count(), 0);
+    // Added in Gmail but not confirmed yet: a message sent with it would arrive from the main address.
+    const listed = { sendAsEmail: email, verificationStatus: 'pending' };
+    app.box.aliases = [...(app.box.aliases ?? []), listed];
+    app.google.latency = 3000;
+    try {
+      await app.button('Salva mittente', box).click();
+      await app.button('Controllo in Gmail…', box).waitFor();
+    } finally { app.google.latency = 0; }
+    await note(app, `Gmail non ha verificato ${email}`).waitFor();
+    assert.ok(!(await aliases()).some((a) => a.email === email));
+    listed.verificationStatus = 'accepted';
     await app.button('Salva mittente', box).click();
     await box.waitFor({ state: 'hidden' });
     const made = (await aliases()).find((a) => a.email === email);
@@ -678,6 +690,23 @@ export default [
       await until(`${one} is gone`, async () => !(await aliases()).some((a) => a.email === one));
     }
     app.box.aliases = [];
+  }],
+  ['Alias con una password per le app: la pagina dice che Qamille non può controllarlo, e lo salva', async (app) => {
+    const email = 'reception@example.invalid';
+    await studio(app);
+    const aliases = async () => (await account(app, OTHER)).aliases.map((a) => a.email);
+    await app.section('Firme e alias');
+    await app.choose('Account', new RegExp(OTHER), content(app));
+    await app.button('Aggiungi alias').click();
+    const box = dialog(app, 'Aggiungi alias');
+    await box.getByText('Con una password per le app Qamille non può controllarlo').waitFor();
+    await box.getByLabel(/^Indirizzo alias/).fill(email);
+    await app.button('Salva mittente', box).click();
+    await box.waitFor({ state: 'hidden' });
+    assert.deepEqual(await aliases(), [email]);
+    await app.button(`Rimuovi alias ${email}`).click();
+    await app.button('Rimuovi alias', dialog(app, `Rimuovere ${email}?`)).click();
+    await until('the alias is gone', async () => !(await aliases()).length);
   }],
   ['Firme: «Elimina firma» la toglie anche dall’indirizzo che la usava', async (app) => {
     const { id } = await stored(app, 'Studio');

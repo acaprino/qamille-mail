@@ -160,6 +160,7 @@ permissions = [
   "allow-save-signature",
   "allow-open-link",
   "allow-take-launch-mailto",
+  "allow-take-background-notices",
   "allow-mail-handler-status",
   "allow-mail-handler-register",
   "allow-mail-handler-unregister",

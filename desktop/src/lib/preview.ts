@@ -1127,6 +1127,9 @@ export async function previewCommand(
       return previewServer(command, args);
     case 'configure_indexing':
       throw new Error('Open the desktop app to configure local mail indexing.');
+    // Said by the program's background work (src-tauri/src/notices.rs): a browser has none.
+    case 'take_background_notices':
+      return [];
     // mailto: links from outside the page (src-tauri/src/launch_args.rs, mail_handler.rs): a browser
     // has no other program to hand one over, and no Windows to offer Qamille to.
     case 'take_launch_mailto':

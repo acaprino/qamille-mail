@@ -47,6 +47,7 @@ import { installWindowCloseHandler, registerCloseGuard } from './lib/window-clos
 import { paintWindowBackground } from './lib/native-window';
 import { installWindowShell, windowAppearance, zoomWindow } from './lib/window-shell';
 import { installNotificationOpen } from './lib/notification-open';
+import { installBackgroundNotices } from './lib/background-notices';
 import Icon from './ui/Icon';
 import Avatar, { AvatarGroup } from './ui/Avatar';
 import UndoStack from './components/UndoStack';
@@ -1974,16 +1975,19 @@ function MainWindow() {
       void listen('startup-recovery-done', () => void refresh())
         .then((unsubscribe) => (disposed ? unsubscribe() : unsubscribers.push(unsubscribe)))
         .catch((error) => notify(errorText(error), true));
-      for (const [name, handler] of [
-        ['workspace-changed', () => void refresh()],
-        ['background-notice', (event: { payload: string }) => notify(backendText(event.payload), true)],
-      ] as const) {
-        void listen<string>(name, handler).then((unsubscribe) => {
-          if (disposed) return unsubscribe();
-          unsubscribers.push(unsubscribe);
-          if (name === 'workspace-changed') void refresh();
-        });
-      }
+      void listen('workspace-changed', () => void refresh()).then((unsubscribe) => {
+        if (disposed) return unsubscribe();
+        unsubscribers.push(unsubscribe);
+        void refresh();
+      });
+      unsubscribers.push(
+        installBackgroundNotices({
+          say: (text) => notify(backendText(text), true),
+          failed: (error) => notify(errorText(error), true),
+          listen,
+          call,
+        }),
+      );
     }
     // Google calendars are read into the local cache at startup and every 5 minutes, so the
     // calendar page already shows every appointment when it opens.

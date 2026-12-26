@@ -39,6 +39,10 @@ including inline images. `Part::bytes` is the payload to save or forward. `Part:
 is input to preview and search. Only open a nested message when the caller enters that
 attachment. The IMAP listing and the complete message both produce `FileInfo`.
 Sections belong to the source that numbered them. Only decoded payloads have exact sizes.
+`body.rs` selects body alternatives and reading order. `encoding.rs` separates
+transport decoding from charset conversion. If the declared transfer encoding
+is invalid, the saved file retains its original bytes. `files.rs` resolves
+attachment names, while `metadata.rs` calculates section paths and sizes.
 `domain/pec.rs` interprets the envelope and receipts, `infrastructure/attach.rs`
 writes files, and `infrastructure/mail_cache.rs` owns the shared cache prefix.
 See [ADR-0017](../docs/adr/ADR-0017-formato-dei-messaggi.md) and the

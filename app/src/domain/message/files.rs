@@ -1,5 +1,6 @@
 //! Keep the decoded file distinct from any text produced for display or indexing.
-use mail_parser::{Charset, Encoding, MessagePart};
+use super::encoding::{part_bytes, part_text};
+use mail_parser::MessagePart;
 use std::borrow::Cow;
 
 /// Whether an attachment should open as a message rather than a document.
@@ -119,45 +120,6 @@ impl<'a> Part<'a> {
     pub(crate) fn ordinal(self) -> usize {
         self.index
     }
-}
-
-/// Decode transport only. If a sender declares a false encoding, the
-/// original bytes are safer than the decoder's best guess.
-fn part_bytes(part: MessagePart<'_>) -> Cow<'_, [u8]> {
-    let raw = part.raw_body();
-    if part.encoding() == Encoding::QuotedPrintable {
-        // The delimiter owns the final CRLF. On a real line ending remove
-        // transport padding and the soft break, never an escaped space.
-        let line_end = matches!(part.message().source_bytes().get(part.offset_end() as usize), Some(b'\r' | b'\n'));
-        if line_end {
-            let mut line = raw;
-            while let [rest @ .., b' ' | b'\t' | b'\r' | b'\x0C'] = line {
-                line = rest;
-            }
-            line = line.strip_suffix(b"=").unwrap_or(line);
-            if line.len() != raw.len() {
-                let (decoded, broken) = Encoding::QuotedPrintable.decode_checked(line);
-                return if broken { raw.into() } else { decoded };
-            }
-        }
-    }
-    let (decoded, problems) = part.decoded_checked();
-    if problems.is_empty() { decoded } else { raw.into() }
-}
-
-/// Preview and search use the declared alphabet. A UTF-16 mark or valid
-/// non-ASCII UTF-8 already identifies the file. Keep unknown bytes available
-/// to the document reader if the conversion would have lost characters.
-fn part_text(part: MessagePart<'_>) -> Cow<'_, [u8]> {
-    let sent = part_bytes(part);
-    if !part.is_text() || sent.starts_with(&[0xFF, 0xFE]) || sent.starts_with(&[0xFE, 0xFF])
-        || (!sent.is_ascii() && std::str::from_utf8(&sent).is_ok()) {
-        return sent;
-    }
-    let charset = part.content_type().and_then(|kind| kind.attribute("charset"))
-        .and_then(|label| Charset::from_label(label.as_bytes()));
-    let Some(charset) = charset else { return sent };
-    Cow::Owned(charset.decode(&sent).into_owned().into_bytes())
 }
 
 /// The white space between two encoded words only separates them (RFC 2047, 6.2), and the parser keeps it inside quotes.

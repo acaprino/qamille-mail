@@ -261,7 +261,7 @@ fn fetch_policy_extended<T: Read + Write>(
                     complete = false;
                     if offline { notice.get_or_insert_with(|| MAILBOX_CHANGED.into()); }
                 }
-                for row in rows {
+                'rows: for row in rows {
                     let Some((uid, header)) = row.uid.zip(row.header()) else {
                         complete = false;
                         notice.get_or_insert_with(|| "Gmail did not provide readable headers for some messages. Sync again to finish the offline copy.".into());
@@ -369,7 +369,7 @@ fn fetch_policy_extended<T: Read + Write>(
                                     else {
                                         complete = false;
                                         notice.get_or_insert_with(|| MAILBOX_CHANGED.into());
-                                        continue;
+                                        continue 'rows;
                                     };
                                     // Validate actual size before any managed file write.
                                     let Some(mut preview) = mail::parse_message_inner(raw, 0, account.id, None) else {
@@ -400,7 +400,7 @@ fn fetch_policy_extended<T: Read + Write>(
                                         add_location(previous, &preview);
                                         pass_remaining =
                                             pass_remaining.saturating_sub(raw.len() as u64);
-                                        continue;
+                                        continue 'rows;
                                     }
                                     let verified_copy = request.known.iter().find(|old| {
                                         old.remote_content_hash == preview.remote_content_hash

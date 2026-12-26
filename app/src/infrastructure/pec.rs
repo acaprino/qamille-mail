@@ -458,15 +458,18 @@ fn copy_name(message_id: &str) -> String {
 }
 
 /// Gives back what the person must know when a copy could not be filed. It never stops the pass:
-/// the mail just downloaded matters more, and the copy is tried again at the next one.
+/// the mail just downloaded matters more, and the copy is tried again at the next one. When it gives
+/// something back nothing may use the session any more: the server may still wait for a copy.
 fn file_sent_copies<T: Read + Write>(session: &mut imap::Session<T>, dir: &Path, rows: &[&Email], sent_folder: Option<&str>) -> Option<String> {
-    let waiting: Vec<String> = match std::fs::read_dir(dir) {
+    let mut waiting: Vec<String> = match std::fs::read_dir(dir) {
         Ok(entries) => entries.filter_map(|entry| entry.ok()?.file_name().into_string().ok()).collect(),
         Err(_) => return None,
     };
     if waiting.is_empty() {
         return None;
     }
+    // A queue: the copy that stops the uploads below gets a new time, and the next pass starts from the others.
+    waiting.sort_by_cached_key(|file| dir.join(file).metadata().and_then(|file| file.modified()).ok());
     let failed = |error: &dyn std::fmt::Display| Some(format!("The copy of a sent certified message could not be put in the provider's Sent folder: {error}"));
     let mut trouble = None;
     let mut on_server = HashSet::new();
@@ -509,8 +512,15 @@ fn file_sent_copies<T: Read + Write>(session: &mut imap::Session<T>, dir: &Path,
             match session.append_with_flags(folder, raw, &[imap::types::Flag::Seen]) {
                 // Not renamed, it is recognized on the server at the next pass.
                 Ok(()) => drop(std::fs::rename(&path, dir.join(format!("{name}.filed")))),
-                Err(error @ (imap::Error::No(_) | imap::Error::Bad(_) | imap::Error::Append)) => trouble = failed(&error),
-                Err(error) => return failed(&error),
+                Err(error @ (imap::Error::No(_) | imap::Error::Bad(_))) => trouble = failed(&error),
+                // `Append` may be only a warning before the `+`: the server then takes any other command for the text of this copy.
+                Err(error) => {
+                    let _ = std::fs::OpenOptions::new().write(true).open(&path).and_then(|file| file.set_modified(std::time::SystemTime::now()));
+                    return match error {
+                        imap::Error::Append => failed(&"the server did not take it. Qamille will try again by itself."),
+                        error => failed(&error),
+                    };
+                }
             }
         }
     }
@@ -592,7 +602,10 @@ impl MailGateway for PecGateway {
     fn sync_with_policy(&self, account: &Account, request: &SyncRequest<'_>) -> AppResult<PolicySyncBatch> {
         let mut session = connect(account)?;
         let result = sync_in(&mut session, account, &self.attachments, request.known, PASS_BYTES);
-        let _ = session.logout();
+        // After a trouble the server may take the goodbye for the text of a copy (`file_sent_copies`).
+        if result.as_ref().is_ok_and(|pass| pass.notice.is_none()) {
+            let _ = session.logout();
+        }
         result
     }
     fn sync(&self, _account: &Account) -> AppResult<SyncBatch> {

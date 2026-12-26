@@ -150,6 +150,7 @@ const EXACT = new Map<string, string>([
   ['The provider did not answer. Try again in a minute.', 'Il gestore non ha risposto. Riprova tra un minuto.'],
   ['The provider did not answer the sending check. Try again in a minute.', 'Il gestore non ha risposto alla prova di invio. Riprova tra un minuto.'],
   ['The provider has no Sent folder: create one named Sent on its website to keep there the messages you send', 'Il gestore non ha una cartella Inviata: creane una con questo nome dal suo sito, per tenere lì i messaggi che invii.'],
+  ['the server did not take it. Qamille will try again by itself.', 'il server non l’ha presa. Qamille riprova da solo.'],
   ['Assistants cannot send certified mail', 'Gli assistenti non possono inviare messaggi PEC.'],
   ['Check the recipient addresses', 'Controlla gli indirizzi dei destinatari.'],
   ['Attachments exceed the 25 MB limit', 'Gli allegati superano il limite di 25 MB.'],
@@ -844,6 +845,8 @@ const TEMPLATES: [RegExp, Replacement][] = [
     /^(.+) \(Google said: (.+)\)$/,
     (hint, said) => `${translateLine(hint)} (Google ha risposto: ${said})`,
   ],
+  // The notice of a pass that started by itself (account_worker.rs), in the words of the alert (App.tsx): the address is in the error.
+  [/^Account \d+: sync failed: (.+)$/, (error) => `Sincronizzazione non completata: ${translateLine(error)}`],
   // Sync and server search report each failure as "<account email>: <message>".
   [/^([^\s:@]+@[^\s:@]+): (.+)$/, (email, error) => `${email}: ${translateLine(error)}`],
 
@@ -877,7 +880,7 @@ const TEMPLATES: [RegExp, Replacement][] = [
   [/^SMTP: (.+)$/, 'Invio SMTP: $1'],
   [
     /^The copy of a sent certified message could not be put in the provider's Sent folder: (.+)$/,
-    'La copia di una PEC inviata non è entrata nella cartella Inviata del gestore: $1',
+    (error) => `La copia di una PEC inviata non è entrata nella cartella Inviata del gestore: ${translateLine(error)}`,
   ],
   [
     /^An attachment of “(.*)” could not be saved\. It is still inside the original message, which you can export\.$/,

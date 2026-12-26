@@ -15,6 +15,7 @@ import Panel from '../ui/Panel';
 import SearchField from '../ui/SearchField';
 import { call, CommandError, desktop, errorText, initials } from '../lib/api';
 import { bookLabel, folderLabel, isItalian, tr } from '../lib/i18n';
+import { vcfText } from '../lib/contact-edit';
 import { contactSyncNotice } from '../lib/contact-sync-notice';
 import { signInStopped } from '../lib/google-sign-in';
 import { bookGroups } from '../lib/account-groups';
@@ -390,7 +391,7 @@ export default function Contacts({ accounts, notify, writeTo }: ContactsProps) {
     if (!file) return;
     await run(async () => {
       const report = await call<{ added: number; skipped: number }>('contacts_import_vcf', {
-        text: await file.text(),
+        text: vcfText(await file.arrayBuffer()),
       });
       await load();
       say(

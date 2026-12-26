@@ -512,6 +512,7 @@ fn normalize(v: &mut Value) {
             m.remove("path");
             m.remove("audio_path");
             m.remove("password");
+            m.remove("inline_text"); // read_attachment gives it in pages
             for (k, v) in m {
                 if (k == "id" || k.ends_with("_id")) && v.is_number() {
                     *v = Value::String(v.to_string());

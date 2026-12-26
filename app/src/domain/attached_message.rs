@@ -5,6 +5,7 @@
 //! attachment of the second attachment of that message.
 use mail_parser::{Address, MessageParser, MimeHeaders, PartType};
 use serde::Serialize;
+use std::borrow::Cow;
 
 /// Deeper chains are refused: real forwards nest two or three levels.
 pub const MAX_DEPTH: usize = 8;
@@ -109,6 +110,50 @@ fn part_name(part: &mail_parser::MessagePart) -> String {
     }
 }
 
+/// The bytes of a part as they were sent. The parser turns every `text/*` into UTF-8 and puts a sign where it does not
+/// understand: good to read, wrong for a file to keep or to send on. What cannot be decoded for sure stays as the parser
+/// gives it. `message` is the one that holds the part.
+pub fn part_bytes<'a>(message: &'a mail_parser::Message<'_>, part: &'a mail_parser::MessagePart<'_>) -> Cow<'a, [u8]> {
+    use mail_parser::{Encoding, decoders::{base64::base64_decode, quoted_printable::quoted_printable_decode}};
+    let (start, end) = (part.raw_body_offset() as usize, part.raw_end_offset() as usize);
+    let sent: Option<Cow<'a, [u8]>> = match (&part.body, message.raw_message.get(start..end)) {
+        // A broken part that is UTF-8 may have been cut by the parser, which does not move its end.
+        (PartType::Text(_) | PartType::Html(_), Some(raw)) if !part.is_encoding_problem || std::str::from_utf8(raw).is_err() => match part.encoding {
+            Encoding::None => Some(raw.into()),
+            // Four letters are three bytes: one alone is none, and the parser may make one up.
+            Encoding::Base64 if raw.split(|byte| *byte == b'=').any(|run| run.iter().filter(|byte| !byte.is_ascii_whitespace()).count() % 4 == 1) => None,
+            Encoding::Base64 => base64_decode(raw).map(Cow::Owned),
+            Encoding::QuotedPrintable => {
+                let mut raw = raw;
+                if matches!(message.raw_message.get(end), Some(b'\r' | b'\n')) {
+                    // Blanks before a line break were added on the way (RFC 2045, 6.7), and a last `=` only breaks the line.
+                    while let [rest @ .., b' ' | b'\t' | b'\r' | b'\x0C'] = raw {
+                        raw = rest;
+                    }
+                    raw = raw.strip_suffix(b"=").unwrap_or(raw);
+                }
+                // The decoder says nothing of an escape cut short at the end: the `=` added here makes it refuse one.
+                quoted_printable_decode(&[raw, b"="].concat()).map(Cow::Owned)
+            }
+        },
+        _ => None,
+    };
+    sent.unwrap_or_else(|| part.contents().into())
+}
+
+/// What to read the words of a part from: as the parser converted them, because it knows the alphabet the message
+/// declares, or as they were sent, when the file says its own (UTF-8, or the mark of UTF-16) or the parser did not know
+/// the one declared and lost some.
+pub fn part_text<'a>(message: &'a mail_parser::Message<'_>, part: &'a mail_parser::MessagePart<'_>) -> Cow<'a, [u8]> {
+    let (PartType::Text(text) | PartType::Html(text)) = &part.body else { return part.contents().into() };
+    let sent = part_bytes(message, part);
+    let own = sent.starts_with(&[0xFF, 0xFE]) || sent.starts_with(&[0xFE, 0xFF]) || (!sent.is_ascii() && std::str::from_utf8(&sent).is_ok());
+    // A byte that an alphabet the parser knows does not have is lost alone: read in another, every letter would be wrong.
+    let known = part.content_type().and_then(|kind| kind.attribute("charset"))
+        .is_some_and(|name| mail_parser::decoders::charsets::map::charset_decoder(name.as_bytes()).is_some());
+    if own || (!known && text.contains(char::REPLACEMENT_CHARACTER)) { sent } else { part.contents().into() }
+}
+
 fn parsed(raw: &[u8]) -> Result<mail_parser::Message<'_>, String> {
     let message = MessageParser::default()
         .parse(raw)
@@ -127,7 +172,8 @@ fn parsed(raw: &[u8]) -> Result<mail_parser::Message<'_>, String> {
 
 /// The files of a whole message, in the order its attachments are listed.
 pub fn files(raw: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
-    Ok(parsed(raw)?.attachments().map(|part| (part_name(part), part.contents().to_vec())).collect())
+    let message = parsed(raw)?;
+    Ok(message.attachments().map(|part| (part_name(part), part_bytes(&message, part).into_owned())).collect())
 }
 
 pub fn parse(raw: &[u8]) -> Result<AttachedMessage, String> {
@@ -153,7 +199,7 @@ pub fn parse(raw: &[u8]) -> Result<AttachedMessage, String> {
             let mime = part_mime(part);
             AttachedPart {
                 index: index as u32,
-                size: part.contents().len() as u64,
+                size: part_bytes(&message, part).len() as u64,
                 message: matches!(part.body, PartType::Message(_)) || is_message(&name, &mime),
                 name,
                 mime,
@@ -192,7 +238,7 @@ pub fn nested(raw: &[u8], path: &[u32]) -> Result<(Option<String>, Vec<u8>), Str
             let part = message
                 .attachment(index)
                 .ok_or("The attachment is no longer available.")?;
-            (part_name(part), part.contents().to_vec())
+            (part_name(part), part_bytes(&message, part).into_owned())
         };
         name = Some(next_name);
         current = next;

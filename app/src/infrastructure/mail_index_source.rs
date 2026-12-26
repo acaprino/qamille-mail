@@ -2,6 +2,7 @@
 use crate::{
     application::{AppError, AppResult, compute, indexing_ports::*},
     domain::{
+        attached_message,
         indexing::FolderProgress,
         model::{Account, Attachment, Email},
     },
@@ -437,13 +438,13 @@ pub fn parse_content(raw: &[u8], original: &Email) -> AppResult<IndexContent> {
             .unwrap_or_else(|| {
                 format!("inline-{index}.{}", mime.split('/').nth(1).unwrap_or("bin"))
             });
-        let bytes = part.contents();
+        let bytes = attached_message::part_text(&message, part);
         let attachment_id = email.id.saturating_mul(1000).saturating_add(index as u64);
         let mut attachment = Attachment {
             id: attachment_id,
             name: name.clone(),
             mime: mime.clone(),
-            size: bytes.len() as u64,
+            size: attached_message::part_bytes(&message, part).len() as u64,
             path: None,
             inline_text: None,
         };
@@ -479,7 +480,7 @@ pub fn parse_content(raw: &[u8], original: &Email) -> AppResult<IndexContent> {
         } else {
             // Documents are read by the compute server's parser process; a pause there says
             // nothing about this message and must not cost it an attempt (INV-3).
-            let extracted = super::attach::document_text(&name, bytes).and_then(|text| {
+            let extracted = super::attach::document_text(&name, &bytes).and_then(|text| {
                 if text.len() > 4 * 1024 * 1024 {
                     Err(AppError::new(compute::codes::DOCUMENT_UNREADABLE, "Extracted text exceeds the 4 MiB working budget"))
                 } else {

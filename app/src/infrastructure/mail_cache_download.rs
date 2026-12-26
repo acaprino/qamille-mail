@@ -760,7 +760,7 @@ fn attachment_from_original(raw: &[u8], email: &Email, attachment_id: u64) -> Re
     parsed
         .attachments()
         .nth(index)
-        .map(|part| part.contents().to_vec())
+        .map(|part| crate::domain::attached_message::part_bytes(&parsed, part).into_owned())
         .ok_or_else(|| "The attachment is no longer in this message".into())
 }
 
@@ -786,7 +786,7 @@ fn parse_downloaded_content(raw: &[u8], email: &Email, extract_attachments: bool
         {
             if extract_attachments {
                 attachment.inline_text =
-                    super::attach::bytes_to_text(&attachment.name, part.contents()).ok();
+                    super::attach::bytes_to_text(&attachment.name, &crate::domain::attached_message::part_text(&parsed, part)).ok();
             }
         }
     }

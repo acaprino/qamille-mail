@@ -10,5 +10,9 @@ export function contactPatch(before: ContactFields, after: ContactFields): Parti
 
 /** The text of a `.vcf` file. One received by mail has the alphabet it was sent in: UTF-8, or the one of Windows. */
 export function vcfText(bytes: BufferSource): string {
-  return new TextDecoder().decode(bytes);
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return new TextDecoder('windows-1252').decode(bytes);
+  }
 }

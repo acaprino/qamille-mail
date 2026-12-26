@@ -155,7 +155,7 @@ fn parse_at(value: &Value, account: &Account, root: &std::path::Path) -> AppResu
         if name.chars().any(|ch| ch.is_control() || r#"\/:*?"<>|"#.contains(ch)) {
             return Err(AppError::validation("The cloud draft contains an invalid attachment name"));
         }
-        files.push((std::ffi::OsString::from(name), part.contents().to_vec()));
+        files.push((std::ffi::OsString::from(name), crate::domain::attached_message::part_bytes(&parsed, part).into_owned()));
     }
     let staged = super::portable_files::stage_draft_attachment_bytes(root, files)?;
     let bcc = parsed

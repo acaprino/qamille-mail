@@ -2355,8 +2355,7 @@ fn import_events(context: &ServiceContext, args: &Value) -> AppResult<Value> {
             if bytes.len() > 1024 * 1024 {
                 return Err(AppError::validation("ICS input exceeds 1 MiB"));
             }
-            text = String::from_utf8(bytes)
-                .map_err(|_| AppError::validation("ICS file must contain UTF-8 text"))?;
+            text = crate::domain::text::decode_text(&bytes);
             text.as_str()
         }
         (None, None) => {

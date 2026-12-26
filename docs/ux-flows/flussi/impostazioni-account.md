@@ -146,7 +146,7 @@ Alla fine del flusso chiudi il contesto con `await context.close()`.
 
 - «Accedi con Google» mostra l’avanzamento («Mostra avanzamento accesso») mentre aspetta il browser; al ritorno un avviso dice «Account Google collegato».
 - Senza account la Posta mostra «Collega un account», che porta qui.
-- Una casella senza credenziali o con accesso scaduto mostra «Ricollega». Premilo e verifica che la pagina Google proponga l’indirizzo della riga anche dopo «Riprova». Un errore di rete da solo indica «Sincronizzazione incompleta».
+- Una casella senza credenziali o con accesso scaduto mostra «Ricollega». Premilo e verifica che la pagina Google proponga l’indirizzo della riga anche dopo «Riprova»; per una casella con una password per le app si apre invece la finestra che chiede quella nuova. Un errore di rete da solo indica «Sincronizzazione incompleta».
 - Con un server Qamille collegato, «Sincronizza le caselle tra i miei computer» porta le stesse caselle sugli altri computer; una casella rimossa altrove chiede «Rimuovi anche qui» o «Tienila solo qui».
 - Un accesso revocato da Google lo dice sulla casella: «Accesso revocato: ricollega la casella con Google».
 - [Rimuovere la casella](impostazioni-rimuovere-account.md) elimina la posta scaricata, le azioni annullabili e le bozze locali, comprese quelle programmate. Annulla gli invii in attesa. «Controlla le bozze» compare se ci sono bozze interessate ed è facoltativo. Salva altrove quelle da conservare.

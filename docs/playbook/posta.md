@@ -45,7 +45,7 @@ Serve una casella PEC vera, di prova, e un'altra casella PEC che faccia da desti
 3. Scrivi una PEC all'altra casella, con un PDF. Il pulsante dice Invia PEC e Ccn non c'è. Dopo l'invio lo stato passa da Nessuna ricevuta ad Accettata e poi a Consegnata. Nella webmail del gestore il messaggio è una sola volta in Inviata.
 4. Scrivi a due destinatari, di cui uno con un indirizzo PEC inesistente. Lo stato è diverso per ciascuno. Apri una ricevuta. Rispondi è disattivato.
 5. Dalla webmail elimina un messaggio già scaricato e aggiorna. In Qamille resta. Sposta un altro messaggio nel Cestino da Qamille e controlla nella webmail che sia nel Cestino, non eliminato.
-6. Cambia la password dal sito del gestore. Qamille chiede di ricollegare la casella e non insiste con quella vecchia. Ricollega con la nuova. La posta di prima è ancora lì, senza doppioni.
+6. Cambia la password dal sito del gestore. Qamille chiede di ricollegare la casella e non insiste con quella vecchia, neppure se lo riavvii o provi a inviare. Ricollega con la nuova. La posta di prima è ancora lì, senza doppioni.
 
 ## Pannelli, righe e azioni
 

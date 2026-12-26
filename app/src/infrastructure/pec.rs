@@ -17,13 +17,9 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
-use std::time::{Duration, Instant};
 
 /// One pass downloads about this much, then saves; the next pass continues.
 const PASS_BYTES: u64 = 64 * 1024 * 1024;
-/// A refused password is not tried again for this long: providers lock the mailbox.
-const REFUSAL_PAUSE: Duration = Duration::from_secs(3600);
 const REFUSED: &str = "The certified mail provider refused the user name or the password. Enter the password again.";
 /// Order of download; every other folder of the server counts as "Archive".
 const ROLES: [&str; 5] = ["Inbox", "Sent", "Archive", "Trash", "Spam"];
@@ -50,46 +46,23 @@ fn hash(bytes: &[u8]) -> String {
 
 // ---- Signing in ----
 
-/// The last refused password of each account, as a hash, and when it was refused.
-static REFUSALS: Mutex<BTreeMap<u32, (String, Instant)>> = Mutex::new(BTreeMap::new());
-
-fn refused_recently(account: &Account) -> bool {
-    REFUSALS.lock().unwrap_or_else(PoisonError::into_inner).get(&account.id)
-        .is_some_and(|(password, at)| *password == hash(account.password.as_bytes()) && at.elapsed() < REFUSAL_PAUSE)
-}
-
-/// Tells a refused password from a passing trouble. `text` is the error of the IMAP library.
-fn login_error(account: &Account, text: &str) -> AppError {
-    let lower = text.to_lowercase();
-    let answered = lower.starts_with("no response") || lower.starts_with("bad response");
-    let passing = ["unavailable", "try again", "too many", "tempora", "inuse", "limit"].iter().any(|word| lower.contains(word));
-    if !answered || passing {
-        return AppError::external(format!("IMAP login: {text}"));
-    }
-    if account.id != 0 {
-        REFUSALS.lock().unwrap_or_else(PoisonError::into_inner)
-            .insert(account.id, (hash(account.password.as_bytes()), Instant::now()));
-    }
-    AppError::new("sign_in_expired", REFUSED)
+/// A refusal reads the same whatever the provider wrote; any other error stays as it is.
+fn login_error(error: AppError) -> AppError {
+    if error.code == "sign_in_expired" { AppError::new(error.code, REFUSED) } else { error }
 }
 
 fn sign_in(account: &Account) -> AppResult<mail::Session> {
     let mut session = mail::Session::open(mail::connect_stream(account).map_err(AppError::external)?, |mut client| {
         client.read_greeting().map_err(|e| AppError::external(format!("IMAP connect: {e}")))?;
-        let user = if account.username.is_empty() { &account.email } else { &account.username };
-        client.login(user, &account.password).map_err(|(error, _)| login_error(account, &error.to_string()))
+        mail::authenticate(client, account).map_err(|e| login_error(super::oauth::provider_error(e)))
     })?;
     session.socket = Some(native_tls::TlsStream::get_ref);
-    REFUSALS.lock().unwrap_or_else(PoisonError::into_inner).remove(&account.id);
     crate::application::connectivity::note_success(account.id);
     Ok(session)
 }
 
 fn connect(account: &Account) -> AppResult<mail::Session> {
-    if refused_recently(account) {
-        return Err(AppError::new("sign_in_expired", REFUSED));
-    }
-    sign_in(account)
+    super::refused_sign_in::attempt(account, || sign_in(account))
 }
 
 // ---- Folders and messages ----
@@ -633,13 +606,7 @@ impl MailGateway for PecGateway {
         emails.iter().map(read_original).collect()
     }
     fn watch(&self, account: &Account) -> AppResult<Box<dyn MailWatch>> {
-        if refused_recently(account) {
-            return Err(AppError::new("sign_in_expired", REFUSED));
-        }
-        super::idle::watch(account).map_err(|error| match error.message.strip_prefix("IMAP login: ") {
-            Some(text) => login_error(account, text),
-            None => error,
-        })
+        super::refused_sign_in::attempt(account, || super::idle::watch(account).map_err(login_error))
     }
     /// The place is kept beside the row before a move or an archive clears it.
     fn resolve_identity(&self, _account: &Account, email: &Email) -> AppResult<Email> {
@@ -672,6 +639,9 @@ impl MailGateway for PecGateway {
     }
     fn send(&self, account: &Account, sender_name: &str, message: OutgoingMessage) -> AppResult<()> {
         let not_started = |text: String| AppError::delivery_not_started(text);
+        if let Some(refusal) = super::refused_sign_in::held(account) {
+            return Err(not_started(refusal));
+        }
         let message_id = message.message_id.clone().unwrap_or_default();
         let message = mail::build_message(account, sender_name, &mail::Outgoing {
             from_alias: message.from_alias,
@@ -709,6 +679,7 @@ impl MailGateway for PecGateway {
     }
     fn check_login(&self, account: &Account) -> AppResult<()> {
         let _ = sign_in(account)?.logout();
+        super::refused_sign_in::forget(account);
         match mail::smtp_transport(account).and_then(|t| t.test_connection().map_err(|e| e.to_string())) {
             Ok(true) => Ok(()),
             Ok(false) => Err(AppError::external("The provider did not answer the sending check. Try again in a minute.")),
@@ -722,15 +693,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_refused_password_is_not_tried_again_and_a_passing_trouble_is() {
-        let account = |password: &str| Account { id: 990_001, password: password.into(), ..Default::default() };
+    fn a_refused_password_asks_for_it_again_and_a_passing_trouble_does_not() {
+        let told = |text: &str| login_error(crate::oauth::provider_error(format!("IMAP login: {text}")));
         for passing in ["No Response: [UNAVAILABLE] later", "No Response: too many connections", "Broken pipe"] {
-            assert_ne!(login_error(&account("old"), passing).code, "sign_in_expired", "{passing}");
-            assert!(!refused_recently(&account("old")));
+            assert_eq!(told(passing), AppError::external(format!("IMAP login: {passing}")));
         }
-        assert_eq!(login_error(&account("old"), "No Response: [AUTHENTICATIONFAILED] wrong").code, "sign_in_expired");
-        assert!(refused_recently(&account("old")));
-        assert!(!refused_recently(&account("new")), "a new password is tried at once");
+        assert_eq!(told("No Response: [AUTHENTICATIONFAILED] wrong"), AppError::new("sign_in_expired", REFUSED));
     }
 
     #[test]

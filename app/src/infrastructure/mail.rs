@@ -259,7 +259,18 @@ pub fn download_thread(a: &Account, email: &Email) -> Result<Vec<Email>, String>
     result
 }
 
+/// The connection of whatever is not a sign-in asked for by hand (`check_login`): after a refusal it waits.
 pub(super) fn connect(a: &Account) -> Result<Session, String> {
+    super::refused_sign_in::attempt(a, || sign_in(a).map_err(|e| sign_in_error(a, crate::oauth::provider_error(e)))).map_err(|e| e.message)
+}
+
+/// A refused sign-in says what to do; any other error stays as it is.
+pub(super) fn sign_in_error(a: &Account, mut error: crate::application::AppError) -> crate::application::AppError {
+    if error.code == "sign_in_expired" { error.message = friendly_login_error(&error.message, !a.oauth_client_id.is_empty()); }
+    error
+}
+
+fn sign_in(a: &Account) -> Result<Session, String> {
     let mut session = extension::Session::new(connect_stream(a)?, a)?;
     session.socket = Some(native_tls::TlsStream::get_ref);
     // A signed-in connection is the proof that this account is reachable again:
@@ -398,8 +409,9 @@ fn fetch_inbox<T: std::io::Read + std::io::Write>(s: &mut imap::Session<T>, a: &
 /// Really signs in to Google for receiving and for sending, without changing anything.
 pub fn check_login(a: &Account) -> Result<(), String> {
     let oauth = !a.oauth_client_id.is_empty();
-    let mut s = connect(a).map_err(|e| friendly_login_error(&e, oauth))?;
+    let mut s = sign_in(a).map_err(|e| friendly_login_error(&e, oauth))?;
     let _ = s.logout();
+    super::refused_sign_in::forget(a);
     match smtp_transport(a).and_then(|t| t.test_connection().map_err(|e| format!("SMTP: {e}"))) {
         Ok(true) => {
             // The sending transport connected and signed in: the account is reachable.
@@ -419,6 +431,8 @@ pub fn oauth_account(id: u32, email: &str, client_id: &str, refresh_token: &str,
     a
 }
 
+const IMAP_OFF: &str = "IMAP access is switched off for this account. On a work account, your administrator can turn it on.";
+
 /// Says what to do about a failed sign-in, keeping Google's own words at the end.
 /// `oauth` is true for accounts connected with "Sign in with Google", which have no password to blame.
 pub fn friendly_login_error(raw: &str, oauth: bool) -> String {
@@ -431,12 +445,12 @@ pub fn friendly_login_error(raw: &str, oauth: bool) -> String {
         } else {
             "Google refused this address and password. Use an app password from Google's page, not your normal password; it needs 2-Step Verification turned on."
         }
-    } else if l.contains("web login required") || l.contains("534") || l.contains("alert") {
-        "Google wants you to confirm this sign-in in your browser. Open Gmail on the web once, then try again."
+    } else if l.contains("web login required") || l.contains("534") || l.contains("web browser") {
+        "Google wants you to confirm this sign-in in your browser. Open Gmail on the web once, then connect the account again."
     } else if l.contains("too many") || l.contains("overquota") || l.contains("limit") {
         "Google is limiting this account for now. Wait a few minutes and try again."
     } else if l.contains("disabled") || l.contains("not enabled") {
-        "IMAP access is switched off for this account. On a work account, your administrator can turn it on."
+        IMAP_OFF
     } else if l.contains("connect") || l.contains("dns") || l.contains("timed out") || l.contains("resolve") || l.contains("os error") {
         "Couldn't reach Google. Check the internet connection and any firewall or antivirus."
     } else {
@@ -1293,6 +1307,10 @@ pub fn send(a: &Account, from_name: &str, out: &Outgoing) -> Result<(), String> 
 /// Failures before SMTP submission are safe to correct and retry.
 pub fn deliver(a: &Account, from_name: &str, out: &Outgoing) -> crate::application::AppResult<()> {
     use crate::application::AppError;
+    // With IMAP switched off the password is still good: sending works.
+    if let Some(refusal) = super::refused_sign_in::held(a).filter(|text| !text.starts_with(IMAP_OFF)) {
+        return Err(AppError::delivery_not_started(refusal));
+    }
     let msg = build_delivery(a, from_name, out).map_err(AppError::delivery_not_started)?;
     // lettre connects, authenticates and delivers inside `send`, so a success is
     // the SMTP proof of connectivity that wakes this account's confirmations.
@@ -2066,7 +2084,7 @@ mod tests {
     #[ignore]
     fn gmail_refuses_a_wrong_password() {
         let a = gmail_account(1, "", "qamille-no-such-user-000@gmail.com", "wrong", [0, 0, 0]);
-        let err = connect(&a).err().expect("login must fail");
+        let err = sign_in(&a).err().expect("login must fail");
         assert!(err.starts_with("IMAP login"), "{err}");
         let full = check_login(&a).expect_err("the check must fail");
         println!("{full}");

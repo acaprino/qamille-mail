@@ -11,8 +11,10 @@
 //! [`subscribe`] registers its condvar signal, and `note_success` raises it
 //! (INV-005: no fixed-interval re-check of this set anywhere).
 //!
-//! This module also owns the retry policy for provider failures, because the
-//! queue is its only consumer. The texts it recognizes are produced by
+//! This module also owns the retry policy for provider failures, for the queue,
+//! and says which answers refuse the sign-in itself (`sign_in_refused`), for the
+//! queue and for `infrastructure::oauth::provider_error`, which decides the pause
+//! and the request to connect again. The texts it recognizes are produced by
 //! `infrastructure::mail` and the mail libraries; that module re-exports the rule
 //! as `is_retryable_connect_error` and its tests pin the contract at the source.
 
@@ -97,7 +99,7 @@ pub(crate) fn test_guard() -> std::sync::MutexGuard<'static, ()> {
 }
 
 /// Refusals that the same credentials or settings would produce again (EX-010).
-const REFUSALS: [&str; 20] = [
+const REFUSALS: [&str; 19] = [
     "certificate",
     "not trusted",
     "untrusted",
@@ -114,10 +116,21 @@ const REFUSALS: [&str; 20] = [
     "imap access is disabled",
     "not enabled",
     "disabled",
-    "[alert]",
     "[noperm]",
     "535",
     "534",
+];
+/// A server that answers no to a sign-in refuses the credentials, unless it
+/// says that the trouble is its own and passes (RFC 5530, and Gmail's words).
+const PASSING: [&str; 8] = [
+    "unavailable",
+    "try again",
+    "too many",
+    "tempora",
+    "inuse",
+    "limit",
+    "serverbug",
+    "system error",
 ];
 /// The provider answered a command, or the session broke while one was in
 /// flight. Either way the result is known or lost, never "nothing happened":
@@ -178,6 +191,17 @@ fn contains_any(text: &str, markers: &[&str]) -> bool {
     markers.iter().any(|marker| text.contains(marker))
 }
 
+/// Whether the mail server refused the sign-in itself: the same credentials get
+/// the same answer. The text is the one of the IMAP library after "IMAP login: ".
+/// `[AUTHENTICATIONFAILED]` says so whatever the words are (RFC 9051, 7.1).
+pub fn sign_in_refused(message: &str) -> bool {
+    let text = message.to_lowercase();
+    text.split_once("imap login: ").is_some_and(|(_, answer)| {
+        (answer.starts_with("no response") || answer.starts_with("bad response"))
+            && (answer.contains("[authenticationfailed]") || !contains_any(answer, &PASSING))
+    })
+}
+
 /// Whether a provider failure proves that the server executed nothing, so the
 /// confirmation queue may retry it (ADR-0007 v3 decision 8, INV-010).
 ///
@@ -192,7 +216,7 @@ pub fn is_retryable_connect_error(message: &str) -> bool {
     if text.is_empty() {
         return false;
     }
-    if contains_any(&text, &REFUSALS) {
+    if contains_any(&text, &REFUSALS) || sign_in_refused(&text) {
         return false;
     }
     if SETUP_PREFIXES.iter().any(|prefix| text.starts_with(prefix)) {

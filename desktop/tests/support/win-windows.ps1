@@ -6,6 +6,7 @@
 #   post <hwnd> <msg> <wparam> posts the message (WM_SYSCOMMAND to a window, WM_COMMAND to a dialog)
 #   foreground 0              the window in the foreground, as a number
 #   hold <hwnd> <ms>          the window's thread stands still for that time
+#   pointer <x> <y>           puts the pointer of the computer there, or at the nearest point of the screen
 param([Parameter(Mandatory)] [string]$Action, [Parameter(Mandatory)] [long]$Target, [long]$Message = 0, [long]$WParam = 0)
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
@@ -30,6 +31,7 @@ public static class QamilleWindows {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetMenuStringW(IntPtr menu, uint item, StringBuilder text, int size, uint flags);
   [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr hwnd, uint message, IntPtr wparam, IntPtr lparam);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("kernel32.dll")] static extern IntPtr OpenThread(uint access, bool inherit, uint id);
   [DllImport("kernel32.dll")] static extern uint SuspendThread(IntPtr thread);
   [DllImport("kernel32.dll")] static extern uint ResumeThread(IntPtr thread);
@@ -78,5 +80,6 @@ switch ($Action) {
   'post' { [void][QamilleWindows]::PostMessageW([IntPtr]$Target, [uint32]$Message, [IntPtr]$WParam, [IntPtr]::Zero); 'posted' }
   'foreground' { [QamilleWindows]::GetForegroundWindow().ToInt64() }
   'hold' { [QamilleWindows]::Hold([IntPtr]$Target, [int]$Message) }
+  'pointer' { if (-not [QamilleWindows]::SetCursorPos([int]$Target, [int]$Message)) { throw 'the pointer cannot be moved' } }
   default { throw "unknown action $Action" }
 }

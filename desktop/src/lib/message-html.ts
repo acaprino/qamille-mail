@@ -63,7 +63,8 @@ export function messageDocument(html: string, dark: boolean, remote: RemoteConte
   if (tangled(html)) return null;
   const clean = DOMPurify.sanitize(html, {
     WHOLE_DOCUMENT: true,
-    FORBID_TAGS: ['form', 'input', 'button', 'textarea', 'select', 'iframe', 'object', 'embed', 'base', 'meta', 'link'],
+    // `title`: in a drawing it is the tooltip, which says where a link leads (MessageHtml.tsx).
+    FORBID_TAGS: ['form', 'input', 'button', 'textarea', 'select', 'iframe', 'object', 'embed', 'base', 'meta', 'link', 'title'],
     FORBID_ATTR: ['action', 'formaction'],
   });
   const parsed = new DOMParser().parseFromString(clean, 'text/html');

@@ -12,6 +12,7 @@ import type { InlinePicture } from '../lib/types';
 import Button from '../ui/Button';
 import Note from '../ui/Note';
 
+const SVG = 'http://www.w3.org/2000/svg';
 // The keys that read and select stay in the frame, where they scroll the message and move the selection.
 const READING_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End', ' ', 'Tab']);
 /** How many answers the pictures of one message can take: how many it asks for is up to its sender. */
@@ -114,10 +115,18 @@ export default function MessageHtml({ html, text, source, notify, dark }: Messag
     follow(destination(address));
   }
   /** The tooltip of a link says where it leads, whatever its sender wrote there. */
-  function sayDestination(event: MouseEvent) {
+  function sayDestination(event: Event) {
     const target = event.target as Element;
     const address = externalAddress(linkHref(target) ?? '');
-    if (address !== null) target.setAttribute('title', destination(address));
+    if (address === null) return;
+    if (target.namespaceURI !== SVG) {
+      target.setAttribute('title', destination(address));
+      return;
+    }
+    // In a drawing the tooltip is an element, and none of its sender's is left (message-html.ts).
+    const own = target.querySelector(':scope > title') ?? target.ownerDocument.createElementNS(SVG, 'title');
+    own.textContent = destination(address);
+    target.prepend(own);
   }
   async function copy(text: string, copied: string) {
     try {
@@ -201,6 +210,8 @@ export default function MessageHtml({ html, text, source, notify, dark }: Messag
     growths.current.clear();
     doc.addEventListener('click', openLink);
     doc.addEventListener('mouseover', sayDestination);
+    // With the keyboard: a screen reader says it.
+    doc.addEventListener('focusin', sayDestination);
     doc.addEventListener('contextmenu', (event) => void openLinkMenu(event));
     doc.addEventListener('keydown', forwardKey);
     // Images and fonts change the height after the first layout.

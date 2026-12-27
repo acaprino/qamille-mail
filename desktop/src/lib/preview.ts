@@ -9,6 +9,7 @@ import { downloadSample, sampleEml, sampleThread } from './preview-export';
 import { REPLY_CAP, conversationIds, groupConversations, replyRows } from './conversations';
 import { sampleSearch, sampleSnippet } from './preview-search';
 import { previewContacts } from './preview-contacts';
+import { previewRules } from './preview-rules';
 import { meetingEngine } from './meeting-engine';
 import type { SendWarning } from './send-review';
 import { previewPresets, previewStamp, previewWhen, type ScheduleKind } from './schedule';
@@ -511,6 +512,9 @@ export async function previewCommand(
   configureRegional(view.settings);
   const contacts = previewContacts(command, args, view.accounts, view.emails);
   if (contacts.handled) return contacts.value;
+  const rules = previewRules(command, args, store, (account_id, ids) =>
+    announce({ kind: 'rules-changed' }, { kind: 'email-changed', account_id, ids }, { kind: 'counts-changed', account_id }));
+  if (rules.handled) return rules.value;
   switch (command) {
     case 'get_account_storage':
       return previewStorageStatus(store, Number(args.accountId));

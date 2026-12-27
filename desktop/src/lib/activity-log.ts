@@ -41,6 +41,12 @@ const titles: Record<string, [string, string]> = {
   indexFailed: ['Indicizzazione non riuscita', 'Indexing failed'],
   modelFailed: ['Installazione del modello non riuscita', 'Model installation failed'],
   contactsFailed: ['Sincronizzazione contatti non riuscita', 'Contacts sync failed'],
+  ruleLabel: ['Etichetta aggiunta da una regola', 'Label added by a rule'],
+  ruleSeen: ['Segnato come letto da una regola', 'Marked as read by a rule'],
+  ruleArchive: ['Archiviato da una regola', 'Archived by a rule'],
+  ruleFailed: ['Azione di una regola non riuscita', 'Action of a rule failed'],
+  ruleRun: ['Regola applicata alla posta precedente', 'Rule applied to earlier mail'],
+  ruleUndo: ['Modifiche di una regola annullate', 'Changes of a rule undone'],
 };
 
 export function entryTitle(entry: ActivityEntry, words: Words): string {
@@ -96,6 +102,11 @@ const icons: Record<string, string> = {
   indexComplete: 'search',
   modelInstalled: 'download',
   contactsComplete: 'contacts',
+  ruleLabel: 'tag',
+  ruleSeen: 'check',
+  ruleArchive: 'archive',
+  ruleRun: 'filter',
+  ruleUndo: 'undo',
 };
 
 export function entryIcon(entry: ActivityEntry): string {

@@ -96,20 +96,32 @@ fornitore sotto la stessa etichetta.
 
 1. Fai clic destro sul singolo messaggio e scegli **Crea regola**. Da tastiera
    usa **Maiusc+F10** sulla riga. Trovi il comando anche in **Altre azioni sul messaggio**.
-2. Verifica la casella e il mittente proposti. Aggiungi, per esempio, la condizione
-   **Oggetto contiene** con il testo «preventivo».
-3. Scegli **Applica etichetta** e poi «Preventivi». Le azioni disponibili dipendono
-   dalla casella. Puoi anche scegliere **Segna come letto** o **Archivia** quando disponibili.
-4. Apri **Anteprima**. Controlla quante email corrispondono, quali cambiano e
-   quante non si possono valutare. Puoi aprire l'elenco prima di confermare.
-5. Con **Salva regola** la regola si applica ai nuovi arrivi. Per modificare anche
-   la posta precedente scegli separatamente **Applica ai messaggi in anteprima**
-   e conferma l'elenco aggiornato.
+2. Verifica la casella e il mittente proposti. Aggiungi, per esempio, il testo
+   «preventivo» in **Oggetto contiene**. Un campo vuoto non conta. Con più campi
+   scegli se devono valere tutti o almeno uno.
+3. In **Azione** scegli **Applica etichetta** e poi «Preventivi». L'etichetta deve
+   esistere già. Puoi anche scegliere **Segna come letto** o **Archivia**.
+4. Premi **Anteprima**. Vedi quanti messaggi corrispondono e quanti cambierebbero.
+   Le schede separano quelli già a posto, quelli di un'altra regola, quelli da
+   verificare e quelli esclusi. Finora non è cambiato nulla.
+5. Con **Salva regola** la regola vale per la posta che arriva da quel momento.
+   Se ci sono messaggi precedenti che cambierebbero, Qamille li mostra. Premi
+   **Chiudi** per lasciarli stare o **Applica ai messaggi in anteprima** per
+   cambiarli, dopo una conferma con il loro numero.
 
 Le regole funzionano su questo dispositivo quando Qamille sincronizza la posta.
-In **Impostazioni → Posta → Regole** puoi riordinarle, modificarle o disattivarle.
-Per ogni messaggio vale la prima regola attiva che corrisponde. Disattivarla
-ferma le applicazioni future. Le ricevute PEC restano fuori dalle regole.
+Valgono anche per la posta arrivata mentre Qamille era chiuso. Per ogni messaggio
+decide la prima regola attiva che corrisponde. Le ricevute PEC restano fuori.
+
+In **Impostazioni → Posta → Regole** trovi l'elenco con gli esiti. Da lì puoi:
+
+- spegnere una regola, così non inizia più nulla;
+- modificarla, spostarla su o giù, applicarla alla posta precedente o eliminarla;
+- usare **Interrompi** mentre lavora sulla posta precedente e **Riprova** per i
+  messaggi non riusciti;
+- annullare ciò che ha cambiato. I messaggi che hai toccato dopo restano come sono.
+
+Se la regola non riesce, il messaggio resta dov'è e la notifica arriva lo stesso.
 
 ## 6. Bloccare le immagini remote
 

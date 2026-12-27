@@ -32,6 +32,7 @@ import ComputeSettings, { computeTitle } from './ComputeSettings';
 import DesktopSettings from './DesktopSettings';
 import VaultSettings from './VaultSettings';
 import { Input } from '../ui/Input';
+import RuleSettings from './RuleSettings';
 import SignatureSettings from './SignatureSettings';
 import UnsavedDialog from './UnsavedDialog';
 
@@ -63,6 +64,8 @@ export type SettingsProps = {
   lookChanged: (look: Look) => void;
   /** Whether the form or the open section holds unsaved edits: the component reports it through `onDirtyChange`. */
   dirty?: boolean;
+  /** Moves when a rule changed, or what became of the messages it acts on. */
+  rulesVersion: number;
   onDirtyChange?: (value: boolean) => void;
   ref?: Ref<SettingsHandle>;
 };
@@ -78,6 +81,7 @@ const SECTION_NAMES: Record<string, [string, string]> = {
   Assistant: ['Assistente', 'Assistant'],
   Signatures: ['Firme e alias', 'Signatures and aliases'],
   Search: ['Ricerca', 'Search'],
+  Rules: ['Regole', 'Rules'],
   Compute: ['Calcolo', 'Compute'],
   Contacts: ['Rubrica', 'Contacts'],
   Meetings: ['Riunioni', 'Meetings'],
@@ -86,7 +90,7 @@ const SECTION_NAMES: Record<string, [string, string]> = {
 // The sections as the sidebar shows them while the settings are in sight: four groups, each row with its icon.
 const SECTION_GROUPS: { id: string; label: [string, string]; sections: [string, string][] }[] = [
   { id: 'general', label: ['Generale', 'General'], sections: [['General', 'settings'], ['Look', 'sun']] },
-  { id: 'mail', label: ['Posta', 'Mail'], sections: [['Accounts', 'mail'], ['Signatures', 'edit'], ['Local storage', 'archive'], ['Search', 'search']] },
+  { id: 'mail', label: ['Posta', 'Mail'], sections: [['Accounts', 'mail'], ['Signatures', 'edit'], ['Local storage', 'archive'], ['Search', 'search'], ['Rules', 'filter']] },
   { id: 'ai', label: ['Intelligenza', 'Intelligence'], sections: [['Assistant', 'spark'], ['Compute', 'play'], ['Agent access', 'link']] },
   { id: 'modules', label: ['Moduli', 'Modules'], sections: [['Contacts', 'contacts'], ['Meetings', 'mic']] },
 ];
@@ -132,6 +136,7 @@ export default function Settings({
   scheme,
   look,
   lookChanged,
+  rulesVersion,
   onDirtyChange,
   ref,
 }: SettingsProps) {
@@ -768,6 +773,8 @@ export default function Settings({
               />
             ) : section === 'Search' ? (
               <IndexingSettings professional={professional} />
+            ) : section === 'Rules' ? (
+              <RuleSettings workspace={workspace} version={rulesVersion} notify={notify} />
             ) : section === 'Contacts' ? (
               <ContactsSettings notify={notify} onDraft={reportDraft} />
             ) : section === 'Meetings' ? (

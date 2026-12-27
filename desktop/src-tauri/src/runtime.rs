@@ -86,6 +86,7 @@ pub struct DesktopState {
     pub mail: application::mail::MailService,
     pub previews: application::document_preview::DocumentPreviewService,
     pub originals: application::original::OriginalService,
+    pub rules: application::message_rules::RuleService,
     pub drafts: application::drafts::DraftService,
     pub workspace: application::workspace::WorkspaceService,
     pub assistant: application::assistant::AssistantService,
@@ -144,6 +145,8 @@ impl DesktopState {
         let mail = application::mail::MailService::new(context.clone())
             .with_search_index(search.clone());
         let undo = application::undo::UndoService::new(context.clone(), mail.clone(), drafts.clone());
+        undo.run_rules();
+        let rules = application::message_rules::RuleService::new(context.clone(), undo.clone());
         // The workers settle their undo confirmations against this same service
         // instance (`CommitOutcome`), and share the process-wide `MailService`
         // and `DraftService` so the per-account and draft operation locks stay
@@ -217,6 +220,7 @@ impl DesktopState {
             mail,
             previews,
             originals,
+            rules,
             workspace,
             assistant: application::assistant::AssistantService::new(
                 context.clone(),

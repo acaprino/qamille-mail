@@ -762,6 +762,57 @@ const steps = [
       assert.deepEqual((await first(asked)).ids, [id]);
     });
   }],
+  ['«Crea regola…»: l’anteprima non cambia nulla, la regola vale per la posta che arriva e per quella precedente solo dopo conferma', async (app) => {
+    const from = 'Ordini Prova <ordini.prova@example.invalid>';
+    const dialog = (name) => app.page.getByRole('dialog', { name, exact: true });
+    const rules = () => app.invoke('list_rules');
+    const inInbox = (m) => m.labels.has(inbox);
+    await fresh(app, ['Offerta di ieri'], { from });
+    await app.open('Offerta di ieri');
+    await app.command('Crea regola…');
+    const editor = dialog('Crea regola');
+    assert.equal(await app.field('Mittente', editor).inputValue(), 'ordini.prova@example.invalid');
+    await app.choose('Azione', 'Archivia', editor);
+    await app.button('Anteprima', editor).click();
+    await editor.getByText('Cambierebbero: 1.').waitFor();
+    assert.deepEqual(await rules(), [], 'a preview keeps no rule');
+    await app.button('Salva regola', editor).click();
+    const earlier = dialog('Applica alla posta precedente');
+    await earlier.getByText('Cambierebbero: 1.').waitFor();
+    await app.button('Chiudi', earlier).last().click();
+    await earlier.waitFor({ state: 'hidden' });
+    try {
+      arrives(app, 'Offerta di oggi', { from });
+      await on(app, 'Offerta di oggi', 'archived by the rule', archived, { timeout: 60000 });
+      assert.ok(inInbox(app.box.one('Offerta di ieri')), 'saving a rule leaves the earlier mail alone');
+      // The earlier mail, after a confirmation that says how many, and back again.
+      await app.section('Regole');
+      const row = app.page.getByRole('list', { name: 'Regole', exact: true });
+      await row.getByText(/Posta arrivata: riusciti 1/).waitFor();
+      const menu = async (entry) => {
+        await app.button('Azioni per la regola 1').click();
+        await app.page.getByRole('menuitem', { name: entry, exact: true }).click();
+      };
+      await menu('Applica alla posta precedente…');
+      await app.button('Applica ai messaggi in anteprima', earlier).click();
+      const question = app.page.getByRole('alertdialog').or(app.page.getByRole('dialog', { name: /^Applicare la regola/ })).last();
+      await question.getByText('Applicare la regola a 1 messaggio?').waitFor();
+      await app.button('Applica', question).click();
+      await on(app, 'Offerta di ieri', 'archived after the confirmation', archived);
+      await row.getByText(/Posta precedente: riusciti 1/).waitFor();
+      await menu('Annulla sulla posta precedente…');
+      await app.button('Annulla le modifiche').click();
+      await on(app, 'Offerta di ieri', 'back in the inbox', inInbox);
+      await row.getByText(/Posta precedente: annullati 1/).waitFor();
+      // Off, it leaves the mail that arrives alone.
+      await app.page.getByRole('switch', { name: 'Regola 1 attiva' }).press('Space');
+      await until('the rule is off', async () => !(await rules())[0].enabled);
+      await app.folder('Posta in arrivo');
+      await fresh(app, ['Offerta a regola spenta'], { from });
+    } finally {
+      for (const { id, revision } of await rules()) await app.invoke('delete_rule', { id, revision });
+    }
+  }],
   ['Una newsletter HTML si legge, le immagini aspettano «Carica immagini» e i collegamenti vanno al posto giusto', async (app) => {
     await fresh(app, ['Listino'], { html: '<h1>Novità</h1><p><a href="https://example.invalid/listino?id=1&amp;utm_source=x&amp;id=2#prezzi">Il listino</a>, oppure <a href="mailto:carla.blu@example.invalid?subject=Una%20domanda">scrivi</a>.</p><img src="https://example.invalid/foto.png" width="10" height="10">' });
     const pictures = [];

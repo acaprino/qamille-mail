@@ -26,7 +26,7 @@ declare global {
 }
 
 // The entries that open the composer or a panel instead of acting on the message.
-const opening = new Set(['reply', 'reply-all', 'forward', 'original']);
+const opening = new Set(['reply', 'reply-all', 'forward', 'rule', 'original']);
 // The entries that are actions of `queue_mail_action`, with the value some of them carry.
 const actions: Record<string, string | undefined> = {
   archive: undefined,
@@ -45,6 +45,9 @@ export const canArchive = (folder: string) => folder !== 'Sent' && folder !== 'A
 /** A conversation listed outside Sent and Archive may show one's own reply and still hold mail of the Inbox. */
 export const rowCanArchive = (row: EmailSummary, view: Folder, searching = false) =>
   canArchive(row.folder || view) || (row.message_ids.length > 1 && (searching || canArchive(view)));
+
+/** Rules act on the mail that arrives: a sent message proposes the person's own address. */
+export const canMakeRule = (folder: string) => folder !== 'Sent' && folder !== 'Drafts';
 
 /**
  * What the menu offers for `rows`: the row that was right-clicked, or every checked row when it is
@@ -88,7 +91,11 @@ export function rowMenuEntries(rows: EmailSummary[], view: Folder, locked: boole
   // since the Tasks and Snoozed views hold Inbox mail and a search holds mail of every folder.
   if (rows.some((row) => (row.folder || view) !== 'Inbox'))
     entries.push(separator, change('moveToInbox', tr('Sposta in Posta in arrivo', 'Move to inbox')));
-  if (rows.length === 1) entries.push(separator, entry('original', tr('Mostra originale', 'Show original')));
+  if (rows.length === 1) {
+    entries.push(separator);
+    if (canMakeRule(rows[0].folder || view)) entries.push(entry('rule', tr('Crea regola…', 'Create rule…')));
+    entries.push(entry('original', tr('Mostra originale', 'Show original')));
+  }
   return entries;
 }
 

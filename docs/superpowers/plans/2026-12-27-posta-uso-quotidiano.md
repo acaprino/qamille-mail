@@ -165,16 +165,16 @@ con la release.
 
 ## 5. Regola dal messaggio
 
-- [ ] Aggiungere **Crea regola** a `desktop/src/lib/row-menu.ts`,
+- [x] Aggiungere **Crea regola** a `desktop/src/lib/row-menu.ts`,
   `desktop/src-tauri/src/row_menu.rs` e `Reader.tsx`. In `Settings.tsx` predisporre
   gestione e priorità. Validare la casella e le azioni supportate a ogni modifica.
-- [ ] Persistenza SQLite di regole, ordine, revisione, attivazione e decisioni
+- [x] Persistenza SQLite di regole, ordine, revisione, attivazione e decisioni
   per evento. Condividere tra anteprima ed esecuzione un valutatore puro
   con tre esiti. Mostrare conteggi distinti e paginare gli esempi locali.
-- [ ] Separare il salvataggio per i nuovi arrivi dall'applicazione allo storico.
+- [x] Separare il salvataggio per i nuovi arrivi dall'applicazione allo storico.
   Conservare temporaneamente i candidati con ID e versioni. Ricontrollarli prima
   della conferma e di ogni operazione. Interrompere le azioni divenute invalide.
-- [ ] Collegare la sincronizzazione in `app/src/application/mail.rs` alla coda
+- [x] Collegare la sincronizzazione in `app/src/application/mail.rs` alla coda
   delle azioni prima di notificare i nuovi arrivi. Escludere importazioni,
   recuperi storici e ricevute PEC. Deduplicare le consegne. Collegare gli esiti
   ad `activity.rs` e `undo.rs`. Riprendere dopo arresto senza duplicare successi.
@@ -182,6 +182,41 @@ con la release.
 **Uscita PU13–PU15.** Anteprima senza scritture sulla posta, storico invariato
 al salvataggio, nessuna operazione su ID estranei alla conferma. Un errore del
 gestore lascia visibile il nuovo messaggio.
+
+**Realizzato.** Le regole, il valutatore e le decisioni sono in
+[`domain/message_rule.rs`](../../../app/src/domain/message_rule.rs), i comandi in
+[`application/message_rules.rs`](../../../app/src/application/message_rules.rs),
+l'editor in `RuleDialog.tsx` e la pagina delle impostazioni in `RuleSettings.tsx`.
+Prove PU13–PU15 in [`message_rules.rs`](../../../app/tests/message_rules.rs) e
+[`mail-rules.mjs`](../../../desktop/tests/mail-rules.mjs). Il percorso nell'app vera
+è in [`posta.mjs`](../../../desktop/tests/live/posta.mjs), che gira con la release.
+
+- `row_menu.rs` non è cambiato. Costruisce già il menu con le voci che riceve.
+  **Crea regola** c'è per un solo messaggio ricevuto, non per Inviati e Bozze.
+- Le regole stanno in una riga della tabella `meta`, le decisioni nella tabella
+  `rule_decisions`. Un Qamille precedente le lascia com'erano, quindi lo schema
+  SQLite non cambia versione.
+- L'editor ha un campo per ogni tipo di condizione. Quindi un mittente, un
+  destinatario, un testo dell'oggetto e una condizione sugli allegati. Le regole
+  non hanno un nome. Si riconoscono dalle condizioni e dal numero d'ordine.
+- Vale come nuovo arrivo la posta ricevuta dopo l'attivazione, anche mentre Qamille
+  era chiuso, fino a 60 giorni prima. La posta della prima sincronizzazione di una
+  casella non è nuova per nessuna regola.
+- Le azioni passano dalla coda di conferma, senza attesa per l'annullamento.
+  **Annulla** è l'azione inversa, solo dove il messaggio è rimasto come lo ha lasciato
+  la regola. Un'azione della persona viene sempre prima.
+- L'elenco mostra il messaggio com'è finché il gestore non conferma. La notifica di
+  un messaggio che la regola archivia o segna letto aspetta l'esito e parte al primo
+  errore o rinvio.
+- Sulla posta precedente la coda riceve al massimo cinque messaggi alla volta.
+  **Interrompi** lascia stare gli altri.
+- Se la risposta del gestore si perde, l'esito resta incerto. Lo stabilisce la
+  sincronizzazione seguente guardando il messaggio.
+- Il processo degli assistenti non esegue regole. Annota i messaggi per l'app.
+- Limite. Dopo un riavvio, l'anteprima considera senza allegati un messaggio ancora
+  sul server di cui non si conosce l'elenco dei file, se era già qui prima della regola.
+- Da provare a mano nell'app: il menu vero, Maiusc+F10, la notifica di Windows e una
+  PEC reale con il consenso del proprietario.
 
 ## 6. Immagini remote
 

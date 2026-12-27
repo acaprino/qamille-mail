@@ -71,6 +71,12 @@ Gira con la release.
 | PU14 | Salva la regola. Richiedi l'applicazione alle mail in anteprima. Cambia una candidata prima di confermare. Rigenera l'elenco, conferma e simula un errore parziale. | Il salvataggio lascia invariato lo storico. Il cambiamento richiede una nuova conferma. Si agisce solo sugli ID confermati. Gli esiti sono separati. La riprova preserva i successi e **Annulla** ripristina le modifiche reversibili. |
 | PU15 | Con due regole in conflitto simula un nuovo arrivo in due etichette, poi riavvia. Prova priorità indeterminata, errore di archiviazione, disattivazione, importazione iniziale, recupero storico e ricevuta PEC. | Vince la prima corrispondenza valida una sola volta. Se mancano dati si rivaluta al loro arrivo. Incertezza ed errore preservano la notifica. Nessuna nuova azione della regola disattivata o sui tre casi esclusi. |
 
+| Casi | Prova automatica | Che cosa resta da fare a mano |
+| --- | --- | --- |
+| PU13 | [message_rules.rs](../../app/tests/message_rules.rs) per gli effetti, i controlli, la priorità e l'assenza di scritture. [mail-rules.mjs](../../desktop/tests/mail-rules.mjs) per i campi dell'editor, [row-menu.mjs](../../desktop/tests/row-menu.mjs) per la voce del menu. | Menu vero con Maiusc+F10. Editor con la sola tastiera, in italiano e in inglese. |
+| PU14 | [message_rules.rs](../../app/tests/message_rules.rs) per storico, conferma superata, errore parziale, riprova, interruzione e annullamento. [posta.mjs](../../desktop/tests/live/posta.mjs) per il percorso completo, con la release. | Un'anteprima di più di 50 messaggi, da una pagina all'altra. |
+| PU15 | [message_rules.rs](../../app/tests/message_rules.rs) per conflitto, consegna ripetuta, riavvio, allegati ignoti, errore, regola spenta, prima importazione, storico, ricevuta PEC ed esito incerto. | Notifica di Windows prima e dopo un errore. Una ricevuta PEC vera, con il consenso del proprietario. |
+
 ## 6. Immagini remote
 
 | ID | Preparazione e azione | Risultato atteso |

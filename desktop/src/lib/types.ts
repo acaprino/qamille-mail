@@ -293,6 +293,53 @@ export interface SavedSearch {
   /** Why it cannot run as it was kept: it opens in the editor, to be corrected. */
   problem?: string | null;
 }
+/** What a rule asks of a message (`Condition` in app/src/domain/message_rule.rs): exact addresses, words of the subject, the files. */
+export type RuleCondition =
+  | { kind: 'from' | 'to' | 'subject' | 'attachment_name'; value: string }
+  | { kind: 'attachment' };
+export type RuleAction = { kind: 'label'; label: string } | { kind: 'seen' } | { kind: 'archive' };
+/** A rule on the mail that arrives (`Rule`, same file). `revision` moves at every change; the backend writes the rest. */
+export interface MailRule {
+  id: number;
+  revision: number;
+  account_id: number;
+  /** Every condition, or at least one. */
+  all: boolean;
+  conditions: RuleCondition[];
+  action: RuleAction;
+  enabled: boolean;
+}
+/** How the decisions of a rule ended: about the mail that arrived (`run` 0) or in one application to earlier mail. */
+export interface RuleTally {
+  run: number;
+  total: number;
+  done: number;
+  already: number;
+  pending: number;
+  failed: number;
+  cancelled: number;
+  undone: number;
+  error: string | null;
+}
+export interface RuleEntry extends MailRule {
+  /** Why it cannot act, until it is corrected. */
+  problem: string | null;
+  arrivals: RuleTally;
+  /** Its last application to earlier mail. */
+  run: RuleTally | null;
+}
+/** What a rule would do to a message (`Effect`), and how many messages of this computer it would do it to. */
+export type RuleEffect = 'change' | 'already' | 'excluded' | 'unknown' | 'preempted';
+export type RulePreview = { token: number } & Record<RuleEffect, number>;
+export interface RulePreviewRow {
+  id: number;
+  from: string;
+  subject: string;
+  date: number;
+  folder: string;
+  /** The rule that decides it instead. */
+  by: number | null;
+}
 export interface Workspace {
   regional?: { time_zone: string; locale: string; warning: string | null };
   undo_actions: UndoAction[];
@@ -444,6 +491,8 @@ export type AppEvent =
   | { kind: 'notice'; text: string }
   /** The synchronization added, changed or removed mailboxes. */
   | { kind: 'accounts-changed' }
+  /** A rule changed, or what became of the messages it acts on. */
+  | { kind: 'rules-changed' }
   /** Rows of the activity log were added or corrected; `ids` are their `seq` (centro attività). */
   | { kind: 'activity-changed'; ids: number[] };
 

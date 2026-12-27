@@ -20,7 +20,7 @@ import AddFromMail from './contacts/AddFromMail';
 import PecStatus from './PecStatus';
 import Recipients, { Address } from './RecipientLine';
 import type { PersonIndex } from '../lib/people';
-import { canArchive } from '../lib/row-menu';
+import { canArchive, canMakeRule } from '../lib/row-menu';
 import { call, errorText, fullDate } from '../lib/api';
 import { categoryLabel, fixedBackendText, folderLabel, tr } from '../lib/i18n';
 import { isReceipt } from '../lib/pec';
@@ -49,6 +49,8 @@ export type ReaderProps = {
   exportEmail: (id: number) => void;
   /** Shows the original of the message; the focus goes back to `opener`. */
   showOriginal: (id: number, opener: HTMLElement | null) => void;
+  /** Opens the editor of a rule with the mailbox and the sender of the message; the focus goes back to `opener`. */
+  createRule: (message: Email, opener: HTMLElement | null) => void;
   /** The messages of the conversation; the list shows them, here it only decides the print menu. */
   conversation: Email[];
   dark: boolean;
@@ -86,6 +88,7 @@ export default function Reader({
   printEmail,
   exportEmail,
   showOriginal,
+  createRule,
   conversation,
   dark,
   people = noPeople,
@@ -244,6 +247,12 @@ export default function Reader({
       label: tr('Mostra originale', 'Show original'),
       onSelect: () => showOriginal(shown.id, moreActions.current),
     });
+    if (canMakeRule(shown.folder))
+      commands.push({
+        value: 'rule',
+        label: tr('Crea regola…', 'Create rule…'),
+        onSelect: () => createRule(shown, moreActions.current),
+      });
     const state = { group: 'state', disabled: locked, title: whyLocked || undefined };
     if (shown.folder !== 'Inbox')
       commands.push({

@@ -43,7 +43,7 @@ mod updates;
 #[cfg(all(test, windows))]
 mod test_registry;
 
-use commands::{accounts::*, activity::*, assistant::*, document_preview::*, drafts::*, mail::*, undo::*, workspace::*};
+use commands::{accounts::*, activity::*, assistant::*, document_preview::*, drafts::*, mail::*, rules::*, undo::*, workspace::*};
 use tauri::{Emitter, Manager};
 use commands::meetings::*;
 use commands::calendar_mcp::calendar_mcp;
@@ -294,6 +294,17 @@ fn main() {
             save_search,
             delete_search,
             order_searches,
+            list_rules,
+            save_rule,
+            enable_rule,
+            delete_rule,
+            order_rules,
+            preview_rule,
+            preview_rule_rows,
+            apply_rule,
+            retry_rule,
+            stop_rule,
+            undo_rule,
             import_sender_aliases,
             save_sender_settings,
             open_link,

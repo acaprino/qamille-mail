@@ -168,6 +168,7 @@ In Accesso agenti i permessi hanno un pulsante separato, «Salva permessi assist
 | Colori e densità | [Colori e densità](flussi/impostazioni-colori.md) |
 | Account | [Collegare un account di posta](flussi/impostazioni-account.md), [Controllare la rimozione](flussi/impostazioni-rimuovere-account.md) |
 | Firme e alias | [Firme e alias](flussi/impostazioni-firme.md) |
+| Regole | [Creare una regola dal menu del messaggio](flussi/posta-menu-riga.md) |
 | Archivio locale | [Archivio locale](flussi/impostazioni-archivio.md) |
 | Ricerca | [Indice della ricerca](flussi/impostazioni-ricerca.md) |
 | Assistente | [Assistente](flussi/impostazioni-assistente.md) |

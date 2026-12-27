@@ -133,6 +133,8 @@ export function parseAppEvent(payload: unknown): AppEvent | null {
       return typeof event.text === 'string' ? { kind: 'notice', text: event.text } : null;
     case 'accounts-changed':
       return { kind: 'accounts-changed' };
+    case 'rules-changed':
+      return { kind: 'rules-changed' };
     case 'activity-changed':
       return idList(event.ids) ? { kind: 'activity-changed', ids: event.ids } : null;
     default:

@@ -54,6 +54,7 @@ const EXACT = new Map<string, string>([
   ['Selected message not found', 'Messaggio selezionato non trovato.'],
   ['Signature not found', 'Firma non trovata.'],
   ['Saved search not found', 'Ricerca salvata non trovata.'],
+  ['Rule not found', 'Regola non trovata.'],
   ['Trascrizione not found', 'Trascrizione non trovata.'],
   ['Undo action not found', 'Azione da annullare non trovata.'],
   ['Verbale not found', 'Verbale non trovato.'],
@@ -99,6 +100,20 @@ const EXACT = new Map<string, string>([
   ['Gmail sent an answer that cannot be read', 'Gmail ha inviato una risposta illeggibile.'],
   ['Gmail sent an answer that is too large', 'Gmail ha inviato una risposta troppo grande.'],
   ['Gmail left out part of its answer', 'Gmail ha inviato solo una parte della risposta.'],
+
+  // Rules (application/message_rules.rs, domain/message_rule.rs)
+  ['The mailbox of this rule is no longer connected. Choose another one.', 'La casella di questa regola non è più collegata. Scegline un’altra.'],
+  ['Add at least one condition', 'Aggiungi almeno una condizione.'],
+  ['Complete every condition', 'Completa tutte le condizioni.'],
+  ['Write the whole address, such as name@example.com', 'Scrivi l’indirizzo intero, per esempio nome@example.com.'],
+  ['Choose a label', 'Scegli un’etichetta.'],
+  ['Choose a label that exists', 'Scegli un’etichetta che esiste.'],
+  ['This mailbox does not allow this action', 'Questa casella non permette questa azione.'],
+  ['Turn the rule on first', 'Prima attiva la regola.'],
+  ['This rule is still being applied. Wait for it to finish, or stop it.', 'Questa regola è ancora in corso. Aspetta che finisca, oppure interrompila.'],
+  ['The rules changed. Reopen them before changing them.', 'Le regole sono cambiate. Riaprile prima di modificarle.'],
+  ['The messages or the rules changed after this preview. Look at the new one and confirm again.', 'I messaggi o le regole sono cambiati dopo questa anteprima. Controlla quella nuova e conferma di nuovo.'],
+  ['Qamille closed before this action was confirmed', 'Qamille si è chiuso prima della conferma di questa azione.'],
 
   // Drafts and sending
   ['Add an account first', 'Aggiungi prima un account.'],

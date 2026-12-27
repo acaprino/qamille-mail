@@ -2,6 +2,7 @@ import { Activity as KeepMounted, useEffect, useLayoutEffect, useReducer, useRef
 import { CommandPalette, CommandsProvider, useCommand, useCommandPalette, useMotionChoiceCommands } from './ui/Commands';
 import Empty from './ui/Empty';
 import { mailSearchQuery, mailSearchSort, rememberSearch, todayISO } from './lib/search';
+import { ruleFrom, type RuleDraft } from './lib/mail-rules';
 import { isOpen, proposal, savedRun } from './lib/saved-searches';
 import { useLand } from './ui/motion';
 import Button from './ui/Button';
@@ -31,6 +32,7 @@ import PrintPreview from './components/PrintPreview';
 import HistoryUnreadDialog from './components/HistoryUnreadDialog';
 import SavedSearchDialog from './components/SavedSearchDialog';
 import OriginalDialog from './components/OriginalDialog';
+import RuleDialog from './components/RuleDialog';
 import ConfirmDialog from './ui/ConfirmDialog';
 import { queueSelection } from './lib/undo-notices';
 import Onboarding from './components/Onboarding';
@@ -164,6 +166,10 @@ interface AppState {
   searchEditor: SavedSearch | null;
   /** The message whose original is open. */
   original: { id: number; subject: string } | null;
+  /** The rule being made from a message. */
+  rule: RuleDraft | null;
+  /** How many times the backend said that the rules changed: their settings read them again. */
+  rulesVersion: number;
   searchRemoval: SavedSearch | null;
   loading: boolean;
   // Messages whose triage action the backend has not accepted yet (INV-006). Only the controls
@@ -277,6 +283,8 @@ function MainWindow() {
     searchUndo: null,
     searchEditor: null,
     original: null,
+    rule: null,
+    rulesVersion: 0,
     searchRemoval: null,
     loading: false,
     busyIds: new Set(),
@@ -360,6 +368,7 @@ function MainWindow() {
   const searchElement = useRef<HTMLInputElement>(null);
   const searchOpener = useRef<HTMLElement | null>(null);
   const originalOpener = useRef<HTMLElement | null>(null);
+  const ruleOpener = useRef<HTMLElement | null>(null);
   const content = useRef<HTMLDivElement>(null);
   // An attachment open over the message the reader shows (Reader says when).
   const attachmentOpen = useRef(false);
@@ -461,6 +470,10 @@ function MainWindow() {
     originalOpener.current = opener;
     const subject = (s.selected?.id === id ? s.selected : s.page.items.find((item) => item.id === id))?.subject ?? '';
     s.original = { id, subject };
+  }
+  function createRule(message: Pick<EmailSummary, 'account_id' | 'from_addr'>, opener: HTMLElement | null) {
+    ruleOpener.current = opener;
+    s.rule = ruleFrom(message);
   }
   async function exportEmails(ids: number[], format: 'eml' | 'mbox') {
     if (s.outputBusy) return;
@@ -747,6 +760,7 @@ function MainWindow() {
     if (event.kind === 'notice') return notify(backendText(event.text));
     // The synchronization changed the mailboxes: take the snapshot again.
     if (event.kind === 'accounts-changed') return void refreshWorkspace();
+    if (event.kind === 'rules-changed') return void s.rulesVersion++;
     if (event.kind === 'history-unread')
       return void (s.historyUnread = enqueueHistoryNotice(s.historyUnread, { accountId: event.account_id, count: event.count }));
     // The first batch after a request is written: the folder shows what the server has.
@@ -1529,6 +1543,11 @@ function MainWindow() {
       return;
     }
     if (choice === 'original') return showOriginal(id, mailRowButton(id));
+    if (choice === 'rule') {
+      const [row] = listedRows([id]);
+      if (row) createRule(row, mailRowButton(id));
+      return;
+    }
     const command = rowMenuAction(choice);
     // The list may have changed while the menu was open: a row that left is not acted on.
     const rows = listedRows(rowIds);
@@ -2442,6 +2461,7 @@ function MainWindow() {
                     printEmail={(id, thread) => void printEmails([id], thread)}
                     exportEmail={(id) => void exportEmails([id], 'eml')}
                     showOriginal={showOriginal}
+                    createRule={createRule}
                     email={s.selected}
                     conversation={s.threads ? s.threadEmails : []}
                     people={s.people}
@@ -2481,6 +2501,7 @@ function MainWindow() {
                     s.settingsDirty = dirty;
                   }}
                   workspace={workspace}
+                  rulesVersion={s.rulesVersion}
                   singleKeyShortcuts={singleKeyShortcuts}
                   singleKeyShortcutsChanged={(enabled) => {
                     setSingleKeyShortcuts(enabled);
@@ -2667,6 +2688,9 @@ function MainWindow() {
           rebuild={(id) => void exportEmails([id], 'eml')}
           onclose={() => (s.original = null)}
         />
+      )}
+      {workspace && s.rule && (
+        <RuleDialog rule={s.rule} workspace={workspace} opener={ruleOpener} notify={notify} onclose={() => (s.rule = null)} />
       )}
       {s.searchRemoval && (
         <ConfirmDialog

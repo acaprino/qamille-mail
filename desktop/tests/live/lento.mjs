@@ -54,7 +54,7 @@ export function yearsOfMail(data, count) {
   const file = path.join(data, 'store.sqlite');
   const db = new DatabaseSync(file);
   const flags = ['local_sent', 'remote_deleted', 'remote_only', 'storage_evicted', 'date_missing', 'read', 'starred', 'pinned', 'done', 'muted', 'set_aside', 'replied', 'priority_thread', 'classified', 'bulk', 'auto_submitted', 'calendar', 'offline_sync_complete', 'signature_after_quote'];
-  const documents = ['recipients_to', 'recipients_cc', 'search_index', 'reply_to_addresses', 'pec', 'reference_ids', 'color', 'signature', 'storage_policy', 'history', 'aliases'];
+  const documents = ['recipients_to', 'recipients_cc', 'search_index', 'reply_to_addresses', 'pec', 'reference_ids', 'color', 'signature', 'storage_policy', 'history', 'aliases', 'remote', 'remote_labels'];
   const names = { recipients_to: 'to', recipients_cc: 'cc', reference_ids: 'references' };
   // Gmail's ids are larger than the numbers of JavaScript.
   const number = (value) => typeof value === 'bigint' && Number.isSafeInteger(Number(value)) ? Number(value) : value;

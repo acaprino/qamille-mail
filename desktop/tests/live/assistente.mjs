@@ -147,7 +147,8 @@ export default [
     await app.place('Assistente');
     await answered(app, 'Quante sedie servono?', 'Ne servono quattro.');
     await app.button('Copia', talk(app)).last().click();
-    await until('the answer is in the clipboard', async () => (await app.clipboard()) === 'Ne servono quattro.');
+    // After the answer, the copy says too that some mail could not be read, as the page does.
+    await until('the answer is in the clipboard', async () => (await app.clipboard()).split(/\r?\n/)[0] === 'Ne servono quattro.');
     ai.answer = 'Ne bastano tre.';
     await app.button('Riprova', talk(app)).last().click();
     await talk(app).getByText(ai.answer, { exact: true }).waitFor();

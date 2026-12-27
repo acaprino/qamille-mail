@@ -270,8 +270,11 @@ function Messages({ counts, order }: { counts: RulePreview; order: number[] }) {
       live = false;
     };
   }, [counts.token, view]);
-  // It stands under the fields: the person who asked for it is taken there.
-  useEffect(() => heading.current?.scrollIntoView({ block: 'nearest' }), []);
+  // It stands under the fields: the person who asked for it is taken there. In braces: a recent Chromium answers a scroll with
+  // a promise, that React would call as the clean-up of the effect, and the whole app would go.
+  useEffect(() => {
+    heading.current?.scrollIntoView({ block: 'nearest' });
+  }, []);
   return (
     <Column as="section" gap="sm" aria-label={tr('Anteprima', 'Preview')}>
       <Heading level={3} ref={heading}>{tr('Anteprima', 'Preview')}</Heading>

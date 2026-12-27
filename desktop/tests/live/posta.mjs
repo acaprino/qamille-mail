@@ -438,8 +438,8 @@ const steps = [
     const menu = () => windowsOf(app).then((all) => all.find((w) => w.cls === '#32768'));
     const { hwnd } = await until('the menu of Windows', menu);
     try {
-      // WM_KEYDOWN: Up goes to the last entry, «Fissa», and Enter chooses it.
-      await windows('post', hwnd, 0x100, 0x26);
+      // WM_KEYDOWN: Up goes to the last entry, «Mostra originale», then to «Crea regola…» and to «Fissa», and Enter chooses it.
+      for (let up = 0; up < 3; up++) await windows('post', hwnd, 0x100, 0x26);
       await windows('post', hwnd, 0x100, 0x0d);
       await on(app, 'Menu di Windows', 'has the star', starred);
     } finally {

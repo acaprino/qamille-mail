@@ -18,7 +18,7 @@ const tests = path.join(desktop, 'tests');
 const GROUPS = {
   mail: [
     'attachment-panel', 'attachment-preview', 'done-latency', 'mail-display', 'mail-export', 'mail-html', 'mail-opening', 'recipients',
-    'refresh-coalesce', 'schedule-menus', 'shortcut-guard', 'smoke', 'thread-rows', 'undo',
+    'refresh-coalesce', 'schedule-menus', 'shortcut-guard', 'smoke', 'thread-rows', 'undo', 'window-focus',
   ],
   compose: [
     'attachment-import-leases', 'calendar-flow', 'composer-tabs', 'contacts', 'mail-drag-attach', 'meetings', 'remote-search',

@@ -83,7 +83,10 @@ export default function OriginalDialog({ message, opener, notify, rebuild, onclo
       live = false;
     };
   }, [original, view]);
-  useEffect(() => mark.current?.scrollIntoView({ block: 'center' }), [page, found]);
+  // In braces: a recent Chromium answers a scroll with a promise, that React would call as the clean-up of the effect.
+  useEffect(() => {
+    mark.current?.scrollIntoView({ block: 'center' });
+  }, [page, found]);
 
   function show(next: Partial<typeof view>) {
     setView((now) => ({ ...now, page: 0, ...next }));

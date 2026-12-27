@@ -3,7 +3,8 @@
 //! (docs/specs/2026-12-27-gmail-api-design.md). Identifiers and counters only, saved with the account.
 use super::{
     gmail_labels::{GmailPlacement, classify},
-    model::Email,
+    history::HistoryProgress,
+    model::{Account, Email},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -115,6 +116,10 @@ impl RemoteSync {
             ..Self::default()
         };
     }
+    /// Leaves the mailbox to `transport`, that knows nothing of it yet.
+    pub fn leave_to(&mut self, transport: Transport) {
+        *self = Self { transport, generation: self.generation + 1, ..Self::default() };
+    }
     /// Adds a message to read, once.
     pub fn wait_for(&mut self, id: u64, arrived: bool) {
         match self.waiting.iter_mut().find(|waiting| waiting.id == id) {
@@ -175,6 +180,8 @@ impl RemoteSync {
         }
         row.remote_labels = state.labels.clone();
         row.remote_generation = self.generation;
+        // Nobody follows from now on where it is in the folders: who goes back to them looks for it by its identity.
+        forget_place(row);
         let mut changed = put(&mut row.local_sent, false);
         if !placement.skip && seen.is_none_or(|was| was.labels == row.labels) {
             // A label given only here is not in the provider's list, and stays.
@@ -203,7 +210,6 @@ impl RemoteSync {
             // Moved back to the inbox elsewhere: a completed message is in no list there.
             row.done &= placement.folder != "Inbox";
             row.folder = placement.folder;
-            forget_place(row);
             changed = true;
         }
         changed
@@ -316,6 +322,23 @@ fn put<T: PartialEq>(place: &mut T, value: T) -> bool {
         *place = value;
     }
     differs
+}
+
+/// `account` goes by `to` from the beginning: by its folders again, by nothing, or by the identities after that. The walk of
+/// its history starts over, with the choices of the person; its messages keep what they have.
+pub fn go_back(account: &mut Account, to: Transport) {
+    account.remote.leave_to(to);
+    let HistoryProgress { unread_notice_shown, mark_read_before, .. } = account.history;
+    account.history = HistoryProgress { unread_notice_shown, mark_read_before, ..Default::default() };
+}
+
+/// The person signs in to `account` in another way. An app password opens folders only: a mailbox that was not going by them
+/// goes back there, and a later sign-in with Google does not take it away by itself.
+pub fn sign_in_with(account: &mut Account, client_id: String) {
+    account.oauth_client_id = client_id;
+    if !account.has_google_login() && account.remote.transport != Transport::Folders {
+        go_back(account, Transport::Folders);
+    }
 }
 
 /// The number it had in a folder says nothing any more.

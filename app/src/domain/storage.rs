@@ -197,7 +197,7 @@ impl Protected {
 fn evicts(store: &Store, account_id: u32) -> bool {
     store
         .account(account_id)
-        .is_some_and(|account| account.kind == AccountKind::Gmail && !account.storage_policy.keep_all_offline)
+        .is_some_and(|account| account.kind == AccountKind::Gmail && !account.storage_policy.keep_all_offline && !account.suspended())
 }
 
 /// Whether the provider can give this message back, by the number it has in a folder or by its own identity.

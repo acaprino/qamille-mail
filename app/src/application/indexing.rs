@@ -443,7 +443,7 @@ impl MailIndexService {
         let mut accounts: Vec<_> = store
             .accounts
             .iter()
-            .filter(|account| account.search_index.enabled && !account.is_pec())
+            .filter(|account| account.search_index.enabled && !account.is_pec() && !account.suspended())
             .cloned()
             .collect();
         drop(store);

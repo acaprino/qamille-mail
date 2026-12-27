@@ -109,6 +109,15 @@ impl<'a> Call<'a> {
     }
 }
 
+/// Whether two addresses open one mailbox: Google writes some of its own with either of two domains.
+fn same_mailbox(left: &str, right: &str) -> bool {
+    let whole = |address: &str| {
+        let address = address.trim().to_lowercase();
+        address.strip_suffix("@googlemail.com").map(|name| format!("{name}@gmail.com")).unwrap_or(address)
+    };
+    whole(left) == whole(right)
+}
+
 struct Request<'a> {
     method: Method,
     verb: &'static str,
@@ -200,7 +209,7 @@ impl GmailApi {
             return Err(Refusal::Permission.error(0));
         }
         let profile = self.read(call, Method::Profile, "/profile")?;
-        if !profile["emailAddress"].as_str().is_some_and(|address| address.eq_ignore_ascii_case(call.account.email.trim())) {
+        if !profile["emailAddress"].as_str().is_some_and(|address| same_mailbox(address, &call.account.email)) {
             return Err(AppError::new("gmail_account_mismatch", "Google opened a different mailbox from this account. Sign in again with the address of this account."));
         }
         Ok(profile)
@@ -514,6 +523,16 @@ mod tests {
     use super::*;
     use crate::application::connectivity::is_retryable_connect_error;
     use std::io::{Error, ErrorKind};
+
+    #[test]
+    fn the_two_domains_of_google_are_one_mailbox() {
+        for (left, right) in [("Alba@gmail.com", " alba@googlemail.com"), ("alba@googlemail.com", "alba@GMAIL.com"), ("alba@example.invalid", "alba@example.invalid")] {
+            assert!(same_mailbox(left, right), "{left} {right}");
+        }
+        for (left, right) in [("alba@gmail.com", "bruno@googlemail.com"), ("alba@example.invalid", "alba@gmail.com"), ("alba@notgooglemail.com", "alba@gmail.com")] {
+            assert!(!same_mailbox(left, right), "{left} {right}");
+        }
+    }
 
     #[test]
     fn only_a_request_that_never_left_is_said_to_be_so() {

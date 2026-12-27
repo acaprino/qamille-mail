@@ -2,6 +2,7 @@ use super::api::{ApiGateway, GmailApi};
 use super::mail;
 use crate::infrastructure::oauth;
 use crate::application::{AppError, AppResult, ports::*};
+use crate::domain::{outbox::ProviderCapabilities, remote_sync::Transport};
 use crate::model::{Account, Email, Store};
 
 pub struct GmailGateway {
@@ -30,9 +31,42 @@ impl GmailGateway {
 pub(super) fn watch(account: &Account) -> AppResult<Box<dyn MailWatch>> {
     crate::infrastructure::idle::watch(account, |client, a| mail::authenticate(client, a)).map_err(|e| mail::sign_in_error(account, e))
 }
+/// A mailbox that nothing is asked of: it can neither go back to its folders nor go on over the API. What is on this
+/// computer is read as before; what would need Gmail says why it does not go.
+struct Suspended;
+const SUSPENDED: &str = "This mailbox is suspended: Qamille shows what is on this computer, and asks Gmail for nothing.";
+fn suspended<T>() -> AppResult<T> {
+    Err(AppError::new("mailbox_suspended", SUSPENDED))
+}
+impl MailGateway for Suspended {
+    fn capabilities(&self, account: &Account) -> ProviderCapabilities {
+        // An action gets as far as this adapter, that says why it is refused.
+        ProviderCapabilities { provider_id: account.resolved_provider_id().into(), remote_actions: true, ..Default::default() }
+    }
+    fn deliver(&self, _: &Account, _: &str, _: OutgoingMessage, _: Option<(&str, &str)>) -> AppResult<crate::domain::outbox::Accepted> {
+        Err(AppError::delivery_not_started(SUSPENDED))
+    }
+    fn send(&self, _: &Account, _: &str, _: OutgoingMessage) -> AppResult<()> {
+        Err(AppError::delivery_not_started(SUSPENDED))
+    }
+    fn sync(&self, _: &Account) -> AppResult<SyncBatch> { suspended() }
+    fn resolve_identity(&self, _: &Account, _: &Email) -> AppResult<Email> { suspended() }
+    fn apply(&self, _: &Account, _: u32, _: RemoteAction) -> AppResult<()> { suspended() }
+    fn apply_message(&self, _: &Account, _: &Email, _: RemoteAction) -> AppResult<()> { suspended() }
+    fn delete_remote_draft(&self, _: &Account, _: &str) -> AppResult<()> { suspended() }
+    fn load_body(&self, _: &Account, _: &Email) -> AppResult<Email> { suspended() }
+    fn attachment_bytes(&self, _: &Account, _: &Email, _: u64) -> AppResult<Vec<u8>> { suspended() }
+    fn originals(&self, _: &Account, _: &[Email]) -> AppResult<Vec<Vec<u8>>> { suspended() }
+    fn thread(&self, _: &Account, _: &Email) -> AppResult<Vec<Email>> { suspended() }
+    fn check_login(&self, _: &Account) -> AppResult<()> { suspended() }
+}
 impl MailGateway for GmailGateway {
     fn transport(&self, account: &Account) -> Option<&dyn MailGateway> {
-        account.by_identity().then_some(&self.over_api as &dyn MailGateway)
+        match account.transport() {
+            Transport::Folders => None,
+            Transport::Identities => Some(&self.over_api),
+            Transport::Suspended => Some(&Suspended),
+        }
     }
     /// Also for an account that still goes by folders, to compare the two; nothing is written from there.
     fn mailbox(&self, account: &Account) -> Option<&dyn crate::application::mailbox_ports::MailboxSource> {

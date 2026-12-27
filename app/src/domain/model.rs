@@ -475,6 +475,14 @@ impl Account {
     pub fn by_identity(&self) -> bool {
         self.transport() == super::remote_sync::Transport::Identities
     }
+    /// Nothing is asked of its provider: what is here can be read, and nothing of it can be downloaded again.
+    pub fn suspended(&self) -> bool {
+        self.transport() == super::remote_sync::Transport::Suspended
+    }
+    /// Whether this is still the mailbox `asked` was, on the same way: an answer that comes after it has changed is not written.
+    pub fn same_way(&self, asked: &Self) -> bool {
+        self.email == asked.email && self.transport() == asked.transport() && self.remote.generation == asked.remote.generation
+    }
     pub fn credential_key(&self) -> String {
         Self::credential_key_for(self.resolved_provider_id(), self.id, &self.email)
     }

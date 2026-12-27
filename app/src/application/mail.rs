@@ -1,6 +1,7 @@
 mod by_identity;
 mod changes;
 mod sent_proof;
+mod transfer;
 pub use changes::Act;
 pub(super) use changes::{Ends, UNCONFIRMED};
 
@@ -1002,7 +1003,7 @@ impl MailService {
                 next.push(AccountCursor { account_id: id, cursor: page.next.clone() });
             }
             let (added, rows) = self.context.update(|current| {
-                if current.account(id).is_none_or(|a| a.email != account.email) {
+                if current.account(id).is_none_or(|a| !a.same_way(&account)) {
                     return Ok((0, Vec::new()));
                 }
                 let mut added = 0;
@@ -1847,7 +1848,9 @@ impl MailService {
         // Sent a moment ago, it has no place until a sync finds it. Gmail has it already: `resolve_identity` looks it up.
         let just_sent = email.local_sent && !email.outgoing_fingerprint.is_empty()
             && store.account(email.account_id).is_some_and(|account| self.context.mail.capabilities(account).find_sent);
-        if email.uid.is_some() || email.remote_folder.is_some() || just_sent {
+        // Listed by its identity, it has no place in a folder either.
+        let identified = email.remote_global_id.is_some() && !email.remote_deleted;
+        if email.uid.is_some() || email.remote_folder.is_some() || identified || just_sent {
             let account = store
                 .account(email.account_id)
                 .ok_or_else(|| AppError::missing("Account"))?;
@@ -2242,6 +2245,9 @@ impl MailService {
                         let result = self.context.update_with_events(|current| {
                             if current.account(account.id).is_none_or(|a| a.storage_policy != account.storage_policy) {
                                 return Err(AppError::validation("Account storage settings changed during sync. Sync again to apply the new settings."));
+                            }
+                            if current.account(account.id).is_none_or(|a| !a.same_way(account)) {
+                                return Err(transfer::moved());
                             }
                             // The download describes the mailbox as of the snapshot. A
                             // user action may have committed since; what it changed is

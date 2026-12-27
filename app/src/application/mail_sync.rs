@@ -227,7 +227,7 @@ impl MailSyncService {
             .accounts
             .iter()
             .cloned()
-            .filter(|a| a.is_real())
+            .filter(|a| a.is_real() && !a.suspended())
         {
             if self.watchers.contains_key(&account.id) {
                 continue;

@@ -106,10 +106,11 @@ fn progress_of(account: &Account, complete: bool) -> AppEvent {
 }
 
 /// A batch that could not be read. The same failure again (All Mail hidden from IMAP, say) is not announced after
-/// every sync: it is already recorded and shown in Settings → Search.
+/// every sync: it is already recorded and shown in Settings → Search. What went wrong on a way the mailbox has left says
+/// nothing of the way it is on.
 pub(super) fn failed(context: &ServiceContext, account: &Account, error: AppError) -> AppResult<bool> {
     context.update_with_events(|store| {
-        if let Some(current) = store.accounts.iter_mut().find(|a| a.id == account.id) {
+        if let Some(current) = store.accounts.iter_mut().find(|a| a.id == account.id && a.same_way(account)) {
             current.history.last_error = Some(error.message.clone());
         }
         // The activity closes; Settings → Search shows the reason.
@@ -127,7 +128,7 @@ pub(super) fn stop_for_space(context: &ServiceContext, account: &Account, error:
                 oldest = Some(oldest.map_or(e.date, |date| date.min(e.date)));
             }
         })?;
-        if let Some(current) = store.accounts.iter_mut().find(|a| a.id == account.id) {
+        if let Some(current) = store.accounts.iter_mut().find(|a| a.id == account.id && a.same_way(account)) {
             current.history.stopped_for_space = Some(oldest.unwrap_or(0));
             current.history.last_error = Some(error.message.clone());
         }
@@ -187,12 +188,12 @@ pub fn run_batch(context: &ServiceContext, account_id: u32) -> AppResult<bool> {
             .accounts
             .iter()
             .find(|a| a.id == account_id && a.email == account.email)
-            .ok_or_else(|| AppError::missing("Account"))?
-            .history
-            .clone();
-        // Another writer moved the cursor meanwhile: this batch is stale. A
+            .ok_or_else(|| AppError::missing("Account"))?;
+        let moved = !current.same_way(&account);
+        let current = current.history.clone();
+        // Another writer moved the cursor meanwhile, or the mailbox took another way: this batch is stale. A
         // request added meanwhile (a folder, marking read) does not void it.
-        if current.cursor() != account.history.cursor() {
+        if moved || current.cursor() != account.history.cursor() {
             return Ok((None, Vec::new()));
         }
         let (inserted, enriched) = crate::domain::mail_identity::merge_rows(store, account_id, &batch.emails);

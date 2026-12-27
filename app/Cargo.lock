@@ -1360,7 +1360,7 @@ dependencies = [
 
 [[package]]
 name = "qamille"
-version = "0.0.12"
+version = "0.0.13"
 dependencies = [
  "argon2",
  "chrono",

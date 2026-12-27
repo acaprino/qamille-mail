@@ -475,6 +475,34 @@ fn pu14_a_failure_is_tried_again_without_repeating_what_worked_and_undone() {
     assert_eq!((run.done, run.undone, run.pending), (0, 7, 0));
 }
 
+/// A rule applied again when more earlier mail came in: what it changed the first time can still be taken back.
+#[test]
+fn pu14_undoing_covers_every_application_to_earlier_mail() {
+    let h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    let kept = h.rules.save(rule(a, vec![from_supplier()], RuleAction::Archive)).unwrap();
+    let apply = |numbers: std::ops::Range<u32>| {
+        h.seed(numbers.map(|number| message(a, number, "Inbox", "Preventivo")).collect());
+        let preview = h.rules.preview(kept.clone()).unwrap();
+        h.rules.apply(preview.token).unwrap();
+        h.work();
+        h.entry(kept.id).run.unwrap()
+    };
+    assert_eq!(apply(450..453).done, 3);
+    // Back in the Inbox by hand, the second application archives it again: one message, counted once.
+    h.context.update(|store| {
+        store.emails.iter_mut().find(|email| email.remote_global_id == Some(450)).unwrap().folder = "Inbox".into();
+        Ok(())
+    }).unwrap();
+    let run = apply(453..455);
+    assert_eq!((run.total, run.done), (5, 5));
+    assert_eq!(h.rules.take_back(kept.id, run.run).unwrap(), 5);
+    h.work();
+    assert!((450..455).all(|number| h.stored(number).folder == "Inbox"));
+    let run = apply(455..456);
+    assert_eq!((run.total, run.done), (6, 6), "what was taken back is over");
+}
+
 /// «Riprova» is about what the rule asks for now, and «Annulla» can tell the changes it made before.
 #[test]
 fn pu14_a_changed_rule_does_not_try_again_what_it_asked_before() {

@@ -341,6 +341,11 @@ pub struct RuleDecision {
     pub error: Option<String>,
 }
 impl RuleDecision {
+    /// Whether it is one of those the person sees together: about the arrivals (`run` 0) or, whichever application did
+    /// it, about earlier mail.
+    pub fn of(&self, rule_id: u64, run: u64) -> bool {
+        self.rule_id == rule_id && (self.run == 0) == (run == 0)
+    }
     /// It ends here, with nothing left to do, to tell or to announce.
     fn close(&mut self, state: DecisionState, now_ms: i64) {
         self.state = state;
@@ -351,7 +356,7 @@ impl RuleDecision {
     }
 }
 
-/// How the decisions of a rule about its arrivals, or of one application to earlier mail, ended so far.
+/// How the decisions of a rule about its arrivals, or about earlier mail, ended so far. `run`: 0, or the last application.
 #[derive(Serialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Tally {
     pub run: u64,
@@ -372,7 +377,7 @@ pub struct Tally {
 pub fn tally(store: &Store, rule_id: u64, run: u64) -> Tally {
     let mut tally = Tally { run, ..Default::default() };
     let action = store.rules.iter().find(|rule| rule.id == rule_id).map(|rule| &rule.action);
-    for decision in store.rule_decisions.iter().filter(|decision| decision.rule_id == rule_id && decision.run == run) {
+    for decision in store.rule_decisions.iter().filter(|decision| decision.of(rule_id, run)) {
         use DecisionState::*;
         *match decision.state {
             Waiting => continue,
@@ -633,11 +638,13 @@ pub fn give_up(store: &mut Store, rule_id: u64, now_ms: i64) {
 }
 
 /// Applies `rule` to the earlier messages the person confirmed and answers the number of the run.
-pub fn start(store: &mut Store, rule: &Rule, messages: impl Iterator<Item = u64>, now_ms: i64) -> u64 {
-    // The previous application is over: this one takes its place in what the settings show.
-    store.rule_decisions.retain(|decision| decision.rule_id != rule.id || decision.run == 0 || !decision.state.over());
+pub fn start(store: &mut Store, rule: &Rule, messages: &[u64], now_ms: i64) -> u64 {
+    // What the applications before this one changed can still be taken back, with what this one changes.
+    let again: HashSet<u64> = messages.iter().copied().collect();
+    let superseded = |decision: &RuleDecision| decision.state != DecisionState::Done || (decision.action == rule.action && again.contains(&decision.email_id));
+    store.rule_decisions.retain(|decision| decision.rule_id != rule.id || decision.run == 0 || !decision.state.over() || !superseded(decision));
     let run = store.new_id();
-    for email_id in messages {
+    for &email_id in messages {
         let id = store.new_id();
         store.rule_decisions.push(RuleDecision {
             id,
@@ -657,18 +664,18 @@ pub fn start(store: &mut Store, rule: &Rule, messages: impl Iterator<Item = u64>
     feed(store, now_ms);
     run
 }
-/// Tries the failures of a run again. What succeeded is not repeated.
+/// Tries the failures again (`RuleDecision::of`). What succeeded is not repeated.
 pub fn retry(store: &mut Store, rule_id: u64, run: u64, now_ms: i64) {
     for decision in &mut store.rule_decisions {
-        if decision.rule_id == rule_id && decision.run == run && decision.state == DecisionState::Failed {
+        if decision.of(rule_id, run) && decision.state == DecisionState::Failed {
             decision.state = DecisionState::Planned;
         }
     }
     feed(store, now_ms);
 }
-/// Takes back what a run changed and still shows, and stops what it had not started.
+/// Takes back what the rule changed (`RuleDecision::of`) and still shows, and stops what it had not started.
 pub fn take_back(store: &mut Store, rule_id: u64, run: u64, now_ms: i64) -> Announced {
-    let of_run = |decision: &RuleDecision| decision.rule_id == rule_id && decision.run == run;
+    let of_run = |decision: &RuleDecision| decision.of(rule_id, run);
     let announced = stop(store, now_ms, of_run);
     let changed = |at: &usize| of_run(&store.rule_decisions[*at]) && store.rule_decisions[*at].state == DecisionState::Done;
     let changed: Vec<usize> = (0..store.rule_decisions.len()).filter(changed).collect();

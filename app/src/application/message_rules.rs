@@ -27,7 +27,7 @@ pub struct RuleEntry {
     /// Why it cannot act, until it is corrected.
     pub problem: Option<&'static str>,
     pub arrivals: Tally,
-    /// Its last application to earlier mail.
+    /// Its applications to earlier mail.
     pub run: Option<Tally>,
 }
 /// What a rule would do now to the mail on this computer. Nothing is written or asked to a provider.
@@ -227,13 +227,13 @@ impl RuleService {
             if message_rule::candidates(view.as_ref().unwrap_or(store), rule)? != preview.candidates {
                 return Err(preview_changed());
             }
-            message_rule::start(store, rule, ids.iter().copied(), now_ms);
+            message_rule::start(store, rule, &ids, now_ms);
             Ok(((), Vec::new()))
         })?;
         self.log(code::RULE_RUN, rule.account_id, ids.len());
         Ok(ids.len())
     }
-    /// Tries the failures of a run again; `run` 0 is the mail that arrived.
+    /// Tries the failures again: `run` 0 is the mail that arrived, any other the earlier mail (`RuleDecision::of`).
     pub fn retry(&self, id: u64, run: u64) -> AppResult<()> {
         self.change(|store, now_ms| {
             self.runnable(store, id)?;
@@ -241,19 +241,19 @@ impl RuleService {
             Ok(((), Vec::new()))
         })
     }
-    /// Leaves alone the messages of a run it had not reached yet.
+    /// Leaves alone the messages it had not reached yet.
     pub fn stop(&self, id: u64, run: u64) -> AppResult<()> {
         self.change(|store, now_ms| {
-            Ok(((), message_rule::stop(store, now_ms, |decision| decision.rule_id == id && decision.run == run)))
+            Ok(((), message_rule::stop(store, now_ms, |decision| decision.of(id, run))))
         })
     }
-    /// Takes back what a run changed, where the message is still as the rule left it, and stops the rest.
-    /// Answers how many messages.
+    /// Takes back what the rule changed, in every application to earlier mail when `run` is not 0, where the message is
+    /// still as the rule left it, and stops the rest. Answers how many messages.
     pub fn take_back(&self, id: u64, run: u64) -> AppResult<usize> {
         let (count, account_id) = self.change(|store, now_ms| {
             let announced = message_rule::take_back(store, id, run, now_ms);
             let undoing: Vec<&RuleDecision> = store.rule_decisions.iter()
-                .filter(|decision| decision.rule_id == id && decision.run == run && decision.state.undoing()).collect();
+                .filter(|decision| decision.of(id, run) && decision.state.undoing()).collect();
             Ok(((undoing.len(), undoing.first().map(|decision| decision.account_id)), announced))
         })?;
         if let Some(account_id) = account_id {

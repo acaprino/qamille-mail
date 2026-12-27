@@ -1,5 +1,5 @@
 // Settings → Mail → Rules: the rules in the order in which they decide, whether each is on, and how it went with the mail that
-// arrived and with its last application to earlier mail (`application/message_rules.rs`). `version` moves when the backend
+// arrived and with earlier mail (`application/message_rules.rs`). `version` moves when the backend
 // says that any of it changed.
 import { useEffect, useRef, useState } from 'react';
 import { call, errorText } from '../lib/api';

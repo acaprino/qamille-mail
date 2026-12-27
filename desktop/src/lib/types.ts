@@ -309,7 +309,7 @@ export interface MailRule {
   action: RuleAction;
   enabled: boolean;
 }
-/** How the decisions of a rule ended: about the mail that arrived (`run` 0) or in one application to earlier mail. */
+/** How the decisions of a rule ended: about the mail that arrived (`run` 0) or in its applications to earlier mail. */
 export interface RuleTally {
   run: number;
   total: number;
@@ -327,7 +327,7 @@ export interface RuleEntry extends MailRule {
   /** Why it cannot act, until it is corrected. */
   problem: string | null;
   arrivals: RuleTally;
-  /** Its last application to earlier mail. */
+  /** Its applications to earlier mail. */
   run: RuleTally | null;
 }
 /** What a rule would do to a message (`Effect`), and how many messages of this computer it would do it to. */

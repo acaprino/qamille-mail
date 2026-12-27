@@ -358,7 +358,7 @@ impl UndoService {
     }
     fn queue(&self, operation: UndoOperation, undoable: bool) -> AppResult<UndoAction> {
         // Queuing changes the queue only, never a message: no copy of the mailbox.
-        let pending = self.context.update_emails_with_events(&[], |store| {
+        let pending = self.context.update_with_events(|store| {
             let subject = match &operation {
                 UndoOperation::Mail {
                     email_id,
@@ -442,7 +442,7 @@ impl UndoService {
         Ok(pending)
     }
     pub fn undo(&self, id: u64) -> AppResult<UndoAction> {
-        let removed = self.context.update_emails_with_events(&[], |store| {
+        let removed = self.context.update_with_events(|store| {
             let index = store
                 .undo_actions
                 .iter()
@@ -473,7 +473,7 @@ impl UndoService {
     /// drop, and one in flight is never removed (INV-008). Closing the notice of a
     /// failed send also frees its draft from a delivery whose outcome is unknown.
     pub fn dismiss(&self, id: u64) -> AppResult<()> {
-        let gave_up = self.context.update_emails_with_events(&[], |store| {
+        let gave_up = self.context.update_with_events(|store| {
             let now = self.context.clock.now_ms();
             // "Rinuncia" on a retrying action is the only removal that makes
             // the projected local state return: remember its target before
@@ -703,7 +703,7 @@ impl UndoService {
         if !self.context.read_shared()?.undo_actions.iter().any(waiting) {
             return Ok(0);
         }
-        let changed = self.context.update_emails_with_events(&[], |store| {
+        let changed = self.context.update_with_events(|store| {
             let mut events = Vec::new();
             for action in store.undo_actions.iter_mut().filter(|a| waiting(a)) {
                 action.expires_at_ms = action.expires_at_ms.min(now);
@@ -736,7 +736,7 @@ impl UndoService {
         if !self.context.read_shared()?.undo_actions.iter().any(waiting) {
             return Ok(0);
         }
-        let changed = self.context.update_emails_with_events(&[], |store| {
+        let changed = self.context.update_with_events(|store| {
             let mut events = Vec::new();
             for action in store.undo_actions.iter_mut().filter(|a| waiting(a)) {
                 action.retry_at_ms = Some(now);
@@ -881,7 +881,7 @@ impl UndoService {
     /// dragging a backing-off sibling into an early attempt, and announces the
     /// transition (the UI turns the rows into "confirming" without polling).
     fn claim(&self, pending: &UndoAction, woken: bool) -> AppResult<Vec<UndoAction>> {
-        self.context.update_emails_with_events(&[], |store| {
+        self.context.update_with_events(|store| {
             if !store
                 .undo_actions
                 .iter()
@@ -1044,7 +1044,7 @@ impl UndoService {
         result: &AppResult<()>,
     ) -> AppResult<()> {
         let failed_at_ms = self.context.clock.now_ms();
-        let failed = self.context.update_emails_with_events(&[], |store| {
+        let failed = self.context.update_with_events(|store| {
             let mut events = Vec::new();
             // The rows this settlement failed for good, for the activity log.
             let mut failed = Vec::new();

@@ -1,6 +1,7 @@
 //! Rules taken from the mechanics sheet (MECHANICS.md): schedule presets, Smart Inbox sections,
 //! Gmail-style search filters and the offline classifier / auto-labeller.
 
+use super::emails::{Emails, Parts, Unreadable, Which};
 use crate::model::{Category, Email};
 use chrono::{Datelike, Duration, Local, NaiveDate, Offset, TimeZone, Weekday};
 
@@ -192,18 +193,12 @@ pub fn section_with_lock(e: &Email, _locked: Option<(u64, Section)>) -> Section 
 
 /// The messages with a follow-up reminder whose wait is over because an answer came: a later message of
 /// the same conversation written by someone else. The answer itself is ordinary new mail.
-pub fn answered_while_waiting<E: std::borrow::Borrow<Email>>(emails: &[E]) -> std::collections::HashSet<u64> {
+pub fn answered_while_waiting(emails: &Emails) -> Result<std::collections::HashSet<u64>, Unreadable> {
     let mut answered = std::collections::HashSet::new();
-    let messages = || emails.iter().map(E::borrow);
-    if messages().all(|e| e.reminder_at.is_none()) {
-        return answered;
-    }
-    let conversations = super::conversation::conversation_ids(emails);
-    for waiting in messages().filter(|e| e.reminder_at.is_some()) {
-        let conversation = conversations[&waiting.id];
-        let came = messages().any(|other| {
+    for waiting in emails.select(None, Which::Timed, Parts::Heads, |e| e.reminder_at.is_some())? {
+        let conversation = super::conversation::members(emails, &waiting, Parts::Heads)?;
+        let came = conversation.iter().any(|other| {
             other.id != waiting.id
-                && conversations[&other.id] == conversation
                 && other.date > waiting.date
                 && !other.local_sent
                 // The provider's receipts are not an answer.
@@ -215,7 +210,7 @@ pub fn answered_while_waiting<E: std::borrow::Borrow<Email>>(emails: &[E]) -> st
             answered.insert(waiting.id);
         }
     }
-    answered
+    Ok(answered)
 }
 
 // ---- Filters ----
@@ -428,11 +423,12 @@ mod tests {
         let waiting = Email { id: 1, thread_id: "t".into(), from_addr: "me@x.it".into(), date: 100, reminder_at: Some(900), local_sent: true, folder: "Sent".into(), ..Default::default() };
         let mine = Email { id: 2, thread_id: "t".into(), from_addr: "me@x.it".into(), date: 200, local_sent: true, folder: "Sent".into(), ..Default::default() };
         let other = Email { id: 3, thread_id: "other".into(), from_addr: "anna@y.it".into(), date: 300, folder: "Inbox".into(), ..Default::default() };
-        assert!(answered_while_waiting(&[waiting.clone(), mine.clone(), other.clone()]).is_empty());
+        let answered_while_waiting = |mail: &[&Email]| answered_while_waiting(&mail.iter().map(|e| (*e).clone()).collect()).unwrap();
+        assert!(answered_while_waiting(&[&waiting, &mine, &other]).is_empty());
         let answer = Email { id: 4, thread_id: "t".into(), from_addr: "anna@y.it".into(), date: 300, folder: "Inbox".into(), ..Default::default() };
-        assert_eq!(answered_while_waiting(&[waiting.clone(), mine, answer.clone()]).into_iter().collect::<Vec<_>>(), [1]);
+        assert_eq!(answered_while_waiting(&[&waiting, &mine, &answer]).into_iter().collect::<Vec<_>>(), [1]);
         let earlier = Email { date: 50, ..answer };
-        assert!(answered_while_waiting(&[waiting, earlier]).is_empty(), "a message from before the wait is no answer");
+        assert!(answered_while_waiting(&[&waiting, &earlier]).is_empty(), "a message from before the wait is no answer");
     }
 
     #[test]

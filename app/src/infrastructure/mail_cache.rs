@@ -1,24 +1,35 @@
 //! Removes unreferenced managed attachments after retention commits successfully.
 use crate::application::AppResult;
 use crate::model::Store;
-use std::{collections::HashSet, path::Path};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
 
 /// Existing caches (including PEC originals) share this prefix. Cleanup only owns those names.
 pub(super) const PREFIX: &str = "gmail-";
+
+/// The files that a message, a draft or a delivery names, as they are on disk.
+pub(super) fn named_files(store: &Store) -> AppResult<HashSet<PathBuf>> {
+    let received = store.emails.files(None)?;
+    Ok(received
+        .iter()
+        .map(|file| &file.path)
+        .chain(store.drafts.iter().flat_map(|draft| &draft.attachments))
+        .chain(store.outbox.iter().flat_map(|delivery| &delivery.draft.attachments))
+        .filter_map(|path| Path::new(path).canonicalize().ok())
+        .collect())
+}
 
 pub fn cleanup(root: &Path, store: &Store) -> AppResult<()> {
     if !root.exists() {
         return Ok(());
     }
     let root = root.canonicalize()?;
-    let keep: HashSet<_> = store
-        .emails
-        .iter()
-        .flat_map(|e| e.attachments.iter().filter_map(|a| a.path.as_ref()))
-        .chain(store.drafts.iter().flat_map(|d| d.attachments.iter()))
-        .chain(store.outbox.iter().flat_map(|delivery|delivery.draft.attachments.iter()))
-        .filter_map(|path| Path::new(path).canonicalize().ok())
-        .collect();
+    if store.cache_removals.is_empty() {
+        return Ok(());
+    }
+    let keep = named_files(store)?;
     for pending in &store.cache_removals {
         let pending = Path::new(pending);
         if !pending.exists() {
@@ -56,12 +67,7 @@ pub(super) fn cleanup_outbox(root: &Path, store: &Store) -> AppResult<()> {
     let hex_digest = |name: &str| name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit());
     if !root.try_exists()? || !root.symlink_metadata()?.is_dir() { return Ok(()) }
     let root = root.canonicalize()?;
-    let keep: HashSet<_> = store.emails.iter()
-        .flat_map(|e| e.attachments.iter().filter_map(|a| a.path.as_ref()))
-        .chain(store.drafts.iter().flat_map(|d| &d.attachments))
-        .chain(store.outbox.iter().flat_map(|o| &o.draft.attachments))
-        .filter_map(|p| Path::new(p).canonicalize().ok())
-        .collect();
+    let keep = named_files(store)?;
     for envelope in std::fs::read_dir(&root)? {
         let envelope = envelope?;
         if !envelope.file_type()?.is_dir() || !hex_digest(&envelope.file_name().to_string_lossy()) { continue }

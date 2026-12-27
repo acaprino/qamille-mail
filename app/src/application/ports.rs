@@ -2,6 +2,7 @@ use super::{AppError, AppResult};
 use crate::domain::activity::{
     ACTIVITY_RETENTION_MS, ActivityEntry, ActivityFilter, ActivityOutcome, NewActivity,
 };
+use crate::domain::contact_view::Correspondents;
 use crate::domain::model::{Account, Attachment, Category, Email, Settings, Store};
 
 /// Atomic read-modify-write of the mail aggregate. An adapter must invoke the
@@ -10,37 +11,30 @@ pub trait StoreRepository: Send + Sync {
     fn read(&self) -> AppResult<Store>;
     /// Only a workspace-wide grant includes its shared (unowned) address book.
     fn includes_local_contacts(&self) -> bool { true }
-    /// The committed store, shared and read-only. Adapters that can keep it
-    /// between writes (SQLite: until `PRAGMA data_version` moves) avoid a full
-    /// read per call; the default reads.
+    /// The committed store, shared and read-only: an adapter that can keep it between writes avoids
+    /// a read per call. The messages of a store may still be in the archive (`Emails`): read later,
+    /// they are as they are then, perhaps newer than the rest.
     fn read_shared(&self) -> AppResult<std::sync::Arc<Store>> {
+        self.read().map(std::sync::Arc::new)
+    }
+    /// The committed store with its messages as they are now, however long it is kept: for work that
+    /// plans on them, asks a server and then compares. Not to be kept longer, because the store cannot
+    /// fold its log meanwhile.
+    fn read_pinned(&self) -> AppResult<std::sync::Arc<Store>> {
         self.read().map(std::sync::Arc::new)
     }
     /// A number that moves with every committed change, by any process, read without the store:
     /// a process that only waits for work looks at this instead of at the mailbox. `None` when the
     /// adapter has no such number, and the caller has to read.
     fn version(&self) -> AppResult<Option<i64>> { Ok(None) }
+    /// The people seen in the mail of each account.
+    fn correspondents(&self) -> AppResult<std::sync::Arc<Correspondents>> {
+        Ok(std::sync::Arc::new(Correspondents::of(&self.read_shared()?.emails)?))
+    }
     /// Lets go of the committed store kept for `read_shared` when nothing asked for it for `idle`;
     /// the next read loads it again. For a process nobody is using right now.
     fn release_memory(&self, _idle: std::time::Duration) {}
     fn transaction(&self, operation: &mut dyn FnMut(&mut Store) -> AppResult<()>) -> AppResult<()>;
-    /// `transaction` for an operation that changes no message except those
-    /// whose id is in `emails` (it may change or remove them); everything else
-    /// in the store (accounts, undo actions, drafts, settings…) it may change
-    /// freely. Adding messages or reordering them stays correct but forfeits
-    /// the benefit. An adapter may then skip copying and comparing the whole
-    /// mailbox (SQLite: the committed snapshot is changed in place and only the
-    /// listed messages are compared), so a change to an unlisted message may
-    /// be lost: debug builds check the promise and panic when it is broken.
-    /// The default runs `transaction`.
-    fn transaction_on_emails(
-        &self,
-        emails: &[u64],
-        operation: &mut dyn FnMut(&mut Store) -> AppResult<()>,
-    ) -> AppResult<()> {
-        let _ = emails;
-        self.transaction(operation)
-    }
     /// Inserts or enriches metadata-only rows of one account (history,
     /// indexing, server search): a known message, by `same_message`, keeps its
     /// local state and gains identity and location (`merge_remote`); a new one

@@ -1,8 +1,10 @@
 //! SQLite (WAL) adapter for the mail aggregate, ADR-0007 decision 1.
 //!
-//! The in-memory `Store` stays the model: `read` rebuilds it from the tables and
-//! `transaction` hands it to the operation, then writes back only the records
-//! that changed (diff by id, one UPSERT per table) inside one `BEGIN IMMEDIATE`.
+//! The in-memory `Store` stays the model: `read` rebuilds its small tables and leaves the messages
+//! in the database, which gives them when they are asked for (`sqlite_messages`, `Emails::archived`).
+//! `transaction` hands such a store to the operation, then writes back only the records that changed
+//! (diff by id, one UPSERT per table) inside one `BEGIN IMMEDIATE`. Of the messages it compares only
+//! those the operation touched, so what a read or a write costs does not grow with the mailbox.
 //!
 //! * INV-002: readers run in a deferred read transaction on their own pooled
 //!   connection. In WAL mode they never wait for the writer, in this process or in
@@ -14,6 +16,8 @@
 //!   `SQLITE_LOCKED` without consulting the busy handler — repeats the whole
 //!   attempt, up to five times with pauses of 50–800 ms, before it is reported
 //!   (Review Focus 4: two processes writing the same rows must retry, never fail).
+//! * An operation that asks for the whole list of messages still gets it, and pays for it
+//!   (`whole_reads` counts them): the services ask for what they need instead.
 //! * Order of the in-memory vectors is part of the data (undo actions apply in
 //!   order, accounts are listed in creation order): each table has `seq`, and the
 //!   diff re-inserts the tail of a table when records were moved or inserted
@@ -26,20 +30,24 @@
 //!   dropping it.
 //! * Quota admission, cleanup intents and file reconciliation reuse the JSON
 //!   adapter's path-derived helpers unchanged; only the persistence differs.
-use super::{conversation_store, repository::JsonStoreRepository};
+use super::{
+    conversation_store, correspondents, glance_store,
+    repository::JsonStoreRepository,
+    sqlite_messages::{self, Lease, Messages, Pool},
+};
 use crate::{
     application::{
         AppError, AppResult,
         ports::{ChangeFeedRow, StoreRepository},
     },
     domain::{
-        emails::{Emails, SharedEmail},
+        contact_view::Correspondents,
+        emails::{Changes, Emails, MessageSource, Parts},
         outbox::Delivery,
         undo::UndoAction,
     },
     model::{
-        Account, Attachment, Draft, Email, Event, Meeting, RemoteLocation, Settings, Signature,
-        Store,
+        Account, Attachment, Draft, Email, Event, Meeting, RemoteLocation, Settings, Signature, Store,
     },
 };
 use rusqlite::{
@@ -50,12 +58,8 @@ use serde::{Serialize, de::DeserializeOwned};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
-    ops::{Deref, DerefMut},
     path::{Path, PathBuf},
-    sync::{
-        Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, atomic::Ordering},
     thread,
     time::Duration,
 };
@@ -77,7 +81,8 @@ const SCHEMA: &str = include_str!("sqlite_schema.sql");
 /// 9 — `emails.reference_ids`, the References header; empty for mail saved before.
 /// 10 — the conversations and their work (`sqlite_conversations.sql`), empty until
 ///     `maintain_conversations` builds them.
-const SCHEMA_VERSION: u32 = 10;
+/// 11 — the messages at a glance (`sqlite_glances.sql`), filled by `maintain_conversations` too.
+const SCHEMA_VERSION: u32 = 11;
 /// The last shape a Qamille that does not know the conversations can write. Started later it refuses
 /// version 10, but one that is already running would go on writing mail without its conversations.
 const SHARED_VERSION: u32 = 9;
@@ -87,8 +92,6 @@ const SAVED_SEARCHES: &str = "saved_searches";
 /// Messages of one step of `maintain_conversations`: what a write of the person may have to wait,
 /// some tens of milliseconds (at most 0.2 s) when the mailbox has 100,000 messages.
 const CONVERSATION_BATCH: usize = 250;
-/// Idle connections kept for reuse; more are opened on demand and dropped on return.
-const POOL_LIMIT: usize = 8;
 /// How long a write waits for a writer in *another process* (the MCP server).
 const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 /// Whole-attempt retries when SQLite reports `SQLITE_BUSY` / `SQLITE_LOCKED`
@@ -99,20 +102,13 @@ const BUSY_RETRIES: u32 = 5;
 /// First retry pause; doubles per attempt up to `BUSY_RETRY_MAX` (50 … 800 ms).
 const BUSY_RETRY_MIN: Duration = Duration::from_millis(50);
 const BUSY_RETRY_MAX: Duration = Duration::from_millis(800);
-/// Safety valve only: a commit folds the log into the database file by itself once
-/// the log passes this many pages (64 MiB). Normal operation never gets there,
-/// because `checkpoint` runs from the maintenance job, not from a write.
-const WAL_SAFETY_PAGES: u32 = 16_384;
-/// The log file is truncated back to this size after a checkpoint.
-const WAL_FILE_LIMIT: u64 = 64 * 1024 * 1024;
-
 pub struct SqliteStoreRepository {
-    path: PathBuf,
-    pool: Mutex<Vec<Connection>>,
+    pool: Arc<Pool>,
+    /// Where a store read from here takes its messages.
+    messages: Arc<dyn MessageSource>,
     /// Writers of this process queue here, so only another process is ever held to
     /// the busy timeout, and SQLite never polls on behalf of an in-process writer.
     writer: Mutex<()>,
-    busy_timeout: Duration,
     /// Quota admission, cleanup intents and file reconciliation depend only on the
     /// data directory, which is `path`'s parent. The JSON file it names is never
     /// opened: this value is used for its helpers alone.
@@ -121,31 +117,22 @@ pub struct SqliteStoreRepository {
     /// store database: the same file whichever engine runs, so the MCP process and a JSON-era
     /// workspace share it.
     activity: super::activity_db::ActivityDb,
-    /// The last committed store this process knows, by store generation (W2.2).
-    /// Reads share it until any process commits again; writes start from it.
+    /// The last committed small tables this process knows, by store generation (W2.2).
+    /// Reads share them until any process commits again; writes start from them.
     snapshot: Mutex<SnapshotSlot>,
-    /// Signalled when an in-place write gives the snapshot back (`Lent`).
-    snapshot_returned: Condvar,
     /// `used_bytes` per account at a store generation, for the quota check of
     /// the next write (measured, then derived from each change), with the instant
     /// of the measure: index files grow outside the transactions, so a derived
     /// value is trusted for `USAGE_TTL` at most.
     usage: Mutex<Option<(i64, std::time::Instant, HashMap<u32, u64>)>>,
-    /// Times this process rebuilt the whole mailbox from the tables.
-    whole_reads: AtomicU64,
-    /// Pages the database may not grow past, 0 for no limit: a full disk, for the tests.
-    #[cfg(feature = "test-support")]
-    page_limit: std::sync::atomic::AtomicU32,
+    /// The people seen in mail, once somebody asked for them.
+    people: Mutex<Option<correspondents::Known>>,
 }
 
-/// Where the snapshot is kept. While `lent`, a write of this process is
-/// changing it in place (`transaction_on_emails`, no other reference exists):
-/// readers on other threads wait for it to come back, a few milliseconds,
-/// instead of reading the whole database again.
+/// Where the snapshot is kept.
 #[derive(Default)]
 struct SnapshotSlot {
     kept: Option<Snapshot>,
-    lent: bool,
     /// When it was last read or written (`release_memory`).
     used: Option<std::time::Instant>,
 }
@@ -154,6 +141,13 @@ struct SnapshotSlot {
 /// commit, by any process, moves the generation (`meta.generation`).
 struct Snapshot {
     generation: i64,
+    base: Base,
+}
+
+/// What a write starts from: the committed store and its small tables on disk.
+#[derive(Clone)]
+struct Base {
+    /// The small tables, and the messages still in the database.
     store: Arc<Store>,
     /// Disk form of everything but the emails, as committed: the base the small
     /// tables are compared with (memory-only changes made on read, such as an
@@ -161,27 +155,10 @@ struct Snapshot {
     rest: Arc<Store>,
 }
 
-/// What a write starts from: the committed store and its small tables on disk.
-#[derive(Clone)]
-struct Base {
-    store: Arc<Store>,
-    rest: Arc<Store>,
-}
-
-/// Everything but the emails, moved out of a disk-form store.
-fn split_rest(disk: &mut Store) -> (Store, Emails) {
-    let emails = std::mem::take(&mut disk.emails);
-    (disk.clone(), emails)
-}
-
 /// The store generation: incremented by every write transaction that changed
 /// something (any process).
 fn generation(connection: &Connection) -> AppResult<i64> {
-    let value: Option<String> = connection
-        .query_row("SELECT value FROM meta WHERE name = 'generation'", [], |row| row.get(0))
-        .optional()
-        .map_err(db)?;
-    Ok(value.and_then(|value| value.parse().ok()).unwrap_or(0))
+    Ok(meta(connection, "generation")?.and_then(|value| value.parse().ok()).unwrap_or(0))
 }
 
 // ---------------------------------------------------------------------------
@@ -201,10 +178,6 @@ pub(super) fn db(error: rusqlite::Error) -> AppError {
         }
         _ => AppError::storage(format!("Mail database: {error}")),
     }
-}
-
-fn poisoned<T>(_: T) -> AppError {
-    AppError::storage("Repository lock failed")
 }
 
 /// `SQLITE_BUSY` / `SQLITE_LOCKED`: a writer of *another process* holds the
@@ -260,36 +233,6 @@ pub struct Checkpoint {
     pub checkpointed_frames: i64,
 }
 
-/// A pooled connection, returned on drop unless it was left inside a transaction.
-struct Lease<'a> {
-    pool: &'a Mutex<Vec<Connection>>,
-    connection: Option<Connection>,
-}
-impl Deref for Lease<'_> {
-    type Target = Connection;
-    fn deref(&self) -> &Connection {
-        self.connection.as_ref().expect("a lease holds its connection until dropped")
-    }
-}
-impl DerefMut for Lease<'_> {
-    fn deref_mut(&mut self) -> &mut Connection {
-        self.connection.as_mut().expect("a lease holds its connection until dropped")
-    }
-}
-impl Drop for Lease<'_> {
-    fn drop(&mut self) {
-        if let Some(connection) = self.connection.take() {
-            if connection.is_autocommit() {
-                if let Ok(mut pool) = self.pool.lock() {
-                    if pool.len() < POOL_LIMIT {
-                        pool.push(connection);
-                    }
-                }
-            }
-        }
-    }
-}
-
 fn stored_version(connection: &Connection) -> AppResult<Option<u32>> {
     let has_meta: bool = connection
         .query_row(
@@ -301,11 +244,7 @@ fn stored_version(connection: &Connection) -> AppResult<Option<u32>> {
     if !has_meta {
         return Ok(None);
     }
-    let value: Option<String> = connection
-        .query_row("SELECT value FROM meta WHERE name = 'schema_version'", [], |row| row.get(0))
-        .optional()
-        .map_err(db)?;
-    value
+    meta(connection, "schema_version")?
         .map(|value| {
             value
                 .parse()
@@ -364,6 +303,8 @@ fn apply_schema(connection: &mut Connection, upgrade: Upgrade) -> AppResult<()> 
     let target = target(version);
     if target > SHARED_VERSION {
         tx.execute_batch(super::conversation_store::SCHEMA).map_err(db)?;
+        tx.execute_batch(glance_store::SCHEMA).map_err(db)?;
+        glance_store::start(&tx)?;
     }
     put_meta(&tx, "schema_version", &target.to_string())?;
     tx.commit().map_err(db)
@@ -478,23 +419,20 @@ impl SqliteStoreRepository {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
+        let pool = Arc::new(Pool::new(path.clone(), busy_timeout));
         let repository = Self {
             files: JsonStoreRepository::new(path.clone()),
             activity: super::activity_db::ActivityDb::in_dir(
                 path.parent().unwrap_or_else(|| Path::new("")),
             ),
-            path,
-            pool: Mutex::new(Vec::new()),
+            messages: Arc::new(Messages::new(pool.clone())),
+            pool,
             writer: Mutex::new(()),
-            busy_timeout,
             snapshot: Mutex::new(SnapshotSlot::default()),
-            snapshot_returned: Condvar::new(),
             usage: Mutex::new(None),
-            whole_reads: AtomicU64::new(0),
-            #[cfg(feature = "test-support")]
-            page_limit: std::sync::atomic::AtomicU32::new(0),
+            people: Mutex::new(None),
         };
-        let mut connection = repository.connect()?;
+        let mut connection = repository.pool.connect()?;
         // auto_vacuum only takes effect on a database that has no tables yet, so it is
         // set here, before the journal mode writes the header: freed pages then wait
         // on the free list instead of shrinking the file inside a write
@@ -517,29 +455,15 @@ impl SqliteStoreRepository {
             )));
         }
         apply_schema(&mut connection, upgrade)?;
-        repository.pool.lock().map_err(poisoned)?.push(connection);
+        drop(repository.pool.lent(connection));
         Ok(repository)
     }
 
     pub fn path(&self) -> &Path {
-        &self.path
+        &self.pool.path
     }
 
-    fn connect(&self) -> AppResult<Connection> {
-        let connection = Connection::open(&self.path).map_err(db)?;
-        connection
-            .execute_batch(&format!(
-                "PRAGMA busy_timeout={}; PRAGMA foreign_keys=ON; \
-                 PRAGMA synchronous=FULL; PRAGMA wal_autocheckpoint={WAL_SAFETY_PAGES}; \
-                 PRAGMA journal_size_limit={WAL_FILE_LIMIT};",
-                self.busy_timeout.as_millis()
-            ))
-            .map_err(db)?;
-        connection.set_prepared_statement_cache_capacity(64);
-        Ok(connection)
-    }
-
-fn write_slot(&self) -> AppResult<WriteSlot<'_>> {
+    fn write_slot(&self) -> AppResult<WriteSlot<'_>> {
         let id = &self.writer as *const _ as usize;
         if WRITING.with(|held| held.borrow().contains(&id)) {
             return Err(AppError::storage(
@@ -629,32 +553,19 @@ fn write_slot(&self) -> AppResult<WriteSlot<'_>> {
     }
 
     fn lease(&self) -> AppResult<Lease<'_>> {
-        let idle = self.pool.lock().map_err(poisoned)?.pop();
-        let connection = match idle {
-            Some(connection) => connection,
-            None => self.connect()?,
-        };
-        #[cfg(feature = "test-support")]
-        {
-            let pages = match self.page_limit.load(Ordering::SeqCst) {
-                0 => i64::from(u32::MAX) - 1,
-                pages => i64::from(pages),
-            };
-            connection.pragma_update_and_check(None, "max_page_count", pages, |_| Ok(())).map_err(db)?;
-        }
-        Ok(Lease { pool: &self.pool, connection: Some(connection) })
+        self.pool.lease()
     }
 
-    /// How many times this process rebuilt the whole mailbox from the tables.
+    /// How many times this process read the whole mailbox at once.
     pub fn whole_reads(&self) -> u64 {
-        self.whole_reads.load(Ordering::Relaxed)
+        self.pool.whole_reads.load(Ordering::Relaxed)
     }
 
     /// The database may grow by at most `pages` more pages, as on a disk that is nearly full; `None` ends it.
     #[cfg(feature = "test-support")]
     pub fn limit_growth(&self, pages: Option<u32>) -> AppResult<()> {
         let used: u32 = self.lease()?.query_row("PRAGMA page_count", [], |row| row.get(0)).map_err(db)?;
-        self.page_limit.store(pages.map_or(0, |pages| used + pages), Ordering::SeqCst);
+        self.pool.page_limit.store(pages.map_or(0, |pages| used + pages), Ordering::SeqCst);
         Ok(())
     }
 
@@ -668,9 +579,27 @@ fn write_slot(&self) -> AppResult<WriteSlot<'_>> {
         Ok(result)
     }
 
+    /// The next messages without their row at a glance.
+    fn glance_step(&self, batch: usize) -> AppResult<()> {
+        self.immediate(|tx| {
+            let next = glance_store::next(tx, batch)?;
+            let ids: Vec<u64> = next.iter().map(|(_, id)| *id).collect();
+            let mut emails = sqlite_messages::load(tx, &ids, Parts::Whole)?;
+            for email in &mut emails {
+                sqlite_messages::resolve_files(email, self.path())?;
+            }
+            glance_store::advance(tx, next.last().map(|(seq, _)| *seq), &emails)
+        })
+    }
+
     /// `maintain_conversations` with `batch` messages (or changes) for each step.
     pub fn conversation_step(&self, now: i64, batch: usize) -> AppResult<bool> {
         use super::conversation_store::{Step, advance, installed, pending, settle, verify};
+        if glance_store::pending(&*self.lease()?)? {
+            // First these: until they are complete the counters read the messages.
+            self.glance_step(batch)?;
+            return Ok(true);
+        }
         {
             let lease = self.lease()?;
             if !installed(&lease)? || !pending(&lease, now)? {
@@ -695,7 +624,7 @@ fn write_slot(&self) -> AppResult<WriteSlot<'_>> {
     /// Disk form (portable references, no reader-only HTML) to the in-memory form
     /// every caller of the JSON adapter already receives.
     fn runtime(&self, mut store: Store) -> AppResult<Store> {
-        if let Some(root) = self.path.parent() {
+        if let Some(root) = self.path().parent() {
             super::portable_files::resolve_store_paths(&mut store, root)?;
         }
         store.adopt_old_signature();
@@ -705,62 +634,44 @@ fn write_slot(&self) -> AppResult<WriteSlot<'_>> {
     fn slot(&self) -> MutexGuard<'_, SnapshotSlot> {
         self.snapshot.lock().unwrap_or_else(PoisonError::into_inner)
     }
-    /// Whether this thread holds the write slot of this repository.
-    fn writing_here(&self) -> bool {
-        let id = &self.writer as *const _ as usize;
-        WRITING.with(|held| held.borrow().contains(&id))
+    /// `store` with its messages in the database, none of them read yet.
+    fn archived(&self, store: Store) -> Store {
+        Store { emails: Emails::archived(self.messages.clone()), ..store }
     }
     /// Keeps `base` as the snapshot of `generation`, unless a newer one is kept.
     fn keep_snapshot(&self, generation: i64, base: Base) {
         let mut slot = self.slot();
         slot.used = Some(std::time::Instant::now());
         if slot.kept.as_ref().is_none_or(|kept| kept.generation <= generation) {
-            slot.kept = Some(Snapshot { generation, store: base.store, rest: base.rest });
+            slot.kept = Some(Snapshot { generation, base });
         }
-    }
-    /// The snapshot of `generation`, if this process holds it. A snapshot lent
-    /// to an in-place write is waited for, except by the writing thread itself
-    /// (an operation that reads while it writes), which reads the database.
-    fn snapshot_at(&self, generation: i64) -> Option<Base> {
-        let mut slot = self.slot();
-        if slot.lent && !self.writing_here() {
-            slot = self
-                .snapshot_returned
-                .wait_while(slot, |slot| slot.lent)
-                .unwrap_or_else(PoisonError::into_inner);
-        }
-        slot.used = Some(std::time::Instant::now());
-        slot.kept
-            .as_ref()
-            .filter(|kept| kept.generation == generation)
-            .map(|kept| Base { store: kept.store.clone(), rest: kept.rest.clone() })
-    }
-    /// Lends the snapshot of `generation` to an in-place write, when nothing
-    /// else in this process holds a reference to it (no reader keeps an
-    /// `Arc<Store>` of it): the write may then change it without a copy.
-    fn lend_snapshot(&self, generation: i64) -> Option<Lent<'_>> {
-        let mut slot = self.slot();
-        let kept = slot.kept.as_mut().filter(|kept| kept.generation == generation)?;
-        Arc::get_mut(&mut kept.store)?;
-        let snapshot = slot.kept.take()?;
-        slot.lent = true;
-        Some(Lent { repository: self, snapshot: Some(snapshot) })
     }
     /// The committed store of `generation`: the snapshot, or a read in `connection`.
     fn base(&self, connection: &Connection, generation: i64) -> AppResult<Base> {
-        if let Some(base) = self.snapshot_at(generation) {
-            return Ok(base);
-        }
-        self.whole_reads.fetch_add(1, Ordering::Relaxed);
-        let mut disk = read_store(connection)?;
-        let (rest, emails) = split_rest(&mut disk);
-        disk.emails = emails;
-        let base = Base { store: Arc::new(self.runtime(disk)?), rest: Arc::new(rest) };
+        let kept = {
+            let mut slot = self.slot();
+            slot.used = Some(std::time::Instant::now());
+            slot.kept.as_ref().filter(|kept| kept.generation == generation).map(|kept| kept.base.clone())
+        };
+        let base = match kept {
+            Some(base) if !base.store.emails.heavy() => return Ok(base),
+            // Whoever read so much of the mailbox keeps it; the next readers start again without.
+            Some(base) => Base { store: Arc::new(self.archived(without_emails(&base.store))), rest: base.rest },
+            None => {
+                let rest = read_rest(connection)?;
+                let store = self.archived(self.runtime(rest.clone())?);
+                Base { store: Arc::new(store), rest: Arc::new(rest) }
+            }
+        };
         self.keep_snapshot(generation, base.clone());
         Ok(base)
     }
     fn forget_snapshot(&self) {
         self.slot().kept = None;
+    }
+    /// The store a write works on.
+    fn working(&self, base: &Base) -> Store {
+        self.archived(without_emails(&base.store))
     }
 
     /// After an aborted write: mark the indexes of the affected mail for rebuilding
@@ -773,14 +684,14 @@ fn write_slot(&self) -> AppResult<WriteSlot<'_>> {
         self.forget_snapshot();
         let generation = generation(&tx)?;
         let base = self.base(&tx, generation)?;
-        let before = base.store.clone();
-        let mut store = (*before).clone();
+        let mut store = self.working(&base);
         let pending = self.files.read_cleanup_intent(&store)?;
         let mut changed = JsonStoreRepository::invalidate_indexes(&mut store, affected);
         changed |= JsonStoreRepository::invalidate_indexes(&mut store, &pending);
         let result = self.files.recover_lexical(&mut store, &mut changed);
         if changed {
-            write_store(&tx, &before, &base.rest, &store, self.path.parent())?;
+            let changes = store.emails.changes(&self.messages)?;
+            write_store(&tx, &base.rest, &store, &changes, self.path().parent())?;
             tx.commit().map_err(db)?;
             self.forget_snapshot();
         } else {
@@ -788,7 +699,7 @@ fn write_slot(&self) -> AppResult<WriteSlot<'_>> {
         }
         self.files.clear_cleanup_intent()?;
         if result.is_ok() {
-            if let Some(root) = self.path.parent() {
+            if let Some(root) = self.path().parent() {
                 super::lexical_index::discard_quarantines(root)?;
             }
         }
@@ -814,7 +725,7 @@ fn write_slot(&self) -> AppResult<WriteSlot<'_>> {
     }
 
     /// Writes under the write slot, repeating a refused attempt (see `transaction`).
-    fn write(&self, listed: Option<&[u64]>, op: &mut dyn FnMut(&mut Store) -> AppResult<()>) -> AppResult<()> {
+    fn write(&self, op: &mut dyn FnMut(&mut Store) -> AppResult<()>) -> AppResult<()> {
         let _slot = self.write_slot()?;
         // Review Focus 4: two processes writing the same rows must retry on
         // SQLITE_BUSY, never fail the user. `busy_timeout` covers the writer
@@ -825,7 +736,7 @@ fn write_slot(&self) -> AppResult<WriteSlot<'_>> {
         let mut pause = BUSY_RETRY_MIN;
         let mut refused: Option<(AppError, Option<HashSet<u64>>)> = None;
         for attempt in 0..=BUSY_RETRIES {
-            match self.write_attempt(listed, op) {
+            match self.write_attempt(op) {
                 Ok(()) => return Ok(()),
                 Err(Refused::Busy { error, evicted }) => {
                     refused = Some((error, evicted));
@@ -846,11 +757,8 @@ fn write_slot(&self) -> AppResult<WriteSlot<'_>> {
 
     /// One attempt at the write transaction. A `Busy` outcome leaves nothing
     /// committed, so the caller may repeat the attempt — which re-reads the
-    /// committed state first, and no update is lost. With `listed` (the
-    /// promise of `transaction_on_emails`) the snapshot itself is changed when
-    /// no reader of this process holds it (`write_in_place`); otherwise the
-    /// operation changes a copy, compared whole with the snapshot.
-    fn write_attempt(&self, listed: Option<&[u64]>, op: &mut dyn FnMut(&mut Store) -> AppResult<()>) -> Result<(), Refused> {
+    /// committed state first, and no update is lost.
+    fn write_attempt(&self, op: &mut dyn FnMut(&mut Store) -> AppResult<()>) -> Result<(), Refused> {
         let mut lease = self.lease()?;
         let tx = match lease.transaction_with_behavior(TransactionBehavior::Immediate) {
             Ok(tx) => tx,
@@ -863,181 +771,31 @@ fn write_slot(&self) -> AppResult<WriteSlot<'_>> {
         // it was taken (same generation, read under this write lock).
         let generation = generation(&tx)?;
         let base = self.base(&tx, generation)?;
-        let (measured_at, known) = self.known_usage(generation, &base.store);
-        let base = match listed {
-            Some(listed) => {
-                // The base's own reference would keep the snapshot from being lent.
-                drop(base);
-                match self.lend_snapshot(generation) {
-                    Some(lent) => {
-                        return self.write_in_place(tx, generation, lent, listed, measured_at, known, op);
-                    }
-                    None => self.base(&tx, generation)?,
-                }
-            }
-            None => base,
-        };
-        let before = base.store.clone();
-        let mut store = (*before).clone();
+        let mut store = self.working(&base);
         // An Err leaves `tx` to roll back: nothing of the operation is stored.
         op(&mut store)?;
-        // HTML is reader-only: never stored, never in the snapshot either.
-        for email in &mut store.emails {
-            if !email.body_html.is_empty() {
-                email.body_html.clear();
-            }
-        }
-        if let Some(rest) = self.finish(tx, generation, &before, &base.rest, &mut store, measured_at, known, None)? {
-            self.keep_snapshot(generation + 1, Base { store: Arc::new(store), rest: Arc::new(rest) });
-            drop((before, base));
-        }
-        Ok(())
-    }
-
-    /// `write_attempt` on the lent snapshot itself (`transaction_on_emails`):
-    /// the mailbox is neither copied nor compared, only the listed messages
-    /// are (`Undo`). The snapshot is given back changed once the write
-    /// committed, as it was otherwise. Whenever it cannot be trusted any more
-    /// (the operation broke its promise, a write failed half-way) it is
-    /// dropped instead, and the next read loads the database.
-    #[allow(clippy::too_many_arguments)]
-    fn write_in_place(
-        &self,
-        tx: rusqlite::Transaction<'_>,
-        generation: i64,
-        mut lent: Lent<'_>,
-        listed: &[u64],
-        measured_at: std::time::Instant,
-        known: Option<HashMap<u32, u64>>,
-        op: &mut dyn FnMut(&mut Store) -> AppResult<()>,
-    ) -> Result<(), Refused> {
-        let old_rest = lent.rest();
-        let store = lent.store();
-        let undo = Undo::record(store, listed);
-        #[cfg(debug_assertions)]
-        let whole = store.emails.clone();
-        if let Err(error) = op(store) {
-            // `tx` rolls back: nothing of the operation is stored, and the
-            // snapshot returns as it was.
-            if undo.restore(store) {
-                lent.give_back(generation, None);
-            }
-            return Err(Refused::Failed(error));
-        }
-        #[cfg(debug_assertions)]
-        assert!(
-            undo.materialize(store).is_some_and(|before| before.emails == whole),
-            "transaction_on_emails({listed:?}): the operation changed or removed a message it did not list"
-        );
-        let fast = undo.compare(store).and_then(|diff| {
-            let previous = known.as_ref()?;
-            let usage = crate::domain::storage::derived_usage_from_touched(&undo.before, store, &diff, previous)
-                .filter(|usage| JsonStoreRepository::within_limits(store, usage))?;
-            Some((diff, usage))
-        });
-        let fast_path = fast.is_some();
-        let result = match fast {
-            Some(fast) => self.finish(tx, generation, &undo.before, &old_rest, store, measured_at, None, Some(fast)),
-            None => {
-                // Not local enough (a removal, a new message or order, a quota
-                // to enforce): the whole previous store, as any write sees it.
-                let Some(before) = undo.materialize(store) else {
-                    return Err(Refused::Failed(AppError::storage(
-                        "A change removed a message it did not declare; nothing was saved",
-                    )));
-                };
-                for email in &mut store.emails {
-                    if !email.body_html.is_empty() {
-                        email.body_html.clear();
-                    }
-                }
-                self.finish(tx, generation, &before, &old_rest, store, measured_at, known, None)
-            }
-        };
-        match result {
-            Ok(Some(rest)) => {
-                lent.give_back(generation + 1, Some(rest));
-                Ok(())
-            }
-            // Nothing was written: the snapshot returns as it was.
-            Ok(None) => {
-                if undo.restore(store) {
-                    lent.give_back(generation, None);
-                }
-                Ok(())
-            }
-            // Refused at commit, nothing stored. The fast path changed only
-            // the listed messages and the small tables; the other may have
-            // evicted any message, so its store is not given back.
-            Err(Refused::Busy { error, evicted }) => {
-                if fast_path && undo.restore(store) {
-                    lent.give_back(generation, None);
-                }
-                Err(Refused::Busy { error, evicted })
-            }
-            Err(failed) => Err(failed),
-        }
+        // HTML is reader-only: never stored.
+        store.emails.forget_html();
+        self.finish(tx, generation, &base, store)
     }
 
     /// The end of a write, once the operation ran on `store`: quota (derived
     /// from the touched messages when possible, else enforced on the files),
-    /// rows, commit. `before` is the committed store; with `fast` (the
-    /// difference and the usage derived from it), only the previous versions
-    /// of the touched messages, which `fast.0` indexes. Returns the small
-    /// tables' disk form when the generation moved, `None` when nothing changed.
-    #[allow(clippy::too_many_arguments)]
-    fn finish(
-        &self,
-        tx: rusqlite::Transaction<'_>,
-        generation: i64,
-        before: &Store,
-        old_rest: &Store,
-        store: &mut Store,
-        measured_at: std::time::Instant,
-        known: Option<HashMap<u32, u64>>,
-        fast: Option<(crate::domain::storage::EmailDiff, HashMap<u32, u64>)>,
-    ) -> Result<Option<Store>, Refused> {
-        // Fast path (W2.3): one comparison finds the touched emails; when the
-        // quota usage derived from them needs no eviction, nothing is measured.
-        let (diff, usage) = match fast {
-            Some((diff, usage)) => (Some(diff), Some(usage)),
-            None => known
-                .as_ref()
-                .and_then(|previous| {
-                    let found = crate::domain::storage::diff_emails(&before.emails, &store.emails);
-                    crate::domain::storage::derived_usage(before, store, &found, previous)
-                        .filter(|derived| JsonStoreRepository::within_limits(store, derived))
-                        .map(|derived| (found, derived))
-                })
-                .map_or((None, None), |(diff, usage)| (Some(diff), Some(usage))),
-        };
-        let mut affected: HashSet<u64>;
-        let removed_sources;
-        let mut evicted_any = false;
-        if let Some(found) = &diff {
-            affected = found
-                .changed
-                .iter()
-                .filter(|(new, old)| old.is_some_and(|old| store.emails[*new].storage_evicted && !before.emails[old].storage_evicted))
-                .map(|(new, _)| store.emails[*new].id)
-                .collect();
-            removed_sources = !affected.is_empty();
-        } else {
-            let remaining: HashMap<u64, bool> = store
-                .emails
-                .iter()
-                .map(|email| (email.id, email.storage_evicted))
-                .collect();
-            affected = before
-                .emails
-                .iter()
-                .filter(|email| match remaining.get(&email.id) {
-                    None => true,
-                    Some(evicted) => *evicted && !email.storage_evicted,
-                })
-                .map(|email| email.id)
-                .collect();
-            let reports = match self.files.enforce_physical(before, store, &mut affected) {
+    /// rows, commit.
+    fn finish(&self, tx: rusqlite::Transaction<'_>, generation: i64, base: &Base, mut store: Store) -> Result<(), Refused> {
+        let before = &base.store;
+        let mut changes = store.emails.changes(&self.messages).map_err(AppError::from)?;
+        // Fast path (W2.3): when the quota usage derived from the touched
+        // messages needs no eviction, nothing is measured.
+        let (measured_at, known) = self.known_usage(generation, before);
+        let usage = known
+            .as_ref()
+            .and_then(|previous| crate::domain::storage::derived_usage(before, &store, &changes, previous))
+            .filter(|usage| JsonStoreRepository::within_limits(&store, usage));
+        let mut affected = lost_sources(&changes);
+        let mut lost = !affected.is_empty();
+        if usage.is_none() {
+            let reports = match self.files.enforce_physical(before, &mut store, &mut affected) {
                 Ok(reports) => reports,
                 Err(error) => {
                     drop(tx);
@@ -1045,21 +803,13 @@ fn write_slot(&self) -> AppResult<WriteSlot<'_>> {
                     return Err(Refused::Failed(error));
                 }
             };
-            evicted_any = reports.iter().any(|report| !report.evicted_ids.is_empty());
-            let remaining: HashMap<u64, bool> = store
-                .emails
-                .iter()
-                .map(|email| (email.id, email.storage_evicted))
-                .collect();
-            removed_sources = before.emails.iter().any(|email| match remaining.get(&email.id) {
-                None => true,
-                Some(evicted) => *evicted && !email.storage_evicted,
-            });
+            changes = store.emails.changes(&self.messages).map_err(AppError::from)?;
+            lost = reports.iter().any(|report| !report.evicted_ids.is_empty()) || !lost_sources(&changes).is_empty();
         }
-        if removed_sources || evicted_any || !store.cache_removals.is_empty() {
+        if lost || !store.cache_removals.is_empty() {
             store.storage_maintenance_pending = true;
         }
-        let written = match write_store_with(&tx, before, old_rest, store, self.path.parent(), diff.as_ref()) {
+        let written = match write_store(&tx, &base.rest, &store, &changes, self.path().parent()) {
             Ok(written) => written,
             Err(error) => {
                 drop(tx);
@@ -1067,7 +817,6 @@ fn write_slot(&self) -> AppResult<WriteSlot<'_>> {
                 return Err(Refused::Failed(error));
             }
         };
-        drop(diff);
         if let Err(error) = tx.commit() {
             if busy(&error) {
                 // The commit was refused with nothing stored; only when every
@@ -1080,12 +829,24 @@ fn write_slot(&self) -> AppResult<WriteSlot<'_>> {
         }
         if written.moved {
             *self.usage.lock().unwrap_or_else(PoisonError::into_inner) = usage.map(|usage| (generation + 1, measured_at, usage));
+            store.emails = Emails::archived(self.messages.clone());
+            self.keep_snapshot(generation + 1, Base { store: Arc::new(store), rest: Arc::new(written.rest) });
         }
         // The operation committed. Failure to remove a derived maintenance marker
         // is retried; it must not report a rollback to the caller.
         let _ = self.files.clear_cleanup_intent();
-        Ok(written.moved.then_some(written.rest))
+        Ok(())
     }
+}
+
+/// The messages a write took out, or whose saved content it let go.
+fn lost_sources(changes: &Changes) -> HashSet<u64> {
+    let Changes { before, after, diff } = changes;
+    let evicted = diff.changed.iter().filter_map(|(new, old)| {
+        let (new, old) = (&after[*new], &before[(*old)?]);
+        (new.storage_evicted && !old.storage_evicted).then_some(new.id)
+    });
+    evicted.chain(diff.removed.iter().map(|old| before[*old].id)).collect()
 }
 
 /// Everything but the emails, copied.
@@ -1114,170 +875,6 @@ fn without_emails(store: &Store) -> Store {
     }
 }
 
-/// The snapshot, lent to one in-place write (`lend_snapshot`). Dropped
-/// without `give_back` (an error or a panic mid-write), the store it changed
-/// is discarded, and the next read loads the database again.
-struct Lent<'a> {
-    repository: &'a SqliteStoreRepository,
-    snapshot: Option<Snapshot>,
-}
-impl Lent<'_> {
-    fn store(&mut self) -> &mut Store {
-        let snapshot = self.snapshot.as_mut().expect("a loan holds its snapshot until given back");
-        Arc::get_mut(&mut snapshot.store).expect("a lent snapshot has no other reference")
-    }
-    fn rest(&self) -> Arc<Store> {
-        self.snapshot.as_ref().expect("a loan holds its snapshot until given back").rest.clone()
-    }
-    /// Keeps the store as the snapshot of `generation` again, with the small
-    /// tables' disk form `rest` when the write changed them.
-    fn give_back(mut self, generation: i64, rest: Option<Store>) {
-        let mut snapshot = self.snapshot.take().expect("a loan holds its snapshot until given back");
-        snapshot.generation = generation;
-        if let Some(rest) = rest {
-            snapshot.rest = Arc::new(rest);
-        }
-        self.release(Some(snapshot));
-    }
-    fn release(&self, snapshot: Option<Snapshot>) {
-        let mut slot = self.repository.slot();
-        slot.lent = false;
-        slot.used = Some(std::time::Instant::now());
-        if let Some(snapshot) = snapshot {
-            if slot.kept.as_ref().is_none_or(|kept| kept.generation <= snapshot.generation) {
-                slot.kept = Some(snapshot);
-            }
-        }
-        drop(slot);
-        self.repository.snapshot_returned.notify_all();
-    }
-}
-impl Drop for Lent<'_> {
-    fn drop(&mut self) {
-        if let Some(snapshot) = self.snapshot.take() {
-            self.release(None);
-            drop(snapshot);
-        }
-    }
-}
-
-/// What an in-place write compares and rolls back with: the order of the ids,
-/// the positions of the listed messages, and the store as it was before the
-/// operation except for the unlisted messages, which the operation promised
-/// not to change.
-struct Undo {
-    order: Vec<u64>,
-    positions: Vec<usize>,
-    /// The small tables, and the listed messages in list order.
-    before: Store,
-}
-impl Undo {
-    fn record(store: &Store, listed: &[u64]) -> Self {
-        let set: Option<HashSet<u64>> = (listed.len() > 8).then(|| listed.iter().copied().collect());
-        let is_listed = |id: &u64| set.as_ref().map_or_else(|| listed.contains(id), |set| set.contains(id));
-        let order: Vec<u64> = store.emails.iter().map(|email| email.id).collect();
-        let positions: Vec<usize> = order
-            .iter()
-            .enumerate()
-            .filter(|(_, id)| is_listed(id))
-            .map(|(at, _)| at)
-            .collect();
-        let mut before = without_emails(store);
-        before.emails = positions.iter().filter_map(|at| store.emails.get(*at).cloned()).collect();
-        Self { order, positions, before }
-    }
-    fn same_order(&self, emails: &Emails) -> bool {
-        emails.len() == self.order.len() && emails.iter().zip(&self.order).all(|(email, id)| email.id == *id)
-    }
-    /// The difference, indexing `self.before.emails` for previous versions,
-    /// with the reader-only HTML of the listed messages cleared. `None` unless
-    /// every unlisted message is still in its place and none was added (a
-    /// listed one may be gone).
-    fn compare(&self, store: &mut Store) -> Option<crate::domain::storage::EmailDiff> {
-        let emails = &mut store.emails;
-        let (mut changed, mut removed) = (Vec::new(), Vec::new());
-        // Positions in `emails`, and in `positions` / `before.emails`.
-        let (mut at, mut next) = (0usize, 0usize);
-        for (position, id) in self.order.iter().enumerate() {
-            let listed = self.positions.get(next) == Some(&position);
-            if emails.get(at).is_some_and(|email| email.id == *id) {
-                if listed {
-                    if !emails[at].body_html.is_empty() {
-                        emails[at].body_html.clear();
-                    }
-                    if emails[at] != self.before.emails[next] {
-                        changed.push((at, Some(next)));
-                    }
-                }
-                at += 1;
-            } else if listed {
-                removed.push(next);
-            } else {
-                return None;
-            }
-            next += usize::from(listed);
-        }
-        (at == emails.len()).then_some(crate::domain::storage::EmailDiff { changed, removed, order_kept: true })
-    }
-    /// The whole store as it was before the operation, copied; `None` when an
-    /// unlisted message is gone.
-    fn materialize(&self, store: &Store) -> Option<Store> {
-        let saved = &self.before.emails;
-        let emails = if self.same_order(&store.emails) {
-            let mut emails = store.emails.clone();
-            for (at, email) in self.positions.iter().zip(saved) {
-                emails[*at].clone_from(email);
-            }
-            emails
-        } else {
-            let by_id: HashMap<u64, &SharedEmail> = store.emails.shared().map(|email| (email.id, email)).collect();
-            let mut saved = self.positions.iter().copied().zip(saved.shared()).peekable();
-            self.order
-                .iter()
-                .enumerate()
-                .map(|(at, id)| match saved.next_if(|(position, _)| *position == at) {
-                    Some((_, email)) => Some(email.clone()),
-                    None => by_id.get(id).map(|email| (*email).clone()),
-                })
-                .collect::<Option<Emails>>()?
-        };
-        Some(Store { emails, ..without_emails(&self.before) })
-    }
-    /// Puts `store` back as it was before the operation; `false` when an
-    /// unlisted message is gone and `store` can no longer be trusted.
-    fn restore(self, store: &mut Store) -> bool {
-        let same_order = self.same_order(&store.emails);
-        let Undo { order, positions, mut before } = self;
-        let saved = std::mem::take(&mut before.emails);
-        let mut emails = std::mem::take(&mut store.emails);
-        *store = before;
-        if same_order {
-            for (at, email) in positions.iter().zip(saved) {
-                emails[*at] = email;
-            }
-            store.emails = emails;
-            return true;
-        }
-        let mut by_id: HashMap<u64, Email> = emails.into_iter().map(|email| (email.id, email)).collect();
-        let mut saved = positions.iter().copied().zip(saved).peekable();
-        let restored: Option<Emails> = order
-            .iter()
-            .enumerate()
-            .map(|(at, id)| match saved.next_if(|(position, _)| *position == at) {
-                Some((_, email)) => Some(email),
-                None => by_id.remove(id),
-            })
-            .collect();
-        match restored {
-            Some(restored) => {
-                store.emails = restored;
-                true
-            }
-            None => false,
-        }
-    }
-}
-
 impl StoreRepository for SqliteStoreRepository {
     fn activity_log(&self) -> Option<&dyn crate::application::ports::ActivityStore> {
         Some(&self.activity)
@@ -1297,28 +894,46 @@ impl StoreRepository for SqliteStoreRepository {
         Ok(self.base(&tx, generation)?.store)
     }
 
+    fn read_pinned(&self) -> AppResult<Arc<Store>> {
+        // Its own connection, inside a read that ends with the store.
+        let connection = self.pool.connect()?;
+        connection.execute_batch("BEGIN").map_err(db)?;
+        let generation = generation(&connection)?;
+        let base = self.base(&connection, generation)?;
+        let messages = Arc::new(Messages::pinned(self.pool.clone(), connection));
+        Ok(Arc::new(Store { emails: Emails::archived(messages), ..without_emails(&base.store) }))
+    }
+
     fn version(&self) -> AppResult<Option<i64>> {
         generation(&*self.lease()?).map(Some)
+    }
+
+    fn correspondents(&self) -> AppResult<Arc<Correspondents>> {
+        let mut lease = self.lease()?;
+        let tx = lease.transaction_with_behavior(TransactionBehavior::Deferred).map_err(db)?;
+        if !glance_store::ready(&tx)? {
+            return Ok(Arc::new(Correspondents::of(&self.read_shared()?.emails)?));
+        }
+        let mut kept = self.people.lock().unwrap_or_else(PoisonError::into_inner);
+        let known = correspondents::follow(&tx, kept.take().unwrap_or_default())?;
+        Ok(kept.insert(known).people.clone())
     }
 
     fn release_memory(&self, idle: Duration) {
         let released = {
             let mut slot = self.slot();
-            if slot.lent || slot.used.is_some_and(|used| used.elapsed() < idle) {
+            if slot.used.is_some_and(|used| used.elapsed() < idle) {
                 return;
             }
             slot.kept.take()
         };
-        // Freed with the slot already open: a large mailbox takes a moment.
+        self.people.lock().unwrap_or_else(PoisonError::into_inner).take();
+        // Freed with the slot already open: what a reader kept may take a moment.
         drop(released);
     }
 
     fn transaction(&self, op: &mut dyn FnMut(&mut Store) -> AppResult<()>) -> AppResult<()> {
-        self.write(None, op)
-    }
-
-    fn transaction_on_emails(&self, emails: &[u64], op: &mut dyn FnMut(&mut Store) -> AppResult<()>) -> AppResult<()> {
-        self.write(Some(emails), op)
+        self.write(op)
     }
 
     fn message_storage_bytes(&self, store: &Store) -> AppResult<HashMap<u64, u64>> {
@@ -1340,8 +955,7 @@ impl StoreRepository for SqliteStoreRepository {
             .map_err(db)?;
         let generation = generation(&tx)?;
         let base = self.base(&tx, generation)?;
-        let before = base.store.clone();
-        let mut store = (*before).clone();
+        let mut store = self.working(&base);
         let before_pending = store.storage_maintenance_pending;
         let before_rebuild = store.storage_index_rebuild_required;
         let had_removals = !store.cache_removals.is_empty();
@@ -1363,9 +977,11 @@ impl StoreRepository for SqliteStoreRepository {
             || before_rebuild != store.storage_index_rebuild_required
             || (had_removals && result.is_ok())
         {
-            let written = write_store(&tx, &before, &base.rest, &store, self.path.parent())?;
+            let changes = store.emails.changes(&self.messages)?;
+            let written = write_store(&tx, &base.rest, &store, &changes, self.path().parent())?;
             tx.commit().map_err(db)?;
             let committed = generation + i64::from(written.moved);
+            store.emails = Emails::archived(self.messages.clone());
             self.keep_snapshot(committed, Base { store: Arc::new(store), rest: Arc::new(written.rest) });
         } else {
             drop(tx);
@@ -1374,7 +990,7 @@ impl StoreRepository for SqliteStoreRepository {
             self.files.clear_cleanup_intent()?;
         }
         if result.is_ok() {
-            if let Some(root) = self.path.parent() {
+            if let Some(root) = self.path().parent() {
                 super::lexical_index::discard_quarantines(root)?;
             }
         }
@@ -1428,9 +1044,9 @@ impl StoreRepository for SqliteStoreRepository {
 // ---------------------------------------------------------------------------
 
 /// A record table: `cols[0]` is the unique `id`; `seq` (insertion order) is implicit.
-struct Table {
+pub(super) struct Table {
     name: &'static str,
-    cols: &'static [&'static str],
+    pub(super) cols: &'static [&'static str],
     select: OnceLock<String>,
     upsert: OnceLock<String>,
     delete: OnceLock<String>,
@@ -1482,7 +1098,7 @@ static ACCOUNTS: Table = Table::new(
         "aliases", "signature_after_quote",
     ],
 );
-static EMAILS: Table = Table::new(
+pub(super) static EMAILS: Table = Table::new(
     "emails",
     &[
         "id", "account_id", "folder", "thread_id", "message_id", "local_sent", "remote_deleted",
@@ -1578,6 +1194,15 @@ impl<'r, 's> Cur<'r, 's> {
         let value = self.row.get(self.at)?;
         self.at += 1;
         Ok(value)
+    }
+    /// A text that is only looked at.
+    pub(super) fn text(&mut self) -> rusqlite::Result<&'r str> {
+        let at = self.at;
+        self.at += 1;
+        self.row
+            .get_ref(at)?
+            .as_str()
+            .map_err(|e| rusqlite::Error::FromSqlConversionFailure(at, Type::Text, Box::new(e)))
     }
     pub(super) fn big(&mut self) -> rusqlite::Result<u64> {
         Ok(self.get::<i64>()? as u64)
@@ -1730,7 +1355,7 @@ fn email_row(email: &Email) -> AppResult<Vec<Value>> {
         json(references)?,
     ])
 }
-fn email_from(c: &mut Cur) -> rusqlite::Result<Email> {
+pub(super) fn email_from(c: &mut Cur) -> rusqlite::Result<Email> {
     Ok(Email {
         id: c.big()?,
         account_id: c.get()?,
@@ -2027,24 +1652,8 @@ fn select<T>(
     rows.collect::<Result<Vec<_>, _>>().map_err(db)
 }
 
-/// Child rows of every email, keyed by the email id, in list order.
-fn children<T>(
-    connection: &Connection,
-    sql: &str,
-    read: fn(&mut Cur) -> rusqlite::Result<T>,
-) -> AppResult<HashMap<u64, Vec<T>>> {
-    let mut statement = connection.prepare_cached(sql).map_err(db)?;
-    let mut rows = statement.query([]).map_err(db)?;
-    let mut grouped: HashMap<u64, Vec<T>> = HashMap::new();
-    while let Some(row) = rows.next().map_err(db)? {
-        let mut cursor = Cur::new(row);
-        let owner = cursor.big().map_err(db)?;
-        grouped.entry(owner).or_default().push(read(&mut cursor).map_err(db)?);
-    }
-    Ok(grouped)
-}
-
-fn read_store(connection: &Connection) -> AppResult<Store> {
+/// Everything but the messages, as it is on disk.
+fn read_rest(connection: &Connection) -> AppResult<Store> {
     let meta: HashMap<String, String> = {
         let mut statement = connection.prepare_cached("SELECT name, value FROM meta").map_err(db)?;
         statement
@@ -2075,37 +1684,6 @@ fn read_store(connection: &Connection) -> AppResult<Store> {
         None => Vec::new(),
     };
 
-    let mut emails = select(connection, &EMAILS, email_from)?;
-    let mut labels = children(
-        connection,
-        "SELECT email_id, label FROM email_labels ORDER BY email_id, position",
-        |c| c.get::<String>(),
-    )?;
-    let mut locations = children(
-        connection,
-        "SELECT email_id, folder, uid, uid_validity FROM remote_locations ORDER BY email_id, position",
-        |c| Ok(RemoteLocation { folder: c.get()?, uid: c.get()?, uid_validity: c.get()? }),
-    )?;
-    let mut attachments = children(
-        connection,
-        "SELECT email_id, id, name, size, mime, path, inline_text FROM attachments ORDER BY email_id, position",
-        |c| {
-            Ok(Attachment {
-                id: c.big()?,
-                name: c.get()?,
-                size: c.big()?,
-                mime: c.get()?,
-                path: c.get()?,
-                inline_text: c.get()?,
-            })
-        },
-    )?;
-    for email in &mut emails {
-        email.labels = labels.remove(&email.id).unwrap_or_default();
-        email.remote_locations = locations.remove(&email.id).unwrap_or_default();
-        email.attachments = attachments.remove(&email.id).unwrap_or_default();
-    }
-
     let cache_removals = {
         let mut statement = connection
             .prepare_cached("SELECT path FROM cache_removals ORDER BY position")
@@ -2124,7 +1702,7 @@ fn read_store(connection: &Connection) -> AppResult<Store> {
         storage_index_rebuild_required: flag("storage_index_rebuild_required"),
         undo_actions: select(connection, &UNDO_ACTIONS, undo_from)?,
         accounts: select(connection, &ACCOUNTS, account_from)?,
-        emails: emails.into(),
+        emails: Emails::new(),
         drafts: select(connection, &DRAFTS, draft_from)?,
         events: select(connection, &EVENTS, event_from)?,
         meetings: select(connection, &MEETINGS, meeting_from)?,
@@ -2205,103 +1783,60 @@ fn sync<T>(
     Ok(fresh)
 }
 
-/// The `emails` table difference: deletes the vanished rows, upserts the new
-/// and changed ones, compared as values (no row is built for an unchanged
-/// email). Returns the written emails with `true` for those (re)inserted from
-/// scratch, whose child rows must be written whole. Keeps `seq` like `sync`.
-fn sync_emails<'a, 'b>(
+/// The `emails` table difference: deletes the vanished rows, upserts the new and changed ones, when
+/// their disk row differs. Returns the written emails with their previous version, `None` for those
+/// (re)inserted from scratch, whose child rows must be written whole. Keeps `seq` like `sync`.
+fn sync_emails<'a>(
     connection: &Connection,
-    old: &'b Emails,
-    new: &'a Emails,
+    changes: &'a Changes,
     root: Option<&Path>,
-    diff: Option<&crate::domain::storage::EmailDiff>,
     touched: &mut HashSet<i64>,
-) -> AppResult<(Vec<(&'a Email, Option<&'b Email>)>, Vec<&'b Email>)> {
-    let mut deleted = Vec::new();
+) -> AppResult<Vec<(&'a Email, Option<&'a Email>)>> {
+    let Changes { before, after, diff } = changes;
     let mut delete = connection.prepare_cached(EMAILS.delete()).map_err(db)?;
-    // The difference found the ids unique and the order kept (`seq`): only the
-    // touched records are written, and `old` may hold just their previous
-    // versions (an in-place write).
-    if let Some(diff) = diff.filter(|diff| diff.order_kept) {
-        let mut upsert = connection.prepare_cached(EMAILS.upsert()).map_err(db)?;
-        for index in &diff.removed {
-            let email = &old[*index];
-            delete.execute([email.id as i64]).map_err(db)?;
-            touched.insert(email.id as i64);
-            deleted.push(email);
-        }
-        let mut written = Vec::new();
-        for (index, previous) in &diff.changed {
-            let record = &new[*index];
-            let previous = previous.map(|previous| &old[previous]);
-            let values = email_row(&portable_email(record, root)?)?;
-            if let Some(old) = previous {
-                if email_row(&portable_email(old, root)?)? == values {
-                    written.push((record, previous));
-                    continue;
-                }
-            }
-            touched.insert(record.id as i64);
-            upsert.execute(params_from_iter(values.iter())).map_err(db)?;
-            written.push((record, previous));
-        }
-        return Ok((written, deleted));
+    for index in &diff.removed {
+        let id = before[*index].id as i64;
+        delete.execute([id]).map_err(db)?;
+        touched.insert(id);
     }
-    let mut present = HashSet::with_capacity(new.len());
-    for email in new {
-        if !present.insert(email.id) {
+    let mut records: Vec<(&Email, Option<&Email>)> =
+        diff.changed.iter().map(|(new, old)| (&after[*new], old.map(|old| &before[old]))).collect();
+    if !diff.order_kept {
+        // `changes` holds the whole list.
+        let mut present = HashSet::with_capacity(after.len());
+        if let Some(email) = after.iter().find(|email| !present.insert(email.id)) {
             return Err(AppError::storage(format!("Mail database: two emails share the id {}", email.id)));
         }
+        // The surviving old records must stay a prefix of the new order (`seq`): from the first
+        // difference on, every record is inserted again.
+        let kept = before.iter().filter(|email| present.contains(&email.id));
+        let matching = kept.clone().zip(after).take_while(|(old, new)| old.id == new.id).count();
+        if matching < kept.count() {
+            for email in after.iter().skip(matching) {
+                delete.execute([email.id as i64]).map_err(db)?;
+            }
+            records = diff
+                .changed
+                .iter()
+                .filter(|(new, _)| *new < matching)
+                .map(|(new, old)| (&after[*new], old.map(|old| &before[old])))
+                .chain(after.iter().skip(matching).map(|email| (email, None)))
+                .collect();
+        }
     }
-    // The surviving old records must stay a prefix of the new order (`seq`).
-    let kept = old.iter().filter(|e| present.contains(&e.id));
-    let matching = kept.clone().zip(new).take_while(|(a, b)| a.id == b.id).count();
-    let resequence_from = if matching == kept.count() { new.len() } else { matching };
-    // Records usually keep their position: compare by index, and look a record
-    // up by id only when the positions disagree.
-    let mut by_id: Option<HashMap<u64, &'b Email>> = None;
-    for email in old.iter().filter(|e| !present.contains(&e.id)) {
-        delete.execute([email.id as i64]).map_err(db)?;
-        touched.insert(email.id as i64);
-        deleted.push(email);
-    }
-    let mut written = Vec::new();
     let mut upsert = connection.prepare_cached(EMAILS.upsert()).map_err(db)?;
-    for (index, record) in new.iter().enumerate() {
-        let id = record.id as i64;
-        let existing = match old.get(index) {
-            Some(candidate) if candidate.id == record.id => Some(&**candidate),
-            _ => by_id
-                .get_or_insert_with(|| old.iter().map(|e| (e.id, e)).collect())
-                .get(&record.id)
-                .copied(),
-        };
-        let previous = match existing {
-            None => None,
-            Some(_) if index >= resequence_from => {
-                delete.execute([id]).map_err(db)?;
-                None
-            }
-            Some(existing) => {
-                if existing == record {
-                    continue;
-                }
-                Some(existing)
-            }
-        };
+    for (record, previous) in &records {
         let values = email_row(&portable_email(record, root)?)?;
         if let Some(old) = previous {
-            // Same disk row (e.g. only reader HTML differed): nothing to write.
+            // Same disk row (only its labels or its files differ).
             if email_row(&portable_email(old, root)?)? == values {
-                written.push((record, previous));
                 continue;
             }
         }
-        touched.insert(id);
+        touched.insert(record.id as i64);
         upsert.execute(params_from_iter(values.iter())).map_err(db)?;
-        written.push((record, previous));
     }
-    Ok((written, deleted))
+    Ok(records)
 }
 
 /// Returns whether a child row was written: the message's own row may be the same.
@@ -2370,7 +1905,14 @@ fn write_children(
     Ok(written)
 }
 
-fn put_meta(connection: &Connection, name: &str, value: &str) -> AppResult<()> {
+pub(super) fn meta(connection: &Connection, name: &str) -> AppResult<Option<String>> {
+    connection
+        .prepare_cached("SELECT value FROM meta WHERE name = ?1")
+        .and_then(|mut statement| statement.query_row([name], |row| row.get(0)).optional())
+        .map_err(db)
+}
+
+pub(super) fn put_meta(connection: &Connection, name: &str, value: &str) -> AppResult<()> {
     connection
         .prepare_cached(
             "INSERT INTO meta (name, value) VALUES (?1, ?2) \
@@ -2402,27 +1944,18 @@ fn portable_rest(store: &Store, root: Option<&Path>) -> AppResult<Store> {
     Ok(rest)
 }
 
-/// Writes the difference between `old` (the committed store this transaction
-/// started from) and `new` (the store after the operation), both in memory
-/// form. Emails are compared as values and only the changed ones are turned
-/// into rows (W2.3); the small tables are compared in disk form as before.
+/// Writes the difference between the committed store this transaction started from and `new_store`:
+/// the messages that `changes` lists, and the small tables, whose disk form was `old`.
 /// Every write moves the store generation that snapshots are keyed by.
 /// Returns the disk form of the small tables it wrote, the next base.
-fn write_store(connection: &Connection, old_store: &Store, old_rest: &Store, new_store: &Store, root: Option<&Path>) -> AppResult<Written> {
-    write_store_with(connection, old_store, old_rest, new_store, root, None)
-}
-
-/// `write_store` with the emails' difference already computed, when known.
-fn write_store_with(
+fn write_store(
     connection: &Connection,
-    old_store: &Store,
-    old_rest: &Store,
+    old: &Store,
     new_store: &Store,
+    changes: &Changes,
     root: Option<&Path>,
-    diff: Option<&crate::domain::storage::EmailDiff>,
 ) -> AppResult<Written> {
     let changes_before = connection.total_changes();
-    let old = old_rest;
     let new_rest = portable_rest(new_store, root)?;
     let new = &new_rest;
     // Exhaustive: a new `Store` field must be given a home here.
@@ -2431,7 +1964,6 @@ fn write_store_with(
         undo_actions, accounts, emails: _, drafts, events, meetings, settings, next_id, signatures,
         saved_searches,
     } = new;
-    let emails = &new_store.emails;
 
     // The per-table write sets double as the cross-process change feed's
     // payload (Task 4.3): what this transaction touched is what the other
@@ -2443,7 +1975,8 @@ fn write_store_with(
     let mut undo_rows: HashSet<i64> = HashSet::new();
 
     // Emails first: deleting one cascades to its child rows.
-    let (changed, deleted) = sync_emails(connection, &old_store.emails, emails, root, diff, &mut email_rows)?;
+    let changed = sync_emails(connection, changes, root, &mut email_rows)?;
+    let deleted: Vec<&Email> = changes.diff.removed.iter().map(|index| &changes.before[*index]).collect();
     for (email, before) in &changed {
         let before = before.map(|old| portable_email(old, root)).transpose()?;
         // A label, a location or a file is a change of its message, also when its own row is the same.
@@ -2549,11 +2082,13 @@ fn write_store_with(
     append_feed(connection, "drafts-changed", None, &sorted(&draft_rows), pid, created_ms)?;
     append_feed(connection, "outbox-changed", None, &sorted(&outbox_rows), pid, created_ms)?;
     append_feed(connection, "undo-changed", None, &sorted(&undo_rows), pid, created_ms)?;
+    // `changes` lists only messages that differ, or that were inserted again.
+    let elsewhere = changed.iter().filter_map(|(new, old)| old.filter(|old| old.account_id != new.account_id));
+    glance_store::follow(connection, deleted.iter().copied().chain(elsewhere), changed.iter().map(|(email, _)| *email))?;
     if !email_rows.is_empty() && conversation_store::installed(connection)? {
         // Messages put in a new order are written again without a previous version: they are the same.
-        let reordered = diff.is_none_or(|diff| !diff.order_kept) && changed.iter().any(|(_, before)| before.is_none());
         let known: HashMap<u64, &Email> =
-            if reordered { old_store.emails.iter().map(|email| (email.id, email)).collect() } else { HashMap::new() };
+            if changes.diff.order_kept { HashMap::new() } else { changes.before.iter().map(|email| (email.id, email)).collect() };
         let written = changed.iter().map(|(email, before)| (before.or_else(|| known.get(&email.id).copied()), Some(*email)));
         let touched = conversation_store::touch(written.chain(deleted.iter().map(|email| (Some(*email), None))));
         conversation_store::follow(connection, touched, created_ms / 1000)?;

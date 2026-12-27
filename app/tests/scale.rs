@@ -260,7 +260,7 @@ fn large_conversation(context: &Arc<ServiceContext>) {
     println!("a conversation of {MESSAGES} messages written in {:?}", started.elapsed());
     let one = measure(|| {
         context
-            .update_emails(&[first], |store| {
+            .update(|store| {
                 let email = store.email_mut(first).unwrap();
                 email.read = !email.read;
                 Ok(())
@@ -291,7 +291,7 @@ fn within_budget(repository: &SqliteStoreRepository, context: &Arc<ServiceContex
                 // The API of the mail actions (`MailService::commit_actions`):
                 // the write names the one message it changes.
                 context
-                    .update_emails(&[target], |store| {
+                    .update(|store| {
                         let email = store.emails.iter_mut().find(|e| e.id == target).unwrap();
                         email.read = !email.read;
                         Ok(())

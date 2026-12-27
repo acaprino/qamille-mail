@@ -1,6 +1,7 @@
 //! Serializable entities and deterministic mail rules. No disk or network I/O.
 pub mod model;
 pub mod emails;
+pub mod glance;
 pub mod actions;
 pub mod rules;
 pub mod richtext;
@@ -26,6 +27,7 @@ pub mod history;
 pub mod server_url;
 pub mod server_account;
 pub mod sync;
+pub mod sync_merge;
 pub mod calendar;
 pub mod outbox;
 pub mod send_review;

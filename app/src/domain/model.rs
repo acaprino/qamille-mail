@@ -1,6 +1,10 @@
 //! Data kept by Qamille: accounts, mail, drafts, calendar, meeting notes and settings.
 //! Everything lives in one JSON file so the app and the MCP server can share it.
 
+use super::{
+    emails::{Parts, Which},
+    glance::Glance,
+};
 use chrono::{Datelike, Duration, Local, TimeZone, Timelike};
 use serde::{Deserialize, Serialize};
 
@@ -195,17 +199,15 @@ impl Email {
         }
     }
     pub fn is_task(&self) -> bool {
-        !self.done && self.folder != "Trash" && (self.due.is_some() || self.set_aside)
+        Glance::of(self).is_task()
     }
-    /// The person is waiting for an answer to this message: it carries a follow-up reminder. It is out of
-    /// the inbox and of the tasks until the reminder is due or an answer comes (`scheduler`), and is listed
-    /// under «In attesa».
+    /// See `Glance::is_waiting`.
     pub fn is_waiting(&self) -> bool {
-        !self.done && self.reminder_at.is_some() && !matches!(self.folder.as_str(), "Trash" | "Spam")
+        Glance::of(self).is_waiting()
     }
-    /// Waiting, and the reminder is still ahead: the message stays out of the inbox.
+    /// See `Glance::waits_until_after`.
     pub fn waits_until_after(&self, now: i64) -> bool {
-        self.is_waiting() && self.reminder_at.is_some_and(|at| at > now)
+        Glance::of(self).waits_until_after(now)
     }
     pub fn inbox_date(&self) -> i64 {
         self.returned_at.unwrap_or(self.date)
@@ -796,18 +798,19 @@ impl Store {
                 delivery.error = Some("Mailbox removed".into());
             }
         }
-        let email_ids: std::collections::HashSet<_> = self.emails.iter().filter(|e| e.account_id == id).map(|e| e.id).collect();
+        let removed = self.emails.take_out(Some(id), Which::All, |_| true);
+        let removed = self.emails.note(removed);
+        let email_ids: std::collections::HashSet<_> = removed.iter().map(|e| e.id).collect();
         let draft_ids: std::collections::HashSet<_> = self.drafts.iter().filter(|d| d.account_id == id).map(|d| d.id).collect();
         self.undo_actions.retain(|action| match &action.operation {
             UndoOperation::Mail { email_id, .. } => !email_ids.contains(email_id),
             other => !other.draft_id().is_some_and(|draft| draft_ids.contains(&draft)),
         });
-        let retired = self.emails.iter().filter(|e| e.account_id == id)
+        let retired = removed.iter()
             .flat_map(|e| e.attachments.iter().filter_map(|file| file.path.as_ref()))
             .chain(self.drafts.iter().filter(|d| d.account_id == id).flat_map(|d| d.attachments.iter()));
         self.cache_removals.extend(retired.cloned());
         self.accounts.retain(|a| a.id != id);
-        self.emails.retain(|e| e.account_id != id);
         self.drafts.retain(|d| d.account_id != id);
     }
 
@@ -861,13 +864,12 @@ impl Store {
     pub fn signature_for_reply(&self, e: &Email) -> Option<u64> {
         let flat = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
         let own = self.account(e.account_id).map(|a| a.email.to_lowercase()).unwrap_or_default();
-        let mine: Vec<String> = self
-            .emails
-            .iter()
-            .filter(|m| m.id != e.id && m.account_id == e.account_id && !m.thread_id.is_empty() && m.thread_id == e.thread_id)
-            .filter(|m| m.from_addr.to_lowercase() == own || (m.folder == "Sent" && m.from_addr.is_empty()))
-            .map(|m| flat(&m.body))
-            .collect();
+        let thread = [super::message::key(&e.thread_id).to_string()];
+        let mine = self.emails.select(Some(e.account_id), Which::Linked(&thread), Parts::Whole, |m| {
+            m.id != e.id && !m.thread_id.is_empty() && m.thread_id == e.thread_id
+                && (m.from_addr.to_lowercase() == own || (m.folder == "Sent" && m.from_addr.is_empty()))
+        });
+        let mine: Vec<String> = self.emails.note(mine).iter().map(|m| flat(&m.body)).collect();
         for body in &mine {
             let best = self
                 .signatures
@@ -911,31 +913,25 @@ impl Store {
         self.accounts.iter().find(|a| a.id == id)
     }
     pub fn email(&self, id: u64) -> Option<&Email> {
-        self.emails.iter().find(|e| e.id == id)
+        self.emails.by_id(id).map(|e| &**e)
     }
     pub fn email_mut(&mut self, id: u64) -> Option<&mut Email> {
-        self.emails.iter_mut().find(|e| e.id == id).map(|e| &mut **e)
+        self.emails.by_id_mut(id).map(|e| &mut **e)
     }
     pub fn all_labels(&self) -> Vec<String> {
-        let unique: std::collections::BTreeSet<&str> =
-            self.emails.iter().flat_map(|e| e.labels.iter().map(String::as_str)).collect();
-        unique.into_iter().map(str::to_string).collect()
+        self.emails.note(self.emails.labels())
     }
     /// Snoozed mail whose time has come returns to the Inbox.
     pub fn wake_snoozed(&mut self, now: i64) -> usize {
-        let mut n = 0;
-        for e in &mut self.emails {
-            if let Some(t) = e.snoozed_until {
-                if t <= now {
-                    e.snoozed_until = None;
-                    e.returned_at = Some(t);
-                    e.read = false;
-                    e.folder = "Inbox".into();
-                    n += 1;
-                }
-            }
+        let due = self.emails.ids(None, Which::Timed, |e| e.snoozed_until.is_some_and(|t| t <= now));
+        let due = self.emails.note(due);
+        for id in &due {
+            let Some(e) = self.emails.by_id_mut(*id) else { continue };
+            e.returned_at = e.snoozed_until.take();
+            e.read = false;
+            e.folder = "Inbox".into();
         }
-        n
+        due.len()
     }
 }
 

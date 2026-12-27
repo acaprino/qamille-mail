@@ -40,8 +40,10 @@ pub fn message_bytes(root: &Path) -> std::io::Result<HashMap<u64, u64>> {
     Ok(sizes)
 }
 pub fn reconcile(root: &Path, store: &Store) -> std::io::Result<()> {
-    for (account, id, path) in files(root)? {
-        if !store.email(id).is_some_and(|mail| mail.account_id == account && !mail.storage_evicted) {
+    let files = files(root)?;
+    let sources = if files.is_empty() { HashMap::new() } else { super::lexical_index::sources(store)? };
+    for (account, id, path) in files {
+        if sources.get(&id) != Some(&account) {
             std::fs::remove_file(path)?;
         }
     }
@@ -213,9 +215,7 @@ impl Room {
 fn measured(root: &Path, store: &Store, account: u32) -> AppResult<u64> {
     let index = rag::message_index_bytes(root, store)?;
     let drafts = super::repository::draft_storage_bytes(root, store)?;
-    crate::domain::storage::usage_with_storage_bytes(store, account, &index, &drafts)
-        .map(|usage| usage.used_bytes)
-        .ok_or_else(|| AppError::missing("Account"))
+    crate::domain::storage::used_bytes(store, account, &index, &drafts)?.ok_or_else(|| AppError::missing("Account"))
 }
 /// Writes the word index of one message without vectors (no search model yet).
 pub fn index_lexical(_store: &Store, content: &IndexContent, cancel: &AtomicBool, room: &Room) -> AppResult<DocumentIndexReport> {

@@ -3,6 +3,8 @@ use super::{
     ports::{AI_KEY, GOOGLE_SECRET, SettingsCredentials},
 };
 use crate::domain::{
+    conversation::View,
+    glance::{Glance, mark},
     model::{Account, Draft, Event, Meeting, SenderAlias, Settings, Signature, SignatureBinding},
     saved_search::{GRAMMAR, SavedSearch},
 };
@@ -63,10 +65,10 @@ fn validate_alias(alias: &mut SenderAlias) -> AppResult<()> {
     Ok(())
 }
 
-/// A message the Inbox counter counts: in the Inbox, unread, not done and not snoozed now. The one rule
-/// of the sidebar's counter and of the taskbar's (`snapshot`, `inbox_unread`).
-fn counts_as_inbox_unread(e: &crate::domain::model::Email, now: i64) -> bool {
-    e.folder == "Inbox" && !e.read && !e.done && !e.is_snoozed(now) && !e.waits_until_after(now)
+/// A message the Inbox counter counts: in the Inbox list and unread. The one rule of the sidebar's
+/// counter and of the taskbar's (`snapshot`, `inbox_unread`).
+fn counts_as_inbox_unread(e: &Glance, now: i64) -> bool {
+    !e.has(mark::READ) && View::Inbox.shows(e, now)
 }
 
 #[derive(Clone)]
@@ -86,25 +88,18 @@ impl WorkspaceService {
             .map(|folder| (folder.to_string(), 0))
             .collect();
         let mut add = |folder: &str| *counts.get_mut(folder).expect("known folder") += 1;
-        for e in &store.emails {
-            let hidden = matches!(e.folder.as_str(), "Trash" | "Spam");
-            match e.folder.as_str() {
+        store.emails.glances(None, |e| {
+            match e.folder {
                 "Inbox" if counts_as_inbox_unread(e, now) => add("Inbox"),
-                "Sent" => add("Sent"),
-                "Archive" => add("Archive"),
-                "Trash" => add("Trash"),
+                folder @ ("Sent" | "Archive" | "Trash") => add(folder),
                 _ => {}
             }
-            if e.is_task() && !e.done && !hidden {
-                add("Tasks");
+            for (name, view) in [("Tasks", View::Tasks), ("Snoozed", View::Snoozed), ("Waiting", View::Waiting)] {
+                if view.shows(e, now) {
+                    add(name);
+                }
             }
-            if e.is_snoozed(now) && !hidden {
-                add("Snoozed");
-            }
-            if e.is_waiting() {
-                add("Waiting");
-            }
-        }
+        })?;
         counts.insert("Drafts".into(), store.drafts.len());
         // Credentials that do not open here (a data folder from another Windows user or computer)
         // must not hide the mail and settings: those keys are simply not usable.
@@ -135,7 +130,9 @@ impl WorkspaceService {
     pub fn inbox_unread(&self) -> AppResult<usize> {
         let store = crate::domain::undo::project_shared(self.context.read_shared()?);
         let now = self.context.clock.now();
-        Ok(store.emails.iter().filter(|e| counts_as_inbox_unread(e, now)).count())
+        let mut unread = 0;
+        store.emails.glances(None, |e| unread += usize::from(counts_as_inbox_unread(e, now)))?;
+        Ok(unread)
     }
     /// The accounts whose indexing is under way (`IndexProgress::in_progress`): the taskbar's progress
     /// bar follows only these, so an account that failed, was switched off or removed below 100 %
@@ -407,7 +404,7 @@ impl WorkspaceService {
         if search.query.is_empty() && search.period.is_empty() {
             return Err(AppError::validation("Enter a word or a filter value"));
         }
-        self.context.update_emails(&[], |store| {
+        self.context.update(|store| {
             let regional = self.context.clock.regional(&store.settings);
             if let Some(problem) = search.problem(store, self.context.clock.now(), &regional.time_zone, &regional.locale) {
                 return Err(AppError::validation(problem));
@@ -434,7 +431,7 @@ impl WorkspaceService {
     }
     /// The messages it found are not touched.
     pub fn delete_search(&self, id: u64, revision: u64) -> AppResult<()> {
-        self.context.update_emails(&[], |store| {
+        self.context.update(|store| {
             let at = store.saved_searches.iter().position(|kept| kept.id == id)
                 .ok_or_else(|| AppError::missing("Saved search"))?;
             if store.saved_searches[at].revision != revision {
@@ -446,7 +443,7 @@ impl WorkspaceService {
     }
     /// `ids`: every kept search, in the new order.
     pub fn order_searches(&self, ids: Vec<u64>) -> AppResult<()> {
-        self.context.update_emails(&[], |store| {
+        self.context.update(|store| {
             let place = |search: &SavedSearch| ids.iter().position(|id| *id == search.id);
             if ids.len() != store.saved_searches.len() || store.saved_searches.iter().any(|search| place(search).is_none()) {
                 return Err(searches_changed());

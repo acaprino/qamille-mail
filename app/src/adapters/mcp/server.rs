@@ -2,7 +2,7 @@
 use crate::{
     application::{AppError, AppResult, ServiceContext, ports::StoreRepository},
     domain::{
-        emails::SharedEmail,
+        emails::Withheld,
         outbox::Delivery,
         undo::{UndoAction, UndoOperation},
     },
@@ -146,23 +146,21 @@ fn put_hidden<T>(items: &mut Vec<T>, slots: Vec<Slot<T>>, id: impl Fn(&T) -> u64
 /// The mail of the accounts a profile does not see.
 struct Hidden {
     accounts: Vec<Slot<Account>>,
-    emails: Vec<Slot<SharedEmail>>,
+    emails: Withheld,
     drafts: Vec<Slot<Draft>>,
     outbox: Vec<Slot<Delivery>>,
     undo_actions: Vec<Slot<UndoAction>>,
 }
 impl Hidden {
     fn take(store: &mut Store, ids: &[u32]) -> Self {
-        let mut emails: Vec<SharedEmail> = store.emails.shared().cloned().collect();
         let mut undo_actions = std::mem::take(&mut store.undo_actions);
         let mut hidden = Self {
             accounts: take_hidden(&mut store.accounts, |a| u64::from(a.id), |a| ids.contains(&a.id)),
-            emails: take_hidden(&mut emails, |e| e.id, |e| ids.contains(&e.account_id)),
+            emails: store.emails.restrict(ids),
             drafts: take_hidden(&mut store.drafts, |d| d.id, |d| ids.contains(&d.account_id)),
             outbox: take_hidden(&mut store.outbox, |d| d.id, |d| ids.contains(&d.draft.account_id)),
             undo_actions: Vec::new(),
         };
-        store.emails = emails.into_iter().collect();
         hidden.undo_actions = take_hidden(&mut undo_actions, |a| a.id, |a| Self::sees_action(store, a));
         store.undo_actions = undo_actions;
         hidden
@@ -176,16 +174,14 @@ impl Hidden {
     }
     fn nothing_beyond(store: &Store, ids: &[u32]) -> bool {
         store.accounts.iter().all(|a| ids.contains(&a.id))
-            && store.emails.iter().all(|e| ids.contains(&e.account_id))
+            && !store.emails.reaches_beyond(ids)
             && store.drafts.iter().all(|d| ids.contains(&d.account_id))
             && store.outbox.iter().all(|d| ids.contains(&d.draft.account_id))
             && store.undo_actions.iter().all(|action| Self::sees_action(store, action))
     }
     fn put_back(self, store: &mut Store) {
         put_hidden(&mut store.accounts, self.accounts, |a| u64::from(a.id));
-        let mut emails: Vec<SharedEmail> = store.emails.shared().cloned().collect();
-        put_hidden(&mut emails, self.emails, |e| e.id);
-        store.emails = emails.into_iter().collect();
+        store.emails.restore(self.emails);
         put_hidden(&mut store.drafts, self.drafts, |d| d.id);
         put_hidden(&mut store.outbox, self.outbox, |d| d.id);
         put_hidden(&mut store.undo_actions, self.undo_actions, |a| a.id);
@@ -210,11 +206,17 @@ impl StoreRepository for ScopedRepository {
         }
         Ok(store)
     }
+    fn correspondents(&self) -> AppResult<Arc<crate::domain::contact_view::Correspondents>> {
+        let store = self.base.read_shared()?;
+        self.verify(&store)?;
+        let people = self.base.correspondents()?;
+        Ok(match self.visible_accounts(&store) {
+            Some(ids) => Arc::new(people.of_accounts(&ids)),
+            None => people,
+        })
+    }
     fn transaction(&self, operation: &mut dyn FnMut(&mut Store) -> AppResult<()>) -> AppResult<()> {
         self.base.transaction(&mut |store| self.in_scope(store, operation))
-    }
-    fn transaction_on_emails(&self, emails: &[u64], operation: &mut dyn FnMut(&mut Store) -> AppResult<()>) -> AppResult<()> {
-        self.base.transaction_on_emails(emails, &mut |store| self.in_scope(store, operation))
     }
     fn reconcile_storage(&self) -> AppResult<()> {
         self.base.reconcile_storage()
@@ -1082,7 +1084,7 @@ mod tests {
         let access = base.read().unwrap().settings.mcp_access;
         let ids = |store: &Store| store.emails.iter().map(|email| email.id).collect::<Vec<_>>();
         scope
-            .transaction_on_emails(&[3], &mut |store| {
+            .transaction(&mut |store| {
                 assert_eq!(ids(store), [1, 3, 5]);
                 assert!(store.settings.mcp_access == Access::ReadOnly);
                 store.emails.retain(|email| email.id != 3);

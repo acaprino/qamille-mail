@@ -4,9 +4,17 @@ use super::mail_sync_status::{MailSyncStatus, SyncPhase, SyncProgress};
 use super::reader_cache::{PreloadKey, ReaderCache};
 pub use super::reader_cache::{PRELOAD_BYTES, PRELOAD_ENTRIES, PRELOAD_ENTRY_BYTES, PreloadStats};
 use crate::domain::activity::{ActivityKind, NewActivity, code};
-use crate::domain::conversation::{self, REPLY_CAP, ReplyNode, View, conversation_ids, reply_nodes, reply_tree};
-use crate::domain::search;
-use crate::domain::{actions, emails::SharedEmail, mail_identity::{content_revision, members_revision}, model::{Account, Email}, rules};
+use crate::domain::contact_view::Correspondent;
+use crate::domain::conversation::{self, REPLY_CAP, ReplyNode, View, conversation_ids, reply_tree};
+use crate::domain::{search, sync_merge};
+use crate::domain::{
+    actions,
+    emails::{Emails, Parts, SharedEmail, Which},
+    glance::mark,
+    mail_identity::{content_revision, members_revision, same_message},
+    model::{Account, Email},
+    rules,
+};
 use serde::{Deserialize, Serialize};
 use std::sync::{
     Arc, Mutex,
@@ -440,55 +448,11 @@ struct SyncSnapshot {
     /// account, reported like a failed download, so it travels as a result.
     authenticated: AppResult<crate::domain::model::Account>,
     max_bytes: Option<u64>,
-    /// Messages belonging to this account when the sync started.
-    known: crate::domain::emails::Emails,
+    /// The messages of this account as they were when the sync started, whatever is written meanwhile.
+    known: Emails,
+    /// The last id the store had given then.
+    last_id: u64,
 }
-/// Candidate keys for same_message. A key alone is never evidence of identity.
-/// Positions stay valid because a merge updates in place or appends.
-#[derive(Hash, Eq, PartialEq)]
-enum SyncKey {
-    Global(u64),
-    Uid(u32),
-    Fingerprint(String),
-    OwnSent(String),
-    Content(String),
-}
-
-#[derive(Default)]
-struct SyncLookup(std::collections::HashMap<SyncKey, Vec<usize>>);
-
-impl SyncLookup {
-    fn keys(email: &Email) -> impl Iterator<Item = SyncKey> + '_ {
-        email.remote_global_id.map(SyncKey::Global).into_iter()
-            .chain(email.uid.map(SyncKey::Uid))
-            .chain(email.remote_locations.iter().map(|location| SyncKey::Uid(location.uid)))
-            .chain((!email.outgoing_fingerprint.is_empty()).then(|| SyncKey::Fingerprint(email.outgoing_fingerprint.clone())))
-            .chain(((email.local_sent || email.folder == "Sent") && !email.message_id.is_empty())
-                .then(|| SyncKey::OwnSent(email.message_id.trim_matches(['<', '>']).to_string())))
-            .chain((!email.remote_content_hash.is_empty()).then(|| SyncKey::Content(email.remote_content_hash.clone())))
-    }
-
-    fn add(&mut self, pos: usize, email: &Email) {
-        for key in Self::keys(email) {
-            let positions = self.0.entry(key).or_default();
-            if positions.last() != Some(&pos) {
-                positions.push(pos);
-            }
-        }
-    }
-
-    fn find(&self, rows: &crate::domain::emails::Emails, email: &Email) -> Option<usize> {
-        Self::keys(email)
-            .filter_map(|key| self.0.get(&key))
-            .flatten()
-            .copied()
-            .filter(|&pos| crate::domain::mail_identity::same_message(&rows[pos], email))
-            // What the sync says of a known row carries its id: that row comes first. The copy written here at the send comes last:
-            // another row of the same message has its place at the provider.
-            .min_by_key(|&pos| (rows[pos].id != email.id, rows[pos].local_sent, pos))
-    }
-}
-
 /// Marks a message as having an action in flight; released on drop, so an error or a
 /// panic cannot leave the message blocked.
 struct InFlight {
@@ -622,13 +586,13 @@ impl MailService {
                 .map(|(rank, id)| (*id, rank))
                 .collect::<std::collections::HashMap<_, _>>()
         });
-        let search_info = parsed.as_ref().map(|parsed| {
-            let mut info = self.search_info(&store, &q.search, q.account_id, now, parsed);
-            if regional.warning.is_some() {
-                info.notice = regional.warning.clone();
-            }
-            info
-        });
+        let mut search_info = match &parsed {
+            Some(parsed) => Some(self.search_info(store, &q.search, q.account_id, now, parsed)?),
+            None => None,
+        };
+        if let Some(info) = search_info.as_mut().filter(|_| regional.warning.is_some()) {
+            info.notice.clone_from(&regional.warning);
+        }
         let summarize = |email: &Email| {
             let mut summary = EmailSummary::from(email);
             if let Some(parsed) = &parsed {
@@ -843,7 +807,7 @@ impl MailService {
         account_id: Option<u32>,
         _now: i64,
         parsed: &search::ParsedQuery,
-    ) -> SearchInfo {
+    ) -> AppResult<SearchInfo> {
         let regional = self.context.clock.regional(&store.settings);
         let locale = regional.locale;
         let it = locale.starts_with("it");
@@ -857,17 +821,6 @@ impl MailService {
             .ok()
             .and_then(|results| results.get(&self.search_key(store, text, account_id)).cloned());
         let checked = result.as_ref().is_some_and(|r| r.complete);
-        let has_unreadable = parsed.needs_content()
-            && store
-                .emails
-                .iter()
-                .filter(|e| account_id.is_none_or(|id| id == e.account_id))
-                .any(|e| {
-                    e.remote_only
-                        || (parsed.needs_attachment_content()
-                            && crate::domain::pec::files(e)
-                                .any(|a| a.inline_text.as_ref().is_none_or(|t| t.is_empty())))
-                });
         let scope: Vec<u32> = store
             .accounts
             .iter()
@@ -877,7 +830,6 @@ impl MailService {
         let on_server = self.mailbox_totals.lock().ok().and_then(|totals| {
             scope.iter().map(|id| totals.get(id).copied()).sum::<Option<u32>>()
         });
-        let local = store.emails.iter().filter(|e| scope.contains(&e.account_id)).count();
         // W3.3: every Gmail account in scope has listed its whole history, so
         // sender, subject and dates cover all the mail; text only what is indexed.
         let history_complete = remote
@@ -893,26 +845,30 @@ impl MailService {
             .filter(|a| scope.contains(&a.id) && self.context.mail.capabilities(a).remote_search)
             .map(|a| a.id)
             .collect();
-        let to_index = || store.emails.iter().filter(|e| indexable.contains(&e.account_id)).count();
-        let indexed = || {
-            store
-                .emails
-                .iter()
-                .filter(|e| {
-                    indexable.contains(&e.account_id)
-                        && e.search_index.version == crate::domain::indexing::VERSION
-                        && !e.search_index.partial
-                })
-                .count()
-        };
-        let text_missing = history_complete && parsed.needs_content() && indexed() < to_index();
+        let (mut local, mut to_index, mut indexed, mut far) = (0usize, 0usize, 0usize, false);
+        store.emails.glances(account_id, |e| {
+            local += usize::from(scope.contains(&e.account_id));
+            far |= e.has(mark::REMOTE_ONLY);
+            if indexable.contains(&e.account_id) {
+                to_index += 1;
+                indexed += usize::from(e.index_version == crate::domain::indexing::VERSION && !e.has(mark::INDEX_PARTIAL));
+            }
+        })?;
+        let mut has_unreadable = parsed.needs_content() && far;
+        if parsed.needs_attachment_content() && !has_unreadable {
+            store.emails.walk(account_id, Which::All, Parts::Whole, |e| {
+                has_unreadable = crate::domain::pec::files(e).any(|a| a.inline_text.as_ref().is_none_or(|t| t.is_empty()));
+                !has_unreadable
+            })?;
+        }
+        let text_missing = history_complete && parsed.needs_content() && indexed < to_index;
         let notice = if let Some(warning) = regional.warning {
             Some(warning)
         } else if let Some(result) = result.as_ref().filter(|_| remote) {
             Some(Self::server_notice(it, result))
         } else if history_complete {
             text_missing.then(|| {
-                let (indexed, local) = (crate::domain::regional::group_digits(indexed() as u64, it), crate::domain::regional::group_digits(to_index() as u64, it));
+                let (indexed, local) = (crate::domain::regional::group_digits(indexed as u64, it), crate::domain::regional::group_digits(to_index as u64, it));
                 if it { format!("Mittente, oggetto e date: tutta la posta. Testo: {indexed} messaggi su {local}.") } else { format!("Sender, subject and dates: all mail. Text: {indexed} of {local} messages.") }
             })
         } else if let (true, Some(total)) = (remote, on_server) {
@@ -925,7 +881,7 @@ impl MailService {
         } else {
             None
         };
-        SearchInfo {
+        Ok(SearchInfo {
             timezone: regional.time_zone,
             locale,
             coverage: if result.as_ref().is_some_and(|r| r.failed) || !checked && ((remote && (!history_complete || text_missing)) || (!history_complete && has_unreadable)) {
@@ -936,35 +892,21 @@ impl MailService {
             .into(),
             notice,
             remote_available: remote,
-        }
+        })
     }
     /// The people seen in mail: those written to most first, then those seen in most
     /// messages; the user's own addresses, which are in nearly all of them, last.
     pub fn search_suggestions(&self, account_id: Option<u32>) -> AppResult<Vec<SearchPerson>> {
         let store = self.context.read_shared()?;
-        let mut people: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
-        let seen = crate::domain::contact_view::observed_people(&store.emails);
-        for person in seen.into_iter().filter(|p| account_id.is_none_or(|id| id == p.account_id)) {
-            let name = people.entry(person.address).or_default();
-            if name.is_empty() {
-                *name = person.name;
+        let seen = self.context.repository.correspondents()?;
+        let mut people: std::collections::BTreeMap<&str, Correspondent> = std::collections::BTreeMap::new();
+        for (_, address, person) in seen.iter().filter(|(account, ..)| account_id.is_none_or(|id| id == *account)) {
+            let known = people.entry(address).or_default();
+            if known.name.is_empty() {
+                known.name.clone_from(&person.name);
             }
-        }
-        // Address -> messages written to it, messages it appears in.
-        let mut counts: std::collections::HashMap<String, (usize, usize)> = std::collections::HashMap::new();
-        for email in store.emails.iter().filter(|e| account_id.is_none_or(|id| id == e.account_id)) {
-            let addresses: std::collections::HashSet<String> = email
-                .to
-                .iter()
-                .chain(&email.cc)
-                .map(|value| normalized_person(value).1)
-                .chain([email.from_addr.trim().to_lowercase()])
-                .collect();
-            for address in addresses {
-                let (written, seen) = counts.entry(address).or_default();
-                *written += usize::from(email.folder == "Sent");
-                *seen += 1;
-            }
+            known.written += person.written;
+            known.seen += person.seen;
         }
         let own: std::collections::HashSet<String> = store
             .accounts
@@ -972,16 +914,12 @@ impl MailService {
             .flat_map(|account| std::iter::once(&account.email).chain(account.aliases.iter().map(|alias| &alias.email)))
             .map(|address| address.trim().to_lowercase())
             .collect();
-        let mut people: Vec<SearchPerson> = people
-            .into_iter()
-            .map(|(address, name)| SearchPerson { name, address })
-            .collect();
+        let mut people: Vec<(&str, Correspondent)> = people.into_iter().collect();
         // Stable: equal counts stay in the order of the addresses.
-        people.sort_by_key(|person| {
-            let (written, seen) = counts.get(&person.address).copied().unwrap_or_default();
-            (own.contains(&person.address), std::cmp::Reverse(written), std::cmp::Reverse(seen))
+        people.sort_by_key(|(address, person)| {
+            (own.contains(*address), std::cmp::Reverse(person.written), std::cmp::Reverse(person.seen))
         });
-        Ok(people)
+        Ok(people.into_iter().map(|(address, person)| SearchPerson { name: person.name, address: address.into() }).collect())
     }
     pub fn cancel_remote_search(&self) {
         self.search_cancel.store(true, Ordering::Relaxed);
@@ -1119,11 +1057,8 @@ impl MailService {
                 let mut rows = Vec::new();
                 for mut email in page.emails.clone() {
                     email.account_id = id;
-                    if let Some(old) = current
-                        .emails
-                        .iter_mut()
-                        .find(|old| old.account_id == id && crate::domain::mail_identity::same_message(old, &email))
-                    {
+                    let known = crate::domain::mail_identity::known(&current.emails, id, &email);
+                    if let Some(old) = known.and_then(|id| current.emails.by_id_mut(id)) {
                         crate::domain::mail_identity::merge_remote(old, &email);
                         rows.push(old.id);
                         continue;
@@ -1328,12 +1263,11 @@ impl MailService {
     /// without its password: nothing here signs in.
     fn preloadable(&self, key: &PreloadKey) -> Option<(Account, SharedEmail)> {
         let store = crate::domain::undo::project_shared(self.context.read_shared().ok()?);
-        let email = store.emails.shared().find(|email| email.id == key.id)
+        let email = store.emails.by_id(key.id)
             .filter(|email| email.account_id == key.account_id && content_revision(email) == key.revision)?;
         if !key.members_revision.is_empty() {
-            let groups = conversation_ids(&store.emails);
-            let members = store.emails.iter().filter(|member| groups[&member.id] == groups[&key.id]);
-            if members_revision(members) != key.members_revision {
+            let members = conversation::members(&store.emails, email, Parts::Whole).ok()?;
+            if members_revision(members.iter().map(|member| &**member)) != key.members_revision {
                 return None;
             }
         }
@@ -1419,10 +1353,11 @@ impl MailService {
         limit: usize,
     ) -> AppResult<Vec<ConversationReply>> {
         let store = crate::domain::undo::project(self.context.read()?);
-        store.email(main_id).ok_or_else(|| AppError::missing("Message"))?;
-        let groups = conversation_ids(&store.emails);
+        let main = store.email(main_id).ok_or_else(|| AppError::missing("Message"))?;
+        let members = conversation::members(&store.emails, main, Parts::Whole)?;
+        let members: Vec<&Email> = members.iter().map(|member| &**member).collect();
         let limit = if limit == 0 { REPLY_CAP } else { limit.clamp(1, 100) };
-        Ok(reply_nodes(&store, &groups, main_id, folder)
+        Ok(reply_tree(main, &members, folder)
             .iter()
             .skip(offset)
             .take(limit)
@@ -1847,16 +1782,9 @@ impl MailService {
     fn unpin_the_rest_of_the_conversation(&self, id: u64) -> AppResult<()> {
         let others: Vec<u64> = {
             let store = self.context.read_shared()?;
-            let conversations = conversation_ids(&store.emails);
-            let Some(conversation) = conversations.get(&id).copied() else {
-                return Ok(());
-            };
-            store
-                .emails
-                .iter()
-                .filter(|e| e.id != id && e.pinned && conversations[&e.id] == conversation)
-                .map(|e| e.id)
-                .collect()
+            let Some(email) = store.email(id) else { return Ok(()) };
+            let members = conversation::members(&store.emails, email, Parts::Heads)?;
+            members.iter().filter(|e| e.id != id && e.pinned).map(|e| e.id).collect()
         };
         for other in others {
             self.apply_actions(other, &[("unpin", None)], &[])?;
@@ -2084,7 +2012,7 @@ impl MailService {
             let _guard = lock
                 .lock()
                 .map_err(|_| AppError::storage("Mail operation lock failed"))?;
-            self.context.update_emails(&[plan.id], |current| {
+            self.context.update(|current| {
                 let target = current.email_mut(plan.id).ok_or_else(|| AppError::missing("Message"))?;
                 if target.remote_deleted {
                     return Err(AppError::new("remote_message_deleted", "This message was deleted on the provider. Its cached local copy cannot be moved back to the server."));
@@ -2122,7 +2050,7 @@ impl MailService {
             .lock()
             .map_err(|_| AppError::storage("Mail operation lock failed"))?;
         // Only the message acted on changes (and the queue): no copy of the mailbox.
-        let committed = self.context.update_emails_with_events(&[plan.id], |current| {
+        let committed = self.context.update_with_events(|current| {
             // The queue rows this commit consumes leave the UI first, then the
             // message it changed and the counters follow (ADR-0007 decision 5).
             let mut events: Vec<AppEvent> = current
@@ -2172,7 +2100,7 @@ impl MailService {
         // The provider already applied the action. Drop the queued action so nothing
         // replays it (INV-007), and forget the Inbox UID a move made invalid; the next
         // sync restores the real state.
-        let _ = self.context.update_emails_with_events(&[plan.id], |current| {
+        let _ = self.context.update_with_events(|current| {
             let events: Vec<AppEvent> = current
                 .undo_actions
                 .iter()
@@ -2202,7 +2130,7 @@ impl MailService {
         let _guard = lock
             .lock()
             .map_err(|_| AppError::storage("Mail operation lock failed"))?;
-        let store = self.context.read_shared()?;
+        let store = self.context.repository.read_pinned()?;
         let Some(account) = store.account(account_id).cloned() else {
             return Ok(None);
         };
@@ -2210,17 +2138,17 @@ impl MailService {
         let measured_drafts = self.context.repository.draft_storage_bytes(&store)?;
         // This is the allowance for NEW data. Existing cached bodies
         // are reused by the provider and are already included in usage.
-        let max_bytes = account.storage_policy.admission_limit_bytes().map(|limit| {
-            limit.saturating_sub(
-                crate::domain::storage::usage_with_storage_bytes(
-                    &store, account.id, &measured, &measured_drafts,
-                )
-                .map_or(0, |usage| usage.used_bytes),
-            )
-        });
+        let max_bytes = match account.storage_policy.admission_limit_bytes() {
+            Some(limit) => {
+                let used = crate::domain::storage::used_bytes(&store, account.id, &measured, &measured_drafts)?;
+                Some(limit.saturating_sub(used.unwrap_or(0)))
+            }
+            None => None,
+        };
         let authenticated = self.context.account(&store, account_id);
-        let known = store.emails.shared().filter(|email| email.account_id == account_id).cloned().collect();
-        Ok(Some(SyncSnapshot { account, authenticated, max_bytes, known }))
+        let mut known = store.emails.clone();
+        known.restrict(&[account_id]);
+        Ok(Some(SyncSnapshot { account, authenticated, max_bytes, known, last_id: store.next_id }))
     }
     fn sync_selected(&self, account_id: Option<u32>) -> AppResult<SyncReport> {
         let listed = self.context.read_shared()?;
@@ -2323,33 +2251,35 @@ impl MailService {
                                     .filter_map(|attachment| attachment.path.clone())
                             })
                             .collect();
-                        // The download describes the mailbox as of the snapshot. A
-                        // user action may have committed since; what it changed is
-                        // newer than this view and must not be put back.
-                        let before: std::collections::HashMap<u64, &Email> =
-                            snapshot.known.iter().map(|email| (email.id, email)).collect();
                         let result = self.context.update_with_events(|current| {
                             if current.account(account.id).is_none_or(|a| a.storage_policy != account.storage_policy) {
                                 return Err(AppError::validation("Account storage settings changed during sync. Sync again to apply the new settings."));
                             }
-                            // Messages the user moved since the snapshot no longer sit where
-                            // the download saw them, so they may not match it by locator.
-                            // They are found by the locator they had at the snapshot.
-                            let mut lookup = SyncLookup::default();
-                            let mut moved = SyncLookup::default();
-                            let mut by_id = std::collections::HashMap::with_capacity(snapshot.known.len());
-                            for (pos, row) in current.emails.iter().enumerate().filter(|(_, row)| row.account_id == account.id) {
-                                lookup.add(pos, row);
-                                by_id.insert(row.id, pos);
-                            }
-                            for (pos, row) in snapshot.known.iter().enumerate() {
-                                if by_id.get(&row.id).is_some_and(|&index| {
-                                    let current = &current.emails[index];
-                                    current.folder != row.folder || current.uid != row.uid
-                                }) {
-                                    moved.add(pos, row);
+                            // The download describes the mailbox as of the snapshot. A
+                            // user action may have committed since; what it changed is
+                            // newer than this view and must not be put back.
+                            let known = &snapshot.known;
+                            let rows = {
+                                let incoming: Vec<&Email> = batch.emails.iter().collect();
+                                let mut rows = sync_merge::rows_of(&current.emails, account.id, &incoming)?;
+                                // Messages the user moved since the snapshot no longer sit where
+                                // the download saw them, so they may not match it by locator.
+                                // They are found by the locator they had at the snapshot.
+                                let (places, lost): (Vec<usize>, Vec<&Email>) =
+                                    incoming.iter().enumerate().filter(|(at, _)| rows[*at].is_none()).map(|(at, email)| (at, *email)).unzip();
+                                for (at, id) in places.into_iter().zip(sync_merge::rows_of(known, account.id, &lost)?) {
+                                    let Some(id) = id else { continue };
+                                    let place = |emails: &Emails| -> AppResult<Option<_>> {
+                                        Ok(emails.pick(&[id], Parts::Heads)?.pop().map(|row| (row.folder.clone(), row.uid)))
+                                    };
+                                    let now = place(&current.emails)?;
+                                    if now.is_some() && now != place(known)? {
+                                        rows[at] = Some(id);
+                                    }
                                 }
-                            }
+                                rows
+                            };
+                            let mut written = sync_merge::Written::default();
                             let mut added = 0;
                             // Every message the merge actually changed, new or
                             // updated: one event names them all, per account
@@ -2371,154 +2301,76 @@ impl MailService {
                             };
                             let mut listed = std::collections::HashSet::new();
                             let mut arrived: Vec<u64> = Vec::new();
-                            for mut email in batch.emails {
-                                // The moment of receipt decides, not the Date header; a provider
-                                // without one has only the date. The store never keeps it.
-                                let received = email.received_at.take().unwrap_or(email.date);
-                                let arrives = email.folder == "Inbox"
-                                    && !email.read
-                                    && arrival_since.is_some_and(|since| received >= since);
-                                // A certified mailbox matches its rows itself, by their id.
-                                let same_row = email.pec.as_ref().and_then(|_| by_id.get(&email.id).copied());
-                                let position = same_row.or_else(|| lookup.find(&current.emails, &email)).or_else(|| {
-                                    let pos = moved.find(&snapshot.known, &email)?;
-                                    by_id.get(&snapshot.known[pos].id).copied()
-                                });
-                                if let Some(index) = position {
-                                    let old = &mut current.emails[index];
-                                    listed.insert(old.id);
-                                    // The copy written here at the send is no arrival.
-                                    let unannounced = arrives && !old.local_sent && written_apart(old.id);
-                                    let seen = before.get(&old.id);
-                                    // A row written after the snapshot was moved too if it has a folder at the provider and no UID.
-                                    let moved_since = seen.map_or(old.uid.is_none() && old.remote_folder.is_some(), |b| b.folder != old.folder || b.uid != old.uid);
-                                    let mut changed = false;
-                                    if !email.reply_to_addresses.is_empty() && old.reply_to_addresses != email.reply_to_addresses {
-                                        old.reply_to_addresses.clone_from(&email.reply_to_addresses);
-                                        changed = true;
-                                    }
-                                    if !email.references.is_empty() && old.references != email.references {
-                                        old.references.clone_from(&email.references);
-                                        changed = true;
-                                    }
-                                    if seen.is_none_or(|b| b.read == old.read) {
-                                        changed |= old.read != email.read;
-                                        old.read = email.read;
-                                    }
-                                    if seen.is_none_or(|b| b.starred == old.starred) {
-                                        changed |= old.starred != email.starred;
-                                        old.starred = email.starred;
-                                    }
-                                    if seen.is_none_or(|b| b.replied == old.replied) {
-                                        changed |= old.replied != email.replied;
-                                        old.replied = email.replied;
-                                    }
-                                    // `old` stays the stored copy, so the parent it recorded
-                                    // when the reply was sent (in_reply_to) is kept as it is.
-                                    changed |= old.remote_deleted != email.remote_deleted;
-                                    old.remote_deleted = email.remote_deleted;
-                                    changed |= email.remote_global_id.is_some()
-                                        && email.remote_global_id != old.remote_global_id;
-                                    old.remote_global_id = email.remote_global_id.or(old.remote_global_id);
-                                    if email.remote_global_id.is_some() {
-                                        changed |= old.local_sent;
-                                        old.local_sent = false;
-                                    }
-                                    let certified = email.pec.is_some();
-                                    if certified {
-                                        changed |= old.pec != email.pec || old.local_sent != email.local_sent;
-                                        old.pec = email.pec.take();
-                                        old.local_sent = email.local_sent;
-                                    }
-                                    if !moved_since {
-                                        changed |= old.folder != email.folder
-                                            || old.uid != email.uid
-                                            || old.remote_folder != email.remote_folder
-                                            || old.remote_uid_validity != email.remote_uid_validity;
-                                        // Moved back to the inbox elsewhere: a completed message is in no list there.
-                                        if old.folder != "Inbox" && email.folder == "Inbox" {
-                                            old.done = false;
+                            let mut incoming = batch.emails.into_iter().zip(rows);
+                            loop {
+                                let some: Vec<(Email, Option<u64>)> = incoming.by_ref().take(sync_merge::BATCH).collect();
+                                if some.is_empty() {
+                                    break;
+                                }
+                                let ids: Vec<u64> = some.iter().filter_map(|(_, id)| *id).collect();
+                                let by_id = |rows: Vec<SharedEmail>| rows.into_iter().map(|row| (row.id, row)).collect();
+                                // Without their texts: a row is read whole only to change it.
+                                let now: std::collections::HashMap<u64, SharedEmail> = by_id(current.emails.pick(&ids, Parts::Heads)?);
+                                let seen: std::collections::HashMap<u64, SharedEmail> = by_id(known.pick(&ids, Parts::Heads)?);
+                                for (mut email, row) in some {
+                                    // The moment of receipt decides, not the Date header; a provider
+                                    // without one has only the date. The store never keeps it.
+                                    let received = email.received_at.take().unwrap_or(email.date);
+                                    let arrives = email.folder == "Inbox"
+                                        && !email.read
+                                        && arrival_since.is_some_and(|since| received >= since);
+                                    // An earlier message of this merge may have become the one this row was.
+                                    let row = row
+                                        .filter(|id| !written.has(*id) || email.pec.is_some()
+                                            || current.email(*id).is_some_and(|row| same_message(row, &email)))
+                                        .or_else(|| written.find(&current.emails, &email));
+                                    let old = match row {
+                                        Some(id) if written.has(id) => current.emails.by_id(id).cloned(),
+                                        Some(id) => now.get(&id).cloned(),
+                                        None => None,
+                                    };
+                                    if let Some(mut old) = old {
+                                        let id = old.id;
+                                        listed.insert(id);
+                                        // The copy written here at the send is no arrival.
+                                        let unannounced = arrives && !old.local_sent && written_apart(id);
+                                        let seen = seen.get(&id).map(|was| &**was);
+                                        // A listing without content says by itself whether the row changes.
+                                        let changes = !email.remote_only || sync_merge::merge(&mut old, &email, seen);
+                                        if changes && let Some(row) = current.emails.by_id_mut(id) {
+                                            if sync_merge::merge(row, &email, seen) {
+                                                touched.push(id);
+                                            }
+                                            written.add(row);
+                                            old = row.clone();
                                         }
-                                        old.folder = email.folder;
-                                        old.uid = email.uid;
-                                        old.remote_folder = email.remote_folder;
-                                        old.remote_uid_validity = email.remote_uid_validity;
-                                        if certified {
-                                            // Places the server no longer has are gone from the row.
-                                            changed |= old.remote_locations != email.remote_locations;
-                                            old.remote_locations = std::mem::take(&mut email.remote_locations);
+                                        // Unless the person was faster.
+                                        if unannounced && old.folder == "Inbox" && !old.read && !old.done && !arrived.contains(&id) {
+                                            arrived.push(id);
                                         }
+                                        continue;
                                     }
-                                    if old.remote_deleted {
-                                        changed |= !old.remote_locations.is_empty();
-                                        old.remote_locations.clear();
+                                    email.id = current.new_id();
+                                    for (index, attachment) in email.attachments.iter_mut().enumerate() {
+                                        attachment.id = email.id.saturating_mul(1000).saturating_add(index as u64);
                                     }
-                                    for location in email.remote_locations {
-                                        if !old.remote_locations.contains(&location) {
-                                            old.remote_locations.push(location);
-                                            changed = true;
-                                        }
+                                    // Certified mail starts legal terms: no guess may take it out of sight.
+                                    let guess = email.pec.is_none();
+                                    if guess && current.settings.auto_classify {
+                                        email.category = rules::classify_offline(&email);
                                     }
-                                    if !email.remote_only {
-                                        // Content takeover: a change when the payload,
-                                        // its hash or the presence flags really move.
-                                        // Attachment ids are reassigned below, so the
-                                        // comparison ignores them.
-                                        changed |= old.remote_content_hash != email.remote_content_hash
-                                            || old.body != email.body
-                                            || old.remote_only
-                                            || old.storage_evicted
-                                            || old.attachments.len() != email.attachments.len()
-                                            || old
-                                                .attachments
-                                                .iter()
-                                                .zip(&email.attachments)
-                                                .any(|(stored, incoming)| {
-                                                    stored.name != incoming.name
-                                                        || stored.size != incoming.size
-                                                        || stored.mime != incoming.mime
-                                                        || stored.path != incoming.path
-                                                        || stored.inline_text != incoming.inline_text
-                                                });
-                                        old.remote_content_hash = email.remote_content_hash;
-                                        for (index, attachment) in email.attachments.iter_mut().enumerate() {
-                                            attachment.id = old.id.saturating_mul(1000).saturating_add(index as u64);
-                                        }
-                                        old.body = email.body;
-                                        old.attachments = email.attachments;
-                                        old.remote_only = false;
-                                        old.storage_evicted = false;
+                                    if guess && current.settings.auto_tag {
+                                        email.labels = rules::labels_offline(&email);
                                     }
-                                    if changed {
-                                        lookup.add(index, old);
-                                        touched.push(old.id);
+                                    email.classified = true;
+                                    touched.push(email.id);
+                                    if arrives {
+                                        arrived.push(email.id);
                                     }
-                                    // Unless the person was faster.
-                                    if unannounced && old.folder == "Inbox" && !old.read && !old.done && !arrived.contains(&old.id) {
-                                        arrived.push(old.id);
-                                    }
-                                    continue;
+                                    written.add(&email);
+                                    current.emails.push(email);
+                                    added += 1;
                                 }
-                                email.id = current.new_id();
-                                for (index, attachment) in email.attachments.iter_mut().enumerate() {
-                                    attachment.id = email.id.saturating_mul(1000).saturating_add(index as u64);
-                                }
-                                // Certified mail starts legal terms: no guess may take it out of sight.
-                                let guess = email.pec.is_none();
-                                if guess && current.settings.auto_classify {
-                                    email.category = rules::classify_offline(&email);
-                                }
-                                if guess && current.settings.auto_tag {
-                                    email.labels = rules::labels_offline(&email);
-                                }
-                                email.classified = true;
-                                touched.push(email.id);
-                                if arrives {
-                                    arrived.push(email.id);
-                                }
-                                lookup.add(current.emails.len(), &email);
-                                current.emails.push(email);
-                                added += 1;
                             }
                             if account.is_pec() {
                                 touched.extend(crate::domain::pec::link(current, account.id));
@@ -2554,12 +2406,13 @@ impl MailService {
                                 account_id: account.id,
                                 ids: arrived,
                             });
-                            let unlisted = current
-                                .emails
-                                .iter()
-                                .filter(|row| row.account_id == account.id && row.id <= last_id && !before.contains_key(&row.id) && !listed.contains(&row.id))
-                                .map(|row| row.id)
-                                .collect();
+                            // Written here while the sync was downloading.
+                            let mut unlisted = Vec::new();
+                            current.emails.glances(Some(account.id), |row| {
+                                if row.id > snapshot.last_id && row.id <= last_id && !listed.contains(&row.id) {
+                                    unlisted.push(row.id);
+                                }
+                            })?;
                             Ok(((added, LastMerge { last_id: current.next_id, unlisted }), events))
                         });
                         match result {
@@ -2673,41 +2526,6 @@ mod activity_tests {
 
     fn failures(lines: &[&str]) -> Vec<String> {
         lines.iter().map(|line| line.to_string()).collect()
-    }
-
-    #[test]
-    fn stable_mailbox_lookup_visits_only_candidates_for_the_incoming_identity() {
-        let mut lookup = SyncLookup::default();
-        let rows: crate::domain::emails::Emails = (1..=10_000).map(|id| Email {
-            id, account_id: 1, uid: Some(id as u32), remote_global_id: Some(id), ..Default::default()
-        }).collect();
-        for (index, row) in rows.iter().enumerate() {
-            lookup.add(index, row);
-        }
-        let mut candidates = 0usize;
-        for (index, row) in rows.iter().enumerate() {
-            assert_eq!(lookup.find(&rows, row), Some(index));
-            candidates += SyncLookup::keys(row).map(|key| lookup.0[&key].len()).sum::<usize>();
-        }
-        assert_eq!(candidates, rows.len() * 2);
-        let different = Email { remote_global_id: Some(11_001), ..rows[0].clone() };
-        assert_eq!(lookup.find(&rows, &different), None, "a shared UID is not enough");
-    }
-
-    #[test]
-    fn a_message_to_oneself_archived_elsewhere_leaves_the_inbox_here() {
-        // The copy written when it left, and the one that arrived.
-        let sent = Email { id: 1, account_id: 1, folder: "Sent".into(), local_sent: true, message_id: "<own@example.com>".into(), ..Default::default() };
-        let arrived = Email { id: 2, folder: "Inbox".into(), local_sent: false, remote_global_id: Some(700), ..sent.clone() };
-        let rows: crate::domain::emails::Emails = vec![sent, arrived.clone()].into();
-        let mut lookup = SyncLookup::default();
-        for (index, row) in rows.iter().enumerate() {
-            lookup.add(index, row);
-        }
-        // As the sync says it: of a row it knows, or of a message the folder of the sent ones lists.
-        for id in [2, 0] {
-            assert_eq!(lookup.find(&rows, &Email { id, folder: "Sent".into(), ..arrived.clone() }), Some(1), "{id}");
-        }
     }
 
     #[test]

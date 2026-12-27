@@ -704,8 +704,6 @@ fn mail_actions_on_the_sqlite_store_change_only_their_message() {
     let mail = MailService::new(ctx.clone());
     let before = ctx.read().unwrap();
     let id = before.emails[0].id;
-    // Each commit names its message (`update_emails`): debug builds check
-    // that the action code really changes nothing else.
     for (action, value) in [("markAsUnseen", None), ("pin", None), ("attachLabel", Some("Clienti")), ("archive", None)] {
         mail.act(id, action, value).unwrap();
     }

@@ -6,6 +6,7 @@ use crate::application::{
     mail::{ExportFormat, MailQuery, MailService},
     ports::AssistantGateway,
 };
+use crate::domain::{emails::Parts, glance::mark};
 use crate::domain::activity::{ActivityKind, ActivitySource, LOGGED_MAIL_ACTIONS, NewActivity};
 use crate::domain::meeting::*;
 use crate::infrastructure::portable_files;
@@ -712,7 +713,7 @@ pub(super) fn call_with_file_lease(
       "get_server_info"=>{let store=context.read()?;Ok(output(json!({"name":"qamille","version":env!("CARGO_PKG_VERSION"),"protocol_versions":["2026-07-28","2025-11-25","2025-06-18"],"accounts":store.accounts.len(),"regional":context.clock.regional(&store.settings),"access":store.settings.mcp_access.label(),"recording_available":false})))},
       "list_accounts"|"get_account_status"=>{let store=context.read()?;let requested=account(a)?;if name=="get_account_status"&&requested.is_none(){return Err(AppError::validation("account_id required"));}let data:Vec<_>=store.accounts.iter().filter(|v|requested.is_none_or(|id|id==v.id)).map(|v|{let capabilities=context.mail.capabilities(v);json!({"id":v.id,"name":v.name,"email":v.email,"provider_id":capabilities.provider_id,"last_sync":v.last_sync,"offline_complete":v.offline_sync_complete,"offline_error":v.offline_sync_error,"capabilities":capabilities,"access":store.settings.mcp_access.label()})}).collect();if name=="get_account_status"&&data.is_empty(){return Err(AppError::missing("Account"));}page(data,a,name)}
       "sync_accounts"=>{let store=context.read()?;let requested=account(a)?;if requested.is_some_and(|id|store.account(id).is_none()){return Err(AppError::missing("Account"));}let results:Vec<_>=store.accounts.iter().filter(|v|requested.is_none_or(|id|id==v.id)).map(|v|match mail.sync_account(v.id){Ok(report)=>json!({"account_id":v.id,"status":"completed","report":report}),Err(e)=>json!({"account_id":v.id,"status":"failed","error":e})}).collect();Ok(output(json!({"items":results})))}
-      "list_folders"=>{let store=context.read()?;let requested=account(a)?;let mut counts=BTreeMap::<(u32,String),(usize,usize)>::new();for e in store.emails.iter().filter(|e|requested.is_none_or(|id|id==e.account_id)){let n=counts.entry((e.account_id,e.folder.clone())).or_default();n.0+=1;if !e.read{n.1+=1;}}page(counts.into_iter().map(|((id,name),(count,unread))|json!({"account_id":id,"name":name,"count":count,"unread":unread,"coverage":"local_observed"})).collect(),a,name)}
+      "list_folders"=>{let store=context.read()?;let requested=account(a)?;let mut counts=BTreeMap::<(u32,String),(usize,usize)>::new();store.emails.glances(requested,|e|{let n=counts.entry((e.account_id,e.folder.to_owned())).or_default();n.0+=1;if !e.has(mark::READ){n.1+=1;}})?;page(counts.into_iter().map(|((id,name),(count,unread))|json!({"account_id":id,"name":name,"count":count,"unread":unread,"coverage":"local_observed"})).collect(),a,name)}
       "list_labels"=>list_labels(context.clone(),a),
       "manage_label"=>manage_label(&context,a),
       "search_contacts"|"list_address_books"|"get_contact"|"find_duplicates"|"create_contact"|"update_contact"|"link_contacts"=>{let v=super::contacts::call(&context,name,a)?;match v.get("rows").and_then(|r|r.as_array()).cloned(){Some(rows)=>page(rows,a,name),None=>Ok(output(v["one"].clone()))}}
@@ -724,7 +725,7 @@ pub(super) fn call_with_file_lease(
       "read_email"=>read_email(&mail, a),
       "read_thread"=>{let id=number(a,"id")?;check_email_account(&mail.read(id)?,a)?;let members=if arg(a,"scope")==Some("local"){mail.conversation(id)?}else{mail.thread(id)?};page(members.into_iter().map(|e|json!({"id":e.id,"account_id":e.account_id,"date":e.date,"subject":e.subject,"from":e.from_addr,"snippet":e.snippet(500),"body_available":!e.remote_only})).collect(),a,name)}
       "list_attachments"|"read_attachment"|"download_attachment"=>{let id=number(a,"email_id")?;let email=mail.read(id)?;check_email_account(&email,a)?;if name=="list_attachments"{return page(email.attachments.into_iter().map(|v|serde_json::to_value(v).unwrap_or(Value::Null)).collect(),a,name);}let aid=number(a,"attachment_id")?;if name=="read_attachment"{return Ok(output(text_page(&mail.attachment_text(id,aid)?,a)?));}let document=mail.attachment_document(id,aid)?;Ok(output(files::write_scoped(&document.name,"application/octet-stream",&document.bytes,&[email.account_id])?))}
-      "export_emails"=>{let selected=ids(a)?;for id in &selected{check_email_account(&mail.read(*id)?,a)?;}let f=match required(a,"format")?{"eml"=>ExportFormat::Eml,"mbox"=>ExportFormat::Mbox,_=>return Err(AppError::validation("Use eml or mbox"))};let e=mail.export(&selected,f)?;let accounts:Vec<_>=context.read()?.emails.iter().filter(|e|selected.contains(&e.id)).map(|e|e.account_id).collect();let mut v=files::write_scoped(&e.filename,"application/octet-stream",&e.bytes,&accounts)?;v["count"]=json!(e.count);Ok(output(v))}
+      "export_emails"=>{let selected=ids(a)?;for id in &selected{check_email_account(&mail.read(*id)?,a)?;}let f=match required(a,"format")?{"eml"=>ExportFormat::Eml,"mbox"=>ExportFormat::Mbox,_=>return Err(AppError::validation("Use eml or mbox"))};let e=mail.export(&selected,f)?;let accounts:Vec<_>=context.read()?.emails.pick(&selected,Parts::Heads)?.iter().map(|e|e.account_id).collect();let mut v=files::write_scoped(&e.filename,"application/octet-stream",&e.bytes,&accounts)?;v["count"]=json!(e.count);Ok(output(v))}
       "email_action"=>{let action=required(a,"action")?;if !crate::actions::ACTIONS.contains(&action){return Err(AppError::validation("Unknown email action"));}let mut selected=ids(a)?;for id in selected.clone(){let email=mail.read(id)?;check_email_account(&email,a)?;if arg(a,"scope")==Some("thread"){selected.extend(mail.conversation(id)?.into_iter().map(|e|e.id));}}selected.sort_unstable();selected.dedup();if selected.len()>100{return Err(AppError::validation("Expanded conversation exceeds 100 messages"));}let mut results=Vec::new();let mut succeeded=Vec::new();for id in selected{let info=mail.read(id).ok().map(|e|(e.account_id,e.subject.clone()));match mail.act(id,action,arg(a,"value")){Ok(())=>{if let Some((account,subject))=info{succeeded.push((id,account,subject));}results.push(json!({"id":id,"status":"succeeded"}))}Err(e)=>results.push(json!({"id":id,"status":"failed","error":e}))}}if let Some(entry)=assistant_mail_activity(action,&succeeded){crate::application::activity::record(&context,entry);}Ok(output(json!({"items":results})))}
       "undo_operation"=>{let undo=crate::application::undo::UndoService::new(context.clone(),mail,drafts);Ok(output(encode(undo.undo(number(a,"id")?)?)?))}
       "list_drafts"=>{let requested=account(a)?;page(drafts.list()?.into_iter().filter(|d|requested.is_none_or(|id|id==d.account_id)).map(|d|json!({"id":d.id,"account_id":d.account_id,"to":d.to,"subject":d.subject,"revision":d.updated,"send_at":d.send_at,"remote_id":d.remote_id,"attachment_count":d.attachments.len()})).collect(),a,name)},
@@ -756,7 +757,7 @@ fn semantic_workspace(mut store: Store, requested: Option<u32>) -> AppResult<Sto
             return Err(AppError::missing("Account"));
         }
         store.accounts.retain(|account| account.id == id);
-        store.emails.retain(|email| email.account_id == id);
+        store.emails.restrict(&[id]);
     }
     Ok(store)
 }
@@ -950,14 +951,10 @@ fn list_labels(context: Arc<ServiceContext>, a: &Value) -> AppResult<Value> {
         return Ok(result);
     }
     let mut labels = HashSet::new();
-    for e in store
-        .emails
-        .iter()
-        .filter(|e| requested.is_none_or(|id| id == e.account_id))
-    {
-        for l in &e.labels {
-            labels.insert((e.account_id, l.clone()));
-        }
+    for account in store.accounts.iter().filter(|account| requested.is_none_or(|id| id == account.id)) {
+        let mut own = store.emails.clone();
+        own.restrict(&[account.id]);
+        labels.extend(own.labels()?.into_iter().map(|label| (account.id, label)));
     }
     let state = state_read()?;
     for (id, names) in state.labels {

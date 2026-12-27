@@ -4,7 +4,7 @@ use crate::domain::{
     contact_match::{MatchContext, certain_groups},
     contact_merge::{Merge3, three_way},
     contact_norm::{fold, normalize_birthday, normalize_email, normalize_name, phone_tail, region_of},
-    contact_view::{ObservedPerson, UnifiedContact, hides, observed_people, unify},
+    contact_view::{ObservedPerson, UnifiedContact, hides, unify},
     vcard::{VCardVersion, parse_vcards, write_vcard},
     contacts::*,
     model::{Account, Store},
@@ -294,7 +294,8 @@ impl ContactService {
             .filter(|s| !s.deleted && live(&s.book) && (self.include_local || s.book != BookId::local()))
             .cloned()
             .collect();
-        sources.extend(observed_people(&mail.emails).iter().filter(|p| mail.account(p.account_id).is_some()).map(mail_source));
+        let people = self.context.repository.correspondents()?;
+        sources.extend(people.observed().filter(|p| mail.account(p.account_id).is_some()).map(|p| mail_source(&p)));
         let region = region_of(&self.context.clock.regional(&mail.settings).locale);
         let cx = MatchContext { region: &region, roles: &state.settings.roles, rejected: &state.rejected, links: &state.links };
         let priority = book_order(&state.settings.priority, &mail.accounts);

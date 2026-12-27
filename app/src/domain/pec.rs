@@ -4,6 +4,7 @@
 //! A message is read by its headers and `daticert.xml`, never by its subject.
 //! shortcut: the provider's S/MIME signature is not verified, so nothing here may be shown as
 //! "verified"; add the check against AgID CA1 before the interface claims it.
+use super::emails::{Parts, Which};
 use super::mail_export::key;
 use super::model::{Account, Attachment, Email, Store};
 use super::message::Message;
@@ -315,18 +316,21 @@ fn bare(address: &str) -> &str {
 /// answers to the messages they answer. Computed from the stored rows alone, so repeating it
 /// changes nothing. Returns the ids of the rows it changed.
 pub fn link(store: &mut Store, account_id: u32) -> Vec<u64> {
+    // Without their texts: the headers say it all.
+    let rows = store.emails.select(Some(account_id), Which::All, Parts::Heads, |_| true);
+    let mut rows = store.emails.note(rows);
     let mut touched = Vec::new();
     // A message sent from here is one before its copy comes back from the provider.
-    for email in store.emails.iter_mut().filter(|e| e.account_id == account_id && e.local_sent && e.pec.is_none()) {
+    for email in rows.iter_mut().filter(|e| e.local_sent && e.pec.is_none()) {
         email.pec = Some(Box::new(PecInfo { kind: PecKind::Sent, ..Default::default() }));
         touched.push(email.id);
     }
-    let sent: HashMap<String, usize> = store.emails.iter().enumerate()
-        .filter(|(_, e)| e.account_id == account_id && kind_of(e) == Some(PecKind::Sent) && !key(&e.message_id).is_empty())
+    let sent: HashMap<String, usize> = rows.iter().enumerate()
+        .filter(|(_, e)| kind_of(e) == Some(PecKind::Sent) && !key(&e.message_id).is_empty())
         .map(|(index, e)| (key(&e.message_id).to_string(), index))
         .collect();
     let mut receipts: HashMap<usize, Vec<usize>> = HashMap::new();
-    for (index, email) in store.emails.iter().enumerate().filter(|(_, e)| e.account_id == account_id) {
+    for (index, email) in rows.iter().enumerate() {
         let Some(pec) = email.pec.as_ref().filter(|pec| pec.kind.is_receipt()) else { continue };
         if let Some(&owner) = sent.get(key(&pec.reference)) {
             receipts.entry(owner).or_default().push(index);
@@ -337,25 +341,25 @@ pub fn link(store: &mut Store, account_id: u32) -> Vec<u64> {
     for &owner in sent.values() {
         let mut found = receipts.remove(&owner).unwrap_or_default();
         found.sort_by_key(|&index| {
-            let email = &store.emails[index];
+            let email = &rows[index];
             (email.pec.as_ref().map_or(0, |pec| pec.at), email.id)
         });
-        let state = delivery(&store.emails[owner], found.iter().filter_map(|&index| store.emails[index].pec.as_deref()));
+        let state = delivery(&rows[owner], found.iter().filter_map(|&index| rows[index].pec.as_deref()));
         if !state.identifier.is_empty() {
             identifiers.insert(state.identifier.clone(), owner);
         }
-        if store.emails[owner].pec.as_deref() != Some(&state) {
-            store.emails[owner].pec = Some(Box::new(state));
-            touched.push(store.emails[owner].id);
+        if rows[owner].pec.as_deref() != Some(&state) {
+            rows[owner].pec = Some(Box::new(state));
+            touched.push(rows[owner].id);
         }
-        let email = &store.emails[owner];
+        let email = &rows[owner];
         let (thread, parent) = (email.thread_id.clone(), key(&email.message_id).to_string());
         for index in found {
-            let email = &store.emails[index];
+            let email = &rows[index];
             if email.in_reply_to == parent && email.thread_id == thread {
                 continue;
             }
-            let email = &mut store.emails[index];
+            let email = &mut rows[index];
             email.thread_id.clone_from(&thread);
             email.in_reply_to.clone_from(&parent);
             // Once, when it is first recognized: a person who moves it back keeps it there.
@@ -366,19 +370,27 @@ pub fn link(store: &mut Store, account_id: u32) -> Vec<u64> {
             touched.push(email.id);
         }
     }
-    let answers: Vec<_> = store.emails.iter().enumerate()
-        .filter(|(_, e)| e.account_id == account_id && !kind_of(e).is_some_and(PecKind::is_receipt))
+    let answers: Vec<_> = rows.iter().enumerate()
+        .filter(|(_, e)| !kind_of(e).is_some_and(PecKind::is_receipt))
         .filter_map(|(index, e)| Some((index, *identifiers.get(key(&e.in_reply_to))?)))
         .collect();
     for (index, owner) in answers {
-        let (thread, parent) = (store.emails[owner].thread_id.clone(), key(&store.emails[owner].message_id).to_string());
-        let email = &mut store.emails[index];
+        let (thread, parent) = (rows[owner].thread_id.clone(), key(&rows[owner].message_id).to_string());
+        let email = &mut rows[index];
         email.thread_id = thread;
         email.in_reply_to = parent;
         touched.push(email.id);
     }
     touched.sort_unstable();
     touched.dedup();
+    for row in rows.iter().filter(|row| touched.binary_search(&row.id).is_ok()) {
+        let Some(email) = store.emails.by_id_mut(row.id) else { continue };
+        email.pec.clone_from(&row.pec);
+        email.thread_id.clone_from(&row.thread_id);
+        email.in_reply_to.clone_from(&row.in_reply_to);
+        email.folder.clone_from(&row.folder);
+        email.read = row.read;
+    }
     touched
 }
 

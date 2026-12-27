@@ -57,17 +57,20 @@ impl StoreRepository for WorkspaceReader {
     fn read_shared(&self) -> AppResult<Arc<Store>> {
         self.base.read_shared()
     }
+    fn read_pinned(&self) -> AppResult<Arc<Store>> {
+        self.base.read_pinned()
+    }
     fn version(&self) -> AppResult<Option<i64>> {
         self.base.version()
+    }
+    fn correspondents(&self) -> AppResult<Arc<crate::domain::contact_view::Correspondents>> {
+        self.base.correspondents()
     }
     fn release_memory(&self, idle: std::time::Duration) {
         self.base.release_memory(idle)
     }
     fn transaction(&self, f: &mut dyn FnMut(&mut Store) -> AppResult<()>) -> AppResult<()> {
         self.base.transaction(f)
-    }
-    fn transaction_on_emails(&self, emails: &[u64], f: &mut dyn FnMut(&mut Store) -> AppResult<()>) -> AppResult<()> {
-        self.base.transaction_on_emails(emails, f)
     }
     fn reconcile_storage(&self) -> AppResult<()> {
         self.base.reconcile_storage()

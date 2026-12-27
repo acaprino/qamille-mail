@@ -1,5 +1,6 @@
 use super::{AppError, AppResult, ServiceContext, events::AppEvent, ports::{OutgoingMessage, RegionalSettings}};
 use crate::domain::{
+    emails::{Parts, SharedEmail, Which},
     mail_identity::parse_recipient,
     message::NO_SUBJECT,
     model::{Draft, Email, NO_SIGNATURE, SignatureBinding, Store},
@@ -119,21 +120,22 @@ fn ancestors(store: &Store, parent: &Email) -> Vec<String> {
     const LONGEST_CHAIN: usize = 20;
     fn bare(id: &str) -> &str { id.trim().trim_matches(['<', '>']) }
     let own = bare(&parent.message_id);
-    let mut chain: Vec<&str> = Vec::new();
-    let mut message = Some(parent);
+    let mut chain: Vec<String> = Vec::new();
+    let mut message = Some(SharedEmail::from(parent.clone()));
     while let Some(email) = message {
         let known = chain.len();
         for id in std::iter::once(&email.in_reply_to).chain(email.references.iter().rev()).map(|id| bare(id)) {
-            if !id.is_empty() && id != own && !chain.contains(&id) {
-                chain.push(id);
+            if !id.is_empty() && id != own && !chain.iter().any(|above| above == id) {
+                chain.push(id.to_owned());
             }
         }
         // Its References name everything above it, also what is not saved here: only a message without them
         // (sent from here, or saved before they were kept) is followed through its own parent.
         let followed = email.references.is_empty() && chain.len() > known && chain.len() < LONGEST_CHAIN;
-        message = followed
-            .then(|| store.emails.iter().find(|e| e.account_id == parent.account_id && bare(&e.message_id) == bare(&email.in_reply_to)))
-            .flatten();
+        let above = [bare(&email.in_reply_to).to_owned()];
+        let found = followed
+            .then(|| store.emails.select(Some(parent.account_id), Which::Linked(&above), Parts::Heads, |e| bare(&e.message_id) == above[0]));
+        message = found.and_then(|found| store.emails.note(found).into_iter().next());
     }
     if chain.len() > LONGEST_CHAIN {
         // The first message is the one that names the conversation: a long chain loses those after it.
@@ -141,7 +143,7 @@ fn ancestors(store: &Store, parent: &Email) -> Vec<String> {
         chain.truncate(LONGEST_CHAIN - 1);
         chain.extend(first);
     }
-    chain.into_iter().rev().map(String::from).collect()
+    chain.into_iter().rev().collect()
 }
 
 /// Start desktop and assistant drafts with the same sender, signature and quoted conversation.
@@ -443,19 +445,19 @@ impl DraftService {
             let had_draft = current.drafts.iter().any(|d| d.id == id);
             current.drafts.retain(|d| d.id != id || d.updated != draft.updated);
             let draft_removed = had_draft && !current.drafts.iter().any(|d| d.id == id);
-            let listed = current.emails.iter().position(|row| crate::domain::mail_identity::same_message(row, &sent));
-            let sent_id = match listed { Some(at) => current.emails[at].id, None => current.new_id() };
+            let listed = crate::domain::mail_identity::known(&current.emails, account.id, &sent);
+            let sent_id = listed.unwrap_or_else(|| current.new_id());
             sent.id = sent_id;
             sent.thread_id = draft.reply_to.and_then(|r| current.email(r)).map(|e| e.thread_id.clone()).unwrap_or_else(|| sent.message_id.trim_matches(['<', '>']).to_string());
             // thread_id copies the parent's thread, which is one level too high for a reply to a
             // reply, so the direct parent is recorded on its own (ADR-0010).
             sent.in_reply_to = draft.reply_to.and_then(|r| current.email(r)).map(|e| e.message_id.trim_matches(['<', '>']).to_string()).unwrap_or_default();
             for (index, attachment) in sent.attachments.iter_mut().enumerate() { attachment.id = sent_id.saturating_mul(1000).saturating_add(index as u64); }
-            match listed {
+            match listed.and_then(|id| current.emails.by_id_mut(id)) {
                 // Gmail listed it before this write: one message, one row, with the text and the files written here.
-                Some(at) => {
-                    crate::domain::mail_identity::merge_remote(&mut sent, &current.emails[at]);
-                    current.emails[at] = sent;
+                Some(row) => {
+                    crate::domain::mail_identity::merge_remote(&mut sent, row);
+                    *row = sent.into();
                 }
                 None => current.emails.push(sent),
             }

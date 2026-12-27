@@ -58,19 +58,15 @@ pub(crate) fn draft_storage_bytes(
         let mut accounted: HashMap<PathBuf, u64> = HashMap::new();
         // Mail usage deduplicates by its stored path and charges the largest
         // declared size for that path. Preserve that exact existing credit.
-        let mut mail_paths: HashMap<&str, u64> = HashMap::new();
-        for attachment in store.emails.iter().filter(|email| email.account_id == account)
-            .flat_map(|email| &email.attachments)
-        {
-            if let Some(path) = attachment.path.as_deref() {
-                let size = mail_paths.entry(path).or_default();
-                *size = (*size).max(attachment.size);
-            }
+        let mut mail_paths: HashMap<String, u64> = HashMap::new();
+        for attachment in store.emails.files(Some(account))? {
+            let size = mail_paths.entry(attachment.path).or_default();
+            *size = (*size).max(attachment.size);
         }
         for (path, bytes) in mail_paths {
-            if let Some((canonical, _)) = file(path)? {
+            if let Some((canonical, _)) = file(&path)? {
                 if files.contains_key(&canonical) {
-                    measured.protected_mail_paths.insert(path.to_owned());
+                    measured.protected_mail_paths.insert(path);
                     let credit = accounted.entry(canonical).or_default();
                     *credit = credit.saturating_add(bytes);
                 }
@@ -217,21 +213,15 @@ impl JsonStoreRepository {
             }
             Err(e) => return Err(e.into()),
         };
-        let fallback = || {
-            store
-                .emails
-                .iter()
-                .filter(|email| !email.storage_evicted)
-                .map(|email| email.id)
-                .collect()
-        };
+        let fallback = || Ok(store.emails.sources()?.into_keys().collect());
         if metadata.len() > 32 * 1024 * 1024 {
-            return Ok(fallback());
+            return fallback();
         }
         let bytes = std::fs::read(path)?;
-        Ok(serde_json::from_slice::<Vec<u64>>(&bytes)
-            .map(|ids| ids.into_iter().collect())
-            .unwrap_or_else(|_| fallback()))
+        match serde_json::from_slice::<Vec<u64>>(&bytes) {
+            Ok(ids) => Ok(ids.into_iter().collect()),
+            Err(_) => fallback(),
+        }
     }
     fn write_cleanup_intent(&self, ids: &std::collections::HashSet<u64>) -> AppResult<()> {
         let path = self.cleanup_intent_path();
@@ -257,11 +247,11 @@ impl JsonStoreRepository {
     pub(super) fn invalidate_indexes(store: &mut Store, ids: &std::collections::HashSet<u64>) -> bool {
         let mut accounts = std::collections::HashSet::new();
         let mut changed = false;
-        for email in store
-            .emails
-            .iter_mut()
-            .filter(|email| ids.contains(&email.id) && !email.storage_evicted)
-        {
+        for id in ids {
+            if store.email(*id).is_none_or(|email| email.storage_evicted) {
+                continue;
+            }
+            let Some(email) = store.emails.by_id_mut(*id) else { continue };
             email.search_index.version = 0;
             email.search_index.partial = true;
             email.search_index.retry_at = 0;
@@ -291,12 +281,7 @@ impl JsonStoreRepository {
         };
         let accounts: Vec<_> = store.accounts.iter().map(|account| account.id).collect();
         for id in accounts {
-            let emails: Vec<_> = store
-                .emails
-                .iter()
-                .filter(|email| email.account_id == id)
-                .collect();
-            let inspection = super::lexical_index::inspect(root, id, &emails)?;
+            let inspection = super::lexical_index::inspect(root, id, store)?;
             let ids = inspection.rebuild_ids.into_iter().collect();
             *changed |= Self::invalidate_indexes(store, &ids) || inspection.quarantined;
         }
@@ -332,19 +317,19 @@ impl JsonStoreRepository {
         let initial = self.message_storage_bytes(before)?;
         let initial_drafts = self.draft_storage_bytes(before)?;
         let mut reports = Vec::new();
-        let accounts: Vec<_> = store.accounts.iter().map(|account| account.id).collect();
-        for id in accounts {
-            let mut measured = self.message_storage_bytes(store)?;
-            let mut measured_drafts = self.draft_storage_bytes(store)?;
-            let mut current = storage::usage_with_storage_bytes(store, id, &measured, &measured_drafts)
-                .ok_or_else(|| AppError::missing("Account"))?;
-            let previous = storage::usage_with_storage_bytes(before, id, &initial, &initial_drafts);
-            if previous.as_ref().is_some_and(|old| {
-                old.used_bytes == current.used_bytes && old.policy == current.policy
-            }) {
+        let mut measured = self.message_storage_bytes(store)?;
+        let mut measured_drafts = self.draft_storage_bytes(store)?;
+        let accounts: Vec<_> =
+            store.accounts.iter().map(|account| (account.id, account.storage_policy.clone())).collect();
+        for (id, policy) in accounts {
+            let missing = || AppError::missing("Account");
+            let mut used = storage::used_bytes(store, id, &measured, &measured_drafts)?.ok_or_else(missing)?;
+            let previous = storage::used_bytes(before, id, &initial, &initial_drafts)?
+                .and_then(|bytes| Some((bytes, before.account(id)?.storage_policy.clone())));
+            if previous.as_ref().is_some_and(|(bytes, old)| *bytes == used && *old == policy) {
                 continue;
             }
-            if current.policy.limit.max_bytes() == Some(0) {
+            if policy.limit.max_bytes() == Some(0) {
                 return Err(AppError::new(
                     "storage_full",
                     "Choose a positive account storage limit or Unlimited.",
@@ -354,45 +339,32 @@ impl JsonStoreRepository {
                 account_id: id,
                 ..Default::default()
             };
-            let original = current.used_bytes;
-            while current
-                .policy
-                .admission_limit_bytes()
-                .is_some_and(|limit| current.used_bytes > limit)
-            {
-                let step = storage::enforce_one_with_storage_bytes(store, id, &measured, &measured_drafts);
+            let original = used;
+            while policy.admission_limit_bytes().is_some_and(|limit| used > limit) {
+                let step = storage::enforce_next_with_storage_bytes(store, id, &measured, &measured_drafts);
                 if step.evicted_ids.is_empty() {
                     break;
                 }
                 affected.extend(step.evicted_ids.iter().copied());
                 report.evicted_ids.extend(step.evicted_ids);
                 // Row-count shares are usage attribution, never proof of freed
-                // SQLite pages. Physically clean and remeasure after ONE victim.
+                // SQLite pages: clean physically, measure, and go on if it was not enough.
                 self.write_cleanup_intent(affected)?;
                 if let Some(root) = self.path.parent() {
                     super::rag::reconcile_index(root, store)?;
                 }
                 measured = self.message_storage_bytes(store)?;
                 measured_drafts = self.draft_storage_bytes(store)?;
-                current = storage::usage_with_storage_bytes(store, id, &measured, &measured_drafts)
-                    .ok_or_else(|| AppError::missing("Account"))?;
+                used = storage::used_bytes(store, id, &measured, &measured_drafts)?.ok_or_else(missing)?;
             }
-            let previous_bytes = previous.as_ref().map_or(0, |old| old.used_bytes);
-            let lowered = previous.as_ref().is_some_and(|old| {
-                current.policy.limit.max_bytes().is_some_and(|limit| {
-                    old.policy
-                        .limit
-                        .max_bytes()
-                        .is_none_or(|previous| limit < previous)
-                })
+            let previous_bytes = previous.as_ref().map_or(0, |(bytes, _)| *bytes);
+            let lowered = previous.as_ref().is_some_and(|(_, old)| {
+                policy
+                    .limit
+                    .max_bytes()
+                    .is_some_and(|limit| old.limit.max_bytes().is_none_or(|previous| limit < previous))
             });
-            if current
-                .policy
-                .limit
-                .max_bytes()
-                .is_some_and(|limit| current.used_bytes > limit)
-                && (current.used_bytes > previous_bytes || lowered)
-            {
+            if policy.limit.max_bytes().is_some_and(|limit| used > limit) && (used > previous_bytes || lowered) {
                 return Err(AppError::new(
                     "storage_full",
                     format!(
@@ -400,12 +372,9 @@ impl JsonStoreRepository {
                     ),
                 ));
             }
-            report.remaining_bytes = current.used_bytes;
-            report.freed_bytes = original.saturating_sub(current.used_bytes);
-            report.blocked = current
-                .policy
-                .admission_limit_bytes()
-                .is_some_and(|limit| current.used_bytes > limit);
+            report.remaining_bytes = used;
+            report.freed_bytes = original.saturating_sub(used);
+            report.blocked = policy.admission_limit_bytes().is_some_and(|limit| used > limit);
             reports.push(report);
         }
         Ok(reports)
@@ -414,14 +383,13 @@ impl JsonStoreRepository {
     pub(super) fn usage_by_account(&self, store: &Store) -> AppResult<std::collections::HashMap<u32, u64>> {
         let measured = self.message_storage_bytes(store)?;
         let drafts = self.draft_storage_bytes(store)?;
-        Ok(store
-            .accounts
-            .iter()
-            .filter_map(|account| {
-                crate::domain::storage::usage_with_storage_bytes(store, account.id, &measured, &drafts)
-                    .map(|usage| (account.id, usage.used_bytes))
-            })
-            .collect())
+        let mut usage = std::collections::HashMap::new();
+        for account in &store.accounts {
+            if let Some(used) = crate::domain::storage::used_bytes(store, account.id, &measured, &drafts)? {
+                usage.insert(account.id, used);
+            }
+        }
+        Ok(usage)
     }
     /// Whether `usage` (derived for `store`) needs no eviction and breaks no
     /// limit: then the measured quota check would change nothing (W2.3).

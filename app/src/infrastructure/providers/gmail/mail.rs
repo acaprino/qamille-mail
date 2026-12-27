@@ -356,9 +356,10 @@ pub fn sync_account(a: &Account, attach_dir: &std::path::Path, first_id: u64) ->
     let store = crate::infrastructure::store_migration::read_active_store(&Store::data_dir()).map_err(|error| error.message)?;
     let measured = crate::infrastructure::rag::message_index_bytes(&Store::data_dir(), &store).map_err(|error| error.to_string())?;
     let drafts = crate::infrastructure::repository::draft_storage_bytes(&Store::data_dir(), &store).map_err(|error| error.message)?;
-    let max_bytes = a.storage_policy.admission_limit_bytes().map(|limit| {
-        limit.saturating_sub(crate::domain::storage::usage_with_storage_bytes(&store, a.id, &measured, &drafts).map_or(0, |usage| usage.used_bytes))
-    });
+    let max_bytes = a.storage_policy.admission_limit_bytes().map(|limit| -> Result<u64, String> {
+        let used = crate::domain::storage::used_bytes(&store, a.id, &measured, &drafts).map_err(|error| error.0)?;
+        Ok(limit.saturating_sub(used.unwrap_or(0)))
+    }).transpose()?;
     let outcome = super::mail_cache_download::sync_account_policy(a, attach_dir, &crate::application::ports::SyncRequest {
         max_bytes, known: &store.emails,
     })?;
@@ -471,11 +472,8 @@ pub(crate) use crate::infrastructure::attach::parse_message_inner;
 pub fn merge(store: &mut Store, account_id: u32, fresh: Vec<Email>) -> Vec<u64> {
     let mut added = Vec::new();
     for mut e in fresh {
-        if let Some(old) = store
-            .emails
-            .iter_mut()
-            .find(|o| o.account_id == account_id && crate::domain::mail_identity::same_message(o, &e))
-        {
+        let known = crate::domain::mail_identity::known(&store.emails, account_id, &e);
+        if let Some(old) = known.and_then(|id| store.emails.by_id_mut(id)) {
             old.read = old.read || e.read;
             old.uid = e.uid;
             old.remote_folder = e.remote_folder;

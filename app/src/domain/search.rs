@@ -1,5 +1,5 @@
 //! A single validated grammar for desktop, native, semantic and MCP searches.
-use super::pec;
+use super::{emails::{Parts, Which}, pec};
 use crate::model::{Category, Email, Store};
 use chrono::{Duration, NaiveDate, TimeZone, Utc};
 use unicode_normalization::UnicodeNormalization;
@@ -256,6 +256,12 @@ impl Parser<'_> {
     fn start(&self, date: NaiveDate) -> Result<i64, String> {
         crate::domain::regional::day_start(date, &self.zone)
     }
+    fn has_folder(&self, name: &str) -> bool {
+        let mut found = false;
+        let read = self.store.emails.glances(None, |email| found |= normalized(email.folder) == name);
+        self.store.emails.note(read);
+        found
+    }
     fn atom(&mut self, raw: &str, literal: bool, quoted: bool) -> Result<Atom, String> {
         if literal || !raw.contains(':') {
             return Ok(Atom::Text(normalized_text(raw), quoted));
@@ -460,11 +466,7 @@ impl Parser<'_> {
                         | "anywhere"
                         | "tasks"
                         | "snoozed"
-                ) && !self
-                    .store
-                    .emails
-                    .iter()
-                    .any(|e| normalized(&e.folder) == value)
+                ) && !self.has_folder(value)
                 {
                     return Err(format!("Unknown folder «{value}»"));
                 }
@@ -1166,26 +1168,17 @@ pub fn execute_parsed(store: &Store, query: &ParsedQuery, account_id: Option<u32
     let relevance = sort != "newest" && sort != "oldest" && !nearby && !query.words.is_empty();
     // Ranking values are computed once per hit, rather than allocating and
     // parsing the zone repeatedly inside the O(n log n) sorting comparator.
-    let mut matches: Vec<_> = store
-        .emails
-        .iter()
-        .filter(|e| account_id.is_none_or(|id| e.account_id == id) && query.matches(e, store))
-        .map(|email| {
-            (
-                email,
-                if relevance {
-                    crate::rules::score(email, &query.words)
-                } else {
-                    0
-                },
-                if nearby || relevance {
-                    query.distance(email.date)
-                } else {
-                    0
-                },
-            )
-        })
-        .collect();
+    let mut matches = Vec::new();
+    let read = store.emails.visit(account_id, Which::All, Parts::Whole, |email| {
+        if query.matches(email, store) {
+            matches.push((
+                (email.id, email.date),
+                if relevance { crate::rules::score(email, &query.words) } else { 0 },
+                if nearby || relevance { query.distance(email.date) } else { 0 },
+            ));
+        }
+    });
+    store.emails.note(read);
     matches.sort_by(|a, b| {
         let main = if nearby {
             a.2.cmp(&b.2)
@@ -1195,13 +1188,13 @@ pub fn execute_parsed(store: &Store, query: &ParsedQuery, account_id: Option<u32
             std::cmp::Ordering::Equal
         };
         main.then(if sort == "oldest" {
-            a.0.date.cmp(&b.0.date)
+            a.0.1.cmp(&b.0.1)
         } else {
-            b.0.date.cmp(&a.0.date)
+            b.0.1.cmp(&a.0.1)
         })
-        .then(b.0.id.cmp(&a.0.id))
+        .then(b.0.0.cmp(&a.0.0))
     });
-    matches.into_iter().map(|(e, _, _)| e.id).collect()
+    matches.into_iter().map(|((id, _), _, _)| id).collect()
 }
 
 #[cfg(test)]

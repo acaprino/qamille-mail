@@ -13,6 +13,7 @@ mod poste;
 mod register;
 use crate::application::{AppError, AppResult, ports::*};
 use crate::domain::{
+    emails::{Parts, Which},
     mail_export::key,
     mail_identity::same_folder,
     outbox::ProviderCapabilities,
@@ -21,7 +22,7 @@ use crate::domain::{
 use crate::model::{Account, Attachment, Email, RemoteLocation};
 use lettre::Transport;
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, btree_map::Entry};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -248,14 +249,19 @@ pub fn sync_in<T: Read + Write>(
     for folder in &folders {
         seen.extend(folder.messages.iter().map(|(&uid, &flags)| ((folder.name.clone(), folder.validity, uid), flags)));
     }
+    // Their headers say where they are; the text of one is read only to give it back (`whole`).
+    let kept = known.select(Some(account.id), Which::All, Parts::Heads, |_| true)?;
+    let whole = |index: usize| -> AppResult<Email> {
+        known.pick(&[kept[index].id], Parts::Whole)?.pop().map(Email::from).ok_or_else(|| AppError::missing("Message"))
+    };
     let present = |email: &Email| locations(email).into_iter().find(|l| seen.contains_key(&remote_key(l)));
     let mut located: HashSet<RemoteKey> = HashSet::new();
-    // Rows to give back, by their position in `known`; new messages follow in `fresh`.
+    // Rows to give back, by their position in `kept`; new messages follow in `fresh`.
     let mut changed: BTreeMap<usize, Email> = BTreeMap::new();
     let mut fresh: Vec<Email> = Vec::new();
     let mut by_hash: HashMap<String, Row> = HashMap::new();
     let mut unconfirmed: HashMap<String, usize> = HashMap::new();
-    for (index, old) in known.iter().enumerate() {
+    for (index, old) in kept.iter().enumerate() {
         located.extend(locations(old).iter().map(remote_key));
         if !old.remote_content_hash.is_empty() {
             by_hash.insert(old.remote_content_hash.clone(), Row::Known(index));
@@ -265,12 +271,13 @@ pub fn sync_in<T: Read + Write>(
         }
         let Some(location) = present(old) else { continue };
         let flags = seen[&remote_key(&location)];
-        let mut row = old.clone();
+        let mut row = Email::from(old.clone());
         row.remote_locations.retain(|other| *other != location && seen.contains_key(&remote_key(other)));
         place(&mut row, location);
         apply_flags(&mut row, flags);
-        if row != *old {
-            changed.insert(index, row);
+        if row != **old {
+            let Email { body, attachments, .. } = whole(index)?;
+            changed.insert(index, Email { body, attachments, ..row });
         }
     }
 
@@ -325,7 +332,10 @@ pub fn sync_in<T: Read + Write>(
             match by_hash.get(&content_hash).copied() {
                 Some(Row::Fresh(index)) => fresh[index].remote_locations.push(location),
                 Some(Row::Known(index)) => {
-                    let old = changed.entry(index).or_insert_with(|| known[index].clone());
+                    let old = match changed.entry(index) {
+                        Entry::Occupied(old) => old.into_mut(),
+                        Entry::Vacant(place) => place.insert(whole(index)?),
+                    };
                     if present(old).is_some() {
                         old.remote_locations.push(location);
                     } else {
@@ -359,14 +369,14 @@ pub fn sync_in<T: Read + Write>(
                     if let Some(index) = copy_of {
                         // The provider's copy of a message sent from here: the same row, now with
                         // its place on the server and the original as it was sent.
-                        let old = &known[index];
+                        let old = &kept[index];
                         let mut row = Email {
                             body: email.body,
                             attachments: email.attachments,
                             remote_content_hash: email.remote_content_hash,
                             local_sent: false,
                             pec: old.pec.clone().or(email.pec),
-                            ..old.clone()
+                            ..Email::from(old.clone())
                         };
                         place(&mut row, location);
                         by_hash.insert(content_hash, Row::Known(index));
@@ -391,12 +401,14 @@ pub fn sync_in<T: Read + Write>(
         if refused.is_none() {
             // Moved from here and then found nowhere: the server no longer has it, so nothing
             // is left to wait for (`apply_in`).
-            for (index, old) in known.iter().enumerate().filter(|(_, old)| old.uid.is_none() && !old.remote_locations.is_empty()) {
-                changed.entry(index).or_insert_with(|| Email { remote_locations: Vec::new(), ..old.clone() });
+            for (index, _) in kept.iter().enumerate().filter(|(_, old)| old.uid.is_none() && !old.remote_locations.is_empty()) {
+                if let Entry::Vacant(place) = changed.entry(index) {
+                    place.insert(Email { remote_locations: Vec::new(), ..whole(index)? });
+                }
             }
         }
         if sent_known {
-            let rows: Vec<&Email> = known.iter().enumerate().map(|(index, old)| changed.get(&index).unwrap_or(old)).chain(&fresh).collect();
+            let rows: Vec<&Email> = kept.iter().enumerate().map(|(index, old)| changed.get(&index).unwrap_or(old)).chain(&fresh).collect();
             let sent = folders.iter().find(|folder| folder.role == "Sent").map(|folder| folder.name.as_str());
             unfiled = file_sent_copies(session, &copies_dir(root, account.id), &rows, sent);
         }

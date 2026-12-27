@@ -45,6 +45,17 @@ version the files hold is the release's notes on GitHub; the pull request into m
 - With the mailbox owner's permission, run `Qamille.exe --provider-report <id>` to inspect capabilities,
   folders and limits without downloading messages. Keep the report private. It contains folder names.
 
+**Before you send**
+
+- If the text mentions an attachment and the message has none, or the subject is empty, Qamille asks once before
+  sending. You can attach the file, add the subject or send anyway. Aruba PEC warnings appear in the same question.
+
+**Before you update**
+
+- Quit Qamille and close any assistant connected to it (Claude, for example), then copy the whole data folder.
+- This version changes the format of the mail archive by itself. Version 0.0.12 and earlier cannot open it afterwards:
+  to go back you need that copy.
+
 ## 0.0.12
 
 **Memory and speed with a large mailbox**

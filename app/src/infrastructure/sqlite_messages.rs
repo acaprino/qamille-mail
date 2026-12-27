@@ -5,7 +5,8 @@
 //! during a write nobody else can commit, so it is the state the write started from.
 use super::{
     glance_store, list_store, portable_files,
-    sqlite_store::{Cur, EMAILS, db, email_from},
+    sqlite_store::{Cur, EMAILS, db, email_from, generation},
+    threads,
 };
 use crate::{
     application::{AppError, AppResult},
@@ -28,6 +29,8 @@ use std::{
     time::Duration,
 };
 
+/// The fewest messages that are worth another thread to read them.
+const PART: usize = 50;
 /// Idle connections kept for reuse; more are opened on demand and dropped on return.
 const POOL_LIMIT: usize = 8;
 /// Safety valve only: a commit folds the log into the database file by itself once
@@ -87,6 +90,12 @@ impl Pool {
             connection.pragma_update_and_check(None, "max_page_count", pages, |_| Ok(())).map_err(db)?;
         }
         Ok(self.lent(connection))
+    }
+    /// Lets go of the pages that the idle connections have read.
+    pub(super) fn shrink(&self) {
+        for connection in self.idle.lock().unwrap_or_else(PoisonError::into_inner).iter() {
+            let _ = connection.execute_batch("PRAGMA shrink_memory;");
+        }
     }
     /// `connection` as a lease of this pool, which keeps it afterwards.
     pub(super) fn lent(&self, connection: Connection) -> Lease<'_> {
@@ -151,17 +160,35 @@ pub(super) struct Messages {
     /// The connection whose open read decides which messages there are (`StoreRepository::read_pinned`).
     /// Without it each read sees the last commit.
     pinned: Option<Mutex<Connection>>,
+    /// More connections that see the same messages as `pinned`, to read many of them sooner.
+    beside: OnceLock<Vec<Mutex<Connection>>>,
 }
 impl Messages {
     pub(super) fn new(pool: Arc<Pool>) -> Self {
-        Self { pool, pinned: None }
+        Self { pool, pinned: None, beside: OnceLock::new() }
     }
     /// These messages as they are now, with the connection they are read from.
     pub(super) fn pinned(pool: Arc<Pool>) -> AppResult<Self> {
         let connection = pool.lease()?.keep()?;
         // The first read that follows decides the state, and the connection stays in it.
         connection.execute_batch("BEGIN").map_err(db)?;
-        Ok(Self { pool, pinned: Some(Mutex::new(connection)) })
+        Ok(Self { pool, pinned: Some(Mutex::new(connection)), beside: OnceLock::new() })
+    }
+    /// One for each other thread, or fewer when a write has changed the mail since.
+    fn beside(&self) -> &[Mutex<Connection>] {
+        self.beside.get_or_init(|| {
+            let Ok(seen) = self.on(generation) else { return Vec::new() };
+            let same = || {
+                let lease = self.pool.lease().ok()?;
+                lease.execute_batch("BEGIN").ok()?;
+                if generation(&lease).ok()? != seen {
+                    lease.execute_batch("COMMIT").ok()?;
+                    return None;
+                }
+                Some(Mutex::new(lease.keep().ok()?))
+            };
+            (1..threads::available()).map_while(|_| same()).collect()
+        })
     }
     /// Runs `read` on one state of the database.
     pub(super) fn on<T>(&self, read: impl FnOnce(&Connection) -> AppResult<T>) -> AppResult<T> {
@@ -184,7 +211,7 @@ impl Messages {
 }
 impl Drop for Messages {
     fn drop(&mut self) {
-        if let Some(connection) = self.pinned.take() {
+        for connection in self.pinned.take().into_iter().chain(self.beside.take().unwrap_or_default()) {
             let connection = connection.into_inner().unwrap_or_else(PoisonError::into_inner);
             // One still inside its transaction is not kept.
             let _ = connection.execute_batch("COMMIT");
@@ -217,7 +244,21 @@ impl MessageSource for Messages {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
-        self.runtime(self.read(|connection| load(connection, ids, parts))?)
+        // A few messages are not worth the other connections.
+        let beside = if self.pinned.is_some() && ids.len() >= 2 * PART { self.beside() } else { Default::default() };
+        let most = if self.pinned.is_some() { 1 + beside.len() } else { threads::available() };
+        let read = threads::read(ids.len(), PART, most, |number, part| {
+            let emails = match number.checked_sub(1).and_then(|other| beside.get(other)) {
+                Some(connection) => load(&connection.lock().unwrap_or_else(PoisonError::into_inner), &ids[part], parts)?,
+                None => self.read(|connection| load(connection, &ids[part], parts))?,
+            };
+            self.runtime(emails)
+        });
+        let mut emails = Vec::with_capacity(ids.len());
+        for part in read {
+            emails.extend(part?);
+        }
+        Ok(emails)
     }
     fn all(&self) -> Result<Vec<Email>, Unreadable> {
         self.pool.whole_reads.fetch_add(1, Ordering::Relaxed);

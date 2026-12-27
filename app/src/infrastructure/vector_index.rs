@@ -121,6 +121,20 @@ fn key(id: u64) -> AppResult<i64> {
 fn floats(bytes: &[u8]) -> impl Iterator<Item = f32> + '_ {
     bytes.chunks_exact(4).map(|value| f32::from_le_bytes([value[0], value[1], value[2], value[3]]))
 }
+/// The product of a saved vector and `question`. The values are added a group at a time, so that the compiler can
+/// use the wide registers of the processor.
+fn product(saved: &[u8], question: &[f32]) -> f32 {
+    const GROUP: usize = 16;
+    let (saved, question) = (saved.chunks_exact(GROUP * 4), question.chunks_exact(GROUP));
+    let rest: f32 = floats(saved.remainder()).zip(question.remainder()).map(|(a, b)| a * b).sum();
+    let mut sums = [0f32; GROUP];
+    for (saved, question) in saved.zip(question) {
+        for ((sum, value), asked) in sums.iter_mut().zip(floats(saved)).zip(question) {
+            *sum += value * asked;
+        }
+    }
+    sums.iter().sum::<f32>() + rest
+}
 fn remove(file: &Path) -> std::io::Result<()> {
     match std::fs::remove_file(file) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
@@ -295,7 +309,7 @@ impl VectorIndex {
             }
             let mut best: Option<(f32, usize)> = None;
             for (position, vector) in vectors.chunks_exact(space.dimensions * 4).enumerate() {
-                let score = floats(vector).zip(question).map(|(a, b)| a * b).sum::<f32>();
+                let score = product(vector, question);
                 if best.is_none_or(|(previous, _)| score > previous) {
                     best = Some((score, position));
                 }

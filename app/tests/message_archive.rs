@@ -154,6 +154,40 @@ fn a_pinned_store_keeps_its_mail_while_another_process_writes() {
     assert!(repository.read_pinned().unwrap().emails.by_id(id::START).is_none());
 }
 
+/// Enough of them that several connections read them together.
+#[test]
+fn many_messages_of_a_pinned_store_are_all_of_one_state() {
+    const MANY: u64 = 2_500;
+    let scratch = Scratch::new();
+    let repository = SqliteStoreRepository::open(scratch.db()).unwrap();
+    let email = |id: u64| Email { id, account_id: WORK, folder: "Archive".into(), subject: "prima".into(), body: format!("testo {id}"), date: id as i64, ..Default::default() };
+    save(&repository, &Store { emails: (1..=MANY).map(email).collect(), next_id: MANY + 1, ..sample::store() });
+    let subjects = |store: &Store| {
+        let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+        store.emails.visit(None, Which::All, Parts::Heads, |email| *seen.entry(email.subject.clone()).or_default() += 1).unwrap();
+        seen
+    };
+    let all = |subject: &str, count: u64| BTreeMap::from([(subject.to_owned(), count as usize)]);
+    let (read, unread) = (repository.read_pinned().unwrap(), repository.read_pinned().unwrap());
+    assert_eq!(subjects(&read), all("prima", MANY));
+    change(&SqliteStoreRepository::open(scratch.db()).unwrap(), |store| {
+        store.emails.remove_id(1_200).unwrap();
+        let ids = store.emails.ids(None, Which::All, |_| true).unwrap();
+        store.emails.change_each(&ids, |email| email.subject = "dopo".into());
+    });
+    // The second one had read nothing before the write.
+    for pinned in [&read, &unread] {
+        assert_eq!(subjects(pinned), all("prima", MANY));
+        let wanted: Vec<u64> = (1..=MANY).rev().collect();
+        let picked = pinned.emails.pick(&wanted, Parts::Whole).unwrap();
+        assert!(picked.iter().map(|email| email.id).eq(wanted), "in the order asked for");
+        assert!(picked.iter().all(|email| email.body == format!("testo {}", email.id)));
+    }
+    for store in [repository.read_shared().unwrap(), repository.read_pinned().unwrap()] {
+        assert_eq!(subjects(&store), all("dopo", MANY - 1));
+    }
+}
+
 #[test]
 fn a_message_of_a_sync_finds_its_row_by_identity() {
     let rows: Emails =

@@ -2,11 +2,13 @@
 use super::{pec, retrieval};
 use crate::model::{Category, Email, Store};
 use chrono::{Duration, NaiveDate, TimeZone, Utc};
-use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::{UnicodeNormalization, is_nfc};
 
 fn normalized(value: &str) -> String {
     if value.is_ascii() {
         value.to_ascii_lowercase()
+    } else if is_nfc(value) {
+        value.to_lowercase()
     } else {
         value.nfc().collect::<String>().to_lowercase()
     }
@@ -22,10 +24,28 @@ pub(crate) fn normalized_text(value: &str) -> String {
     }
 }
 
+/// The only characters beyond ASCII that become a plain letter when they are normalized: `i` and `k`.
+const BECOME_PLAIN: [char; 2] = ['\u{130}', '\u{212a}'];
+
 pub(super) fn normalized_contains(value: &str, needle: &str) -> bool {
     // ASCII has no composition boundaries, so a direct lowercase match is
     // already equivalent to normalized matching. Unicode still uses NFC.
-    (value.is_ascii() && value.contains(needle)) || normalized_text(value).contains(needle)
+    if value.is_ascii() {
+        return value.contains(needle) || value.to_ascii_lowercase().contains(needle);
+    }
+    // To normalize a long text costs much more than to look at it as it is, and that is nearly always enough.
+    // It has no `needle` when it lacks its plain letters.
+    let lower = value.to_ascii_lowercase();
+    let plain = needle.split(|c: char| !c.is_ascii_alphanumeric()).max_by_key(|run| run.len()).unwrap_or_default();
+    if !lower.contains(plain) && !BECOME_PLAIN.iter().any(|c| value.contains(*c)) {
+        return false;
+    }
+    // It has one that nothing changes when no mark (they begin at U+0300) can join its first or its last letter.
+    let ends = |(at, found): (usize, &str)| lower.as_bytes().get(at + found.len()).is_none_or(|next| next.is_ascii());
+    if needle.chars().next().is_none_or(|first| first < '\u{300}') && lower.match_indices(needle).any(ends) {
+        return true;
+    }
+    normalized_text(value).contains(needle)
 }
 
 #[derive(Clone, Debug)]
@@ -1087,6 +1107,18 @@ impl ParsedQuery {
     pub fn needs_content(&self) -> bool {
         needs_content(&self.root, false)
     }
+    /// Whether there is nothing but words to find: the headers leave no message out, and nearly every text
+    /// has to be looked at.
+    pub(super) fn only_words(&self) -> bool {
+        fn only(node: &Node) -> bool {
+            match node {
+                Node::Atom(Atom::Text(..) | Atom::Body(_)) => true,
+                Node::And(a, b) | Node::Or(a, b) => only(a) && only(b),
+                _ => false,
+            }
+        }
+        only(&self.root)
+    }
     /// Free text can match attachment contents, including under an exclusion.
     pub fn needs_attachment_content(&self) -> bool {
         needs_content(&self.root, true)
@@ -1286,6 +1318,27 @@ mod indexed_match_tests {
         ParsedQuery::parse(store, query, 0)
             .unwrap()
             .indexed_matches(email, semantic, &|_, text| text == "needle")
+    }
+
+    #[test]
+    fn a_text_is_decided_without_normalizing_it_only_when_that_changes_nothing() {
+        for c in '\u{80}'..=char::MAX {
+            let plain = normalized_text(&c.to_string()).contains(|c: char| c.is_ascii_alphanumeric());
+            assert_eq!(plain, BECOME_PLAIN.contains(&c), "{c:?}");
+        }
+        let texts = [
+            "Città di Cefalù", "Citta\u{300} vecchia", "L’Aquila è qui", "20 \u{212a}m", "\u{130}stanbul è", "PERCHÉ no", "Perche\u{301}",
+            "perche\u{301} e perche", "di più", "PIÙ", "piu\u{300}", "più\u{323}", "e\u{301}", "è", "",
+        ];
+        let needles = [
+            "città", "citta", "l'aquila", "aquila", "20 km", "km", "i\u{307}stanbul", "stanbul", "perché", "perche", "perch", "più", "piu", "pi",
+            "è", "' è", "'", "\u{301}", "e", "manca", "",
+        ];
+        for text in texts {
+            for needle in needles {
+                assert_eq!(normalized_contains(text, needle), normalized_text(text).contains(needle), "{text:?} {needle:?}");
+            }
+        }
     }
 
     #[test]

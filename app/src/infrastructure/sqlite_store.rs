@@ -163,7 +163,7 @@ struct Base {
 
 /// The store generation: incremented by every write transaction that changed
 /// something (any process).
-fn generation(connection: &Connection) -> AppResult<i64> {
+pub(super) fn generation(connection: &Connection) -> AppResult<i64> {
     Ok(meta(connection, "generation")?.and_then(|value| value.parse().ok()).unwrap_or(0))
 }
 
@@ -959,6 +959,7 @@ impl StoreRepository for SqliteStoreRepository {
             slot.kept.take()
         };
         self.people.lock().unwrap_or_else(PoisonError::into_inner).take();
+        self.pool.shrink();
         // Freed with the slot already open: what a reader kept may take a moment.
         drop(released);
     }

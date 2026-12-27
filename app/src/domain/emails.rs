@@ -182,6 +182,8 @@ pub trait MessageSource: Send + Sync {
 
 /// Messages read at a time by `Emails::visit`.
 const BATCH: usize = 200;
+/// The same, without their texts.
+const HEADS: usize = 1_000;
 /// Messages a shared list may keep before its owner makes a new one (`Emails::heavy`).
 const KEPT: usize = 500;
 
@@ -445,7 +447,7 @@ impl Emails {
         let ids = archive.source.ids(archive.accounts(account).as_deref(), &which)?;
         let mut changed: HashMap<u64, &SharedEmail> =
             archive.changed(account).filter(|email| holds(email)).map(|email| (email.id, email)).collect();
-        for ids in ids.chunks(BATCH) {
+        for ids in ids.chunks(if parts == Parts::Heads { HEADS } else { BATCH }) {
             let saved: Vec<u64> = ids.iter().copied().filter(|id| archive.untouched(*id)).collect();
             let mut saved = archive.source.load(&saved, parts)?.into_iter().peekable();
             for id in ids {

@@ -3,7 +3,8 @@
 //! It looks once at every message that the store it is given may see, a few at a time and without the
 //! texts. The ones that neither their headers nor the word index decide, and whose text is on this
 //! computer, are then read whole, again a few at a time. What the filters leave out is not read, not
-//! ranked and not counted.
+//! ranked and not counted. Words without filters need nearly every text, so then the messages are read
+//! whole at once.
 use super::{
     emails::{Parts, SharedEmail, Unreadable, Which},
     glance::digest,
@@ -142,9 +143,24 @@ impl Search<'_> {
         let query = self.query;
         let terms = query.words();
         let texts = query.needs_content();
+        let decide = |mut email: SharedEmail, found: &mut Results| {
+            let index = self.words.get(&email.account_id).filter(|index| index.current(&email));
+            let complete = index.is_some() && !email.search_index.partial;
+            let read = complete || self.read_files(&mut email);
+            let (words, close) = match index {
+                Some(index) => {
+                    let holds = |field: Option<&str>, text: &str| index.holds(email.id, field, text);
+                    (query.indexed_matches(&email, false, &holds), meaning && query.indexed_matches(&email, true, &holds))
+                }
+                None => (query.matches(&email, self.store), meaning && query.semantic_matches(&email, self.store)),
+            };
+            found.coverage.words += usize::from(words || read);
+            self.keep(found, &email, words, close, order, &terms);
+        };
+        let parts = if query.only_words() { Parts::Whole } else { Parts::Heads };
         let mut found = Results::default();
         let mut whole: Vec<u64> = Vec::new();
-        self.store.emails.visit(self.account, Which::All, Parts::Heads, |email| {
+        self.store.emails.visit(self.account, Which::All, parts, |email| {
             // Without looking at the words that the meaning stands for: most messages end here when
             // there is a filter.
             let outline = query.outline(email);
@@ -152,9 +168,12 @@ impl Search<'_> {
                 return;
             }
             found.coverage.messages += 1;
+            let here = !email.remote_only;
+            if here && parts == Parts::Whole {
+                return decide(email.clone(), &mut found);
+            }
             let index = self.words.get(&email.account_id).filter(|index| index.current(email));
             let complete = index.is_some() && !email.search_index.partial;
-            let here = !email.remote_only;
             let holds = |field: Option<&str>, text: &str| index.is_some_and(|index| index.holds(email.id, field, text));
             // A text that is here is still to be read, whatever the index says of it.
             let unknown = here || !complete;
@@ -173,20 +192,7 @@ impl Search<'_> {
             found.coverage.words += usize::from(words != Truth::Unknown);
             self.keep(&mut found, email, words == Truth::True, close == Truth::True, order, &terms);
         })?;
-        self.store.emails.read_each(&whole, |mut email| {
-            let index = self.words.get(&email.account_id).filter(|index| index.current(&email));
-            let complete = index.is_some() && !email.search_index.partial;
-            let read = complete || self.read_files(&mut email);
-            let (words, close) = match index {
-                Some(index) => {
-                    let holds = |field: Option<&str>, text: &str| index.holds(email.id, field, text);
-                    (query.indexed_matches(&email, false, &holds), meaning && query.indexed_matches(&email, true, &holds))
-                }
-                None => (query.matches(&email, self.store), meaning && query.semantic_matches(&email, self.store)),
-            };
-            found.coverage.words += usize::from(words || read);
-            self.keep(&mut found, &email, words, close, order, &terms);
-        })?;
+        self.store.emails.read_each(&whole, |email| decide(email, &mut found))?;
         sort(&mut found.matches, order);
         Ok(found)
     }

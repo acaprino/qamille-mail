@@ -23,6 +23,7 @@ pub mod activity_db;
 pub mod repository;
 pub mod sqlite_store;
 mod sqlite_messages;
+mod threads;
 mod conversation_store;
 mod correspondents;
 mod glance_store;

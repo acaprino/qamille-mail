@@ -3,6 +3,7 @@
 //! the user's machine. No model is named: the question is embedded with the profile the server
 //! declares now, and compared only with vectors of the same space.
 
+use super::threads;
 use crate::application::compute::{self, ComputeGateway, EmbeddingItem, codes};
 use crate::application::{AppError, AppResult};
 use crate::attach;
@@ -15,6 +16,8 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::Path;
 
+/// The fewest messages that are worth another thread to compare them.
+const PART: usize = 500;
 pub const RRF_K: f64 = 60.0; // usual constant for rank fusion
 pub const SCORE_WINDOW: f32 = 0.12; // estimated: keeps passages close to the best match
 
@@ -142,17 +145,17 @@ fn by_meaning(root: &Path, mut candidates: Vec<Candidate>, words: &str, limit: u
 
 fn ranked_passages(root: &Path, candidates: &[Candidate], words: &str, limit: usize, compute: &dyn ComputeGateway, profile: &EmbeddingProfile) -> AppResult<Compared> {
     let (mut unreadable, mut others, mut mismatch) = (false, super::vector_index::adopting(root), None);
-    let mut indexes = Vec::new();
+    let mut accounts = Vec::new();
     for messages in candidates.chunk_by(|a, b| a.account_id == b.account_id) {
         let opened = super::vector_index::VectorIndex::open(root, messages[0].account_id).and_then(|index| {
-            index.map(|index| index.comparable(&profile.space).map(|comparable| (index, comparable))).transpose()
+            index.map(|index| Ok((index.comparable(&profile.space)?, index.check(&profile.space).err()))).transpose()
         });
         match opened {
-            Ok(Some((index, comparable))) => {
+            Ok(Some((comparable, other))) => {
                 unreadable |= comparable.unreadable;
                 others |= comparable.others;
-                mismatch = mismatch.or(index.check(&profile.space).err());
-                indexes.extend(comparable.space.map(|space| (index, space, messages)));
+                mismatch = mismatch.or(other);
+                accounts.extend(comparable.space.map(|_| messages));
             }
             Ok(None) => {}
             Err(error) if error.code == compute::INDEX_UNREADABLE => unreadable = true,
@@ -164,37 +167,20 @@ fn ranked_passages(root: &Path, candidates: &[Candidate], words: &str, limit: us
         (false, true) => Some(AppError::new(compute::SEMANTIC_PARTIAL, compute::SEMANTIC_PARTIAL_MESSAGE)),
         (false, false) => None,
     };
-    if indexes.is_empty() {
+    if accounts.is_empty() {
         // Nothing to compare the question with: it does not leave this computer.
         return Ok(Compared { missing: mismatch.or(missing(unreadable)), ..Default::default() });
     }
     let question = compute.embed(profile, Role::Query, &[EmbeddingItem { title: "", text: words }])?.pop().ok_or_else(|| compute::invalid_answer("no vector"))?;
     let mut best: Vec<Hit> = Vec::new();
     let mut compared = 0;
-    for (index, space, messages) in indexes {
-        for message in messages {
-            let closest = match index.closest(space, &profile.space, message.id, &question) {
-                Ok(Some(closest)) => closest,
-                Ok(None) => continue,
-                Err(error) if error.code == compute::INDEX_UNREADABLE => {
-                    unreadable = true;
-                    continue;
-                }
-                Err(error) => return Err(error),
-            };
-            // The vectors of a content that is no longer this one say nothing about the message.
-            let current = if closest.content_hash.is_empty() { message.indexed } else { digest(&closest.content_hash) == message.content };
-            if current {
-                compared += 1;
-                let quotable = closest.end > closest.start && closest.source_hash != [0; 32];
-                retain_ranked_hit(&mut best, Hit {
-                    email_id: message.id,
-                    attachment_id: closest.attachment_id,
-                    score: closest.score,
-                    passage: String::new(),
-                    reference: quotable.then_some(PassageReference { start: closest.start, end: closest.end, source_hash: closest.source_hash }),
-                }, limit);
-            }
+    for messages in accounts {
+        let parts = threads::read(messages.len(), PART, threads::available(), |_, part| closest_messages(root, &messages[part], &profile.space, &question, limit));
+        for part in parts {
+            let part = part?;
+            part.best.into_iter().for_each(|hit| retain_ranked_hit(&mut best, hit, limit));
+            compared += part.compared;
+            unreadable |= part.unreadable;
         }
     }
     // The window is of cosines: the products of another metric have no scale of their own.
@@ -202,6 +188,46 @@ fn ranked_passages(root: &Path, candidates: &[Candidate], words: &str, limit: us
         best.retain(|hit| hit.score >= top - SCORE_WINDOW);
     }
     Ok(Compared { best, compared, missing: missing(unreadable), question: Some((profile.space.clone(), question)) })
+}
+
+#[derive(Default)]
+struct Closest {
+    best: Vec<Hit>,
+    compared: usize,
+    unreadable: bool,
+}
+
+/// The `limit` of `messages`, all of one account, whose vectors are closest to `question`, both in `space`.
+fn closest_messages(root: &Path, messages: &[Candidate], space: &VectorSpace, question: &[f32], limit: usize) -> AppResult<Closest> {
+    let mut found = Closest::default();
+    let Some(first) = messages.first() else { return Ok(found) };
+    let Some(index) = super::vector_index::VectorIndex::open(root, first.account_id)? else { return Ok(found) };
+    let Some(row) = index.comparable(space)?.space else { return Ok(found) };
+    for message in messages {
+        let closest = match index.closest(row, space, message.id, question) {
+            Ok(Some(closest)) => closest,
+            Ok(None) => continue,
+            Err(error) if error.code == compute::INDEX_UNREADABLE => {
+                found.unreadable = true;
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+        // The vectors of a content that is no longer this one say nothing about the message.
+        let current = if closest.content_hash.is_empty() { message.indexed } else { digest(&closest.content_hash) == message.content };
+        if current {
+            found.compared += 1;
+            let quotable = closest.end > closest.start && closest.source_hash != [0; 32];
+            retain_ranked_hit(&mut found.best, Hit {
+                email_id: message.id,
+                attachment_id: closest.attachment_id,
+                score: closest.score,
+                passage: String::new(),
+                reference: quotable.then_some(PassageReference { start: closest.start, end: closest.end, source_hash: closest.source_hash }),
+            }, limit);
+        }
+    }
+    Ok(found)
 }
 
 /// Keeps `best` as the `limit` closest messages, the closest first.

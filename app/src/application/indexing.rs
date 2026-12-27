@@ -222,6 +222,7 @@ impl MailIndexService {
             percent,
             listed: known.len() + apart,
             history: (self.context.mail.capabilities(account).history).then(|| account.history.clone()),
+            last_sync: account.last_sync,
             include_spam_trash: account.storage_policy.include_spam_trash,
             vectors: Default::default(),
         }

@@ -24,6 +24,9 @@ impl MailGateway for ApiGateway {
         mail::configure(account);
         Ok(())
     }
+    fn provider_report(&self, account: &Account) -> AppResult<Value> {
+        Ok(serde_json::json!({"gmail_api": self.api.report(account)?}))
+    }
     fn capabilities(&self, account: &Account) -> ProviderCapabilities {
         ProviderCapabilities {
             provider_id: account.resolved_provider_id().into(),

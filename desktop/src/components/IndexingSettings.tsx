@@ -10,7 +10,7 @@ import Switch from '../ui/Switch';
 import { call, desktop, errorText } from '../lib/api';
 import { parseAppEvent } from '../lib/events';
 import { listedTotal } from '../lib/mail-sync';
-import { shortDate } from '../lib/regional';
+import { rowDate, shortDate } from '../lib/regional';
 import { backendText, tr } from '../lib/i18n';
 import { useReactive } from '../lib/store';
 
@@ -33,6 +33,8 @@ type Status = {
   listed?: number;
   /** The history walk of a Gmail account; null for other providers. */
   history?: History | null;
+  /** When the account was last brought up to date with its provider. */
+  last_sync?: number | null;
   include_spam_trash?: boolean;
   /** Messages with vectors of the server in use, and with those of another one. */
   vectors: { ready: number; other_space: number; unreadable: boolean };
@@ -304,6 +306,7 @@ export default function IndexingSettings({ professional }: IndexingSettingsProps
                   </Text>
                   <Text as="p" variant="muted">
                     {historyState(row.history)}
+                    {row.last_sync ? ` · ${tr('Ultimo aggiornamento', 'Last updated')}: ${rowDate(row.last_sync)}` : ''}
                   </Text>
                   <FieldGroup variant="quiet" aria-label={tr(`Cartelle di ${row.account}`, `Folders of ${row.account}`)}>
                     <FieldRow label={tr('Includi Spam e Cestino', 'Include Spam and Trash')}>

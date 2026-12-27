@@ -154,6 +154,15 @@ impl Budget {
             if credit.ensure(bytes).is_ok() { credit.left -= bytes; }
         }
     }
+
+    /// The bytes of the last day, with what is reserved now.
+    pub fn used(&self) -> rusqlite::Result<u64> {
+        let credit = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let used: i64 = credit.open()?.query_row(
+            "SELECT COALESCE(SUM(bytes), 0) FROM downloads WHERE mailbox = ?1 AND slot >= ?2",
+            params![credit.mailbox, credit.now().div_euclid(SLOT) - DAY / SLOT], |row| row.get(0))?;
+        Ok(used as u64)
+    }
 }
 
 /// Wrap the decrypted IMAP stream below the buffer shared by imap and

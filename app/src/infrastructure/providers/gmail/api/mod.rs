@@ -23,7 +23,7 @@ use crate::infrastructure::oauth::{self, Access};
 use crate::model::{Account, Store};
 use ledger::{Ledger, Payer, Turn};
 use refusal::Refusal;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io::Read;
@@ -126,6 +126,8 @@ struct Request<'a> {
     body: Option<(Cow<'static, str>, Vec<u8>)>,
     /// A read can be asked again, and its answer is of no use once the sign-in has changed.
     read: bool,
+    /// What it costs, all its parts together.
+    units: u32,
 }
 
 struct Answer {
@@ -236,7 +238,7 @@ impl GmailApi {
         self.answer(call, method, path)?.json()
     }
     fn answer(&self, call: &Call, method: Method, path: &str) -> AppResult<Answer> {
-        let request = Request { method, verb: "GET", path, body: None, read: true };
+        let request = Request { method, verb: "GET", path, body: None, read: true, units: method.units() };
         let mut progress = Progress::default();
         loop {
             let access = self.access(call, method, progress.rejected.as_ref())?;
@@ -280,7 +282,7 @@ impl GmailApi {
     pub fn write_paid(&self, call: &Call, method: Method, verb: &'static str, path: &str, body: Option<&Value>) -> AppResult<Value> {
         let access = self.access(call, method, None)?;
         let body = body.map(|value| ("application/json".into(), value.to_string().into_bytes()));
-        self.ask(call, &access, &Request { method, verb, path, body, read: false })
+        self.ask(call, &access, &Request { method, verb, path, body, read: false, units: method.units() })
             .map_err(|refusal| match refusal {
                 // It was not done, and the next request will have a new token.
                 Refusal::Token => {
@@ -314,7 +316,7 @@ impl GmailApi {
             let units = Method::Headers.units() * size as u32;
             self.turn(call, units, false)?;
             let paths: Vec<String> = waiting[..size].iter().map(|&index| format!("{MAILBOX}/messages/{}?format=metadata{names}", ids[index])).collect();
-            let request = Request { method: Method::Headers, verb: "POST", path: BATCH, body: Some((batch::CONTENT_TYPE.into(), batch::encode(&paths))), read: true };
+            let request = Request { method: Method::Headers, verb: "POST", path: BATCH, body: Some((batch::CONTENT_TYPE.into(), batch::encode(&paths))), read: true, units };
             let mut batch = flight();
             let refusal = match self.ask(call, &access, &request) {
                 Ok(answer) => {
@@ -378,6 +380,8 @@ impl GmailApi {
     fn ask(&self, call: &Call, access: &Access, request: &Request) -> Result<Answer, Refusal> {
         let started = std::time::Instant::now();
         let answer = self.send(call, access, request);
+        let ended = answer.as_ref().map_or_else(Refusal::class, |_| "done");
+        self.ledger().note(&Payer::of(call.account), request.method.name(), ended, request.units, started.elapsed().as_millis() as i64, self.clock.now());
         if request.read && !access.is_current(&call.account.email) {
             return Err(Refusal::Own(Refusal::Token.error(0)));
         }
@@ -481,6 +485,24 @@ impl GmailApi {
         }
         self.clock.wait(until, &|| call.cancelled());
         call.go_on()
+    }
+
+    /// How this mailbox goes: what it asked of Google and how it ended, the bytes, the pauses, and how much of it is
+    /// here. Numbers only, for the owner of the mailbox (`--provider-report`).
+    pub(super) fn report(&self, account: &Account) -> AppResult<Value> {
+        let (payer, now) = (Payer::of(account), self.clock.now());
+        let (asked, pauses) = self.ledger().report(&payer, now).map_err(|_| AppError::storage("The count of the requests is unavailable"))?;
+        let remote = &account.remote;
+        Ok(json!({
+            "transport": account.transport(),
+            "asked": asked,
+            "pauses": pauses,
+            "bytes_of_a_day": Budget::for_api(self.file(), &account.email).used().map_err(|_| AppError::storage("The count of the bytes is unavailable"))?,
+            "generation": remote.generation,
+            "looked_at": remote.looked_at,
+            "waiting": remote.waiting.len(),
+            "inventory": {"read": remote.inventory.done, "complete": remote.inventory.complete, "unverified": remote.inventory.unverified},
+        }))
     }
 
     fn file(&self) -> PathBuf {

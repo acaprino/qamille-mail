@@ -75,7 +75,12 @@ impl MailGateway for GmailGateway {
     fn provider_report(&self, account: &Account) -> AppResult<serde_json::Value> {
         if !account.is_real() { return Err(AppError::validation("This account has no remote mailbox")); }
         let session = mail::connect(account).map_err(AppError::external)?;
-        crate::infrastructure::providers::imap::report::inspect(account, session)
+        let mut report = crate::infrastructure::providers::imap::report::inspect(account, session)?;
+        // Drafts, aliases and labels of a sign-in with Google already go by its API.
+        if account.has_google_login() {
+            report["gmail_api"] = self.client.report(account)?;
+        }
+        Ok(report)
     }
     fn configure(&self, account: &mut Account) -> AppResult<()> {
         if account.resolved_provider_id() == "gmail" {

@@ -301,6 +301,8 @@ pub struct AccountIndexStatus {
     pub listed: usize,
     /// The history walk of a Gmail account; `None` for other providers.
     pub history: Option<crate::domain::history::HistoryProgress>,
+    /// When the account was last brought up to date with its provider.
+    pub last_sync: Option<i64>,
     /// Spam and Trash are listed with the history.
     pub include_spam_trash: bool,
     pub vectors: VectorCoverage,

@@ -43,7 +43,7 @@ impl GmailApi {
             let about = draft.map(|(id, _)| json!({"id": id, "message": place})).unwrap_or(place);
             let access = self.access(&call, method, rejected.as_ref()).map_err(unsent)?;
             self.pay(&call, &[method]).map_err(unsent)?;
-            let request = Request { method, verb: "POST", path: &path, body: Some(related(&about, &raw)), read: false };
+            let request = Request { method, verb: "POST", path: &path, body: Some(related(&about, &raw)), read: false, units: method.units() };
             match self.ask(&call, &access, &request) {
                 Ok(answer) => {
                     connectivity::note_success(account.id);

@@ -1,4 +1,5 @@
-//! Gmail drafts adapter; public application ports remain provider-independent.
+//! Gmail drafts, aliases and labels over the Gmail API; public application ports remain provider-independent.
+use super::api::{Call, GmailApi, Method};
 use crate::{
     application::{AppError, AppResult},
     domain::{
@@ -8,14 +9,6 @@ use crate::{
 };
 use crate::domain::message::Message;
 use serde_json::{Value, json};
-fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .timeout_global(Some(std::time::Duration::from_secs(30)))
-        .tls_config(crate::infrastructure::tls::system())
-        .build()
-        .into()
-}
-const BASE: &str = "https://gmail.googleapis.com/gmail/v1/users/me/drafts";
 
 pub fn encode(bytes: &[u8]) -> String {
     const ABC: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -39,15 +32,6 @@ pub fn decode(text: &str) -> AppResult<Vec<u8>> {
     crate::domain::message::decode_web_base64(text)
         .ok_or_else(|| AppError::external("Invalid base64 draft returned by provider"))
 }
-fn token(account: &Account) -> AppResult<String> {
-    if account.oauth_client_id.is_empty() {
-        return Err(AppError::new(
-            "sign_in_required",
-            "Reconnect using Google OAuth to synchronize cloud drafts",
-        ));
-    }
-    crate::infrastructure::oauth::access_token(account).map_err(crate::infrastructure::oauth::provider_error)
-}
 fn path(id: &str) -> AppResult<String> {
     if id.is_empty()
         || !id
@@ -56,29 +40,28 @@ fn path(id: &str) -> AppResult<String> {
     {
         return Err(AppError::validation("Invalid remote draft identifier"));
     }
-    Ok(format!("{BASE}/{id}"))
+    Ok(format!("/drafts/{id}"))
 }
-fn get(url: &str, token: &str) -> AppResult<Value> {
-    agent()
-        .get(url)
-        .header("Authorization", format!("Bearer {token}"))
-        .call()
-        .map_err(|e| AppError::external(format!("Gmail draft read failed: {e}")))?
-        .body_mut()
-        .read_json()
-        .map_err(|e| AppError::external(e.to_string()))
+fn read(api: &GmailApi, call: &Call, method: Method, path: &str) -> AppResult<Value> {
+    api.read(call, method, path).map_err(|error| within("Gmail draft read failed", error))
+}
+/// A refusal with a remedy of its own keeps its code and its words.
+fn within(what: &str, error: AppError) -> AppError {
+    if error.code == "external" { AppError::external(format!("{what}: {}", error.message)) } else { error }
+}
+/// A write that Gmail may have accepted all the same: only what failed is said.
+fn uncertain(what: &str, error: AppError) -> AppError {
+    AppError::external(format!("{what}: {}", error.message))
 }
 /// It can stop a save, so it says what to check.
 const ALIASES_UNREADABLE: &str = "Could not read Gmail aliases. Check the connection and try again. If you use your own Google project, check that Gmail API is enabled.";
-pub fn list_sender_aliases(account: &Account) -> AppResult<Vec<SenderAlias>> {
+pub fn list_sender_aliases(api: &GmailApi, account: &Account) -> AppResult<Vec<SenderAlias>> {
     if account.resolved_provider_id() != "gmail" || account.oauth_client_id.is_empty() {
         return Err(AppError::validation("Sign in with Google to import aliases"));
     }
-    let token = token(account)?;
-    let value = get(
-        "https://gmail.googleapis.com/gmail/v1/users/me/settings/sendAs?fields=sendAs(sendAsEmail,displayName,isPrimary,verificationStatus)",
-        &token,
-    ).map_err(|_| AppError::external(ALIASES_UNREADABLE))?;
+    let path = "/settings/sendAs?fields=sendAs(sendAsEmail,displayName,isPrimary,verificationStatus)";
+    let value = api.read(&Call::interactive(account), Method::Senders, path)
+        .map_err(|error| if error.code == "external" { AppError::external(ALIASES_UNREADABLE) } else { error })?;
     verified_aliases(&value)
 }
 
@@ -170,23 +153,23 @@ fn parse_at(value: &Value, account: &Account, root: &std::path::Path) -> AppResu
         }),
     })
 }
-pub fn list(account: &Account) -> AppResult<Vec<RemoteDraft>> {
-    let token = token(account)?;
+pub fn list(api: &GmailApi, account: &Account) -> AppResult<Vec<RemoteDraft>> {
+    // More than a hundred drafts cost more than a minute of the quota.
+    let call = Call::long(account);
     let mut all = Vec::new();
     let mut page = String::new();
     loop {
-        let url = if page.is_empty() {
-            format!("{BASE}?maxResults=100")
-        } else {
-            format!("{BASE}?maxResults=100&pageToken={page}")
-        };
-        let result = get(&url, &token)?;
+        let result = read(api, &call, Method::Drafts, &format!("/drafts?maxResults=100{page}"))?;
         for draft in result["drafts"].as_array().into_iter().flatten() {
             let id = draft["id"]
                 .as_str()
                 .ok_or_else(|| AppError::external("Missing remote draft id"))?;
-            let value = get(&format!("{}?format=raw", path(id)?), &token)?;
-            all.push(parse(&value, account)?);
+            match read(api, &call, Method::Draft, &format!("{}?format=raw", path(id)?)) {
+                Ok(value) => all.push(parse(&value, account)?),
+                // Sent or deleted since the list was made.
+                Err(error) if error.code == "not_found" => {}
+                Err(error) => return Err(error),
+            }
         }
         match result["nextPageToken"].as_str().filter(|p| !p.is_empty()) {
             Some(next) => {
@@ -196,51 +179,39 @@ pub fn list(account: &Account) -> AppResult<Vec<RemoteDraft>> {
                 {
                     return Err(AppError::external("Invalid Gmail pagination token"));
                 }
-                page = next.into();
+                page = format!("&pageToken={next}");
             }
             None => break,
         }
     }
     Ok(all)
 }
-pub fn save(account: &Account, draft: &RemoteDraft) -> AppResult<RemoteDraft> {
-    // Only this preparation phase is safe to retry: no create/update request has
-    // been issued. Errors after send_json may mean Gmail accepted the write.
-    let (token, payload) = prepare_save(account, draft)
-        .map_err(|error| AppError::new("cloud_save_not_started", error.message))?;
-    let value: Value = if draft.id.is_empty() {
-        agent()
-            .post(BASE)
-            .header("Authorization", format!("Bearer {token}"))
-            .send_json(&payload)
-            .map_err(|e| {
-                AppError::external(format!(
-                    "Gmail draft create failed; synchronize before retrying: {e}"
-                ))
-            })?
-            .body_mut()
-            .read_json()
-            .map_err(|e| AppError::external(e.to_string()))?
+pub fn save(api: &GmailApi, account: &Account, draft: &RemoteDraft) -> AppResult<RemoteDraft> {
+    let call = Call::interactive(account);
+    let (method, verb, place, failed) = if draft.id.is_empty() {
+        (Method::CreateDraft, "POST", Ok("/drafts".to_owned()), "Gmail draft create failed; synchronize before retrying")
     } else {
-        agent()
-            .put(&path(&draft.id)?)
-            .header("Authorization", format!("Bearer {token}"))
-            .send_json(&payload)
-            .map_err(|e| AppError::external(format!("Gmail draft update failed: {e}")))?
-            .body_mut()
-            .read_json()
-            .map_err(|e| AppError::external(e.to_string()))?
+        (Method::UpdateDraft, "PUT", path(&draft.id), "Gmail draft update failed")
     };
+    // Only this preparation phase is safe to retry: no create/update request has
+    // been issued. Errors after it may mean Gmail accepted the write.
+    let (place, payload) = place
+        .and_then(|place| Ok((place, prepare_save(api, &call, method, draft)?)))
+        .and_then(|ready| api.pay(&call, &[method]).map(|()| ready))
+        .map_err(|error| AppError::new("cloud_save_not_started", error.message))?;
+    let value = api.write_paid(&call, method, verb, &place, Some(&payload))
+        .map_err(|error| uncertain(failed, error))?;
     let id = value["id"]
         .as_str()
         .ok_or_else(|| AppError::external("Gmail save returned no draft id"))?;
-    parse(&get(&format!("{}?format=raw", path(id)?), &token)?, account)
+    parse(&read(api, &call, Method::Draft, &format!("{}?format=raw", path(id)?))?, account)
 }
 
-fn prepare_save(account: &Account, draft: &RemoteDraft) -> AppResult<(String, Value)> {
-    let token = token(account)?;
+fn prepare_save(api: &GmailApi, call: &Call, method: Method, draft: &RemoteDraft) -> AppResult<Value> {
+    let account = call.account;
+    api.ready(call, method)?;
     if !draft.id.is_empty() {
-        let current = get(&format!("{}?format=minimal", path(&draft.id)?), &token)?;
+        let current = read(api, call, Method::DraftRevision, &format!("{}?format=minimal", path(&draft.id)?))?;
         if current["message"]["id"].as_str() != Some(draft.revision.as_str()) {
             return Err(AppError::new(
                 "revision_conflict",
@@ -265,24 +236,20 @@ fn prepare_save(account: &Account, draft: &RemoteDraft) -> AppResult<(String, Va
     let name = account.sender_name(d.from_alias.as_deref(), "");
     let bytes = crate::infrastructure::mail_sender::cloud_draft(account, name, &outgoing, &d.cloud_sync_key)
         .map_err(AppError::validation)?;
-    Ok((token, json!({"message":{"raw":encode(&bytes)}})))
+    Ok(json!({"message":{"raw":encode(&bytes)}}))
 }
-pub fn delete(account: &Account, id: &str) -> AppResult<()> {
-    let token = token(account)?;
-    agent()
-        .delete(&path(id)?)
-        .header("Authorization", format!("Bearer {token}"))
-        .call()
-        .map_err(|e| AppError::external(format!("Gmail draft delete failed: {e}")))?;
+pub fn delete(api: &GmailApi, account: &Account, id: &str) -> AppResult<()> {
+    api.write(&Call::interactive(account), Method::DeleteDraft, "DELETE", &path(id)?, None)
+        .map_err(|error| uncertain("Gmail draft delete failed", error))?;
     Ok(())
 }
 
-const LABELS: &str = "https://gmail.googleapis.com/gmail/v1/users/me/labels";
-pub fn list_labels(account: &Account) -> AppResult<Value> {
-    let auth = token(account)?;
-    get(LABELS, &auth)
+const LABELS: &str = "/labels";
+pub fn list_labels(api: &GmailApi, account: &Account) -> AppResult<Value> {
+    read(api, &Call::interactive(account), Method::Labels, LABELS)
 }
 pub fn manage_label(
+    api: &GmailApi,
     account: &Account,
     action: &str,
     name: &str,
@@ -291,11 +258,13 @@ pub fn manage_label(
     if name.trim().is_empty() || name.contains(['\r', '\n']) {
         return Err(AppError::validation("A valid label name is required"));
     }
-    let auth = token(account)?;
+    let call = Call::interactive(account);
     if action == "create" {
-        return agent().post(LABELS).header("Authorization",format!("Bearer {auth}")).send_json(json!({"name":name,"labelListVisibility":"labelShow","messageListVisibility":"show"})).map_err(|e|AppError::external(format!("Gmail label create failed: {e}")))?.body_mut().read_json().map_err(|e|AppError::external(e.to_string()));
+        let label = json!({"name":name,"labelListVisibility":"labelShow","messageListVisibility":"show"});
+        return api.write(&call, Method::CreateLabel, "POST", LABELS, Some(&label))
+            .map_err(|error| within("Gmail label create failed", error));
     }
-    let labels = get(LABELS, &auth)?;
+    let labels = read(api, &call, Method::Labels, LABELS)?;
     let label = labels["labels"]
         .as_array()
         .into_iter()
@@ -316,25 +285,16 @@ pub fn manage_label(
     let url = format!("{LABELS}/{id}");
     match action {
         "delete" => {
-            agent()
-                .delete(&url)
-                .header("Authorization", format!("Bearer {auth}"))
-                .call()
-                .map_err(|e| AppError::external(format!("Gmail label delete failed: {e}")))?;
+            api.write(&call, Method::DeleteLabel, "DELETE", &url, None)
+                .map_err(|error| within("Gmail label delete failed", error))?;
             Ok(json!({"deleted":id,"messages_deleted":false}))
         }
         "rename" => {
             let name = new_name
                 .filter(|s| !s.trim().is_empty() && !s.contains(['\r', '\n']))
                 .ok_or_else(|| AppError::validation("new_name is required"))?;
-            agent()
-                .patch(&url)
-                .header("Authorization", format!("Bearer {auth}"))
-                .send_json(json!({"name":name}))
-                .map_err(|e| AppError::external(format!("Gmail label rename failed: {e}")))?
-                .body_mut()
-                .read_json()
-                .map_err(|e| AppError::external(e.to_string()))
+            api.write(&call, Method::RenameLabel, "PATCH", &url, Some(&json!({"name":name})))
+                .map_err(|error| within("Gmail label rename failed", error))
         }
         _ => Err(AppError::validation(
             "action must be create, rename or delete",
@@ -345,16 +305,17 @@ pub fn manage_label(
 /// Replace the cloud draft with the immutable outbox snapshot, then ask Gmail to
 /// send that draft. Gmail removes the draft on acceptance; SMTP is never also used.
 pub fn send_snapshot(
+    api: &GmailApi,
     account: &Account,
     name: &str,
     message: crate::application::ports::OutgoingMessage,
     id: &str,
     revision: &str,
 ) -> AppResult<()> {
-    let auth = (|| -> AppResult<String> {
-        let auth = token(account)?;
+    let call = Call::interactive(account);
+    (|| -> AppResult<()> {
         let url = path(id)?;
-        let current = get(&format!("{url}?format=minimal"), &auth)?;
+        let current = read(api, &call, Method::DraftRevision, &format!("{url}?format=minimal"))?;
         if current["message"]["id"].as_str() != Some(revision) {
             return Err(AppError::new(
                 "revision_conflict",
@@ -363,22 +324,14 @@ pub fn send_snapshot(
         }
         let bytes = crate::infrastructure::mail_sender::cloud_delivery(account, name, &message.into())
             .map_err(AppError::validation)?;
-        agent()
-            .put(&url)
-            .header("Authorization", format!("Bearer {auth}"))
-            .send_json(json!({"message":{"raw":encode(&bytes)}}))
-            .map_err(|e| {
-                AppError::external(format!(
-                    "Cloud draft preparation failed; synchronize before retrying: {e}"
-                ))
-            })?;
-        Ok(auth)
+        // Paid together: a draft already replaced would not be the one in the queue any more.
+        api.pay(&call, &[Method::UpdateDraft, Method::SendDraft])?;
+        api.write_paid(&call, Method::UpdateDraft, "PUT", &url, Some(&json!({"message":{"raw":encode(&bytes)}})))
+            .map_err(|error| uncertain("Cloud draft preparation failed; synchronize before retrying", error))?;
+        Ok(())
     })().map_err(|error| AppError::delivery_not_started(error.message))?;
-    agent()
-        .post(format!("{BASE}/send"))
-        .header("Authorization", format!("Bearer {auth}"))
-        .send_json(json!({"id":id}))
-        .map_err(|e| AppError::external(format!("Cloud delivery result is uncertain: {e}")))?;
+    api.write_paid(&call, Method::SendDraft, "POST", "/drafts/send", Some(&json!({"id":id})))
+        .map_err(|error| uncertain("Cloud delivery result is uncertain", error))?;
     Ok(())
 }
 
@@ -445,7 +398,7 @@ mod tests {
     fn cloud_preparation_errors_are_explicitly_safe_to_retry() {
         let account = crate::model::Account::default();
         let draft = crate::domain::outbox::RemoteDraft { id: String::new(), revision: String::new(), raw: String::new(), thread_id: None, attachment_lease: None, draft: crate::model::Draft::default() };
-        let error = super::save(&account, &draft).unwrap_err();
+        let error = super::save(&super::GmailApi::default(), &account, &draft).unwrap_err();
         assert_eq!(error.code, "cloud_save_not_started");
         assert!(error.message.contains("Reconnect"));
     }

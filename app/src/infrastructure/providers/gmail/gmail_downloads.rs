@@ -1,23 +1,28 @@
-//! A shared 24-hour allowance for Gmail background IMAP reads.
+//! A shared 24-hour allowance for Gmail background reads. IMAP and the Gmail
+//! API have one each, in a file of its own: neither spends what the other left.
 //! Reserve credit before reading, so two workers or a restart cannot spend
 //! the same bytes. Only unused credit is returned when a session closes.
 use crate::model::{Account, Store, now_ts};
 use rusqlite::{Connection, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
+#[cfg(feature = "test-support")]
+use std::path::Path;
 use std::{
     io::{self, Read, Write},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Arc, Mutex},
 };
 
 // Google publishes 2,500 MB/day for Workspace. Keep 500 MB for interactive
 // use and other clients. Their traffic is not observable in this workspace.
+// For the API it is a caution of ours: Google states no daily figure.
 const LIMIT: u64 = 2_000_000_000;
 const BLOCK: u64 = 256 * 1024;
 const SLOT: i64 = 300;
 const DAY: i64 = 86_400;
+const IMAP: &str = "gmail-downloads.sqlite3";
 pub(crate) const PAUSED: &str = "Gmail background downloads are paused for the daily limit. They will resume automatically.";
-const UNAVAILABLE: &str = "Gmail background downloads are paused because the download counter is unavailable.";
+pub(super) const UNAVAILABLE: &str = "Gmail background downloads are paused because the download counter is unavailable.";
 
 #[derive(Clone)]
 pub struct Budget(Arc<Mutex<Credit>>);
@@ -103,10 +108,10 @@ impl Drop for Credit {
 }
 
 impl Budget {
-    fn new(root: &Path, user: &str, limit: u64) -> Self {
+    fn new(path: PathBuf, user: &str, limit: u64) -> Self {
         let mailbox = format!("{:x}", Sha256::digest(user.trim().to_ascii_lowercase().as_bytes()));
         Self(Arc::new(Mutex::new(Credit {
-            path: root.join("gmail-downloads.sqlite3"), mailbox, limit: limit.min(i64::MAX as u64), slot: 0, left: 0,
+            path, mailbox, limit: limit.min(i64::MAX as u64), slot: 0, left: 0,
             #[cfg(feature = "test-support")]
             clock: None,
         })))
@@ -114,18 +119,40 @@ impl Budget {
 
     pub(super) fn for_account(account: &Account) -> Self {
         let user = if account.username.trim().is_empty() { &account.email } else { &account.username };
-        Self::new(&Store::data_dir(), user, LIMIT)
+        Self::new(Store::data_dir().join(IMAP), user, LIMIT)
+    }
+
+    /// What the Gmail API brings for `email`, counted apart from IMAP.
+    pub(super) fn for_api(ledger: PathBuf, email: &str) -> Self {
+        Self::new(ledger, email, LIMIT)
     }
 
     #[cfg(feature = "test-support")]
     pub fn for_test(root: &Path, user: &str, limit: u64, now: i64) -> Self {
-        let budget = Self::new(root, user, limit);
+        let budget = Self::new(root.join(IMAP), user, limit);
         budget.0.lock().unwrap().clock = Some(now);
         budget
     }
 
     pub fn reserve(&self, bytes: u64) -> Result<(), String> {
         self.0.lock().map_err(|_| UNAVAILABLE)?.ensure(bytes).map_err(str::to_owned)
+    }
+
+    /// Bytes that have arrived without passing through a [`Meter`].
+    pub(super) fn spend(&self, bytes: u64) -> Result<(), String> {
+        let mut credit = self.0.lock().map_err(|_| UNAVAILABLE)?;
+        credit.ensure(bytes)?;
+        credit.left -= bytes;
+        Ok(())
+    }
+
+    /// [`Self::spend`] for what a person asked for: the limit never stops it, and it leaves less to the background.
+    /// A counter that cannot be written does not stop it either.
+    pub(super) fn record(&self, bytes: u64) {
+        if let Ok(mut credit) = self.0.lock() {
+            credit.limit = i64::MAX as u64;
+            if credit.ensure(bytes).is_ok() { credit.left -= bytes; }
+        }
     }
 }
 

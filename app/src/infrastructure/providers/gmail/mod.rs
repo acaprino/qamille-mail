@@ -1,4 +1,5 @@
 //! Google mail, its local example account and its read-only index source.
+pub mod api;
 mod gateway;
 pub use gateway::GmailGateway;
 pub mod mail;

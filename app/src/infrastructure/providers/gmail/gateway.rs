@@ -1,3 +1,4 @@
+use super::api::{ApiGateway, GmailApi};
 use super::mail;
 use crate::infrastructure::oauth;
 use crate::application::{AppError, AppResult, ports::*};
@@ -6,13 +7,32 @@ use crate::model::{Account, Email, Store};
 pub struct GmailGateway {
     pub attachments: std::path::PathBuf,
     reader: super::mail_reader::MailReader,
+    /// One client for every mailbox: they share the project's quota.
+    client: std::sync::Arc<GmailApi>,
+    over_api: ApiGateway,
+    /// The mailboxes that live on the Gmail API, by lower-case address. Nothing outside the tests adds one.
+    moved: std::collections::BTreeSet<String>,
 }
 impl GmailGateway {
     pub fn new(attachments: std::path::PathBuf) -> Self {
-        Self { attachments, reader: super::mail_reader::MailReader::default() }
+        Self::with_client(attachments, GmailApi::default())
+    }
+    fn with_client(attachments: std::path::PathBuf, client: GmailApi) -> Self {
+        let client = std::sync::Arc::new(client);
+        Self { attachments, reader: super::mail_reader::MailReader::default(), over_api: ApiGateway(client.clone()), client, moved: Default::default() }
+    }
+    /// The Google accounts of `addresses` live on the Gmail API, the others stay as they are.
+    #[cfg(feature = "test-support")]
+    pub fn over_api(attachments: std::path::PathBuf, client: GmailApi, addresses: &[&str]) -> Self {
+        Self { moved: addresses.iter().map(|address| address.to_lowercase()).collect(), ..Self::with_client(attachments, client) }
     }
 }
 impl MailGateway for GmailGateway {
+    fn transport(&self, account: &Account) -> Option<&dyn MailGateway> {
+        // An app password opens IMAP and SMTP only.
+        let moved = !account.oauth_client_id.is_empty() && self.moved.contains(&account.email.trim().to_lowercase());
+        moved.then_some(&self.over_api as &dyn MailGateway)
+    }
     fn provider_report(&self, account: &Account) -> AppResult<serde_json::Value> {
         if !account.is_real() { return Err(AppError::validation("This account has no remote mailbox")); }
         let session = mail::connect(account).map_err(AppError::external)?;
@@ -32,9 +52,9 @@ impl MailGateway for GmailGateway {
         }
     }
     fn list_sender_aliases(&self, account: &Account) -> AppResult<Vec<crate::model::SenderAlias>> {
-        super::gmail_drafts::list_sender_aliases(account)
+        super::gmail_drafts::list_sender_aliases(&self.client, account)
     }
-    fn send_remote_draft(&self,account:&Account,sender_name:&str,message:OutgoingMessage,id:&str,revision:&str)->AppResult<()>{super::gmail_drafts::send_snapshot(account,sender_name,message,id,revision)}
+    fn send_remote_draft(&self,account:&Account,sender_name:&str,message:OutgoingMessage,id:&str,revision:&str)->AppResult<()>{super::gmail_drafts::send_snapshot(&self.client,account,sender_name,message,id,revision)}
     fn authorize_mcp_delivery(&self,profile:Option<&str>,account_id:u32)->AppResult<()> {
         let current = crate::infrastructure::mcp_config::active_workspace(&Store::data_dir())?;
         if current.account(account_id).is_none() { return Err(AppError::missing("Account")); }
@@ -43,15 +63,15 @@ impl MailGateway for GmailGateway {
         if let Some(name)=profile {let grant=crate::infrastructure::mcp_config::profile(name,maximum)?;if grant.access!=crate::model::Access::Send||grant.account_ids.as_ref().is_some_and(|ids|!ids.contains(&account_id)){return Err(AppError::new("permission_denied","MCP profile no longer allows sending from this account"));}}
         Ok(())
     }
-    fn list_labels(&self,account:&Account)->AppResult<serde_json::Value>{super::gmail_drafts::list_labels(account)}
-    fn manage_label(&self,account:&Account,action:&str,name:&str,new_name:Option<&str>)->AppResult<serde_json::Value>{super::gmail_drafts::manage_label(account,action,name,new_name)}
+    fn list_labels(&self,account:&Account)->AppResult<serde_json::Value>{super::gmail_drafts::list_labels(&self.client,account)}
+    fn manage_label(&self,account:&Account,action:&str,name:&str,new_name:Option<&str>)->AppResult<serde_json::Value>{super::gmail_drafts::manage_label(&self.client,account,action,name,new_name)}
     fn capabilities(&self, account: &Account) -> crate::domain::outbox::ProviderCapabilities {
         let gmail=account.resolved_provider_id()=="gmail";
         crate::domain::outbox::ProviderCapabilities { provider_id: account.resolved_provider_id().into(), sync:gmail, send_limits: None, history:gmail, find_sent:gmail, remote_actions:gmail, remote_search:gmail, remote_drafts:gmail && !account.oauth_client_id.is_empty(), native_threads:gmail, labels:gmail, send: true, max_attachment_bytes: crate::rules::ATTACHMENT_CAP_BYTES }
     }
-    fn list_remote_drafts(&self, account: &Account) -> AppResult<Vec<crate::domain::outbox::RemoteDraft>> { super::gmail_drafts::list(account) }
-    fn save_remote_draft(&self, account: &Account, draft: &crate::domain::outbox::RemoteDraft) -> AppResult<crate::domain::outbox::RemoteDraft> { super::gmail_drafts::save(account, draft) }
-    fn delete_remote_draft(&self, account: &Account, id: &str) -> AppResult<()> { super::gmail_drafts::delete(account, id) }
+    fn list_remote_drafts(&self, account: &Account) -> AppResult<Vec<crate::domain::outbox::RemoteDraft>> { super::gmail_drafts::list(&self.client, account) }
+    fn save_remote_draft(&self, account: &Account, draft: &crate::domain::outbox::RemoteDraft) -> AppResult<crate::domain::outbox::RemoteDraft> { super::gmail_drafts::save(&self.client, account, draft) }
+    fn delete_remote_draft(&self, account: &Account, id: &str) -> AppResult<()> { super::gmail_drafts::delete(&self.client, account, id) }
     fn sync_with_policy(&self, account: &Account, request: &SyncRequest<'_>) -> AppResult<PolicySyncBatch> {
         // Google's refusal of the sign-in keeps its code (`sign_in_expired`) through the IMAP error.
         super::mail_cache_download::sync_account_policy(account, &self.attachments, request)

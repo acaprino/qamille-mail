@@ -439,6 +439,9 @@ pub trait MailWatch: Send {
 pub const PICTURES_AT_ONCE: usize = 8 * 1024 * 1024;
 
 pub trait MailGateway: Send + Sync {
+    /// Another way to the same mailbox, when an adapter has more than one: everything about `account` goes through it,
+    /// its capabilities included. `None` is this adapter itself.
+    fn transport(&self, _account: &Account) -> Option<&dyn MailGateway> { None }
     fn provider_report(&self, _account: &Account) -> AppResult<serde_json::Value> {
         Err(AppError::new("unsupported_capability", "No mailbox report for this account"))
     }

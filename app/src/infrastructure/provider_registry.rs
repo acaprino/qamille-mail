@@ -45,9 +45,11 @@ impl ProviderRegistry {
     pub fn installed_ids(&self) -> Vec<String> {
         self.adapters.keys().cloned().collect()
     }
-    fn adapter(&self, account: &Account) -> AppResult<&Arc<dyn MailGateway>> {
+    /// The adapter of the account's provider, or the transport that adapter chooses for this account.
+    fn adapter(&self, account: &Account) -> AppResult<&dyn MailGateway> {
         self.adapters
             .get(account.resolved_provider_id())
+            .map(|adapter| adapter.transport(account).unwrap_or(adapter.as_ref()))
             .ok_or_else(|| {
                 AppError::new(
                     "unsupported_provider",

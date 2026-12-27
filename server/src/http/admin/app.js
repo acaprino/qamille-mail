@@ -862,8 +862,8 @@
   const runLlm = runner(setLlmError, () => setLlmStatus(''));
 
   // --- Modello di embedding: chi calcola i vettori ------------------------------------------
-  // Il modello locale o un'API interna, sempre con i vettori della misura dell'indice: il server
-  // prova il modello prima di salvare. Cambiarlo chiede una conferma (le app reindicizzano).
+  // Il modello locale o un'API interna: il server prova il modello prima di salvare. Cambiarlo
+  // chiede una conferma (le app reindicizzano).
 
   let lastEmbedding = null;
 
@@ -892,8 +892,17 @@
     const choice = embeddingChoice();
     if (choice === '') return false;
     if (choice !== lastEmbedding.active.model.split('#')[0]) return true;
+    if (embeddingProvider() !== 'openai-compatible') return false;
     // Lo stesso nome a un altro indirizzo può dare altri vettori: allora il server lo rinomina.
-    return embeddingProvider() === 'openai-compatible' && byId('embedding-base-url').value.trim() !== (lastEmbedding.base_url || '');
+    return byId('embedding-base-url').value.trim() !== (lastEmbedding.base_url || '') ||
+      embeddingDimensions() !== lastEmbedding.dimensions ||
+      byId('embedding-query-template').value.trim() !== (lastEmbedding.query_template || '').trim() ||
+      byId('embedding-document-template').value.trim() !== (lastEmbedding.document_template || '').trim();
+  }
+
+  // Quanti valori ha un vettore: 256 se il campo è vuoto.
+  function embeddingDimensions() {
+    return Number(byId('embedding-dimensions').value) || 256;
   }
 
   function showEmbeddingFields() {
@@ -913,6 +922,9 @@
     const failure = data.last_error;
     note('embedding-last-error', failure ? 'Ultimo errore del servizio (' + formatDate(failure.at) + '): ' + failure.message : '');
     byId('embedding-dim').textContent = String(data.dimensions);
+    byId('embedding-v1').textContent = data.active.v1
+      ? 'Va bene per tutte le app, anche quelle non aggiornate.'
+      : 'Le app non aggiornate non lo leggono, e cercano solo per parole.';
     const local = data.active.model === data.builtin.model;
     byId('embedding-now').textContent = data.active.model + ' · ' + data.active.dimensions + ' valori per vettore · ' +
       (local ? 'modello locale di questo server' : 'tramite ' + (data.base_url || 'un servizio interno'));
@@ -921,6 +933,9 @@
     }
     byId('embedding-base-url').value = data.base_url || '';
     byId('embedding-model').value = data.model || '';
+    byId('embedding-dimensions').value = data.model ? String(data.dimensions) : '';
+    byId('embedding-query-template').value = data.query_template || '';
+    byId('embedding-document-template').value = data.document_template || '';
     byId('embedding-key').value = '';
     byId('embedding-key-remove').checked = false;
     const key = data.api_key;
@@ -956,6 +971,9 @@
       body.base_url = byId('embedding-base-url').value.trim() || null;
       body.model = byId('embedding-model').value.trim() || null;
       body.remove_api_key = byId('embedding-key-remove').checked;
+      body.dimensions = embeddingDimensions();
+      body.query_template = byId('embedding-query-template').value.trim() || null;
+      body.document_template = byId('embedding-document-template').value.trim() || null;
       if (!body.base_url || !body.model) {
         setEmbeddingError('Scrivi indirizzo base e nome del modello.');
         return;
@@ -1173,8 +1191,9 @@
     for (const radio of document.querySelectorAll('input[name="embedding-provider"]')) {
       radio.addEventListener('change', showEmbeddingFields);
     }
-    byId('embedding-model').addEventListener('input', showEmbeddingFields);
-    byId('embedding-base-url').addEventListener('input', showEmbeddingFields);
+    for (const id of ['model', 'base-url', 'dimensions', 'query-template', 'document-template']) {
+      byId('embedding-' + id).addEventListener('input', showEmbeddingFields);
+    }
     byId('embedding-form').addEventListener('submit', (event) => {
       event.preventDefault();
       const save = byId('embedding-save');

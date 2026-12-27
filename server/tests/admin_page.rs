@@ -471,7 +471,7 @@ fn another_embedding_model_asks_for_a_second_click() {
     assert!(asked < run, "la conferma viene prima della richiesta");
     assert_eq!(script.matches("api('PUT', '/embedding', body)").count(), 1);
     assert!(function_text(script, "saveEmbedding").contains("api('PUT', '/embedding', body)"));
-    // The page says what a change costs, and that vectors keep the index's length.
+    // The page says what a change costs, and how long the vectors are.
     let html = page_html();
     assert!(html.contains("id=\"embedding-warning\"") && html.contains("reindicizzare"));
     assert!(html.contains("id=\"embedding-dim\""));

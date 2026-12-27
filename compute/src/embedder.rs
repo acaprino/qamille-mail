@@ -2,8 +2,8 @@
 //! weights, 16-bit floats). Moved unchanged from the app's `rag.rs` (spec D3): the server holds
 //! the model, the app only ever sees vectors and passages.
 //!
-//! The prompts (`task: search result | query: …`, `title: … | text: …`) are added by the client
-//! (spec D2); [`query_prompt`] and [`document_prompt`] are the reference forms.
+//! The prompts (`task: search result | query: …`, `title: … | text: …`) are [`query_prompt`] and
+//! [`document_prompt`]: the server adds them for the clients of v2, the clients of v1 send them.
 
 use crate::models;
 use crate::vision::{PATCH_VALUES, PATCHES, Pixels};
@@ -42,12 +42,12 @@ pub fn cpu_threads() -> usize {
     cpu_threads_for(std::thread::available_parallelism().map_or(MIN_CPU_THREADS, |n| n.get()))
 }
 
-/// The query prompt of the model card, as the client sends it.
+/// The query prompt of the model card.
 pub fn query_prompt(query: &str) -> String {
     format!("task: search result | query: {query}")
 }
 
-/// The document prompt of the model card, as the client sends it.
+/// The document prompt of the model card.
 pub fn document_prompt(title: &str, text: &str) -> String {
     let t = if title.trim().is_empty() { "none" } else { title.trim() };
     format!("title: {t} | text: {text}")
@@ -146,16 +146,19 @@ impl Embedder {
 
     /// Cuts text into passages measured in the model's own tokens.
     pub fn chunk_text(&self, text: &str) -> Result<Vec<String>, String> {
-        let capped: String = text.chars().take(MAX_DOC_CHARS).collect();
+        Ok(self.chunk_spans(text)?.into_iter().map(|(start, end)| text[start..end].to_string()).collect())
+    }
+
+    /// Where the passages of [`Self::chunk_text`] are in `text`, as byte ranges.
+    pub fn chunk_spans(&self, text: &str) -> Result<Vec<(usize, usize)>, String> {
+        let capped = text.char_indices().nth(MAX_DOC_CHARS).map_or(text, |(end, _)| &text[..end]);
         let enc = self
             .tokenizer
-            .encode(capped.as_str(), false)
+            .encode(capped, false)
             .map_err(|e| e.to_string())?;
-        Ok(chunk_ranges(&capped, enc.get_offsets())
+        Ok(chunk_ranges(capped, enc.get_offsets())
             .into_iter()
-            .filter_map(|(a, b)| capped.get(a..b))
-            .map(|t| t.trim().to_string())
-            .filter(|t| !t.is_empty())
+            .filter_map(|(start, end)| trimmed(capped, start, end))
             .collect())
     }
 
@@ -219,6 +222,14 @@ pub fn truncate_normalize(v: &[f32]) -> Vec<f32> {
     let norm = out.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-9);
     out.iter_mut().for_each(|x| *x /= norm);
     out
+}
+
+/// `start..end` of `text` without the blanks around it, unless nothing is left.
+fn trimmed(text: &str, start: usize, end: usize) -> Option<(usize, usize)> {
+    let part = text.get(start..end)?;
+    let start = start + (part.len() - part.trim_start().len());
+    let part = part.trim();
+    (!part.is_empty()).then(|| (start, start + part.len()))
 }
 
 /// Token windows of at most CHUNK_TOKENS, sharing CHUNK_OVERLAP_TOKENS, as byte ranges of the text.
@@ -302,6 +313,15 @@ mod tests {
     fn chunking_short_or_blank_text() {
         assert_eq!(chunk_ranges("hello", &[(0, 5)]), vec![(0, 5)]);
         assert!(chunk_ranges("", &[]).is_empty());
+    }
+
+    #[test]
+    fn a_passage_leaves_its_blanks_outside() {
+        let text = " \n città  x";
+        assert_eq!(trimmed(text, 0, text.len()), Some((3, text.len())));
+        assert_eq!(trimmed(text, 0, 11), Some((3, 9)));
+        assert_eq!(trimmed(text, 0, 3), None);
+        assert_eq!(trimmed(text, 0, 8), None, "a range that cuts a letter is not a passage");
     }
 
     #[test]

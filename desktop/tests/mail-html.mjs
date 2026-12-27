@@ -279,13 +279,15 @@ try {
   await expect.poll(archived).toBeGreaterThan(before);
 
   // A message that sets its page as tall as its window still sets the height of the frame: without padding the frame
-  // stayed at its first height and the message scrolled inside it, with padding it grew without end.
-  for (const [id, subject, css] of [
+  // stayed at its first height and the message scrolled inside it, with padding it grew without end. So does a part of it,
+  // and what is placed below the window.
+  for (const [id, subject, css, inside = ''] of [
     [12, 'Photos from the trip', 'html,body{height:100%!important;margin:0!important;padding:0!important}'],
     [11, 'Invoice #2291 for October', 'html,body{height:100%!important;min-height:100vh}'],
+    [6, '[qamille] New issue: Search crashes on empty query', '.part{height:10vh}', '<p class="part">Part</p><p style="position:absolute;top:100%;height:20px;margin:0">Below</p>'],
   ]) {
     await page.evaluate(([target, html]) => window.__previewEdit(target, { body_html: html }),
-      [id, `<html><head><style>${css}</style></head><body><h1>${subject}</h1><div style="height:1100px">Space</div></body></html>`]);
+      [id, `<html><head><style>${css}</style></head><body><h1>${subject}</h1><div style="height:1100px">Space</div>${inside}</body></html>`]);
     await page.getByText(subject, { exact: true }).first().click();
     await expect(frame.locator('h1')).toHaveText(subject);
     const heights = () => iframe.evaluate(element => ({
@@ -295,9 +297,17 @@ try {
     await expect.poll(async () => (await heights()).frame, `${css}: the frame is as tall as its message`).toBeGreaterThan(1100);
     await page.waitForTimeout(500);
     const settled = await heights();
-    assert.ok(settled.frame < 1300, `${css}: the frame stops growing: ${JSON.stringify(settled)}`);
+    assert.ok(settled.frame < 1400, `${css}: the frame stops growing: ${JSON.stringify(settled)}`);
     assert.ok(settled.hidden <= 1, `${css}: nothing scrolls inside the frame: ${JSON.stringify(settled)}`);
   }
+  // Written so that nothing sees the length before the browser does: the frame itself stops.
+  await page.evaluate(([id, html]) => window.__previewEdit(id, { body_html: html }), [5, '<h1>Dinner</h1><p style="height:100\\76h">Part</p>']);
+  await page.getByText('Dinner on Saturday?', { exact: true }).first().click();
+  await expect(frame.locator('h1')).toHaveText('Dinner');
+  await page.waitForTimeout(1500);
+  const stopped = await iframe.evaluate(element => element.getBoundingClientRect().height);
+  await page.waitForTimeout(500);
+  assert.equal(await iframe.evaluate(element => element.getBoundingClientRect().height), stopped, 'The frame stops growing');
 
   // A large picture named in many places fills only the first ones: each of them costs the window its whole address.
   await page.evaluate(([id, html]) => window.__previewEdit(id, { body_html: html }), [7, '<img src="cid:grande@studio" alt="">'.repeat(40)]);

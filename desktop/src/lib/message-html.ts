@@ -1,4 +1,5 @@
 import DOMPurify from 'dompurify';
+import { onFixedWindow } from './message-height';
 import { blockRemote, type RemoteContent } from './remote-images';
 
 // The sheet a received message is drawn on, which is the message's content and not Qamille's interface: mail is
@@ -46,6 +47,14 @@ export function messageDocument(html: string, dark: boolean, remote: RemoteConte
     page.style.setProperty('height', 'auto', 'important');
     page.style.setProperty('min-height', '0', 'important');
     page.style.setProperty('max-height', 'none', 'important');
+  }
+  // The same for its parts, and for what is placed below the window (`position:absolute; top:100%`): here, below the page.
+  parsed.documentElement.style.setProperty('position', 'relative', 'important');
+  for (const style of parsed.querySelectorAll('style')) style.textContent = onFixedWindow(style.textContent ?? '');
+  for (const element of parsed.querySelectorAll('[style]')) {
+    const css = element.getAttribute('style') ?? '';
+    const fixed = onFixedWindow(css);
+    if (fixed !== css) element.setAttribute('style', fixed);
   }
   const policy = parsed.createElement('meta');
   policy.setAttribute('http-equiv', 'Content-Security-Policy');

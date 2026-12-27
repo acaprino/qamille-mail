@@ -19,6 +19,9 @@ const PICTURE_ANSWERS = 20;
 /** How many characters of pictures one document takes, about 100 MB of them: each place reads the whole address of its picture
  *  again, and a large one named in thousands of places would stop the window. */
 const PICTURE_CHARACTERS = 128 * 1024 * 1024;
+/** How many times a message may grow by itself at one width: one laid out on the height of its own frame, in a way that
+ *  `onFixedWindow` does not see, would grow without end. */
+const OWN_GROWTHS = 50;
 
 /** A link to a part of the message, as the browser would follow it: the element whose `id` is the
  *  fragment, else the `a` it names with `name`, else the top (an empty fragment, or `top`). The
@@ -65,10 +68,18 @@ export default function MessageHtml({ html, source, notify, dark }: MessageHtmlP
   const reading = useRef(choices);
   reading.current = choices;
 
-  function measure() {
-    const doc = frame.current?.contentDocument;
-    if (!doc?.documentElement) return;
-    setHeight(Math.max(80, Math.ceil(doc.documentElement.scrollHeight)));
+  const growths = useRef(new Map<number, number>());
+  /** `arrived`: an image did, which makes the message grow for a reason. */
+  function measure(arrived: boolean) {
+    const root = frame.current?.contentDocument?.documentElement;
+    if (!root) return;
+    const { clientWidth, clientHeight, scrollHeight } = root;
+    if (scrollHeight > clientHeight) {
+      const times = arrived ? 1 : (growths.current.get(clientWidth) ?? 0) + 1;
+      if (times > OWN_GROWTHS) return;
+      growths.current.set(clientWidth, times);
+    }
+    setHeight(Math.max(80, Math.ceil(scrollHeight)));
   }
   /** Where a link of the message leads: what its tooltip says, a click opens and «Copia link» copies. */
   const destination = (address: string) => (reading.current.strip_link_tracking ? cleanLink(address) : address);
@@ -185,18 +196,19 @@ export default function MessageHtml({ html, source, notify, dark }: MessageHtmlP
     const doc = frame.current?.contentDocument;
     if (!doc || wired.current === doc) return;
     wired.current = doc;
+    growths.current.clear();
     doc.addEventListener('click', openLink);
     doc.addEventListener('mouseover', sayDestination);
     doc.addEventListener('contextmenu', (event) => void openLinkMenu(event));
     doc.addEventListener('keydown', forwardKey);
     // Images and fonts change the height after the first layout.
-    doc.addEventListener('load', measure, true);
+    doc.addEventListener('load', () => measure(true), true);
     const view = frame.current?.contentWindow as (Window & typeof globalThis) | null;
     // The page's guards never see the frame's events: mouse Back would show the previous message
     // (each srcdoc is a history entry), a dropped file would load in the frame.
     if (view) installBrowserGuards(view);
-    if (view?.ResizeObserver) new view.ResizeObserver(measure).observe(doc.documentElement);
-    measure();
+    if (view?.ResizeObserver) new view.ResizeObserver(() => measure(false)).observe(doc.documentElement);
+    measure(false);
     void showPictures(doc);
   }
   // The frame's `load` waits for every remote image: until a slow one answers, the message would be cut at
@@ -214,7 +226,7 @@ export default function MessageHtml({ html, source, notify, dark }: MessageHtmlP
   function loaded() {
     cancelAnimationFrame(waiting.current);
     wire();
-    measure();
+    measure(true);
   }
 
   return (

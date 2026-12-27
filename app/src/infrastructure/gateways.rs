@@ -284,7 +284,13 @@ impl SearchGateway for LocalSearch {
             Err(error) if error.code == codes::UNAUTHORIZED => return Err(AppError::new(super::rag_segments::COMPUTE_UNAUTHORIZED, error.message)),
             // A pause, no session or a server that does not embed: words only for now, the
             // vectors follow (EX-3).
-            Err(_) => return Ok(false),
+            Err(error) => {
+                // Waiting does not mend a profile that this app cannot work with: said once.
+                if error.code == codes::INVALID_ANSWER && compute.health().is_ok_and(|health| health.embedding_refused.is_some()) {
+                    self.notices.once(&format!("profile:{}:{}", compute.identity(), error.message), &error.message);
+                }
+                return Ok(false);
+            }
         };
         match super::vector_index::confirmed_space(&Store::data_dir(), account) {
             Ok(Some(confirmed)) if confirmed != profile.space => {

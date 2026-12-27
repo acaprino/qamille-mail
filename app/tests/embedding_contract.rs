@@ -8,6 +8,7 @@ use qamille::{
     application::{
         AppError, AppResult, ServiceContext,
         compute::{self, ComputeGateway, codes},
+        events::AppEvent,
         indexing::MailIndexService,
         indexing_ports::{IndexContent, IndexMedia, IndexPage, IndexSource},
         ports::*,
@@ -20,6 +21,7 @@ use qamille::{
         storage::StorageLimit,
     },
     infrastructure::{
+        compute_factory::ComputeFactory,
         fake_compute::{FakeCompute, Inferences, bag_of_words, profile},
         gateways::LocalSearch,
         http_compute::{Endpoint, FixedEndpoint, HttpCompute},
@@ -59,7 +61,19 @@ struct World {
     context: Arc<ServiceContext>,
     search: Arc<LocalSearch>,
     indexer: MailIndexService,
+    said: Arc<Said>,
     _turn: MutexGuard<'static, ()>,
+}
+
+/// What the person is told.
+#[derive(Default)]
+struct Said(Mutex<Vec<String>>);
+impl EventSink for Said {
+    fn emit(&self, event: AppEvent) {
+        if let AppEvent::Notice { text } = event {
+            self.0.lock().unwrap().push(text);
+        }
+    }
 }
 
 struct Password;
@@ -93,11 +107,13 @@ fn with_picture(email: &Email) -> IndexContent {
 
 type Services = (Arc<ServiceContext>, Arc<LocalSearch>, MailIndexService);
 
-fn services(opened: &OpenedStore, clock: &Arc<TestClock>, compute: Arc<dyn ComputeGateway>) -> Services {
+fn services(opened: &OpenedStore, clock: &Arc<TestClock>, said: &Arc<Said>, compute: Arc<dyn ComputeGateway>) -> Services {
     let mut context = Arc::into_inner(quiet_context::context_with(opened.repository.clone(), clock.clone())).unwrap();
     (context.compute, context.secrets) = (compute.clone(), Arc::new(Password));
     let context = Arc::new(context);
-    let search = Arc::new(LocalSearch::with_notices(compute, Default::default()));
+    let notices = ComputeFactory::with(opened.repository.clone(), Arc::new(Password));
+    notices.set_notices(said.clone());
+    let search = Arc::new(LocalSearch::with_notices(compute, notices.notices()));
     let indexer = MailIndexService::new(context.clone(), Arc::new(Pictures), search.clone());
     (context, search, indexer)
 }
@@ -113,8 +129,9 @@ impl World {
         let ui = WorkspaceUiLock::acquire(&root).unwrap();
         let opened = store_migration::open_workspace(&root, Some(&ui)).unwrap();
         let clock = Arc::new(TestClock(AtomicI64::new(1_800_000_000)));
-        let (context, search, indexer) = services(&opened, &clock, compute);
-        let world = World { root, opened, clock, context, search, indexer, _turn: turn };
+        let said = Arc::<Said>::default();
+        let (context, search, indexer) = services(&opened, &clock, &said, compute);
+        let world = World { root, opened, clock, context, search, indexer, said, _turn: turn };
         world.change(|store| {
             store.accounts = accounts.iter().map(|id| account(*id)).collect();
             store.emails = emails.clone().into();
@@ -123,7 +140,7 @@ impl World {
     }
     /// The person connects another server, or the same one at another address.
     fn connect(&mut self, compute: Arc<dyn ComputeGateway>) {
-        (self.context, self.search, self.indexer) = services(&self.opened, &self.clock, compute);
+        (self.context, self.search, self.indexer) = services(&self.opened, &self.clock, &self.said, compute);
         self.a_minute_later();
     }
     fn a_minute_later(&self) {
@@ -359,6 +376,34 @@ fn e1_any_name_length_and_prompt_takes_the_same_path() {
     }
 }
 
+#[test]
+fn e1_the_name_and_the_state_of_the_model_are_not_part_of_the_contract() {
+    let cases: [(&str, Break, bool); 4] = [
+        ("no model at all", |_, answer| {
+            answer["models"] = json!([]);
+            let profile = answer["embedding_profile"].as_object_mut().unwrap();
+            profile.remove("model");
+            profile.remove("state");
+        }, true),
+        ("a model that is not listed", |_, answer| answer["models"] = json!([]), true),
+        ("a model that is not listed and is not there yet", |_, answer| {
+            answer["models"] = json!([]);
+            answer["embedding_profile"]["state"] = json!("downloading");
+        }, false),
+        ("no profile", |_, answer| answer["embedding_profile"] = Value::Null, false),
+    ];
+    for (case, change, embeds) in cases {
+        let (service, compute) = Service::start("a-space", 256, ("", ""));
+        *service.broken.lock().unwrap() = Some(("/health", change));
+        let world = World::new(compute, &[1], invoice_and_train(1));
+        world.run();
+        assert_eq!(world.words_only().is_empty(), embeds, "{case}");
+        assert_eq!(world.ask("bonifico ottobre").by_meaning().contains(&11), embeds, "{case}");
+        assert_eq!(world.search.install_status().installed, embeds, "{case}");
+        assert_eq!(*world.said.0.lock().unwrap(), [""; 0], "{case}");
+    }
+}
+
 // --- E2 -------------------------------------------------------------------------------------------
 
 #[test]
@@ -543,6 +588,9 @@ fn a_profile_that_cannot_be_used_is_not_a_reason_to_ask_with_the_older_contract(
     world.run();
     assert_eq!(world.words_only(), [11, 12]);
     assert_eq!(world.ask("bonifico").ids(), [11]);
+    world.a_minute_later();
+    world.run();
+    assert_eq!(*world.said.0.lock().unwrap(), [format!("{}: unknown version", compute::INVALID_ANSWER_MESSAGE)], "said once");
     let paths: Vec<String> = service.seen.lock().unwrap().iter().map(|(path, _)| path.clone()).collect();
     assert!(paths.iter().all(|path| path == "/health"), "{paths:?}");
 }

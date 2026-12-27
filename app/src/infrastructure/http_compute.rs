@@ -21,9 +21,9 @@
 //! that declares no `embedding_profile` is asked with the contract v1, whose details (vectors of
 //! 256 values, prompts added by the client, passages as texts) stay in [`v1`]. A profile that
 //! cannot be used is an error, never a reason to go back to v1.
-use crate::application::compute::{ComputeGateway, ComputeHealth, EmbeddingItem, SpeechSegment, codes, invalid_answer};
+use crate::application::compute::{ComputeGateway, ComputeHealth, ComputeModel, EmbeddingItem, SpeechSegment, codes, invalid_answer};
 use crate::application::{AppError, AppResult};
-use crate::domain::embedding::{self, DeclaredProfile, EmbeddingProfile, Role};
+use crate::domain::embedding::{self, DeclaredProfile, EmbeddingProfile, Role, Unusable};
 use serde_json::{Value, json};
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -465,14 +465,31 @@ impl HttpCompute {
                 return Err(self.client.source.refused(&endpoint, refused()));
             }
         }
+        let mut models: Vec<ComputeModel> =
+            serde_json::from_value(answer["models"].clone()).map_err(|_| AppError::new(codes::INTERNAL, "The compute server returned an unreadable status."))?;
+        let declared = &answer["embedding_profile"];
+        let mut embedding_model = declared["model"].as_str().or_else(|| answer["embedding"]["model"].as_str()).map(str::to_owned);
+        let (embedding, embedding_refused) = match declared {
+            Value::Null => (v1::profile(&answer), None),
+            declared => match serde_json::from_value::<DeclaredProfile>(declared.clone()).map_err(|_| Unusable("unreadable profile")).and_then(DeclaredProfile::accept) {
+                Ok(profile) => (Some(profile), None),
+                Err(Unusable(reason)) => (None, Some(reason)),
+            },
+        };
+        if let Some(profile) = embedding.as_ref().filter(|_| !declared.is_null()) {
+            // The contract asks for no model: its name and its state are for the person. The space stands for one that
+            // is not named, and one that is not listed is as the profile says.
+            let model = embedding_model.get_or_insert_with(|| profile.space.id.clone());
+            if !models.iter().any(|listed| listed.id == *model) {
+                models.push(ComputeModel { id: model.clone(), state: declared["state"].as_str().unwrap_or("ready").to_owned(), ..Default::default() });
+            }
+        }
         let health = ComputeHealth {
             version: answer["version"].as_str().unwrap_or_default().to_owned(),
-            models: serde_json::from_value(answer["models"].clone()).map_err(|_| AppError::new(codes::INTERNAL, "The compute server returned an unreadable status."))?,
-            embedding: match &answer["embedding_profile"] {
-                Value::Null => v1::profile(&answer),
-                declared => serde_json::from_value::<DeclaredProfile>(declared.clone()).ok().and_then(|declared| declared.accept().ok()),
-            },
-            embedding_model: answer["embedding_profile"]["model"].as_str().or_else(|| answer["embedding"]["model"].as_str()).map(str::to_owned),
+            models,
+            embedding,
+            embedding_refused,
+            embedding_model,
             transcription: answer["transcription"]["model"].as_str().map(str::to_owned),
             assistant: answer["assistant"]["model"].as_str().map(str::to_owned),
         };

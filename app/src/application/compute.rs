@@ -175,6 +175,8 @@ pub struct ComputeHealth {
     pub models: Vec<ComputeModel>,
     /// How this server embeds; `None` when it declares nothing this app can work with.
     pub embedding: Option<EmbeddingProfile>,
+    /// Why this app cannot work with what the server declares.
+    pub embedding_refused: Option<&'static str>,
     /// The model of those vectors in `models`: its state for the person, never a rule.
     pub embedding_model: Option<String>,
     /// Id of the model that transcribes on the server (`/health` → `transcription`): the server
@@ -219,7 +221,8 @@ impl ComputeHealth {
 pub trait ComputeGateway: Send + Sync {
     /// How the server embeds now. A job reads it once and passes it to every call that follows.
     fn embedding_profile(&self) -> AppResult<EmbeddingProfile> {
-        self.health()?.embedding.ok_or_else(|| invalid_answer("no usable embedding profile"))
+        let health = self.health()?;
+        health.embedding.ok_or_else(|| invalid_answer(health.embedding_refused.unwrap_or("no embedding profile")))
     }
     /// The passages of `text` as ranges in bytes, cut by the service.
     fn chunk_text(&self, profile: &EmbeddingProfile, text: &str) -> AppResult<Vec<Range<usize>>>;

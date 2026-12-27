@@ -372,6 +372,9 @@ pub struct AudioCleanup {
 pub struct MeetingHit {
     pub meeting_id: u64,
     pub title: String,
+    /// When the meeting was.
+    #[serde(default)]
+    pub date: i64,
     pub kind: String,
     pub text: String,
     pub at_ms: Option<u64>,

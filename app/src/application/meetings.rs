@@ -876,6 +876,14 @@ impl MeetingService {
     pub fn search(&self, query: &str) -> AppResult<Vec<MeetingHit>> {
         search_details(&self.list()?, query, 100)
     }
+    /// See [`evidence`].
+    pub fn evidence(&self, words: &[String], limit: usize) -> AppResult<Vec<MeetingHit>> {
+        Ok(evidence(&self.list()?, words, limit))
+    }
+    /// See [`still_said`].
+    pub fn still_said(&self, hits: &[MeetingHit]) -> AppResult<bool> {
+        Ok(hits.is_empty() || still_said(&self.list()?, hits))
+    }
     /// Deletes the recorded audio of a meeting and records that it is gone. The caller holds
     /// the job lease. Returns the bytes freed and the meeting as stored afterwards.
     ///
@@ -1721,6 +1729,63 @@ fn summary_language(language: &str) -> &str {
     }
 }
 
+/// A text of a meeting that a search reads, in the version in use.
+struct Passage<'a> {
+    kind: &'static str,
+    text: &'a str,
+    at_ms: Option<u64>,
+    version: Option<String>,
+    segment_id: Option<&'a str>,
+}
+impl Passage<'_> {
+    /// How the passage is told, from a little before where `word` is.
+    fn hit(&self, d: &MeetingDetail, word: &str) -> MeetingHit {
+        let lower = self.text.to_lowercase();
+        let found = lower.find(word).unwrap_or(0);
+        let offset = lower[..found].chars().count().saturating_sub(100);
+        MeetingHit {
+            meeting_id: d.meeting.id,
+            title: d.meeting.title.clone(),
+            date: d.meeting.date,
+            kind: self.kind.into(),
+            text: self.text.chars().skip(offset).take(450).collect(),
+            at_ms: self.at_ms,
+            version: self.version.clone(),
+            segment_id: self.segment_id.map(str::to_owned),
+        }
+    }
+}
+
+/// None of a meeting that is deleted or left out of the searches.
+fn passages(d: &MeetingDetail) -> Vec<Passage<'_>> {
+    if d.deleted || !d.included_in_search {
+        return Vec::new();
+    }
+    let plain = |kind, text, version, segment_id| Passage { kind, text, at_ms: None, version, segment_id };
+    let mut passages = vec![plain("title", d.meeting.title.as_str(), None, None)];
+    match d.transcript() {
+        Some(transcript) => passages.extend(transcript.segments.iter().map(|segment| Passage {
+            kind: "transcript",
+            text: &segment.text,
+            at_ms: Some(segment.start_ms),
+            version: Some(transcript.id.clone()),
+            segment_id: Some(&segment.id),
+        })),
+        None => passages.push(plain("transcript", &d.meeting.transcript, None, None)),
+    }
+    let free = d.notes.iter().find(|note| note.id == "free").map(|note| note.revision.to_string());
+    passages.push(plain("notes", &d.meeting.notes, free, Some("free")));
+    passages.extend(d.notes.iter().filter(|note| note.id != "free").map(|note| Passage {
+        kind: "note",
+        text: &note.text,
+        at_ms: note.at_ms,
+        version: Some(note.revision.to_string()),
+        segment_id: Some(&note.id),
+    }));
+    passages.push(plain("summary", &d.meeting.summary, d.active_summary.clone(), None));
+    passages
+}
+
 pub fn search_details(
     details: &[MeetingDetail],
     query: &str,
@@ -1730,68 +1795,46 @@ pub fn search_details(
     if terms.is_empty() {
         return Ok(vec![]);
     }
-    let mut hits = vec![];
-    for d in details
+    let found = |text: &str| {
+        let lower = text.to_lowercase();
+        terms.iter().all(|term| lower.contains(term))
+    };
+    Ok(details
         .iter()
-        .filter(|d| !d.deleted && d.included_in_search)
-    {
-        let mut add = |kind: &str, text: &str, at_ms, version: Option<String>, segment_id| {
-            let lower = text.to_lowercase();
-            if hits.len() < limit && terms.iter().all(|t| lower.contains(t)) {
-                let found = lower.find(&terms[0]).unwrap_or(0);
-                let offset = lower[..found].chars().count().saturating_sub(100);
-                let excerpt: String = text.chars().skip(offset).take(450).collect();
-                hits.push(MeetingHit {
-                    meeting_id: d.meeting.id,
-                    title: d.meeting.title.clone(),
-                    kind: kind.into(),
-                    text: excerpt,
-                    at_ms,
-                    version,
-                    segment_id,
-                });
-            }
-        };
-        add("title", &d.meeting.title, None, None, None);
-        if let Some(t) = d.transcript() {
-            for s in &t.segments {
-                add(
-                    "transcript",
-                    &s.text,
-                    Some(s.start_ms),
-                    Some(t.id.clone()),
-                    Some(s.id.clone()),
-                );
-            }
-        } else {
-            add("transcript", &d.meeting.transcript, None, None, None);
+        .flat_map(|d| passages(d).into_iter().filter(|passage| found(passage.text)).map(|passage| passage.hit(d, &terms[0])).collect::<Vec<_>>())
+        .take(limit)
+        .collect())
+}
+
+/// The passages that hold most of the `words` of a question, given in lower case, at most `limit`: they
+/// go from the oldest meeting to the newest. Between two that hold as many, the one of the latest meeting.
+pub fn evidence(details: &[MeetingDetail], words: &[String], limit: usize) -> Vec<MeetingHit> {
+    let mut found: Vec<(usize, MeetingHit)> = Vec::new();
+    for d in details {
+        let title = d.meeting.title.to_lowercase();
+        for passage in passages(d) {
+            let lower = passage.text.to_lowercase();
+            let held: Vec<&String> = words.iter().filter(|word| lower.contains(*word)).collect();
+            let Some(first) = held.first() else { continue };
+            // A question names a meeting and asks what was said there.
+            let named = words.iter().filter(|word| !held.contains(word) && title.contains(*word)).count();
+            found.push((held.len() + named, passage.hit(d, first)));
         }
-        add(
-            "notes",
-            &d.meeting.notes,
-            None,
-            d.notes
-                .iter()
-                .find(|n| n.id == "free")
-                .map(|n| n.revision.to_string()),
-            Some("free".into()),
-        );
-        for n in d.notes.iter().filter(|n| n.id != "free") {
-            add(
-                "note",
-                &n.text,
-                n.at_ms,
-                Some(n.revision.to_string()),
-                Some(n.id.clone()),
-            );
-        }
-        add(
-            "summary",
-            &d.meeting.summary,
-            None,
-            d.active_summary.clone(),
-            None,
-        );
     }
-    Ok(hits)
+    found.sort_by(|(a, one), (b, other)| b.cmp(a).then(other.date.cmp(&one.date)));
+    found.truncate(limit);
+    let mut hits: Vec<MeetingHit> = found.into_iter().map(|(_, hit)| hit).collect();
+    hits.sort_by_key(|hit| (hit.date, hit.meeting_id, hit.at_ms));
+    hits
+}
+
+/// Whether each of `hits` is still what its meeting says, in the version in use.
+pub fn still_said(details: &[MeetingDetail], hits: &[MeetingHit]) -> bool {
+    hits.iter().all(|hit| {
+        details.iter().filter(|d| d.meeting.id == hit.meeting_id).any(|d| {
+            passages(d).iter().any(|passage| {
+                passage.kind == hit.kind && passage.version == hit.version && passage.segment_id == hit.segment_id.as_deref() && passage.text.contains(&hit.text)
+            })
+        })
+    })
 }

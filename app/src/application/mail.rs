@@ -2406,13 +2406,15 @@ impl MailService {
                                 account_id: account.id,
                                 ids: arrived,
                             });
-                            // Written here while the sync was downloading.
+                            // Written here while the sync was downloading: most of the times nothing was.
                             let mut unlisted = Vec::new();
-                            current.emails.glances(Some(account.id), |row| {
-                                if row.id > snapshot.last_id && row.id <= last_id && !listed.contains(&row.id) {
-                                    unlisted.push(row.id);
-                                }
-                            })?;
+                            if last_id > snapshot.last_id {
+                                current.emails.glances(Some(account.id), |row| {
+                                    if row.id > snapshot.last_id && row.id <= last_id && !listed.contains(&row.id) {
+                                        unlisted.push(row.id);
+                                    }
+                                })?;
+                            }
                             Ok(((added, LastMerge { last_id: current.next_id, unlisted }, rules_due), events))
                         });
                         match result {

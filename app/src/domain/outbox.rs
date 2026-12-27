@@ -97,7 +97,10 @@ impl Delivery {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(default)]
 pub struct ProviderCapabilities {
+    pub history: bool,
+    pub find_sent: bool,
     pub provider_id: String,
     pub sync: bool,
     pub remote_actions: bool,

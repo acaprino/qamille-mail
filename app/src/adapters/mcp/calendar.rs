@@ -266,7 +266,7 @@ impl crate::application::meeting_reminders::ReminderCalendar for ReminderCalenda
     fn google_accounts(&self, store: &Store) -> AppResult<Vec<u32>> {
         let mut accounts = Vec::new();
         for account in store.accounts.iter().filter(|a| {
-            a.resolved_provider_id() == "gmail" && !a.oauth_client_id.is_empty()
+            a.has_google_login()
         }) {
             if !self.context.secrets.get(&format!("calendar:{}", account.id))?.is_empty() {
                 accounts.push(account.id);
@@ -387,7 +387,7 @@ pub fn local_event_id_for(account_id: u32, google_event_id: &str) -> Option<u64>
 /// refresh credential for an access token.
 fn calendar_tokens(context: &ServiceContext, store: &Store, id: u32) -> AppResult<oauth::Tokens> {
     let account = context.account(store, id)?;
-    if account.resolved_provider_id() != "gmail" || account.oauth_client_id.is_empty() {
+    if !account.has_google_login() {
         return Err(AppError::new(
             "sign_in_required",
             "Connect this account with Google OAuth, then authorize_calendar",
@@ -579,7 +579,7 @@ fn call_inner(
         let account = store
             .account(id)
             .ok_or_else(|| AppError::missing("Account"))?;
-        if account.resolved_provider_id() != "gmail" || account.oauth_client_id.is_empty() {
+        if !account.has_google_login() {
             return Err(AppError::new(
                 "sign_in_required",
                 "Use Google OAuth sign-in in Settings first",

@@ -1,5 +1,5 @@
 //! Scripted IMAP only. No account or network is required.
-use qamille::infrastructure::providers::imap::protocol as imap;
+use qamille::infrastructure::providers::imap::protocol;
 use qamille::infrastructure::{gmail_downloads::{Budget, Meter}, mail};
 use std::{
     io::{self, Cursor, Read, Write},
@@ -24,7 +24,7 @@ fn refused_gmail_moves_never_fall_back_to_copy_or_deletion() {
     for reply in ["a2 NO not allowed\r\n", "a2 BAD invalid\r\n", ""] {
         let written = Arc::new(Mutex::new(Vec::new()));
         let raw = format!("a1 OK logged in\r\n{reply}");
-        let client = imap::Client::new(Wire(Cursor::new(raw.into_bytes()), written.clone()));
+        let client = protocol::Client::new(Wire(Cursor::new(raw.into_bytes()), written.clone()));
         let mut session = client.login("test", "test").map_err(|e| e.0).unwrap();
         assert!(mail::apply_uid_action(&mut session, 7, mail::Remote::Move("INBOX".into())).is_err());
         let commands = String::from_utf8(written.lock().unwrap().clone()).unwrap();

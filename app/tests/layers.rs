@@ -113,3 +113,53 @@ fn the_mime_writer_belongs_to_the_message_module() {
         "X-Qamille-Draft-Id:", "Bcc: {",
     ]);
 }
+
+/// ADR-0016. Inspect production code in the service and adapter trees, and
+/// imports even in integration tests. A comment may document the protocol.
+#[test]
+fn mail_provider_boundaries() {
+    fn check(path: &Path) {
+        if path.is_dir() {
+            for item in std::fs::read_dir(path).unwrap() {
+                check(&item.unwrap().path());
+            }
+            return;
+        }
+        if !path.extension().is_some_and(|ext| ext == "rs") { return; }
+        let name = path.to_string_lossy().replace('\\', "/");
+        let text = std::fs::read_to_string(path).unwrap();
+        let base = name.contains("/providers/imap/");
+        let gmail = name.contains("/providers/gmail/");
+        let pec = name.contains("/providers/pec/") || name.ends_with("/infrastructure/pec.rs");
+        for (number, line) in text.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or("").replace([' ', '\t'], "");
+            if code.is_empty() { continue; }
+            let at = format!("{name}:{}", number + 1);
+            if !base && !name.ends_with("/tests/layers.rs") {
+                let imports = code.replace("providers::imap::", "");
+                assert!(!imports.contains("imap_proto") && !imports.contains("imap::"), "{at}");
+            }
+            if name.contains("/tests/") || line.trim() == "#[cfg(test)]" { continue; }
+            if (name.contains("/application/") || name.contains("/adapters/"))
+                && !name.ends_with("/calendar.rs") && !name.ends_with("/contacts.rs") {
+                for op in ["==", "!="] {
+                    for provider in ["gmail", "pec", "sample"] {
+                        for field in ["provider_id", "resolved_provider_id()"] {
+                            assert!(!code.contains(&format!("{field}{op}\"{provider}\"")), "{at}");
+                        }
+                    }
+                    assert!(!code.contains(&format!("{op}AccountKind::")), "{at}");
+                }
+            }
+            if !gmail { assert!(!code.contains("X-GM-"), "{at}"); }
+            if base && !text.lines().take(number).any(|l| l.trim() == "#[cfg(test)]") {
+                assert!(!code.to_lowercase().contains("gmail") && !code.contains("pec::"), "{at}");
+            }
+            if gmail { assert!(!code.contains("::pec::"), "{at}"); }
+            if pec { assert!(!code.contains("::gmail::"), "{at}"); }
+        }
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    check(&root.join("src"));
+    check(&root.join("tests"));
+}

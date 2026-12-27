@@ -1,6 +1,6 @@
 //! Certified mailboxes (PEC): reading the provider's envelopes, following a sent message through
 //! its receipts, and keeping the mailbox against a server that is played in memory.
-use qamille::infrastructure::providers::imap::protocol as imap;
+use qamille::infrastructure::providers::imap::protocol;
 use qamille::{
     application::{AppError, AppResult, ServiceContext, drafts::DraftService, mail::MailService, ports::*},
     domain::pec::{self, PecKind, PecState},
@@ -228,9 +228,9 @@ struct Gateway {
     local: gateway::PecGateway,
 }
 impl Gateway {
-    fn session(&self) -> imap::Session<Wire> {
+    fn session(&self) -> protocol::Session<Wire> {
         let wire = Wire { server: self.server.clone(), input: vec![], output: VecDeque::new(), append: None };
-        imap::Client::new(wire).login("user", "secret").map_err(|(error, _)| error).unwrap()
+        protocol::Client::new(wire).login("user", "secret").map_err(|(error, _)| error).unwrap()
     }
 }
 impl MailGateway for Gateway {

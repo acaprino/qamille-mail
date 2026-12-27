@@ -6,11 +6,11 @@ status: Accepted
 author: Alfio Caprino
 scope:
   paths:
-    - app/src/infrastructure/mail.rs
+    - app/src/infrastructure/providers/gmail/mail.rs
     - app/src/infrastructure/repository.rs
-    - app/src/infrastructure/mail_reader.rs
+    - app/src/infrastructure/providers/gmail/mail_reader.rs
     - app/src/application/context.rs
-    - app/src/application/mail.rs
+    - app/src/application/providers/gmail/mail.rs
     - app/src/application/mail_sync.rs
     - app/src/application/undo.rs
     - app/src/application/scheduler.rs
@@ -64,7 +64,7 @@ Version 3 · Accepted 2026-11-04 at 6fb800f · proposed 2026-11-04 by Alfio Capr
 La review `docs/reviews/2026-11-04-concorrenza-e-reattivita.md` ha trovato 46 punti in cui un lavoro aspetta un altro o fa aspettare l'interfaccia, riconducibili a sette cause di fondo:
 
 - tutti i dati della posta (account, email, bozze, azioni in sospeso, coda di invio, impostazioni) vivono in un unico `store.json` protetto da un lock di file esclusivo anche in lettura; ogni lettura analizza tutto il file e ogni `context.update()` lo rilegge tre volte e lo riscrive per intero con `fsync` (`app/src/infrastructure/repository.rs:112-164,448-560`, `app/src/application/context.rs:27-44`);
-- un solo mutex `MailService.operation` copre azioni utente e sincronizzazione di tutti gli account ed è tenuto durante le chiamate IMAP (`app/src/application/mail.rs:211`); misurato: 20,5 s all'avvio, 3–6 s per notifica IDLE, un "Fatto" in coda fino a 47 s;
+- un solo mutex `MailService.operation` copre azioni utente e sincronizzazione di tutti gli account ed è tenuto durante le chiamate IMAP (`app/src/application/providers/gmail/mail.rs:211`); misurato: 20,5 s all'avvio, 3–6 s per notifica IDLE, un "Fatto" in coda fino a 47 s;
 - un thread per tipo di lavoro (undo, scheduler, live sync, indicizzatore), sequenziale e a polling (250 ms, 1 s, 2 s, 5 s);
 - eventi verso la UI con payload vuoto e un watcher sulla data di `store.json`, per cui ogni modifica produce più ricaricamenti completi;
 - la UI aspetta la conferma del backend prima di aggiornarsi (`busy` globale dopo "Fatto", stato "letto" ritardato, lettore svuotato a ogni apertura, pagine di "Carica altri" perse);

@@ -1,6 +1,6 @@
 //! Synthetic mail only. Check both the bytes a user can take away and the
 //! words the application can find, including a real SQLite FTS round trip.
-use qamille::infrastructure::providers::imap::protocol as imap;
+use qamille::infrastructure::providers::imap::protocol;
 use qamille::{
     domain::{attached_message, mail_identity::assign_attachment_ids, message::{FileRole, Message, Size}, pec},
     infrastructure::{lexical_index, mail, mail_index_source},
@@ -210,8 +210,8 @@ fn detached_signature_and_tnef_are_downloadable_files() {
 
 #[test]
 fn three_imap_servers_and_the_original_agree_on_the_files() {
-    use qamille::infrastructure::providers::imap::syntax as imap_proto;
-    use imap_proto::{AttributeValue, Response};
+    use qamille::infrastructure::providers::imap::syntax;
+    use syntax::{AttributeValue, Response};
     for (server, mut responses) in [
         ("Dovecot 2.3", &include_bytes!("messages/dovecot-2.3.imap")[..]),
         ("Dovecot 2.4", &include_bytes!("messages/dovecot-2.4.imap")[..]),
@@ -223,7 +223,7 @@ fn three_imap_servers_and_the_original_agree_on_the_files() {
         ];
         for (i, raw) in originals.into_iter().enumerate() {
             // A literal may span several lines. Consume one whole FETCH at a time.
-            let (remaining, response) = imap_proto::parse_response(responses)
+            let (remaining, response) = syntax::parse_response(responses)
                 .unwrap_or_else(|e| panic!("{server} message {}: {e:?}", i + 1));
             responses = remaining;
             let Response::Fetch(seq, values) = response else { panic!("Expected FETCH from {server}") };
@@ -320,7 +320,7 @@ fn a_damaged_header_keeps_its_uid_and_does_not_hide_the_following_message() {
         "* 1 FETCH (UID 9 FLAGS (\\Seen) RFC822.SIZE 12 BODY[HEADER] {{0}}\r\n)\r\n",
         "* 2 FETCH (UID 8 FLAGS () RFC822.SIZE 120 BODY[HEADER] {{{}}}\r\n{})\r\na5 OK fetched\r\n"
     ), valid.len(), valid);
-    let mut client = imap::Client::new(Wire(Cursor::new(replies.into_bytes())));
+    let mut client = protocol::Client::new(Wire(Cursor::new(replies.into_bytes())));
     client.read_greeting().unwrap();
     let mut session = client.login("test", "test").map_err(|e| e.0).unwrap();
     let mut account = Account { id: 3, ..Default::default() };

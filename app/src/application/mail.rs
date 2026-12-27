@@ -1341,7 +1341,7 @@ impl MailService {
             .account(anchor.account_id)
             .ok_or_else(|| AppError::missing("Account"))?;
         // A certified mailbox is kept whole on this computer.
-        if account.resolved_provider_id() == "sample" || account.is_pec() {
+        if !account.is_real() || account.is_pec() {
             return Ok(local);
         }
         let remote_anchor = local
@@ -1368,7 +1368,7 @@ impl MailService {
             let account = store
                 .account(account_id)
                 .ok_or_else(|| AppError::missing("Account"))?;
-            if account.resolved_provider_id() == "sample" {
+            if !account.is_real() {
                 continue;
             }
             let remote: Vec<_> = emails
@@ -1807,7 +1807,7 @@ impl MailService {
         let mut authenticated = None;
         // Sent a moment ago, it has no place until a sync finds it. Gmail has it already: `resolve_identity` looks it up.
         let just_sent = email.local_sent && !email.outgoing_fingerprint.is_empty()
-            && store.account(email.account_id).is_some_and(|account| account.resolved_provider_id() == "gmail");
+            && store.account(email.account_id).is_some_and(|account| self.context.mail.capabilities(account).find_sent);
         if email.uid.is_some() || email.remote_folder.is_some() || just_sent {
             let account = store
                 .account(email.account_id)

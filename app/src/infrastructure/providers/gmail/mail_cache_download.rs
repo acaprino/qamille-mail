@@ -1,4 +1,4 @@
-use crate::infrastructure::providers::imap::{protocol as imap, self as common, syntax as imap_proto, ResponseStream};
+use crate::infrastructure::providers::imap::{protocol, self as common, syntax, ResponseStream};
 use super::mail;
 use crate::domain::message::{self, Message};
 #[cfg(test)]
@@ -51,7 +51,7 @@ struct Folder {
 }
 
 fn folder_plan<T: Read + Write>(
-    session: &mut imap::Session<T>,
+    session: &mut protocol::Session<T>,
     account: &Account,
 ) -> Result<(Vec<Folder>, Option<String>, Option<String>, Option<String>), String> {
     let mut folders = vec![Folder {
@@ -66,7 +66,7 @@ fn folder_plan<T: Read + Write>(
     let mut roles = HashSet::new();
     for name in names.iter() {
         for attr in name.attributes() {
-            let imap::types::NameAttribute::Custom(role) = attr else {
+            let protocol::types::NameAttribute::Custom(role) = attr else {
                 continue;
             };
             let logical = match role.as_ref() {
@@ -117,7 +117,7 @@ fn cached_content_ready(email: &Email) -> bool {
         })
 }
 
-fn file_name(common: &imap_proto::BodyContentCommon<'_>) -> Option<String> {
+fn file_name(common: &syntax::BodyContentCommon<'_>) -> Option<String> {
     let disposition = common.disposition.as_ref().and_then(|d| d.params.as_deref());
     if common.ty.params.is_none() && disposition.is_none() {
         return None;
@@ -127,8 +127,8 @@ fn file_name(common: &imap_proto::BodyContentCommon<'_>) -> Option<String> {
 
 /// Decode only the current message. A message/rfc822 leaf is one file even
 /// when its own structure contains attachments with the same names.
-pub fn listed_files(structure: &imap_proto::BodyStructure<'_>) -> Vec<message::FileInfo> {
-    use imap_proto::{BodyStructure, ContentEncoding};
+pub fn listed_files(structure: &syntax::BodyStructure<'_>) -> Vec<message::FileInfo> {
+    use syntax::{BodyStructure, ContentEncoding};
     let mut files = Vec::new();
     let mut pending = vec![(structure, Vec::new())];
     while let Some((node, mut section)) = pending.pop() {
@@ -162,7 +162,7 @@ pub fn listed_files(structure: &imap_proto::BodyStructure<'_>) -> Vec<message::F
 }
 
 pub(super) fn attachment_metadata(
-    structure: &imap_proto::BodyStructure<'_>,
+    structure: &syntax::BodyStructure<'_>,
     output: &mut Vec<crate::model::Attachment>,
 ) {
     for file in listed_files(structure) {
@@ -221,7 +221,7 @@ fn add_location(target: &mut Email, source: &Email) {
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn fetch_policy<T: Read + Write>(
-    session: &mut imap::Session<T>,
+    session: &mut protocol::Session<T>,
     account: &Account,
     directory: &Path,
     request: &SyncRequest<'_>,
@@ -230,7 +230,7 @@ pub fn fetch_policy<T: Read + Write>(
 }
 
 fn fetch_policy_extended<T: Read + Write>(
-    session: &mut imap::Session<T>, account: &Account, directory: &Path,
+    session: &mut protocol::Session<T>, account: &Account, directory: &Path,
     request: &SyncRequest<'_>, extensions: Option<&dyn GmailExtensions>, stream: Option<&dyn ResponseStream>,
 ) -> Result<PolicySyncBatch, String> {
     let offline = account.storage_policy.keep_all_offline;
@@ -364,7 +364,7 @@ fn fetch_policy_extended<T: Read + Write>(
                         {
                             // A label copy can be verified in RAM even when its bytes
                             // already fill the account quota; no second file is needed.
-                            let reservation = super::storage_fs::reserve(
+                            let reservation = crate::infrastructure::storage_fs::reserve(
                                 directory,
                                 if possible_label_copy { 0 } else { estimated },
                             ).and_then(|space| {
@@ -498,15 +498,15 @@ fn fetch_policy_extended<T: Read + Write>(
                     email.read = row
                         .flags()
                         .iter()
-                        .any(|flag| matches!(flag, imap::types::Flag::Seen));
+                        .any(|flag| matches!(flag, protocol::types::Flag::Seen));
                     email.starred = row
                         .flags()
                         .iter()
-                        .any(|flag| matches!(flag, imap::types::Flag::Flagged));
+                        .any(|flag| matches!(flag, protocol::types::Flag::Flagged));
                     email.replied = row
                         .flags()
                         .iter()
-                        .any(|flag| matches!(flag, imap::types::Flag::Answered));
+                        .any(|flag| matches!(flag, protocol::types::Flag::Answered));
                     if let Some(previous) = output
                         .iter_mut()
                         .find(|old| crate::domain::mail_identity::same_message(old, &email))
@@ -546,7 +546,7 @@ fn fetch_policy_extended<T: Read + Write>(
 /// Resolve only known records absent from the bounded response. Full INBOX
 /// membership distinguishes an old message outside the window from a move.
 fn reconcile_known<T: Read + Write>(
-    session: &mut imap::Session<T>, extensions: &dyn GmailExtensions,
+    session: &mut protocol::Session<T>, extensions: &dyn GmailExtensions,
     account: &Account, known: &crate::domain::emails::Emails, inbox: Option<&(Option<u32>, HashSet<u32>)>,
     output: &mut Vec<Email>,
 ) -> Result<(), String> {
@@ -593,9 +593,9 @@ fn reconcile_known<T: Read + Write>(
         incoming.folder = "Sent".into();
         incoming.local_sent = false;
         incoming.keep_parent_of(old);
-        incoming.read = row.flags().iter().any(|f| matches!(f, imap::types::Flag::Seen));
-        incoming.starred = row.flags().iter().any(|f| matches!(f, imap::types::Flag::Flagged));
-        incoming.replied = row.flags().iter().any(|f| matches!(f, imap::types::Flag::Answered));
+        incoming.read = row.flags().iter().any(|f| matches!(f, protocol::types::Flag::Seen));
+        incoming.starred = row.flags().iter().any(|f| matches!(f, protocol::types::Flag::Flagged));
+        incoming.replied = row.flags().iter().any(|f| matches!(f, protocol::types::Flag::Answered));
         // Preserve the immutable local snapshot, avoiding a second disk copy.
         if cached_content_ready(old) {
             incoming.attachments = old.attachments.clone();
@@ -690,7 +690,7 @@ fn any_identity(globals: &[u64]) -> String {
 /// Takes from `missing` the messages `found` (their Gmail identity by UID) in the folder examined, and
 /// reports where they are and their flags. One that has moved again meanwhile waits for the next sync.
 fn place<T: Read + Write>(
-    session: &mut imap::Session<T>, remote: &str, logical: &str, uid_validity: Option<u32>,
+    session: &mut protocol::Session<T>, remote: &str, logical: &str, uid_validity: Option<u32>,
     found: HashMap<u32, u64>, missing: &mut HashMap<u64, &Email>, output: &mut Vec<Email>,
 ) -> Result<(), String> {
     let mut found: Vec<(u32, u64)> = found.into_iter().filter(|(_, global)| missing.contains_key(global)).collect();
@@ -706,9 +706,9 @@ fn place<T: Read + Write>(
             incoming.uid = Some(*uid);
             incoming.remote_folder = Some(remote.into());
             incoming.remote_uid_validity = uid_validity;
-            incoming.read = row.flags().iter().any(|f| matches!(f, imap::types::Flag::Seen));
-            incoming.starred = row.flags().iter().any(|f| matches!(f, imap::types::Flag::Flagged));
-            incoming.replied = row.flags().iter().any(|f| matches!(f, imap::types::Flag::Answered));
+            incoming.read = row.flags().iter().any(|f| matches!(f, protocol::types::Flag::Seen));
+            incoming.starred = row.flags().iter().any(|f| matches!(f, protocol::types::Flag::Flagged));
+            incoming.replied = row.flags().iter().any(|f| matches!(f, protocol::types::Flag::Answered));
             output.push(incoming);
         }
     }
@@ -783,7 +783,7 @@ fn parse_downloaded_content(raw: &[u8], email: &Email, extract_attachments: bool
     crate::domain::mail_identity::assign_attachment_ids(email, &mut loaded.attachments);
     if extract_attachments {
         for (attachment, part) in loaded.attachments.iter_mut().zip(parsed.files()) {
-            attachment.inline_text = super::attach::bytes_to_text(&attachment.name, &part.text_bytes()).ok();
+            attachment.inline_text = crate::infrastructure::attach::bytes_to_text(&attachment.name, &part.text_bytes()).ok();
         }
     }
     Ok(loaded)
@@ -899,9 +899,9 @@ mod tests {
         }
     }
 
-    fn policy_session(replies: String) -> (imap::Session<Wire>, Arc<Mutex<Vec<u8>>>) {
+    fn policy_session(replies: String) -> (protocol::Session<Wire>, Arc<Mutex<Vec<u8>>>) {
         let output = Arc::new(Mutex::new(Vec::new()));
-        let mut client = imap::Client::new(Wire {
+        let mut client = protocol::Client::new(Wire {
             input: Cursor::new(format!("* OK ready\r\na1 OK login\r\n{replies}").into_bytes()),
             output: output.clone(),
         });
@@ -1229,8 +1229,8 @@ mod tests {
     }
 
     /// A PDF as the server describes it: how it travels, and how many bytes that takes.
-    fn listed_pdf(transfer_encoding: imap_proto::ContentEncoding<'static>, octets: u32) -> imap_proto::BodyStructure<'static> {
-        use imap_proto::{
+    fn listed_pdf(transfer_encoding: syntax::ContentEncoding<'static>, octets: u32) -> syntax::BodyStructure<'static> {
+        use syntax::{
             BodyContentCommon, BodyContentSinglePart, BodyStructure, ContentDisposition, ContentType,
         };
         BodyStructure::Basic {
@@ -1260,7 +1260,7 @@ mod tests {
 
     #[test]
     fn the_size_of_a_listed_file_is_the_files_own() {
-        use imap_proto::ContentEncoding;
+        use syntax::ContentEncoding;
         // The server counts a part as it travels: in base64 a file of 10 MB is 14 348 936 bytes.
         for (encoding, octets, size) in [
             (ContentEncoding::Base64, 14_348_936, 10_485_760),
@@ -1276,7 +1276,7 @@ mod tests {
 
     #[test]
     fn attachment_descriptors_do_not_require_content_or_local_files() {
-        use imap_proto::{BodyContentCommon, ContentDisposition, ContentEncoding, ContentType};
+        use syntax::{BodyContentCommon, ContentDisposition, ContentEncoding, ContentType};
         let mut attachments = Vec::new();
         attachment_metadata(&listed_pdf(ContentEncoding::Base64, 20_000_000), &mut attachments);
         assert_eq!(attachments.len(), 1);

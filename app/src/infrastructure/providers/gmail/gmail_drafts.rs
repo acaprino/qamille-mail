@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_secs(30)))
-        .tls_config(super::tls::system())
+        .tls_config(crate::infrastructure::tls::system())
         .build()
         .into()
 }
@@ -46,7 +46,7 @@ fn token(account: &Account) -> AppResult<String> {
             "Reconnect using Google OAuth to synchronize cloud drafts",
         ));
     }
-    super::oauth::access_token(account).map_err(super::oauth::provider_error)
+    crate::infrastructure::oauth::access_token(account).map_err(crate::infrastructure::oauth::provider_error)
 }
 fn path(id: &str) -> AppResult<String> {
     if id.is_empty()
@@ -100,7 +100,7 @@ struct DraftImport {
 }
 impl Drop for DraftImport {
     fn drop(&mut self) {
-        if let Err(error) = super::portable_files::release_draft_attachment_imports(&self.root, std::slice::from_ref(&self.id)) {
+        if let Err(error) = crate::infrastructure::portable_files::release_draft_attachment_imports(&self.root, std::slice::from_ref(&self.id)) {
             eprintln!("Cloud draft staging cleanup failed: {}", error.code);
         }
     }
@@ -134,7 +134,7 @@ fn parse_at(value: &Value, account: &Account, root: &std::path::Path) -> AppResu
         }
         files.push((std::ffi::OsString::from(name), part.bytes().into_owned()));
     }
-    let staged = super::portable_files::stage_draft_attachment_bytes(root, files)?;
+    let staged = crate::infrastructure::portable_files::stage_draft_attachment_bytes(root, files)?;
     let bcc = parsed.blind_copies().join(", ");
     let html = parsed.html().map(|h| h.into_owned());
     let draft = Draft {
@@ -263,7 +263,7 @@ fn prepare_save(account: &Account, draft: &RemoteDraft) -> AppResult<(String, Va
         attachments: d.attachments.clone(),
     };
     let name = account.sender_name(d.from_alias.as_deref(), "");
-    let bytes = super::mail_sender::cloud_draft(account, name, &outgoing, &d.cloud_sync_key)
+    let bytes = crate::infrastructure::mail_sender::cloud_draft(account, name, &outgoing, &d.cloud_sync_key)
         .map_err(AppError::validation)?;
     Ok((token, json!({"message":{"raw":encode(&bytes)}})))
 }
@@ -361,7 +361,7 @@ pub fn send_snapshot(
                 "The cloud draft changed after it was queued; review it before sending",
             ));
         }
-        let bytes = super::mail_sender::cloud_delivery(account, name, &message.into())
+        let bytes = crate::infrastructure::mail_sender::cloud_delivery(account, name, &message.into())
             .map_err(AppError::validation)?;
         agent()
             .put(&url)

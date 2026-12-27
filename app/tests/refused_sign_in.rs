@@ -1,6 +1,6 @@
 //! A refused sign-in, the same for Gmail and for certified mail: how it is told from a passing trouble, what waits for an hour
 //! after it, and what the person asks for by hand, which never waits.
-use qamille::infrastructure::providers::imap::protocol as imap;
+use qamille::infrastructure::providers::imap::protocol;
 use qamille::{
     application::{AppError, connectivity::is_retryable_connect_error, indexing_ports::IndexSource, ports::*},
     domain::emails::Emails,
@@ -44,7 +44,7 @@ impl Write for Wire {
 }
 /// What the IMAP library makes of `answer`, in the words of `mail::authenticate`.
 fn sign_in_error(answer: &str) -> String {
-    let client = imap::Client::new(Wire(Cursor::new(answer.as_bytes().to_vec())));
+    let client = protocol::Client::new(Wire(Cursor::new(answer.as_bytes().to_vec())));
     let (error, _) = client.login("studio@example.com", "old").err().unwrap();
     format!("IMAP login: {error}")
 }

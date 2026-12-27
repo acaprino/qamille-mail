@@ -11,7 +11,7 @@ use qamille::{
         mail::{MailQuery, MailService},
         ports::*,
     },
-    domain::mail_export::conversation_ids,
+    domain::conversation::conversation_ids,
     infrastructure::{
         fake_compute::{FakeCompute, Inferences},
         gateways::LocalSearch,

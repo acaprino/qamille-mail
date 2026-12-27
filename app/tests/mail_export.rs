@@ -1,5 +1,5 @@
 use qamille::{
-    domain::mail_export,
+    domain::{conversation, mail_export},
     model::{Attachment, Email, Store},
 };
 
@@ -82,13 +82,50 @@ fn conversation_follows_parent_links_across_folders_without_merging_accounts_or_
     let mut store = Store::default();
     store.emails = vec![last.clone(), reply, email(5, "", ""), other_account, root].into();
     assert_eq!(
-        mail_export::thread(&store, &last)
+        conversation::thread(&store, &last)
             .iter()
             .map(|e| e.id)
             .collect::<Vec<_>>(),
         vec![1, 2, 3]
     );
-    assert_eq!(mail_export::thread(&store, &store.emails[2]).len(), 1);
+    assert_eq!(conversation::thread(&store, &store.emails[2]).len(), 1);
+}
+
+/// The conversations of `emails`, each as the ids of its messages.
+fn groups(emails: &[Email]) -> Vec<Vec<u64>> {
+    let named = conversation::conversation_ids(emails);
+    let mut groups = std::collections::BTreeMap::<u64, Vec<u64>>::new();
+    for email in emails {
+        groups.entry(named[&email.id]).or_default().push(email.id);
+    }
+    let mut groups: Vec<_> = groups.into_values().collect();
+    groups.iter_mut().for_each(|group| group.sort_unstable());
+    groups.sort();
+    groups
+}
+
+#[test]
+fn a_late_key_joins_conversations_of_one_account_only_and_without_it_they_part() {
+    let mut elsewhere = email(5, "b", "bridge");
+    elsewhere.account_id = 2;
+    let mut mail = vec![email(1, "a", "a"), email(2, "a2", "<a>"), email(3, "b", "bridge"), email(4, "b2", "bridge"), elsewhere];
+    assert_eq!(groups(&mail), [vec![1, 2], vec![3, 4], vec![5]]);
+    mail.push(email(6, "<bridge>", "a2"));
+    assert_eq!(groups(&mail), [vec![1, 2, 3, 4, 6], vec![5]]);
+    // The order the messages were stored in names the group, it does not make it.
+    mail.reverse();
+    assert_eq!(groups(&mail), [vec![1, 2, 3, 4, 6], vec![5]]);
+    mail.retain(|email| email.id != 6);
+    assert_eq!(groups(&mail), [vec![1, 2], vec![3, 4], vec![5]]);
+}
+
+#[test]
+fn messages_without_ids_stay_alone_and_a_circle_of_answers_is_one_conversation() {
+    let answer = |id, message: &str, to: &str| Email { in_reply_to: to.into(), ..email(id, message, to) };
+    let mail = [email(1, "", ""), email(2, " ", "<>"), answer(3, "x", "y"), answer(4, "y", "x"), answer(5, "z", "gone"), answer(6, "self", "self")];
+    assert_eq!(groups(&mail), [vec![1], vec![2], vec![3, 4], vec![5], vec![6]]);
+    let parents = conversation::known_parents(&mail.iter().collect::<Vec<_>>());
+    assert_eq!(parents, [(3, 4), (4, 3)].into(), "a parent that never came, or the message itself, is no parent");
 }
 
 #[test]

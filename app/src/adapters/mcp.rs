@@ -142,10 +142,9 @@ pub fn call(store: &mut Store, name: &str, a: &Value) -> Result<(String, bool), 
             let mut display = store.clone();
             crate::infrastructure::search_support::resolve_region(&mut display);
             let e = display.email(id).ok_or("No such email")?;
-            let thread: Vec<String> = display
-                .emails
+            let thread: Vec<String> = crate::domain::conversation::thread(&display, e)
                 .iter()
-                .filter(|o| o.thread_id == e.thread_id && o.id != e.id)
+                .filter(|o| o.id != e.id)
                 .map(|o| actions::email_text(&display, o, true))
                 .collect();
             let mut s = actions::email_text(&display, e, true);

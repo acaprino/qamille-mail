@@ -4,7 +4,7 @@ use super::mail_sync_status::{MailSyncStatus, SyncPhase, SyncProgress};
 use super::reader_cache::{PreloadKey, ReaderCache};
 pub use super::reader_cache::{PRELOAD_BYTES, PRELOAD_ENTRIES, PRELOAD_ENTRY_BYTES, PreloadStats};
 use crate::domain::activity::{ActivityKind, NewActivity, code};
-use crate::domain::conversation::{REPLY_CAP, ReplyNode, reply_nodes, reply_tree};
+use crate::domain::conversation::{self, REPLY_CAP, ReplyNode, View, conversation_ids, reply_nodes, reply_tree};
 use crate::domain::search;
 use crate::domain::{actions, emails::SharedEmail, mail_identity::{content_revision, members_revision}, model::{Account, Email}, rules};
 use serde::{Deserialize, Serialize};
@@ -635,6 +635,7 @@ impl MailService {
             }
             summary
         };
+        let view = View::of(&q.folder);
         let mut mails: Vec<&Email> = store
             .emails
             .iter()
@@ -645,29 +646,13 @@ impl MailService {
                 if let Some(ranks) = &search_ranks {
                     return ranks.contains_key(&e.id);
                 }
-                match q.folder.as_str() {
-                    "" | "Inbox" => {
-                        e.folder == "Inbox" && !e.done && !e.is_snoozed(now) && !e.waits_until_after(now)
-                    }
-                    "Waiting" => e.is_waiting(),
-                    "Tasks" => {
-                        e.is_task() && !e.done && !matches!(e.folder.as_str(), "Trash" | "Spam")
-                    }
-                    "Snoozed" => {
-                        e.is_snoozed(now) && !matches!(e.folder.as_str(), "Trash" | "Spam")
-                    }
-                    f if f.starts_with("label:") => {
-                        e.labels.iter().any(|l| l == &f[6..])
-                            && !matches!(e.folder.as_str(), "Trash" | "Spam")
-                    }
-                    f => e.folder.eq_ignore_ascii_case(f),
-                }
+                view.holds(e, now)
             })
             .collect();
         if let Some(ranks) = &search_ranks {
             mails.sort_by_key(|e| ranks.get(&e.id));
         } else {
-            mails.sort_by_key(|e| (std::cmp::Reverse(e.inbox_date()), std::cmp::Reverse(e.id)));
+            mails.sort_by_key(|e| conversation::list_order(e));
         }
         let limit = if q.limit == 0 {
             60
@@ -675,11 +660,11 @@ impl MailService {
             q.limit.clamp(1, 100)
         };
         let end = q.offset.saturating_add(limit);
-        let inbox_counts = search_ranks.is_none() && matches!(q.folder.as_str(), "" | "Inbox");
+        let inbox_counts = search_ranks.is_none() && view == View::Inbox;
         let unread_total = inbox_counts.then(|| mails.iter().filter(|e| !e.read).count());
         // A pin holds the whole conversation at the top: every message of a conversation with a pinned one
         // is in Pins, also a reply that arrived after the pin.
-        let conversations = crate::domain::mail_export::conversation_ids(&store.emails);
+        let conversations = conversation_ids(&store.emails);
         let pinned_conversations: std::collections::HashSet<u64> = store
             .emails
             .iter()
@@ -720,54 +705,47 @@ impl MailService {
                 priority_total,
             });
         }
-        let mut summaries: Vec<EmailSummary> = Vec::new();
-        if q.threads {
-            let mut positions = std::collections::HashMap::new();
-            for email in mails {
-                let group = conversations[&email.id];
-                if let Some(&index) = positions.get(&group) {
-                    let summary: &mut EmailSummary = &mut summaries[index];
-                    summary.message_ids.push(email.id);
-                    summary.read &= email.read;
-                    summary.pinned |= email.pinned;
-                    summary.done &= email.done;
-                    summary.attachment_count += crate::domain::pec::attachment_count(email);
-                    for label in &email.labels {
-                        if !summary.labels.contains(label) {
-                            summary.labels.push(label.clone());
-                        }
-                    }
-                    let section = rules::section_of(email).label();
-                    let rank = |s: &str| {
-                        rules::Section::ORDER.iter().position(|section| section.label() == s).unwrap_or(usize::MAX)
-                    };
-                    if rank(section) < rank(&summary.section) {
-                        summary.section = section.into();
-                    }
-                } else {
-                    positions.insert(group, summaries.len());
-                    summaries.push(pinned_with_its_conversation(summarize(email)));
-                }
+        let mut positions = std::collections::HashMap::new();
+        let mut groups: Vec<Vec<&Email>> = Vec::new();
+        for email in mails {
+            let index = *positions.entry(conversations[&email.id]).or_insert(groups.len());
+            if index == groups.len() {
+                groups.push(Vec::new());
             }
+            groups[index].push(email);
         }
-        let total = summaries.len();
+        let total = groups.len();
+        let rows: Vec<_> = groups
+            .into_iter()
+            .filter_map(|members| {
+                let pinned = pinned_conversations.contains(&conversations[&members.first()?.id]);
+                Some((conversation::row(&members, pinned)?, members))
+            })
+            .collect();
         let priority_total = inbox_counts.then(|| {
-            summaries
-                .iter()
-                .filter(|s| !s.read && s.section == rules::Section::Priority.label())
-                .count()
+            rows.iter().filter(|(row, _)| row.unread > 0 && row.section == rules::Section::Priority).count()
         });
-        let mut items: Vec<EmailSummary> =
-            summaries.into_iter().skip(q.offset).take(limit).collect();
-        let shown: std::collections::HashMap<u64, usize> = items.iter().enumerate().map(|(at, item)| (item.id, at)).collect();
-        for email in &store.emails {
-            if let Some(&at) = shown.get(&email.id) {
-                items[at].revision = content_revision(email);
-            }
-        }
-        for item in &mut items {
-            item.conversation_id = conversations[&item.id];
-        }
+        let mut items: Vec<EmailSummary> = rows
+            .into_iter()
+            .skip(q.offset)
+            .take(limit)
+            .map(|(row, members)| {
+                let mut summary = summarize(members[0]);
+                summary.message_ids = members.iter().map(|e| e.id).collect();
+                summary.read = row.unread == 0;
+                summary.pinned = row.pinned;
+                summary.done = row.done;
+                summary.attachment_count = row.attachments;
+                summary.section = row.section.label().into();
+                for label in members.iter().skip(1).flat_map(|e| &e.labels) {
+                    if !summary.labels.contains(label) {
+                        summary.labels.push(label.clone());
+                    }
+                }
+                summary.conversation_id = conversations[&summary.id];
+                summary.with_revision(members[0])
+            })
+            .collect();
         // The other messages of each conversation hang under the rows of this page only, and
         // a search stays a flat list of matches (ADR-0010).
         if search_ranks.is_none() {
@@ -1344,7 +1322,7 @@ impl MailService {
         let email = store.emails.shared().find(|email| email.id == key.id)
             .filter(|email| email.account_id == key.account_id && content_revision(email) == key.revision)?;
         if !key.members_revision.is_empty() {
-            let groups = crate::domain::mail_export::conversation_ids(&store.emails);
+            let groups = conversation_ids(&store.emails);
             let members = store.emails.iter().filter(|member| groups[&member.id] == groups[&key.id]);
             if members_revision(members) != key.members_revision {
                 return None;
@@ -1418,7 +1396,7 @@ impl MailService {
         let anchor = store
             .email(id)
             .ok_or_else(|| AppError::missing("Message"))?;
-        Ok(crate::domain::mail_export::thread(&store, anchor))
+        Ok(conversation::thread(&store, anchor))
     }
     /// The other messages of the conversation a list row stands for, in the same tree order as
     /// the row's own `replies`; this is how the ones beyond `REPLY_CAP` are read. `limit` is
@@ -1433,7 +1411,7 @@ impl MailService {
     ) -> AppResult<Vec<ConversationReply>> {
         let store = crate::domain::undo::project(self.context.read()?);
         store.email(main_id).ok_or_else(|| AppError::missing("Message"))?;
-        let groups = crate::domain::mail_export::conversation_ids(&store.emails);
+        let groups = conversation_ids(&store.emails);
         let limit = if limit == 0 { REPLY_CAP } else { limit.clamp(1, 100) };
         Ok(reply_nodes(&store, &groups, main_id, folder)
             .iter()
@@ -1469,7 +1447,7 @@ impl MailService {
         let anchor = store
             .email(id)
             .ok_or_else(|| AppError::missing("Message"))?;
-        let local = crate::domain::mail_export::thread(&store, anchor);
+        let local = conversation::thread(&store, anchor);
         let account = store
             .account(anchor.account_id)
             .ok_or_else(|| AppError::missing("Account"))?;
@@ -1835,7 +1813,7 @@ impl MailService {
     fn unpin_the_rest_of_the_conversation(&self, id: u64) -> AppResult<()> {
         let others: Vec<u64> = {
             let store = self.context.read_shared()?;
-            let conversations = crate::domain::mail_export::conversation_ids(&store.emails);
+            let conversations = conversation_ids(&store.emails);
             let Some(conversation) = conversations.get(&id).copied() else {
                 return Ok(());
             };

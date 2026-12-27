@@ -495,6 +495,73 @@ fn pu14_stopping_leaves_alone_what_was_not_started() {
     assert!(h.context.read().unwrap().undo_actions.is_empty());
 }
 
+/// The list of the Inbox holds the newest messages only: an earlier one is told by the copy on this computer.
+#[test]
+fn pu14_a_lost_answer_about_an_earlier_message_ends_at_the_next_sync() {
+    let h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    h.seed((400..403).map(|number| message(a, number, "Inbox", "Preventivo")).collect());
+    let kept = h.rules.save(rule(a, vec![from_supplier()], RuleAction::Archive)).unwrap();
+    h.refuse(401, LOST);
+    let preview = h.rules.preview(kept.clone()).unwrap();
+    h.rules.apply(preview.token).unwrap();
+    h.work();
+    assert_eq!((h.state_of(401), h.entry(kept.id).run.unwrap().pending), (Some(DecisionState::Uncertain), 1));
+    h.recover();
+    h.sync(vec![Email { from_addr: "altri@x.test".into(), ..message(a, 409, "Inbox", "Altro") }]);
+    h.work();
+    let run = h.entry(kept.id).run.unwrap();
+    assert_eq!((run.done, run.pending, h.stored(401).folder.as_str()), (3, 0, "Archive"));
+}
+
+#[test]
+fn pu14_stopping_reaches_an_action_whose_end_nobody_saw() {
+    let h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    h.seed((410..413).map(|number| message(a, number, "Inbox", "Preventivo")).collect());
+    let kept = h.rules.save(rule(a, vec![from_supplier()], RuleAction::Archive)).unwrap();
+    (411..413).for_each(|number| h.refuse(number, LOST));
+    let preview = h.rules.preview(kept.clone()).unwrap();
+    h.rules.apply(preview.token).unwrap();
+    h.work();
+    let run = h.entry(kept.id).run.unwrap().run;
+    h.rules.stop(kept.id, run).unwrap();
+    h.recover();
+    let shown = h.entry(kept.id).run.unwrap();
+    assert_eq!((shown.done, shown.cancelled, shown.pending), (1, 2, 0));
+    // The provider had archived one of the two. The other stays where it is.
+    h.sync(vec![message(a, 411, "Archive", "Preventivo"), message(a, 412, "Inbox", "Preventivo")]);
+    h.work();
+    let shown = h.entry(kept.id).run.unwrap();
+    assert_eq!((shown.done, shown.cancelled, shown.error), (2, 1, None));
+    assert_eq!((h.applied().len(), h.stored(412).folder.as_str()), (1, "Inbox"));
+    assert_eq!(h.rules.take_back(kept.id, run).unwrap(), 2, "what turned out done can be taken back");
+    h.work();
+    let again = h.rules.preview(kept).unwrap();
+    assert_eq!(h.rules.apply(again.token).unwrap(), 3, "nothing is still being applied");
+}
+
+/// A mailbox has few places in the queue: those of an application that is stopped go to the next one.
+#[test]
+fn pu14_stopping_an_application_leaves_its_places_to_the_next() {
+    let h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    h.seed((420..428).map(|number| message(a, number, "Inbox", "Preventivo")).collect());
+    h.seed((430..433).map(|number| Email { from_addr: "altri@x.test".into(), ..message(a, number, "Inbox", "Fattura") }).collect());
+    let [first, second] = [from_supplier(), Condition::Subject { value: "fattura".into() }].map(|condition| {
+        let kept = h.rules.save(rule(a, vec![condition], RuleAction::Seen)).unwrap();
+        (420..433).for_each(|number| h.refuse(number, UNREACHABLE));
+        let preview = h.rules.preview(kept.clone()).unwrap();
+        h.rules.apply(preview.token).unwrap();
+        h.work();
+        kept.id
+    });
+    h.rules.stop(first, h.entry(first).run.unwrap().run).unwrap();
+    h.recover();
+    h.work();
+    assert_eq!((h.entry(first).run.unwrap().cancelled, h.entry(second).run.unwrap().done), (8, 3));
+}
+
 #[test]
 fn pu15_the_first_rule_that_matches_decides_an_arrival_once() {
     let mut h = harness(Some(NOW - 600));
@@ -709,6 +776,22 @@ fn pu15_a_rule_gives_way_to_what_the_person_did() {
     assert_eq!(([111, 112].map(|number| h.stored(number).read), h.state_of(111)), ([false; 2], None));
 }
 
+#[test]
+fn pu15_a_rule_that_could_not_decide_gives_way_too() {
+    let h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    h.rules.save(rule(a, vec![Condition::Attachment], RuleAction::Seen)).unwrap();
+    let listed = |attachments: Vec<Attachment>| Email { remote_only: true, attachments_unknown: attachments.is_empty(), attachments, ..message(a, 119, "Inbox", "Preventivo") };
+    h.sync(vec![listed(Vec::new())]);
+    assert_eq!(h.state_of(119), Some(DecisionState::Waiting));
+    h.undo.queue_mail(h.stored(119).id, "markAsUnseen".into(), None).unwrap();
+    h.clock.0.fetch_add(60_000, Ordering::SeqCst);
+    h.work();
+    h.sync(vec![listed(vec![Attachment { name: "Preventivo.pdf".into(), ..Default::default() }])]);
+    h.work();
+    assert!(!h.stored(119).read, "the person wanted it unread");
+}
+
 /// The history and the search index write messages too, and not every sync lists what they wrote.
 #[test]
 fn pu15_an_arrival_is_decided_whoever_wrote_it_first() {
@@ -841,6 +924,32 @@ fn pu15_a_lost_answer_is_told_by_the_next_sync() {
     h.sync(vec![message(a, 132, "Inbox", "Preventivo")]);
     h.work();
     assert_eq!((h.applied().len(), h.state_of(132)), (1, Some(DecisionState::Done)));
+}
+
+/// The rule asks for something else since: what it asked for before is not done again.
+#[test]
+fn pu15_a_lost_answer_is_not_asked_again_for_a_rule_that_changed() {
+    let h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    let kept = h.rules.save(rule(a, vec![from_supplier()], RuleAction::Archive)).unwrap();
+    h.refuse(133, LOST);
+    h.sync(vec![message(a, 133, "Inbox", "Preventivo")]);
+    h.work();
+    assert_eq!(h.state_of(133), Some(DecisionState::Uncertain));
+    h.recover();
+    h.rules.save(Rule { action: RuleAction::Seen, ..kept }).unwrap();
+    let next = || {
+        h.sync(vec![message(a, 133, "Inbox", "Preventivo")]);
+        h.work();
+        (h.applied().len(), h.stored(133).folder, h.state_of(133))
+    };
+    assert_eq!(next(), (0, "Inbox".to_owned(), Some(DecisionState::Cancelled)));
+    // The same when the answer is lost after the change.
+    h.context.update(|store| {
+        store.rule_decisions[0].state = DecisionState::Uncertain;
+        Ok(())
+    }).unwrap();
+    assert_eq!(next(), (0, "Inbox".to_owned(), Some(DecisionState::Cancelled)));
 }
 
 /// Qamille stayed closed for days: what is about to happen to the mail that comes in can still be stopped.

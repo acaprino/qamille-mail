@@ -336,7 +336,19 @@ pub struct RuleDecision {
     /// The notification of the message waits for the outcome.
     pub held: bool,
     pub at: i64,
+    /// Why it failed or waits. Beside `Cancelled`: stopped while nobody knew whether the provider had done it, which the
+    /// next sync tells.
     pub error: Option<String>,
+}
+impl RuleDecision {
+    /// It ends here, with nothing left to do, to tell or to announce.
+    fn close(&mut self, state: DecisionState, now_ms: i64) {
+        self.state = state;
+        self.undo_id = None;
+        self.held = false;
+        self.error = None;
+        self.at = now_ms / 1000;
+    }
 }
 
 /// How the decisions of a rule about its arrivals, or of one application to earlier mail, ended so far.
@@ -455,11 +467,8 @@ fn feed(store: &mut Store, now_ms: i64) -> bool {
         }
         let email = heads(store, &[decision.email_id]).remove(&decision.email_id);
         if let Some(state) = moot(decision, email.as_deref()) {
-            let decision = &mut store.rule_decisions[index];
-            decision.state = state;
-            // Whoever moved or read it knows of it: there is nothing left to announce.
-            decision.held = false;
-            decision.at = now_ms / 1000;
+            // Whoever moved or read it knows of it.
+            store.rule_decisions[index].close(state, now_ms);
             continue;
         }
         *running += 1;
@@ -476,7 +485,7 @@ pub fn give_way(store: &mut Store, email_id: u64, action: &str, value: Option<&s
     let mut any = false;
     for decision in store.rule_decisions.iter_mut().filter(|decision| decision.email_id == email_id && decision.action.meets(action, value)) {
         match decision.state {
-            DecisionState::Planned | DecisionState::Uncertain => {}
+            DecisionState::Waiting | DecisionState::Planned | DecisionState::Uncertain => {}
             DecisionState::Queued => {
                 let waits = |id: &u64| store.undo_actions.iter().any(|action| action.id == *id && action.status == UndoStatus::Pending);
                 let Some(undo_id) = decision.undo_id.filter(waits) else { continue };
@@ -484,10 +493,7 @@ pub fn give_way(store: &mut Store, email_id: u64, action: &str, value: Option<&s
             }
             _ => continue,
         }
-        decision.state = DecisionState::Cancelled;
-        decision.undo_id = None;
-        decision.held = false;
-        decision.at = now_ms / 1000;
+        decision.close(DecisionState::Cancelled, now_ms);
         any = true;
     }
     store.undo_actions.retain(|action| !dropped.contains(&action.id));
@@ -515,10 +521,7 @@ pub fn drop_moot(store: &mut Store, email_id: u64, now_ms: i64) -> bool {
         }
         if let Some(state) = moot(decision, view.email(email_id)) {
             dropped.push(undo_id);
-            decision.state = state;
-            decision.undo_id = None;
-            decision.held = false;
-            decision.at = now_ms / 1000;
+            decision.close(state, now_ms);
         }
     }
     if dropped.is_empty() {
@@ -588,30 +591,33 @@ pub fn settle(store: &mut Store, ids: &[u64], outcome: Outcome, now_ms: i64) -> 
     (settled, announced)
 }
 
-/// Stops what `chosen` still has to start; what the provider is already doing ends by itself. Answers the
-/// messages to announce now.
+/// Stops what `chosen` still has to start, and leaves the room to the others; what the provider is already doing
+/// ends by itself. Answers the messages to announce now.
 pub fn stop(store: &mut Store, now_ms: i64, chosen: impl Fn(&RuleDecision) -> bool) -> Announced {
     let waiting: HashSet<u64> = store.undo_actions.iter().filter(|action| action.status == UndoStatus::Pending).map(|action| action.id).collect();
     let mut dropped = Vec::new();
     let mut announced = Vec::new();
     for decision in store.rule_decisions.iter_mut().filter(|decision| chosen(decision)) {
-        decision.state = match decision.state {
-            DecisionState::Planned => DecisionState::Cancelled,
+        // The next sync still says what became of one whose end nobody saw (`reconcile`).
+        let unseen = decision.error.clone().filter(|_| decision.state == DecisionState::Uncertain);
+        let state = match decision.state {
+            DecisionState::Planned | DecisionState::Uncertain => DecisionState::Cancelled,
             DecisionState::UndoPlanned => DecisionState::Done,
             DecisionState::Queued | DecisionState::Undoing => {
                 let Some(undo_id) = decision.undo_id.filter(|id| waiting.contains(id)) else { continue };
                 dropped.push(undo_id);
-                decision.undo_id = None;
                 if decision.state == DecisionState::Undoing { DecisionState::Done } else { DecisionState::Cancelled }
             }
             _ => continue,
         };
-        decision.at = now_ms / 1000;
-        if std::mem::take(&mut decision.held) {
+        if decision.held {
             announced.push((decision.account_id, decision.email_id));
         }
+        decision.close(state, now_ms);
+        decision.error = unseen;
     }
     store.undo_actions.retain(|action| !dropped.contains(&action.id));
+    feed(store, now_ms);
     announced
 }
 
@@ -702,8 +708,10 @@ pub struct Listed {
 pub fn receive(store: &mut Store, account_id: u32, listed: &[Listed], arrived: &mut Vec<u64>, queue: bool, now_ms: i64) -> bool {
     let now = now_ms / 1000;
     tidy(store, account_id, now);
+    if queue {
+        reconcile(store, account_id);
+    }
     let listed: HashMap<u64, &Listed> = listed.iter().map(|row| (row.id, row)).collect();
-    let repeated = queue && reconcile(store, account_id, &listed, now_ms);
     let rules: Vec<Rule> = store.rules.iter().filter(|rule| rule.enabled && rule.account_id == account_id).cloned().collect();
     let waiting: HashMap<u64, usize> = store
         .rule_decisions
@@ -713,7 +721,7 @@ pub fn receive(store: &mut Store, account_id: u32, listed: &[Listed], arrived: &
         .map(|(index, decision)| (decision.email_id, index))
         .collect();
     if rules.is_empty() && waiting.is_empty() {
-        return repeated;
+        return queue && feed(store, now_ms);
     }
     // Every id given since the last look, of whatever it is: the messages of this mailbox are among them.
     let last_id = store.next_id;
@@ -787,12 +795,12 @@ pub fn receive(store: &mut Store, account_id: u32, listed: &[Listed], arrived: &
             None => store.rule_decisions.push(decision),
         }
     }
-    (queue && feed(store, now_ms)) || repeated
+    queue && feed(store, now_ms)
 }
 
-/// An action whose end nobody saw: the message as the sync found it says whether it happened. Whether one
-/// goes back to the queue.
-fn reconcile(store: &mut Store, account_id: u32, listed: &HashMap<u64, &Listed>, now_ms: i64) -> bool {
+/// An action whose end nobody saw: the message as the sync left it says whether it happened. One that did not is
+/// asked again, unless the rule was stopped, switched off or changed meanwhile.
+fn reconcile(store: &mut Store, account_id: u32) {
     // An older Qamille, which does not know the rules, carried out the row as one of the person.
     for decision in &mut store.rule_decisions {
         if decision.undo_id.is_some_and(|id| !store.undo_actions.iter().any(|action| action.id == id)) {
@@ -800,26 +808,27 @@ fn reconcile(store: &mut Store, account_id: u32, listed: &HashMap<u64, &Listed>,
             decision.state = if decision.state.undoing() { DecisionState::Done } else { DecisionState::Uncertain };
         }
     }
-    let mut queued = false;
     for index in 0..store.rule_decisions.len() {
         let decision = &store.rule_decisions[index];
-        if decision.account_id != account_id || decision.state != DecisionState::Uncertain {
+        let stopped = decision.state == DecisionState::Cancelled && decision.error.is_some();
+        if decision.account_id != account_id || !(stopped || decision.state == DecisionState::Uncertain) {
             continue;
         }
         let Some(email) = heads(store, &[decision.email_id]).remove(&decision.email_id) else { continue };
-        if decision.action.done(&email) {
-            store.rule_decisions[index].state = DecisionState::Done;
-        } else if decision.action != RuleAction::Archive || listed.contains_key(&decision.email_id) {
-            // A label or a read mark given twice is the same one; a message is archived again only from the Inbox.
-            if store.rules.iter().any(|rule| rule.id == decision.rule_id && rule.enabled) {
-                enqueue(store, index, now_ms);
-                queued = true;
-            } else {
-                store.rule_decisions[index].state = DecisionState::Cancelled;
-            }
-        }
+        let asks = |rule: &Rule| rule.id == decision.rule_id && rule.enabled && rule.revision == decision.revision;
+        let state = if decision.action.done(&email) {
+            DecisionState::Done
+        } else if !stopped && store.rules.iter().any(asks) {
+            // The same label, read mark or archiving asked twice changes nothing more. Whether this sync listed the message
+            // says nothing: the list of the Inbox holds the newest ones only.
+            DecisionState::Planned
+        } else {
+            DecisionState::Cancelled
+        };
+        let decision = &mut store.rule_decisions[index];
+        decision.state = state;
+        decision.error = None;
     }
-    queued
 }
 
 /// Drops the decisions of the messages this computer no longer has, with their rows of the queue, those about

@@ -280,6 +280,36 @@ pub fn store() -> Store {
     store
 }
 
+/// One change of the many a mailbox sees in years, of any kind. `next` is the last id given.
+#[allow(dead_code)]
+pub fn random_change(rng: &mut Rng, store: &mut Store, next: &mut u64) {
+    let any = |rng: &mut Rng, store: &Store| rng.next(store.emails.len() as u64) as usize;
+    let at = any(rng, store);
+    let other = store.emails[any(rng, store)].clone();
+    let mut new = |answers: &str| {
+        *next += 1;
+        mail(*next, other.account_id, "Inbox", &format!("nuovo-{next}@x"), answers, NOW - 1_000 + *next as i64 % 997)
+    };
+    match rng.next(15) {
+        0 | 1 => store.emails[at].read = !store.emails[at].read,
+        2 => store.emails[at].folder = ["Inbox", "Archive", "Trash", "Spam"][rng.next(4) as usize].into(),
+        3 => store.emails[at].labels = vec!["Progetto".into(), "Viaggi".into()],
+        4 => drop(store.emails.remove(at)),
+        5 => store.emails.push(new(&other.message_id)),
+        // The parent of messages already here arrives after them, and answers another conversation.
+        6 => store.emails.push(Email { message_id: other.thread_id.clone(), ..new(&store.emails[at].message_id) }),
+        7 => store.emails[at].thread_id = other.message_id.clone(),
+        8 => store.emails[at].account_id = 3 - store.emails[at].account_id,
+        9 => store.emails[at].pinned = !store.emails[at].pinned,
+        10 => store.emails[at].done = !store.emails[at].done,
+        // Before the messages already here: all the ones after it are stored again.
+        11 => store.emails.insert(at, new(&other.message_id)),
+        12 => store.emails[at].snoozed_until = Some(DEADLINE),
+        13 => store.emails[at].attachments.clear(),
+        _ => store.emails[at].message_id = String::new(),
+    }
+}
+
 /// The quote after its PDF was replaced: the same message, another file.
 #[allow(dead_code)]
 pub fn quote_with_another_pdf() -> Email {

@@ -3,24 +3,29 @@
 //!
 //! `support/conversation_reference.txt` was written from the path that computed everything in
 //! memory, before the conversations moved to SQLite: every later phase is compared with it.
+//! Then the conversations SQLite keeps: they follow every write of mail, C1 and C2 included. Their
+//! first building on an existing archive is in `conversation_migration.rs`.
 use qamille::{
     application::{
         AppResult, ServiceContext,
         assistant::AssistantService,
         indexing_ports::IndexContent,
         mail::{MailQuery, MailService},
+        maintenance::MaintenanceService,
         ports::*,
     },
-    domain::conversation::conversation_ids,
+    domain::conversation::{View, conversation_ids, list_order},
     infrastructure::{
         fake_compute::{FakeCompute, Inferences},
         gateways::LocalSearch,
         repository::MemoryRepository,
+        sqlite_store::SqliteStoreRepository,
     },
     model::*,
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
+    path::Path,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -29,7 +34,10 @@ use std::{
 
 #[path = "support/conversation_sample.rs"]
 mod sample;
-use sample::{CERTIFIED, NOW, WORK, id};
+#[path = "support/saved_conversations.rs"]
+mod saved_conversations;
+use sample::{CERTIFIED, NOW, WORK, id, mail};
+use saved_conversations::*;
 
 struct FixedClock;
 impl Clock for FixedClock {
@@ -163,11 +171,11 @@ fn view(mail: &MailService, folder: &str, account_id: Option<u32>) -> Vec<String
 }
 
 /// The views of each account and of both together, by a readable name.
-fn views(mail: &MailService) -> BTreeMap<String, Vec<String>> {
+fn views(service: &MailService) -> BTreeMap<String, Vec<String>> {
     let mut all = BTreeMap::new();
     for (scope, account) in [("work", Some(WORK)), ("certified", Some(CERTIFIED)), ("both", None)] {
         for folder in VIEWS {
-            all.insert(format!("{folder} {scope}"), view(mail, folder, account));
+            all.insert(format!("{folder} {scope}"), view(service, folder, account));
         }
     }
     all
@@ -266,9 +274,11 @@ fn reference(store: &Store, mail: &MailService) -> String {
     text
 }
 
+const REFERENCE: &str = include_str!("support/conversation_reference.txt");
+
 /// Compared line by line: a difference names the row, not 1,000 lines of text.
 fn same_as_the_reference(found: &str) {
-    let saved = include_str!("support/conversation_reference.txt");
+    let saved = REFERENCE;
     if found == saved {
         return;
     }
@@ -316,4 +326,262 @@ fn the_sample_has_the_cases_it_was_made_for() {
     assert!(!together(&id::NAMELESS), "messages without identifiers");
     assert!(id::SAME_TIME[1] > i64::MAX as u64);
     assert_eq!(serde_json::to_string(&store).unwrap(), serde_json::to_string(&sample::store()).unwrap(), "the seed gives the same mail each time");
+}
+
+// ---- The conversations SQLite keeps ----
+
+/// The sample in a database of its own, with its conversations ready.
+fn ready(store: &Store) -> (Scratch, Arc<SqliteStoreRepository>) {
+    let scratch = Scratch::new();
+    let repository = Arc::new(SqliteStoreRepository::open(scratch.db()).unwrap());
+    save(repository.as_ref(), store);
+    build(&repository, NOW, 37);
+    (scratch, repository)
+}
+
+fn change(repository: &SqliteStoreRepository, mut change: impl FnMut(&mut Store)) {
+    repository
+        .transaction(&mut |store| {
+            change(store);
+            Ok(())
+        })
+        .unwrap();
+}
+
+/// The lists of the reference written again from the saved rows alone: an index gives the order, the
+/// members and the rule of the view give the messages a command acts on.
+fn saved_lists(db: &Path, store: &Store) -> BTreeMap<String, Vec<String>> {
+    let raw = rusqlite::Connection::open(db).unwrap();
+    let emails: HashMap<u64, &Email> = store.emails.iter().map(|email| (email.id, email)).collect();
+    let mut members: HashMap<i64, Vec<&Email>> = HashMap::new();
+    let mut statement = raw.prepare("SELECT conversation_id, email_id FROM conversation_members").unwrap();
+    for row in statement.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)? as u64))).unwrap() {
+        let (conversation, email) = row.unwrap();
+        members.entry(conversation).or_default().push(emails[&email]);
+    }
+    let mut lists = BTreeMap::new();
+    for (scope, account) in [("work", Some(WORK)), ("certified", Some(CERTIFIED)), ("both", None)] {
+        for folder in VIEWS {
+            let shown = View::of(folder);
+            let mut lines = Vec::new();
+            let (mut total_unread, mut priority) = (0, 0);
+            let mut statement = raw
+                .prepare(
+                    "SELECT conversation_id, head_id, section, pinned, done, unread, attachments, messages FROM conversation_rows \
+                     WHERE view_key = ?1 AND (?2 IS NULL OR account_id = ?2) \
+                     ORDER BY sort_date DESC, (head_id < 0) DESC, head_id DESC",
+                )
+                .unwrap();
+            let mut rows = statement.query((shown.key(), account)).unwrap();
+            while let Some(row) = rows.next().unwrap() {
+                let mut held: Vec<_> =
+                    members[&row.get::<_, i64>(0).unwrap()].iter().copied().filter(|email| shown.holds(email, NOW)).collect();
+                held.sort_by_key(|email| list_order(email));
+                let (head, section) = (row.get::<_, i64>(1).unwrap() as u64, row.get::<_, String>(2).unwrap());
+                let (pinned, done, unread) = (row.get::<_, bool>(3).unwrap(), row.get::<_, bool>(4).unwrap(), row.get::<_, i64>(5).unwrap());
+                assert_eq!(row.get::<_, i64>(7).unwrap(), held.len() as i64, "the count of {folder} {scope}, row {head}");
+                total_unread += unread;
+                priority += usize::from(unread > 0 && section == "Priority");
+                lines.push(format!(
+                    "{head} [{}] {section}{}{}{} files={}",
+                    numbers(held.iter().map(|email| email.id)),
+                    if unread == 0 { "" } else { " unread" },
+                    if pinned { " pinned" } else { "" },
+                    if done { " done" } else { "" },
+                    row.get::<_, i64>(6).unwrap(),
+                ));
+            }
+            let inbox = folder == "Inbox";
+            let headline = format!(
+                "rows={} unread={:?} priority={:?}",
+                lines.len(),
+                inbox.then_some(total_unread),
+                inbox.then_some(priority)
+            );
+            lines.insert(0, headline);
+            lists.insert(format!("{folder} {scope}"), lines);
+        }
+    }
+    lists
+}
+
+#[test]
+fn the_saved_conversations_give_the_lists_of_the_reference() {
+    let store = sample::store();
+    let (scratch, repository) = ready(&store);
+    assert_saved(&scratch.db(), &store, NOW);
+    let mut sections: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    let mut name = "";
+    for line in REFERENCE.lines() {
+        if let Some(title) = line.strip_prefix("# ") {
+            name = title;
+        } else if !line.is_empty() {
+            sections.entry(name).or_default().push(line);
+        }
+    }
+    let lists = saved_lists(&scratch.db(), &store);
+    assert_eq!(lists.len(), 36);
+    for (name, lines) in &lists {
+        assert_eq!(lines, &sections[name.as_str()], "{name}");
+    }
+    let mut groups: Vec<_> =
+        saved(&scratch.db()).keys().map(|(account, members)| format!("{account}: {}", numbers(members.iter().copied()))).collect();
+    groups.sort();
+    assert_eq!(groups, sections["conversations"]);
+    assert_eq!(repository.whole_reads(), 1, "the building reads batches, never the whole mailbox");
+}
+
+#[test]
+fn every_write_keeps_the_saved_conversations_equal_to_the_rules() {
+    let (scratch, repository) = ready(&sample::store());
+    let mut rng = sample::Rng::new(sample::SEED);
+    let mut next = 20_000;
+    for step in 0..150 {
+        change(&repository, |store| sample::random_change(&mut rng, store, &mut next));
+        if step % 5 == 0 {
+            assert_saved(&scratch.db(), &repository.read().unwrap(), NOW);
+        }
+    }
+    assert_saved(&scratch.db(), &repository.read().unwrap(), NOW);
+    let states = states(&scratch.db());
+    assert!(states.values().all(|state| *state == ("ready".to_string(), 1)), "no write had to start an account again: {states:?}");
+
+    // An account that goes away takes its conversations with it.
+    change(&repository, |store| {
+        store.accounts.retain(|account| account.id != CERTIFIED);
+        store.emails.retain(|email| email.account_id != CERTIFIED);
+    });
+    assert_saved(&scratch.db(), &repository.read().unwrap(), NOW);
+    assert_eq!(saved_conversations::states(&scratch.db()).keys().copied().collect::<Vec<_>>(), [WORK]);
+}
+
+/// Two conversations in one account, and in the other the same keys as the second.
+fn two_conversations() -> Store {
+    let mut store = sample::store();
+    store.emails = vec![
+        mail(1, WORK, "Inbox", "a-1@x", "", 100),
+        mail(2, WORK, "Inbox", "a-2@x", "a-1@x", 110),
+        // Their parent has not arrived: only its key joins them.
+        mail(3, WORK, "Inbox", "b-1@x", "ponte@x", 120),
+        mail(4, WORK, "Inbox", "b-2@x", "ponte@x", 130),
+        mail(5, CERTIFIED, "Inbox", "b-1@x", "ponte@x", 120),
+    ]
+    .into();
+    store
+}
+
+#[test]
+fn c1_a_late_key_joins_two_conversations_and_its_removal_parts_them() {
+    let (scratch, repository) = ready(&two_conversations());
+    let of = |email| conversation_of(&scratch.db(), email);
+    let ((_, first), before) = of(1);
+    let ((_, second), late) = of(3);
+    let (_, elsewhere) = of(5);
+    assert_eq!((first, second), (vec![1, 2], vec![3, 4]));
+
+    let vectors: Vec<_> = repository.read().unwrap().emails.iter().map(|email| (email.id, email.search_index.clone())).collect();
+    change(&repository, |store| store.emails.push(mail(6, WORK, "Inbox", "ponte@x", "a-2@x", 125)));
+    let ((account, together), joined) = of(3);
+    assert_eq!((account, together), (WORK, vec![1, 2, 3, 4, 6]));
+    assert_eq!(joined.id, before.id, "the conversation with the oldest message goes on");
+    assert!(joined.content > before.content);
+    assert_eq!(of(5), ((CERTIFIED, vec![5]), elsewhere.clone()), "the same key in another account joins nothing");
+
+    change(&repository, |store| store.emails.retain(|email| email.id != 6));
+    let ((_, first), after) = of(1);
+    let ((_, second), apart) = of(3);
+    assert_eq!((first, second), (vec![1, 2], vec![3, 4]));
+    assert_eq!(after.id, before.id);
+    assert!(apart.id > late.id && apart.id != before.id, "a conversation that ended does not lend its id: {} after {}", apart.id, late.id);
+    assert_eq!(of(5), ((CERTIFIED, vec![5]), elsewhere));
+    let now: Vec<_> = repository.read().unwrap().emails.iter().map(|email| (email.id, email.search_index.clone())).collect();
+    assert_eq!(now, vectors, "nothing asks to embed again messages that did not change");
+    assert_saved(&scratch.db(), &repository.read().unwrap(), NOW);
+
+    // The first message goes: the conversation keeps its id and is named after the next one.
+    change(&repository, |store| store.emails.retain(|email| email.id != 1));
+    let ((_, left), named) = of(2);
+    assert_eq!((left, named.id, named.anchor), (vec![2], before.id, 2));
+}
+
+#[test]
+fn c2_archiving_from_the_inbox_moves_only_what_the_inbox_shows() {
+    let mut store = sample::store();
+    // The certified message with its receipts and the answer, and one more that ended in Spam.
+    store.emails.push(mail(339, CERTIFIED, "Spam", "pec-spam@x", "pec-1@legal", 1_773_500_000));
+    let (scratch, repository) = ready(&store);
+    let service = MailService::new(context(repository.clone()));
+    let inbox = || {
+        let query = MailQuery { folder: "Inbox".into(), account_id: Some(CERTIFIED), threads: true, limit: 200, ..Default::default() };
+        service.list(query).unwrap().items
+    };
+    let row = inbox().into_iter().find(|row| row.message_ids.contains(&id::PEC_ANSWER)).unwrap();
+    assert_eq!(row.message_ids, [id::PEC_ANSWER, id::PEC_DELIVERED, id::PEC_ACCEPTED], "the commands of the row act on these");
+    let shown: Vec<_> = row.replies.iter().map(|reply| reply.id).collect();
+    assert!(shown.contains(&id::PEC_SENT) && !shown.contains(&339), "Sent is there to read, Spam is not: {shown:?}");
+    let ((_, members), saved) = conversation_of(&scratch.db(), id::PEC_ANSWER);
+    assert_eq!(members, [id::PEC_SENT, id::PEC_ACCEPTED, id::PEC_DELIVERED, id::PEC_ANSWER, 339]);
+    let counts = |rows: &BTreeMap<String, Row>| rows.iter().map(|(view, row)| (view.clone(), row.5, row.6)).collect::<Vec<_>>();
+    let line = |view: &str, messages, unread| (view.to_string(), messages, unread);
+    assert_eq!(
+        counts(&saved.rows),
+        [line("Inbox", 3, 2), line("folder:sent", 1, 0), line("folder:spam", 1, 1)],
+        "the unread message in Spam is in no other count"
+    );
+
+    for id in &row.message_ids {
+        service.act(*id, "archive", None).unwrap();
+    }
+    let folder = |id| repository.read().unwrap().email(id).unwrap().folder.clone();
+    assert_eq!(row.message_ids.iter().map(|id| folder(*id)).collect::<Vec<_>>(), ["Archive"; 3]);
+    assert_eq!((folder(id::PEC_SENT), folder(339)), ("Sent".into(), "Spam".into()));
+    assert!(inbox().iter().all(|row| !row.message_ids.contains(&id::PEC_ANSWER)));
+    let (_, after) = conversation_of(&scratch.db(), id::PEC_ANSWER);
+    assert_eq!(counts(&after.rows), [line("folder:archive", 3, 2), line("folder:sent", 1, 0), line("folder:spam", 1, 1)]);
+    assert_eq!((after.id, after.content), (saved.id, saved.content), "moving mail changes the lists, not what was written");
+    assert!(after.view > saved.view);
+    assert_saved(&scratch.db(), &repository.read().unwrap(), NOW);
+}
+
+#[test]
+fn revisions_tell_a_change_of_the_lists_from_a_change_of_the_text() {
+    let (scratch, repository) = ready(&sample::store());
+    let mut last = conversation_of(&scratch.db(), id::QUOTE).1;
+    let mut moved = |name: &str, edit: &dyn Fn(&mut Email)| {
+        change(&repository, |store| edit(store.email_mut(id::QUOTE).unwrap()));
+        let now = conversation_of(&scratch.db(), id::QUOTE).1;
+        let grown = (now.content - last.content, now.view - last.view);
+        assert_eq!(now.id, last.id, "{name}");
+        last = now;
+        grown
+    };
+    assert_eq!(moved("unread", &|email| email.read = false), (0, 1));
+    assert_eq!(moved("a label alone", &|email| email.labels.push("Nuova".into())), (0, 1));
+    assert_eq!(moved("its index", &|email| email.search_index.attempts = 1), (0, 0));
+    assert_eq!(moved("its text leaves this computer", &|email| (email.remote_only, email.body) = (true, String::new())), (0, 0));
+    assert_eq!(moved("another PDF", &|email| *email = Email { read: email.read, labels: email.labels.clone(), ..sample::quote_with_another_pdf() }), (1, 0));
+}
+
+#[test]
+fn a_snooze_that_ends_moves_the_conversation_without_new_mail() {
+    let (scratch, repository) = ready(&sample::store());
+    let ends = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64 + 3_600;
+    change(&repository, |store| store.email_mut(id::SHARED_WORK).unwrap().snoozed_until = Some(ends));
+    let views = || conversation_of(&scratch.db(), id::SHARED_WORK).1.rows.into_keys().collect::<Vec<_>>();
+    assert_eq!(views(), ["Snoozed"]);
+    assert!(!repository.conversation_step(ends - 1, 500).unwrap(), "nothing to do before the time");
+    assert_eq!(build(&repository, ends, 500), 1);
+    assert_eq!(views(), ["Inbox"]);
+    assert_saved(&scratch.db(), &repository.read().unwrap(), ends);
+}
+
+#[test]
+fn the_maintenance_builds_the_conversations_without_a_server() {
+    let scratch = Scratch::new();
+    let repository = Arc::new(SqliteStoreRepository::open(scratch.db()).unwrap());
+    save(repository.as_ref(), &sample::store());
+    let maintenance = MaintenanceService::new(context(repository.clone()));
+    assert!(saved(&scratch.db()).is_empty());
+    maintenance.run_once().unwrap();
+    assert_saved(&scratch.db(), &repository.read().unwrap(), NOW);
 }

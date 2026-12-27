@@ -7,7 +7,7 @@ import Note from '../ui/Note';
 import Progress from '../ui/Progress';
 import { reportBottomRoom } from '../lib/bottom-room';
 import { cn } from '../lib/utils';
-import { undoLabel } from '../lib/undo';
+import { failedLabel, undoLabel } from '../lib/undo';
 import {
   canGiveUp,
   canUndo,
@@ -171,12 +171,7 @@ function Notice({
       </span>
       <div className="undo-copy">
         <strong role="status">
-          {action.status === 'failed'
-            ? tr(
-                `Impossibile confermare: ${undoLabel(action)}`,
-                `Could not confirm: ${undoLabel(action)}`,
-              )
-            : undoLabel(action)}
+          {action.status === 'failed' ? failedLabel(action) : undoLabel(action)}
         </strong>
         <span className="undo-subject" title={action.subject}>
           {subject}

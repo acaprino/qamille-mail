@@ -107,7 +107,8 @@ const EXACT = new Map<string, string>([
   ['Gmail no longer knows this page of the list', 'Gmail non riconosce più questa pagina dell’elenco. Qamille ricomincia dalla prima.'],
   ['Gmail no longer keeps the changes since the last look', 'Gmail non conserva più le modifiche dall’ultimo controllo. Qamille rilegge l’elenco dei messaggi.'],
   ['This mailbox was never looked at', 'Questa casella non è ancora stata letta.'],
-  ['This account does not read or send mail through the Gmail API yet', 'Questo account non legge e non invia ancora la posta con Gmail API.'],
+  ['The Gmail API does not go through folders', 'Questo account usa Gmail API, che non legge le cartelle.'],
+  ['Gmail has not verified this sender address. Verify it in the settings of Gmail, or choose another sender.', 'Gmail non ha verificato questo indirizzo mittente. Verificalo nelle impostazioni di Gmail, oppure scegli un altro mittente.'],
   ['Gmail no longer has this item', 'Questo elemento non è più su Gmail.'],
   ['Gmail sent an answer that cannot be read', 'Gmail ha inviato una risposta illeggibile.'],
   ['Gmail sent an answer that is too large', 'Gmail ha inviato una risposta troppo grande.'],
@@ -137,6 +138,7 @@ const EXACT = new Map<string, string>([
   ['This draft changed elsewhere. Reopen it before saving.', 'Questa bozza è stata modificata altrove. Riaprila prima di salvare.'],
   ['This draft is linked to a cloud account or is synchronizing. Create a new draft to send from another account.', 'Questa bozza è collegata a un account cloud o è in sincronizzazione. Crea una nuova bozza per inviare da un altro account.'],
   ['The cloud draft connection changed during synchronization. Reopen the draft before retrying.', 'Il collegamento della bozza cloud è cambiato durante la sincronizzazione. Riapri la bozza prima di riprovare.'],
+  ['The cloud draft changed after it was queued; review it before sending', 'La bozza è cambiata su Gmail dopo la conferma. Riaprila e controllala prima di inviarla.'],
   ['Delivery is uncertain. Check the provider before sending again.', 'L’esito dell’invio è incerto. Controlla la posta del provider prima di inviare di nuovo.'],
   ['Message was sent but its local copy could not be saved. Do not send it again.', 'Il messaggio è stato inviato, ma la copia locale non è stata salvata. Non inviarlo di nuovo.'],
   ['Delivery has not completed. Check your Sent mail before sending again.', 'L’invio non è completato. Controlla la posta inviata prima di inviare di nuovo.'],
@@ -872,6 +874,11 @@ const TEMPLATES: [RegExp, Replacement][] = [
       `L'esito dell'invio è incerto; non inviarlo di nuovo automaticamente. ${translateLine(error)}`,
   ],
   [
+    /^Gmail did not confirm this message\. Qamille looks for it among the sent ones: do not send it again before then\. (.+)$/,
+    (error) =>
+      `Gmail non ha confermato questo messaggio. Qamille lo cerca tra gli inviati: non inviarlo di nuovo prima. ${translateLine(error)}`,
+  ],
+  [
     /^Scheduled message ‘(.+)’: (.+)$/,
     (subject, error) => `Messaggio programmato ‘${subject}’: ${translateLine(error)}`,
   ],
@@ -941,7 +948,7 @@ const TEMPLATES: [RegExp, Replacement][] = [
   [/^IMAP TLS: (.+)$/, 'TLS IMAP: $1'],
   [/^IMAP login: (.+)$/, 'Accesso IMAP: $1'],
   // A send that did not start, in the words of the SMTP library (`mail::nothing_delivered`).
-  [/^Connection error: (.+)$/, 'Nessuna connessione con il server di posta: $1'],
+  [/^[Cc]onnection error: (.+)$/, 'Nessuna connessione con il server di posta: $1'],
   [/^transient error \((\d+)\): (.+)$/, 'Il server di posta chiede di riprovare più tardi (codice $1): $2'],
   [/^permanent error \((\d+)\): (.+)$/, 'Il server di posta ha rifiutato il messaggio (codice $1): $2'],
   [/^SMTP: permanent error \(53[45]\).*$/, 'Il server di posta in uscita ha rifiutato il nome utente o la password.'],

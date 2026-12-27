@@ -6,6 +6,7 @@ import {
   confirmingUndoActions,
   hasOpenUndoWindow,
   isRetryNotice,
+  mayHaveLeft,
   queueSelection,
   retrySeconds,
   visibleUndoActions,
@@ -159,4 +160,16 @@ test('a send waiting for its retry keeps one visible row', () => {
   const queued = send(1, { attempts: 3, retry_at_ms: 90_000, error: 'IMAP connect: os error 10060' });
   assert.deepEqual(ids(visibleUndoActions([queued], 60_000)), [1]);
   assert.deepEqual(ids(confirmingUndoActions([queued], 60_000)), []);
+});
+
+test('a send that nobody confirmed is told from one that was refused', () => {
+  const failed = (error) => send(1, { status: 'failed', error });
+  for (const error of [
+    'Gmail did not confirm this message. Qamille looks for it among the sent ones: do not send it again before then. http status: 503',
+    'Delivery result is uncertain; do not resend automatically. connection reset',
+    'Delivery claim expired; verify the provider before sending again',
+    'The app closed before this action was confirmed',
+  ]) assert.equal(mayHaveLeft(failed(error)), true, error);
+  for (const error of [null, 'permanent error (550): 5.1.1 No such user', 'Gmail has not verified this sender address.']) assert.equal(mayHaveLeft(failed(error)), false, error);
+  assert.equal(mayHaveLeft(retrying(2, { error: 'Delivery result is uncertain; x' })), false);
 });

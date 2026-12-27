@@ -29,6 +29,13 @@ test('a send the mail server refused says why', () => {
     backendTextItalian('permanent error (550): 5.1.1 No such user'),
     'Il server di posta ha rifiutato il messaggio (codice 550): 5.1.1 No such user',
   );
+  assert.equal(backendTextItalian('connection error: host not found'), 'Nessuna connessione con il server di posta: host not found');
+});
+
+test('a send that Gmail did not confirm says what happens now, and why', () => {
+  const told = 'Gmail did not confirm this message. Qamille looks for it among the sent ones: do not send it again before then. http status: 503';
+  const read = 'Gmail non ha confermato questo messaggio. Qamille lo cerca tra gli inviati: non inviarlo di nuovo prima. http status: 503';
+  assert.equal(backendTextItalian(told), read);
 });
 
 test('a copy the provider does not take for its Sent folder is tried again, and the person reads so', () => {

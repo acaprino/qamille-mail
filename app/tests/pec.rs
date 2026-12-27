@@ -1,5 +1,6 @@
 //! Certified mailboxes (PEC): reading the provider's envelopes, following a sent message through
 //! its receipts, and keeping the mailbox against a server that is played in memory.
+use qamille::infrastructure::providers::imap::protocol as imap;
 use qamille::{
     application::{AppError, AppResult, ServiceContext, drafts::DraftService, mail::MailService, ports::*},
     domain::pec::{self, PecKind, PecState},

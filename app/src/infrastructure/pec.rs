@@ -3,6 +3,7 @@
 //! The whole mailbox is kept on this computer: each message is stored once, as the provider
 //! delivered it, and shown as the message its sender wrote. Nothing is deleted here because it
 //! disappeared from the server: the originals are the person's proof.
+use crate::infrastructure::providers::imap::{protocol as imap, self as common};
 use super::mail;
 use crate::application::{AppError, AppResult, ports::*};
 use crate::domain::{
@@ -51,17 +52,17 @@ fn login_error(error: AppError) -> AppError {
     if error.code == "sign_in_expired" { AppError::new(error.code, REFUSED) } else { error }
 }
 
-fn sign_in(account: &Account) -> AppResult<mail::Session> {
-    let mut session = mail::Session::open(mail::connect_stream(account).map_err(AppError::external)?, |mut client| {
+fn sign_in(account: &Account) -> AppResult<common::Session> {
+    let mut session = common::Session::open(common::connect_stream(account).map_err(AppError::external)?, |mut client| {
         client.read_greeting().map_err(|e| AppError::external(format!("IMAP connect: {e}")))?;
-        mail::authenticate(client, account).map_err(|e| login_error(super::oauth::provider_error(e)))
+        common::password(client, account).map_err(|e| login_error(super::oauth::provider_error(e)))
     })?;
     session.socket = Some(native_tls::TlsStream::get_ref);
     crate::application::connectivity::note_success(account.id);
     Ok(session)
 }
 
-fn connect(account: &Account) -> AppResult<mail::Session> {
+fn connect(account: &Account) -> AppResult<common::Session> {
     super::refused_sign_in::attempt(account, || sign_in(account))
 }
 
@@ -119,24 +120,6 @@ fn role(name: &imap::types::Name) -> Option<&'static str> {
     })
 }
 
-/// Opens a folder with `SELECT` or `EXAMINE` and gives its UIDVALIDITY and its number of messages.
-/// Not the library's own call: that one panics on the warnings («* NO Disk is 98% full») a server
-/// may send while it answers.
-fn open<T: Read + Write>(session: &mut imap::Session<T>, command: &str, folder: &str) -> imap::error::Result<(Option<u32>, u32)> {
-    let quoted = folder.replace('\\', r"\\").replace('"', "\\\"");
-    let answer = session.run_command_and_read_response(format!("{command} \"{quoted}\""))?;
-    let (mut validity, mut exists) = (None, 0);
-    for line in String::from_utf8_lossy(&answer).lines() {
-        let words: Vec<&str> = line.split_whitespace().collect();
-        match words.as_slice() {
-            ["*", count, kind, ..] if kind.eq_ignore_ascii_case("EXISTS") => exists = count.parse().unwrap_or(exists),
-            ["*", _, code, value, ..] if code.eq_ignore_ascii_case("[UIDVALIDITY") => validity = value.trim_end_matches(']').parse().ok(),
-            _ => {}
-        }
-    }
-    Ok((validity, exists))
-}
-
 fn list<T: Read + Write>(session: &mut imap::Session<T>) -> Result<Vec<Folder>, String> {
     let names = session.list(Some(""), Some("*")).map_err(|e| e.to_string())?;
     let mut folders: Vec<_> = names.iter()
@@ -146,7 +129,7 @@ fn list<T: Read + Write>(session: &mut imap::Session<T>) -> Result<Vec<Folder>, 
     folders.sort_by_key(|folder| ROLES.iter().position(|role| *role == folder.role));
     let mut readable = Vec::with_capacity(folders.len());
     for mut folder in folders {
-        let (validity, exists) = match open(session, "EXAMINE", &folder.name) {
+        let common::Mailbox { uid_validity: validity, exists, .. } = match common::open(session, common::Mode::Read, &folder.name) {
             Ok(opened) => opened,
             // A folder this user may not open does not stop the others.
             Err(imap::Error::No(_)) if folder.role != "Inbox" => continue,
@@ -306,7 +289,7 @@ pub fn sync_in<T: Read + Write>(
             complete = false;
             break;
         }
-        if let Err(error) = open(session, "EXAMINE", &folder.name) {
+        if let Err(error) = common::open(session, common::Mode::Read, &folder.name) {
             trouble = Some(error.to_string());
             break;
         }
@@ -529,22 +512,11 @@ fn file_sent_copies<T: Read + Write>(session: &mut imap::Session<T>, dir: &Path,
 
 // ---- Actions ----
 
-/// Only PEC servers that advertise UIDPLUS but lack MOVE use this path.
-/// A rejected MOVE never authorizes a second, destructive strategy.
-pub(super) fn move_with_uidplus<T: Read + Write>(
-    session: &mut imap::Session<T>, uid: u32, folder: &str,
-) -> Result<(), String> {
-    let set = uid.to_string();
-    session.uid_copy(&set, mail::imap_quote(folder)?).map_err(|e| e.to_string())?;
-    session.uid_store(&set, "+FLAGS (\\Deleted)").map_err(|e| e.to_string())?;
-    session.uid_expunge(&set).map(|_| ()).map_err(|e| e.to_string())
-}
-
 #[doc(hidden)]
 pub fn apply_in<T: Read + Write>(session: &mut imap::Session<T>, email: &Email, action: mail::Remote) -> Result<(), String> {
     for location in locations(email) {
-        let validity = match open(session, "SELECT", &location.folder) {
-            Ok((validity, _)) => validity,
+        let validity = match common::open(session, common::Mode::Write, &location.folder) {
+            Ok(folder) => folder.uid_validity,
             Err(imap::Error::No(_)) => continue,
             Err(error) => return Err(error.to_string()),
         };
@@ -565,7 +537,7 @@ pub fn apply_in<T: Read + Write>(session: &mut imap::Session<T>, email: &Email, 
             if !capabilities.has_str("UIDPLUS") {
                 return Err("This provider cannot move messages safely. Move it from the provider's website.".into());
             }
-            return move_with_uidplus(session, location.uid, folder);
+            return common::move_with_uidplus(session, location.uid, folder);
         }
         return mail::apply_uid_action(session, location.uid, action);
     }
@@ -631,7 +603,7 @@ impl MailGateway for PecGateway {
         emails.iter().map(read_original).collect()
     }
     fn watch(&self, account: &Account) -> AppResult<Box<dyn MailWatch>> {
-        super::refused_sign_in::attempt(account, || super::idle::watch(account).map_err(login_error))
+        super::refused_sign_in::attempt(account, || super::idle::watch(account, |client, a| common::password(client, a)).map_err(login_error))
     }
     /// The place is kept beside the row before a move or an archive clears it.
     fn resolve_identity(&self, _account: &Account, email: &Email) -> AppResult<Email> {
@@ -670,7 +642,7 @@ impl MailGateway for PecGateway {
         let message_id = message.message_id.clone().unwrap_or_default();
         let message = mail::build_message(account, sender_name, &message.into()).map_err(not_started)?;
         let raw = message.formatted();
-        let transport = mail::smtp_transport(account).map_err(not_started)?;
+        let transport = common::smtp_transport(account, None).map_err(not_started)?;
         // Connecting and signing in on their own first: whatever fails here sent nothing.
         match transport.test_connection() {
             Ok(true) => {}
@@ -699,7 +671,7 @@ impl MailGateway for PecGateway {
     fn check_login(&self, account: &Account) -> AppResult<()> {
         let _ = sign_in(account)?.logout();
         super::refused_sign_in::forget(account);
-        match mail::smtp_transport(account).and_then(|t| t.test_connection().map_err(|e| e.to_string())) {
+        match common::smtp_transport(account, None).and_then(|t| t.test_connection().map_err(|e| e.to_string())) {
             Ok(true) => Ok(()),
             Ok(false) => Err(AppError::external("The provider did not answer the sending check. Try again in a minute.")),
             Err(error) => Err(AppError::external(format!("SMTP: {error}"))),

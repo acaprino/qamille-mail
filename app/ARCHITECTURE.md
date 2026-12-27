@@ -48,6 +48,14 @@ writes files, and `infrastructure/mail_cache.rs` owns the shared cache prefix.
 See [ADR-0017](../docs/adr/ADR-0017-formato-dei-messaggi.md) and the
 [synthetic mail cases](../docs/formato-email.md).
 
+## IMAP transport
+
+Both adapters use `infrastructure/providers/imap/`. The transport opens TLS and
+SMTP connections. The adapter supplies the sign-in strategy. `wire.rs` owns
+the session and its read buffer, `folders.rs` opens a mailbox and handles
+flags and moves, `fetch.rs` isolates unreadable structures, and `idle.rs` owns
+the notification socket. Folder roles and vendor extensions stay in the adapters.
+
 ## Background IMAP and sign-in
 
 Gmail sync, history and indexing use `mail::connect_background`. Its meter sits

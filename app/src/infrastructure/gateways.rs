@@ -226,7 +226,7 @@ impl MailGateway for GmailGateway {
         mail::resolve_identity(account, email).map_err(mail::identity_error)
     }
     fn watch(&self, account: &Account) -> AppResult<Box<dyn MailWatch>> {
-        super::refused_sign_in::attempt(account, || super::idle::watch(account).map_err(|e| mail::sign_in_error(account, e)))
+        super::refused_sign_in::attempt(account, || super::idle::watch(account, |client, a| mail::authenticate(client, a)).map_err(|e| mail::sign_in_error(account, e)))
     }
     fn originals(&self, account: &Account, emails: &[Email]) -> AppResult<Vec<Vec<u8>>> {
         mail::download_originals(account, emails).map_err(AppError::external)

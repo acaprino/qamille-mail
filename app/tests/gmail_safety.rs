@@ -1,4 +1,5 @@
 //! Scripted IMAP only. No account or network is required.
+use qamille::infrastructure::providers::imap::protocol as imap;
 use qamille::infrastructure::{gmail_downloads::{Budget, Meter}, mail};
 use std::{
     io::{self, Cursor, Read, Write},

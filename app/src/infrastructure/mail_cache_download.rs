@@ -1,3 +1,4 @@
+use crate::infrastructure::providers::imap::{protocol as imap, self as common, syntax as imap_proto, ResponseStream};
 use super::mail;
 use crate::domain::message::{self, Message};
 #[cfg(test)]
@@ -37,7 +38,7 @@ pub fn metered_sync<T: Read + Write>(
 ) -> Result<PolicySyncBatch, String> {
     let stream = super::gmail_downloads::Meter::new(stream, budget.clone());
     let mut session = mail::extension::Session::new(stream, account)?;
-    session.extensions.budget = Some(budget);
+    session.extensions.budget = Some(std::sync::Arc::new(budget));
     let extensions = session.extensions.clone();
     let request = SyncRequest { max_bytes: None, known: &Default::default() };
     fetch_policy_extended(&mut session, account, directory, &request, None, Some(&extensions))
@@ -230,7 +231,7 @@ pub fn fetch_policy<T: Read + Write>(
 
 fn fetch_policy_extended<T: Read + Write>(
     session: &mut imap::Session<T>, account: &Account, directory: &Path,
-    request: &SyncRequest<'_>, extensions: Option<&dyn GmailExtensions>, stream: Option<&dyn GmailExtensions>,
+    request: &SyncRequest<'_>, extensions: Option<&dyn GmailExtensions>, stream: Option<&dyn ResponseStream>,
 ) -> Result<PolicySyncBatch, String> {
     let offline = account.storage_policy.keep_all_offline;
     let (folders, archive_folder, trash_folder, mut notice) = folder_plan(session, account)?;
@@ -242,7 +243,7 @@ fn fetch_policy_extended<T: Read + Write>(
     let mut inbox_membership = None;
     let progress = (|| -> Result<(), String> {
         for folder in folders {
-            let mailbox = session.examine(&folder.remote).map_err(|e| e.to_string())?;
+            let mailbox = common::open(session, common::Mode::Read, &folder.remote).map_err(|e| e.to_string())?;
             if offline && mailbox.uid_validity.is_none() {
                 complete = false;
                 notice.get_or_insert_with(|| "Offline copy could not verify the mailbox identity. Sync again before relying on complete offline coverage.".into());
@@ -569,7 +570,7 @@ fn reconcile_known<T: Read + Write>(
     let (sent, moved): (Vec<&Email>, Vec<&Email>) = candidates.into_iter().partition(|old| old.local_sent);
     for old in sent {
         let Some(folder) = folders.iter().find(|folder| folder.logical == "Sent") else { continue };
-        let mailbox = session.examine(&folder.remote).map_err(|e| e.to_string())?;
+        let mailbox = common::open(session, common::Mode::Read, &folder.remote).map_err(|e| e.to_string())?;
         let quoted = mail::imap_quote(&format!("<{}>", old.message_id.trim_matches(['<', '>'])))?;
         let ids = mail::search_uids(session, format!("HEADER Message-ID {quoted}"))?;
         // Header equality is only a candidate lookup. Multiple physical
@@ -621,7 +622,7 @@ fn reconcile_known<T: Read + Write>(
             .filter_map(|row| row.uid).collect();
         let mut unknown: Vec<u32> = ids.difference(&placed).copied().collect();
         unknown.sort_unstable_by_key(|uid| std::cmp::Reverse(*uid));
-        inbox_checked = unknown.is_empty() || session.examine("INBOX").map_err(|e| e.to_string())?.uid_validity == Some(*generation);
+        inbox_checked = unknown.is_empty() || common::open(session, common::Mode::Read, "INBOX").map_err(|e| e.to_string())?.uid_validity == Some(*generation);
         if inbox_checked {
             for chunk in unknown.chunks(IDENTITY_UIDS) {
                 if missing.is_empty() { break; }
@@ -636,7 +637,7 @@ fn reconcile_known<T: Read + Write>(
     let again = folders.iter().filter(|folder| matches!(folder.logical.as_str(), "Trash" | "Spam"));
     for folder in folders.iter().filter(|folder| !inbox_checked || folder.logical != "Inbox").chain(again) {
         if missing.is_empty() { break; }
-        let mailbox = session.examine(&folder.remote).map_err(|e| e.to_string())?;
+        let mailbox = common::open(session, common::Mode::Read, &folder.remote).map_err(|e| e.to_string())?;
         let mut globals: Vec<u64> = missing.keys().copied().collect();
         globals.sort_unstable();
         for chunk in globals.chunks(IDENTITY_SEARCH) {
@@ -913,8 +914,10 @@ mod tests {
     }
 
     struct NoExtensions;
-    impl GmailExtensions for NoExtensions {
+    impl ResponseStream for NoExtensions {
         fn drain(&self, _failed: &[u8]) -> Result<(), String> { Ok(()) }
+    }
+    impl GmailExtensions for NoExtensions {
         fn ids(&self, _: &str) -> Result<std::collections::HashMap<u32, u64>, String> { panic!("Membership searches already use the verified global ID") }
     }
     fn cached_inbox() -> Email {
@@ -960,8 +963,10 @@ mod tests {
     }
     /// Gmail identities by UID, the answers a real `Extensions` reads beside imap.
     struct Identities(HashMap<u32, u64>, Mutex<Vec<String>>);
-    impl GmailExtensions for Identities {
+    impl ResponseStream for Identities {
         fn drain(&self, _failed: &[u8]) -> Result<(), String> { Ok(()) }
+    }
+    impl GmailExtensions for Identities {
         fn ids(&self, sequence: &str) -> Result<HashMap<u32, u64>, String> {
             self.1.lock().unwrap().push(sequence.into());
             let ranges: Vec<(u32, u32)> = sequence.split(',').map(|range| {
@@ -1187,7 +1192,7 @@ mod tests {
     #[test]
     fn gmail_policy_headers_capture_global_identity_through_real_session_transport() {
         let header = "From: sender@example.com\r\nSubject: Online\r\nMessage-ID: <online@example.com>\r\nDate: Sun, 01 Nov 2026 10:00:00 +0000\r\n\r\n";
-        let script = format!("* OK ready\r\na1 OK login\r\na2 OK listed\r\n* OK [UIDVALIDITY 7] stable\r\n* 1 EXISTS\r\na3 OK examined\r\n* SEARCH 9\r\na4 OK searched\r\n* 1 FETCH (UID 9 X-GM-MSGID 700)\r\ngmail1 OK fetched\r\n* 1 FETCH (UID 9 FLAGS (\\Seen) RFC822.SIZE 200 BODY[HEADER] {{{}}}\r\n{header})\r\na5 OK fetched\r\na6 OK noop\r\n", header.len());
+        let script = format!("* OK ready\r\na1 OK login\r\na2 OK listed\r\n* OK [UIDVALIDITY 7] stable\r\n* 1 EXISTS\r\na3 OK examined\r\n* SEARCH 9\r\na4 OK searched\r\n* 1 FETCH (UID 9 X-GM-MSGID 700)\r\nimapx1 OK fetched\r\n* 1 FETCH (UID 9 FLAGS (\\Seen) RFC822.SIZE 200 BODY[HEADER] {{{}}}\r\n{header})\r\na5 OK fetched\r\na6 OK noop\r\n", header.len());
         let output = Arc::new(Mutex::new(Vec::new()));
         let account = Account { id: 3, ..Default::default() };
         let mut session = mail::extension::Session::new(Wire { input: Cursor::new(script.into_bytes()), output }, &account).unwrap();

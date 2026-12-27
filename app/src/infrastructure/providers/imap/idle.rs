@@ -1,6 +1,7 @@
 //! Persistent mail notification sessions, separate from download/action sessions.
 use crate::application::{AppError, AppResult, ports::MailWatch};
 use crate::model::Account;
+use super::protocol as imap;
 use imap::extensions::idle::SetReadTimeout;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::time::{Duration, Instant};
@@ -9,7 +10,7 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 
 // Let the existing IMAP client authenticate and select, but keep read-ahead in
 // our reader when that client is dropped. imap 2.x does not expose its transport.
-struct CommandStream<'a, T>(&'a mut BufReader<T>);
+pub(crate) struct CommandStream<'a, T>(&'a mut BufReader<T>);
 impl<T: Read> Read for CommandStream<'_, T> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let available = self.0.fill_buf()?;
@@ -38,13 +39,15 @@ struct IdleWatch<T> {
     partial: Vec<u8>,
 }
 impl<T: Read + Write + SetReadTimeout> IdleWatch<T> {
-    fn new(stream: T, account: &Account) -> AppResult<Self> {
+    fn new(stream: T, account: &Account, login: impl for<'a> FnOnce(
+        imap::Client<CommandStream<'a, T>>, &Account,
+    ) -> Result<imap::Session<CommandStream<'a, T>>, String>) -> AppResult<Self> {
         let mut stream = BufReader::new(stream);
         {
             let mut client = imap::Client::new(CommandStream(&mut stream));
             client.read_greeting().map_err(external)?;
             let mut session =
-                super::mail::authenticate(client, account).map_err(super::oauth::provider_error)?;
+                login(client, account).map_err(crate::infrastructure::oauth::provider_error)?;
             if !session.capabilities().map_err(external)?.has_str("IDLE") {
                 return Err(AppError::new(
                     "idle_unsupported",
@@ -173,9 +176,12 @@ fn io_error(error: io::Error) -> AppError {
     AppError::external(format!("Mail notifications: {error}"))
 }
 
-pub fn watch(account: &Account) -> AppResult<Box<dyn MailWatch>> {
-    let stream = super::mail::connect_stream(account).map_err(AppError::external)?;
-    Ok(Box::new(IdleWatch::new(stream, account)?))
+type Tls = native_tls::TlsStream<std::net::TcpStream>;
+pub(crate) fn watch(account: &Account, login: impl for<'a> FnOnce(
+    imap::Client<CommandStream<'a, Tls>>, &Account,
+) -> Result<imap::Session<CommandStream<'a, Tls>>, String>) -> AppResult<Box<dyn MailWatch>> {
+    let stream = super::connect_stream(account).map_err(AppError::external)?;
+    Ok(Box::new(IdleWatch::new(stream, account, login)?))
 }
 
 #[cfg(test)]
@@ -281,8 +287,8 @@ mod tests {
         // never leaks into the connectivity assertions of parallel tests.
         let _guard = crate::application::connectivity::test_guard();
         let account =
-            super::super::mail::gmail_account(1, "", "sample@example.com", "synthetic", [0, 0, 0]);
-        let watch = IdleWatch::new(socket, &account).unwrap();
+            crate::infrastructure::mail::gmail_account(1, "", "sample@example.com", "synthetic", [0, 0, 0]);
+        let watch = IdleWatch::new(socket, &account, |client, a| super::super::password(client, a)).unwrap();
         crate::application::connectivity::drain_wakes();
         watch
     }
@@ -363,9 +369,9 @@ mod tests {
     fn servers_without_idle_are_reported_for_periodic_fallback() {
         let (socket, server) = server(&["no-idle"]);
         let account =
-            super::super::mail::gmail_account(1, "", "sample@example.com", "synthetic", [0, 0, 0]);
+            crate::infrastructure::mail::gmail_account(1, "", "sample@example.com", "synthetic", [0, 0, 0]);
         assert!(
-            matches!(IdleWatch::new(socket, &account), Err(error) if error.code == "idle_unsupported")
+            matches!(IdleWatch::new(socket, &account, |client, a| super::super::password(client, a)), Err(error) if error.code == "idle_unsupported")
         );
         server.join().unwrap();
     }
@@ -374,9 +380,9 @@ mod tests {
     fn a_refused_sign_in_keeps_its_code() {
         let (socket, server) = server(&["refused"]);
         let account =
-            super::super::mail::gmail_account(1, "", "sample@example.com", "synthetic", [0, 0, 0]);
+            crate::infrastructure::mail::gmail_account(1, "", "sample@example.com", "synthetic", [0, 0, 0]);
         assert!(
-            matches!(IdleWatch::new(socket, &account), Err(error) if error.code == "sign_in_expired")
+            matches!(IdleWatch::new(socket, &account, |client, a| super::super::password(client, a)), Err(error) if error.code == "sign_in_expired")
         );
         server.join().unwrap();
     }

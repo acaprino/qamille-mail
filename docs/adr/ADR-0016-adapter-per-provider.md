@@ -15,7 +15,7 @@ scope:
     - app/src/infrastructure/mail_cache_download.rs
     - app/src/infrastructure/mail_index_source.rs
     - app/src/infrastructure/gmail_drafts.rs
-    - app/src/infrastructure/idle.rs
+    - app/src/infrastructure/providers/imap/idle.rs
     - app/src/infrastructure/pec.rs
     - app/src/application/ports.rs
     - app/src/domain/gmail_labels.rs

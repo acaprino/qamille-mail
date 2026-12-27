@@ -1,5 +1,6 @@
 //! A refused sign-in, the same for Gmail and for certified mail: how it is told from a passing trouble, what waits for an hour
 //! after it, and what the person asks for by hand, which never waits.
+use qamille::infrastructure::providers::imap::protocol as imap;
 use qamille::{
     application::{AppError, connectivity::is_retryable_connect_error, indexing_ports::IndexSource, ports::*},
     domain::emails::Emails,

@@ -8,3 +8,5 @@ La tabella della PEC rimanda alla guida di ciascun gestore. Per le parti MIME le
 Prima di cambiare una regola riproduci il caso in `app/tests/pec.rs` e documenta la fonte.
 Verifica la conservazione byte per byte dell'originale e l'assenza di invii duplicati.
 Segui `AGENTS.md` per le prove su GitHub. Usa solo dati inventati nei test del repository.
+
+Per il trasporto comune usa `app/src/infrastructure/providers/imap/` e `app/tests/imap_protocol.rs`.

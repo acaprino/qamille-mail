@@ -499,6 +499,8 @@ window.__previewEdit = (id, fields) => {
 
 /** The original on show: the sample mail has none, so an export stands for it, and mail written here is without one. */
 let original: { token: string; text: string } | null = null;
+/** It is read in parts as long as the backend's (domain/original.rs), here cut by characters. */
+const ORIGINAL_PART = 64 * 1024;
 function openedOriginal(args: Record<string, unknown>): string {
   if (original?.token !== args.token) throw { message: 'The original is no longer open', code: 'original_closed' };
   const text = original!.text.replaceAll('\r\n', '\n');
@@ -788,14 +790,18 @@ export async function previewCommand(
     }
     case 'read_original': {
       const text = openedOriginal(args);
-      return { text, page: 0, pages: 1, from: 0, to: text.length, total: text.length };
+      const pages = Math.ceil(text.length / ORIGINAL_PART);
+      const from = Math.min(Number(args.page), pages - 1) * ORIGINAL_PART;
+      const part = text.slice(from, from + ORIGINAL_PART);
+      return { text: part, page: from / ORIGINAL_PART, pages, from, to: from + part.length, total: text.length };
     }
     case 'find_in_original': {
       const text = openedOriginal(args).toLowerCase();
       const wanted = String(args.text).toLowerCase();
-      const next = text.indexOf(wanted, Number(args.from));
-      const start = next < 0 ? text.indexOf(wanted) : next;
-      return start < 0 ? null : { page: 0, start, end: start + wanted.length };
+      const next = text.indexOf(wanted, Number(args.page) * ORIGINAL_PART + Number(args.from));
+      const at = next < 0 ? text.indexOf(wanted) : next;
+      const start = at % ORIGINAL_PART;
+      return at < 0 ? null : { page: (at - start) / ORIGINAL_PART, start, end: start + wanted.length };
     }
     case 'save_original':
       throw { message: 'The browser preview cannot save attachments. Open the desktop app.', code: 'preview_unsupported' };

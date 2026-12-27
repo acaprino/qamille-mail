@@ -54,6 +54,7 @@ export default function OriginalDialog({ message, opener, notify, rebuild, onclo
   const [nowhere, setNowhere] = useState(false);
   const [saving, setSaving] = useState(false);
   const mark = useRef<HTMLElement>(null);
+  const start = useRef<HTMLSpanElement>(null);
   const shown = useRef(view);
   shown.current = view;
 
@@ -87,6 +88,10 @@ export default function OriginalDialog({ message, opener, notify, rebuild, onclo
   useEffect(() => {
     mark.current?.scrollIntoView({ block: 'center' });
   }, [page, found]);
+  // The commands that turn the part are under the text: the next one would open at its end.
+  useEffect(() => {
+    if (!mark.current) start.current?.scrollIntoView({ block: 'nearest' });
+  }, [page]);
 
   function show(next: Partial<typeof view>) {
     setView((now) => ({ ...now, page: 0, ...next }));
@@ -204,6 +209,7 @@ export default function OriginalDialog({ message, opener, notify, rebuild, onclo
             {nowhere ? tr('Nessun risultato.', 'No results.') : hit ? tr('Trovato: è evidenziato nel testo.', 'Found: it is highlighted in the text.') : ''}
           </Text>
           <Text as="div" pre mono>
+            <span ref={start} />
             {hit ? <>{page.text.slice(0, hit.start)}<mark ref={mark}>{page.text.slice(hit.start, hit.end)}</mark>{page.text.slice(hit.end)}</> : page.text}
           </Text>
           {page.pages > 1 && (

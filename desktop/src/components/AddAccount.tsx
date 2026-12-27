@@ -58,6 +58,20 @@ export default function AddAccount({ open, close, renewing, signInWithGoogle, go
     };
   }, [open]);
 
+  // Let the dialog mount and place its initial focus before choosing the renewal field.
+  // A native autoFocus during mount competes with the dialog's own focus management.
+  const renewalId = renewing?.id;
+  useEffect(() => {
+    if (!open || renewalId === undefined) return;
+    let active = true;
+    void tick().then(() => {
+      if (!active) return;
+      const field = body.current?.querySelector<HTMLInputElement>('input[type="password"]');
+      if (field && field !== document.activeElement) field.focus();
+    });
+    return () => { active = false; };
+  }, [open, renewalId]);
+
   function go(next: Step) {
     setError('');
     setStep(next);
@@ -205,7 +219,7 @@ export default function AddAccount({ open, close, renewing, signInWithGoogle, go
                 <Input type="email" value={login.email} onChange={(e) => setLogin({ ...login, email: e.currentTarget.value })} disabled={!!renewing} />
               </FormField>
               <FormField label={tr('Password per le app', 'App password')} required>
-                <Input type="password" autoFocus={!!renewing} value={login.password} onChange={(e) => setLogin({ ...login, password: e.currentTarget.value })} autoComplete="off" />
+                <Input type="password" value={login.password} onChange={(e) => setLogin({ ...login, password: e.currentTarget.value })} autoComplete="off" />
               </FormField>
               <FormField label={tr("Nome dell'account", 'Account name')} help={tr('Facoltativo: è il nome che vedi in Qamille.', 'Optional: the name you see in Qamille.')}>
                 <Input value={login.name} onChange={(e) => setLogin({ ...login, name: e.currentTarget.value })} />

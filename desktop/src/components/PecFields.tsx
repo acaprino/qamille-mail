@@ -35,7 +35,7 @@ export default function PecFields({ form, onChange, renewing }: PecFieldsProps) 
         <Input value={form.username} onChange={(e) => set({ username: e.currentTarget.value })} autoComplete="off" />
       </FormField>
       <FormField label="Password" help={passwordHelp(form.provider)} required>
-        <Input type="password" autoFocus={renewing} value={form.password} onChange={(e) => set({ password: e.currentTarget.value })} autoComplete="off" />
+        <Input type="password" value={form.password} onChange={(e) => set({ password: e.currentTarget.value })} autoComplete="off" />
       </FormField>
       {form.provider === OTHER_PROVIDER && (
         <>

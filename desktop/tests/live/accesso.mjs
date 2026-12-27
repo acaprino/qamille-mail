@@ -203,7 +203,11 @@ export default [
     await again.click();
     const box = app.page.getByRole('dialog', { name: `Ricollega ${OTHER}` });
     assert.equal(await box.getByLabel(/^Email/).inputValue(), OTHER);
-    await box.getByLabel(/^Password per le app/).fill(password);
+    assert.ok(await box.getByLabel(/^Email/).isDisabled());
+    const field = box.getByLabel(/^Password per le app/);
+    await until('the open dialog gives the password field focus', () => field.evaluate((input) => input === document.activeElement));
+    assert.equal(await field.inputValue(), '');
+    await field.fill(password);
     await app.button('Collega account', box).click();
     await box.waitFor({ state: 'hidden' });
     await again.waitFor({ state: 'hidden', timeout: 60000 });

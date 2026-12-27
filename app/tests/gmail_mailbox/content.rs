@@ -4,8 +4,10 @@ use qamille::{
     application::{
         compute::codes,
         mail::{ExportFormat, MailQuery, PreloadRequest, PreloadRow},
+        mailbox_compare::compare,
+        storage::AccountStorageService,
     },
-    domain::indexing::VERSION,
+    domain::{indexing::VERSION, storage::{AccountStoragePolicy, StorageLimit}},
 };
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
@@ -119,6 +121,22 @@ fn many_pictures_cost_as_much_as_the_message() {
         seen.push(found[0].src.clone());
     }
     assert_eq!(seen[0], seen[1]);
+}
+
+#[test]
+fn a_whole_conversation_comes_with_one_request() {
+    let bench = Bench::new();
+    let account = over_api(bench.person("alba", &["modify"]));
+    arrive(&account, "Domanda", json!({"messageId": "domanda@example.invalid", "labels": [], "body": "Quanto costa?"}));
+    arrive(&account, "Re: Domanda", json!({"inReplyTo": "domanda@example.invalid", "body": "Cento euro."}));
+    arrive(&account, "Altro", json!({"body": "Un altro discorso."}));
+    let app = App::new(&bench, &[&account]);
+    app.sync(&account);
+    assert!(app.named(&account, "Domanda").is_empty(), "the older mail is not here yet");
+    bench.requests();
+    let read = app.mail.thread(app.row(&account, "Re: Domanda").id).unwrap();
+    assert_eq!(read.iter().map(|email| (email.subject.as_str(), email.body.trim())).collect::<Vec<_>>(), [("Domanda", "Quanto costa?"), ("Re: Domanda", "Cento euro.")]);
+    assert_eq!(asked(&bench), ["threads.get full"]);
 }
 
 // G14
@@ -238,6 +256,36 @@ fn a_spent_quota_stops_one_mailbox_says_why_and_repeats_nothing() {
     *app.compute.fail.lock().unwrap() = Some((codes::NOT_CONNECTED, "Not connected".into()));
     app.index(&bench);
     assert_eq!((done(&app), app.account(&alba).search_index.state.as_str()), (62, "needs_server"));
+}
+
+/// The space on this computer is another cause: Gmail is not asked in vain, and the older mail goes on when there is room.
+#[test]
+fn a_full_computer_stops_the_older_mail_and_not_the_new() {
+    let bench = Bench::new();
+    let account = over_api(bench.person("alba", &["modify"]));
+    bench.archive(&account, 400);
+    bench.pass(61_000);
+    let app = App::new(&bench, &[&account]);
+    app.sync(&account);
+    let first = app.rows(&account).len();
+    let storage = AccountStorageService::new(app.context.clone());
+    let used = storage.get(account.id).unwrap().used_bytes;
+    storage.update(account.id, AccountStoragePolicy { limit: StorageLimit::Limited { max_bytes: used * 3 / 2 }, ..Default::default() }, false).unwrap();
+
+    while app.mail.backfill(account.id).unwrap() {}
+    let own = app.account(&account);
+    assert!(own.history.stopped_for_space.is_some() && own.history.last_error.is_some() && !own.remote.inventory.complete, "{:?}", own.history);
+    assert_eq!(app.rows(&account).len(), first);
+    bench.requests();
+    arrive(&account, "Nuova", json!({}));
+    assert_eq!(app.sync(&account), 1);
+    while app.mail.backfill(account.id).unwrap() {}
+    assert_eq!(count(&bench.requests(), "messages.list"), 0, "nothing would find a place");
+
+    storage.update(account.id, AccountStoragePolicy::default(), false).unwrap();
+    app.finish(&bench, &account);
+    let compared = compare(&app.context, account.id).unwrap();
+    assert_eq!((compared.common as usize, compared.only_there.into_keys().collect::<Vec<_>>()), (app.rows(&account).len(), vec!["draft"]));
 }
 
 #[test]

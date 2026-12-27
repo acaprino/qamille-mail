@@ -321,3 +321,24 @@ fn only_an_explicit_smtp_credentials_refusal_starts_the_pause() {
         refused_sign_in::forget(&account);
     }
 }
+
+#[test]
+fn an_expired_application_password_waits_for_the_person_even_after_an_hour() {
+    let _workspace = Workspace::new();
+    for host in ["mbox.cert.legalmail.it", "imaps.sicurezzapostale.it"] {
+        let mut account = mailbox("pec", "old", 993);
+        account.imap_host = host.into();
+        refuse(&account);
+        let mut refusals: serde_json::Value = serde_json::from_str(&secret::get(KEPT)).unwrap();
+        for refusal in refusals.as_object_mut().unwrap().values_mut() {
+            refusal["at"] = (refusal["at"].as_i64().unwrap() - 86_400).into();
+        }
+        secret::set(KEPT, &refusals.to_string()).unwrap();
+        assert!(refused_sign_in::held(&account).is_some());
+        let mut renewed = account.clone();
+        renewed.password = "synthetic-new".into();
+        assert!(refused_sign_in::held(&renewed).is_none());
+        refused_sign_in::forget(&account);
+        assert!(refused_sign_in::held(&account).is_none());
+    }
+}

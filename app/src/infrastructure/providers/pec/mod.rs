@@ -8,6 +8,9 @@ use super::Remote;
 pub mod catalog;
 mod aruba;
 mod legalmail;
+mod namirial;
+mod poste;
+mod register;
 use crate::application::{AppError, AppResult, ports::*};
 use crate::domain::{
     mail_export::key,

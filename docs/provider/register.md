@@ -16,3 +16,7 @@ scelto dalla persona.
 Nel simulatore configurare prima host distinti, poi un host unico. Verificare che il rinnovo
 delle credenziali mantenga entrambi gli indirizzi e le porte salvate. Non tentare l'accesso
 automaticamente su un secondo host dopo il rifiuto del primo.
+
+Il [gestore](../../app/src/infrastructure/providers/pec/register.rs) conserva la
+configurazione a due server. La pagina spiega come impostare manualmente il server
+unico. Il test di riconnessione copre entrambe le configurazioni e le porte personalizzate.

@@ -4,6 +4,7 @@ One section per release, newest first: `## <version>` and what changed for whoev
 version the files hold is the release's notes on GitHub; the pull request into main is refused without it.
 
 ## Unreleased
+- After Namirial refuses a password, Qamille waits for you to reconnect. The account form explains the application password and the Register.it single-server option.
 
 - A scheduled Legalmail message refused for sending too fast gets one more attempt after two minutes. A refused password requires a new sign-in.
 

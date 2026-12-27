@@ -191,3 +191,8 @@ future send time as the retry deadline. The source draft retains its original
 date. Resuming atomically checks the revision, takes the date and reuses the
 same snapshot. An edited, cancelled, uncertain or already retried delivery
 cannot take that path.
+
+Namirial waits for an explicit sign-in after the server refuses an expiring
+application password. Poste keeps two separate presets. Register.it keeps its
+two-host preset while its documented single host can be entered manually.
+An operator changes only rules supported by its provider guide.

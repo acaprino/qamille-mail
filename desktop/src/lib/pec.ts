@@ -52,6 +52,10 @@ export function pecMailbox({ provider, savedProvider, name, email, username, pas
 
 /** The two services of Poste have similar names: the address says which one a mailbox belongs to. */
 export function providerHelp(provider: string): string | undefined {
+  if (provider === 'register') return tr(
+    'Se Register.it indica mx.pec-email.com per la tua casella, scegli «Altro gestore» e inseriscilo per la posta in arrivo e in uscita.',
+    'If Register.it specifies mx.pec-email.com for your mailbox, choose “Another provider” and enter it for both incoming and outgoing mail.',
+  );
   return provider === 'postecertifica' || provider === 'postecert'
     ? tr(
         'Gli indirizzi @postecertifica.it sono di Postecertifica, gli altri di solito di Postecert.',
@@ -73,6 +77,11 @@ export function usernameHelp(provider: string): string {
 
 export function passwordHelp(provider: string): string {
   switch (provider) {
+    case 'namirial':
+      return tr(
+        'Con la verifica in due passaggi usa la password per i programmi di posta. Dura 90 giorni.',
+        'With two-step verification, use the password for mail programs. It lasts 90 days.',
+      );
     case 'aruba':
       return tr(
         'Con la verifica in due passaggi attiva serve la password per i programmi di posta, che si crea nel pannello di Aruba.',

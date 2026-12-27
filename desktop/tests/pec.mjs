@@ -93,3 +93,30 @@ test('Aruba alternate servers stay in place on reconnect and do not match an unr
   assert.equal(changed.imapHost, 'mbox.cert.legalmail.it');
   assert.equal(changed.smtpHost, 'sendm.cert.legalmail.it');
 });
+
+test('Namirial explains the application password used for two-step verification', () => {
+  assert.match(passwordHelp('namirial'), /two-step verification.*90 days/i);
+});
+
+test('switching Poste services uses only the explicitly selected servers', () => {
+  const account = { email: 'studio@pec.example', imap_host: 'mail.postecertifica.it', imap_port: 993, smtp_host: 'mail.postecertifica.it', smtp_port: 465 };
+  const form = { ...pecForm(account), password: 'synthetic' };
+  const same = pecMailbox(form);
+  const changed = pecMailbox({ ...form, provider: 'postecert' });
+  assert.equal(same.imapHost, 'mail.postecertifica.it');
+  assert.equal(same.smtpHost, 'mail.postecertifica.it');
+  assert.equal(changed.imapHost, 'mail.postecert.it');
+  assert.equal(changed.smtpHost, 'mail.postecert.it');
+});
+
+test('Register.it keeps distinct and custom servers and ports on reconnect', () => {
+  for (const [incoming, outgoing, provider] of [
+    ['imap.pec-email.com', 'smtp.pec-email.com', 'register'],
+    ['mx.pec-email.com', 'mx.pec-email.com', 'other'],
+  ]) {
+    const form = pecForm({ email: 'office@example.org', imap_host: incoming, imap_port: 1993, smtp_host: outgoing, smtp_port: 1465 });
+    assert.equal(form.provider, provider);
+    const saved = pecMailbox({ ...form, password: 'synthetic' });
+    assert.deepEqual([saved.imapHost, saved.smtpHost, saved.imapPort, saved.smtpPort], [incoming, outgoing, 1993, 1465]);
+  }
+});

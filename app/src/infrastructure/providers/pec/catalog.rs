@@ -49,10 +49,10 @@ static GENERIC: Entry = Entry::new("other", "", "", "");
 static OPERATORS: &[&dyn PecProvider] = &[
     &super::aruba::Aruba,
     &super::legalmail::Legalmail,
-    &Entry::new("namirial", "Namirial", "imaps.sicurezzapostale.it", "smtps.sicurezzapostale.it"),
-    &Entry::new("postecertifica", "Postecertifica (Poste Italiane)", "mail.postecertifica.it", "mail.postecertifica.it"),
-    &Entry::new("postecert", "Postecert (Poste Italiane)", "mail.postecert.it", "mail.postecert.it"),
-    &Entry::new("register", "Register.it", "imap.pec-email.com", "smtp.pec-email.com"),
+    &super::namirial::Namirial,
+    &super::poste::CERTIFICA,
+    &super::poste::CERT,
+    &super::register::REGISTER,
 ];
 
 pub fn entries() -> Vec<Entry> {

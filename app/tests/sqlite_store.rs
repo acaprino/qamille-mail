@@ -1701,28 +1701,27 @@ fn concurrent_writers_both_commit() {
     drop(seed);
 
     const ROUNDS: u32 = 50;
-    let writer = |tag: &'static str| {
+    let writer = |tag: &'static str, ready: mpsc::Sender<u32>, other: mpsc::Receiver<u32>| {
         let repo = SqliteStoreRepository::open_with_busy_timeout(scratch.db(), Duration::ZERO).unwrap();
         thread::spawn(move || {
-            let mut last = Duration::ZERO;
             for round in 0..ROUNDS {
-                // A gap as long as the last write keeps the two writers from
-                // pinning the lock at a near-100% duty cycle, on a slow disk
-                // too; collisions stay frequent (they must be, or the test
-                // proves nothing) while a retry round always finds a free moment.
-                thread::sleep(last.max(Duration::from_millis(50)));
-                let started = Instant::now();
+                // Race for the write lock every round. A winner cannot start its
+                // next transaction while the other writer retries this one.
+                // Channels disconnect if either thread fails, unlike a barrier.
+                ready.send(round).unwrap();
+                assert_eq!(other.recv_timeout(Duration::from_secs(60)).unwrap(), round);
                 repo.transaction(&mut |s| {
                     s.emails[0].labels.push(format!("{tag}-{round}"));
                     Ok(())
                 })
                 .unwrap_or_else(|error| panic!("{tag}-{round} failed: {}", error.message));
-                last = started.elapsed();
             }
         })
     };
-    let first = writer("a");
-    let second = writer("b");
+    let (a_ready, wait_for_a) = mpsc::channel();
+    let (b_ready, wait_for_b) = mpsc::channel();
+    let first = writer("a", a_ready, wait_for_b);
+    let second = writer("b", b_ready, wait_for_a);
     first.join().unwrap();
     second.join().unwrap();
 

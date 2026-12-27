@@ -185,6 +185,15 @@ fn pu22_a_long_source_is_cut_into_pages_that_join_again_and_is_searched_across_t
     let next = find(&raw, "PERCHé", 0, first.end).unwrap();
     assert_eq!((first.page, next.page, next.start - first.start), (0, 0, 16));
     assert_eq!((find(&raw, "assente", 0, 0), find(&raw, "", 0, 0), find(b"", "a", 0, 0)), (None, None, None));
+
+    // Words across the end of a page, in a line longer than one: three numbers of six letters and seven bytes each.
+    let line: String = (0..30_000).map(|number| format!("{number:05}è")).collect();
+    let border = page(line.as_bytes(), 0).to / 7 - 1;
+    let words = &line[border * 7..(border + 3) * 7];
+    let across = find(line.as_bytes(), words, 0, 0).unwrap();
+    assert_eq!((across.page, across.start, across.end), (0, border * 6, (border + 3) * 6));
+    assert!(across.end > page(line.as_bytes(), 0).text.chars().count(), "it ends on the page after");
+    assert_eq!(find(line.as_bytes(), words, 0, across.end), Some(across), "the only place is found again");
     assert_eq!((page(b"", 0).text.as_str(), headers(b"Subject: solo\n"), headers(b"\r\ntesto")), ("", &b"Subject: solo\n"[..], &b""[..]));
 }
 

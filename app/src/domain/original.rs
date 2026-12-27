@@ -139,7 +139,7 @@ fn shown(bytes: &[u8]) -> String {
     }).collect()
 }
 
-/// A place in the text of a page, counted as the interface does (UTF-16).
+/// A place in the text of a page, counted as the interface does (UTF-16). It can end on the page after.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Found {
     pub page: usize,
@@ -157,13 +157,17 @@ pub fn find(raw: &[u8], text: &str, from_page: usize, from: usize) -> Option<Fou
     let (at, pages) = (first.page, first.pages);
     // The page it starts from comes twice: what follows `from` first, and what comes before it last.
     (0..=pages).find_map(|step| {
-        let page = page(raw, (at + step) % pages);
-        let skipped = if step == 0 { bytes_of(&page.text, from) } else { 0 };
-        let start = skipped + page.text.as_bytes()[skipped..].windows(text.len())
+        let Page { text: mut shown, page: at, .. } = page(raw, (at + step) % pages);
+        let skipped = if step == 0 { bytes_of(&shown, from) } else { 0 };
+        // A page that ends inside a line can end inside the words too: they are found where they begin.
+        if at + 1 < pages && !shown.ends_with('\n') {
+            shown.extend(page(raw, at + 1).text.chars().take(text.chars().count() - 1));
+        }
+        let start = skipped + shown.as_bytes()[skipped..].windows(text.len())
             .position(|window| window.eq_ignore_ascii_case(text.as_bytes()))?;
         let units = |text: &str| text.encode_utf16().count();
-        let begins = units(&page.text[..start]);
-        Some(Found { page: page.page, start: begins, end: begins + units(&page.text[start..start + text.len()]) })
+        let begins = units(&shown[..start]);
+        Some(Found { page: at, start: begins, end: begins + units(&shown[start..start + text.len()]) })
     })
 }
 

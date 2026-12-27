@@ -91,7 +91,9 @@ const SCHEMA_VERSION: u32 = 13;
 /// version 10, but one that is already running would go on writing mail without its conversations.
 const SHARED_VERSION: u32 = 9;
 /// The row of `meta` with the searches the person keeps, a short list read and written whole. A Qamille
-/// that does not know them leaves the row as it is, so it needs no new version.
+/// that does not know them leaves the row as it is, so it needs no new version. A new kind of condition,
+/// action or state does, here, in `RULES` and in the decisions: one that knows the row and not the kind
+/// could no longer read the store.
 const SAVED_SEARCHES: &str = "saved_searches";
 /// The row of `meta` with the rules of the person, in their order. Their decisions are a table (`rule_store`).
 const RULES: &str = "rules";

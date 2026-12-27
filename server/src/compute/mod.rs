@@ -68,6 +68,10 @@ pub(crate) fn record_model_check(path: &std::path::Path, valid: bool) {
     }
 }
 
+/// The speech model [`ComputeState::start_auto_install`] installs: light enough for a machine
+/// without a graphics card.
+const AUTO_SPEECH_MODEL: &str = "whisper-base";
+
 /// Largest JSON body (a window of 200 000 characters to cut, or a batch of passages).
 pub const MAX_JSON_BYTES: usize = 8 * 1024 * 1024;
 /// Largest file for extraction and image embedding (D2: 25 MiB), plus room for multipart.
@@ -642,6 +646,8 @@ pub struct ComputeState {
     llm_admin: Option<Arc<crate::llm::LlmAdmin>>,
     /// The embedding model chosen from `/admin` (`/admin/api/embedding`); `None`: not on this server.
     embedding_admin: Option<Arc<crate::embedding::EmbeddingAdmin>>,
+    /// Who transcribes, chosen from `/admin` (`/admin/api/transcription`); `None`: not on this server.
+    transcription_admin: Option<Arc<crate::transcription::TranscriptionAdmin>>,
     model_gate: Arc<Gate>,
     parser_gate: Arc<Gate>,
     speech_gate: Arc<Gate>,
@@ -668,6 +674,7 @@ impl ComputeState {
             llm_route: None,
             llm_admin: None,
             embedding_admin: None,
+            transcription_admin: None,
             model_gate: Arc::new(Gate::new(queue)),
             parser_gate: Arc::new(Gate::new(queue)),
             speech_gate: Arc::new(Gate::with_permits(speech::default_parallelism(), speech::SPEECH_QUEUE)),
@@ -725,6 +732,13 @@ impl ComputeState {
         self
     }
 
+    /// With the transcription that `/admin` can move to a service at run time (`speech` already
+    /// answers with what it chose).
+    pub fn with_transcription_admin(mut self, admin: Arc<crate::transcription::TranscriptionAdmin>) -> Self {
+        self.transcription_admin = Some(admin);
+        self
+    }
+
     /// The assistant's gateway in use, if a provider is set.
     pub fn llm_gateway(&self) -> Option<Arc<crate::llm::LlmGateway>> {
         self.llm.get()
@@ -752,6 +766,48 @@ impl ComputeState {
             self.speech.install(id)
         } else {
             self.backend.install(id)
+        }
+    }
+
+    /// What search and transcription still need, and whether one of them is on its way. The
+    /// embedding model is needed with a remote service too: its tokenizer cuts the passages.
+    fn to_install(&self) -> (Vec<&'static str>, bool) {
+        let models = self.all_models();
+        let mut missing = Vec::new();
+        if models.iter().find(|model| model.id == MODEL_ID).is_none_or(|model| model.state == "missing") {
+            missing.push(MODEL_ID);
+        }
+        if self.speech.active().is_none() {
+            missing.push(AUTO_SPEECH_MODEL);
+        }
+        (missing, models.iter().any(|model| model.kind != "llm" && model.state == "downloading"))
+    }
+
+    /// At the start of the server (`models_auto_install`): installs in the background what search
+    /// and transcription need, and tries again after a failure with waits that grow (the last one
+    /// repeats). Returns at once; the progress is in `/health` and in `/admin`.
+    pub fn start_auto_install(&self, waits: Vec<Duration>) {
+        let state = self.clone();
+        let spawned = std::thread::Builder::new().name("models-autoinstall".to_owned()).spawn(move || {
+            let mut attempts = 0usize;
+            loop {
+                let (missing, busy) = state.to_install();
+                if missing.is_empty() && !busy {
+                    return;
+                }
+                for id in missing.iter().copied() {
+                    if let Err(error) = state.install_model(id) {
+                        tracing::warn!(model = id, code = error.code(), "model installation cannot start; it will be tried again");
+                    }
+                }
+                std::thread::sleep(waits.get(attempts).or(waits.last()).copied().unwrap_or(Duration::from_secs(60)));
+                if !missing.is_empty() {
+                    attempts += 1;
+                }
+            }
+        });
+        if let Err(error) = spawned {
+            tracing::warn!(kind = ?error.kind(), "the automatic installation of the models cannot start");
         }
     }
 
@@ -1066,8 +1122,8 @@ async fn health(State(state): State<ComputeState>, request: Request) -> Response
     if matches!(state.auth.caller(headers, socket_of(&request)).await, Ok(Some(_))) {
         let parallelism = state.speech_gate.permits();
         let all = state.clone();
-        let models = tokio::task::spawn_blocking(move || all.all_models()).await.unwrap_or_default();
-        let speech_ready = models.iter().any(|model| model.id.starts_with(speech::ID_PREFIX) && model.state == "ready");
+        let (models, speech_model) = tokio::task::spawn_blocking(move || (all.all_models(), all.speech.active())).await.unwrap_or_default();
+        let speech_ready = models.iter().any(|model| model.kind == "speech" && model.state == "ready");
         let (embedding_model, quantization) = state.backend.embedding_identity();
         body["mode"] = serde_json::json!(state.mode);
         body["models"] = serde_json::json!(models);
@@ -1076,6 +1132,9 @@ async fn health(State(state): State<ComputeState>, request: Request) -> Response
             "dimensions": DIM,
             "quantization": quantization,
         });
+        // The model each function uses: the apps show and use these, not a list to choose from.
+        body["transcription"] = serde_json::json!({"model": speech_model});
+        body["assistant"] = serde_json::json!({"model": state.llm.get().map(|gateway| gateway.info().model)});
         body["limits"] = serde_json::json!({
             "max_file_bytes": MAX_FILE_BYTES,
             "max_text_bytes": qamille_compute::extract::MAX_TEXT_BYTES,
@@ -1305,6 +1364,7 @@ pub fn admin_routes(state: ComputeState) -> Router<crate::http::AppState> {
         .route("/admin/api/models/{id}", axum::routing::delete(admin_remove))
         .route("/admin/api/llm", get(admin_llm).put(admin_llm_save).delete(admin_llm_reset))
         .route("/admin/api/embedding", get(admin_embedding).put(admin_embedding_save).delete(admin_embedding_reset))
+        .route("/admin/api/transcription", get(admin_transcription).put(admin_transcription_save).delete(admin_transcription_reset))
         .layer(axum::Extension(state))
 }
 
@@ -1325,7 +1385,7 @@ async fn admin_embedding(_admin: crate::http::AdminAuth, axum::Extension(state):
 async fn admin_embedding_save(
     _admin: crate::http::AdminAuth,
     axum::Extension(state): axum::Extension<ComputeState>,
-    crate::http::JsonBody(input): crate::http::JsonBody<crate::embedding::EmbeddingSettingsInput>,
+    crate::http::JsonBody(input): crate::http::JsonBody<crate::embedding::ServiceSettingsInput>,
 ) -> Result<Response, crate::error::ServerError> {
     let admin = embedding_admin(&state)?;
     let view = tokio::task::spawn_blocking(move || admin.update(input))
@@ -1338,6 +1398,43 @@ async fn admin_embedding_save(
 /// `DELETE /admin/api/embedding`: back to the local model.
 async fn admin_embedding_reset(_admin: crate::http::AdminAuth, axum::Extension(state): axum::Extension<ComputeState>) -> Result<Response, crate::error::ServerError> {
     let admin = embedding_admin(&state)?;
+    let view = tokio::task::spawn_blocking(move || admin.reset())
+        .await
+        .map_err(crate::error::ServerError::internal)?
+        .map_err(crate::error::ServerError::InvalidRequest)?;
+    Ok(Json(view).into_response())
+}
+
+fn transcription_admin(state: &ComputeState) -> Result<Arc<crate::transcription::TranscriptionAdmin>, crate::error::ServerError> {
+    state.transcription_admin.clone().ok_or_else(crate::error::ServerError::not_found)
+}
+
+/// `GET /admin/api/transcription`: the service saved and the model in use; of the service's key
+/// only its last four characters.
+async fn admin_transcription(_admin: crate::http::AdminAuth, axum::Extension(state): axum::Extension<ComputeState>) -> Result<Response, crate::error::ServerError> {
+    let admin = transcription_admin(&state)?;
+    let view = tokio::task::spawn_blocking(move || admin.view()).await.map_err(crate::error::ServerError::internal)?;
+    Ok(Json(view).into_response())
+}
+
+/// `PUT /admin/api/transcription`: tries the service with a second of silence, then saves it in
+/// the data folder and applies it at once. A service that does not answer changes nothing.
+async fn admin_transcription_save(
+    _admin: crate::http::AdminAuth,
+    axum::Extension(state): axum::Extension<ComputeState>,
+    crate::http::JsonBody(input): crate::http::JsonBody<crate::embedding::ServiceSettingsInput>,
+) -> Result<Response, crate::error::ServerError> {
+    let admin = transcription_admin(&state)?;
+    let view = tokio::task::spawn_blocking(move || admin.update(input))
+        .await
+        .map_err(crate::error::ServerError::internal)?
+        .map_err(crate::error::ServerError::InvalidRequest)?;
+    Ok(Json(view).into_response())
+}
+
+/// `DELETE /admin/api/transcription`: back to the models of this server.
+async fn admin_transcription_reset(_admin: crate::http::AdminAuth, axum::Extension(state): axum::Extension<ComputeState>) -> Result<Response, crate::error::ServerError> {
+    let admin = transcription_admin(&state)?;
     let view = tokio::task::spawn_blocking(move || admin.reset())
         .await
         .map_err(crate::error::ServerError::internal)?
@@ -1420,8 +1517,8 @@ async fn admin_install(_admin: crate::http::AdminAuth, axum::Extension(state): a
     Ok((code, Json(status)).into_response())
 }
 
-/// `POST /v1/audio/transcriptions`: multipart `file` (WAV), `model` (`whisper-<size>`),
-/// `language` (a code or `auto`, optional), `response_format` (`json` by default as in the
+/// `POST /v1/audio/transcriptions`: multipart `file` (WAV), `model` (the one `/health` declares;
+/// with a service chosen from `/admin` any name goes to it), `language` (a code or `auto`, optional), `response_format` (`json` by default as in the
 /// OpenAI API, `verbose_json` with segments in seconds, or `text`).
 async fn transcriptions(State(state): State<ComputeState>, caller: Option<axum::Extension<Caller>>, ticket: Option<axum::Extension<Arc<UsageTicket>>>, headers: HeaderMap, mut multipart: Multipart) -> Result<Response, ComputeError> {
     let invalid = || ComputeError::InvalidRequest("Send a multipart body with `file` and `model`.".to_owned());

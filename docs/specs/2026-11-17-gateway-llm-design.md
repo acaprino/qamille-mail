@@ -1,6 +1,6 @@
 # Gateway LLM sul server: modello interno o remoto (OpenAI)
 
-**Data:** 17 novembre 2026 · **Versione:** 5 (dopo la wave 4: `llm_builtin_slots`, la prontezza del figlio con `POST /tokenize`, il motore dell'immagine da un commit scaricato con git, i modelli scelti) · 4 (dopo la revisione dello stesso giorno: uguale nel self-host e nell'enterprise, consenso verificato dal server, tetto giornaliero, processo figlio più chiuso) · **Stato:** proposta, da implementare · **Fa parte di:** [core open source ed enterprise](2026-11-17-core-enterprise-design.md) (E2, E9 passo 3) · **Decisione:** [ADR-0014](../adr/ADR-0014-core-open-source-ed-enterprise.md)
+**Data:** 17 novembre 2026 · **Versione:** 5 (dopo la wave 4: `llm_builtin_slots`, la prontezza del figlio con `POST /tokenize`, il motore dell'immagine da un commit scaricato con git, i modelli scelti) · 4 (dopo la revisione dello stesso giorno: uguale nel self-host e nell'enterprise, consenso verificato dal server, tetto giornaliero, processo figlio più chiuso) · **Stato:** proposta, da implementare · **Fa parte di:** «core open source ed enterprise» (documentazione enterprise) (E2, E9 passo 3) · **Decisione:** ADR-0014 (documentazione enterprise)
 
 Le parti segnate «scelta mia» sono decisioni di chi scrive, da controllare.
 
@@ -91,7 +91,7 @@ Senza diritto all'uso (enterprise senza abbonamento): `402 subscription_required
 
 ### L8. Modelli predefiniti scaricati da Hugging Face
 
-Il server sa **scaricare, verificare ed eseguire** un catalogo di modelli LLM predefiniti, come fa già per EmbeddingGemma e Whisper. Solo il server: l'app non esegue modelli ([core ed enterprise](2026-11-17-core-enterprise-design.md), E10).
+Il server sa **scaricare, verificare ed eseguire** un catalogo di modelli LLM predefiniti, come fa già per i modelli integrati di ricerca e trascrizione. Solo il server: l'app non esegue modelli («core ed enterprise» (documentazione enterprise), E10).
 
 **Motore: llama.cpp (`llama-server`, licenza MIT).** Esegue modelli quantizzati in formato GGUF su CPU (e su GPU dove disponibile) ed espone la stessa API compatibile con OpenAI: il gateway lo usa con l'adattatore di L1, senza un secondo percorso. Il server lo avvia come **processo figlio** che ascolta solo su `127.0.0.1`, con una porta casuale e una chiave casuale per ogni avvio (INV-40):
 - si avvia alla prima richiesta e si ferma dopo `llm_builtin_idle_secs` senza richieste, così la memoria torna libera;
@@ -115,7 +115,7 @@ Il server sa **scaricare, verificare ed eseguire** un catalogo di modelli LLM pr
 | `llm-medio` | Docker su un PC da 32 GB e server piccoli, riassunti e risposte | 5–6 GB | 8–10 GB |
 | `llm-grande` | server con 32 GB o con GPU, assistente sulle conversazioni lunghe | 9–15 GB | 16–24 GB |
 
-Le taglie dei PC tengono conto che Docker Desktop su Windows dà al container al più metà della memoria, e che nello stesso container stanno EmbeddingGemma e Whisper.
+Le taglie dei PC tengono conto che Docker Desktop su Windows dà al container al più metà della memoria, e che nello stesso container possono essere attivi i modelli integrati di ricerca e trascrizione.
 
 **Quali modelli** si decidono quando si implementa, perché cambiano di mese in mese. I criteri:
 1. licenza che permette l'uso commerciale, **anche come servizio** (Apache-2.0 o MIT; altre licenze solo se lette e accettate dal proprietario);
@@ -151,7 +151,7 @@ Perché questi: stessa famiglia e stesso modello di conversazione nelle tre tagl
 Candidati valutati con questi criteri: le famiglie Gemma 4 (Apache-2.0), Qwen3 (Apache-2.0, prima scelta, sostituita), Phi-4-mini (MIT) e un Mistral Apache-2.0 per `llm-grande`.
 
 **Installazione.**
-- **Server remoto**: dalla pagina `/admin` (sezione «Modelli», accanto a EmbeddingGemma e Whisper) o da riga di comando (`qamille-server model install llm-medio`), con le rotte che esistono già (`/admin/api/models/{id}/install`). Il download riprende da dove si era fermato e la percentuale si vede come oggi. Un modello si può anche rimuovere per liberare spazio.
+- **Server remoto**: dalla pagina `/admin` (sezione «Modelli», accanto ai modelli di ricerca e trascrizione) o da riga di comando (`qamille-server model install llm-medio`), con le rotte che esistono già (`/admin/api/models/{id}/install`). Il download riprende da dove si era fermato e la percentuale si vede come oggi. Un modello si può anche rimuovere per liberare spazio.
 - **Sul proprio PC**: con il server in Docker la pagina `/admin` su `127.0.0.1:8788` è la stessa; la pagina mostra memoria e spazio richiesti prima di installare.
 - Senza Internet: `models_mirror_url` punta a uno specchio interno con gli stessi file; gli SHA-256 del catalogo li controllano comunque.
 
@@ -159,13 +159,13 @@ Candidati valutati con questi criteri: le famiglie Gemma 4 (Apache-2.0), Qwen3 (
 
 ### L6. Che cosa non passa dal gateway
 
-- **Embedding**: restano su EmbeddingGemma 2 sul server. Cambiare modello di embedding obbliga a reindicizzare tutto, anche gli indici nati con la vecchia modalità locale (D4 del server di calcolo). Costano poco e restano privati.
+- **Embedding.** Il [servizio di embedding](2026-12-27-embedding-design.md) ha un profilo indipendente dal modello di chat. Il cambio del generatore conserva gli indici della posta. Un cambio di spazio vettoriale richiede di ricalcolare soltanto gli indici semantici interessati.
 - **Trascrizione**: sul server resta whisper.cpp; una trascrizione remota fatta dal server (per esempio tramite OpenAI) è un'opzione futura con una sua chiave di configurazione. L'app sa già trascrivere con un provider esterno e la chiave della persona, e continua a farlo.
 
 ### L7. Nell'app
 
 - Un nuovo provider dell'assistente: **«Server Qamille»**. Usa l'indirizzo e la credenziale della sessione del server, senza chiedere chiavi. Compare solo se il server dichiara `llm` e la persona ha dato il consenso per quel provider.
-- Diventa il **predefinito** quando l'app è collegata a un server che lo offre. I provider con la chiave della persona (Anthropic, OpenAI, Ollama chiamati dall'app) restano, sotto «Usa una tua chiave» ([core ed enterprise](2026-11-17-core-enterprise-design.md), E10, scelta mia).
+- Diventa il **predefinito** quando l'app è collegata a un server che lo offre. I provider con la chiave della persona (Anthropic, OpenAI, Ollama chiamati dall'app) restano, sotto «Usa una tua chiave» («core ed enterprise» (documentazione enterprise), E10, scelta mia).
 - La richiesta è quella che l'app fa già verso un endpoint compatibile con OpenAI, con indirizzo del server e credenziale della sessione al posto della chiave dell'utente.
 - L'app accorcia o divide il testo in base a `context_tokens`, e lo rifà se riceve `llm_context_exceeded`.
 - Errori: `409 llm_consent_required` → nuovo consenso; `402` → «L'abbonamento non è attivo»; `503` → pausa e, dove esistono, le regole senza modello che l'app usa già quando è offline; `401` → «Questo dispositivo non è più collegato al server», come per il calcolo.

@@ -6,6 +6,8 @@ Apri il [registro dei 60 flussi](flussi.md). Ogni riga rimanda a una ricetta, ag
 |---|---|
 | [Visualizzazione posta e collegamento account](visualizzazione-posta.md) | V01–V12 elenco, lettore HTML e testo, tastiera e touch. A01–A08 colori, tempi, salvataggio e conferma di uscita. |
 | [Posta, ricerca e allegati](posta.md) | P-E1 ricezione e risposta, P-E2 composizione con file, riavvio e invio, P-E3 ricerca e azioni multiple, P-E4 anteprima e inoltro. Matrici P, Q e C. |
+| [Uso quotidiano della posta](posta-uso-quotidiano.md) | PU01–PU24 precaricamento, avvisi prima dell'invio, ricerche salvate, regole, immagini remote, pulizia dei link e sorgente originale. |
+| [Migrazione Gmail OAuth](gmail-api.md) | G01–G24 confronto IMAP e API, quote, storico, variazioni, contenuti, etichette, invio e ritorno al percorso precedente. |
 | [Calendario e account](calendario.md) | CAL-E1–4 creazione, inviti, modifiche, cancellazione e conflitti. ACC-E1–3 registrazione, riconnessione e rimozione. |
 | [Riunioni e Meet](riunioni.md) | RIU-01–08 dall’invito alla registrazione, ascolto, recupero, trascrizione, verbale ed esportazione. |
 | [Rubrica, assistente e attività](rubrica.md) | Contatti, origini, duplicati, composizione, fonti della risposta e verifica della cronologia. |
@@ -84,7 +86,7 @@ Il [prompt pronto da copiare](prompt.md) fa collaudare a un agente il Qamille in
 | Correttezza e isolamento | Usa due profili e due oggetti con lo stesso titolo ma ID diversi. Verifica account, ID, revisioni, byte e numero di richieste. Cambia account durante l’attesa. Nessuna risposta deve finire sulla nuova selezione. |
 | Resilienza | Ripeti offline, con 2 s di ritardo, timeout, risposta fuori ordine, permesso negato e ripristino. Interrompi il solo processo di prova durante un salvataggio. Riapri e verifica ultima revisione confermata, eventuale bozza locale, coda e assenza di duplicati. |
 | Stabilità e reattività | Fai sei avvii a freddo e due serie da 25 passaggi. Misura separatamente clic → primo riscontro e clic → dati utilizzabili. Registra mediana, 95° percentile, massimo, memoria e processi residui. Confronta a parità di dati e macchina con la versione precedente. Segnala blocchi, arresti, crescita persistente e regressioni ripetibili. Niente orologio virtuale nelle misure. |
-| Schermo e accessibilità | Ripeti a 1440×900, 1024×768 e al minimo nativo, con scala 100%, 150% e 200%. In anteprima includi 859 e 619 px, tema chiaro e scuro, italiano e inglese, movimento ridotto. Verifica testo lungo, contrasto, focus, scorrimento, comandi compattati e assenza di sovrapposizioni con avvisi. |
+| Schermo e accessibilità | Ripeti a 1440×900, 1024×768 e al minimo nativo, con scala 100%, 150% e 200%. In anteprima includi 1139, 859 e 619 px, tema chiaro e scuro, italiano e inglese, movimento ridotto. Verifica testo lungo, contrasto, focus, scorrimento, comandi compattati e assenza di sovrapposizioni con avvisi. |
 | Privacy | Con consenso negato, credenziali scadute e permessi minimi verifica che non partano dati o registrazioni indesiderate. Controlla che log e avvisi non contengano password, token o Ccn esposti. Per tutte le prove conserva solo evidenze sintetiche. |
 
 ## Esecuzione e registrazione

@@ -1,0 +1,231 @@
+# Piano di implementazione delle otto funzioni della posta
+
+27 dicembre 2026 · Base di analisi `develop` a `c3235aa`
+
+[Guida](../../posta-uso-quotidiano.md) · [Specifica](../../specs/2026-12-27-posta-uso-quotidiano-design.md) · [Prove PU01–PU24](../../playbook/posta-uso-quotidiano.md)
+
+La guida descrive l'esperienza a regime. Questo piano separa il comportamento
+osservato nel codice dal lavoro da consegnare. Le caselle si chiudono con il
+riferimento alla modifica e alla prova corrispondente.
+
+Si parte dal precaricamento, utilizzabile già con le righe attuali. La
+[fase 2 delle conversazioni](2026-12-27-conversazioni-e-ricerca.md#2-leggere-a-pagine-e-limitare-la-memoria)
+lo riusa con le pagine SQLite. I passi 2 e 3 condividono la validazione della
+bozza. I passi 4 e 5 condividono il confronto dei metadati. I passi 6 e 7
+condividono le preferenze di lettura. Il passo 8 usa gli originali del gestore.
+Nessuno dei passi richiede un cambio di protocollo Gmail o un modello di embedding
+particolare.
+
+Per la [migrazione Gmail](2026-12-27-gmail-api.md#ordine-rispetto-agli-altri-due-piani),
+verificare che il precaricamento lasci intatti entrambi i contatori di banda.
+Solo il percorso attivo può eseguire le regole e inviare la bozza confermata.
+
+## 1. Precaricamento intelligente
+
+**Prima.** `MailList.tsx` e `App.tsx` potevano proporre fino a cinque ID anche
+al passaggio del mouse. `MailService::prefetch` accettava fino a sei ID e chiamava
+`read_inner`. Se mancava la copia locale, `load_body_preview` poteva leggere dal server.
+
+- [x] In `desktop/src/components/MailList.tsx` e `desktop/src/App.tsx` estrarre
+  la scelta dei vicini dall'ordine visibile. Attendere 120 ms di selezione stabile.
+  Passare a `prefetch_mail` identità, revisioni e generazione della vista.
+  Annullare la generazione precedente anche se la nuova lista è vuota.
+- [x] In `desktop/src-tauri/src/commands/mail.rs` e `app/src/application/mail.rs`
+  separare la preparazione dalla lettura esplicita. Offrire al lavoro in coda
+  solo copie locali già autorizzate. Ricontrollare accesso e versione al riuso.
+  Se mancano dati, saltare la voce senza accedere al gestore.
+- [x] Contabilizzare le due voci nella cache esistente di 16 MiB. Riservare al
+  massimo 4 MiB per vicino, 8 MiB totali, compresi i dati in preparazione.
+  Annullare il lavoro superato e liberare le risorse al cambio di contesto.
+  Misurare su dati sintetici tempo di apertura, riusi, byte preparati e scarti.
+
+**Uscita PU01–PU03 e C4.** Zero richieste di rete attribuibili al precaricamento,
+anche con contatore Gmail pieno. Su un vicino valido già pronto si evita la seconda
+lettura del corpo. Confrontare tempi a cache fredda e calda e picco di memoria
+nelle stesse condizioni.
+
+**Realizzato** in `02651b5`, `eba4345` e `231bd78`. La scelta dei vicini è in
+[`preload.ts`](../../../desktop/src/lib/preload.ts), il budget in
+[`reader_cache.rs`](../../../app/src/application/reader_cache.rs), la lettura locale
+nella porta `load_local_body`. Prove in
+[`mail_preload.rs`](../../../app/tests/mail_preload.rs) (PU01–PU03 e C4) e
+[`preload.mjs`](../../../desktop/tests/preload.mjs).
+
+| Misura del 27 dicembre 2026 su GitHub Actions (Linux, build di prova) | Valore |
+| --- | --- |
+| Apertura a freddo di una PEC simulata con 800 KB di HTML | 19,2 ms |
+| Apertura della stessa mail già preparata | 0,18 ms |
+| Vicini preparati, riusati, saltati e scartati | 1, 1, 1 (oltre il limite) e 0 |
+| Picco di memoria della preparazione, su 8 MiB ammessi | 5,7 MB |
+
+La misura si ripete a ogni Verify nella riga «open: cold» del registro.
+
+- Il download per il clic su una notifica di Windows resta, separato, con il nome
+  `download_announced`. Non è un precaricamento della lista e usa la rete come prima.
+- Gli originali PEC si preparano fino a 1 MiB, per restare entro 4 MiB di lavoro.
+- Da provare a mano nell'app: passaggio del mouse, ritorno dalla tray, poca memoria
+  e contatore Gmail su una casella di prova.
+
+## 2. Avviso per l'allegato dimenticato
+
+**Prima.** `Composer.tsx` consultava gli avvisi solo al momento dell'invio PEC.
+`DraftService::send_warnings` e `SendWarning` fornivano il percorso comune.
+
+- [x] In `app/src/application/drafts.rs` e `app/src/domain/outbox.rs` introdurre
+  `missing_attachment` per tutte le caselle. Valutare sulla revisione salvata
+  testo dell'autore e file effettivi. Coprire esempi italiani e inglesi, negazioni,
+  inoltri, citazioni, firme e immagini incorporate.
+- [x] In `desktop/src/components/Composer.tsx` e `desktop/src/lib/pec.ts` mostrare
+  insieme gli avvisi generali e PEC, anche da tastiera. Collegare **Allega file**
+  al selettore esistente. Conservare il contenuto se l'utente annulla.
+- [x] Verificare nuovamente la bozza prima dell'accodamento. Una scelta esplicita
+  può accettare gli avvisi della sola revisione corrente. Un errore di validazione
+  resta bloccante. Conservare il comportamento degli invii non interattivi.
+
+**Uscita PU04–PU06.** Ogni caso della tabella nella specifica produce l'avviso
+previsto. Aprire il selettore, chiuderlo o correggere la bozza produce zero invii.
+
+**Realizzato** in `4349704` e `231bd78`. Le frasi sono in
+[`send_review.rs`](../../../app/src/domain/send_review.rs), versione 1. Il controllo
+prima della coda è `UndoService::queue_send`. I testi degli avvisi sono passati da
+`pec.ts` a `send-review.ts` e il dialogo è `SendReviewDialog.tsx`. Prove PU04–PU06 in
+[`send_review.rs`](../../../app/tests/send_review.rs).
+
+## 3. Conferma per l'oggetto mancante
+
+- [x] Integrare `missing_subject` nello stesso controllo. Conservare l'origine
+  dei prefissi automatici di risposta e inoltro. Provare spazi Unicode e oggetto
+  volutamente breve.
+- [x] Aggiungere **Aggiungi oggetto** con ritorno del focus al campo. Legare la
+  conferma alla bozza, alla sua revisione, al mittente e agli avvisi presentati.
+  In caso di modifica rileggere gli avvisi prima dell'invio.
+- [x] Proteggere l'accodamento da doppi clic e scorciatoie ripetute. Avviare il
+  tempo di annullamento dopo l'accodamento. Provare ripristino, riavvio e riprova.
+
+**Uscita PU07–PU09.** Un solo dialogo anche con tre avvisi, una sola consegna
+confermata e nessun nuovo dialogo durante il lavoro in background.
+
+**Realizzato** in `f48610d`. Prove PU07 e PU09 in
+[`send_review.rs`](../../../app/tests/send_review.rs), PU08 in
+[`pec.rs`](../../../app/tests/pec.rs), testi in
+[`send-question.mjs`](../../../desktop/tests/send-question.mjs).
+
+- L'origine dei prefissi automatici si ricava da `reply_to` e dalla citazione già
+  salvati nella bozza. Non serve una colonna nuova né una migrazione SQLite.
+- La risposta a una mail senza oggetto parte con «Re:» e non più con «Re: (no subject)».
+  Vale anche per le bozze create dagli strumenti MCP. Una bozza importata da Gmail
+  senza oggetto resta senza oggetto.
+- Il dialogo nell'app vera è provato da
+  [`scrittura.mjs`](../../../desktop/tests/live/scrittura.mjs), che gira con la release.
+  La prova nel browser [`send-review.mjs`](../../../desktop/tests/send-review.mjs) si
+  lancia a mano.
+
+## 4. Ricerche salvate
+
+**Oggi.** `desktop/src/lib/search.ts` conserva la cronologia recente. I filtri
+usano la grammatica descritta nella [specifica della ricerca](../../ricerca-email-specifica.md).
+
+- [ ] In `app/src/infrastructure/sqlite_schema.sql` e `sqlite_store.rs` aggiungere
+  il salvataggio per profilo con ID stabile, nome univoco, posizione, ambito,
+  query versionata, date, modalità e ordine. Provare migrazione ripetuta,
+  riapertura, aggiornamento concorrente e trasferimento dell'archivio.
+- [ ] Riutilizzare `app/src/domain/search.rs` per leggere e validare i criteri.
+  Rieseguire la ricerca all'apertura. Chiedere la correzione di operatori ignoti
+  o caselle mancanti. Calcolare solo i contatori verificabili localmente.
+- [ ] Collegare `SearchBar.tsx`, `SearchPanel.tsx`, `SearchFilters.tsx` e barra
+  laterale. Aggiungere modifica, riordino, rinomina e rimozione. Aggiornare
+  anche i dati dimostrativi e le traduzioni senza importare le ricerche recenti.
+
+**Uscita PU10–PU12.** Le tre viste della guida restituiscono i risultati di
+una ricerca manuale equivalente. La barra laterale resta utilizzabile offline.
+
+## 5. Regola dal messaggio
+
+- [ ] Aggiungere **Crea regola** a `desktop/src/lib/row-menu.ts`,
+  `desktop/src-tauri/src/row_menu.rs` e `Reader.tsx`. In `Settings.tsx` predisporre
+  gestione e priorità. Validare la casella e le azioni supportate a ogni modifica.
+- [ ] Persistenza SQLite di regole, ordine, revisione, attivazione e decisioni
+  per evento. Condividere tra anteprima ed esecuzione un valutatore puro
+  con tre esiti. Mostrare conteggi distinti e paginare gli esempi locali.
+- [ ] Separare il salvataggio per i nuovi arrivi dall'applicazione allo storico.
+  Conservare temporaneamente i candidati con ID e versioni. Ricontrollarli prima
+  della conferma e di ogni operazione. Interrompere le azioni divenute invalide.
+- [ ] Collegare la sincronizzazione in `app/src/application/mail.rs` alla coda
+  delle azioni prima di notificare i nuovi arrivi. Escludere importazioni,
+  recuperi storici e ricevute PEC. Deduplicare le consegne. Collegare gli esiti
+  ad `activity.rs` e `undo.rs`. Riprendere dopo arresto senza duplicare successi.
+
+**Uscita PU13–PU15.** Anteprima senza scritture sulla posta, storico invariato
+al salvataggio, nessuna operazione su ID estranei alla conferma. Un errore del
+gestore lascia visibile il nuovo messaggio.
+
+## 6. Immagini remote
+
+**Oggi.** `desktop/src/lib/message-html.ts` consente immagini esterne all'apertura.
+La migrazione conserva tale scelta per i profili esistenti.
+
+- [ ] Memorizzare **Blocca immagini remote** per profilo. Distinguere prima
+  creazione, aggiornamento e preferenza già esplicita nella migrazione. Utilizzare
+  i controlli Sigrid in **Generali → Lettura**.
+- [ ] Impedire richieste anche durante l'analisi HTML, prima della creazione
+  del documento. Applicare sanitizzazione e politica di sicurezza coerenti in
+  `MessageHtml.tsx`, `AttachedMessageView.tsx` e `PrintPreview.tsx`. Risolvere
+  `cid:` all'interno della parte corretta.
+- [ ] Legare **Carica immagini** alla singola apertura e alla revisione.
+  Intercettare le richieste sin dal primo passaggio del parser. Provare
+  separatamente il caricamento automatico e l'apertura protetta.
+
+**Uscita PU16–PU18, P07 e V09.** In modalità protetta nessuna richiesta esterna
+prima del consenso. L'eccezione non si propaga ad altri contenuti.
+
+## 7. Pulizia dei collegamenti
+
+- [ ] Introdurre una funzione pura accanto a `desktop/src/lib/external-link.ts`.
+  Usare l'elenco della specifica. Trattare i segmenti mantenuti come byte
+  originali. Provare ripetizioni, frammenti, codifiche e seconda applicazione.
+- [ ] Collegare preferenza, anteprima, apertura e copia alla stessa decisione.
+  Mantenere i controlli di `browser-guards.ts` e `open_link` anche sui comandi
+  per il link originale. Tenere separati ancore e `mailto:`.
+- [ ] Verificare che gli indirizzi sensibili rimangano invariati e che la
+  decisione non generi traffico di rete né scritture nel messaggio.
+
+**Uscita PU19–PU21 e V10.** Il browser simulato riceve la destinazione mostrata.
+Le copie originali conservano anche i parametri rimossi nella vista pulita.
+
+## 8. Originale del messaggio
+
+**Oggi.** L'esportazione può usare `rebuilt_eml` quando manca l'originale.
+Il pannello richiede una provenienza esplicita dei byte.
+
+- [ ] Seguire [ADR-0017](../../adr/ADR-0017-formato-dei-messaggi.md) e il
+  [formato dei messaggi](../../formato-email.md). Esporre a partire da
+  `MailService::originals` e `MailGateway::originals` una lettura circoscritta
+  alla fonte scelta, con permessi, revisione e annullamento. Distinguere copia
+  esatta, assenza della fonte e ricostruzione disponibile.
+- [ ] Aggiungere **Mostra originale** ai menu del passo 5. Comporre con Sigrid
+  le viste Intestazioni e Sorgente. Leggere a blocchi, mantenere il testo inerte,
+  consentire ricerca e copia, gestire errore, assenza di rete e ritorno del focus.
+- [ ] Identificare busta PEC, contenuto e messaggi allegati per percorso MIME.
+  Scrivere il file scelto progressivamente. Confrontare byte per byte con le
+  fonti di prova e controllare che le intestazioni non compaiano nei log.
+
+**Uscita PU22–PU24.** Ogni originale coincide con la fonte corrispondente.
+Ogni copia ricostruita richiede il comando dedicato.
+
+## Verifica e attivazione
+
+- [ ] Integrare in Verify su GitHub Actions le prove veloci di dominio, archivio
+  e funzioni pure. Lasciare alla release Windows le verifiche di WebView2,
+  menu, focus, file e programma completo con gestore simulato, secondo
+  [AGENTS.md](../../../AGENTS.md). Ripetere i percorsi da tastiera in entrambe
+  le lingue e con profili nuovi e aggiornati.
+- [ ] Per ogni passo registrare nel [playbook](../../playbook/README.md)
+  versione, dati sintetici, esito ed eventuali limiti in un rapporto separato.
+  Una prova senza simulatore disponibile resta bloccata. Correggere le discrepanze
+  prima di estendere l'attivazione.
+- [ ] In caso di regressione disattivare la singola funzione interessata.
+  Interrompere il precaricamento, sospendere le regole in attesa e riconciliare
+  quelle già inviate prima di riprenderle. Conservare filtri, preferenze, bozze
+  e cronologia. In caso di errore nella lettura protetta mantenere il blocco.
+  Conservare la possibilità di copiare gli indirizzi originali e di esportare
+  separatamente le copie ricostruite.

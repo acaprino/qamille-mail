@@ -213,6 +213,63 @@ fn resident_mb() -> Option<u64> {
     Some(pages * 4096 / 1024 / 1024)
 }
 
+/// Builds the conversations as the maintenance does and prints what it took. From here on every
+/// write of mail keeps them too, inside the same budgets.
+fn conversations(scratch: &Scratch, repository: &SqliteStoreRepository) {
+    let megabytes = || {
+        repository.checkpoint().unwrap();
+        std::fs::metadata(scratch.0.join("data").join("store.sqlite")).unwrap().len() / 1024 / 1024
+    };
+    let before = megabytes();
+    let memory = resident_mb();
+    let started = Instant::now();
+    let mut steps = Vec::new();
+    loop {
+        let step = Instant::now();
+        if !repository.maintain_conversations(1_800_000_000).unwrap() {
+            break;
+        }
+        steps.push(step.elapsed());
+    }
+    let took = started.elapsed();
+    steps.sort();
+    println!(
+        "conversations built in {took:?}: {} steps, median {:?}, longest {:?}; database {before} MB → {} MB; \
+         resident memory {memory:?} MB → {:?} MB",
+        steps.len(),
+        steps[steps.len() / 2],
+        // The comparison before an account is ready, one for each, is the longest: it only reads.
+        &steps[steps.len().saturating_sub(5)..],
+        megabytes(),
+        resident_mb()
+    );
+    // Reading the whole account for each conversation would take hours.
+    assert!(took < Duration::from_secs(120), "building the conversations took {took:?}");
+}
+
+/// What a write costs to a conversation of thousands of messages, which is read and compared whole.
+fn large_conversation(context: &Arc<ServiceContext>) {
+    const MESSAGES: u64 = 5_000;
+    let mut rng = Rng(7);
+    let first = context.read().unwrap().next_id;
+    let rows: Vec<Email> = (first..first + MESSAGES)
+        .map(|id| Email { account_id: 1, thread_id: "grande@example.com".into(), ..message(id, &mut rng) })
+        .collect();
+    let started = Instant::now();
+    context.update(|store| { store.next_id = first + MESSAGES; store.emails.extend(rows.iter().cloned()); Ok(()) }).unwrap();
+    println!("a conversation of {MESSAGES} messages written in {:?}", started.elapsed());
+    let one = measure(|| {
+        context
+            .update_emails(&[first], |store| {
+                let email = store.email_mut(first).unwrap();
+                email.read = !email.read;
+                Ok(())
+            })
+            .unwrap()
+    });
+    println!("one of its messages marked read in {one:?}");
+}
+
 /// Measures the operations of goal 5 on `context` and fails when one is 50% over its budget.
 fn within_budget(repository: &SqliteStoreRepository, context: &Arc<ServiceContext>, before: Option<u64>) {
     let mail = MailService::new(context.clone());
@@ -288,9 +345,11 @@ fn within_budget(repository: &SqliteStoreRepository, context: &Arc<ServiceContex
 fn one_hundred_thousand_messages_stay_within_budget() {
     let before = resident_mb();
     let started = Instant::now();
-    let (_scratch, repository, context) = build(100_000);
+    let (scratch, repository, context) = build(100_000);
     println!("built 100,000 messages in {:?}", started.elapsed());
+    conversations(&scratch, &repository);
     within_budget(&repository, &context, before);
+    large_conversation(&context);
 }
 
 #[test]
@@ -298,7 +357,7 @@ fn one_hundred_thousand_messages_stay_within_budget() {
 fn one_hundred_thousand_messages_from_the_history_stay_within_budget() {
     // Gate of wave 3: the same budgets once the history has brought 100,000 rows in batches.
     let before = resident_mb();
-    let (_scratch, repository, context) = build_with(0, 100_000);
+    let (scratch, repository, context) = build_with(0, 100_000);
     let started = Instant::now();
     let mut batches = 1;
     while history::run_batch(&context, 1).unwrap() {
@@ -309,5 +368,6 @@ fn one_hundred_thousand_messages_from_the_history_stay_within_budget() {
     assert_eq!(store.emails.len(), 100_000);
     assert!(store.accounts[0].history.complete);
     drop(store);
+    conversations(&scratch, &repository);
     within_budget(&repository, &context, before);
 }

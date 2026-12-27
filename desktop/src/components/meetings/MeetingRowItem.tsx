@@ -1,14 +1,15 @@
 // One row of the Meetings list. Two lines: when and title, then what there is to know (length and
 // guests, the call service or place, how far the transcription is). On the right: the red dot and
-// the time for the recording going on, a tag for what needs doing, "Partecipa e registra" for an
-// event that has a call. A recording opens; an event does not (nothing is recorded to open), and
-// one nobody recorded is grey. A recording that waits for its transcript while the engine cannot
-// run says why, with a link to Settings; one whose transcription failed says so, with "Riprova".
+// the time for the recording going on. Under them: a tag for what needs doing, "Partecipa e
+// registra" for an event that has a call. A recording opens; an event does not (nothing is recorded
+// to open), and one nobody recorded is grey. A recording that waits for its transcript while the
+// engine cannot run says why, with a link to Settings; one whose transcription failed says so, with
+// "Riprova".
 //
-// The row is Sigrid's ItemRow: when at the end (its `meta`), a tag or the time of the recording after it, and the one thing
-// to do beside it (`actions`). A row that cannot be opened is `plain`. Inside the list it arrives, moves and leaves with
-// Sigrid's motion; while it leaves it is only a picture (no `data-row-key`, inert), so the row that took its place (the
-// same meeting in another group) is the only one the page and its tests find.
+// The row is Sigrid's ItemRow: when at the end (its `meta`), the time of the recording after it, and under the row (`below`)
+// the tag and the one thing to do. A row that cannot be opened has no `onClick`. Inside the list it arrives, moves and
+// leaves with Sigrid's motion; while it leaves it is only a picture (no `data-row-key`, inert), so the row that took its
+// place (the same meeting in another group) is the only one the page and its tests find.
 import Badge from '../../ui/Badge';
 import Button from '../../ui/Button';
 import Icon from '../../ui/Icon';
@@ -182,7 +183,6 @@ export default function MeetingRowItem({
       data-row-key={row.key}
       data-status={row.status}
       current={selected}
-      plain={!row.openable}
       onClick={row.openable ? () => onselect(row) : undefined}
       // An event nobody recorded has nothing to open: its name is quieter than the rest.
       title={row.status === 'unrecorded' ? <Text variant="muted">{title}</Text> : title}
@@ -194,11 +194,9 @@ export default function MeetingRowItem({
             <Dot tone="spot" />
             <Text variant="strong" data-meeting="elapsed">{elapsed}</Text>
           </Cluster>
-        ) : tag ? (
-          <Badge tone={tag.tone}>{tag.text}</Badge>
         ) : undefined
       }
-      actions={action}
+      // The name has the width of the row: what the row says of itself and its command are under it, always in sight.
       below={
         row.job ? (
           <Progress
@@ -206,6 +204,11 @@ export default function MeetingRowItem({
             aria-label={row.job.kind === 'transcribe' ? tr('Trascrizione', 'Transcription') : tr('Sintesi', 'Summary')}
             size="sm"
           />
+        ) : tag || action ? (
+          <Cluster gap="sm" pad="xs">
+            {tag && <Badge tone={tag.tone}>{tag.text}</Badge>}
+            {action}
+          </Cluster>
         ) : undefined
       }
     />

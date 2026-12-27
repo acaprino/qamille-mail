@@ -1,0 +1,19 @@
+From: Ada <ada@example.invalid>
+To: Mia <mia@example.invalid>
+Subject: Prova
+Message-ID: <fattura@example.invalid>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary=prova
+
+--prova
+Content-Type: text/plain
+
+In allegato.
+--prova
+Content-Type: application/pkcs7-mime; smime-type=signed-data
+Content-Disposition: attachment; filename="fattura.xml.p7m"
+Content-Transfer-Encoding: base64
+
+MGQGCSqGSIb3DQEHAqBXMFUCAQExADBMBgkqhkiG9w0BBwGgPwQ9PEZhdHR1cmE+
+PEZvcm5pdG9yZT5WaW9sZXR0YVF1YXJhbnRhZHVlPC9Gb3JuaXRvcmU+PC9GYXR0dXJhPjEA
+--prova--

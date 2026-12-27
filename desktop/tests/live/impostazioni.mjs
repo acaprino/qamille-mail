@@ -475,9 +475,11 @@ export default [
       await until(what, async () => { const now = await read('qamille:motion'); return JSON.stringify(now) !== old && kept(now); });
     };
     await app.section('Colori e densità');
+    // Those of the step before lie over the cards at the bottom, and would take the press.
+    await closeNotices(app);
     try {
       for (const [name, id] of [['Ampia', 'large'], ['Normale', 'normal'], ['Compatta', 'compact']]) {
-        await radio(name).click({ force: true });
+        await radio(name).click();
         await until(`the density ${id}`, async () => (await read('qamille:look')).density === id && (await app.page.evaluate(() => document.documentElement.dataset.density)) === id);
       }
       const swatches = await content(app).locator('[data-slot="radio-group-item"][data-color]').all();
@@ -486,14 +488,14 @@ export default [
         const color = await swatch.getAttribute('data-color');
         await paints(`the colour ${color}`, () => swatch.click(), (look) => look.accent === color);
       }
-      for (const [name, id] of [['Tenue', 'calm'], ['Vivace', 'vivid'], ['Equilibrato', 'balanced']]) await paints(`the tone ${id}`, () => radio(name).click({ force: true }), (look) => look.tone === id);
+      for (const [name, id] of [['Tenue', 'calm'], ['Vivace', 'vivid'], ['Equilibrato', 'balanced']]) await paints(`the tone ${id}`, () => radio(name).click(), (look) => look.tone === id);
       await paints('the colour of Qamille', () => app.button('Blu oceano di Qamille').click(), (look) => look.accent === null);
 
       await turn(toggle(app, 'Animazioni'), false);
       assert.equal((await read('qamille:motion')).enabled, false);
       await turn(toggle(app, 'Animazioni'), true);
       await app.button('Preset, curva e ritmo').click();
-      for (const [name, id] of [['Minimo', 'quiet'], ['Calmo', 'calm'], ['Ricco', 'premium']]) await moves(`the preset ${id}`, () => radio(name).click({ force: true }), (motion) => motion.settings.preset === id);
+      for (const [name, id] of [['Minimo', 'quiet'], ['Calmo', 'calm'], ['Ricco', 'premium']]) await moves(`the preset ${id}`, () => radio(name).click(), (motion) => motion.settings.preset === id);
       for (const name of ['Rimbalzo', 'Uno dopo l\'altro', 'Assestamento', 'Rifiuto ampio', 'Si muove da solo', 'Segue il puntatore', 'Segnali da altrove']) await moves(name, () => toggle(app, name, content(app)).press('Space'));
       await moves('the curve', () => app.page.getByRole('radio', { name: 'ease-in-out', exact: true }).click({ force: true }), (motion) => motion.ease === 'ease-in-out');
       await moves('the curve of the preset', () => app.button('Ripristina', content(app)).click(), (motion) => motion.ease !== 'ease-in-out');
@@ -649,6 +651,18 @@ export default [
     await box.getByLabel(/^Indirizzo alias/).fill(email);
     await app.field('Nome mittente', box).fill('Assistenza');
     await app.choose('Firma predefinita', 'Studio', box);
+    assert.equal(await box.getByText('Qamille non può controllarlo').count(), 0);
+    // Added in Gmail but not confirmed yet: a message sent with it would arrive from the main address.
+    const listed = { sendAsEmail: email, verificationStatus: 'pending' };
+    app.box.aliases = [...(app.box.aliases ?? []), listed];
+    app.google.latency = 3000;
+    try {
+      await app.button('Salva mittente', box).click();
+      await app.button('Controllo in Gmail…', box).waitFor();
+    } finally { app.google.latency = 0; }
+    await note(app, `Gmail non ha verificato ${email}`).waitFor();
+    assert.ok(!(await aliases()).some((a) => a.email === email));
+    listed.verificationStatus = 'accepted';
     await app.button('Salva mittente', box).click();
     await box.waitFor({ state: 'hidden' });
     const made = (await aliases()).find((a) => a.email === email);
@@ -676,6 +690,23 @@ export default [
       await until(`${one} is gone`, async () => !(await aliases()).some((a) => a.email === one));
     }
     app.box.aliases = [];
+  }],
+  ['Alias con una password per le app: la pagina dice che Qamille non può controllarlo, e lo salva', async (app) => {
+    const email = 'reception@example.invalid';
+    await studio(app);
+    const aliases = async () => (await account(app, OTHER)).aliases.map((a) => a.email);
+    await app.section('Firme e alias');
+    await app.choose('Account', new RegExp(OTHER), content(app));
+    await app.button('Aggiungi alias').click();
+    const box = dialog(app, 'Aggiungi alias');
+    await box.getByText('Con una password per le app Qamille non può controllarlo').waitFor();
+    await box.getByLabel(/^Indirizzo alias/).fill(email);
+    await app.button('Salva mittente', box).click();
+    await box.waitFor({ state: 'hidden' });
+    assert.deepEqual(await aliases(), [email]);
+    await app.button(`Rimuovi alias ${email}`).click();
+    await app.button('Rimuovi alias', dialog(app, `Rimuovere ${email}?`)).click();
+    await until('the alias is gone', async () => !(await aliases()).length);
   }],
   ['Firme: «Elimina firma» la toglie anche dall’indirizzo che la usava', async (app) => {
     const { id } = await stored(app, 'Studio');
@@ -1031,27 +1062,25 @@ export default [
   }],
   ['Calcolo: «Nessun server» e «Un server Qamille», e Riunioni lo sa subito', async (app) => {
     await connected(app);
-    const { meeting_model } = await settings(app);
     for (const [choice, mode, help] of [['Nessun server', 'off', /Senza server le registrazioni/], ['Un server Qamille', 'server', /Trascrive il server indicato/]]) {
       await app.section('Calcolo');
       await app.choose('Calcolo', choice);
       await until(`the mode is ${mode}`, async () => (await status(app)).compute_mode === mode);
+      // What the server does and whether it is on: never which models it has.
+      if (mode === 'server') await content(app).getByText('Trascrizione delle riunioni', { exact: true }).waitFor();
+      assert.equal(await content(app).getByText(/Whisper|Gemma/i).count(), 0);
       await app.section('Riunioni');
       await app.page.getByText(help).waitFor();
-      // The model has its name once the lists are read. Having no server is a choice, not an error.
-      await app.page.getByRole('combobox', { name: 'Modello', exact: true }).filter({ hasText: meeting_model }).waitFor();
+      // The server transcribes with its own model. Having no server is a choice, not an error.
+      assert.equal(await app.page.getByRole('combobox', { name: 'Modello', exact: true }).count(), 0);
       assert.equal(await note(app, /collegato al server/i).count(), 0);
     }
   }],
-  ['Riunioni: promemoria, «Modello», «Microfono» e «Audio del computer» si salvano; senza audio non c’è nulla da eliminare', async (app) => {
-    // The models are the server's.
-    await connected(app);
+  ['Riunioni: promemoria, «Microfono» e «Audio del computer» si salvano; senza audio non c’è nulla da eliminare', async (app) => {
     await restoring(async (app, before) => {
       await app.section('Riunioni');
       await app.button('Elimina l\'audio…').click();
       await app.page.getByText('Non c’è audio da eliminare.').first().waitFor();
-      const other = (await app.invoke('meeting_models')).find((model) => model.id !== before.meeting_model);
-      await app.choose('Modello', `${other.name} ·`);
       await turn(toggle(app, 'Promemoria riunioni'), !before.meeting_reminders);
       // A runner has no sound card: the system's default is then the only choice.
       const chosen = {};
@@ -1070,7 +1099,7 @@ export default [
       }
       await save(app);
       const now = await settings(app);
-      assert.deepEqual([now.meeting_model, now.meeting_reminders], [other.id, !before.meeting_reminders]);
+      assert.equal(now.meeting_reminders, !before.meeting_reminders);
       for (const [field, id] of Object.entries(chosen)) assert.equal(now[field], id, `${field} is not saved`);
     })(app);
   }],

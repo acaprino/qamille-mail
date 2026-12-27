@@ -243,6 +243,24 @@ try {
     path: new URL('around-italian.png', screenshots).pathname.replace(/^\/([A-Z]:)/, '$1'),
   });
   console.log('PASS Italian search labels and readable dates');
+
+  await panel.getByLabel('Data', { exact: true }).press('Escape');
+  await panel.waitFor({ state: 'hidden' });
+  const field = () => page.evaluate(() => {
+    const box = document.querySelector('.global-search');
+    const input = box.querySelector('input').getBoundingClientRect();
+    return { wide: box.getBoundingClientRect().width >= 96, own: box.contains(document.elementFromPoint(input.right - 4, input.top + input.height / 2)) };
+  });
+  for (let width = 1280; width >= 620; width -= 20) {
+    await page.setViewportSize({ width, height: 640 });
+    await expect.poll(field, { message: `${width} px` }).toEqual({ wide: true, own: true });
+  }
+  // The list and the message stay side by side in the smallest window.
+  await page.setViewportSize({ width: 984, height: 640 });
+  await page.locator('[data-mail-open]').first().click();
+  await expect(page.locator('.mail-row').first()).toBeVisible();
+  await expect(page.locator('[data-slot="content-split-main"]')).toBeVisible();
+  console.log('PASS the search field keeps its room at every width');
   assert.deepEqual(errors, [], `Uncaught browser errors: ${errors.join('; ')}`);
 } catch (error) {
   await page

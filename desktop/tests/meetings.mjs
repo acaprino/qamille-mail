@@ -1687,6 +1687,29 @@ try {
     }
   });
 
+  // The name tells one meeting from another: what a row has to say or to do leaves it its room.
+  await step('a_long_name_is_read_on_a_row_with_a_command_or_a_tag', async () => {
+    const coming = 'Riunione settimanale con il gruppo di progetto';
+    const saved = 'Registrazione del colloquio con il fornitore';
+    joinOffered = true;
+    try {
+      await fresh();
+      await previewApi('meeting_preview_readiness', { transcription_blocker: NO_ENGINE });
+      await saveEvent({ title: coming, start: T0 + HOUR, end: T0 + 2 * HOUR, attendees: people(2), meeting_link: MEET });
+      await recordFor(saved, 120);
+      await openMeetings();
+      await expect(rowOf(coming).getByRole('button', { name: `Partecipa e registra: ${coming}`, exact: true })).toBeVisible();
+      await expect(rowOf(saved).getByRole('button', { name: /^Apri Impostazioni › Riunioni/ })).toBeVisible();
+      await expect(rowOf(saved).locator('[data-slot="badge"]')).toHaveText('Da trascrivere');
+      for (const title of [coming, saved]) {
+        const part = await rowOf(title).locator('[data-slot="item-row-title"]').evaluate((el) => el.clientWidth / el.scrollWidth);
+        assert.ok(part >= 0.5, `${title}: ${Math.round(part * 100)} % of the name is shown`);
+      }
+    } finally {
+      joinOffered = false;
+    }
+  });
+
   await step('meet_record_pause_transcribe_listen_and_find_again', async () => {
     // Replace just the native link opener and recorder. No URL is opened and no device is used.
     const preview = /\/src\/lib\/preview\.ts(?:\?|$)/;

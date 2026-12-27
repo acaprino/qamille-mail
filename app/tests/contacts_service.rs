@@ -284,6 +284,18 @@ fn list_filters_by_book_and_text_and_paginates() {
 }
 
 #[test]
+fn a_page_grows_until_it_holds_the_contact_it_has_to_reach() {
+    let fx = fixture(base_store());
+    seed(&fx, (0..6).map(|n| source(&format!("c{n}"), BookId::local(), None, fields(&format!("Persona {n}"), &[&format!("p{n}@x.it")]), 1)).collect());
+    let ask = |offset, reach: &str| fx.service.list(ContactQuery { limit: 2, offset, reach: Some(reach.into()), ..Default::default() }).unwrap();
+    let fifth = fx.service.list(ContactQuery { limit: 10, ..Default::default() }).unwrap().items[4].id.clone();
+    let page = ask(0, &fifth);
+    assert_eq!((page.items.len(), page.items[4].id.clone(), page.next_offset), (5, fifth.clone(), Some(5)));
+    assert_eq!(ask(5, &fifth).items.len(), 1, "one before the page changes nothing");
+    assert_eq!((ask(0, "nobody").items.len(), ask(0, "nobody").next_offset), (2, Some(2)));
+}
+
+#[test]
 fn similar_to_finds_cards_by_shared_email_or_same_name() {
     let fx = fixture(base_store());
     seed(&fx, vec![

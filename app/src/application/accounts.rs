@@ -233,16 +233,11 @@ impl AccountService {
             oauth_client_id: client_id.into(),
             kind: AccountKind::Gmail,
             color: [65, 106, 219],
-            imap_host: "imap.gmail.com".into(),
-            imap_port: 993,
-            smtp_host: "smtp.gmail.com".into(),
-            smtp_port: 465,
-            archive_folder: "[Gmail]/All Mail".into(),
-            trash_folder: "[Gmail]/Trash".into(),
             signature: SignatureBinding::MostRecent,
             fetch_count: 200,
             ..Default::default()
         };
+        self.context.mail.configure(&mut account)?;
         self.context.mail.check_login(&account)?;
         account.password.clear();
         let mut changes = SettingsCredentials::new(None, None)?;
@@ -251,7 +246,7 @@ impl AccountService {
             self.context.secrets.stage_settings_credentials(&changes)?;
             store.settings.settings_credential_receipt = Some(changes.receipt.clone());
             let account_id = if let Some(old) = store.accounts.iter_mut().find(|a| {
-                a.email.eq_ignore_ascii_case(&email) && a.resolved_provider_id() == "gmail"
+                a.email.eq_ignore_ascii_case(&email) && a.resolved_provider_id() == account.resolved_provider_id()
             }) {
                 old.oauth_client_id = account.oauth_client_id;
                 old.provider_id = "gmail".into();
@@ -277,7 +272,7 @@ impl AccountService {
 }
 
 pub(crate) fn retirement_key(account: &Account) -> String {
-    if account.resolved_provider_id() == "sample" { String::new() } else { super::sync::credential_key(account) }
+    if !account.is_real() { String::new() } else { super::sync::credential_key(account) }
 }
 
 pub(crate) fn clear_retired_credentials(store: &Store, id: u32, secrets: &dyn SecretStore) -> AppResult<()> {

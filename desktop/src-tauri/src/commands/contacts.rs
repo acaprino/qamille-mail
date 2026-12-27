@@ -19,7 +19,7 @@ fn flush_in_background(state: &DesktopState, app: &AppHandle) {
             Err(error) => Some(error.message),
         };
         if let Some(notice) = notice {
-            let _ = app.emit_to("main", "background-notice", notice);
+            crate::notices::say(&app, notice);
         }
         let _ = app.emit("contacts-changed", ());
     });

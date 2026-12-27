@@ -3,7 +3,7 @@ use crate::saved_files::SavedFile;
 use qamille::{
     application::{
         AppResult,
-        mail::{ConversationReply, ExportFormat, MailPage, MailQuery, RemoteSearchCursor, RemoteSearchReport, SchedulePreset, SyncReport},
+        mail::{ConversationReply, ExportFormat, MailPage, MailQuery, PreloadRequest, RemoteSearchCursor, RemoteSearchReport, SchedulePreset, SyncReport},
     },
     model::Email,
 };
@@ -31,9 +31,10 @@ pub async fn read_mail(state: State<'_, DesktopState>, id: u64) -> AppResult<Ema
     let s = state.mail.clone();
     blocking(move || s.read(id)).await
 }
+/// The rows beside the open one, prepared from this computer only (`MailService::preload`).
 #[tauri::command]
-pub fn prefetch_mail(state: State<'_, DesktopState>, ids: Vec<u64>) -> AppResult<()> {
-    state.mail.prefetch(ids)
+pub fn prefetch_mail(state: State<'_, DesktopState>, request: PreloadRequest) {
+    state.mail.preload(request);
 }
 #[tauri::command]
 pub async fn read_mail_thread(state: State<'_, DesktopState>, id: u64) -> AppResult<Vec<Email>> {
@@ -205,6 +206,20 @@ pub async fn read_attached_message(
     let s = state.mail.clone();
     let path = path.unwrap_or_default();
     blocking(move || s.attached_message(email_id, attachment_id, &path)).await
+}
+/// The pictures a message carries in its text (`cid:`), for the frame that shows it; with `attachment_id`, those of the
+/// message attached there.
+#[tauri::command]
+pub async fn message_pictures(
+    state: State<'_, DesktopState>,
+    email_id: u64,
+    attachment_id: Option<u64>,
+    path: Option<Vec<u32>>,
+    cids: Vec<String>,
+) -> AppResult<Vec<qamille::application::mail::InlinePicture>> {
+    let s = state.mail.clone();
+    let path = path.unwrap_or_default();
+    blocking(move || s.pictures(email_id, attachment_id.map(|id| (id, path.as_slice())), &cids)).await
 }
 
 /// Queues one history batch for the account: it runs after the account's other work.

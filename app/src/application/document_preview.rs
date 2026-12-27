@@ -1,6 +1,6 @@
 //! Read-only visual previews for mail attachments. The pages are rendered in the
 //! WebView by the embedded ArtCraft WebAssembly engines; this service only hands over bytes.
-use super::{AppError, AppResult, document_preview_ports::visual_extension, mail::MailService};
+use super::{AppError, AppResult, document_preview_ports::{content_type, visual_extension}, mail::MailService};
 
 #[derive(Clone)]
 pub struct DocumentPreviewService {
@@ -23,8 +23,8 @@ impl DocumentPreviewService {
         Ok((attachment.name, attachment.bytes))
     }
     /// Kind (`pdf`, `docx`, `xlsx`, `pptx`, `image`) and raw bytes of an attachment (`path` empty) or of a
-    /// document nested inside an attached message (see `domain::attached_message`). Other types
-    /// answer `preview_unsupported`.
+    /// document nested inside an attached message (see `domain::attached_message`), by its name or, when
+    /// that does not say it, by its first bytes. Other types answer `preview_unsupported`.
     pub fn document_source(
         &self,
         email_id: u64,
@@ -32,7 +32,9 @@ impl DocumentPreviewService {
         path: &[u32],
     ) -> AppResult<(&'static str, Vec<u8>)> {
         let attachment = self.mail.attached_document(email_id, attachment_id, path)?;
-        let Some(kind) = visual_extension(&attachment.name) else {
+        let kind = visual_extension(&attachment.name)
+            .or_else(|| content_type(&attachment.bytes).map(|mime| if mime == "application/pdf" { "pdf" } else { "image" }));
+        let Some(kind) = kind else {
             return Err(AppError::new(
                 "preview_unsupported",
                 "No visual preview is available for this file type.",

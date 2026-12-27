@@ -9,7 +9,7 @@
 | Id | `finestra-stretta` |
 | Riproduzione su una macchina autorizzata | `node docs/ux-flows/agente/run.mjs finestra-stretta` |
 
-La finestra dell’app su Windows non scende sotto 1000×640 px: lì le tre colonne restano e si accorciano le barre. Le disposizioni più strette, a una colonna, esistono nell’interfaccia ma si raggiungono solo nell’anteprima nel browser.
+La finestra dell’app su Windows non scende sotto 1000×640 px: lì le tre colonne restano e le cinque pagine passano in una riga sotto la barra del titolo. Le disposizioni più strette, a una colonna, esistono nell’interfaccia ma si raggiungono solo nell’anteprima nel browser.
 
 ## Punto di partenza
 
@@ -58,7 +58,7 @@ const palette = (page) => page.getByRole('dialog', { name: 'Palette comandi' });
 
 ```mermaid
 flowchart TD
-  A[1000×640: tre colonne, barre accorciate] -->|più stretta, solo nell’anteprima| B[Messaggio a tutta finestra]
+  A[1000×640: tre colonne, pagine in una riga a parte] -->|più stretta, solo nell’anteprima| B[Messaggio a tutta finestra]
   B -->|«Torna ai messaggi»| C[Elenco a tutta finestra]
   C -->|clic su un messaggio| B
   C -->|«Apri il menu»| D[Menu: account, cartelle, etichette]
@@ -70,9 +70,9 @@ flowchart TD
 
 ### 1. Riduce la finestra al minimo (1000×640)
 
-Restano le tre colonne. Il campo di ricerca si accorcia e, nel pannello di lettura, le azioni meno usate vanno sotto «Altre azioni sul messaggio».
+Restano le tre colonne. Le cinque pagine passano in una riga sotto la barra del titolo e, nel pannello di lettura, le azioni meno usate vanno sotto «Altre azioni sul messaggio».
 
-![Riduce la finestra al minimo (1000×640)](../screenshot/finestra-stretta/01-minimo.png)
+_Immagine da aggiornare alla prossima acquisizione._
 
 Per un agente
 

@@ -15,6 +15,7 @@ export const FOLDERS = [
   { name: '[Gmail]/Cestino', role: '\\Trash', place: 'trash' },
 ];
 
+// Beyond 2^53 from the first one: an identifier that passes through a JavaScript number is a wrong one.
 let nextId = 1_700_000_000_000_000_000n;
 
 export class Mailbox {
@@ -22,8 +23,11 @@ export class Mailbox {
     this.email = email;
     this.name = name;
     this.messages = [];
+    this.byId = new Map();
+    this.byMessageId = new Map(); // Message-ID -> the first message that has it
     this.userLabels = new Map(); // name -> id
-    this.uids = new Map(); // folder -> { next, of: Map(message, uid) }
+    this.hiddenLabels = new Set(); // "Show in IMAP" off, in Gmail's settings
+    this.uids = new Map(); // folder -> { next, of: Map(message, uid), revision, view }
     this.listeners = new Set();
     this.revision = 0;
   }
@@ -31,7 +35,7 @@ export class Mailbox {
     if (!this.userLabels.has(name)) this.userLabels.set(name, `Label_${this.userLabels.size + 1}`);
   }
   folders() {
-    return [...FOLDERS, ...[...this.userLabels.keys()].map((name) => ({ name, label: name }))];
+    return [...FOLDERS, ...[...this.userLabels.keys()].filter((name) => !this.hiddenLabels.has(name)).map((name) => ({ name, label: name }))];
   }
   folder(name) {
     return this.folders().find((f) => f.name === name || (f.name === 'INBOX' && name.toUpperCase() === 'INBOX'));
@@ -41,30 +45,45 @@ export class Mailbox {
     if (message.place !== 'all') return false;
     return folder.role === '\\All' || (folder.label === '\\Starred' ? message.flags.has('\\Flagged') : message.labels.has(folder.label));
   }
-  /** The messages of a folder with their UIDs, ascending. A message that comes back gets a new UID. */
+  /**
+   * The messages of a folder with their UIDs, ascending. A message that comes back gets a new UID.
+   * Whoever touches the labels or the flags of a message calls `changed()`, or this is the view of before.
+   */
   view(folder) {
     let known = this.uids.get(folder.name);
     if (!known) this.uids.set(folder.name, known = { next: 1, of: new Map() });
-    const here = new Set(this.messages);
-    for (const message of [...known.of.keys()]) if (!this.holds(folder, message) || !here.has(message)) known.of.delete(message);
+    if (known.revision === this.revision) return known.view;
+    for (const message of [...known.of.keys()]) if (!this.holds(folder, message) || this.byId.get(message.id) !== message) known.of.delete(message);
     for (const message of this.messages) if (this.holds(folder, message) && !known.of.has(message)) known.of.set(message, known.next++);
-    return { next: known.next, rows: [...known.of].map(([message, uid]) => ({ uid, message })).sort((a, b) => a.uid - b.uid) };
+    known.revision = this.revision;
+    // A UID is only ever given to the last one: the map is already in order.
+    return known.view = { next: known.next, rows: [...known.of].map(([message, uid]) => ({ uid, message })) };
   }
   /** Adds a message; `labels` are Gmail's (`\Inbox`, `\Sent`, or a user label). */
   add(raw, { labels = ['\\Inbox'], flags = [], place = 'all', date = new Date() } = {}) {
     const bytes = Buffer.isBuffer(raw) ? raw : Buffer.from(raw.replace(/\r?\n/g, '\r\n'));
-    const mime = parseMime(bytes);
-    const parents = `${mime.get('in-reply-to')} ${mime.get('references')}`.match(/<[^>]+>/g) ?? [];
-    const parent = parents.length && this.messages.find((m) => parents.includes(m.mime.get('message-id')));
     const id = nextId++;
-    const message = { id, thread: parent ? parent.thread : id, raw: bytes, mime, labels: new Set(labels), flags: new Set(flags), place, date };
+    const message = { id, thread: id, raw: bytes, mime: parseMime(bytes), labels: new Set(labels), flags: new Set(flags), place, date };
+    const parents = `${message.mime.get('in-reply-to')} ${message.mime.get('references')}`.match(/<[^>]+>/g) ?? [];
+    const parent = parents.map((of) => this.byMessageId.get(of)).find(Boolean);
+    if (parent) message.thread = parent.thread;
     for (const label of labels) if (!label.startsWith('\\')) this.addLabel(label);
     this.messages.push(message);
+    this.byId.set(id, message);
+    const messageId = message.mime.get('message-id');
+    if (messageId && !this.byMessageId.has(messageId)) this.byMessageId.set(messageId, message);
     this.changed();
     return message;
   }
   remove(message) {
     this.messages = this.messages.filter((m) => m !== message);
+    this.byId.delete(message.id);
+    const messageId = message.mime.get('message-id');
+    if (this.byMessageId.get(messageId) === message) {
+      this.byMessageId.delete(messageId);
+      const other = this.messages.find((m) => m.mime.get('message-id') === messageId);
+      if (other) this.byMessageId.set(messageId, other);
+    }
     this.changed();
   }
   move(message, place) {
@@ -129,7 +148,7 @@ function unknown(term) {
 }
 
 /** A message as a mail program would send it. */
-export function compose({ from, to, cc, subject, body = '', html, date = new Date(), inReplyTo, references, headers = {}, files = [], id = `${crypto.randomUUID()}@example.invalid` }) {
+export function compose({ from, to, cc, subject, body = '', html, date = new Date(), inReplyTo, references, headers = {}, files = [], pictures = [], id = `${crypto.randomUUID()}@example.invalid` }) {
   const encode = (value) => (/^[\x20-\x7e]*$/.test(value) ? value : `=?UTF-8?B?${Buffer.from(value).toString('base64')}?=`);
   const base64 = (bytes) => Buffer.from(bytes).toString('base64').replace(/.{76}/g, '$&\r\n');
   const textPart = (type, value) => `Content-Type: ${type}; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${base64(value)}`;
@@ -137,7 +156,10 @@ export function compose({ from, to, cc, subject, body = '', html, date = new Dat
     const boundary = `b${crypto.randomBytes(8).toString('hex')}`;
     return `Content-Type: multipart/${type}; boundary="${boundary}"\r\n\r\n${parts.map((p) => `--${boundary}\r\n${p}\r\n`).join('')}--${boundary}--\r\n`;
   };
-  let content = html === undefined ? textPart('text/plain', body) : multipart('alternative', [textPart('text/plain', body), textPart('text/html', html)]);
+  const written = () => pictures.length
+    ? multipart('related', [textPart('text/html', html), ...pictures.map((p) => `Content-Type: ${p.type}\r\nContent-ID: <${p.id}>\r\nContent-Disposition: inline; filename="${p.name}"\r\nContent-Transfer-Encoding: base64\r\n\r\n${base64(p.bytes)}`)])
+    : textPart('text/html', html);
+  let content = html === undefined ? textPart('text/plain', body) : multipart('alternative', [textPart('text/plain', body), written()]);
   if (files.length) {
     content = multipart('mixed', [content, ...files.map((f) => `Content-Type: ${f.type ?? 'application/octet-stream'}; name="${encode(f.name)}"\r\nContent-Disposition: attachment; filename="${encode(f.name)}"\r\nContent-Transfer-Encoding: base64\r\n\r\n${base64(f.bytes)}`)]);
   }

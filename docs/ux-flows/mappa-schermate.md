@@ -45,7 +45,7 @@ flowchart TD
 ## La finestra principale
 
 Nella finestra larga la navigazione è nella barra del titolo. La ricerca della posta si vede nella Posta.
-A larghezze inferiori a 860 px la navigazione si sposta, sotto i 620 px va in fondo.
+A larghezze inferiori a 1140 px la navigazione si sposta, sotto i 620 px va in fondo.
 
 ```mermaid
 flowchart LR

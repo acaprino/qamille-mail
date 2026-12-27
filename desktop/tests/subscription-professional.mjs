@@ -1,6 +1,6 @@
 // Selling Professional (spec «Vendita Professional», V3, V6): «Continue with Google» on the first
 // start of the Professional build, the trial, a subscription paid on the processor's page that
-// moves compute to the server, a declined card, an account without a Google sign-in, and the
+// moves compute to the server by itself, a declined card, an account without a Google sign-in, and the
 // deletion of an account without password confirmed by signing in again.
 import assert from 'node:assert/strict';
 import { chromium, expect } from '@playwright/test';
@@ -22,18 +22,21 @@ async function signInWithGoogle(page) {
   await page.getByRole('button', { name: 'I agree, continue', exact: true }).click();
   await page.getByRole('button', { name: /^(Continue|Sign in) with Google$/ }).click();
 }
-async function openCompute(page) {
+async function openAccount(page) {
   await page.getByRole('button', { name: /^New message/ }).waitFor();
   await page.locator('[data-slot="sidebar"]').getByRole('button', { name: /^Settings/ }).click();
-  await page.locator('.settings-nav').getByRole('button', { name: 'Compute', exact: true }).click();
+  await page.locator('.settings-nav').getByRole('button', { name: 'Qamille account', exact: true }).click();
   await expect(page.getByText('User:')).toBeVisible();
+  // Everything is set up already: no compute to choose, no list of what the server runs.
+  await expect(page.getByRole('combobox', { name: 'Compute' })).toHaveCount(0);
+  await expect(page.getByText('What the server does')).toHaveCount(0);
 }
 
 try {
   {
     const { page, context } = await start({ edition: 'professional', signup: true, google: true, billing: true });
     await signInWithGoogle(page);
-    await openCompute(page);
+    await openAccount(page);
     const panel = page.getByRole('region', { name: 'Subscription' });
     await expect(page.getByText('signs in with Google')).toBeVisible();
     await expect(panel.getByText('Test mode: fake payments, no charge.')).toBeVisible();
@@ -57,7 +60,7 @@ try {
     await expect(panel.getByText(/^Qamille Professional annuale: active, renews on/)).toBeVisible();
     await expect(panel.getByRole('button', { name: 'Manage subscription' })).toBeVisible();
     await expect(panel.getByRole('button', { name: 'Subscribe' })).toHaveCount(0);
-    await expect(page.getByRole('combobox', { name: 'Compute' })).toContainText('Qamille server');
+    assert.equal(await page.evaluate(() => window.__previewCalls.includes('compute_set_mode')), false, 'the account moves it by itself');
     console.log('PASS Google sign-up gets a trial; paying on the processor page activates and moves compute to the server');
 
     await page.getByRole('button', { name: 'Delete account', exact: true }).click();
@@ -103,7 +106,7 @@ try {
     // Wave 9: the consumption of the month, a full meter says what stops and when it comes back.
     const { page, context } = await start({ edition: 'professional', google: true, billing: true, quotas: { full: ['llm_tokens'] } });
     await signInWithGoogle(page);
-    await openCompute(page);
+    await openAccount(page);
     const panel = page.getByRole('region', { name: 'Subscription' });
     await expect(panel.getByRole('progressbar')).toHaveCount(3);
     await expect(panel.getByText('Resets on 1 December.')).toBeVisible();
@@ -121,11 +124,10 @@ try {
   {
     const { page, context } = await start({ edition: 'professional', google: true, billing: true, trial: false, declined: true });
     await signInWithGoogle(page);
-    await openCompute(page);
+    await openAccount(page);
     const panel = page.getByRole('region', { name: 'Subscription' });
     await expect(panel.getByText('No subscription.')).toBeVisible();
     await expect(panel.getByText(/search by words remain/)).toBeVisible();
-    await expect(page.getByRole('combobox', { name: 'Compute' })).toContainText('No server');
     await panel.getByRole('listitem').filter({ hasText: 'mensile' }).getByRole('button', { name: 'Subscribe' }).click();
     await expect(panel.getByText('The payment did not go through. You can try again.')).toBeVisible();
     await expect(panel.getByRole('button', { name: 'Subscribe' })).toHaveCount(2);

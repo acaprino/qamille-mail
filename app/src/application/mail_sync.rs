@@ -12,7 +12,7 @@ use super::{
     AppResult, ServiceContext,
     account_worker::{Job, Priority, WorkerRegistry},
 };
-use crate::model::{Account, AccountKind};
+use crate::model::Account;
 use std::collections::HashMap;
 use std::sync::{
     Arc, Mutex,
@@ -209,7 +209,7 @@ impl MailSyncService {
             .accounts
             .iter()
             .cloned()
-            .filter(|a| a.kind == AccountKind::Gmail)
+            .filter(|a| a.is_real())
         {
             if self.watchers.contains_key(&account.id) {
                 continue;
@@ -247,7 +247,7 @@ impl MailSyncService {
     }
 }
 fn same_connection(a: &Account, b: &Account) -> bool {
-    a.kind == AccountKind::Gmail
+    a.is_real()
         && a.email == b.email
         && a.imap_host == b.imap_host
         && a.imap_port == b.imap_port

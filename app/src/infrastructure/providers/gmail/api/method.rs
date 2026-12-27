@@ -1,0 +1,73 @@
+//! What Qamille asks of the Gmail API: the name, the price and the permissions of each request, from Google's
+//! reference and quota table (docs/provider/gmail.md, with the date they were read).
+
+/// One name for every price: reading a message costs more when its content comes too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Method {
+    Profile,
+    Messages,
+    Headers,
+    Message,
+    Senders,
+    Labels,
+    CreateLabel,
+    RenameLabel,
+    DeleteLabel,
+    Drafts,
+    DraftRevision,
+    Draft,
+    CreateDraft,
+    UpdateDraft,
+    DeleteDraft,
+    SendDraft,
+}
+
+const EVERYTHING: &str = "https://mail.google.com";
+const GMAIL: &str = "https://www.googleapis.com/auth/gmail.";
+const MODIFY: &str = "modify";
+
+impl Method {
+    /// The name in the logs, the quota units, and the `gmail.*` permissions that open it. The full one opens all.
+    const fn facts(self) -> (&'static str, u32, &'static [&'static str]) {
+        match self {
+            Self::Profile => ("getProfile", 1, &[MODIFY, "readonly", "metadata", "compose"]),
+            Self::Messages => ("messages.list", 5, &[MODIFY, "readonly", "metadata"]),
+            Self::Headers => ("messages.get(metadata)", 20, &[MODIFY, "readonly", "metadata"]),
+            Self::Message => ("messages.get(full)", 60, &[MODIFY, "readonly"]),
+            Self::Senders => ("settings.sendAs.list", 1, &[MODIFY, "readonly", "settings.basic"]),
+            Self::Labels => ("labels.list", 1, &[MODIFY, "readonly", "metadata", "labels"]),
+            Self::CreateLabel => ("labels.create", 5, &[MODIFY, "labels"]),
+            Self::RenameLabel => ("labels.patch", 5, &[MODIFY, "labels"]),
+            Self::DeleteLabel => ("labels.delete", 5, &[MODIFY, "labels"]),
+            Self::Drafts => ("drafts.list", 5, &[MODIFY, "readonly", "compose"]),
+            Self::DraftRevision => ("drafts.get(minimal)", 20, &[MODIFY, "readonly", "compose"]),
+            Self::Draft => ("drafts.get(raw)", 60, &[MODIFY, "readonly", "compose"]),
+            Self::CreateDraft => ("drafts.create", 10, &[MODIFY, "compose"]),
+            Self::UpdateDraft => ("drafts.update", 15, &[MODIFY, "compose"]),
+            Self::DeleteDraft => ("drafts.delete", 10, &[MODIFY, "compose"]),
+            Self::SendDraft => ("drafts.send", 100, &[MODIFY, "compose"]),
+        }
+    }
+    pub const fn name(self) -> &'static str {
+        self.facts().0
+    }
+    pub const fn units(self) -> u32 {
+        self.facts().1
+    }
+    /// Whether the permissions Google lists cover this request. A list that is not there cannot be judged: Google will.
+    pub fn allowed_by(self, granted: &str) -> bool {
+        granted.trim().is_empty() || any(granted, self.facts().2)
+    }
+}
+
+/// Reading, changing and sending: what a mailbox needs to live on the Gmail API alone. IMAP and SMTP are not in it.
+pub fn covers_mail(granted: &str) -> bool {
+    granted.trim().is_empty() || any(granted, &[MODIFY])
+}
+
+fn any(granted: &str, names: &[&str]) -> bool {
+    granted.split_whitespace().any(|scope| {
+        let scope = scope.trim_end_matches('/');
+        scope == EVERYTHING || scope.strip_prefix(GMAIL).is_some_and(|name| names.contains(&name))
+    })
+}

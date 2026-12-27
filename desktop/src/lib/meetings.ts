@@ -189,13 +189,6 @@ export function meetingMetadata(detail: MeetingDetail): MeetingDetail {
     jobs: detail.jobs.slice(-3),
   };
 }
-export interface SpeechModel {
-  id: string;
-  name: string;
-  bytes: number;
-  installed: boolean;
-  license: string;
-}
 export interface TranscribeOptions {
   /** `compute` (the compute server) or `external` (the OpenAI-compatible endpoint). */
   provider: 'compute' | 'external';
@@ -374,15 +367,6 @@ const demoMeetings: MeetingDetail[] = [...sampleMeetings.map(sampleDetail), samp
 let demoCapture = emptyCapture();
 let demoStarted = 0;
 let demoElapsed = 0;
-const demoModels: SpeechModel[] = [
-  {
-    id: 'base',
-    name: 'Whisper Base · multilingue',
-    bytes: 147951465,
-    installed: false,
-    license: 'MIT',
-  },
-];
 const clone = <T>(value: T): T => structuredClone(value);
 function getDemo(id: unknown): MeetingDetail {
   const found = demoMeetings.find((item) => item.meeting.id === Number(id) && !item.deleted);
@@ -1022,8 +1006,6 @@ async function previewMeeting(command: string, args: Record<string, unknown>): P
       refreshDemoFlags(d);
       return clone(d);
     }
-    case 'meeting_models':
-      return clone(demoModels);
     // Like the service's `search_details`: every word of the query (split on spaces, any case) must
     // be in the same text, and the texts are the title, the lines of the transcript (or the plain
     // text of a meeting from before the versions), the notes and the summary.

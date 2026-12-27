@@ -77,6 +77,10 @@ pub trait StoreRepository: Send + Sync {
     /// maintenance job only (Task 4.3 wiring of review 4.2 minor 3); stores
     /// without a log do nothing.
     fn storage_checkpoint(&self) -> AppResult<()> { Ok(()) }
+    /// One short step of the work that keeps the conversations beside the mail: building them for a
+    /// mailbox that has none, moving those whose snooze or reminder is over. `true` when there is
+    /// more to do. For the maintenance job only; no server and no model takes part in it.
+    fn maintain_conversations(&self, _now: i64) -> AppResult<bool> { Ok(false) }
     /// The activity log of this store's data directory (centro attività), or `None` when the store
     /// keeps none (a preview, or a test double). The log lives in its own file whatever engine the
     /// mail store runs on; the methods below all go through it.
@@ -435,7 +439,27 @@ pub trait MailWatch: Send {
     fn wait(&mut self, timeout: std::time::Duration) -> AppResult<bool>;
 }
 
+/// How many bytes of pictures one answer to the page carries: they cross to it as text, a third larger.
+pub const PICTURES_AT_ONCE: usize = 8 * 1024 * 1024;
+
 pub trait MailGateway: Send + Sync {
+    /// Another way to the same mailbox, when an adapter has more than one: everything about `account` goes through it,
+    /// its capabilities included. `None` is this adapter itself.
+    fn transport(&self, _account: &Account) -> Option<&dyn MailGateway> { None }
+    fn provider_report(&self, _account: &Account) -> AppResult<serde_json::Value> {
+        Err(AppError::new("unsupported_capability", "No mailbox report for this account"))
+    }
+    fn retry_scheduled_delivery(&self, _account: &Account, _reason: &str) -> bool { false }
+    fn send_warnings(&self, _account: &Account, _sender: &str, _message: OutgoingMessage)
+        -> AppResult<Vec<crate::domain::outbox::SendWarning>> {
+        Ok(Vec::new())
+    }
+    /// Pure policy for a known non-delivery. Never contacts a server.
+    fn retry_refused_delivery(&self, _account: &Account, reason: &str) -> bool {
+        super::connectivity::is_retryable_connect_error(reason)
+    }
+    fn configure(&self, _account: &mut Account) -> AppResult<()> { Ok(()) }
+    fn index_source(&self, _account: &Account) -> Option<&dyn super::indexing_ports::IndexSource> { None }
     fn list_sender_aliases(&self, _account: &Account) -> AppResult<Vec<crate::model::SenderAlias>> {
         Err(AppError::new("unsupported_capability", "Sender import is unavailable for this account"))
     }
@@ -449,8 +473,8 @@ pub trait MailGateway: Send + Sync {
     fn list_labels(&self,_account:&Account)->AppResult<serde_json::Value>{Err(super::AppError::new("unsupported_capability","Provider label management is unavailable"))}
     fn manage_label(&self,_account:&Account,_action:&str,_name:&str,_new_name:Option<&str>)->AppResult<serde_json::Value>{Err(super::AppError::new("unsupported_capability","Provider label management is unavailable"))}
     fn capabilities(&self, account: &Account) -> crate::domain::outbox::ProviderCapabilities {
-        let gmail=account.resolved_provider_id()=="gmail";
-        crate::domain::outbox::ProviderCapabilities { provider_id: account.resolved_provider_id().into(), sync:gmail,remote_actions:gmail,remote_search:gmail, send: true, max_attachment_bytes: crate::rules::ATTACHMENT_CAP_BYTES, ..Default::default() }
+        let remote = account.is_real() && !account.is_pec();
+        crate::domain::outbox::ProviderCapabilities { provider_id: account.resolved_provider_id().into(), sync: remote, history: remote, find_sent: remote, remote_actions: remote, remote_search: remote, send: true, max_attachment_bytes: crate::rules::ATTACHMENT_CAP_BYTES, ..Default::default() }
     }
     fn list_remote_drafts(&self, _account: &Account) -> AppResult<Vec<crate::domain::outbox::RemoteDraft>> {
         Err(super::AppError::new("unsupported_capability", "This provider does not support cloud drafts"))
@@ -477,6 +501,12 @@ pub trait MailGateway: Send + Sync {
     /// Reading the message must not wait for document text extraction.
     fn load_body_preview(&self, account: &Account, email: &Email) -> AppResult<Email> {
         self.load_body(account, email)
+    }
+    /// The text to show of a message, from a copy this computer already has and within `max_bytes` of
+    /// working memory; `None` without one, or when it is larger. Never contacts a server, renews a
+    /// credential or marks anything: a neighbour is prepared with it (`MailService::preload`).
+    fn load_local_body(&self, _account: &Account, _email: &Email, _max_bytes: usize) -> AppResult<Option<Email>> {
+        Ok(None)
     }
     /// Recheck access before serving temporary online content from memory.
     fn authorize_read(&self, _account: &Account) -> AppResult<()> { Ok(()) }
@@ -515,6 +545,13 @@ pub trait MailGateway: Send + Sync {
         Err(super::AppError::external(
             "Attachment bytes unavailable for this provider",
         ))
+    }
+    /// See `domain::attached_message::pictures`. An adapter that can download only those parts overrides this.
+    fn inline_pictures(&self, account: &Account, email: &Email, ids: &[String]) -> AppResult<Vec<(String, Vec<u8>)>> {
+        let raw = self.originals(account, std::slice::from_ref(email))?.pop().unwrap_or_default();
+        // The message its sender wrote travels inside the certified one.
+        let raw = crate::domain::pec::open(&raw).and_then(|envelope| envelope.inner).unwrap_or(raw);
+        Ok(crate::domain::attached_message::pictures(&raw, ids, PICTURES_AT_ONCE))
     }
     fn thread(&self, _account: &Account, _email: &Email) -> AppResult<Vec<Email>> {
         Err(super::AppError::external(
@@ -654,7 +691,7 @@ pub const AI_KEY: &str = "ai-key";
 pub const GOOGLE_SECRET: &str = "google-client-secret";
 pub const GOOGLE_NOT_CONFIGURED: &str = "Google sign-in is not configured in this version of Qamille. Contact the app developer.";
 pub fn account_key(email: &str) -> String {
-    format!("gmail:{}", email.to_lowercase())
+    Account::credential_key_for("gmail", 0, email)
 }
 pub fn provider_account_key(provider:&str,account_id:u32)->String {format!("provider:{provider}:{account_id}")}
 

@@ -256,10 +256,11 @@ export function previewContacts(
   const now = () => Math.floor(Date.now() / 1000);
   switch (command) {
     case 'contacts_list': {
-      const q = (args.query || {}) as { text?: string; book?: string | null; include_hidden?: boolean; offset?: number; limit?: number };
+      const q = (args.query || {}) as { text?: string; book?: string | null; include_hidden?: boolean; offset?: number; limit?: number; reach?: string | null };
       const rows = views().filter((c) => (q.include_hidden || !c.hidden) && (!q.book || c.origins.some((o) => o.book === q.book)) && matches(c.fields, q.text || ''));
-      const limit = q.limit || 60;
       const offset = q.offset || 0;
+      const reached = rows.findIndex((c) => c.id === q.reach) + 1 - offset;
+      const limit = Math.max(q.limit || 60, reached);
       return done({ items: rows.slice(offset, offset + limit), total: rows.length, next_offset: offset + limit < rows.length ? offset + limit : null });
     }
     case 'contacts_books':

@@ -1,8 +1,236 @@
-//! The other messages of a conversation as a tree, flattened for the mail list (ADR-0010).
-//! A conversation is a set (`mail_export::conversation_ids`); this adds the parent of each
-//! message from `Email::in_reply_to` and walks it in tree order.
-use super::model::{Email, Store};
-use std::collections::{HashMap, HashSet};
+//! Conversations: which messages belong together, the list row they form and the replies under it.
+//!
+//! A conversation is a set, computed here once for the list, the export, the reminders, the
+//! actions and the rows SQLite keeps (`infrastructure::conversation_store`). ADR-0010 adds the
+//! parent of each message, from `Email::in_reply_to`, and walks the set in tree order.
+use super::{
+    model::{Email, Store},
+    pec::attachment_count,
+    rules::{Section, section_of},
+};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+};
+
+/// The keys that link a message to others of its account: Message-ID and thread, without angle
+/// brackets, never empty.
+pub fn link_keys<'a>(message_id: &'a str, thread_id: &'a str) -> impl Iterator<Item = &'a str> {
+    let (message, thread) = (normalize_id(message_id), normalize_id(thread_id));
+    [message, if thread == message { "" } else { thread }].into_iter().filter(|link| !link.is_empty())
+}
+
+/// Resolve provider thread IDs and reply chains without joining different accounts
+/// or treating missing IDs as a shared conversation. The group is named after its first message
+/// in the order of `emails`.
+pub fn conversation_ids<E: std::borrow::Borrow<Email>>(emails: &[E]) -> HashMap<u64, u64> {
+    fn root(parents: &mut [usize], mut index: usize) -> usize {
+        while parents[index] != index {
+            parents[index] = parents[parents[index]];
+            index = parents[index];
+        }
+        index
+    }
+    let mut parents: Vec<_> = (0..emails.len()).collect();
+    let mut links = HashMap::new();
+    for (index, email) in emails.iter().map(E::borrow).enumerate() {
+        for link in link_keys(&email.message_id, &email.thread_id) {
+            if let Some(&other) = links.get(&(email.account_id, link)) {
+                let a = root(&mut parents, index);
+                let b = root(&mut parents, other);
+                parents[a.max(b)] = a.min(b);
+            } else {
+                links.insert((email.account_id, link), index);
+            }
+        }
+    }
+    emails.iter().map(E::borrow).enumerate().map(|(index, email)| {
+        (email.id, emails[root(&mut parents, index)].borrow().id)
+    }).collect()
+}
+
+/// Every message of the conversation of `anchor`, in the order it was written.
+pub fn thread(store: &Store, anchor: &Email) -> Vec<Email> {
+    let groups = conversation_ids(&store.emails);
+    let group = groups.get(&anchor.id);
+    let mut emails: Vec<_> = store
+        .emails
+        .iter()
+        .filter(|e| e.account_id == anchor.account_id &&
+            (e.id == anchor.id || group.is_some_and(|g| groups.get(&e.id) == Some(g))))
+        .cloned()
+        .collect();
+    emails.sort_by_key(|e| (e.date, e.id));
+    emails
+}
+
+/// A list the person opens (`MailQuery::folder`). The messages it holds are the only ones its
+/// commands act on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum View<'a> {
+    Inbox,
+    Waiting,
+    Tasks,
+    Snoozed,
+    Label(&'a str),
+    Folder(&'a str),
+}
+impl<'a> View<'a> {
+    pub fn of(folder: &'a str) -> Self {
+        match folder {
+            "" | "Inbox" => Self::Inbox,
+            "Waiting" => Self::Waiting,
+            "Tasks" => Self::Tasks,
+            "Snoozed" => Self::Snoozed,
+            other => other.strip_prefix("label:").map_or(Self::Folder(other), Self::Label),
+        }
+    }
+    pub fn holds(self, email: &Email, now: i64) -> bool {
+        let live = !matches!(email.folder.as_str(), "Trash" | "Spam");
+        match self {
+            Self::Inbox => {
+                email.folder == "Inbox" && !email.done && !email.is_snoozed(now) && !email.waits_until_after(now)
+            }
+            Self::Waiting => email.is_waiting(),
+            Self::Tasks => email.is_task() && !email.done && live,
+            Self::Snoozed => email.is_snoozed(now) && live,
+            Self::Label(label) => live && email.labels.iter().any(|own| own == label),
+            Self::Folder(folder) => email.folder.eq_ignore_ascii_case(folder),
+        }
+    }
+    /// The name its saved rows are found by.
+    pub fn key(self) -> String {
+        match self {
+            Self::Inbox => "Inbox".into(),
+            Self::Waiting => "Waiting".into(),
+            Self::Tasks => "Tasks".into(),
+            Self::Snoozed => "Snoozed".into(),
+            Self::Label(label) => format!("label:{label}"),
+            Self::Folder(folder) => format!("folder:{}", folder.to_ascii_lowercase()),
+        }
+    }
+}
+
+/// The keys of the views that hold `email`. The whole Inbox folder of the provider, finished and
+/// snoozed mail included, is not one of them: no list of the app opens it.
+pub fn views(email: &Email, now: i64) -> BTreeSet<String> {
+    let folder = (!email.folder.eq_ignore_ascii_case("Inbox")).then_some(View::Folder(&email.folder));
+    [View::Inbox, View::Waiting, View::Tasks, View::Snoozed]
+        .into_iter()
+        .chain(email.labels.iter().map(|label| View::Label(label)))
+        .chain(folder)
+        .filter(|view| view.holds(email, now))
+        .map(View::key)
+        .collect()
+}
+
+/// The order of a list: the newest first.
+pub fn list_order(email: &Email) -> (Reverse<i64>, Reverse<u64>) {
+    (Reverse(email.inbox_date()), Reverse(email.id))
+}
+
+/// A pin holds the whole conversation at the top: every message of a conversation with a pinned
+/// one is in Pins, also a reply that arrived after the pin.
+pub fn holds_pin<E: std::borrow::Borrow<Email>>(conversation: &[E]) -> bool {
+    conversation
+        .iter()
+        .map(E::borrow)
+        .any(|e| e.pinned && !matches!(e.folder.as_str(), "Trash" | "Spam"))
+}
+
+/// What a list shows of a conversation, computed from its messages in that view.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    /// The message the row stands for: the first of the view.
+    pub head: u64,
+    pub date: i64,
+    pub section: Section,
+    pub pinned: bool,
+    pub done: bool,
+    pub messages: usize,
+    pub unread: usize,
+    pub attachments: usize,
+}
+
+/// The row of `members`, the messages of one conversation in one view, in the order of the view.
+/// `pinned` says the conversation holds a pin (`holds_pin`), in the view or elsewhere.
+pub fn row(members: &[&Email], pinned: bool) -> Option<Row> {
+    let head = members.first()?;
+    let section = members.iter().map(|e| section_of(e)).min_by_key(|section| section.rank())?;
+    let pinned = pinned || section == Section::Pins;
+    Some(Row {
+        head: head.id,
+        date: head.inbox_date(),
+        section: if pinned { Section::Pins } else { section },
+        pinned,
+        done: members.iter().all(|e| e.done),
+        messages: members.len(),
+        unread: members.iter().filter(|e| !e.read).count(),
+        attachments: members.iter().map(|e| attachment_count(e)).sum(),
+    })
+}
+
+/// The rows of one conversation, by the key of the view that shows them.
+pub fn rows(conversation: &[&Email], now: i64) -> BTreeMap<String, Row> {
+    let pinned = holds_pin(conversation);
+    let mut ordered = conversation.to_vec();
+    ordered.sort_by_key(|e| list_order(e));
+    let mut members: BTreeMap<String, Vec<&Email>> = BTreeMap::new();
+    for email in ordered {
+        for view in views(email, now) {
+            members.entry(view).or_default().push(email);
+        }
+    }
+    members.into_iter().filter_map(|(view, members)| Some((view, row(&members, pinned)?))).collect()
+}
+
+/// When the passing of time alone will move a message of the conversation from a view to another.
+pub fn next_change(conversation: &[&Email], now: i64) -> Option<i64> {
+    conversation.iter().flat_map(|e| [e.snoozed_until, e.reminder_at]).flatten().filter(|at| *at > now).min()
+}
+
+/// The message each one answers, when it is in the conversation (the lowest id if there are copies).
+pub fn known_parents(conversation: &[&Email]) -> HashMap<u64, u64> {
+    let mut by_key: HashMap<&str, u64> = HashMap::new();
+    for email in conversation {
+        let key = normalize_id(&email.message_id);
+        if !key.is_empty() {
+            by_key.entry(key).and_modify(|id| *id = email.id.min(*id)).or_insert(email.id);
+        }
+    }
+    conversation
+        .iter()
+        .filter_map(|e| by_key.get(parent_header(e)).filter(|parent| **parent != e.id).map(|parent| (e.id, *parent)))
+        .collect()
+}
+
+/// Whether two versions of a message sit in the same conversation, views and counts.
+pub fn same_place(a: &Email, b: &Email) -> bool {
+    (a.id, a.account_id, a.local_sent) == (b.id, b.account_id, b.local_sent)
+        && a.folder == b.folder
+        && a.message_id == b.message_id
+        && a.thread_id == b.thread_id
+        && a.in_reply_to == b.in_reply_to
+        && (a.date, a.returned_at, a.snoozed_until, a.reminder_at, a.due) == (b.date, b.returned_at, b.snoozed_until, b.reminder_at, b.due)
+        && (a.read, a.pinned, a.done, a.set_aside, a.category) == (b.read, b.pinned, b.done, b.set_aside, b.category)
+        && a.labels == b.labels
+        && attachment_count(a) == attachment_count(b)
+}
+
+/// Whether two versions of a message say the same thing. A body downloaded or removed from this
+/// computer is the same mail; flags, labels and folders are not content.
+pub fn same_content(a: &Email, b: &Email) -> bool {
+    let files = |e: &Email| e.attachments.iter().map(|file| (file.name.clone(), file.size, file.mime.clone())).collect::<Vec<_>>();
+    let here = |e: &Email| !e.remote_only && !e.storage_evicted;
+    a.date == b.date
+        && a.subject == b.subject
+        && a.from_name == b.from_name
+        && a.from_addr == b.from_addr
+        && a.to == b.to
+        && a.cc == b.cc
+        && files(a) == files(b)
+        && (!here(a) || !here(b) || a.body == b.body)
+}
 
 /// Replies a list row carries; the rest are read on demand (`read_replies`).
 pub const REPLY_CAP: usize = 30;
@@ -16,7 +244,7 @@ pub struct ReplyNode<'a> {
 
 /// A Message-ID without angle brackets or surrounding spaces.
 pub fn normalize_id(value: &str) -> &str {
-    super::mail_export::key(value)
+    super::message::key(value)
 }
 
 /// The header a message answers. A store written before `in_reply_to` existed (the JSON engine

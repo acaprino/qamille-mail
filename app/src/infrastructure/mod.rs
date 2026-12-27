@@ -1,6 +1,8 @@
 //! Concrete adapters for storage, Gmail, credentials, AI, search and audio.
-pub mod mail;
-mod mail_reader;
+pub use providers::gmail::{mail, mail_index_source, gmail_drafts};
+#[cfg(feature = "test-support")]
+pub use providers::gmail::{gmail_downloads, metered_sync};
+mod mail_sender;
 pub mod oauth;
 pub mod google_oauth_config;
 pub mod ai;
@@ -20,13 +22,14 @@ mod workspace_store;
 pub mod activity_db;
 pub mod repository;
 pub mod sqlite_store;
+mod conversation_store;
 pub mod store_migration;
 pub mod contact_repository;
 pub mod google_people;
 pub mod gateways;
-pub mod idle;
+pub mod providers;
+pub use providers::imap::idle;
 pub mod mail_cache;
-mod mail_cache_download;
 pub mod timezone;
 pub mod search_support;
 pub mod meeting_repository;
@@ -41,7 +44,6 @@ pub mod compute_factory;
 pub mod fake_compute;
 pub mod http_compute;
 
-pub mod mail_index_source;
 pub mod rag_segments;
 pub mod lexical_index;
 pub mod mcp_config;
@@ -49,8 +51,8 @@ pub mod mailbox_access;
 pub mod assistant_install;
 pub mod assistant_packages;
 pub mod google_calendar;
-pub mod gmail_drafts;
 pub mod workspace_guard;
 pub mod provider_registry;
-pub mod pec;
+pub use providers::pec;
+pub mod refused_sign_in;
 pub mod portable_files;

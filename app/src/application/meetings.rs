@@ -1232,9 +1232,6 @@ impl MeetingService {
         detail.meeting.audio_path = None;
         self.processor.export(&detail, format)
     }
-    pub fn models(&self) -> AppResult<Vec<SpeechModel>> {
-        self.processor.models()
-    }
     /// The app is closing: stops every job. A job that stops because
     /// of this is not recorded as cancelled (that would be final): it stays queued or running
     /// on disk, and the next launch's `recover_interrupted` finds it and starts it again.

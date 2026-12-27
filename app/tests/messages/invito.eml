@@ -1,0 +1,29 @@
+From: Ada <ada@example.invalid>
+To: Mia <mia@example.invalid>
+Subject: Prova
+Message-ID: <invito@example.invalid>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary=prova
+
+--prova
+Content-Type: text/plain; charset=utf-8
+
+Riunione in sala.
+--prova
+Content-Type: text/calendar; charset=utf-8; method=REQUEST
+
+BEGIN:VCALENDAR
+PRODID:-//Example//Invitation//IT
+VERSION:2.0
+METHOD:REQUEST
+BEGIN:VEVENT
+UID:invito@example.invalid
+DTSTAMP:20261226T110000Z
+DTSTART:20270107T100000Z
+DTEND:20270107T110000Z
+SUMMARY:Riunione in sala
+ORGANIZER:mailto:ada@example.invalid
+ATTENDEE:mailto:mia@example.invalid
+END:VEVENT
+END:VCALENDAR
+--prova--

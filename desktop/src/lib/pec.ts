@@ -1,3 +1,4 @@
+import preview from './pec-preview.json' with { type: 'json' };
 // Certified mail (PEC): the providers a mailbox can be connected to, and the words for what the core
 // (`app/src/domain/pec.rs`) read in the provider's envelopes and receipts.
 import { tr } from './i18n';
@@ -6,29 +7,27 @@ import type { Account, PecInfo, PecState } from './types';
 export const isPec = (account: Pick<Account, 'provider_id'> | undefined): boolean => account?.provider_id === 'pec';
 
 export type PecServers = { imapHost: string; imapPort: number; smtpHost: string; smtpPort: number };
-export type PecProvider = { id: string; name: string; servers: PecServers };
-const servers = (imapHost: string, smtpHost: string): PecServers => ({ imapHost, imapPort: 993, smtpHost, smtpPort: 465 });
-
-/** The person chooses the provider: many addresses are on a domain of their own, which says nothing of it. */
-export const PEC_PROVIDERS: PecProvider[] = [
-  { id: 'aruba', name: 'Aruba', servers: servers('imaps.pec.aruba.it', 'smtps.pec.aruba.it') },
-  { id: 'legalmail', name: 'Legalmail (InfoCert)', servers: servers('mbox.cert.legalmail.it', 'sendm.cert.legalmail.it') },
-  { id: 'namirial', name: 'Namirial', servers: servers('imaps.sicurezzapostale.it', 'smtps.sicurezzapostale.it') },
-  { id: 'poste', name: 'Poste Italiane', servers: servers('mail.postecertifica.it', 'mail.postecertifica.it') },
-  { id: 'register', name: 'Register.it', servers: servers('imap.pec-email.com', 'smtp.pec-email.com') },
-];
+export type PecProvider = { id: string; name: string; aliases?: string[]; servers: PecServers };
+// The browser preview uses the same cases as the core's serialization test.
+export let PEC_PROVIDERS: PecProvider[] = preview;
+export function installPecCatalog(providers: PecProvider[]) {
+  if (providers.length) PEC_PROVIDERS = providers;
+}
 export const OTHER_PROVIDER = 'other';
 
 /** The provider of a mailbox already connected, by its server. */
-export const providerOf = (account: Account): string =>
-  PEC_PROVIDERS.find((provider) => provider.servers.imapHost === account.imap_host)?.id ?? OTHER_PROVIDER;
+export const providerOf = (account: Account): string => {
+  const host = account.imap_host?.toLowerCase() ?? '';
+  return PEC_PROVIDERS.find((item) => item.servers.imapHost === host || item.aliases?.includes(host))?.id ?? OTHER_PROVIDER;
+};
 
 /** The form of a PEC mailbox, as it is typed. */
-export type PecForm = Record<'provider' | 'name' | 'email' | 'username' | 'password' | 'imapHost' | 'imapPort' | 'smtpHost' | 'smtpPort', string>;
+export type PecForm = { savedProvider?: string } & Record<'provider' | 'name' | 'email' | 'username' | 'password' | 'imapHost' | 'imapPort' | 'smtpHost' | 'smtpPort', string>;
 
 /** An empty form, or the one that gives a new password to a mailbox already here. */
 export const pecForm = (account?: Account): PecForm => ({
   provider: account ? providerOf(account) : PEC_PROVIDERS[0].id,
+  savedProvider: account && providerOf(account),
   name: account?.name ?? '',
   email: account?.email ?? '',
   username: account && account.username !== account.email ? account.username ?? '' : '',
@@ -40,8 +39,10 @@ export const pecForm = (account?: Account): PecForm => ({
 });
 
 /** The mailbox to connect, on the servers of its provider or on those typed; null while something it needs is missing. */
-export function pecMailbox({ provider, name, email, username, password, ...typed }: PecForm) {
-  const chosen = PEC_PROVIDERS.find((item) => item.id === provider)?.servers ?? {
+export function pecMailbox({ provider, savedProvider, name, email, username, password, ...typed }: PecForm) {
+  const preset = PEC_PROVIDERS.find((item) => item.id === provider)?.servers;
+  const keep = provider === savedProvider && typed.imapHost && typed.smtpHost;
+  const chosen = preset && !keep ? preset : {
     imapHost: typed.imapHost.trim(), imapPort: Number(typed.imapPort), smtpHost: typed.smtpHost.trim(), smtpPort: Number(typed.smtpPort),
   };
   const port = (value: number) => Number.isInteger(value) && value > 0 && value < 65536;
@@ -49,14 +50,38 @@ export function pecMailbox({ provider, name, email, username, password, ...typed
   return ready ? { name, email, username, password, ...chosen } : null;
 }
 
+/** The two services of Poste have similar names: the address says which one a mailbox belongs to. */
+export function providerHelp(provider: string): string | undefined {
+  if (provider === 'register') return tr(
+    'Se Register.it indica mx.pec-email.com per la tua casella, scegli «Altro gestore» e inseriscilo per la posta in arrivo e in uscita.',
+    'If Register.it specifies mx.pec-email.com for your mailbox, choose “Another provider” and enter it for both incoming and outgoing mail.',
+  );
+  return provider === 'postecertifica' || provider === 'postecert'
+    ? tr(
+        'Gli indirizzi @postecertifica.it sono di Postecertifica, gli altri di solito di Postecert.',
+        'Addresses ending in @postecertifica.it belong to Postecertifica, the others usually to Postecert.',
+      )
+    : undefined;
+}
+
 export function usernameHelp(provider: string): string {
-  return provider === 'legalmail'
-    ? tr('È lo User ID ricevuto da InfoCert, per esempio M7B123.', 'It is the User ID you received from InfoCert, for example M7B123.')
-    : tr('Lascialo vuoto se accedi con l’indirizzo PEC.', 'Leave it blank if you sign in with the PEC address.');
+  switch (provider) {
+    case 'legalmail':
+      return tr('È lo User ID ricevuto da InfoCert, per esempio M7B123.', 'It is the User ID you received from InfoCert, for example M7B123.');
+    case 'postecertifica':
+      return tr('Lascialo vuoto: di solito è l’indirizzo PEC, non il nome utente di poste.it.', 'Leave it blank: it is usually the PEC address, not your poste.it user name.');
+    default:
+      return tr('Lascialo vuoto se accedi con l’indirizzo PEC.', 'Leave it blank if you sign in with the PEC address.');
+  }
 }
 
 export function passwordHelp(provider: string): string {
   switch (provider) {
+    case 'namirial':
+      return tr(
+        'Con la verifica in due passaggi usa la password per i programmi di posta. Dura 90 giorni.',
+        'With two-step verification, use the password for mail programs. It lasts 90 days.',
+      );
     case 'aruba':
       return tr(
         'Con la verifica in due passaggi attiva serve la password per i programmi di posta, che si crea nel pannello di Aruba.',
@@ -64,10 +89,15 @@ export function passwordHelp(provider: string): string {
       );
     case 'legalmail':
       return tr('Puoi usare una Application Password, che si crea nella webmail di Legalmail.', 'You can use an Application Password, created in Legalmail’s webmail.');
-    case 'poste':
+    case 'postecertifica':
       return tr(
-        'Serve la password per i programmi di posta, diversa da quella della webmail. Scade ogni 90 giorni.',
-        'Use the password for mail programs, not the webmail one. It expires every 90 days.',
+        'Non è quella della webmail: creala su postel.poste.it/postecertifica/dashboard, con «Genera password». Ogni 90 giorni ne serve una nuova.',
+        'It is not the webmail one: create it at postel.poste.it/postecertifica/dashboard, with “Genera password”. You need a new one every 90 days.',
+      );
+    case 'postecert':
+      return tr(
+        'È quella della webmail. Se è scaduta, cambiala su webmail.postecert.it. Se la nuova è rifiutata, riprova dopo qualche minuto.',
+        'It is the webmail one. If it expired, change it at webmail.postecert.it. If the new one is refused, try again after a few minutes.',
       );
     default:
       return tr(

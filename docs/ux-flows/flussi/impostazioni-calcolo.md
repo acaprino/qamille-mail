@@ -130,8 +130,8 @@ Alla fine del flusso chiudi il contesto con `await context.close()`.
 - Esiti della verifica: server non raggiungibile, non è un server Qamille, versione incompatibile.
 - All’accesso: password sbagliata, password temporanea da cambiare, limite di dispositivi raggiunto (se ne disattiva uno).
 - Per un server con un certificato della propria organizzazione si apre «Autorità di certificazione personalizzata», si incolla il «Certificato PEM della tua organizzazione» e si preme «Usa questo certificato».
-- Da collegati la sezione mostra il server, i propri dispositivi («Disattiva»), «Cambia password», «Esci da questo dispositivo» ed «Elimina account».
-- Nell’edizione Professional il server è già scelto e la sezione mostra l’abbonamento, il consumo del mese e i piani.
+- Da collegati la sezione mostra il server, che cosa fa («Ricerca per significato», «Trascrizione delle riunioni», «Assistente»: attiva, in preparazione o non configurata, senza nomi né misure di modelli), i propri dispositivi («Disattiva»), «Cambia password», «Esci da questo dispositivo» ed «Elimina account». Come si ottiene ogni funzione lo decide chi gestisce il server, nella sua pagina `/admin`.
+- Nell’edizione Professional il server è già pronto: la sezione si chiama «Account Qamille», non ha la scelta del calcolo né le funzioni del server e mostra l’abbonamento, il consumo del mese, i piani e l’account.
 
 ## Codice
 

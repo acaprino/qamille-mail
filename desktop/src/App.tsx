@@ -23,7 +23,7 @@ import {
   shortcutIgnored,
   zoomKey,
 } from './lib/shortcut-guard';
-import { syncErrors, type MailSyncStatus } from './lib/mail-sync';
+import { syncAlert, syncErrors, type MailSyncStatus } from './lib/mail-sync';
 import SearchBar, { SearchResults } from './components/SearchBar';
 import Reader from './components/Reader';
 import PrintPreview from './components/PrintPreview';
@@ -47,6 +47,7 @@ import { installWindowCloseHandler, registerCloseGuard } from './lib/window-clos
 import { paintWindowBackground } from './lib/native-window';
 import { installWindowShell, windowAppearance, zoomWindow } from './lib/window-shell';
 import { installNotificationOpen } from './lib/notification-open';
+import { installBackgroundNotices } from './lib/background-notices';
 import Icon from './ui/Icon';
 import Avatar, { AvatarGroup } from './ui/Avatar';
 import UndoStack from './components/UndoStack';
@@ -69,6 +70,7 @@ import { canArchive, rowCanArchive, rowMenuAction, rowMenuEntries, showRowMenu }
 import { patchExtraRead, repliesOf, threadState } from './lib/groups';
 import { useStore } from './lib/store';
 import { distinctAccountColors } from './lib/account-color';
+import { PRELOAD_WAIT, neighbours, nextGeneration, type PreloadRow, type PreloadView } from './lib/preload';
 import { tick } from './lib/tick';
 import { cn } from './lib/utils';
 import {
@@ -170,6 +172,8 @@ interface AppState {
   fetchingFolder: number[];
   /** The Professional build's first start (spec A8): shown before the main window. */
   startup: { phase: 'checking' | 'ready' } | { phase: 'sign-in'; edition: AppEdition };
+  /** The Professional build: its server is its own and already set up. */
+  professional: boolean;
   fatal: string;
   // A message opened as shown-only stays so until the view changes (see shownOnly).
   openedShownOnly: Set<number>;
@@ -271,6 +275,7 @@ function MainWindow() {
     historyUnread: [],
     fetchingFolder: [],
     startup: { phase: 'checking' },
+    professional: false,
     fatal: '',
     openedShownOnly: new Set(),
   }));
@@ -285,7 +290,6 @@ function MainWindow() {
       afterLeave: null as (() => void) | null,
       // The window close waiting for the unsaved-settings question (the `settings` close guard).
       closeAnswer: null as ((leave: boolean) => void) | null,
-      reportedSyncError: '',
       // Accounts whose typed `sync-progress` the UI has seen: a snapshot pulled at startup never
       // overrides them (see seedSyncActivities).
       syncEventAccounts: new Set<number>(),
@@ -324,7 +328,9 @@ function MainWindow() {
       // rebuilds settle when this is done.
       workspaceSettling: Promise.resolve(),
       searchTimer: undefined as ReturnType<typeof setTimeout> | undefined,
-      prefetchTimer: undefined as ReturnType<typeof setTimeout> | undefined,
+      // What the last preparation was about, and where the open message stood in the list then.
+      preloadScope: '',
+      preloadAt: -1,
       // Rows the events named, read together (see wantRows). `rowsLatest` remembers which read asked
       // for an id last, so an older answer never overwrites a newer one.
       pendingRows: new Set<number>(),
@@ -412,15 +418,6 @@ function MainWindow() {
   }
   // Another message is being read while the reader still shows the previous one.
   const openingOther = () => s.openingId !== null && s.openingId !== s.selected?.id;
-  function prefetch(id?: number) {
-    clearTimeout(v.prefetchTimer);
-    const ids = isMailView()
-      ? [...new Set([...(id === undefined ? [] : [id]), ...s.visibleOrder])].slice(0, 5)
-      : [];
-    v.prefetchTimer = setTimeout(() => {
-      void call('prefetch_mail', { ids }).catch(() => {});
-    }, 120);
-  }
   function notify(message: string, error = false, actions: NoticeAction[] = []) {
     showNotice(message, error, actions);
   }
@@ -818,6 +815,7 @@ function MainWindow() {
         throw new Error(tr('Edizione di Qamille sconosciuta.', 'Unrecognized Qamille edition.'));
       }
       if (request !== v.startupRequest) return;
+      s.professional = edition.kind === 'professional';
       await loadWorkspace();
       if (request !== v.startupRequest) return;
       if (signIn) {
@@ -825,6 +823,8 @@ function MainWindow() {
         return;
       }
       s.startup = { phase: 'ready' };
+      // In Professional the account decides where the computation runs: reading it once sets right a mode saved otherwise.
+      if (s.professional) void call('server_account_info').then(loadWorkspace).catch(() => {});
       await loadMail();
       void loadPeople();
       await tick();
@@ -1507,9 +1507,9 @@ function MainWindow() {
         // A message put away from its row without being opened comes back as it was: opening it would mark it read.
         if (s.page.items.some((e) => e.read && e.message_ids.includes(op.email_id))) await open(op.email_id);
       } else {
-        // The refresh keeps only the newest snapshot, and that one can still be on its way: the draft is asked for then.
-        const back = (workspace: Workspace | null) => workspace?.drafts.find((d) => d.id === op.draft_id);
-        const draft = back(s.workspace) ?? back(await call<Workspace>('workspace_snapshot'));
+        // The page may still wait for its newest snapshot: what it holds can be older than the last save, or miss the draft.
+        const { drafts } = await call<Workspace>('workspace_snapshot');
+        const draft = drafts.find((d) => d.id === op.draft_id);
         if (draft) openComposer(draft);
       }
     } catch (error) {
@@ -1806,28 +1806,50 @@ function MainWindow() {
 
   // Sorting/grouping in MailList supplies the actual visible row order.
   const mailView = isMailView();
-  const orderKey = s.visibleOrder.join(',');
   const workspaceReady = s.startup.phase === 'ready';
+  // The rows beside the open message are prepared from this computer, once the selection has been
+  // still for a moment. Moving the pointer or the focus over the list asks for nothing. Another view
+  // or account frees what was prepared for the one before at once, also when it has no open message.
+  const preloadView: PreloadView = s.search ? 'search' : s.threads ? 'conversations' : 'messages';
+  const preloadScope = [mailView, preloadView, s.view, s.accountId, s.search].join('\n');
+  const preloadAt = mailView ? s.visibleOrder.indexOf(selectedListId() ?? -1) : -1;
+  const preloadRows = neighbours(s.visibleOrder, s.page.items, s.visibleOrder[preloadAt] ?? null);
+  const preloadKey = JSON.stringify([s.visibleOrder[preloadAt], preloadRows]);
   useEffect(() => {
     if (!workspaceReady) return;
-    prefetch();
-    return () => clearTimeout(v.prefetchTimer);
-  }, [orderKey, mailView, workspaceReady]);
+    const ask = (rows: PreloadRow[]) =>
+      void call('prefetch_mail', { request: { generation: nextGeneration(), view: preloadView, rows } }).catch(() => {});
+    if (v.preloadScope && v.preloadScope !== preloadScope) ask([]);
+    v.preloadScope = preloadScope;
+    const prepare = () => {
+      // Going up the list, the next message to open is more likely the one before.
+      const upwards = preloadAt >= 0 && preloadAt < v.preloadAt;
+      v.preloadAt = preloadAt;
+      ask(upwards ? [...preloadRows].reverse() : preloadRows);
+    };
+    const timer = setTimeout(prepare, PRELOAD_WAIT);
+    // Back from the notification area, where what was prepared is freed.
+    const shown = () => {
+      if (document.visibilityState === 'visible') prepare();
+    };
+    document.addEventListener('visibilitychange', shown);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', shown);
+    };
+  }, [preloadKey, preloadScope, workspaceReady]);
 
-  // Errors stay separate alerts (ADR-0007 decision 7): one per distinct error text, again after a
-  // sync without errors cleared it. Progress and completion get no toast; the indicator has them.
+  // The text already covers every failing account. Retire this alert when the diagnosis
+  // changes or clears, so reconnecting does not stack obsolete sign-in errors over the form.
+  // Dismissing an unchanged error leaves it dismissed and keeps the account diagnosis.
   const errors = syncErrorList();
   const syncErrorText = errors.join('\n');
+  const alertText = syncAlert(s.workspace?.accounts ?? [], s.syncStatus, errors,
+    tr('Ricollega questa casella in Impostazioni → Account.', 'Reconnect this mail account in Settings → Accounts.'));
   useEffect(() => {
-    const text = syncErrorText;
-    if (!text) {
-      v.reportedSyncError = '';
-      return;
-    }
-    if (text === v.reportedSyncError) return;
-    v.reportedSyncError = text;
-    notify(`${tr('Sincronizzazione non completata', 'Sync incomplete')}: ${backendText(text)}`, true);
-  }, [syncErrorText]);
+    if (!alertText) return;
+    return showNotice(`${tr('Sincronizzazione non completata', 'Sync incomplete')}: ${backendText(alertText)}`, true);
+  }, [alertText]);
 
   // A message opened as shown-only stops being one when the view or the account changes.
   useEffect(() => {
@@ -1968,16 +1990,19 @@ function MainWindow() {
       void listen('startup-recovery-done', () => void refresh())
         .then((unsubscribe) => (disposed ? unsubscribe() : unsubscribers.push(unsubscribe)))
         .catch((error) => notify(errorText(error), true));
-      for (const [name, handler] of [
-        ['workspace-changed', () => void refresh()],
-        ['background-notice', (event: { payload: string }) => notify(backendText(event.payload), true)],
-      ] as const) {
-        void listen<string>(name, handler).then((unsubscribe) => {
-          if (disposed) return unsubscribe();
-          unsubscribers.push(unsubscribe);
-          if (name === 'workspace-changed') void refresh();
-        });
-      }
+      void listen('workspace-changed', () => void refresh()).then((unsubscribe) => {
+        if (disposed) return unsubscribe();
+        unsubscribers.push(unsubscribe);
+        void refresh();
+      });
+      unsubscribers.push(
+        installBackgroundNotices({
+          say: (text) => notify(backendText(text), true),
+          failed: (error) => notify(errorText(error), true),
+          listen,
+          call,
+        }),
+      );
     }
     // Google calendars are read into the local cache at startup and every 5 minutes, so the
     // calendar page already shows every appointment when it opens.
@@ -1999,7 +2024,6 @@ function MainWindow() {
       unsubscribers.forEach((fn) => fn());
       clearTimeout(v.rowsTimer);
       clearTimeout(v.searchTimer);
-      clearTimeout(v.prefetchTimer);
     };
   }, [workspaceReady]);
 
@@ -2013,7 +2037,8 @@ function MainWindow() {
   useCommand({ id: 'mail.compose', label: tr('Nuovo messaggio', 'New message'), run: () => compose() });
   useCommand({ id: 'mail.sync', label: tr('Sincronizza posta', 'Sync mail'), when: !syncingNow, run: sync });
   useMotionChoiceCommands();
-  const viewsInTitleBar = useMedia('(width >= 860px)');
+  const viewsInTitleBar = useMedia('(width >= 1140px)'); // What the bar needs in Italian with the views in it.
+  const twoPanes = useMedia('(width >= 860px)');
   const stackedViews = useMedia('(width < 620px)');
   const viewsAtFoot = stackedViews && !desktop;
   const lastFocused = useRef<EventTarget | null>(null);
@@ -2063,7 +2088,7 @@ function MainWindow() {
           dragProps={{ 'data-tauri-drag-region': '' }}
           windowControls={<WindowControls onerror={(message) => notify(message, true)} />}
         >
-          <QamilleBrand />
+          <Toolbar aria-label="Qamille"><QamilleBrand /></Toolbar>
         </TitleBar>
       )}
       {s.fatal ? (
@@ -2127,7 +2152,7 @@ function MainWindow() {
                   )}
                   {mailView && (
                   <SearchField
-                    className="global-search w-48 shrink"
+                    className="global-search w-48 min-w-24 shrink"
                     variant="inset"
                     ref={searchElement}
                     value={s.searchInput}
@@ -2259,7 +2284,7 @@ function MainWindow() {
                 <ContentSplit
                   asideLabel={tr('Posta', 'Mail')}
                   width="lg"
-                  step={viewsInTitleBar ? undefined : Infinity}
+                  step={twoPanes ? undefined : Infinity}
                   show={showReader && (s.selected || s.openingId !== null) ? 'main' : 'aside'}
                   onPanesChange={setMailPanes}
                   aside={<MailList
@@ -2317,7 +2342,6 @@ function MainWindow() {
                     selected={listedId}
                     listCursor={listCursor}
                     open={(id) => void open(id)}
-                    prefetch={prefetch}
                     action={(id, choice) => void rowsChoice(id, [id], choice, true)}
                     loadMore={loadMore}
                     rowMenu={(id, at, rows) => void openRowMenu(id, at, rows)}
@@ -2362,6 +2386,7 @@ function MainWindow() {
               ) : view === 'Settings' ? (
                 <Settings
                   ref={settingsPanel}
+                  professional={s.professional}
                   syncStatus={s.syncStatus}
                   sessionChanged={() => setServerSession((current) => current + 1)}
                   openDrafts={() => navigate('Drafts')}

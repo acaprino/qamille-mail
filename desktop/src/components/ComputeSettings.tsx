@@ -1,7 +1,8 @@
 // Settings → Compute (access wave 2, spec A7, A8): no server, or a Qamille server. Nothing runs on this computer.
-// Self-hosted builds write the address; the Professional build has its own server and no
-// «Change server». Connected: server, user, devices, change password, sign out, delete account.
-import { llmModelName } from '../lib/assistant-server';
+// Self-hosted builds write the address and see what that server does, whatever model does it. The Professional build
+// comes with its own server, already set up: its page is «Qamille account», with nothing to choose about the compute.
+// Connected: server, user, devices, change password, sign out, delete account.
+import type { LlmStatus } from '../lib/assistant-server';
 import { useEffect, useRef, useState } from 'react';
 import Button from '../ui/Button';
 import Checkbox from '../ui/Checkbox';
@@ -21,6 +22,7 @@ import { revokeChoice, type MailboxRevoke, type SyncStatus } from '../lib/mailbo
 import { RevokeReport } from './MailboxSync';
 import { notify } from '../ui/Toaster';
 import { deleteWarning } from '../lib/subscription-usage';
+import { assistantModel, functionState, type FunctionModel } from '../lib/server-functions';
 import { SERVER_GUIDE_URL } from '../lib/types';
 import ServerConnect from './server-connect/ServerConnect';
 import SubscriptionPanel from './SubscriptionPanel';
@@ -36,8 +38,6 @@ type Status = {
   consented_urls: string[];
 };
 
-type ServerModel = { id: string; state: string; percent: number | null };
-type Identity = { model: string; dimensions: number; quantization: string };
 /** `compute_status`: what the remote server says to this device (D7). Never a key. */
 type RemoteStatus = {
   route: 'server' | 'off' | 'not_connected';
@@ -45,40 +45,28 @@ type RemoteStatus = {
   reachable: boolean;
   unlinked: boolean;
   version: string | null;
-  models: ServerModel[];
-  model_mismatch: { server: Identity; index: Identity } | null;
+  search: FunctionModel;
+  transcription: FunctionModel;
+  assistant: FunctionModel;
+  model_mismatch: object | null;
 };
 
-function modelName(id: string): string {
-  if (id === 'embeddinggemma-2') return 'EmbeddingGemma 2';
-  if (id.startsWith('whisper-')) return `Whisper ${id.slice('whisper-'.length)}`;
-  const assistant = llmModelName(id);
-  if (assistant) return tr(assistant.it, assistant.en);
-  return id;
-}
-function modelState(model: ServerModel): string {
-  switch (model.state) {
-    case 'ready':
-    case 'loading':
-      return tr('pronto', 'ready');
-    case 'downloading':
-      return model.percent === null ? tr('in download', 'downloading') : tr(`in download ${model.percent}%`, `downloading ${model.percent}%`);
-    default:
-      return tr('mancante', 'missing');
-  }
-}
+/** The name of this page: in Professional it holds the account, there is no compute to set up. */
+export const computeTitle = (professional: boolean) => (professional ? tr('Account Qamille', 'Qamille account') : tr('Calcolo', 'Compute'));
 
 export type ComputeSettingsProps = {
+  professional: boolean;
   sessionChanged: () => void;
   /** The compute mode is one of the workspace's settings: the other sections read it from there. */
   changed: () => void;
 };
 
-export default function ComputeSettings({ sessionChanged, changed }: ComputeSettingsProps) {
+export default function ComputeSettings({ professional, sessionChanged, changed }: ComputeSettingsProps) {
   const [edition, setEdition] = useState<AppEdition | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
   const [connecting, setConnecting] = useState<'connect' | 'change' | 'reconnect' | null>(null);
   const [remote, setRemote] = useState<RemoteStatus | null>(null);
+  const [assistant, setAssistant] = useState<LlmStatus | null>(null);
   const [devices, setDevices] = useState<DeviceInfo[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -100,7 +88,6 @@ export default function ComputeSettings({ sessionChanged, changed }: ComputeSett
   const loadId = useRef(0);
   // `GET /v1/account`: subscription, password or Google only. Absent on older servers.
   const [account, setAccount] = useState<AccountInfo | null>(null);
-  const professional = edition?.kind === 'professional';
   const passwordless = account !== null && !account.has_password;
 
   async function load() {
@@ -108,7 +95,8 @@ export default function ComputeSettings({ sessionChanged, changed }: ComputeSett
     setReadingSync(true);
     setError('');
     try {
-      const [e, s] = await Promise.all([call<AppEdition>('app_edition'), call<Status>('server_status')]);
+      const [e, read] = await Promise.all([call<AppEdition>('app_edition'), call<Status>('server_status')]);
+      let s = read;
       if (request !== loadId.current) return;
       setEdition(e);
       setStatus(s);
@@ -124,14 +112,26 @@ export default function ComputeSettings({ sessionChanged, changed }: ComputeSett
           if (code !== 'not_available') failed ||= errorText(error);
           return fallback;
         });
-      const [remote, devices, account, sync] = await Promise.all([
-        s.connected && s.compute_mode === 'server' ? part(call<RemoteStatus | null>('compute_status'), null) : null,
+      const reading = s.connected ? part(call<AccountInfo | null>('server_account_info'), null) : null;
+      if (professional && s.connected) {
+        // In Professional the account decides where the computation runs: reading it may have moved it.
+        await reading;
+        s = await call<Status>('server_status');
+        if (request !== loadId.current) return;
+        setStatus(s);
+        if (s.compute_mode !== read.compute_mode) changed();
+      }
+      const onServer = s.connected && s.compute_mode === 'server';
+      const [remote, assistant, devices, account, sync] = await Promise.all([
+        onServer ? part(call<RemoteStatus | null>('compute_status'), null) : null,
+        onServer && !professional ? part(call<LlmStatus | null>('server_llm_status'), null) : null,
         s.connected ? part(call<DeviceInfo[]>('server_devices'), []) : [],
-        s.connected ? part(call<AccountInfo | null>('server_account_info'), null) : null,
+        reading,
         s.connected ? part(call<SyncStatus | null>('sync_status'), null) : null,
       ]);
       if (request !== loadId.current) return;
       setRemote(remote && unlinked ? { ...remote, unlinked: true } : remote);
+      setAssistant(assistant);
       setDevices(devices);
       setAccount(account);
       setMailboxSync(sync);
@@ -190,7 +190,7 @@ export default function ComputeSettings({ sessionChanged, changed }: ComputeSett
   }
   if (!edition || !status) return (
     <Column gap="md" aria-busy={!error}>
-      <Heading level={2}>{tr('Calcolo', 'Compute')}</Heading>
+      <Heading level={2}>{computeTitle(professional)}</Heading>
       {error ? (
         <Note
           tone="error"
@@ -204,7 +204,6 @@ export default function ComputeSettings({ sessionChanged, changed }: ComputeSett
       ) : <Text variant="muted" role="status">{tr('Carico lo stato del server…', 'Loading server status…')}</Text>}
     </Column>
   );
-  const serverLabel = tr('Un server Qamille', 'A Qamille server');
   const closeDelete = () => {
     if (busy) return;
     setDeleting(false);
@@ -214,44 +213,48 @@ export default function ComputeSettings({ sessionChanged, changed }: ComputeSett
 
   return (
     <>
-      <Heading level={2}>{tr('Calcolo', 'Compute')}</Heading>
+      <Heading level={2}>{computeTitle(professional)}</Heading>
       <Column gap="xl">
-        <Text as="p" variant="muted">
-          {tr(
-            "Dove girano indicizzazione, ricerca per significato e trascrizione con il server. Senza server restano la posta e la ricerca per parole.",
-            'Where indexing, semantic search and transcription run, with the server. Without a server the mail and the search by words remain.',
-          )}{' '}
-          <a
-            href={SERVER_GUIDE_URL}
-            onClick={(e) => {
-              e.preventDefault();
-              call('open_link', { url: SERVER_GUIDE_URL }).catch((error) => setError(errorText(error)));
-            }}
-          >
-            {tr('Server sul tuo PC con Docker', 'Server on your PC with Docker')}
-          </a>
-        </Text>
-        <FieldGroup variant="quiet" aria-label={tr('Calcolo', 'Compute')}>
-          <FieldRow label={tr('Calcolo', 'Compute')}>
-            <Select
-              aria-label={tr('Calcolo', 'Compute')}
-              value={status.compute_mode}
-              items={[
-                { value: 'off', label: tr('Nessun server', 'No server') },
-                { value: 'server', label: serverLabel },
-              ]}
-              disabled={busy}
-              onChange={(mode) =>
-                void run(async () => {
-                  if (mode === 'server' && !status.connected) return setConnecting('connect');
-                  await call('compute_set_mode', { mode });
-                  changed();
-                  await load();
-                })
-              }
-            />
-          </FieldRow>
-        </FieldGroup>
+        {!professional && (
+          <>
+            <Text as="p" variant="muted">
+              {tr(
+                "Dove girano indicizzazione, ricerca per significato e trascrizione con il server. Senza server restano la posta e la ricerca per parole.",
+                'Where indexing, semantic search and transcription run, with the server. Without a server the mail and the search by words remain.',
+              )}{' '}
+              <a
+                href={SERVER_GUIDE_URL}
+                onClick={(e) => {
+                  e.preventDefault();
+                  call('open_link', { url: SERVER_GUIDE_URL }).catch((error) => setError(errorText(error)));
+                }}
+              >
+                {tr('Server sul tuo PC con Docker', 'Server on your PC with Docker')}
+              </a>
+            </Text>
+            <FieldGroup variant="quiet" aria-label={tr('Calcolo', 'Compute')}>
+              <FieldRow label={tr('Calcolo', 'Compute')}>
+                <Select
+                  aria-label={tr('Calcolo', 'Compute')}
+                  value={status.compute_mode}
+                  items={[
+                    { value: 'off', label: tr('Nessun server', 'No server') },
+                    { value: 'server', label: tr('Un server Qamille', 'A Qamille server') },
+                  ]}
+                  disabled={busy}
+                  onChange={(mode) =>
+                    void run(async () => {
+                      if (mode === 'server' && !status.connected) return setConnecting('connect');
+                      await call('compute_set_mode', { mode });
+                      changed();
+                      await load();
+                    })
+                  }
+                />
+              </FieldRow>
+            </FieldGroup>
+          </>
+        )}
         {error && !deleting && <Note tone="error" title={error} />}
         {connecting && (
           <ServerConnect
@@ -278,7 +281,7 @@ export default function ComputeSettings({ sessionChanged, changed }: ComputeSett
           </Cluster>
         )}
         {!connecting && status.connected && (
-          <Section level={3} icon={<Icon name="account" size={16} />} title={tr('Account del server', 'Server account')} gap="lg">
+          <Section level={3} icon={<Icon name="account" size={16} />} title={professional ? tr('Il tuo account', 'Your account') : tr('Account del server', 'Server account')} gap="lg">
             {/* The address and the user are copied elsewhere: selectable (Sigrid's data-selectable). */}
             <Column gap="xs" data-selectable="">
               {!professional && (
@@ -291,7 +294,7 @@ export default function ComputeSettings({ sessionChanged, changed }: ComputeSett
                 {account?.identities.includes('google') && <Text variant="muted"> · {tr('accesso con Google', 'signs in with Google')}</Text>}
               </Text>
             </Column>
-            {account?.billing_enabled && !account.subscription?.entitled && status.compute_mode === 'server' && (
+            {!professional && account?.billing_enabled && !account.subscription?.entitled && status.compute_mode === 'server' && (
               <Note
                 tone="warning"
                 title={tr("L'abbonamento non è attivo: il calcolo sul server è in pausa.", 'The subscription is not active: compute on the server is paused.')}
@@ -338,7 +341,7 @@ export default function ComputeSettings({ sessionChanged, changed }: ComputeSett
             {remote?.model_mismatch && (
               <Note
                 tone="warning"
-                title={tr("Il server usa un modello diverso dall'indice", 'The server uses a different model from the index')}
+                title={tr("L'indice della ricerca va rifatto: il server è cambiato", 'The search index must be made again: the server changed')}
                 actions={
                   <Button
                     variant="secondary"
@@ -355,26 +358,32 @@ export default function ComputeSettings({ sessionChanged, changed }: ComputeSett
                   </Button>
                 }
               >
-                {tr(
-                  `Server: ${modelName(remote.model_mismatch.server.model)}, ${remote.model_mismatch.server.dimensions} dimensioni; indice: ${modelName(remote.model_mismatch.index.model)}, ${remote.model_mismatch.index.dimensions} dimensioni. Finché non reindicizzi, la ricerca trova solo le parole.`,
-                  `Server: ${modelName(remote.model_mismatch.server.model)}, ${remote.model_mismatch.server.dimensions} dimensions; index: ${modelName(remote.model_mismatch.index.model)}, ${remote.model_mismatch.index.dimensions} dimensions. Until you reindex, search finds words only.`,
-                )}
+                {tr('Finché non reindicizzi, la ricerca trova solo le parole.', 'Until you reindex, search finds words only.')}
               </Note>
             )}
-            {remote && !remote.unlinked && (
-              <Section level={4} icon={<Icon name="spark" size={16} />} title={tr('Modelli del server', 'Server models')}>
-                {remote.reachable ? (
-                  <DescriptionList
-                    aria-label={tr('Modelli del server', 'Server models')}
-                    items={remote.models.map((model) => ({ name: modelName(model.id), value: modelState(model) }))}
-                  />
-                ) : (
-                  <Text as="p" variant="muted">
-                    {tr('Il server non risponde: riprovo dal prossimo passo.', 'The server does not answer: trying again from the next step.')}
-                  </Text>
-                )}
+            {remote && !remote.unlinked && !remote.reachable && (
+              <Text as="p" variant="muted">
+                {tr('Il server non risponde: riprovo dal prossimo passo.', 'The server does not answer: trying again from the next step.')}
+              </Text>
+            )}
+            {!professional && remote?.reachable && !remote.unlinked && (
+              <Section level={4} icon={<Icon name="spark" size={16} />} title={tr('Che cosa fa il server', 'What the server does')}>
+                <DescriptionList
+                  aria-label={tr('Che cosa fa il server', 'What the server does')}
+                  items={[
+                    { name: tr('Ricerca per significato', 'Semantic search'), model: remote.search },
+                    { name: tr('Trascrizione delle riunioni', 'Meeting transcription'), model: remote.transcription },
+                    { name: tr('Assistente', 'Assistant'), model: assistantModel(assistant, remote.assistant) },
+                  ].map(({ name, model }) => {
+                    const state = functionState(model);
+                    return { name, value: tr(state.it, state.en) };
+                  })}
+                />
                 <Text as="p" variant="muted">
-                  {tr('I modelli del server li installa il suo amministratore.', 'Models on the server are installed by its administrator.')}
+                  {tr(
+                    'Si imposta sul server, nella sua pagina /admin: installando lì un modello o collegando un servizio compatibile con OpenAI. Qui non c’è altro da scegliere.',
+                    'It is set up on the server, on its /admin page: by installing a model there or connecting an OpenAI-compatible service. There is nothing else to choose here.',
+                  )}
                 </Text>
               </Section>
             )}

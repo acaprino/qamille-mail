@@ -107,7 +107,7 @@ The person asked to support only Gmail / Google for now, so other providers were
 |---|---|---|
 | Incoming | imap.gmail.com:993 (TLS) | Google's published settings |
 | Outgoing | smtp.gmail.com:465 (TLS) | Google's published settings |
-| Sign-in | Google OAuth 2.0 in the browser with PKCE and a local return address. Refresh token in Qamille's credential vault in the data folder (`credentials.json`, encrypted with a key that Windows protects for the user with DPAPI, `credentials.key.dpapi`; an older plain `credentials.key` is wrapped at the first start), never in the mail data file. IMAP and SMTP use XOAUTH2. When Google refuses the refresh token (`invalid_grant`), the error keeps the code `sign_in_expired` (`oauth::provider_error`) and a Windows notification asks to sign in again (docs/aspetto-nativo.md, rule 28) | SmartMailCore.dll: auth address at file offset 29916400 |
+| Sign-in | Google OAuth 2.0 in the browser with PKCE and a local return address. Refresh token in Qamille's credential vault in the data folder (`credentials.json`, encrypted with a key that Windows protects for the user with DPAPI, `credentials.key.dpapi`; an older plain `credentials.key` is wrapped at the first start), never in the mail data file. IMAP and SMTP use XOAUTH2. When Google refuses the refresh token (`invalid_grant`), or a mail server the password, the error keeps the code `sign_in_expired` (`oauth::provider_error`) and a Windows notification asks to sign in again (docs/aspetto-nativo.md, rule 28). Refused credentials are tried again only an hour later, also after a restart and for sending (`refused_sign_in.rs`); a sign-in asked for by hand never waits | SmartMailCore.dll: auth address at file offset 29916400 |
 | Auth address | https://accounts.google.com/o/oauth2/v2/auth | SmartMailCore.dll, same place |
 | Scopes | https://mail.google.com and userinfo.email. The original also asks for calendar, directory.readonly and userinfo.profile, not used here yet | SmartMailCore.dll, file offset 29916032 |
 | Token address | https://oauth2.googleapis.com/token | Google's documented address; not found in the original's strings |
@@ -121,9 +121,21 @@ The person asked to support only Gmail / Google for now, so other providers were
 | Google Meet | opens meet.google.com/new; the link is pasted into the event | limit of this version (the Meet API needs OAuth) |
 
 ## Semantic search (local RAG)
+
+The [retrieval architecture](ARCHITECTURE.md#conversations-and-retrieval) and
+[embedding contract](../docs/specs/2026-12-27-embedding-design.md) define how
+Qamille selects and validates a server profile. Model, vector length, input
+preparation and image support depend on the adapter.
+
+### Historical measurements from the first prototype
+
+The following measurements and settings describe a single experiment. They do
+not constrain the desktop client or other embedding services.
+
 The original has an on-device embedding model too: SparkAIModels.dll `OnnxEmbeddingModel`, file `onnx_emb_fp16.onnx`
 from the vendor's own download server (0x1800286c0), a BERT tokenizer with a 30,522-word vocabulary, and 768 values per text
-(0x180003fc0). The person asked for EmbeddingGemma 2 instead, so only its chunking is reused.
+(0x180003fc0). The prototype below used a different encoder and retained the chunking approach.
+
 | Rule | Value | Source |
 |---|---|---|
 | Model | EmbeddingGemma 2, text model, `q4f16` build, Apache 2.0 | onnx-community/embeddinggemma-2-ONNX, revision daa72c51 |

@@ -13,7 +13,21 @@ import {
   withConfirming,
 } from '../src/lib/activity.ts';
 import { applyEvent, parseAppEvent as parseAppEventForTest } from '../src/lib/events.ts';
-import { listedTotal } from '../src/lib/mail-sync.ts';
+import { listedTotal, syncAlert, syncErrors } from '../src/lib/mail-sync.ts';
+
+test('a reconnect alert names the mailbox and keeps the full diagnosis available on the sync button', () => {
+  const accounts = [{ id: 1, kind: 'Gmail', email: 'one@example.invalid' }, { id: 2, kind: 'Gmail', email: 'two@example.invalid' }];
+  const refused = 'one@example.invalid: access refused (provider details)';
+  const status = { accounts: [
+    { account_id: 1, needs_reconnect: true, errors: [refused] },
+    { account_id: 2, needs_reconnect: false, errors: ['two@example.invalid: offline'] },
+    { account_id: 3, needs_reconnect: true, errors: ['old mailbox'] },
+  ] };
+  const errors = syncErrors(accounts, status, 'request failed');
+  assert.equal(syncAlert(accounts, status, errors, 'Reconnect'), 'one@example.invalid: Reconnect\ntwo@example.invalid: offline\nrequest failed');
+  assert.deepEqual(errors, [refused, 'two@example.invalid: offline', 'request failed']);
+  assert.equal(syncAlert(accounts, status, [], 'Reconnect'), '');
+});
 
 const deepFreeze = (value) => {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {

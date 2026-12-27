@@ -154,14 +154,18 @@
     byId('models-section').hidden = true;
     byId('llm-section').hidden = true;
     byId('embedding-section').hidden = true;
+    byId('transcription-section').hidden = true;
     byId('llm-key').value = '';
     byId('embedding-key').value = '';
+    byId('transcription-key').value = '';
     setLlmStatus('');
     setLlmError('');
     lastEmbedding = null;
     disarmAll();
     setEmbeddingStatus('');
     setEmbeddingError('');
+    setTranscriptionStatus('');
+    setTranscriptionError('');
     clearTimeout(modelsTimer);
     modelsTimer = null;
     clear(byId('models-body'));
@@ -337,6 +341,7 @@
     await loadModels();
     await loadLlm();
     await loadEmbedding();
+    await loadTranscription();
     syncNav();
   }
 
@@ -555,7 +560,7 @@
   let modelsTimer = null;
 
   function formatBytes(bytes) {
-    // Zero: un modello che non sta su questo disco (un servizio di embedding).
+    // Zero: un modello che non sta su questo disco (un servizio di embedding o di trascrizione).
     if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes === 0) return '—';
     if (bytes >= 1e9) return (bytes / 1e9).toLocaleString('it-IT', { maximumFractionDigits: 1 }) + ' GB';
     return Math.max(1, Math.round(bytes / 1e6)).toLocaleString('it-IT') + ' MB';
@@ -576,12 +581,17 @@
 
   const modelKinds = { embedding: 'Ricerca', speech: 'Trascrizione', llm: 'Assistente' };
 
+  // Il nome vero del modello: l'id di quelli dell'assistente dice solo la taglia.
+  function modelName(model) {
+    return (model.llm && model.llm.name) || model.id;
+  }
+
   function stateCell(model) {
     const state = modelStates[model.state] || { text: model.state, className: '' };
     const box = el('div', { className: 'model-state' }, el('span', { className: 'pill ' + state.className, text: state.text }));
     if (model.state === 'downloading') {
       const percent = typeof model.percent === 'number' ? model.percent : 0;
-      box.append(el('progress', { max: '100', value: String(percent), 'aria-label': 'Avanzamento di ' + model.id }),
+      box.append(el('progress', { max: '100', value: String(percent), 'aria-label': 'Avanzamento di ' + modelName(model) }),
         el('span', { className: 'hint', text: percent + '%' }));
     }
     const cell = el('td', {}, box);
@@ -599,9 +609,10 @@
       box.append(el('span', { className: 'hint', text: model.error ? 'In attesa del prossimo tentativo automatico.' : 'Scaricamento in corso…' }));
       return box;
     }
-    // Il servizio scelto in «Embedding» non è un file di questo server: non c'è nulla da installare.
-    if (model.kind === 'embedding' && !model.total_bytes) {
-      box.append(el('span', { className: 'hint', text: 'Servizio interno: si cambia dalla sezione «Embedding».' }));
+    // Il servizio scelto in «Embedding» o «Trascrizione» non è un file di questo server: non c'è nulla da installare.
+    if (model.kind !== 'llm' && !model.total_bytes) {
+      const section = model.kind === 'speech' ? 'Trascrizione' : 'Embedding';
+      box.append(el('span', { className: 'hint', text: 'Servizio interno: si cambia dalla sezione «' + section + '».' }));
       return box;
     }
     // In caricamento è già installato.
@@ -610,10 +621,10 @@
       if (details === null) return box;
       const remove = guardedButton('Rimuovi', 'Sì, rimuovi', 'danger');
       remove.addEventListener('click', () => {
-        if (!secondClick(remove, 'Rimuove il modello «' + model.id + '» da questo server.')) return;
+        if (!secondClick(remove, 'Rimuove il modello «' + modelName(model) + '» da questo server.')) return;
         runModels(remove, async () => {
           await api('DELETE', '/models/' + encodeURIComponent(model.id));
-          setModelsStatus('Modello «' + model.id + '» rimosso.');
+          setModelsStatus('Modello «' + modelName(model) + '» rimosso.');
           await loadModels();
         });
       });
@@ -639,7 +650,7 @@
     const install = el('button', { type: 'button', className: 'secondary', text: 'Installa', disabled: blocked !== null });
     install.addEventListener('click', () => runModels(install, async () => {
       await api('POST', '/models/' + encodeURIComponent(model.id) + '/install');
-      setModelsStatus('Installazione di «' + model.id + '» avviata.');
+      setModelsStatus('Installazione di «' + modelName(model) + '» avviata.');
       await loadModels();
     }));
     box.append(install);
@@ -660,7 +671,7 @@
       const details = model.llm || null;
       body.append(el('tr', { 'data-model': model.id },
         el('td', {},
-          el('strong', { className: 'mono', text: model.id }),
+          el('strong', { className: 'mono', text: modelName(model) }),
           el('span', { className: 'sub', text: modelKinds[model.kind] || model.kind })),
         stateCell(model),
         el('td', { text: details ? formatBytes(details.disk_required_bytes) : formatBytes(model.total_bytes), className: 'num', 'data-label': 'Disco' }),
@@ -698,7 +709,10 @@
       return;
     }
     setModelsError('');
+    const speech = (models) => models.filter((m) => m.kind === 'speech').map((m) => m.state).join();
+    const speechChanged = lastModels.length > 0 && speech(lastModels) !== speech(data.models || []);
     lastModels = data.models || [];
+    if (speechChanged) loadTranscription(true).catch(() => {});
     byId('models-section').hidden = false;
     const host = data.host || {};
     const parts = [];
@@ -788,7 +802,7 @@
     const local = lastModels.filter((model) => model.kind === 'llm');
     for (const model of local) {
       const ready = model.state === 'ready';
-      select.append(el('option', { value: model.id, text: model.id + (ready ? '' : ' (non scaricato)') }));
+      select.append(el('option', { value: model.id, text: modelName(model) + (ready ? '' : ' (non scaricato)') }));
     }
     if (data.builtin_model && !local.some((model) => model.id === data.builtin_model)) {
       select.append(el('option', { value: data.builtin_model, text: data.builtin_model }));
@@ -959,6 +973,103 @@
 
   const runEmbedding = runner(setEmbeddingError, () => setEmbeddingStatus(''));
 
+  // --- Trascrizione: i modelli di questo server o un'API interna -----------------------------
+  // Il server prova il servizio con un secondo di silenzio prima di salvare.
+
+  function setTranscriptionStatus(message) {
+    byId('transcription-status').textContent = message || '';
+  }
+
+  function setTranscriptionError(message) {
+    note('transcription-error', message);
+    if (message) setTranscriptionStatus('');
+  }
+
+  function transcriptionProvider() {
+    const checked = document.querySelector('input[name="transcription-provider"]:checked');
+    return checked ? checked.value : 'builtin';
+  }
+
+  function showTranscriptionFields() {
+    byId('transcription-openai').hidden = transcriptionProvider() !== 'openai-compatible';
+  }
+
+  // Chi trascrive ora, senza toccare il modulo: anche dopo un'installazione dalla sezione «Modelli».
+  function renderTranscriptionNow(data) {
+    const failure = data.last_error;
+    note('transcription-last-error', failure ? 'Ultimo errore del servizio (' + formatDate(failure.at) + '): ' + failure.message : '');
+    let now = data.active.model + ' · tramite ' + data.base_url;
+    if (data.provider === 'builtin') {
+      now = 'Nessun modello: le app non trascrivono sul server';
+      if (data.builtin.model) now = data.builtin.model + (data.builtin.state === 'ready' ? ' · modello di questo server' : ' · in arrivo su questo server');
+    }
+    byId('transcription-now').textContent = now;
+    byId('transcription-builtin-note').hidden = data.provider !== 'builtin' || data.builtin.model !== null;
+  }
+
+  function renderTranscription(data) {
+    setTranscriptionError('');
+    note('transcription-load-error', '');
+    byId('transcription-form').hidden = false;
+    byId('transcription-section').hidden = false;
+    renderTranscriptionNow(data);
+    for (const radio of document.querySelectorAll('input[name="transcription-provider"]')) {
+      radio.checked = radio.value === data.provider;
+    }
+    byId('transcription-base-url').value = data.base_url || '';
+    byId('transcription-model').value = data.model || '';
+    byId('transcription-key').value = '';
+    byId('transcription-key-remove').checked = false;
+    const key = data.api_key;
+    byId('transcription-key-hint').textContent = key
+      ? 'Chiave salvata (' + key.hint + '). Lascia il campo vuoto per tenerla.'
+      : 'Nessuna chiave salvata: molti servizi interni non la chiedono.';
+    byId('transcription-key-remove-label').hidden = !key;
+    showTranscriptionFields();
+  }
+
+  // `nowOnly`: il modulo resta com'è, con ciò che si sta scrivendo.
+  async function loadTranscription(nowOnly) {
+    let data;
+    try {
+      data = await api('GET', '/transcription');
+    } catch (e) {
+      if (e instanceof Unauthorized || nowOnly) throw e;
+      // Come «Embedding»: senza le rotte di calcolo la sezione non c'è, un altro errore si legge qui.
+      byId('transcription-section').hidden = e.status === 404;
+      byId('transcription-form').hidden = true;
+      byId('transcription-now').textContent = '—';
+      note('transcription-load-error', e.status === 404 ? '' : e.message);
+      syncNav();
+      return;
+    }
+    if (nowOnly) renderTranscriptionNow(data);
+    else renderTranscription(data);
+  }
+
+  async function saveTranscription() {
+    const provider = transcriptionProvider();
+    const body = { provider, base_url: null, model: null, remove_api_key: false };
+    if (provider === 'openai-compatible') {
+      body.base_url = byId('transcription-base-url').value.trim() || null;
+      body.model = byId('transcription-model').value.trim() || null;
+      body.remove_api_key = byId('transcription-key-remove').checked;
+      if (!body.base_url || !body.model) {
+        setTranscriptionError('Scrivi indirizzo base e nome del modello.');
+        return;
+      }
+      const key = byId('transcription-key').value.trim();
+      if (key) body.api_key = key;
+    }
+    setTranscriptionStatus('Provo il servizio…');
+    const data = await api('PUT', '/transcription', body);
+    renderTranscription(data);
+    await loadModels();
+    setTranscriptionStatus('Salvato e applicato.');
+  }
+
+  const runTranscription = runner(setTranscriptionError, () => setTranscriptionStatus(''));
+
   function toggleNewUser(show) {
     const form = byId('new-user-form');
     form.hidden = !show;
@@ -1072,6 +1183,14 @@
       runEmbedding(save, saveEmbedding);
     });
     byId('embedding-refresh').addEventListener('click', (event) => runEmbedding(event.currentTarget, loadEmbedding));
+    for (const radio of document.querySelectorAll('input[name="transcription-provider"]')) {
+      radio.addEventListener('change', showTranscriptionFields);
+    }
+    byId('transcription-form').addEventListener('submit', (event) => {
+      event.preventDefault();
+      runTranscription(byId('transcription-save'), saveTranscription);
+    });
+    byId('transcription-refresh').addEventListener('click', (event) => runTranscription(event.currentTarget, loadTranscription));
     lock('');
   }
 

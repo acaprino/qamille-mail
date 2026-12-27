@@ -1,5 +1,8 @@
+import tls from 'node:tls';
+
 // Gmail's SMTP (smtp.gmail.com:465): signs in, takes a message, keeps it in Sent and delivers it.
-export function serveSmtp(socket, google) {
+// With `secure`, a certificate, the conversation begins in clear and goes on after STARTTLS (587).
+export function serveSmtp(socket, google, secure, greet = true) {
   const send = (line) => socket.writable && socket.write(`${line}\r\n`);
   let buffer = '';
   let user = null;
@@ -9,7 +12,7 @@ export function serveSmtp(socket, google) {
   let waiting = null;
   socket.setEncoding('latin1');
   socket.on('error', () => {});
-  send('220 smtp.gmail.com ESMTP fake - gsmtp');
+  if (greet) send('220 smtp.gmail.com ESMTP fake - gsmtp');
 
   function signIn(email, ok) {
     if (!ok) return send('535-5.7.8 Username and Password not accepted.\r\n535 5.7.8  https://support.google.com/mail/?p=BadCredentials - gsmtp');
@@ -32,7 +35,12 @@ export function serveSmtp(socket, google) {
     const [verb, ...rest] = line.split(' ');
     const argument = line.match(/<([^>]*)>/)?.[1] ?? '';
     switch (verb.toUpperCase()) {
-      case 'EHLO': return send('250-smtp.gmail.com at your service\r\n250-SIZE 35882577\r\n250-8BITMIME\r\n250-AUTH LOGIN PLAIN XOAUTH2 PLAIN-CLIENTTOKEN OAUTHBEARER XOAUTH\r\n250-ENHANCEDSTATUSCODES\r\n250 SMTPUTF8');
+      case 'EHLO': return send(`250-smtp.gmail.com at your service\r\n250-SIZE 35882577\r\n250-8BITMIME\r\n250-${secure ? 'STARTTLS' : 'AUTH LOGIN PLAIN XOAUTH2 PLAIN-CLIENTTOKEN OAUTHBEARER XOAUTH'}\r\n250-ENHANCEDSTATUSCODES\r\n250 SMTPUTF8`);
+      case 'STARTTLS':
+        if (!secure) return send('503 5.5.1 Already secure');
+        send('220 2.0.0 Ready to start TLS');
+        socket.removeAllListeners('data');
+        return serveSmtp(new tls.TLSSocket(socket, { ...secure, isServer: true }), google, null, false);
       case 'AUTH': return auth(rest[0].toUpperCase(), rest[1]);
       case 'NOOP': return send('250 2.0.0 OK');
       case 'RSET': from = null; to = []; return send('250 2.1.5 Flushed');

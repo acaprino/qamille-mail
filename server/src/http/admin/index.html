@@ -41,6 +41,10 @@
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
         <span>Embedding</span>
       </button>
+      <button type="button" class="nav-item" data-view="transcription" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0"/><path d="M12 18v3"/></svg>
+        <span>Trascrizione</span>
+      </button>
       <button type="button" class="nav-item" data-view="models" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3l8.5 4.5L12 12 3.5 7.5z"/><path d="M3.5 12L12 16.5l8.5-4.5"/><path d="M3.5 16.5L12 21l8.5-4.5"/></svg>
         <span>Modelli</span>
@@ -246,6 +250,60 @@
           </div>
           <p id="embedding-status" class="status" role="status"></p>
           <p id="embedding-error" class="note note-danger" role="alert" hidden></p>
+        </div>
+      </form>
+    </section>
+
+    <section id="transcription-section" class="view" aria-labelledby="transcription-title" hidden>
+      <header class="view-head">
+        <div>
+          <h1 id="transcription-title">Trascrizione</h1>
+          <p class="view-sub">Trasforma in testo l'audio delle riunioni.</p>
+        </div>
+        <div class="toolbar-actions">
+          <button id="transcription-refresh" type="button" class="secondary">Aggiorna</button>
+        </div>
+      </header>
+      <p id="transcription-load-error" class="note note-danger" role="alert" hidden></p>
+      <div class="now">
+        <span class="now-label">In uso ora</span>
+        <p id="transcription-now"></p>
+      </div>
+      <p id="transcription-last-error" class="note note-warn" role="status" hidden></p>
+      <form id="transcription-form" class="sheet" autocomplete="off">
+        <fieldset class="choices">
+          <legend>Chi trascrive</legend>
+          <label class="choice"><input type="radio" name="transcription-provider" value="builtin">
+            <span class="choice-text"><strong>Questo server</strong><span>Il modello più grande tra quelli installati dalla sezione «Modelli».</span></span>
+          </label>
+          <label class="choice"><input type="radio" name="transcription-provider" value="openai-compatible">
+            <span class="choice-text"><strong>API compatibile OpenAI interna</strong><span>Un servizio con «/audio/transcriptions», sulla stessa macchina o rete privata.</span></span>
+          </label>
+        </fieldset>
+        <p id="transcription-builtin-note" class="note note-warn" hidden>Nessun modello di trascrizione installato: installane uno dalla sezione «Modelli».</p>
+        <div id="transcription-openai" class="fields" hidden>
+          <label class="field">Indirizzo base
+            <input id="transcription-base-url" type="text" inputmode="url" autocapitalize="none" spellcheck="false" placeholder="http://whisper:8000/v1">
+          </label>
+          <label class="field">Modello
+            <input id="transcription-model" type="text" maxlength="128" spellcheck="false" autocapitalize="none" placeholder="whisper-1">
+          </label>
+          <div class="field-group">
+            <label class="field">Chiave API <span class="optional">facoltativa</span>
+              <input id="transcription-key" type="password" autocomplete="off" spellcheck="false" aria-describedby="transcription-key-hint">
+            </label>
+            <div class="key-box">
+              <p id="transcription-key-hint" class="hint"></p>
+              <label id="transcription-key-remove-label" class="check"><input id="transcription-key-remove" type="checkbox"> Togli la chiave salvata</label>
+            </div>
+          </div>
+        </div>
+        <div class="form-foot">
+          <div class="actions">
+            <button id="transcription-save" type="submit">Salva e applica</button>
+          </div>
+          <p id="transcription-status" class="status" role="status"></p>
+          <p id="transcription-error" class="note note-danger" role="alert" hidden></p>
         </div>
       </form>
     </section>

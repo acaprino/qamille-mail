@@ -63,15 +63,21 @@ async function expectAttached(title) {
     await expect(item.locator('[data-slot="document-tab-fillet"]')).toHaveCount(2);
   }
 }
-async function create(title, text) {
+async function openNew() {
   const previousPanel = (await panel.count()) ? await panel.getAttribute('id') : null;
   await page.locator('[data-compose-main]').click();
   await expect
     .poll(async () => ((await panel.count()) ? await panel.getAttribute('id') : null))
     .not.toBe(previousPanel);
+}
+async function write(title, text) {
   await subject().fill(title);
   await panel.getByRole('combobox', { name: 'To', exact: true }).fill('sample@example.com');
   await body().fill(text);
+}
+async function create(title, text) {
+  await openNew();
+  await write(title, text);
 }
 const results = [];
 async function step(name, work) {
@@ -102,7 +108,7 @@ try {
         };
       });
       await composeMain.dblclick();
-      assert.equal(await page.evaluate(() => window.__previewCalls.filter(c => c === 'create_draft').length), 1);
+      await expect.poll(() => page.evaluate(() => window.__previewCalls.filter(c => c === 'create_draft').length)).toBe(1);
       await page.evaluate(() => window.resumeCreate());
       await expect(subject()).toBeVisible();
       await subject().fill('Recovery original');
@@ -301,6 +307,34 @@ try {
     await expect(subject()).toHaveValue(titleA);
     await expect(tabs.getByRole('tab')).toHaveCount(2);
   });
+  if (!native) {
+    await step('A send taken back at once opens the draft as it was sent, not as the page last read it', async () => {
+      await openNew();
+      // The page has read the new draft, still empty. From here every reading of the workspace takes a second, and an
+      // event makes the page throw away the one that Undo asked for.
+      const held = (await snapshot()).drafts.length;
+      await expect(page.getByRole('button', { name: new RegExp(`^Drafts\\s*${held}$`) })).toBeVisible();
+      await page.evaluate(() => { window.__previewCommandDelay = { workspace_snapshot: 1000 }; });
+      await write('Taken back', 'Written just before Send.');
+      await panel.getByRole('button', { name: 'Send', exact: true }).click();
+      await page.getByRole('button', { name: /^Undo: Sending message/ }).click();
+      await page.waitForTimeout(500);
+      await page.evaluate(() => {
+        const action = {
+          id: 987654321, operation: { kind: 'mail', email_id: 1, action: 'markAsRead', value: null }, subject: '',
+          created_at_ms: 0, expires_at_ms: 0, status: 'pending', error: null,
+        };
+        window.__previewAnnounce({ kind: 'undo-changed', action });
+        window.__previewAnnounce({ kind: 'undo-removed', id: action.id });
+      });
+      await expect(subject()).toHaveValue('Taken back');
+      await expect(body()).toHaveText('Written just before Send.');
+      await page.evaluate(() => { window.__previewCommandDelay = {}; });
+      await panel.getByRole('button', { name: 'Discard draft' }).click();
+      await expect(tab('Taken back')).toHaveCount(0);
+      await expect(tabs.getByRole('tab')).toHaveCount(2);
+    });
+  }
   await step('Send and Discard hand the focus back to the control that opened the composer', async () => {
     // On the Drafts page there is no list: the New message button that opened the composer takes it back.
     for (const name of ['Send', 'Discard draft']) {

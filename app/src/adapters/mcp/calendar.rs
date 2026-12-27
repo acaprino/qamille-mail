@@ -258,7 +258,7 @@ impl crate::application::meeting_reminders::ReminderCalendar for ReminderCalenda
             .iter()
             .filter(|e| e.end > from && e.start < to && !projected.contains(&e.id))
             .map(|e| {
-                let all_day = stored_all_day(state.local_extra.get(&e.id.to_string()), e, &z);
+                let all_day = dates::local_times(e, state.local_extra.get(&e.id.to_string()), &z).2;
                 reminders::local_candidate(e, all_day)
             })
             .collect())
@@ -266,7 +266,7 @@ impl crate::application::meeting_reminders::ReminderCalendar for ReminderCalenda
     fn google_accounts(&self, store: &Store) -> AppResult<Vec<u32>> {
         let mut accounts = Vec::new();
         for account in store.accounts.iter().filter(|a| {
-            a.resolved_provider_id() == "gmail" && !a.oauth_client_id.is_empty()
+            a.has_google_login()
         }) {
             if !self.context.secrets.get(&format!("calendar:{}", account.id))?.is_empty() {
                 accounts.push(account.id);
@@ -346,13 +346,14 @@ fn projected_ids(state: &CalendarState) -> HashSet<u64> {
     state.remote.values().map(|p| p.local_id).collect()
 }
 
-/// A stored all-day date counts only while it still matches the event's own times.
-fn stored_all_day(extra: Option<&Value>, event: &Event, z: &str) -> bool {
-    extra.is_some_and(|x| {
-        !x["start"]["date"].is_null()
-            && dates::google_timestamp(&x["start"], z).ok() == Some(event.start)
-            && dates::google_timestamp(&x["end"], z).ok() == Some(event.end)
-    })
+/// What each event was given as start and end, by its id in the workspace: a whole day has dates there
+/// (`dates::local_times`).
+pub fn event_dates() -> BTreeMap<u64, Value> {
+    // Damaged calendar metadata must not leave the assistant without an answer: it says the hours then.
+    let state = StateFile::open().map(|file| file.state).unwrap_or_default();
+    let local = state.local_extra.into_iter().filter_map(|(id, extra)| Some((id.parse::<u64>().ok()?, extra)));
+    let google = state.remote.into_values().map(|projection| (projection.local_id, projection.event));
+    local.chain(google).collect()
 }
 
 /// The local copy of a Google occurrence: its own projection, otherwise the
@@ -386,7 +387,7 @@ pub fn local_event_id_for(account_id: u32, google_event_id: &str) -> Option<u64>
 /// refresh credential for an access token.
 fn calendar_tokens(context: &ServiceContext, store: &Store, id: u32) -> AppResult<oauth::Tokens> {
     let account = context.account(store, id)?;
-    if account.resolved_provider_id() != "gmail" || account.oauth_client_id.is_empty() {
+    if !account.has_google_login() {
         return Err(AppError::new(
             "sign_in_required",
             "Connect this account with Google OAuth, then authorize_calendar",
@@ -578,7 +579,7 @@ fn call_inner(
         let account = store
             .account(id)
             .ok_or_else(|| AppError::missing("Account"))?;
-        if account.resolved_provider_id() != "gmail" || account.oauth_client_id.is_empty() {
+        if !account.has_google_login() {
             return Err(AppError::new(
                 "sign_in_required",
                 "Use Google OAuth sign-in in Settings first",
@@ -786,7 +787,7 @@ fn local_value(event: &Event, extra: Option<&Value>, z: &str) -> AppResult<Value
     v["provider_id"] = json!("local");
     v["summary"] = json!(event.title);
     v["title"] = json!(event.title);
-    if !stored_all_day(extra, event, z) {
+    if !dates::local_times(event, extra, z).2 {
         v["start"] = json!({"dateTime":dates::rfc3339(event.start)?,"timeZone":z});
         v["end"] = json!({"dateTime":dates::rfc3339(event.end)?,"timeZone":z});
     }
@@ -915,7 +916,11 @@ fn list_events(context: &ServiceContext, args: &Value, all: bool) -> AppResult<V
         let mut all_items: Vec<_> = store
             .events
             .iter()
-            .filter(|e| e.end > from && e.start < to && !projected.contains(&e.id))
+            .filter(|e| !projected.contains(&e.id))
+            .filter(|e| {
+                let (start, end, _) = dates::local_times(e, state.state.local_extra.get(&e.id.to_string()), &z);
+                end > from && start < to
+            })
             .filter(|e| {
                 query.is_empty()
                     || format!("{} {} {}", e.title, e.notes, e.location)
@@ -2277,6 +2282,8 @@ fn find_slots(
         allowed(cal, allow)?;
     }
     if calendars.iter().any(|c| c == "local") {
+        // A whole day is the person's own day, whatever the zone of the search.
+        let home = zone(context)?;
         let state = StateFile::open()?;
         busy.extend(
             context
@@ -2284,7 +2291,10 @@ fn find_slots(
                 .events
                 .into_iter()
                 .filter(|e| !state.state.remote.values().any(|p| p.local_id == e.id))
-                .map(|e| (e.start, e.end)),
+                .map(|e| {
+                    let (start, end, _) = dates::local_times(&e, state.state.local_extra.get(&e.id.to_string()), &home);
+                    (start, end)
+                }),
         );
     }
     let remote: Vec<_> = calendars.iter().filter(|c| c.as_str() != "local").collect();
@@ -2345,8 +2355,7 @@ fn import_events(context: &ServiceContext, args: &Value) -> AppResult<Value> {
             if bytes.len() > 1024 * 1024 {
                 return Err(AppError::validation("ICS input exceeds 1 MiB"));
             }
-            text = String::from_utf8(bytes)
-                .map_err(|_| AppError::validation("ICS file must contain UTF-8 text"))?;
+            text = crate::domain::text::decode_text(&bytes);
             text.as_str()
         }
         (None, None) => {

@@ -1,8 +1,18 @@
 import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
 import test from 'node:test';
 import { calendarFormChanges, calendarTimeChanges, guestAddresses, invitationAnswer, plainNotes, recurrenceRule, selectedSeries, timedSpan } from '../src/lib/calendar-edit.ts';
 import { configureRegional } from '../src/lib/regional.ts';
 import { copiedDraft } from '../src/lib/composer.ts';
+
+// calendar.ts names its neighbours without an extension, and the program's commands, which need packages, are not asked here.
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === './api') return { url: 'data:text/javascript,export const desktop = false, call = null;', shortCircuit: true };
+    return nextResolve(['./calendar-edit', './regional'].includes(specifier) ? `${specifier}.ts` : specifier, context);
+  },
+});
+const { visibleEvent } = await import('../src/lib/calendar.ts');
 
 const form = { title: 'Weekly', start: '2026-04-03T09:00', end: '2026-04-03T10:00', allDay: false, location: '', description: '', attendees: 'one@example.test', recurrence: '', link: '' };
 const occurrence = { start: { dateTime: '2026-04-03T09:00:00+02:00', timeZone: 'Europe/Rome' }, end: { dateTime: '2026-04-03T10:00:00+02:00', timeZone: 'Europe/Rome' } };
@@ -133,6 +143,14 @@ test('a shifted nonexistent master time fails before contacting the provider', (
   configureRegional({ time_zone: 'Europe/Rome', locale: 'en-US' });
   const before = { ...form, start: '2026-04-05T01:30' };
   assert.throws(() => calendarTimeChanges(before, { ...before, start: '2026-04-05T02:30' }, { ...occurrence, start: { dateTime: '2026-04-05T01:30:00+02:00' } }, { ...master, start: { dateTime: '2026-03-29T01:30:00+01:00', timeZone: 'Europe/Rome' } }), /does not exist/);
+});
+test('a whole day is read also where the clock change skips midnight', () => {
+  configureRegional({ time_zone: 'America/Havana', locale: 'en-US' });
+  const days = (start, end) => visibleEvent({ id: 'fair', revision: '1', start: { date: start }, end: { date: end } });
+  // The 14th begins at one there, and the 13th ends at that instant.
+  const first = Date.parse('2027-03-14T05:00:00Z') / 1000;
+  assert.equal(days('2027-03-14', '2027-03-15').start, first);
+  assert.equal(days('2027-03-13', '2027-03-14').end, first);
 });
 test('recovered draft copies preserve message content without cloud identity or schedule', () => {
   const original = { id: 1, account_id: 2, to: 'to@test', cc: 'cc@test', bcc: 'bcc@test', subject: 'Local', body: '<p>Unsaved text</p>', reply_to: 3, send_at: 123, attachments: ['file.txt'], updated: 1, format: 'Html', signature_id: 4, quote: 'Quote', remote_id: 'provider-original', cloud_sync_pending: true };

@@ -944,8 +944,15 @@ export default function Calendar({ active = true, notify, openSettings, resume }
     const editScope = s.scope;
     const key = crypto.randomUUID();
     const id = event?.id ?? key;
-    // A whole series is not drawn before its calendar says which occurrences it has.
-    const change = editScope === 'series' ? { calendar } : { key, calendar, id, shown: written(edited, calendar, event, id) };
+    let change: Parameters<typeof send>[0];
+    try {
+      // A whole series is not drawn before its calendar says which occurrences it has.
+      change = editScope === 'series' ? { calendar } : { key, calendar, id, shown: written(edited, calendar, event, id) };
+    } catch (error) {
+      // An hour the time zone skips.
+      s.sheetError = errorText(error);
+      return false;
+    }
     let drawn = false;
     s.busy = true;
     s.sheetError = '';

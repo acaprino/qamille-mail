@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import { AppShell, QamilleBrand, TitleBar } from '../ui/AppShell';
 import Button from '../ui/Button';
 import { Card, Column, Heading, Text } from '../ui/Layout';
+import { Toolbar } from '../ui/Toolbar';
 import { call, desktop } from '../lib/api';
 import { tr } from '../lib/i18n';
 import type { Probe } from '../lib/server-connect';
@@ -55,7 +56,7 @@ export default function Onboarding({ edition, consented, onDone, onerror }: Onbo
       titleBar={
         desktop ? (
           <TitleBar dragProps={{ 'data-tauri-drag-region': '' }} windowControls={<WindowControls onerror={onerror} />}>
-            <QamilleBrand />
+            <Toolbar aria-label="Qamille"><QamilleBrand /></Toolbar>
           </TitleBar>
         ) : undefined
       }

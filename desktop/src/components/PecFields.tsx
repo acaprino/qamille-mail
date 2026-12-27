@@ -5,7 +5,7 @@ import { Input } from '../ui/Input';
 import { Column } from '../ui/Layout';
 import Select from '../ui/Select';
 import { tr } from '../lib/i18n';
-import { OTHER_PROVIDER, PEC_PROVIDERS, passwordHelp, usernameHelp, type PecForm } from '../lib/pec';
+import { OTHER_PROVIDER, PEC_PROVIDERS, passwordHelp, providerHelp, usernameHelp, type PecForm } from '../lib/pec';
 
 export type PecFieldsProps = {
   form: PecForm;
@@ -18,7 +18,7 @@ export default function PecFields({ form, onChange, renewing }: PecFieldsProps) 
   const set = (change: Partial<PecForm>) => onChange({ ...form, ...change });
   return (
     <Column gap="md">
-      <FormField label={tr('Gestore', 'Provider')}>
+      <FormField label={tr('Gestore', 'Provider')} help={providerHelp(form.provider)}>
         <Select
           value={form.provider}
           items={[
@@ -35,7 +35,7 @@ export default function PecFields({ form, onChange, renewing }: PecFieldsProps) 
         <Input value={form.username} onChange={(e) => set({ username: e.currentTarget.value })} autoComplete="off" />
       </FormField>
       <FormField label="Password" help={passwordHelp(form.provider)} required>
-        <Input type="password" autoFocus={renewing} value={form.password} onChange={(e) => set({ password: e.currentTarget.value })} autoComplete="off" />
+        <Input type="password" value={form.password} onChange={(e) => set({ password: e.currentTarget.value })} autoComplete="off" />
       </FormField>
       {form.provider === OTHER_PROVIDER && (
         <>

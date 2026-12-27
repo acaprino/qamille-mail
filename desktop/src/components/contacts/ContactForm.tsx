@@ -66,6 +66,7 @@ export default function ContactForm({
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [matches, setMatches] = useState<ContactView[]>([]);
+  const asked = useRef(0);
   // The question before typed details are thrown away: a press outside the window or Esc is easily a slip.
   const [discarding, setDiscarding] = useState(false);
   // The field being typed in when that question opens: «Keep editing» goes back to it. Left alone, the window takes the
@@ -119,16 +120,11 @@ export default function ContactForm({
 
   async function checkSimilar() {
     if (mode !== 'create') return;
+    const request = ++asked.current;
     const probe = clean();
-    if (!probe.name && !probe.emails.length) {
-      setMatches([]);
-      return;
-    }
-    try {
-      setMatches(await similar(probe));
-    } catch {
-      setMatches([]);
-    }
+    const found = probe.name || probe.emails.length ? await similar(probe).catch(() => []) : [];
+    // Only the answer on what is written now.
+    if (request === asked.current) setMatches(found);
   }
 
   // True once the contact is saved. False when nothing was saved: a save already running, no address

@@ -22,7 +22,7 @@ const GROUPS = {
   ],
   compose: [
     'attachment-import-leases', 'calendar-flow', 'composer-tabs', 'contacts', 'mail-drag-attach', 'meetings', 'remote-search',
-    'search',
+    'search', 'send-review',
   ],
   settings: [
     'account-storage', 'account-visibility', 'assistant-server-ui', 'compute-settings', 'google-sign-in', 'mailbox-sync-ui', 'mcp-settings',
@@ -32,9 +32,9 @@ const GROUPS = {
 };
 // These are written for node --test; the rest are plain scripts.
 const NODE_TEST = new Set([
-  'activity', 'assistant-server', 'backend-text', 'calendar-gate', 'close-guards', 'calendar-series', 'conversation-rows', 'events', 'file-drop', 'github-release',
+  'activity', 'gmail-simulator', 'assistant-server', 'backend-text', 'background-notices', 'calendar-gate', 'close-guards', 'calendar-series', 'conversation-rows', 'events', 'file-drop', 'github-release',
   'meetings-follow', 'meetings-highlight', 'meetings-view', 'pec', 'people', 'preview-search', 'regional', 'reply-all', 'search-query', 'shortcut-guard', 'thread-tree',
-  'senders', 'sigrid-sync', 'sigrid-wiring', 'theme-css', 'undo-notices', 'undo-close', 'mailto', 'row-menu', 'notification-open',
+  'preload', 'send-question', 'senders', 'sigrid-sync', 'sigrid-wiring', 'theme-css', 'undo-notices', 'undo-close', 'mailto', 'row-menu', 'notification-open',
 ]);
 // Tools, and checks run by Verify (.github/verify.json) or by themselves, or that take arguments.
 // glance-scale also drives the built executable; build-check and first-paint make a production build of their own;

@@ -16,6 +16,7 @@ pub mod mail_sync;
 pub mod mail_sync_status;
 pub mod maintenance;
 pub mod ports;
+mod reader_cache;
 pub mod scheduler;
 pub mod storage;
 pub mod workspace;

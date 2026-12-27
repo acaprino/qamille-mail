@@ -35,7 +35,7 @@ try {
     await form.getByRole('button', { name: 'Create account and sign in', exact: true }).click();
     await page.getByRole('button', { name: /^New message/ }).waitFor();
     await page.locator('[data-slot="sidebar"]').getByRole('button', { name: /^Settings/ }).click();
-    await page.locator('.settings-nav').getByRole('button', { name: 'Compute', exact: true }).click();
+    await page.locator('.settings-nav').getByRole('button', { name: 'Qamille account', exact: true }).click();
     await expect(page.getByText('User:')).toBeVisible();
     await expect(page.getByText('anna', { exact: true })).toBeVisible();
     console.log('PASS EX-12: an account is created with the mailed code and the app is signed in');

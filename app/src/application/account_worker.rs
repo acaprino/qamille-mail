@@ -28,6 +28,7 @@ use super::{
     events::AppEvent,
     mail::{MailQuery, MailService},
     ports::EventSink,
+    workspace::SenderSettings,
 };
 use crate::domain::model::Account;
 use std::cmp::Reverse;
@@ -67,7 +68,7 @@ const INDEX_PAGE_ROWS: usize = 60;
 pub const DRAFTS_ACCOUNT: u32 = u32::MAX;
 
 /// Queue order: user actions first, then body reads, then sync, then
-/// prefetch/indexing (ADR-0007 decision 3). Lower discriminant = higher
+/// indexing (ADR-0007 decision 3). Lower discriminant = higher
 /// priority; the queue stores `Reverse` so the smallest pops first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Priority {
@@ -98,13 +99,13 @@ pub enum Job {
     Sync,
     /// Fetch verified Gmail aliases on this account's worker and return the number added.
     ImportAliases { reply: mpsc::Sender<AppResult<usize>> },
+    /// Save senders that Gmail has to confirm, asked on this account's worker (`WorkspaceService::asks_gmail`).
+    SaveSenders { expected: SenderSettings, settings: SenderSettings, reply: mpsc::Sender<AppResult<()>> },
     /// One batch of the history backfill (W3.1); the worker queues the next
     /// one itself while its queue is otherwise empty.
     Backfill,
     /// Download and cache one body: `MailService::read`.
     ReadBody { email_id: u64 },
-    /// Warm bodies for a scroll selection: `MailService::prefetch`.
-    Prefetch { email_ids: Vec<u64> },
     /// Warm one inbox page: `MailService::list`.
     Index { page: u32 },
     /// A queued draft delivery: `DraftService::send` (runs on the drafts
@@ -125,9 +126,9 @@ fn job_label(job: &Job) -> &'static str {
         Job::Act { .. } => "action",
         Job::Sync => "sync",
         Job::ImportAliases { .. } => "import_aliases",
+        Job::SaveSenders { .. } => "save_senders",
         Job::Backfill => "history",
         Job::ReadBody { .. } => "read",
-        Job::Prefetch { .. } => "prefetch",
         Job::Index { .. } => "index",
         Job::SendDraft { .. } => "send",
         Job::DiscardDraft { .. } => "discard",
@@ -146,7 +147,7 @@ fn job_pending_ids(job: &Job) -> &[u64] {
         | Job::SendDraft { pending_ids, .. }
         | Job::DiscardDraft { pending_ids, .. }
         | Job::ScheduleDraft { pending_ids, .. } => pending_ids,
-        Job::Sync | Job::ImportAliases { .. } | Job::Backfill | Job::ReadBody { .. } | Job::Prefetch { .. } | Job::Index { .. } => &[],
+        Job::Sync | Job::ImportAliases { .. } | Job::SaveSenders { .. } | Job::Backfill | Job::ReadBody { .. } | Job::Index { .. } => &[],
     }
 }
 
@@ -604,6 +605,12 @@ fn run_job(
             let _ = reply.send(result);
             Ok(())
         }
+        Job::SaveSenders { expected, settings, reply } => {
+            let result = super::workspace::WorkspaceService::new(context.clone()).save_sender_settings(account_id, expected, settings);
+            // As above: the dialog that asked shows the error.
+            let _ = reply.send(result);
+            Ok(())
+        }
         Job::Sync => mail.sync_account(account_id).and_then(|report| {
             if report.errors.is_empty() {
                 Ok(())
@@ -623,7 +630,6 @@ fn run_job(
             mail.apply_actions(email_id, &refs, &pending_ids)
         }
         Job::ReadBody { email_id } => mail.read(email_id).map(|_| ()),
-        Job::Prefetch { email_ids } => mail.prefetch(email_ids),
         Job::Index { page } => mail
             .list(MailQuery {
                 account_id: Some(account_id),

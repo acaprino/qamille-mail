@@ -10,6 +10,7 @@ import { REPLY_CAP, conversationIds, groupConversations, replyRows } from './con
 import { sampleSearch, sampleSnippet } from './preview-search';
 import { previewContacts } from './preview-contacts';
 import { meetingEngine } from './meeting-engine';
+import type { SendWarning } from './send-review';
 import { previewPresets, previewStamp, previewWhen, type ScheduleKind } from './schedule';
 import { applyPreviewStorage, initializePreviewStorage, previewStorageStatus } from './preview-storage';
 import { demoKeepAudio } from './demo-keep-audio';
@@ -162,8 +163,11 @@ const section = (e: Email) =>
     : { Priority: 'Priority', Notification: 'Notifications', Newsletter: 'Newsletters' }[
         e.category
       ] || 'New';
+// What the message says now, like `content_revision` in the backend: reading or moving it changes nothing.
+const revision = (e: Email) => `${e.id}:${e.subject.length}:${e.body.length}`;
 const summary = (e: Email) => ({
   ...e,
+  revision: revision(e),
   message_ids: [e.id],
   snippet: e.body.replace(/\s+/g, ' ').slice(0, 140),
   section: section(e),
@@ -203,6 +207,7 @@ const readRow = (e: Email): MailRow => {
     labels: [...e.labels],
     attachment_count: e.attachments.length,
     due: e.due ?? null,
+    revision: revision(e),
     snoozed_until: e.snoozed_until ?? null,
     set_aside: !!e.set_aside,
     reminder_at: e.reminder_at ?? null,
@@ -349,6 +354,15 @@ const activityIsError = (row: ActivityEntry) => row.kind === 'error' || row.outc
 const activityMatches = (row: ActivityEntry, filter: ActivityFilter) =>
   filter === 'all' ||
   (filter === 'error' ? activityIsError(row) : row.kind === filter);
+/** Enough of the core's rules (`app/src/domain/send_review.rs`) to show the question before a send. */
+function sampleWarnings(draft: Draft | undefined): SendWarning[] {
+  const words = (draft?.body ?? '').replace(/<blockquote[^]*<\/blockquote>|<[^>]*>/gi, ' ').replace(/\s+/g, ' ');
+  const promised = !draft?.attachments.length && /\b(?:in allegato|allego|please find attached|see attached)\b/i.test(words);
+  return [
+    ...(promised ? [{ kind: 'missing_attachment' as const }] : []),
+    ...(draft?.subject.trim() ? [] : [{ kind: 'missing_subject' as const }]),
+  ];
+}
 function queue(operation: UndoOperation): UndoAction {
   const view = projected();
   if (operation.kind === 'mail')
@@ -735,11 +749,18 @@ export async function previewCommand(
       });
       return menu.choice;
     }
+    case 'send_warnings':
+      return sampleWarnings(store.drafts.find((d) => d.id === args.id));
     case 'queue_draft_action': {
       const draft_id = Number(args.id);
-      if (store.drafts.find((d) => d.id === draft_id)?.updated !== args.expectedRevision)
+      const draft = store.drafts.find((d) => d.id === draft_id);
+      if (draft?.updated !== args.expectedRevision)
         throw new Error('This draft changed. Reopen it before confirming.');
-      if (args.action === 'send') return queue({ kind: 'send_draft', draft_id });
+      if (args.action === 'send') {
+        if (JSON.stringify(sampleWarnings(draft)) !== JSON.stringify(args.accepted ?? []))
+          throw { message: 'Check the message before sending it.', code: 'send_confirmation_required' };
+        return queue({ kind: 'send_draft', draft_id });
+      }
       if (args.action === 'discard') return queue({ kind: 'discard_draft', draft_id });
       return queue({ kind: 'schedule_draft', draft_id, send_at: Number(args.sendAt) });
     }
@@ -805,7 +826,7 @@ export async function previewCommand(
           address === addressOf(account.email) || account.aliases?.some((a) => addressOf(a.email) === address))
         : null;
       const sender = choices.find((c) => c.value === senderKey(accountId, recipient)) ?? choices[0];
-      const own = ownAddresses(store.accounts);
+      const own = ownAddresses(store.accounts.filter((one) => one.id === email?.account_id));
       const others = email && own.has(addressOf(email.from_addr))
         ? email.to.filter((to) => !own.has(addressOf(to))) : [];
       const date = email ? fullDate(email.date, email.date_missing) : '';
@@ -985,6 +1006,8 @@ export async function previewCommand(
         message: 'The browser preview cannot open saved files. Open the desktop app.',
         code: 'preview_unsupported',
       };
+    case 'message_pictures':
+      return [];
     case 'attachment_preview_source':
       throw {
         message: 'The browser preview cannot read attachment files. Open the desktop app.',
@@ -1127,6 +1150,9 @@ export async function previewCommand(
       return previewServer(command, args);
     case 'configure_indexing':
       throw new Error('Open the desktop app to configure local mail indexing.');
+    // Said by the program's background work (src-tauri/src/notices.rs): a browser has none.
+    case 'take_background_notices':
+      return [];
     // mailto: links from outside the page (src-tauri/src/launch_args.rs, mail_handler.rs): a browser
     // has no other program to hand one over, and no Windows to offer Qamille to.
     case 'take_launch_mailto':
@@ -1493,6 +1519,8 @@ function previewServer(command: string, args: Record<string, unknown>) {
       return previewServer('server_connect_browser', { url: server.session?.url ?? PRESET, deviceName: 'Qamille' });
     case 'server_account_info': {
       const current = session();
+      // Like the backend: in Professional the account decides where the computation runs.
+      if (professional) settings.compute_mode = options.billing && !entitled() ? 'off' : 'server';
       return {
         user_id: 'u1',
         username: current.username,
@@ -1541,7 +1569,7 @@ function previewServer(command: string, args: Record<string, unknown>) {
     case 'compute_status': {
       const mode = computeMode();
       if (mode !== 'server' || !server.session)
-        return { route: mode === 'server' ? 'not_connected' : 'off', url: null, reachable: false, unlinked: false, version: null, models: [], model_mismatch: null };
+        return { route: mode === 'server' ? 'not_connected' : 'off', url: null, reachable: false, unlinked: false, version: null, search: null, transcription: null, assistant: null, model_mismatch: null };
       const unlinked = !!options.unlinked && !server.relinked;
       return {
         route: 'server',
@@ -1549,20 +1577,10 @@ function previewServer(command: string, args: Record<string, unknown>) {
         reachable: !unlinked,
         unlinked,
         version: unlinked ? null : '1.0.0',
-        models: unlinked
-          ? []
-          : [
-              { id: 'embeddinggemma-2', state: 'ready', percent: 100 },
-              { id: 'whisper-base', state: 'downloading', percent: 40 },
-              { id: 'whisper-small', state: 'missing', percent: null },
-            ],
-        model_mismatch:
-          options.mismatch && !server.reindexed && !unlinked
-            ? {
-                server: { model: 'nomic-embed-text', dimensions: 768, quantization: 'fp16' },
-                index: { model: 'embeddinggemma-2', dimensions: 256, quantization: 'q4f16' },
-              }
-            : null,
+        search: unlinked ? null : { state: 'ready', percent: 100 },
+        transcription: unlinked ? null : { state: 'downloading', percent: 40 },
+        assistant: null,
+        model_mismatch: options.mismatch && !server.reindexed && !unlinked ? {} : null,
       };
     }
     case 'search_reindex':

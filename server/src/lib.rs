@@ -22,6 +22,7 @@ pub mod password;
 pub mod process;
 mod settings;
 pub mod sync;
+pub mod transcription;
 
 use std::future::Future;
 use std::net::SocketAddr;
@@ -149,6 +150,7 @@ impl Server {
         let llm_file = settings::File::new(&config, llm::SETTINGS_FILE);
         llm_file.prepare()?;
         settings::File::new(&config, embedding::SETTINGS_FILE).prepare()?;
+        settings::File::new(&config, transcription::SETTINGS_FILE).prepare()?;
         if let Some(settings) = llm::LlmSettings::load(&llm_file) {
             match settings.applied_to(&config.llm) {
                 Ok(llm) => config.llm = llm,
@@ -393,14 +395,25 @@ impl Server {
                 settings::File::new(&self.config, embedding::SETTINGS_FILE),
                 std::time::Duration::from_secs(self.config.embedding_switch_pause_secs),
             );
+            // Lo stesso per chi trascrive (`/admin/api/transcription`).
+            let remote_transcription = transcription::TranscriptionHolder::default();
+            let transcription_admin = transcription::TranscriptionAdmin::new(
+                remote_transcription.clone(),
+                Arc::clone(&parts.speech),
+                settings::File::new(&self.config, transcription::SETTINGS_FILE),
+            );
             let state = compute::ComputeState::new(
                 Arc::new(embedding::SwitchableBackend::new(Arc::clone(&parts.backend), remote_embedding)),
                 compute::ComputeAuth::Devices(Arc::new(gate)),
                 "remote",
             )
-            .with_speech(Arc::clone(&parts.speech), parts.transcription_parallelism)
+            .with_speech(
+                Arc::new(transcription::SwitchableSpeech::new(Arc::clone(&parts.speech), remote_transcription)),
+                parts.transcription_parallelism,
+            )
             .with_usage(Arc::clone(&sink))
-            .with_embedding_admin(Arc::new(embedding_admin));
+            .with_embedding_admin(Arc::new(embedding_admin))
+            .with_transcription_admin(Arc::new(transcription_admin));
             // One supervisor for the gateway and for the models: the removal of a model stops the child.
             let builtin = self.config.llm.provider == llm::LlmProvider::Builtin;
             let supervisor = if builtin {
@@ -580,6 +593,11 @@ impl Server {
         if let Some(backend) = &backend {
             compute::spawn_idle_release(Arc::clone(backend));
             tracing::info!(models = %self.config.models_dir().display(), "rotte di calcolo montate");
+        }
+        if self.config.models_auto_install
+            && let Some(compute) = self.compute_state_ref()
+        {
+            compute.start_auto_install(compute::llm_models::AUTO_RETRY_WAITS_S.map(Duration::from_secs).to_vec());
         }
 
         let public = bind(self.config.bind).await?;

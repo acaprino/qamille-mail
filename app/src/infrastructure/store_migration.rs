@@ -12,7 +12,9 @@
 //! The JSON is never deleted: it stays as it was before the move. A demo keeps
 //! its own JSON sample store and never comes here.
 use super::{
-    meeting_repository::WorkspaceUiLock, repository::JsonStoreRepository, sqlite_store::SqliteStoreRepository,
+    meeting_repository::WorkspaceUiLock,
+    repository::JsonStoreRepository,
+    sqlite_store::{SqliteStoreRepository, schema_is_current},
     workspace_guard,
 };
 use crate::application::{AppError, AppResult, ports::StoreRepository};
@@ -36,6 +38,9 @@ pub struct MigrationReport {
     /// Why the workspace is still on `store.json`: `workspace_busy` while another
     /// process uses it, or what stopped the import.
     pub postponed: Option<AppError>,
+    /// Why the database keeps the shape of an earlier version: `workspace_busy` while another process
+    /// uses it, or what stopped the change. The mail works as before, without saved conversations.
+    pub upgrade_postponed: Option<AppError>,
 }
 
 /// The store of a workspace, ready to use.
@@ -75,16 +80,36 @@ pub fn sqlite_active(data_dir: &Path) -> AppResult<bool> {
 /// possible now ([`activate_if_needed`]). Waits for another process that is moving it.
 pub fn open_workspace(data_dir: &Path, ui: Option<&WorkspaceUiLock>) -> AppResult<OpenedStore> {
     let mut report = activate_if_needed(data_dir, ui)?;
+    report.upgrade_postponed = upgrade_if_alone(data_dir)?;
     let guard = workspace_guard::reader_lock(data_dir)?;
     // Read again under the lock: another process may have moved the workspace in between.
     report.activated = sqlite_active(data_dir)?;
     let repository: Arc<dyn StoreRepository> = if report.activated {
         report.postponed = None;
+        // The process that was in the way may have been the one changing the shape.
+        if report.upgrade_postponed.is_some() && schema_is_current(&sqlite_path(data_dir))? {
+            report.upgrade_postponed = None;
+        }
         active_repository(data_dir)?
     } else {
         Arc::new(JsonStoreRepository::new(data_dir.join("store.json")))
     };
     Ok(OpenedStore { repository, guard, report })
+}
+
+/// Gives an active database the shape of this version, when no other process uses the workspace. One
+/// that is still running an earlier Qamille would go on writing mail without its conversations: until
+/// it closes the database stays as it is, and the next start tries again.
+fn upgrade_if_alone(data_dir: &Path) -> AppResult<Option<AppError>> {
+    let path = sqlite_path(data_dir);
+    if !sqlite_active(data_dir)? || !path.try_exists()? || schema_is_current(&path)? {
+        return Ok(None);
+    }
+    let _processes = match workspace_guard::migration_lock(data_dir) {
+        Ok(lock) => lock,
+        Err(error) => return Ok(Some(error)),
+    };
+    Ok(SqliteStoreRepository::open(path).err())
 }
 
 /// Moves a workspace still on `store.json` to SQLite, when no other process uses it: import,
@@ -124,7 +149,7 @@ pub fn activate_if_needed(data_dir: &Path, ui: Option<&WorkspaceUiLock>) -> AppR
         Err(error) => return Err(error),
     };
     match import(data_dir, store, found) {
-        Ok(()) => Ok(MigrationReport { migrated: found && !damaged, damaged, activated: true, postponed: None }),
+        Ok(()) => Ok(MigrationReport { migrated: found && !damaged, damaged, activated: true, ..Default::default() }),
         Err(error) => Ok(MigrationReport { damaged, postponed: Some(error), ..Default::default() }),
     }
 }
@@ -189,7 +214,7 @@ pub fn active_repository(data_dir: &Path) -> AppResult<Arc<SqliteStoreRepository
     if !path.try_exists()? {
         return Err(AppError::storage("The active SQLite mail store is missing"));
     }
-    let repository = Arc::new(SqliteStoreRepository::open(path.clone())?);
+    let repository = Arc::new(SqliteStoreRepository::open_shared(path.clone())?);
     open.push((path, Arc::downgrade(&repository)));
     Ok(repository)
 }

@@ -4,7 +4,10 @@
 
 **Obiettivo:** trovare un’email partendo anche da un solo ricordo, senza dover conoscere operatori, ricordare l’oggetto esatto o ripetere la ricerca da zero.
 
-Il documento descrive il comportamento da realizzare. Gli esempi con `between:`, `around:` e gli altri nuovi operatori sono requisiti proposti, non funzionalità già disponibili. La sezione 5 distingue lo stato del codice dalle modifiche richieste.
+La [guida alle conversazioni e alla ricerca](conversazioni-e-ricerca.md) spiega
+come confrontare email, allegati e riunioni. La sezione 5 conserva l'analisi di
+novembre. Il [piano di implementazione](superpowers/plans/2026-12-27-conversazioni-e-ricerca.md)
+raccoglie i criteri di verifica della ricerca con contesto.
 
 **Conservazione dei contenuti:** la [specifica posta online e indice locale](posta-online-specifica.md) governa dove risiedono corpi, allegati ed estratti. Mantiene i filtri di questo documento, ma sostituisce le ipotesi di archivio locale completo con ricerca sul provider e recupero temporaneo; copertura, disponibilità offline e obiettivo dei 500 ms seguono le precisazioni della sua sezione 9. Le descrizioni del codice nella sezione 5 restano una fotografia della redazione, non una verifica aggiornata delle funzionalità.
 
@@ -189,7 +192,17 @@ La sezione “General” delle impostazioni contiene due scelte, entrambe inizia
 
 Ogni riga mostra mittente, oggetto, data completa, account o cartella quando utili e un passaggio pertinente. Il passaggio evidenzia la corrispondenza; se proviene da un allegato, mostra anche il nome del file. Per ricerche solo per filtri, il motivo può essere “Da Maria · 2 giorni prima della data indicata”. Non inventare estratti per contenuti non disponibili.
 
-I vincoli devono essere soddisfatti dallo stesso messaggio. Se si raggruppano conversazioni, si indicano i messaggi corrispondenti e si apre quello pertinente; un mittente in un messaggio e una data in un altro non costituiscono una corrispondenza.
+La ricerca restituisce una riga per messaggio pertinente e apre la corrispondenza,
+anche quando la posta è organizzata per conversazioni. Tutti i vincoli devono
+essere soddisfatti dallo stesso messaggio. Un mittente in una mail e una data
+in un'altra non costituiscono una corrispondenza. Le risposte mostrate per
+contesto restano distinte dal conteggio e dai messaggi su cui si può agire.
+
+La ricerca per significato combina BM25 e vettori compatibili con il
+[profilo del server](specs/2026-12-27-embedding-design.md). L'assistente
+[verifica le fonti](specs/2026-12-27-conversazioni-e-ricerca-design.md#4-dal-risultato-alla-fonte)
+prima di riportare un passaggio. I filtri valgono anche per le risposte vicine,
+le sintesi facoltative e i riferimenti alle riunioni.
 
 Mostrare una prima pagina di 20 risultati con “Mostra altri”, senza troncare la ricerca a 20 in totale. “20 di 84 risultati” è ammesso solo se 84 è un totale verificato; altrimenti “20 risultati caricati · altri disponibili”. La selezione di account e cartelle precede ordinamento e paginazione.
 
@@ -229,7 +242,11 @@ La ricerca locale deve mostrare quando il periodo richiesto precede la posta sin
 
 ### 3.4 Riprendere una ricerca senza ricominciare
 
-Le ultime cinque ricerche confermate sono disponibili localmente; non si registra ogni tasto digitato. L’utente può cancellare la cronologia o disattivarla. Le ricerche salvate includono account, filtri e ordinamento; quelle relative, come “Ieri”, ricalcolano le date al riutilizzo e le mostrano prima dei risultati.
+Le ultime cinque ricerche confermate sono disponibili localmente. Cancellare o disattivare la cronologia lascia intatte le **Ricerche salvate** nella barra laterale.
+
+**Salva ricerca** conserva nome, account, filtri, modalità e ordinamento. Quando l'utente riapre la vista, Qamille aggiorna i risultati. Per «Ieri» ricalcola le date nel fuso corrente e le mostra prima dei risultati. Se manca una casella selezionata, chiede di rivedere l'ambito. Solo una [regola](posta-uso-quotidiano.md#5-creare-una-regola-da-un-messaggio) applica automaticamente un'azione ai nuovi arrivi.
+
+Vedi [tre esempi di viste](posta-uso-quotidiano.md#4-salvare-una-ricerca) e [persistenza e copertura dei contatori](specs/2026-12-27-posta-uso-quotidiano-design.md#4-ricerche-salvate).
 
 Il percorso guidato “Aiutami a trovarla” parte da “Che cosa ricordi?” e presenta **Una persona**, **Un periodo**, **Una parola**, **Un allegato**. Ogni scelta apre solo il controllo pertinente; nessun percorso impone di compilare tutti i campi.
 
@@ -281,7 +298,7 @@ Questi sono riscontri statici nei file, non una verifica del comportamento dell�
 | Persone | Non esistono rubrica né alias. I destinatari ricevuti sono salvati senza nome, quelli inviati come testo grezzo della bozza. | Normalizzare i destinatari prima di applicare la sezione 2.1. Alias e nomi dei destinatari restano estensioni. |
 | Altri percorsi | Interfaccia nativa, che `MIGRATION.md` mantiene disponibile durante la migrazione, e strumenti MCP `list_emails`, `search_emails` e `semantic_search`. | Usano lo stesso parser con limiti propri. `split_query` ha un elenco fisso di operatori: uno nuovo non aggiunto finirebbe tra le parole del modello semantico. Serve una sola grammatica per tutti i percorsi. |
 
-La [ricerca](../app/src/domain/search.rs) e il [servizio di posta](../app/src/application/mail.rs) alimentano la [barra di ricerca](../desktop/src/components/SearchBar.tsx) e i [risultati sul desktop](../desktop/src/App.tsx). Il percorso ibrido è in [rag.rs](../app/src/infrastructure/rag.rs). Per la sincronizzazione vedi [mail.rs](../app/src/infrastructure/mail.rs) e per gli strumenti MCP vedi [tools.rs](../app/src/adapters/mcp/tools.rs).
+La [ricerca](../app/src/domain/search.rs) e il [servizio di posta](../app/src/application/mail.rs) alimentano la [barra di ricerca](../desktop/src/components/SearchBar.tsx) e i [risultati sul desktop](../desktop/src/App.tsx). Il percorso ibrido è in [rag.rs](../app/src/infrastructure/rag.rs). Per la sincronizzazione vedi [il modulo del gestore](../app/src/infrastructure/providers/) e per gli strumenti MCP vedi [tools.rs](../app/src/adapters/mcp/tools.rs).
 
 ### 5.2 Consegne proposte
 

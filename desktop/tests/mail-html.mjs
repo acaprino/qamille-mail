@@ -48,6 +48,13 @@ try {
       export async function previewCommand(command, args = {}) {
         if (command === 'open_link') { window.openedLinks.push(args.url); return; }
         if (command === 'save_draft' && window.failNextSave) { window.failNextSave = false; throw new Error('The disk is full.'); }
+        if (command === 'message_pictures') {
+          // Two at a time, as the program gives what fits in one answer. The drawing is a kind that is not shown.
+          const gif = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+          const carried = { 'logo@studio': gif, 'foto@studio': gif, 'disegno@studio': null, 'grande@studio': gif + 'A'.repeat(4 * 1024 * 1024) };
+          (window.askedPictures ??= []).push(args);
+          return args.cids.filter((cid) => cid in carried).slice(0, 2).map((cid) => ({ cid, src: carried[cid] }));
+        }
         return originalPreviewCommand(command, args);
       }
     ` });
@@ -60,7 +67,8 @@ try {
   const newsletter = sample.emails.find(email => email.id === 8);
   assert.ok(newsletter.body_html.includes('</div></body>'));
   const gif = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
-  const links = `<a name="legacy"></a><p><a id="jump" href="#part2">Jump to part 2</a></p>
+  const links = `<p><img id="logo" src="cid:logo%40studio" alt=""><img id="again" src="CID:logo@studio" alt=""><img id="photo" src="cid:foto@studio" alt=""><img id="drawing" src="cid:disegno@studio" alt=""><img id="absent" src="cid:assente@studio" alt=""></p>
+    <a name="legacy"></a><p><a id="jump" href="#part2">Jump to part 2</a></p>
     <p><a id="spaced" href=" https://example.com/spaced ">Spaced</a> <a id="nbsp" href="&nbsp;https://example.com/x">No-break space</a>
     <a id="bom" href="&#xFEFF;https://example.com/x">BOM</a> <a id="ideographic" href="&#x3000;https://example.com/x">Ideographic space</a>
     <a id="nohost" href="http:foo">No slashes</a> <a id="oneslash" href="HTTP:/foo">One slash</a> <a id="relative" href="/relative">Relative</a>
@@ -88,6 +96,13 @@ try {
   await expect.poll(() => page.locator('.html-body iframe').evaluate(element =>
     Math.abs(element.getBoundingClientRect().height - element.contentDocument.documentElement.scrollHeight) <= 2),
   'The frame fits its message while an image is still loading').toBe(true);
+  // The pictures the message carries come after its text, a few at a time, each asked for once.
+  const widths = () => page.locator('.html-body iframe').evaluate((element) =>
+    ['logo', 'again', 'photo', 'drawing', 'absent'].map((id) => element.contentDocument.getElementById(id)?.naturalWidth));
+  const asked = [['logo@studio', 'foto@studio', 'disegno@studio', 'assente@studio'], ['disegno@studio', 'assente@studio'], ['assente@studio']]
+    .map((cids) => ({ emailId: 8, cids }));
+  await expect.poll(widths, 'The pictures the message carries are drawn').toEqual([1, 1, 1, 0, 0]);
+  await expect.poll(() => page.evaluate(() => window.askedPictures), 'What is missing is asked until there is no more').toEqual(asked);
 
   const inside = await page.locator('.html-body iframe').evaluate(element => {
     const doc = element.contentDocument;
@@ -128,6 +143,8 @@ try {
   await expect(page.locator('html')).toHaveAttribute('data-scheme', 'dark');
   await expect(frame.locator('html')).toHaveAttribute('data-scheme', 'dark');
   assert.equal(await page.evaluate(() => localStorage.getItem('qamille:appearance')), 'dark');
+  await expect.poll(widths, 'The pictures stay when the scheme changes').toEqual([1, 1, 1, 0, 0]);
+  assert.deepEqual(await page.evaluate(() => window.askedPictures), asked, 'and are not asked again');
 
   await page.getByRole('button', { name: /^Settings/ }).click();
   await page.getByRole('combobox', { name: 'Appearance', exact: true }).click();
@@ -230,6 +247,35 @@ try {
   const before = await archived();
   await page.keyboard.press('e');
   await expect.poll(archived).toBeGreaterThan(before);
+
+  // A message that sets its page as tall as its window still sets the height of the frame: without padding the frame
+  // stayed at its first height and the message scrolled inside it, with padding it grew without end.
+  for (const [id, subject, css] of [
+    [12, 'Photos from the trip', 'html,body{height:100%!important;margin:0!important;padding:0!important}'],
+    [11, 'Invoice #2291 for October', 'html,body{height:100%!important;min-height:100vh}'],
+  ]) {
+    await page.evaluate(([target, html]) => window.__previewEdit(target, { body_html: html }),
+      [id, `<html><head><style>${css}</style></head><body><h1>${subject}</h1><div style="height:1100px">Space</div></body></html>`]);
+    await page.getByText(subject, { exact: true }).first().click();
+    await expect(frame.locator('h1')).toHaveText(subject);
+    const heights = () => iframe.evaluate(element => ({
+      frame: element.getBoundingClientRect().height,
+      hidden: element.contentDocument.body.scrollHeight - element.contentDocument.body.clientHeight,
+    }));
+    await expect.poll(async () => (await heights()).frame, `${css}: the frame is as tall as its message`).toBeGreaterThan(1100);
+    await page.waitForTimeout(500);
+    const settled = await heights();
+    assert.ok(settled.frame < 1300, `${css}: the frame stops growing: ${JSON.stringify(settled)}`);
+    assert.ok(settled.hidden <= 1, `${css}: nothing scrolls inside the frame: ${JSON.stringify(settled)}`);
+  }
+
+  // A large picture named in many places fills only the first ones: each of them costs the window its whole address.
+  await page.evaluate(([id, html]) => window.__previewEdit(id, { body_html: html }), [7, '<img src="cid:grande@studio" alt="">'.repeat(40)]);
+  await page.getByText('Your monthly statement is ready', { exact: true }).first().click();
+  const filled = () => iframe.evaluate((element) =>
+    Array.from(element.contentDocument?.images ?? [], (image) => image.getAttribute('src').startsWith('data:'))); // The frame of the message before has no document any more.
+  await expect.poll(async () => (await filled())[0], { message: 'A large picture is shown', timeout: 30_000 }).toBe(true);
+  assert.equal((await filled()).at(-1), false, 'A large picture does not fill every place that names it');
 
   assert.deepEqual(errors, []);
   console.log('mail-html: all checks passed');

@@ -4,6 +4,15 @@
 
 **Obiettivo:** permettere a un assistente collegato via MCP di usare posta, bozze, invio, calendari, eventi, meeting e attività di Qamille, con gli stessi dati e le stesse regole dell'app desktop.
 
+### Ricerca condivisa con il desktop
+
+Desktop e MCP applicano le [stesse regole per conversazioni, fonti e permessi](specs/2026-12-27-conversazioni-e-ricerca-design.md#5-consistenza-portabilità-e-controllo-degli-accessi).
+I criteri si applicano prima del limite e di nuovo quando il servizio aggiunge
+contesto. I risultati distinguono copertura lessicale e semantica. Il cambio di
+profilo invalida cursori e dati derivati che il chiamante non può più consultare.
+I collegamenti alle fonti conservano gli identificativi dei messaggi anche dopo
+un'unione o una separazione delle conversazioni.
+
 ## 1. Ambito e decisioni proposte
 
 | Area | Risultato richiesto nella versione completa |

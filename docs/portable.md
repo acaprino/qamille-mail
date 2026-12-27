@@ -9,9 +9,31 @@ stessa cartella. La posta è nel database `store.sqlite`; `store.json`, se c'è,
 è la copia di com'era prima del passaggio al database. Copiare un solo file può
 lasciare fuori messaggi più recenti, allegati e credenziali.
 
+Le conversazioni e i loro conteggi sono in `store.sqlite`. L'indice
+delle parole è in `search-lexical/`. Quello per significato usa `search-index/`
+e, negli archivi precedenti, anche `rag_index.bin`. Conserva questi dati insieme
+alle fonti e alle registrazioni. La cartella può contenere anche sintesi delle
+conversazioni. Proteggila come proteggeresti la posta.
+
+Prima di aggiornare Qamille chiudi anche i client MCP che lo usano. Finché ne
+resta uno aperto, l'archivio mantiene il formato precedente e la posta funziona
+come prima. Il passaggio avviene al primo avvio con l'archivio libero. Dopo quel
+passaggio una versione precedente di Qamille rifiuta di aprire l'archivio e non lo
+modifica. Per poter tornare indietro copia prima l'intera cartella **data**.
+
+Prima di copiare i dati chiudi anche i client MCP che usano Qamille. Al primo
+avvio dopo il trasferimento, l'app controlla i riferimenti e la compatibilità
+con il servizio di embedding. La ricostruzione delle sole righe delle conversazioni
+lascia intatti i vettori validi. Se cambia lo spazio vettoriale puoi continuare a
+[cercare per parole](conversazioni-e-ricerca.md#se-cambia-il-modello).
+
 Per impostazione predefinita, i dati sono nella cartella **data** accanto all'eseguibile:
 posta, bozze, allegati copiati, registrazioni, indice di ricerca, preferenze,
 cache e credenziali. Non serve installare Qamille né copiare dati da AppData.
+
+Con la cartella si spostano anche le [ricerche salvate e le regole](posta-uso-quotidiano.md#4-salvare-una-ricerca)
+e le preferenze per immagini remote e link. Le autorizzazioni temporanee per
+caricare immagini e le righe precaricate scadono alla chiusura dell'app.
 
 La **Rubrica** vive in data/contacts.json (con i permessi e la cronologia delle unioni): si sposta con la cartella data come il resto. La rubrica unificata non è un file: si ricalcola da questo e dalla posta. Le credenziali dei contatti Google sono in data/credentials.json come le altre.
 
@@ -104,7 +126,7 @@ nuovi accessi) si perdono: conserva prima, da qualche parte, i file che sostitui
 
 ## Collegamento a un server Qamille
 
-Se hai collegato Qamille a un server (Impostazioni → Calcolo), il collegamento
+Se hai collegato Qamille a un server (Impostazioni → Calcolo, o Account Qamille in Professional), il collegamento
 è salvato nelle credenziali di data, voce `server-session`, insieme
 all'identità di questo dispositivo. La password non viene mai salvata.
 
@@ -112,7 +134,7 @@ Copiare la cartella sullo stesso utente di Windows, o altrove con la frase di
 trasferimento, copia anche il collegamento e l'identità del dispositivo:
 per il server le due copie sono **un solo dispositivo**, e disattivarne una
 scollega anche l'altra. Prima di dare la cartella a un'altra persona usa
-**Esci da questo dispositivo** in Impostazioni → Calcolo.
+**Esci da questo dispositivo** in Impostazioni → Calcolo (Account Qamille in Professional).
 
 L'edizione Professional (installata in `D:\Software\Qamille-Professional`, e l'installer per
 utente) si collega solo al proprio server; aprendo con essa una cartella data che

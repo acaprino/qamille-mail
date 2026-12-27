@@ -125,10 +125,11 @@ impl DesktopState {
         // The compute factory chooses from the settings and the vault session at every step,
         // search and job (spec D3, A1).
         qamille::infrastructure::compute_factory::configure(repository.clone(), Arc::new(KeyringSecrets));
+        let providers = Arc::new(qamille::infrastructure::provider_registry::ProviderRegistry::initial(Store::data_dir().join("attachments")));
         let context = Arc::new(ServiceContext { compute: qamille::infrastructure::compute_factory::routed(),
             events: Arc::new(TauriEventSink(app.clone())),
             repository,
-            mail: Arc::new(qamille::infrastructure::provider_registry::ProviderRegistry::initial(Store::data_dir().join("attachments"))),
+            mail: providers.clone(),
             secrets: Arc::new(KeyringSecrets),
             clock: Arc::new(SystemClock),
             attachments: Arc::new(LocalAttachments),
@@ -218,7 +219,7 @@ impl DesktopState {
                 context.clone(),
                 Arc::new(ConfiguredAssistant),
                 search.clone(),
-            ).with_meetings(meetings),
+            ).with_meetings(meetings).with_event_dates(qamille::mcp::calendar::event_dates),
             accounts: application::accounts::AccountService::new(
                 context.clone(),
                 Arc::new(GoogleOAuth),
@@ -229,7 +230,7 @@ impl DesktopState {
             )),
             indexer: application::indexing::MailIndexService::new(
                 context.clone(),
-                Arc::new(qamille::infrastructure::mail_index_source::GmailIndexSource),
+                providers,
                 search.clone(),
             ),
             scheduler: application::scheduler::SchedulerService::new(

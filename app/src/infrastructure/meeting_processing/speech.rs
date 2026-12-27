@@ -55,21 +55,18 @@ pub(super) fn transcribe(
     if duration == 0 {
         return Err(AppError::validation("La registrazione è vuota."));
     }
+    let mut options = options.clone();
     let engine = match canonical_engine(&options.provider) {
         ENGINE_COMPUTE => {
-            models::model_info(&options.model)?;
             // The endpoint is the one of this job, chosen once (D3: a job ends where it began).
             let identity = compute.identity();
             if identity != LOCAL_IDENTITY {
                 authorize()?;
             }
-            if !models::ready(compute, &options.model)? {
-                return Err(AppError::new(
-                    "model_missing",
-                    "Installa il modello locale prima della trascrizione.",
-                ));
-            }
-            Engine::Compute { model: models::server_id(&options.model), identity }
+            // The server's own model, also chosen once; the one of the settings does not count.
+            let model = models::ready(compute)?.ok_or_else(|| AppError::new("model_missing", super::SERVER_NOT_READY))?;
+            options.model = models::cached_name(&model);
+            Engine::Compute { model, identity }
         }
         ENGINE_EXTERNAL => {
             if settings.ai_provider != AiProvider::OpenAiCompatible {
@@ -100,7 +97,7 @@ pub(super) fn transcribe(
             Engine::Compute { identity, .. } => Some(identity.as_str()),
             Engine::External => None,
         };
-        let key = window_key(&samples, options, settings, identity, offset, end);
+        let key = window_key(&samples, &options, settings, identity, offset, end);
         let cached = read_window_cache(&cache_folder, &key, offset, end);
         let parsed = if let Some(cached) = cached {
             cached
@@ -148,7 +145,8 @@ pub(super) fn transcribe(
         id: String::new(),
         created_at: crate::model::now_ts(),
         model: match engine {
-            Engine::Compute { .. } => format!("{RECOGNIZER}/{}", options.model),
+            Engine::Compute { .. } if models::sha256(&options.model).is_some() => format!("{RECOGNIZER}/{}", options.model),
+            Engine::Compute { .. } => options.model,
             Engine::External => format!("remote/{}", remote_model(&options.model)),
         },
         language: options.language.clone(),
@@ -201,8 +199,8 @@ fn window_key(
     digest.update(format!("sparklone-stt-window-v1/{RECOGNIZER}/16000/").as_bytes());
     let fields = match identity {
         Some(identity) => {
-            if let Ok(model) = models::model_info(&options.model) {
-                digest.update(model.sha256.as_bytes());
+            if let Some(sha256) = models::sha256(&options.model) {
+                digest.update(sha256.as_bytes());
             }
             // `local` is also what the engine of this computer was called before the server.
             json!([identity, options.model, options.language, start, end])
@@ -556,7 +554,7 @@ mod tests {
         let (root, chunks) = recording("compute-windows", 20);
         let compute = FakeCompute::with_identity(LOCAL_IDENTITY);
         let refused = transcribe(&compute, &root, &chunks, &compute_options(), &Settings::default(), &AtomicBool::new(false), &|_| {}, &|| Ok(())).unwrap_err();
-        assert_eq!(refused.code, "model_missing", "a model the server has not installed");
+        assert_eq!(refused.code, "model_missing", "the server has nothing to transcribe with");
         compute.speech_ready.lock().unwrap().push("whisper-base".into());
         let version = transcribe(&compute, &root, &chunks, &compute_options(), &Settings::default(), &AtomicBool::new(false), &|_| {}, &|| panic!("the local server needs no grant")).unwrap();
         let windows: Vec<_> = compute.calls().into_iter().filter(|c| c.starts_with("transcribe")).collect();
@@ -586,6 +584,18 @@ mod tests {
         remote.speech_ready.lock().unwrap().push("whisper-base".into());
         transcribe(&remote, &root, &chunks, &compute_options(), &Settings::default(), &AtomicBool::new(false), &|_| {}, &|| Ok(())).unwrap();
         assert_eq!(remote.calls().iter().filter(|c| c.starts_with("transcribe")).count(), 2);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_server_model_wins_over_the_one_of_the_settings() {
+        use crate::infrastructure::fake_compute::FakeCompute;
+        let (root, chunks) = recording("compute-model", 5);
+        let compute = FakeCompute::with_identity(LOCAL_IDENTITY);
+        compute.speech_ready.lock().unwrap().push("whisper-small".into());
+        let version = transcribe(&compute, &root, &chunks, &compute_options(), &Settings::default(), &AtomicBool::new(false), &|_| {}, &|| Ok(())).unwrap();
+        assert!(compute.calls().contains(&"transcribe:whisper-small:it".to_owned()));
+        assert_eq!(version.model, "whisper.cpp-v1.9.2/small");
         fs::remove_dir_all(root).unwrap();
     }
 

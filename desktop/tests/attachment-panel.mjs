@@ -54,6 +54,14 @@ try {
       ],
     };
     const inner = { ...pec, subject: 'Messaggio interno', body: 'Testo interno', attachments: [] };
+    // As many notes about the document as a test asks the engine for.
+    const NativeWorker = window.Worker;
+    window.Worker = class extends NativeWorker {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener('message', ({ data }) => { if (data.pageCount && window.previewNotes) data.warnings = window.previewNotes; });
+      }
+    };
     window.__TAURI_INTERNALS__ = {
       invoke(command, args = {}) {
         const captured = structuredClone(args);
@@ -70,7 +78,11 @@ try {
             return Promise.reject({ message: 'No visual preview for this file type.', code: 'preview_unsupported' });
           return Promise.resolve(Uint8Array.from(pdfFrame).buffer);
         }
-        if (command === 'read_attachment') return Promise.resolve('Testo grezzo del file');
+        if (command === 'read_attachment') {
+          // The text of the PDF cannot be read: the error stays over its pages.
+          if ((captured.path || []).join('/') === '0') return Promise.reject({ message: 'The attachment is no longer available.', code: 'validation' });
+          return Promise.resolve('Testo grezzo del file');
+        }
         throw new Error(`Unexpected desktop command: ${command}`);
       },
     };
@@ -97,6 +109,12 @@ try {
   await panel.getByRole('button', { name: /Avviso\.pdf.*Preview/ }).click();
   const pdf = page.getByRole('dialog', { name: 'Avviso.pdf' });
   await expect(pdf.locator('[data-slot="attachment-viewer"] [data-page] img')).toBeVisible();
+  // The pages take the height the panel has left: under them only the room at its edge.
+  const underPages = async () => {
+    const [whole, viewer] = await Promise.all([pdf.boundingBox(), pdf.locator('[data-slot="attachment-viewer"]').boundingBox()]);
+    return Math.round(whole.y + whole.height - viewer.y - viewer.height);
+  };
+  await expect.poll(underPages).toBeLessThanOrEqual(24);
   await expect(pdf.getByRole('button', { name: 'Close attachment preview' })).toHaveCount(0);
   const open = (await page.evaluate(() => window.panelCalls)).find((call) => call.command === 'attachment_preview_source');
   assert.deepEqual(open.args, { emailId: 42, attachmentId: 5, path: [0] });
@@ -113,16 +131,50 @@ try {
   assert.equal(rootReads.length, 1, 'going back reuses the parsed message');
   console.log('PASS back returns to the attached email from memory and releases the document preview');
 
+  // Many notes do not shrink: the document then scrolls with the panel, and its pages keep a height.
+  await page.evaluate(() => { window.previewNotes = ['One', 'Two', 'Three', 'Four', 'Five']; });
+  await panel.getByRole('button', { name: /Avviso\.pdf.*Preview/ }).click();
+  await expect(pdf.getByText('Five', { exact: true })).toBeVisible();
+  await expect(pdf.locator('[data-slot="attachment-viewer"] [data-page] img')).toBeVisible();
+  await expect(pdf.getByRole('region', { name: 'Attachment preview' })).not.toHaveAttribute('data-fill');
+  assert.ok((await pdf.locator('[data-slot="attachment-viewer"]').boundingBox()).height > 200, 'the pages keep their height under the notes');
+  await page.evaluate(() => { window.previewNotes = null; });
+  await pdf.getByRole('button', { name: /postacert\.eml/ }).click();
+  await expect(panel.getByRole('heading', { name: 'Avviso di accertamento' })).toBeVisible();
+  console.log('PASS the pages take the height the panel has left, and many notes scroll with them');
+
   await panel.getByRole('button', { name: /rotto\.eml.*Open message/ }).click();
   const broken = page.getByRole('dialog', { name: 'rotto.eml' });
   await expect(broken.getByRole('alert')).toContainText('The attachment is not an email message.');
   await broken.getByRole('button', { name: 'Open as a file' }).click();
   await expect(broken.getByText('Testo grezzo del file')).toBeVisible();
+  // A text scrolls with the panel.
+  await expect(broken.getByRole('region', { name: 'Attachment preview' })).not.toHaveAttribute('data-fill');
   const text = (await page.evaluate(() => window.panelCalls)).find((call) => call.command === 'read_attachment');
   assert.deepEqual(text.args, { emailId: 42, attachmentId: 5, path: [2] });
   await broken.getByRole('button', { name: /postacert\.eml/ }).click();
   await expect(panel.getByRole('heading', { name: 'Avviso di accertamento' })).toBeVisible();
   console.log('PASS an .eml that is not a valid email can still be opened as a file');
+
+  // In a short window, as the app's zoom can make it, the pages fill the panel only with no note over them.
+  const preview = pdf.getByRole('region', { name: 'Attachment preview' });
+  await page.setViewportSize({ width: 720, height: 450 });
+  await panel.getByRole('button', { name: /Avviso\.pdf.*Preview/ }).click();
+  await expect(preview).toHaveAttribute('data-fill');
+  await pdf.getByRole('button', { name: 'Text' }).click();
+  await expect(pdf.getByRole('alert')).toContainText('The attachment is no longer available.');
+  await expect(preview).not.toHaveAttribute('data-fill');
+  await pdf.getByRole('button', { name: /postacert\.eml/ }).click();
+  await page.evaluate(() => { window.previewNotes = ['One', 'Two', 'Three']; });
+  await panel.getByRole('button', { name: /Avviso\.pdf.*Preview/ }).click();
+  await expect(pdf.locator('[data-slot="attachment-viewer"] [data-page] img')).toBeVisible();
+  await expect(preview).not.toHaveAttribute('data-fill');
+  assert.ok((await pdf.locator('[data-slot="attachment-viewer"]').boundingBox()).height > 200, 'the pages keep their height in a short window');
+  await page.evaluate(() => { window.previewNotes = null; });
+  await pdf.getByRole('button', { name: /postacert\.eml/ }).click();
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await expect(panel.getByRole('heading', { name: 'Avviso di accertamento' })).toBeVisible();
+  console.log('PASS in a short window a document with a note over it scrolls with the panel');
 
   await panel.getByRole('button', { name: /inoltro\.eml.*Open message/ }).click();
   const inner = page.getByRole('dialog', { name: 'inoltro.eml' });

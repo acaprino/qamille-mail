@@ -2,7 +2,7 @@
 import { chromium, expect } from '@playwright/test';
 import assert from 'node:assert/strict';
 
-import { dateText } from './support/dates.mjs';
+import { dateText, pickDate } from './support/dates.mjs';
 const base = process.env.QAMILLE_PREVIEW_URL || 'http://127.0.0.1:5187';
 const shots = process.env.QAMILLE_SHOTS || '';
 const browser = await chromium.launch({ channel: 'msedge', headless: true, args: ['--force-prefers-reduced-motion'] });
@@ -557,6 +557,23 @@ try {
   await retry.getByRole('button', { name: 'Discard changes' }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Calendar');
   console.log('PASS save errors stay in the editor; page heading order starts at h1');
+
+  // The night summer time begins has no 02:30: Save says so, and saves once the hour exists.
+  await page.getByRole('button', { name: 'New event', exact: true }).click();
+  const skipped = page.getByRole('dialog', { name: 'New event' });
+  await skipped.getByLabel('Title').fill('Skipped hour');
+  await pickDate(page, skipped.getByLabel('Start date'), '2027-03-28');
+  await skipped.getByLabel('Start time').fill('02:30');
+  await skipped.getByLabel('End time').fill('04:30');
+  const sent = () => page.evaluate(() => window.calendarCalls.filter((c) => c.args.title === 'Skipped hour').length);
+  await skipped.getByRole('button', { name: 'Save' }).click();
+  await expect(skipped.getByRole('alert')).toContainText('This time does not exist in the selected time zone');
+  assert.equal(await sent(), 0);
+  await skipped.getByLabel('Start time').fill('03:30');
+  await skipped.getByRole('button', { name: 'Save' }).click();
+  await expect(skipped).toBeHidden();
+  assert.equal(await sent(), 1);
+  console.log('PASS an hour that does not exist is said in the editor');
 
   // All-day events live in their own row, so the day's time slots stay clickable.
   await expect(page.locator('[data-slot="schedule-all-day"]')).toContainText('Offsite');

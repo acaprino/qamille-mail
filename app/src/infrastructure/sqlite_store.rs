@@ -26,7 +26,7 @@
 //!   dropping it.
 //! * Quota admission, cleanup intents and file reconciliation reuse the JSON
 //!   adapter's path-derived helpers unchanged; only the persistence differs.
-use super::repository::JsonStoreRepository;
+use super::{conversation_store, repository::JsonStoreRepository};
 use crate::{
     application::{
         AppError, AppResult,
@@ -52,7 +52,10 @@ use std::{
     collections::{HashMap, HashSet},
     ops::{Deref, DerefMut},
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::{
+        Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
     thread,
     time::Duration,
 };
@@ -72,7 +75,15 @@ const SCHEMA: &str = include_str!("sqlite_schema.sql");
 /// 5 — `accounts.history` (W3.1), added in place with an empty JSON object.
 /// 6 — reply addresses. 7 — sender aliases and signature placement. 8 — `emails.pec`.
 /// 9 — `emails.reference_ids`, the References header; empty for mail saved before.
-const SCHEMA_VERSION: u32 = 9;
+/// 10 — the conversations and their work (`sqlite_conversations.sql`), empty until
+///     `maintain_conversations` builds them.
+const SCHEMA_VERSION: u32 = 10;
+/// The last shape a Qamille that does not know the conversations can write. Started later it refuses
+/// version 10, but one that is already running would go on writing mail without its conversations.
+const SHARED_VERSION: u32 = 9;
+/// Messages of one step of `maintain_conversations`: what a write of the person may have to wait,
+/// some tens of milliseconds (at most 0.2 s) when the mailbox has 100,000 messages.
+const CONVERSATION_BATCH: usize = 250;
 /// Idle connections kept for reuse; more are opened on demand and dropped on return.
 const POOL_LIMIT: usize = 8;
 /// How long a write waits for a writer in *another process* (the MCP server).
@@ -117,6 +128,11 @@ pub struct SqliteStoreRepository {
     /// of the measure: index files grow outside the transactions, so a derived
     /// value is trusted for `USAGE_TTL` at most.
     usage: Mutex<Option<(i64, std::time::Instant, HashMap<u32, u64>)>>,
+    /// Times this process rebuilt the whole mailbox from the tables.
+    whole_reads: AtomicU64,
+    /// Pages the database may not grow past, 0 for no limit: a full disk, for the tests.
+    #[cfg(feature = "test-support")]
+    page_limit: std::sync::atomic::AtomicU32,
 }
 
 /// Where the snapshot is kept. While `lent`, a write of this process is
@@ -169,7 +185,7 @@ fn generation(connection: &Connection) -> AppResult<i64> {
 // Connections
 // ---------------------------------------------------------------------------
 
-fn db(error: rusqlite::Error) -> AppError {
+pub(super) fn db(error: rusqlite::Error) -> AppError {
     match error.sqlite_error_code() {
         Some(rusqlite::ErrorCode::DiskFull) => AppError::new(
             "disk_full",
@@ -295,16 +311,38 @@ fn stored_version(connection: &Connection) -> AppResult<Option<u32>> {
         .transpose()
 }
 
+/// Whether the opening may bring a database to `SCHEMA_VERSION`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Upgrade {
+    /// No other process uses it.
+    Allowed,
+    /// Another process may be writing it: it stays at `SHARED_VERSION`, on which everything works
+    /// but the saved conversations. A new database has no older writer and is made whole.
+    Postponed,
+}
+
+/// Whether the database at `path` already has the shape of this version, or a newer one that its
+/// opening will refuse. Read without the writer's lock.
+pub(super) fn schema_is_current(path: &Path) -> AppResult<bool> {
+    let connection = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(db)?;
+    connection.busy_timeout(BUSY_TIMEOUT).map_err(db)?;
+    Ok(stored_version(&connection)?.is_some_and(|version| version >= SCHEMA_VERSION))
+}
+
 /// Creates the tables on first use and migrates older databases in place. The
 /// common case (schema already current) takes no write lock, so opening never
 /// queues behind a running writer.
-fn apply_schema(connection: &mut Connection) -> AppResult<()> {
+fn apply_schema(connection: &mut Connection, upgrade: Upgrade) -> AppResult<()> {
+    let target = |version: Option<u32>| match (version, upgrade) {
+        (Some(_), Upgrade::Postponed) => SHARED_VERSION,
+        _ => SCHEMA_VERSION,
+    };
     let check = |version: Option<u32>| match version {
         Some(version) if version > SCHEMA_VERSION => Err(AppError::storage(format!(
             "This mail database was written by a newer Qamille (schema {version}); \
              update the app to open it. Nothing was changed."
         ))),
-        other => Ok(other == Some(SCHEMA_VERSION)),
+        other => Ok(other.is_some_and(|version| version >= target(other))),
     };
     if check(stored_version(connection)?)? {
         return Ok(());
@@ -314,12 +352,17 @@ fn apply_schema(connection: &mut Connection) -> AppResult<()> {
         .map_err(db)?;
     // Another process may have created or migrated the schema while this one
     // waited for the lock.
-    if check(stored_version(&tx)?)? {
+    let version = stored_version(&tx)?;
+    if check(version)? {
         return Ok(());
     }
     tx.execute_batch(SCHEMA).map_err(db)?;
     migrate(&tx)?;
-    put_meta(&tx, "schema_version", &SCHEMA_VERSION.to_string())?;
+    let target = target(version);
+    if target > SHARED_VERSION {
+        tx.execute_batch(super::conversation_store::SCHEMA).map_err(db)?;
+    }
+    put_meta(&tx, "schema_version", &target.to_string())?;
     tx.commit().map_err(db)
 }
 
@@ -414,12 +457,21 @@ impl SqliteStoreRepository {
     /// Opens (creating if needed) the database at `path`: WAL journal, a 5 s busy
     /// timeout, foreign keys on, and the schema applied. The file's directory is
     /// the data directory that managed attachments and indexes live in.
+    /// Only for a database no other process uses: a workspace is opened with `open_shared`.
     pub fn open(path: impl Into<PathBuf>) -> AppResult<Self> {
         Self::open_with_busy_timeout(path, BUSY_TIMEOUT)
     }
 
+    /// `open`, without the change of schema that an older process still writing could not follow.
+    pub fn open_shared(path: impl Into<PathBuf>) -> AppResult<Self> {
+        Self::open_as(path.into(), BUSY_TIMEOUT, Upgrade::Postponed)
+    }
+
     pub fn open_with_busy_timeout(path: impl Into<PathBuf>, busy_timeout: Duration) -> AppResult<Self> {
-        let path = path.into();
+        Self::open_as(path.into(), busy_timeout, Upgrade::Allowed)
+    }
+
+    fn open_as(path: PathBuf, busy_timeout: Duration, upgrade: Upgrade) -> AppResult<Self> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
@@ -435,6 +487,9 @@ impl SqliteStoreRepository {
             snapshot: Mutex::new(SnapshotSlot::default()),
             snapshot_returned: Condvar::new(),
             usage: Mutex::new(None),
+            whole_reads: AtomicU64::new(0),
+            #[cfg(feature = "test-support")]
+            page_limit: std::sync::atomic::AtomicU32::new(0),
         };
         let mut connection = repository.connect()?;
         // auto_vacuum only takes effect on a database that has no tables yet, so it is
@@ -458,7 +513,7 @@ impl SqliteStoreRepository {
                 "This folder cannot hold the mail database: write-ahead logging is unavailable (journal mode {mode})"
             )));
         }
-        apply_schema(&mut connection)?;
+        apply_schema(&mut connection, upgrade)?;
         repository.pool.lock().map_err(poisoned)?.push(connection);
         Ok(repository)
     }
@@ -576,7 +631,62 @@ fn write_slot(&self) -> AppResult<WriteSlot<'_>> {
             Some(connection) => connection,
             None => self.connect()?,
         };
+        #[cfg(feature = "test-support")]
+        {
+            let pages = match self.page_limit.load(Ordering::SeqCst) {
+                0 => i64::from(u32::MAX) - 1,
+                pages => i64::from(pages),
+            };
+            connection.pragma_update_and_check(None, "max_page_count", pages, |_| Ok(())).map_err(db)?;
+        }
         Ok(Lease { pool: &self.pool, connection: Some(connection) })
+    }
+
+    /// How many times this process rebuilt the whole mailbox from the tables.
+    pub fn whole_reads(&self) -> u64 {
+        self.whole_reads.load(Ordering::Relaxed)
+    }
+
+    /// The database may grow by at most `pages` more pages, as on a disk that is nearly full; `None` ends it.
+    #[cfg(feature = "test-support")]
+    pub fn limit_growth(&self, pages: Option<u32>) -> AppResult<()> {
+        let used: u32 = self.lease()?.query_row("PRAGMA page_count", [], |row| row.get(0)).map_err(db)?;
+        self.page_limit.store(pages.map_or(0, |pages| used + pages), Ordering::SeqCst);
+        Ok(())
+    }
+
+    /// One short transaction of the writer, for the work that follows the mail.
+    fn immediate<T>(&self, work: impl FnOnce(&Connection) -> AppResult<T>) -> AppResult<T> {
+        let _slot = self.write_slot()?;
+        let mut lease = self.lease()?;
+        let tx = lease.transaction_with_behavior(TransactionBehavior::Immediate).map_err(db)?;
+        let result = work(&tx)?;
+        tx.commit().map_err(db)?;
+        Ok(result)
+    }
+
+    /// `maintain_conversations` with `batch` messages (or changes) for each step.
+    pub fn conversation_step(&self, now: i64, batch: usize) -> AppResult<bool> {
+        use super::conversation_store::{Step, advance, installed, pending, settle, verify};
+        {
+            let lease = self.lease()?;
+            if !installed(&lease)? || !pending(&lease, now)? {
+                return Ok(false);
+            }
+        }
+        let (account, generation) = match self.immediate(|tx| advance(tx, now, batch))? {
+            Step::Idle => return Ok(false),
+            Step::More => return Ok(true),
+            Step::Verify { account, generation } => (account, generation),
+        };
+        // The comparison reads everything: one snapshot, while others go on writing.
+        let verdict = {
+            let mut lease = self.lease()?;
+            let tx = lease.transaction_with_behavior(TransactionBehavior::Deferred).map_err(db)?;
+            verify(&tx, account, now)?
+        };
+        self.immediate(|tx| settle(tx, account, generation, verdict, now, batch))?;
+        Ok(true)
     }
 
     /// Disk form (portable references, no reader-only HTML) to the in-memory form
@@ -638,6 +748,7 @@ fn write_slot(&self) -> AppResult<WriteSlot<'_>> {
         if let Some(base) = self.snapshot_at(generation) {
             return Ok(base);
         }
+        self.whole_reads.fetch_add(1, Ordering::Relaxed);
         let mut disk = read_store(connection)?;
         let (rest, emails) = split_rest(&mut disk);
         disk.emails = emails;
@@ -1269,6 +1380,10 @@ impl StoreRepository for SqliteStoreRepository {
         self.poll_change_feed_from(since, std::process::id())
     }
 
+    fn maintain_conversations(&self, now: i64) -> AppResult<bool> {
+        self.conversation_step(now, CONVERSATION_BATCH)
+    }
+
     fn change_feed_head(&self) -> AppResult<i64> {
         let lease = self.lease()?;
         lease
@@ -1446,32 +1561,32 @@ fn name<T: Serialize>(value: &T) -> AppResult<Value> {
 }
 
 /// Reads columns left to right, in the order of the table's `cols`.
-struct Cur<'r, 's> {
+pub(super) struct Cur<'r, 's> {
     row: &'r Row<'s>,
     at: usize,
 }
 impl<'r, 's> Cur<'r, 's> {
-    fn new(row: &'r Row<'s>) -> Self {
+    pub(super) fn new(row: &'r Row<'s>) -> Self {
         Self { row, at: 0 }
     }
-    fn get<T: FromSql>(&mut self) -> rusqlite::Result<T> {
+    pub(super) fn get<T: FromSql>(&mut self) -> rusqlite::Result<T> {
         let value = self.row.get(self.at)?;
         self.at += 1;
         Ok(value)
     }
-    fn big(&mut self) -> rusqlite::Result<u64> {
+    pub(super) fn big(&mut self) -> rusqlite::Result<u64> {
         Ok(self.get::<i64>()? as u64)
     }
-    fn opt_big(&mut self) -> rusqlite::Result<Option<u64>> {
+    pub(super) fn opt_big(&mut self) -> rusqlite::Result<Option<u64>> {
         Ok(self.get::<Option<i64>>()?.map(|value| value as u64))
     }
-    fn json<T: DeserializeOwned>(&mut self) -> rusqlite::Result<T> {
+    pub(super) fn json<T: DeserializeOwned>(&mut self) -> rusqlite::Result<T> {
         let at = self.at;
         let text: String = self.get()?;
         serde_json::from_str(&text)
             .map_err(|e| rusqlite::Error::FromSqlConversionFailure(at, Type::Text, Box::new(e)))
     }
-    fn name<T: DeserializeOwned>(&mut self) -> rusqlite::Result<T> {
+    pub(super) fn name<T: DeserializeOwned>(&mut self) -> rusqlite::Result<T> {
         let at = self.at;
         let text: String = self.get()?;
         serde_json::from_value(serde_json::Value::String(text))
@@ -2178,14 +2293,17 @@ fn sync_emails<'a, 'b>(
     Ok((written, deleted))
 }
 
+/// Returns whether a child row was written: the message's own row may be the same.
 fn write_children(
     connection: &Connection,
     id: i64,
     previous: Option<&Email>,
     email: &Email,
-) -> AppResult<()> {
+) -> AppResult<bool> {
     let existing = previous.is_some();
+    let mut written = false;
     if previous.is_none_or(|old| old.labels != email.labels) {
+        written = true;
         if existing {
             connection
                 .prepare_cached("DELETE FROM email_labels WHERE email_id = ?1")
@@ -2200,6 +2318,7 @@ fn write_children(
         }
     }
     if previous.is_none_or(|old| old.remote_locations != email.remote_locations) {
+        written = true;
         if existing {
             connection
                 .prepare_cached("DELETE FROM remote_locations WHERE email_id = ?1")
@@ -2218,6 +2337,7 @@ fn write_children(
     }
     let rows = |list: &[Attachment]| list.iter().map(attachment_row).collect::<Vec<_>>();
     if previous.is_none_or(|old| rows(&old.attachments) != rows(&email.attachments)) {
+        written = true;
         if existing {
             connection
                 .prepare_cached("DELETE FROM attachments WHERE email_id = ?1")
@@ -2236,7 +2356,7 @@ fn write_children(
                 .map_err(db)?;
         }
     }
-    Ok(())
+    Ok(written)
 }
 
 fn put_meta(connection: &Connection, name: &str, value: &str) -> AppResult<()> {
@@ -2313,7 +2433,11 @@ fn write_store_with(
     // Emails first: deleting one cascades to its child rows.
     let (changed, deleted) = sync_emails(connection, &old_store.emails, emails, root, diff, &mut email_rows)?;
     for (email, before) in &changed {
-        write_children(connection, email.id as i64, before.map(|old| portable_email(old, root)).transpose()?.as_ref(), &portable_email(email, root)?)?;
+        let before = before.map(|old| portable_email(old, root)).transpose()?;
+        // A label, a location or a file is a change of its message, also when its own row is the same.
+        if write_children(connection, email.id as i64, before.as_ref(), &portable_email(email, root)?)? {
+            email_rows.insert(email.id as i64);
+        }
     }
 
     sync(connection, &ACCOUNTS, &old.accounts, accounts, |a| i64::from(a.id), account_row, &mut account_rows)?;
@@ -2410,6 +2534,15 @@ fn write_store_with(
     append_feed(connection, "drafts-changed", None, &sorted(&draft_rows), pid, created_ms)?;
     append_feed(connection, "outbox-changed", None, &sorted(&outbox_rows), pid, created_ms)?;
     append_feed(connection, "undo-changed", None, &sorted(&undo_rows), pid, created_ms)?;
+    if !email_rows.is_empty() && conversation_store::installed(connection)? {
+        // Messages put in a new order are written again without a previous version: they are the same.
+        let reordered = diff.is_none_or(|diff| !diff.order_kept) && changed.iter().any(|(_, before)| before.is_none());
+        let known: HashMap<u64, &Email> =
+            if reordered { old_store.emails.iter().map(|email| (email.id, email)).collect() } else { HashMap::new() };
+        let written = changed.iter().map(|(email, before)| (before.or_else(|| known.get(&email.id).copied()), Some(*email)));
+        let touched = conversation_store::touch(written.chain(deleted.iter().map(|email| (Some(*email), None))));
+        conversation_store::follow(connection, touched, created_ms / 1000)?;
+    }
     Ok(Written { rest: new_rest, moved })
 }
 

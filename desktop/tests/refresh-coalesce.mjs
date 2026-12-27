@@ -108,7 +108,7 @@ async function step(name, fn) {
 try {
   let loaded = 0;
   let scrolled = 0;
-  let burst = [];
+  let earlierQueries = 0;
   await step('Inbox pages are loaded with "Load more"', async () => {
     // The sample fixture has 11 messages; add enough for several pages of 60.
     await page.evaluate(() => window.__previewSeed(250));
@@ -126,7 +126,7 @@ try {
     assert.ok(scrolled > 0, 'The list is scrolled');
   });
   await step('Three back-to-back change events coalesce into at most two passes', async () => {
-    const before = (await queries()).length;
+    earlierQueries = (await queries()).length;
     const callsBefore = (await calls()).length;
     const earlier = await passes();
     await page.evaluate(() => {
@@ -135,7 +135,7 @@ try {
     // The workspace is read first: the list starts when it is in.
     await expect.poll(passes).toBeGreaterThan(earlier);
     const total = await settled(passes);
-    const since = (burst = (await queries()).slice(before));
+    const since = (await queries()).slice(earlierQueries);
     const names = (await calls()).slice(callsBefore);
     const count = since.filter((query) => query.offset === 0).length;
     assert.ok(count >= 1, `The list is reloaded (${total} passes in all)`);
@@ -144,16 +144,22 @@ try {
     assert.ok(snapshots <= 2, `workspace_snapshot calls ${snapshots} <= 2`);
   });
   await step('A background refresh keeps the loaded pages and the scroll position', async () => {
+    // A pass that a newer one overtakes stops where it is: the last one reads every row, one page after the other.
+    const burst = async () => (await queries()).slice(earlierQueries);
+    const reread = async () => {
+      const all = await burst();
+      return all.slice(all.findLastIndex((query) => query.offset === 0)).reduce((sum, query) => sum + query.limit, 0);
+    };
+    await expect.poll(reread).toBeGreaterThanOrEqual(loaded);
+    await quiet();
+    assert.equal(await reread(), loaded, 'The last pass re-reads exactly the loaded rows');
     await expect(rows).toHaveCount(loaded);
     assert.equal(await scrollTop(), scrolled, 'scrollTop is unchanged');
+    const requests = await burst();
     assert.ok(
-      burst.every((query) => query.limit >= 1 && query.limit <= 100),
-      `No list_mail request exceeds the backend limit of 100 (${JSON.stringify(burst)})`,
+      requests.every((query) => query.limit >= 1 && query.limit <= 100),
+      `No list_mail request exceeds the backend limit of 100 (${JSON.stringify(requests)})`,
     );
-    // A pass that a newer one overtakes stops where it is: the last one reads every row.
-    const last = burst.slice(burst.findLastIndex((query) => query.offset === 0));
-    const reread = last.reduce((sum, query) => sum + query.limit, 0);
-    assert.equal(reread, loaded, 'The last pass re-reads exactly the loaded rows');
   });
   await step('A background refresh still picks up changes', async () => {
     // The headline no longer shows the total (it says what needs the reader), so the proof that

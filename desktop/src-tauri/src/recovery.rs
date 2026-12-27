@@ -4,7 +4,8 @@
 //!
 //! - The page's process exits (crash, low memory): reload, at most
 //!   `RELOAD_LIMIT` times in two minutes, then ask.
-//! - The page stops answering: ask whether to reload; it may still recover.
+//! - The page stops answering: ask whether to reload, which ends its process
+//!   (`reload_stuck`); it may still recover.
 //! - WebView2's browser process exits (a runtime update, a crash): every
 //!   webview is gone, ask to restart Qamille.
 //! - The app's page does not load (a dev build without its dev server): ask to
@@ -16,7 +17,8 @@
 //!   too: an empty window never stays empty.
 //! - "Ricarica la finestra" in the system menu: the page saves what it can,
 //!   as at sign-out, then reloads. If something was not saved, or the page
-//!   does not answer within `RELOAD_WAIT`, ask: never discard by itself.
+//!   does not answer within `RELOAD_WAIT`, ask: never discard by itself. A page
+//!   that did not answer is ended when the person reloads it all the same.
 //!
 //! - Closing the main window: the page decides (its close guards save or ask),
 //!   so a page that does not answer within `CLOSE_ANSWER`, or a close still
@@ -63,6 +65,8 @@ const RESTART_AFTER: &str = "QAMILLE_RESTART_AFTER";
 const RELOAD_WAIT: Duration = Duration::from_secs(10);
 /// After "Attendi" to "Qamille non risponde", no new question for this long.
 const HUNG_QUIET: Duration = Duration::from_secs(30);
+/// How long `reload_stuck` waits for the exit of the page it ended, which normally comes at once.
+const ENDED_WAIT: Duration = Duration::from_secs(2);
 /// A live page acknowledges a close request at once (`close_seen`).
 const CLOSE_ANSWER: Duration = Duration::from_secs(3);
 /// A close asked again after this long, while the first is still running,
@@ -97,6 +101,9 @@ static PENDING_RELOAD: AtomicU64 = AtomicU64::new(0);
 static NEXT_RELOAD: AtomicU64 = AtomicU64::new(1);
 static RELOADS: Mutex<Vec<(String, u64)>> = Mutex::new(Vec::new());
 static HUNG_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
+/// Set while `reload_stuck` ends the page: its exit then reloads it, and is not one of the automatic
+/// reloads.
+static ENDING_PAGE: AtomicBool = AtomicBool::new(false);
 
 fn now_ms() -> u64 {
     static START: OnceLock<Instant> = OnceLock::new();
@@ -155,12 +162,38 @@ fn reload(window: &WebviewWindow) {
     }
 }
 
+/// «Reload» chosen for the main page that does not answer, or that drew nothing. WebView2's own
+/// reload waits for the page's process, so that is ended: `process_failed` then loads the page again
+/// in the same window. Only from a dialog's thread: it waits for the main one.
+fn reload_stuck(window: &WebviewWindow) {
+    watch_startup(window);
+    // A reload asked from the menu that still waits for the page's answer is this one: it asks
+    // nothing more.
+    PENDING_RELOAD.store(0, Ordering::SeqCst);
+    ENDING_PAGE.store(true, Ordering::SeqCst);
+    if !crate::native_feel::end_page_processes(window) {
+        ENDING_PAGE.store(false, Ordering::SeqCst);
+        crate::native_feel::report("the page's process could not be ended: only asked to reload");
+        reload(window);
+        return;
+    }
+    // What ended may be only other pages, when the process of this one was already gone: no exit
+    // comes then.
+    let ended = Instant::now();
+    while ENDING_PAGE.load(Ordering::SeqCst) && ended.elapsed() < ENDED_WAIT {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    if ENDING_PAGE.swap(false, Ordering::SeqCst) {
+        reload(window);
+    }
+}
+
 /// One of the window's WebView2 processes failed (`COREWEBVIEW2_PROCESS_FAILED_KIND`).
 pub fn process_failed(window: &WebviewWindow, kind: i32) {
     let main = window.label() == "main";
     match shell_rules::failure_of(kind) {
         Failure::PageExited => {
-            if reload_by_itself(window.label()) {
+            if (main && ENDING_PAGE.swap(false, Ordering::SeqCst)) || reload_by_itself(window.label()) {
                 later(window, reload);
             } else if main {
                 ask_once(window, |window| {
@@ -199,7 +232,7 @@ pub fn process_failed(window: &WebviewWindow, kind: i32) {
                     words("Ricarica adesso", "Reload now"),
                 ) == Some(false);
                 if reload_now {
-                    reload(window);
+                    reload_stuck(window);
                 } else {
                     *HUNG_UNTIL.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now() + HUNG_QUIET);
                 }
@@ -330,7 +363,7 @@ pub fn reload_requested(app: &AppHandle) {
                 words("Ricarica adesso", "Reload now"),
             ) == Some(false);
             if now && PENDING_RELOAD.compare_exchange(token, 0, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
-                reload(window);
+                reload_stuck(window);
             }
         });
     });
@@ -410,8 +443,10 @@ pub fn offer_reload_if_not_ready(window: &WebviewWindow) {
 pub fn page_load(window: WebviewWindow, payload: PageLoadPayload<'_>) {
     if payload.event() == PageLoadEvent::Started {
         watch_startup(&window);
-        // The new page has no compose-mailto listener yet: a mail link waits for its take (rule 32).
+        // The new page has no compose-mailto listener yet: a mail link waits for its take (rule 32),
+        // and so does a notice (rule 28).
         crate::launch_args::page_started();
+        crate::notices::page_started();
     }
 }
 
@@ -443,7 +478,7 @@ fn offer_reload(window: &WebviewWindow, opened: bool) {
         words("Ricarica la finestra", "Reload the window"),
         words("Chiudi Qamille", "Close Qamille"),
     ) == Some(false);
-    if close { exit_app(window.app_handle()) } else { reload(window) }
+    if close { exit_app(window.app_handle()) } else { reload_stuck(window) }
 }
 
 /// App's first effect ran (`src/App.tsx`): the page rendered and drew its first frame.

@@ -9,9 +9,9 @@
 //! `compose-mailto` listener is in); from then on each link goes to the page at once, as
 //! `compose-mailto`, until a new page starts loading (`page_started`: a reload, a crash), whose links
 //! wait again for its own take. A second start brings the window back first
-//! (`background::second_instance` calls `background::restore`, then `route`). A start whose first
-//! argument is a mail address takes no option after it (`effective`). The pure rules are at the bottom,
-//! with their tests.
+//! (`background::second_instance` calls `background::restore`, then `route`, on a thread of its own). A
+//! start whose first argument is a mail address takes no option after it (`effective`). The pure rules
+//! are at the bottom, with their tests.
 
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter};

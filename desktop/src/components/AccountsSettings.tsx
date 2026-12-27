@@ -51,7 +51,7 @@ export default function AccountsSettings({
   const sync = useMailboxSync(accounts.length, notify);
   const switches = new Map((sync.status?.mailboxes ?? []).map((box) => [box.account_id, box]));
   const [adding, setAdding] = useState(false);
-  // The certified mailbox whose password that window renews; null when it adds one.
+  // The mailbox whose password that window renews; null when it adds one.
   const [renewing, setRenewing] = useState<number | null>(null);
   const [asking, setAsking] = useState<Removal | null>(null);
   // The mailboxes being removed: each row says so until the workspace comes back without it.
@@ -138,9 +138,9 @@ export default function AccountsSettings({
               {reconnect && (
                 <Button
                   variant="secondary"
-                  disabled={goingAway || (!certified && googlePending)}
+                  disabled={goingAway || (!!account.oauth_client_id && googlePending)}
                   aria-label={tr(`Ricollega ${account.email}`, `Reconnect ${account.email}`)}
-                  onClick={() => (certified ? openWindow(account.id) : signInWithGoogle(account.email))}
+                  onClick={() => (account.oauth_client_id ? signInWithGoogle(account.email) : openWindow(account.id))}
                 >
                   {tr('Ricollega', 'Reconnect')}
                 </Button>

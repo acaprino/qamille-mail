@@ -25,6 +25,8 @@ const hour = (event, side = 'start') => event[side].dateTime?.slice(11, 16);
 const hours = (event) => [hour(event), hour(event, 'end')];
 /** A day as the calendar names it: «martedì 22 dicembre 2026». */
 const named = (day, options = { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }) => new Intl.DateTimeFormat('it-IT', options).format(new Date(`${day}T12:00:00`));
+// Month cells can announce the event count after the date.
+const monthButton = (day, prefix = '') => new RegExp(`^${prefix}${named(day)}(?:, [0-9]+ (?:evento|eventi))?$`);
 
 async function enter(app) {
   await app.place('Calendario');
@@ -38,8 +40,12 @@ const hourOf = (app, day, at) => column(app, day).locator('[data-slot="schedule-
 async function day(app, days = 0) {
   await enter(app);
   await app.button('Giorno').click();
-  await app.button('Oggi').click();
-  for (let i = 0; i < days; i++) await app.button('Periodo successivo').click();
+  await app.page.locator('[data-slot="schedule"][data-view="day"]').waitFor();
+  // Sigrid disables Today when the current period is already on screen.
+  if (!(await column(app, date(0)).isVisible())) await app.button('Oggi').click();
+  await column(app, date(0)).waitFor();
+  assert.ok(await app.button('Oggi').isDisabled());
+  for (let i = 0; i < days; i++) await app.button('Giorno successivo').click();
   await column(app, date(days)).waitFor();
 }
 const refresh = (app) => app.button('Sincronizza i calendari visibili').click();
@@ -146,12 +152,13 @@ export default [
       await app.page.locator(`[data-slot="schedule"][data-view="${id}"]`).waitFor();
       await until(`${view} reads all its days from Google`, () => app.google.requests.slice(from).some(({ query }) => span(Math.round((Date.parse(query.get('timeMax')) - Date.parse(query.get('timeMin'))) / 86_400_000))));
     }
-    await app.button('Periodo successivo').click();
+    await app.button('Giorno successivo').click();
     await shown(app, 'Visita dal notaio').waitFor({ state: 'hidden' });
     await shown(app, 'Riunione settimanale').waitFor();
+    assert.ok(await app.button('Oggi').isEnabled());
     await app.button('Oggi').click();
     await shown(app, 'Visita dal notaio').waitFor();
-    await app.button('Periodo precedente').click();
+    await app.button('Giorno precedente').click();
     await shown(app, 'Visita dal notaio').waitFor({ state: 'hidden' });
   }],
   ['Il numero di un giorno lo apre e «+N altri» mostra tutti i suoi eventi', async (app) => {
@@ -162,7 +169,7 @@ export default [
     await until('that event is open', async () => (await title(app).inputValue()) === 'Visita dal notaio');
     await app.button('Annulla', sheet(app)).click();
     const other = `${date(0).slice(0, 8)}${date(0).endsWith('15') ? '16' : '15'}`;
-    await app.button(named(other)).click();
+    await app.button(monthButton(other)).click();
     await app.page.locator('[data-slot="schedule"][data-view="day"]').waitFor();
     await column(app, other).waitFor();
     // In the week the number chooses the day that «Giorno» then shows.
@@ -216,7 +223,7 @@ export default [
     for (const [view, days, place, wanted] of [
       ['Settimana', 3, (on) => hourOf(app, on, 16), ['16:00', '17:00']],
       ['Giorno', 4, (on) => app.page.locator(`[data-slot="schedule-all-day-cell"][data-date="${on}"]`).getByRole('button'), undefined],
-      ['Mese', 5, (on) => app.button(`Aggiungi un evento: ${named(on)}`), ['09:00', '10:00']],
+      ['Mese', 5, (on) => app.button(monthButton(on, 'Aggiungi un evento: ')), ['09:00', '10:00']],
       ['Mese', 6, (on) => app.page.locator(`[data-slot="schedule-month-day"][data-date="${on}"]`), ['09:00', '10:00']],
     ]) {
       const [on, name] = [date(days), `Preso dalla griglia ${days}`];
@@ -319,7 +326,7 @@ export default [
     await save(app);
     const master = await onGoogle(app, 'Ginnastica');
     assert.deepEqual(master.recurrence, ['RRULE:FREQ=DAILY']);
-    const next = () => app.button('Periodo successivo').click();
+    const next = () => app.button('Giorno successivo').click();
     await next();
     await openEvent(app, 'Ginnastica');
     await title(app).fill('Ginnastica al parco');
@@ -681,9 +688,10 @@ export default [
       await until('that day is chosen', async () => (await app.button(other, strip).getAttribute('aria-pressed')) === 'true');
       assert.equal(named(await slot(app, 'schedule-day-column').getAttribute('data-date')), other);
       await app.button('Mese').click();
-      await app.button('Oggi').click();
+      await app.page.locator('[data-slot="schedule"][data-view="month"]').waitFor();
+      if (await app.button('Oggi').isEnabled()) await app.button('Oggi').click();
       const [one] = [15, 16].map((n) => `${date(0).slice(0, 8)}${n}`).filter((d) => named(d) !== other);
-      await app.button(named(one)).click();
+      await app.button(monthButton(one)).click();
       await slot(app, 'schedule-month-agenda').getByRole('heading', { name: named(one) }).waitFor();
       await app.button(`Aggiungi un evento: ${named(one, { month: 'short', day: 'numeric' })}`).click();
       await title(app).fill('Dalla finestra stretta');
@@ -738,7 +746,7 @@ export default [
   ['Se Google revoca il permesso, cambiare giorno mostra «Ricollega Google Calendar», che lo riporta', async (app) => {
     await day(app);
     app.google.oauth.revoke(ME, 'https://www.googleapis.com/auth/calendar.events');
-    await app.button('Periodo successivo').click();
+    await app.button('Giorno successivo').click();
     const again = app.button(/^Ricollega Google Calendar/, app.sidebar);
     await again.waitFor();
     assert.equal(await app.page.getByText(/authentication credentials/).count(), 0, 'Google’s own words are not shown');

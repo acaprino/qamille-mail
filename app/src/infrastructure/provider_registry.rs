@@ -5,6 +5,8 @@ use crate::{
     domain::outbox::{ProviderCapabilities, RemoteDraft},
     model::{Account, Email, Store},
 };
+use crate::application::indexing_ports::{IndexSource, IndexSession, IndexPage, IndexContent};
+use crate::domain::indexing::FolderProgress;
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
@@ -43,9 +45,11 @@ impl ProviderRegistry {
     pub fn installed_ids(&self) -> Vec<String> {
         self.adapters.keys().cloned().collect()
     }
-    fn adapter(&self, account: &Account) -> AppResult<&Arc<dyn MailGateway>> {
+    /// The adapter of the account's provider, or the transport that adapter chooses for this account.
+    fn adapter(&self, account: &Account) -> AppResult<&dyn MailGateway> {
         self.adapters
             .get(account.resolved_provider_id())
+            .map(|adapter| adapter.transport(account).unwrap_or(adapter.as_ref()))
             .ok_or_else(|| {
                 AppError::new(
                     "unsupported_provider",
@@ -66,7 +70,46 @@ impl ProviderRegistry {
         Self { adapters }
     }
 }
+impl ProviderRegistry {
+    fn index(&self, account: &Account) -> AppResult<&dyn IndexSource> {
+        self.adapter(account)?.index_source(account).ok_or_else(||
+            AppError::new("unsupported_capability", "No remote index for this account"))
+    }
+}
+impl IndexSource for ProviderRegistry {
+    fn inventory_total(&self, account: &Account, folders: &[FolderProgress], cancel: &AtomicBool) -> AppResult<Option<u64>> {
+        self.index(account)?.inventory_total(account, folders, cancel)
+    }
+    fn folders(&self, account: &Account) -> AppResult<Vec<FolderProgress>> {
+        self.index(account)?.folders(account)
+    }
+    fn open(&self, account: &Account) -> AppResult<Option<Box<dyn IndexSession>>> {
+        self.index(account)?.open(account)
+    }
+    fn next(&self, account: &Account, folder: &FolderProgress, cancel: &AtomicBool) -> AppResult<IndexPage> {
+        self.index(account)?.next(account, folder, cancel)
+    }
+    fn content(&self, account: &Account, email: &Email, cancel: &AtomicBool) -> AppResult<IndexContent> {
+        self.index(account)?.content(account, email, cancel)
+    }
+}
 impl MailGateway for ProviderRegistry {
+    fn provider_report(&self, account: &Account) -> AppResult<serde_json::Value> {
+        self.adapter(account)?.provider_report(account)
+    }
+    fn retry_scheduled_delivery(&self, account: &Account, reason: &str) -> bool {
+        self.adapter(account).is_ok_and(|adapter| adapter.retry_scheduled_delivery(account, reason))
+    }
+    fn send_warnings(&self, account: &Account, sender: &str, message: OutgoingMessage)
+        -> AppResult<Vec<crate::domain::outbox::SendWarning>> {
+        self.adapter(account)?.send_warnings(account, sender, message)
+    }
+    fn retry_refused_delivery(&self, account: &Account, reason: &str) -> bool {
+        self.adapter(account).is_ok_and(|adapter| adapter.retry_refused_delivery(account, reason))
+    }
+    fn configure(&self, account: &mut Account) -> AppResult<()> {
+        self.adapter(account)?.configure(account)
+    }
     fn list_sender_aliases(&self, account: &Account) -> AppResult<Vec<crate::model::SenderAlias>> {
         self.adapter(account)?.list_sender_aliases(account)
     }
@@ -155,6 +198,9 @@ impl MailGateway for ProviderRegistry {
     fn load_body_preview(&self, a: &Account, email: &Email) -> AppResult<Email> {
         self.adapter(a)?.load_body_preview(a, email)
     }
+    fn load_local_body(&self, a: &Account, email: &Email, max_bytes: usize) -> AppResult<Option<Email>> {
+        self.adapter(a)?.load_local_body(a, email, max_bytes)
+    }
     fn authorize_read(&self, a: &Account) -> AppResult<()> {
         self.adapter(a)?.authorize_read(a)
     }
@@ -186,6 +232,9 @@ impl MailGateway for ProviderRegistry {
     }
     fn attachment_bytes(&self, a: &Account, email: &Email, attachment_id: u64) -> AppResult<Vec<u8>> {
         self.adapter(a)?.attachment_bytes(a, email, attachment_id)
+    }
+    fn inline_pictures(&self, a: &Account, email: &Email, ids: &[String]) -> AppResult<Vec<(String, Vec<u8>)>> {
+        self.adapter(a)?.inline_pictures(a, email, ids)
     }
     fn thread(&self, a: &Account, email: &Email) -> AppResult<Vec<Email>> {
         self.adapter(a)?.thread(a, email)

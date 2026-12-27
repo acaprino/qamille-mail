@@ -44,6 +44,9 @@ export async function startLive(seed) {
   const certificate = path.join(data, 'google.pfx');
   const { stdout } = await promisify(execFile)('pwsh', ['-NoProfile', '-File', path.join(import.meta.dirname, 'live-google.ps1'), '-Folder', data, '-Password', passphrase, '-Names', HOSTS.join(',')]);
   console.log(stdout.trim());
+  // In the corner of the screen: a menu of Windows that opens under the pointer can start from the entry there, and
+  // the arrows of a step then choose another one.
+  await promisify(execFile)('pwsh', ['-NoProfile', '-File', path.join(import.meta.dirname, 'win-windows.ps1'), 'pointer', '32767', '32767']);
   const google = new FakeGoogle();
   google.addPerson(ME, 'Alba Neri');
   google.addPerson(OTHER, 'Studio Neri', { password: 'abcdefghijklmnop' });
@@ -234,6 +237,9 @@ export class LiveApp {
     // A Windows dialog is neither in the picture nor in the tree.
     const { stdout: windows } = await promisify(execFile)('pwsh', ['-NoProfile', '-File', path.join(import.meta.dirname, 'win-windows.ps1'), 'windows', String(this.session.child.pid)]).catch((error) => ({ stdout: error.message }));
     const native = await fs.readFile(path.join(this.session.data, 'native.log'), 'utf8').catch(() => '');
+    // The native log limits a failure to 500 characters. Keep the React stack in the test evidence.
+    const react = this.session.consoleProblems.filter((line) => line.includes('Minified React error')).slice(-2);
+    if (react.length) console.log(react.map((line) => line.slice(0, 3000)).join('\n'));
     await fs.writeFile(path.join(out, `${name}.txt`), `${tree}\n\n--- windows\n${windows.trim()}\n\n--- native.log\n${native.slice(-4000)}\n\n--- IMAP\n${this.google.imapLog.slice(-60).join('\n')}\n\n--- HTTPS\n${this.google.requests.slice(-40).map((r) => `${r.status} ${r.method} ${r.host}${r.path}?${r.query}`).join('\n')}\n\n--- problems\n${this.google.problems.join('\n')}\n\n--- output\n${this.session.output.slice(-4000)}`);
   }
 }

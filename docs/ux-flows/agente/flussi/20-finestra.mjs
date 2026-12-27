@@ -12,7 +12,7 @@ export default [
     category,
     page: 'Finestra',
     summary: 'Usa la navigazione nella barra del titolo per andare a Calendario, Rubrica, Riunioni, Assistente e tornare alla Posta.',
-    goal: 'Da 860 px in su le cinque pagine di Qamille stanno nella barra del titolo. Tra 620 e 859 px occupano una riga a parte. Calendario e Rubrica hanno la loro barra laterale, Riunioni e Assistente tengono quella della posta; la barra del titolo, con la sincronizzazione e «Nuovo messaggio», resta la stessa, mentre la ricerca della posta c’è solo nella Posta.',
+    goal: 'Da 1140 px in su le cinque pagine di Qamille stanno nella barra del titolo. Tra 620 e 1139 px occupano una riga a parte. Calendario e Rubrica hanno la loro barra laterale, Riunioni e Assistente tengono quella della posta; la barra del titolo, con la sincronizzazione e «Nuovo messaggio», resta la stessa, mentre la ricerca della posta c’è solo nella Posta.',
     diagram: `
 flowchart LR
   P[Posta] <--> C[Calendario]
@@ -248,11 +248,11 @@ flowchart LR
     category,
     page: 'Finestra',
     summary: 'Riduce la finestra al minimo, poi (solo nell’anteprima) più stretta: una colonna alla volta, menu delle cartelle, pagine in fondo.',
-    goal: 'La finestra dell’app su Windows non scende sotto 1000×640 px: lì le tre colonne restano e si accorciano le barre. Le disposizioni più strette, a una colonna, esistono nell’interfaccia ma si raggiungono solo nell’anteprima nel browser.',
+    goal: 'La finestra dell’app su Windows non scende sotto 1000×640 px: lì le tre colonne restano e le cinque pagine passano in una riga sotto la barra del titolo. Le disposizioni più strette, a una colonna, esistono nell’interfaccia ma si raggiungono solo nell’anteprima nel browser.',
     viewport: { width: 1000, height: 640 },
     diagram: `
 flowchart TD
-  A[1000×640: tre colonne, barre accorciate] -->|più stretta, solo nell’anteprima| B[Messaggio a tutta finestra]
+  A[1000×640: tre colonne, pagine in una riga a parte] -->|più stretta, solo nell’anteprima| B[Messaggio a tutta finestra]
   B -->|«Torna ai messaggi»| C[Elenco a tutta finestra]
   C -->|clic su un messaggio| B
   C -->|«Apri il menu»| D[Menu: account, cartelle, etichette]
@@ -261,8 +261,9 @@ flowchart TD
     steps: [
       {
         user: 'Riduce la finestra al minimo (1000×640)',
-        see: 'Restano le tre colonne. Il campo di ricerca si accorcia e, nel pannello di lettura, le azioni meno usate vanno sotto «Altre azioni sul messaggio».',
+        see: 'Restano le tre colonne. Le cinque pagine passano in una riga sotto la barra del titolo e, nel pannello di lettura, le azioni meno usate vanno sotto «Altre azioni sul messaggio».',
         shot: 'minimo',
+        recapture: true,
         run: async (page) => {
           await page.getByRole('heading', { name: 'Posta in arrivo', level: 1 }).waitFor();
         },

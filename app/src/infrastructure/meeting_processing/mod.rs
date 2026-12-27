@@ -21,7 +21,7 @@ use std::{
     },
 };
 
-/// Transcription, model installation and summaries of the meetings. Speech recognition goes
+/// Transcription and summaries of the meetings. Speech recognition goes
 /// through the compute gateway ([`ComputeGateway::transcribe_window`]); unless one is given, it
 /// is the one of `compute_factory::current()` when each job starts.
 #[derive(Clone, Default)]
@@ -40,8 +40,9 @@ impl ProcessingEngine {
     fn compute(&self) -> Arc<dyn ComputeGateway> {
         self.compute.clone().unwrap_or_else(crate::infrastructure::compute_factory::current)
     }
-    pub fn models(&self) -> AppResult<Vec<SpeechModel>> {
-        models::list(&*self.compute())
+    /// The compute server can transcribe now.
+    pub(crate) fn server_transcribes(&self) -> AppResult<bool> {
+        Ok(models::ready(&*self.compute())?.is_some())
     }
     pub fn transcribe(
         &self,
@@ -91,15 +92,9 @@ impl ProcessingEngine {
     }
 }
 
-/// Why the compute server cannot transcribe with `model`, or `None` when that model is
-/// installed there. A model the catalog does not list is as unusable as one not downloaded yet.
-pub(crate) fn local_blocker(models: &[SpeechModel], model: &str) -> Option<String> {
-    if models.iter().any(|m| m.id == model && m.installed) {
-        None
-    } else {
-        Some("Il server non ha questo modello di trascrizione: lo installa chi lo amministra.".into())
-    }
-}
+/// The compute server answers but has nothing ready to transcribe with. Translated in
+/// `desktop/src/lib/backend-text.ts`.
+pub(crate) const SERVER_NOT_READY: &str = "La trascrizione non è ancora pronta sul server.";
 
 pub(crate) fn cancelled(cancel: &AtomicBool) -> AppResult<()> {
     if cancel.load(Ordering::Relaxed) {
@@ -260,12 +255,10 @@ mod tests {
     }
 
     #[test]
-    fn engine_without_the_local_model_is_blocked() {
+    fn a_server_without_a_speech_model_is_blocked() {
         let engine = engine_without_files();
         let blocker = engine.transcription_blocker(&options(ENGINE_COMPUTE, "base"), &Settings::default());
-        assert_eq!(blocker.as_deref(), Some("Il server non ha questo modello di trascrizione: lo installa chi lo amministra."));
-        // A model the catalog does not know can never be installed: also blocked.
-        assert!(engine.transcription_blocker(&options(ENGINE_COMPUTE, "huge"), &Settings::default()).is_some());
+        assert_eq!(blocker.as_deref(), Some("La trascrizione non è ancora pronta sul server."));
         // The same engine through the trait object the service uses.
         let service_view: &dyn MeetingProcessor = &engine;
         assert!(service_view.transcription_blocker(&options(ENGINE_COMPUTE, "base"), &Settings::default()).is_some());
@@ -274,12 +267,12 @@ mod tests {
     }
 
     #[test]
-    fn a_model_installed_on_the_compute_server_is_not_blocked() {
+    fn any_model_ready_on_the_compute_server_is_enough() {
         let fake = Arc::new(crate::infrastructure::fake_compute::FakeCompute::default());
-        fake.speech_ready.lock().unwrap().push("whisper-base".into());
-        let engine = ProcessingEngine::with_compute(fake.clone());
+        fake.speech_ready.lock().unwrap().push("whisper-small".into());
+        let engine = ProcessingEngine::with_compute(fake);
+        // The model saved in the settings of an older version does not matter.
         assert!(engine.transcription_blocker(&options(ENGINE_COMPUTE, "base"), &Settings::default()).is_none());
-        assert!(engine.models().unwrap().iter().any(|m| m.id == "base" && m.installed));
     }
 
     #[test]
@@ -302,15 +295,6 @@ mod tests {
             engine.transcription_blocker(&options(ENGINE_COMPUTE, "base"), &Settings::default()).as_deref(),
             Some("The compute server is not responding; the request will be retried.")
         );
-    }
-
-    #[test]
-    fn an_installed_local_model_is_not_blocked() {
-        let installed = |id: &str, installed: bool| SpeechModel { id: id.into(), installed, ..Default::default() };
-        let models = [installed("tiny", true), installed("base", false)];
-        assert!(local_blocker(&models, "tiny").is_none());
-        assert!(local_blocker(&models, "base").is_some(), "listed but not installed");
-        assert!(local_blocker(&models, "small").is_some(), "not listed");
     }
 
     #[test]

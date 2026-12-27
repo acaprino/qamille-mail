@@ -46,7 +46,14 @@ pub struct TranscriptionInput {
 
 /// The speech side of the compute server. Every method may block.
 pub trait SpeechBackend: Send + Sync + 'static {
+    /// From the smallest to the largest.
     fn models(&self) -> Vec<ModelStatus>;
+    /// The model the apps transcribe with (`/health` declares it): the largest one ready, else
+    /// the one being installed.
+    fn active(&self) -> Option<String> {
+        let models = self.models();
+        ["ready", "downloading"].iter().find_map(|state| models.iter().rev().find(|model| model.state == *state)).map(|model| model.id.clone())
+    }
     /// Starts installing `id` and returns at once; progress is in [`Self::models`].
     fn install(&self, id: &str) -> Result<ModelStatus, ComputeError>;
     /// Segments in milliseconds from the start of the audio. Stops early when `cancel` is set.

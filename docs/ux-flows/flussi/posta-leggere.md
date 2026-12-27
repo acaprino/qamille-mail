@@ -136,7 +136,7 @@ Alla fine del flusso chiudi il contesto con `await context.close()`.
 
 - Tastiera: freccia su e freccia giù passano da un messaggio all’altro quando il fuoco è nell’elenco o nel pannello.
 - «Copia l’oggetto» e «Copia <indirizzo>» scrivono negli appunti e lo confermano accanto al pulsante.
-- Le immagini remote si caricano appena il messaggio si apre.
+- Le immagini remote si caricano appena il messaggio si apre. Quelle contenute nel messaggio compaiono al loro posto un momento dopo il testo.
 - A finestra stretta l’elenco e il pannello non stanno affiancati: il messaggio prende tutta la pagina e «Torna ai messaggi» riporta all’elenco.
 
 ## Codice

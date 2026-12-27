@@ -27,8 +27,10 @@ dirette su nessuna libreria che Sigrid porta (`desktop/tests/only-sigrid.mjs`, A
   in Impostazioni → Aspetto con `MotionChoice` (spento, un preset, i singoli movimenti sotto «Avanzate») e dalla
   palette dei comandi (`useMotionChoiceCommands` in `Commands.tsx`). Il movimento ridotto del sistema vince sempre.
 - `src/ui/AttachmentViewer.tsx` — le pagine di un documento allegato: l'`AttachmentViewer` di Sigrid dentro il pannello
-  (`presentation="inline"`), con zoom e rotazione suoi. `AttachmentPreview` gli dà le pagine: le chiede al motore una
-  alla volta quando entrano in vista, più nitide quando lo zoom allarga la colonna.
+  (`presentation="inline"`), con zoom e rotazione suoi. Nel pannello riempie l'altezza che resta (`fill` di
+  `AttachmentPreview`), salvo quando sopra ci sono più di quattro note, o anche una sola se lo zoom dell'app lascia alla
+  finestra meno di 620 px; nella scheda dell'assistente, che scorre, è `bounded`. `AttachmentPreview` gli dà le pagine:
+  le chiede al motore una alla volta quando entrano in vista, più nitide quando lo zoom allarga la colonna.
 - `src/ui/Count.tsx` — il `Count` di Sigrid riesportato senza involucro: così una riga della barra laterale lo
   riconosce (`railIndicator`: il punto sul binario e il numero nel suggerimento della riga).
 - `src/ui/motion.tsx` — **provvisorio**: finché ogni posto non usa `ListItem`, `Presence` e `Leaving` di Sigrid, le

@@ -146,6 +146,10 @@ impl Section {
     /// There is no card for read mail: a message stays in its card until the person decides what to do with it.
     pub const ORDER: [Section; 5] =
         [Section::Pins, Section::Priority, Section::New, Section::Notifications, Section::Newsletters];
+    /// Its place in `ORDER`.
+    pub fn rank(self) -> usize {
+        Self::ORDER.iter().position(|section| *section == self).unwrap_or(usize::MAX)
+    }
     pub fn label(self) -> &'static str {
         match self {
             Section::Pins => "Pins",
@@ -194,7 +198,7 @@ pub fn answered_while_waiting<E: std::borrow::Borrow<Email>>(emails: &[E]) -> st
     if messages().all(|e| e.reminder_at.is_none()) {
         return answered;
     }
-    let conversations = super::mail_export::conversation_ids(emails);
+    let conversations = super::conversation::conversation_ids(emails);
     for waiting in messages().filter(|e| e.reminder_at.is_some()) {
         let conversation = conversations[&waiting.id];
         let came = messages().any(|other| {

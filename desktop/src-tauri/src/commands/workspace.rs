@@ -73,14 +73,22 @@ pub async fn import_sender_aliases(state: State<'_, DesktopState>, account_id: u
     use qamille::application::account_worker::{Job, Priority};
     let (reply, result) = std::sync::mpsc::channel();
     state.workers.submit(account_id, Priority::UserAction, Job::ImportAliases { reply })?;
-    blocking(move || result.recv().map_err(|_| AppError::external("Could not read Gmail aliases"))?).await
+    blocking(move || result.recv().map_err(|_| AppError::new("worker", "The operation stopped unexpectedly. Retry the operation."))?).await
 }
 #[tauri::command]
 pub async fn save_sender_settings(
     state: State<'_, DesktopState>, account_id: u32, expected: SenderSettings, settings: SenderSettings,
 ) -> AppResult<()> {
-    let workspace = state.workspace.clone();
-    blocking(move || workspace.save_sender_settings(account_id, expected, settings)).await?;
+    use qamille::application::account_worker::{Job, Priority};
+    let (workspace, workers) = (state.workspace.clone(), state.workers.clone());
+    blocking(move || {
+        if !workspace.asks_gmail(account_id, &settings)? {
+            return workspace.save_sender_settings(account_id, expected, settings);
+        }
+        let (reply, result) = std::sync::mpsc::channel();
+        workers.submit(account_id, Priority::UserAction, Job::SaveSenders { expected, settings, reply })?;
+        result.recv().map_err(|_| AppError::new("worker", "The operation stopped unexpectedly. Retry the operation."))?
+    }).await?;
     state.sync.nudge();
     Ok(())
 }

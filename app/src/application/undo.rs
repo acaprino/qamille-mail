@@ -10,6 +10,7 @@ use crate::domain::{
     actions,
     activity::ActivityOutcome,
     model::Store,
+    outbox::SendWarning,
     rules,
     undo::{UndoAction, UndoOperation, UndoStatus, project},
 };
@@ -31,9 +32,10 @@ fn backoff_ms(attempts: u32) -> i64 {
 /// Deferrals, not failures: no attempt is counted, no notice is shown, and the
 /// undo window (`expires_at_ms`) is left alone — the rows go back to `Pending`
 /// with a short retry time. `mail_in_flight` is another action on the same
-/// message; the queue codes are a worker that cannot accept the job right now
-/// (full, throttled, or stopping). A dispatch refusal never became a provider
-/// contact, so it must never look like a provider failure (INV-010).
+/// message, or a message sent a moment ago that the provider does not list yet;
+/// the queue codes are a worker that cannot accept the job right now (full,
+/// throttled, or stopping). A dispatch refusal never became a provider contact,
+/// so it must never look like a provider failure (INV-010).
 const DEFERRAL_CODES: [&str; 4] = [
     "mail_in_flight",
     "queue_full",
@@ -314,6 +316,15 @@ impl UndoService {
         let revision = self.context.read_shared()?.drafts.iter().find(|d| d.id == draft_id)
             .ok_or_else(|| AppError::missing("Draft"))?.updated;
         self.queue_draft_revision(draft_id, kind, send_at, revision)
+    }
+    /// The composer's Send. `accepted` is what the person read and answered with «Send anyway» for this revision: it
+    /// must be exactly what the revision raises now, or nothing is queued and the question is asked again. Assistants,
+    /// scheduled messages and retries never come through here and are never asked.
+    pub fn queue_send(&self, draft_id: u64, expected_revision: i64, accepted: &[SendWarning]) -> AppResult<UndoAction> {
+        if self.drafts.send_warnings(draft_id, expected_revision)? != accepted {
+            return Err(AppError::new("send_confirmation_required", "Check the message before sending it."));
+        }
+        self.queue_draft_revision(draft_id, "send", None, expected_revision)
     }
     pub fn queue_draft_revision(
         &self, draft_id: u64, kind: &str, send_at: Option<i64>, expected_revision: i64,
@@ -1068,7 +1079,14 @@ impl UndoService {
                     }
                 }
                 Err(error) => {
-                    let retry = is_retryable(operation, error);
+                    let retry = match operation {
+                        UndoOperation::SendDraft { draft_id, .. } if error.code == "delivery_not_started" => {
+                            store.drafts.iter().find(|draft| draft.id == *draft_id)
+                                .and_then(|draft| store.account(draft.account_id))
+                                .is_some_and(|account| self.context.mail.retry_refused_delivery(account, &error.message))
+                        }
+                        _ => is_retryable(operation, error),
+                    };
                     let mut failed_now = false;
                     for action in store
                         .undo_actions

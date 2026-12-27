@@ -94,8 +94,8 @@ export default function MeetingNoTranscript({
       note={
         reason === 'blocked'
           ? tr(
-              'Le riunioni vecchie non partono da sole quando installi il modello: scegli tu quali trascrivere.',
-              'Old meetings do not start by themselves when you install the model: you choose which to transcribe.',
+              'Le riunioni vecchie non partono da sole quando la trascrizione diventa disponibile: scegli tu quali trascrivere.',
+              'Old meetings do not start by themselves when transcription becomes available: you choose which to transcribe.',
             )
           : undefined
       }

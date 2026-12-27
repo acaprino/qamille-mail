@@ -49,7 +49,6 @@ export type MailListProps = {
   resultKey: string;
   loading: boolean;
   open: (id: number) => void;
-  prefetch: (id: number) => void;
   action: (id: number, action: string) => void;
   loadMore: () => void;
   selectionScope: string;
@@ -376,7 +375,6 @@ export default function MailList({
   resultKey,
   loading,
   open,
-  prefetch,
   action,
   loadMore,
   selectionScope,
@@ -724,14 +722,6 @@ export default function MailList({
       <div
         key={resultKey}
         className="mail-scroll"
-        onFocus={(event) => {
-          const item = openingRow(event.target);
-          if (item) prefetch(item.id);
-        }}
-        onPointerOver={(event) => {
-          const item = openingRow(event.target);
-          if (item && openingRow(event.relatedTarget) !== item) prefetch(item.id);
-        }}
         onKeyDown={threadKey}
         onContextMenu={openRowMenu}
       >

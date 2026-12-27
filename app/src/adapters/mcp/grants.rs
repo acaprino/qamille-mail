@@ -95,6 +95,10 @@ impl MailGateway for GuardedMail {
         self.check(a, Access::ReadOnly)?;
         self.inner.load_body_preview(a, e)
     }
+    fn load_local_body(&self, a: &Account, e: &Email, max_bytes: usize) -> AppResult<Option<Email>> {
+        self.check(a, Access::ReadOnly)?;
+        self.inner.load_local_body(a, e, max_bytes)
+    }
     fn authorize_read(&self, a: &Account) -> AppResult<()> {
         self.check(a, Access::ReadOnly)?;
         self.inner.authorize_read(a)

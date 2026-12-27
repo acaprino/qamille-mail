@@ -88,6 +88,18 @@ pub fn restore(saved: &SavedPlacement, monitors: &[WorkArea], min_logical: (u32,
     })
 }
 
+/// `least` inside the frame. Windows counts the invisible frame in the minimum it enforces; the saved size is the one
+/// inside. Rounded down: a window as small as Windows allows is never made larger.
+pub fn without_frame(least: (u32, u32), outer: (u32, u32), inner: (u32, u32), scale: f64) -> (u32, u32) {
+    if !usable_scale(scale) {
+        return least;
+    }
+    let inside = |least: u32, outer: u32, inner: u32| {
+        least.saturating_sub((f64::from(outer.saturating_sub(inner)) / scale).ceil() as u32).max(1)
+    };
+    (inside(least.0, outer.0, inner.0), inside(least.1, outer.1, inner.1))
+}
+
 /// A scale factor Windows can really report.
 fn usable_scale(scale: f64) -> bool {
     scale.is_finite() && scale > 0.0
@@ -245,6 +257,20 @@ mod tests {
         let placed = restore(&saved(50, 40, 700, 500, 1.0, false), &[tiny], MIN).unwrap();
         assert_eq!((placed.width, placed.height), (1000, 640));
         assert_eq!((placed.x, placed.y), (0, 0));
+    }
+
+    #[test]
+    fn the_minimum_is_for_the_window_with_its_frame() {
+        // The invisible frame is 16 x 9 at 100 %: a window made as small as it goes is 984 x 631 inside.
+        assert_eq!(without_frame(MIN, (1016, 649), (1000, 640), 1.0), (984, 631));
+        assert_eq!(without_frame(MIN, (1524, 974), (1500, 960), 1.5), (984, 630));
+        assert_eq!(without_frame(MIN, (1270, 811), (1250, 800), 1.25), (984, 631));
+        // No frame, or a scale nobody can use: the minimum as it is.
+        assert_eq!(without_frame(MIN, (1000, 640), (1000, 640), 1.0), MIN);
+        assert_eq!(without_frame(MIN, (1016, 649), (1000, 640), 0.0), MIN);
+        assert_eq!(without_frame(MIN, (1016, 649), (1000, 640), f64::NAN), MIN);
+        let placed = restore(&saved(6, 10, 984, 631, 1.0, false), &[primary()], (984, 631)).unwrap();
+        assert_eq!((placed.width, placed.height), (984, 631));
     }
 
     #[test]

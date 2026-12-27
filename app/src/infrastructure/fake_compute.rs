@@ -20,6 +20,17 @@ pub struct FakeCompute {
     pub embedding: Mutex<Option<crate::application::compute::EmbeddingIdentity>>,
 }
 
+/// How much of each kind of work reached the gateway, each kind counted apart.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Inferences {
+    /// Texts cut into passages.
+    pub segmentations: usize,
+    /// Passages turned into vectors, not the requests that carried them.
+    pub documents: usize,
+    pub queries: usize,
+    pub images: usize,
+}
+
 impl FakeCompute {
     /// A fake that calls itself `identity` (`local`, or a server address).
     pub fn with_identity(identity: &str) -> Self {
@@ -63,6 +74,20 @@ impl FakeCompute {
     pub fn calls(&self) -> Vec<String> {
         self.calls.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
+
+    pub fn inferences(&self) -> Inferences {
+        let mut count = Inferences::default();
+        for call in self.calls() {
+            match call.as_str() {
+                "chunks" => count.segmentations += 1,
+                "document" => count.documents += 1,
+                "query" => count.queries += 1,
+                "image" => count.images += 1,
+                other => count.documents += other.strip_prefix("documents:").and_then(|n| n.parse().ok()).unwrap_or(0),
+            }
+        }
+        count
+    }
 }
 
 impl ComputeGateway for FakeCompute {
@@ -89,8 +114,11 @@ impl ComputeGateway for FakeCompute {
         }
         Ok(bag_of_words("image picture photo"))
     }
-    fn extract_document(&self, _name: &str, bytes: &[u8]) -> AppResult<String> {
+    fn extract_document(&self, name: &str, bytes: &[u8]) -> AppResult<String> {
         self.record("extract")?;
+        if !super::attach::needs_reader(name) {
+            return Err(AppError::new(codes::DOCUMENT_UNREADABLE, "Binary file, no text preview."));
+        }
         Ok(String::from_utf8_lossy(bytes).trim().to_owned())
     }
     fn health(&self) -> AppResult<ComputeHealth> {
@@ -111,7 +139,7 @@ impl ComputeGateway for FakeCompute {
             });
         }
         let embedding = self.embedding.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        Ok(ComputeHealth { version: "fake".into(), models, embedding })
+        Ok(ComputeHealth { version: "fake".into(), models, embedding, ..Default::default() })
     }
     fn transcribe_window(&self, wav: &[u8], model: &str, language: &str, _cancel: &AtomicBool) -> AppResult<Vec<SpeechSegment>> {
         self.record(format!("transcribe:{model}:{language}"))?;

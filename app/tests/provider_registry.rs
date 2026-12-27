@@ -64,6 +64,9 @@ impl MailGateway for Adapter {
             .push((format!("{}:login", self.provider), a.id));
         Ok(())
     }
+    fn inline_pictures(&self, _: &Account, _: &Email, _: &[String]) -> AppResult<Vec<(String, Vec<u8>)>> {
+        Ok(vec![(self.provider.into(), vec![])])
+    }
 }
 struct Secrets(HashMap<String, String>);
 impl SecretStore for Secrets {
@@ -175,6 +178,8 @@ fn one_context_routes_accounts_to_distinct_adapters_and_capabilities() {
         context.mail.list_remote_drafts(&beta).unwrap_err().code,
         "unsupported_capability"
     );
+    // A provider answers for its own pictures: the general way downloads whole messages.
+    assert_eq!(context.mail.inline_pictures(&beta, &Email::default(), &[]).unwrap(), [("beta".to_string(), vec![])]);
 }
 
 #[test]
@@ -231,4 +236,22 @@ fn provider_identity_survives_serialization_and_legacy_defaults() {
         provider_account_key("alpha", 1),
         provider_account_key("beta", 1)
     );
+}
+
+#[test]
+fn the_index_and_history_belong_to_the_selected_adapter() {
+    use qamille::application::indexing_ports::IndexSource;
+    let registry = ProviderRegistry::initial(Default::default());
+    let mut account = Account { kind: AccountKind::Gmail, ..Default::default() };
+    let capabilities = registry.capabilities(&account);
+    assert!(capabilities.history && capabilities.find_sent);
+    registry.configure(&mut account).unwrap();
+    assert_eq!((&*account.imap_host, &*account.smtp_host), ("imap.gmail.com", "smtp.gmail.com"));
+    for id in ["pec", "sample", "uninstalled"] {
+        account.provider_id = id.into();
+        let capabilities = registry.capabilities(&account);
+        assert!(!capabilities.history && !capabilities.find_sent, "{id}");
+        assert!(registry.folders(&account).is_err(), "{id}");
+        assert!(registry.open(&account).is_err(), "{id}");
+    }
 }

@@ -81,34 +81,43 @@ locally. Other accounts and Gmail originals stay unchanged. Task references, loc
 messages without a verified remote locator, drafts and pending actions are protected.
 Reducing a limit previews cleanup and requires an explicit **Apply limit** action.
 
-Normal Gmail sync retrieves headers and attachment descriptions. Opening an online
-message verifies its saved Gmail location first and retrieves only its text MIME part,
-without transferring or extracting attachments. The reader reuses a dedicated read-only
-Gmail connection; a stale connection reconnects on demand. When a message has an HTML
-alternative, the reader fetches it together with the plain text in one request and displays
-it sanitized in a sandboxed frame; remote images load as soon as the message opens, and
-links open in the system browser. The HTML stays in memory and is never written to the
-offline repository. Attachment previews retrieve and extract content on request.
-The first five visible rows are prefetched after a short delay; hovering or focusing a
-row prioritizes it. One background worker shares in-flight downloads with clicks, yields
-to foreground reads, and replaces queued work when the visible list changes. Prefetch
-uses PEEK, leaves read flags unchanged, and never writes bodies to the offline repository.
-Recently opened and prefetched online messages share a bounded in-memory
-session cache (20 messages, at most 16 MiB of message and extracted attachment text);
-reopening them preserves current local flags and does not write bodies to disk.
-The clicked row and reading pane show the pending selection immediately; conversation
-details load after the message. **Keep all mail offline** instead
-requests resumable body/attachment downloads from Gmail's exposed folders, with
-64 MiB of new MIME content per pass. Missing folders, oversized messages or an
-insufficient quota leave a visible partial state. Protected offline contents are
-never removed to make room; use **Sync mail** and **Refresh storage status** to check
-progress.
+The [Gmail API migration](../docs/superpowers/plans/2026-12-27-gmail-api.md)
+keeps the existing local archive. Migrated OAuth accounts retrieve IDs, labels
+and headers first. Opening a message retrieves content on demand. Gmail may
+include some parts in the response and supply attachment IDs for others.
+The reader requests separate parts as needed and displays sanitized HTML in
+a sandboxed frame. Gmail with an app password uses the IMAP reader.
 
-Semantic indexing uses up to 10,000 known messages from the last 90 days, with a
-bounded temporary body download and no automatic attachment extraction. New index
-files store vectors and source references, not passage text. Rebuilding replaces
-the old index format; existing text-bearing indexes are preserved until that explicit
-operation or a requested local cleanup.
+After a selection stays stable for 120 ms, the reader prepares the previous and
+next visible conversations or individual messages using local data only. It
+skips online-only and oversized entries, preserves read flags and uses none of
+the Gmail API or IMAP download allowances. The session cache holds up to 20 messages
+and 16 MiB. Prefetch uses up to 4 MiB per neighbor within that budget. It stops
+and frees its memory in the tray or when Windows runs low on memory.
+
+**Send** checks the saved draft for a promised file that is missing, an empty subject
+and the limits of a certified provider. One dialog lists what it finds. The core
+queues the message only for the revision and the warnings that were accepted.
+
+New profiles block remote images until the reader grants access for that opening.
+Upgrades retain the prior loading preference. **Settings → General → Reading**
+also controls removal of known advertising parameters when opening or copying
+web links. **Show original** displays the unmodified headers and MIME source.
+See the [everyday mail guide](../docs/posta-uso-quotidiano.md) for these controls,
+pre-send checks, saved searches and rules with a preview.
+
+The clicked row and reading pane show the pending selection immediately.
+Conversation details load after the message. **Keep all mail offline** requests
+resumable content downloads. The IMAP path allows 64 MiB of new MIME data
+per pass. Missing sources, oversized messages or insufficient
+quota leave a visible partial state. Protected offline contents stay in place.
+Use **Sync mail** and **Refresh storage status** to check progress.
+
+The [indexing service](../docs/indicizzazione-completa.md) works through accessible
+folders in bounded batches and reports coverage for text, attachments and images.
+Keyword search works locally. Semantic search uses the capabilities of the
+configured embedding service. A saved search stores its criteria and resolves
+them against the current index each time it opens.
 
 ## Compute and editions
 
@@ -184,16 +193,15 @@ The executable is `app/target/debug/qamille-desktop.exe`. The first build needs
 Rust, Microsoft's C++ build tools, WebView2, and the existing ONNX runtime download.
 This is a debug build, not a performance or installer release.
 
-## Implemented in Tauri
+## Mail in the desktop app
 
-Gmail accounts use a persistent IMAP IDLE notification connection while the desktop
-is open. A mailbox change triggers an inbox download and refreshes the interface
-without waiting for the periodic timer. Startup and reconnect perform catch-up
-sync; failures retry with backoff from 1 to 60 seconds, sessions renew after 50
-minutes, and a five-minute recovery sync handles missed notifications. Newly
-connected accounts begin listening within five seconds. The manual Sync mail
-button remains available. This uses existing Gmail sign-in; no Google Cloud
-Pub/Sub setup is required.
+Migrated Gmail accounts use the History API on startup, reconnect, periodic
+checks and manual sync. Where an existing grant supports IMAP IDLE, mailbox
+notifications trigger an earlier history check. No Pub/Sub setup is required.
+Accounts using IMAP keep the existing notification connection and recovery
+sync. The IMAP notification connection renews after 50 minutes, with a
+five-minute recovery sync and retry delays from 1 to 60 seconds.
+See [Gmail and local storage](../docs/gmail.md).
 
 After connecting an account or requesting a manual sync, a small overlay shows
 preparation and completion for three seconds, then closes automatically. It does
@@ -212,11 +220,11 @@ service tests and `application::mail_sync` unit tests in `app`.
 `npm run test:sync:native` verifies the packaged background worker and retry UI
 using a disposable account without credentials; it never connects to Google.
 
-Incoming sync updates read/unread, starred and replied flags in both directions
-while preserving local tasks and pending Undo operations. Normal online sync covers
-the account's latest Inbox window (200 messages by default). Explicit offline mode
-also scans the exposed Gmail folder roles and reports incomplete coverage when
-necessary. Google Calendar remains local-only.
+Incoming sync updates read and starred flags while preserving local tasks and
+pending Undo operations. Inbox has priority over the historical inventory.
+The app reports coverage separately for metadata, offline content and indexes.
+The IMAP sync path keeps its initial window of 200 Inbox messages by default
+and synchronizes replied flags where supported.
 
 **Settings → Local storage** is the only control for how much mail stays on this
 computer ([ADR-0005](../docs/adr/ADR-0005-archivio-unico-per-account.md)); see
@@ -234,8 +242,8 @@ them open normally, evict nothing and drop the fields on the next save.
   Sidebar size and mail display are remembered on this device.
 - Smart Inbox, account filter, keyword search, pagination, message reading and
   attachment previews. Mail bodies are fetched only when opened.
-- Archive, trash, read/unread, pins, done, snooze and local task views. Gmail actions
-  use the existing Rust IMAP implementation. Provider failures remain visible.
+- Archive, trash, read/unread, pins, done, snooze and local task views. Gmail
+  actions use the account's active transport. Provider failures remain visible.
 - Rich-text drafts with autosave, explicit save on close, signatures, attachments,
   reply/forward, sending and scheduling while the app is running.
 - Multiple draft tabs at the foot of the window, shown only while a draft is open. Open several messages with
@@ -319,10 +327,10 @@ rebuilt from their saved content and available attachments. Missing originals or
 attachments stop the export before any output is saved. The native Save dialog
 chooses the destination; canceling it saves nothing.
 
-**Print thread** retrieves the Gmail conversation across All Mail (including Sent
-and Archive), Trash and Junk when those folders are exposed over IMAP. It requires
-an internet connection and All Mail access, and reports failures instead of silently
-printing only the inbox copy. Sample conversations use account-scoped local links.
+**Print thread** uses the account's available Gmail sources across labels.
+The IMAP path requires access to All Mail and checks exposed Trash and Junk
+folders. The reader reports incomplete coverage before printing. Sample
+conversations use account-scoped local links.
 
 Checks: `node tests/mail-export.mjs` against the local preview server and
 `cargo test --test mail_export --test services --test layers`
@@ -346,9 +354,10 @@ runs on the server; without a server the recording is saved and waits.
 Both modes process saved audio after recording ends. Summary generation uses the
 separate AI text model already configured in Settings.
 
-Scheduled sends are claimed on disk before SMTP is contacted. After a failed or
-interrupted attempt, the message remains a draft for explicit review instead of an
-automatic retry. This does not provide exactly-once SMTP delivery.
+Scheduled sends are claimed on disk before the active transport is contacted.
+An interrupted Gmail API submission is reconciled with Sent before another
+attempt. An uncertain outcome stays visible for review. The scheduler never
+switches to SMTP to repeat an uncertain API submission.
 
 The browser preview uses sample data in memory, cannot send mail and does not
 access local user data. Its behavior is only for visual interaction checks.

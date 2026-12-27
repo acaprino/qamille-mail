@@ -13,7 +13,7 @@ export function MessageBody({ email, dark, notify }: {
   notify: (message: string, error?: boolean) => void;
 }) {
   return email.body_html ? (
-    <MessageHtml key={`${email.account_id}:${email.id}`} html={email.body_html} notify={notify} dark={dark} />
+    <MessageHtml key={`${email.account_id}:${email.id}`} html={email.body_html} source={{ emailId: email.id }} notify={notify} dark={dark} />
   ) : (
     <article className="message-body selectable">{email.body}</article>
   );

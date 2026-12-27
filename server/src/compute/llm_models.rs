@@ -21,6 +21,8 @@ use crate::llm_builtin::LlmSupervisor;
 /// What `/admin` shows beside an `llm-*` model before «Installa» (never a path or an address).
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct LlmDetails {
+    /// The model behind the id, as its publisher names the file (without the extension).
+    pub name: String,
     pub ram_required_mb: u64,
     pub disk_required_bytes: u64,
     pub context: u32,
@@ -516,6 +518,7 @@ impl LlmModels for BuiltinLlmModels {
         let missing_runtime = if engine.is_err() { self.runtime_bytes() } else { 0 };
         let in_use = self.configured_model.as_deref() == Some(spec.id) && self.supervisor.as_ref().is_some_and(|s| s.in_flight() > 0);
         Some(LlmDetails {
+            name: spec.file.trim_end_matches(".gguf").to_owned(),
             ram_required_mb: llm_catalog::required_ram_mb(spec, self.context_total),
             disk_required_bytes: llm_catalog::required_disk_bytes(spec).saturating_add(missing_runtime),
             context: spec.context,

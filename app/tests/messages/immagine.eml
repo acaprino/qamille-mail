@@ -1,0 +1,23 @@
+From: Ada <ada@example.invalid>
+To: Mia <mia@example.invalid>
+Subject: Prova
+Message-ID: <immagine@example.invalid>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary=prova
+
+--prova
+Content-Type: multipart/related; boundary=interno
+
+--interno
+Content-Type: text/html; charset=utf-8
+
+<p>Studio</p><img src="cid:logo@example.invalid">
+--interno
+Content-Type: image/gif
+Content-Disposition: inline
+Content-ID: <logo@example.invalid>
+Content-Transfer-Encoding: base64
+
+R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7
+--interno--
+--prova--

@@ -1,6 +1,8 @@
 # Il server di Qamille sul proprio PC
 
-L'app non esegue modelli e non avvia server: ricerca per significato, estrazione dei documenti e trascrizione con Whisper passano da un server Qamille. Chi vuole tutto sul suo computer usa il server in Docker, con l'immagine pubblica già pronta. Senza server l'app resta un client di posta completo, con la ricerca per parole.
+Il server Qamille calcola gli embedding, estrae il testo dei documenti e
+trascrive le registrazioni. L'app ordina i risultati e conserva gli indici
+sul dispositivo. Chi vuole tutto sul suo computer usa il server in Docker, con l'immagine pubblica già pronta. Senza server l'app resta un client di posta completo, con la ricerca per parole.
 
 ## 1. Docker Desktop su Windows
 
@@ -15,7 +17,22 @@ Di base WSL2 prende al più metà della RAM del PC. Per cambiare il limite crea 
 memory=12GB
 ```
 
-poi `wsl --shutdown` e riapri Docker Desktop. Indicativamente servono: EmbeddingGemma 2, circa 2 GB; Whisper, da circa 1 GB (modello piccolo) a circa 4 GB (modello grande); l'assistente interno (`llm_provider = builtin`), che si **somma** agli altri: `llm-piccolo` (Gemma 4 E4B) circa 6,9 GB (e 5,4 GB di disco), `llm-medio` (Gemma 4 12B) circa 11,6 GB (7,2 GB di disco), `llm-grande` (Gemma 4 26B-A4B) circa 19,3 GB (14,6 GB di disco), con il contesto predefinito di 8192 token e una richiesta alla volta. Somma ciò che usi e lascia memoria a Windows. Con `llm-piccolo` più EmbeddingGemma e Whisper piccolo, `memory=12GB` basta di norma: l'esempio qui sopra. Il server non avvia il modello se la memoria libera non basta, e risponde 503 invece di bloccarsi; nel compose c'è anche `mem_limit` per limitare solo il server.
+Poi esegui `wsl --shutdown` e riapri Docker Desktop. Le stime per il server
+sul PC dipendono dai componenti attivi.
+
+| Componente | Memoria indicativa |
+| --- | --- |
+| Embedding con il motore incluso | 2 GB. Per un altro servizio verifica i requisiti del suo modello. |
+| Whisper | Da 1 GB per il modello piccolo a 4 GB per il grande. |
+| Assistente interno `llm-piccolo` | 6,9 GB di RAM e 5,4 GB di disco |
+| Assistente interno `llm-medio` | 11,6 GB di RAM |
+| Assistente interno `llm-grande` | 19,3 GB di RAM |
+
+Per l'assistente le stime usano il contesto predefinito di 8192 token e una
+richiesta alla volta. Somma le funzioni che usi e lascia memoria a Windows.
+Con `llm-piccolo`, il motore di ricerca incluso e Whisper piccolo, `memory=12GB`
+basta di norma. Se manca memoria il server restituisce 503. Il parametro
+`mem_limit` del compose limita la memoria del solo server.
 
 ## 3. La chiave amministratore
 
@@ -35,9 +52,23 @@ docker compose -f compose.local.yaml run --rm server user create <nome>
 
 Il comando stampa la password provvisoria: l'app la chiede al primo accesso e ne fa scegliere una tua.
 
-## 6. Scaricare i modelli
+## 6. Dare al server ricerca, trascrizione e assistente
 
-Apri `http://127.0.0.1:8788/admin`, accedi con la chiave amministratore e installa EmbeddingGemma e Whisper. Per l'assistente interno scrivi in `.env` `QAMILLE_LLM_PROVIDER=builtin`, `QAMILLE_LLM_BUILTIN_MODEL=llm-piccolo` e `QAMILLE_LLM_ACCEPT_LICENSE=gemma` (accetti le condizioni del modello) e riavvia il server: scarica da solo `llm-piccolo` in background (circa 5,4 GB; finché non ha finito, l'assistente risponde «in preparazione», e i progressi si vedono nella pagina `/admin`). Se preferisci installarlo a mano, lascia `QAMILLE_LLM_ACCEPT_LICENSE` vuota e installa `llm-piccolo` dalla stessa pagina (sezione «Modelli», che mostra memoria e disco richiesti accanto a quelli liberi, e la licenza del modello con l'indirizzo delle sue condizioni: Gemma 4 è Apache-2.0) oppure con `docker compose -f compose.local.yaml exec server qamille-server model install llm-piccolo`. Solo l'amministratore installa i modelli; l'app non può farlo. Poi nell'app, Calcolo, l'assistente è «questo server».
+L'app mostra soltanto se queste tre funzioni sono attive. Come ottenerle si sceglie sul server, per ciascuna, in uno di questi modi:
+
+- **Collegare un servizio compatibile con OpenAI** che hai già (Ollama, vLLM, faster-whisper, LocalAI…), con il modello che vuoi. In `http://127.0.0.1:8788/admin`, con la chiave amministratore, usa le sezioni «Embedding», «Trascrizione» e «Assistente»: indirizzo, nome del modello e, se serve, la chiave. Per ricerca e trascrizione il servizio deve stare su questo PC o nella tua rete. Dal container questo PC si raggiunge come `host.docker.internal`.
+- **Installare un modello sul server**, dalla sezione «Modelli» della stessa pagina.
+- **Lasciar fare al server**: con `QAMILLE_MODELS_AUTO_INSTALL=1` in `.env` scarica da sé, al primo avvio, un modello per la ricerca e uno per la trascrizione. L'assistente resta una scelta tua.
+
+**Per la ricerca**, il server verifica il modello e comunica all'app le dimensioni
+dei vettori e le modalità supportate. Se il servizio elabora solo testo, le immagini
+restano escluse dalla ricerca visiva. I vincoli dei server precedenti sono nella
+[guida amministrativa](../server/README.md#compatibilità-con-il-protocollo-v1).
+Dopo un cambio di servizio controlla la [copertura degli indici](indicizzazione-completa.md).
+La ricostruzione riguarda soltanto le rappresentazioni incompatibili. Il cambio del
+modello di chat lascia validi gli embedding dei messaggi.
+
+Per l'assistente interno scrivi in `.env` `QAMILLE_LLM_PROVIDER=builtin`, `QAMILLE_LLM_BUILTIN_MODEL=llm-piccolo` e `QAMILLE_LLM_ACCEPT_LICENSE=gemma` (accetti le condizioni del modello) e riavvia il server: scarica da solo `llm-piccolo` in background (circa 5,4 GB; finché non ha finito, l'assistente risponde «in preparazione», e i progressi si vedono nella pagina `/admin`). Se preferisci installarlo a mano, lascia `QAMILLE_LLM_ACCEPT_LICENSE` vuota e installa `llm-piccolo` dalla stessa pagina (sezione «Modelli», che mostra memoria e disco richiesti accanto a quelli liberi, e la licenza del modello con l'indirizzo delle sue condizioni: Gemma 4 è Apache-2.0) oppure con `docker compose -f compose.local.yaml exec server qamille-server model install llm-piccolo`. Solo l'amministratore installa i modelli; l'app non può farlo. Poi nell'app, in Impostazioni, Calcolo, «Che cosa fa il server» dice che cosa è attivo.
 
 Se vuoi che le caselle di posta si ritrovino su ogni computer, genera una chiave una volta sola con `docker compose -f compose.local.yaml run --rm server sync keygen` e scrivila in `.env` come `QAMILLE_SYNC_KEY=...`: è la chiave con cui il server cifra le caselle salvate, e il backup di `server.db` da solo non basta a leggerle (conserva anche la chiave). Senza chiave la sincronizzazione è spenta.
 

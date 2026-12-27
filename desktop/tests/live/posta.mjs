@@ -360,10 +360,20 @@ const steps = [
     await until('smaller', async () => await user() < 1 && await ratio() < drawn);
     await app.page.keyboard.press('Control+0');
     await until('as before', async () => await user() === 1 && await ratio() === drawn);
+    // With the caret in the text of a message too, which stays as it is.
+    await app.write({ to: FRIEND, subject: 'Zoom mentre si scrive', body: 'prima' });
+    const body = app.field('Corpo del messaggio', app.composer);
+    await body.click();
+    await app.page.keyboard.press('Control+=');
+    await until('larger while writing', async () => await user() > normal);
+    assert.equal(await body.locator('sub').count(), 0);
+    await app.page.keyboard.press('Control+0');
+    await until('back again', async () => await user() === 1);
+    await discard(app);
   }],
 
   // Rows and groups of rows.
-  ['Sulla riga: «Completa messaggio», la puntina, e il testo si prepara al passaggio', async (app) => {
+  ['Sulla riga: «Completa messaggio», la puntina, e i vicini del messaggio aperto si preparano', async (app) => {
     // Only a pin of Qamille's goes with the message done: a star given on Gmail stays.
     await fresh(app, ['Riga da completare', 'Riga da fissare']);
     for (const subject of ['Riga da completare', 'Riga da fissare']) {
@@ -382,8 +392,13 @@ const steps = [
     await on(app, 'Riga da fissare', 'has no star', (m) => !starred(m));
     const id = await idOf(app, 'A tutti quanti');
     await answering(app, 'prefetch_mail', null, async (asked) => {
-      await app.row('A tutti quanti').locator('[data-mail-open]').hover();
-      await until('the message under the pointer is asked first', async () => (await asked()).some(({ ids }) => ids[0] === id));
+      await app.row('A tutti quanti').locator('[data-mail-open]').click();
+      await heading(app, 'A tutti quanti');
+      await until('the rows beside the open message are asked, and only those', async () => {
+        const order = await rowsOf(app).evaluateAll((rows) => rows.map((row) => Number(row.dataset.rowId)));
+        const rows = (await asked()).at(-1)?.request.rows ?? [];
+        return rows.length > 0 && rows.every((row) => Math.abs(order.indexOf(row.id) - order.indexOf(id)) === 1);
+      });
     });
   }],
   ['Il menu del tasto destro: ogni voce', async (app) => {
@@ -639,6 +654,9 @@ const steps = [
         await turned(0);
       }
       if (name.endsWith('.pdf')) {
+        // The pages reach the foot of the panel.
+        const empty = await panel.evaluate((node) => (node.getBoundingClientRect().bottom - node.querySelector('[data-slot="attachment-viewer"]').getBoundingClientRect().bottom) / window.innerHeight);
+        assert.ok(empty <= 0.1, `${Math.round(empty * 100)} % of the window is empty under the pages`);
         // The words of a PDF come from the Qamille server, which this workspace does not have: it says so, and the pages stay.
         await toggle('Testo', panel).click();
         await panel.getByText(/Non collegato al server Qamille/).first().waitFor();
@@ -724,6 +742,15 @@ const steps = [
       await discard(app);
     } finally { app.page.off('request', spy); }
   }],
+  ['Un’immagine contenuta nel messaggio si vede al suo posto, e si scarica solo lei', async (app) => {
+    const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
+    await fresh(app, ['Con il logo'], { html: '<p>Saluti</p><img src="cid:logo%40studio" alt="Logo">', pictures: [{ id: 'logo@studio', name: 'logo.gif', type: 'image/gif', bytes: gif }], files: [{ name: 'grande.bin', bytes: Buffer.alloc(300_000, 7) }] });
+    await app.open('Con il logo');
+    const logo = app.page.frameLocator('iframe[title="Contenuto del messaggio"]').getByRole('img', { name: 'Logo' });
+    await until('the logo is drawn', () => logo.evaluate((image) => image.naturalWidth === 1));
+    // The search index takes the whole message on its own: what counts is that the picture was asked alone.
+    assert.ok(app.google.transferred.some((part) => part.subject === 'Con il logo' && part.section === '1.2.2'));
+  }],
   ['Stampa di un messaggio e di tutta la conversazione', async (app) => {
     const preview = app.page.getByRole('dialog', { name: 'Anteprima di stampa dell’email' });
     for (const [subject, command, pages, words] of [['Benvenuta in studio', 'Stampa email', 1, 'la scrivania è pronta'], ['Riunione di progetto', 'Stampa conversazione', 3, 'Va bene giovedì.']]) {
@@ -763,9 +790,15 @@ const steps = [
 
   // Places and window.
   ['Le cartelle: Inviati, Archivio, Cestino ed etichette', async (app) => {
+    const more = app.button('Mostra altri messaggi');
     for (const [folder, subject] of [['Inviati', 'Riunione di progetto'], ['Archivio', 'Già archiviato'], ['Cestino', 'Nel cestino']]) {
       await app.folder(folder);
-      await app.row(subject).first().waitFor();
+      await list(app).getByRole('heading', { name: folder }).waitFor();
+      // The Trash holds all that the steps before threw away: on a slow computer the row is past the first page.
+      await until(`${subject} in ${folder}`, async () => {
+        if (await app.row(subject).first().isVisible()) return true;
+        if (await more.isVisible()) await more.click();
+      });
     }
     await app.folder('Clienti/Perù è qui');
     await app.row('Caffè perché no').first().waitFor();
@@ -924,6 +957,7 @@ const steps = [
     await fresh(app, subjects, { box, to: OTHER });
     const ids = await Promise.all(subjects.map((subject) => idOf(app, subject)));
     const failed = async () => (await actions(app)).filter((a) => a.status === 'failed').length;
+    const signIns = () => app.google.imapLog.filter((line) => line.startsWith('LOGIN')).length;
     const password = app.google.passwords.get(OTHER);
     app.google.passwords.set(OTHER, 'cambiata altrove');
     try {
@@ -936,12 +970,16 @@ const steps = [
       await app.notices.getByText(/^Impossibile confermare/).waitFor();
       await app.button('Ignora l’azione non riuscita', app.notices).click();
       await until('nothing left to say', async () => !(await failed()));
+      const before = signIns();
       await archive(1, 3);
       await app.notices.getByText('2 azioni non confermate').waitFor();
+      assert.equal(signIns(), before, 'a refused password is not tried again');
       await app.button('Ignora tutte', app.notices).click();
       await until('nothing left again', async () => !(await failed()));
     } finally { app.google.passwords.set(OTHER, password); }
     assert.ok(subjects.every((subject) => box.one(subject).labels.has(inbox)));
+    // Qamille would try it again in an hour: the person who gives it again does not wait.
+    await app.invoke('connect_password', { name: 'Studio', email: OTHER, password });
     await app.button('Sincronizza posta').click();
     for (const subject of subjects) await app.row(subject).waitFor();
     await app.page.getByText('Sincronizzazione non riuscita', { exact: true }).waitFor({ state: 'hidden', timeout: 60000 });

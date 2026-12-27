@@ -1,0 +1,65 @@
+[
+  {
+    "id": "aruba",
+    "name": "Aruba",
+    "servers": {
+      "imapHost": "imaps.pec.aruba.it",
+      "imapPort": 993,
+      "smtpHost": "smtps.pec.aruba.it",
+      "smtpPort": 465
+    },
+    "aliases": [
+      "imap.pec.it"
+    ]
+  },
+  {
+    "id": "legalmail",
+    "name": "Legalmail (InfoCert)",
+    "servers": {
+      "imapHost": "mbox.cert.legalmail.it",
+      "imapPort": 993,
+      "smtpHost": "sendm.cert.legalmail.it",
+      "smtpPort": 465
+    }
+  },
+  {
+    "id": "namirial",
+    "name": "Namirial",
+    "servers": {
+      "imapHost": "imaps.sicurezzapostale.it",
+      "imapPort": 993,
+      "smtpHost": "smtps.sicurezzapostale.it",
+      "smtpPort": 465
+    }
+  },
+  {
+    "id": "postecertifica",
+    "name": "Postecertifica (Poste Italiane)",
+    "servers": {
+      "imapHost": "mail.postecertifica.it",
+      "imapPort": 993,
+      "smtpHost": "mail.postecertifica.it",
+      "smtpPort": 465
+    }
+  },
+  {
+    "id": "postecert",
+    "name": "Postecert (Poste Italiane)",
+    "servers": {
+      "imapHost": "mail.postecert.it",
+      "imapPort": 993,
+      "smtpHost": "mail.postecert.it",
+      "smtpPort": 465
+    }
+  },
+  {
+    "id": "register",
+    "name": "Register.it",
+    "servers": {
+      "imapHost": "imap.pec-email.com",
+      "imapPort": 993,
+      "smtpHost": "smtp.pec-email.com",
+      "smtpPort": 465
+    }
+  }
+]

@@ -8,10 +8,17 @@
 
 **Avanzamento del 2 novembre 2026:** le impostazioni per account, la pulizia locale, il download offline esplicito e il nuovo formato dell’indice semantico sono descritti nello [stato di implementazione](posta-online-implementazione.md). La specifica resta il riferimento completo per le parti ancora da migrare.
 
+**Aggiornamento del 27 dicembre 2026.** Per le sezioni 1, 3, 4C e 6 relative
+agli indici prevalgono la [guida all'indicizzazione](indicizzazione-completa.md)
+e la [specifica delle conversazioni](specs/2026-12-27-conversazioni-e-ricerca-design.md).
+FTS5 conserva termini e posizioni anche per i testi elaborati temporaneamente.
+I file dei vettori conservano riferimenti e impronte. Le sintesi automatiche sono
+dati locali facoltativi. La disponibilità degli originali offline resta separata.
+
 ## 1. Decisioni e perimetro
 
 1. **Il server conserva l’originale.** Messaggi ricevuti, inviati, cartelle/etichette, allegati e bozze sincronizzate hanno un riferimento remoto. Aprire una cartella non comporta scaricare i suoi corpi o allegati.
-2. **Il database locale contiene l’indice.** Identità, intestazioni selezionate, stato, riferimenti, avanzamento della sincronizzazione ed eventuali vettori; nessun testo del corpo, estratto persistente o indice lessicale del corpo in modalità standard.
+2. **L’indice locale organizza la posta.** SQLite conserva identità, intestazioni selezionate, stato, riferimenti, avanzamento della sincronizzazione e riepiloghi delle conversazioni. FTS5 salva termini e posizioni. Le rappresentazioni semantiche restano in segmenti locali separati.
 3. **I contenuti si recuperano quando servono.** Lettura, anteprima, stampa, esportazione, assistente e indicizzazione hanno richieste separate e annullabili. L’indicizzazione semantica richiede comunque trasferimento temporaneo del testo.
 4. **Spazio e copertura sono espliciti.** Ogni account ha un limite modificabile, inizialmente 2 GB, oppure la modalità «Illimitato». Ogni quota riguarda solo quell’account. La UI distingue posta presente sul server, metadati locali e messaggi indicizzati semanticamente.
 5. **Le copie permanenti sono una scelta.** Download/esportazioni richiesti dall’utente e messaggi marcati «Disponibile offline» sono distinti dal funzionamento standard. Non vengono creati da una semplice sincronizzazione.
@@ -30,11 +37,11 @@ La cifratura avviene **prima** della scrittura, così anche WAL e temporanei con
 
 Se si sceglie invece «nessun contenuto scritto sul disco», la modalità deve dichiarare il limite: una revisione presente solo in RAM si perde dopo crash; la chiusura con modifiche non confermate richiede attendere il server, esportare volontariamente o scartare esplicitamente. Non presentare contemporaneamente questa modalità e una garanzia di recupero dopo crash.
 
-## 2. Situazione attuale e differenze richieste
+## 2. Situazione del 2 novembre 2026 e differenze richieste
 
 Riscontri statici nel codice al momento della redazione; non costituiscono collaudo con un account reale.
 
-| Area attuale | Modifica richiesta |
+| Area osservata a novembre | Modifica richiesta |
 | --- | --- |
 | `StoreRepository` legge e riscrive l’aggregato JSON, contenente anche i corpi delle email. | Repository con query paginate e transazioni circoscritte; separazione tra metadati, contenuti temporanei e stato non ricostruibile. |
 | `MailGateway::sync` restituisce `Email` complete; il percorso IMAP scarica `BODY.PEEK[]` e salva gli allegati. | Sincronizzazione di metadati e recupero selettivo di parti MIME. Nessun download automatico degli allegati ricevuti. |
@@ -42,16 +49,16 @@ Riscontri statici nel codice al momento della redazione; non costituiscono colla
 | Le bozze sono locali, con salvataggio, tab multipli, Undo e invio differito. | Bozze del provider, protezione delle revisioni non confermate e conservazione dei comportamenti delle schede. |
 | IDLE, conversazioni, ricerca remota e stampa/esportazione sono percorsi presenti o in evoluzione. | Tutti devono usare gli stessi riferimenti e servizi di contenuto; nessuno deve reintrodurre una copia completa nel JSON o in una cache nascosta. |
 
-Riferimenti del progetto: [architettura Rust](../app/ARCHITECTURE.md), [porte applicative](../app/src/application/ports.rs), [repository attuale](../app/src/infrastructure/repository.rs), [provider IMAP](../app/src/infrastructure/mail.rs), [indice RAG](../app/src/infrastructure/rag.rs).
+Riferimenti del progetto: [architettura Rust](../app/ARCHITECTURE.md), [porte applicative](../app/src/application/ports.rs), [repository attuale](../app/src/infrastructure/repository.rs), [provider IMAP](../app/src/infrastructure/providers/imap/), [indice RAG](../app/src/infrastructure/rag.rs).
 
 ## 3. Dove risiedono i dati
 
 | Categoria | Persistenza locale standard | Persistenza remota / recupero |
 | --- | --- | --- |
 | Elenchi e intestazioni | ID account/messaggio/thread, mittenti/destinatari, oggetto, date, etichette, flag, dimensioni e nomi/MIME degli allegati. | Il provider resta la fonte per il contenuto e lo stato remoto. |
-| Corpi, MIME e anteprime ricevute | Solo memoria temporanea; nessun body, snippet, HTML o estratto persistente. L�indice FTS5 contentless conserva termini e posizioni per BM25, come approvato per la ricerca ibrida; non conserva una copia della riga sorgente. | Recupero delle parti necessarie all’apertura; rilascio della memoria dopo scadenza o pressione sul budget. |
+| Corpi, MIME e anteprime ricevute | I contenuti temporanei servono alla lettura e all’indicizzazione. FTS5 conserva termini e posizioni per BM25 senza duplicare la riga sorgente. | Le parti necessarie si recuperano all’apertura e si rilasciano alla scadenza o in caso di pressione sulla memoria. |
 | Allegati ricevuti | Nessun file automatico. Anteprima in memoria dove possibile; eventuali file temporanei necessari richiedono un’azione esplicita e una scadenza. | Recupero del singolo allegato per anteprima, download, export o indicizzazione scelta dall’utente. |
-| Ricerca semantica | Vettori, riferimenti ai passaggi, hash/versioni e stato di copertura. Modello locale opzionale separato. | Il testo viene letto per indicizzare e riletto per mostrare estratti o alimentare l’assistente. |
+| Ricerca semantica | Vettori, riferimenti, impronte, revisioni e copertura. Le sintesi autorizzate hanno un archivio separato dai vettori. | Il server di calcolo elabora gli ingressi richiesti. Le citazioni si verificano sugli originali disponibili. |
 | Bozze e stato dell’app | Preferenze, attività locali, identificativi di operazioni, schede aperte e cursori; eventuale registro di recupero della §1.1. | Corpo e allegati della bozza vengono confermati dal provider; gli stati locali non sincronizzabili non diventano dati sacrificabili. |
 
 Metadati e vettori restano dati personali: «solo indice» non equivale a anonimizzazione. Password, refresh token e chiavi rimangono nel vault cifrato portable sotto la cartella dati, separati dal database della posta. Le garanzie di persistenza riguardano le scritture gestite da Qamille; non promettono controllo su memoria virtuale, backup del sistema o file esportati dall’utente.
@@ -77,18 +84,27 @@ Metadati e vettori restano dati personali: «solo indice» non equivale a anonim
 | MSG-03 | Gli allegati restano remoti finché non vengono richiesti. | Nell’elenco si vedono nome, tipo e dimensione. Aprire una mail con un allegato da 20 MiB non scarica quei 20 MiB; l’anteprima dell’allegato sì, dopo l’azione dell’utente. |
 | MSG-04 | Stampa, export e download lavorano per messaggio/parte e con memoria limitata. | Un export di molte email non costruisce `Vec<Vec<u8>>` con tutti gli originali. Il file scelto dall’utente viene scritto progressivamente; interruzione e annullamento lasciano un file parziale identificabile e nessun archivio interno completo. |
 | MSG-05 | Immagini remote, HTML, allegati grandi e contenuti non disponibili hanno stati espliciti. | Nessun caricamento automatico di risorse esterne per costruire un’anteprima. Un messaggio cancellato o un download fallito mostra «Non disponibile sul server» / «Riprova», non un corpo vuoto presentato come completo. |
+| MSG-06 | Il precaricamento usa solo i due vicini disponibili localmente. | Zero richieste al gestore, al web o all'AI. Nessuna prenotazione di quota IMAP o API. Si saltano le voci oltre 4 MiB e gli originali PEC oltre 1 MiB. Nell'area di notifica o con poca memoria la preparazione si libera. |
+| MSG-07 | Le immagini remote seguono la preferenza di lettura e il consenso per la singola apertura. | Con blocco attivo, nessuna richiesta remota prima del consenso, inclusa l'analisi HTML. Stampa e anteprime non avviano nuove richieste. |
+| MSG-08 | **Mostra originale** distingue la fonte esatta dalle copie ricostruite. | Per una fonte solo online si attende la richiesta dell'utente. Il recupero lascia intatti i flag. In assenza di rete si può riprovare. |
+
+Vedi la [specifica delle funzioni di lettura](specs/2026-12-27-posta-uso-quotidiano-design.md)
+e i [casi di collaudo](playbook/posta-uso-quotidiano.md).
 
 ### C — Ricerca testuale e semantica
 
 | ID | Requisito | Criterio di accettazione |
 | --- | --- | --- |
-| SRC-01 | La ricerca locale senza rete riguarda metadati e gli eventuali messaggi scelti per uso offline. La ricerca nei corpi usa il provider. | Una parola presente solo nel corpo di una mail mai aperta può essere trovata online senza archiviare il corpo su disco. Offline la UI dichiara che il contenuto remoto non è stato cercato. |
+| SRC-01 | La ricerca offline copre i metadati e i termini già indicizzati. La ricerca sul gestore amplia la copertura. | Una corrispondenza indicizzata può comparire senza corpo in cache. Il lettore indica se occorre recuperare la fonte. |
 | SRC-02 | Query visuale e testuale producono una rappresentazione comune; i vincoli non supportati dal provider vengono verificati su contenuti temporanei dei candidati. | Il filtro finale non accetta risultati che violano mittente, data, frase o account. Se il server non restituisce un insieme di candidati completo o il budget ferma il lavoro, l’esito è parziale. Non basta controllare solo la prima pagina. |
-| SRC-03 | Dopo l'installazione esplicita del modello, scansione completa di tutte le cartelle accessibili per ogni account, senza limiti di anzianità o numero di email. Testo, metadati, documenti leggibili e immagini native; nuovi arrivi elaborati in background. | Avanzamento e pausa/ripresa per account, checkpoint per cartella/UIDVALIDITY e copertura parziale visibile. Contenuti temporanei e memoria limitata secondo [Indicizzazione completa](indicizzazione-completa.md); quote per account sempre rispettate. |
-| SRC-04 | Persistenza dei soli vettori e riferimenti al passaggio. Il testo usato per l’embedding è temporaneo. | Dopo indicizzazione e chiusura dell’app, un testo marcatore inserito soltanto nei corpi non compare nei file gestiti, inclusi WAL, temporanei, cache della WebView e log. L’indice non conserva neppure token o estratti sufficienti a ricostruire il testo. |
-| SRC-05 | Estratti e citazioni vengono ricostruiti online e verificati sulla stessa versione del contenuto. | Se MIME/normalizzazione/modello non corrispondono più al riferimento, il passaggio viene invalidato e reindicizzato prima di essere citato. Senza rete possono apparire risultati per significato con metadati, ma non una citazione inventata né una risposta AI presentata come fondata sul corpo non disponibile. |
+| SRC-03 | Scansione delle cartelle accessibili senza limiti di anzianità. Il servizio configurato elabora i contenuti e le modalità supportate. | Avanzamento, pausa e ripresa per account, checkpoint per cartella e UIDVALIDITY, copertura e quota secondo la [guida](indicizzazione-completa.md). |
+| SRC-04 | I segmenti vettoriali contengono vettori, impronte e riferimenti. FTS5 salva termini e posizioni sul dispositivo. | I file dei vettori sono privi dei testi originali. Quote e cancellazioni comprendono entrambi gli indici. |
+| SRC-05 | Le citazioni provengono dalla stessa revisione della fonte locale o recuperata online. | Se la fonte manca o è cambiata, il servizio omette la citazione. Un profilo di embedding incompatibile sospende soltanto i confronti interessati. |
 
-La ricerca nei testi degli allegati non è implicita: il provider può non garantire equivalenza con l’estrazione locale. Il testo viene estratto temporaneamente soltanto per file selezionati e con budget dichiarato. Un PDF scansionato o un allegato cifrato non conta come contenuto ricercato. L’FTS locale può indicizzare oggetti, persone e nomi di file; non i corpi o il testo estratto dagli allegati in modalità standard.
+La copertura degli allegati dipende dai formati leggibili, dai limiti e dalle
+capacità dichiarate dal servizio. Il nome di un file in un risultato non garantisce
+che il testo sia stato estratto. Un PDF di sole immagini può essere disponibile
+per la ricerca visiva senza esserlo per le frasi esatte.
 
 ### D — Bozze online e composizioni multiple
 
@@ -134,7 +150,7 @@ I limiti non prenotano fisicamente il disco all’avvio. Due account con limite 
 | --- | --- | --- |
 | Dati del singolo account | **Limitato: 2 GB modificabili / Illimitato**. Include DB, WAL, indice, file temporanei, recupero bozze e copie offline dell’account. | Prenotazione prima di creare/crescere file. In modalità limitata avviso all’80% del limite; pulizia della sola mail espellibile di quell’account quando necessaria. Mai eliminare dati unici. |
 | Indice ricostruibile | Spazio residuo del limite dell’account, al netto di altre categorie e riserva; senza tetto totale in modalità illimitata. | Se occorre rispettare un limite, rimuovere i dati locali della mail ammissibile più vecchia **dello stesso account** (§5.1). Non eliminare per anzianità soltanto perché un account è illimitato. |
-| Componenti comuni / modello embedding | Categoria separata, conteggiata una sola volta fuori dalle quote account; modello opzionale testo + immagini circa **288 MB decimali**. | Nessun download automatico. Installazione/aggiornamento richiedono spazio fisico per file parziali e versione precedente; se manca, il lavoro resta sospeso. Mostrare il consumo comune nel totale dell’app. |
+| Componenti comuni e modelli | File condivisi conteggiati una volta sola. I modelli occupano spazio sul server che li esegue. | Il dimensionamento del server dipende dal servizio configurato. La quota locale di posta comprende i suoi indici. |
 | Contenuti ricevuti in RAM | **64 MiB globali** di cache contenuti, scadenza **5 minuti** dopo l’ultimo uso. | Budget di memoria indipendente dalle quote disco. LRU, streaming o apertura limitata; niente scrittura su disco come ripiego silenzioso. Modello, WebView e metadati in memoria sono misurati separatamente. |
 | Recupero bozze / offline | Recupero **32 MiB per account** se approvato; copie offline disattivate per default. | Entrambi occupano lo spazio dello stesso account. Le revisioni non sincronizzate e i contenuti offline protetti non sono espellibili; le nuove allocazioni rispettano il limite scelto e lo spazio fisico disponibile. |
 
@@ -142,11 +158,11 @@ La quota riguarda l’area dati del singolo account, non i componenti comuni, l�
 
 In modalità limitata, i sottolimiti non sono prenotazioni cumulabili oltre il massimo: il tetto dell’account e la sua riserva prevalgono. Stato durevole e recupero bozze hanno priorità sull’indice ricostruibile; il budget dell’indice si adatta al consumo delle altre categorie dello stesso account. Qualsiasi limite dello stato durevole blocca nuova crescita con un errore visibile, senza eliminarne dati.
 
-Mostrare consumo e limite di ogni account, componenti comuni e totale effettivo sul dispositivo. Per un account illimitato mostrare i byte usati e «Nessun limite», senza percentuale fittizia di riempimento. Modello e strutture comuni si contano una sola volta, mentre eventuali versioni aggiuntive realmente presenti occupano spazio. Le prenotazioni sono atomiche per account e coordinate sul volume fisico attraverso tutte le istanze. Le code danno precedenza a modifiche dell’utente e sincronizzazione recente, alternando gli account nei lavori di storico e indicizzazione; un account con molto storico non deve occupare indefinitamente tutti i lavoratori.
+Mostrare consumo e limite di ogni account, componenti comuni e totale effettivo sul dispositivo. Per un account illimitato mostrare i byte usati e «Nessun limite», senza percentuale fittizia di riempimento. Le strutture comuni si contano una sola volta, mentre eventuali versioni aggiuntive realmente presenti occupano spazio. Le prenotazioni sono atomiche per account e coordinate sul volume fisico attraverso tutte le istanze. Le code danno precedenza a modifiche dell’utente e sincronizzazione recente, alternando gli account nei lavori di storico e indicizzazione; un account con molto storico non deve occupare indefinitamente tutti i lavoratori.
 
 La riserva protegge le registrazioni indispensabili di esiti remoti, checkpoint e avanzamento della migrazione; i nuovi lavori ricostruibili non possono consumarla. Prima di un’azione sul provider prenotare anche lo spazio per registrarne l’esito. Se questa prenotazione non è possibile, sospendere l’azione prima di eseguirla. Impedire che letture prolungate e WAL non consolidati consumino il margine necessario. Anche per gli account illimitati e i componenti comuni, prima di nuove allocazioni mantenere un margine fisico proposto di almeno 200 MB sul volume oltre alle crescite già prenotate. Uno spazio fisico insufficiente non autorizza pulizie automatiche negli altri account.
 
-Il modello attuale produce 256 valori `f32`: **1.024 byte per passaggio per i soli vettori**. A titolo di calcolo, 10.000 email con tre passaggi ciascuna richiedono circa 29,3 MiB di vettori, ai quali si aggiungono riferimenti, pagine e indici del DB. Non è una stima garantita della casella: numero e lunghezza dei passaggi cambiano con i contenuti.
+Per una codifica `float32` lo spazio dei soli vettori è `passaggi × dimensioni × 4 byte`. Con 10.000 email e tre passaggi ciascuna, un profilo da 256 componenti occupa circa 29,3 MiB e uno da 768 circa 87,9 MiB. Si aggiungono riferimenti, pagine, eventuale indice dei vicini e spazio temporaneo di ricostruzione. Il client usa il profilo negoziato per stimare il costo.
 
 **SQLite non applica da solo una quota a tutti i file.** WAL, checkpoint, compattazione, migrazione e ricostruzione devono essere inclusi nelle prenotazioni dell’account. Non avviare una ricostruzione che richiede due indici completi se la somma supera lo spazio prenotabile; preferire lotti o rinviare. Per un account limitato lasciare almeno il 10% del suo limite come riserva: con 2 GB sono **200 MB interni alla quota**, quindi i nuovi lavori ordinari rientrano nei restanti **1,8 GB**, considerando occupazione e prenotazioni attive. Per un account illimitato non calcolare percentuali su un limite inesistente: valgono prenotazioni e margine fisico. `max_page_count` può aiutare sul singolo DB, ma non sostituisce il controllo di tutti i file dell’account. [WAL SQLite](https://www.sqlite.org/wal.html), [limite di pagine SQLite](https://sqlite.org/pragma.html#pragma_max_page_count).
 
@@ -209,7 +225,7 @@ flowchart TD
 | Servizi di posta | `MailboxSyncService`, `MessageContentService`, `AttachmentService`, servizi esistenti per azioni/Undo. | Metadati e contenuti hanno percorsi diversi; richiesta/cancellazione/versione esplicite; nessuna I/O remota dentro una transazione DB. |
 | Servizi di lavoro | `DraftSyncService`, `SearchService`, `EmbeddingIndexService`, `OfflineSyncService`, `StorageBudgetService`. | Un coordinatore per bozza; job identificati e riprendibili; quota controllata prima del lavoro; politica di ammissione ed espulsione unica fra sync, indice e archivio offline. |
 | Porte | `MessageMetadataRepository`, `LocalStateRepository`, `VectorIndexRepository`, `OfflineContentRepository`, `MailProvider`, `RemoteDraftGateway`, `ContentCache`, `SecretStore`, `Clock`. | Interfacce sostituibili e testabili; servizi ricevono le implementazioni. Il repository offline scrive contenuti solo quando autorizzati dalla politica dell’account o dalla scelta esplicita dei messaggi. Non duplicare tutte le API di un servizio in trait privi di un confine concreto. |
-| Infrastruttura e adattatori | SQLite, IMAP/SMTP iniziale, eventuale Gmail API, embedding ONNX, cache RAM, archivio offline esplicito, recupero cifrato, comandi/eventi Tauri e MCP. | I comandi restituiscono DTO piccoli e paginati; i file grandi usano stream/handle. Il frontend non diventa un secondo archivio. |
+| Infrastruttura e adattatori | SQLite, Gmail API per OAuth, IMAP/SMTP per gli account compatibili, adattatore per gli embedding, cache RAM, archivio offline esplicito, recupero cifrato, comandi/eventi Tauri e MCP. | I comandi restituiscono DTO piccoli e paginati; i file grandi usano stream/handle. Il frontend non diventa un secondo archivio. |
 
 Il `StoreRepository` aggregato resta solo nell’adattatore di importazione/compatibilità. Per la nuova posta nessun servizio deve leggere tutte le email prima di cercare, aprire un messaggio o cambiare un flag. Preferenze, calendario e meeting esistenti devono essere preservati senza trascinare i corpi delle email nel loro percorso.
 
@@ -221,7 +237,7 @@ Per rendere misurabili le quote, i database, WAL, indici, corpi offline e tempor
 | --- | --- |
 | Identità e metadati | `account_ref`; `message(account_id, provider_message_id, thread_id, subject, sender, recipients, sent_at, received_at, date_provenance, size, revision, deleted_at)`; etichette e flag separati. |
 | Posizioni e parti | `mailbox_ref(account_id, mailbox_id, uidvalidity, uid, message_key)`; `part_ref(message_key, content_revision, part_id, mime, filename, size)`. |
-| Sincronizzazione e ricerca | `sync_cursor`, `metadata_coverage`, `index_job`, `index_coverage`, `embedding(message_key, content_revision, part_ref, normalization_version, chunker_version, chunk_ordinal, byte_range, content_hash, model_version, dimensions, vector)`. |
+| Sincronizzazione e ricerca | Cursori, copertura, `index_jobs`, generazione dei segmenti e [profilo di embedding](specs/2026-12-27-embedding-design.md). Per le conversazioni valgono le [chiavi di appartenenza e di vista](specs/2026-12-27-conversazioni-e-ricerca-design.md#2-identità-e-schema-logico). |
 | Stato non ricostruibile | Preferenze, `account_storage_policy(account_id, storage_limit, keep_all_offline)`, protezioni offline, frontiera di ammissione e versione della politica, attività, promemoria, ID delle schede aperte e `pending_operation` con precondizioni, scadenza Undo ed esito. Questi dati non sono parte della cache sacrificabile. |
 | Bozze | `draft_ref(local_id, account_id, remote_draft_id, remote_message_id, remote_revision, local_revision, sync_state)`; eventuale `draft_recovery` cifrato e distinto dall’indice. |
 
@@ -235,7 +251,7 @@ Gli offset dei passaggi si riferiscono al testo **normalizzato con una versione 
 
 ### 6.3 Provider e verifica preliminare obbligatoria
 
-La prima consegna mantiene gli account IMAP/SMTP esistenti, sia OAuth sia password per app. L’adattatore deve esporre capacità effettive: metadati, parti MIME, ricerca, riconciliazione e bozze remote. Gmail API è un possibile adattatore successivo o specializzato; una password per app non viene trattata come token REST.
+Per gli account OAuth la [specifica Gmail](specs/2026-12-27-gmail-api-design.md) definisce l'uso progressivo delle API per inventario, variazioni, contenuti, azioni e invio. Il [piano di migrazione](superpowers/plans/2026-12-27-gmail-api.md) conserva l'archivio SQLite e separa il cambio di trasporto per casella. Gli account con password per app e le PEC mantengono IMAP e SMTP. L'adattatore espone le capacità effettive per metadati, parti MIME, ricerca, riconciliazione e bozze remote.
 
 | Contratto | Regola verificabile e riferimento |
 | --- | --- |
@@ -243,7 +259,7 @@ La prima consegna mantiene gli account IMAP/SMTP esistenti, sia OAuth sia passwo
 | Identità Gmail | `X-GM-MSGID` identifica lo stesso messaggio attraverso le cartelle; la rappresentazione decimale IMAP e quella esadecimale API vengono normalizzate senza perdita in un tipo intero a 64 bit o stringa, mai in un numero JavaScript. Distinguere `X-GM-THRID` dal messaggio; scoprire le cartelle speciali senza codificare nomi inglesi. [Estensioni IMAP Gmail](https://developers.google.com/workspace/gmail/imap/imap-extensions). |
 | Recupero incrementale | Con REST, avanzare `historyId` solo dopo tutte le pagine applicate; HTTP 404 per history non più disponibile avvia una scansione dei metadati. Con IMAP, IDLE non sostituisce la riconciliazione delle cartelle dopo errori o riconnessioni. [Sincronizzazione Gmail](https://developers.google.com/workspace/gmail/api/guides/sync), [IMAP](https://www.rfc-editor.org/rfc/rfc3501.html). |
 | Identità delle bozze | L’API Gmail mantiene `draft.id` stabile, ma sostituisce il `message.id` a ogni aggiornamento; l’invio rimuove la bozza e crea un messaggio inviato. Persistire separatamente ID locale, ID bozza remota e ID messaggio remoto. Il mapping IMAP deve offrire un contratto equivalente senza inventare un ID bozza fornito dal server. [Bozze Gmail](https://developers.google.com/workspace/gmail/api/guides/drafts). |
-| Permessi | `gmail.metadata` non consente lettura del corpo né ricerca con `q`. Un eventuale adapter REST verifica scope effettivi coerenti con lettura/modifica/composizione/invio; IMAP/SMTP OAuth usa `https://mail.google.com/`. Nessun passaggio implicito da password per app a REST. [Scope Gmail](https://developers.google.com/workspace/gmail/api/auth/scopes), [XOAUTH2](https://developers.google.com/workspace/gmail/imap/xoauth2-protocol), [password per app](https://support.google.com/accounts/answer/185833). |
+| Permessi | `gmail.metadata` non consente lettura del corpo né ricerca con `q`. Il profilo API usa `gmail.modify`. IMAP IDLE richiede il consenso OAuth completo `https://mail.google.com/` per un normale account. Nessun passaggio implicito da password per app a REST. [Scope Gmail](https://developers.google.com/workspace/gmail/api/auth/scopes), [XOAUTH2](https://developers.google.com/workspace/gmail/imap/xoauth2-protocol), [password per app](https://support.google.com/accounts/answer/185833). |
 
 Prima di sostituire le bozze locali, il prototipo deve dimostrare sul provider reale: creazione, aggiornamento, riapertura da Gmail, allegati, riconciliazione dopo risposta persa e conflitto fra due client. Per IMAP la sostituzione di una bozza non va assunta atomica: confermare la nuova versione prima di rimuovere la precedente; eliminazione mirata soltanto quando supportata e verificata. Non usare un `EXPUNGE` generale che potrebbe cancellare altri messaggi già marcati. [UIDPLUS e cancellazione mirata](https://www.rfc-editor.org/rfc/rfc4315.html).
 
@@ -280,7 +296,7 @@ Questa specifica governa **dove si conservano i contenuti della posta**. Mantien
 | Presupposto precedente | Regola di questa specifica |
 | --- | --- |
 | Estratti riconoscibili disponibili insieme a ogni risultato. | Estratto recuperato dal server quando necessario; senza rete si mostrano i metadati e l’indisponibilità dell’estratto. |
-| Ricerca nei corpi/testi allegati conservati localmente. | Ricerca remota o verifica temporanea dei candidati; FTS locale limitato ai metadati, salvo copie offline esplicite. |
+| Ricerca nei corpi e negli allegati. | FTS5 cerca nei termini già indicizzati. Il recupero temporaneo permette di verificare le citazioni e ampliare la copertura. |
 | «Completamento locale» della copertura. | Completamento della verifica/indicizzazione senza conservare i testi; mostrare trasferimento e limiti. |
 | Risultati locali entro 500 ms su 50.000 messaggi. | Obiettivo applicabile ai metadati già indicizzati; latenza di rete e caricamento del modello sono misurate separatamente. |
 | Modifica dell’archivio email agganciata a calendario e meeting. | Calendario, appunti, audio e trascrizioni mantengono i propri requisiti e non vengono cancellati o caricati online da questa migrazione. |

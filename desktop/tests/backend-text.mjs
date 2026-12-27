@@ -11,6 +11,7 @@ test('exact messages are translated, including final punctuation variants', () =
 
 test('templates keep their captures', () => {
   assert.equal(backendTextItalian('SMTP: permanent error (535): 5.7.8 no'), 'Il server di posta in uscita ha rifiutato il nome utente o la password.');
+  assert.equal(backendTextItalian('Gmail limits the requests for this mailbox. Qamille can ask again in 3 min.'), 'Gmail limita le richieste di questa casella. Qamille potrà riprovare tra 3 min.');
   assert.equal(backendTextItalian('Attachment unavailable: report.pdf'), 'Allegato non disponibile: report.pdf');
   assert.equal(backendTextItalian('Attachment: Q4 $1.pdf'), 'Allegato: Q4 $1.pdf');
   assert.equal(
@@ -30,6 +31,14 @@ test('a send the mail server refused says why', () => {
   );
 });
 
+test('a copy the provider does not take for its Sent folder is tried again, and the person reads so', () => {
+  const told = "studio@example.com: The copy of a sent certified message could not be put in the provider's Sent folder: the server did not take it. Qamille will try again by itself.";
+  const read = 'studio@example.com: La copia di una PEC inviata non è entrata nella cartella Inviata del gestore: il server non l’ha presa. Qamille riprova da solo.';
+  assert.equal(backendTextItalian(told), read);
+  // The notice of a pass that started by itself (account_worker.rs).
+  assert.equal(backendTextItalian(`Account 1: sync failed: ${told}`), `Sincronizzazione non completata: ${read}`);
+});
+
 test('attachment visual preview messages are translated', () => {
   assert.equal(
     backendTextItalian('Install WordCraft CLI and PdfCraft CLI to preview this attachment.'),
@@ -44,6 +53,26 @@ test('attachment visual preview messages are translated', () => {
     backendTextItalian('The visual preview is no longer available. Open the attachment again.'),
     "L'anteprima visiva non è più disponibile. Apri di nuovo l'allegato.",
   );
+});
+
+test('what a document engine says is translated without its technical tail', () => {
+  for (const [english, italian] of [
+    ['the document is protected by a password', 'Il documento è protetto da una password. Scaricalo per aprirlo.'],
+    ['encryption not supported: V=6 R=9', 'Il documento è protetto in un modo che l’anteprima non sa aprire: scaricalo per aprirlo.'],
+    ['the file is not a readable PDF: the document has no pages', 'Il file è danneggiato o non è un PDF.'],
+    ['The file is not a valid DOCX package.', 'Il file non è un documento di Word leggibile: può essere danneggiato o protetto da una password.'],
+    ['The document exceeds the preview limit of 1000 pages.', 'L’anteprima mostra al massimo 1000 pagine: scarica il documento per aprirlo.'],
+    ['Wordcraft uses bundled fonts. Unavailable original fonts can change the layout.', 'I caratteri che mancano sono sostituiti: l’impaginazione può essere diversa.'],
+  ]) {
+    assert.equal(backendTextItalian(english), italian);
+    assert.equal(backendTextEnglish(english), english);
+  }
+  // The spreadsheet engine writes its own sentences in Italian.
+  assert.equal(
+    backendTextEnglish('I font non disponibili vengono sostituiti; alcune funzioni e oggetti possono differire da Excel.'),
+    'Unavailable fonts are replaced; some functions and objects may look different from Excel.',
+  );
+  assert.equal(backendTextEnglish("Immagini non supportate omesse dall'anteprima: 3."), 'Pictures the preview cannot draw: 3.');
 });
 
 test('a saved attachment that Windows security removed is explained in both languages', () => {
@@ -94,6 +123,11 @@ test('wrappers translate the inner backend message and keep third-party text', (
     backendTextItalian('Sign-in failed. (Google said: AUTHENTICATE failed)'),
     'Accesso non riuscito. (Google ha risposto: AUTHENTICATE failed)',
   );
+  const said = 'IMAP login: No Response: Please log in via your web browser: https://support.google.com/mail/accounts/answer/78754 (Failure)';
+  assert.equal(
+    backendTextItalian(`studio@example.com: Google wants you to confirm this sign-in in your browser. Open Gmail on the web once, then connect the account again. (Google said: ${said})`),
+    `studio@example.com: Google chiede di confermare questo accesso nel browser. Apri Gmail sul web una volta, poi collega di nuovo l'account. (Google ha risposto: ${said})`,
+  );
   assert.equal(
     backendTextItalian('Sync stopped before completion: connection reset. Confirmed downloads are retained; sync again to continue.'),
     'Sincronizzazione interrotta prima del completamento: connection reset. I download confermati sono conservati; sincronizza di nuovo per continuare.',
@@ -101,6 +135,29 @@ test('wrappers translate the inner backend message and keep third-party text', (
   assert.equal(
     backendTextItalian('Sync stopped before completion: Gmail message could not be read. Confirmed downloads are retained; sync again to continue.'),
     'Sincronizzazione interrotta prima del completamento: Impossibile leggere il messaggio di Gmail. I download confermati sono conservati; sincronizza di nuovo per continuare.',
+  );
+  assert.equal(
+    backendTextItalian('Gmail did not identify the messages of this folder; sync again'),
+    'Gmail non ha dato gli identificativi dei messaggi di questa cartella; sincronizza di nuovo.',
+  );
+  assert.equal(
+    backendTextItalian('The mail server did not finish its answer. Try again.'),
+    'Il server di posta non ha completato la risposta. Riprova.',
+  );
+});
+
+test('an archive Gmail cannot do says how to go on', () => {
+  assert.equal(
+    backendTextItalian('Gmail does not list this message yet. Try again in a moment.'),
+    'Gmail non elenca ancora questo messaggio. Riprova tra un momento.',
+  );
+  assert.equal(
+    backendTextItalian('Enable "All Mail" in Gmail (Settings, Labels, Show in IMAP) to archive messages and remove labels'),
+    'Attiva «Tutti i messaggi» in Gmail (Impostazioni, Etichette, Mostra in IMAP) per archiviare i messaggi e togliere le etichette.',
+  );
+  assert.equal(
+    backendTextItalian('Gmail did not find this message in All Mail'),
+    'Gmail non trova questo messaggio in «Tutti i messaggi». Sincronizza e riprova.',
   );
 });
 
@@ -195,7 +252,6 @@ test('Italian exact messages become English and name the English buttons', () =>
   assert.equal(backendTextEnglish('Formato non supportato.'), 'Unsupported format.');
   assert.equal(backendTextEnglish('Scegli nuovamente il file con Importa audio.'), 'Choose the file again with Import audio.');
   assert.equal(backendTextEnglish('Verbale not found'), 'Summary not found');
-  assert.equal(backendTextEnglish('Whisper Tiny · multilingue'), 'Whisper Tiny · multilingual');
   assert.equal(backendTextEnglish('Fuso non riconosciuto: uso UTC / Unknown time zone: using UTC'), 'Unknown time zone: using UTC');
 });
 
@@ -299,6 +355,11 @@ test('contacts messages have Italian text', () => {
 test('the messages of the simple Meetings page are translated to English', () => {
   const expected = {
     'Installa il modello di trascrizione in Impostazioni.': 'Install the transcription model in Settings.',
+    'La trascrizione non è ancora pronta sul server.': 'Transcription is not ready on the server yet.',
+    'Collega un server Qamille in Impostazioni per trascrivere con il motore del server.': 'Connect a Qamille server in Settings to transcribe with the engine of the server.',
+    'Per trascrivere serve un abbonamento Qamille attivo: lo attivi dalle Impostazioni.': 'Transcribing needs an active Qamille subscription: start one in Settings.',
+    // Written in a job that failed before the update.
+    'Installa il modello locale prima della trascrizione.': 'Transcription is not ready on the server yet.',
     'Configura un endpoint compatibile OpenAI in Impostazioni per trascrivere in remoto.': 'Set up an OpenAI-compatible endpoint in Settings to transcribe remotely.',
     "L'audio di questa riunione è stato eliminato dopo la trascrizione.": 'The audio of this meeting was deleted after transcription.',
     "Non c'è audio da eliminare.": 'There is no audio to delete.',
@@ -340,8 +401,8 @@ test('transcription messages of the compute server are translated', () => {
 
 test('the unpaid subscription message offers to continue without a server (wave 2)', () => {
   assert.equal(
-    backendTextItalian('Your Qamille subscription is not active: compute on the server is paused. Subscribe in Settings → Compute, or continue without a server.'),
-    'Il tuo abbonamento Qamille non è attivo: il calcolo sul server è in pausa. Abbonati da Impostazioni → Calcolo, oppure continua senza server.',
+    backendTextItalian('Your Qamille subscription is not active: compute on the server is paused. Subscribe in Settings.'),
+    'Il tuo abbonamento Qamille non è attivo: il calcolo sul server è in pausa. Abbonati dalle Impostazioni.',
   );
 });
 
@@ -421,6 +482,16 @@ test('a refused recipient and a send to check say in Italian what to do', () => 
   assert.match(backendTextItalian('Check whether this message was sent, then close its notice to use the draft again.'), /^Controlla se questo messaggio è partito/);
 });
 
+test('an alias Gmail has not verified says in Italian how to verify it', () => {
+  assert.equal(
+    backendTextItalian('Gmail has not verified info@example.com: recipients would see your main address. Add it in Gmail on the web (Settings, Accounts and Import, Send mail as), confirm it from the message Gmail sends there, then save again.'),
+    'Gmail non ha verificato info@example.com: chi riceve vedrebbe il tuo indirizzo principale. Aggiungilo in Gmail sul web (Impostazioni, Account e importazione, Invia messaggio come), confermalo dal messaggio che Gmail manda a quell’indirizzo, poi salva di nuovo.',
+  );
+  // Without Gmail's answer it cannot be added by hand either, and the question waits its turn behind the actions on the mail.
+  assert.equal(backendTextItalian('Could not read Gmail aliases. Check the connection and try again. If you use your own Google project, check that Gmail API is enabled.'), 'Impossibile leggere gli alias di Gmail. Controlla la connessione e riprova. Se usi un tuo progetto Google, controlla che Gmail API sia abilitata.');
+  assert.equal(backendTextItalian('The mail queue of this account is full; retry shortly'), 'Questa casella ha troppe azioni in attesa. Riprova tra poco.');
+});
+
 test('calendar errors say in Italian what to do', () => {
   assert.match(backendTextItalian('Invalid attendee address'), /^L’indirizzo di un invitato non è valido/);
   // Google's own words, for an address that Qamille let through.
@@ -432,4 +503,9 @@ test('calendar errors say in Italian what to do', () => {
   const split = (phase) => backendTextItalian(`Event end must be after start Calendar operation ab12, phase ${phase}. Inspect get_calendar_operation or repeat exactly this request to resume.`);
   assert.equal(split('prepared'), 'La fine deve essere dopo l’inizio.');
   assert.match(split('original_truncated'), /^La fine deve essere dopo l’inizio\. La modifica della serie è a metà/);
+});
+
+test('Gmail distinguishes a daily pause from an unavailable download counter', () => {
+  assert.match(backendTextItalian('Gmail background downloads are paused for the daily limit. They will resume automatically.'), /limite giornaliero/);
+  assert.match(backendTextItalian('Gmail background downloads are paused because the download counter is unavailable.'), /contatore/);
 });

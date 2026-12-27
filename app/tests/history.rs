@@ -183,6 +183,29 @@ fn a_known_message_is_enriched_and_keeps_its_local_state() {
 }
 
 #[test]
+fn a_message_sent_from_here_and_listed_by_gmail_is_one_row() {
+    let (context, gmail) = setup(3);
+    context.update(|store| {
+        let id = store.new_id();
+        store.emails.push(Email {
+            id, account_id: 1, folder: "Sent".into(), local_sent: true, message_id: "<qamille-1@qamille.local>".into(),
+            outgoing_fingerprint: "abc".into(), body: "In allegato.".into(), ..Default::default()
+        });
+        Ok(())
+    }).unwrap();
+    // A listing has the headers only, and the identifier without its brackets. The same one in the inbox is the copy of
+    // who writes to oneself: it stays a row of its own.
+    let named = |(uid, email): (u32, Email)| (uid, Email { message_id: "qamille-1@qamille.local".into(), ..email });
+    gmail.messages.lock().unwrap().extend([named(message(4, 4_000, "Sent")), named(message(5, 5_000, "Inbox"))]);
+    run_all(&context);
+    let store = context.read().unwrap();
+    let rows = |folder: &str| store.emails.iter().filter(|e| e.folder == folder && e.message_id.contains("qamille-1"))
+        .map(|e| (e.remote_global_id, e.uid, e.body.clone())).collect::<Vec<_>>();
+    assert_eq!(rows("Sent"), [(Some(4_000), Some(4), "In allegato.".to_string())]);
+    assert_eq!(rows("Inbox"), [(Some(5_000), Some(5), String::new())]);
+}
+
+#[test]
 fn a_new_uid_generation_walks_again_without_duplicates() {
     // EX-7
     let (context, gmail) = setup(600);

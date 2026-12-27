@@ -117,11 +117,11 @@ export default function SubscriptionPanel({ url, account, computeMode, onChanged
               if (latest.current.computeMode === 'off') await call('compute_set_mode', { mode: 'server' });
               notify(tr('Abbonamento attivo: il calcolo passa al server.', 'Subscription active: compute moves to the server.'));
             } catch (e) {
-              // Paid all the same: only the switch failed, and the Compute choice above makes it.
+              // Paid all the same: only the switch failed.
               setError(
                 tr(
-                  `Abbonamento attivo, ma il calcolo non è passato al server (scegli «Un server Qamille» in Calcolo, qui sopra): ${errorText(e)}`,
-                  `Subscription active, but compute did not move to the server (choose «A Qamille server» in Compute, above): ${errorText(e)}`,
+                  `Abbonamento attivo, ma il calcolo non è ancora passato al server: ${errorText(e)}`,
+                  `Subscription active, but compute has not moved to the server yet: ${errorText(e)}`,
                 ),
               );
             }

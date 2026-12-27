@@ -15,6 +15,7 @@ import Panel from '../ui/Panel';
 import SearchField from '../ui/SearchField';
 import { call, CommandError, desktop, errorText, initials } from '../lib/api';
 import { bookLabel, folderLabel, isItalian, tr } from '../lib/i18n';
+import { vcfText } from '../lib/contact-edit';
 import { contactSyncNotice } from '../lib/contact-sync-notice';
 import { signInStopped } from '../lib/google-sign-in';
 import { bookGroups } from '../lib/account-groups';
@@ -92,7 +93,7 @@ export default function Contacts({ accounts, notify, writeTo }: ContactsProps) {
   }));
   const fileInput = useRef<HTMLInputElement>(null);
   const sequence = useRef(0);
-  const requested = useRef({ query: '', limit: CONTACT_PAGE_SIZE });
+  const requested = useRef<{ query: string; limit: number; reach?: string }>({ query: '', limit: CONTACT_PAGE_SIZE });
   const notifyRef = useRef(notify);
   notifyRef.current = notify;
   const say = (message: string, error?: boolean) => notifyRef.current(message, error);
@@ -122,6 +123,7 @@ export default function Contacts({ accounts, notify, writeTo }: ContactsProps) {
             include_hidden: showHidden,
             offset,
             limit,
+            reach: requested.current.reach,
           },
         }),
         call<DuplicateView[]>('contacts_duplicates', { includePossible: true }),
@@ -247,6 +249,7 @@ export default function Contacts({ accounts, notify, writeTo }: ContactsProps) {
           });
     s.form = null;
     s.selectedId = result.id;
+    requested.current.reach = result.id; // also for the reading that `contacts-changed` starts
     await load();
   }
   function askDelete(c: ContactView) {
@@ -390,7 +393,7 @@ export default function Contacts({ accounts, notify, writeTo }: ContactsProps) {
     if (!file) return;
     await run(async () => {
       const report = await call<{ added: number; skipped: number }>('contacts_import_vcf', {
-        text: await file.text(),
+        text: vcfText(await file.arrayBuffer()),
       });
       await load();
       say(

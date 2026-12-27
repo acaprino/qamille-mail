@@ -44,7 +44,8 @@ try {
     const item = list.items.find(item => item.subject === subject);
     if (!item) throw new Error('Sample message missing');
     const before = await invoke('read_mail', { id: item.id });
-    await invoke('prefetch_mail', { ids: [item.id] });
+    const rows = [{ account_id: item.account_id, id: item.id, revision: item.revision, members_revision: '' }];
+    await invoke('prefetch_mail', { request: { generation: Date.now(), view: 'messages', rows } });
     const after = await invoke('read_mail', { id: item.id });
     if (after.read !== before.read) throw new Error('Prefetch must not mark messages read');
   }, subject);

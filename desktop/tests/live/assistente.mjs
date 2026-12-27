@@ -2,6 +2,7 @@
 // riunioni.mjs uses the same model for the transcriptions and the summaries of the meetings.
 import http from 'node:http';
 import { assert, CALENDAR, ME, until } from '../support/live-app.mjs';
+import { date } from './dati.mjs';
 
 export const asked = [];
 /** What the model does with the next requests: `answer` may read the request, `hold` is a promise it waits for first. */
@@ -154,13 +155,16 @@ export default [
   ['«Quali meeting ho in programma?» e altre domande sugli impegni leggono il calendario', async (app) => {
     const start = new Date(Date.now() + 3_600_000);
     app.google.calendars.put(ME, { summary: 'Incontro con il geometra', start: { dateTime: start.toISOString() }, end: { dateTime: new Date(start.getTime() + 3_600_000).toISOString() } });
-    await synced(app, ['Incontro con il geometra']);
+    app.google.calendars.put(ME, { summary: 'Fiera dei colori', start: { date: date(1) }, end: { date: date(2) } });
+    await synced(app, ['Incontro con il geometra', 'Fiera dei colori']);
     await app.place('Assistente');
     for (const [question, answer] of [
       ['Quali meeting ho in programma?', 'Hai un incontro con il geometra.'],
       ['Che riunioni ho domani?', 'Domani non hai riunioni.'],
       ['Che impegni ho oggi?', 'Oggi vedi il geometra.'],
     ]) assert.ok(prompt(await answered(app, question, answer)).includes(`Event Incontro con il geometra on ${inRome(start)}\n`), question);
+    const fair = await answered(app, 'Che impegni ho domani?', 'Domani c’è la fiera.');
+    assert.ok(prompt(fair).includes(`Event Fiera dei colori on ${inRome(Date.now() + 86_400_000).slice(0, 15)}, all day\n`), 'a whole day says its date and no hour');
   }],
   ['Un errore del modello si legge e «Riprova» funziona', async (app) => {
     await app.place('Assistente');

@@ -22,6 +22,8 @@ pub const MAINTENANCE_INTERVAL: Duration = Duration::from_secs(60);
 /// the default cadence that is roughly every ten minutes, far away from any
 /// user write, and a failing attempt is simply the next pass's job.
 const CHECKPOINT_EVERY: u64 = 10;
+/// Between two steps of the conversations: a write of the person that is waiting goes first.
+const CONVERSATION_PAUSE: Duration = Duration::from_millis(10);
 
 pub struct MaintenanceService {
     context: Arc<ServiceContext>,
@@ -37,6 +39,9 @@ pub struct MaintenanceService {
     completed: Mutex<Option<Instant>>,
     /// Passes run by this service instance, for the checkpoint cadence.
     passes: AtomicU64,
+    /// Held while the conversations are brought up to date. Apart from `pass`: building those of a
+    /// large mailbox takes a while, and a pass asked for by an eviction does not wait for it.
+    conversations: Mutex<()>,
 }
 
 impl MaintenanceService {
@@ -51,6 +56,7 @@ impl MaintenanceService {
             pass: Mutex::new(()),
             completed: Mutex::new(None),
             passes: AtomicU64::new(0),
+            conversations: Mutex::new(()),
         }
     }
 
@@ -60,8 +66,18 @@ impl MaintenanceService {
     /// outside of any write transaction. A failure is returned to the caller
     /// and retried by the next pass; it never marks anything lost. Every
     /// `CHECKPOINT_EVERY`-th pass also runs the store's log checkpoint; that
-    /// is best-effort and never changes the pass's outcome.
+    /// is best-effort and never changes the pass's outcome. The conversations come last.
     pub fn run_once(&self) -> AppResult<()> {
+        let result = self.reconcile();
+        // No list reads them yet, so their failure is not the person's problem: the store
+        // keeps the reason and the next pass tries again.
+        if let Err(error) = self.maintain_conversations() {
+            eprintln!("The conversations wait for the next pass: {}", error.code);
+        }
+        result
+    }
+
+    fn reconcile(&self) -> AppResult<()> {
         let _pass = self.pass_lock();
         let result = self.context.cleanup_mail_cache();
         let passes = self.passes.fetch_add(1, Ordering::AcqRel) + 1;
@@ -70,6 +86,15 @@ impl MaintenanceService {
         }
         *self.completed_lock() = Some(Instant::now());
         result
+    }
+
+    /// Every step there is to do, one after the other. A pass that finds another one at it leaves it to that one.
+    fn maintain_conversations(&self) -> AppResult<()> {
+        let Ok(_alone) = self.conversations.try_lock() else { return Ok(()) };
+        while self.context.repository.maintain_conversations(self.context.clock.now())? {
+            std::thread::sleep(CONVERSATION_PAUSE);
+        }
+        Ok(())
     }
 
     /// When the next pass is due: `interval` after the last one. `None` means

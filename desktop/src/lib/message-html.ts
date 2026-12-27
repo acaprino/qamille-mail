@@ -30,6 +30,13 @@ export function messageDocument(html: string, dark = false): string {
   });
   const parsed = new DOMParser().parseFromString(clean, 'text/html');
   parsed.documentElement.dataset.scheme = dark ? 'dark' : 'light';
+  // The frame takes its height from the message: a page as tall as its window (height:100%, min-height:100vh) would
+  // take it back from the frame, which then never grows, or never stops. Inline, because the sender may say !important.
+  for (const page of [parsed.documentElement, parsed.body]) {
+    page.style.setProperty('height', 'auto', 'important');
+    page.style.setProperty('min-height', '0', 'important');
+    page.style.setProperty('max-height', 'none', 'important');
+  }
   const policy = parsed.createElement('meta');
   policy.setAttribute('http-equiv', 'Content-Security-Policy');
   policy.setAttribute(
@@ -45,4 +52,16 @@ export function messageDocument(html: string, dark = false): string {
   // The policy must precede everything that can load a resource.
   parsed.head.prepend(policy, referrer, style);
   return `<!doctype html>${parsed.documentElement.outerHTML}`;
+}
+
+/** The part of the message a picture asks for (`cid:`), named as its Content-ID; `null` for any other address. */
+export function contentId(src: string | null): string | null {
+  const name = /^\s*cid:(.*\S)/is.exec(src ?? '')?.[1];
+  if (!name) return null;
+  try {
+    return decodeURIComponent(name);
+  } catch {
+    // Not percent-encoded: the name as written.
+    return name;
+  }
 }

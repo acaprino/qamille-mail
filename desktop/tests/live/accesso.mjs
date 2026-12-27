@@ -35,6 +35,7 @@ export default [
     // Only the mail: the areas of the calendar and of the contacts, that may run after this step alone, start without theirs.
     const page = await app.approve(ME, MAIL);
     assert.equal(page.searchParams.get('access_type'), 'offline');
+    assert.equal(page.searchParams.get('prompt'), 'select_account consent');
     await app.row('Benvenuta in studio').first().waitFor({ timeout: 60000 });
     assert.deepEqual(await accounts(app), [ME]);
   }],
@@ -184,9 +185,39 @@ export default [
     await again.click();
     const page = await app.approve(ME, MAIL);
     assert.equal(page.searchParams.get('login_hint'), ME);
+    assert.equal(page.searchParams.get('prompt'), 'consent');
     await again.waitFor({ state: 'hidden', timeout: 60000 });
     await app.folder('Posta in arrivo');
     await app.row('Dopo il nuovo accesso').waitFor({ timeout: 60000 });
+    await app.button(/^Chiudi la notifica: Sincronizzazione non completata/).first().waitFor({ state: 'hidden' });
+  }],
+  ['Con una password per le app revocata «Ricollega» chiede quella nuova, e la posta torna subito', async (app) => {
+    const password = app.google.passwords.get(OTHER);
+    const again = app.button(`Ricollega ${OTHER}`);
+    app.google.passwords.set(OTHER, 'cambiata altrove');
+    try {
+      await app.section('Account');
+      await app.button('Sincronizza posta').click();
+      await again.waitFor({ timeout: 60000 });
+    } finally { app.google.passwords.set(OTHER, password); }
+    app.google.mailbox(OTHER).add(compose({ from: BRUNO, to: OTHER, subject: 'Con la password nuova', body: 'Di nuovo qui.' }));
+    await app.button(/^Chiudi la notifica: Sincronizzazione non completata: .*Ricollega questa casella/).waitFor();
+    assert.match(await app.button('Sincronizza posta').getAttribute('title') ?? '', /Google ha rifiutato/);
+    await again.click();
+    const box = app.page.getByRole('dialog', { name: `Ricollega ${OTHER}` });
+    assert.equal(await box.getByLabel(/^Email/).inputValue(), OTHER);
+    assert.ok(await box.getByLabel(/^Email/).isDisabled());
+    const field = box.getByLabel(/^Password per le app/);
+    await until('the open dialog gives the password field focus', () => field.evaluate((input) => input === document.activeElement));
+    assert.equal(await field.inputValue(), '');
+    await field.fill(password);
+    await app.button('Collega account', box).click();
+    await box.waitFor({ state: 'hidden' });
+    await again.waitFor({ state: 'hidden', timeout: 60000 });
+    await app.folder('Posta in arrivo');
+    await app.row('Con la password nuova').waitFor({ timeout: 60000 });
+    await app.button(/^Chiudi la notifica: Sincronizzazione non completata/).first().waitFor({ state: 'hidden' });
+    assert.ok(!app.session.consoleProblems.some((line) => line.includes('showing notices one at a time')), 'the notification column stayed healthy');
   }],
   ['Una sincronizzazione non riuscita si legge, l’avviso si chiude e «Riprova» porta la posta', async (app) => {
     const failed = app.page.getByText('Sincronizzazione non riuscita', { exact: true });

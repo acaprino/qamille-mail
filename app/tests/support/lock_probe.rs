@@ -95,6 +95,9 @@ impl MailGateway for ProbeMail {
         self.record("load_body_preview", account.id);
         self.inner.load_body_preview(account, email)
     }
+    fn load_local_body(&self, account: &Account, email: &Email, max_bytes: usize) -> AppResult<Option<Email>> {
+        self.inner.load_local_body(account, email, max_bytes)
+    }
     fn authorize_read(&self, account: &Account) -> AppResult<()> {
         self.inner.authorize_read(account)
     }

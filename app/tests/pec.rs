@@ -1,5 +1,6 @@
 //! Certified mailboxes (PEC): reading the provider's envelopes, following a sent message through
 //! its receipts, and keeping the mailbox against a server that is played in memory.
+use qamille::infrastructure::providers::imap::protocol;
 use qamille::{
     application::{AppError, AppResult, ServiceContext, drafts::DraftService, mail::MailService, ports::*},
     domain::pec::{self, PecKind, PecState},
@@ -86,6 +87,12 @@ struct Server {
     selected: usize,
     capabilities: &'static str,
     commands: Vec<String>,
+    /// A warning comes before the `+` of an upload.
+    warns_before_upload: bool,
+    /// The server refuses the next complete literal, after accepting its size.
+    rejects_literal: bool,
+    /// A longer upload is refused in place of the `+`: until then a server knows its size, not its text.
+    largest_upload: Option<usize>,
     /// The body of this message is refused.
     refused: Option<u32>,
     /// The connection drops during the next upload.
@@ -171,8 +178,15 @@ impl Write for Wire {
                     break;
                 }
                 let raw: Vec<u8> = self.input.drain(..length + 2).take(*length).collect();
-                self.server.lock().unwrap().put(folder, "\\Seen", raw);
-                self.output.extend(format!("{tag} OK appended\r\n").bytes());
+                // Only a client out of step sends more than it announced: the rest is no command.
+                self.input.clear();
+                let reject = std::mem::take(&mut self.server.lock().unwrap().rejects_literal);
+                if reject {
+                    self.output.extend(format!("{tag} NO [OVERQUOTA] cannot save\r\n").bytes());
+                } else {
+                    self.server.lock().unwrap().put(folder, "\\Seen", raw);
+                    self.output.extend(format!("{tag} OK appended\r\n").bytes());
+                }
                 self.append = None;
                 continue;
             }
@@ -184,7 +198,14 @@ impl Write for Wire {
                 if std::mem::take(&mut self.server.lock().unwrap().drops_upload) {
                     return Ok(bytes.len());
                 }
-                let length = line.rsplit_once('{').unwrap().1.trim_end_matches('}').parse().unwrap();
+                let length: usize = line.rsplit_once('{').unwrap().1.trim_end_matches('}').parse().unwrap();
+                if self.server.lock().unwrap().largest_upload.is_some_and(|largest| length > largest) {
+                    self.output.extend(format!("{} NO [TOOBIG] too large\r\n", line.split(' ').next().unwrap()).bytes());
+                    continue;
+                }
+                if self.server.lock().unwrap().warns_before_upload {
+                    self.output.extend(b"* NO Disk is 98% full\r\n");
+                }
                 self.append = Some((line.split(' ').next().unwrap().into(), line.split('"').nth(1).unwrap().into(), length));
                 self.output.extend(b"+ go\r\n");
             } else {
@@ -207,12 +228,16 @@ struct Gateway {
     local: gateway::PecGateway,
 }
 impl Gateway {
-    fn session(&self) -> imap::Session<Wire> {
+    fn session(&self) -> protocol::Session<Wire> {
         let wire = Wire { server: self.server.clone(), input: vec![], output: VecDeque::new(), append: None };
-        imap::Client::new(wire).login("user", "secret").map_err(|(error, _)| error).unwrap()
+        protocol::Client::new(wire).login("user", "secret").map_err(|(error, _)| error).unwrap()
     }
 }
 impl MailGateway for Gateway {
+    fn send_warnings(&self, account: &Account, sender: &str, message: OutgoingMessage)
+        -> AppResult<Vec<qamille::domain::outbox::SendWarning>> {
+        self.local.send_warnings(account, sender, message)
+    }
     fn capabilities(&self, account: &Account) -> qamille::domain::outbox::ProviderCapabilities {
         self.local.capabilities(account)
     }
@@ -224,6 +249,9 @@ impl MailGateway for Gateway {
     }
     fn load_body(&self, account: &Account, email: &Email) -> AppResult<Email> {
         self.local.load_body(account, email)
+    }
+    fn load_local_body(&self, account: &Account, email: &Email, max_bytes: usize) -> AppResult<Option<Email>> {
+        self.local.load_local_body(account, email, max_bytes)
     }
     fn originals(&self, account: &Account, emails: &[Email]) -> AppResult<Vec<Vec<u8>>> {
         self.local.originals(account, emails)
@@ -442,6 +470,16 @@ fn a_message_sent_from_here_is_filed_once_in_the_sent_folder_of_the_server() {
 }
 
 #[test]
+fn spedite_is_a_sent_folder() {
+    // Its name in the webmail of Legalmail, which does not say that it marks it.
+    let mailbox = Mailbox::new(u64::MAX);
+    mailbox.server().folder("INBOX/Posta inviata").name = "INBOX/Spedite";
+    mailbox.server().put("INBOX/Spedite", "\\Seen", mine());
+    mailbox.sync();
+    assert_eq!(mailbox.kind(PecKind::Sent).folder, "Sent");
+}
+
+#[test]
 fn moves_follow_both_ways_and_nothing_is_lost_when_the_server_deletes() {
     let mailbox = Mailbox::new(u64::MAX);
     mailbox.server().put("INBOX", "", certified("opec1", "Uno"));
@@ -526,6 +564,65 @@ fn a_message_the_server_refuses_does_not_hold_back_the_others() {
     assert_eq!(mailbox.sync(), 1);
 }
 
+/// A message sent from here, whose copy waits for the server. Gives back its text, which ends with `more`.
+fn leave_copy(mailbox: &Mailbox, id: &str, more: &str) -> Vec<u8> {
+    let raw = (String::from_utf8(mine()).unwrap().replace("mio-1", id) + more).into_bytes();
+    let copies = mailbox.root.join("pec-outbox/1");
+    std::fs::create_dir_all(&copies).unwrap();
+    std::fs::write(copies.join(format!("{:x}.eml", Sha256::digest(format!("{id}@pec.example")))), &raw).unwrap();
+    mailbox.context.update(|store| {
+        let row = store.new_id();
+        store.emails.push(Email {
+            id: row, account_id: 1, folder: "Sent".into(), message_id: format!("<{id}@pec.example>"), thread_id: format!("{id}@pec.example"),
+            local_sent: true, read: true, from_addr: ME.into(), to: vec!["a@pec.example".into()], subject: "Diffida".into(), ..Default::default()
+        });
+        Ok(())
+    }).unwrap();
+    raw
+}
+fn copies_left(mailbox: &Mailbox) -> usize {
+    std::fs::read_dir(mailbox.root.join("pec-outbox/1")).unwrap().count()
+}
+/// The texts in the sent folder of the server.
+fn filed(mailbox: &Mailbox) -> Vec<Vec<u8>> {
+    mailbox.server().folder("INBOX/Posta inviata").mail.iter().map(|m| m.raw.clone()).collect()
+}
+
+#[test]
+fn a_warning_before_the_continuation_does_not_cancel_or_duplicate_a_sent_copy() {
+    let mailbox = Mailbox::new(u64::MAX);
+    let copies = ["mio-1", "mio-2"].map(|id| leave_copy(&mailbox, id, ""));
+    mailbox.server().put("INBOX", "", certified("opec1", "Uno"));
+    mailbox.server().warns_before_upload = true;
+    mailbox.sync();
+    let mut both = filed(&mailbox);
+    both.sort();
+    assert_eq!(both, copies, "each of them once and whole");
+    mailbox.sync();
+    assert_eq!(copies_left(&mailbox), 0);
+}
+
+#[test]
+fn a_sent_copy_the_server_refuses_does_not_hold_back_the_others() {
+    let long = "Testo\r\n".repeat(100);
+    // Both ways round: the order of the files in a folder is not the same on every disk.
+    for refused in ["mio-1", "mio-2"] {
+        let mailbox = Mailbox::new(u64::MAX);
+        let copies = ["mio-1", "mio-2"].map(|id| leave_copy(&mailbox, id, if id == refused { long.as_str() } else { "" }));
+        let largest = mine().len();
+        mailbox.server().largest_upload = Some(largest);
+        for _ in 0..2 {
+            let (_, told) = mailbox.troubled_sync();
+            assert!(told.contains("Sent folder"), "{told}");
+        }
+        assert_eq!(filed(&mailbox), copies.iter().filter(|raw| raw.len() == largest).cloned().collect::<Vec<_>>(), "{refused}");
+        mailbox.server().largest_upload = None;
+        mailbox.sync();
+        mailbox.sync();
+        assert_eq!((filed(&mailbox).len(), copies_left(&mailbox)), (2, 0), "{refused}");
+    }
+}
+
 #[test]
 fn the_reason_of_a_delay_goes_away_with_the_delivery() {
     let mailbox = Mailbox::new(u64::MAX);
@@ -588,4 +685,135 @@ fn an_envelope_is_known_by_its_headers_never_by_its_subject() {
     // A provider's notice without its XML file is still linked through the header.
     let bare = pec::open(b"X-Ricevuta: non-accettazione\r\nX-Riferimento-Message-ID: <mio-1@pec.example>\r\n\r\nno").unwrap();
     assert_eq!((bare.info.kind, bare.info.reference.as_str()), (PecKind::Refused, "mio-1@pec.example"));
+}
+
+#[test]
+fn a_refusal_after_upload_ends_the_session_without_losing_any_mail() {
+    let mailbox = Mailbox::new(u64::MAX);
+    let copies = ["mio-1", "mio-2"].map(|id| leave_copy(&mailbox, id, ""));
+    mailbox.server().put("INBOX", "", certified("opec1", "Uno"));
+    mailbox.server().rejects_literal = true;
+    let (added, told) = mailbox.troubled_sync();
+    assert_eq!(added, 1);
+    assert!(told.contains("Sent folder"), "{told}");
+    assert_eq!(mailbox.server().commands.iter().filter(|c| *c == "APPEND").count(), 1);
+    assert!(filed(&mailbox).is_empty());
+    assert_eq!(copies_left(&mailbox), 2);
+    mailbox.sync();
+    let mut both = filed(&mailbox);
+    both.sort();
+    assert_eq!(both, copies);
+    mailbox.sync();
+    assert_eq!(copies_left(&mailbox), 0);
+}
+
+#[test]
+fn the_desktop_catalog_and_the_mail_adapter_agree_on_every_host() {
+    use gateway::catalog::{entries, for_host};
+    let catalog = entries();
+    let preview: serde_json::Value = serde_json::from_str(include_str!("../../desktop/src/lib/pec-preview.json")).unwrap();
+    assert_eq!(serde_json::to_value(&catalog).unwrap(), preview);
+    for item in catalog {
+        let operator = for_host(&item.servers.imap_host.to_uppercase());
+        assert_eq!(operator.entry().id, item.id);
+        assert_eq!(operator.retry_password(), !matches!(item.id, "legalmail" | "namirial"));
+        assert!(!operator.retry_refused_delivery("SMTP: permanent error (550): bad address"));
+        assert!(operator.retry_refused_delivery("SMTP: transient error (421): unavailable"));
+    }
+    for host in ["imap.studio.example", "imaps.pec.aruba.it.example", ""] {
+        assert_eq!(for_host(host).entry().id, "other");
+    }
+}
+
+#[test]
+fn aruba_advises_before_sending_without_blocking_ordinary_validation() {
+    use qamille::domain::outbox::SendWarning;
+    let mailbox = Mailbox::new(u64::MAX);
+    let drafts = DraftService::new(mailbox.context.clone());
+    let file = mailbox.root.join("allegato.ExE");
+    std::fs::write(&file, b"example").unwrap();
+    mailbox.context.update(|store| {
+        store.accounts[0].imap_host = "imap.pec.it".into();
+        store.drafts = vec![Draft {
+            id: 5, account_id: 1, updated: 20,
+            to: (0..500).map(|id| format!("test{id}@example.org")).collect::<Vec<_>>().join(","),
+            cc: "studio@example.org".into(),
+            attachments: vec![file.to_string_lossy().into_owned()],
+            ..Default::default()
+        }];
+        Ok(())
+    }).unwrap();
+    assert!(drafts.send_warnings(5, 19).is_err());
+    let warnings = drafts.send_warnings(5, 20).unwrap();
+    assert!(warnings.contains(&SendWarning::Recipients { actual: 501, limit: 500 }));
+    assert!(warnings.contains(&SendWarning::File { name: "allegato.ExE".into() }));
+    assert!(drafts.validate_send(5).is_ok());
+    mailbox.context.update(|store| {
+        store.accounts[0].imap_host = "imap.private.example".into();
+        Ok(())
+    }).unwrap();
+    assert_eq!(drafts.send_warnings(5, 20).unwrap(), [SendWarning::MissingSubject], "advice for every mailbox, not of this provider");
+    assert!(mailbox.server().commands.is_empty());
+}
+
+#[test]
+fn pu08_the_general_and_the_provider_warnings_are_one_question_about_one_revision() {
+    use qamille::{application::undo::UndoService, domain::outbox::SendWarning};
+    let mailbox = Mailbox::new(u64::MAX);
+    let drafts = DraftService::new(mailbox.context.clone());
+    let undo = UndoService::new(mailbox.context.clone(), mailbox.mail.clone(), drafts.clone());
+    let many = (0..501).map(|id| format!("test{id}@example.org")).collect::<Vec<_>>().join(",");
+    mailbox.context.update(|store| {
+        store.accounts[0].imap_host = "imap.pec.it".into();
+        store.drafts = vec![Draft { id: 5, account_id: 1, updated: 20, to: many.clone(), body: "In allegato la diffida".into(), ..Default::default() }];
+        Ok(())
+    }).unwrap();
+    let three = [SendWarning::MissingAttachment, SendWarning::MissingSubject, SendWarning::Recipients { actual: 501, limit: 500 }];
+    assert_eq!(drafts.send_warnings(5, 20).unwrap(), three);
+    assert_eq!(serde_json::to_value(&three).unwrap(), serde_json::json!([
+        { "kind": "missing_attachment" }, { "kind": "missing_subject" }, { "kind": "recipients", "actual": 501, "limit": 500 },
+    ]), "the names the page reads");
+
+    // Another window changes the text before the answer: nothing leaves, and the new question is about the new text.
+    let draft = mailbox.context.read().unwrap().drafts[0].clone();
+    let changed = drafts.save(Draft { body: "La diffida segue per posta".into(), ..draft }).unwrap();
+    assert_eq!(undo.queue_send(5, 20, &three).unwrap_err().code, "revision_conflict");
+    let two = drafts.send_warnings(5, changed.updated).unwrap();
+    assert_eq!(two, three[1..]);
+    assert_eq!(undo.queue_send(5, changed.updated, &three).unwrap_err().code, "send_confirmation_required");
+
+    // What cannot be sent is refused, whatever was accepted.
+    let wrong = drafts.save(Draft { to: format!("{many},non un indirizzo"), ..changed }).unwrap();
+    assert!(drafts.send_warnings(5, wrong.updated).unwrap_err().message.contains("non un indirizzo"));
+    assert_eq!(undo.queue_send(5, wrong.updated, &two).unwrap_err().code, "validation");
+    assert!(mailbox.context.read().unwrap().undo_actions.is_empty());
+
+    let right = drafts.save(Draft { to: many, ..wrong }).unwrap();
+    undo.queue_send(5, right.updated, &two).unwrap();
+    assert_eq!(mailbox.context.read().unwrap().undo_actions.len(), 1);
+    assert!(mailbox.server().commands.is_empty());
+}
+
+#[test]
+fn aruba_counts_each_recipient_and_the_entire_encoded_message() {
+    use gateway::catalog::for_host;
+    use qamille::domain::outbox::SendWarning;
+    for host in ["imaps.pec.aruba.it", "IMAP.PEC.IT"] {
+        let limits = for_host(host).send_limits().unwrap();
+        assert!(limits.warnings([499, 1, 0], 200_000, &["fattura.xml.p7m".into()]).is_empty());
+        assert!(limits.warnings([1, 1, 0], 50_000_000, &[]).is_empty());
+        assert_eq!(limits.warnings([1, 2, 0], 50_000_000, &[]),
+            [SendWarning::Size { bytes: 50_000_000, recipients: 3, limit: 100_000_000 }]);
+        assert_eq!(limits.warnings([1, 0, 0], 100_000_001, &["C:\\office\\report.Ps1".into()]).len(), 2);
+    }
+    assert!(for_host("imap.pec.it.example").send_limits().is_none());
+}
+
+#[test]
+fn legalmail_recognizes_spedite_without_a_special_use_attribute() {
+    let mailbox = Mailbox::new(u64::MAX);
+    mailbox.server().folder("INBOX/Posta inviata").name = "Spedite";
+    let copy = leave_copy(&mailbox, "legalmail-1", "");
+    mailbox.sync();
+    assert_eq!(mailbox.server().folder("Spedite").mail[0].raw, copy);
 }

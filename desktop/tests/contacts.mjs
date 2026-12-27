@@ -45,6 +45,22 @@ async function step(name, work) {
   results.push(name);
   console.log(`PASS ${name}`);
 }
+// The preview answers at once. Here Contacts opens in a page of its own where a command can wait: `held` runs in it first
+// and sets `window.held(command)`, which returns the promise to answer with, or nothing to let the preview answer.
+const slowPage = async (held) => {
+  const other = await context.newPage();
+  await other.route(/\/src\/lib\/api\.ts/, async (route) => {
+    const response = await route.fetch();
+    const code = await response.text();
+    const body = code.replace('previewCommand(command, args)', 'window.held?.(command) ?? previewCommand(command, args)');
+    assert.notEqual(body, code);
+    await route.fulfill({ response, body });
+  });
+  await other.addInitScript(held);
+  await other.goto(base);
+  await other.locator('[data-slot="toolbar-tabs"]').getByRole('button', { name: 'Contacts' }).click();
+  return other;
+};
 
 try {
   await step('Contacts opens from the sidebar with a heading and the unified list', async () => {
@@ -139,6 +155,27 @@ try {
     await expect(dialog.getByRole('status')).toContainText('Ada Lovelace');
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await expect(dialog).toHaveCount(0);
+  });
+
+  await step('The warning of a double stays when the answer on the name alone comes last', async () => {
+    const other = await slowPage(() => {
+      let asked = 0;
+      window.held = (command) => {
+        if (command === 'contacts_similar' && ++asked === 1) return new Promise((resolve) => (window.answerTheName = () => resolve([])));
+      };
+    });
+    await other.getByRole('button', { name: 'New contact' }).click();
+    const dialog = other.getByRole('dialog', { name: 'New contact' });
+    await dialog.getByLabel('Name', { exact: true }).fill('Zed Nobody');
+    await dialog.getByLabel('Email 1', { exact: true }).fill('ada@example.test');
+    await dialog.getByLabel('Email 1', { exact: true }).blur();
+    await expect(dialog.getByRole('status')).toContainText('Ada Lovelace');
+    await other.evaluate(() => {
+      window.answerTheName();
+      return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
+    await expect(dialog.getByRole('status')).toContainText('Ada Lovelace', { timeout: 1000 });
+    await other.close();
   });
 
   await step('A contact seen only in mail is read-only and can be added to a book', async () => {
@@ -250,24 +287,14 @@ try {
   });
 
   await step('The wait for Google can be stopped while a contact is saved', async () => {
-    const other = await context.newPage();
-    // The preview answers at once: this page's command layer waits, as when Google's page is never answered.
-    await other.route(/\/src\/lib\/api\.ts/, async (route) => {
-      const response = await route.fetch();
-      const code = await response.text();
-      const held = code.replace('previewCommand(command, args)', 'window.held?.(command) ?? previewCommand(command, args)');
-      assert.notEqual(held, code);
-      await route.fulfill({ response, body: held });
-    });
-    await other.addInitScript(() => {
+    // As when Google's page is never answered.
+    const other = await slowPage(() => {
       window.held = (command) => {
         if (command === 'contacts_authorize')
           return new Promise((_, reject) => (window.stopConsent = () => reject(new Error('Sign-in stopped.'))));
         if (command === 'cancel_google_sign_in') return window.stopConsent(), Promise.resolve(true);
       };
     });
-    await other.goto(base);
-    await other.locator('[data-slot="toolbar-tabs"]').getByRole('button', { name: 'Contacts' }).click();
     const allow = other.getByRole('button', { name: 'Allow reading' });
     await allow.click();
     await expect(allow).toHaveCount(0);
@@ -301,6 +328,27 @@ try {
     await expect(row('Page fixture 500')).toHaveCount(0);
     await expect(more).toHaveCount(0);
     await search.fill('');
+  });
+
+  await step('A contact saved after the first page opens and is in the list', async () => {
+    const opened = (name) => page.getByRole('heading', { level: 2, name, exact: true });
+    await expect(row('Ada Lovelace')).toHaveCount(1); // the search of the step before is over: the whole list is back
+    await page.getByRole('button', { name: 'New contact' }).click();
+    const created = page.getByRole('dialog', { name: 'New contact' });
+    await created.getByLabel('Name', { exact: true }).fill('Zz last of all');
+    await created.getByRole('button', { name: 'Save' }).click();
+    await expect(opened('Zz last of all')).toBeVisible();
+    await expect(row('Zz last of all')).toHaveCount(1);
+    await expect(row('Page fixture 500')).toHaveCount(1); // the ones in between are there too
+    // Another reading that nobody asked for, as the program starts after every save: «Refresh now» is there again when it is over.
+    const actions = page.getByRole('button', { name: 'More address book actions' });
+    await actions.click();
+    await page.getByRole('menuitem', { name: 'Refresh now' }).click();
+    await expect(actions).toHaveAttribute('aria-expanded', 'false');
+    await actions.click();
+    await expect(page.getByRole('menuitem', { name: 'Refresh now' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(opened('Zz last of all')).toBeVisible();
   });
 
   await step('The composer completes recipients from the unified book', async () => {

@@ -28,10 +28,21 @@ fn verified_location(location: &RemoteLocation, email: &Email) -> bool {
         && location.uid_validity == email.remote_uid_validity
 }
 
+/// The copy written here when a message left, and Gmail's own among the sent as a listing gives it: without its text,
+/// so without its fingerprint. Qamille wrote that Message-ID for that one delivery, and only the owner puts messages
+/// among the sent.
+fn own_sent(local: &Email, listed: &Email) -> bool {
+    local.local_sent && local.remote_global_id.is_none()
+        && listed.remote_global_id.is_some() && listed.folder == "Sent"
+        && !local.message_id.is_empty()
+        && local.message_id.trim_matches(['<', '>']) == listed.message_id.trim_matches(['<', '>'])
+}
+
 /// The same IMAP location may be matched while upgrading legacy records that
 /// lack UIDVALIDITY. Reusing cached payload still requires the provider to verify
 /// that generation and content. Across folders, only a verified alias or a full
 /// content hash is accepted; identical RFC headers alone never merge messages.
+/// The one exception is a message sent from here (`own_sent`).
 pub fn same_message(left: &Email, right: &Email) -> bool {
     if left.account_id != right.account_id || !compatible_hashes(left, right) {
         return false;
@@ -43,6 +54,7 @@ pub fn same_message(left: &Email, right: &Email) -> bool {
         && !left.message_id.is_empty()
         && left.message_id.trim_matches(['<', '>']) == right.message_id.trim_matches(['<', '>'])
     { return true; }
+    if own_sent(left, right) || own_sent(right, left) { return true; }
     let same_canonical_folder = same_folder(
         left.remote_folder.as_deref().unwrap_or("INBOX"),
         right.remote_folder.as_deref().unwrap_or("INBOX"),
@@ -75,6 +87,29 @@ pub fn same_message(left: &Email, right: &Email) -> bool {
         return true;
     }
     !left.remote_content_hash.is_empty() && left.remote_content_hash == right.remote_content_hash
+}
+
+/// Changes when what a message says changes, never when it is read, moved or labelled. Only this
+/// process compares it: it is not an identity, and it is never stored.
+pub fn content_revision(email: &Email) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hash = DefaultHasher::new();
+    (email.id, email.account_id, &email.message_id, email.remote_global_id, &email.remote_content_hash).hash(&mut hash);
+    (email.remote_only, email.date, &email.subject, &email.from_addr, &email.body, &email.body_html).hash(&mut hash);
+    for file in &email.attachments {
+        (file.id, &file.name, file.size).hash(&mut hash);
+    }
+    format!("{:016x}", hash.finish())
+}
+
+/// The same, for the messages of one conversation in whatever order they come.
+pub fn members_revision<'a>(members: impl IntoIterator<Item = &'a Email>) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut members: Vec<_> = members.into_iter().map(|email| (email.id, content_revision(email))).collect();
+    members.sort_unstable();
+    let mut hash = DefaultHasher::new();
+    members.hash(&mut hash);
+    format!("{:016x}", hash.finish())
 }
 
 /// A recipient as a draft holds it: an address, or `name <address>` where the name may contain any
@@ -163,6 +198,23 @@ mod tests {
         right.remote_folder = Some("Archive".into());
         right.uid = Some(20);
         assert!(!same_message(&left, &right));
+    }
+    #[test]
+    fn a_message_sent_from_here_is_the_one_gmail_lists_among_the_sent() {
+        let local = Email { local_sent: true, folder: "Sent".into(), uid: None, message_id: "<same-header@example.com>".into(), ..email() };
+        let listed = Email { folder: "Sent".into(), remote_folder: Some("All Mail".into()), remote_global_id: Some(1), date: 101, ..email() };
+        assert!(same_message(&local, &listed) && same_message(&listed, &local));
+        for other in [
+            Email { folder: "Inbox".into(), ..listed.clone() },
+            Email { message_id: "another@example.com".into(), ..listed.clone() },
+            Email { account_id: 2, ..listed.clone() },
+            Email { remote_global_id: None, ..listed.clone() },
+        ] {
+            assert!(!same_message(&local, &other));
+        }
+        assert!(!same_message(&Email { local_sent: false, ..local.clone() }, &listed), "a header alone still proves nothing");
+        let unnamed = |row: &Email| Email { message_id: String::new(), ..row.clone() };
+        assert!(!same_message(&unnamed(&local), &unnamed(&listed)));
     }
     #[test]
     fn outgoing_fingerprint_normalizes_display_names_and_domain_case_only() {
@@ -307,24 +359,71 @@ pub fn merge_remote(existing: &mut Email, incoming: &Email) {
     }
 }
 
-/// Gives `attachments`, read again from the message of `email`, the ids its row already has: a page
-/// opens an attachment by its id, so a file known by name and type keeps it. The others get new ones.
+/// A subject or a file name comes back from a header with other spaces between its words, or with none: the rest says if it is the same.
+pub fn same_words(left: &str, right: &str) -> bool {
+    left.chars().filter(|c| !c.is_whitespace()).eq(right.chars().filter(|c| !c.is_whitespace()))
+}
+
+/// Reuse IDs in MIME order within a group of equal files. Match exact names
+/// before allowing differences in header spacing, so a near match cannot
+/// consume the ID of an exact match later in the same message.
 pub fn assign_attachment_ids(email: &Email, attachments: &mut [crate::model::Attachment]) {
-    let mut used = std::collections::HashSet::new();
-    let mut reserved: std::collections::HashSet<_> = email.attachments.iter().map(|a| a.id).collect();
-    let mut next = email.id.saturating_mul(1000);
-    for attachment in attachments {
-        if let Some((index, known)) = email.attachments.iter().enumerate().find(|(index, known)| {
-            !used.contains(index) && known.name == attachment.name && known.mime.eq_ignore_ascii_case(&attachment.mime)
-        }) {
-            used.insert(index);
-            attachment.id = known.id;
-        } else {
-            while reserved.contains(&next) { next = next.saturating_add(1); }
-            attachment.id = next;
-            reserved.insert(next);
-            next = next.saturating_add(1);
+    use std::collections::{HashMap, HashSet};
+    let mut matched = vec![None; attachments.len()];
+    let mut used = HashSet::new();
+    for exact in [true, false] {
+        let key = |a: &crate::model::Attachment| {
+            let name = if exact { a.name.clone() } else { a.name.chars().filter(|c| !c.is_whitespace()).collect() };
+            (a.mime.to_ascii_lowercase(), name)
+        };
+        let mut known = HashMap::<_, Vec<usize>>::new();
+        let mut incoming = HashMap::<_, Vec<usize>>::new();
+        for (i, file) in email.attachments.iter().enumerate() {
+            if !used.contains(&i) {
+                known.entry(key(file)).or_default().push(i);
+            }
         }
+        for (i, file) in attachments.iter().enumerate() {
+            if matched[i].is_none() {
+                incoming.entry(key(file)).or_default().push(i);
+            }
+        }
+        for (name, indices) in incoming {
+            let Some(previous) = known.get(&name) else { continue };
+            // A missing occurrence makes every following ID in this group ambiguous.
+            if previous.len() != indices.len() || (!exact && indices.len() > 1) {
+                continue;
+            }
+            for (i, &old) in indices.into_iter().zip(previous) {
+                matched[i] = Some(email.attachments[old].id);
+                used.insert(old);
+            }
+        }
+    }
+
+    // Before the common reader, unnamed files appeared as "attachment" or
+    // "inline-N.subtype". Reuse those IDs only in the same complete listing.
+    if attachments.len() == email.attachments.len() {
+        for (i, (file, old)) in attachments.iter().zip(&email.attachments).enumerate() {
+            if matched[i].is_some() || used.contains(&i) || !file.mime.eq_ignore_ascii_case(&old.mime) {
+                continue;
+            }
+            let fallback = super::message::file_name(None, &file.mime);
+            let legacy = |name: &str| name == "attachment" || name.strip_prefix("inline-")
+                .and_then(|s| s.split_once('.'))
+                .is_some_and(|(n, ext)| n.parse::<u32>().is_ok() && file.mime.split_once('/').is_some_and(|(_, sub)| sub.eq_ignore_ascii_case(ext)));
+            if (file.name == fallback && legacy(&old.name)) || (old.name == fallback && legacy(&file.name)) {
+                matched[i] = Some(old.id);
+            }
+        }
+    }
+    let mut reserved: HashSet<_> = email.attachments.iter().map(|a| a.id).collect();
+    let mut next = email.id.saturating_mul(1000);
+    for (file, known) in attachments.iter_mut().zip(matched) {
+        file.id = known.unwrap_or_else(|| {
+            while !reserved.insert(next) { next = next.wrapping_add(1); }
+            next
+        });
     }
 }
 

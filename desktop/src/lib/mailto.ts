@@ -153,8 +153,8 @@ export function onComposeRequest(handler: ComposeHandler): () => void {
   };
 }
 
-type Listen = (event: string, handler: (event: { payload: string }) => void) => Promise<() => void>;
-type Call = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
+export type Listen = (event: string, handler: (event: { payload: string }) => void) => Promise<() => void>;
+export type Call = <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
 
 export interface MailtoRouting {
   /** Opens a new message with the link's fields (`composeMailto` in App.tsx). */

@@ -65,6 +65,9 @@ flowchart TD
   A[Qualsiasi pagina] -->|«Nuovo messaggio», o N| B[Compositore vuoto: «Salvato nelle bozze»]
   B -->|scrive destinatari, oggetto, testo| C[Bozza salvata a ogni modifica]
   C -->|«Invia»| D[Compositore chiuso, avviso con «Annulla»]
+  C -->|«Invia» senza oggetto o senza il file promesso| Q[Una domanda: «Allega file», «Aggiungi oggetto», «Torna alla bozza»]
+  Q -->|corregge o torna alla bozza| C
+  Q -->|«Invia comunque»| D
   D -->|«Annulla»| C
   D -->|scade il tempo| T[Tentativo di invio]
   T -->|invio riuscito| E[Messaggio in Inviati]

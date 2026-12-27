@@ -1,0 +1,16 @@
+From: Ada <ada@example.invalid>
+To: Mia <mia@example.invalid>
+Subject: Prova
+Message-ID: <pagina@example.invalid>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary=prova
+
+--prova
+Content-Type: text/plain; charset=utf-8
+
+Riunione in sala.
+--prova
+Content-Type: text/html; charset=utf-8; name="pagina.html"
+
+<p>Riunione in <b>sala</b>.</p>
+--prova--

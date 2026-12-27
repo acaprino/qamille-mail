@@ -70,7 +70,7 @@ pub fn spawn(app: AppHandle, state: DesktopState) -> std::io::Result<()> {
                     Ok(refresh) => {
                         notices.clear();
                         for notice in refresh.notices {
-                            let _ = app.emit_to("main", "background-notice", notice);
+                            crate::notices::say(&app, notice);
                         }
                         if refresh.updated {
                             let _ = wake.send(());
@@ -92,7 +92,7 @@ impl Notices {
     }
     fn send(&mut self, app: &AppHandle, message: String) {
         if message != self.0 {
-            let _ = app.emit_to("main", "background-notice", message.clone());
+            crate::notices::say(app, message.clone());
             self.0 = message;
         }
     }
@@ -103,7 +103,7 @@ fn check(app: &AppHandle, reminders: &MeetingReminderService, notices: &mut Noti
         Ok(tick) => {
             notices.clear();
             for notice in tick.notices {
-                let _ = app.emit_to("main", "background-notice", notice);
+                crate::notices::say(app, notice);
             }
             let missing = !tick.view.chips.is_empty() && app.get_webview_window(LABEL).is_none();
             if tick.changed || missing {
@@ -124,7 +124,7 @@ pub fn present(app: &AppHandle, reminders: &MeetingReminderService) {
     match result {
         Ok(()) => last_error.clear(),
         Err(message) if *last_error != message => {
-            let _ = app.emit_to("main", "background-notice", message.clone());
+            crate::notices::say(app, message.clone());
             *last_error = message;
         }
         Err(_) => {}

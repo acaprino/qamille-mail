@@ -90,9 +90,6 @@ pub fn meeting_audio_release(uri: String) {
     crate::meeting_media::release(&uri);
 }
 #[tauri::command]
-pub async fn meeting_models(state: State<'_, DesktopState>) -> AppResult<Vec<SpeechModel>> { let s = state.meetings.clone(); blocking(move || s.models()).await }
-
-#[tauri::command]
 pub async fn meeting_confirm_close(window: tauri::WebviewWindow, italian: Option<bool>) -> AppResult<bool> {
     let italian = italian.unwrap_or(true);
     // Buttons named by what they do; Esc and the X keep recording.

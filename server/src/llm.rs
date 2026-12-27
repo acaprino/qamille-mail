@@ -318,15 +318,15 @@ pub struct BaseUrl {
 }
 
 impl BaseUrl {
-    /// Loopback, indirizzo privato, `localhost` o un nome di servizio senza punti (come i
-    /// servizi di compose, `ollama`). Un nome senza punti fatto di sole cifre o con prefisso
+    /// Loopback, indirizzo privato, `localhost`, `host.docker.internal` (il computer su cui gira
+    /// il container) o un nome di servizio senza punti (come i servizi di compose, `ollama`). Un nome senza punti fatto di sole cifre o con prefisso
     /// `0x` non è un nome: i resolver lo leggono come un IPv4 (`134744072`, `0x08080808` sono
     /// 8.8.8.8) e non è interno.
     pub fn is_internal(&self) -> bool {
         match self.host.parse::<IpAddr>() {
             Ok(ip) => is_local_or_private(ip),
             Err(_) => {
-                self.host == "localhost"
+                matches!(self.host.as_str(), "localhost" | "host.docker.internal")
                     || (!self.host.contains('.')
                         && !self.host.bytes().all(|b| b.is_ascii_digit())
                         && !self.host.starts_with("0x"))

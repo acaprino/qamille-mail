@@ -32,9 +32,96 @@ Services accept their dependencies; they do not construct platform implementatio
 Traits model replaceable I/O. The services themselves do not need redundant traits
 that just duplicate all of their methods.
 
+## Reading mail
+
+`domain/message/` owns MIME parsing. `Message::files` yields each attached file in order,
+including inline images. `Part::bytes` is the payload to save or forward. `Part::text_bytes`
+is input to preview and search. Only open a nested message when the caller enters that
+attachment. The IMAP listing and the complete message both produce `FileInfo`.
+Sections belong to the source that numbered them. Only decoded payloads have exact sizes.
+`body.rs` selects body alternatives and reading order. `encoding.rs` separates
+transport decoding from charset conversion. If the declared transfer encoding
+is invalid, the saved file retains its original bytes. `files.rs` resolves
+attachment names, while `metadata.rs` calculates section paths and sizes.
+`domain/pec.rs` interprets the envelope and receipts, `infrastructure/attach.rs`
+writes files, and `infrastructure/mail_cache.rs` owns the shared cache prefix.
+See [ADR-0017](../docs/adr/ADR-0017-formato-dei-messaggi.md) and the
+[synthetic mail cases](../docs/formato-email.md).
+
+## IMAP transport
+
+Both adapters use `infrastructure/providers/imap/`. The transport opens TLS and
+SMTP connections. The adapter supplies the sign-in strategy. `wire.rs` owns
+the session and its read buffer, `folders.rs` opens a mailbox and handles
+flags and moves, `fetch.rs` isolates unreadable structures, and `idle.rs` owns
+the notification socket. Folder roles and vendor extensions stay in the adapters.
+
+## Background IMAP and sign-in
+
+On the IMAP path, Gmail sync, history and indexing use `mail::connect_background`. Its meter sits
+between TLS and the IMAP shared buffer, so interrupted replies, messages and
+metadata are charged once. `infrastructure/providers/gmail/gmail_downloads.rs` reserves bytes
+before a body request. SQLite serializes reservations across sessions and
+processes in `gmail-downloads.sqlite3` under the workspace root. Only a
+mailbox digest, five-minute time slots and byte counts are stored. The local
+limit is 2,000 MB in a rolling day. Interactive reads and other mail clients
+are outside this count. See [the Gmail guide](../docs/provider/gmail.md).
+
+`infrastructure/refused_sign_in.rs` keeps authentication refusals in the
+credential vault for one hour. Automatic sign-in checks the same pause for
+incoming and outgoing mail. A password change or a successful manual sign-in
+allows an immediate retry. A delivery refusal alone never starts a pause.
+
+## Writing mail
+
+`infrastructure/mail_sender.rs` resolves the account's sender and selects the output mode.
+`infrastructure/attach.rs` reads each file. Only a basename and its bytes reach
+`domain/message/write.rs`, the shared MIME writer. It validates recipients before the first
+file is read. `pictures.rs` builds the HTML alternative with embedded or related pictures.
+The SMTP transport gets blind recipients in its envelope. Only API draft and submission
+bytes contain the Bcc header. The draft key remains private to the editor.
+
+`domain/mail_export.rs` handles names and the mbox container. Its `eml`
+entry point uses the shared writer for local and sample mail. Received originals bypass
+the writer. See the [writer tests](tests/message_writer.rs).
+
 ## Storage and concurrency
 
-`StoreRepository::transaction` is one atomic read-modify-write of the aggregate.
+SQLite readers request a page of conversation rows, a bounded range of
+members or a specific source. Writers update the affected messages, groups,
+view counts, jobs and change feed in a short WAL transaction. The common
+read and write paths keep only the working set of the current operation.
+
+### Saved conversations
+
+`domain/conversation.rs` holds the only rules for membership, views, order and
+counts. `infrastructure/conversation_store.rs` applies them to the tables of
+`sqlite_conversations.sql`. The list, the actions, the reminders and the export
+call the same rules on the in-memory snapshot. They move to the saved rows with
+phase 2 of the [plan](../docs/superpowers/plans/2026-12-27-conversazioni-e-ricerca.md).
+
+1. **With each write.** `follow` runs in the transaction that writes the mail,
+   for the desktop and for MCP. It recomputes only the conversations that the old
+   and the new keys reach, and writes only the rows that differ. A failure of the
+   projection never refuses the mail. The account is built again later, after a
+   pause that doubles up to one day. A full disk undoes the whole write.
+2. **First building.** `MaintenanceService` asks for one step at a time through
+   `StoreRepository::maintain_conversations`. A step reads 250 messages by `seq`
+   and records where it arrived, so an interrupted building goes on from there.
+   Writes made meanwhile are repeated from `change_feed`. If the feed was pruned
+   the account starts again.
+3. **Check.** An account becomes `ready` only after its groups, keys, parents and
+   rows were compared with the rules and no change is left to repeat.
+4. **Identity.** A conversation keeps its ID where its reference message is. IDs are
+   never reused. `content_revision` changes with what the messages say and
+   `view_revision` with what the lists show.
+5. **Work.** `index_jobs` keeps attempts and errors across restarts. `profile_id`
+   is an opaque name. No table here knows a model, a provider or a vector length.
+
+Building reads no message text and no vector file, and asks no server.
+
+For callers using the aggregate interface, `StoreRepository::transaction`
+performs one atomic read-modify-write.
 An operation is called once, and only a successful operation commits. The JSON
 adapter holds an OS file lock, rereads the latest data, writes a temporary file,
 flushes it and atomically replaces the data file. The memory adapter has the same
@@ -82,11 +169,81 @@ the marker; `store.json` stays as it was that day. While another process uses
 the workspace, or when the move fails, everything stays on `store.json` and the
 next start tries again. The sample workspace (`QAMILLE_DEMO`) always uses JSON.
 
-One process holds one `SqliteStoreRepository` per workspace
-(`store_migration::active_repository`), and with it one copy of the mailbox in
-memory: messages are shared (`domain/emails.rs`) between the store, its
-snapshots and its transactions, and only a changed message is copied. An
-assistant's process lets the copy go after a minute without use.
+The change to schema version 10 follows the same lock. An earlier Qamille that is
+still running would write mail without its conversations. While any other process
+holds `workspace-engine.lock`, the database stays at version 9 and mail works
+without saved conversations. The next start that finds the workspace free changes
+it. An earlier version started afterwards refuses the database and changes nothing.
+
+Each process uses one `SqliteStoreRepository` per workspace. Desktop and MCP
+share the durable projections through SQLite. A change of revision invalidates
+the affected pages and cached bodies.
+
+### Reader memory and preparation
+
+`application/reader_cache.rs` holds one budget of 16 MiB for the session. It
+keeps up to 20 opened texts and, apart, at most two prepared neighbours of
+4 MiB each. Bytes are reserved before a local copy is read, so work in progress
+counts too. An opened text may take the room of a neighbour. A neighbour never
+evicts an opened text, because that one may have cost a download.
+
+1. The page names the rows beside the open message with their account, revision
+   and conversation revision (`EmailSummary.revision`, `members_revision`, from
+   `domain/mail_identity.rs`). `desktop/src/lib/preload.ts` picks them from the
+   order on screen after 120 ms.
+2. `MailService::preload` accepts only a newer generation and disowns the work of
+   the one before, also when the new list is empty. An explicit opening goes first.
+3. The provider port `load_local_body` returns a text only from local files. Its
+   default is «nothing here»: Gmail and plain IMAP never open a connection for a
+   neighbour. The certified adapter reads originals up to a quarter of the entry
+   limit, since the envelope, its parts and the text are in memory together.
+4. Access, account and revision are checked before reading and again before the
+   text is kept. A missing, oversized or changed entry is skipped in silence.
+
+`pause_preload` frees the neighbours while the window is in the tray or Windows
+signals low memory (`desktop/src-tauri/src/memory.rs`). `forget_account` drops
+everything of a removed account. `preload_stats` counts prepared, reused, skipped
+and discarded entries and the peak of bytes, never addresses or text.
+
+`download_announced` is a separate path: it downloads the texts of the messages a
+Windows notification names, for its click, and uses the network. See the
+[reader contract](../docs/specs/2026-12-27-posta-uso-quotidiano-design.md#1-precaricamento-intelligente).
+
+Saved searches persist the criteria and scope in the local profile. Opening a
+saved search resolves relative dates again and checks access to each account.
+Message rules use a shared evaluator for preview and execution. Only new arrivals
+are eligible by default. Applying a rule to older messages requires separate
+confirmation of the candidate IDs and revisions. See the
+[rule specification](../docs/specs/2026-12-27-posta-uso-quotidiano-design.md#5-regola-dal-messaggio).
+
+## Conversations and retrieval
+
+1. **Membership.** Within an account, shared non-empty message and thread
+   keys connect messages transitively. The reply tree controls presentation.
+   The current view determines which members an action may touch. A result
+   keeps its original account, message and part IDs through splits and merges.
+2. **Retrieval.** `SearchGateway` applies scope and explicit filters before
+   limiting results. FTS5 ranks words with BM25. Semantic ranking keeps the
+   best passage per message. Reciprocal Rank Fusion combines the two lists.
+   A local accelerator can be rebuilt from the stored vectors. Exact search
+   remains available independently.
+3. **Computation.** `ComputeGateway` negotiates the embedding profile with
+   the server. Its adapter owns tokenization, query and document preparation,
+   and supported modalities. Index readers verify the vector space, shape,
+   metric and normalization before comparison. The legacy format has a
+   separate reader. Changing a conversation never requires embedding the
+   original passages again.
+4. **Context.** The assistant follows permitted links from ranked messages
+   to replies and versioned meeting segments. It checks access, revision,
+   source hash and offsets before quoting text. Optional generated summaries
+   can suggest sources. The original source supports the citation.
+5. **Recovery.** Indexing writes immutable segments, then commits the active
+   reference and checkpoint together. Missing or incompatible segments reduce
+   semantic coverage. Keyword search and the mail store remain accessible.
+
+See the [conversation specification](../docs/specs/2026-12-27-conversazioni-e-ricerca-design.md),
+[embedding contract](../docs/specs/2026-12-27-embedding-design.md) and
+[rollout and test plan](../docs/superpowers/plans/2026-12-27-conversazioni-e-ricerca.md).
 
 ## Test surface
 
@@ -94,3 +251,132 @@ assistant's process lets the copy go after a minute without use.
 memory repository and fake providers. It covers failed actions, stale drafts,
 failed/successful sends, deduplication, scheduler retries, secret exclusion,
 pagination, rollback, corrupted data and concurrent commits.
+
+`tests/gmail_api.rs` and `tests/gmail_shared.rs` start the Google of the tests
+(`desktop/tests/support/fake-google/serve.mjs`) as a separate program and give it
+orders on a local port. The same mailbox answers over the Gmail API, IMAP and
+SMTP. The first file moves the clocks of both sides instead of waiting. The
+second runs on Linux, where one process can trust a certificate made for it.
+
+`tests/conversations.rs` compares lists, filters, quotes and saved conversations with
+`tests/support/conversation_reference.txt`, written before the conversations moved to
+SQLite. `tests/conversation_migration.rs` interrupts the first building of an existing
+archive with a killed process, a full disk, a second builder and writes from another
+process. Both use the synthetic mailbox of `tests/support/conversation_sample.rs`.
+
+### Google mail
+
+`infrastructure/providers/gmail/` owns Google API and IMAP access,
+labels, history, remote drafts, message reads, quota and index sessions.
+`ProviderRegistry` routes both `MailGateway` and `IndexSource` by account.
+The example account shares the gateway but has no remote index. Account
+credentials keep the original lookup keys. Polling history and locating a
+recently sent message are independent capabilities.
+
+The [Gmail API design](../docs/specs/2026-12-27-gmail-api-design.md) separates
+the initial inventory from incremental changes. Migrated OAuth accounts use
+the Gmail API for reads, label changes and delivery. A previously authorized
+IMAP IDLE connection may trigger a history check. App passwords keep the
+IMAP and SMTP path. API bandwidth, API rate limits and background IMAP bytes
+are tracked separately from local disk usage.
+
+`infrastructure/providers/gmail/api/` is the only client of the Gmail API. Drafts,
+aliases and labels of every OAuth account already use it. `GmailApi` checks the
+permissions that Google returned with the token, waits for its turn, sends one
+request and decides what follows a refusal. A read is repeated within limits. A
+write is asked once.
+
+| Module | Responsibility |
+| --- | --- |
+| `method.rs` | Units and accepted permissions of each method. |
+| `ledger.rs` | Units and pauses for each mailbox and Google project, in `gmail-api.sqlite3` under the workspace root. All processes share it. |
+| `refusal.rs` | Meaning of an error answer, with its code and text for the person. |
+| `batch.rs` | `multipart/mixed` requests and their answers, matched by `Content-ID`. |
+| `gateway.rs` | `ApiGateway`, a mailbox that lives on the API alone. |
+
+The bytes of background API answers go through the same `Budget` and `Meter` as
+IMAP, in the file of the API: each path has its own allowance. When the count is
+unavailable, background work stops and interactive requests go on.
+
+The Gmail adapter chooses the way for each account. `MailGateway::transport`
+returns another adapter for that mailbox, or none for the registered one, and
+`ProviderRegistry` follows it for `MailGateway` and `IndexSource` alike. Services,
+provider IDs and vault keys stay the same. `GmailGateway::new` moves no mailbox:
+only the test constructor can. `ApiGateway` declares only what already works
+there: sign-in check, drafts, aliases and labels.
+
+`infrastructure/oauth.rs` keeps one access token for each address with its
+permissions. Callers refused together share one renewal. Each authorization has
+an identity, so an answer that arrives after a revocation, a removal or a new
+sign-in is thrown away.
+
+An account-scoped Gmail ID maps to one local email across labels and transports.
+The history cursor advances after all pages and durable follow-up work are
+committed. A label change preserves valid content indexes. One transport owns
+each outgoing attempt through reconciliation, including during rollback.
+See the [migration plan](../docs/superpowers/plans/2026-12-27-gmail-api.md)
+for the baseline, staging and recovery checks.
+
+### Certified mail
+
+The generic adapter in `infrastructure/providers/pec/mod.rs` keeps originals
+and sent copies. Its `catalog.rs` selects a `PecProvider` by IMAP host,
+including two distinct Poste services. A private host uses the generic rules.
+The desktop reads the list from `pec_catalog`. Its offline preview fixture is
+checked against the serialized catalog. Every operator keeps the same PEC
+account ID and credential scheme. Retry policy applies only to a delivery
+known to have failed before acceptance.
+
+### IMAP responses
+
+`infrastructure/providers/imap/protocol/` owns the commands, tagged replies
+and literal boundaries. `reader.rs` bounds time and response size.
+`types.rs` exposes the parsed values consumed by mail adapters. Only a
+completed reply may trigger a fallback for malformed message structure.
+A framing error invalidates both standard commands and extensions.
+
+### Delivery advice
+
+`providers/pec/aruba.rs` defines Aruba's documented limits and alternate IMAP
+host. `DraftService::send_warnings` answers for one saved revision: first the
+validation, which is an error and not a question, then the advice.
+
+- `domain/send_review.rs` is a pure function of the draft, for every mailbox. It
+  looks for a promised file among the author's own words and for a missing
+  subject. Its list of expressions has a version. Quotations, signatures,
+  addresses and markup do not count.
+- The PEC adapter measures the encoded message with the same writer as delivery.
+
+The composer's Send calls `UndoService::queue_send` with the revision and the
+warnings the person accepted. Any other set is refused with
+`send_confirmation_required` and nothing is queued. The composer then asks for
+the warnings and shows them in one dialog
+(`desktop/src/components/SendReviewDialog.tsx`). A stale revision is refused with
+`revision_conflict`. The undo window starts when the message is queued.
+
+Scheduled messages, retries, discards and assistants go through
+`queue_draft_revision` or the MCP outbox. They keep the mandatory validation and
+are never asked.
+
+### Scheduled certified mail
+
+The Legalmail adapter recognizes temporary frequency refusals only for
+definite non-deliveries. The scheduler uses the failed local operation's
+future send time as the retry deadline. The source draft retains its original
+date. Resuming atomically checks the revision, takes the date and reuses the
+same snapshot. An edited, cancelled, uncertain or already retried delivery
+cannot take that path.
+
+Namirial waits for an explicit sign-in after the server refuses an expiring
+application password. Poste keeps two separate presets. Register.it keeps its
+two-host preset while its documented single host can be entered manually.
+An operator changes only rules supported by its provider guide.
+
+### Local provider report
+
+The installed desktop command `--provider-report <account-id>` dispatches
+through the registry to `providers/imap/report.rs`. Only the local
+`data/provider-reports` directory receives the JSON file. It contains the
+folder names, capabilities, quota, append limit and the SMTP SIZE advertised
+on implicit TLS port 465. It contains no message data or authentication
+secrets. See [the common test cases](../docs/provider/imap.md).

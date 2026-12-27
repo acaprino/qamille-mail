@@ -1,7 +1,7 @@
 use crate::runtime::{DesktopState, blocking};
 use qamille::{
     application::{AppResult, undo::Unsettled},
-    domain::undo::UndoAction,
+    domain::{outbox::SendWarning, undo::UndoAction},
 };
 use serde::Serialize;
 use std::time::{Duration, Instant};
@@ -12,10 +12,16 @@ pub async fn queue_mail_action(state: State<'_, DesktopState>, id: u64, action: 
     let s = state.undo.clone();
     blocking(move || s.queue_mail(id, action, value)).await
 }
+/// `accepted`: the warnings the person read before «Invia comunque». A send that raises others is refused with
+/// `send_confirmation_required`, and the page asks for them with `send_warnings`.
 #[tauri::command]
-pub async fn queue_draft_action(state: State<'_, DesktopState>, id: u64, action: String, send_at: Option<i64>, expected_revision: i64) -> AppResult<UndoAction> {
+pub async fn queue_draft_action(state: State<'_, DesktopState>, id: u64, action: String, send_at: Option<i64>, expected_revision: i64, accepted: Option<Vec<SendWarning>>) -> AppResult<UndoAction> {
     let s = state.undo.clone();
-    blocking(move || s.queue_draft_revision(id, &action, send_at, expected_revision)).await
+    blocking(move || match action.as_str() {
+        "send" => s.queue_send(id, expected_revision, &accepted.unwrap_or_default()),
+        _ => s.queue_draft_revision(id, &action, send_at, expected_revision),
+    })
+    .await
 }
 #[tauri::command]
 pub async fn undo_action(state: State<'_, DesktopState>, id: u64) -> AppResult<UndoAction> {

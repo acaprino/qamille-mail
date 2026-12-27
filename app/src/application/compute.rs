@@ -21,6 +21,8 @@ pub const EMBEDDING_BATCH: usize = 16;
 pub const LOCAL_IDENTITY: &str = "local";
 /// Prefix of the speech models of the server (`whisper-base`).
 pub const SPEECH_MODEL_PREFIX: &str = "whisper-";
+/// Prefix of the assistant's own models of the server (`llm-piccolo`).
+pub const ASSISTANT_MODEL_PREFIX: &str = "llm-";
 /// Quantization of the local model's files (D4: recorded, never blocking).
 pub const EMBEDDING_QUANTIZATION: &str = "q4f16";
 
@@ -42,7 +44,7 @@ pub const MODEL_MISMATCH_MESSAGE: &str = "The server uses a different model from
 /// sent anywhere. Translated in `backend-text.ts`.
 pub const NOT_CONNECTED_MESSAGE: &str = "Not connected to the Qamille server";
 /// Said once per session when the server answers `402`.
-pub const SUBSCRIPTION_REQUIRED_MESSAGE: &str = "Your Qamille subscription is not active: compute on the server is paused. Subscribe in Settings → Compute, or continue without a server.";
+pub const SUBSCRIPTION_REQUIRED_MESSAGE: &str = "Your Qamille subscription is not active: compute on the server is paused. Subscribe in Settings.";
 
 /// What a pause for a used-up quota says, by the resource the server names (`compute`,
 /// `transcription` or `llm`). Fixed texts: the interface translates them.
@@ -173,6 +175,13 @@ pub struct ComputeHealth {
     /// that does not say, which counts as the local model.
     #[serde(default)]
     pub embedding: Option<EmbeddingIdentity>,
+    /// Id of the model that transcribes on the server (`/health` → `transcription`): the server
+    /// chooses it, the app never does. `None` from a server that has none or does not say.
+    #[serde(default)]
+    pub transcription: Option<String>,
+    /// Id of the assistant's model (`/health` → `assistant`), when the server has an assistant.
+    #[serde(default)]
+    pub assistant: Option<String>,
 }
 
 impl ComputeHealth {
@@ -187,6 +196,24 @@ impl ComputeHealth {
     pub fn embedding_ready(&self) -> bool {
         let identity = self.embedding_identity();
         self.model(&identity.model).is_some_and(ComputeModel::ready)
+    }
+    /// The model that transcribes on this server: the one it declares or, on a server older than
+    /// that, the most accurate installed one (`/health` lists them from small to large), then one
+    /// on its way.
+    pub fn speech_model(&self) -> Option<&ComputeModel> {
+        if let Some(id) = &self.transcription {
+            return self.model(id);
+        }
+        let speech: Vec<&ComputeModel> = self.models.iter().filter(|model| model.id.starts_with(SPEECH_MODEL_PREFIX)).collect();
+        speech.iter().rev().find(|model| model.ready()).or_else(|| speech.iter().find(|model| model.state == "downloading")).copied()
+    }
+    /// The assistant's model, when the server lists it: the one it declares or, on a server older
+    /// than that, one on its way. `None` with a connected service.
+    pub fn assistant_model(&self) -> Option<&ComputeModel> {
+        match &self.assistant {
+            Some(id) => self.model(id),
+            None => self.models.iter().find(|model| model.id.starts_with(ASSISTANT_MODEL_PREFIX) && model.state == "downloading"),
+        }
     }
 }
 
@@ -203,8 +230,8 @@ pub trait ComputeGateway: Send + Sync {
     /// Text of a document (PDF, Office, …); at most 25 MiB in, 4 MiB out.
     fn extract_document(&self, name: &str, bytes: &[u8]) -> AppResult<String>;
     fn health(&self) -> AppResult<ComputeHealth>;
-    /// One WAV window through `POST /v1/audio/transcriptions` (`verbose_json`) with the speech
-    /// model `model` (`whisper-base`) and a language code or `auto`. Returns at once with the
+    /// One WAV window through `POST /v1/audio/transcriptions` (`verbose_json`) with the server's
+    /// speech model ([`ComputeHealth::speech_model`]) and a language code or `auto`. Returns at once with the
     /// code `cancelled` when `cancel` is set.
     fn transcribe_window(&self, wav: &[u8], model: &str, language: &str, cancel: &AtomicBool) -> AppResult<Vec<SpeechSegment>>;
     /// `local`, or the remote server's address: stable across launches (INV-8).
@@ -275,5 +302,38 @@ mod tests {
         for code in [codes::DOCUMENT_UNREADABLE, codes::PAYLOAD_TOO_LARGE, codes::UNAUTHORIZED, codes::INTERNAL, codes::MODEL_MISMATCH, codes::FORBIDDEN, "external"] {
             assert!(!is_transient(code), "{code}");
         }
+    }
+    #[test]
+    fn the_server_chooses_the_speech_model() {
+        let model = |id: &str, state: &str| ComputeModel { id: id.into(), state: state.into(), ..Default::default() };
+        let speech = |health: &ComputeHealth| health.speech_model().map(|m| m.id.clone());
+        let mut health = ComputeHealth { models: vec![model(EMBEDDING_MODEL_ID, "ready"), model("whisper-tiny", "missing"), model("whisper-base", "missing")], ..Default::default() };
+        assert_eq!(speech(&health), None);
+        // A server that does not declare one: on its way, then the most accurate installed.
+        health.models[2].state = "downloading".into();
+        assert_eq!(speech(&health).as_deref(), Some("whisper-base"));
+        health.models[1].state = "ready".into();
+        assert_eq!(speech(&health).as_deref(), Some("whisper-tiny"));
+        health.models[2].state = "ready".into();
+        assert_eq!(speech(&health).as_deref(), Some("whisper-base"));
+        // The declared one wins, whatever its name.
+        health.models.push(model("our-speech", "ready"));
+        health.transcription = Some("our-speech".into());
+        assert_eq!(speech(&health).as_deref(), Some("our-speech"));
+    }
+
+    #[test]
+    fn the_assistant_model_is_the_declared_one_or_one_on_its_way() {
+        let model = |id: &str, state: &str| ComputeModel { id: id.into(), state: state.into(), ..Default::default() };
+        let assistant = |health: &ComputeHealth| health.assistant_model().map(|m| m.id.clone());
+        let mut health = ComputeHealth { models: vec![model("llm-piccolo", "missing"), model("llm-medio", "missing")], ..Default::default() };
+        // An older server lists its whole catalog, also with a connected service: missing says nothing.
+        assert_eq!(assistant(&health), None);
+        health.models[1].state = "downloading".into();
+        assert_eq!(assistant(&health).as_deref(), Some("llm-medio"));
+        health.assistant = Some("llm-piccolo".into());
+        assert_eq!(assistant(&health).as_deref(), Some("llm-piccolo"));
+        health.assistant = Some("a-connected-service".into());
+        assert_eq!(assistant(&health), None);
     }
 }

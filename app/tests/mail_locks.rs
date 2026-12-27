@@ -344,6 +344,52 @@ fn a_message_moved_during_sync_is_reconciled_not_duplicated() {
     assert_eq!(copies[0].remote_global_id, Some(700));
 }
 
+/// With an offline copy the sync itself lists the sent mail: what left after it started is not in what it knew.
+#[test]
+fn a_message_sent_during_a_sync_that_lists_the_sent_mail_stays_one_row() {
+    // Binned at once, before Gmail had it to bin: still the same message.
+    for folder in ["Sent", "Trash"] {
+        let f = fixture(&[1], vec![]);
+        let sent = Email { account_id: 1, folder: "Sent".into(), message_id: "<qamille-1@qamille.local>".into(), ..Default::default() };
+        f.provider.batch.lock().unwrap().push(Email {
+            uid: Some(4), remote_uid_validity: Some(99), remote_folder: Some("[Gmail]/Sent".into()), remote_global_id: Some(4_000), remote_only: true, ..sent.clone()
+        });
+        let sync = HeldSync::start(&f, 1);
+        f.context.update(|store| {
+            let id = store.new_id();
+            store.emails.push(Email { id, folder: folder.into(), local_sent: true, outgoing_fingerprint: "abc".into(), body: "In allegato.".into(), ..sent });
+            Ok(())
+        }).unwrap();
+        let report = sync.finish();
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        let store = f.context.read().unwrap();
+        let rows: Vec<_> = store.emails.iter().map(|e| (e.remote_global_id, e.body.as_str(), e.local_sent)).collect();
+        assert_eq!(rows, [(Some(4_000), "In allegato.", false)], "{folder}");
+    }
+}
+
+/// What the person did to it meanwhile, in Gmail too, is newer than what the sync saw.
+#[test]
+fn a_message_sent_and_binned_during_a_sync_stays_in_the_bin() {
+    let f = fixture(&[1], vec![]);
+    let sent = Email { account_id: 1, folder: "Sent".into(), message_id: "<qamille-1@qamille.local>".into(), remote_global_id: Some(700), ..Default::default() };
+    f.provider.batch.lock().unwrap().push(Email {
+        uid: Some(4), remote_uid_validity: Some(99), remote_folder: Some("[Gmail]/Sent".into()), remote_only: true, ..sent.clone()
+    });
+    let sync = HeldSync::start(&f, 1);
+    f.context.update(|store| {
+        store.emails.push(Email { id: 30, uid: Some(31), remote_uid_validity: Some(5), remote_folder: Some("[Gmail]/All Mail".into()), ..sent });
+        Ok(())
+    }).unwrap();
+    let acted = act_within_patience(&f.mail, 30, "moveToTrash");
+    let report = sync.finish();
+    assert!(acted.as_ref().is_some_and(|result| result.is_ok()), "{acted:?}");
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    let store = f.context.read().unwrap();
+    let rows: Vec<_> = store.emails.iter().map(|e| (e.id, e.folder.as_str(), e.uid)).collect();
+    assert_eq!(rows, [(30, "Trash", None)]);
+}
+
 #[test]
 fn a_flag_changed_during_sync_survives_the_merge() {
     let local = Email { remote_global_id: Some(700), ..inbox_message(30, 1, 10) };

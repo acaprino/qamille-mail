@@ -39,6 +39,16 @@ const EXACT = new Map<string, string>([
   ['Meeting not found', 'Meeting non trovato.'],
   ['Message not found', 'Messaggio non trovato.'],
   ['Another action on this message is in progress', 'Un’altra azione su questo messaggio è ancora in corso.'],
+  ['Invalid IMAP extension response', 'Risposta IMAP non valida.'],
+  ['IMAP closed the extension response before completion', 'Il server IMAP ha interrotto la risposta.'],
+  ['IMAP extension response ended with an incomplete line', 'Il server IMAP ha inviato una riga incompleta.'],
+  ['IMAP extension response exceeded its safety limit', 'La risposta IMAP supera il limite di sicurezza.'],
+  ['IMAP extension response did not complete in time', 'Il server IMAP non ha completato la risposta in tempo.'],
+  ['IMAP rejected the extension request', 'Il server IMAP ha rifiutato la richiesta.'],
+  ['Unexpected IMAP extension completion', 'Il server IMAP ha concluso la risposta in modo inatteso.'],
+  ['Gmail background downloads are paused for the daily limit. They will resume automatically.', 'Download automatici di Gmail in pausa per il limite giornaliero. Riprenderanno automaticamente.'],
+  ['Gmail background downloads are paused because the download counter is unavailable.', 'Download automatici di Gmail in pausa perché il contatore dei dati scaricati non è disponibile.'],
+  ['Gmail does not list this message yet. Try again in a moment.', 'Gmail non elenca ancora questo messaggio. Riprova tra un momento.'],
   ['Passaggio not found', 'Passaggio non trovato.'],
   ['Recording not found', 'Registrazione non trovata.'],
   ['Selected message not found', 'Messaggio selezionato non trovato.'],
@@ -73,17 +83,29 @@ const EXACT = new Map<string, string>([
   ['Google refused the Qamille sign-in. Sign in with Google again and tick the Gmail box on the permissions page.', "Google ha rifiutato l'accesso di Qamille. Accedi di nuovo con Google e spunta la casella Gmail nella pagina dei permessi."],
   ["You didn't give Qamille access to Gmail. Try again and tick the Gmail box on Google's permissions page.", "Non hai dato a Qamille l'accesso a Gmail. Riprova e spunta la casella Gmail nella pagina dei permessi di Google."],
   ["Google didn't grant every permission Qamille asked for. Try again and tick all the boxes on Google's permissions page.", 'Google non ha concesso tutti i permessi richiesti da Qamille. Riprova e spunta tutte le caselle nella pagina dei permessi di Google.'],
-  ['Google wants you to confirm this sign-in in your browser. Open Gmail on the web once, then try again.', 'Google chiede di confermare questo accesso nel browser. Apri Gmail sul web una volta, poi riprova.'],
+  ['Google wants you to confirm this sign-in in your browser. Open Gmail on the web once, then connect the account again.', "Google chiede di confermare questo accesso nel browser. Apri Gmail sul web una volta, poi collega di nuovo l'account."],
   ['Google is limiting this account for now. Wait a few minutes and try again.', 'Google sta limitando questo account per il momento. Attendi qualche minuto e riprova.'],
   ['IMAP access is switched off for this account. On a work account, your administrator can turn it on.', "L'accesso IMAP è disattivato per questo account. Su un account di lavoro può attivarlo l'amministratore."],
   ["Couldn't reach Google. Check the internet connection and any firewall or antivirus.", "Impossibile raggiungere Google. Controlla la connessione a Internet e l'eventuale firewall o antivirus."],
   ['Sign-in failed.', 'Accesso non riuscito.'],
+  ['Google did not give Qamille this permission on Gmail. Sign in with Google again and tick the Gmail box on the permissions page.', 'Google non ha dato a Qamille questo permesso su Gmail. Accedi di nuovo con Google e spunta la casella Gmail nella pagina dei permessi.'],
+  ['Gmail API is off in the Google project of this sign-in. Enable it in the Google Cloud console and try again in a few minutes.', 'Gmail API è disattivata nel progetto Google di questo accesso. Attivala nella console di Google Cloud e riprova tra qualche minuto.'],
+  ['The administrator of this Google domain does not allow other apps on Gmail. Ask them to allow Qamille.', "L'amministratore di questo dominio Google non consente altre app su Gmail. Chiedi di autorizzare Qamille."],
+  ['Google opened a different mailbox from this account. Sign in again with the address of this account.', "Google ha aperto una casella diversa da quella di questo account. Accedi di nuovo con l'indirizzo di questo account."],
+  ['Reconnect using Google OAuth to synchronize cloud drafts', 'Ricollega questo account con Google per sincronizzare le bozze online.'],
+  ['This account does not read or send mail through the Gmail API yet', 'Questo account non legge e non invia ancora la posta con Gmail API.'],
+  ['Gmail no longer has this item', 'Questo elemento non è più su Gmail.'],
+  ['Gmail sent an answer that cannot be read', 'Gmail ha inviato una risposta illeggibile.'],
+  ['Gmail sent an answer that is too large', 'Gmail ha inviato una risposta troppo grande.'],
+  ['Gmail left out part of its answer', 'Gmail ha inviato solo una parte della risposta.'],
 
   // Drafts and sending
   ['Add an account first', 'Aggiungi prima un account.'],
   ['Draft operation lock failed', "Impossibile bloccare l'operazione sulla bozza."],
   ['Undo the pending action before editing this draft', "Annulla l'azione in sospeso prima di modificare questa bozza."],
   ['Scheduled messages must be within 180 days', 'I messaggi programmati devono rientrare nei prossimi 180 giorni.'],
+  ['This draft changed. Reopen it before confirming.', 'Questa bozza è cambiata. Riaprila prima di confermare.'],
+  ['Check the message before sending it.', 'Controlla il messaggio prima di inviarlo.'],
   ['This draft changed elsewhere. Reopen it before saving.', 'Questa bozza è stata modificata altrove. Riaprila prima di salvare.'],
   ['This draft is linked to a cloud account or is synchronizing. Create a new draft to send from another account.', 'Questa bozza è collegata a un account cloud o è in sincronizzazione. Crea una nuova bozza per inviare da un altro account.'],
   ['The cloud draft connection changed during synchronization. Reopen the draft before retrying.', 'Il collegamento della bozza cloud è cambiato durante la sincronizzazione. Riapri la bozza prima di riprovare.'],
@@ -149,6 +171,7 @@ const EXACT = new Map<string, string>([
   ['The provider did not answer. Try again in a minute.', 'Il gestore non ha risposto. Riprova tra un minuto.'],
   ['The provider did not answer the sending check. Try again in a minute.', 'Il gestore non ha risposto alla prova di invio. Riprova tra un minuto.'],
   ['The provider has no Sent folder: create one named Sent on its website to keep there the messages you send', 'Il gestore non ha una cartella Inviata: creane una con questo nome dal suo sito, per tenere lì i messaggi che invii.'],
+  ['the server did not take it. Qamille will try again by itself.', 'il server non l’ha presa. Qamille riprova da solo.'],
   ['Assistants cannot send certified mail', 'Gli assistenti non possono inviare messaggi PEC.'],
   ['Check the recipient addresses', 'Controlla gli indirizzi dei destinatari.'],
   ['Attachments exceed the 25 MB limit', 'Gli allegati superano il limite di 25 MB.'],
@@ -273,7 +296,8 @@ const EXACT = new Map<string, string>([
   ['Choose a sender configured for this account', 'Scegli un mittente configurato per questo account.'],
   ['Change the sender of drafts using this alias before removing it', 'Prima di rimuovere questo alias, cambia il mittente nelle bozze che lo usano.'],
   ['Sign in with Google to import aliases', 'Accedi con Google per importare gli alias.'],
-  ['Could not read Gmail aliases', 'Impossibile leggere gli alias di Gmail. Riprova o aggiungili manualmente.'],
+  ['Could not read Gmail aliases. Check the connection and try again. If you use your own Google project, check that Gmail API is enabled.', 'Impossibile leggere gli alias di Gmail. Controlla la connessione e riprova. Se usi un tuo progetto Google, controlla che Gmail API sia abilitata.'],
+  ['The mail queue of this account is full; retry shortly', 'Questa casella ha troppe azioni in attesa. Riprova tra poco.'],
   ['Sender import is unavailable for this account', 'Questo account non supporta l’importazione degli alias.'],
   ['This link type is not supported', 'Questo tipo di link non è supportato.'],
   ['The operation stopped unexpectedly. Retry the operation.', "L'operazione si è interrotta inaspettatamente. Riprova."],
@@ -337,6 +361,18 @@ const EXACT = new Map<string, string>([
   ['Install the ArtCraft preview engines to open a visual attachment preview.', "Installa i motori di anteprima ArtCraft per aprire un'anteprima visiva dell'allegato."],
   ['The browser preview cannot render document pages. Open the desktop app.', "L'anteprima nel browser non può renderizzare le pagine del documento. Apri l'app desktop."],
 
+  // The document engines (artcraft-web)
+  ['the document is protected by a password', 'Il documento è protetto da una password. Scaricalo per aprirlo.'],
+  ['The file is not a valid DOCX package.', 'Il file non è un documento di Word leggibile: può essere danneggiato o protetto da una password.'],
+  ['The file is not a valid PPTX package.', 'Il file non è una presentazione di PowerPoint leggibile: può essere danneggiato o protetto da una password.'],
+  ['The requested page image is too large. Reduce the zoom.', 'La pagina è troppo grande per questo ingrandimento: riducilo.'],
+  ['The requested slide image is too large. Reduce the zoom.', 'La diapositiva è troppo grande per questo ingrandimento: riducilo.'],
+  ['Wordcraft uses bundled fonts. Unavailable original fonts can change the layout.', 'I caratteri che mancano sono sostituiti: l’impaginazione può essere diversa.'],
+  ['Deckcraft uses bundled fonts. Unavailable original fonts can change the layout.', 'I caratteri che mancano sono sostituiti: l’impaginazione può essere diversa.'],
+  ['Some fonts embedded in the document could not be used (unreadable, or over the preview limit); that text draws in a substitute.', 'Alcuni caratteri contenuti nel documento non si possono usare: quel testo è disegnato con un altro.'],
+  ['Some fonts embedded in the presentation could not be used (unreadable, or over the preview limit); that text draws in a substitute.', 'Alcuni caratteri contenuti nella presentazione non si possono usare: quel testo è disegnato con un altro.'],
+  ['The preview took too long and was stopped.', 'L’anteprima ha impiegato troppo ed è stata fermata.'],
+
   // Mail notifications
   ['This mail server does not support IDLE; periodic sync remains active', 'Questo server di posta non supporta IDLE; la sincronizzazione periodica resta attiva.'],
   ['The mail notification response is too large', 'La risposta delle notifiche di posta è troppo grande.'],
@@ -348,6 +384,11 @@ const EXACT = new Map<string, string>([
   ['The mail notification session expired', 'Sessione delle notifiche di posta scaduta.'],
 
   // IMAP and original messages
+  ['Invalid IMAP command', 'Comando IMAP non valido.'],
+  ['Invalid IMAP response', 'Risposta IMAP non valida.'],
+  ['Invalid IMAP literal length', 'La lunghezza dei dati IMAP non è valida.'],
+  ['The server did not accept the message', 'Il server non ha accettato il messaggio.'],
+  ['The provider asked to slow down. Qamille will retry in two minutes.', 'Il gestore ha chiesto di rallentare. Qamille riproverà fra due minuti.'],
   ['Invalid message identifier', 'Identificatore del messaggio non valido.'],
   ['Gmail All Mail is unavailable over IMAP. Enable it in Gmail before printing the complete conversation.', 'La cartella Tutti i messaggi di Gmail non è disponibile via IMAP. Attivala in Gmail prima di stampare la conversazione completa.'],
   ['More than one server message matches these headers. Sync the account to verify its exact location before retrying.', "Più di un messaggio sul server corrisponde a queste intestazioni. Sincronizza l'account per verificarne la posizione esatta prima di riprovare."],
@@ -360,9 +401,13 @@ const EXACT = new Map<string, string>([
   ['Original provider message is no longer available', 'Il messaggio originale non è più disponibile sul server.'],
   ['IMAP server has no address', 'Il server IMAP non ha un indirizzo.'],
   ['The mail server closed the connection during a reply', 'Il server di posta ha chiuso la connessione durante una risposta.'],
+  ['The mail server did not finish its answer. Try again.', 'Il server di posta non ha completato la risposta. Riprova.'],
   ['Enable Gmail All Mail over IMAP to search the complete mailbox', 'Attiva via IMAP la cartella Tutti i messaggi di Gmail per cercare in tutta la casella.'],
   ['Enable "All Mail" in Gmail (Settings, Labels, Show in IMAP) to search the server', 'Attiva «Tutti i messaggi» in Gmail (Impostazioni, Etichette, Mostra in IMAP) per cercare sul server.'],
   ['Enable "All Mail" in Gmail (Settings, Labels, Show in IMAP) to bring older mail into the list', 'Attiva «Tutti i messaggi» in Gmail (Impostazioni, Etichette, Mostra in IMAP) per portare in elenco la posta precedente.'],
+  ['Enable "All Mail" in Gmail (Settings, Labels, Show in IMAP) to archive messages and remove labels', 'Attiva «Tutti i messaggi» in Gmail (Impostazioni, Etichette, Mostra in IMAP) per archiviare i messaggi e togliere le etichette.'],
+  ['Gmail did not find this message in All Mail', 'Gmail non trova questo messaggio in «Tutti i messaggi». Sincronizza e riprova.'],
+  ['Gmail did not verify the message identity before changing its labels', "Gmail non ha confermato l'identità del messaggio prima di cambiarne le etichette. Sincronizza e riprova."],
   ['Gmail omitted UIDVALIDITY; the history cannot safely resume', 'Gmail non ha indicato UIDVALIDITY: il recupero della posta precedente non può riprendere in modo sicuro.'],
   ['Gmail omitted UIDNEXT; the history cannot safely paginate', 'Gmail non ha indicato UIDNEXT: il recupero della posta precedente non può procedere in modo sicuro.'],
   ['Only Gmail accounts have a server history', 'Solo gli account Gmail hanno uno storico sul server.'],
@@ -461,7 +506,9 @@ const EXACT = new Map<string, string>([
   ['The local sign-in address could not be opened', "Non è stato possibile aprire l'indirizzo locale per l'accesso."],
   ['The local sign-in address stopped', "L'indirizzo locale per l'accesso si è fermato."],
   ['The browser could not be opened', 'Non è stato possibile aprire il browser.'],
-  ['Your Qamille subscription is not active: compute on the server is paused. Subscribe in Settings → Compute, or continue without a server.', 'Il tuo abbonamento Qamille non è attivo: il calcolo sul server è in pausa. Abbonati da Impostazioni → Calcolo, oppure continua senza server.'],
+  ['Your Qamille subscription is not active: compute on the server is paused. Subscribe in Settings.', 'Il tuo abbonamento Qamille non è attivo: il calcolo sul server è in pausa. Abbonati dalle Impostazioni.'],
+  // Not said any more, but still written in the transcriptions that failed before the update.
+  ['Your Qamille subscription is not active: compute on the server is paused. Subscribe in Settings → Compute, or continue without a server.', 'Il tuo abbonamento Qamille non è attivo: il calcolo sul server è in pausa. Abbonati dalle Impostazioni.'],
   ['The search tokens of your plan are used up for this month: indexing and semantic search on the server are paused until they renew.', "I token di ricerca del tuo piano sono finiti per questo mese: indicizzazione e ricerca per significato sul server sono ferme finché non si rinnovano."],
   ['The transcription minutes of your plan are used up for this month: transcription on the server is paused until they renew.', 'I minuti di trascrizione del tuo piano sono finiti per questo mese: la trascrizione sul server è ferma finché non si rinnovano.'],
   ['The assistant tokens of your plan are used up for this month: the assistant on the server is paused until they renew.', "I token dell'assistente del tuo piano sono finiti per questo mese: l'assistente sul server è fermo finché non si rinnovano."],
@@ -475,6 +522,7 @@ const EXACT = new Map<string, string>([
   // Offline copy
   ['Offline copy could not verify the mailbox identity. Sync again before relying on complete offline coverage.', "La copia offline non ha potuto verificare l'identità della casella. Sincronizza di nuovo prima di contare su una copertura offline completa."],
   ['The mailbox changed during sync. Sync again to finish the offline copy.', 'La casella è cambiata durante la sincronizzazione. Sincronizza di nuovo per completare la copia offline.'],
+  ['Gmail did not identify the messages of this folder; sync again', 'Gmail non ha dato gli identificativi dei messaggi di questa cartella; sincronizza di nuovo.'],
   ['Gmail did not provide readable headers for some messages. Sync again to finish the offline copy.', 'Gmail non ha fornito intestazioni leggibili per alcuni messaggi. Sincronizza di nuovo per completare la copia offline.'],
   ['Gmail did not provide a message UID', 'Gmail non ha fornito un UID del messaggio.'],
   ['Gmail did not provide message headers', 'Gmail non ha fornito le intestazioni del messaggio.'],
@@ -560,7 +608,6 @@ const EXACT = new Map<string, string>([
   ['Search by meaning is not available: showing word matches only', 'Ricerca per significato non disponibile: risultati solo per parola.'],
   ['The server uses a different model from the index: reindex to search by meaning again', "Il server usa un modello diverso dall'indice: reindicizza per tornare a cercare per significato."],
   ['Not connected to the Qamille server', 'Non collegato al server Qamille.'],
-  ['The remote server does not have the EmbeddingGemma 2 model', 'Il server remoto non ha il modello EmbeddingGemma 2.'],
   ['Models on this server are installed by its administrator.', "I modelli di questo server li installa il suo amministratore."],
   ['The semantic search model is still downloading.', 'Il modello di ricerca semantica è ancora in download.'],
   ['The semantic search model could not be installed.', 'Impossibile installare il modello di ricerca semantica.'],
@@ -586,6 +633,8 @@ const EXACT = new Map<string, string>([
 
   // Transcription in the compute server (whisper.cpp)
   ['The speech recognizer whisper-cli is not installed on the compute server.', 'Sul server di calcolo non è installato il riconoscitore vocale whisper-cli.'],
+  ['The transcription service of this server is not answering. Try again in a few minutes.', 'Il servizio di trascrizione del server non risponde. Riprova tra qualche minuto.'],
+  ['The transcription service refused this audio.', 'Il servizio di trascrizione ha rifiutato questo audio.'],
   ['Install the transcription model before transcribing.', 'Installa il modello di trascrizione prima di trascrivere.'],
   ['Install or reinstall the transcription model: it includes the Whisper engine.', 'Installa o reinstalla il modello di trascrizione: comprende il motore Whisper.'],
   ['The transcription model has the wrong size. Reinstall the model.', 'Il modello di trascrizione ha una dimensione errata. Reinstalla il modello.'],
@@ -728,6 +777,17 @@ const TEMPLATES: [RegExp, Replacement][] = [
     /^PdfCraft CLI returned unreadable document information: (.+)$/,
     'PdfCraft CLI ha restituito informazioni sul documento illeggibili: $1',
   ],
+  // The document engines (artcraft-web)
+  [/^the file is not a readable PDF: .*$/, 'Il file è danneggiato o non è un PDF.'],
+  [/^encryption not supported: .*$/, 'Il documento è protetto in un modo che l’anteprima non sa aprire: scaricalo per aprirlo.'],
+  [
+    /^The document (?:exceeds the preview limit of|must have between 1 and) (\d+) pages\.$/,
+    'L’anteprima mostra al massimo $1 pagine: scarica il documento per aprirlo.',
+  ],
+  [
+    /^The presentation must have between 1 and (\d+) slides\.$/,
+    'L’anteprima mostra al massimo $1 diapositive: scarica la presentazione per aprirla.',
+  ],
 
   // Italian Rust wrappers can carry an English inner message from the audio layer.
   [
@@ -811,6 +871,8 @@ const TEMPLATES: [RegExp, Replacement][] = [
     /^(.+) \(Google said: (.+)\)$/,
     (hint, said) => `${translateLine(hint)} (Google ha risposto: ${said})`,
   ],
+  // The notice of a pass that started by itself (account_worker.rs), in the words of the alert (App.tsx): the address is in the error.
+  [/^Account \d+: sync failed: (.+)$/, (error) => `Sincronizzazione non completata: ${translateLine(error)}`],
   // Sync and server search report each failure as "<account email>: <message>".
   [/^([^\s:@]+@[^\s:@]+): (.+)$/, (email, error) => `${email}: ${translateLine(error)}`],
 
@@ -833,6 +895,9 @@ const TEMPLATES: [RegExp, Replacement][] = [
     /^Offline copy is partial: Gmail folders (.+) are not exposed over IMAP\. Enable them in Gmail and sync again\.$/,
     'La copia offline è parziale: le cartelle Gmail $1 non sono esposte via IMAP. Attivale in Gmail e sincronizza di nuovo.',
   ],
+  [/^Gmail limits the requests for this mailbox\. Qamille can ask again in (\d+) min\.$/, 'Gmail limita le richieste di questa casella. Qamille potrà riprovare tra $1 min.'],
+  [/^Gmail limits what this mailbox can send\. Qamille can ask again in (\d+) min\.$/, "Gmail limita l'invio di questa casella. Qamille potrà riprovare tra $1 min."],
+  [/^Gmail limits the requests for every mailbox of this Google project\. Qamille can ask again in (\d+) min\.$/, 'Gmail limita le richieste di tutte le caselle di questo progetto Google. Qamille potrà riprovare tra $1 min.'],
   [/^IMAP connect: (.+)$/, 'Connessione IMAP: $1'],
   [/^IMAP TLS: (.+)$/, 'TLS IMAP: $1'],
   [/^IMAP login: (.+)$/, 'Accesso IMAP: $1'],
@@ -844,7 +909,7 @@ const TEMPLATES: [RegExp, Replacement][] = [
   [/^SMTP: (.+)$/, 'Invio SMTP: $1'],
   [
     /^The copy of a sent certified message could not be put in the provider's Sent folder: (.+)$/,
-    'La copia di una PEC inviata non è entrata nella cartella Inviata del gestore: $1',
+    (error) => `La copia di una PEC inviata non è entrata nella cartella Inviata del gestore: ${translateLine(error)}`,
   ],
   [
     /^An attachment of “(.*)” could not be saved\. It is still inside the original message, which you can export\.$/,
@@ -860,6 +925,10 @@ const TEMPLATES: [RegExp, Replacement][] = [
     'Impossibile leggere i dati della posta. Il file originale non è stato modificato: $1',
   ],
   [/^Invalid sender: (.+)$/, 'Mittente non valido: $1'],
+  [
+    /^Gmail has not verified (\S+): recipients would see your main address\. Add it in Gmail on the web \(Settings, Accounts and Import, Send mail as\), confirm it from the message Gmail sends there, then save again\.$/,
+    'Gmail non ha verificato $1: chi riceve vedrebbe il tuo indirizzo principale. Aggiungilo in Gmail sul web (Impostazioni, Account e importazione, Invia messaggio come), confermalo dal messaggio che Gmail manda a quell’indirizzo, poi salva di nuovo.',
+  ],
   [/^Invalid recipient: (.+)$/, 'Destinatario non valido: $1'],
 
   // Sign-in
@@ -1072,9 +1141,6 @@ const EXACT_ENGLISH = new Map<string, string>([
   ['Campione audio non valido.', 'Invalid audio sample.'],
 
   // Speech models
-  ['Whisper Tiny · multilingue', 'Whisper Tiny · multilingual'],
-  ['Whisper Base · multilingue', 'Whisper Base · multilingual'],
-  ['Whisper Small · multilingue', 'Whisper Small · multilingual'],
   ['Modello di trascrizione non supportato.', 'Unsupported transcription model.'],
   ['Installa o reinstalla il modello locale: comprende il motore Whisper.', 'Install or reinstall the local model: it includes the Whisper engine.'],
   ['Dimensione del modello non valida. Reinstalla il modello.', 'Invalid model size. Reinstall the model.'],
@@ -1095,7 +1161,11 @@ const EXACT_ENGLISH = new Map<string, string>([
   ['Non ci sono blocchi audio da trascrivere.', 'There are no audio chunks to transcribe.'],
   ['Lingua di trascrizione non valida.', 'Invalid transcription language.'],
   ['La registrazione è vuota.', 'The recording is empty.'],
-  ['Installa il modello locale prima della trascrizione.', 'Install the local model before transcribing.'],
+  ['La trascrizione non è ancora pronta sul server.', 'Transcription is not ready on the server yet.'],
+  // Not said any more, but still written in the transcriptions that failed before the update.
+  ['Installa il modello locale prima della trascrizione.', 'Transcription is not ready on the server yet.'],
+  ['Collega un server Qamille in Impostazioni per trascrivere con il motore del server.', 'Connect a Qamille server in Settings to transcribe with the engine of the server.'],
+  ['Per trascrivere serve un abbonamento Qamille attivo: lo attivi dalle Impostazioni.', 'Transcribing needs an active Qamille subscription: start one in Settings.'],
   ['La trascrizione remota richiede un endpoint compatibile OpenAI configurato.', 'Remote transcription needs a configured OpenAI-compatible endpoint.'],
   ['Nome del modello remoto non valido.', 'Invalid remote model name.'],
   ['Provider di trascrizione sconosciuto.', 'Unknown transcription provider.'],
@@ -1139,6 +1209,12 @@ const EXACT_ENGLISH = new Map<string, string>([
   ['Il blocco supera il contesto del modello. Scegli un modello con un contesto più ampio.', "The chunk exceeds the model's context. Choose a model with a larger context."],
   ['Il modello non ha completato il verbale. Riprova; i risultati precedenti sono conservati.', 'The model did not complete the summary. Try again; the previous results are kept.'],
   ['Un blocco del verbale supera il budget previsto.', 'A summary chunk exceeds the expected budget.'],
+
+  // The spreadsheet engine (artcraft-web) writes in Italian
+  ['I font non disponibili vengono sostituiti; alcune funzioni e oggetti possono differire da Excel.', 'Unavailable fonts are replaced; some functions and objects may look different from Excel.'],
+  ["Il foglio supera il limite di 1000 riquadri dell'anteprima: aprilo con l'applicazione", 'The sheet is too large for the preview: open it in its own program.'],
+  ['Il documento non contiene fogli visibili', 'The workbook has no visible sheet.'],
+  ['Il documento supera il limite di 100 MB', 'The file is larger than 100 MB.'],
 ]);
 
 const clauseEnglish = (message: string) => translateLineEnglish(message).replace(/\.$/, '');
@@ -1183,6 +1259,9 @@ const TEMPLATES_ENGLISH: [RegExp, Replacement][] = [
     (id, title, source, version, position, text) =>
       `Meeting [${id}] ${title} — source ${source} / version ${version} / audio position ${position === 'non disponibile' ? 'unavailable' : position} ms: ${text}`,
   ],
+  // The spreadsheet engine (artcraft-web)
+  [/^Immagini non supportate omesse dall'anteprima: (\d+)\.$/, 'Pictures the preview cannot draw: $1.'],
+  [/^Altre (\d+) limitazioni segnalate dal motore\.$/, '$1 more notes from the engine.'],
 ];
 
 function lookup(line: string, exact: Map<string, string>, templates: [RegExp, Replacement][]): string | null {

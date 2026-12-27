@@ -50,10 +50,9 @@ type ModelStatus = {
   error: string | null;
 };
 
-export type IndexingSettingsProps = Record<string, never>;
+export type IndexingSettingsProps = { professional: boolean };
 
-
-export default function IndexingSettings() {
+export default function IndexingSettings({ professional }: IndexingSettingsProps) {
   const state = useReactive(() => ({
     rows: [] as Status[],
     error: '',
@@ -73,8 +72,10 @@ export default function IndexingSettings() {
   const { model } = state;
   const labels: Record<string, string> = {
     counting: tr('Calcolo del totale', 'Counting messages'),
-    needs_server: tr('Ricerca per significato: serve un server', 'Semantic search: a server is needed'),
-    waiting_model: tr('In attesa del modello di ricerca', 'Waiting for the search model'),
+    needs_server: professional
+      ? tr('Ricerca per significato: serve un abbonamento attivo', 'Semantic search: an active subscription is needed')
+      : tr('Ricerca per significato: serve un server', 'Semantic search: a server is needed'),
+    waiting_model: tr('In attesa che il server sia pronto', 'Waiting for the server to be ready'),
     queued: tr('In coda', 'Queued'),
     scanning: tr('Indicizzazione in corso', 'Indexing'),
     watching: tr('In attesa di nuove email', 'Watching for new mail'),
@@ -83,7 +84,7 @@ export default function IndexingSettings() {
     blocked: tr('Spazio account insufficiente', 'Account storage full'),
     error: tr('In attesa di riprovare', 'Waiting to retry'),
     unlinked: tr('Dispositivo non più collegato al server', 'Device no longer connected to the server'),
-    model_mismatch: tr("Modello del server diverso dall'indice", 'Server model differs from the index'),
+    model_mismatch: tr("L'indice va rifatto: il server è cambiato", 'The index must be made again: the server changed'),
   };
 
   async function refresh() {
@@ -237,21 +238,21 @@ export default function IndexingSettings() {
           </Text>
           <Text as="p" variant="muted">
             {tr(
-              'Include oggetto, metadati, testo, documenti leggibili e immagini con EmbeddingGemma 2. Originali e allegati restano online, salvo la tua scelta di conservarli offline. File cifrati, formati non leggibili e contenuti oltre il budget vengono segnalati: una copertura parziale non viene presentata come completa.',
-              'Includes subjects, metadata, text, readable documents and images with EmbeddingGemma 2. Originals and attachments stay online unless you choose to keep them offline. Encrypted files, unreadable formats and content above the memory budget are reported: partial coverage is never shown as complete.',
+              'Include oggetto, metadati, testo, documenti leggibili e, se il server le sa leggere, immagini. Originali e allegati restano online, salvo la tua scelta di conservarli offline. File cifrati, formati non leggibili e contenuti oltre il budget vengono segnalati: una copertura parziale non viene presentata come completa.',
+              'Includes subjects, metadata, text, readable documents and, when the server can read them, images. Originals and attachments stay online unless you choose to keep them offline. Encrypted files, unreadable formats and content above the memory budget are reported: partial coverage is never shown as complete.',
             )}
           </Text>
         </Column>
         {state.rows.some((row) => row.progress.state !== 'needs_server') &&
           (model.installed ? (
-            <Note tone="success" title={tr('Il server ha il modello di ricerca', 'The server has the search model')} />
+            <Note tone="success" title={tr('La ricerca per significato è attiva', 'Semantic search is on')} />
           ) : (
             <Note
               tone="warning"
               announce={false}
-              title={tr('Il server non ha il modello di ricerca', 'The server does not have the search model')}
+              title={tr('La ricerca per significato non è ancora attiva sul server', 'Semantic search is not on yet on the server')}
             >
-              {tr('Lo installa chi lo amministra.', 'Its administrator installs it.')}
+              {tr('Intanto trovi le parole esatte. Quando il server è pronto Qamille continua da solo.', 'Exact words are found meanwhile. Qamille goes on by itself when the server is ready.')}
             </Note>
           ))}
         {state.error && <Note tone="error" title={state.error} />}

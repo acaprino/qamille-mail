@@ -45,12 +45,13 @@ await page.route('**/__google-sign-in-test*', route => route.fulfill({
         undo_seconds: 10 } };
     const panel = { current: null };
     const mountSettings = () => mount(Component, { target: document.querySelector('#fixture'), props: { workspace, ref: panel,
+      professional: window.location.search.includes('professional'),
       changed: () => window.workspaceChanges++, notify: (message, error) => { if (!/^Unexpected command: /.test(message)) window.signInNotices.push({ message, error: !!error }); } } });
     let component = mountSettings();
     window.selectAccounts = () => panel.current.showSection('Accounts');
-    window.setSync = (reconnect) => component.update({ ...component.props,
+    window.setSync = (reconnect, oauth_client_id = 'synthetic.apps.googleusercontent.com') => component.update({ ...component.props,
       workspace: { ...workspace, accounts: ['offline', 'expired', 'other', 'sample'].map((name, id) => ({
-        id, name, email: name + '@example.test', color: [0, 0, 0], kind: id === 3 ? 'Sample' : 'Gmail',
+        id, name, email: name + '@example.test', color: [0, 0, 0], kind: id === 3 ? 'Sample' : 'Gmail', oauth_client_id,
       })) },
       syncStatus: { revision: reconnect ? 1 : 2, accounts: [
         { account_id: 1, phase: reconnect ? 'error' : 'complete', errors: reconnect ? ['synthetic'] : [], needs_reconnect: reconnect, added: 0 },
@@ -179,6 +180,15 @@ try {
   await expect(accounts.getByText('Sync incomplete', { exact: true })).toHaveCount(1);
   console.log('PASS reconnect is per mailbox, keeps its login hint on retry and clears on a clean sync');
 
+  await openAccounts('?app-password');
+  await page.evaluate(() => window.setSync(true, ''));
+  await reconnect.click();
+  const renewing = page.getByRole('dialog', { name: 'Reconnect expired@example.test', exact: true });
+  await expect(renewing.getByLabel(/^Email/)).toHaveValue('expired@example.test');
+  await expect(renewing.getByLabel(/^App password/)).toHaveValue('');
+  assert.deepEqual(await calls(), [], 'The browser has nothing to ask');
+  console.log('PASS a mailbox with an app password asks for the new one');
+
   await openAccounts('?guide');
   await add().click();
   await adding().getByRole('button', { name: 'How to set up Google sign-in', exact: true }).click();
@@ -219,7 +229,7 @@ try {
   console.log('PASS a sign-in that ends after the settings are closed still says how it went');
 
   await openAccounts('?professional');
-  // The guide's own link goes once the edition is known.
+  // The app tells the settings its edition: no link to the guide.
   await add().click();
   await expect(adding().getByRole('button', { name: /^Google/ }).first()).toBeVisible();
   await expect(adding().getByRole('button', { name: 'How to set up Google sign-in', exact: true })).toHaveCount(0);

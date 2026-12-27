@@ -5,3 +5,4 @@
 *.png binary
 *.exe binary
 *.eml binary
+app/tests/messages/*.imap binary

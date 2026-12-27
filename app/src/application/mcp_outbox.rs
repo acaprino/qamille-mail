@@ -62,10 +62,50 @@ pub fn enqueue(
     enqueue_inner(context, id, revision, key, when, requires_mcp_send, source_profile, false)
 }
 
+/// Only a failed local scheduled delivery can carry a later retry deadline.
+/// The original date stays on the draft. An edit or cancellation breaks the
+/// match, and no retry can be inferred from a failed manual or MCP delivery.
+pub(super) fn scheduled_retry(store: &Store, draft: &Draft) -> Option<i64> {
+    let original = draft.send_at?;
+    let key = format!("scheduled-draft:{}:{}", draft.id, draft.updated);
+    store.outbox.iter().find(|o| o.status == Status::Failed && !o.requires_mcp_send
+        && o.key == key && o.draft.account_id == draft.account_id && o.draft.send_at == Some(original)
+        && o.send_at > o.updated_at).map(|o| o.send_at)
+}
+
+/// Reuse the same frozen attachments and identity. Take the date and return
+/// the record to the outbox in one transaction, exactly as for a first send.
+fn resume_due(context: &ServiceContext, draft: &Draft, key: &str) -> AppResult<Delivery> {
+    context.update_with_events(|store| {
+        let now = context.clock.now();
+        let deadline = scheduled_retry(store, draft).filter(|at| *at <= now)
+            .ok_or_else(|| AppError::new("revision_conflict", "This delivery is no longer due"))?;
+        if now.saturating_sub(deadline) > 900 {
+            return Err(AppError::validation("Scheduled delivery is over 15 minutes late; review it explicitly"));
+        }
+        if pending_draft_action(store, draft.id) || active_delivery(store, draft.id) {
+            return Err(AppError::new("action_pending", "A delivery or draft action is pending"));
+        }
+        let current = store.drafts.iter_mut().find(|d| d.id == draft.id && d.updated == draft.updated
+            && d.account_id == draft.account_id && d.send_at == draft.send_at)
+            .ok_or_else(|| AppError::new("revision_conflict", "The draft schedule changed"))?;
+        current.send_at = None;
+        let o = store.outbox.iter_mut().find(|o| o.key == key)
+            .ok_or_else(|| AppError::missing("Operation"))?;
+        o.status = Status::Scheduled;
+        o.error = None;
+        o.updated_at = now;
+        Ok((o.clone(), vec![super::events::AppEvent::DraftsChanged { ids: vec![draft.id] }]))
+    })
+}
+
 /// A scheduled draft from an older desktop writes its durable delivery in the same
 /// transaction that consumes its due date. Restart can always find one or the other.
 pub fn enqueue_due(context: Arc<ServiceContext>, draft: &Draft) -> AppResult<Delivery> {
     let key = format!("scheduled-draft:{}:{}", draft.id, draft.updated);
+    if scheduled_retry(&context.read()?, draft).is_some() {
+        return resume_due(&context, draft, &key);
+    }
     enqueue_inner(context, draft.id, Some(draft.updated), Some(&key), None, false, None, true)
 }
 
@@ -344,16 +384,39 @@ pub fn execute(context: Arc<ServiceContext>, operation_id: u64) -> AppResult<Del
                 )),
             ),
         };
-        context.update(|store| {
-            let o=store.outbox.iter_mut().find(|o| o.id==operation_id).ok_or_else(||AppError::missing("Operation"))?;
+        let retry = status == Status::Failed && existing.status == Status::Queued
+            && existing.send_at == existing.created_at && existing.draft.send_at.is_some()
+            && !existing.requires_mcp_send
+            && existing.key == format!("scheduled-draft:{}:{}", existing.draft.id, existing.draft.updated)
+            && initial.account(existing.draft.account_id).is_some_and(|account| {
+                context.mail.retry_scheduled_delivery(account, error.as_deref().unwrap_or_default())
+            });
+        let deferred = context.update_with_events(|store| {
+            let mut events = Vec::new();
+            if retry && !pending_draft_action(store, existing.draft.id)
+                && let Some(draft) = store.drafts.iter_mut().find(|d| d.id == existing.draft.id
+                    && d.account_id == existing.draft.account_id && d.updated == existing.draft.updated && d.send_at.is_none()) {
+                draft.send_at = existing.draft.send_at;
+                events.push(super::events::AppEvent::DraftsChanged { ids: vec![draft.id] });
+            }
+            let o = store.outbox.iter_mut().find(|o| o.id == operation_id)
+                .ok_or_else(|| AppError::missing("Operation"))?;
             o.status = status;
             o.error = error;
             o.updated_at = context.clock.now();
+            if !events.is_empty() {
+                o.send_at = o.updated_at.saturating_add(120);
+                o.owner_pid = None;
+            }
             if o.status == Status::Sent {
                 o.compact(receipt_id);
             }
-            Ok(())
+            Ok((!events.is_empty(), events))
         }).map_err(|e| AppError::new("delivery_record_failed",format!("Delivery was attempted but its result could not be saved. Do not resend. {}",e.message)))?;
+        if deferred {
+            super::scheduler::note_schedule_change();
+            return Err(AppError::new("delivery_deferred", "The provider asked to slow down. Qamille will retry in two minutes."));
+        }
         // Preserve existing application callers' error semantics while the durable record
         // separately communicates whether a remote effect is uncertain.
         result?;

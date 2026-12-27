@@ -28,7 +28,7 @@ import IndexingSettings from './IndexingSettings';
 import McpSettings from './McpSettings';
 import MeetingSettings from './MeetingSettings';
 import ContactsSettings from './contacts/ContactsSettings';
-import ComputeSettings from './ComputeSettings';
+import ComputeSettings, { computeTitle } from './ComputeSettings';
 import DesktopSettings from './DesktopSettings';
 import VaultSettings from './VaultSettings';
 import { Input } from '../ui/Input';
@@ -45,6 +45,8 @@ export type SettingsHandle = {
 };
 
 export type SettingsProps = {
+  /** The Professional build carries its own server and Google client: nothing about them is set up here. */
+  professional: boolean;
   sessionChanged: () => void;
   openDrafts: () => void;
   workspace: Workspace;
@@ -88,6 +90,14 @@ const SECTION_GROUPS: { id: string; label: [string, string]; sections: [string, 
   { id: 'ai', label: ['Intelligenza', 'Intelligence'], sections: [['Assistant', 'spark'], ['Compute', 'play'], ['Agent access', 'link']] },
   { id: 'modules', label: ['Moduli', 'Modules'], sections: [['Contacts', 'contacts'], ['Meetings', 'mic']] },
 ];
+// Professional comes with its server set up: «Compute» is the person's Qamille account there, among the general sections.
+const sectionGroups = (professional: boolean) =>
+  professional
+    ? SECTION_GROUPS.map((group) => ({
+        ...group,
+        sections: group.id === 'general' ? [...group.sections, ['Compute', 'account'] as [string, string]] : group.sections.filter(([name]) => name !== 'Compute'),
+      }))
+    : SECTION_GROUPS;
 const sectionName = (key: string) => tr(SECTION_NAMES[key][0], SECTION_NAMES[key][1]);
 // Select reads '' as "nothing chosen", so the automatic choice of the time zone and the regional format has a value of its own.
 const AUTO = 'auto';
@@ -109,6 +119,7 @@ function zoneOffset(zone: string): string {
 
 export default function Settings({
   sessionChanged,
+  professional,
   openDrafts,
   workspace,
   syncStatus,
@@ -157,14 +168,6 @@ export default function Settings({
     return () => {
       disposed.current = true;
     };
-  }, []);
-  // The Professional build carries its own Google client: the guide to make one and the fields to enter it
-  // are for the self-hosted build only.
-  const [professional, setProfessional] = useState(false);
-  useEffect(() => {
-    void call<{ kind: string }>('app_edition')
-      .then((edition) => !disposed.current && setProfessional(edition.kind === 'professional'))
-      .catch(() => {});
   }, []);
 
   // A change made elsewhere, such as the top bar's appearance toggle, reaches this form
@@ -396,13 +399,13 @@ export default function Settings({
   const section = form.section;
   // The sections are the sidebar's rows while the settings are in sight (lib/view-sidebar.ts).
   useViewSidebar(
-    SECTION_GROUPS.map((group) => ({
+    sectionGroups(professional).map((group) => ({
       id: group.id,
       label: tr(group.label[0], group.label[1]),
       className: 'settings-nav',
       entries: group.sections.map(([name, icon]) => ({
         id: name,
-        label: sectionName(name),
+        label: name === 'Compute' ? computeTitle(professional) : sectionName(name),
         icon,
         active: section === name,
         onSelect: () => showSection(name),
@@ -736,6 +739,7 @@ export default function Settings({
               <SignatureSettings workspace={workspace} changed={changed} notify={notify} />
             ) : section === 'Compute' ? (
               <ComputeSettings
+                professional={professional}
                 sessionChanged={() => {
                   sessionChanged();
                   props.current.changed();
@@ -743,13 +747,14 @@ export default function Settings({
                 changed={() => props.current.changed()}
               />
             ) : section === 'Search' ? (
-              <IndexingSettings />
+              <IndexingSettings professional={professional} />
             ) : section === 'Contacts' ? (
               <ContactsSettings notify={notify} onDraft={reportDraft} />
             ) : section === 'Meetings' ? (
               // MeetingSettings edits the form's own fields (Svelte's bind:settings): the form is
               // a reactive store, so a write in place and a whole new value both land in it.
               <MeetingSettings
+                professional={professional}
                 settings={form.settings}
                 onSettingsChange={(next: WorkspaceSettings) => Object.assign(form.settings, next)}
                 notify={notify}

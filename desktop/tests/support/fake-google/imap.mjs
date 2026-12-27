@@ -1,5 +1,6 @@
 // Gmail's IMAP (imap.gmail.com), as much of it as Qamille uses, with its rules: a space outside quotes
 // is another argument, names travel in modified UTF-7, X-GM-* answers, MOVE and COPY work on labels.
+// A certified mailbox (pec.mjs) is a plain IMAP4rev1 server: folders, no labels, nothing of Gmail's.
 // A command it does not know is refused and written in `problems`, which the tests read at the end.
 import { bodyStructure, partAt } from './mime.mjs';
 
@@ -9,6 +10,7 @@ export const fromUtf7 = (name) => name.replace(/&([^-]*)-/g, (_, run) =>
   (run ? Buffer.from(Buffer.from(run.replace(/,/g, '/'), 'base64')).swap16().toString('utf16le') : '&'));
 const quoted = (value) => `"${value.replace(/[\\"]/g, '\\$&')}"`;
 const CAPABILITIES = 'IMAP4rev1 UNSELECT IDLE NAMESPACE QUOTA ID XLIST CHILDREN X-GM-EXT-1 UIDPLUS COMPRESS=DEFLATE ENABLE MOVE CONDSTORE ESEARCH UTF8=ACCEPT LIST-EXTENDED LIST-STATUS LITERAL- SPECIAL-USE APPENDLIMIT=35651584';
+const CERTIFIED_CAPABILITIES = 'IMAP4rev1 IDLE NAMESPACE UIDPLUS MOVE';
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const internalDate = (d) => `${String(d.getUTCDate()).padStart(2, ' ')}-${MONTHS[d.getUTCMonth()]}-${d.getUTCFullYear()} ${d.toISOString().slice(11, 19)} +0000`;
 
@@ -87,8 +89,9 @@ export function serveImap(socket, google) {
   function announce() {
     if (!selected) return;
     const rows = box.view(selected.folder).rows.map((r) => r.uid);
+    const here = new Set(rows);
     for (let i = selected.uids.length - 1; i >= 0; i--) {
-      if (!rows.includes(selected.uids[i])) { send(`* ${i + 1} EXPUNGE\r\n`); selected.uids.splice(i, 1); }
+      if (!here.has(selected.uids[i])) { send(`* ${i + 1} EXPUNGE\r\n`); selected.uids.splice(i, 1); }
     }
     if (rows.length > selected.uids.length) { selected.uids = rows; send(`* ${rows.length} EXISTS\r\n`); }
   }
@@ -96,21 +99,24 @@ export function serveImap(socket, google) {
   socket.on('close', () => { box?.listeners.delete(listener); google.imapSessions.delete(socket); });
   google.imapSessions.add(socket);
   send(`* OK Gimap ready for requests from 127.0.0.1\r\n`);
+  const capabilities = () => (box?.certified ? CERTIFIED_CAPABILITIES : CAPABILITIES);
 
   function authenticate(tag, email, ok) {
     box = ok ? google.mailbox(email) : null;
     if (!box) return send(`${tag} NO [AUTHENTICATIONFAILED] Invalid credentials (Failure)\r\n`);
     box.listeners.add(listener);
-    send(`* CAPABILITY ${CAPABILITIES}\r\n${tag} OK ${email} authenticated (Success)\r\n`);
+    send(`* CAPABILITY ${capabilities()}\r\n${tag} OK ${email} authenticated (Success)\r\n`);
   }
   const folderOf = (item) => box.folder(fromUtf7(str(item)));
   const flagsOf = (message) => [...message.flags].join(' ');
-  const labelsOf = (message) => [...message.labels].filter((l) => l !== selected.folder.label)
+  // Google does not say whether X-GM-LABELS names a label hidden from IMAP: here IMAP knows nothing of it.
+  const labelsOf = (message) => [...message.labels].filter((l) => l !== selected.folder.label && !box.hiddenLabels.has(l))
     .map((l) => (l.startsWith('\\') ? `"\\${l}"` : /^[\w-]+$/.test(l) ? l : quoted(toUtf7(l)))).join(' ');
 
   function open(tag, item, readOnly) {
     const folder = folderOf(item);
     if (!folder) { selected = null; return send(`${tag} NO [NONEXISTENT] Unknown Mailbox: ${str(item)} (Failure)\r\n`); }
+    if (google.folderWarning) send('* NO [ALERT] Storage almost full\r\n');
     const { next, rows } = box.view(folder);
     selected = { folder, readOnly, uids: rows.map((r) => r.uid) };
     const validity = 1 + box.folders().findIndex((f) => f.name === folder.name) + google.uidValidity;
@@ -159,6 +165,7 @@ export function serveImap(socket, google) {
       items.forEach((item, i) => {
         if (i) parts.push(' ');
         const name = item.toUpperCase();
+        if (box.certified && name.startsWith('X-GM-')) throw new Error(`fetch item ${item}`);
         const body = name.match(/^BODY(\.PEEK)?\[(.*)\]$/);
         if (name === 'UID') parts.push(`UID ${uid}`);
         else if (name === 'FLAGS') parts.push(`FLAGS (${flagsOf(message)})`);
@@ -191,7 +198,7 @@ export function serveImap(socket, google) {
 
   function store(rows, change, value) {
     const [, sign, what, silent] = change.toUpperCase().match(/^([+-]?)(FLAGS|X-GM-LABELS)(\.SILENT)?$/) ?? [];
-    if (!what) throw new Error(`store ${change}`);
+    if (!what || (box.certified && what === 'X-GM-LABELS')) throw new Error(`store ${change}`);
     const values = (Array.isArray(value) ? value : [value]).map(str);
     for (const { uid, seq, message } of rows) {
       if (what === 'FLAGS') {
@@ -201,7 +208,8 @@ export function serveImap(socket, google) {
       } else {
         for (const item of values) {
           const label = fromUtf7(item);
-          if (sign === '-') message.labels.delete(label);
+          // With INBOX open Gmail answers OK and keeps the message there (seen on two real mailboxes, December 2026).
+          if (sign === '-') { if (label !== '\\Inbox' || selected.folder.label !== label) message.labels.delete(label); }
           else { if (!label.startsWith('\\')) box.addLabel(label); message.labels.add(label); }
         }
         if (!silent) send(`* ${seq} FETCH (X-GM-LABELS (${labelsOf(message)}) UID ${uid})\r\n`);
@@ -210,7 +218,8 @@ export function serveImap(socket, google) {
     box.changed();
   }
   function copy(message, folder) {
-    if (folder.place) box.move(message, folder.place);
+    if (box.certified) message.place = folder.name;
+    else if (folder.place) box.move(message, folder.place);
     else {
       message.place = 'all';
       if (folder.label === '\\Starred') message.flags.add('\\Flagged');
@@ -222,7 +231,7 @@ export function serveImap(socket, google) {
   }
   function expunge(rows) {
     for (const { message } of rows) {
-      if (selected.folder.place) box.remove(message);
+      if (selected.folder.place || box.certified) box.remove(message);
       else if (selected.folder.role === '\\All') box.move(message, 'trash');
       else leave(message, selected.folder);
       message.flags.delete('\\Deleted');
@@ -236,7 +245,7 @@ export function serveImap(socket, google) {
     let args = rest;
     google.imapLog.push(line.replace(/^\S+ (LOGIN|AUTHENTICATE) .*/i, '$1 …').slice(0, 300));
     const ok = (text = `${name} completed`) => { announce(); send(`${tag} OK ${text} (Success)\r\n`); };
-    if (name === 'CAPABILITY') { send(`* CAPABILITY ${CAPABILITIES}${box ? '' : ' SASL-IR AUTH=XOAUTH2 AUTH=PLAIN'}\r\n`); return ok('Thats all she wrote!'); }
+    if (name === 'CAPABILITY') { send(`* CAPABILITY ${capabilities()}${box ? '' : ' SASL-IR AUTH=XOAUTH2 AUTH=PLAIN'}\r\n`); return ok('Thats all she wrote!'); }
     if (name === 'NOOP') return ok();
     if (name === 'LOGOUT') { send(`* BYE LOGOUT Requested\r\n${tag} OK 73 good day (Success)\r\n`); return later(() => socket.end()); }
     if (!box) {
@@ -255,7 +264,7 @@ export function serveImap(socket, google) {
       return send(`${tag} BAD Unknown command\r\n`);
     }
     if (name === 'LIST' || name === 'XLIST') {
-      send('* LIST (\\HasChildren \\Noselect) "/" "[Gmail]"\r\n');
+      if (!box.certified) send('* LIST (\\HasChildren \\Noselect) "/" "[Gmail]"\r\n');
       for (const f of box.folders()) send(`* LIST (\\HasNoChildren${f.role ? ` ${f.role}` : ''}) "/" ${quoted(toUtf7(f.name))}\r\n`);
       return ok('Success');
     }
@@ -268,6 +277,13 @@ export function serveImap(socket, google) {
       const label = fromUtf7(str(args[0]));
       if (box.folder(label)) return send(`${tag} NO [ALREADYEXISTS] Duplicate folder name ${str(args[0])} (Failure)\r\n`);
       box.addLabel(label);
+      return ok('Success');
+    }
+    if (name === 'APPEND' && box.certified) {
+      const folder = folderOf(args[0]);
+      if (!folder) return send(`${tag} NO [TRYCREATE] No folder ${str(args[0])}\r\n`);
+      const flags = args.find(Array.isArray) ?? [];
+      box.add(Buffer.from(str(args.at(-1)), 'latin1'), { place: folder.name, flags });
       return ok('Success');
     }
     if (!selected) return bad(tag, line, 'No mailbox selected');
@@ -285,6 +301,7 @@ export function serveImap(socket, google) {
     if (selected.readOnly) return send(`${tag} NO [READ-ONLY] ${name} not permitted on EXAMINEd folder (Failure)\r\n`);
     if (name === 'STORE' && args.length === 3) { store(rowsOf(args[0], byUid), args[1], args[2]); return ok('Success'); }
     if ((name === 'COPY' || name === 'MOVE') && args.length === 2) {
+      if (name === 'MOVE' && google.refuseMove) return send(tag + ' NO [CANNOT] Move refused\r\n');
       const folder = folderOf(args[1]);
       if (!folder) return send(`${tag} NO [TRYCREATE] No folder ${str(args[1])} (Failure)\r\n`);
       for (const { message } of rowsOf(args[0], byUid)) {

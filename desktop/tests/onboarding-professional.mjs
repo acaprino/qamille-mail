@@ -97,7 +97,7 @@ try {
     await page.getByRole('region', { name: 'Server connection' }).getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.getByRole('button', { name: /^New message/ }).waitFor();
     await page.locator('[data-slot="sidebar"]').getByRole('button', { name: /^Settings/ }).click();
-    await page.locator('.settings-nav').getByRole('button', { name: 'Compute', exact: true }).click();
+    await page.locator('.settings-nav').getByRole('button', { name: 'Qamille account', exact: true }).click();
     await expect(page.getByText('User:')).toBeVisible();
     assert.equal(await page.getByText('https://qamille.example').count(), 0, 'the address is not shown');
     assert.equal(await page.getByRole('button', { name: 'Change server' }).count(), 0);

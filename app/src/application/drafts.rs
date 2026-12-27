@@ -1,8 +1,10 @@
 use super::{AppError, AppResult, ServiceContext, events::AppEvent, ports::{OutgoingMessage, RegionalSettings}};
 use crate::domain::{
     mail_identity::parse_recipient,
+    message::NO_SUBJECT,
     model::{Draft, Email, NO_SIGNATURE, SignatureBinding, Store},
-    richtext, rules,
+    outbox::SendWarning,
+    richtext, rules, send_review,
 };
 use std::sync::{Arc, Mutex};
 
@@ -84,14 +86,27 @@ fn quoted(email: &Email, forward: bool, regional: &RegionalSettings) -> String {
     text + "\n" + &email.body
 }
 
+/// The person's mailboxes an address belongs to: the one it names or, when it names none, those that can write as it.
+pub(crate) fn owners(store: &Store, to: &str) -> Vec<u32> {
+    let Ok(mailbox) = parse_recipient(to) else { return Vec::new() };
+    let address = mailbox.email.to_string();
+    let named: Vec<_> = store.accounts.iter().filter(|account| account.email.eq_ignore_ascii_case(&address)).map(|account| account.id).collect();
+    if !named.is_empty() {
+        return named;
+    }
+    store.accounts.iter().filter(|account| account.alias(&address).is_some()).map(|account| account.id).collect()
+}
+
 /// Who a reply goes to: whoever wrote the message or, for one the person sent, whoever they sent it to.
 fn reply_target(store: &Store, email: &Email) -> String {
-    let own = |address: &str| store.accounts.iter()
-        .any(|account| account.email.eq_ignore_ascii_case(address) || account.alias(address).is_some());
-    let is_own = |to: &str| parse_recipient(to).is_ok_and(|mailbox| own(&mailbox.email.to_string()));
+    let own = |to: &str| !owners(store, to).is_empty();
+    // Another mailbox of the person is somebody to write to, even when the one the message sits in can write as it.
+    let here = |to: &str| owners(store, to).contains(&email.account_id);
+    // A message among the sent left from here, whichever of the person's addresses it carries.
+    let sent = here(&email.from_addr) || ((email.local_sent || email.folder == "Sent") && own(&email.from_addr));
     // A form of one's own site writes as oneself and names who asked in Reply-To.
-    if own(&email.from_addr) && email.reply_to_addresses.iter().all(|to| is_own(to)) {
-        let others: Vec<_> = email.to.iter().map(String::as_str).filter(|to| !is_own(to)).collect();
+    if sent && email.reply_to_addresses.iter().all(|to| own(to)) {
+        let others: Vec<_> = email.to.iter().map(String::as_str).filter(|to| !here(to)).collect();
         if !others.is_empty() {
             return others.join(", ");
         }
@@ -142,15 +157,13 @@ pub(crate) fn new_message(
         ..Default::default()
     };
     if let Some(email) = source {
-        let prefix = if forward { "Fwd:" } else { "Re:" };
-        draft.subject = if email
-            .subject
-            .to_lowercase()
-            .starts_with(&prefix.to_lowercase())
-        {
-            email.subject.clone()
+        let prefix = if forward { send_review::FORWARD_MARK } else { send_review::REPLY_MARK };
+        // The words shown for a message without a subject are nobody's subject.
+        let subject = if email.subject == NO_SUBJECT { "" } else { email.subject.as_str() };
+        draft.subject = if subject.to_lowercase().starts_with(&prefix.to_lowercase()) {
+            subject.to_owned()
         } else {
-            format!("{prefix} {}", email.subject)
+            format!("{prefix} {subject}")
         };
         draft.quote = quoted(email, forward, regional);
         if !forward {
@@ -165,7 +178,11 @@ pub(crate) fn new_message(
             let recipient = email.to.iter().chain(&email.cc).find(|address| {
                 account.email.eq_ignore_ascii_case(address) || account.alias(address).is_some()
             });
-            if let Some(alias) = recipient.and_then(|address| account.alias(address)) {
+            // The other mailbox a reply goes to can be an alias of this one too: it does not write to itself.
+            let alias = recipient.and_then(|address| account.alias(address)).filter(|alias| {
+                owners(store, &alias.email).contains(&account_id) || !addresses(&draft.to).iter().any(|to| to.eq_ignore_ascii_case(&alias.email))
+            });
+            if let Some(alias) = alias {
                 draft.from_alias = Some(alias.email.clone());
                 draft.signature_id = alias.signature_id;
                 draft.signature_after_quote = alias.signature_after_quote;
@@ -415,20 +432,7 @@ impl DraftService {
             read: true, classified: true, attachments, ..Default::default()
         };
         sent.outgoing_fingerprint = crate::domain::mail_identity::outgoing_fingerprint(&sent, &digests);
-        let parent = draft.reply_to.and_then(|id| store.email(id));
-        let message = OutgoingMessage {
-            from_alias: draft.from_alias.clone(),
-            message_id:Some(message_id),
-            to: to.clone(),
-            cc: addresses(&draft.cc),
-            bcc: addresses(&draft.bcc),
-            subject: draft.subject.clone(),
-            plain: rendered.plain.clone(),
-            html: rendered.html,
-            in_reply_to: parent.map(|e| e.message_id.clone()),
-            references: parent.map(|e| ancestors(&store, e)).unwrap_or_default(),
-            attachments: draft.attachments.clone(),
-        };
+        let message = Self::outgoing(&store, &draft, to, message_id, rendered);
         if let Some(remote)=&draft.remote_id {
             self.context.mail.send_remote_draft(&account,sender_name,message,remote,draft.remote_revision.as_deref().unwrap_or_default())?;
         } else {
@@ -439,14 +443,22 @@ impl DraftService {
             let had_draft = current.drafts.iter().any(|d| d.id == id);
             current.drafts.retain(|d| d.id != id || d.updated != draft.updated);
             let draft_removed = had_draft && !current.drafts.iter().any(|d| d.id == id);
-            let sent_id = current.new_id();
+            let listed = current.emails.iter().position(|row| crate::domain::mail_identity::same_message(row, &sent));
+            let sent_id = match listed { Some(at) => current.emails[at].id, None => current.new_id() };
             sent.id = sent_id;
             sent.thread_id = draft.reply_to.and_then(|r| current.email(r)).map(|e| e.thread_id.clone()).unwrap_or_else(|| sent.message_id.trim_matches(['<', '>']).to_string());
             // thread_id copies the parent's thread, which is one level too high for a reply to a
             // reply, so the direct parent is recorded on its own (ADR-0010).
             sent.in_reply_to = draft.reply_to.and_then(|r| current.email(r)).map(|e| e.message_id.trim_matches(['<', '>']).to_string()).unwrap_or_default();
             for (index, attachment) in sent.attachments.iter_mut().enumerate() { attachment.id = sent_id.saturating_mul(1000).saturating_add(index as u64); }
-            current.emails.push(sent);
+            match listed {
+                // Gmail listed it before this write: one message, one row, with the text and the files written here.
+                Some(at) => {
+                    crate::domain::mail_identity::merge_remote(&mut sent, &current.emails[at]);
+                    current.emails[at] = sent;
+                }
+                None => current.emails.push(sent),
+            }
             let mut touched = vec![sent_id];
             if let Some(e) = draft.reply_to.and_then(|r| current.email_mut(r)) {
                 e.replied = true;
@@ -473,6 +485,46 @@ impl DraftService {
             Ok(((), events))
         }).map_err(|e| AppError::new("sent_not_saved", format!("Message was sent but the local copy could not be saved. Do not send it again. {}", e.message)))
     }
+    fn outgoing(store: &Store, draft: &Draft, to: Vec<String>, message_id: String, rendered: richtext::Rendered) -> OutgoingMessage {
+        let parent = draft.reply_to.and_then(|id| store.email(id));
+        OutgoingMessage {
+            from_alias: draft.from_alias.clone(),
+            message_id:Some(message_id),
+            to,
+            cc: addresses(&draft.cc),
+            bcc: addresses(&draft.bcc),
+            subject: draft.subject.clone(),
+            plain: rendered.plain,
+            html: rendered.html,
+            in_reply_to: parent.map(|e| e.message_id.clone()),
+            references: parent.map(|e| ancestors(store, e)).unwrap_or_default(),
+            attachments: draft.attachments.clone(),
+        }
+    }
+
+    /// What the composer asks about this exact revision before it is queued, for every account: what the message seems
+    /// to lack, then what its provider may refuse. What cannot be sent at all is an error, not a question. No
+    /// credentials, outgoing snapshot, network operation or automatic retry is involved.
+    pub fn send_warnings(&self, id: u64, revision: i64) -> AppResult<Vec<SendWarning>> {
+        let store = self.context.read_shared()?;
+        let draft = store.drafts.iter().find(|draft| draft.id == id)
+            .ok_or_else(|| AppError::missing("Draft"))?;
+        if draft.updated != revision {
+            return Err(AppError::new("revision_conflict", "This draft changed. Reopen it before confirming."));
+        }
+        let account = store.account(draft.account_id).ok_or_else(|| AppError::missing("Account"))?;
+        let to = self.validate(&store, draft)?;
+        validate_sender(&store, draft)?;
+        let mut warnings = send_review::warnings(draft);
+        if self.context.mail.capabilities(account).send_limits.is_none() { return Ok(warnings); }
+        let sender = account.sender_name(draft.from_alias.as_deref(), &store.settings.user_name);
+        let id = super::mcp_outbox::message_id(draft, self.context.attachments.as_ref())?;
+        let rendered = richtext::render_draft(&store, draft);
+        let message = Self::outgoing(&store, draft, to, id, rendered);
+        warnings.extend(self.context.mail.send_warnings(account, sender, message)?);
+        Ok(warnings)
+    }
+
     pub fn validate_send(&self, id: u64) -> AppResult<()> {
         let store = self.context.read_shared()?;
         let draft = store

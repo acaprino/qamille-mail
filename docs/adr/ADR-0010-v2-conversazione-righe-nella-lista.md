@@ -13,9 +13,9 @@ scope:
     - desktop/src/lib/conversations.ts
     - app/src/domain/model.rs
     - app/src/domain/mail_export.rs
-    - app/src/application/mail.rs
+    - app/src/application/providers/gmail/mail.rs
     - app/src/application/drafts.rs
-    - app/src/infrastructure/mail.rs
+    - app/src/infrastructure/providers/gmail/mail.rs
     - app/src/infrastructure/sqlite_store.rs
   modules:
   domains:
@@ -46,12 +46,12 @@ Version 2 · Accepted 2026-11-07 at bdd9153 · proposed 2026-11-07 by Alfio Capr
 
 ## Context and Problem Statement
 
-Nella modalità Conversazioni la lista raggruppa i messaggi della cartella aperta in una riga con un contatore (`app/src/application/mail.rs:478-509`, `desktop/src/components/MailList.svelte:296-300`), e i messaggi della conversazione si vedono solo nel pannello di lettura (`desktop/src/components/Reader.svelte:231-266`). Chi legge posta tutto il giorno e si perde nelle informazioni (richiesta dell'utente, 2026-11-07) non vede dalla lista chi ha risposto a chi, cosa è nuovo dentro una conversazione né quanti messaggi ne fanno parte.
+Nella modalità Conversazioni la lista raggruppa i messaggi della cartella aperta in una riga con un contatore (`app/src/application/providers/gmail/mail.rs:478-509`, `desktop/src/components/MailList.svelte:296-300`), e i messaggi della conversazione si vedono solo nel pannello di lettura (`desktop/src/components/Reader.svelte:231-266`). Chi legge posta tutto il giorno e si perde nelle informazioni (richiesta dell'utente, 2026-11-07) non vede dalla lista chi ha risposto a chi, cosa è nuovo dentro una conversazione né quanti messaggi ne fanno parte.
 
 Tre fatti del codice condizionano la risposta:
 
 - La conversazione è un insieme, non un albero: `conversation_ids` unisce per uguaglianza di `message_id` e `thread_id` (`app/src/domain/mail_export.rs:15`).
-- Il genitore diretto di una risposta ricevuta è già in `thread_id` (`mail.rs:505-513`), ma per una risposta inviata da Qamille `thread_id` copia quello del messaggio a cui si risponde (`app/src/application/drafts.rs:261`): un livello troppo in alto se si risponde a una risposta.
+- Il genitore diretto di una risposta ricevuta è già in `thread_id` (`providers/gmail/mail.rs:505-513`), ma per una risposta inviata da Qamille `thread_id` copia quello del messaggio a cui si risponde (`app/src/application/drafts.rs:261`): un livello troppo in alto se si risponde a una risposta.
 - `message_ids` di una riga è l'elenco su cui agiscono la puntina, la barra di selezione e il trascinamento (`MailList.svelte:75-79`), ma i pulsanti del pannello di lettura e il tasto `E` agiscono su un solo messaggio (`desktop/src/App.svelte:837`, `:1060`). Le risposte inviate stanno in Inviati, fuori dalla vista della Posta in arrivo.
 
 La specifica completa è in `docs/specs/2026-11-07-aspetto-professionale-e-thread-design.md`.
@@ -100,7 +100,7 @@ La specifica completa è in `docs/specs/2026-11-07-aspetto-professionale-e-threa
 
 ## Consequences
 
-- Cambiano il modello e l'archivio (`app/src/domain/model.rs`, `app/src/infrastructure/sqlite_store.rs`, migrazione dello schema da 3 a 4), l'invio (`app/src/application/drafts.rs`), la lettura (`app/src/infrastructure/mail.rs`) e `list_mail` (`app/src/application/mail.rs`), che deve restituire le righe di risposta e un tetto con «Mostra altre N risposte».
+- Cambiano il modello e l'archivio (`app/src/domain/model.rs`, `app/src/infrastructure/sqlite_store.rs`, migrazione dello schema da 3 a 4), l'invio (`app/src/application/drafts.rs`), la lettura (`app/src/infrastructure/providers/gmail/mail.rs`) e `list_mail` (`app/src/application/providers/gmail/mail.rs`), che deve restituire le righe di risposta e un tetto con «Mostra altre N risposte».
 - Nel frontend cambiano `MailList.svelte`, `Reader.svelte`, `App.svelte` e `desktop/src/lib/types.ts`. Nella modalità Conversazioni la sezione «Messaggi della conversazione» del lettore si nasconde e i messaggi in Cestino o Spam, che oggi mostra, non compaiono più.
 - Il modo di leggere i messaggi come non letti cambia: una riga di conversazione non può dire quale messaggio sia non letto (`App.svelte:586`), mentre le righe separate sì.
 - I test che citano conversazioni e thread vanno riletti; la ricerca resta una lista piatta.
@@ -109,5 +109,5 @@ La specifica completa è in `docs/specs/2026-11-07-aspetto-professionale-e-threa
 ## Confirmation
 
 - Test del frontend per EX-001…EX-005 e per INV-002, INV-003 e INV-005 (apertura e chiusura dei nodi, 40 destinatari, azioni disattivate sul messaggio inviato).
-- Test del backend per INV-001, INV-004, INV-006 e INV-007, compresa la migrazione 3→4 e l'eco della risposta inviata sia sostituita sia unita sul posto (`mail_cache_download.rs:566-578`, `app/src/application/mail.rs:1696`).
+- Test del backend per INV-001, INV-004, INV-006 e INV-007, compresa la migrazione 3→4 e l'eco della risposta inviata sia sostituita sia unita sul posto (`providers/gmail/mail_cache_download.rs:566-578`, `app/src/application/providers/gmail/mail.rs:1696`).
 - `node desktop/tests/style-tokens.mjs` continua a passare (ADR-0009).

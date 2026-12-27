@@ -99,9 +99,9 @@ test('counts of contacts and of assistant batches', () => {
 
 test('the subtitle is the subject, then the account', () => {
   const row = entry({ subject: 'Cyber Resilience Act', account_id: 2 });
-  assert.equal(entrySubtitle(row, italian, (id) => (id === 2 ? 'tri-tech' : null)), 'Cyber Resilience Act · tri-tech');
+  assert.equal(entrySubtitle(row, italian, (id) => (id === 2 ? 'Lavoro' : null)), 'Cyber Resilience Act · Lavoro');
   assert.equal(entrySubtitle(row, italian, () => null), 'Cyber Resilience Act', 'an unknown account is left out');
-  assert.equal(entrySubtitle(entry({ account_id: 2 }), italian, () => 'tri-tech'), 'tri-tech');
+  assert.equal(entrySubtitle(entry({ account_id: 2 }), italian, () => 'Lavoro'), 'Lavoro');
   assert.equal(entrySubtitle(entry(), italian, () => null), '');
 });
 

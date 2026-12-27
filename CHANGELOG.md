@@ -3,6 +3,48 @@
 One section per release, newest first: `## <version>` and what changed for whoever uses the app. The section of the
 version the files hold is the release's notes on GitHub; the pull request into main is refused without it.
 
+## 0.0.13
+
+**Gmail and search**
+
+- Automatic Gmail downloads pause at 2 GB per mailbox over 24 hours and resume as the allowance becomes available.
+  The counter survives a restart. Gmail also counts traffic from other apps.
+- Archiving removes the message from the Gmail inbox. Moving, pinning and labelling a message just after sending it
+  now reaches Gmail too. A change to a flag during a search no longer stops indexing.
+- Search finds signed invoices (`.xml.p7m`) by the words inside them again.
+- When Gmail returns an unreadable message structure, Qamille can still retrieve the text and embedded pictures
+  from the original message.
+- Reconnect a Gmail account that uses an app password directly from Settings. The sync warning clears when
+  the mailbox works again.
+- A mailbox warning such as “disk almost full” no longer interrupts a successful search, download, flag change
+  or save to Sent.
+
+**Certified mail (PEC)**
+
+- Before sending through Aruba PEC, you can review warnings about recipient counts, the encoded size for all
+  recipients and blocked attachment types. You can edit the draft or send it anyway.
+- If Legalmail refuses a scheduled message for sending too fast, Qamille tries once more after two minutes.
+  If Legalmail or Namirial rejects a password, Qamille waits for you to reconnect.
+- Postecertifica and Postecert have separate server settings. Reconnecting to the same provider keeps your saved
+  servers. The form explains the Namirial application password and Register.it single-server option.
+
+**Messages, contacts and calendar**
+
+- Forwarding keeps embedded pictures in the right place. Text attachments keep their original bytes and accents.
+  Attachment names, sizes and previews are more reliable, including for RTF files.
+- Undoing Send brings back the message as written. Replying to a message you sent to another of your accounts
+  uses the intended address.
+- You can open a newly saved contact even past the first 500. Importing a damaged contacts file preserves more names.
+- All-day events stay on their date when you change time zones. The calendar warns you if a time falls in a
+  daylight saving gap.
+
+**Settings and diagnostics**
+
+- Settings show which features the server provides. Administrators can configure transcription and semantic
+  search on the server.
+- With the mailbox owner's permission, run `Qamille.exe --provider-report <id>` to inspect capabilities,
+  folders and limits without downloading messages. Keep the report private. It contains folder names.
+
 ## 0.0.12
 
 **Memory and speed with a large mailbox**

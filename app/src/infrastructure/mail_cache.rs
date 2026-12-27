@@ -3,6 +3,9 @@ use crate::application::AppResult;
 use crate::model::Store;
 use std::{collections::HashSet, path::Path};
 
+/// Existing caches (including PEC originals) share this prefix. Cleanup only owns those names.
+pub(super) const PREFIX: &str = "gmail-";
+
 pub fn cleanup(root: &Path, store: &Store) -> AppResult<()> {
     if !root.exists() {
         return Ok(());
@@ -35,7 +38,7 @@ pub fn cleanup(root: &Path, store: &Store) -> AppResult<()> {
             && parts
                 .next()
                 .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()));
-        if !name.starts_with("gmail-") && !old_cache_name {
+        if !name.starts_with(PREFIX) && !old_cache_name {
             continue;
         }
         let path = pending.canonicalize()?;

@@ -50,6 +50,7 @@ struct GoogleRead {
     read_at: i64,
     lead: u32,
     items: Vec<ReminderCandidate>,
+    failed: bool,
 }
 
 #[derive(Default)]
@@ -132,20 +133,22 @@ impl MeetingReminderService {
             match result {
                 Ok(items) => {
                     state.errors.remove(&source);
-                    state.google.insert(account, GoogleRead { read_at: now, lead, items });
+                    state.google.insert(account, GoogleRead { read_at: now, lead, items, failed: false });
                     refresh.updated = true;
                 }
                 Err(error) => {
-                    if !matches!(error.code, "sign_in_required" | "calendar_consent_required") {
-                        note(&mut state, &mut refresh.notices, source, error.message);
-                    }
                     // Keep the last events and wait a minute before retrying.
                     let read = state
                         .google
                         .entry(account)
-                        .or_insert(GoogleRead { read_at: now, lead, items: Vec::new() });
+                        .or_insert(GoogleRead { read_at: now, lead, items: Vec::new(), failed: false });
                     read.read_at = now;
                     read.lead = lead;
+                    // The network can come up after Qamille: only a failure that lasts reaches the person.
+                    let lasts = std::mem::replace(&mut read.failed, true);
+                    if lasts && !matches!(error.code, "sign_in_required" | "calendar_consent_required") {
+                        note(&mut state, &mut refresh.notices, source, error.message);
+                    }
                 }
             }
         }

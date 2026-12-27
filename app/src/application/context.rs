@@ -122,8 +122,8 @@ impl ServiceContext {
             .account(id)
             .cloned()
             .ok_or_else(|| AppError::missing("Account"))?;
-        if account.resolved_provider_id() != "sample" {
-            let key=if account.resolved_provider_id()=="gmail"{account_key(&account.email)}else{provider_account_key(account.resolved_provider_id(),account.id)};
+        if account.is_real() {
+            let key = account.credential_key();
             account.password = self.secrets.get(&key)?;
             if account.password.is_empty() {
                 return Err(AppError::new(

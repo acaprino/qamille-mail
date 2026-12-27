@@ -124,6 +124,10 @@ fn indexing_and_search_go_through_the_compute_gateway() {
     assert_eq!(qamille::infrastructure::attach::bytes_to_text("scheda.docx", b"testo").unwrap_err(), "PDF: broken");
     *fake.fail.lock().unwrap() = None;
     assert_eq!(qamille::infrastructure::attach::bytes_to_text("scheda.docx", b"testo").unwrap(), "testo");
+    // A PDF whose name does not say so goes there too, with a name the server knows.
+    let before = fake.calls().len();
+    assert_eq!(qamille::infrastructure::attach::bytes_to_text("documento senza tipo", b"%PDF-1.7 testo").unwrap(), "%PDF-1.7 testo");
+    assert_eq!(fake.calls()[before..].iter().filter(|c| *c == "extract").count(), 1, "the PDF went to the server");
     compute_factory::set_override(None);
 
     // Without a server (the gateway says `compute_not_connected`) the words part is still made,

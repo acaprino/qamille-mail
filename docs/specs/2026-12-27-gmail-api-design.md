@@ -285,7 +285,7 @@ serve già bozze, alias ed etichette di tutti gli account OAuth. Le scelte che l
 | Scritture | Ogni risposta è salvata in una transazione insieme al punto raggiunto, e solo se nessuno l'ha spostato nel frattempo. |
 | Pagina scaduta | L'inventario riparte dalla prima pagina e salta ciò che ha già. |
 | Eventi doppi o in ordine diverso | Vale l'ultimo stato di ogni etichetta. |
-| Cronologia scaduta | Nuovo inventario con l'archivio in vista. Ciò che è arrivato nel frattempo entra in elenco **senza avviso**, perché nessuno può dire quando è arrivato. |
+| Cronologia scaduta | Nuovo inventario con l'archivio in vista. Ciò che è arrivato nel frattempo entra in elenco **senza avviso**, perché può essere posta di giorni prima. Le regole della persona lo vedono come posta nuova, anche quando lo trova l'inventario: conta la data di ricezione, dall'ultima lettura riuscita e non oltre 60 giorni. |
 | Quando si guarda | A ogni avviso IDLE dove il permesso include IMAP, ogni 60 secondi senza IDLE, ogni 5 minuti con IDLE, all'avvio, al ritorno della rete e a richiesta. Più richieste insieme diventano una lettura sola e, se serve, una seconda. |
 | Confronto | Conta le differenze fra archivio ed elenchi del gestore e ne dice il motivo. Non scrive nulla e non nomina messaggi. Si avvia solo dai test. |
 
@@ -308,6 +308,8 @@ serve già bozze, alias ed etichette di tutti gli account OAuth. Le scelte che l
 | Gruppi | Fino a 9 messaggi uno per uno. Da 10 in su `batchModify`, 200 alla volta, perché una risposta persa mette in dubbio l'intero gruppo. |
 | Conferma | `batchModify` non dice che cosa ha fatto. Qamille legge le variazioni dall'ultimo controllo, 2 unità per tutto il gruppo, e chiede di nuovo solo ciò che non risulta. |
 | Coda | Ogni riga ha il suo esito. Le azioni di una regola si controllano ancora una per una prima di partire. |
+| Regole sugli allegati | Le intestazioni non dicono quali file ha un messaggio. Se una regola ne ha bisogno per decidere, la stessa lettura che lo porta ne chiede il contenuto senza i file grandi, 60 unità, fino a dieci messaggi per volta. L'elenco dei file resta nella riga e non si chiede più. |
+| Regole in sospeso | A ogni lettura riuscita, anche senza posta nuova, Qamille riprende le decisioni rimaste aperte: quelle senza elenco dei file e le azioni di cui nessuno ha visto l'esito. |
 | Cancellazione | Il nuovo percorso non cancella nessun messaggio. |
 
 ### Invio

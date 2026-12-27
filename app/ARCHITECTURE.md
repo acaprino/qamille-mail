@@ -287,6 +287,11 @@ The answer is yes, no or unknown, and an unknown one never acts. The rules are t
   at the message and either closes the decision or queues it again.
 - Only the desktop process calls `UndoService::run_rules`. In another process the
   arrivals are noted as `Waiting` for it.
+- Over the Gmail API the headers do not name the files. `MailService::reconsider`
+  runs at the end of every look, with or without new mail: it asks the rules again
+  about `Waiting` and `Uncertain`, and reads the files of up to ten messages that
+  wait for them. `Inventory::since` holds when the look before an expired history
+  was, so that `Writing::enter_late` gives the rules what came after it.
 
 See the [rule specification](../docs/specs/2026-12-27-posta-uso-quotidiano-design.md#5-regola-dal-messaggio).
 

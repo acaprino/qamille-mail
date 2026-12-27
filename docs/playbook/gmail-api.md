@@ -42,14 +42,14 @@ programma a parte: la stessa casella risponde via Gmail API, IMAP e SMTP, con un
 | G08 | `a_likeness_is_not_an_identity`. | Una finestra per risolvere le associazioni dubbie. Il loro numero è nella scheda della casella e nel confronto. |
 | G09 | `the_first_list_opens_long_before_the_whole_mailbox_is_known`. | |
 | G10 | `what_changes_during_the_inventory_has_the_last_word`. | |
-| G11 | `an_interruption_starts_again_from_what_was_saved`, `a_history_that_gmail_has_forgotten_is_read_again_without_emptying_the_archive`. | Ciò che arriva mentre la cronologia è scaduta entra in elenco senza avviso. |
+| G11 | `an_interruption_starts_again_from_what_was_saved`, `a_history_that_gmail_has_forgotten_is_read_again_without_emptying_the_archive`. In [actions.rs](../../app/tests/gmail_mailbox/actions.rs) `what_came_while_the_history_was_forgotten_meets_the_rules_in_silence`. | |
 | G12 | `a_burst_of_notices_is_one_reading_at_a_time_and_imap_only_rings` e `a_message_the_history_reads_first_is_announced_by_the_next_sync` in [gmail_shared.rs](../../app/tests/gmail_shared.rs). | Il risveglio vero di Windows. Nella prova è una richiesta di sincronizzazione. |
 | G13 | `one_reading_serves_the_index_the_text_the_files_and_the_export`, `who_opens_a_message_does_not_wait_for_the_index`, `many_pictures_cost_as_much_as_the_message`, `a_whole_conversation_comes_with_one_request` in [content.rs](../../app/tests/gmail_mailbox/content.rs). | Il lettore nella finestra, coperto dalle prove dell'interfaccia. |
 | G14 | `a_label_costs_no_download_and_no_vector`. | |
 | G15 | `a_spent_quota_stops_one_mailbox_says_why_and_repeats_nothing`, `a_full_computer_stops_the_older_mail_and_not_the_new`, `a_search_that_stops_halfway_keeps_what_came_and_goes_on_from_there`, `the_offline_copy_goes_on_from_the_message_it_stopped_at`. | Il limite dei download IMAP, che è in G06. PU01–PU03 hanno le loro [prove](posta-uso-quotidiano.md#prove-automatiche-di-pu01pu09). |
 | G16 | `an_archived_invoice_comes_back_with_what_happened_to_it_meanwhile`, `old_mail_is_marked_as_read_at_gmail_also_where_it_is_not_listed_here` in [actions.rs](../../app/tests/gmail_mailbox/actions.rs). | |
 | G17 | `an_action_on_a_thousand_messages_goes_once_to_each_of_them_and_to_nothing_else`, `a_change_that_is_not_confirmed_is_looked_at_before_it_is_asked_again`. | |
-| G18 | `spam_bin_and_back_with_a_rule_that_acts_once`. | |
+| G18 | `spam_bin_and_back_with_a_rule_that_acts_once`, `a_rule_about_files_decides_at_the_look_that_brings_the_message`, `an_action_of_a_rule_whose_end_nobody_saw_is_settled_without_new_mail`. | |
 | G19 | `a_reply_from_an_alias_leaves_once_in_its_conversation_and_the_blind_copy_stays_blind`, `what_google_did_not_take_leaves_later_by_itself_and_once` in [sending.rs](../../app/tests/gmail_mailbox/sending.rs). | Gli avvisi di composizione, che sono dell'interfaccia (PU04–PU06). |
 | G20 | `a_draft_changed_on_the_web_is_not_sent_over_and_a_confirmed_one_leaves_as_itself`. | |
 | G21 | `a_send_whose_answer_was_lost_is_closed_by_the_message_itself_and_never_repeated`, `a_qamille_that_closed_while_it_was_sending_finds_its_message_among_the_sent`, `a_send_without_one_certain_answer_stays_in_sight_until_the_person_closes_it`. | |
@@ -107,7 +107,7 @@ Gmail. L'inventario IMAP è lento anche perché legge ogni cartella, quindi più
 | ID | Preparazione e azione | Risultato atteso |
 | --- | --- | --- |
 | G10 | Da H0 far arrivare N e archiviare M durante l'inventario. Ritardare la vecchia pagina di M. Inviare variazioni in due pagine con ID non contigui, duplicati e campi generici ripetuti. | M resta archiviata e N compare una volta. Si applicano gli eventi specifici. Il cursore definitivo avanza solo alla fine. Le vecchie email recuperate non attivano regole. |
-| G11 | Interrompere prima e dopo il commit intermedio, poi prima dell'avanzamento finale. Simulare `history.list` con 404. | Ripresa sicura dal cursore confermato. Nuova scansione dei metadati senza svuotare l'archivio. Una sola applicazione di ciascun effetto, nessuna cancellazione desunta da un elenco parziale. |
+| G11 | Interrompere prima e dopo il commit intermedio, poi prima dell'avanzamento finale. Simulare `history.list` con 404. | Ripresa sicura dal cursore confermato. Nuova scansione dei metadati senza svuotare l'archivio. Una sola applicazione di ciascun effetto, nessuna cancellazione desunta da un elenco parziale. Ciò che è arrivato dopo l'ultima lettura passa dalle regole senza avviso, anche se lo trova l'inventario. |
 | G12 | Con accesso completo inviare dieci avvisi IDLE quasi simultanei e uno durante la sincronizzazione. Ripetere senza IDLE, con variazioni solo in Archivio e dopo il risveglio. | Al massimo una lettura History attiva per account e recupero dei cambiamenti sopraggiunti. Nessun `FETCH` su IDLE. Timer e risveglio recuperano i cambiamenti non segnalati. |
 
 ## 4. Lettura e indici
@@ -124,7 +124,7 @@ Gmail. L'inventario IMAP è lento anche perché legge ogni cartella, quindi più
 | --- | --- | --- |
 | G16 | Archiviare una fattura con due etichette. Rinominare una delle due dal web, segnare letto da un altro client e annullare l'archiviazione in Qamille. | `INBOX` torna presente, il nuovo nome e la lettura effettuata altrove sono conservati. Il messaggio mantiene lo stesso ID e non viene eliminato. |
 | G17 | Confermare un'azione su 1.001 messaggi. Aggiungere una risposta al thread, simulare una parte non applicata e una risposta persa. | Ogni richiesta rispetta il limite di 1.000 ID. Si verificano gli effetti sui soli ID confermati. Nessuna azione sulla risposta nuova o ripetizione dei successi. |
-| G18 | Provare spam, cestino e ripristino con una regola attiva. Riprodurre il medesimo arrivo tramite History, timer e riavvio. | Stato riconciliato anche senza ritorno automatico in Inbox. Una sola applicazione della regola. Nessuna chiamata `messages.delete` o `batchDelete`. |
+| G18 | Provare spam, cestino e ripristino con una regola attiva. Riprodurre il medesimo arrivo tramite History, timer e riavvio. Ripetere con una regola sugli allegati, anche quando Gmail non risponde alla richiesta dei file, e con un'azione dall'esito non visto. | Stato riconciliato anche senza ritorno automatico in Inbox. Una sola applicazione della regola. I file si chiedono una volta per messaggio, senza aprirlo. Ciò che è rimasto in sospeso si chiude alla lettura successiva, anche senza posta nuova. Nessuna chiamata `messages.delete` o `batchDelete`. |
 
 ## 6. Bozze e invii
 

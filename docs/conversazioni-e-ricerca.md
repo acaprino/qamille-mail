@@ -63,7 +63,8 @@ dell’account.
 - **Decidi se usare i riassunti.** Si accendono per ogni account in **Impostazioni →
   Assistente → Riassunti delle conversazioni** e all'inizio sono spenti. La pagina
   dice quale servizio riceve il testo e quante richieste può fare al giorno, perché
-  possono consumare credito. Aiutano l'assistente a ritrovare un argomento e si leggono
+  possono consumare credito. Di una conversazione lunga il servizio legge gli ultimi
+  40 messaggi. I riassunti aiutano l'assistente a ritrovare un argomento e si leggono
   sopra il messaggio aperto. Le citazioni rimandano sempre agli originali. Puoi
   metterli in pausa. Se li spegni, Qamille li elimina con i loro vettori e conserva
   gli indici dei messaggi. Se cambi servizio, chiede di nuovo prima di inviare altro.

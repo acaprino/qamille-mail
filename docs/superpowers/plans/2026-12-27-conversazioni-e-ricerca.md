@@ -530,3 +530,89 @@ La procedura per la persona è in [Ripristinare una copia](../../portable.md#rip
 | C3, C4 | [2](#evidenze-della-fase-2) | E7 | [3](#evidenze-della-fase-3) e 7 |
 | C5–C7 | [4](#evidenze-della-fase-4) e [5](#evidenze-della-fase-5) | E8 | [6](#evidenze-della-fase-6) |
 | C8 | [5](#evidenze-della-fase-5) | E9 | [3](#evidenze-della-fase-3) e [4](#evidenze-della-fase-4) |
+
+## Revisione finale
+
+La revisione copre tutte le fasi per stabilità, sicurezza, correttezza, velocità, memoria,
+guasti silenziosi e prove mancanti. Un secondo controllo ha riletto le correzioni da capo e
+ha trovato altri quattro casi, corretti anch'essi. Le prove sono nelle esecuzioni
+[52183893827](https://github.com/acaprino/qamille-mail/actions/runs/52183893827) e
+[52186955604](https://github.com/acaprino/qamille-mail/actions/runs/52186955604), su Linux e
+su Windows.
+
+### Difetti corretti
+
+**Conversazioni e archivio** (`app/tests/conversations.rs` e `sqlite_store.rs`)
+
+- Un account nuovo restava senza conversazioni salvate fino alla manutenzione successiva, e
+  la lista leggeva tutta la posta. Ora le crea la scrittura dei primi messaggi.
+  `a_new_account_has_its_conversations_with_its_first_messages`
+- Un errore della manutenzione andava perso e un panico la fermava fino al riavvio. Ora
+  l'errore si mostra e il passaggio successivo prosegue.
+  `a_pass_that_breaks_is_not_the_last_one_and_its_errors_are_told`
+- Un archivio illeggibile sembrava una casella vuota. Ora risponde con l'errore.
+  `a_list_that_could_not_read_a_message_or_holds_an_id_twice_is_not_written`
+- Salvare una bozza misurava ogni messaggio e controllava tutti i file mentre le altre
+  scritture aspettavano. `derived_quota_usage_matches_the_measured_one`
+
+**Indice** (`sqlite_store.rs`, `support/indexing.rs` ed `embedding_contract.rs`)
+
+- A lavoro finito, l'indice rileggeva tutta la posta ogni due secondi.
+  `an_account_with_nothing_to_index_is_read_again_only_when_something_changes`
+- Un indice delle parole perso metteva in coda tutta la casella in una sola scrittura, e i
+  messaggi letti in parte perdevano per sempre le loro parole.
+  `a_lost_word_index_queues_every_message_it_had_a_part_for_each_write` e
+  `a_word_index_that_began_again_still_lacks_the_words_of_the_partial_messages`
+- Un server che non dichiara il nome del modello non riceveva mai richieste di vettori.
+  `e1_the_name_and_the_state_of_the_model_are_not_part_of_the_contract`
+- Un profilo che l'app non può usare lasciava la ricerca con le sole parole, senza dirlo.
+  `a_profile_that_cannot_be_used_is_not_a_reason_to_ask_with_the_older_contract`
+
+**Assistente** (`answers.rs` e `ai_server.rs`)
+
+- Ogni pagina di `search_emails` rifaceva la ricerca per tutte le pagine, e il cursore
+  scadeva appena un messaggio veniva letto. `a_page_of_what_an_assistant_searched_costs_one_search`
+- Gli strumenti MCP non trovavano le parole di un testo rimasto sul server, e un carattere
+  nullo nella domanda dava un errore.
+  `an_assistant_finds_the_words_of_a_text_that_is_only_on_the_server`
+- Un messaggio impossibile da scaricare arrivava al modello come se fosse intero.
+  `mail_question_sends_only_its_mail_context_to_the_configured_provider`
+
+**Sintesi** (`summaries.rs`)
+
+- Una richiesta poteva superare i 12.000 caratteri dichiarati nelle Impostazioni, e una
+  conversazione lunga scaricava tutti i suoi messaggi.
+  `of_a_long_conversation_the_service_reads_the_latest_messages_and_no_other_is_downloaded`
+- Alcuni giorni senza rete esaurivano i tentativi, e le sintesi non arrivavano più.
+  `a_mailbox_that_does_not_answer_costs_no_try`
+- Un messaggio che non arriva mai fermava le altre conversazioni dell'account.
+  `one_message_that_never_arrives_does_not_keep_the_other_conversations_waiting`
+- Una data futura o un orologio spostato indietro fermava la coda.
+  `neither_a_date_to_come_nor_a_clock_put_back_stops_the_summaries`
+- Un messaggio nuovo durante l'attesa costava una richiesta in più.
+  `a_conversation_that_talks_again_waits_until_it_is_quiet`
+
+### Misure della revisione
+
+Le misure sono su runner Linux di GitHub con 100.000 messaggi. «Prima» viene
+dall'[esecuzione 52178121834](https://github.com/acaprino/qamille-mail/actions/runs/52178121834),
+la bozza dalla 52183893827. «Dopo» viene dalla 52186955604.
+
+| Operazione, mediana | Prima | Dopo |
+| --- | ---: | ---: |
+| Passaggio dell'indice a riposo, ogni due secondi | 105 ms | 0,3 ms |
+| Pagina di `search_emails` con 5.000 risultati | 22 s | 0,4 s |
+| Salvataggio di una bozza | 320 ms | 0,2 ms |
+| Attesa più lunga di una scrittura mentre si recupera un indice delle parole perso | 14 s | 0,5 s |
+
+### Costi e limiti che restano
+
+- Segnare come letti 20.000 messaggi insieme richiede 2,7 s, contro 1,1 s senza conversazioni
+  salvate. Con 500 messaggi richiede 59 ms. La memoria non supera 121 MB.
+- La prima scrittura dopo quella di un altro processo richiede circa 60 ms invece di 1 ms.
+- La manutenzione controlla i file una volta al minuto in 0,2 s. Una scrittura può aspettarla.
+- Se si elimina a mano l'indice delle parole di un account con soli messaggi letti in parte,
+  serve «Riprova contenuti incompleti» nelle Impostazioni.
+- Una riga di vettori danneggiata senza che SQLite lo rilevi resta segnalata anche dopo
+  «Reindicizza», ma il messaggio si trova con le parole. I vettori ricevuti si controllano
+  prima di scriverli, quindi può nascere solo da un guasto del disco.

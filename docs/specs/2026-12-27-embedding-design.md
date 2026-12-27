@@ -78,6 +78,9 @@ dalla risposta e applica anche i propri limiti di memoria e trasporto.
   compatibile possono riusare i vettori. **`limits`** limita i singoli ingressi e
   il numero di elementi per lotto. Numeri nulli, negativi, incongruenti o fuori
   dai limiti locali fanno rifiutare il profilo prima di allocare memoria.
+- **`model` e `state`** sono facoltativi e servono solo alla persona, che legge il nome
+  del modello e se è pronto. Nessuna regola dipende da loro. Senza nome si mostra
+  `space_id`, senza stato il modello risulta pronto.
 
 L'amministratore verifica l'adattatore con ingressi sintetici prima di attivarlo.
 Il servizio conserva le revisioni dichiarate. Una prova numerica può rilevare
@@ -109,7 +112,7 @@ Un lotto malformato non produce una scrittura parziale.
 | `429`, indisponibilità temporanea, pressione di memoria | Pausa riprendibile, rispetto dell'attesa indicata e nessun tentativo perso per quella fonte. |
 | Servizio scollegato, accesso scaduto, consenso o quota assenti | Sospensione esplicita, senza invio alternativo. Rimangono disponibili l'archivio e le parole. |
 | Modalità assente, formato illeggibile o parte oltre i limiti | Copertura parziale per la parte, prosecuzione sulle altre. Il nome di un'immagine resta cercabile come testo. |
-| Dati del profilo o vettori invalidi | Interruzione del lotto, indice valido intatto, errore distinguibile dalla mancanza di risultati. |
+| Dati del profilo o vettori invalidi | Interruzione del lotto, indice valido intatto, errore distinguibile dalla mancanza di risultati. Se il profilo dichiarato non si può usare, un avviso lo dice una volta sola e l'indice prosegue con le parole. |
 
 ## 3. Scrittura e lettura dei vettori
 

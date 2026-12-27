@@ -101,8 +101,9 @@ are read when somebody asks for them.
    `select` the ones that share a link, a folder, a label or a deadline (`Which`).
    `Parts::Heads` leaves out the texts. `glances` gives every message of an account as a
    small row (`domain/glance.rs`), for the counters, the quotas, the deadlines and the
-   queue of the search index. `iter` and a position still read the whole mailbox. They are
-   for the sample archive and for tests.
+   queue of the search index. A caller that counts them calls `Emails::check` afterwards,
+   so that mail that could not be read is an error and not an empty mailbox. `iter` and a
+   position still read the whole mailbox. They are for the sample archive and for tests.
 2. **Write only what changed.** A list from SQLite keeps the messages that were changed,
    added or removed. The commit writes those and nothing else. An archive that could not
    be read marks the list, and a marked list is never written.
@@ -134,9 +135,10 @@ and the export apply the same rules to the messages linked to the one they start
 
 1. **With each write.** `follow` runs in the transaction that writes the mail,
    for the desktop and for MCP. It recomputes only the conversations that the old
-   and the new keys reach, and writes only the rows that differ. A failure of the
-   projection never refuses the mail. The account is built again later, after a
-   pause that doubles up to one day. A full disk undoes the whole write.
+   and the new keys reach, and writes only the rows that differ. A new account that
+   arrives with at most 1,000 messages has its conversations in that same write. A
+   failure of the projection never refuses the mail. The account is built again later,
+   after a pause that doubles up to one day. A full disk undoes the whole write.
 2. **First building.** `MaintenanceService` asks for one step at a time through
    `StoreRepository::maintain_conversations`. A step reads 250 messages by `seq`
    and records where it arrived, so an interrupted building goes on from there.
@@ -162,14 +164,26 @@ rollback contract. Invalid JSON is reported without replacing it with sample dat
 Account storage rules live in `domain/storage.rs`; `AccountStorageService` previews
 policy changes and requests confirmation when a lower limit would clear local
 copies. The repository enforces each changed account's quota at commit, including
-its measured semantic-index records. Drafts, pending actions and explicitly
-protected offline content cannot be evicted. Physical disk admission is handled
-by the infrastructure adapter, separately from these logical account budgets.
+its measured semantic-index records. The usage is measured when it is a minute old,
+after a write of another process, and after a change that does not say its own size,
+like a removal or a change of files. The other writes move it by their own bytes,
+also when only the text of a draft changes. Drafts, pending actions and explicitly
+protected offline content cannot be evicted. Physical disk admission is handled by
+the infrastructure adapter, separately from these logical account budgets.
 
 Post-commit index and attachment maintenance runs under a fresh store lock. A
 cleanup failure leaves a retry marker instead of reporting a saved transaction
 as rolled back. An unreadable optional search index is preserved separately and
 marked for rebuilding; an unreadable mail store is never silently reset.
+The messages of a lost word index are queued 2,000 for each write, and the writes of
+the person go in between. A file `<account>.corrupt-*` stays in `search-lexical/` until
+all of them are queued, so a restart goes on from there. `MaintenanceService` runs a
+pass every minute. The desktop tells the person when one fails or panics, and the next
+one goes on. Saving a draft leaves the files it no longer names to that pass.
+
+`MailIndexService` keeps the archive version (`StoreRepository::version`) at which an
+account had nothing to index. Until it moves, or a message that failed is due again, a
+step of the index reads no message.
 
 Tauri uses blocking workers for synchronous providers, leaving the UI event loop
 available. Keep long-running provider calls outside repository transactions.
@@ -307,6 +321,8 @@ See the [rule specification](../docs/specs/2026-12-27-posta-uso-quotidiano-desig
    the filters of `ParsedQuery` and the answers of the word index. It reads the
    text of a message only when neither decides. Words without filters need nearly
    every text, so headers and texts are then read together. FTS5 ranks words with BM25.
+   A page of `search_emails` runs one search. Its cursor holds the fingerprint of the
+   results (`MailPage::results`) and expires only when they change.
    Semantic ranking keeps the best passage per message among the ones that pass
    the filters. Reciprocal Rank Fusion combines the two lists. `Coverage` counts
    the messages inside the filters, those searched by words and those compared
@@ -325,7 +341,8 @@ See the [rule specification](../docs/specs/2026-12-27-posta-uso-quotidiano-desig
    the characters that the configured service can read (`AssistantGateway::room`).
    Few messages of one conversation are taken, so that a long one leaves room for
    the others. What does not fit is named in `Answer::left_out`. A passage is
-   quoted only after its source hash and offsets match. `application/meetings.rs`
+   quoted only after its source hash and offsets match. A message whose text could not
+   be downloaded says so. `application/meetings.rs`
    gives the passages of the meetings that are included in the searches, each with
    its version, segment and audio position. When the answer arrives, its messages
    and passages are checked again. If one changed, the question starts over once.
@@ -341,10 +358,13 @@ See the [rule specification](../docs/specs/2026-12-27-posta-uso-quotidiano-desig
 6. **Summaries.** `application/summaries.rs` writes the summaries of the
    conversations in the background, only for the accounts whose owner agreed to
    the configured service. `infrastructure/summary_store.rs` keeps them with their
-   queue and their vectors in `conversation-summaries/<account>.sqlite`. A summary
-   holds while every message it was written from is there and says the same. It
-   suggests messages to read, which pass the same checks as the ones found by the
-   search. Its own text is shown to the person and never given to the assistant.
+   queue and their vectors in `conversation-summaries/<account>.sqlite`. The service
+   reads at most the latest 40 messages, within its characters. A summary holds while
+   every message that its conversation had then is there and says the same. It suggests
+   messages to read, which pass the same checks as the ones found by the search. Its own
+   text is shown to the person and never given to the assistant. A mailbox that does not
+   answer pauses the account for 15 minutes and the conversation for an hour, without
+   using an attempt of it. The conversations that met no error come first.
 7. **Recovery.** The vectors of a message are written before its words, and the
    checkpoint last. A pass that finds the vectors already there asks for nothing.
    Missing, damaged or incompatible vectors reduce semantic coverage. Keyword

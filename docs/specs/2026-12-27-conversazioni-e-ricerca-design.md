@@ -120,9 +120,12 @@ le mantiene con queste scelte.
 - **Costruzione.** Ogni account si costruisce a lotti di 250 messaggi. Diventa
   utilizzabile solo dopo il confronto con le regole del dominio. Le modifiche scritte
   durante il confronto si ripetono subito dopo, quindi la costruzione finisce anche
-  mentre l'indice o un altro processo continua a scrivere. In caso di errore
-  si ricostruisce più tardi e la posta continua a essere scritta. Una ricostruzione
-  assegna ID nuovi, quindi un riferimento durevole usa sempre l'ID dell'email.
+  mentre l'indice o un altro processo continua a scrivere. Un account nuovo che
+  arriva con al massimo 1.000 messaggi ha le conversazioni già nella prima scrittura.
+  In caso di errore si ricostruisce più tardi e la posta continua a essere scritta.
+  Un errore che ferma la manutenzione, come un disco pieno, viene mostrato alla
+  persona. Una ricostruzione assegna ID nuovi, quindi un riferimento durevole usa
+  sempre l'ID dell'email.
 - **Gruppi molto grandi.** Oggi un gruppo si legge e si confronta per intero nella
   stessa transazione. Il costo misurato è nel [piano](../superpowers/plans/2026-12-27-conversazioni-e-ricerca.md#evidenze-delle-fasi-0-e-1).
   La costruzione separata a lotti serve se una casella reale supera i 250 ms.
@@ -131,7 +134,8 @@ le mantiene con queste scelte.
 - **Messaggi in breve.** Lo schema 11 ([`sqlite_glances.sql`](../../app/src/infrastructure/sqlite_glances.sql))
   aggiunge una riga breve per ogni messaggio, con cartella, data, stato, scadenze e
   byte occupati. Da lì vengono le liste per singolo messaggio, i contatori, le quote e
-  la coda dell'indice. Un archivio esistente la riempie a lotti, come le conversazioni.
+  la coda dell'indice. A indice completo la coda si rilegge solo quando l'archivio
+  cambia. Un archivio esistente la riempie a lotti, come le conversazioni.
 
 ## 3. Lista, lettore e memoria
 
@@ -228,13 +232,18 @@ proposte, decisioni e smentite e riporta il disaccordo se le fonti non lo risolv
   l'archivio a ciò che può vedere, quindi ciò che è escluso non viene letto,
   ordinato né contato. Con un filtro si leggono prima le sole intestazioni e poi i testi
   dei messaggi rimasti. Con le sole parole intestazioni e testi si leggono insieme.
+  Anche gli strumenti MCP leggono l'indice delle parole, quindi trovano un testo che è
+  rimasto sul server. Ogni pagina di `search_emails` costa una ricerca. Il suo cursore
+  scade quando cambiano i risultati, non quando un messaggio viene letto o etichettato.
 - **Parole di una domanda.** Se nessun messaggio contiene tutte le parole di una
   domanda, la ricerca riprova con una qualsiasi di esse. I filtri scritti nella
   domanda restano quelli.
 - **Limiti del contesto.** L'assistente cerca 24 messaggi e ne legge al massimo 8,
   più altri 8 delle stesse conversazioni. Ogni conversazione ne porta al massimo 4.
   Il numero di caratteri dipende dal servizio configurato. Le corrispondenze entrano
-  prima del contesto. I messaggi rimasti fuori sono elencati nella risposta.
+  prima del contesto. I messaggi rimasti fuori sono elencati nella risposta. Di un
+  messaggio che non si può scaricare il servizio riceve la parte presente sul
+  dispositivo, con l'indicazione che non è intero.
 - **PEC.** La posta certificata è esclusa dalle domande generiche prima della
   ricerca. Resta disponibile nelle azioni su un singolo messaggio aperto.
 - **Cambi durante la domanda.** Dopo la ricerca i messaggi si rileggono. Se uno manca
@@ -255,9 +264,15 @@ database per account in `conversation-summaries/`.
   La posta certificata resta esclusa. Spegnere elimina il database dell'account.
 - **Costo.** Si riassumono le conversazioni con almeno due messaggi degli ultimi 90
   giorni, dopo 10 minuti senza novità, le più recenti prima. Il limite è di 50 richieste
-  al giorno per account, comprese quelle fallite, con 12.000 caratteri ciascuna. Dopo
-  un errore il servizio riposa 15 minuti e la conversazione attende da un'ora a tre
-  giorni. Dopo cinque errori attende una modifica.
+  al giorno per account, comprese quelle fallite, con 12.000 caratteri ciascuna. Il
+  conto comprende oggetti e mittenti. Di una conversazione lunga si leggono al massimo
+  gli ultimi 40 messaggi e solo quelli si scaricano.
+- **Errori.** Dopo un errore del servizio l'account riposa 15 minuti e la conversazione
+  attende da un'ora a tre giorni. Dopo cinque errori attende una modifica. Se invece è
+  la casella a non rispondere, l'account riposa 15 minuti, la conversazione attende
+  un'ora e nessun tentativo si consuma. Le conversazioni senza errori passano prima,
+  quindi un messaggio che non arriva mai non ferma le altre. Con l'indicizzazione
+  dell'account in pausa non si calcolano i vettori delle sue sintesi.
 - **Revisione.** Riassume ciò che i messaggi dicono. Lettura, etichette e spostamenti
   non la cambiano. Bozze, Spam e Cestino ne sono fuori. `context_sources` conserva i
   messaggi di ogni sintesi con la loro revisione. Se uno manca o dice altro, la sintesi

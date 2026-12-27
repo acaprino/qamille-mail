@@ -1,0 +1,187 @@
+# Piano di implementazione delle conversazioni e della ricerca
+
+27 dicembre 2026 · Base di analisi `develop` a `b879f52`
+
+[Guida](../../conversazioni-e-ricerca.md) · [Specifica delle conversazioni](../../specs/2026-12-27-conversazioni-e-ricerca-design.md) · [Specifica degli embedding](../../specs/2026-12-27-embedding-design.md)
+
+**Stato del lavoro.** Le guide descrivono il prodotto a regime. Questo piano distingue
+le parti presenti nella base di analisi dalle modifiche da realizzare. Le caselle
+riguardano codice e prove. Si chiudono con il riferimento alla modifica e alla
+verifica corrispondente. Le soglie in fondo sono criteri proposti, senza misure
+attribuite al prodotto.
+
+| Ambito | Base verificata nel sorgente | Risultato da consegnare |
+| --- | --- | --- |
+| Archivio | SQLite con WAL, indice per `thread_id` e copia della casella per processo | Gruppi transitivi e riepiloghi persistenti, letture e scritture circoscritte |
+| Lista | `MailService::list` filtra, ordina e aggrega in memoria prima di paginare | Lettura per chiave, invalidazioni selettive e cache limitata |
+| Embedding | Servizio configurabile, richieste e record vincolati a 256 componenti e preparazione specifica | Profilo negoziato, adattatori v1 e v2, alcune modalità facoltative |
+| Ricerca | FTS5, RRF e scansione dei segmenti dei messaggi ammessi | Filtri senza caricamento globale, contesto verificato e acceleratore misurabile |
+| Assistente | Fonti di posta e di riunioni già separate | Contesto per conversazione, sintesi opzionali e relazioni versionate |
+
+Le fasi 1 e 3 possono avanzare indipendentemente dopo le prove di riferimento.
+La fase 2 usa la 1. La 4 richiede 2 e 3. La 5 aggiunge capacità facoltative alla
+4. La decisione della fase 6 usa la ricerca esatta della 4. L'uscita della lista
+paginata non richiede un nuovo server o un nuovo modello.
+
+## 0. Preparare il confronto
+
+- [ ] Creare dati sintetici ripetibili con seed registrato. Includere due account,
+  il medesimo Message-ID in entrambi, etichette sovrapposte, un gruppo molto lungo,
+  messaggi senza ID, PEC e ricevute, Inviati, Spam, Cestino, posticipi, bozze,
+  un PDF sostituito e una riunione con due revisioni. Riprodurre la trattativa
+  da 15.000 € a 12.500 € della guida.
+- [ ] Salvare gruppi, ordine, conteggi, ID d'azione, filtri e citazioni ottenuti
+  con il percorso di riferimento. Confrontare gli insiemi di email, indipendentemente
+  dal valore interno dell'ID di gruppo.
+- [ ] Estendere i doppi di prova di `app/src/infrastructure/fake_compute.rs` e
+  `app/tests/support/indexing.rs` con contatori indipendenti di segmentazione,
+  inferenza di documento, domanda, immagine e sintesi. Rilevare anche accessi di rete,
+  letture di corpi e ricostruzioni dell'intero archivio.
+
+**Uscita.** Lo stesso campione consente un confronto ripetibile prima e dopo ogni
+fase, senza account reali, servizi a pagamento o modelli da scaricare.
+
+## 1. Costruire e migrare le conversazioni
+
+- [ ] In `app/src/domain/` isolare le regole di appartenenza e ordinamento oggi
+  in `mail_export.rs` e `application/mail.rs`. Usare lo stesso calcolo per
+  esportazione, notifiche, promemoria e azioni. Coprire unioni e separazioni, ID
+  mancanti, cicli e chiavi uguali tra account.
+- [ ] In `app/src/infrastructure/sqlite_schema.sql` e `sqlite_store.rs` aggiungere
+  vincoli, indici, revisioni, stato della migrazione e registro dei lavori. Assegnare
+  la prossima versione libera dello schema. Proteggere l'upgrade da vecchi scrittori
+  desktop e MCP. Se un processo incompatibile usa l'archivio, attendere la chiusura
+  prima del cambio di schema.
+- [ ] Costruire la proiezione a lotti per account con checkpoint su `seq` e posizione
+  iniziale del `change_feed`. Registrare le modifiche concorrenti dal primo lotto,
+  rigiocarle fino al punto di scambio e ripartire dall'account se il registro ha una
+  lacuna. Conservare gli ID originali e il marcatore di `store_migration.rs`.
+- [ ] Aggiornare le proiezioni nelle transazioni dei messaggi. Confrontare in
+  parallelo i risultati della proiezione e del calcolo di riferimento sui campioni.
+  Promuovere la generazione solo dopo controllo di appartenenze, orfani, conteggi e
+  ultima revisione. Simulare arresto a metà lotto, disco pieno e doppio avvio.
+- [ ] Estendere `app/tests/sqlite_store.rs`, `mail_export.rs` e `services.rs`.
+  Dimostrare che la migrazione delle conversazioni funziona senza server e lascia
+  immutati i file dei vettori validi, inclusi quelli di messaggi non più in cache.
+
+**Uscita.** C1, C2 e C9. Zero chiamate di inferenza durante la migrazione e
+corrispondenza completa degli insiemi di membri e delle azioni nel campione.
+
+## 2. Leggere a pagine e limitare la memoria
+
+- [ ] Definire in `app/src/application/ports.rs` operazioni per pagina, membri,
+  singola fonte, selezione e scrittura mirata. Implementare SQLite e adattatori
+  di prova. Lasciare JSON per l'area dimostrativa e i percorsi compatibili.
+- [ ] Sostituire in `application/mail.rs` la scansione generale con la query per
+  vista e cursore. Ispezionare `EXPLAIN QUERY PLAN` per Inbox, unificata, etichette
+  e conversazione. Verificare anche la seconda pagina, date uguali e ID a 64 bit.
+- [ ] Portare a proiezioni limitate anche avvio, sincronizzazione ordinaria,
+  indicizzazione, modifiche locali e operazioni MCP. Contare le chiamate a
+  `read_store` e le istanze di `Store` complete. Una query veloce con l'intera
+  casella ancora residente non soddisfa il requisito di memoria.
+- [ ] Adeguare comandi Tauri, `desktop/src/lib/types.ts`, `MailList.tsx` e
+  `Reader.tsx`. Mantenere l'ancora di selezione, i comandi da tastiera e i
+  componenti Sigrid. Introdurre il precaricamento locale annullabile. Provare
+  la liberazione della cache in tray e il cambio rapido di account.
+
+**Uscita.** C2–C4. Nessuna lettura globale per la prima pagina e la successiva,
+nessuna espansione implicita dei destinatari di un'azione. Il numero di corpi
+precaricati resta limitato anche passando da 5.000 a 100.000 messaggi.
+
+## 3. Rendere intercambiabile il servizio di embedding
+
+- [ ] Esporre profilo e operazioni v2 in `server/src/embedding.rs`,
+  `server/src/compute/` e negli adattatori di `compute/src/`. Separare gli
+  adattatori che implementano segmentazione, prefissi, immagini e inferenza.
+  Verificare profilo e permessi a ogni richiesta. Mantenere v1 isolata.
+- [ ] In `app/src/application/compute.rs` e `infrastructure/http_compute.rs`
+  trasportare esplicitamente il profilo per ogni lavoro, anche passando tra
+  thread. Togliere dal percorso v2 modello fisso, prefissi, tokenizer specifico
+  e lunghezza globale. Gestire la matrice client/server v1 e v2.
+- [ ] In `rag.rs` e `rag_segments.rs` introdurre formato versionato, dimensioni
+  verificate, lettori storici e manifesto locale. Inventariare ogni segmento.
+  Controllare compatibilità prima del riuso e simulare un cambio a metà lotto.
+- [ ] In `application/indexing.rs` gestire pubblicazione atomica, stato parziale
+  per modalità, quote, retry e pulizia. Esporre l'impatto previsto prima della
+  ricostruzione e la possibilità di rinviarla. Non azzerare BM25.
+- [ ] Verificare con due identità della stessa dimensione, due dimensioni diverse,
+  un servizio testuale e uno multimodale. Contare gli ingressi effettivamente
+  inviati al cambio di capacità. Conservare le regole amministrative di rete.
+
+**Uscita.** E1–E7. Un profilo sconosciuto o incompatibile lascia leggibili posta,
+ricerca lessicale e fonti già disponibili. Nessun vettore viene confrontato per
+la sola coincidenza del nome o della lunghezza.
+
+## 4. Collegare ricerca, conversazioni e fonti
+
+- [ ] Passare a `SearchGateway` il perimetro autorizzato e i filtri compilati
+  da `domain/search.rs`. Adattare `lexical_index.rs` e `rag.rs` a insiemi di ID
+  a lotti. Conservare RRF, risultati individuali e paginazione oltre la prima pagina.
+- [ ] Contare gli embedding della domanda nell'unificata. Separare le classifiche
+  per spazio e verificare la copertura durante il cambio di servizio di un account.
+- [ ] In `application/assistant.rs` recuperare i messaggi circostanti soltanto dopo
+  il ranking. Stabilire il budget dal servizio configurato. Rendere riconoscibili
+  le fonti escluse per limite, senza mostrarne informazioni se prive di permesso.
+- [ ] Verificare versione, impronta e intervallo prima di citare. Propagare
+  copertura e riferimenti in Tauri e `adapters/mcp/tools.rs`. Verificare con
+  `app/tests/search.rs` e `mcp_protocol.rs` i filtri impossibili, le revoche
+  durante l'esecuzione e il ripiego su BM25.
+
+**Uscita.** C5–C7 ed E9. Ripetendo la stessa domanda con data o profilo più restrittivi,
+nessun risultato, passaggio inviato al modello o conteggio rivela dati esclusi.
+
+## 5. Aggiungere sintesi e riunioni
+
+- [ ] Modellare consenso, coda deduplicata, costo, revoca e stato delle sintesi
+  per account. Registrare dipendenze dalle revisioni dei membri e del generatore.
+  Rifiutare lavori ormai superati anche se il servizio risponde con successo.
+- [ ] Collegare `application/meetings.rs`, `domain/meeting.rs` e l'assistente.
+  Mantenere separati i permessi su email e registrazioni. Conservare versione,
+  segmento e posizione audio, con riapertura sulla fonte corretta.
+- [ ] Verificare ricerca di sola posta, confronto con una riunione autorizzata,
+  correzione della trascrizione, revoca e cancellazione. Aggiungere i casi a
+  `app/tests/meetings.rs` e `meeting_mcp.rs`. Usare il simulatore del generatore.
+
+**Uscita.** C5–C8. Con sintesi spente il contatore del generatore in background
+resta a zero. La revoca rimuove i derivati senza cancellare note o indici originali.
+
+## 6. Misure e decisione sull'acceleratore
+
+Eseguire le misure estese nella pipeline di release o in un flusso dedicato su
+Windows, con lo stesso hardware, corpus, configurazione e profilo di build. Separare
+avvio a freddo e cache calda. Registrare commit, parametri, almeno 30 ripetizioni,
+mediana e p95. Confrontare 5.000, 50.000 e 100.000 messaggi, desktop da solo e con
+MCP collegato. Il tempo del servizio di embedding si misura anche separatamente.
+
+| Prova | Criterio di decisione |
+| --- | --- |
+| Avvio, prima pagina, pagina successiva e apertura | Nessuna scansione completa per la lista. Misurare tempo alla prima riga visibile e all'apertura completa rispetto alla base. |
+| RAM a riposo e in tray dopo 60 secondi | Sommare separatamente memoria privata impegnata e working set privato di desktop, WebView2 e MCP. Confrontare a parità di stato e riportare la variazione per dimensione del corpus. |
+| Ricerca locale a 50.000 messaggi | Obiettivo p95 entro 500 ms ai primi risultati locali secondo la [specifica di ricerca](../../ricerca-email-specifica.md#43-verifiche-duso-e-prestazioni). Riportare anche tempo totale e copertura. |
+| Ricerca vettoriale su almeno 100 domande ripetibili | Confrontare con scansione esatta sul medesimo insieme filtrato. Proposta per adottare un acceleratore, recall@10 almeno 0,95 e p95 inferiore di almeno il 20%, senza superare quote o budget di memoria. |
+| Aggiornamenti e recupero | Misurare spazio di picco, tempo di ricostruzione e costo delle modifiche. Zero fonti escluse o eliminate, inclusi casi di indice in ritardo. |
+
+- [ ] Provare un indice approssimato, per esempio HNSW, solo se la scansione esatta
+  è un limite misurato. Calcolare recall@10 come frazione dei primi dieci risultati
+  esatti ritrovati, usando il numero effettivo se inferiore a dieci. Provare a parte
+  le query senza risultati, i filtri selettivi e gli account piccoli.
+- [ ] Eseguire E8. Registrare scelta, misure e costo su disco. Se le soglie non sono
+  raggiunte, mantenere la scansione esatta e documentare il motivo.
+
+## 7. Attivazione e recupero
+
+- [ ] Attivare separatamente proiezione SQLite, profilo v2, contesto, sintesi e
+  acceleratore. Rilasciare prima il supporto sul server e poi usare la negoziazione
+  dal client. Il desktop continua a funzionare con un server precedente.
+- [ ] Provare il ripristino su una copia completa e coerente di `data/`, chiudendo
+  prima desktop e processi MCP. Conservare il percorso di riferimento nella versione
+  che conosce il nuovo schema. In caso di errore disattivare la proiezione derivata,
+  ricostruirla dai messaggi correnti e ripetere il confronto. Evitare di riaprire
+  un vecchio `store.json` o un backup al posto dei dati più recenti.
+- [ ] Per i vettori selezionare solo una generazione valida per il profilo attivo.
+  Se manca, continuare con BM25. Per l'acceleratore tornare alla scansione esatta.
+  Provare riavvio a ogni passaggio e cambio di profilo durante la ripresa.
+- [ ] Eseguire le prove piccole e deterministiche in Verify su `develop`. Riservare
+  eseguibile, WebView2, corpus grandi e prove estese alla release o al flusso dedicato.
+  Collegare gli esiti ai casi C1–C9 ed E1–E9, aggiornare la guida se cambia
+  l'esperienza e riportare gli eventuali limiti nelle note di rilascio.

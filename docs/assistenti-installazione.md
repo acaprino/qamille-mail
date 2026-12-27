@@ -4,6 +4,18 @@ In **Impostazioni → Accesso agenti → Installa negli assistenti**, scegliere 
 
 L’integrazione usa i permessi del profilo Qamille. L’installazione non cambia i limiti sugli account, sui calendari, sull’invio o sull’elaborazione AI. Non collega nuovi account email.
 
+### Cosa vede un assistente durante la ricerca
+
+Il profilo limita sia i risultati sia il contesto aggiunto dalle conversazioni.
+Una risposta in un account escluso resta invisibile anche se ha lo stesso oggetto
+o compare in una sintesi. La lettura della posta non concede da sola l'accesso
+alle registrazioni o l'esecuzione di una richiesta AI. Il collegamento a una
+fonte verifica di nuovo i permessi quando la apri.
+
+Se il servizio di embedding è assente o cambia, l'assistente riceve l'indicazione
+della copertura disponibile. Prima di concludere che una mail manca, controlla
+l'ambito e la [copertura della ricerca](conversazioni-e-ricerca.md#che-cosa-funziona-senza-server).
+
 ## Client supportati
 
 | Assistente | Cosa prepara Qamille | Passaggio nel client |

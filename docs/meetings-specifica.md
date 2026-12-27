@@ -6,6 +6,15 @@
 
 Questa specifica resta il riferimento dei requisiti. L'implementazione del 2 novembre 2026 e le differenze ancora aperte sono nel [rapporto di implementazione](meetings-implementazione.md); non tutti i criteri di rilascio sono già verificati. La [valutazione iniziale](valutazione-meetily-qamille.md) descrive lo stato precedente all'implementazione.
 
+## Ricerca con la posta
+
+Quando la domanda include le riunioni, Qamille collega la conversazione alle
+fonti autorizzate della riunione. La citazione conserva versione, segmento e
+posizione temporale se disponibile. Puoi riaprire la trascrizione anche quando
+l'audio è stato rimosso. Una rettifica invalida gli estratti precedenti.
+Una ricerca limitata alla posta lascia fuori le riunioni. Le regole di accesso
+e di aggiornamento sono nella [specifica del contesto](specs/2026-12-27-conversazioni-e-ricerca-design.md#tre-livelli-di-contesto).
+
 ## 1. Ambito e scelte iniziali
 
 | Voce | Scelta proposta |
@@ -20,7 +29,7 @@ Restano successive alla V1: separazione automatica dei singoli interlocutori, si
 
 ### Stato iniziale osservato prima dell'implementazione
 
-Il recorder attuale usa il microfono predefinito e un WAV; la trascrizione invia l'intero file a un endpoint compatibile OpenAI. La nuova UI mostra i meeting e salva appunti, mentre i controlli di registrazione sono nella UI nativa precedente. `Meeting` ha una trascrizione testuale unica. L'assistente aggiunge al contesto i riassunti, non una ricerca di passaggi delle trascrizioni. Fonti locali: [recorder](../app/src/infrastructure/recorder.rs), [AI](../app/src/infrastructure/ai.rs), [UI meeting](../desktop/src/components/Meetings.svelte), [modello](../app/src/domain/model.rs), [assistente](../app/src/application/assistant.rs).
+Il recorder attuale usa il microfono predefinito e un WAV; la trascrizione invia l'intero file a un endpoint compatibile OpenAI. La nuova UI mostra i meeting e salva appunti, mentre i controlli di registrazione sono nella UI nativa precedente. `Meeting` ha una trascrizione testuale unica. L'assistente aggiunge al contesto i riassunti, non una ricerca di passaggi delle trascrizioni. Per i moduli attuali vedi [registrazione](../app/src/infrastructure/meeting_audio.rs), [AI](../app/src/infrastructure/ai.rs), [interfaccia](../desktop/src/components/Meetings.tsx), [modello](../app/src/domain/model.rs), [assistente](../app/src/application/assistant.rs).
 
 ## 2. Esperienza principale
 

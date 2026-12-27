@@ -36,11 +36,11 @@
 
 | | What you get |
 | :--- | :--- |
-| 📬 **One inbox. Every account.** | Gmail accounts together, and Italian certified mailboxes (PEC) beside them. Threads, snooze, tasks, autosaved drafts, attachment previews, mail export and offline storage controls. |
+| 📬 **One inbox. Every account.** | Gmail accounts together, and Italian certified mailboxes (PEC) beside them. Paged conversations, snooze, tasks, autosaved drafts, attachment previews, mail export and offline storage controls. |
 | 🎙️ **Record it. Keep the context.** | Capture microphone and system audio during **Meet, Zoom or Teams**. Import audio, transcribe with **Whisper on your Qamille server**, even on your own PC with Docker, or with your own provider key, generate summaries and source-linked action items, and export your notes. No meeting bot. |
 | 🔔 **Never miss the next call.** | Floating reminders for local events and your primary Google calendar. **Join** or **Join and record**, with one click. |
-| 🔎 **Find meaning, not just words.** | **EmbeddingGemma 2 + BM25** search email and supported attachments, including static images. Background indexing with pause, resume and visible coverage. |
-| ✨ **Ask your workspace.** | Questions about email and saved meetings, with sources you can reopen. Use **your Qamille server** (no key to paste: Qamille tells you before you agree whether it forwards requests to an outside service), or bring **local Ollama, Anthropic or an OpenAI-compatible endpoint** with your own key. |
+| 🔎 **Search by keyword or meaning.** | Qamille combines BM25 with embeddings from the service configured on your server. Search email and attachments, including images when supported. Check coverage, pause indexing and resume where you left off. |
+| ✨ **Ask your workspace.** | Compare an offer with the final agreement. Reopen the original email, attachment or meeting segment behind each answer. Use **your Qamille server** (no key to paste: Qamille tells you before you agree whether it forwards requests to an outside service), or bring **local Ollama, Anthropic or an OpenAI-compatible endpoint** with your own key. |
 | 🗓️ **Keep people and plans together.** | **Google Calendar**, unified local and Google contacts, vCard import and duplicate management. |
 | 🔌 **Bring your own agents.** | Connect **Codex, Claude and other MCP clients**. You choose which accounts they can access and what they can do. |
 
@@ -48,7 +48,14 @@
 
 ## Your data stays with you
 
-Qamille is **portable**: mail, recordings and the index live in `data/` beside the app. Semantic search and Whisper transcription run on a Qamille server, even on your own PC with Docker ([guide](docs/server-sul-pc.md)); without a server Qamille is a complete mail client with keyword search. Remote AI providers receive the content needed for your requests.
+Qamille keeps your mail, recordings, conversation history and search indexes in
+`data/` beside the app. SQLite loads conversations a page at a time. Keyword
+search and conversations work offline with the data on your device.
+
+For semantic search, your [Qamille server](docs/server-sul-pc.md) turns supported
+content and queries into vectors. Qamille ranks the results on your device.
+The server can run on your PC in Docker. The AI service you choose receives the
+passages needed to answer your question. Automatic conversation summaries are optional.
 
 Keep that folder private: it also contains the key to your encrypted credentials. Only record meetings with the required permission.
 
@@ -87,9 +94,11 @@ The optional server with user accounts and password sign-in lives in `server/` (
 
 [Test playbook · Flussi, comandi e prove end-to-end](docs/playbook/README.md)
 
-[Meetings](docs/meetings-implementazione.md) · [Search and indexing](docs/indicizzazione-completa.md) · [AI agents and MCP](docs/assistenti-installazione.md) · [Portable storage](docs/portable.md)
+[Conversations and search](docs/conversazioni-e-ricerca.md) · [Indexing](docs/indicizzazione-completa.md) · [Meetings](docs/meetings-implementazione.md) · [AI agents and MCP](docs/assistenti-installazione.md) · [Portable storage](docs/portable.md)
 
-**In active development for Windows and Gmail.** Certified mailboxes (PEC) are new and not yet verified on every provider. Some real-device and provider checks remain open; see the [verification reports](docs/verification/) and limitations in the guides. The desktop composer sends immediately. Deliveries scheduled through MCP, older scheduled drafts and background work require Qamille to be running on an awake computer. Detailed guides are currently mostly in Italian.
+[Conversation design](docs/specs/2026-12-27-conversazioni-e-ricerca-design.md) · [Embedding contract](docs/specs/2026-12-27-embedding-design.md) · [Implementation plan and verification status](docs/superpowers/plans/2026-12-27-conversazioni-e-ricerca.md)
+
+**In active development for Windows and Gmail.** Certified mailboxes (PEC) are new and not yet verified on every provider. Some real-device and provider checks remain open. See the [provider checks](docs/provider/pec.md#prova-comune) and the limitations in the guides. The desktop composer sends immediately. Deliveries scheduled through MCP, older scheduled drafts and background work require Qamille to be running on an awake computer. Detailed guides are currently mostly in Italian.
 
 ## Contributing
 

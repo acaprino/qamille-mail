@@ -87,7 +87,13 @@ the writer. See the [writer tests](tests/message_writer.rs).
 
 ## Storage and concurrency
 
-`StoreRepository::transaction` is one atomic read-modify-write of the aggregate.
+SQLite readers request a page of conversation rows, a bounded range of
+members or a specific source. Writers update the affected messages, groups,
+view counts, jobs and change feed in a short WAL transaction. The common
+read and write paths keep only the working set of the current operation.
+
+For callers using the aggregate interface, `StoreRepository::transaction`
+performs one atomic read-modify-write.
 An operation is called once, and only a successful operation commits. The JSON
 adapter holds an OS file lock, rereads the latest data, writes a temporary file,
 flushes it and atomically replaces the data file. The memory adapter has the same
@@ -135,11 +141,40 @@ the marker; `store.json` stays as it was that day. While another process uses
 the workspace, or when the move fails, everything stays on `store.json` and the
 next start tries again. The sample workspace (`QAMILLE_DEMO`) always uses JSON.
 
-One process holds one `SqliteStoreRepository` per workspace
-(`store_migration::active_repository`), and with it one copy of the mailbox in
-memory: messages are shared (`domain/emails.rs`) between the store, its
-snapshots and its transactions, and only a changed message is copied. An
-assistant's process lets the copy go after a minute without use.
+Each process uses one `SqliteStoreRepository` per workspace. Desktop and MCP
+share the durable projections through SQLite. A change of revision invalidates
+the affected pages and cached bodies. The reader can prefetch the two adjacent
+conversations from local storage within a memory budget. This never marks a
+message read, loads remote content or invokes a model.
+
+## Conversations and retrieval
+
+1. **Membership.** Within an account, shared non-empty message and thread
+   keys connect messages transitively. The reply tree controls presentation.
+   The current view determines which members an action may touch. A result
+   keeps its original account, message and part IDs through splits and merges.
+2. **Retrieval.** `SearchGateway` applies scope and explicit filters before
+   limiting results. FTS5 ranks words with BM25. Semantic ranking keeps the
+   best passage per message. Reciprocal Rank Fusion combines the two lists.
+   A local accelerator can be rebuilt from the stored vectors. Exact search
+   remains available independently.
+3. **Computation.** `ComputeGateway` negotiates the embedding profile with
+   the server. Its adapter owns tokenization, query and document preparation,
+   and supported modalities. Index readers verify the vector space, shape,
+   metric and normalization before comparison. The legacy format has a
+   separate reader. Changing a conversation never requires embedding the
+   original passages again.
+4. **Context.** The assistant follows permitted links from ranked messages
+   to replies and versioned meeting segments. It checks access, revision,
+   source hash and offsets before quoting text. Optional generated summaries
+   can suggest sources. The original source supports the citation.
+5. **Recovery.** Indexing writes immutable segments, then commits the active
+   reference and checkpoint together. Missing or incompatible segments reduce
+   semantic coverage. Keyword search and the mail store remain accessible.
+
+See the [conversation specification](../docs/specs/2026-12-27-conversazioni-e-ricerca-design.md),
+[embedding contract](../docs/specs/2026-12-27-embedding-design.md) and
+[rollout and test plan](../docs/superpowers/plans/2026-12-27-conversazioni-e-ricerca.md).
 
 ## Test surface
 

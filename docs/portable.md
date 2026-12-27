@@ -9,6 +9,18 @@ stessa cartella. La posta è nel database `store.sqlite`; `store.json`, se c'è,
 è la copia di com'era prima del passaggio al database. Copiare un solo file può
 lasciare fuori messaggi più recenti, allegati e credenziali.
 
+La lista e i conteggi delle conversazioni sono in `store.sqlite`. L'indice
+delle parole è in `search-lexical/`. Quello per significato usa `search-index/`
+e, negli archivi precedenti, anche `rag_index.bin`. Conserva questi dati insieme
+alle fonti e alle registrazioni. La cartella può contenere anche sintesi delle
+conversazioni. Proteggila come proteggeresti la posta.
+
+Prima di copiare i dati chiudi anche i client MCP che usano Qamille. Al primo
+avvio dopo il trasferimento, l'app controlla i riferimenti e la compatibilità
+con il servizio di embedding. La ricostruzione delle sole righe delle conversazioni
+lascia intatti i vettori validi. Se cambia lo spazio vettoriale puoi continuare a
+[cercare per parole](conversazioni-e-ricerca.md#se-cambia-il-modello).
+
 Per impostazione predefinita, i dati sono nella cartella **data** accanto all'eseguibile:
 posta, bozze, allegati copiati, registrazioni, indice di ricerca, preferenze,
 cache e credenziali. Non serve installare Qamille né copiare dati da AppData.

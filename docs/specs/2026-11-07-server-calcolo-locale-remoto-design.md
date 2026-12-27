@@ -2,7 +2,12 @@
 
 **Data:** 7 novembre 2026 · **Stato:** proposta · **App:** desktop Tauri (`desktop/`) con il motore Rust condiviso (`app/`) e un nuovo binario server · **Decisione:** ADR da redigere all'approvazione · **Milestone:** 1 di 2
 
-> **Aggiornamento 17 novembre 2026:** la modalità **locale** (D1, `serve --local` figlio dell'app) è **rimossa**: l'app è un client e il calcolo sta sempre su un server, anche sul proprio PC con Docker. Vedi [core open source ed enterprise](2026-11-17-core-enterprise-design.md), E10.
+> **Aggiornamento del 27 dicembre 2026.** Il [contratto degli embedding v2](2026-12-27-embedding-design.md)
+> aggiorna D2, D3 e D4 per il calcolo di vettori e la segmentazione. Modello,
+> lunghezza fissa e tokenizer descritti qui appartengono al percorso v1.
+> La compatibilità dipende dallo spazio vettoriale e dal profilo negoziato.
+
+> **Aggiornamento 17 novembre 2026:** la modalità **locale** (D1, `serve --local` figlio dell'app) è **rimossa**: l'app è un client e il calcolo sta sempre su un server, anche sul proprio PC con Docker. Vedi «core open source ed enterprise» (documentazione enterprise), E10.
 
 > **Aggiornamento 12 novembre 2026:** l'accesso al server remoto passa a username e password, con un'edizione self-hosted e una Professional preimpostata: vedi [accesso con password ed edizioni](2026-11-12-accesso-password-edizioni-design.md). Sono **sostituiti** D5 (token personali e comandi `user add/revoke/list`), EX-5 e ogni «token personale» o «token remoto» in questo documento, che va letto come «chiave del dispositivo della sessione»; `compute_url` di D7 sta nella sessione del vault. Sono **completati** D1 (`serve` e `serve --local`), D7 (consenso prima delle credenziali, sezione Calcolo), D8 (`401` dopo l'ingresso) e il limite «per token» di D2, che vale per utente. Sono **riformulati** INV-2, INV-4, INV-10 ed EX-10.
 

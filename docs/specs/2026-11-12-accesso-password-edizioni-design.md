@@ -1,10 +1,10 @@
 # Accesso con username e password, edizione self-hosted ed edizione Professional
 
-**Data:** 12 novembre 2026 · **Versione:** 2, dopo la revisione di sicurezza e di coerenza dello stesso giorno · **Stato:** direzione approvata dal proprietario il 12 novembre 2026; ADR-0012 proposto · **Modifica:** [server di calcolo locale o remoto](2026-11-07-server-calcolo-locale-remoto-design.md): sostituisce D5 ed EX-5, completa D1, D7 e D8, riformula INV-2, INV-4 e INV-10 ed EX-10 · **Decisione:** [ADR-0012](../adr/ADR-0012-accesso-password-edizioni.md) · **Piani:** eseguiti e rimossi il 17 novembre 2026 (restano nella storia di git); i piani in corso sono nell'[indice core ed enterprise](../superpowers/plans/2026-11-17-core-enterprise-indice.md)
+**Data:** 12 novembre 2026 · **Versione:** 2, dopo la revisione di sicurezza e di coerenza dello stesso giorno · **Stato:** direzione approvata dal proprietario il 12 novembre 2026; ADR-0012 proposto · **Modifica:** [server di calcolo locale o remoto](2026-11-07-server-calcolo-locale-remoto-design.md): sostituisce D5 ed EX-5, completa D1, D7 e D8, riformula INV-2, INV-4 e INV-10 ed EX-10 · **Decisione:** [ADR-0012](../adr/ADR-0012-accesso-password-edizioni.md) · **Piani:** eseguiti e rimossi il 17 novembre 2026 (restano nella storia di git); i piani in corso sono nell'indice «Core ed enterprise» (documentazione enterprise)
 
 Le parti segnate «scelta mia» sono decisioni di chi scrive, da controllare.
 
-> **Aggiornamento del 17 novembre 2026.** Account, password, registrazione e recupero diventano funzioni dell'edizione **enterprise**. Il server open source non ha account: si entra con chiavi per dispositivo create dall'amministratore. Vedi [core open source ed enterprise](2026-11-17-core-enterprise-design.md).
+> **Aggiornamento del 17 novembre 2026.** Account, password, registrazione e recupero diventano funzioni dell'edizione **enterprise**. Il server open source non ha account: si entra con chiavi per dispositivo create dall'amministratore. Vedi «core open source ed enterprise» (documentazione enterprise).
 
 ## Perché
 
@@ -134,7 +134,7 @@ Completa D1. Lo stesso binario ha due comandi:
 - **Cambia server** (solo self-hosted): la sessione vecchia resta finché il nuovo server non ha accettato l'accesso; un errore o «Annulla» non cambiano nulla. Dopo il successo: `DELETE /v1/devices/self` verso il vecchio server (un errore si ignora), poi la sessione nuova sostituisce la vecchia con un solo `set`. L'indice locale non si tocca (INV-5); se il nuovo server dichiara un altro modello vale l'avviso di D4.
 - La password resta in memoria solo per la durata del modulo e non si scrive mai nel vault, nei log, negli eventi `AppEvent` o nello stato del frontend dopo l'ingresso.
 - **`401` dopo l'ingresso** su una rotta di calcolo (dispositivo o utente disattivato, account cancellato): non è transitorio. L'indicizzazione si ferma senza consumare tentativi, compare l'avviso «Questo dispositivo non è più collegato al server», Impostazioni → Calcolo offre «Accedi di nuovo». La ricerca ricade sui risultati lessicali con l'avviso di D8. Sostituisce il «token del server non valido» di D8. Nessun processo toglie la sessione da solo: solo «Esci», «Elimina account», «Cambia server» o il caso Professional di A6.
-- **Modello del server Professional:** il server del venditore usa EmbeddingGemma 2 ONNX q4f16 a 256 dimensioni, come la modalità locale, così passare tra locale e remoto non chiede di reindicizzare (D4). Un server self-hosted con un altro modello resta coperto dall'avviso di D4.
+- **Embedding nelle due edizioni.** Il client legge il [profilo di calcolo](2026-12-27-embedding-design.md) configurato dal gestore. Cambiando server riusa i segmenti compatibili e propone la ricostruzione per gli spazi incompatibili.
 
 ### A9. Registrazione dall'app (Professional)
 

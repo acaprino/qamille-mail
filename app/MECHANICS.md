@@ -121,9 +121,21 @@ The person asked to support only Gmail / Google for now, so other providers were
 | Google Meet | opens meet.google.com/new; the link is pasted into the event | limit of this version (the Meet API needs OAuth) |
 
 ## Semantic search (local RAG)
+
+The [retrieval architecture](ARCHITECTURE.md#conversations-and-retrieval) and
+[embedding contract](../docs/specs/2026-12-27-embedding-design.md) define how
+Qamille selects and validates a server profile. Model, vector length, input
+preparation and image support depend on the adapter.
+
+### Historical measurements from the first prototype
+
+The following measurements and settings describe a single experiment. They do
+not constrain the desktop client or other embedding services.
+
 The original has an on-device embedding model too: SparkAIModels.dll `OnnxEmbeddingModel`, file `onnx_emb_fp16.onnx`
 from the vendor's own download server (0x1800286c0), a BERT tokenizer with a 30,522-word vocabulary, and 768 values per text
-(0x180003fc0). The person asked for EmbeddingGemma 2 instead, so only its chunking is reused.
+(0x180003fc0). The prototype below used a different encoder and retained the chunking approach.
+
 | Rule | Value | Source |
 |---|---|---|
 | Model | EmbeddingGemma 2, text model, `q4f16` build, Apache 2.0 | onnx-community/embeddinggemma-2-ONNX, revision daa72c51 |

@@ -29,47 +29,109 @@ l'identità locale prima della migrazione e riusare i vettori delle fonti valide
 
 ## 0. Preparare il confronto
 
-- [ ] Creare dati sintetici ripetibili con seed registrato. Includere due account,
+- [x] Creare dati sintetici ripetibili con seed registrato. Includere due account,
   il medesimo Message-ID in entrambi, etichette sovrapposte, un gruppo molto lungo,
   messaggi senza ID, PEC e ricevute, Inviati, Spam, Cestino, posticipi, bozze,
   un PDF sostituito e una riunione con due revisioni. Riprodurre la trattativa
-  da 15.000 € a 12.500 € della guida.
-- [ ] Salvare gruppi, ordine, conteggi, ID d'azione, filtri e citazioni ottenuti
+  da 15.000 € a 12.500 € della guida. → `app/tests/support/conversation_sample.rs`
+- [x] Salvare gruppi, ordine, conteggi, ID d'azione, filtri e citazioni ottenuti
   con il percorso di riferimento. Confrontare gli insiemi di email, indipendentemente
-  dal valore interno dell'ID di gruppo.
-- [ ] Estendere i doppi di prova di `app/src/infrastructure/fake_compute.rs` e
+  dal valore interno dell'ID di gruppo. → `app/tests/support/conversation_reference.txt`
+- [x] Estendere i doppi di prova di `app/src/infrastructure/fake_compute.rs` e
   `app/tests/support/indexing.rs` con contatori indipendenti di segmentazione,
   inferenza di documento, domanda, immagine e sintesi. Rilevare anche accessi di rete,
-  letture di corpi e ricostruzioni dell'intero archivio.
+  letture di corpi e ricostruzioni dell'intero archivio. → `Inferences`,
+  `Source::bodies_read`, `SqliteStoreRepository::whole_reads`. Le sintesi e la rete
+  si contano nei doppi di `app/tests/conversations.rs`
 
 **Uscita.** Lo stesso campione consente un confronto ripetibile prima e dopo ogni
 fase, senza account reali, servizi a pagamento o modelli da scaricare.
 
 ## 1. Costruire e migrare le conversazioni
 
-- [ ] In `app/src/domain/` isolare le regole di appartenenza e ordinamento oggi
+- [x] In `app/src/domain/` isolare le regole di appartenenza e ordinamento oggi
   in `mail_export.rs` e `application/mail.rs`. Usare lo stesso calcolo per
   esportazione, notifiche, promemoria e azioni. Coprire unioni e separazioni, ID
-  mancanti, cicli e chiavi uguali tra account.
-- [ ] In `app/src/infrastructure/sqlite_schema.sql` e `sqlite_store.rs` aggiungere
+  mancanti, cicli e chiavi uguali tra account. → `app/src/domain/conversation.rs`
+- [x] In `app/src/infrastructure/sqlite_schema.sql` e `sqlite_store.rs` aggiungere
   vincoli, indici, revisioni, stato della migrazione e registro dei lavori. Assegnare
   la prossima versione libera dello schema. Proteggere l'upgrade da vecchi scrittori
   desktop e MCP. Se un processo incompatibile usa l'archivio, attendere la chiusura
-  prima del cambio di schema.
-- [ ] Costruire la proiezione a lotti per account con checkpoint su `seq` e posizione
+  prima del cambio di schema. → schema 10 in `sqlite_conversations.sql`,
+  `store_migration::upgrade_if_alone`
+- [x] Costruire la proiezione a lotti per account con checkpoint su `seq` e posizione
   iniziale del `change_feed`. Registrare le modifiche concorrenti dal primo lotto,
   rigiocarle fino al punto di scambio e ripartire dall'account se il registro ha una
   lacuna. Conservare gli ID originali e il marcatore di `store_migration.rs`.
-- [ ] Aggiornare le proiezioni nelle transazioni dei messaggi. Confrontare in
+  → `conversation_store::advance`
+- [x] Aggiornare le proiezioni nelle transazioni dei messaggi. Confrontare in
   parallelo i risultati della proiezione e del calcolo di riferimento sui campioni.
   Promuovere la generazione solo dopo controllo di appartenenze, orfani, conteggi e
   ultima revisione. Simulare arresto a metà lotto, disco pieno e doppio avvio.
-- [ ] Estendere `app/tests/sqlite_store.rs`, `mail_export.rs` e `services.rs`.
+  → `conversation_store::follow`, `verify` e `settle`
+- [x] Estendere `app/tests/sqlite_store.rs`, `mail_export.rs` e `services.rs`.
   Dimostrare che la migrazione delle conversazioni funziona senza server e lascia
   immutati i file dei vettori validi, inclusi quelli di messaggi non più in cache.
+  → anche `app/tests/conversations.rs` e `conversation_migration.rs`, che prova la
+  manutenzione al posto di `services.rs`
 
 **Uscita.** C1, C2 e C9. Zero chiamate di inferenza durante la migrazione e
 corrispondenza completa degli insiemi di membri e delle azioni nel campione.
+
+### Evidenze delle fasi 0 e 1
+
+Misurate il 27 dicembre 2026 su dati sintetici.
+
+| Modifica | Commit |
+| --- | --- |
+| Campione, risultato di riferimento e contatori | `d28d9e6` |
+| Regole nel dominio | `734be26` |
+| Schema 10, proiezione e migrazione | `d4b0a39` |
+| Prove C1, C2, C9 e misure | `ac3c690` |
+
+Verify completa, compresi i test qui sotto e clippy su Windows, è verde
+nell'[esecuzione 52104177575](https://github.com/acaprino/qamille-mail/actions/runs/52104177575).
+Dopo quell'esecuzione sono cambiati solo un commento e una riga stampata dalle misure.
+
+- **C1.** `c1_a_late_key_joins_two_conversations_and_its_removal_parts_them`.
+- **C2.** `c2_archiving_from_the_inbox_moves_only_what_the_inbox_shows`.
+- **C9.** `c9_an_archive_gets_its_conversations_and_keeps_everything_else` e
+  `c9_an_interruption_and_a_write_of_the_assistant_lose_and_repeat_nothing`.
+  Coprono anche file dei vettori invariati e zero inferenze. Le altre prove di
+  `conversation_migration.rs` terminano il processo, riempiono il disco e aprono un
+  secondo costruttore.
+- **Confronto.** 150 modifiche casuali lasciano la proiezione uguale alle regole.
+
+Le misure usano 100.000 messaggi in un database temporaneo, su un runner Ubuntu di
+GitHub, con `app/tests/scale.rs`. La colonna «Prima» viene
+dall'[esecuzione 52099404241](https://github.com/acaprino/qamille-mail/actions/runs/52099404241).
+La colonna «Dopo» riporta minimo e massimo di quattro esecuzioni, l'ultima delle quali
+è la [52105070254](https://github.com/acaprino/qamille-mail/actions/runs/52105070254).
+Tra un'esecuzione e l'altra la velocità della macchina cambia anche del doppio, quindi
+le differenze piccole non sono significative.
+
+| Misura | Prima | Dopo | Obiettivo |
+| --- | ---: | ---: | ---: |
+| Lista della posta in arrivo, 60 righe | 69–74 ms | 35–83 ms | 150 ms |
+| Lista per conversazioni | 126–164 ms | 57–136 ms | 150 ms |
+| Segnare letto un messaggio | 1 ms | 1–2 ms | 50 ms |
+| Inserire 25 messaggi | 3 ms | 6–10 ms | 250 ms |
+| Inserire 500 messaggi | 24–26 ms | 64–139 ms | 250 ms |
+| Prima costruzione delle conversazioni | – | 14–27 s | – |
+| Database | 61–66 MB | 98–103 MB | – |
+
+Con i lotti da 250 messaggi un passo della costruzione dura in genere 23–44 ms, al
+massimo 190 ms. Fa eccezione il confronto finale di ogni account, da 1,5 a 6,3 s, che
+legge soltanto e lascia scrivere gli altri. La costruzione non aumenta la memoria del
+processo. Una conversazione di 5.000 messaggi si scrive in 332–654 ms. Segnarne letto
+uno richiede 29–42 ms.
+
+**Limiti.** Le liste si calcolano ancora in memoria: tempi di lettura e memoria
+migliorano con la fase 2. Il database cresce di circa 37 MB ogni 100.000 messaggi.
+Un inserimento costa da due a sei volte di più, entro l'obiettivo. Il disco del
+runner e i dati sintetici non sostituiscono una prova su un PC Windows, prevista da
+REC-12–14 del [playbook](../../playbook/finestre.md#archivio-di-una-versione-precedente)
+e non ancora eseguita.
 
 ## 2. Leggere a pagine e limitare la memoria
 

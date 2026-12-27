@@ -87,6 +87,18 @@ i due vettori devono appartenere allo stesso spazio.
 - Trasferendo Qamille, conserva [tutta la cartella dei dati](portable.md).
   Un cambio di computer con lo stesso servizio compatibile mantiene gli indici validi.
 
+## Dopo un aggiornamento
+
+La prima volta che apri l'archivio con una versione che salva le conversazioni,
+Qamille le prepara in background. Funziona anche senza rete e senza server.
+Intanto puoi leggere, scrivere e archiviare. Se chiudi l'app, il lavoro riprende
+all'avvio successivo da dove era arrivato. Messaggi, allegati, bozze, attività,
+promemoria e vettori restano come sono e nessun contenuto torna al servizio
+di embedding.
+
+Se un assistente collegato tramite MCP sta usando l'archivio, la preparazione
+aspetta che si chiuda e riparte al primo avvio di Qamille successivo.
+
 ## Dove vanno i dati
 
 Archivio, indici, collegamenti e sintesi salvate rimangono sul dispositivo. Trattali

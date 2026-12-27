@@ -69,6 +69,8 @@ Serve una casella PEC vera, di prova, e un'altra casella PEC che faccia da desti
 | P14 | Annulla, Ctrl+Z, Ignora un errore, ignora gruppo, Rinuncia, chiusura con operazioni in corso | Ripristina l’azione richiesta. Ctrl+Z nella bozza riguarda il testo. Ignorare l’avviso non ripete l’operazione. |
 | P15 | Sincronizza, Riprova, apri attività e cronologia, conferma o rifiuta letture pregresse | Una richiesta per azione. Durante una sincronizzazione il pulsante è spento. Verifica i due account separatamente, indicatore bloccato, errori recuperabili e contatori dopo riavvio. |
 | P16 | Riassumi con l’IA, Nascondi riassunto, cambia messaggio durante l’attesa | Riassunto associato alla fonte. In caso di errore appare il motivo dato dal servizio, mai un riassunto, e il corpo resta leggibile. Nessun trasferimento senza consenso. |
+| P17 | Consegna due risposte a una mail non ancora ricevuta e un altro scambio nella stessa casella. Consegna poi la mail mancante, che risponde all'altro scambio. Fai arrivare gli stessi messaggi anche nella seconda casella, tranne quella mail. Infine eliminala definitivamente. | Nella prima casella le righe diventano una conversazione e tornano due dopo l'eliminazione. Nella seconda restano separate. Nessun messaggio invariato torna in attesa di indicizzazione. |
+| P18 | Prepara una PEC con accettazione, consegna e risposta in Posta in arrivo, il messaggio partito in Inviati e un altro della stessa conversazione in Spam. Espandi la riga e archiviala. Annulla e ripeti. | Il conteggio esclude Inviati e Spam. Vanno in Archivio soltanto i messaggi in Posta in arrivo. La copia in Inviati resta leggibile nella conversazione. Annulla riporta gli stessi messaggi. |
 
 ## Ricerca
 
@@ -115,6 +117,8 @@ Serve una casella PEC vera, di prova, e un'altra casella PEC che faccia da desti
 | C19 | Modifica la bozza, simula un conflitto e fai fallire anche Salva modifiche come nuova bozza. Ripristina la scrittura e riprova. Ripeti scartando le modifiche locali. | Fino alla conferma resta solo l’originale intatto e il testo è recuperabile nell’editor. Il successo crea una sola copia con nuovo ID, allegati e citazione, senza pianificazione né legame cloud. Scartare non lascia una bozza vuota. |
 
 ## Automazione collegata
+
+Le [prove delle conversazioni](../../app/tests/conversations.rs) coprono P17 e P18 con una casella sintetica. Confrontano liste, filtri, citazioni e conversazioni salvate con un [risultato di riferimento](../../app/tests/support/conversation_reference.txt) e ripetono 150 modifiche casuali. Il passaggio di un archivio esistente è in REC-12–14 di [Finestre](finestre.md#archivio-di-una-versione-precedente).
 
 Per C17–C19 usa le [prove di composizione](../../desktop/tests/composer-tabs.mjs) e la [verifica del salvataggio della copia](../../app/tests/mcp_outbox.rs). Nel percorso nativo confronta ID, testo e allegati dopo un vero riavvio sullo stesso archivio Sample. La bozza annullata deve riapparire con lo stesso ID e scomparire dopo la consegna.
 

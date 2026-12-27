@@ -60,9 +60,9 @@ estende lo schema senza cambiare gli ID di posta, parti, bozze o operazioni.
 | Relazione | Chiave e dati essenziali | Lettura da ottimizzare |
 | --- | --- | --- |
 | `conversation_keys` | `(account_id, link_key, email_id)` e indice inverso per email | Vicini che condividono una chiave normalizzata |
-| `conversations` | `(account_id, conversation_id)`, messaggio di riferimento, revisioni di contenuto e vista | Una conversazione e la validità dei dati derivati |
+| `conversations` | `(account_id, conversation_id)`, messaggio di riferimento, revisioni di contenuto e vista, prossima scadenza | Una conversazione e la validità dei dati derivati |
 | `conversation_members` | Unica su `(account_id, email_id)`, con `conversation_id`, data e genitore noto | Indice su account, conversazione, data e ID per aprire un intervallo |
-| `conversation_rows` | `(account_id, view_key, conversation_id)`, capo visibile, ordine, sezione, conteggi, prossima scadenza | Pagina per vista con indice su vista, account, chiavi d'ordine e ID |
+| `conversation_rows` | `(account_id, view_key, conversation_id)`, capo visibile, ordine, sezione e conteggi | Pagina per vista con indice su vista, account, chiavi d'ordine e ID |
 | `index_jobs` | Unico per tipo, chiave sorgente, revisione e profilo richiesto | Lavoro pendente, tentativi e ripresa dopo interruzione |
 | `context_sources` | Oggetto derivato, tipo di fonte, identità completa, versione e intervallo | Invalidazione inversa da una fonte modificata o revocata |
 
@@ -75,7 +75,7 @@ diverso. Per le riunioni vale l'identità della raccolta locale e della riunione
 
 ### Regole di appartenenza
 
-1. Si riusa la normalizzazione di [`conversation_ids`](../../app/src/domain/mail_export.rs).
+1. Si riusa la normalizzazione di [`conversation_ids`](../../app/src/domain/conversation.rs).
    Due email dello stesso account sono collegate se condividono una chiave
    non vuota fra `message_id` e `thread_id`. La chiusura transitiva determina
    il gruppo. Un messaggio senza chiavi è autonomo. L'oggetto, i partecipanti e
@@ -107,6 +107,25 @@ interessato dai dati correnti e scarta riepiloghi superati. Il cambio di
 generazione avviene in una transazione breve previa verifica della revisione.
 Scritture concorrenti di desktop e MCP alimentano lo stesso `change_feed`.
 Rete, estrazione, embedding e generazione di testo avvengono fuori transazione.
+
+### Scelte della realizzazione
+
+Lo schema 10 ([`sqlite_conversations.sql`](../../app/src/infrastructure/sqlite_conversations.sql))
+contiene tutte le relazioni della tabella tranne `context_sources`, che nasce con
+il contesto. [`conversation_store.rs`](../../app/src/infrastructure/conversation_store.rs)
+le mantiene con queste scelte.
+
+- **Scadenza.** Posticipi e promemoria spostano l'intera conversazione tra le viste.
+  La prossima scadenza è quindi una sola per conversazione.
+- **Costruzione.** Ogni account si costruisce a lotti di 250 messaggi. Diventa
+  utilizzabile solo dopo il confronto con le regole del dominio. In caso di errore
+  si ricostruisce più tardi e la posta continua a essere scritta. Una ricostruzione
+  assegna ID nuovi, quindi un riferimento durevole usa sempre l'ID dell'email.
+- **Gruppi molto grandi.** Oggi un gruppo si legge e si confronta per intero nella
+  stessa transazione. Il costo misurato è nel [piano](../superpowers/plans/2026-12-27-conversazioni-e-ricerca.md#evidenze-delle-fasi-0-e-1).
+  La costruzione separata a lotti serve se una casella reale supera i 250 ms.
+- **Aggiornamento.** Il cambio di schema attende che nessun altro processo usi
+  l'archivio. Fino ad allora la posta funziona con lo schema precedente.
 
 ## 3. Lista, lettore e memoria
 

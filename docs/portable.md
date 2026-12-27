@@ -9,11 +9,17 @@ stessa cartella. La posta è nel database `store.sqlite`; `store.json`, se c'è,
 è la copia di com'era prima del passaggio al database. Copiare un solo file può
 lasciare fuori messaggi più recenti, allegati e credenziali.
 
-La lista e i conteggi delle conversazioni sono in `store.sqlite`. L'indice
+Le conversazioni e i loro conteggi sono in `store.sqlite`. L'indice
 delle parole è in `search-lexical/`. Quello per significato usa `search-index/`
 e, negli archivi precedenti, anche `rag_index.bin`. Conserva questi dati insieme
 alle fonti e alle registrazioni. La cartella può contenere anche sintesi delle
 conversazioni. Proteggila come proteggeresti la posta.
+
+Prima di aggiornare Qamille chiudi anche i client MCP che lo usano. Finché ne
+resta uno aperto, l'archivio mantiene il formato precedente e la posta funziona
+come prima. Il passaggio avviene al primo avvio con l'archivio libero. Dopo quel
+passaggio una versione precedente di Qamille rifiuta di aprire l'archivio e non lo
+modifica. Per poter tornare indietro copia prima l'intera cartella **data**.
 
 Prima di copiare i dati chiudi anche i client MCP che usano Qamille. Al primo
 avvio dopo il trasferimento, l'app controlla i riferimenti e la compatibilità

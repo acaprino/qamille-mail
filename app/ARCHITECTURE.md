@@ -81,7 +81,7 @@ file is read. `pictures.rs` builds the HTML alternative with embedded or related
 The SMTP transport gets blind recipients in its envelope. Only API draft and submission
 bytes contain the Bcc header. The draft key remains private to the editor.
 
-`domain/mail_export.rs` handles conversations, names and the mbox container. Its `eml`
+`domain/mail_export.rs` handles names and the mbox container. Its `eml`
 entry point uses the shared writer for local and sample mail. Received originals bypass
 the writer. See the [writer tests](tests/message_writer.rs).
 
@@ -91,6 +91,34 @@ SQLite readers request a page of conversation rows, a bounded range of
 members or a specific source. Writers update the affected messages, groups,
 view counts, jobs and change feed in a short WAL transaction. The common
 read and write paths keep only the working set of the current operation.
+
+### Saved conversations
+
+`domain/conversation.rs` holds the only rules for membership, views, order and
+counts. `infrastructure/conversation_store.rs` applies them to the tables of
+`sqlite_conversations.sql`. The list, the actions, the reminders and the export
+call the same rules on the in-memory snapshot. They move to the saved rows with
+phase 2 of the [plan](../docs/superpowers/plans/2026-12-27-conversazioni-e-ricerca.md).
+
+1. **With each write.** `follow` runs in the transaction that writes the mail,
+   for the desktop and for MCP. It recomputes only the conversations that the old
+   and the new keys reach, and writes only the rows that differ. A failure of the
+   projection never refuses the mail. The account is built again later, after a
+   pause that doubles up to one day. A full disk undoes the whole write.
+2. **First building.** `MaintenanceService` asks for one step at a time through
+   `StoreRepository::maintain_conversations`. A step reads 250 messages by `seq`
+   and records where it arrived, so an interrupted building goes on from there.
+   Writes made meanwhile are repeated from `change_feed`. If the feed was pruned
+   the account starts again.
+3. **Check.** An account becomes `ready` only after its groups, keys, parents and
+   rows were compared with the rules and no change is left to repeat.
+4. **Identity.** A conversation keeps its ID where its reference message is. IDs are
+   never reused. `content_revision` changes with what the messages say and
+   `view_revision` with what the lists show.
+5. **Work.** `index_jobs` keeps attempts and errors across restarts. `profile_id`
+   is an opaque name. No table here knows a model, a provider or a vector length.
+
+Building reads no message text and no vector file, and asks no server.
 
 For callers using the aggregate interface, `StoreRepository::transaction`
 performs one atomic read-modify-write.
@@ -140,6 +168,12 @@ the workspace moves `store.json` into the database, checks the copy and writes
 the marker; `store.json` stays as it was that day. While another process uses
 the workspace, or when the move fails, everything stays on `store.json` and the
 next start tries again. The sample workspace (`QAMILLE_DEMO`) always uses JSON.
+
+The change to schema version 10 follows the same lock. An earlier Qamille that is
+still running would write mail without its conversations. While any other process
+holds `workspace-engine.lock`, the database stays at version 9 and mail works
+without saved conversations. The next start that finds the workspace free changes
+it. An earlier version started afterwards refuses the database and changes nothing.
 
 Each process uses one `SqliteStoreRepository` per workspace. Desktop and MCP
 share the durable projections through SQLite. A change of revision invalidates
@@ -223,6 +257,12 @@ pagination, rollback, corrupted data and concurrent commits.
 orders on a local port. The same mailbox answers over the Gmail API, IMAP and
 SMTP. The first file moves the clocks of both sides instead of waiting. The
 second runs on Linux, where one process can trust a certificate made for it.
+
+`tests/conversations.rs` compares lists, filters, quotes and saved conversations with
+`tests/support/conversation_reference.txt`, written before the conversations moved to
+SQLite. `tests/conversation_migration.rs` interrupts the first building of an existing
+archive with a killed process, a full disk, a second builder and writes from another
+process. Both use the synthetic mailbox of `tests/support/conversation_sample.rs`.
 
 ### Google mail
 

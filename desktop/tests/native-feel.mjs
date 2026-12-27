@@ -687,8 +687,8 @@ check('20. start at sign-in is Qamille in the tray, an HKCU Run value Qamille wr
   const setup = rustItem(main, 'fn setup_app(');
   assert.match(
     setup,
-    /if background_rules::stays_hidden\(&args, background::restarted_hidden\(\)\) \{\s*native_feel::prepare_main_window\(&main_window\);\s*native_feel::set_webview_visible\(&main_window, false\);?\s*\} else \{\s*native_feel::show_main_window\(&main_window\);?\s*\}/,
-    'a start with AUTOSTART_ARG prepares the window and leaves it in the tray; a restart comes back as it was',
+    /if background_rules::stays_hidden\(&args, background::restarted_hidden\(\)\) \{\s*native_feel::prepare_main_window\(&main_window\);\s*native_feel::set_webview_visible\(&main_window, false\);\s*state\.mail\.pause_preload\([\w:]*PreloadPause::Hidden\);\s*\} else \{\s*native_feel::show_main_window\(&main_window\);?\s*\}/,
+    'a start with AUTOSTART_ARG prepares the window and leaves it in the tray, with nothing prepared for a list nobody looks at; a restart comes back as it was',
   );
   // A restart keeps the arguments of the first start: it says whether the window was on screen.
   assert.match(main, /recovery::wait_for_previous_instance\(\);\s*background::take_restart_state\(\);/, 'main reads the restart state before any thread starts');

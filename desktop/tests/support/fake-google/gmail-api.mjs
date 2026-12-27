@@ -76,7 +76,7 @@ export class GmailApi {
 
   /**
    * The next `times` requests that match are refused with `error`, a name of REFUSALS. With `hold`
-   * the answer is ready but waits for `release()`; with `lost` part of it (or all) never leaves.
+   * the answer is ready but waits for `release()`, its whole batch with it; with `lost` part of it (or all) never leaves.
    * `batch` is the method of a whole batch, and `skip` requests go well before the first that fails.
    */
   fail({ method, email, times = 1, ...how }) { this.failures.push({ method, email, times, ...how }); }
@@ -149,14 +149,16 @@ export class GmailApi {
     });
     if (!parts.length || parts.length > 100) throw refusal(400, 'The batch request must have between 1 and 100 parts.', { reason: 'badRequest' });
     const separator = `batch_${crypto.randomBytes(12).toString('base64url')}`;
+    let hold = false;
     const answers = parts.map(({ id, method, url, body }) => {
       const { status, body: answer, headers = {}, failure } = this.request(person, { method, path: url.pathname.slice('/gmail/v1/users/me'.length), query: url.searchParams, body: body ? JSON.parse(body) : {}, batch: parts.length });
       if (failure?.lost) return '';
+      hold ||= Boolean(failure?.hold);
       const content = answer ? JSON.stringify(answer) : '';
       const lines = Object.entries({ 'content-type': 'application/json; charset=UTF-8', ...headers, 'content-length': Buffer.byteLength(content) }).map(([name, value]) => `${name}: ${value}\r\n`).join('');
       return `--${separator}\r\nContent-Type: application/http\r\n${id ? `Content-ID: <response-${id}>\r\n` : ''}\r\nHTTP/1.1 ${status} ${status === 200 ? 'OK' : 'Refused'}\r\n${lines}\r\n${content}\r\n`;
     });
-    return { type: `multipart/mixed; boundary=${separator}`, body: `${answers.join('')}--${separator}--\r\n` };
+    return { hold, type: `multipart/mixed; boundary=${separator}`, body: `${answers.join('')}--${separator}--\r\n` };
   }
 
   /** Gmail lists the newest first. */

@@ -254,8 +254,8 @@ export class FakeGoogle {
         if (!scopes.some((s) => person.scopes.includes(norm(s)))) throw Object.assign(new Error('scope'), { status: 403, body: { error: { code: 403, message: 'Request had insufficient authentication scopes.', status: 'PERMISSION_DENIED', errors: [{ reason: 'insufficientPermissions', message: 'Insufficient Permission' }] } } });
       };
       if (host === 'gmail.googleapis.com' && url.pathname === '/batch' && request.method === 'POST') {
-        const { type, body } = this.gmail.batch(person, request.headers['content-type'], bytes);
-        return reply(200, body, { 'content-type': type });
+        const { type, body, hold } = this.gmail.batch(person, request.headers['content-type'], bytes);
+        return deliver({ hold }, () => reply(200, body, { 'content-type': type }));
       }
       const auth = 'https://www.googleapis.com/auth/';
       const body = bytes.length ? JSON.parse(bytes) : {};

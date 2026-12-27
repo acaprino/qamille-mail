@@ -88,8 +88,8 @@ export class Mailbox {
     } else this.oldest = this.historyId;
     this.told = new Map([...now].map(([id, message]) => [id, { thread: message.thread, labels: this.labelIds(message) }]));
   }
-  /** Google keeps the history for as long as it likes. */
-  forgetHistory() { this.settle(); this.journal = []; this.oldest = this.historyId + 1; }
+  /** Google keeps the history for as long as it likes: from now on it begins here. */
+  forgetHistory() { this.settle(); this.journal = []; this.settled = ++this.revision; this.oldest = this.historyId; }
   folders() {
     return [...FOLDERS, ...[...this.userLabels.keys()].filter((name) => !this.hiddenLabels.has(name)).map((name) => ({ name, label: name }))];
   }

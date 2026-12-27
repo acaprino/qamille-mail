@@ -332,6 +332,67 @@ fn a_v2_database_gains_the_feed_table_and_records_the_current_version() {
     assert!(again.change_feed_head().unwrap() > head);
 }
 
+/// A store as version 11 left it, which may be in use by a Qamille that knows nothing of `domain::remote_sync`.
+#[test]
+fn a_v11_database_gains_the_columns_of_the_provider_whoever_opens_it_first() {
+    let scratch = Scratch::new("v11");
+    let repo = SqliteStoreRepository::open(scratch.db()).unwrap();
+    let seeded = sample_store();
+    repo.transaction(&mut |current| {
+        *current = seeded.clone();
+        Ok(())
+    })
+    .unwrap();
+    drop(repo);
+    let old = "ALTER TABLE accounts DROP COLUMN remote;
+         ALTER TABLE emails DROP COLUMN remote_thread;
+         ALTER TABLE emails DROP COLUMN remote_labels;
+         ALTER TABLE emails DROP COLUMN remote_generation;
+         UPDATE meta SET value = '11' WHERE name = 'schema_version';";
+    Connection::open(scratch.db()).unwrap().execute_batch(old).unwrap();
+    let version = || -> String {
+        Connection::open(scratch.db()).unwrap().query_row("SELECT value FROM meta WHERE name = 'schema_version'", [], |row| row.get(0)).unwrap()
+    };
+
+    // Beside another process: the columns come, the version stays, and an older writer finds what it knows.
+    let shared: Vec<_> = std::thread::scope(|scope| {
+        let open = || scope.spawn(|| SqliteStoreRepository::open_shared(scratch.db()).unwrap());
+        [open(), open(), open()].map(|one| one.join().unwrap()).into_iter().collect()
+    });
+    assert_eq!(version(), "11");
+    for repo in &shared {
+        serde_equal(&repo.read().unwrap(), &seeded);
+    }
+    let id = seeded.emails[0].id;
+    let account_id = seeded.accounts[0].id;
+    shared[0]
+        .transaction(&mut |store| {
+            let row = store.email_mut(id).unwrap();
+            row.remote_global_id = Some(u64::MAX);
+            row.remote_labels = vec!["INBOX".into(), "Label_1".into()];
+            row.remote_generation = 3;
+            store.accounts.iter_mut().find(|account| account.id == account_id).unwrap().remote.cursor = "18446744073709551615".into();
+            Ok(())
+        })
+        .unwrap();
+    let written = shared[1].read().unwrap();
+    drop(shared);
+
+    // By itself: the version moves too, once, and nothing is lost on the way.
+    let alone: Vec<_> = std::thread::scope(|scope| {
+        let open = || scope.spawn(|| SqliteStoreRepository::open(scratch.db()).unwrap());
+        [open(), open(), open()].map(|one| one.join().unwrap()).into_iter().collect()
+    });
+    assert_eq!(version(), "12");
+    for repo in &alone {
+        serde_equal(&repo.read().unwrap(), &written);
+    }
+    let store = SqliteStoreRepository::open(scratch.db()).unwrap().read().unwrap();
+    let row = store.email(id).unwrap();
+    assert_eq!((row.remote_global_id, row.remote_labels.len(), row.remote_generation), (Some(u64::MAX), 2, 3));
+    assert_eq!(store.account(account_id).unwrap().remote.cursor, "18446744073709551615");
+}
+
 /// The activation gate of the 4.3 brief (controller addition 2): the real
 /// `store.json` of the release workspace migrates losslessly into the SQLite
 /// store and the JSON original survives byte-identical. Skipped on a machine

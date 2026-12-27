@@ -8,8 +8,12 @@ mod google;
 
 use google::Google;
 use qamille::{
-    application::{AppResult, ServiceContext, drafts::DraftService, events::AppEvent, history, indexing_ports::IndexSource, mail::MailService, ports::*},
-    domain::pec::{PecKind, PecState},
+    application::{
+        AppResult, ServiceContext,
+        account_worker::{CommitOutcome, WorkerRegistry},
+        drafts::DraftService, events::AppEvent, history, indexing_ports::IndexSource, mail::MailService, mail_sync::MailSyncService, ports::*,
+    },
+    domain::{pec::{PecKind, PecState}, remote_sync::Transport},
     infrastructure::{
         mail,
         provider_registry::ProviderRegistry,
@@ -485,5 +489,103 @@ fn a_message_the_history_reads_first_is_announced_by_the_next_sync() {
         assert_eq!(arrivals(), [vec![email.id]]);
         app.sync(&account);
         assert!(arrivals().is_empty(), "announced once");
+    });
+}
+
+// ---- G12 ----
+
+struct NoOutcome;
+impl CommitOutcome for NoOutcome {
+    fn commit_finished(&self, _: &[u64], _: &AppResult<()>) {}
+}
+
+/// Qamille while it is open, and what the Google of the tests has seen of it.
+struct Live<'a> {
+    bench: &'a Bench,
+    sync: MailSyncService,
+    requests: usize,
+    history: usize,
+    held: u64,
+    imap: Vec<String>,
+}
+impl Live<'_> {
+    fn step(&mut self) {
+        self.sync.step(Duration::from_millis(20)).unwrap();
+        let state = self.bench.state();
+        let requests = state["requests"].as_array().unwrap();
+        self.requests += requests.len();
+        self.history += requests.iter().filter(|request| request["method"] == "history.list").count();
+        self.imap.extend(commands(&state));
+        self.held = state["held"].as_u64().unwrap();
+    }
+    fn until(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
+        let started = Instant::now();
+        while !done(self) {
+            assert!(started.elapsed() < Duration::from_secs(20), "{what}");
+            self.step();
+        }
+    }
+    /// Until nothing has been asked of the Gmail API for half a second.
+    fn settle(&mut self) {
+        let (mut last, mut since) = (self.requests, Instant::now());
+        while since.elapsed() < Duration::from_millis(500) {
+            self.step();
+            if self.requests != last {
+                (last, since) = (self.requests, Instant::now());
+            }
+        }
+    }
+}
+
+#[test]
+fn a_burst_of_notices_is_one_reading_at_a_time_and_imap_only_rings() {
+    alone("a_burst_of_notices_is_one_reading_at_a_time_and_imap_only_rings", |bench| {
+        let mut account = bench.with_google(1, "alba@example.invalid");
+        account.remote.transport = Transport::Identities;
+        let arrive = |subject: &str, labels: &[&str]| bench.google.order(json!({"do": "arrive", "email": account.email, "subject": subject, "labels": labels}));
+        arrive("Primo", &["\\Inbox"]);
+        arrive("Archiviato", &[]);
+        let app = App::new(bench, vec![account.clone()]);
+        let workers = WorkerRegistry::new(app.mail.clone(), DraftService::new(app.context.clone()), app.context.clone(), app.events.clone(), Arc::new(NoOutcome));
+        let sync = MailSyncService::new(app.context.clone(), Arc::new(workers));
+        let mut live = Live { bench, sync, requests: 0, history: 0, held: 0, imap: Vec::new() };
+        let here = || app.emails(&account).len();
+        live.until("IDLE is open", |live| live.imap.iter().any(|line| line.contains("IDLE")));
+        live.until("the inventory ends", |_| app.context.read().unwrap().account(account.id).unwrap().remote.inventory.complete);
+        live.settle();
+        assert_eq!(here(), 2);
+        app.events.take();
+
+        // Ten messages at once, and one more while the first reading is on its way.
+        live.history = 0;
+        bench.google.order(json!({"do": "fail", "method": "history.list", "email": account.email, "hold": true}));
+        (0..10).for_each(|number| drop(arrive(&format!("Insieme {number}"), &["\\Inbox"])));
+        live.until("the first notice is heard", |live| live.held == 1);
+        arrive("Durante", &["\\Inbox"]);
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_millis(300) {
+            live.step();
+        }
+        assert_eq!(live.history, 1, "one reading at a time");
+        bench.google.order(json!({"do": "release"}));
+        live.until("everything is here", |_| here() == 13);
+        live.settle();
+        assert!(live.history <= 3, "{} readings", live.history);
+        let mut announced: Vec<u64> = app.events.take().into_iter().filter_map(|event| if let AppEvent::MailArrived { ids, .. } = event { Some(ids) } else { None }).flatten().collect();
+        let count = announced.len();
+        announced.sort_unstable();
+        announced.dedup();
+        assert_eq!((count, announced.len()), (11, 11), "each one is announced once");
+
+        // IDLE listens to the Inbox alone: what happens elsewhere comes with the next look.
+        live.history = 0;
+        bench.google.order(json!({"do": "relabel", "email": account.email, "subject": "Archiviato", "add": ["STARRED"]}));
+        live.settle();
+        assert_eq!(live.history, 0);
+        app.sync(&account);
+        assert!(app.email(&account, "Archiviato").starred);
+
+        assert!(!live.imap.iter().any(|line| [" FETCH", " SEARCH", " STORE ", " COPY ", " MOVE ", " APPEND "].iter().any(|command| line.contains(command))), "{:?}", live.imap);
+        assert!(bench.state()["problems"].as_array().unwrap().is_empty());
     });
 }

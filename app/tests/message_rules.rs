@@ -788,6 +788,60 @@ fn pu15_a_lost_answer_is_told_by_the_next_sync() {
     assert_eq!((h.applied().len(), h.state_of(132)), (1, Some(DecisionState::Done)));
 }
 
+/// Qamille stayed closed for days: what is about to happen to the mail that comes in can still be stopped.
+#[test]
+fn pu15_a_burst_of_new_mail_goes_a_few_at_a_time() {
+    let h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    let kept = h.rules.save(rule(a, vec![from_supplier()], RuleAction::Archive)).unwrap();
+    h.sync(vec![]);
+    h.sync((140..152).map(|number| message(a, number, "Inbox", "Novita")).collect());
+    assert_eq!(h.entry(kept.id).arrivals.pending, 12);
+    // The provider is answering for those that are in the queue.
+    let going = h.context.update(|store| {
+        store.undo_actions.iter_mut().for_each(|action| action.status = UndoStatus::Committing);
+        Ok(store.undo_actions.len())
+    }).unwrap();
+    assert_eq!(going, 5);
+    h.announced();
+    h.rules.enable(kept.id, kept.revision, false).unwrap();
+    let arrivals = h.entry(kept.id).arrivals;
+    assert_eq!((arrivals.pending, arrivals.cancelled), (5, 7));
+    assert_eq!(h.announced().len(), 7, "the others stay in sight, and are announced");
+}
+
+#[test]
+fn pu15_new_mail_does_not_wait_for_an_application_to_earlier_mail() {
+    let h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    h.seed((160..172).map(|number| message(a, number, "Inbox", "Preventivo")).collect());
+    let kept = h.rules.save(rule(a, vec![from_supplier()], RuleAction::Archive)).unwrap();
+    let preview = h.rules.preview(kept.clone()).unwrap();
+    h.rules.apply(preview.token).unwrap();
+    h.sync(vec![message(a, 180, "Inbox", "Preventivo")]);
+    h.work();
+    let numbers: Vec<u64> = h.applied().into_iter().map(|(number, _)| number).collect();
+    assert_eq!((numbers.len(), numbers[5]), (13, 180), "right after the five that were in the queue");
+    assert_eq!(h.entry(kept.id).run.unwrap().done, 12);
+}
+
+/// Someone else archives a message while it waits for its turn: a later failure does not announce it.
+#[test]
+fn pu15_a_message_that_needs_nothing_more_is_not_announced() {
+    let h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    h.rules.save(rule(a, vec![from_supplier()], RuleAction::Archive)).unwrap();
+    h.sync(vec![]);
+    h.sync((190..196).map(|number| message(a, number, "Inbox", "Novita")).collect());
+    assert_eq!(h.state_of(195), Some(DecisionState::Planned));
+    h.sync(vec![message(a, 195, "Archive", "Novita")]);
+    h.announced();
+    h.refuse(194, REFUSED);
+    h.work();
+    assert_eq!(h.state_of(195), Some(DecisionState::Already));
+    assert_eq!(h.announced(), [194]);
+}
+
 /// Qamille closed while the provider was answering: the next sync says whether it happened.
 #[test]
 fn pu15_an_answer_nobody_saw_is_told_by_the_next_sync() {

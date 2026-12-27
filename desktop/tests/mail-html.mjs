@@ -69,6 +69,7 @@ try {
   const gif = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
   const links = `<p><img id="logo" src="cid:logo%40studio" alt=""><img id="again" src="CID:logo@studio" alt=""><img id="photo" src="cid:foto@studio" alt=""><img id="drawing" src="cid:disegno@studio" alt=""><img id="absent" src="cid:assente@studio" alt=""></p>
     <a name="legacy"></a><p><a id="jump" href="#part2">Jump to part 2</a></p>
+    <p><a id="campaign" title="https://bank.example/" href="https://example.com/a%2Fb?id=1&utm_source=x&id=2&gclid=y#r"><b>Campaign</b></a></p>
     <p><a id="spaced" href=" https://example.com/spaced ">Spaced</a> <a id="nbsp" href="&nbsp;https://example.com/x">No-break space</a>
     <a id="bom" href="&#xFEFF;https://example.com/x">BOM</a> <a id="ideographic" href="&#x3000;https://example.com/x">Ideographic space</a>
     <a id="nohost" href="http:foo">No slashes</a> <a id="oneslash" href="HTTP:/foo">One slash</a> <a id="relative" href="/relative">Relative</a>
@@ -225,6 +226,28 @@ try {
   assert.ok(opened.every(link => /^https:\/\/example\.com\//.test(link)), `Only absolute addresses of the message open: ${opened}`);
   assert.ok(!opened.some(link => link.startsWith(url)), 'No address of the app itself reaches the browser');
   assert.deepEqual(frameAddress(), address, 'The frame keeps its address');
+
+  // The tooltip, a click and «Copy link» agree on where a link leads, without its advertising parameters (PU19), and the two
+  // commands for the original keep them (PU21). The menu is Windows': the preview answers for it.
+  const [clean, original] = ['https://example.com/a%2Fb?id=1&id=2#r', 'https://example.com/a%2Fb?id=1&utm_source=x&id=2&gclid=y#r'];
+  await page.evaluate(() => {
+    window.copied = [];
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text) => { window.copied.push(text); } } });
+    window.openedLinks = [];
+  });
+  await frame.locator('#campaign b').hover();
+  await expect(frame.locator('#campaign b')).toHaveAttribute('title', clean);
+  await frame.locator('#campaign b').click();
+  for (const choice of ['open', 'copy', 'open-original', 'copy-original']) {
+    await page.evaluate((value) => { window.__previewRowMenu = { calls: [], choice: value }; }, choice);
+    await frame.locator('#campaign b').click({ button: 'right' });
+    await expect.poll(() => page.evaluate(() => window.__previewRowMenu.calls.length)).toBe(1);
+  }
+  await expect.poll(() => page.evaluate(() => window.openedLinks)).toEqual([clean, clean, original]);
+  await expect.poll(() => page.evaluate(() => window.copied)).toEqual([clean, original]);
+  await page.evaluate(() => { window.__previewRowMenu = { calls: [], choice: 'open-original' }; });
+  for (const id of ['mail', 'jump', 'data', 'relative']) await frame.locator(`#${id}`).click({ button: 'right' });
+  assert.equal(await page.evaluate(() => window.__previewRowMenu.calls.length), 0, 'Only a web address has the menu');
 
   // Keys pressed in the message body reach the app's shortcuts; the reading keys stay in the frame.
   await frame.locator('h1').click();

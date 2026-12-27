@@ -180,17 +180,31 @@ prima del consenso. L'eccezione non si propaga ad altri contenuti.
 
 ## 7. Pulizia dei collegamenti
 
-- [ ] Introdurre una funzione pura accanto a `desktop/src/lib/external-link.ts`.
+- [x] Introdurre una funzione pura accanto a `desktop/src/lib/external-link.ts`.
   Usare l'elenco della specifica. Trattare i segmenti mantenuti come byte
   originali. Provare ripetizioni, frammenti, codifiche e seconda applicazione.
-- [ ] Collegare preferenza, anteprima, apertura e copia alla stessa decisione.
+- [x] Collegare preferenza, anteprima, apertura e copia alla stessa decisione.
   Mantenere i controlli di `browser-guards.ts` e `open_link` anche sui comandi
   per il link originale. Tenere separati ancore e `mailto:`.
-- [ ] Verificare che gli indirizzi sensibili rimangano invariati e che la
+- [x] Verificare che gli indirizzi sensibili rimangano invariati e che la
   decisione non generi traffico di rete né scritture nel messaggio.
 
 **Uscita PU19–PU21 e V10.** Il browser simulato riceve la destinazione mostrata.
 Le copie originali conservano anche i parametri rimossi nella vista pulita.
+
+**Realizzato.** La funzione è `cleanLink` in
+[`clean-link.ts`](../../../desktop/src/lib/clean-link.ts), con le prove PU19–PU21 in
+[`clean-link.mjs`](../../../desktop/tests/clean-link.mjs).
+
+- L'anteprima è il tooltip del link. Sostituisce quello scritto dal mittente, che
+  poteva indicare un altro sito.
+- Il tasto destro su un link web apre un menu di Qamille. È lo stesso menu nativo
+  delle righe, senza codice Rust nuovo. Vedi la regola 34 di
+  [aspetto-nativo.md](../../aspetto-nativo.md).
+- Un indirizzo resta intero anche quando contiene un valore lungo e senza parole,
+  perché potrebbe essere una firma. Alcuni link innocui non vengono quindi puliti.
+- Limite. Sull'immagine di un link web il menu non offre più «Copia immagine».
+- Da provare a mano nell'app: il menu vero, il tooltip e Maiusc+F10 su un link.
 
 ## 8. Originale del messaggio
 

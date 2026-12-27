@@ -453,6 +453,7 @@ fn full_store(data: &Path) -> Store {
             ai_model: "model-x".into(),
             auto_classify: true,
             auto_tag: true,
+            strip_link_tracking: false,
             mcp_access: Access::Send,
             dark: true,
             push_labels: true,

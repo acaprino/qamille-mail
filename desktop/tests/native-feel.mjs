@@ -841,6 +841,11 @@ check('23. the mail rows get a native menu built by an app command (rule 33)', (
   assert.match(rustItem(list, 'function openRowMenu('), /closest<HTMLElement>\('\[data-row-id\]'\)/, 'the menu handler identifies the message row');
   assert.match(rustItem(list, 'function openRowMenu('), /event\.preventDefault\(\)/, 'the row menu handler must call preventDefault');
   assert.match(read('src/lib/window-shell.ts'), /if \(event\.defaultPrevented/, 'installWindowShell must leave a stopped contextmenu alone');
+  // The web links of a message (rule 34): only an address the app opens gets the menu, a mail link keeps WebView2's, and what
+  // a click opens, the tooltip says and the menu copies is one decision.
+  const links = rustItem(read('src/components/MessageHtml.tsx'), 'async function openLinkMenu(');
+  assert.match(links, /externalAddress\([\s\S]*address === null \|\| isMailto\(address\)\) return;\s*event\.preventDefault\(\);/, 'the link menu is of web addresses only');
+  assert.match(links, /'open'\) follow\(destination\(address\)\)[\s\S]*'copy'\) await copy\(destination\(address\)/, 'the menu opens and copies the destination');
 });
 
 // phase 3, Task 3: checks 24-25
@@ -956,8 +961,8 @@ check("26. a mailto link opens Qamille's composer, and the installer registers e
   const openLink = rustItem(html, 'function openLink(');
   assert.match(
     openLink,
-    /if \(isMailto\(address\)\) \{\s*const fields = parseMailto\(address\);\s*if \(fields\) requestCompose\(fields\);[\s\S]*?return;\s*\}\s*void openExternal\(/,
-    'MessageHtml: a mailto: address goes to requestCompose(parseMailto(…)) and returns before openExternal',
+    /if \(isMailto\(address\)\) \{\s*const fields = parseMailto\(address\);\s*if \(fields\) requestCompose\(fields\);[\s\S]*?return;\s*\}\s*follow\(destination\(address\)\);/,
+    'MessageHtml: a mailto: address goes to requestCompose(parseMailto(…)) and returns before the browser opens a web one',
   );
   assert.equal((html.match(/openExternal\(/g) ?? []).length, 1, 'MessageHtml calls openExternal in one place only');
   assert.ok(isMailto(externalAddress('MAILTO:a@b.it')) && !isMailto(externalAddress('https://example.com/mailto:a@b.it')), 'isMailto reads the scheme');

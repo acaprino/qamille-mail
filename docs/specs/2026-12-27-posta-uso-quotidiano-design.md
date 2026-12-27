@@ -250,7 +250,7 @@ originale** e **Apri link originale**, con gli stessi controlli di navigazione.
 4. Preservare i byte delle parti mantenute, ripetizioni, ordine, percorso e
    frammento. Togliere il separatore della query se rimane vuota. Ricontrollare
    schema, host, porta e percorso prima dell'apertura. La destinazione indicata
-   in anteprima coincide con quella passata al browser. Una seconda pulizia
+   in anteprima, cioè nel tooltip del link, coincide con quella passata al browser. Una seconda pulizia
    restituisce lo stesso indirizzo.
 
 ## 8. Originale del messaggio

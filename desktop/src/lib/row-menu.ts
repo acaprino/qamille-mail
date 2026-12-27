@@ -1,5 +1,5 @@
-// The native context menu of the mail rows (docs/aspetto-nativo.md, rule 33). The entries are decided
-// here and only here; `src-tauri/src/row_menu.rs` draws them as a Windows menu under the pointer and
+// The native context menus of the mail rows (docs/aspetto-nativo.md, rule 33) and of the links of a
+// message (rule 34). The entries are decided here and only here; `src-tauri/src/row_menu.rs` draws them as a Windows menu under the pointer and
 // answers with the one chosen. The actions are the row's and the reader's (`action`, `compose` in
 // App.tsx), with their locks. Pure but for `showRowMenu`: the language comes in as `tr`, because
 // `i18n.ts` uses the app's store and plain Node (tests/row-menu.mjs) cannot load it.
@@ -88,6 +88,22 @@ export function rowMenuEntries(rows: EmailSummary[], view: Folder, locked: boole
   if (rows.some((row) => (row.folder || view) !== 'Inbox'))
     entries.push(separator, change('moveToInbox', tr('Sposta in Posta in arrivo', 'Move to inbox')));
   return entries;
+}
+
+/**
+ * What the menu offers for a web link of a message: as the app opens and copies it, without its advertising parameters, and as
+ * its sender wrote it. `selected`: some text of the message is, and this menu takes the place of the one that copies it.
+ */
+export function linkMenuEntries(tr: Tr, selected: boolean): RowMenuEntry[] {
+  const entry = (value: string | null, label = ''): RowMenuEntry => ({ value, label, enabled: value !== null, checked: null });
+  return [
+    entry('open', tr('Apri link', 'Open link')),
+    entry('copy', tr('Copia link', 'Copy link')),
+    entry(null),
+    entry('open-original', tr('Apri link originale', 'Open original link')),
+    entry('copy-original', tr('Copia link originale', 'Copy original link')),
+    ...(selected ? [entry(null), entry('copy-text', tr('Copia testo selezionato', 'Copy selected text'))] : []),
+  ];
 }
 
 /** The mail action behind a chosen entry; `null` for the entries that open the composer. */

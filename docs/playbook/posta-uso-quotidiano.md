@@ -81,6 +81,14 @@ Gira con la release.
 | PU20 | Prova `?sig=abc&utm_medium=mail`, accesso con token, disiscrizione, pagamento, reindirizzamento annidato, codifica ambigua e parametri `ref` e `source`. | Link sensibili o ambigui intatti. Parametri generici conservati. Nessun collegamento viene seguito durante la decisione. |
 | PU21 | Usa i due comandi per l'originale e disattiva la pulizia. Prova un protocollo vietato, un'ancora e `mailto:`. Confronta il sorgente prima e dopo. | Gli originali validi restano identici. Il protocollo vietato è bloccato anche con **Apri link originale**. Ancora e composizione seguono V10. Il messaggio archiviato è immutato. |
 
+| Casi | Prova automatica | Che cosa resta da fare a mano |
+| --- | --- | --- |
+| PU19–PU20 | [clean-link.mjs](../../desktop/tests/clean-link.mjs) per i parametri tolti, i byte conservati, la seconda pulizia e gli indirizzi lasciati interi. | Tooltip e menu veri su un link, con mouse e Maiusc+F10. |
+| PU21 | [row-menu.mjs](../../desktop/tests/row-menu.mjs) per le voci, [native-feel.mjs](../../desktop/tests/native-feel.mjs) per i protocolli ammessi. [mail-html.mjs](../../desktop/tests/mail-html.mjs) confronta tooltip, clic e copie, da lanciare a mano sull'anteprima. | Confronto del sorgente prima e dopo con **Mostra originale**. |
+
+Sul programma vero [posta.mjs](../../desktop/tests/live/posta.mjs) apre un link con
+parametri pubblicitari e controlla gli appunti di Windows. Gira con la release.
+
 ## 8. Originale del messaggio
 
 | ID | Preparazione e azione | Risultato atteso |

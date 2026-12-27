@@ -134,8 +134,10 @@ pubblicitari che riconosce. Puoi disattivare questa funzione in
 | `https://negozio.example/ordine?id=42&utm_source=mail#stato` | `https://negozio.example/ordine?id=42#stato` |
 | `https://negozio.example/file?sig=abc&utm_source=mail` | Invariato perché sembra firmato. |
 
-Il menu del collegamento offre **Copia link originale** e **Apri link originale**.
-Usali se la pagina si comporta diversamente dal previsto. I link di accesso,
+Fermati con il mouse su un link per leggere l'indirizzo che si aprirà. Con il
+tasto destro trovi **Apri link** e **Copia link**, poi **Apri link originale** e
+**Copia link originale**. Usa gli ultimi due se la pagina si comporta diversamente
+dal previsto. I link di accesso,
 disiscrizione o pagamento riconosciuti restano intatti. La pulizia non cambia la
 mail salvata e non garantisce l'anonimato della visita.
 

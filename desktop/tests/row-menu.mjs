@@ -3,7 +3,7 @@
 // and that the words are all of one language. Rust only draws the entries; they are decided here.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { canArchive, rowMenuAction, rowMenuEntries, showRowMenu } from '../src/lib/row-menu.ts';
+import { canArchive, linkMenuEntries, rowMenuAction, rowMenuEntries, showRowMenu } from '../src/lib/row-menu.ts';
 
 test('an empty or separator-only menu never calls the native window', async () => {
   const at = { x: 8, y: 12 };
@@ -99,6 +99,17 @@ test('Archive is off where it would do nothing', () => {
   assert.equal(archive(talk, 'label:Work'), true, 'the reply on show is not the whole conversation');
   assert.equal(archive(talk, 'Sent'), false);
   assert.ok(canArchive('Inbox') && canArchive('Trash'));
+});
+
+test('PU21 a link of a message always offers its original, and its text only when some is selected', () => {
+  const values = (selected) => chosen(linkMenuEntries(english, selected)).map((entry) => entry.value);
+  assert.deepEqual(values(false), ['open', 'copy', 'open-original', 'copy-original']);
+  assert.deepEqual(values(true), ['open', 'copy', 'open-original', 'copy-original', 'copy-text']);
+  assert.ok(chosen(linkMenuEntries(english, true)).every((entry) => entry.enabled));
+  assert.deepEqual(
+    chosen(linkMenuEntries(italian, false)).map((entry) => entry.label),
+    ['Apri link', 'Copia link', 'Apri link originale', 'Copia link originale'],
+  );
 });
 
 test('labels are Italian or English, never mixed', () => {

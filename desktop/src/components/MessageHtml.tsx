@@ -1,10 +1,13 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { call } from '../lib/api';
+import { cleanLink } from '../lib/clean-link';
 import { tr } from '../lib/i18n';
 import { contentId, messageDocument } from '../lib/message-html';
 import { externalAddress, fragmentOf, installBrowserGuards, linkHref } from '../lib/browser-guards';
 import { openExternal } from '../lib/external-link';
 import { isMailto, parseMailto, requestCompose } from '../lib/mailto';
+import { Reading } from '../lib/reading';
+import { linkMenuEntries, showRowMenu } from '../lib/row-menu';
 import type { InlinePicture } from '../lib/types';
 
 // The keys that read and select stay in the frame, where they scroll the message and move the selection.
@@ -50,11 +53,20 @@ export default function MessageHtml({ html, source, notify, dark }: MessageHtmlP
   const waiting = useRef(0);
   const notifyRef = useRef(notify);
   notifyRef.current = notify;
+  // The listeners of the frame read the latest choice.
+  const choices = useContext(Reading);
+  const reading = useRef(choices);
+  reading.current = choices;
 
   function measure() {
     const doc = frame.current?.contentDocument;
     if (!doc?.documentElement) return;
     setHeight(Math.max(80, Math.ceil(doc.documentElement.scrollHeight)));
+  }
+  /** Where a link of the message leads: what its tooltip says, a click opens and «Copia link» copies. */
+  const destination = (address: string) => (reading.current.strip_link_tracking ? cleanLink(address) : address);
+  function follow(address: string) {
+    void openExternal({ preventDefault() {}, currentTarget: { href: address } }, (message) => notifyRef.current(message, true));
   }
   function openLink(event: MouseEvent) {
     const target = event.target as Element | null;
@@ -79,9 +91,38 @@ export default function MessageHtml({ html, source, notify, dark }: MessageHtmlP
       else notifyRef.current(tr('Questo link di posta non si può aprire.', 'This mail link cannot be opened.'), true);
       return;
     }
-    void openExternal({ preventDefault: () => event.preventDefault(), currentTarget: { href: address } }, (message) =>
-      notifyRef.current(message, true),
-    );
+    follow(destination(address));
+  }
+  /** The tooltip of a link says where it leads, whatever its sender wrote there. */
+  function sayDestination(event: MouseEvent) {
+    const target = event.target as Element;
+    const address = externalAddress(linkHref(target) ?? '');
+    if (address !== null) target.setAttribute('title', destination(address));
+  }
+  async function copy(text: string, copied: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      notifyRef.current(copied);
+    } catch {
+      notifyRef.current(tr('Non sono riuscito a copiare.', 'Couldn’t copy.'), true);
+    }
+  }
+  /** The menu of a web link (docs/aspetto-nativo.md, rule 34). Anything else keeps the menu of WebView2. */
+  async function openLinkMenu(event: MouseEvent) {
+    const target = event.target as Element | null;
+    const host = frame.current;
+    const address = externalAddress((target && linkHref(target)) ?? '');
+    if (!target || !host || address === null || isMailto(address)) return;
+    event.preventDefault();
+    const selection = target.ownerDocument.getSelection()?.toString() ?? '';
+    const box = host.getBoundingClientRect();
+    const at = { x: box.left + event.clientX, y: box.top + event.clientY };
+    const choice = await showRowMenu(linkMenuEntries(tr, selection !== ''), at);
+    if (choice === 'open') follow(destination(address));
+    else if (choice === 'open-original') follow(address);
+    else if (choice === 'copy') await copy(destination(address), tr('Link copiato', 'Link copied'));
+    else if (choice === 'copy-original') await copy(address, tr('Link originale copiato', 'Original link copied'));
+    else if (choice === 'copy-text') await copy(selection, tr('Testo copiato', 'Text copied'));
   }
   // A key pressed in the message body stays in the frame and never reaches the app's shortcuts
   // (App.tsx keyboard(): zoom, Ctrl+K, Ctrl+Z, N, R, E). A copy goes to the frame element, so it
@@ -138,6 +179,8 @@ export default function MessageHtml({ html, source, notify, dark }: MessageHtmlP
     if (!doc || wired.current === doc) return;
     wired.current = doc;
     doc.addEventListener('click', openLink);
+    doc.addEventListener('mouseover', sayDestination);
+    doc.addEventListener('contextmenu', (event) => void openLinkMenu(event));
     doc.addEventListener('keydown', forwardKey);
     // Images and fonts change the height after the first layout.
     doc.addEventListener('load', measure, true);

@@ -571,6 +571,9 @@ pub struct Settings {
     pub ai_model: String,
     pub auto_classify: bool,
     pub auto_tag: bool,
+    /// A web link of a message is opened and copied without its advertising parameters. On for existing workspaces too.
+    #[serde(default = "default_true")]
+    pub strip_link_tracking: bool,
     pub mcp_access: Access,
     pub dark: bool,
     /// Also apply AI labels to the mail in Gmail. Off unless the person turns it on.
@@ -694,6 +697,7 @@ impl Default for Settings {
             ai_model: String::new(),
             auto_classify: true,
             auto_tag: true,
+            strip_link_tracking: true,
             mcp_access: Access::Triage,
             dark: false,
             push_labels: false,
@@ -1262,6 +1266,7 @@ mod signature_tests {
         let s: Settings = serde_json::from_str(old).unwrap();
         assert!(!s.mailbox_sync);
         assert_eq!(s.mailbox_sync_consent, None);
+        assert!(s.strip_link_tracking, "the links of a message are cleaned in an updated workspace too");
     }
 
     #[test]

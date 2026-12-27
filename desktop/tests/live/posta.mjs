@@ -720,7 +720,7 @@ const steps = [
     await close('rovinata.png');
   }],
   ['Una newsletter HTML si legge, le immagini si chiedono subito e i collegamenti vanno al posto giusto', async (app) => {
-    await fresh(app, ['Listino'], { html: '<h1>Novità</h1><p><a href="https://example.invalid/listino">Il listino</a>, oppure <a href="mailto:carla.blu@example.invalid?subject=Una%20domanda">scrivi</a>.</p><img src="https://example.invalid/foto.png" width="10" height="10">' });
+    await fresh(app, ['Listino'], { html: '<h1>Novità</h1><p><a href="https://example.invalid/listino?id=1&amp;utm_source=x&amp;id=2#prezzi">Il listino</a>, oppure <a href="mailto:carla.blu@example.invalid?subject=Una%20domanda">scrivi</a>.</p><img src="https://example.invalid/foto.png" width="10" height="10">' });
     const pictures = [];
     const spy = (request) => { if (request.url() === 'https://example.invalid/foto.png') pictures.push(request); };
     // A picture the message's own policy stops is announced by DevTools all the same.
@@ -734,8 +734,16 @@ const steps = [
       await until('the picture is asked without a click', () => pictures.some((request) => request.failure() && !stopped(request)));
       await answering(app, 'open_link', null, async (asked) => {
         await body.getByRole('link', { name: 'Il listino' }).click();
-        assert.equal((await first(asked)).url, 'https://example.invalid/listino');
+        assert.equal((await first(asked)).url, 'https://example.invalid/listino?id=1&id=2#prezzi');
       });
+      // The menu is Windows': the answer stands for the entry chosen.
+      for (const [choice, address] of [['copy', 'https://example.invalid/listino?id=1&id=2#prezzi'], ['copy-original', 'https://example.invalid/listino?id=1&utm_source=x&id=2#prezzi']]) {
+        await answering(app, 'show_row_menu', choice, async (asked) => {
+          await body.getByRole('link', { name: 'Il listino' }).click({ button: 'right' });
+          assert.deepEqual((await first(asked)).items.map((item) => item.value), ['open', 'copy', null, 'open-original', 'copy-original']);
+          await until(`${choice} in the clipboard`, async () => (await app.clipboard()) === address);
+        });
+      }
       await body.getByRole('link', { name: 'scrivi' }).click();
       await until('a message about the question', async () => await app.field('Oggetto', app.composer).inputValue() === 'Una domanda');
       await app.composer.getByText(/carla\.blu@example\.invalid|Carla Blu/).first().waitFor();

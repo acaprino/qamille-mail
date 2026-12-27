@@ -66,6 +66,7 @@ import { draftRecipients, personIndex, type PersonIndex } from './lib/people';
 import { ownAddresses, replyAllRecipients } from './lib/reply-all';
 import { installMailtoRouting, mailtoDraft, type MailtoFields } from './lib/mailto';
 import { savedFileActions, savedFileNotice } from './lib/saved-file';
+import { PROTECTED, Reading } from './lib/reading';
 import { canArchive, rowCanArchive, rowMenuAction, rowMenuEntries, showRowMenu } from './lib/row-menu';
 import { patchExtraRead, repliesOf, threadState } from './lib/groups';
 import { useStore } from './lib/store';
@@ -2081,7 +2082,7 @@ function MainWindow() {
   const update = useUpdateReady();
 
   return (
-    <>
+    <Reading.Provider value={workspace?.settings ?? PROTECTED}>
       {desktop && s.startup.phase === 'checking' && (
         <TitleBar
           className="startup-window-bar"
@@ -2581,6 +2582,6 @@ function MainWindow() {
         <PrintPreview emails={s.printPreview.emails} title={s.printPreview.title} close={() => (s.printPreview = null)} />
       )}
       <Toaster label={tr('Notifiche', 'Notifications')} closeLabel={tr('Chiudi la notifica', 'Dismiss notification')} />
-    </>
+    </Reading.Provider>
   );
 }

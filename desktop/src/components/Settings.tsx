@@ -540,6 +540,17 @@ export default function Settings({
                       <Switch checked={singleKeyShortcuts} onChange={singleKeyShortcutsChanged} />
                     </FieldRow>}
                   </FieldGroup>
+                  <FieldGroup label={tr('Lettura', 'Reading')} variant="quiet">
+                    <FieldRow
+                      label={tr('Rimuovi parametri pubblicitari', 'Remove advertising parameters')}
+                      help={tr(
+                        'Quando apri o copi un link di un messaggio, toglie ciò che serve solo a misurare la pubblicità. I link di accesso, pagamento o disiscrizione restano interi.',
+                        'When you open or copy a link of a message, leaves out what only measures advertising. Sign-in, payment and unsubscribe links stay whole.',
+                      )}
+                    >
+                      <Switch checked={settings.strip_link_tracking} onChange={(on) => (form.settings.strip_link_tracking = on)} />
+                    </FieldRow>
+                  </FieldGroup>
                   {desktop && <DesktopSettings />}
                 </Column>
               </>

@@ -44,7 +44,7 @@ pub(super) enum Step {
     Verify { account: u32, generation: i64 },
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Verdict {
     /// A write arrived after the last repeated change: repeat it first.
     Behind,
@@ -780,19 +780,20 @@ pub(super) fn verify(connection: &Connection, account: u32, now: i64) -> AppResu
 }
 
 /// Ends the building `verify` looked at, in a short transaction: repeats what was written since and
-/// declares the account ready, or starts it again when the comparison failed.
-pub(super) fn settle(connection: &Connection, account: u32, generation: i64, verdict: Verdict, now: i64, batch: usize) -> AppResult<()> {
+/// declares the account ready, or starts it again when the comparison failed. `false` when there is more to
+/// repeat: with the same verdict, it goes on from there.
+pub(super) fn settle(connection: &Connection, account: u32, generation: i64, verdict: Verdict, now: i64, batch: usize) -> AppResult<bool> {
     let Some(state) = state(connection, account)?.filter(|state| !state.ready && state.generation == generation) else {
         // Another process ended it, or started it again.
-        return Ok(());
+        return Ok(true);
     };
     match verdict {
-        Verdict::Behind => Ok(()),
-        Verdict::Differs(code) => fail(connection, account, &AppError::new(code, "The conversations do not match the messages"), now),
+        Verdict::Behind => Ok(true),
+        Verdict::Differs(code) => fail(connection, account, &AppError::new(code, "The conversations do not match the messages"), now).map(|()| true),
         Verdict::Sound => {
             let finished = match attempt(connection, || repeat(connection, account, &state, now, batch))? {
                 Ok(finished) => finished,
-                Err(error) => return fail(connection, account, &error, now),
+                Err(error) => return fail(connection, account, &error, now).map(|()| true),
             };
             if finished {
                 execute(connection, "UPDATE conversation_state SET status = 'ready' WHERE account_id = ?1", [account])?;
@@ -803,7 +804,7 @@ pub(super) fn settle(connection: &Connection, account: u32, generation: i64, ver
                     (JOB, account.to_string(), RULES),
                 )?;
             }
-            Ok(())
+            Ok(finished)
         }
     }
 }

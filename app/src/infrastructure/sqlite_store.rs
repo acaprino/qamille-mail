@@ -646,7 +646,9 @@ impl SqliteStoreRepository {
             let tx = lease.transaction_with_behavior(TransactionBehavior::Deferred).map_err(db)?;
             verify(&tx, account, now)?
         };
-        self.immediate(|tx| settle(tx, account, generation, verdict, now, batch))?;
+        // What the others wrote meanwhile is repeated here, a batch at a time. To compare again instead would never
+        // end beside a writer that does not stop, like an index being filled.
+        while !self.immediate(|tx| settle(tx, account, generation, verdict, now, batch))? {}
         Ok(true)
     }
 

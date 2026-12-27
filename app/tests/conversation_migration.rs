@@ -18,7 +18,8 @@ use std::{
     collections::BTreeMap,
     io::{BufRead, BufReader, Write},
     path::Path,
-    sync::{Arc, Barrier, atomic::AtomicBool},
+    sync::{Arc, Barrier, atomic::{AtomicBool, Ordering}},
+    time::{Duration, Instant},
 };
 
 #[path = "support/conversation_sample.rs"]
@@ -247,6 +248,44 @@ fn writes_of_every_kind_during_the_building_are_repeated() {
     assert!(writes > 40, "only {writes} writes met the building");
     assert_saved(&scratch.db(), &window.read().unwrap(), NOW);
     assert!(states(&scratch.db()).values().all(|state| *state == ("ready".to_string(), 1)));
+}
+
+/// Like an index being filled beside it: more is written during the comparison at the end than one step repeats.
+#[test]
+fn the_building_ends_while_the_mail_goes_on_changing() {
+    let scratch = Scratch::new();
+    let mut store = sample::store();
+    store.emails.extend((30_000..32_000).map(|id| mail(id, WORK, "Inbox", &format!("<{id}@many.example>"), "", NOW - id as i64)));
+    save(&SqliteStoreRepository::open(scratch.db()).unwrap(), &store);
+    as_version_nine(&scratch.db());
+    let window = SqliteStoreRepository::open(scratch.db()).unwrap();
+    let other = SqliteStoreRepository::open_shared(scratch.db()).unwrap();
+    glanced(&window, &scratch.db());
+    // Every message of the account has its conversation: only the comparison is left.
+    let raw = Connection::open(scratch.db()).unwrap();
+    let left = "SELECT EXISTS (SELECT 1 FROM emails WHERE account_id = 1 AND seq > COALESCE((SELECT after_seq FROM conversation_state WHERE account_id = 1), 0))";
+    while raw.query_row(left, [], |row| row.get(0)).unwrap() {
+        assert!(window.conversation_step(NOW, 500).unwrap());
+    }
+    let going = AtomicBool::new(true);
+    let end = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while going.load(Ordering::Relaxed) {
+                change(&other, |store| {
+                    let email = store.email_mut(id::START).unwrap();
+                    email.read = !email.read;
+                });
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        let started = Instant::now();
+        let end = std::iter::repeat_with(|| window.conversation_step(NOW, 2)).find(|more| !matches!(more, Ok(true)) || started.elapsed() > Duration::from_secs(60));
+        going.store(false, Ordering::Relaxed);
+        end
+    });
+    assert!(matches!(end, Some(Ok(false))), "after a minute: {end:?}");
+    assert!(states(&scratch.db()).values().all(|state| *state == ("ready".to_string(), 1)));
+    assert_saved(&scratch.db(), &window.read().unwrap(), NOW);
 }
 
 /// The process the next test kills. A normal run does nothing.

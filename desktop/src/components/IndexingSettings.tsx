@@ -34,6 +34,8 @@ type Status = {
   /** The history walk of a Gmail account; null for other providers. */
   history?: History | null;
   include_spam_trash?: boolean;
+  /** Messages with vectors of the server in use, and with those of another one. */
+  vectors: { ready: number; other_space: number; unreadable: boolean };
 };
 type History = {
   total: number;
@@ -129,7 +131,7 @@ export default function IndexingSettings({ professional }: IndexingSettingsProps
       state.busy = false;
     }
   }
-  /** D4: the server serves another model; every vector is made again with it. */
+  /** D4: the server serves another model, or some vectors are lost: they are made again. */
   async function reindex() {
     state.busy = true;
     ++generation.current;
@@ -321,7 +323,19 @@ export default function IndexingSettings({ professional }: IndexingSettingsProps
                   )}
                 </Note>
               )}
-              {row.progress.notice && <Note tone="info" title={backendText(row.progress.notice)} />}
+              {row.vectors.unreadable && (
+                <Note tone="warning" announce={false} title={backendText('Part of the search index could not be read. Reindex to restore all semantic results.')} />
+              )}
+              {row.progress.notice && (
+                <Note tone="info" title={backendText(row.progress.notice)}>
+                  {row.progress.state === 'model_mismatch'
+                    ? tr(
+                        `Email da rifare: ${row.vectors.ready + row.vectors.other_space}. Decidi tu quando: fino ad allora le trovi per parola.`,
+                        `Messages to redo: ${row.vectors.ready + row.vectors.other_space}. You decide when: until then they are found by their words.`,
+                      )
+                    : null}
+                </Note>
+              )}
               {/* Outline only: the page's one solid action is «Save changes» (Sigrid R3). */}
               <Cluster>
                 <Button
@@ -336,7 +350,7 @@ export default function IndexingSettings({ professional }: IndexingSettingsProps
                     {tr('Riprova contenuti incompleti', 'Retry incomplete content')}
                   </Button>
                 )}
-                {row.progress.state === 'model_mismatch' && (
+                {(row.progress.state === 'model_mismatch' || row.vectors.unreadable) && (
                   <Button variant="secondary" disabled={state.busy} onClick={() => void reindex()}>
                     {tr('Reindicizza', 'Reindex')}
                   </Button>

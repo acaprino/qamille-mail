@@ -378,8 +378,8 @@ test('compute server messages are translated', () => {
     'Il server di calcolo non risponde; la richiesta verrà ripetuta.',
   );
   assert.equal(
-    backendTextItalian('The compute server returned 255 values, expected 256.'),
-    'Il server di calcolo ha restituito 255 valori, attesi 256.',
+    backendTextItalian("The server's answer for search by meaning is not valid: another vector space"),
+    'Il server non risponde come dovrebbe alla ricerca per significato: aggiornalo o avvisa chi lo gestisce.',
   );
   assert.equal(backendTextItalian('The semantic search model is still downloading.'), 'Il modello di ricerca semantica è ancora in download.');
 });

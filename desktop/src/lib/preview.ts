@@ -1142,6 +1142,7 @@ export async function previewCommand(
       return { installed: false, running: false, done_bytes: 0, total_bytes: 0, error: null };
     case 'indexing_status': {
       const walk = window.__previewHistory;
+      const mail = (account: { id: number }) => store.emails.filter((email) => email.account_id === account.id).length;
       return store.accounts.map((account) => ({
         account_id: account.id, account: account.email, indexed_present: 0,
         progress: {
@@ -1153,7 +1154,8 @@ export async function previewCommand(
           notice: null,
           folders: [],
         },
-        listed: store.emails.filter((email) => email.account_id === account.id).length,
+        listed: mail(account),
+        vectors: { ready: server.session ? mail(account) : 0, other_space: 0, unreadable: false },
         include_spam_trash: !!account.storage_policy?.include_spam_trash,
         history: walk
           ? {

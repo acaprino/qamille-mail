@@ -155,7 +155,7 @@ export class FakeGoogle {
     const mime = parseMime(raw);
     const box = this.mailbox(sender);
     if (box.certified) return certify(this, sender, raw, recipients);
-    const same = mime.get('message-id') && box.byMessageId.get(mime.get('message-id'));
+    const same = box.byMessageId.get(mime.get('message-id')); // none without a Message-ID: `add` keeps no empty one
     const sent = same ?? box.add(raw, { labels: recipients.includes(sender) ? ['\\Sent', '\\Inbox'] : ['\\Sent'], flags: recipients.includes(sender) ? [] : ['\\Seen'] });
     const parent = box.messages.find((m) => m !== sent && mime.get('in-reply-to') && m.mime.get('message-id') === mime.get('in-reply-to'));
     parent?.flags.add('\\Answered');

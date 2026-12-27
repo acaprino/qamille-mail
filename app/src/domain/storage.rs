@@ -1071,7 +1071,7 @@ fn edited<E: Borrow<Email> + PartialEq + Sync>(old: &[E], new: &[E]) -> Option<V
 /// `used_bytes` per account of `store`, derived from `previous` (exact for
 /// `before`) and the messages the change touched, without measuring every
 /// message again (W2.3). `None` when the change is not local enough to derive
-/// exactly: messages removed, attachment files changed, drafts, outbox or a
+/// exactly: messages or drafts removed, attachment files changed, the outbox or a
 /// storage policy changed, accounts added or removed. Callers then measure.
 pub fn derived_usage(before: &Store, store: &Store, changes: &Changes, previous: &HashMap<u32, u64>) -> Option<HashMap<u32, u64>> {
     let diff = &changes.diff;
@@ -1079,10 +1079,26 @@ pub fn derived_usage(before: &Store, store: &Store, changes: &Changes, previous:
         return None;
     }
     let same = |a: &dyn erased::Json, b: &dyn erased::Json| a.json() == b.json();
-    if !same(&before.drafts, &store.drafts) || !same(&before.outbox, &store.outbox) {
+    if !same(&before.outbox, &store.outbox) {
         return None;
     }
     let mut delta: HashMap<u32, i128> = HashMap::new();
+    // A new draft, and then its text again and again while the person writes.
+    let (known, new) = store.drafts.split_at_checked(before.drafts.len())?;
+    for (old, draft) in before.drafts.iter().zip(known) {
+        if old.id != draft.id || old.account_id != draft.account_id || old.attachments != draft.attachments {
+            return None;
+        }
+        if old != draft {
+            *delta.entry(draft.account_id).or_default() += i128::from(serialized_bytes(draft)) - i128::from(serialized_bytes(old));
+        }
+    }
+    for draft in new {
+        if !draft.attachments.is_empty() {
+            return None;
+        }
+        *delta.entry(draft.account_id).or_default() += i128::from(serialized_bytes(draft));
+    }
     for account in &store.accounts {
         let old = before.accounts.iter().find(|old| old.id == account.id)?;
         if old.storage_policy != account.storage_policy || !previous.contains_key(&account.id) {
@@ -1148,7 +1164,7 @@ pub fn derived_usage(before: &Store, store: &Store, changes: &Changes, previous:
 }
 
 mod erased {
-    /// A value compared by its JSON form (drafts and deliveries have no `PartialEq`).
+    /// A value compared by its JSON form (deliveries have no `PartialEq`).
     pub trait Json {
         fn json(&self) -> String;
     }

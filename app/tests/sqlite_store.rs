@@ -2360,15 +2360,26 @@ fn derived_quota_usage_matches_the_measured_one() {
     added.id = 9_999;
     added.attachments.iter_mut().for_each(|a| a.path = None);
     after.emails.push(added);
+    after.drafts[0].body.push_str("\n\nUna riga in più, con gli accenti: perché è così.");
+    let other = after.accounts[1].id;
+    after.drafts.push(Draft { id: 9_998, account_id: other, body: "Nuova bozza".into(), ..Default::default() });
     let made = changes(&before, &after);
     assert_eq!(made.diff.changed.len(), 3);
     let derived = derived_usage(&before, &after, &made, &previous).expect("a local change is derived");
     for account in &after.accounts {
         assert_eq!(derived[&account.id], usage(&after, account.id).unwrap().used_bytes, "account {}", account.id);
     }
-    let mut removed = before.clone();
-    removed.emails.remove(0);
-    assert!(derived_usage(&before, &removed, &changes(&before, &removed), &previous).is_none(), "removals are measured");
+    let measured = |change: &dyn Fn(&mut Store)| {
+        let mut after = before.clone();
+        change(&mut after);
+        derived_usage(&before, &after, &changes(&before, &after), &previous).is_none()
+    };
+    assert!(!measured(&|_| {}));
+    assert!(measured(&|store| drop(store.emails.remove(0))), "removals are measured");
+    assert!(measured(&|store| drop(store.drafts.pop())), "also of a draft");
+    assert!(measured(&|store| store.drafts[0].attachments.push("draft-attachments/a.txt".into())), "the files of a draft are measured");
+    assert!(measured(&|store| store.drafts.push(Draft { id: 9_998, attachments: vec!["draft-attachments/a.txt".into()], ..Default::default() })));
+    assert!(measured(&|store| store.drafts[0].account_id = other), "a draft that goes to another account has its files there");
 }
 
 #[test]

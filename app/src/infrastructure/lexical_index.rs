@@ -42,6 +42,11 @@ fn schema(db: &Connection) -> rusqlite::Result<()> {
     db.prepare("SELECT rowid FROM terms LIMIT 0")?;
     Ok(())
 }
+fn sorted(ids: impl Iterator<Item = u64>) -> Vec<u64> {
+    let mut ids: Vec<u64> = ids.collect();
+    ids.sort_unstable();
+    ids
+}
 pub struct Inspection {
     pub rebuild_ids: Vec<u64>,
     pub quarantined: bool,
@@ -50,20 +55,24 @@ pub struct Inspection {
 /// text/vector pages. Deep FTS damage is signalled by a failing reader.
 pub fn inspect(root: &Path, account: u32, store: &Store) -> AppResult<Inspection> {
     let file = path(root, account);
-    let mut indexed = Vec::new();
-    // The content that the index should have of each message.
+    let mut partial = Vec::new();
+    // The content that the index should have of each message that is whole in it.
     let mut expected = HashMap::new();
     store.emails.glances(Some(account), |email| {
         if email.index_version >= 3 && !email.has(mark::EVICTED) {
-            indexed.push(email.id);
-            if !email.has(mark::INDEX_PARTIAL) {
+            if email.has(mark::INDEX_PARTIAL) {
+                partial.push(email.id);
+            } else {
                 expected.insert(email.id, email.content);
             }
         }
     })?;
+    // The partial ones first: once there is a file again, nothing tells that it lost their words.
+    let all = || [partial.clone(), sorted(expected.keys().copied())].concat();
     if !file.exists() {
         return Ok(Inspection {
-            rebuild_ids: expected.keys().copied().collect(),
+            // An account whose messages could never be read whole may have had no file.
+            rebuild_ids: if expected.is_empty() { Vec::new() } else { all() },
             quarantined: false,
         });
     }
@@ -88,7 +97,7 @@ pub fn inspect(root: &Path, account: u32, store: &Store) -> AppResult<Inspection
                 }
             }
         }
-        Ok(pending.into_iter().collect())
+        Ok(sorted(pending.into_iter()))
     })();
     match checked {
         Ok(ids) => Ok(Inspection {
@@ -121,7 +130,7 @@ pub fn inspect(root: &Path, account: u32, store: &Store) -> AppResult<Inspection
                 return Err(e.into());
             }
             Ok(Inspection {
-                rebuild_ids: indexed,
+                rebuild_ids: all(),
                 quarantined: true,
             })
         }
@@ -266,12 +275,14 @@ pub fn words(root: &Path, accounts: &[u32], query: &ParsedQuery, ranked: bool) -
     }
     for account in accounts {
         let Some(reader) = Reader::open(root, *account)? else { continue };
+        // First: a message indexed while this reads is then unknown to it and read whole, never left out.
+        let contents = reader.contents()?;
         let holders = phrases
             .iter()
             .map(|phrase| Ok((phrase.clone(), reader.holders(phrase.0, &phrase.1)?)))
             .collect::<AppResult<_>>()?;
         let relevance = if ranked { reader.relevance(&query.words())? } else { HashMap::new() };
-        index.insert(*account, IndexedWords { contents: reader.contents()?, holders, relevance });
+        index.insert(*account, IndexedWords { contents, holders, relevance });
     }
     Ok(index)
 }

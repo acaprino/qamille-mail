@@ -73,6 +73,19 @@ struct Announced {
     at: i64,
 }
 
+/// An account with nothing to index, as the last look at its messages found it.
+#[derive(Clone, Copy)]
+struct Quiet {
+    /// The archive it saw (`StoreRepository::version`), and whether vectors could be made.
+    of: (Option<i64>, bool),
+    /// When a message that failed is due again.
+    until: i64,
+    /// Some message has only its words in the index.
+    words_only: bool,
+    /// Some message is not whole in the index.
+    partial: bool,
+}
+
 /// For whom an indexing waits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Wait {
@@ -104,6 +117,8 @@ pub struct MailIndexService {
     adoption_at: Arc<AtomicI64>,
     /// After vectors against the contract, words only until this moment.
     vectors_at: Arc<AtomicI64>,
+    /// The accounts with nothing to index: their messages are not read again until something changes.
+    quiet: Arc<Mutex<std::collections::HashMap<u32, Quiet>>>,
 }
 impl MailIndexService {
     pub fn new(
@@ -126,6 +141,7 @@ impl MailIndexService {
             words_only: Arc::default(),
             adoption_at: Arc::default(),
             vectors_at: Arc::default(),
+            quiet: Arc::default(),
         }
     }
     /// Messages per batch; `BATCH` unless a test needs single steps.
@@ -443,6 +459,8 @@ impl MailIndexService {
                 return Ok(true);
             }
         }
+        // Before the accounts and their messages: what is written while they are read moves it.
+        let version = self.context.repository.version()?;
         let store = self.context.read_shared()?;
         let mut accounts: Vec<_> = store
             .accounts
@@ -460,7 +478,7 @@ impl MailIndexService {
                 continue;
             }
             self.last_account.store(account.id, Ordering::Relaxed);
-            let result = guarded(|| self.step_account(&account));
+            let result = guarded(|| self.step_account(&account, version));
             if result.is_err() {
                 // A failed connection is not reused.
                 self.close_session(account.id);
@@ -622,7 +640,7 @@ impl MailIndexService {
     pub fn sessions_opened(&self) -> u64 {
         self.sessions_opened.load(Ordering::Relaxed)
     }
-    fn step_account(&self, account: &Account) -> AppResult<bool> {
+    fn step_account(&self, account: &Account, version: Option<i64>) -> AppResult<bool> {
         let store = self.context.read_shared()?;
         let authenticated = self.context.account(&store, account.id)?;
         let now = self.context.clock.now();
@@ -661,7 +679,12 @@ impl MailIndexService {
             && account.search_index.prefer_history
             && (account.search_index.folders.is_empty()
                 || account.search_index.folders.iter().any(|f| !f.complete && !f.view));
-        let batch = if history_due { Vec::new() } else { self.pending(&store, account, semantic, now)? };
+        let kept = self.quiet.lock().unwrap_or_else(|e| e.into_inner()).get(&account.id).copied();
+        let (batch, quiet) = match kept.filter(|quiet| version.is_some() && quiet.of == (version, semantic) && now < quiet.until) {
+            _ if history_due => (Vec::new(), None),
+            Some(quiet) => (Vec::new(), Some(quiet)),
+            None => self.pending(&store, account, (version, semantic), now)?,
+        };
         if !batch.is_empty() {
             drop(store);
             let mut session = self.take_session(&authenticated)?;
@@ -678,7 +701,7 @@ impl MailIndexService {
         }
         drop(store);
         if !account.is_real() {
-            return self.set_idle(account.id);
+            return self.set_idle(account.id, quiet);
         }
         if account.search_index.folders.is_empty()
             || now.saturating_sub(account.search_index.last_discovery) >= 300
@@ -742,7 +765,7 @@ impl MailIndexService {
         }
         let Some(folder) = next_folder(&account.search_index.folders).cloned() else {
             if now.saturating_sub(account.search_index.last_check) < 60 {
-                return self.set_idle(account.id);
+                return self.set_idle(account.id, quiet);
             }
             self.context.update(|store| {
                 let current = store
@@ -770,52 +793,72 @@ impl MailIndexService {
         self.announce_progress(account.id, worked);
         Ok(true)
     }
-    /// The next messages to index, the newest first, each with the place to read it from.
-    fn pending(&self, store: &Store, account: &Account, semantic: bool, now: i64) -> AppResult<Vec<Email>> {
+    /// The next messages to index, the newest first, each with the place to read it from; without any, how
+    /// the account is.
+    fn pending(&self, store: &Store, account: &Account, of: (Option<i64>, bool), now: i64) -> AppResult<(Vec<Email>, Option<Quiet>)> {
         let mut waiting = Vec::new();
+        let mut quiet = Quiet { of, until: i64::MAX, words_only: false, partial: false };
         store.emails.glances(Some(account.id), |email| {
-            let to_do = email.index_version != VERSION
-                || !email.has(mark::INDEX_CURRENT)
-                || (semantic && email.has(mark::INDEX_WORDS_ONLY));
+            if left_out(account, email) {
+                return;
+            }
+            let words_only = email.has(mark::INDEX_WORDS_ONLY);
+            quiet.words_only |= words_only;
+            quiet.partial |= email.has(mark::EVICTED) || email.has(mark::INDEX_PARTIAL) || email.index_version != VERSION;
+            let to_do = email.index_version != VERSION || !email.has(mark::INDEX_CURRENT) || (of.1 && words_only);
             let placed = if account.by_identity() {
-                email.global_id.is_some() && !left_out(account, email)
+                email.global_id.is_some()
             } else {
                 !account.is_real()
                     || (email.uid.is_some() && email.uid_validity.is_some())
                     || (email.uid.is_none() && email.has(mark::ELSEWHERE))
             };
-            if to_do && placed && !email.has(mark::EVICTED) && email.retry_at <= now {
+            if !to_do || !placed || email.has(mark::EVICTED) {
+                return;
+            }
+            if email.retry_at <= now {
                 waiting.push((email.date, email.id));
+            } else {
+                quiet.until = quiet.until.min(email.retry_at);
             }
         })?;
         waiting.sort_unstable_by(|a, b| b.cmp(a));
         let ids: Vec<u64> = waiting.into_iter().map(|(_, id)| id).collect();
-        let mut batch: Vec<Email> = Vec::new();
-        for ids in ids.chunks(self.batch.max(1)) {
-            for email in store.emails.pick(ids, Parts::Whole)? {
-                let mut email = Email::from(email);
-                if account.by_identity() {
-                    // Its content is no longer at the provider.
-                    if email.remote_deleted {
-                        continue;
-                    }
-                } else if let Some(place) = place_in_all_mail(account, &email).cloned() {
-                    email.uid = Some(place.uid);
-                    email.remote_folder = Some(place.folder);
-                    email.remote_uid_validity = place.uid_validity;
-                } else if account.is_real() && email.uid.is_none() {
-                    continue;
-                }
-                batch.push(email);
+        // Whether its content is still at the provider, in a place that is known.
+        let readable = |email: &Email| {
+            if account.by_identity() {
+                !email.remote_deleted
+            } else {
+                !account.is_real() || email.uid.is_some() || place_in_all_mail(account, email).is_some()
             }
-            if batch.len() >= self.batch {
-                batch.truncate(self.batch);
+        };
+        let mut chosen = Vec::new();
+        for ids in ids.chunks(self.batch) {
+            chosen.extend(store.emails.pick(ids, Parts::Heads)?.iter().filter(|email| readable(email)).map(|email| email.id));
+            if chosen.len() >= self.batch {
+                chosen.truncate(self.batch);
                 break;
             }
         }
-        Ok(batch)
+        if chosen.is_empty() {
+            self.quiet.lock().unwrap_or_else(|e| e.into_inner()).insert(account.id, quiet);
+            return Ok((Vec::new(), Some(quiet)));
+        }
+        let mut batch: Vec<Email> = store.emails.pick(&chosen, Parts::Whole)?.into_iter().map(Email::from).collect();
+        if !account.by_identity() {
+            for email in &mut batch {
+                if let Some(place) = place_in_all_mail(account, email).cloned() {
+                    email.uid = Some(place.uid);
+                    email.remote_folder = Some(place.folder);
+                    email.remote_uid_validity = place.uid_validity;
+                }
+            }
+        }
+        Ok((batch, None))
     }
-    fn set_idle(&self, id: u32) -> AppResult<bool> {
+    /// `quiet`: how `pending` found the account. Without it there is a folder to read first.
+    fn set_idle(&self, id: u32, quiet: Option<Quiet>) -> AppResult<bool> {
+        let Some(quiet) = quiet else { return Ok(false) };
         // A caught-up account keeps its connection for the next rescan until it
         // expires (10 minutes), well before Gmail drops an idle one.
         let expired = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).get(&id).is_some_and(|(_, session)| session.expired());
@@ -837,16 +880,8 @@ impl MailIndexService {
         }
         let store = self.context.read_shared()?;
         let semantic = self.search.installed() && self.context.clock.now() >= self.vectors_at.load(Ordering::Relaxed);
-        let mut waiting = false;
-        let mut partial = false;
-        let account = store.account(id);
-        store.emails.glances(Some(id), |email| {
-            if account.is_some_and(|account| left_out(account, email)) {
-                return;
-            }
-            waiting |= email.has(mark::INDEX_WORDS_ONLY) && !semantic;
-            partial |= email.has(mark::EVICTED) || email.has(mark::INDEX_PARTIAL) || email.index_version != VERSION;
-        })?;
+        let waiting = quiet.words_only && !semantic;
+        let partial = quiet.partial;
         let limited = store
             .account(id)
             .is_some_and(|account| account.search_index.storage_limited);

@@ -220,20 +220,19 @@ impl JsonStoreRepository {
     }
     pub(super) fn invalidate_indexes(store: &mut Store, ids: &std::collections::HashSet<u64>) -> bool {
         let mut accounts = std::collections::HashSet::new();
-        let mut changed = false;
-        for id in ids {
-            if store.email(*id).is_none_or(|email| email.storage_evicted) {
-                continue;
+        let mut ids: Vec<u64> = ids.iter().copied().collect();
+        ids.sort_unstable();
+        store.emails.change_each(&ids, |email| {
+            if email.storage_evicted {
+                return;
             }
-            let Some(email) = store.emails.by_id_mut(*id) else { continue };
             email.search_index.version = 0;
             email.search_index.partial = true;
             email.search_index.retry_at = 0;
             email.search_index.notice =
                 Some("Local search index needs rebuilding; the original mail is unchanged".into());
             accounts.insert(email.account_id);
-            changed = true;
-        }
+        });
         for account in store
             .accounts
             .iter_mut()
@@ -247,19 +246,24 @@ impl JsonStoreRepository {
             .into();
             account.search_index.notice = Some("Local search index is being rebuilt".into());
         }
-        changed
+        !accounts.is_empty()
     }
-    pub(super) fn recover_lexical(&self, store: &mut Store, changed: &mut bool) -> AppResult<()> {
+    /// Queues the messages whose words the index lost, at most `at_once`: `true` when some are left.
+    pub(super) fn recover_lexical(&self, store: &mut Store, changed: &mut bool, at_once: usize) -> AppResult<bool> {
         let Some(root) = self.path.parent() else {
-            return Ok(());
+            return Ok(false);
         };
         let accounts: Vec<_> = store.accounts.iter().map(|account| account.id).collect();
+        let mut room = at_once;
+        let mut left = false;
         for id in accounts {
             let inspection = super::lexical_index::inspect(root, id, store)?;
-            let ids = inspection.rebuild_ids.into_iter().collect();
+            left |= inspection.rebuild_ids.len() > room;
+            let ids: std::collections::HashSet<u64> = inspection.rebuild_ids.into_iter().take(room).collect();
+            room -= ids.len();
             *changed |= Self::invalidate_indexes(store, &ids) || inspection.quarantined;
         }
-        Ok(())
+        Ok(left)
     }
     fn persist_recovery(
         &self,
@@ -269,7 +273,7 @@ impl JsonStoreRepository {
         let pending = self.read_cleanup_intent(store)?;
         let mut changed = Self::invalidate_indexes(store, affected);
         changed |= Self::invalidate_indexes(store, &pending);
-        let result = self.recover_lexical(store, &mut changed);
+        let result = self.recover_lexical(store, &mut changed, usize::MAX).map(drop);
         if changed {
             self.save(store)?;
         }
@@ -515,7 +519,7 @@ impl StoreRepository for JsonStoreRepository {
             let pending = self.read_cleanup_intent(&store)?;
             intent_loaded = true;
             recovered |= Self::invalidate_indexes(&mut store, &pending);
-            self.recover_lexical(&mut store, &mut recovered)?;
+            self.recover_lexical(&mut store, &mut recovered, usize::MAX)?;
             self.reconcile_locked(&mut store)
         })();
         store.storage_maintenance_pending = result.is_err();

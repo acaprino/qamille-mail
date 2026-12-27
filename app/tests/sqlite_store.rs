@@ -8,7 +8,7 @@ use qamille::{
         conversation,
         emails::{Emails, MessageSource, Parts, SavedFile, Unreadable, Which},
         glance::Glance,
-        indexing::{FolderProgress, IndexProgress, MessageIndexState},
+        indexing::{FolderProgress, IndexProgress, MessageIndexState, VERSION},
         model::{
             Access, Account, AccountKind, AiProvider, Attachment, BodyFormat, Category, Draft,
             Email, Event, Meeting, RemoteLocation, Rsvp, Settings, Signature, SignatureBinding,
@@ -2055,6 +2055,34 @@ fn a_pass_that_breaks_is_not_the_last_one_and_its_errors_are_told() {
     maintenance.run_once().unwrap();
     assert!(repository.conversations.lock().unwrap().is_empty(), "every step after the panic was done");
     assert_eq!(repository.reconciles.load(SeqCst), 4);
+}
+
+/// The folder of the words can be thrown away (`docs/portable.md`).
+#[test]
+fn a_lost_word_index_queues_every_message_it_had_a_part_for_each_write() {
+    let scratch = Scratch::new();
+    let repo = SqliteStoreRepository::open(scratch.db()).unwrap();
+    let indexed = |id: u64, account_id: u32, partial: bool| {
+        let content_hash = format!("hash {id}");
+        let remote_content_hash = content_hash.clone();
+        let search_index = MessageIndexState { version: VERSION, content_hash, partial, ..Default::default() };
+        Email { id, account_id, remote_content_hash, search_index, ..Default::default() }
+    };
+    let accounts = (1..=2).map(|id| Account { id, email: format!("me{id}@example.com"), ..Default::default() }).collect();
+    let mut emails: Vec<Email> = (1..=2_100).map(|id| indexed(id, 1, id % 100 == 0)).collect();
+    // No message of this account could be read whole: perhaps it never had a file.
+    emails.push(indexed(3_000, 2, true));
+    save(&repo, &Store { accounts, emails: emails.into(), next_id: 4_000, ..Default::default() });
+    let before = repo.version().unwrap().unwrap();
+    repo.reconcile_storage().unwrap();
+    assert!(repo.version().unwrap().unwrap() >= before + 2, "never all in one write");
+    let store = repo.read().unwrap();
+    assert!(!store.storage_maintenance_pending);
+    let queued = |account: u32| store.emails.iter().filter(|e| e.account_id == account && e.search_index.version == 0).count();
+    assert_eq!((queued(1), queued(2)), (2_100, 0));
+    let after = repo.version().unwrap();
+    repo.reconcile_storage().unwrap();
+    assert_eq!(repo.version().unwrap(), after, "nothing is left to do");
 }
 
 /// Gate G1: the undo retry columns reached the schema file while the recorded

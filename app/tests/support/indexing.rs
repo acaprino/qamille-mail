@@ -637,6 +637,102 @@ fn idle_index_status_and_startup_reconcile_artifacts_and_surface_recovery_failur
     assert!(search.indexed.lock().unwrap().is_empty());
 }
 
+/// The pass comes back every two seconds, also when there is nothing to index.
+#[test]
+fn an_account_with_nothing_to_index_is_read_again_only_when_something_changes() {
+    use qamille::domain::{
+        emails::{Emails, MessageSource, Parts, SavedFile, Unreadable, Which},
+        glance::Glance,
+    };
+    use std::sync::atomic::AtomicI64;
+    struct Moving(AtomicI64);
+    impl Clock for Moving {
+        fn now(&self) -> i64 {
+            self.0.load(Ordering::SeqCst)
+        }
+    }
+    /// Counts how often all the messages are looked at.
+    struct Counted {
+        emails: Vec<Email>,
+        looks: AtomicU32,
+    }
+    impl MessageSource for Counted {
+        fn ids(&self, _: Option<&[u32]>, which: &Which) -> Result<Vec<u64>, Unreadable> {
+            Ok(self.emails.iter().filter(|email| which.holds(email)).map(|email| email.id).collect())
+        }
+        fn load(&self, ids: &[u64], _: Parts) -> Result<Vec<Email>, Unreadable> {
+            Ok(self.emails.iter().filter(|email| ids.contains(&email.id)).cloned().collect())
+        }
+        fn all(&self) -> Result<Vec<Email>, Unreadable> {
+            Ok(self.emails.clone())
+        }
+        fn glances(&self, _: Option<&[u32]>, each: &mut dyn FnMut(&Glance)) -> Result<bool, Unreadable> {
+            self.looks.fetch_add(1, Ordering::SeqCst);
+            self.emails.iter().for_each(|email| each(&Glance::of(email)));
+            Ok(true)
+        }
+        fn files(&self, _: Option<&[u32]>) -> Result<Vec<SavedFile>, Unreadable> {
+            Ok(vec![])
+        }
+        fn labels(&self, _: Option<&[u32]>) -> Result<Vec<String>, Unreadable> {
+            Ok(vec![])
+        }
+    }
+    /// Refuses every write.
+    struct Fixed {
+        store: Store,
+        version: AtomicI64,
+    }
+    impl StoreRepository for Fixed {
+        fn read(&self) -> AppResult<Store> {
+            Ok(self.store.clone())
+        }
+        fn transaction(&self, _: &mut dyn FnMut(&mut Store) -> AppResult<()>) -> AppResult<()> {
+            Err(AppError::storage("This archive cannot be written"))
+        }
+        fn version(&self) -> AppResult<Option<i64>> {
+            Ok(Some(self.version.load(Ordering::SeqCst)))
+        }
+    }
+    let (base, source, search, _) = setup();
+    let mut done = message(1, 1);
+    done.id = 1;
+    done.search_index.version = VERSION;
+    let mut failed = message(1, 2);
+    failed.id = 2;
+    failed.search_index.partial = true;
+    failed.search_index.retry_at = 2_000_000_100;
+    let archive = Arc::new(Counted { emails: vec![done, failed], looks: AtomicU32::new(0) });
+    let mut store = base.read().unwrap();
+    store.accounts[0].kind = AccountKind::Sample;
+    store.accounts[0].search_index.state = "partial".into();
+    store.emails = Emails::archived(archive.clone());
+    let repository = Arc::new(Fixed { store, version: AtomicI64::new(1) });
+    let clock = Arc::new(Moving(AtomicI64::new(2_000_000_000)));
+    let context = Arc::new(ServiceContext { compute: std::sync::Arc::new(qamille::infrastructure::fake_compute::FakeCompute::default()),
+        events: Arc::new(qamille::application::ports::NullSink),
+        repository: repository.clone(),
+        mail: base.mail.clone(),
+        secrets: base.secrets.clone(),
+        clock: clock.clone(),
+        attachments: base.attachments.clone(),
+    });
+    let service = MailIndexService::new(context, source, search.clone());
+    let looks_after_three_passes = || {
+        for _ in 0..3 {
+            assert!(!service.step().unwrap());
+        }
+        archive.looks.load(Ordering::SeqCst)
+    };
+    assert_eq!(looks_after_three_passes(), 1);
+    repository.version.store(2, Ordering::SeqCst);
+    assert_eq!(looks_after_three_passes(), 2, "something was written");
+    search.ready.store(false, Ordering::SeqCst);
+    assert_eq!(looks_after_three_passes(), 3, "the vectors cannot be made any longer");
+    clock.0.store(2_000_000_100, Ordering::SeqCst);
+    assert!(service.step().is_err(), "the message that failed is due");
+}
+
 #[test]
 fn explicit_retry_readmits_evicted_task_metadata_and_respects_index_admission() {
     let (context, source, search, service) = setup();

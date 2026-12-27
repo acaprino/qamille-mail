@@ -98,6 +98,8 @@ const RULES: &str = "rules";
 /// Messages of one step of `maintain_conversations`: what a write of the person may have to wait,
 /// some tens of milliseconds (at most 0.2 s) when the mailbox has 100,000 messages.
 const CONVERSATION_BATCH: usize = 250;
+/// Messages of a lost word index queued by one write.
+const RECOVERED_AT_ONCE: usize = 2_000;
 /// How long a write waits for a writer in *another process* (the MCP server).
 const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 /// Whole-attempt retries when SQLite reports `SQLITE_BUSY` / `SQLITE_LOCKED`
@@ -719,7 +721,8 @@ impl SqliteStoreRepository {
         let pending = self.files.read_cleanup_intent(&store)?;
         let mut changed = JsonStoreRepository::invalidate_indexes(&mut store, affected);
         changed |= JsonStoreRepository::invalidate_indexes(&mut store, &pending);
-        let result = self.files.recover_lexical(&mut store, &mut changed);
+        // What is left waits for the maintenance.
+        let result = self.files.recover_lexical(&mut store, &mut changed, RECOVERED_AT_ONCE).map(drop);
         if changed {
             let changes = store.emails.changes(&self.messages)?;
             write_store(&tx, &base.rest, &store, &changes, self.path().parent())?;
@@ -730,6 +733,62 @@ impl SqliteStoreRepository {
         }
         self.files.clear_cleanup_intent()?;
         if result.is_ok() {
+            if let Some(root) = self.path().parent() {
+                super::lexical_index::discard_quarantines(root)?;
+            }
+        }
+        result
+    }
+
+    /// One write of `reconcile_storage`: `true` when some messages of a lost word index are still to queue.
+    /// The rest of the care comes after the last of them.
+    fn reconcile_part(&self) -> AppResult<bool> {
+        let _slot = self.write_slot()?;
+        let mut lease = self.lease()?;
+        let tx = lease
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db)?;
+        let generation = generation(&tx)?;
+        let base = self.base(&tx, generation)?;
+        let mut store = self.working(&base);
+        let before_pending = store.storage_maintenance_pending;
+        let before_rebuild = store.storage_index_rebuild_required;
+        let had_removals = !store.cache_removals.is_empty();
+        let mut recovered = self.files.compact_delivery_receipts(&mut store)?;
+        let mut intent_loaded = false;
+        let result = (|| {
+            let pending = self.files.read_cleanup_intent(&store)?;
+            intent_loaded = true;
+            recovered |= JsonStoreRepository::invalidate_indexes(&mut store, &pending);
+            let left = self.files.recover_lexical(&mut store, &mut recovered, RECOVERED_AT_ONCE)?;
+            if !left {
+                self.files.reconcile_locked(&mut store)?;
+            }
+            AppResult::Ok(left)
+        })();
+        let done = matches!(result, Ok(false));
+        store.storage_maintenance_pending = !done;
+        if done {
+            store.cache_removals.clear();
+        }
+        if recovered
+            || before_pending != store.storage_maintenance_pending
+            || before_rebuild != store.storage_index_rebuild_required
+            || (had_removals && done)
+        {
+            let changes = store.emails.changes(&self.messages)?;
+            let written = write_store(&tx, &base.rest, &store, &changes, self.path().parent())?;
+            tx.commit().map_err(db)?;
+            let committed = generation + i64::from(written.moved);
+            store.emails = Emails::archived(self.messages.clone());
+            self.keep_snapshot(committed, Base { store: Arc::new(store), rest: Arc::new(written.rest) });
+        } else {
+            drop(tx);
+        }
+        if intent_loaded {
+            self.files.clear_cleanup_intent()?;
+        }
+        if done {
             if let Some(root) = self.path().parent() {
                 super::lexical_index::discard_quarantines(root)?;
             }
@@ -980,53 +1039,11 @@ impl StoreRepository for SqliteStoreRepository {
     }
 
     fn reconcile_storage(&self) -> AppResult<()> {
-        let _slot = self.write_slot()?;
-        let mut lease = self.lease()?;
-        let tx = lease
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(db)?;
-        let generation = generation(&tx)?;
-        let base = self.base(&tx, generation)?;
-        let mut store = self.working(&base);
-        let before_pending = store.storage_maintenance_pending;
-        let before_rebuild = store.storage_index_rebuild_required;
-        let had_removals = !store.cache_removals.is_empty();
-        let mut recovered = self.files.compact_delivery_receipts(&mut store)?;
-        let mut intent_loaded = false;
-        let result = (|| {
-            let pending = self.files.read_cleanup_intent(&store)?;
-            intent_loaded = true;
-            recovered |= JsonStoreRepository::invalidate_indexes(&mut store, &pending);
-            self.files.recover_lexical(&mut store, &mut recovered)?;
-            self.files.reconcile_locked(&mut store)
-        })();
-        store.storage_maintenance_pending = result.is_err();
-        if result.is_ok() {
-            store.cache_removals.clear();
+        while self.reconcile_part()? {
+            // The person's writes go between two parts.
+            std::thread::sleep(Duration::from_millis(20));
         }
-        if recovered
-            || before_pending != store.storage_maintenance_pending
-            || before_rebuild != store.storage_index_rebuild_required
-            || (had_removals && result.is_ok())
-        {
-            let changes = store.emails.changes(&self.messages)?;
-            let written = write_store(&tx, &base.rest, &store, &changes, self.path().parent())?;
-            tx.commit().map_err(db)?;
-            let committed = generation + i64::from(written.moved);
-            store.emails = Emails::archived(self.messages.clone());
-            self.keep_snapshot(committed, Base { store: Arc::new(store), rest: Arc::new(written.rest) });
-        } else {
-            drop(tx);
-        }
-        if intent_loaded {
-            self.files.clear_cleanup_intent()?;
-        }
-        if result.is_ok() {
-            if let Some(root) = self.path().parent() {
-                super::lexical_index::discard_quarantines(root)?;
-            }
-        }
-        result
+        Ok(())
     }
 
     fn poll_change_feed(&self, since: i64) -> AppResult<Vec<ChangeFeedRow>> {

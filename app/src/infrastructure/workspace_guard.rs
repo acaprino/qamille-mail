@@ -87,4 +87,7 @@ impl StoreRepository for WorkspaceReader {
     fn storage_checkpoint(&self) -> AppResult<()> {
         self.base.storage_checkpoint()
     }
+    fn maintain_conversations(&self, now: i64) -> AppResult<bool> {
+        self.base.maintain_conversations(now)
+    }
 }

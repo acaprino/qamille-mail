@@ -77,6 +77,10 @@ pub trait StoreRepository: Send + Sync {
     /// maintenance job only (Task 4.3 wiring of review 4.2 minor 3); stores
     /// without a log do nothing.
     fn storage_checkpoint(&self) -> AppResult<()> { Ok(()) }
+    /// One short step of the work that keeps the conversations beside the mail: building them for a
+    /// mailbox that has none, moving those whose snooze or reminder is over. `true` when there is
+    /// more to do. For the maintenance job only; no server and no model takes part in it.
+    fn maintain_conversations(&self, _now: i64) -> AppResult<bool> { Ok(false) }
     /// The activity log of this store's data directory (centro attività), or `None` when the store
     /// keeps none (a preview, or a test double). The log lives in its own file whatever engine the
     /// mail store runs on; the methods below all go through it.

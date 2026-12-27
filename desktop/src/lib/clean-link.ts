@@ -13,7 +13,7 @@ const REWRITERS =
 // Signs of a signed, private or personal address: sign-in, recovery, unsubscribing, payment, protected files. The first
 // list is of whole words (`key`, not `monkey`), the second of parts long enough to mean it anywhere.
 const PRIVATE_WORD =
-  /(?<![a-z0-9])(?:sig|sign(?:ed)?|sign[-_ ]?(?:in|up)|log[-_ ]?[io]n|accedi|accesso|access|auth|sso|saml|oidc|session|sid|jwt|otp|nonce|hmac|hash|key|code|pwd|expires|invite|invito|magic|reset|reimposta|recover|recovery|recupera|recupero|attiva|optout|opt[-_ ]out|unsub|pay|paga|cassa|scarica)(?![a-z0-9])/;
+  /(?<![a-z0-9])(?:sig|sign(?:ed)?|sign[-_ ]?(?:in|up)|log[-_ ]?[io]n|accedi|accesso|access|auth|sso|saml|oidc|session|sid|jwt|otp|pin|ticket|nonce|h|hmac|mac|hash|digest|checksum|key|code|pwd|expires|invite|invito|magic|reset|reimposta|recover|recovery|recupera|recupero|attiva|optout|opt[-_ ]out|unsub|pay|paga|cassa|scarica)(?![a-z0-9])/;
 const PRIVATE_PART =
   /token|signature|credential|password|passwd|oauth|apikey|x-amz-|verif|confirm|conferm|activat|attivazion|unsubscri|disiscri|cancellami|payment|pagament|checkout|download/;
 

@@ -75,6 +75,8 @@ test('PU20 a signed, private or personal address stays whole', () => {
     'https://negozio.example/checkout?utm_source=x',
     'https://negozio.example/download/listino.pdf?utm_source=x',
     'https://negozio.example/p?utm_source=x#access_token=ab',
+    // The names a signature is given: without the parameters it was made on, the page refuses the address.
+    ...['h', 'mac', 'digest', 'checksum', 'ticket', 'pin'].map((name) => `https://negozio.example/p?id=1&${name}=ab12&utm_source=x`),
     // An opaque value that nothing names: it may be a signature of the whole address.
     'https://negozio.example/p?u=Zk3v9QpL0aXw7TtR2bNc&utm_source=x',
     'https://negozio.example/r/550e8400-e29b-41d4-a716-446655440000?utm_source=x',

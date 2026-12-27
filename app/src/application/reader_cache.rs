@@ -186,13 +186,14 @@ impl ReaderCache {
     }
 
     /// Ends the preparation that reserved `room`. Its text stays if it fits, it is still wanted, also by a request
-    /// newer than its own, and the store still says the same (`current`).
-    pub fn settle(&mut self, room: usize, key: PreloadKey, loaded: Option<Email>, current: bool) {
+    /// newer than its own or by somebody already opening it (`awaited`), and the store still says the same (`current`).
+    pub fn settle(&mut self, room: usize, key: PreloadKey, loaded: Option<Email>, current: bool, awaited: bool) {
         self.reserved = self.reserved.saturating_sub(room);
         let Some(email) = loaded.filter(|email| size(email) <= room) else {
             return self.skip();
         };
-        if !current || !self.wanted.contains(&key) || self.prepared.len() >= PRELOAD_ENTRIES || self.holds(&email) {
+        let wanted = awaited || self.wanted.contains(&key);
+        if !current || !wanted || self.prepared.len() >= PRELOAD_ENTRIES || self.holds(&email) {
             self.stats.discarded += 1;
             return;
         }

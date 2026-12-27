@@ -370,6 +370,26 @@ fn pu03_the_click_on_a_text_being_prepared_waits_for_it_instead_of_reading_it_tw
 }
 
 #[test]
+fn pu03_the_click_still_gets_that_text_when_the_page_already_asks_for_other_neighbours() {
+    let app = App::new((1..=3).map(certified).collect());
+    let (started, reading) = mpsc::channel();
+    let (go_on, slow) = mpsc::channel::<()>();
+    *app.provider.meanwhile.lock().unwrap() = Some(Box::new(move || { started.send(()).unwrap(); slow.recv().unwrap(); }));
+    app.beside(&[2]);
+    reading.recv_timeout(Duration::from_secs(10)).unwrap();
+    std::thread::scope(|scope| {
+        let opening = scope.spawn(|| app.mail.read(2).unwrap().body_html);
+        a_moment();
+        // The message is on show before its text: the page wants the rows beside it.
+        app.beside(&[1, 3]);
+        go_on.send(()).unwrap();
+        assert_eq!(opening.join().unwrap(), app.provider.html(2));
+    });
+    assert_eq!((app.provider.opened.load(SeqCst), app.mail.preload_stats().reused), (0, 1), "read once");
+    app.prepared(3);
+}
+
+#[test]
 fn pu03_a_row_asked_again_while_it_is_read_is_kept_without_reading_it_twice() {
     let app = App::new((1..=3).map(certified).collect());
     let (started, reading) = mpsc::channel();

@@ -1287,7 +1287,9 @@ impl MailService {
         let loaded = self.context.mail.load_local_body(&account, &email, room).ok().flatten();
         // The copy may have taken a while: access, account and content are asked again.
         let current = self.preloadable(&key).is_some();
-        self.reader_cache().settle(room, key, loaded, current);
+        // Whoever else holds the lock of this message waits to open it.
+        let awaited = Arc::strong_count(&lock) > 1;
+        self.reader_cache().settle(room, key, loaded, current, awaited);
     }
     /// The message of `key` with its account, if both are still what the page saw. The account comes
     /// without its password: nothing here signs in.

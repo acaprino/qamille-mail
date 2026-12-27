@@ -274,6 +274,7 @@ fn outbox_snapshot_already_accounted_does_not_add_a_second_draft_payload() {
                 owner_pid: None,
                 requires_mcp_send: false,
                 source_profile: None,
+                attempt: None,
             });
             Ok(())
         })

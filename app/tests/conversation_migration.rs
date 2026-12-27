@@ -150,7 +150,7 @@ fn c9_an_archive_gets_its_conversations_and_keeps_everything_else() {
     // The update: the shape changes at once, the conversations come in steps, across restarts.
     let opened = start(&root);
     assert!(opened.report.upgrade_postponed.is_none() && !opened.report.migrated, "{:?}", opened.report);
-    assert_eq!(version(&scratch.db()), "12");
+    assert_eq!(version(&scratch.db()), "13");
     assert!(saved(&scratch.db()).is_empty(), "the opening does not make the person wait for the whole mailbox");
     let before = json(&opened.repository.read().unwrap());
     drop(opened);
@@ -414,7 +414,7 @@ fn the_archive_keeps_its_shape_while_an_earlier_version_uses_it() {
     drop(earlier);
     let opened = start(&root);
     assert!(opened.report.upgrade_postponed.is_none());
-    assert_eq!(version(&scratch.db()), "12");
+    assert_eq!(version(&scratch.db()), "13");
     while opened.repository.maintain_conversations(NOW).unwrap() {}
     assert_saved(&scratch.db(), &opened.repository.read().unwrap(), NOW);
 }

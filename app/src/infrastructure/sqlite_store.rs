@@ -85,7 +85,8 @@ const SCHEMA: &str = include_str!("sqlite_schema.sql");
 /// 12 — `accounts.remote` and `emails.remote_thread`, `remote_labels` and `remote_generation`: a mailbox
 ///     read by the identity of each message (`domain::remote_sync`). A Qamille that does not know them
 ///     keeps them, but would go on using IMAP for a mailbox that has left it: such a mailbox needs version 12.
-const SCHEMA_VERSION: u32 = 12;
+/// 13 — `outbox.attempt`: when a delivery was handed to the provider, and by which way.
+const SCHEMA_VERSION: u32 = 13;
 /// The last shape a Qamille that does not know the conversations can write. Started later it refuses
 /// version 10, but one that is already running would go on writing mail without its conversations.
 const SHARED_VERSION: u32 = 9;
@@ -292,7 +293,7 @@ fn apply_schema(connection: &mut Connection, upgrade: Upgrade) -> AppResult<()> 
         ))),
         Some(SCHEMA_VERSION) => Ok(true),
         // The last of the columns.
-        Some(stored) => Ok(stored >= target(version) && has_column(connection, "emails", "remote_generation")?),
+        Some(stored) => Ok(stored >= target(version) && has_column(connection, "outbox", "attempt")?),
         None => Ok(false),
     };
     if ready(connection, stored_version(connection)?)? {
@@ -337,6 +338,8 @@ fn migrate(connection: &Connection) -> AppResult<()> {
         ("emails", "remote_thread", "ALTER TABLE emails ADD COLUMN remote_thread TEXT NOT NULL DEFAULT ''"),
         ("emails", "remote_labels", "ALTER TABLE emails ADD COLUMN remote_labels TEXT NOT NULL DEFAULT '[]'"),
         ("emails", "remote_generation", "ALTER TABLE emails ADD COLUMN remote_generation INTEGER NOT NULL DEFAULT 0"),
+        // 12 → 13: `null` for a delivery that was never handed over, and for those of older versions.
+        ("outbox", "attempt", "ALTER TABLE outbox ADD COLUMN attempt TEXT NOT NULL DEFAULT 'null'"),
         ("drafts", "from_alias", "ALTER TABLE drafts ADD COLUMN from_alias TEXT"),
         ("drafts", "signature_after_quote", "ALTER TABLE drafts ADD COLUMN signature_after_quote INTEGER NOT NULL DEFAULT 0"),
     ] {
@@ -1152,7 +1155,7 @@ static OUTBOX: Table = Table::new(
     &[
         "id", "delivery_key", "request_hash", "draft", "plain", "html", "sender_name",
         "attachment_bytes", "status", "created_at", "updated_at", "send_at",
-        "requested_send_at", "error", "owner_pid", "requires_mcp_send", "source_profile", "receipt_message_id",
+        "requested_send_at", "error", "owner_pid", "requires_mcp_send", "source_profile", "receipt_message_id", "attempt",
     ],
 );
 static UNDO_ACTIONS: Table = Table::new(
@@ -1516,7 +1519,7 @@ fn delivery_row(delivery: &Delivery) -> AppResult<Vec<Value>> {
     let Delivery {
         id, key, request_hash, draft, plain, html, sender_name, attachment_bytes, status,
         created_at, updated_at, send_at, requested_send_at, error, owner_pid,
-        requires_mcp_send, source_profile, receipt_message_id,
+        requires_mcp_send, source_profile, receipt_message_id, attempt,
     } = delivery;
     Ok(vec![
         big(*id),
@@ -1537,6 +1540,7 @@ fn delivery_row(delivery: &Delivery) -> AppResult<Vec<Value>> {
         int(*requires_mcp_send),
         opt_text(source_profile),
         opt_text(receipt_message_id),
+        json(attempt)?,
     ])
 }
 fn delivery_from(c: &mut Cur) -> rusqlite::Result<Delivery> {
@@ -1559,6 +1563,7 @@ fn delivery_from(c: &mut Cur) -> rusqlite::Result<Delivery> {
         requires_mcp_send: c.get()?,
         source_profile: c.get()?,
         receipt_message_id: c.get()?,
+        attempt: c.json()?,
     })
 }
 

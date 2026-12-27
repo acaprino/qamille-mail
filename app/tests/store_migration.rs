@@ -319,7 +319,7 @@ fn a_v2_database_gains_the_feed_table_and_records_the_current_version() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(version, "12", "the recorded version moves to the current one");
+    assert_eq!(version, "13", "the recorded version moves to the current one");
     // The data survived and the feed works on the upgraded database.
     assert!(again.read().unwrap().emails.iter().any(|e| e.id == email_id));
     let head = again.change_feed_head().unwrap();
@@ -348,6 +348,7 @@ fn a_v11_database_gains_the_columns_of_the_provider_whoever_opens_it_first() {
          ALTER TABLE emails DROP COLUMN remote_thread;
          ALTER TABLE emails DROP COLUMN remote_labels;
          ALTER TABLE emails DROP COLUMN remote_generation;
+         ALTER TABLE outbox DROP COLUMN attempt;
          UPDATE meta SET value = '11' WHERE name = 'schema_version';";
     Connection::open(scratch.db()).unwrap().execute_batch(old).unwrap();
     let version = || -> String {
@@ -383,7 +384,7 @@ fn a_v11_database_gains_the_columns_of_the_provider_whoever_opens_it_first() {
         let open = || scope.spawn(|| SqliteStoreRepository::open(scratch.db()).unwrap());
         [open(), open(), open()].map(|one| one.join().unwrap()).into_iter().collect()
     });
-    assert_eq!(version(), "12");
+    assert_eq!(version(), "13");
     for repo in &alone {
         serde_equal(&repo.read().unwrap(), &written);
     }

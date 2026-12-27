@@ -190,7 +190,8 @@ CREATE TABLE IF NOT EXISTS outbox (
     owner_pid         INTEGER,
     requires_mcp_send INTEGER NOT NULL,
     source_profile    TEXT,
-    receipt_message_id TEXT
+    receipt_message_id TEXT,
+    attempt           TEXT NOT NULL DEFAULT 'null'
 );
 CREATE INDEX IF NOT EXISTS outbox_by_status ON outbox (status, send_at);
 

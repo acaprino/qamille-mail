@@ -2,7 +2,7 @@
 use super::{AppError, AppResult, ServiceContext, drafts::DraftService};
 use crate::domain::{
     model::{Access, Draft, Signature, Store},
-    outbox::{Delivery, DeliveryStatus as Status, RemoteDraft},
+    outbox::{Attempt, Delivery, DeliveryStatus as Status, RemoteDraft},
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -234,6 +234,7 @@ fn enqueue_inner(
             owner_pid: None,
             requires_mcp_send,
             source_profile: source_profile.map(str::to_owned),
+            attempt: None,
         };
         store.outbox.push(operation.clone());
         Ok((operation, events))
@@ -332,6 +333,7 @@ pub fn execute(context: Arc<ServiceContext>, operation_id: u64) -> AppResult<Del
     let claimed = context.update(|store| {
         let original_present = has_source(store);
         let access = store.settings.mcp_access;
+        let transport = store.account(existing.draft.account_id).map(|account| account.transport()).unwrap_or_default();
         let o = store
             .outbox
             .iter_mut()
@@ -362,6 +364,7 @@ pub fn execute(context: Arc<ServiceContext>, operation_id: u64) -> AppResult<Del
         o.status = Status::Sending;
         o.owner_pid = Some(std::process::id());
         o.updated_at = now;
+        o.attempt = Some(Attempt { transport, started_at: now });
         Ok(Some(o.draft.clone()))
     })?;
     if let Some(draft) = claimed {
@@ -391,7 +394,7 @@ pub fn execute(context: Arc<ServiceContext>, operation_id: u64) -> AppResult<Del
             && initial.account(existing.draft.account_id).is_some_and(|account| {
                 context.mail.retry_scheduled_delivery(account, error.as_deref().unwrap_or_default())
             });
-        let deferred = context.update_with_events(|store| {
+        let (deferred, proved) = context.update_with_events(|store| {
             let mut events = Vec::new();
             if retry && !pending_draft_action(store, existing.draft.id)
                 && let Some(draft) = store.drafts.iter_mut().find(|d| d.id == existing.draft.id
@@ -401,6 +404,10 @@ pub fn execute(context: Arc<ServiceContext>, operation_id: u64) -> AppResult<Del
             }
             let o = store.outbox.iter_mut().find(|o| o.id == operation_id)
                 .ok_or_else(|| AppError::missing("Operation"))?;
+            // The message was found among the sent while this answer was on its way.
+            if o.status == Status::Sent {
+                return Ok(((false, true), events));
+            }
             o.status = status;
             o.error = error;
             o.updated_at = context.clock.now();
@@ -411,7 +418,7 @@ pub fn execute(context: Arc<ServiceContext>, operation_id: u64) -> AppResult<Del
             if o.status == Status::Sent {
                 o.compact(receipt_id);
             }
-            Ok((!events.is_empty(), events))
+            Ok(((!events.is_empty(), false), events))
         }).map_err(|e| AppError::new("delivery_record_failed",format!("Delivery was attempted but its result could not be saved. Do not resend. {}",e.message)))?;
         if deferred {
             super::scheduler::note_schedule_change();
@@ -419,7 +426,9 @@ pub fn execute(context: Arc<ServiceContext>, operation_id: u64) -> AppResult<Del
         }
         // Preserve existing application callers' error semantics while the durable record
         // separately communicates whether a remote effect is uncertain.
-        result?;
+        if !proved {
+            result?;
+        }
     }
     context
         .read()?

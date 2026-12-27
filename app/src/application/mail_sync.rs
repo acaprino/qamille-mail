@@ -25,6 +25,8 @@ use std::time::{Duration, Instant};
 struct Timing {
     refresh_accounts: Duration,
     fallback: Duration,
+    /// The same, for a mailbox that asks only for what changed and has no notifications now, or an inventory to finish.
+    look: Duration,
     wait: Duration,
     retry_min: Duration,
     retry_max: Duration,
@@ -37,6 +39,7 @@ impl Default for Timing {
         Self {
             refresh_accounts: Duration::from_secs(5),
             fallback: Duration::from_secs(300),
+            look: Duration::from_secs(60),
             wait: Duration::from_secs(30),
             retry_min: Duration::from_secs(1),
             retry_max: Duration::from_secs(60),
@@ -48,6 +51,8 @@ impl Default for Timing {
 #[derive(Default)]
 struct Signals {
     dirty: AtomicBool,
+    /// The provider would tell of new mail now.
+    listening: AtomicBool,
     error: Mutex<Option<String>>,
 }
 /// One account's IDLE listener: it never downloads, it only marks the account
@@ -80,6 +85,7 @@ pub struct MailSyncService {
     timing: Timing,
     next_accounts: Instant,
     next_fallback: Instant,
+    next_look: Instant,
 }
 impl MailSyncService {
     pub fn new(context: Arc<ServiceContext>, registry: Arc<WorkerRegistry>) -> Self {
@@ -100,6 +106,7 @@ impl MailSyncService {
             timing,
             next_accounts: Instant::now(),
             next_fallback: Instant::now(),
+            next_look: Instant::now() + timing.look,
         }
     }
     /// Wait for notifications, coalesce bursts and dispatch the affected
@@ -109,10 +116,11 @@ impl MailSyncService {
             self.refresh_accounts()?;
             self.next_accounts = Instant::now() + self.timing.refresh_accounts;
         }
-        if Instant::now() < self.next_fallback {
+        let next = self.next_fallback.min(self.next_look);
+        if Instant::now() < next {
             let delay = timeout
                 .min(self.next_accounts.saturating_duration_since(Instant::now()))
-                .min(self.next_fallback.saturating_duration_since(Instant::now()));
+                .min(next.saturating_duration_since(Instant::now()));
             let _ = self.wake_rx.recv_timeout(delay);
         }
         let mut report = LiveSyncReport {
@@ -134,6 +142,16 @@ impl MailSyncService {
                 report
                     .errors
                     .push(format!("{}: {error}", watcher.account.email));
+            }
+        }
+        if Instant::now() >= self.next_look {
+            self.next_look = Instant::now() + self.timing.look;
+            let store = self.context.read_shared()?;
+            for account in store.accounts.iter().filter(|account| account.by_identity()) {
+                let listening = self.watchers.get(&account.id).is_some_and(|watcher| watcher.signals.listening.load(Ordering::Acquire));
+                if !(listening && account.remote.inventory.complete) && !changed.contains(&account.id) {
+                    changed.push(account.id);
+                }
             }
         }
         if Instant::now() >= self.next_fallback {
@@ -253,6 +271,7 @@ fn same_connection(a: &Account, b: &Account) -> bool {
         && a.imap_port == b.imap_port
         && a.username == b.username
         && a.oauth_client_id == b.oauth_client_id
+        && a.transport() == b.transport()
 }
 fn watch_account(
     context: Arc<ServiceContext>,
@@ -272,6 +291,7 @@ fn watch_account(
             let mut watch = context.mail.watch(&account)?;
             // The selected mailbox now precedes the catch-up fetch, closing the reconnect gap.
             signals.dirty.store(true, Ordering::Release);
+            signals.listening.store(true, Ordering::Release);
             let _ = wake.try_send(());
             let connected = Instant::now();
             while !stop.load(Ordering::Relaxed) && connected.elapsed() < timing.session_lifetime {
@@ -287,6 +307,7 @@ fn watch_account(
             }
             Ok::<_, super::AppError>(())
         })();
+        signals.listening.store(false, Ordering::Release);
         if stop.load(Ordering::Relaxed) {
             break;
         }
@@ -298,7 +319,7 @@ fn watch_account(
             // sign-in is told by that download: neither is an outage, and neither is retried fast.
             let quiet = match error.code {
                 "idle_unsupported" => Some(timing.session_lifetime),
-                "sign_in_expired" => Some(timing.retry_max),
+                "sign_in_expired" | "idle_unavailable" => Some(timing.retry_max),
                 _ => None,
             };
             if quiet.is_none() && !reported_failure && since.elapsed() >= timing.report_after {

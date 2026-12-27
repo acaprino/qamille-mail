@@ -4,11 +4,12 @@ use super::{AppError, AppResult, ServiceContext, events::AppEvent, ports::{Histo
 use crate::domain::{
     emails::{Parts, SharedEmail, Which},
     glance::{Glance, mark},
-    history::{BATCH_UIDS, UNREAD_NOTICE_DAYS, UNREAD_NOTICE_THRESHOLD},
-    model::Store,
-    undo::UndoOperation,
+    history::{BATCH_UIDS, HistoryProgress, UNREAD_NOTICE_DAYS, UNREAD_NOTICE_THRESHOLD},
+    model::{Account, Store},
+    remote_sync::SYSTEM_FOLDERS,
+    undo::messages_waiting,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// Whether the account's history still has batches to read.
 pub fn pending(context: &ServiceContext, account_id: u32) -> AppResult<bool> {
@@ -29,14 +30,14 @@ pub fn due(context: &ServiceContext, account_id: u32) -> AppResult<bool> {
         let capabilities = context.mail.capabilities(account);
         if account.is_pec() {
             capabilities.sync && !account.offline_sync_complete && account.offline_sync_error.is_none()
+        } else if account.by_identity() {
+            // What changes later comes with every look: only the inventory is behind it.
+            !account.remote.inventory.complete && account.history.stopped_for_space.is_none()
         } else {
             capabilities.history
         }
     }))
 }
-
-/// The folders Gmail's labels decide; any other folder is the person's own.
-const SYSTEM_FOLDERS: [&str; 5] = ["Inbox", "Archive", "Sent", "Trash", "Spam"];
 
 /// Applies the Gmail state of recent messages to the rows that hold them.
 /// A row with an action still pending, or changed since `snapshot` (the view
@@ -46,14 +47,7 @@ fn apply_refresh(store: &mut Store, snapshot: &Store, account_id: u32, states: &
         return Ok(Vec::new());
     }
     let by_global: HashMap<u64, &LabelState> = states.iter().map(|state| (state.global_id, state)).collect();
-    let pending: HashSet<u64> = store
-        .undo_actions
-        .iter()
-        .filter_map(|action| match &action.operation {
-            UndoOperation::Mail { email_id, .. } => Some(*email_id),
-            _ => None,
-        })
-        .collect();
+    let pending = messages_waiting(store);
     let named: Vec<u64> = by_global.keys().copied().collect();
     let read = |store: &Store| store.emails.select(Some(account_id), Which::Global(&named), Parts::Heads, |_| true);
     let seen: HashMap<u64, SharedEmail> = read(snapshot)?.into_iter().map(|e| (e.id, e)).collect();
@@ -101,6 +95,57 @@ fn apply_refresh(store: &mut Store, snapshot: &Store, account_id: u32, states: &
     Ok(touched)
 }
 
+fn progress_of(account: &Account, complete: bool) -> AppEvent {
+    AppEvent::HistoryProgress { account_id: account.id, fetched: account.history.fetched, total: account.history.total, complete }
+}
+
+/// A batch that could not be read. The same failure again (All Mail hidden from IMAP, say) is not announced after
+/// every sync: it is already recorded and shown in Settings → Search.
+pub(super) fn failed(context: &ServiceContext, account: &Account, error: AppError) -> AppResult<bool> {
+    context.update_with_events(|store| {
+        if let Some(current) = store.accounts.iter_mut().find(|a| a.id == account.id) {
+            current.history.last_error = Some(error.message.clone());
+        }
+        // The activity closes; Settings → Search shows the reason.
+        Ok(((), vec![progress_of(account, true)]))
+    })?;
+    if account.history.last_error.as_deref() == Some(error.message.as_str()) { Ok(false) } else { Err(error) }
+}
+
+/// EX-8: the quota stops the walk; the list keeps what it has.
+pub(super) fn stop_for_space(context: &ServiceContext, account: &Account, error: &AppError) -> AppResult<bool> {
+    context.update_with_events(|store| {
+        let mut oldest: Option<i64> = None;
+        store.emails.glances(Some(account.id), |e| {
+            if !e.has(mark::DATE_MISSING) {
+                oldest = Some(oldest.map_or(e.date, |date| date.min(e.date)));
+            }
+        })?;
+        if let Some(current) = store.accounts.iter_mut().find(|a| a.id == account.id) {
+            current.history.stopped_for_space = Some(oldest.unwrap_or(0));
+            current.history.last_error = Some(error.message.clone());
+        }
+        Ok(((), vec![progress_of(account, true)]))
+    })?;
+    Ok(false)
+}
+
+/// EX-9: many old unread messages in the Inbox are asked about once per account. `older`: this batch brought earlier
+/// mail, so they are counted again, on the rows, whoever wrote them: the synchronization and the search index list the
+/// same messages, and may get there before the history.
+pub(super) fn note_unread(store: &Store, account_id: u32, progress: &mut HistoryProgress, now: i64, older: bool) -> AppResult<Option<AppEvent>> {
+    if older {
+        let before = now - i64::from(UNREAD_NOTICE_DAYS) * 86_400;
+        progress.unread_inbox = 0;
+        store.emails.glances(Some(account_id), |e| progress.unread_inbox += u32::from(old_unread(e, before)))?;
+    }
+    if progress.unread_notice_shown || progress.unread_inbox <= UNREAD_NOTICE_THRESHOLD {
+        return Ok(None);
+    }
+    progress.unread_notice_shown = true;
+    Ok(Some(AppEvent::HistoryUnread { account_id, count: progress.unread_inbox }))
+}
+
 /// Reads and writes one batch; `Ok(true)` when another one is due right away.
 pub fn run_batch(context: &ServiceContext, account_id: u32) -> AppResult<bool> {
     // `apply_refresh` compares it with what is there after the answer of the server.
@@ -123,27 +168,7 @@ pub fn run_batch(context: &ServiceContext, account_id: u32) -> AppResult<bool> {
     let request = HistoryRequest { progress: account.history.clone(), batch_uids: BATCH_UIDS, roles };
     let batch = match context.mail.history_batch(&authenticated, &request) {
         Ok(batch) => batch,
-        Err(error) => {
-            let message = error.message.clone();
-            context.update_with_events(|store| {
-                if let Some(current) = store.accounts.iter_mut().find(|a| a.id == account_id) {
-                    current.history.last_error = Some(message.clone());
-                }
-                // The activity closes; Settings → Search shows the reason.
-                Ok(((), vec![AppEvent::HistoryProgress {
-                    account_id,
-                    fetched: account.history.fetched,
-                    total: account.history.total,
-                    complete: true,
-                }]))
-            })?;
-            // The same failure again (All Mail hidden from IMAP, say) is not announced after
-            // every sync: it is already recorded and shown in Settings → Search.
-            if account.history.last_error.as_deref() == Some(message.as_str()) {
-                return Ok(false);
-            }
-            return Err(error);
-        }
+        Err(error) => return failed(context, &account, error),
     };
     let mut next = account.history.clone();
     if next.uid_validity != Some(batch.uid_validity) {
@@ -177,13 +202,7 @@ pub fn run_batch(context: &ServiceContext, account_id: u32) -> AppResult<bool> {
         progress.requested = current.requested.iter().filter(|r| !batch.roles_read.contains(r)).cloned().collect();
         progress.mark_read_before = current.mark_read_before.filter(|_| current.mark_read_before != account.history.mark_read_before);
         progress.unread_notice_shown = current.unread_notice_shown;
-        // Counted on the rows, whoever wrote them: the synchronization and the search index list
-        // the same messages, and may get there before the history.
-        if batch.range.is_some_and(|range| range.older) {
-            let before = context.clock.now() - i64::from(UNREAD_NOTICE_DAYS) * 86_400;
-            progress.unread_inbox = 0;
-            store.emails.glances(Some(account_id), |e| progress.unread_inbox += u32::from(old_unread(e, before)))?;
-        }
+        let older = batch.range.is_some_and(|range| range.older);
         // `complete` closes the activity: a walk that is done or waits for space is not running.
         let mut events = vec![AppEvent::HistoryProgress {
             account_id,
@@ -191,11 +210,7 @@ pub fn run_batch(context: &ServiceContext, account_id: u32) -> AppResult<bool> {
             total: progress.total,
             complete: progress.complete || progress.stopped_for_space.is_some(),
         }];
-        // EX-9: many old unread messages in the Inbox; asked once per account.
-        if !progress.unread_notice_shown && progress.unread_inbox > UNREAD_NOTICE_THRESHOLD {
-            progress.unread_notice_shown = true;
-            events.push(AppEvent::HistoryUnread { account_id, count: progress.unread_inbox });
-        }
+        events.extend(note_unread(store, account_id, &mut progress, context.clock.now(), older)?);
         if let Some(current) = store.accounts.iter_mut().find(|a| a.id == account_id) {
             current.history = progress.clone();
         }
@@ -216,27 +231,7 @@ pub fn run_batch(context: &ServiceContext, account_id: u32) -> AppResult<bool> {
         Ok(Some(progress)) => progress,
         Ok(None) => return Ok(true),
         Err(error) if error.code == "storage_full" => {
-            // EX-8: the quota stops the walk; the list keeps what it has.
-            let message = error.message.clone();
-            context.update_with_events(|store| {
-                let mut oldest: Option<i64> = None;
-                store.emails.glances(Some(account_id), |e| {
-                    if !e.has(mark::DATE_MISSING) {
-                        oldest = Some(oldest.map_or(e.date, |date| date.min(e.date)));
-                    }
-                })?;
-                if let Some(current) = store.accounts.iter_mut().find(|a| a.id == account_id) {
-                    current.history.stopped_for_space = Some(oldest.unwrap_or(0));
-                    current.history.last_error = Some(message.clone());
-                }
-                Ok(((), vec![AppEvent::HistoryProgress {
-                    account_id,
-                    fetched: account.history.fetched,
-                    total: account.history.total,
-                    complete: true,
-                }]))
-            })?;
-            return Ok(false);
+            return stop_for_space(context, &account, &error);
         }
         Err(error) => return Err(error),
     };
@@ -258,8 +253,8 @@ pub fn request_folder(context: &ServiceContext, account_id: u32, role: &str) -> 
         return Err(AppError::validation("Only Spam and Trash are fetched on request"));
     }
     context.update(|store| {
-        // Every folder of a certified mailbox is already downloaded.
-        if store.account(account_id).is_some_and(|a| a.is_pec()) {
+        // Every folder of a certified mailbox is already downloaded, and an inventory by identity lists them all.
+        if store.account(account_id).is_some_and(|a| a.is_pec() || a.by_identity()) {
             return Ok(());
         }
         require_history(context, store, account_id)?;
@@ -291,14 +286,7 @@ pub fn mark_old_unread_read(context: &ServiceContext, account_id: u32, days: u32
     let before = context.clock.now() - i64::from(days) * 86_400;
     context.update_with_events(|store| {
         require_history(context, store, account_id)?;
-        let pending: HashSet<u64> = store
-            .undo_actions
-            .iter()
-            .filter_map(|action| match &action.operation {
-                UndoOperation::Mail { email_id, .. } => Some(*email_id),
-                _ => None,
-            })
-            .collect();
+        let pending = messages_waiting(store);
         let mut ids = Vec::new();
         store.emails.glances(Some(account_id), |email| {
             if old_unread(email, before) && !pending.contains(&email.id) {

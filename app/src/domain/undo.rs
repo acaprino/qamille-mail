@@ -80,6 +80,15 @@ pub struct UndoAction {
     pub attempts: u32,
 }
 
+/// The messages with an action that waits in the queue: what is here of them is newer than what a provider says.
+pub fn messages_waiting(store: &Store) -> std::collections::HashSet<u64> {
+    let message = |action: &UndoAction| match &action.operation {
+        UndoOperation::Mail { email_id, .. } => Some(*email_id),
+        _ => None,
+    };
+    store.undo_actions.iter().filter_map(message).collect()
+}
+
 /// Whether `project` would change anything: some action of the person is still pending.
 pub fn has_pending(store: &Store) -> bool {
     if store.undo_actions.is_empty() {

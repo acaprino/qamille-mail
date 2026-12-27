@@ -505,6 +505,10 @@ fn run(
         if backfill && heap.iter().any(|Reverse(q)| matches!(q.job, Job::Backfill)) {
             continue;
         }
+        // Ten notices in a row are one look: the last one queued sees what all of them were for.
+        if matches!(job, Job::Sync) && heap.iter().any(|Reverse(q)| matches!(q.job, Job::Sync)) {
+            continue;
+        }
         let label = job_label(&job);
         let pending = job_pending_ids(&job).to_vec();
         // A failed or even panicking job never kills this account's worker.
@@ -598,7 +602,7 @@ fn run_job(
             let report = mail.sync_account(account_id)?;
             return Ok(report.added > 0 && super::history::due(context, account_id)?);
         }
-        Job::Backfill => return super::history::run_batch(context, account_id),
+        Job::Backfill => return mail.backfill(account_id),
         Job::ImportAliases { reply } => {
             let result = super::workspace::WorkspaceService::new(context.clone()).import_sender_aliases(account_id);
             // The command reports errors to the caller, without a second failure notice.

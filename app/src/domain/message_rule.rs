@@ -667,6 +667,14 @@ pub fn imported(store: &mut Store, account_id: u32) {
     }
 }
 
+/// The messages written so far are earlier mail that a list brought in: none of them is an arrival.
+pub fn passed_over(store: &mut Store, account_id: u32) {
+    let last_id = store.next_id;
+    for rule in store.rules.iter_mut().filter(|rule| rule.account_id == account_id) {
+        rule.seen_id = rule.seen_id.max(last_id);
+    }
+}
+
 /// A message of the Inbox as a sync listed it.
 pub struct Listed {
     pub id: u64,

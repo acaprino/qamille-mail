@@ -1,3 +1,5 @@
+mod by_identity;
+
 use super::{AppError, AppResult, ServiceContext, activity, message_rules, ports::{RemoteAction, RemoteCursor, RemoteSearchRequest}};
 use super::events::AppEvent;
 use super::mail_rows::{self, Cursor};
@@ -366,6 +368,8 @@ pub struct MailService {
     sign_in_expired: Arc<Mutex<std::collections::HashSet<u32>>>,
     /// Wakes the queue that carries out what the rules decide, in the process that has it (`UndoService::run_rules`).
     rule_queue: Arc<OnceLock<Box<dyn Fn() + Send + Sync>>>,
+    /// The labels of the messages of a mailbox, while its inventory needs them (`by_identity`).
+    census: Arc<Mutex<std::collections::HashMap<u32, by_identity::Census>>>,
 }
 /// How much earlier than the account's last sync a new message may have been received (IMAP
 /// INTERNALDATE, `Email::received_at`) and still be an arrival: what Gmail received while the previous
@@ -510,6 +514,7 @@ impl MailService {
             synced: Arc::default(),
             sign_in_expired: Arc::default(),
             rule_queue: Arc::default(),
+            census: Arc::default(),
         }
     }
     /// One page of a view, or of the results of a search.
@@ -2072,6 +2077,22 @@ impl MailService {
         known.restrict(&[account_id]);
         Ok(Some(SyncSnapshot { account, authenticated, max_bytes, known, last_id: store.next_id }))
     }
+    /// Saves why a synchronization failed, and answers the line that says it.
+    fn sync_failed(&self, account: &Account, error: &AppError) -> AppResult<String> {
+        self.context.update(|current| {
+            if let Some(current_account) = current.accounts.iter_mut().find(|a| a.id == account.id) {
+                current_account.offline_sync_complete = false;
+                current_account.offline_sync_error = Some(error.message.clone());
+            }
+            Ok(())
+        })?;
+        // The credential is gone from the vault, or Google refuses it: once per
+        // account, until a sync works again. A network error is no such thing.
+        if matches!(error.code, "sign_in_required" | "sign_in_expired") && lock_set(&self.sign_in_expired).insert(account.id) {
+            self.context.events.emit(AppEvent::SignInExpired { account_id: Some(account.id) });
+        }
+        Ok(format!("{}: {}", account.email, error.message))
+    }
     fn sync_selected(&self, account_id: Option<u32>) -> AppResult<SyncReport> {
         let listed = self.context.read_shared()?;
         let mut report = SyncReport::default();
@@ -2110,6 +2131,23 @@ impl MailService {
             let mut notices: Vec<String> = Vec::new();
             // Always finish the status, including failures while saving downloaded mail.
             let account_result = (|| -> AppResult<()> {
+                let by_identity = self.context.read_shared()?.account(id).filter(|account| account.by_identity()).cloned();
+                if let Some(account) = by_identity {
+                    match self.look(id, &mut report.added) {
+                        Ok(()) => {
+                            lock_set(&self.sign_in_expired).remove(&id);
+                        }
+                        Err(error) => {
+                            let line = self.sync_failed(&account, &error)?;
+                            // The provider asked to wait, or the share of this minute is spent: nothing is wrong.
+                            if error.code == super::mailbox_ports::PAUSED {
+                                notices.push(line.clone());
+                            }
+                            report.errors.push(line);
+                        }
+                    }
+                    return Ok(());
+                }
                 // (a) A short look at the store, under the account lock.
                 let Some(snapshot) = self.sync_snapshot(id)? else {
                     return Ok(());
@@ -2133,29 +2171,7 @@ impl MailService {
                     .lock()
                     .map_err(|_| AppError::storage("Mail operation lock failed"))?;
                 match result {
-                    Err(e) => {
-                        self.context.update(|current| {
-                            if let Some(current_account) =
-                                current.accounts.iter_mut().find(|a| a.id == account.id)
-                            {
-                                current_account.offline_sync_complete = false;
-                                current_account.offline_sync_error = Some(e.message.clone());
-                            }
-                            Ok(())
-                        })?;
-                        report
-                            .errors
-                            .push(format!("{}: {}", account.email, e.message));
-                        // The credential is gone from the vault, or Google refuses it: once per
-                        // account, until a sync works again. A network error is no such thing.
-                        if matches!(e.code, "sign_in_required" | "sign_in_expired")
-                            && lock_set(&self.sign_in_expired).insert(account.id)
-                        {
-                            self.context.events.emit(AppEvent::SignInExpired {
-                                account_id: Some(account.id),
-                            });
-                        }
-                    }
+                    Err(e) => report.errors.push(self.sync_failed(account, &e)?),
                     Ok(outcome) => {
                         lock_set(&self.sign_in_expired).remove(&account.id);
                         // Only a sync after this process's first merge of the account announces
@@ -2277,28 +2293,18 @@ impl MailService {
                                         }
                                         continue;
                                     }
-                                    email.id = current.new_id();
-                                    for (index, attachment) in email.attachments.iter_mut().enumerate() {
-                                        attachment.id = email.id.saturating_mul(1000).saturating_add(index as u64);
-                                    }
-                                    // Certified mail starts legal terms: no guess may take it out of sight.
-                                    let guess = email.pec.is_none();
-                                    if guess && current.settings.auto_classify {
-                                        email.category = rules::classify_offline(&email);
-                                    }
-                                    if guess && current.settings.auto_tag {
-                                        email.labels = rules::labels_offline(&email);
-                                    }
-                                    email.classified = true;
-                                    touched.push(email.id);
+                                    let (in_inbox, files_unknown) = (email.folder == "Inbox", email.attachments_unknown);
+                                    let id = sync_merge::admit(current, email);
+                                    touched.push(id);
                                     if arrives {
-                                        arrived.push(email.id);
+                                        arrived.push(id);
                                     }
-                                    if email.folder == "Inbox" {
-                                        inbox.push(message_rule::Listed { id: email.id, received, files_unknown: email.attachments_unknown });
+                                    if in_inbox {
+                                        inbox.push(message_rule::Listed { id, received, files_unknown });
                                     }
-                                    written.add(&email);
-                                    current.emails.push(email);
+                                    if let Some(row) = current.emails.by_id(id) {
+                                        written.add(row);
+                                    }
                                     added += 1;
                                 }
                             }

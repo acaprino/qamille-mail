@@ -3,7 +3,8 @@
 use super::{
     emails::{Emails, Parts, SharedEmail, Unreadable, Which},
     mail_identity::{known, same_message},
-    model::Email,
+    model::{Email, Store},
+    rules,
 };
 use std::collections::HashMap;
 
@@ -99,6 +100,26 @@ impl Written {
             .min()
             .map(|(.., id)| id)
     }
+}
+
+/// Adds a message a sync brought in, sorted as the settings ask. Answers its id.
+pub fn admit(store: &mut Store, mut email: Email) -> u64 {
+    email.id = store.new_id();
+    let id = email.id;
+    for (index, attachment) in email.attachments.iter_mut().enumerate() {
+        attachment.id = id.saturating_mul(1000).saturating_add(index as u64);
+    }
+    // Certified mail starts legal terms: no guess may take it out of sight.
+    let guess = email.pec.is_none();
+    if guess && store.settings.auto_classify {
+        email.category = rules::classify_offline(&email);
+    }
+    if guess && store.settings.auto_tag {
+        email.labels = rules::labels_offline(&email);
+    }
+    email.classified = true;
+    store.emails.push(email);
+    id
 }
 
 fn put<T: PartialEq + Clone>(place: &mut T, value: &T) -> bool {

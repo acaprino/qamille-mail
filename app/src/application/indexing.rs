@@ -172,7 +172,7 @@ impl MailIndexService {
         progress.partial = partial.difference(&finished).count() as u64;
         // All Mail is a view while the history walks it (W3.1): the folders are not all
         // listed until the walk is complete, whatever their cursors say.
-        let history_running = self.context.mail.capabilities(account).history && !account.history.folder.is_empty() && !account.history.complete;
+        let history_running = self.context.mail.capabilities(account).history && (account.by_identity() || !account.history.folder.is_empty()) && !account.history.complete;
         let scanned_all = !progress.folders.is_empty()
             && progress.folders.iter().all(|folder| folder.complete)
             && !history_running;

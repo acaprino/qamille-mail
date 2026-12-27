@@ -73,3 +73,10 @@ export function tallyText(tally: RuleTally, tr: Tr): string {
     [tally.undone, tr('annullati', 'undone')],
   ].filter(([count]) => count).map(([count, words]) => `${words} ${count}`).join(', ');
 }
+/** What taking back the changes of a rule is about, before the person confirms it. */
+export function undoText({ done, former }: Pick<RuleTally, 'done' | 'former'>, tr: Tr): string {
+  const about = done === 1
+    ? tr('Riguarda 1 messaggio, se è ancora come lo ha lasciato la regola.', 'It is about 1 message, if it still is as the rule left it.')
+    : tr(`Riguarda ${done} messaggi, quelli ancora come li ha lasciati la regola.`, `It is about ${done} messages, those that still are as the rule left them.`);
+  return former ? `${about} ${tr(`Cambiati con l’azione che la regola aveva prima: ${former}.`, `Changed with the action the rule had before: ${former}.`)}` : about;
+}

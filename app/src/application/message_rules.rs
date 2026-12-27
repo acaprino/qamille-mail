@@ -119,6 +119,7 @@ impl RuleService {
                 return Ok((store.rules[at].clone(), Vec::new()));
             }
             let announced = halt(store, rule.id, now_ms);
+            message_rule::give_up(store, rule.id, now_ms);
             rule.enabled = store.rules[at].enabled;
             activate(&mut rule, store.next_id, now_ms);
             store.rules[at] = rule.clone();

@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { call, errorText } from '../lib/api';
 import { backendText, tr } from '../lib/i18n';
-import { actionText, conditionsText, draftOf, tallyText } from '../lib/mail-rules';
+import { actionText, conditionsText, draftOf, tallyText, undoText } from '../lib/mail-rules';
 import type { RuleEntry, RuleTally, Workspace } from '../lib/types';
 import Button from '../ui/Button';
 import ConfirmDialog from '../ui/ConfirmDialog';
@@ -150,11 +150,7 @@ export default function RuleSettings({ workspace, version, notify }: Props) {
           destructive={!asked.undo}
           onOpenChange={(shown) => { if (!shown) setAsked(null); }}
           title={asked.undo ? tr('Annullare le modifiche della regola?', 'Undo the changes of the rule?') : tr('Eliminare la regola?', 'Delete the rule?')}
-          description={asked.undo
-            ? asked.undo.done === 1
-              ? tr('Riguarda 1 messaggio, se è ancora come lo ha lasciato la regola.', 'It is about 1 message, if it still is as the rule left it.')
-              : tr(`Riguarda ${asked.undo.done} messaggi, quelli ancora come li ha lasciati la regola.`, `It is about ${asked.undo.done} messages, those that still are as the rule left them.`)
-            : tr('I messaggi già cambiati restano come sono.', 'The messages it already changed stay as they are.')}
+          description={asked.undo ? undoText(asked.undo, tr) : tr('I messaggi già cambiati restano come sono.', 'The messages it already changed stay as they are.')}
           confirmLabel={asked.undo ? tr('Annulla le modifiche', 'Undo the changes') : tr('Elimina', 'Delete')}
           cancelLabel={asked.undo ? tr('Lascia così', 'Leave them') : undefined}
           onConfirm={() => confirmed(asked)}

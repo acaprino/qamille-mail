@@ -357,6 +357,8 @@ pub struct Tally {
     pub run: u64,
     pub total: usize,
     pub done: usize,
+    /// Of those done, the ones the rule did before the person gave it another action.
+    pub former: usize,
     pub already: usize,
     /// Still to do: planned, in the queue, or waiting for the sync that says how it ended.
     pub pending: usize,
@@ -369,6 +371,7 @@ pub struct Tally {
 
 pub fn tally(store: &Store, rule_id: u64, run: u64) -> Tally {
     let mut tally = Tally { run, ..Default::default() };
+    let action = store.rules.iter().find(|rule| rule.id == rule_id).map(|rule| &rule.action);
     for decision in store.rule_decisions.iter().filter(|decision| decision.rule_id == rule_id && decision.run == run) {
         use DecisionState::*;
         *match decision.state {
@@ -381,6 +384,7 @@ pub fn tally(store: &Store, rule_id: u64, run: u64) -> Tally {
             Undone => &mut tally.undone,
         } += 1;
         tally.total += 1;
+        tally.former += usize::from(decision.state == Done && Some(&decision.action) != action);
         if decision.error.is_some() {
             tally.error.clone_from(&decision.error);
         }
@@ -619,6 +623,13 @@ pub fn stop(store: &mut Store, now_ms: i64, chosen: impl Fn(&RuleDecision) -> bo
     store.undo_actions.retain(|action| !dropped.contains(&action.id));
     feed(store, now_ms);
     announced
+}
+
+/// The rule asks for something else now: what it did not manage before is not tried again.
+pub fn give_up(store: &mut Store, rule_id: u64, now_ms: i64) {
+    for decision in store.rule_decisions.iter_mut().filter(|decision| decision.rule_id == rule_id && decision.state == DecisionState::Failed) {
+        decision.close(DecisionState::Cancelled, now_ms);
+    }
 }
 
 /// Applies `rule` to the earlier messages the person confirmed and answers the number of the run.

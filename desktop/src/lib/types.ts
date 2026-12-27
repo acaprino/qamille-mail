@@ -314,6 +314,8 @@ export interface RuleTally {
   run: number;
   total: number;
   done: number;
+  /** Of those done, the ones the rule did before the person gave it another action. */
+  former: number;
   already: number;
   pending: number;
   failed: number;

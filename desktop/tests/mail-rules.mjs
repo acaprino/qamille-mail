@@ -5,7 +5,7 @@ import test from 'node:test';
 import { entryIcon, entryTitle } from '../src/lib/activity-log.ts';
 import { backendTextItalian } from '../src/lib/backend-text.ts';
 import { parseAppEvent } from '../src/lib/events.ts';
-import { actionText, conditionsText, draftOf, ruleFrom, ruleOf, tallyText } from '../src/lib/mail-rules.ts';
+import { actionText, conditionsText, draftOf, ruleFrom, ruleOf, tallyText, undoText } from '../src/lib/mail-rules.ts';
 
 const italian = (it) => it;
 const english = (_it, en) => en;
@@ -41,8 +41,11 @@ test('PU15 the settings say what a rule asks for, what it does and how it went',
   assert.equal(conditionsText({ conditions, all: true }, italian), 'Da a@b.test e oggetto con «preventivo»');
   assert.equal(conditionsText({ conditions, all: false }, english), 'From a@b.test or subject with “preventivo”');
   assert.equal(actionText({ kind: 'label', label: 'Preventivi' }, italian), 'Applica l’etichetta «Preventivi»');
-  const tally = { run: 0, total: 4, done: 2, already: 0, pending: 1, failed: 1, cancelled: 0, undone: 0, error: null };
+  const tally = { run: 0, total: 4, done: 2, former: 0, already: 0, pending: 1, failed: 1, cancelled: 0, undone: 0, error: null };
   assert.equal(tallyText(tally, italian), 'riusciti 2, da fare 1, non riusciti 1');
+  assert.equal(undoText(tally, italian), 'Riguarda 2 messaggi, quelli ancora come li ha lasciati la regola.');
+  assert.equal(undoText({ done: 1, former: 0 }, italian), 'Riguarda 1 messaggio, se è ancora come lo ha lasciato la regola.');
+  assert.match(undoText({ ...tally, former: 1 }, italian), /la regola\. Cambiati con l’azione che la regola aveva prima: 1\.$/, 'the person changed the rule since');
   assert.deepEqual(parseAppEvent({ kind: 'rules-changed' }), { kind: 'rules-changed' });
   const entry = { kind: 'action', code: 'ruleArchive', outcome: 'done' };
   assert.equal(entryTitle(entry, { tr: italian, backendText: String }), 'Archiviato da una regola');

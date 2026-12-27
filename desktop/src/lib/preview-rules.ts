@@ -11,7 +11,7 @@ let seen: { rule: MailRule; found: { id: number; effect: RuleEffect; by: number 
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 const within = (text: string, words: string) => words.toLowerCase().split(/\s+/).every((word) => text.toLowerCase().includes(word));
-const empty = (run: number): RuleTally => ({ run, total: 0, done: 0, already: 0, pending: 0, failed: 0, cancelled: 0, undone: 0, error: null });
+const empty = (run: number): RuleTally => ({ run, total: 0, done: 0, former: 0, already: 0, pending: 0, failed: 0, cancelled: 0, undone: 0, error: null });
 
 function problem(store: Store, rule: MailRule): string | null {
   if (!store.accounts.some(({ id }) => id === rule.account_id)) return 'The mailbox of this rule is no longer connected. Choose another one.';

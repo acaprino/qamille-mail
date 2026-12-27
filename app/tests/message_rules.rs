@@ -475,6 +475,31 @@ fn pu14_a_failure_is_tried_again_without_repeating_what_worked_and_undone() {
     assert_eq!((run.done, run.undone, run.pending), (0, 7, 0));
 }
 
+/// «Riprova» is about what the rule asks for now, and «Annulla» can tell the changes it made before.
+#[test]
+fn pu14_a_changed_rule_does_not_try_again_what_it_asked_before() {
+    let h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    h.seed((440..443).map(|number| message(a, number, "Inbox", "Preventivo")).collect());
+    let kept = h.rules.save(rule(a, vec![from_supplier()], RuleAction::Archive)).unwrap();
+    h.refuse(442, REFUSED);
+    let preview = h.rules.preview(kept.clone()).unwrap();
+    h.rules.apply(preview.token).unwrap();
+    h.work();
+    let run = h.entry(kept.id).run.unwrap();
+    assert_eq!((run.done, run.former, run.failed), (2, 0, 1));
+    h.recover();
+    h.rules.save(Rule { action: RuleAction::Seen, ..kept.clone() }).unwrap();
+    h.rules.retry(kept.id, run.run).unwrap();
+    h.work();
+    let run = h.entry(kept.id).run.unwrap();
+    assert_eq!((run.done, run.former, run.failed, run.cancelled, run.error), (2, 2, 0, 1, None));
+    assert_eq!((h.applied().len(), h.stored(442).folder.as_str()), (2, "Inbox"));
+    assert_eq!(h.rules.take_back(kept.id, run.run).unwrap(), 2);
+    h.work();
+    assert_eq!(h.stored(440).folder, "Inbox", "what the rule did then is what is taken back");
+}
+
 #[test]
 fn pu14_stopping_leaves_alone_what_was_not_started() {
     let h = harness(Some(NOW - 600));

@@ -1,6 +1,8 @@
 //! A mailbox that lives on the Gmail API alone, with IMAP and SMTP closed: Qamille's own services on a real archive,
 //! beside the Google of the tests. Every message is made up, and the clocks of the two sides move together. A second
 //! `App` on the same bench is Qamille started again.
+/// What the person and the rules change: G16–G18.
+mod actions;
 /// Opening, searching and indexing: G13–G15.
 mod content;
 #[path = "../support/gmail.rs"]
@@ -29,6 +31,7 @@ struct App {
     context: Arc<ServiceContext>,
     mail: MailService,
     rules: RuleService,
+    undo: UndoService,
     indexer: MailIndexService,
     compute: Arc<FakeCompute>,
     events: Arc<Recorder>,
@@ -56,7 +59,7 @@ impl App {
         let undo = UndoService::new(context.clone(), mail.clone(), DraftService::new(context.clone()));
         undo.run_rules();
         undo.recover_interrupted().unwrap();
-        let app = Self { _guard: opened.guard, rules: RuleService::new(context.clone(), undo), context, mail, indexer, compute, events };
+        let app = Self { _guard: opened.guard, rules: RuleService::new(context.clone(), undo.clone()), undo, context, mail, indexer, compute, events };
         app.change(|store| {
             store.settings.auto_tag = false;
             store.settings.auto_classify = false;
@@ -80,6 +83,16 @@ impl App {
         let report = self.mail.sync_account(account.id).unwrap();
         assert!(report.errors.is_empty(), "{:?}", report.errors);
         report.added
+    }
+    /// The queue carries out what is due.
+    fn carry_out(&self) {
+        while self.undo.process_due().unwrap() {}
+    }
+    /// The person acts on a message, and the time to take it back passes.
+    fn act(&self, bench: &Bench, id: u64, action: &str, value: Option<&str>) {
+        self.undo.queue_mail(id, action.into(), value.map(str::to_owned)).unwrap();
+        bench.pass(31_000);
+        self.carry_out();
     }
     /// The work behind the looks, to its end: when the quota of this minute is spent, the next one comes.
     fn finish(&self, bench: &Bench, account: &Account) {
@@ -149,6 +162,20 @@ fn hex(text: &Value) -> u64 {
 }
 fn count(requests: &[Value], method: &str) -> usize {
     requests.iter().filter(|request| request["method"] == method).count()
+}
+/// The requests that changed something, by their method.
+fn writes(requests: &[Value]) -> Vec<&str> {
+    requests.iter().filter(|request| request["write"] == true).map(|request| request["method"].as_str().unwrap()).collect()
+}
+/// The one message of `subject`, as Gmail has it.
+fn there(account: &Account, subject: &str) -> Value {
+    let found = google().order(json!({"do": "messages", "email": account.email, "subject": subject}));
+    assert_eq!(found["messages"].as_array().unwrap().len(), 1, "«{subject}»");
+    found["messages"][0].clone()
+}
+/// Whether Gmail has given `label` to it.
+fn has(message: &Value, label: &str) -> bool {
+    message["labels"].as_array().unwrap().iter().any(|given| given == label)
 }
 /// Nothing but lists, headers and what changed.
 fn only_lists(requests: &[Value]) {

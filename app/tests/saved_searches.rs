@@ -163,6 +163,28 @@ fn a_search_that_cannot_run_as_kept_says_why() {
     assert_eq!(app.context.read().unwrap().saved_searches.last(), Some(&later));
 }
 
+/// PU12: a folder with no message left is the person's all the same. The search in it finds nothing, and is not to be corrected.
+#[test]
+fn a_search_in_a_folder_that_empties_goes_on_running() {
+    let folder = Folder::new();
+    let app = App::new(&folder.0);
+    app.context.update(|store| {
+        store.emails.push(Email { id: 1, account_id: 1, folder: "Progetti 2026".into(), subject: "Casa".into(), date: 1_900_000_000, ..Default::default() });
+        Ok(())
+    }).unwrap();
+    let kept = app.workspace.save_search(search("Cantieri", "casa In:\"progetti 2026\"")).unwrap();
+    let mail = MailService::new(app.context.clone());
+    let total = |search: &str| mail.list(MailQuery { folder: "Inbox".into(), search: search.into(), limit: 1, ..Default::default() }).ok().map(|page| page.total);
+    assert_eq!(total(&kept.query), Some(1));
+
+    app.context.update(|store| {
+        store.emails.by_id_mut(1).unwrap().folder = "Archive".into();
+        Ok(())
+    }).unwrap();
+    assert_eq!((app.problem(kept.id), total(&kept.query)), (None, Some(0)));
+    assert_eq!(total("in:progeti"), None, "a name nobody has is still an error");
+}
+
 #[test]
 fn only_a_search_that_can_run_is_kept() {
     let folder = Folder::new();

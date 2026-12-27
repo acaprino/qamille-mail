@@ -145,6 +145,12 @@ fn lex(text: &str) -> Result<Vec<Token>, String> {
     Ok(output)
 }
 
+/// Whether the search `text` looks in the folder `name`.
+fn names_folder(text: &str, name: &str) -> bool {
+    let named = |value: &str| normalized(value).split_once(':').is_some_and(|(op, folder)| matches!(op, "in" | "folder") && folder == name);
+    lex(text).is_ok_and(|tokens| tokens.iter().any(|token| matches!(token, Token::Atom { value, literal: false, .. } if named(value))))
+}
+
 #[derive(Clone, Debug)]
 enum Node {
     All,
@@ -293,9 +299,12 @@ impl Parser<'_> {
         crate::domain::regional::day_start(date, &self.zone)
     }
     fn has_folder(&self, name: &str) -> bool {
-        let mut found = false;
-        let read = self.store.emails.glances(None, |email| found |= normalized(email.folder) == name);
-        self.store.emails.note(read);
+        // One that a kept search looks in was there when it was kept, and may be empty now.
+        let mut found = self.store.saved_searches.iter().any(|kept| names_folder(&kept.query, name));
+        if !found {
+            let read = self.store.emails.glances(None, |email| found |= normalized(email.folder) == name);
+            self.store.emails.note(read);
+        }
         found
     }
     fn atom(&mut self, raw: &str, literal: bool, quoted: bool) -> Result<Atom, String> {

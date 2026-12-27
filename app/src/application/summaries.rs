@@ -13,10 +13,7 @@ use chrono_tz::Tz;
 use serde::Serialize;
 use std::{
     collections::{HashMap, HashSet},
-    sync::{
-        Arc, Mutex, PoisonError,
-        atomic::{AtomicI64, Ordering},
-    },
+    sync::{Arc, Mutex, PoisonError},
 };
 
 /// The queue is made again at most so often while mail keeps coming, and vectors that failed are asked for again.
@@ -97,8 +94,8 @@ pub struct SummaryService {
     saved: Arc<dyn SummaryStore>,
     /// The version of the mail that the queues were made from, by whom they are for, and when.
     refreshed: Arc<Mutex<Option<(Option<i64>, String, i64)>>>,
-    /// When the vectors may be asked for again after a failure.
-    vectors_at: Arc<AtomicI64>,
+    /// When the vectors of an account may be asked for again after a failure.
+    vectors_at: Arc<Mutex<HashMap<u32, i64>>>,
 }
 
 /// The conversation of a message as it is now.
@@ -122,8 +119,8 @@ fn agreed(account: &Account) -> Option<&str> {
 fn may_write(store: &Store, account: u32, generator: &Generator) -> bool {
     store.account(account).is_some_and(|own| agreed(own) == Some(&generator.service) && !own.search_index.summaries.paused)
 }
-/// Whether a message could not be read because its mailbox does not answer: no other one could be, and nothing is
-/// wrong with this conversation.
+/// Whether a message could not be read because its mailbox does not answer: probably no other one could be, and
+/// nothing is wrong with this conversation.
 fn no_mailbox(error: &AppError) -> bool {
     matches!(error.code, "sign_in_required" | "sign_in_expired" | PAUSED)
         || error.is_vault()
@@ -318,7 +315,11 @@ impl SummaryService {
         let read = summary::read_from(&before.members, written, room);
         let messages = match self.texts(store, &before.members[read..]) {
             Ok(messages) => messages,
-            Err(error) if no_mailbox(&error) => return self.saved.pause(account, now + PAUSE, &error.message),
+            Err(error) if no_mailbox(&error) => {
+                // It can also be one message that never arrives: the other conversations go before this one.
+                self.saved.postpone(account, &job.revision, now + RETRIES[0], &error.message)?;
+                return self.saved.pause(account, now + PAUSE, &error.message);
+            }
             Err(error) => return later(&error.message),
         };
         let text = summary::conversation_text(&messages, written, room);
@@ -379,7 +380,7 @@ impl SummaryService {
     /// Makes the vectors of the summaries that have none in the space of the service of this moment.
     fn embed(&self, account: u32) -> AppResult<bool> {
         let now = self.context.clock.now();
-        if (now + 1..=now + REFRESH).contains(&self.vectors_at.load(Ordering::Relaxed)) {
+        if self.vectors_at.lock().unwrap_or_else(PoisonError::into_inner).get(&account).is_some_and(|at| (now + 1..=now + REFRESH).contains(at)) {
             return Ok(false);
         }
         let Ok(profile) = self.context.compute_now().embedding_profile() else { return Ok(false) };
@@ -389,7 +390,7 @@ impl SummaryService {
         }
         // The words of a summary find it meanwhile.
         let Ok((space, vectors)) = self.vectors(account, &waiting.iter().collect::<Vec<_>>()) else {
-            self.vectors_at.store(now + REFRESH, Ordering::Relaxed);
+            self.vectors_at.lock().unwrap_or_else(PoisonError::into_inner).insert(account, now + REFRESH);
             return Ok(false);
         };
         for (summary, vector) in waiting.iter().zip(vectors) {

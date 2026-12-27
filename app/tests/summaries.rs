@@ -444,6 +444,35 @@ fn a_mailbox_that_does_not_answer_costs_no_try() {
     assert_eq!((status.waiting, status.failed), (0, 1));
 }
 
+/// A server that breaks off at one message does it every time.
+#[test]
+fn one_message_that_never_arrives_does_not_keep_the_other_conversations_waiting() {
+    let app = App::new();
+    app.change(|store| {
+        let agreement = store.emails.by_id_mut(id::AGREEMENT).unwrap();
+        (agreement.remote_only, agreement.body) = (true, String::new());
+        let before = store.email(id::QUOTE).unwrap().date;
+        store.emails.push(mail(391, WORK, "Inbox", "altro-391@x", "", before - HOUR));
+        store.emails.push(mail(392, WORK, "Inbox", "altro-392@x", "altro-391@x", before - 60));
+    });
+    *app.mailbox.down.lock().unwrap() = Some("Connection Lost".into());
+    *app.writer.answer.lock().unwrap() = Ok(format!("{LINES}\nUn altro scambio [391, 392]"));
+    app.summaries.configure(WORK, Some(SERVICE.into()), false).unwrap();
+    app.work();
+    assert_eq!((app.requests(), app.state()), (0, "retrying"), "the latest conversation comes first");
+    // Both could go now: the one that nothing went wrong with is older.
+    app.later(HOUR);
+    app.work();
+    assert!(app.summaries.of(391).unwrap().is_some());
+    let status = app.status(WORK);
+    assert_eq!((app.requests(), status.waiting, status.failed), (1, 1, 0));
+    *app.mailbox.down.lock().unwrap() = None;
+    app.later(HOUR);
+    app.work();
+    assert_eq!((app.requests(), app.state()), (2, "ready"));
+    assert!(app.summaries.of(id::QUOTE).unwrap().is_some());
+}
+
 #[test]
 fn what_went_wrong_is_over_when_nothing_is_left_to_ask_for() {
     let app = App::new();
@@ -639,6 +668,33 @@ fn the_vectors_of_the_summaries_wait_for_the_index_and_rest_after_a_failure() {
     *app.compute.fail.lock().unwrap() = None;
     assert_eq!(app.work(), 1);
     assert_eq!((app.compute.inferences().documents, app.requests()), (2, 1));
+}
+
+/// The rest after a failure is of one account.
+#[test]
+fn the_vectors_of_an_account_do_not_wait_for_another_one() {
+    const OTHER: u32 = 3;
+    let app = App::new();
+    app.change(|store| {
+        let last = store.email(id::START).unwrap().date;
+        let other = Account { id: OTHER, email: "altro@example.invalid".into(), ..store.accounts[0].clone() };
+        store.accounts[0].search_index.enabled = false;
+        store.accounts.push(other);
+        store.emails.push(mail(391, OTHER, "Inbox", "altro-391@x", "", last - HOUR));
+        store.emails.push(mail(392, OTHER, "Inbox", "altro-392@x", "altro-391@x", last));
+    });
+    *app.writer.answer.lock().unwrap() = Ok(format!("{LINES}\nUn altro scambio [391, 392]"));
+    *app.compute.fail.lock().unwrap() = Some((codes::INVALID_ANSWER, "not a vector".into()));
+    for account in [WORK, OTHER] {
+        app.summaries.configure(account, Some(SERVICE.into()), false).unwrap();
+    }
+    app.work();
+    assert_eq!(app.requests(), 2);
+    *app.compute.fail.lock().unwrap() = None;
+    app.later(60);
+    // The index of the first account is in pause: its vectors stay for later, those of the second are made.
+    let asked = app.compute.inferences().documents;
+    assert_eq!((app.work(), app.compute.inferences().documents), (1, asked + 1));
 }
 
 #[test]

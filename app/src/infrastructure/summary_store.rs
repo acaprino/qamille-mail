@@ -186,7 +186,7 @@ impl SummaryStore for LocalSummaries {
             db.query_row(
                 "SELECT email, revision, date, due, attempts FROM jobs WHERE failed=0 AND due<=?1
                  AND NOT EXISTS(SELECT 1 FROM rest WHERE until>?1) AND NOT EXISTS(SELECT 1 FROM requests WHERE day=?2 AND number>=?3)
-                 ORDER BY date DESC, email DESC LIMIT 1",
+                 ORDER BY reason IS NOT NULL, date DESC, email DESC LIMIT 1",
                 params![now, summary::day(now), daily as i64],
                 |row| Ok(SummaryJob { email: row.get::<_, i64>(0)? as u64, revision: row.get(1)?, date: row.get(2)?, due: row.get(3)?, attempts: row.get(4)? }),
             )
@@ -209,6 +209,10 @@ impl SummaryStore for LocalSummaries {
             )
             .map(|_| ())
         })
+    }
+
+    fn postpone(&self, account: u32, revision: &str, until: i64, reason: &str) -> AppResult<()> {
+        self.write(account, |db| db.execute("UPDATE jobs SET due=?2, reason=?3 WHERE revision=?1", params![revision, until, reason]).map(|_| ()))
     }
 
     fn pause(&self, account: u32, until: i64, reason: &str) -> AppResult<()> {

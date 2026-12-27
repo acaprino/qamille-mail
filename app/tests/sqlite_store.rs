@@ -294,7 +294,7 @@ fn full_store(data: &Path) -> Store {
                     transport: Transport::Identities,
                     generation: 3,
                     cursor: "1000042".into(),
-                    inventory: Inventory { page: "page-2".into(), apart: vec![u64::MAX - 4], done: 500, walked: true, checked: true, complete: true, unverified: 2 },
+                    inventory: Inventory { page: "page-2".into(), apart: vec![u64::MAX - 4], done: 500, walked: true, checked: true, complete: true, unverified: 2, since: Some(1_699_990_000) },
                     waiting: vec![Waiting { id: u64::MAX - 5, arrived: true, known: false }],
                     labels: vec![RemoteLabel { id: "Label_1".into(), name: "Clienti".into() }],
                     labels_at: 1_700_000_100,

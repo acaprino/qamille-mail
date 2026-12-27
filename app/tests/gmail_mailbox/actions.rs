@@ -19,6 +19,17 @@ fn ready(bench: &Bench, account: &Account) -> App {
     bench.requests();
     app
 }
+/// Gives `label` to the messages that arrive and satisfy `condition`.
+fn label_when(app: &App, account: &Account, condition: Condition, label: &str) {
+    let action = RuleAction::Label { label: label.into() };
+    app.rules.save(Rule { id: 0, revision: 0, account_id: account.id, all: true, conditions: vec![condition], action, enabled: true, activated_at: 0, after_id: 0, seen_id: 0 }).unwrap();
+}
+fn subject(value: &str) -> Condition {
+    Condition::Subject { value: value.into() }
+}
+fn decisions(app: &App) -> Vec<DecisionState> {
+    app.context.read().unwrap().rule_decisions.iter().map(|decision| decision.state).collect()
+}
 /// No action waits, failed or is still going.
 fn queue_is_empty(app: &App) -> bool {
     app.context.read().unwrap().undo_actions.is_empty()
@@ -226,14 +237,12 @@ fn spam_bin_and_back_with_a_rule_that_acts_once() {
     let account = over_api(bench.person("alba", &["modify"]));
     arrive(&account, "Primo", json!({"labels": ["\\Inbox", "Clienti"]}));
     let app = ready(&bench, &account);
-    let subject = Condition::Subject { value: "ordine".into() };
-    app.rules.save(Rule { id: 0, revision: 0, account_id: account.id, all: true, conditions: vec![subject], action: RuleAction::Label { label: "Clienti".into() }, enabled: true, activated_at: 0, after_id: 0, seen_id: 0 }).unwrap();
+    label_when(&app, &account, subject("ordine"), "Clienti");
     let place = |app: &App| {
         let (row, there) = (app.row(&account, "Ordine"), there(&account, "Ordine"));
         assert!(row.labels == ["Clienti"] && has(&there, "Clienti"), "{:?} {there}", row.labels);
         (row.folder, there["place"].as_str().unwrap().to_owned(), has(&there, "\\Inbox"))
     };
-    let decisions = |app: &App| app.context.read().unwrap().rule_decisions.iter().map(|decision| decision.state).collect::<Vec<_>>();
 
     // The same arrival by the changes, by the timer, after a new start and by a new look at the whole mailbox.
     arrive(&account, "Ordine", json!({}));
@@ -276,4 +285,123 @@ fn spam_bin_and_back_with_a_rule_that_acts_once() {
     assert_eq!(decisions(&app), [DecisionState::Done]);
     assert!(queue_is_empty(&app));
     assert_eq!(bench.state()["problems"], json!([]), "nothing was asked for that Qamille never asks, such as deleting a message");
+}
+
+#[test]
+fn a_rule_about_files_decides_at_the_look_that_brings_the_message() {
+    let bench = Bench::new();
+    let account = over_api(bench.person("alba", &["modify"]));
+    arrive(&account, "Primo", json!({"labels": ["\\Inbox", "Clienti", "Con file"]}));
+    let app = ready(&bench, &account);
+    label_when(&app, &account, Condition::Attachment, "Con file");
+    label_when(&app, &account, subject("ordine"), "Clienti");
+    let file = json!([{"name": "ordine.txt", "type": "text/plain", "bytes": "Dieci pezzi"}]);
+    let labels = |subject: &str| {
+        let (row, there) = (app.row(&account, subject), there(&account, subject));
+        assert!(row.remote_only && ["Con file", "Clienti"].iter().all(|label| has(&there, label) == row.labels.iter().any(|own| own == label)), "{:?} {there}", row.labels);
+        row.labels
+    };
+    // The contents asked for: the headers do not tell the files.
+    let contents = || bench.requests().iter().filter(|request| request["method"] == "messages.get" && request["format"] == "full").count();
+
+    arrive(&account, "Ordine con file", json!({"files": file}));
+    arrive(&account, "Ordine senza file", json!({}));
+    arrive(&account, "Saluti", json!({}));
+    assert_eq!(app.sync(&account), 3);
+    app.carry_out();
+    assert_eq!((labels("Ordine con file"), labels("Ordine senza file"), labels("Saluti")), (vec!["Con file".to_owned()], vec!["Clienti".to_owned()], vec![]));
+    assert_eq!(app.row(&account, "Ordine con file").attachments[0].name, "ordine.txt");
+    assert_eq!(decisions(&app), [DecisionState::Done; 2], "the rule about files does not hold the one below it");
+    assert_eq!(contents(), 3);
+    assert_eq!(app.announced().len(), 3);
+
+    // Gmail does not answer when the files are asked for: the look is good, and the next one decides, without new mail.
+    bench.fail(&account, "messages.get", json!({"error": "unavailable", "skip": 1, "times": 3}));
+    arrive(&account, "Altro ordine", json!({"files": file}));
+    assert_eq!(app.sync(&account), 1);
+    assert_eq!(decisions(&app), [DecisionState::Done, DecisionState::Done, DecisionState::Waiting]);
+    bench.requests();
+    assert_eq!(app.sync(&account), 0);
+    app.carry_out();
+    assert_eq!(labels("Altro ordine"), ["Con file"]);
+    assert_eq!((decisions(&app), contents()), (vec![DecisionState::Done; 3], 1));
+
+    assert_eq!(app.sync(&account), 0);
+    app.carry_out();
+    let requests = bench.requests();
+    assert!(count(&requests, "messages.get") == 0 && writes(&requests).is_empty(), "{requests:?}");
+    assert!(queue_is_empty(&app));
+}
+
+#[test]
+fn an_action_of_a_rule_whose_end_nobody_saw_is_settled_without_new_mail() {
+    let bench = Bench::new();
+    let account = over_api(bench.person("alba", &["modify"]));
+    arrive(&account, "Primo", json!({"labels": ["\\Inbox", "Clienti"]}));
+    let app = ready(&bench, &account);
+    label_when(&app, &account, subject("ordine"), "Clienti");
+    arrive(&account, "Ordine partito", json!({}));
+    arrive(&account, "Ordine perso", json!({}));
+    assert_eq!(app.sync(&account), 2);
+    // Qamille closes while Gmail answers: one of the two labels is there.
+    app.change(|store| {
+        store.undo_actions.clear();
+        for decision in &mut store.rule_decisions {
+            (decision.state, decision.undo_id) = (DecisionState::Uncertain, None);
+        }
+    });
+    let label = app.account(&account).remote.labels.into_iter().find(|label| label.name == "Clienti").unwrap().id;
+    relabel(&account, "Ordine partito", &[&label], &[]);
+    bench.requests();
+
+    assert_eq!(app.sync(&account), 0);
+    app.carry_out();
+    assert_eq!(writes(&bench.requests()), ["messages.modify"], "only the one that is missing");
+    assert_eq!(decisions(&app), [DecisionState::Done; 2]);
+    for subject in ["Ordine partito", "Ordine perso"] {
+        assert!(app.row(&account, subject).labels == ["Clienti"] && has(&there(&account, subject), "Clienti"), "{subject}");
+    }
+    assert!(queue_is_empty(&app));
+}
+
+// G11
+
+#[test]
+fn what_came_while_the_history_was_forgotten_meets_the_rules_in_silence() {
+    const DAY: i64 = 86_400_000;
+    let bench = Bench::new();
+    let account = over_api(bench.person("alba", &["modify"]));
+    arrive(&account, "Primo", json!({"labels": ["\\Inbox", "Clienti"]}));
+    let app = ready(&bench, &account);
+    label_when(&app, &account, subject("ordine"), "Clienti");
+    bench.pass(2 * DAY);
+    app.sync(&account);
+    drop(app);
+
+    // Received after the rule was written and before the last look: it was already there.
+    let before = api::Clock::now(&*bench.clock) - DAY;
+    arrive(&account, "Ordine di prima", json!({"at": before}));
+    bench.pass(10 * DAY);
+    // More than the first list has room for: the inventory finds the others.
+    for number in 0..30 {
+        arrive(&account, &format!("Ordine {number}"), json!({}));
+    }
+    google().order(json!({"do": "forgetHistory", "email": account.email}));
+
+    let app = App::new(&bench, &[&account]);
+    app.sync(&account);
+    assert!(app.rows(&account).len() < 32, "the first list has room for all of them");
+    app.finish(&bench, &account);
+    app.carry_out();
+    let labelled: Vec<String> = app.rows(&account).into_iter().filter(|row| row.subject.starts_with("Ordine") && row.labels == ["Clienti"]).map(|row| row.subject).collect();
+    assert!(labelled.len() == 30 && !labelled.contains(&"Ordine di prima".to_owned()), "{labelled:?}");
+    assert!(labelled.iter().all(|subject| has(&there(&account, subject), "Clienti")) && !has(&there(&account, "Ordine di prima"), "Clienti"));
+    assert_eq!(decisions(&app), [DecisionState::Done; 30]);
+    assert!(app.announced().is_empty(), "nobody is told of mail that is days old");
+    assert_eq!(app.account(&account).remote.inventory.since, None);
+
+    bench.requests();
+    app.sync(&account);
+    app.carry_out();
+    assert!(writes(&bench.requests()).is_empty(), "each one once");
 }

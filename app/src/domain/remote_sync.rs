@@ -71,6 +71,9 @@ pub struct Inventory {
     pub complete: bool,
     /// Rows with no verified identity when the walk ended: nobody can say which message they are.
     pub unverified: u32,
+    /// Until the walk is complete, when the look before it was: the messages received since came while nobody was
+    /// looking. `None` for the first walk of a mailbox: all of it was already there.
+    pub since: Option<i64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

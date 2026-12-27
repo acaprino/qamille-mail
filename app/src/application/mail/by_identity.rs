@@ -15,8 +15,8 @@ use crate::domain::{
     glance::mark,
     history::HistoryProgress,
     mail_identity::known,
-    message_rule,
-    model::{Account, Email, Store},
+    message_rule::{self, DecisionState, RuleDecision},
+    model::{Account, Attachment, Email, Store},
     remote_sync::{self, Inventory, RemoteLabel, RemoteState, RemoteSync, deleted, unverified},
     sync_merge,
     undo::messages_waiting,
@@ -32,6 +32,8 @@ const FIRST: usize = 25;
 const LABELS_SECS: i64 = 15 * 60;
 /// The messages downloaded and saved together for an account that keeps all its mail on this computer.
 const DOWNLOADS: usize = 10;
+/// The messages whose files a look asks for, when a rule needs them to decide.
+const FILES_AT_ONCE: usize = 10;
 
 /// The labels of every message, read from the lists of each label: 500 messages for the price of a quarter of one.
 /// Only for the messages that are here already, whose headers need not come again.
@@ -84,6 +86,8 @@ pub(super) struct Writing<'a> {
     held: HashSet<u64>,
     touched: Vec<u64>,
     events: Vec<AppEvent>,
+    /// The rules have put something in the queue of this process.
+    rules_due: bool,
 }
 
 impl MailService {
@@ -100,15 +104,17 @@ impl MailService {
     /// or in another one: the answer is old, and nothing of it is kept.
     pub(super) fn write_mailbox<T>(&self, account: &Account, seen: &Store, change: impl FnOnce(&mut Writing) -> AppResult<T>) -> AppResult<Option<T>> {
         let lock = self.account_lock(account.id);
-        let _guard = lock.lock().map_err(|_| AppError::storage("Mail operation lock failed"))?;
-        self.context.update_with_events(|store| {
+        let guard = lock.lock().map_err(|_| AppError::storage("Mail operation lock failed"))?;
+        let mut rules_due = false;
+        let written = self.context.update_with_events(|store| {
             let Some(own) = store.account(account.id).filter(|own| own.email == account.email && own.remote.step() == account.remote.step()).cloned() else {
                 return Ok((None, Vec::new()));
             };
             let held = messages_waiting(store);
-            let mut writing = Writing { store, account: own, seen, held, touched: Vec::new(), events: Vec::new() };
+            let mut writing = Writing { store, account: own, seen, held, touched: Vec::new(), events: Vec::new(), rules_due: false };
             let value = change(&mut writing)?;
-            let Writing { store, account: own, mut touched, mut events, .. } = writing;
+            let Writing { store, account: own, mut touched, mut events, rules_due: due, .. } = writing;
+            rules_due = due;
             let account_id = own.id;
             if let Some(kept) = store.accounts.iter_mut().find(|kept| kept.id == account_id) {
                 *kept = own;
@@ -119,7 +125,12 @@ impl MailService {
                 events.splice(0..0, [AppEvent::EmailChanged { account_id, ids: touched }, AppEvent::CountsChanged { account_id }]);
             }
             Ok((Some(value), events))
-        })
+        })?;
+        drop(guard);
+        if let Some(wake) = self.rule_queue.get().filter(|_| rules_due) {
+            wake();
+        }
+        Ok(written)
     }
 
     /// Reads what changed since the last look. `added` counts the messages that came with it, also when it ends badly.
@@ -176,7 +187,8 @@ impl MailService {
 
     /// The first look, and the one after the provider has forgotten the changes since the last: the place in the
     /// history, the newest messages of the Inbox, and an inventory to do again. What is here stays as it is until the
-    /// inventory reaches it. None of these messages is new mail, for a notification or for a rule.
+    /// inventory reaches it. No notification announces these messages, and the rules see those that came after the last
+    /// look (`Writing::enter_late`).
     fn begin(&self, source: &dyn MailboxSource, account: &Account, seen: &Store, added: &mut usize) -> AppResult<()> {
         let start = source.start(account)?;
         let inbox = start.labels.iter().find(|label| label.name == "\\Inbox").map(|label| label.id.as_str());
@@ -186,15 +198,15 @@ impl MailService {
         let now = self.context.clock.now();
         let written = self.write_mailbox(account, seen, |writing| {
             writing.account.remote.begin(start.cursor, start.labels, now);
+            // A walk that was not over leaves its own to this one.
+            writing.account.remote.inventory.since = account.remote.inventory.since.or(account.last_sync);
             let read: HashSet<u64> = found.iter().map(|(id, _)| *id).collect();
             for id in ids.iter().filter(|id| !read.contains(id)) {
                 writing.account.remote.wait_for(*id, false);
             }
-            let written = writing.enter(found, true)?;
+            let written = writing.enter_late(self, found, true)?;
             if account.last_sync.is_none() {
                 message_rule::imported(writing.store, account.id);
-            } else {
-                message_rule::passed_over(writing.store, account.id);
             }
             let history = &mut writing.account.history;
             *history = HistoryProgress { total: start.total, unread_notice_shown: history.unread_notice_shown, mark_read_before: history.mark_read_before, ..Default::default() };
@@ -228,11 +240,7 @@ impl MailService {
                 writing.receive(self, &lot, found)
             })?;
             let moved_on = written.is_none();
-            let (new, rules_due) = written.unwrap_or_default();
-            *added += new;
-            if let Some(wake) = self.rule_queue.get().filter(|_| rules_due) {
-                wake();
-            }
+            *added += written.unwrap_or_default();
             if let Some(error) = error {
                 return Err(error);
             }
@@ -255,6 +263,7 @@ impl MailService {
             own.remote.looked_at = Some(now);
             if own.remote.inventory.checked && !own.remote.inventory.complete && nothing_left {
                 own.remote.inventory.complete = true;
+                own.remote.inventory.since = None;
                 own.history.complete = true;
                 own.history.fetched = own.history.total;
                 own.history.last_error = None;
@@ -265,8 +274,47 @@ impl MailService {
         if let Some(last_id) = last_id {
             lock_set(&self.synced).insert(account_id, LastMerge { last_id, unlisted: Vec::new() });
             self.prove_sent(account_id);
+            if let Err(error) = self.reconsider(account_id) {
+                eprintln!("rules: what account {account_id} has left open was not decided: {}", error.code);
+            }
         }
         Ok(())
+    }
+
+    /// What the rules have left open is asked again at every look, also when no mail came: an action whose end nobody
+    /// saw, what a process without the queue noted, the messages whose files the headers do not name. The look that
+    /// calls this has gone well, and stays so whatever happens here.
+    fn reconsider(&self, account_id: u32) -> AppResult<()> {
+        let store = self.context.read_shared()?;
+        if self.rule_queue.get().is_none() || open_decisions(&store, account_id).next().is_none() {
+            return Ok(());
+        }
+        let (account, seen) = self.opened(account_id)?;
+        self.write_mailbox(&account, &seen, |writing| writing.reconsider(self, &HashMap::new()))?;
+
+        let (account, seen) = self.opened(account_id)?;
+        let mut waiting: Vec<(i64, u64)> = open_decisions(&seen, account_id).filter(|one| one.state == DecisionState::Waiting).map(|one| (one.at, one.email_id)).collect();
+        waiting.sort_unstable_by(|a, b| b.cmp(a));
+        // shortcut: ten messages that can never be read would hold the older ones. Set them aside if the pilot meets them.
+        let ids: Vec<u64> = waiting.into_iter().map(|(_, id)| id).take(FILES_AT_ONCE).collect();
+        let mut files: HashMap<u64, Vec<Attachment>> = HashMap::new();
+        let mut error = None;
+        for row in seen.emails.pick(&ids, Parts::Heads)?.iter().filter(|row| row.remote_only && row.folder == "Inbox") {
+            match self.context.mail.load_body_preview(&account, row) {
+                Ok(email) => drop(files.insert(row.id, email.attachments)),
+                Err(failed) => {
+                    let over = failed.code == PAUSED || failed.code == "sign_in_expired";
+                    error = Some(failed);
+                    if over {
+                        break;
+                    }
+                }
+            }
+        }
+        if !files.is_empty() {
+            self.write_mailbox(&account, &seen, |writing| writing.reconsider(self, &files))?;
+        }
+        error.map_or(Ok(()), Err)
     }
 
     /// One step of the work behind the looks; `Ok(true)` when another one is due right away.
@@ -308,7 +356,8 @@ impl MailService {
         let page = match source.page(account, None, &remote.inventory.page, PAGE, Pace::Spare) {
             Err(error) if error.code == PAGE_EXPIRED => {
                 self.write_mailbox(account, seen, |writing| {
-                    writing.account.remote.inventory = Inventory::default();
+                    let inventory = &mut writing.account.remote.inventory;
+                    *inventory = Inventory { since: inventory.since, ..Default::default() };
                     Ok(())
                 })?;
                 return Ok(true);
@@ -344,8 +393,7 @@ impl MailService {
             let (found, aside): (Vec<_>, Vec<_>) = found.into_iter().partition(|(_, listed)| {
                 listed.as_ref().is_some_and(|listed| !listed.later && !own.placement(&listed.email.remote_labels).0.skip)
             });
-            writing.enter(found, false)?;
-            message_rule::passed_over(writing.store, account.id);
+            writing.enter_late(self, found, false)?;
             let inventory = &mut writing.account.remote.inventory;
             let mut fetched = inventory.done + resolved;
             if over {
@@ -426,8 +474,7 @@ impl MailService {
                 writing.account.remote.inventory.unverified = doubtful;
                 return Ok(());
             }
-            writing.enter(found, false)?;
-            message_rule::passed_over(writing.store, account.id);
+            writing.enter_late(self, found, false)?;
             Ok(())
         })?;
         if let Some(error) = error {
@@ -472,8 +519,7 @@ impl MailService {
             let later = came.iter().any(|(_, listed)| listed.as_ref().is_some_and(|listed| listed.later));
             let written = self.write_mailbox(&account, &seen, |writing| {
                 let now = came.into_iter().filter(|(_, listed)| listed.as_ref().is_some_and(|listed| !listed.later)).collect();
-                let written = writing.enter(now, false)?;
-                message_rule::passed_over(writing.store, account_id);
+                let written = writing.enter_late(self, now, false)?;
                 Ok(written.iter().filter(|one| one.new).count())
             })?;
             found.error = error;
@@ -561,6 +607,11 @@ impl MailService {
             _ => Ok(any),
         }
     }
+}
+
+/// The decisions of the rules about the messages of an account that a look can close.
+fn open_decisions(store: &Store, account_id: u32) -> impl Iterator<Item = &RuleDecision> {
+    store.rule_decisions.iter().filter(move |one| one.account_id == account_id && matches!(one.state, DecisionState::Waiting | DecisionState::Uncertain))
 }
 
 /// The next messages to read of those the changes named. One the person is acting on waits for the end of the action.
@@ -757,10 +808,60 @@ impl Writing<'_> {
         id
     }
 
+    /// Of the messages just written, those of the Inbox, as the rules look at them.
+    fn inbox(&self, written: &[Written]) -> Vec<message_rule::Listed> {
+        let here = |one: &&Written| self.store.email(one.id).is_some_and(|row| row.folder == "Inbox");
+        written.iter().filter(here).map(|one| message_rule::Listed { id: one.id, received: one.received, files_unknown: one.files_unknown }).collect()
+    }
+    fn ask_rules(&mut self, mail: &MailService, listed: &[message_rule::Listed], announced: &mut Vec<u64>) {
+        self.rules_due |= message_rule::receive(self.store, self.account.id, listed, announced, mail.rule_queue.get().is_some(), mail.context.clock.now_ms());
+    }
+
+    /// Writes messages that no change told of as new mail, so none of them is announced. After the provider has
+    /// forgotten its changes, those received since the last look are new for the rules of the person all the same,
+    /// however late they are found. The others were already there.
+    fn enter_late(&mut self, mail: &MailService, found: Vec<(u64, Option<Listed>)>, sorted: bool) -> AppResult<Vec<Written>> {
+        let since = self.account.remote.inventory.since.map(|since| since - ARRIVAL_SLACK_SECS);
+        let (late, old): (Vec<_>, Vec<_>) = found.into_iter().partition(|(_, listed)| {
+            listed.as_ref().zip(since).is_some_and(|(listed, since)| listed.email.received_at.unwrap_or(listed.email.date) >= since)
+        });
+        let mut written = self.enter(old, sorted)?;
+        message_rule::passed_over(self.store, self.account.id);
+        if !late.is_empty() {
+            let late = self.enter(late, sorted)?;
+            let inbox = self.inbox(&late);
+            self.ask_rules(mail, &inbox, &mut Vec::new());
+            written.extend(late);
+        }
+        Ok(written)
+    }
+
+    /// Asks the rules again about what they have left open; `files`: those of the messages whose list was just read.
+    fn reconsider(&mut self, mail: &MailService, files: &HashMap<u64, Vec<Attachment>>) -> AppResult<()> {
+        let named: Vec<u64> = files.iter().filter(|(_, files)| !files.is_empty()).map(|(id, _)| *id).collect();
+        let touched = &mut self.touched;
+        self.store.emails.change_each(&named, |row| {
+            if row.remote_only && row.attachments.is_empty() {
+                row.attachments = files[&row.id].clone();
+                touched.push(row.id);
+            }
+        });
+        // One that is still to read again says nothing of where it is now.
+        let unread: HashSet<u64> = self.account.remote.waiting.iter().map(|waiting| waiting.id).collect();
+        let open: Vec<u64> = open_decisions(self.store, self.account.id).map(|one| one.email_id).collect();
+        let rows = self.store.emails.pick(&open, Parts::Heads)?;
+        let listed: Vec<message_rule::Listed> = rows
+            .iter()
+            .filter(|row| row.folder == "Inbox" && row.remote_global_id.is_none_or(|id| !unread.contains(&id)))
+            .map(|row| message_rule::Listed { id: row.id, received: row.date, files_unknown: !files.contains_key(&row.id) })
+            .collect();
+        self.ask_rules(mail, &listed, &mut Vec::new());
+        Ok(())
+    }
+
     /// Writes a group of the messages the changes named. Those that came in since the last look are new mail, for the
-    /// notifications and for the rules of the person; the others are not, whenever they were received. Answers how many
-    /// messages are new here, and whether the rules have something to do.
-    fn receive(&mut self, mail: &MailService, lot: &[u64], found: Vec<(u64, Option<Listed>)>) -> AppResult<(usize, bool)> {
+    /// notifications and for the rules of the person; the others are not announced. Answers how many messages are new here.
+    fn receive(&mut self, mail: &MailService, lot: &[u64], found: Vec<(u64, Option<Listed>)>) -> AppResult<usize> {
         let account_id = self.account.id;
         let read: HashSet<u64> = found.iter().map(|(id, _)| *id).collect();
         let waiting = std::mem::take(&mut self.account.remote.waiting);
@@ -769,8 +870,7 @@ impl Writing<'_> {
         let (left, asked): (Vec<_>, Vec<_>) = waiting.into_iter().filter(|waiting| !read.contains(&waiting.id)).partition(|waiting| !lot.contains(&waiting.id));
         self.account.remote.waiting = left.into_iter().chain(asked).collect();
         let (new, other): (Vec<_>, Vec<_>) = found.into_iter().partition(|(id, _)| new.contains(id));
-        let mut written = self.enter(other, true)?;
-        message_rule::passed_over(self.store, account_id);
+        let mut written = self.enter_late(mail, other, true)?;
         let arrivals = self.enter(new, true)?;
         // As in every synchronization: the first one of this process only says where new mail begins.
         let since = self.account.last_sync.filter(|_| lock_set(&mail.synced).contains_key(&account_id)).map(|last| last - ARRIVAL_SLACK_SECS);
@@ -781,14 +881,10 @@ impl Writing<'_> {
             .map(|one| one.id)
             .collect();
         written.extend(arrivals);
-        let inbox: Vec<message_rule::Listed> = written
-            .iter()
-            .filter(|one| row(self.store, one.id).is_some_and(|(inbox, _)| inbox))
-            .map(|one| message_rule::Listed { id: one.id, received: one.received, files_unknown: one.files_unknown })
-            .collect();
-        let rules_due = message_rule::receive(self.store, account_id, &inbox, &mut announced, mail.rule_queue.get().is_some(), mail.context.clock.now_ms());
+        let inbox = self.inbox(&written);
+        self.ask_rules(mail, &inbox, &mut announced);
         self.events.push(AppEvent::MailArrived { account_id, ids: announced });
-        Ok((written.iter().filter(|one| one.new).count(), rules_due))
+        Ok(written.iter().filter(|one| one.new).count())
     }
 }
 

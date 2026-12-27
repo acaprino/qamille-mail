@@ -156,19 +156,35 @@ fn pu04_a_promised_file_is_asked_before_the_queue_and_only_a_new_send_leaves_wit
 }
 
 #[test]
-fn pu05_the_expressions_of_version_one_promise_a_file() {
-    assert_eq!(send_review::EXPRESSIONS_VERSION, 1, "a new version needs its own examples here and in the guide");
+fn pu05_the_expressions_of_version_two_promise_a_file() {
+    assert_eq!(send_review::EXPRESSIONS_VERSION, 2, "a new version needs its own examples here and in the guide");
     for text in [
         // Italian
         "In allegato il contratto", "Ti allego la fattura", "Vi allego i documenti.", "Allego: fattura e DDT",
         "Trovi allegato il preventivo", "Vedi offerta.pdf", "Vedi «Listino.XLSX».", "vedi l'offerta.docx",
+        "Alleghiamo la fattura.", "Vi alleghiamo la documentazione.", "Si allega la documentazione.", "Ho allegato il contratto.",
+        "Ti ho allegato la fattura.", "Allegata trovi la fattura.", "Trovi allegata la fattura.", "Trova allegata la fattura.",
+        "Trovate allegato il documento.", "Troverai allegato il contratto.", "La fattura è allegata.", "Come da documento allegato.",
+        "Allegati i documenti richiesti.", "Ciao, allegata la fattura di dicembre.", "- Allegata la fattura",
+        "Allegata alla presente la fattura.", "Ti mando la fattura allegata.", "Ti invio l'allegato.", "Le inoltro la mail allegata",
+        "Vedi allegato.", "Ecco l'allegato", "Vedi il file offerta.pdf", "Ecco il file offerta.pdf", "Ti giro offerta.pdf",
         // English
         "Please find attached the contract", "I've attached the invoice", "I’ve attached it", "See attached.",
-        "See report.zip", "PLEASE FIND ATTACHED",
+        "See report.zip", "PLEASE FIND ATTACHED", "I have attached the contract.", "I attach the invoice.", "I attached the invoice.",
+        "I am attaching the invoice.", "I'm attaching the invoice.", "We've attached the report", "Attached is the contract.",
+        "Attached you will find the invoice.", "Hi, attached please find our offer", "Please see the attached invoice.",
+        "Please see the enclosed contract", "Please find the invoice attached.", "Please find enclosed the contract.",
+        "You will find the invoice attached", "The invoice is attached.", "Here's the file report.pdf",
         // Spaces and line breaks of the text
         "Buongiorno,\u{a0}in \u{2003} allegato la bozza", "Come promesso, trovi in\nallegato la bozza",
-        // Another sentence stays silent only for itself
+        // Another sentence stays silent only for itself, and another matter of the same one too
         "Nessun allegato ieri. Oggi ti allego la fattura", "Senza allegati\nIn allegato il contratto",
+        "Non vengo ma ti allego il verbale", "Non posso venire: vedi il file verbale.docx",
+        "Se vuoi approfondire, in allegato trovi il rapporto", "Non dimenticare di leggere il contratto in allegato",
+        "Grazie della telefonata, in allegato il contratto", "Grazie mille in allegato trovi il contratto",
+        "Ho ricevuto la tua mail e ti allego il contratto", "Ho letto il contratto e in allegato trovi le mie note",
+        // A day named before it does not tell a promise for that day from a file for that day
+        "Per la riunione di domani ti allego l'ordine del giorno",
     ] {
         assert_eq!(send_review::warnings(&plain(text)), [MissingAttachment], "{text}");
     }
@@ -176,6 +192,17 @@ fn pu05_the_expressions_of_version_one_promise_a_file() {
         "Nessun allegato", "Senza allegati", "Non allego nulla", "Non ti allego il file, lo trovi in cartella", "No attachments",
         "Ti invierò il documento domani", "Un’allegoria del commercio", "Vedi la pagina 3 del pdf", "Vedi, offerta.pdf è già tua",
         "I will see you at the office", "The unattached file", "Oggi in ufficio, allegato o no",
+        // No file, or not now
+        "Non lo allego perché è troppo grande.", "Non te lo allego, lo trovi sul sito.", "Non le allego nulla.", "Se vuoi te lo allego.",
+        "La fattura non è allegata", "Ti mando la mail senza allegati", "Nothing to see attached.", "I haven't attached anything",
+        // The file of somebody else
+        "Grazie per il file in allegato.", "Ho ricevuto i documenti in allegato alla tua mail.", "Manca il file in allegato.",
+        "Non vedo nulla in allegato, puoi rimandarmelo?", "Non c'era niente in allegato.", "Hai dimenticato il contratto in allegato?",
+        "Puoi mandarmi il contratto in allegato?", "Mi mandi la fattura in allegato?", "La fattura, allegata alla tua mail, è sbagliata",
+        "Il contratto allegato alla tua mail non si apre", "I did not see attached files.", "Thanks for the file attached",
+        "I can't find the file attached to your mail", "The attached file you sent does not open",
+        // A file that is only named
+        "Il file si chiama offerta.pdf", "Ecco come aprire listino.pdf", "Ho aperto offerta.pdf e va bene",
         // Addresses
         "Leggi https://example.com/in%20allegato/offerta.pdf", "Vedi https://example.com/offerta.pdf", "Vedi www.example.com/offerta.pdf",
         "Scrivi a allego@example.com", "Compra su allego.example", "Vedi example.com/allego",

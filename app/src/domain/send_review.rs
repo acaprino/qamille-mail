@@ -5,24 +5,52 @@ use super::outbox::SendWarning;
 use super::richdoc::RichDoc;
 use super::richtext;
 
-/// The version of the two lists below. It goes up with every change to them, together with their examples in
+/// The version of the lists below. It goes up with every change to them, together with their examples in
 /// `app/tests/send_review.rs` and in `docs/posta-uso-quotidiano.md`.
-pub const EXPRESSIONS_VERSION: u32 = 1;
+pub const EXPRESSIONS_VERSION: u32 = 2;
 
-/// Words that promise a file. «allego» alone covers «ti allego» and «vi allego»; `FILE` is a file name.
-const PROMISES: [&str; 8] = [
+/// Words that promise a file, and only its sender says them. In an expression `a|b` is either word, a word in capitals
+/// one of its `group`, `..` up to four words, `*` up to four `FILLERS`, `^` the start of a sentence or what follows a
+/// comma, and `FILE` a file name.
+const PROMISES: [&str; 11] = [
     // Italian
-    "in allegato", "allego", "trovi allegato", "vedi <file>",
+    "allego|alleghiamo", "si allega|allegano", "ho|abbiamo allegato", "in allegato TROVI|IL", "ALLEGATO TROVI",
+    "ALLEGATO alla presente", "^ ALLEGATO IL",
     // English
-    "please find attached", "i ve attached", "see attached", "see <file>",
+    "i|we attach|attached", "i|we have|ve attached|enclosed", "i|we am|m|are|re attaching",
+    "^ attached|enclosed is|are|you|please|the|a|my|our",
 ];
-/// Words that say there is none: they silence their own sentence and no other.
-const DENIALS: [&str; 6] = [
+/// Words that promise a file unless they speak of one that somebody else sends (`OF_OTHERS`).
+const LIKELY_PROMISES: [&str; 14] = [
     // Italian
-    "nessun allegato", "senza allegati", "non allego", "non ti allego", "non vi allego",
+    "in allegato", "TROVI .. ALLEGATO", "INVIO .. ALLEGATO", "VEDI|vedere|vedasi * ALLEGATO", "è|sono ALLEGATO",
+    "come da .. ALLEGATO", "VEDI * <file>", "ti|vi|le|te|ve INVIO * <file>",
     // English
-    "no attachments",
+    "find .. attached|enclosed", "see|review|check|open|read the attached|enclosed", "see attached|enclosed",
+    "is|are attached|enclosed", "see * <file>", "here is|are|s * <file>",
 ];
+/// They say there is none, or not now, when they stand in a promise or in the four words before it.
+const DENIALS: &str = "non né nessun nessuno nessuna senza se no not t cannot never nothing without if";
+/// They say who has the file, in the same places.
+const OF_OTHERS: &str = "grazie ricevuto ricevuta ricevuti ricevute manca mancano mancava mancavano dimenticato mandami \
+    inviami mandarmi inviarmi rimandami rimandarmi mandi invii thanks thank received missing forgot send";
+/// What stands before one of these, or before a `GAP`, is another matter.
+const TURNS: &str = "e ed ma però and but";
+/// Words between «vedi» or «here is» and the file.
+const FILLERS: &str = "il lo la l i gli le un una mio nostro questo file documento documenti pdf the a an my our this document";
+
+/// The words a name in capitals stands for; any other word stands for itself.
+fn group(word: &str) -> &str {
+    match word {
+        "ALLEGATO" => "allegato|allegata|allegati|allegate",
+        "TROVI" => "trovi|trova|trovate|troverai|troverà|troverete",
+        "INVIO" => "mando|invio|giro|inoltro|trasmetto",
+        "VEDI" => "vedi|veda|vedete|ecco",
+        "IL" => "il|lo|la|l|i|gli|le|un|una",
+        word => word,
+    }
+}
+
 const FILE: &str = "<file>";
 const FILE_EXTENSIONS: [&str; 5] = ["pdf", "docx", "xlsx", "pptx", "zip"];
 const PICTURE_EXTENSIONS: [&str; 7] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg"];
@@ -149,14 +177,41 @@ fn without_quotations(html: &str) -> String {
 }
 
 fn promises_file(text: &str) -> bool {
-    sentences(text).iter().any(|sentence| says(sentence, &PROMISES) && !says(sentence, &DENIALS))
+    sentences(text).iter().any(|sentence| {
+        says(sentence, &PROMISES, &[DENIALS]) || says(sentence, &LIKELY_PROMISES, &[DENIALS, OF_OTHERS])
+    })
 }
 
-fn says(sentence: &[String], expressions: &[&str]) -> bool {
+/// Whether the sentence has one of the expressions, with no word of `silencing` in it or just before it.
+fn says(sentence: &[String], expressions: &[&str], silencing: &[&str]) -> bool {
     expressions.iter().any(|expression| {
-        let words: Vec<&str> = expression.split(' ').collect();
-        sentence.windows(words.len()).any(|run| run.iter().zip(&words).all(|(said, word)| said == word))
+        let first = expression.strip_prefix("^ ");
+        let words: Vec<&str> = first.unwrap_or(expression).split(' ').collect();
+        (0..sentence.len()).filter(|&at| first.is_none() || at == 0 || sentence[at - 1] == GAP).any(|at| {
+            matched(&sentence[at..], &words).is_some_and(|length| {
+                sentence[..at].iter().rev().take(4).take_while(|word| *word != GAP && !in_list(TURNS, word))
+                    .chain(&sentence[at..at + length])
+                    .all(|word| !silencing.iter().any(|list| in_list(list, word)))
+            })
+        })
     })
+}
+
+/// How many words the expression takes from the start of `said`, when they are its words.
+fn matched(said: &[String], expression: &[&str]) -> Option<usize> {
+    let Some((first, rest)) = expression.split_first() else { return Some(0) };
+    if let ".." | "*" = *first {
+        let skipped = said.iter().take(4).take_while(|word| *word != GAP && (*first == ".." || in_list(FILLERS, word))).count();
+        return (0..=skipped).find_map(|skip| Some(skip + matched(&said[skip..], rest)?));
+    }
+    let word = said.first()?;
+    first.split('|').any(|one| group(one).split('|').any(|one| one == word))
+        .then(|| matched(&said[1..], rest))?
+        .map(|length| length + 1)
+}
+
+fn in_list(list: &str, word: &str) -> bool {
+    list.split(' ').any(|one| one == word)
 }
 
 /// The text as sentences of lower case words, with `GAP` between words that do not follow each other. A line ends its

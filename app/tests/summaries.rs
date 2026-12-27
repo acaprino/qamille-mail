@@ -2,6 +2,9 @@
 //! looks like the answer): nothing is asked without consent, a summary only suggests where to look, and it goes
 //! with what it was written from. The service that writes them is a fake one that counts what it is given.
 //!
+//! The last ones are of phase 7: conversations, vectors and summaries come one at a time, a copy of the folder has
+//! all of them, and what is made from the mail can be thrown away and made again.
+//!
 //! The indexes are written under `QAMILLE_DATA`, which is of the whole process: the tests take turns.
 use qamille::{
     application::{
@@ -38,7 +41,7 @@ mod quiet_context;
 mod saved_conversations;
 use quiet_context::TestClock;
 use sample::{CERTIFIED, WORK, id, mail};
-use saved_conversations::{Scratch, build, save};
+use saved_conversations::{Scratch, assert_saved, build, save};
 
 static TURN: Mutex<()> = Mutex::new(());
 const HOUR: i64 = 3_600;
@@ -118,18 +121,21 @@ impl App {
     fn with(store: &Store, now: i64) -> App {
         let turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
         let scratch = Scratch::new();
+        std::fs::write(scratch.0.join("store-engine.txt"), "sqlite").unwrap();
+        let app = Self::start(scratch, now, Arc::default(), Arc::default(), turn);
+        save(app.repository.as_ref(), store);
+        build(&app.repository, now, 250);
+        app
+    }
+    /// Qamille starts on the folder of `scratch`.
+    fn start(scratch: Scratch, now: i64, compute: Arc<FakeCompute>, writer: Arc<Writer>, turn: MutexGuard<'static, ()>) -> App {
         // The tests of this file read it only while they hold the turn.
         unsafe { std::env::set_var("QAMILLE_DATA", &scratch.0) };
-        std::fs::write(scratch.0.join("store-engine.txt"), "sqlite").unwrap();
         let repository = Arc::new(SqliteStoreRepository::open(scratch.db()).unwrap());
-        save(repository.as_ref(), store);
-        build(&repository, now, 250);
-        let compute = Arc::new(FakeCompute::default());
         let clock = Arc::new(TestClock(AtomicI64::new(now)));
         let mut context = Arc::into_inner(quiet_context::context_with(repository.clone(), clock.clone())).unwrap();
         context.compute = compute.clone();
         let context = Arc::new(context);
-        let writer: Arc<Writer> = Arc::default();
         let search = Arc::new(LocalSearch::new(compute.clone()));
         let summaries = service(&context, &writer, &scratch);
         App { repository, clock, compute, context, search, writer, summaries, scratch, _turn: turn }
@@ -482,4 +488,123 @@ fn a_file_of_summaries_that_cannot_be_read_is_written_again() {
     app.work_later();
     assert_eq!((app.requests(), app.state()), (2, "ready"));
     assert!(app.summaries.of(id::QUOTE).unwrap().is_some());
+}
+
+impl App {
+    /// The conversations kept on the disk are thrown away, as after an update or a failure: the lists use the mail
+    /// itself until they are made again.
+    fn forget_conversations(&self) {
+        rusqlite::Connection::open(self.scratch.db())
+            .unwrap()
+            .execute_batch(
+                "DELETE FROM conversation_rows; DELETE FROM conversation_keys; DELETE FROM conversation_members;
+                 DELETE FROM conversations; DELETE FROM conversation_state; DELETE FROM index_jobs;",
+            )
+            .unwrap();
+    }
+    /// The conversations of the inbox, what a search finds, and the messages closest to a question.
+    fn mail(&self) -> (serde_json::Value, Vec<u64>, Vec<(u64, f32)>) {
+        let mail = MailService::new(self.context.clone()).with_search_index(self.search.clone());
+        let inbox = mail.list(MailQuery { folder: "Inbox".into(), threads: true, limit: 50, ..Default::default() }).unwrap();
+        let store = self.repository.read().unwrap();
+        let question = ParsedQuery::parse(&store, "totale preventivo cantiere", 0).unwrap();
+        let close = self.search.search_reported(&store, &question, 20).unwrap().hits;
+        let mut inbox = serde_json::to_value(&inbox).unwrap();
+        for row in inbox["items"].as_array_mut().unwrap() {
+            // Only to be given back: it is made in another way when the conversations are not kept.
+            assert!(row.as_object_mut().unwrap().remove("members_revision").is_some());
+        }
+        (inbox, self.listed("PRV-418"), close.iter().map(|hit| (hit.email_id, hit.score)).collect())
+    }
+    fn summary(&self) -> serde_json::Value {
+        serde_json::to_value(self.summaries.of(id::QUOTE).unwrap()).unwrap()
+    }
+}
+
+#[test]
+fn every_part_comes_on_its_own_and_none_is_needed() {
+    let mut first = None;
+    for parts in 0..8 {
+        let [conversations, indexes, summaries] = [1, 2, 4].map(|part| parts & part != 0);
+        let mut app = App::new();
+        if !conversations {
+            app.forget_conversations();
+        }
+        if indexes {
+            app = app.indexed();
+        }
+        if summaries {
+            app = app.written();
+        }
+        let (inbox, mut found, _) = app.mail();
+        found.sort_unstable();
+        assert!(!found.is_empty());
+        let seen = first.get_or_insert_with(|| (inbox.clone(), found.clone()));
+        assert_eq!((&inbox, &found), (&seen.0, &seen.1), "conversations {conversations}, indexes {indexes}, summaries {summaries}");
+        assert!(ids(&app.ask("Qual è il totale del preventivo PRV-418?").sources).contains(&id::AGREEMENT));
+        assert_eq!(app.requests(), usize::from(summaries));
+    }
+}
+
+fn copy(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_copy_of_the_folder_has_everything_and_what_is_made_from_the_mail_can_be_made_again() {
+    let app = App::new().indexed().written();
+    let (mail, summary, work) = (app.mail(), app.summary(), app.compute.inferences());
+    let store = serde_json::to_value(app.repository.read().unwrap()).unwrap();
+    assert!(!summary.is_null());
+    let now = app.clock.0.load(Ordering::SeqCst);
+
+    // Qamille is closed, the folder copied, and the original goes on.
+    let App { repository, context, search, summaries, scratch, compute, writer, _turn: turn, .. } = app;
+    drop((repository, context, search, summaries));
+    let kept = Scratch::new();
+    copy(&scratch.0, &kept.0);
+    let original = App::start(scratch, now, compute.clone(), writer.clone(), turn);
+    original.change(|store| store.emails.retain(|email| email.id != id::AGREEMENT));
+    original.summaries.configure(WORK, None, false).unwrap();
+    assert_ne!(original.mail(), mail);
+    let App { repository, context, search, summaries, scratch: _original, _turn: turn, .. } = original;
+    drop((repository, context, search, summaries));
+
+    let app = App::start(kept, now, compute.clone(), writer.clone(), turn);
+    assert_eq!((app.mail(), app.summary()), (mail.clone(), summary.clone()));
+    assert_eq!(serde_json::to_value(app.repository.read().unwrap()).unwrap(), store, "mail, drafts, tasks, reminders and settings");
+    assert_eq!((app.work_later(), app.requests()), (0, 1), "the summary is not asked for again");
+    assert_eq!((compute.inferences().documents, compute.inferences().segmentations), (work.documents, work.segmentations));
+
+    // The conversations are thrown away: the same lists without them, then with the ones made again from the mail.
+    app.forget_conversations();
+    assert_eq!(app.mail(), mail);
+    build(&app.repository, now, 3);
+    assert_saved(&app.scratch.db(), &app.repository.read().unwrap(), now);
+    assert_eq!((app.mail(), app.summary()), (mail.clone(), summary));
+
+    // So are the words, the vectors and the summaries.
+    for folder in ["search-lexical", "search-vectors", "conversation-summaries"] {
+        std::fs::remove_dir_all(app.scratch.0.join(folder)).unwrap();
+    }
+    let (inbox, mut found, _) = app.mail();
+    let mut expected = mail.1.clone();
+    found.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!((inbox, found), (mail.0.clone(), expected));
+    assert!(app.summary().is_null());
+    let app = app.indexed();
+    assert_eq!(app.mail(), mail);
+    assert!(app.work_later() > 0);
+    assert_eq!(app.requests(), 2, "whoever agreed has it written again");
+    assert!(!app.summary().is_null());
 }

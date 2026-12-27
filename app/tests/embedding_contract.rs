@@ -1,4 +1,4 @@
-//! The embedding contract from the side of the app (E1 to E7 and E9 of
+//! The embedding contract from the side of the app (E1 to E9 of
 //! `docs/specs/2026-12-27-embedding-design.md`): any space, length and prompt takes the same path,
 //! two spaces are never compared, and no failure of the service or of the disk loses a vector or
 //! publishes half of one. No test names a model that the app would have to know.
@@ -20,10 +20,11 @@ use qamille::{
         storage::StorageLimit,
     },
     infrastructure::{
-        fake_compute::{FakeCompute, bag_of_words, profile},
+        fake_compute::{FakeCompute, Inferences, bag_of_words, profile},
         gateways::LocalSearch,
         http_compute::{Endpoint, FixedEndpoint, HttpCompute},
         meeting_repository::WorkspaceUiLock,
+        rag,
         rag_segments::source_text,
         store_migration::{self, OpenedStore},
         vector_index::{self, Passage, Segment, VectorIndex},
@@ -741,6 +742,38 @@ fn e7_an_interruption_at_any_point_repeats_no_work_and_loses_none() {
     assert_eq!(world.coverage(1).ready + world.coverage(1).other_space, 2);
 }
 
+/// Phase 7 of the plan: Qamille starts again at every step while the vectors are made anew, and a third
+/// service takes the place of the second one halfway.
+#[test]
+fn e7_new_starts_and_another_service_halfway_leave_every_message_an_answer() {
+    let mut world = World::new(fake("first", 256, false), &[1, 2, 3], [1, 2, 3].iter().flat_map(|account| invoice_and_train(*account)).collect());
+    world.run();
+    // One step makes the vectors of one account.
+    for (name, steps) in [("second", 1), ("third", 100)] {
+        let service = fake(name, 256, false);
+        world.connect(service.clone());
+        world.indexer.reindex_vectors().unwrap();
+        for _ in 0..steps {
+            world.connect(service.clone());
+            let more = world.indexer.step().unwrap();
+            let made: Vec<u64> = [11, 21, 31].into_iter().filter(|id| world.vectors(*id).expect("the old ones until the new ones are there").space == space(name, 256)).collect();
+            let answer = world.ask("bonifico ottobre");
+            let (mut found, mut close) = (answer.ids(), answer.by_meaning());
+            found.sort_unstable();
+            close.sort_unstable();
+            assert_eq!((found, close), (vec![11, 21, 31], made.clone()), "{name}: the words everywhere, the meaning where the vectors are of the service in use");
+            assert_eq!(answer.missing, (made.len() < 3).then_some(compute::SEMANTIC_PARTIAL));
+            if !more {
+                break;
+            }
+        }
+        let documents: usize = [1, 2, 3].iter().flat_map(|account| [account * 10 + 1, account * 10 + 2]).map(|id| world.vectors(id).unwrap()).filter(|vectors| vectors.space == space(name, 256)).map(|vectors| vectors.passages.len()).sum();
+        assert_eq!(service.inferences().documents, documents, "{name}: no passage twice");
+        assert_eq!(world.coverage(1), VectorCoverage { ready: 2, ..Default::default() });
+        assert_eq!(world.coverage(3), if steps == 1 { VectorCoverage { other_space: 2, ..Default::default() } } else { VectorCoverage { ready: 2, ..Default::default() } });
+    }
+}
+
 #[test]
 fn e7_a_full_account_publishes_nothing_and_goes_on_when_there_is_room() {
     let service = fake("a-space", 256, true);
@@ -789,7 +822,58 @@ fn e7_damaged_vectors_leave_the_words_and_are_made_again_on_request() {
     assert_eq!(world.ask("bonifico ottobre").by_meaning(), [11]);
 }
 
-// --- E9 and the ranking ---------------------------------------------------------------------------
+// --- E8, E9 and the ranking -----------------------------------------------------------------------
+
+/// Every search compares the question with the vectors that are published now: nothing else, that could
+/// be late or missing, says which messages are close.
+#[test]
+fn e8_a_permitted_part_with_recent_changes_is_compared_whole_and_costs_no_inference() {
+    const TOPICS: [&str; 5] = ["fattura", "bonifico", "treno", "hotel", "contratto"];
+    // Two topics, the first one said up to four times: no message has the three of the question.
+    let about = |id: usize| format!("{}{}", format!("{} ", TOPICS[id % 5]).repeat(1 + id % 4), TOPICS[id / 5 % 5]);
+    let sent = |id: u64| {
+        let account = if id % 2 == 1 { 1 } else { 2 };
+        Email { from_addr: if id.is_multiple_of(3) { "paolo@example.com" } else { "maria@example.com" }.into(), ..message(id, account, "Oggetto", &about(id as usize)) }
+    };
+    let service = fake("exact", 64, false);
+    let world = World::new(service.clone(), &[1, 2], (1..=80).map(sent).collect());
+    world.run();
+    // One message says something else, one has just arrived, one is gone and its vectors are still there.
+    world.change(|store| {
+        let changed = store.email_mut(7).unwrap();
+        (changed.body, changed.remote_content_hash) = ("treno bonifico".into(), "hash-7-again".into());
+        store.emails.push(sent(85));
+    });
+    world.a_minute_later();
+    world.run();
+    world.change(|store| store.emails.retain(|email| email.id != 61));
+    let work = service.inferences();
+
+    let mut permitted = world.store();
+    permitted.accounts.retain(|account| account.id == 1);
+    permitted.emails.retain(|email| email.account_id == 1);
+    let query = ParsedQuery::parse(&permitted, "from:maria@example.com fattura bonifico treno", 0).unwrap();
+    let report = world.search.search_reported(&permitted, &query, 10).unwrap();
+
+    // The same ranking made here, from the vectors of each permitted message.
+    let question = bag_of_words("fattura bonifico treno", 64);
+    let score = |vector: &[f32]| vector.iter().zip(&question).map(|(a, b)| a * b).sum::<f32>();
+    let closest = |id: u64| world.vectors(id).unwrap().passages.iter().map(|passage| score(&passage.vector)).fold(f32::MIN, f32::max);
+    let sources: Vec<u64> = (1..=80).chain([85]).filter(|id| id % 2 == 1 && id % 3 != 0 && *id != 61).collect();
+    let mut exact: Vec<f32> = sources.iter().map(|id| closest(*id)).collect();
+    exact.sort_by(|a, b| b.total_cmp(a));
+    let least = exact[0] - rag::SCORE_WINDOW;
+    exact.retain(|score| *score >= least);
+    assert_eq!((report.coverage.messages, report.coverage.meaning), (sources.len(), Some(sources.len())), "every permitted message, and no other");
+    let mut found: Vec<u64> = report.hits.iter().map(|hit| hit.email_id).collect();
+    assert_eq!(found[0], 7, "the message as it is now");
+    for (hit, best) in report.hits.iter().zip(&exact) {
+        assert!((hit.score - best).abs() < 1e-5 && (hit.score - closest(hit.email_id)).abs() < 1e-5, "message {}", hit.email_id);
+    }
+    found.sort_unstable();
+    assert_eq!((found, exact.len()), (vec![1, 5, 7, 11, 35, 55, 77, 85], 8));
+    assert_eq!(service.inferences(), Inferences { queries: work.queries + 1, ..work });
+}
 
 #[test]
 fn e9_one_question_serves_every_account_and_the_one_left_behind_answers_with_its_words() {

@@ -987,7 +987,14 @@ const steps = [
   }],
   ['Senza rete la posta resta leggibile, si può rinunciare a un’azione e al ritorno tutto riparte', async (app) => {
     await fresh(app, ['Letto senza rete', 'Da rinunciare']);
-    await until('the text is here before the network goes', () => app.google.transferred.some((part) => part.subject === 'Letto senza rete' && !/^HEADER/.test(part.section)));
+    // Only what was opened can be read again without the network: the list downloads nothing on its own.
+    for (const subject of ['Da rinunciare', 'Letto senza rete']) {
+      await app.open(subject);
+      await app.reader.getByText(`Testo di «${subject}».`).waitFor();
+      await on(app, subject, 'is read before the network goes', seen);
+    }
+    await app.command('Segna il messaggio come non letto');
+    await on(app, 'Letto senza rete', 'is unread before the network goes', (m) => !seen(m));
     await app.open('Caffè perché no');
     await app.reader.getByText('Però è già città').waitFor();
     app.google.goOffline();

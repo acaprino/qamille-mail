@@ -361,7 +361,7 @@ pub struct MailService {
     /// The accounts whose sync merged in this process: from their next sync on, new mail is an arrival
     /// (`AppEvent::MailArrived`). The first one only sets the baseline, so neither a mailbox just added
     /// nor the mail that came while Qamille was closed is announced.
-    synced: Arc<Mutex<std::collections::HashSet<u32>>>,
+    synced: Arc<Mutex<std::collections::HashMap<u32, LastMerge>>>,
     /// The accounts whose expired sign-in `AppEvent::SignInExpired` announced, until a sync works again.
     sign_in_expired: Arc<Mutex<std::collections::HashSet<u32>>>,
 }
@@ -370,8 +370,17 @@ pub struct MailService {
 /// sync was downloading, or with the clocks apart. Mail received earlier is the sync still bringing in
 /// the mailbox (an offline copy being prepared), never announced.
 const ARRIVAL_SLACK_SECS: i64 = 15 * 60;
-/// One of the account sets of `MailService`; a poisoned lock still holds a usable set.
-fn lock_set(set: &Mutex<std::collections::HashSet<u32>>) -> std::sync::MutexGuard<'_, std::collections::HashSet<u32>> {
+/// The rows a finished sync of an account left to the next one to announce. The history and the search index list the
+/// same messages, and may write a new one first, without announcing it.
+#[derive(Clone)]
+struct LastMerge {
+    /// The last id the store had given: a row written since has a greater one.
+    last_id: u64,
+    /// The rows written while the sync was downloading that were not in its list.
+    unlisted: Vec<u64>,
+}
+/// What `MailService` remembers of its accounts; a poisoned lock still holds a usable value.
+fn lock_set<T>(set: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     set.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 /// The messages a Windows notification announced, whose text is downloaded for the click (`download_announced`).
@@ -2276,7 +2285,7 @@ impl MailService {
                         lock_set(&self.sign_in_expired).remove(&account.id);
                         // Only a sync after this process's first merge of the account announces
                         // arrivals (`synced`).
-                        let baseline_set = lock_set(&self.synced).contains(&account.id);
+                        let last_merge = lock_set(&self.synced).get(&account.id).cloned();
                         let notice = outcome.notice.clone();
                         let batch = outcome.batch;
                         let downloaded_paths: Vec<_> = batch
@@ -2329,10 +2338,21 @@ impl MailService {
                             let arrival_since = current
                                 .account(account.id)
                                 .and_then(|a| a.last_sync)
-                                .filter(|_| baseline_set)
+                                .filter(|_| last_merge.is_some())
                                 .map(|last| last - ARRIVAL_SLACK_SECS);
+                            let last_id = current.next_id;
+                            let written_apart = |id: u64| {
+                                last_merge.as_ref().is_some_and(|merge| (id > merge.last_id && id <= last_id) || merge.unlisted.contains(&id))
+                            };
+                            let mut listed = std::collections::HashSet::new();
                             let mut arrived: Vec<u64> = Vec::new();
                             for mut email in batch.emails {
+                                // The moment of receipt decides, not the Date header; a provider
+                                // without one has only the date. The store never keeps it.
+                                let received = email.received_at.take().unwrap_or(email.date);
+                                let arrives = email.folder == "Inbox"
+                                    && !email.read
+                                    && arrival_since.is_some_and(|since| received >= since);
                                 // A certified mailbox matches its rows itself, by their id.
                                 let same_row = email.pec.as_ref().and_then(|_| by_id.get(&email.id).copied());
                                 let position = same_row.or_else(|| lookup.find(&current.emails, &email)).or_else(|| {
@@ -2341,6 +2361,9 @@ impl MailService {
                                 });
                                 if let Some(index) = position {
                                     let old = &mut current.emails[index];
+                                    listed.insert(old.id);
+                                    // The copy written here at the send is no arrival.
+                                    let unannounced = arrives && !old.local_sent && written_apart(old.id);
                                     let seen = before.get(&old.id);
                                     // A row written after the snapshot was moved too if it has a folder at the provider and no UID.
                                     let moved_since = seen.map_or(old.uid.is_none() && old.remote_folder.is_some(), |b| b.folder != old.folder || b.uid != old.uid);
@@ -2445,6 +2468,10 @@ impl MailService {
                                         lookup.add(index, old);
                                         touched.push(old.id);
                                     }
+                                    // Unless the person was faster.
+                                    if unannounced && old.folder == "Inbox" && !old.read && !old.done && !arrived.contains(&old.id) {
+                                        arrived.push(old.id);
+                                    }
                                     continue;
                                 }
                                 email.id = current.new_id();
@@ -2461,13 +2488,7 @@ impl MailService {
                                 }
                                 email.classified = true;
                                 touched.push(email.id);
-                                // The moment of receipt decides, not the Date header; a provider
-                                // without one has only the date. The store never keeps it.
-                                let received = email.received_at.take().unwrap_or(email.date);
-                                if email.folder == "Inbox"
-                                    && !email.read
-                                    && arrival_since.is_some_and(|since| received >= since)
-                                {
+                                if arrives {
                                     arrived.push(email.id);
                                 }
                                 lookup.add(current.emails.len(), &email);
@@ -2508,12 +2529,18 @@ impl MailService {
                                 account_id: account.id,
                                 ids: arrived,
                             });
-                            Ok((added, events))
+                            let unlisted = current
+                                .emails
+                                .iter()
+                                .filter(|row| row.account_id == account.id && row.id <= last_id && !before.contains_key(&row.id) && !listed.contains(&row.id))
+                                .map(|row| row.id)
+                                .collect();
+                            Ok(((added, LastMerge { last_id: current.next_id, unlisted }), events))
                         });
                         match result {
-                            Ok(added) => {
+                            Ok((added, merge)) => {
                                 report.added += added;
-                                lock_set(&self.synced).insert(account.id);
+                                lock_set(&self.synced).insert(account.id, merge);
                             }
                             Err(error) => {
                                 // The provider may already have written managed files.

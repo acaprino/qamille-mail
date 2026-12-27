@@ -8,7 +8,7 @@ mod google;
 
 use google::Google;
 use qamille::{
-    application::{AppResult, ServiceContext, drafts::DraftService, events::AppEvent, indexing_ports::IndexSource, mail::MailService, ports::*},
+    application::{AppResult, ServiceContext, drafts::DraftService, events::AppEvent, history, indexing_ports::IndexSource, mail::MailService, ports::*},
     domain::pec::{PecKind, PecState},
     infrastructure::{
         mail,
@@ -458,5 +458,32 @@ fn comparing_over_the_api_announces_and_changes_nothing() {
         assert_eq!(changes(&state).len(), 1, "{:?}", changes(&state));
         assert!(state["requests"].as_array().unwrap().is_empty());
         assert_eq!(compared(), shown());
+    });
+}
+
+// ---- New mail ----
+
+/// The history job reads All Mail after every sync: a message that arrives meanwhile is in the store before the Inbox
+/// is listed again, and the Windows notification still has to come.
+#[test]
+fn a_message_the_history_reads_first_is_announced_by_the_next_sync() {
+    alone("a_message_the_history_reads_first_is_announced_by_the_next_sync", |bench| {
+        let account = bench.with_google(1, "alba@example.invalid");
+        bench.google.order(json!({"do": "arrive", "email": account.email, "subject": "Di ieri"}));
+        let app = App::new(bench, vec![account.clone()]);
+        app.sync(&account);
+        while history::run_batch(&app.context, account.id).unwrap() {}
+        let arrivals = || app.events.take().into_iter().filter_map(|event| match event { AppEvent::MailArrived { ids, .. } => Some(ids), _ => None }).collect::<Vec<_>>();
+        assert!(arrivals().is_empty());
+
+        bench.google.order(json!({"do": "arrive", "email": account.email, "subject": "Di oggi"}));
+        history::run_batch(&app.context, account.id).unwrap();
+        let email = app.email(&account, "Di oggi");
+        assert_eq!((email.folder.as_str(), email.read), ("Inbox", false));
+        assert!(arrivals().is_empty());
+        app.sync(&account);
+        assert_eq!(arrivals(), [vec![email.id]]);
+        app.sync(&account);
+        assert!(arrivals().is_empty(), "announced once");
     });
 }

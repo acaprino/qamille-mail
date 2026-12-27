@@ -260,21 +260,57 @@ PC Windows e restano da provare.
 
 ## 4. Collegare ricerca, conversazioni e fonti
 
-- [ ] Passare a `SearchGateway` il perimetro autorizzato e i filtri compilati
+- [x] Passare a `SearchGateway` il perimetro autorizzato e i filtri compilati
   da `domain/search.rs`. Adattare `lexical_index.rs` e `rag.rs` a insiemi di ID
   a lotti. Conservare RRF, risultati individuali e paginazione oltre la prima pagina.
-- [ ] Contare gli embedding della domanda nell'unificata. Separare le classifiche
+  → la ricerca comune è in `domain/retrieval.rs`
+- [x] Contare gli embedding della domanda nell'unificata. Separare le classifiche
   per spazio e verificare la copertura durante il cambio di servizio di un account.
-- [ ] In `application/assistant.rs` recuperare i messaggi circostanti soltanto dopo
+- [x] In `application/assistant.rs` recuperare i messaggi circostanti soltanto dopo
   il ranking. Stabilire il budget dal servizio configurato. Rendere riconoscibili
   le fonti escluse per limite, senza mostrarne informazioni se prive di permesso.
-- [ ] Verificare versione, impronta e intervallo prima di citare. Propagare
+  → `application/answer_mail.rs`
+- [x] Verificare versione, impronta e intervallo prima di citare. Propagare
   copertura e riferimenti in Tauri e `adapters/mcp/tools.rs`. Verificare con
   `app/tests/search.rs` e `mcp_protocol.rs` i filtri impossibili, le revoche
   durante l'esecuzione e il ripiego su BM25.
+  → le revoche durante la domanda sono in `app/tests/answers.rs`
 
 **Uscita.** C5–C7 ed E9. Ripetendo la stessa domanda con data o profilo più restrittivi,
 nessun risultato, passaggio inviato al modello o conteggio rivela dati esclusi.
+
+### Evidenze della fase 4
+
+Le prove sono nell'[esecuzione 52147659270](https://github.com/acaprino/qamille-mail/actions/runs/52147659270).
+Senza altra indicazione, i nomi sono in `app/tests/answers.rs`.
+
+- **C5.** `c5_an_answer_reads_the_offer_and_the_agreement_and_a_date_leaves_the_agreement_out`.
+- **C6.** `c6_two_messages_never_answer_half_of_a_question_each`, per lista, assistente e MCP.
+- **C7.** `c7_a_file_replaced_during_the_question_is_not_quoted_as_it_was`,
+  `c7_what_is_gone_during_the_question_is_not_given` e
+  `c7_a_permission_withdrawn_during_the_question_gives_nothing`. La riunione corretta
+  è della fase 5.
+- **E9.** `e9_one_question_serves_every_account_and_the_one_left_behind_answers_with_its_words`
+  in `app/tests/embedding_contract.rs`. Verifica anche la copertura di ogni account.
+- **Limiti del contesto.** `sources_that_do_not_fit_are_named_and_the_best_ones_stay` e
+  `one_long_conversation_does_not_take_the_place_of_the_others`. La seconda controlla
+  che ricerca, assistente e MCP non leggano mai l'intera casella.
+
+Le misure usano gli stessi 100.000 messaggi sintetici, senza indice delle parole, dopo le
+[misure della fase 2](#evidenze-della-fase-2). Sono nell'[esecuzione 52146997820](https://github.com/acaprino/qamille-mail/actions/runs/52146997820).
+
+| Misura | Fase 2 | Fase 4 |
+| --- | ---: | ---: |
+| Cercare una parola | circa 800 ms | 757–824 ms |
+| Memoria usata dalla ricerca | +342 MB | da 0 a +7 MB |
+
+**Difetto corretto.** Quando nessun messaggio conteneva tutte le parole di una domanda,
+l'assistente cercava le singole parole senza i filtri di data e mittente.
+
+**Limiti.** Senza indice la ricerca legge ancora tutti i testi, quindi il tempo resta
+quello di prima. La misura con l'indice e l'obiettivo dei 500 ms sono della fase 6.
+AI-08–AI-10 del [playbook](../../playbook/rubrica.md#assistente) restano da eseguire
+su un PC Windows.
 
 ## 5. Aggiungere sintesi e riunioni
 

@@ -118,8 +118,8 @@ are read when somebody asks for them.
    an existing archive in steps. Meanwhile `listing::scan` finds the same page from the
    messages, a few at a time. The tests compare the two.
 6. **Count the exceptions.** `SqliteStoreRepository::whole_reads` counts the times a whole
-   mailbox was read. The tests require zero for lists, writes, synchronization and the
-   listings of MCP. The word search and the ranking of the semantic search still read it.
+   mailbox was read. The tests require zero for lists, writes, synchronization, searches,
+   the questions to the assistant and the listings of MCP.
 
 ### Saved conversations
 
@@ -293,11 +293,16 @@ See the [rule specification](../docs/specs/2026-12-27-posta-uso-quotidiano-desig
    keys connect messages transitively. The reply tree controls presentation.
    The current view determines which members an action may touch. A result
    keeps its original account, message and part IDs through splits and merges.
-2. **Retrieval.** `SearchGateway` applies scope and explicit filters before
-   limiting results. FTS5 ranks words with BM25. Semantic ranking keeps the
-   best passage per message. Reciprocal Rank Fusion combines the two lists.
-   A local accelerator can be rebuilt from the stored vectors. Exact search
-   remains available independently.
+2. **Retrieval.** `domain/retrieval.rs` holds one search for the list, the
+   assistant and MCP. The caller narrows the store to what it may see. The
+   search then looks at the headers of those messages, a batch at a time, with
+   the filters of `ParsedQuery` and the answers of the word index. It reads the
+   text of a message only when neither decides. FTS5 ranks words with BM25.
+   Semantic ranking keeps the best passage per message among the ones that pass
+   the filters. Reciprocal Rank Fusion combines the two lists. `Coverage` counts
+   the messages inside the filters, those searched by words and those compared
+   by meaning. A local accelerator can be rebuilt from the stored vectors. Exact
+   search remains available independently.
 3. **Computation.** `ComputeGateway` negotiates the embedding profile with
    the server. Its adapter owns tokenization, query and document preparation,
    and supported modalities. `domain/embedding.rs` holds the profile and
@@ -305,10 +310,14 @@ See the [rule specification](../docs/specs/2026-12-27-posta-uso-quotidiano-desig
    is known to the app. A job keeps one profile from start to end. A server
    without the contract v2 is reached through the v1 part of `http_compute.rs`.
    Changing a conversation never requires embedding the original passages again.
-4. **Context.** The assistant follows permitted links from ranked messages
-   to replies and versioned meeting segments. It checks access, revision,
-   source hash and offsets before quoting text. Optional generated summaries
-   can suggest sources. The original source supports the citation.
+4. **Context.** The search asks a server, so the mail can change meanwhile.
+   `application/answer_mail.rs` reads the found messages again and drops those
+   that are gone, say something else or no longer pass the filters. Then it adds
+   the useful messages of the same conversations, checked in the same way, within
+   the characters that the configured service can read (`AssistantGateway::room`).
+   Few messages of one conversation are taken, so that a long one leaves room for
+   the others. What does not fit is named in `Answer::left_out`. A passage is
+   quoted only after its source hash and offsets match.
 5. **Vectors.** `vector_index.rs` keeps one SQLite database per account,
    `search-vectors/<account>.sqlite`. A row holds all the vectors of one message,
    of one space, and is replaced in one transaction. Two spaces are never

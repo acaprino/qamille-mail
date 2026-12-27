@@ -54,6 +54,9 @@ Usa un profilo temporaneo con rubrica locale, due rubriche Google simulate A e B
 | AI-05 | Seleziona schede, trascina, separa, massimizza, ripristina e chiudi il risultato. Prova a chiudere Chat. | Schede e contenuti restano associati. Conversazione sempre raggiungibile, bozza conservata tra le schede. |
 | AI-06 | Simula lettura fallita, premi «Riprova» sulla fonte e fai sparire l’allegato dal servizio. | Recupero della fonte corretta o avviso di indisponibilità. Nessun contenuto di un altro messaggio. |
 | AI-07 | In Impostazioni → Assistente cambia fornitore, modello, endpoint e chiave di prova. Prova consenso negato, servizio offline e salvataggio riuscito. | Nessuna domanda inviata senza consenso al servizio scelto. Chiave mai esposta. Il cambio di destinazione non trasferisce la vecchia conversazione. |
+| AI-08 | Nella trattativa di prova chiedi «Quale cifra è stata accettata per il preventivo PRV-418?», poi aggiungi `on:` con la data dell’offerta. | Senza data la richiesta contiene offerta e conferma in ordine cronologico. Con la data contiene solo l’offerta e la risposta non cita la conferma. |
+| AI-09 | Fai una domanda su una conversazione con più di dieci messaggi e apri «Fonti». Ripeti con un servizio che accetta poco testo. | «Stessa conversazione» elenca i messaggi letti per contesto, «Non letta» quelli rimasti fuori. Le altre conversazioni pertinenti restano tra le fonti. |
+| AI-10 | Con il servizio simulato lento, sposta nel Cestino un messaggio pertinente e sostituisci un allegato durante la domanda. | La richiesta all’assistente non contiene il messaggio spostato né il testo del vecchio allegato. |
 
 [Assistente sul server simulato](../../desktop/tests/assistant-server-ui.mjs) e [regole del fornitore](../../desktop/tests/assistant-server.mjs).
 

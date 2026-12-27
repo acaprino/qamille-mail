@@ -219,6 +219,24 @@ relazioni stabili. I suggerimenti restano distinti dai fatti. Una correzione del
 trascrizione invalida i riferimenti alla versione precedente. L'assistente distingue
 proposte, decisioni e smentite e riporta il disaccordo se le fonti non lo risolvono.
 
+### Scelte della realizzazione del contesto
+
+- **Una ricerca sola.** Lista, assistente e MCP usano
+  [`retrieval.rs`](../../app/src/domain/retrieval.rs). Chi chiede restringe prima
+  l'archivio a ciò che può vedere, quindi ciò che è escluso non viene letto,
+  ordinato né contato.
+- **Parole di una domanda.** Se nessun messaggio contiene tutte le parole di una
+  domanda, la ricerca riprova con una qualsiasi di esse. I filtri scritti nella
+  domanda restano quelli.
+- **Limiti del contesto.** L'assistente cerca 24 messaggi e ne legge al massimo 8,
+  più altri 8 delle stesse conversazioni. Ogni conversazione ne porta al massimo 4.
+  Il numero di caratteri dipende dal servizio configurato. Le corrispondenze entrano
+  prima del contesto. I messaggi rimasti fuori sono elencati nella risposta.
+- **PEC.** La posta certificata è esclusa dalle domande generiche prima della
+  ricerca. Resta disponibile nelle azioni su un singolo messaggio aperto.
+- **Cambi durante la domanda.** Dopo la ricerca i messaggi si rileggono. Se uno manca
+  o dice altro, la ricerca riparte una volta sull'archivio aggiornato.
+
 ## 5. Consistenza, portabilità e controllo degli accessi
 
 Desktop e MCP interrogano lo stesso servizio con il proprio ambito di accesso.

@@ -46,6 +46,10 @@ dell’account.
   la posta è organizzata per conversazioni. Per un allegato mostra il nome del file.
   Puoi poi espandere lo scambio. Le risposte aggiunte per contesto restano distinte
   dai risultati della ricerca.
+- **Guarda da dove viene una risposta.** Il menu **Fonti** dell'assistente elenca i
+  messaggi trovati. Sotto «Stessa conversazione» ci sono quelli letti per capire lo
+  scambio. Sotto «Non letta» quelli rimasti fuori per limiti di spazio del servizio.
+  Se una parte della posta non era ricercabile, la risposta lo dice.
 - **Salva i filtri.** Per ritrovare le PEC da leggere, scegli le caselle PEC e
   cerca `in:inbox is:unread`. Usa [Salva ricerca](posta-uso-quotidiano.md#4-salvare-una-ricerca)
   per riaprire la vista aggiornata dalla barra laterale.

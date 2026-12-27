@@ -2,14 +2,26 @@
 use crate::application::{AppError, AppResult, ports::MailWatch};
 use crate::model::Account;
 use super::protocol as imap;
-use imap::extensions::idle::SetReadTimeout;
+trait SetReadTimeout {
+    fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()>;
+}
+impl SetReadTimeout for Tls {
+    fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        self.get_ref().set_read_timeout(timeout)
+    }
+}
+#[cfg(test)]
+impl SetReadTimeout for std::net::TcpStream {
+    fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        std::net::TcpStream::set_read_timeout(self, timeout)
+    }
+}
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::time::{Duration, Instant};
 
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 
-// Let the existing IMAP client authenticate and select, but keep read-ahead in
-// our reader when that client is dropped. imap 2.x does not expose its transport.
+// Keep read-ahead in the notification reader after authentication.
 pub(crate) struct CommandStream<'a, T>(&'a mut BufReader<T>);
 impl<T: Read> Read for CommandStream<'_, T> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
@@ -54,7 +66,6 @@ impl<T: Read + Write + SetReadTimeout> IdleWatch<T> {
                     "This mail server does not support IDLE; periodic sync remains active",
                 ));
             }
-            // Not `select`: it panics on a warning («* NO Disk is 98% full») sent before its answer.
             session.run_command_and_read_response("SELECT INBOX").map_err(external)?;
             // A signed-in notification session is proof the account is reachable
             // again: wake its queued confirmations like every other successful
@@ -84,7 +95,7 @@ impl<T: Read + Write + SetReadTimeout> IdleWatch<T> {
         self.stream
             .get_mut()
             .set_read_timeout(Some(remaining))
-            .map_err(external)?;
+            .map_err(io_error)?;
         let limit = (64 * 1024 + 1 - self.partial.len()) as u64;
         let read = self
             .stream

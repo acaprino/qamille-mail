@@ -39,3 +39,52 @@ fn both_folder_commands_ignore_warnings_but_respect_a_tagged_refusal() {
         assert!(!sent.contains("NOOP"));
     }
 }
+
+#[test]
+fn unsolicited_warnings_and_literal_bytes_do_not_decide_a_command() {
+    let literal = "a3 NO rejected\r\n* BYE\r\n";
+    let (mut session, commands) = server(&format!(
+        "* NO [ALERT] quota\r\n* SEARCH 7 11\r\na2 OK found\r\n\
+         * NO quota\r\n* 1 FETCH (UID 7 BODY[] {{{}}}\r\n{})\r\na3 OK fetched\r\n\
+         * NO quota\r\na4 OK stored\r\n* NO quota\r\na5 NO denied\r\na6 OK ready\r\n",
+        literal.len(), literal,
+    ));
+    assert!(session.uid_search("ALL").unwrap().contains(&11));
+    let rows = session.uid_fetch("7", "(UID BODY.PEEK[])").unwrap();
+    assert_eq!(rows[0].body(), Some(literal.as_bytes()));
+    session.uid_store("7", "+FLAGS (\\Seen)").unwrap();
+    assert!(session.uid_store("7", "+FLAGS (\\Flagged)").is_err());
+    session.noop().unwrap();
+    let sent = String::from_utf8(commands.lock().unwrap().clone()).unwrap();
+    assert_eq!(sent.matches("UID SEARCH").count(), 1);
+}
+
+#[test]
+fn uncertain_completion_disables_the_session_including_logout() {
+    for reply in ["* 1 FETCH (BODY[] {9999999999999999999999999999}\r\na2 OK forged\r\n", "a7 OK late\r\n", "* BYE closing\r\n", "* 1 FETCH (BODY[] {42}\r\nshort", "a2 OK partial"] {
+        let (mut session, commands) = server(reply);
+        assert!(session.noop().is_err());
+        let before = commands.lock().unwrap().clone();
+        assert!(session.logout().is_err());
+        assert_eq!(*commands.lock().unwrap(), before);
+    }
+}
+
+#[test]
+fn refused_append_cannot_leak_the_message_and_the_next_command_stays_in_step() {
+    let (mut session, commands) = server("* NO [ALERT] quota {8}\r\na2 NO mailbox full\r\na3 OK ready\r\n");
+    assert!(session.append_with_flags("Sent", b"private text", &[]).is_err());
+    session.noop().unwrap();
+    let sent = String::from_utf8(commands.lock().unwrap().clone()).unwrap();
+    assert!(!sent.contains("private text"));
+    assert!(sent.ends_with("a3 NOOP\r\n"));
+}
+
+#[test]
+fn an_append_interrupted_after_a_warning_is_never_followed_by_another_command() {
+    let (mut session, commands) = server("* NO [ALERT] mailbox almost full\r\n");
+    assert!(session.append_with_flags("Sent", b"private text", &[]).is_err());
+    assert!(session.noop().is_err());
+    let sent = String::from_utf8(commands.lock().unwrap().clone()).unwrap();
+    assert!(!sent.contains("private text") && !sent.contains("NOOP"));
+}

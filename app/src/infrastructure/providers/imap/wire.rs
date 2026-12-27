@@ -14,7 +14,7 @@ const GOODBYE: std::time::Duration = std::time::Duration::from_secs(2);
 
 pub(crate) struct LineStream<T>(Arc<Mutex<BufReader<T>>>, Arc<AtomicBool>);
 impl<T> LineStream<T> {
-    /// The answer may still come. Read as the one of the next command it makes imap panic, so nothing else uses this connection.
+    /// An incomplete command invalidates both standard and extension exchanges.
     fn out_of_step(&self, error: &io::Error) {
         if error.kind() != io::ErrorKind::Interrupted {
             self.1.store(true, Ordering::Relaxed);
@@ -117,7 +117,8 @@ impl<T: Read + Write> Extensions<T> {
                 return Err("IMAP extension response exceeded its safety limit".into());
             }
             // A literal's bytes may hold CRLF or a tag; keep them inside this response.
-            let Some(size) = literal_size(&line[start..]) else { return Ok(line) };
+            if start == 0 && (!line.starts_with(b"* ") || is_notice(&line)) { return Ok(line); }
+            let Some(size) = literal_size(&line[start..])? else { return Ok(line) };
             if size > 8 * 1024 * 1024 - *total {
                 return Err("IMAP extension response exceeded its safety limit".into());
             }
@@ -180,7 +181,7 @@ impl<T: Read + Write> Extensions<T> {
                     if !line.starts_with(b"* ") || line[2..].to_ascii_uppercase().starts_with(b"BYE") {
                         return Err("Unexpected IMAP extension completion".into());
                     }
-                    untagged(&line)?;
+                    if !is_notice(&line) { untagged(&line)?; }
                 }
                 stream.get_mut().write_all(bytes).map_err(|e| e.to_string())?;
                 stream.get_mut().write_all(b"\r\n").map_err(|e| e.to_string())?;
@@ -202,42 +203,32 @@ impl<T: Read + Write> Extensions<T> {
                 }
                 return unreadable.map_or(Ok(()), Err);
             }
-            if !line.starts_with(b"* ") || line[2..].to_ascii_uppercase().starts_with(b"BYE") {
+            if !line.starts_with(b"* ") { return Err("Unexpected IMAP extension completion".into()); }
+            if line[2..].get(..3).is_some_and(|s| s.eq_ignore_ascii_case(b"BYE")) {
+                if command == "LOGOUT" { continue; }
                 return Err("Unexpected IMAP extension completion".into());
             }
-            if unreadable.is_none() {
-                if let Err(error) = untagged(&line) {
-                    unreadable = Some(error);
-                }
+            if !is_notice(&line) && unreadable.is_none() && let Err(error) = untagged(&line) {
+                unreadable = Some(error);
             }
         }
-    }
-    pub(crate) fn drain_reply(&self, failed: &[u8]) -> Result<(), String> {
-        let mut stream = self.stream.lock().map_err(|_| "IMAP stream lock failed")?;
-        // Until the completion is read nobody else may use this connection.
-        self.poisoned.store(true, Ordering::Relaxed);
-        if let Some(size) = literal_size(failed) {
-            let skipped = io::copy(&mut stream.by_ref().take(size as u64), &mut io::sink()).map_err(|e| e.to_string())?;
-            if skipped != size as u64 {
-                return Err("The mail server closed the connection during a reply".into());
-            }
-            Self::read_line(&mut stream, &mut 0)?;
-        }
-        while Self::read_line(&mut stream, &mut 0)?.starts_with(b"* ") {}
-        self.poisoned.store(false, Ordering::Relaxed);
-        Ok(())
     }
 }
 
-/// Size of an IMAP literal (`{n}` or `{n+}`) that ends a response line.
-fn literal_size(line: &[u8]) -> Option<usize> {
-    let line = line.strip_suffix(b"}\r\n")?;
-    let open = line.iter().rposition(|b| *b == b'{')?;
+fn is_notice(line: &[u8]) -> bool {
+    let kind = line.split(|b| b.is_ascii_whitespace()).nth(1).unwrap_or_default();
+    [b"OK" as &[u8], b"NO", b"BAD", b"BYE"].iter().any(|name| kind.eq_ignore_ascii_case(name))
+}
+
+/// A length outside the machine's range is a framing failure.
+pub(super) fn literal_size(line: &[u8]) -> Result<Option<usize>, &'static str> {
+    let Some(line) = line.strip_suffix(b"}\r\n") else { return Ok(None) };
+    let Some(open) = line.iter().rposition(|b| *b == b'{') else { return Ok(None) };
     let digits = line[open + 1..].strip_suffix(b"+").unwrap_or(&line[open + 1..]);
     if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
-        return None;
+        return Err("Invalid IMAP literal length");
     }
-    std::str::from_utf8(digits).ok()?.parse().ok()
+    std::str::from_utf8(digits).ok().and_then(|s| s.parse().ok()).map(Some).ok_or("Invalid IMAP literal length")
 }
 
 pub(crate) struct Session<T: Read + Write> {
@@ -251,7 +242,7 @@ impl<T: Read + Write> Session<T> {
     pub(crate) fn open<E>(stream: T, sign_in: impl FnOnce(protocol::Client<LineStream<T>>) -> Result<protocol::Session<LineStream<T>>, E>) -> Result<Self, E> {
         let stream = Arc::new(Mutex::new(BufReader::new(stream)));
         let poisoned = Arc::new(AtomicBool::new(false));
-        let inner = sign_in(protocol::Client::new(LineStream(stream.clone(), poisoned.clone())))?;
+        let inner = sign_in(protocol::Client::with_state(LineStream(stream.clone(), poisoned.clone()), poisoned.clone()))?;
         Ok(Self {
             inner,
             extensions: Extensions {
@@ -263,7 +254,7 @@ impl<T: Read + Write> Session<T> {
             socket: None,
         })
     }
-    /// Says goodbye. imap's own `logout` panics when a command that failed half way left its answer to read.
+    /// A failed or incomplete exchange makes the connection unusable, even for logout.
     pub(crate) fn logout(&mut self) -> Result<(), String> {
         if let (Some(socket), Ok(stream)) = (self.socket, self.extensions.stream.lock()) {
             let socket = socket(stream.get_ref());

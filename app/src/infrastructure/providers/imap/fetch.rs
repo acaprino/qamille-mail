@@ -2,12 +2,12 @@ use super::protocol;
 
 pub(crate) trait ResponseStream {
     fn reserve_body(&self, _bytes: u64) -> Result<(), String> { Ok(()) }
-    fn drain(&self, failed: &[u8]) -> Result<(), String>;
 }
 
+/// Only malformed data from a fully consumed response permits a fallback.
 pub(crate) fn recover(error: &protocol::Error, stream: Option<&dyn ResponseStream>) -> Result<(), String> {
     match (error, stream) {
-        (protocol::Error::Parse(protocol::error::ParseError::Invalid(read)), Some(stream)) => stream.drain(read),
+        (protocol::Error::Malformed, Some(_)) => Ok(()),
         _ => Err(error.to_string()),
     }
 }
@@ -19,7 +19,7 @@ pub(crate) fn fetch_rows<T: std::io::Read + std::io::Write>(
     s: &mut protocol::Session<T>,
     stream: Option<&dyn ResponseStream>,
     uids: &[u32],
-) -> Result<Vec<protocol::types::ZeroCopy<Vec<protocol::types::Fetch>>>, String> {
+) -> Result<Vec<Vec<protocol::types::Fetch>>, String> {
     let set = uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
     match s.uid_fetch(&set, "(UID FLAGS RFC822.SIZE INTERNALDATE BODYSTRUCTURE BODY.PEEK[HEADER])") {
         Ok(rows) => Ok(vec![rows]),

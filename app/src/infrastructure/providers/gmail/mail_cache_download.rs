@@ -122,7 +122,11 @@ fn file_name(common: &syntax::BodyContentCommon<'_>) -> Option<String> {
     if common.ty.params.is_none() && disposition.is_none() {
         return None;
     }
-    message::parameter_name(common.ty.params.as_deref().unwrap_or_default(), disposition.unwrap_or_default())
+    let content: Vec<_> = common.ty.params.iter().flatten()
+        .map(|(key, value)| (key.as_ref(), value.as_ref())).collect();
+    let disposition: Vec<_> = disposition.iter().flat_map(|params| params.iter())
+        .map(|(key, value)| (key.as_ref(), value.as_ref())).collect();
+    message::parameter_name(&content, &disposition)
 }
 
 /// Decode only the current message. A message/rfc822 leaf is one file even
@@ -148,7 +152,7 @@ pub fn listed_files(structure: &syntax::BodyStructure<'_>) -> Vec<message::FileI
         let name = file_name(common);
         let mime = format!("{}/{}", common.ty.ty.to_ascii_lowercase(), common.ty.subtype.to_ascii_lowercase());
         let attached = common.disposition.as_ref().is_some_and(|d| d.ty.eq_ignore_ascii_case("attachment"));
-        if !message::lists_file(common.ty.ty, common.ty.subtype, name.is_some(), attached) {
+        if !message::lists_file(&common.ty.ty, &common.ty.subtype, name.is_some(), attached) {
             continue;
         }
         if section.is_empty() {
@@ -156,7 +160,7 @@ pub fn listed_files(structure: &syntax::BodyStructure<'_>) -> Vec<message::FileI
         }
         let size = message::Size::from_wire(other.octets, matches!(other.transfer_encoding, ContentEncoding::Base64));
         let name = message::file_name(name.as_deref(), &mime);
-        files.push(message::FileInfo::new(section, name, mime, other.id, size));
+        files.push(message::FileInfo::new(section, name, mime, other.id.as_deref(), size));
     }
     files
 }
@@ -915,7 +919,6 @@ mod tests {
 
     struct NoExtensions;
     impl ResponseStream for NoExtensions {
-        fn drain(&self, _failed: &[u8]) -> Result<(), String> { Ok(()) }
     }
     impl GmailExtensions for NoExtensions {
         fn ids(&self, _: &str) -> Result<std::collections::HashMap<u32, u64>, String> { panic!("Membership searches already use the verified global ID") }
@@ -964,7 +967,6 @@ mod tests {
     /// Gmail identities by UID, the answers a real `Extensions` reads beside imap.
     struct Identities(HashMap<u32, u64>, Mutex<Vec<String>>);
     impl ResponseStream for Identities {
-        fn drain(&self, _failed: &[u8]) -> Result<(), String> { Ok(()) }
     }
     impl GmailExtensions for Identities {
         fn ids(&self, sequence: &str) -> Result<HashMap<u32, u64>, String> {
@@ -1236,13 +1238,13 @@ mod tests {
         BodyStructure::Basic {
             common: BodyContentCommon {
                 ty: ContentType {
-                    ty: "APPLICATION",
-                    subtype: "PDF",
+                    ty: "APPLICATION".into(),
+                    subtype: "PDF".into(),
                     params: None,
                 },
                 disposition: Some(ContentDisposition {
-                    ty: "ATTACHMENT",
-                    params: Some(vec![("FILENAME", "report.pdf")]),
+                    ty: "ATTACHMENT".into(),
+                    params: Some(vec![("FILENAME".into(), "report.pdf".into())]),
                 }),
                 language: None,
                 location: None,
@@ -1294,8 +1296,8 @@ mod tests {
             vec![("FILENAME", "=?UTF-8?Q?Perch=C3=A9?=\r\n =?UTF-8?B?IG5vLnBkZg==?=")],
         ] {
             let common = BodyContentCommon {
-                ty: ContentType { ty: "APPLICATION", subtype: "PDF", params: None },
-                disposition: Some(ContentDisposition { ty: "ATTACHMENT", params: Some(parameters.clone()) }),
+                ty: ContentType { ty: "APPLICATION".into(), subtype: "PDF".into(), params: None },
+                disposition: Some(ContentDisposition { ty: "ATTACHMENT".into(), params: Some(parameters.iter().map(|&(key, value)| (key.into(), value.into())).collect()) }),
                 language: None,
                 location: None,
             };

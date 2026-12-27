@@ -225,7 +225,6 @@ impl<T: Read + Write> ResponseStream for Extensions<T> {
         self.budget.as_ref().map_or(Ok(()), |b| b.reserve(bytes.saturating_add(1024)))
     }
 
-    fn drain(&self, failed: &[u8]) -> Result<(), String> { self.drain_reply(failed) }
 }
 
 impl<T: Read + Write> Session<T> {

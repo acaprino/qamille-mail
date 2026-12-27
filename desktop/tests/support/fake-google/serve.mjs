@@ -1,7 +1,7 @@
 // The Google of the tests as a program of its own, for a test that is not in JavaScript
-// (app/tests/gmail_api.rs, app/tests/gmail_shared.rs). It writes one line of JSON with its ports, takes
-// orders on the `control` port as JSON objects with a `do`, and ends when its input closes: a test that
-// dies does not leave it behind.
+// (app/tests/gmail_api.rs, app/tests/gmail_mailbox, app/tests/gmail_shared.rs). It writes one line of JSON
+// with its ports, takes orders on the `control` port as JSON objects with a `do`, and ends when its input
+// closes: a test that dies does not leave it behind.
 //
 //   node serve.mjs [--key key.pem --cert cert.pem]
 //
@@ -76,6 +76,7 @@ const orders = {
   disable: ({ project }) => { google.gmail.disabled.add(project); },
   profile: ({ email, shown }) => { google.shownAddress.set(email, shown); },
   mail: ({ open }) => { google.denyMail = !open; },
+  holdMail: ({ command }) => { google.holdMail = new RegExp(command, 'i'); },
   advance: ({ ms }) => { google.skew += ms; },
   /** What has happened since the last `state`, and what has always been. */
   state: () => {

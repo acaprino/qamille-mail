@@ -115,6 +115,7 @@ export class FakeGoogle {
     this.shownAddress = new Map(); // the address the profile shows, when it is not the one of the sign-in
     this.held = []; // answers that wait for release()
     this.denyMail = false; // the ports of IMAP and SMTP are closed
+    this.holdMail = null; // the next IMAP command like this waits for release(), with those after it on its connection
     this.connections = { imap: 0, smtp: 0 };
     this.calendars = new Calendars(this);
     this.people = new People();

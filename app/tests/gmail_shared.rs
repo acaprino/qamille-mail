@@ -3,6 +3,8 @@
 //! message is made up. On Windows the same connections would trust only certificates of the computer, so this is for
 //! Linux, where a certificate made here can be trusted by one process.
 #![cfg(target_os = "linux")]
+#[path = "support/alone.rs"]
+mod process;
 #[path = "support/google.rs"]
 mod google;
 
@@ -26,55 +28,18 @@ use qamille::{
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeSet, HashMap},
-    io::Write,
-    path::{Path, PathBuf},
-    process::Command,
+    path::PathBuf,
     sync::{Arc, Mutex, atomic::AtomicBool},
     time::{Duration, Instant},
 };
 
-const ALONE: &str = "QAMILLE_GMAIL_SHARED_ALONE";
 const CLIENT: &str = "300-test.apps.googleusercontent.com";
 const FULL: &str = "https://mail.google.com/";
 const PASSWORD: &str = "abcdefghijklmnop";
 
-/// Runs `test` in a process of its own, that trusts the certificate of the Google it talks to and has its own data.
+/// `test` in a process of its own, with a mailbox that both protocols open.
 fn alone(name: &str, test: fn(&Bench)) {
-    if std::env::var(ALONE).is_ok_and(|running| running == name) {
-        return test(&Bench::new());
-    }
-    let root = std::env::temp_dir().join(format!("qamille-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    certificates(&root);
-    let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", name, "--nocapture"])
-        .env(ALONE, name)
-        .env("QAMILLE_DATA", &root)
-        .env("SSL_CERT_FILE", root.join("ca.pem"))
-        .env_remove("SSL_CERT_DIR")
-        .output()
-        .unwrap();
-    let _ = std::fs::remove_dir_all(&root);
-    let said = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{}\n{said}", String::from_utf8_lossy(&output.stdout));
-    // Written straight to the console: the figures are the point of G01, and a test that passes hides its output.
-    for line in said.lines().filter(|line| line.starts_with("G0")) {
-        let _ = writeln!(std::io::stderr(), "{line}");
-    }
-}
-
-/// An authority nobody else trusts, and a certificate of this computer signed by it.
-fn certificates(root: &Path) {
-    std::fs::write(root.join("leaf.cnf"), "subjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n").unwrap();
-    let key = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes"];
-    let run = |arguments: &[&str]| {
-        let output = Command::new("openssl").args(arguments).current_dir(root).output().expect("openssl makes the certificate of the tests");
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    };
-    run(&[&["req", "-x509"], &key[..], &["-keyout", "ca.key", "-out", "ca.pem", "-days", "2", "-subj", "/CN=Qamille tests", "-addext", "keyUsage=critical,keyCertSign"]].concat());
-    run(&[&["req"], &key[..], &["-keyout", "leaf.key", "-out", "leaf.csr", "-subj", "/CN=localhost"]].concat());
-    run(&["x509", "-req", "-in", "leaf.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial", "-days", "2", "-extfile", "leaf.cnf", "-out", "leaf.pem"]);
+    process::alone(name, || test(&Bench::new()));
 }
 
 struct Bench {
@@ -84,8 +49,8 @@ struct Bench {
 impl Bench {
     fn new() -> Self {
         let root = PathBuf::from(std::env::var_os("QAMILLE_DATA").unwrap());
-        let file = |name: &str| root.join(name).to_str().unwrap().to_owned();
-        let google = Google::start(&["--key", &file("leaf.key"), "--cert", &file("leaf.pem")]);
+        let [key, certificate] = process::certificate().unwrap().map(|file| file.to_str().unwrap().to_owned());
+        let google = Google::start(&["--key", &key, "--cert", &certificate]);
         oauth::use_test_google(&format!("https://localhost:{}", google.port("https")));
         google.order(json!({"do": "client", "id": CLIENT, "secret": "", "project": "300"}));
         Self { root, google }

@@ -1,5 +1,7 @@
 //! A person's Gmail, the client that reads it and their two clocks: one test at a time, on made-up mail.
 #![allow(dead_code)]
+#[path = "alone.rs"]
+pub mod process;
 #[path = "google.rs"]
 mod server;
 
@@ -8,6 +10,7 @@ use qamille::{
     infrastructure::{
         gateways::GmailGateway,
         mail,
+        pec::PecGateway,
         provider_registry::ProviderRegistry,
         providers::gmail::api::{Call, Clock, GmailApi, Method},
     },
@@ -24,14 +27,22 @@ use std::{
     },
 };
 
+const PASSWORD: &str = "abcdefghijklmnop";
+static PEOPLE: AtomicU32 = AtomicU32::new(1);
 /// How far the clocks have been moved.
 static AHEAD: AtomicI64 = AtomicI64::new(0);
 
+/// In clear, where IMAP and SMTP are only counted; with TLS in a test that runs alone, where they answer too.
 pub fn google() -> &'static Google {
     static GOOGLE: OnceLock<Google> = OnceLock::new();
     GOOGLE.get_or_init(|| {
-        let google = Google::start(&[]);
-        oauth::use_test_google(&format!("http://127.0.0.1:{}", google.port("https")));
+        let secure = process::certificate().map(|files| files.map(|file| file.to_str().unwrap().to_owned()));
+        let google = match &secure {
+            Some([key, certificate]) => Google::start(&["--key", key, "--cert", certificate]),
+            None => Google::start(&[]),
+        };
+        let base = if secure.is_some() { "https://localhost" } else { "http://127.0.0.1" };
+        oauth::use_test_google(&format!("{base}:{}", google.port("https")));
         google
     })
 }
@@ -82,17 +93,32 @@ impl Bench {
         self.person_in(PROJECTS.fetch_add(1, Ordering::SeqCst), name, scopes)
     }
     pub fn person_in(&self, project: u32, name: &str, scopes: &[&str]) -> Account {
-        static PEOPLE: AtomicU32 = AtomicU32::new(1);
         let id = PEOPLE.fetch_add(1, Ordering::SeqCst);
         let (email, client) = (format!("{name}{id}@example.invalid"), format!("{project}-test.apps.googleusercontent.com"));
         google().order(json!({"do": "person", "email": email, "name": name}));
         google().order(json!({"do": "client", "id": client, "secret": "", "project": project.to_string()}));
         let scopes: Vec<String> = scopes.iter().map(|scope| if *scope == "mail" { "https://mail.google.com/".into() } else { format!("https://www.googleapis.com/auth/gmail.{scope}") }).collect();
         let grant = google().order(json!({"do": "grant", "email": email, "scopes": scopes, "client": client}));
-        let mut account = mail::oauth_account(id, &email, &client, grant["refresh_token"].as_str().unwrap(), [0; 3]);
-        // Where IMAP and SMTP would answer, if something still went there.
-        (account.imap_host, account.imap_port) = ("127.0.0.1".into(), google().port("imap"));
-        (account.smtp_host, account.smtp_port) = ("127.0.0.1".into(), google().port("smtp"));
+        let account = mail::oauth_account(id, &email, &client, grant["refresh_token"].as_str().unwrap(), [0; 3]);
+        Self::here(account)
+    }
+    /// A person who signs in with a password: that of an app of Google's, or that of a certified mailbox.
+    pub fn with_password(&self, name: &str, certified: bool) -> Account {
+        let id = PEOPLE.fetch_add(1, Ordering::SeqCst);
+        let email = format!("{name}{id}@example.invalid");
+        google().order(json!({"do": "person", "email": email, "name": name, "password": PASSWORD, "certified": certified}));
+        let mut account = mail::gmail_account(id, "", &email, PASSWORD, [0; 3]);
+        if certified {
+            account.provider_id = "pec".into();
+            (account.archive_folder, account.trash_folder) = Default::default();
+            account.storage_policy.keep_all_offline = true;
+        }
+        Self::here(account)
+    }
+    /// Where IMAP and SMTP answer in these tests, or would answer if something still went there.
+    fn here(mut account: Account) -> Account {
+        (account.imap_host, account.imap_port) = ("localhost".into(), google().port("imap"));
+        (account.smtp_host, account.smtp_port) = ("localhost".into(), google().port("submission"));
         account
     }
     /// A client as a process of Qamille has it. Two of them share only the data folder.
@@ -102,7 +128,9 @@ impl Bench {
     /// The adapters of Qamille.
     pub fn mail(&self) -> ProviderRegistry {
         let mut mail = ProviderRegistry::new();
-        mail.register("gmail", Arc::new(GmailGateway::for_test(self.root.join("attachments"), self.api()))).unwrap();
+        let attachments = self.root.join("attachments");
+        mail.register("gmail", Arc::new(GmailGateway::for_test(attachments.clone(), self.api()))).unwrap();
+        mail.register("pec", Arc::new(PecGateway::new(attachments))).unwrap();
         mail
     }
     /// Time passes for Qamille and for Google.

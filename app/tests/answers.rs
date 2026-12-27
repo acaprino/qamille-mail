@@ -125,6 +125,15 @@ impl App {
     fn mcp(&self, query: &str) -> AppResult<Value> {
         Server::new(self.context.clone(), "default".into()).call_tool("semantic_search", &json!({ "query": query }))
     }
+    /// What an assistant gets from `search_emails`: the messages of a page and the page itself.
+    fn searched(&self, arguments: Value) -> AppResult<(Vec<u64>, Value)> {
+        let mut page = Server::new(self.context.clone(), "default".into()).call_tool("search_emails", &arguments)?["data"].take();
+        let rows = page["items"].take();
+        Ok((rows.as_array().unwrap().iter().map(|row| row["id"].as_str().unwrap().parse().unwrap()).collect(), page))
+    }
+    fn change(&self, change: impl Fn(&mut Store)) {
+        self.repository.transaction(&mut |store| { change(store); Ok(()) }).unwrap();
+    }
     /// Changes the mail just before the service answers the next question.
     fn meanwhile(&self, change: impl Fn(&mut Store) + Send + 'static) {
         let repository = self.repository.clone();
@@ -276,4 +285,59 @@ fn one_long_conversation_does_not_take_the_place_of_the_others() {
     app.listed("discussione lunga in:inbox is:unread");
     app.mcp("discussione lunga").unwrap();
     assert_eq!(app.repository.whole_reads(), before, "a search read the whole mailbox");
+}
+
+/// Tells how many times somebody asked for the time: a search does it once.
+struct Counted(AtomicUsize);
+impl Clock for Counted {
+    fn now(&self) -> i64 {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        NOW
+    }
+}
+
+#[test]
+fn a_page_of_what_an_assistant_searched_costs_one_search() {
+    let mut store = sample::store();
+    store.emails = (1..=250).map(|n| Email { subject: "Preventivo cantiere".into(), ..mail(10_000 + n, WORK, "Inbox", &format!("p{n}@x"), "", NOW - n as i64) }).collect::<Vec<_>>().into();
+    let mut app = App::with(&store);
+    let clock = Arc::new(Counted(AtomicUsize::new(0)));
+    Arc::get_mut(&mut app.context).unwrap().clock = clock.clone();
+    let search = |cursor: &Value| {
+        let mut arguments = json!({ "query": "preventivo", "scope": "local", "page_size": 100 });
+        if !cursor.is_null() {
+            arguments["cursor"] = cursor.clone();
+        }
+        app.searched(arguments)
+    };
+    let (mut all, first) = search(&Value::Null).unwrap();
+    assert_eq!(clock.0.load(Ordering::SeqCst), 1);
+    assert_eq!((all.len(), first["total"].as_u64(), first["has_more"].as_bool()), (100, Some(250), Some(true)));
+
+    // Read meanwhile: the rows are the same ones, in the same order.
+    app.change(|store| store.emails.by_id_mut(10_001).unwrap().read = true);
+    let (second, page) = search(&first["next_cursor"]).unwrap();
+    let (third, last) = search(&page["next_cursor"]).unwrap();
+    assert_eq!((second.len(), third.len(), last["next_cursor"].is_null(), last["has_more"].as_bool()), (100, 50, true, Some(false)));
+    all.extend(second);
+    all.extend(third);
+    assert_eq!(all, (10_001..=10_250).collect::<Vec<u64>>(), "each one once, the latest first");
+
+    // One more on top: the page that starts at the hundredth would give a message twice.
+    app.change(|store| store.emails.push(Email { subject: "Preventivo cantiere".into(), ..mail(10_300, WORK, "Inbox", "p300@x", "", NOW) }));
+    assert_eq!(search(&first["next_cursor"]).unwrap_err().code, "cursor_expired");
+    assert_eq!(app.searched(json!({ "query": "cantiere", "scope": "local", "page_size": 100, "cursor": first["next_cursor"] })).unwrap_err().code, "cursor_expired");
+}
+
+#[test]
+fn an_assistant_finds_the_words_of_a_text_that_is_only_on_the_server() {
+    let app = App::new().indexed();
+    app.change(|store| {
+        let email = store.emails.by_id_mut(id::DISCOUNT).unwrap();
+        email.remote_only = true;
+        email.body.clear();
+    });
+    let sentence = "\"chiediamo uno sconto\"";
+    assert_eq!(app.listed(sentence), [id::DISCOUNT]);
+    assert_eq!(app.searched(json!({ "query": sentence, "scope": "local" })).unwrap().0, [id::DISCOUNT]);
 }

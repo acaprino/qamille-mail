@@ -194,6 +194,10 @@ pub struct MailPage {
     /// before it changed, the answer is the error `list_changed`: the list is to be read again.
     pub cursor: Option<String>,
     pub search: Option<SearchInfo>,
+    /// The fingerprint of all that a search found, in its order: with another one, `next_offset` is of
+    /// another list. 0 outside a search.
+    #[serde(skip)]
+    pub results: u64,
     /// Unread messages of the whole Inbox view (not of this page), for its headline;
     /// `None` for any other folder and for a search.
     pub unread_total: Option<usize>,
@@ -308,6 +312,12 @@ pub struct MailExport {
     pub count: usize,
 }
 
+fn fingerprint(of: &impl std::hash::Hash) -> u64 {
+    use std::hash::{DefaultHasher, Hasher};
+    let mut hash = DefaultHasher::new();
+    of.hash(&mut hash);
+    hash.finish()
+}
 fn page_limit(q: &MailQuery) -> usize {
     if q.limit == 0 { 60 } else { q.limit.clamp(1, 100) }
 }
@@ -536,13 +546,8 @@ impl MailService {
         let store = crate::domain::undo::project_shared(self.context.repository.read_pinned()?);
         let view = View::of(&q.folder);
         let list = List { view, threads: q.threads, now: self.context.clock.now() };
-        let name = {
-            use std::hash::{DefaultHasher, Hash, Hasher};
-            let mut hash = DefaultHasher::new();
-            let accounts: Vec<u32> = store.accounts.iter().map(|account| account.id).collect();
-            (view.key(), q.threads, q.account_id, accounts).hash(&mut hash);
-            hash.finish()
-        };
+        let accounts: Vec<u32> = store.accounts.iter().map(|account| account.id).collect();
+        let name = fingerprint(&(view.key(), q.threads, q.account_id, accounts));
         let changed = || AppError::new("list_changed", "The list changed meanwhile. Read it again from the beginning.");
         let after = match q.cursor.as_deref() {
             Some(cursor) => Some(Cursor::read(cursor).filter(|cursor| cursor.list == name).ok_or_else(changed)?),
@@ -572,6 +577,7 @@ impl MailService {
             next_offset: more.then_some(end),
             cursor: last.map(|row| Cursor { list: name, place: row.place, rows: end }.text()),
             search: None,
+            results: 0,
             unread_total: inbox.then_some(page.totals.unread),
             priority_total: inbox.then_some(page.totals.priority),
         })
@@ -629,6 +635,7 @@ impl MailService {
         } else {
             groups.extend(ids.into_iter().map(|id| vec![id]));
         }
+        let results = fingerprint(&groups);
         let total = groups.len();
         let range = page(total);
         let end = range.end;
@@ -685,6 +692,7 @@ impl MailService {
             next_offset: (end < total).then_some(end),
             cursor: None,
             search: Some(info),
+            results,
             unread_total: None,
             priority_total: None,
         })

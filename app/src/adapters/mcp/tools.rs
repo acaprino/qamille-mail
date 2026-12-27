@@ -584,33 +584,39 @@ fn mail_row(row: EmailSummary) -> Value {
     row
 }
 fn page(items: Vec<Value>, a: &Value, scope: &str) -> AppResult<Value> {
+    page_of(a, scope, |offset, limit| {
+        let (total, all) = (items.len(), json!(items));
+        Ok((items.into_iter().skip(offset).take(limit).collect(), total, all))
+    })
+}
+/// The page that `a` asks for. `rows` gives the rows from an offset, how many there are in all, and what
+/// tells their list from another one: a cursor lives as long as that stays the same.
+fn page_of(a: &Value, scope: &str, rows: impl FnOnce(usize, usize) -> AppResult<(Vec<Value>, usize, Value)>) -> AppResult<Value> {
+    let limit = page_limit(a);
+    let (offset, known) = match arg(a, "cursor") {
+        Some(cursor) => {
+            let (offset, known) = cursor.strip_prefix("v1:").and_then(|cursor| cursor.split_once(':')).ok_or_else(cursor_expired)?;
+            (offset.parse::<usize>().map_err(|_| cursor_expired())?, Some(known))
+        }
+        None => (page_offset(a, limit), None),
+    };
+    let (items, total, list) = rows(offset, limit)?;
     let mut q = a.clone();
     if let Some(m) = q.as_object_mut() {
         for k in ["cursor", "page", "page_size", "limit"] {
             m.remove(k);
         }
     }
-    let fingerprint = hash(&json!([scope, q, items]));
-    let limit = page_limit(a);
-    let offset = if let Some(cursor) = arg(a, "cursor") {
-        let parts: Vec<_> = cursor.split(':').collect();
-        if parts.len() != 3 || parts[0] != "v1" || parts[2] != fingerprint {
-            return Err(cursor_expired());
-        }
-        parts[1]
-            .parse::<usize>()
-            .map_err(|_| AppError::validation("Invalid cursor"))?
-    } else {
-        page_offset(a, limit)
-    };
-    let total = items.len();
+    let fingerprint = hash(&json!([scope, q, list]));
+    if known.is_some_and(|known| known != fingerprint) {
+        return Err(cursor_expired());
+    }
     if offset > total {
         return Err(AppError::validation("Cursor is beyond the result set"));
     }
     let next = offset.saturating_add(limit);
-    let selected: Vec<_> = items.into_iter().skip(offset).take(limit).collect();
     Ok(output(
-        json!({"items":selected,"total":total,"total_kind":"exact","has_more":next<total,"next_cursor":(next<total).then(||format!("v1:{next}:{fingerprint}"))}),
+        json!({"items":items,"total":total,"total_kind":"exact","has_more":next<total,"next_cursor":(next<total).then(||format!("v1:{next}:{fingerprint}"))}),
     ))
 }
 fn text_page(text: &str, a: &Value) -> AppResult<Value> {
@@ -718,7 +724,11 @@ fn mail(context: Arc<ServiceContext>) -> AppResult<MailService> {
         .lock()
         .map_err(|_| AppError::storage("Mail runtime unavailable"))?;
     Ok(c.entry(key)
-        .or_insert_with(|| (context.clone(), MailService::new(context)))
+        .or_insert_with(|| {
+            // An assistant finds the words that the app finds, also those of a text that is only on the server.
+            let index = crate::infrastructure::gateways::LocalSearch::new(context.compute.clone());
+            (context.clone(), MailService::new(context).with_search_index(Arc::new(index)))
+        })
         .1
         .clone())
 }
@@ -893,15 +903,11 @@ fn search_mail(
     let mut result = if query.trim().is_empty() {
         folder_page(a, list)?
     } else {
-        let mut items = Vec::new();
-        let mut next = Some(0);
-        while let Some(offset) = next {
-            let found = list(offset, 100, None)?;
-            items.extend(found.items.into_iter().map(mail_row));
-            next = found.next_offset;
-            info = found.search;
-        }
-        page(items, a, name)?
+        page_of(a, name, |offset, limit| {
+            let page = list(offset, limit, None)?;
+            info = page.search;
+            Ok((page.items.into_iter().map(mail_row).collect(), page.total, json!(page.results)))
+        })?
     };
     let complete = info.as_ref().is_some_and(|v| v.coverage == "complete")
         && (scope == "local" || incapable.is_empty())

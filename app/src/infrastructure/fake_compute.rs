@@ -12,7 +12,8 @@ use std::sync::atomic::AtomicBool;
 #[derive(Default)]
 pub struct FakeCompute {
     pub calls: Mutex<Vec<String>>,
-    /// When set, every inference fails with this code (and its message).
+    /// When set, every inference fails with this code (and its message). With `INVALID_ANSWER` the server still
+    /// says how it is.
     pub fail: Mutex<Option<(&'static str, String)>>,
     /// The gateway's identity; `fake` when unset.
     pub identity: Option<String>,
@@ -157,7 +158,7 @@ impl ComputeGateway for FakeCompute {
         Ok(String::from_utf8_lossy(bytes).trim().to_owned())
     }
     fn health(&self) -> AppResult<ComputeHealth> {
-        self.record("health")?;
+        self.record("health").or_else(|error| if error.code == codes::INVALID_ANSWER { Ok(()) } else { Err(error) })?;
         let ready = self.speech_ready.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let mut models = vec![ComputeModel { id: "fake-embeddings".into(), state: "ready".into(), percent: Some(100), ..Default::default() }];
         for (size, bytes) in [("tiny", 77_691_713u64), ("base", 147_951_465), ("small", 487_601_967)] {

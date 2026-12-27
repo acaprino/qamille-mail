@@ -13,16 +13,18 @@ import type { SummaryStatus, Workspace } from '../lib/types';
 /** Settings → Assistant: the summaries of the conversations that the service writes in the background. Nothing is sent
  *  before the switch of an account is on, and the page says first which service receives the mail and how much of it. */
 export default function SummarySettings({ workspace }: { workspace: Workspace }) {
-  const state = useReactive(() => ({ rows: [] as SummaryStatus[], busy: false, error: '' }));
+  const state = useReactive(() => ({ rows: [] as SummaryStatus[], busy: false, error: '', unread: '' }));
   const reading = useRef(0);
 
   async function refresh() {
     const request = ++reading.current;
     try {
       const rows = await call<SummaryStatus[]>('summaries_status');
-      if (request === reading.current) state.rows = rows;
+      if (request !== reading.current) return;
+      state.rows = rows;
+      state.unread = '';
     } catch (error) {
-      if (request === reading.current) state.error = errorText(error);
+      if (request === reading.current) state.unread = errorText(error);
     }
   }
   async function configure(row: SummaryStatus, service: string | null, paused = false) {
@@ -54,7 +56,8 @@ export default function SummarySettings({ workspace }: { workspace: Workspace })
   }, []);
 
   const { rows } = state;
-  if (!rows.length) return state.error ? <Note tone="error" title={state.error} /> : null;
+  const error = state.error || state.unread;
+  if (!rows.length) return error ? <Note tone="error" title={error} /> : null;
   const { generator, daily, characters } = rows[0];
 
   function said(row: SummaryStatus) {
@@ -72,7 +75,7 @@ export default function SummarySettings({ workspace }: { workspace: Workspace })
       case 'daily_limit':
         return tr(`Limite di oggi raggiunto · ${written} · ${waiting}`, `Today’s limit reached · ${written} · ${waiting}`);
       case 'retrying':
-        return tr(`Il servizio non risponde, riprova da solo · ${written} · ${waiting}`, `The service does not answer, it retries on its own · ${written} · ${waiting}`);
+        return tr(`Fermi dopo un errore, riprovano da soli · ${written} · ${waiting}`, `Stopped after an error, tried again automatically · ${written} · ${waiting}`);
       case 'writing':
         return tr(`In corso · ${written} · ${waiting} · richieste di oggi: ${row.today}`, `Under way · ${written} · ${waiting} · requests today: ${row.today}`);
       case 'ready':
@@ -104,7 +107,7 @@ export default function SummarySettings({ workspace }: { workspace: Workspace })
           )}
         </Column>
         {!generator && <Note tone="info" title={tr('Scegli e salva un provider per accenderli', 'Choose and save a provider to turn them on')} />}
-        {state.error && <Note tone="error" title={state.error} />}
+        {error && <Note tone="error" title={error} />}
         {rows.map((row) => {
           const { agreed } = row;
           const changedService = row.state === 'service_changed' && generator;

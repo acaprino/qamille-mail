@@ -725,13 +725,14 @@ pub trait SummaryStore: Send + Sync {
     /// The queue holds these `jobs` for `generator` and no others. One that was there keeps its time and its attempts.
     fn queue(&self, account: u32, generator: &str, jobs: &[SummaryJob]) -> AppResult<()>;
     /// The next one to do at `now`: the latest conversation. `None` also when the day had `daily` requests, or
-    /// while the service rests after a failure.
+    /// while the account rests after a failure ([`Self::pause`]).
     fn next(&self, account: u32, now: i64, daily: usize) -> AppResult<Option<SummaryJob>>;
     /// A request of `day` is about to be made.
     fn asked(&self, account: u32, day: i64) -> AppResult<()>;
     /// The request for `revision` failed. `retry` `None`: never again for that revision.
     fn failed(&self, account: u32, revision: &str, retry: Option<i64>, reason: &str) -> AppResult<()>;
-    /// Nothing is asked for this account until then.
+    /// Nothing is asked for this account until then, for a `reason` that lasts until a summary is written or nothing
+    /// is left to write.
     fn pause(&self, account: u32, until: i64, reason: &str) -> AppResult<()>;
     fn drop_job(&self, account: u32, revision: &str) -> AppResult<()>;
     /// Saves a summary in place of those about the same messages, and ends its job.

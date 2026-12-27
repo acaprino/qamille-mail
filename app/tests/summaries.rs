@@ -10,6 +10,7 @@ use qamille::{
     application::{
         AppError, AppResult, ServiceContext,
         assistant::{Answer, AssistantService},
+        compute::codes,
         indexing_ports::IndexContent,
         mail::{MailQuery, MailService},
         ports::*,
@@ -93,9 +94,39 @@ impl AssistantGateway for Writer {
     }
 }
 
+/// The provider, that gives the text of the messages that are not on this computer.
+#[derive(Default)]
+struct Mailbox {
+    /// Why it does not answer.
+    down: Mutex<Option<String>>,
+    asked: Mutex<Vec<u64>>,
+}
+impl MailGateway for Mailbox {
+    fn load_body(&self, _: &Account, email: &Email) -> AppResult<Email> {
+        if let Some(reason) = &*self.down.lock().unwrap() {
+            return Err(AppError::external(reason));
+        }
+        self.asked.lock().unwrap().push(email.id);
+        Ok(Email { body: format!("Testo scaricato {}.", email.id), ..email.clone() })
+    }
+    fn sync(&self, _: &Account) -> AppResult<SyncBatch> {
+        panic!("the provider was asked for mail")
+    }
+    fn apply(&self, _: &Account, _: u32, _: RemoteAction) -> AppResult<()> {
+        panic!("the provider's mail was changed")
+    }
+    fn send(&self, _: &Account, _: &str, _: OutgoingMessage) -> AppResult<()> {
+        panic!("a message was sent")
+    }
+    fn check_login(&self, _: &Account) -> AppResult<()> {
+        panic!("somebody signed in")
+    }
+}
+
 struct App {
     repository: Arc<SqliteStoreRepository>,
     clock: Arc<TestClock>,
+    mailbox: Arc<Mailbox>,
     compute: Arc<FakeCompute>,
     context: Arc<ServiceContext>,
     search: Arc<LocalSearch>,
@@ -109,6 +140,7 @@ impl App {
     /// certified conversation.
     fn new() -> App {
         let mut store = sample::store();
+        store.accounts[0].search_index.enabled = true;
         store.accounts[1].provider_id = "pec".into();
         store.emails = sample::negotiation().into();
         let last = store.email(id::START).unwrap().date;
@@ -135,10 +167,12 @@ impl App {
         let clock = Arc::new(TestClock(AtomicI64::new(now)));
         let mut context = Arc::into_inner(quiet_context::context_with(repository.clone(), clock.clone())).unwrap();
         context.compute = compute.clone();
+        let mailbox = Arc::<Mailbox>::default();
+        context.mail = mailbox.clone();
         let context = Arc::new(context);
         let search = Arc::new(LocalSearch::new(compute.clone()));
         let summaries = service(&context, &writer, &scratch);
-        App { repository, clock, compute, context, search, writer, summaries, scratch, _turn: turn }
+        App { repository, clock, mailbox, compute, context, search, writer, summaries, scratch, _turn: turn }
     }
     /// Words and vectors of all the mail.
     fn indexed(self) -> Self {
@@ -314,6 +348,115 @@ fn answers_that_follow_each_other_quickly_cost_one_summary() {
 }
 
 #[test]
+fn a_conversation_that_talks_again_waits_until_it_is_quiet() {
+    let app = App::new().written();
+    let answer = |id: u64| {
+        let date = app.clock.0.load(Ordering::SeqCst);
+        app.change(|store| store.emails.push(mail(id, WORK, "Inbox", &format!("ancora-{id}@x"), "prv-4@cantiere", date)));
+    };
+    answer(310);
+    app.later(summary::QUIET - 10);
+    assert_eq!(app.work(), 0);
+    // Its time has come, and it has just said something that the queue of ten seconds ago does not know.
+    app.later(10);
+    answer(311);
+    app.work();
+    assert_eq!(app.requests(), 1);
+    app.work_later();
+    assert_eq!(app.requests(), 2);
+    assert!(app.summaries.of(311).unwrap().is_some());
+}
+
+#[test]
+fn neither_a_date_to_come_nor_a_clock_put_back_stops_the_summaries() {
+    let app = App::new().written();
+    let now = app.clock.0.load(Ordering::SeqCst);
+    app.change(|store| store.emails.push(mail(310, WORK, "Inbox", "ancora-310@x", "prv-4@cantiere", now + 30 * DAY)));
+    app.later(60);
+    assert_eq!(app.work(), 0, "it waits to be quiet as the others");
+    app.work_later();
+    assert_eq!(app.requests(), 2);
+    app.later(-DAY);
+    app.change(|store| store.emails.push(mail(311, WORK, "Inbox", "ancora-311@x", "prv-4@cantiere", now - DAY)));
+    app.work();
+    app.work_later();
+    assert_eq!(app.requests(), 3);
+}
+
+#[test]
+fn of_a_long_conversation_the_service_reads_the_latest_messages_and_no_other_is_downloaded() {
+    let now = 1_772_528_400 + 30 * DAY;
+    for (subject, most) in [("Cantiere".to_owned(), summary::MESSAGES), ("lungo ".repeat(300), 25)] {
+        let mut store = sample::store();
+        store.emails = (0..300u64)
+            .map(|n| {
+                let answers = if n == 0 { String::new() } else { format!("lunga-{}@x", n - 1) };
+                let email = mail(1_000 + n, WORK, "Inbox", &format!("lunga-{n}@x"), &answers, now - DAY + n as i64 * 60);
+                let there = n % 2 == 1;
+                Email { subject: subject.clone(), remote_only: there, body: if there { String::new() } else { "parola ".repeat(500) }, ..email }
+            })
+            .collect::<Vec<_>>()
+            .into();
+        let app = App::with(&store, now);
+        *app.writer.answer.lock().unwrap() = Ok("Del primo [1000]\nDell’ultimo [1299]".into());
+        app.summaries.configure(WORK, Some(SERVICE.into()), false).unwrap();
+        app.work();
+        let read = app.writer.read.lock().unwrap()[0].clone();
+        assert!(read.chars().count() <= summary::CHARACTERS, "{}", read.chars().count());
+        let messages: Vec<u64> = (1_000..1_300).filter(|id| read.contains(&format!("Message [{id}]"))).collect();
+        assert!((10..=most).contains(&messages.len()) && messages == (1_300 - messages.len() as u64..1_300).collect::<Vec<_>>(), "{messages:?}");
+        assert!(read.contains("Testo scaricato 1299."));
+        assert_eq!(*app.mailbox.asked.lock().unwrap(), messages.iter().copied().filter(|id| id % 2 == 1).collect::<Vec<_>>());
+        // It is about the whole conversation, and a line about what the service did not read is not believed.
+        let shown = app.summaries.of(1_000).unwrap().unwrap();
+        assert_eq!(shown.lines.iter().map(|line| line.text.as_str()).collect::<Vec<_>>(), ["Dell’ultimo"]);
+    }
+}
+
+#[test]
+fn a_mailbox_that_does_not_answer_costs_no_try() {
+    let stuck = |reason: &str| {
+        let app = App::new();
+        app.change(|store| {
+            let agreement = store.emails.by_id_mut(id::AGREEMENT).unwrap();
+            (agreement.remote_only, agreement.body) = (true, String::new());
+        });
+        *app.mailbox.down.lock().unwrap() = Some(reason.into());
+        app.summaries.configure(WORK, Some(SERVICE.into()), false).unwrap();
+        for _ in 0..10 {
+            assert!(app.work() <= 1, "the mailbox is asked once, then it rests");
+            app.later(DAY);
+        }
+        let status = app.status(WORK);
+        assert_eq!((app.requests(), status.today, status.notice.as_deref()), (0, 0, Some(reason)));
+        (app, status)
+    };
+    for reason in ["IMAP connect: os error 10060", "IMAP login: No Response: [AUTHENTICATIONFAILED] Invalid credentials (Failure)", "Connection Lost"] {
+        let (app, status) = stuck(reason);
+        assert_eq!((status.waiting, status.failed), (1, 0), "{reason}");
+        *app.mailbox.down.lock().unwrap() = None;
+        app.work_later();
+        assert_eq!((app.requests(), app.state(), app.status(WORK).notice), (1, "ready", None), "{reason}");
+        assert!(app.writer.read.lock().unwrap()[0].contains("Testo scaricato 303."));
+    }
+    // One message that cannot be read does not keep the others waiting for ever.
+    let (_, status) = stuck("The message is no longer on the server");
+    assert_eq!((status.waiting, status.failed), (0, 1));
+}
+
+#[test]
+fn what_went_wrong_is_over_when_nothing_is_left_to_ask_for() {
+    let app = App::new();
+    *app.writer.answer.lock().unwrap() = Err("quota".into());
+    app.summaries.configure(WORK, Some(SERVICE.into()), false).unwrap();
+    app.work();
+    assert_eq!((app.state(), app.status(WORK).notice.as_deref()), ("retrying", Some("quota")));
+    app.change(|store| store.emails.retain(|email| email.id == id::QUOTE));
+    app.work_later();
+    assert_eq!((app.state(), app.status(WORK).notice), ("ready", None));
+}
+
+#[test]
 fn a_summary_suggests_the_messages_to_read_and_is_never_the_evidence() {
     let app = App::new().written().indexed();
     // No message has this word. Without the summaries nothing answers.
@@ -476,6 +619,26 @@ fn the_vectors_of_the_summaries_follow_the_service_without_writing_them_again() 
     let mut spaces = Vec::new();
     saved.each(WORK, &mut |summary| spaces.push(summary.vector.map(|(space, vector)| (space.id, space.dimensions, space.metric, vector.len())))).unwrap();
     assert_eq!(spaces, [Some(("altro".into(), 48, Metric::Cosine, 48))]);
+}
+
+#[test]
+fn the_vectors_of_the_summaries_wait_for_the_index_and_rest_after_a_failure() {
+    let app = App::new();
+    app.change(|store| store.accounts[0].search_index.enabled = false);
+    let app = app.written();
+    app.work_later();
+    assert_eq!(app.compute.inferences().documents, 0, "the mail of the account is not indexed");
+    app.change(|store| store.accounts[0].search_index.enabled = true);
+    *app.compute.fail.lock().unwrap() = Some((codes::INVALID_ANSWER, "not a vector".into()));
+    app.later(60);
+    for _ in 0..6 {
+        assert_eq!(app.work(), 0);
+        app.later(10);
+    }
+    assert_eq!(app.compute.inferences().documents, 1, "once a minute");
+    *app.compute.fail.lock().unwrap() = None;
+    assert_eq!(app.work(), 1);
+    assert_eq!((app.compute.inferences().documents, app.requests()), (2, 1));
 }
 
 #[test]

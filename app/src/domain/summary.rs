@@ -27,6 +27,10 @@ pub const QUIET: i64 = 10 * 60;
 pub const DAILY: usize = 50;
 /// The characters of one conversation that the service reads at most.
 pub const CHARACTERS: usize = 12_000;
+/// The messages of one conversation that the service reads at most: the latest.
+pub const MESSAGES: usize = 40;
+/// The characters of a subject, and of an address, that introduce a message.
+const HEAD: usize = 200;
 /// Summaries kept for one account.
 pub const KEPT: usize = 2_000;
 
@@ -80,7 +84,7 @@ pub struct Summary {
     /// [`Generator::id`].
     pub generator: String,
     pub lines: Vec<Line>,
-    /// All that the service read, the oldest first.
+    /// The messages of the conversation, the oldest first: the service read the latest ([`read_from`]).
     pub sources: Vec<Source>,
     /// Of its latest message.
     pub date: i64,
@@ -182,13 +186,32 @@ pub fn wanted(emails: &Emails, account: u32, now: i64) -> Result<Vec<Wanted>, Un
         .collect())
 }
 
+/// What introduces a message to the service. Its sender chose how long the subject and the address are.
+fn head(email: &Email, written: &impl Fn(&Email) -> String) -> String {
+    let start = |text: &str| text.chars().take(HEAD).collect::<String>();
+    format!("Message [{}] {} from {} on {}:\n", email.id, start(&email.subject), start(&email.from_addr), written(email))
+}
+
+/// Where what the service reads of a conversation starts: the latest messages, as many as leave half of its
+/// `room` to what they say.
+pub fn read_from(members: &[SharedEmail], written: impl Fn(&Email) -> String, room: usize) -> usize {
+    let mut heads = 0;
+    let read = members
+        .iter()
+        .rev()
+        .take(MESSAGES)
+        .take_while(|email| {
+            heads += head(email, &written).chars().count() + 2;
+            heads <= room / 2
+        })
+        .count();
+    members.len().saturating_sub(read.max(1))
+}
+
 /// What the service reads: the messages in order, each with its number. The start of the longest ones
 /// is kept when they do not all fit.
 pub fn conversation_text(messages: &[Email], written: impl Fn(&Email) -> String, room: usize) -> String {
-    let heads: Vec<String> = messages
-        .iter()
-        .map(|email| format!("Message [{}] {} from {} on {}:\n", email.id, email.subject, email.from_addr, written(email)))
-        .collect();
+    let heads: Vec<String> = messages.iter().map(|email| head(email, &written)).collect();
     let heads_size: usize = heads.iter().map(|head| head.chars().count() + 2).sum();
     let mut sizes: Vec<usize> = messages.iter().map(|email| email.body.chars().count()).collect();
     sizes.sort_unstable();

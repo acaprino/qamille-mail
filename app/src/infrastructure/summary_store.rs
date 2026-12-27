@@ -176,7 +176,8 @@ impl SummaryStore for LocalSummaries {
                 db.prepare_cached("INSERT OR IGNORE INTO jobs(revision, generator, email, date, due, attempts) VALUES(?1,?2,?3,?4,?5,?6)")?
                     .execute(params![job.revision, generator, job.email as i64, job.date, job.due, job.attempts])?;
             }
-            Ok(())
+            // With nothing left to ask for, what went wrong before is over.
+            db.execute("DELETE FROM rest WHERE NOT EXISTS(SELECT 1 FROM jobs)", []).map(|_| ())
         })
     }
 

@@ -1,7 +1,7 @@
 //! Writes the summaries of the conversations in the background, for the accounts whose owner agreed, and
 //! says where they suggest to look. Nothing here is needed by the list, by the words or by the vectors of
 //! the messages: without a service, or without consent, they work as they do.
-use super::{AppError, AppResult, ServiceContext, compute::EmbeddingItem, mail::MailService, ports::*};
+use super::{AppError, AppResult, ServiceContext, compute::EmbeddingItem, connectivity, mail::MailService, mailbox_ports::PAUSED, ports::*};
 use crate::domain::{
     embedding::{Metric, Role, VectorSpace},
     emails::{Parts, SharedEmail},
@@ -12,13 +12,17 @@ use crate::domain::{
 use chrono_tz::Tz;
 use serde::Serialize;
 use std::{
-    collections::HashSet,
-    sync::{Arc, Mutex, PoisonError},
+    collections::{HashMap, HashSet},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicI64, Ordering},
+    },
 };
 
-/// The queue is made again at most so often while mail keeps coming.
+/// The queue is made again at most so often while mail keeps coming, and vectors that failed are asked for again.
 const REFRESH: i64 = 60;
-/// After a request that failed nothing is asked for so long, whatever the conversation.
+/// After a request that failed, or a mailbox that did not answer, nothing is asked for so long, whatever the
+/// conversation.
 const PAUSE: i64 = 15 * 60;
 /// How long a conversation waits after each request that failed. After the last one it waits for a change.
 const RETRIES: [i64; 4] = [3_600, 6 * 3_600, 86_400, 3 * 86_400];
@@ -93,6 +97,8 @@ pub struct SummaryService {
     saved: Arc<dyn SummaryStore>,
     /// The version of the mail that the queues were made from, by whom they are for, and when.
     refreshed: Arc<Mutex<Option<(Option<i64>, String, i64)>>>,
+    /// When the vectors may be asked for again after a failure.
+    vectors_at: Arc<AtomicI64>,
 }
 
 /// The conversation of a message as it is now.
@@ -116,10 +122,19 @@ fn agreed(account: &Account) -> Option<&str> {
 fn may_write(store: &Store, account: u32, generator: &Generator) -> bool {
     store.account(account).is_some_and(|own| agreed(own) == Some(&generator.service) && !own.search_index.summaries.paused)
 }
+/// Whether a message could not be read because its mailbox does not answer: no other one could be, and nothing is
+/// wrong with this conversation.
+fn no_mailbox(error: &AppError) -> bool {
+    matches!(error.code, "sign_in_required" | "sign_in_expired" | PAUSED)
+        || error.is_vault()
+        || connectivity::sign_in_refused(&error.message)
+        || connectivity::is_retryable_connect_error(&error.message)
+        || connectivity::is_lost_answer(&error.message)
+}
 
 impl SummaryService {
     pub fn new(context: Arc<ServiceContext>, assistant: Arc<dyn AssistantGateway>, saved: Arc<dyn SummaryStore>) -> Self {
-        Self { context, assistant, saved, refreshed: Arc::default() }
+        Self { context, assistant, saved, refreshed: Arc::default(), vectors_at: Arc::default() }
     }
 
     fn generator(&self, store: &Store) -> AppResult<(Settings, Option<Generator>)> {
@@ -247,9 +262,10 @@ impl SummaryService {
         let writer = format!("{agreed:?}{writing:?}{generator:?}");
         {
             let refreshed = self.refreshed.lock().unwrap_or_else(PoisonError::into_inner);
+            // A time that is not there yet is of before the clock was put back.
             if let Some((of, by, at)) = &*refreshed
                 && *by == writer
-                && (now < at + REFRESH || (version.is_some() && *of == version && now < at + summary::QUIET))
+                && ((*at..at + REFRESH).contains(&now) || (version.is_some() && *of == version && (*at..at + summary::QUIET).contains(&now)))
             {
                 return Ok(());
             }
@@ -271,7 +287,9 @@ impl SummaryService {
                 if let Some(current) = current(store, wanted.email)?
                     && !done.contains(&current.revision)
                 {
-                    jobs.push(SummaryJob { email: wanted.email, revision: current.revision, date: wanted.date, due: now.max(wanted.date + summary::QUIET), attempts: 0 });
+                    // The sender chose the date: one in the future is not waited for.
+                    let due = now.max(wanted.date.min(now) + summary::QUIET);
+                    jobs.push(SummaryJob { email: wanted.email, revision: current.revision, date: wanted.date, due, attempts: 0 });
                 }
             }
             self.saved.queue(*account, &generator.id(), &jobs)?;
@@ -290,17 +308,20 @@ impl SummaryService {
         };
         let store = self.context.repository.read_pinned()?;
         let before = match current(&store, job.email)? {
-            Some(current) if may_write(&store, account, generator) => current,
+            // One that changed since is in the queue again, or will be, and waits to be quiet.
+            Some(current) if current.revision == job.revision && may_write(&store, account, generator) => current,
             _ => return self.saved.drop_job(account, &job.revision),
         };
-        let messages = match self.texts(&store, &before.members) {
+        let zone = self.context.clock.regional(&store.settings).time_zone.parse::<Tz>().unwrap_or(chrono_tz::UTC);
+        let written = |email: &Email| super::assistant::written(email.date, zone);
+        let room = summary::CHARACTERS.min(self.assistant.room(settings));
+        let read = summary::read_from(&before.members, written, room);
+        let messages = match self.texts(store, &before.members[read..]) {
             Ok(messages) => messages,
+            Err(error) if no_mailbox(&error) => return self.saved.pause(account, now + PAUSE, &error.message),
             Err(error) => return later(&error.message),
         };
-        let zone = self.context.clock.regional(&store.settings).time_zone.parse::<Tz>().unwrap_or(chrono_tz::UTC);
-        drop(store);
-        let room = summary::CHARACTERS.min(self.assistant.room(settings));
-        let text = summary::conversation_text(&messages, |email| super::assistant::written(email.date, zone), room);
+        let text = summary::conversation_text(&messages, written, room);
         self.saved.asked(account, summary::day(now))?;
         let answer = match self.assistant.summarize(settings, summary::KIND, &text) {
             Ok(answer) => answer,
@@ -309,7 +330,7 @@ impl SummaryService {
                 return later(&error.message);
             }
         };
-        let Some(lines) = summary::lines(&answer, &before.sources) else { return later(NO_REFERENCES) };
+        let Some(lines) = summary::lines(&answer, &before.sources[read..]) else { return later(NO_REFERENCES) };
         let mut written = Summary {
             revision: before.revision,
             generator: generator.id(),
@@ -320,7 +341,7 @@ impl SummaryService {
             vector: None,
         };
         // Without one the summary is still found by its words, and `embed` tries again.
-        written.vector = self.vectors(&[&written]).ok().and_then(|(space, mut vectors)| Some((space, vectors.pop()?)));
+        written.vector = self.vectors(account, &[&written]).ok().and_then(|(space, mut vectors)| Some((space, vectors.pop()?)));
         let store = self.context.repository.read_pinned()?;
         let same = current(&store, job.email)?.is_some_and(|now| now.revision == written.revision);
         if !same || !may_write(&store, account, generator) || self.generator(&store)?.1.as_ref() != Some(generator) {
@@ -329,22 +350,21 @@ impl SummaryService {
         self.saved.publish(account, &written)
     }
 
-    /// The messages with their texts, read from the provider when they are not on this computer.
-    fn texts(&self, store: &Store, members: &[SharedEmail]) -> AppResult<Vec<Email>> {
+    /// The messages with their texts. The ones that are not on this computer are read from the provider, when `store`
+    /// is no longer kept.
+    fn texts(&self, store: Arc<Store>, members: &[SharedEmail]) -> AppResult<Vec<Email>> {
+        let here: Vec<u64> = members.iter().filter(|email| !email.remote_only).map(|email| email.id).collect();
+        let mut here: HashMap<u64, Email> = store.emails.pick(&here, Parts::Whole)?.into_iter().map(|email| (email.id, email.into())).collect();
+        drop(store);
         let reader = MailService::new(self.context.clone());
-        members
-            .iter()
-            .map(|email| {
-                if email.remote_only {
-                    return reader.read(email.id);
-                }
-                store.emails.pick(&[email.id], Parts::Whole)?.pop().map(Email::from).ok_or_else(|| AppError::missing("Message"))
-            })
-            .collect()
+        members.iter().map(|email| here.remove(&email.id).map_or_else(|| reader.read(email.id), Ok)).collect()
     }
 
-    /// The vectors of some summaries, in the space of the service of this moment.
-    fn vectors(&self, summaries: &[&Summary]) -> AppResult<(VectorSpace, Vec<Vec<f32>>)> {
+    /// The vectors of some summaries of an account whose mail is indexed, in the space of the service of this moment.
+    fn vectors(&self, account: u32, summaries: &[&Summary]) -> AppResult<(VectorSpace, Vec<Vec<f32>>)> {
+        if !self.context.repository.read_pinned()?.account(account).is_some_and(|own| own.search_index.enabled) {
+            return Err(AppError::new("index_paused", "Indexing paused"));
+        }
         let compute = self.context.compute_now();
         let profile = compute.embedding_profile()?;
         let texts: Vec<String> = summaries.iter().map(|summary| cut(summary.text(), profile.input_bytes)).collect();
@@ -358,13 +378,20 @@ impl SummaryService {
 
     /// Makes the vectors of the summaries that have none in the space of the service of this moment.
     fn embed(&self, account: u32) -> AppResult<bool> {
+        let now = self.context.clock.now();
+        if (now + 1..=now + REFRESH).contains(&self.vectors_at.load(Ordering::Relaxed)) {
+            return Ok(false);
+        }
         let Ok(profile) = self.context.compute_now().embedding_profile() else { return Ok(false) };
         let waiting = self.saved.without_vector(account, &profile.space, EMBEDDED)?;
         if waiting.is_empty() {
             return Ok(false);
         }
-        // The service can be asked again at any time, and the words of a summary find it meanwhile.
-        let Ok((space, vectors)) = self.vectors(&waiting.iter().collect::<Vec<_>>()) else { return Ok(false) };
+        // The words of a summary find it meanwhile.
+        let Ok((space, vectors)) = self.vectors(account, &waiting.iter().collect::<Vec<_>>()) else {
+            self.vectors_at.store(now + REFRESH, Ordering::Relaxed);
+            return Ok(false);
+        };
         for (summary, vector) in waiting.iter().zip(vectors) {
             self.saved.set_vector(account, &summary.revision, &space, &vector)?;
         }

@@ -1,12 +1,11 @@
 // A Google as far away as the real one and a mailbox with years of mail: every other area runs against answers that
 // come at once, and a person waits only here. Each step says how long the person may wait.
-import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { promisify } from 'node:util';
 import { compose } from '../support/fake-google/index.mjs';
 import { assert, delay, until } from '../support/live-app.mjs';
+import { processes, running } from '../support/processes.mjs';
 import { BRUNO } from './dati.mjs';
 import { again, CLOSE, command, hidden, main, post, QUIT } from './riavvio.mjs';
 
@@ -71,19 +70,6 @@ export function yearsOfMail(data, count) {
   }
   fs.writeFileSync(path.join(data, 'store.json'), JSON.stringify({ accounts, emails, drafts: [], events: [], meetings: [], settings, next_id: beyond * (count + 1) }, (_, value) => typeof value === 'bigint' ? JSON.rawJSON(String(value)) : value));
   for (const name of ['store-engine.txt', 'store.sqlite', 'store.sqlite-wal', 'store.sqlite-shm']) fs.rmSync(path.join(data, name), { force: true });
-}
-/** Every process of Qamille and WebView2 on this computer. */
-async function running() {
-  const script = "Get-CimInstance Win32_Process -Filter \"Name='Qamille.exe' or Name='msedgewebview2.exe'\" | Select-Object ProcessId,ParentProcessId,Name,PrivatePageCount | ConvertTo-Json -Compress";
-  const { stdout } = await promisify(execFile)('pwsh', ['-NoProfile', '-Command', script], { maxBuffer: 1e8 });
-  return [stdout.trim() ? JSON.parse(stdout) : []].flat();
-}
-/** This Qamille and what it started, WebView2 included: `{ pid, name, mb }`, private memory. */
-async function processes(app) {
-  const all = await running();
-  const mine = new Set([app.session.child.pid]);
-  for (let found = -1; found !== mine.size;) { found = mine.size; for (const one of all) if (mine.has(one.ParentProcessId)) mine.add(one.ProcessId); }
-  return all.filter((one) => mine.has(one.ProcessId)).map((one) => ({ pid: one.ProcessId, name: one.Name, mb: Math.round(one.PrivatePageCount / 1048576) }));
 }
 const total = (all) => all.reduce((sum, one) => sum + one.mb, 0);
 
@@ -167,7 +153,7 @@ const steps = [
     await command(app, CLOSE);
     await hidden(app);
     await delay(60_000);
-    const all = await processes(app);
+    const all = await processes(app.session.child.pid);
     console.log(`     ${total(all)} MB: ${all.map((one) => `${one.name} ${one.mb}`).join(', ')}`);
     assert.ok(total(all) < CLOSED_MB, `${total(all)} MB`);
     await again(app);
@@ -178,13 +164,13 @@ const steps = [
     const { child } = app.session;
     await command(app, CLOSE);
     await hidden(app);
-    const before = await processes(app);
+    const before = await processes(app.session.child.pid);
     assert.ok(before.length > 1, JSON.stringify(before));
     // The same «Esci» as in the menu of the icon (background::quit), from the menu of the window.
     await post(hwnd, QUIT);
     await within('Qamille quits', 10, () => child.exitCode !== null);
     assert.equal(child.exitCode, 0);
-    await within('nothing of it still runs', 10, async () => !(await running()).some((one) => before.some((old) => old.pid === one.ProcessId)));
+    await within('nothing of it still runs', 10, async () => !(await running()).some((one) => before.some((old) => old.pid === one.pid)));
     app.session = await app.session.relaunch();
     await app.page.locator('[data-compose-main]').waitFor();
     await app.invoke('close_to_tray_set', { on: false });

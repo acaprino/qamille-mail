@@ -368,4 +368,35 @@ mod tests {
             assert!(n <= CHUNK_TOKENS + 2, "{n} tokens");
         }
     }
+
+    /// How long the model takes on this computer: `QAMILLE_MODELS=<data>/models cargo test --release real_model_times
+    /// -- --ignored --nocapture`. It downloads the model when it is not there.
+    #[test]
+    #[ignore]
+    fn real_model_times() {
+        const RUNS: usize = 30;
+        let dir = std::path::PathBuf::from(std::env::var("QAMILLE_MODELS").expect("QAMILLE_MODELS")).join(models::MODEL_ID);
+        if !models::installed(&dir) {
+            models::download_model(&dir, &std::sync::atomic::AtomicBool::new(false), &|_, _| {}).unwrap();
+        }
+        let started = std::time::Instant::now();
+        let mut m = Embedder::load(&dir).unwrap();
+        println!("{} threads, model loaded in {:?}", m.threads, started.elapsed());
+        let text = "La fattura di ottobre è già stata pagata, città di Cefalù. ".repeat(200);
+        let passage = m.chunk_text(&text).unwrap().swap_remove(0);
+        let timed = |name: &str, embed: &mut dyn FnMut(usize) -> Vec<f32>| {
+            let mut times: Vec<_> = (0..RUNS)
+                .map(|n| {
+                    let started = std::time::Instant::now();
+                    assert_eq!(embed(n).len(), DIM);
+                    started.elapsed()
+                })
+                .collect();
+            let first = times[0];
+            times.sort();
+            println!("{name}: first {first:?}, median {:?}, p95 {:?} ({RUNS} runs)", times[RUNS / 2], times[(RUNS * 95).div_ceil(100) - 1]);
+        };
+        timed("a question of ten words", &mut |n| m.embed_query(&format!("quanto costa la fattura {n} di ottobre pagata a Cefalù")).unwrap());
+        timed("a passage of 256 tokens", &mut |n| m.embed_document(&format!("Fattura {n}"), &passage).unwrap());
+    }
 }

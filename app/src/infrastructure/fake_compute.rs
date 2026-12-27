@@ -118,6 +118,11 @@ impl ComputeGateway for FakeCompute {
     fn chunk_text(&self, profile: &EmbeddingProfile, text: &str) -> AppResult<Vec<Range<usize>>> {
         self.expect(profile)?;
         self.record("chunks")?;
+        // «1000 characters» instead of the sentences: as many passages as a model makes of a long text.
+        if let Some(length) = profile.chunker_id.strip_suffix(" characters").and_then(|length| length.parse().ok()) {
+            let starts: Vec<usize> = text.char_indices().map(|(at, _)| at).step_by(length).chain([text.len()]).collect();
+            return Ok(starts.windows(2).map(|part| part[0]..part[1]).collect());
+        }
         let mut offset = 0;
         Ok(text
             .split_inclusive(['.', '\n'])

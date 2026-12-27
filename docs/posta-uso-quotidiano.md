@@ -119,7 +119,8 @@ In **Impostazioni → Posta → Regole** trovi l'elenco con gli esiti. Da lì pu
 - modificarla, spostarla su o giù, applicarla alla posta precedente o eliminarla;
 - usare **Interrompi** mentre lavora sulla posta precedente e **Riprova** per i
   messaggi non riusciti;
-- annullare ciò che ha cambiato. I messaggi che hai toccato dopo restano come sono.
+- annullare ciò che ha cambiato, dove il messaggio è ancora come lo ha lasciato la
+  regola. Quelli che hai spostato altrove restano dove sono.
 
 Se la regola non riesce, il messaggio resta dov'è e la notifica arriva lo stesso.
 

@@ -10,7 +10,7 @@ use super::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
 };
 
@@ -21,8 +21,8 @@ const SLACK_SECS: i64 = 15 * 60;
 const NEW_SECS: i64 = 60 * 86_400;
 /// How long the decision about an arrival is kept: longer than its message can be new.
 const KEEP_SECS: i64 = 90 * 86_400;
-/// Messages of earlier mail in the queue at a time. What the person does meanwhile waits for these few only,
-/// and switching the rule off stops all the others.
+/// Messages of a mailbox a rule may have in the queue before the next one of earlier mail joins them. What the
+/// person does meanwhile waits for these few only, and switching the rule off stops all the others.
 const RUNNING: usize = 5;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
@@ -102,6 +102,14 @@ impl RuleAction {
             Self::Archive => email.folder == "Archive",
         }
     }
+    /// Whether an action of the person is about the same thing.
+    fn meets(&self, action: &str, value: Option<&str>) -> bool {
+        match self {
+            Self::Label { label } => matches!(action, "attachLabel" | "detachLabel") && value.is_some_and(|value| value.eq_ignore_ascii_case(label)),
+            Self::Seen => matches!(action, "markAsSeen" | "markAsUnseen"),
+            Self::Archive => matches!(action, "archive" | "markAsDone" | "moveToTrash" | "moveToInbox" | "moveToFolder" | "markAsSpam"),
+        }
+    }
     /// Whether the message has no more to be announced once it succeeded.
     fn quiets(&self) -> bool {
         matches!(self, Self::Seen | Self::Archive)
@@ -129,6 +137,10 @@ pub struct Rule {
     /// The last id the store had given then: the messages already here are not new either.
     #[serde(default)]
     pub after_id: u64,
+    /// The newest message here when the arrivals were last looked at. One that is not newer, such as one the
+    /// person moves into the Inbox, is no arrival.
+    #[serde(default)]
+    pub seen_id: u64,
 }
 impl Rule {
     /// The spaces around what the person wrote mean nothing.
@@ -141,6 +153,11 @@ impl Rule {
                 Condition::Attachment => {}
             }
         }
+    }
+    /// Only the mail that comes from now on is new for it. `last_id`: the last id the store has given.
+    pub fn begin(&mut self, last_id: u64) {
+        self.after_id = last_id;
+        self.seen_id = last_id;
     }
     /// The same request: conditions, mailbox and action, whatever its order and state.
     pub fn asks_the_same(&self, other: &Self) -> bool {
@@ -172,7 +189,7 @@ impl Rule {
         }
     }
     fn matches(&self, email: &Email, files_known: bool) -> Truth {
-        let mut conditions = self.conditions.iter().map(|condition| condition.holds(email, files_known));
+        let conditions = self.conditions.iter().map(|condition| condition.holds(email, files_known));
         if self.conditions.is_empty() || email.account_id != self.account_id {
             Truth::False
         } else if self.all {
@@ -408,24 +425,73 @@ fn moot(decision: &RuleDecision, email: Option<&Email>) -> Option<DecisionState>
     decision.action.done(email).then_some(DecisionState::Already)
 }
 
-/// Puts the next messages the person confirmed in the queue.
+/// Where the messages `ids` are, in one pass: a search for each would go through the whole mailbox every time.
+fn places(store: &Store, ids: impl Iterator<Item = u64>) -> HashMap<u64, usize> {
+    let ids: HashSet<u64> = ids.collect();
+    if ids.is_empty() {
+        return HashMap::new();
+    }
+    store.emails.iter().enumerate().filter(|(_, email)| ids.contains(&email.id)).map(|(at, email)| (email.id, at)).collect()
+}
+
+/// Puts the next messages the person confirmed in the queue. Each mailbox has its own room: one that cannot be
+/// reached does not hold the others.
 fn feed(store: &mut Store, now_ms: i64) {
-    let mut running = store.rule_decisions.iter().filter(|decision| decision.undo_id.is_some()).count();
-    let mut next = 0;
-    while running < RUNNING {
-        let planned = |decision: &RuleDecision| matches!(decision.state, DecisionState::Planned | DecisionState::UndoPlanned);
-        let Some(found) = store.rule_decisions[next..].iter().position(planned) else { break };
-        let index = next + found;
-        next = index + 1;
+    let mut running: HashMap<u32, usize> = HashMap::new();
+    for decision in store.rule_decisions.iter().filter(|decision| decision.undo_id.is_some()) {
+        *running.entry(decision.account_id).or_default() += 1;
+    }
+    let planned = |decision: &RuleDecision| matches!(decision.state, DecisionState::Planned | DecisionState::UndoPlanned);
+    let next: Vec<usize> = store
+        .rule_decisions
+        .iter()
+        .enumerate()
+        .filter(|(_, decision)| planned(decision) && running.get(&decision.account_id).is_none_or(|count| *count < RUNNING))
+        .map(|(index, _)| index)
+        .collect();
+    let places = places(store, next.iter().map(|index| store.rule_decisions[*index].email_id));
+    for index in next {
         let decision = &store.rule_decisions[index];
-        if let Some(state) = moot(decision, store.email(decision.email_id)) {
+        let running = running.entry(decision.account_id).or_default();
+        if *running >= RUNNING {
+            continue;
+        }
+        if let Some(state) = moot(decision, places.get(&decision.email_id).map(|at| &store.emails[*at])) {
             store.rule_decisions[index].state = state;
             store.rule_decisions[index].at = now_ms / 1000;
             continue;
         }
+        *running += 1;
         enqueue(store, index, now_ms);
-        running += 1;
     }
+}
+
+/// The person acts on a message: what a rule had still to do to the same part of it is dropped, whatever the
+/// action leaves behind. Answers whether anything was.
+pub fn give_way(store: &mut Store, email_id: u64, action: &str, value: Option<&str>, now_ms: i64) -> bool {
+    let mut dropped = Vec::new();
+    let mut any = false;
+    for decision in store.rule_decisions.iter_mut().filter(|decision| decision.email_id == email_id && decision.action.meets(action, value)) {
+        match decision.state {
+            DecisionState::Planned | DecisionState::Uncertain => {}
+            DecisionState::Queued => {
+                let waits = |id: &u64| store.undo_actions.iter().any(|action| action.id == *id && action.status == UndoStatus::Pending);
+                let Some(undo_id) = decision.undo_id.filter(waits) else { continue };
+                dropped.push(undo_id);
+            }
+            _ => continue,
+        }
+        decision.state = DecisionState::Cancelled;
+        decision.undo_id = None;
+        decision.held = false;
+        decision.at = now_ms / 1000;
+        any = true;
+    }
+    store.undo_actions.retain(|action| !dropped.contains(&action.id));
+    if any {
+        feed(store, now_ms);
+    }
+    any
 }
 
 /// Before the queue takes the rows of a message: those of a rule that the message, as the person's own
@@ -475,6 +541,7 @@ pub type Announced = Vec<(u32, u64)>;
 pub fn settle(store: &mut Store, ids: &[u64], outcome: Outcome, now_ms: i64) -> (Vec<RuleDecision>, Announced) {
     let mut settled = Vec::new();
     let mut announced = Vec::new();
+    let mut unwell = Vec::new();
     let mut over = Vec::new();
     for decision in &mut store.rule_decisions {
         if !decision.undo_id.is_some_and(|id| ids.contains(&id)) {
@@ -488,9 +555,11 @@ pub fn settle(store: &mut Store, ids: &[u64], outcome: Outcome, now_ms: i64) -> 
             // The change may still be there, and can be taken back again: `moot` looks at the message first.
             Outcome::Uncertain(text) => (if undoing { DecisionState::Done } else { DecisionState::Uncertain }, Some(text)),
         };
-        // Mail whose rule did not succeed is announced: at once, not at the end of the attempts.
-        if std::mem::take(&mut decision.held) && outcome != Outcome::Applied {
-            announced.push((decision.account_id, decision.email_id));
+        match outcome {
+            Outcome::Applied => decision.held = false,
+            // Only its turn to wait for: nothing went wrong.
+            Outcome::Retrying(None) => {}
+            _ => unwell.push(decision.account_id),
         }
         decision.state = state;
         decision.error = error.map(str::to_owned);
@@ -499,6 +568,12 @@ pub fn settle(store: &mut Store, ids: &[u64], outcome: Outcome, now_ms: i64) -> 
             decision.at = now_ms / 1000;
         }
         settled.push(decision.clone());
+    }
+    // Mail whose rule did not succeed is announced: at once, not at the end of the attempts, and with the rest that
+    // waits in the same mailbox, which is likely to end alike. One notification, not one for each.
+    for decision in store.rule_decisions.iter_mut().filter(|decision| decision.held && unwell.contains(&decision.account_id)) {
+        decision.held = false;
+        announced.push((decision.account_id, decision.email_id));
     }
     if !settled.is_empty() {
         store.undo_actions.retain(|action| !over.contains(&action.id));
@@ -572,11 +647,13 @@ pub fn retry(store: &mut Store, rule_id: u64, run: u64, now_ms: i64) {
 pub fn take_back(store: &mut Store, rule_id: u64, run: u64, now_ms: i64) -> Announced {
     let of_run = |decision: &RuleDecision| decision.rule_id == rule_id && decision.run == run;
     let announced = stop(store, now_ms, of_run);
+    let changed = |decision: &RuleDecision| of_run(decision) && decision.state == DecisionState::Done;
+    let places = places(store, store.rule_decisions.iter().filter(|decision| changed(decision)).map(|decision| decision.email_id));
     for index in 0..store.rule_decisions.len() {
         let decision = &store.rule_decisions[index];
-        if of_run(decision) && decision.state == DecisionState::Done {
+        if changed(decision) {
             // Here, and not when its turn comes: the person is told how many there are.
-            let shown = store.email(decision.email_id).is_some_and(|email| decision.action.shows(email));
+            let shown = places.get(&decision.email_id).is_some_and(|at| decision.action.shows(&store.emails[*at]));
             store.rule_decisions[index].state = if shown { DecisionState::UndoPlanned } else { DecisionState::Undone };
         }
     }
@@ -588,50 +665,67 @@ pub fn take_back(store: &mut Store, rule_id: u64, run: u64, now_ms: i64) -> Anno
 pub fn imported(store: &mut Store, account_id: u32) {
     let last_id = store.next_id;
     for rule in store.rules.iter_mut().filter(|rule| rule.account_id == account_id) {
-        rule.after_id = last_id;
+        rule.begin(last_id);
     }
 }
 
-/// After a sync wrote its messages: decides the new ones of the Inbox, once each. `listed` are the messages
-/// the provider listed there with the moment it received them. `arrived` are those a notification is about to
-/// announce: one that a rule may archive or mark read leaves it and waits for the outcome. Without a queue in
-/// this process (`queue` false) the messages are noted for the one that has it. Answers whether the queue has
-/// something new to do.
+/// After a sync wrote its messages: decides the new ones of the Inbox, once each, whoever wrote them here.
+/// `listed` are the messages the provider listed there with the moment it received them. `arrived` are those a
+/// notification is about to announce: one that a rule may archive or mark read leaves it and waits for the
+/// outcome. Without a queue in this process (`queue` false) the messages are noted for the one that has it.
+/// Answers whether the queue has something new to do.
 pub fn receive(store: &mut Store, account_id: u32, listed: &[(u64, i64)], arrived: &mut Vec<u64>, queue: bool, now_ms: i64) -> bool {
     let now = now_ms / 1000;
     tidy(store, account_id, now);
-    let listed: BTreeMap<u64, i64> = listed.iter().copied().collect();
+    let listed: HashMap<u64, i64> = listed.iter().copied().collect();
     let mut queued = queue && reconcile(store, account_id, &listed, now_ms);
     let rules: Vec<Rule> = store.rules.iter().filter(|rule| rule.enabled && rule.account_id == account_id).cloned().collect();
-    let first_id = rules.iter().map(|rule| rule.after_id).min().unwrap_or(u64::MAX);
-    let oldest = rules.iter().map(|rule| rule.activated_at - SLACK_SECS).min().unwrap_or(i64::MAX).max(now - NEW_SECS);
-    let mut decided: HashMap<u64, usize> = HashMap::new();
-    // Each with the moment it was received.
-    let mut undecided: BTreeMap<u64, i64> = BTreeMap::new();
-    for (index, decision) in store.rule_decisions.iter().enumerate() {
-        if decision.run == 0 && decision.account_id == account_id {
-            decided.insert(decision.email_id, index);
-            if decision.state == DecisionState::Waiting {
-                undecided.insert(decision.email_id, decision.at);
+    let waiting: HashMap<u64, usize> = store
+        .rule_decisions
+        .iter()
+        .enumerate()
+        .filter(|(_, decision)| decision.account_id == account_id && decision.state == DecisionState::Waiting)
+        .map(|(index, decision)| (decision.email_id, index))
+        .collect();
+    if rules.is_empty() && waiting.is_empty() {
+        return queued;
+    }
+    let seen_id = rules.iter().map(|rule| rule.seen_id).min().unwrap_or(u64::MAX);
+    let mut newest = 0;
+    let mut decided = Vec::new();
+    for email in store.emails.iter().filter(|email| email.account_id == account_id) {
+        newest = newest.max(email.id);
+        let at = match waiting.get(&email.id) {
+            Some(index) => store.rule_decisions[*index].at,
+            None if email.id > seen_id => {
+                // A message that the history or the search index wrote has no moment of receipt.
+                let at = listed.get(&email.id).copied().unwrap_or(email.date);
+                if at < now - NEW_SECS {
+                    continue;
+                }
+                at
             }
-        }
-    }
-    for (&id, &at) in &listed {
-        if id > first_id && at >= oldest && !decided.contains_key(&id) {
-            undecided.insert(id, at);
-        }
-    }
-    let mut over = Vec::new();
-    for (email_id, at) in undecided {
-        let found = store.email(email_id).filter(|email| email.account_id == account_id && email.folder == "Inbox").and_then(|email| {
-            let known = files_known(email, !listed.contains_key(&email_id));
-            let fit: Vec<&Rule> = rules.iter().filter(|rule| rule.after_id < email_id && at >= rule.activated_at - SLACK_SECS).collect();
-            (0..fit.len()).find_map(|index| outlook(&fit, index, email, known).map(|(effect, _)| (fit[index].clone(), effect)))
-        });
-        let Some((rule, effect)) = found.filter(|(_, effect)| *effect != Effect::Excluded) else {
-            over.push(email_id);
-            continue;
+            None => continue,
         };
+        if email.folder != "Inbox" {
+            continue;
+        }
+        let known = files_known(email, !listed.contains_key(&email.id));
+        let fit: Vec<&Rule> = rules.iter().filter(|rule| rule.after_id < email.id && at >= rule.activated_at - SLACK_SECS).collect();
+        let first = (0..fit.len()).find_map(|index| outlook(&fit, index, email, known).map(|(effect, _)| (fit[index].clone(), effect)));
+        if let Some((rule, effect)) = first.filter(|(_, effect)| *effect != Effect::Excluded) {
+            decided.push((email.id, at, rule, effect));
+        }
+    }
+    for rule in store.rules.iter_mut().filter(|rule| rule.account_id == account_id) {
+        rule.seen_id = rule.seen_id.max(newest);
+    }
+    // Moved, or no longer matched, while it waited: there is nothing left to decide.
+    let still: HashSet<u64> = decided.iter().map(|(email_id, ..)| *email_id).collect();
+    store.rule_decisions.retain(|decision| {
+        decision.account_id != account_id || decision.state != DecisionState::Waiting || still.contains(&decision.email_id)
+    });
+    for (email_id, at, rule, effect) in decided {
         let state = match effect {
             Effect::Unknown => DecisionState::Waiting,
             _ if !queue => DecisionState::Waiting,
@@ -639,8 +733,16 @@ pub fn receive(store: &mut Store, account_id: u32, listed: &[(u64, i64)], arrive
             _ => DecisionState::Planned,
         };
         let held = state == DecisionState::Planned && rule.action.quiets() && arrived.contains(&email_id);
+        if held {
+            arrived.retain(|id| *id != email_id);
+        }
+        let waited = waiting.contains_key(&email_id).then(|| {
+            store.rule_decisions.iter().position(|decision| decision.email_id == email_id && decision.state == DecisionState::Waiting)
+        });
+        let index = waited.flatten().unwrap_or(store.rule_decisions.len());
+        let id = store.rule_decisions.get(index).map(|decision| decision.id).unwrap_or_else(|| store.new_id());
         let decision = RuleDecision {
-            id: 0,
+            id,
             account_id,
             email_id,
             run: 0,
@@ -653,49 +755,38 @@ pub fn receive(store: &mut Store, account_id: u32, listed: &[(u64, i64)], arrive
             at: if state == DecisionState::Waiting { at } else { now },
             error: None,
         };
-        let index = match decided.get(&email_id) {
-            Some(index) => {
-                store.rule_decisions[*index] = RuleDecision { id: store.rule_decisions[*index].id, ..decision };
-                *index
-            }
-            None => {
-                let id = store.new_id();
-                store.rule_decisions.push(RuleDecision { id, ..decision });
-                store.rule_decisions.len() - 1
-            }
-        };
+        match store.rule_decisions.get_mut(index) {
+            Some(kept) => *kept = decision,
+            None => store.rule_decisions.push(decision),
+        }
         // New mail does not wait behind an application to earlier mail (`RUNNING`).
         if state == DecisionState::Planned {
             enqueue(store, index, now_ms);
             queued = true;
         }
-        if held {
-            arrived.retain(|id| *id != email_id);
-        }
     }
-    // Moved, or no longer matched, while it waited: there is nothing left to decide.
-    store.rule_decisions.retain(|decision| {
-        decision.run != 0 || decision.state != DecisionState::Waiting || decision.account_id != account_id || !over.contains(&decision.email_id)
-    });
     queued
 }
 
 /// An action whose end nobody saw: the message as the sync found it says whether it happened. Whether one
 /// goes back to the queue.
-fn reconcile(store: &mut Store, account_id: u32, listed: &BTreeMap<u64, i64>, now_ms: i64) -> bool {
-    let mut queued = false;
-    for index in 0..store.rule_decisions.len() {
-        let decision = &mut store.rule_decisions[index];
-        // An older Qamille, which does not know the rules, carried out the row as one of the person.
+fn reconcile(store: &mut Store, account_id: u32, listed: &HashMap<u64, i64>, now_ms: i64) -> bool {
+    // An older Qamille, which does not know the rules, carried out the row as one of the person.
+    for decision in &mut store.rule_decisions {
         if decision.undo_id.is_some_and(|id| !store.undo_actions.iter().any(|action| action.id == id)) {
             decision.undo_id = None;
             decision.state = if decision.state.undoing() { DecisionState::Done } else { DecisionState::Uncertain };
         }
+    }
+    let uncertain = |decision: &RuleDecision| decision.account_id == account_id && decision.state == DecisionState::Uncertain;
+    let places = places(store, store.rule_decisions.iter().filter(|decision| uncertain(decision)).map(|decision| decision.email_id));
+    let mut queued = false;
+    for index in 0..store.rule_decisions.len() {
         let decision = &store.rule_decisions[index];
-        if decision.account_id != account_id || decision.state != DecisionState::Uncertain {
+        if !uncertain(decision) {
             continue;
         }
-        let Some(email) = store.email(decision.email_id) else { continue };
+        let Some(email) = places.get(&decision.email_id).map(|at| &store.emails[*at]) else { continue };
         if decision.action.done(email) {
             store.rule_decisions[index].state = DecisionState::Done;
         } else if decision.action != RuleAction::Archive || listed.contains_key(&decision.email_id) {

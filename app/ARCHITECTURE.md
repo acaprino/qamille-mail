@@ -234,13 +234,20 @@ The answer is yes, no or unknown, and an unknown one never acts. The rules are t
 - `MailService::sync_selected` calls `message_rule::receive` in the transaction of
   the merge, before the notifications. The first sync of a mailbox calls `imported`
   instead, so that nothing it brought in is new for a rule.
+- A rule looks once at each message new to this computer, whoever wrote it. `seen_id`
+  is the newest one it has looked at. A message moved into the Inbox later is not an
+  arrival. Only one noted as `Waiting` is looked at again.
 - A decision is a row of `rule_decisions`, one for each message and occasion. An
   arrival listed twice, or again after a restart, is decided once.
 - Actions run in the confirmation queue (`UndoService`), with no undo window. The
   decision holds the ID of its queue row. Such rows are neither shown nor projected.
-  `drop_moot` removes one that an action of the person made useless.
+  Each mailbox has its own room in the queue (`RUNNING`), so that one that cannot be
+  reached does not hold the others.
+- `give_way` cancels what a rule had still to do to a message when the person acts on
+  the same part of it. `drop_moot` removes a row that the message no longer needs.
 - A message that a rule may archive or mark read leaves the notification until the
-  outcome. A failure, a deferral or a lost answer announces it.
+  outcome. A failure or a lost answer announces it, together with the others that
+  wait in that mailbox. A turn to wait for in the queue announces nothing.
 - An answer lost while the provider worked becomes `Uncertain`. The next sync looks
   at the message and either closes the decision or queues it again.
 - Only the desktop process calls `UndoService::run_rules`. In another process the

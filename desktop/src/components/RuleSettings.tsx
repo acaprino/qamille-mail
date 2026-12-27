@@ -41,11 +41,11 @@ export default function RuleSettings({ workspace, version, notify }: Props) {
   useEffect(() => {
     void read();
   }, [version]);
-  async function change(command: string, args: Record<string, unknown>) {
+  async function change(command: string, ...each: Record<string, unknown>[]) {
     setBusy(true);
     setError('');
     try {
-      await call(command, args);
+      for (const args of each) await call(command, args);
     } catch (failure) {
       setError(errorText(failure));
     }
@@ -71,7 +71,7 @@ export default function RuleSettings({ workspace, version, notify }: Props) {
   const row = (rule: RuleEntry, index: number, all: RuleEntry[]) => {
     const name = tr(`Regola ${index + 1}`, `Rule ${index + 1}`);
     const runs = [rule.arrivals, rule.run].filter((tally): tally is RuleTally => !!tally);
-    const failed = runs.find((tally) => tally.failed);
+    const failed = runs.filter((tally) => tally.failed);
     const commands: MenuItem[] = [
       { value: 'edit', label: tr('Modifica…', 'Edit…'), onSelect: () => edit(rule) },
       { value: 'apply', label: tr('Applica alla posta precedente…', 'Apply to earlier mail…'), disabled: !rule.enabled || !!rule.problem || !!rule.run?.pending, onSelect: () => edit(rule, true) },
@@ -98,8 +98,8 @@ export default function RuleSettings({ workspace, version, notify }: Props) {
           <>
             {rule.run?.pending ? (
               <Button variant="secondary" disabled={busy} onClick={() => void change('stop_rule', { id: rule.id, run: rule.run!.run })}>{tr('Interrompi', 'Stop')}</Button>
-            ) : failed && rule.enabled && (
-              <Button variant="secondary" disabled={busy} onClick={() => void change('retry_rule', { id: rule.id, run: failed.run })}>{tr('Riprova', 'Try again')}</Button>
+            ) : failed.length > 0 && rule.enabled && (
+              <Button variant="secondary" disabled={busy} onClick={() => void change('retry_rule', ...failed.map(({ run }) => ({ id: rule.id, run })))}>{tr('Riprova', 'Try again')}</Button>
             )}
             <Switch
               aria-label={tr(`${name} attiva`, `${name} on`)}
@@ -152,8 +152,8 @@ export default function RuleSettings({ workspace, version, notify }: Props) {
           title={asked.undo ? tr('Annullare le modifiche della regola?', 'Undo the changes of the rule?') : tr('Eliminare la regola?', 'Delete the rule?')}
           description={asked.undo
             ? asked.undo.done === 1
-              ? tr('Riguarda 1 messaggio. Se lo hai cambiato dopo, resta com’è.', 'It is about 1 message. If you changed it since, it stays as it is.')
-              : tr(`Riguarda ${asked.undo.done} messaggi. Quelli che hai cambiato dopo restano come sono.`, `It is about ${asked.undo.done} messages. Those you changed since stay as they are.`)
+              ? tr('Riguarda 1 messaggio, se è ancora come lo ha lasciato la regola.', 'It is about 1 message, if it still is as the rule left it.')
+              : tr(`Riguarda ${asked.undo.done} messaggi, quelli ancora come li ha lasciati la regola.`, `It is about ${asked.undo.done} messages, those that still are as the rule left them.`)
             : tr('I messaggi già cambiati restano come sono.', 'The messages it already changed stay as they are.')}
           confirmLabel={asked.undo ? tr('Annulla le modifiche', 'Undo the changes') : tr('Elimina', 'Delete')}
           cancelLabel={asked.undo ? tr('Lascia così', 'Leave them') : undefined}

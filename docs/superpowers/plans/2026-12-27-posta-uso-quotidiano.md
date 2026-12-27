@@ -201,15 +201,18 @@ Prove PU13–PU15 in [`message_rules.rs`](../../../app/tests/message_rules.rs) e
   non hanno un nome. Si riconoscono dalle condizioni e dal numero d'ordine.
 - Vale come nuovo arrivo la posta ricevuta dopo l'attivazione, anche mentre Qamille
   era chiuso, fino a 60 giorni prima. La posta della prima sincronizzazione di una
-  casella non è nuova per nessuna regola.
+  casella non è nuova per nessuna regola. Una regola guarda una volta sola ogni
+  messaggio nuovo su questo computer. Uno spostato dopo in Posta in arrivo non è un
+  nuovo arrivo.
 - Le azioni passano dalla coda di conferma, senza attesa per l'annullamento.
   **Annulla** è l'azione inversa, solo dove il messaggio è rimasto come lo ha lasciato
-  la regola. Un'azione della persona viene sempre prima.
+  la regola. Un'azione della persona viene sempre prima. Se riguarda la stessa cosa,
+  per esempio la lettura, quella della regola ancora in attesa decade.
 - L'elenco mostra il messaggio com'è finché il gestore non conferma. La notifica di
-  un messaggio che la regola archivia o segna letto aspetta l'esito e parte al primo
-  errore o rinvio.
-- Sulla posta precedente la coda riceve al massimo cinque messaggi alla volta.
-  **Interrompi** lascia stare gli altri.
+  un messaggio che la regola archivia o segna letto aspetta l'esito. Parte al primo
+  errore, insieme con quelle che aspettano nella stessa casella.
+- Sulla posta precedente la coda riceve al massimo cinque messaggi alla volta per
+  casella. **Interrompi** lascia stare gli altri.
 - Se la risposta del gestore si perde, l'esito resta incerto. Lo stabilisce la
   sincronizzazione seguente guardando il messaggio.
 - Il processo degli assistenti non esegue regole. Annota i messaggi per l'app.

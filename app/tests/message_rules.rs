@@ -40,11 +40,21 @@ impl EventSink for Recorder {
     }
 }
 
+/// Why an action does not end: the code and the text of the error.
+type Refusal = (&'static str, &'static str);
+const REFUSED: Refusal = ("external", "The provider refused the action");
+/// Nothing was sent: tried again by itself.
+const UNREACHABLE: Refusal = ("external", "IMAP connect: timed out");
+/// Sent, and nobody answered.
+const LOST: Refusal = ("external", "Connection Lost");
+/// The worker of the mailbox has no room for one more: only its turn to wait for.
+const FULL: Refusal = ("queue_full", "Too many actions are waiting");
+
 /// The provider, which knows each message by its `remote_global_id`: the next download, what it refuses and what it did.
 #[derive(Default)]
 struct Gateway {
     batch: Mutex<Vec<Email>>,
-    refusals: Mutex<HashMap<u64, &'static str>>,
+    refusals: Mutex<HashMap<u64, Refusal>>,
     applied: Mutex<Vec<(u64, String)>>,
 }
 impl MailGateway for Gateway {
@@ -58,7 +68,7 @@ impl MailGateway for Gateway {
     fn apply_message(&self, _: &Account, email: &Email, action: RemoteAction) -> AppResult<()> {
         let number = email.remote_global_id.unwrap();
         if let Some(refusal) = self.refusals.lock().unwrap().get(&number) {
-            return Err(AppError::external(*refusal));
+            return Err(AppError::new(refusal.0, refusal.1));
         }
         self.applied.lock().unwrap().push((number, format!("{action:?}")));
         Ok(())
@@ -184,7 +194,7 @@ fn label() -> RuleAction {
     RuleAction::Label { label: LABEL.into() }
 }
 fn rule(account_id: u32, conditions: Vec<Condition>, action: RuleAction) -> Rule {
-    Rule { id: 0, revision: 0, account_id, all: true, conditions, action, enabled: true, activated_at: 0, after_id: 0 }
+    Rule { id: 0, revision: 0, account_id, all: true, conditions, action, enabled: true, activated_at: 0, after_id: 0, seen_id: 0 }
 }
 fn from_supplier() -> Condition {
     Condition::From { value: SUPPLIER.into() }
@@ -220,8 +230,13 @@ impl Harness {
     fn restart(&mut self) {
         (self.mail, self.undo, self.rules) = services(&self.context);
     }
-    fn refuse(&self, number: u64, reason: &'static str) {
-        self.gateway.refusals.lock().unwrap().insert(number, reason);
+    fn refuse(&self, number: u64, refusal: Refusal) {
+        self.gateway.refusals.lock().unwrap().insert(number, refusal);
+    }
+    /// The provider answers again, and the longest wait of the queue is over.
+    fn recover(&self) {
+        self.gateway.refusals.lock().unwrap().clear();
+        self.clock.0.fetch_add(700_000, Ordering::SeqCst);
     }
     fn applied(&self) -> Vec<(u64, String)> {
         self.gateway.applied.lock().unwrap().clone()
@@ -232,6 +247,10 @@ impl Harness {
     }
     /// The numbers the notifications named so far, and forgets them.
     fn announced(&self) -> Vec<u64> {
+        self.notifications().concat()
+    }
+    /// The same, one list for each notification.
+    fn notifications(&self) -> Vec<Vec<u64>> {
         let events = std::mem::take(&mut *self.recorder.0.lock().unwrap());
         let store = self.context.read().unwrap();
         events
@@ -240,8 +259,7 @@ impl Harness {
                 AppEvent::MailArrived { ids, .. } => Some(ids),
                 _ => None,
             })
-            .flatten()
-            .map(|id| store.email(id).unwrap().remote_global_id.unwrap())
+            .map(|ids| ids.into_iter().map(|id| store.email(id).unwrap().remote_global_id.unwrap()).collect())
             .collect()
     }
     fn entry(&self, id: u64) -> RuleEntry {
@@ -368,7 +386,9 @@ fn pu14_saving_leaves_earlier_mail_alone_and_a_change_asks_to_confirm_again() {
         assert_eq!(h.rules.apply(old.token).unwrap_err().code, "rule_preview_changed");
     }
     // So does another rule that decides first, or one more message.
+    let refused = old.token;
     let old = h.rules.preview(kept.clone()).unwrap();
+    assert_ne!(old.token, refused, "the page would keep the messages of the one that was refused");
     let above = h.rules.save(rule(a, vec![Condition::Subject { value: "altro".into() }], RuleAction::Seen)).unwrap();
     h.rules.order(&[above.id, kept.id]).unwrap();
     assert_eq!(h.rules.apply(old.token).unwrap_err().code, "rule_preview_changed");
@@ -402,7 +422,7 @@ fn pu14_a_failure_is_tried_again_without_repeating_what_worked_and_undone() {
     let a = h.account_id;
     h.seed((40..47).map(|number| message(a, number, "Inbox", "Preventivo")).collect());
     let kept = h.rules.save(rule(a, vec![from_supplier()], RuleAction::Archive)).unwrap();
-    h.refuse(43, "The provider refused the action");
+    h.refuse(43, REFUSED);
     let preview = h.rules.preview(kept.clone()).unwrap();
     assert_eq!(h.rules.apply(preview.token).unwrap(), 7);
     let queued = h.context.read().unwrap().undo_actions.len();
@@ -413,7 +433,7 @@ fn pu14_a_failure_is_tried_again_without_repeating_what_worked_and_undone() {
     h.work();
     let run = h.entry(kept.id).run.unwrap();
     assert_eq!((run.total, run.done, run.failed), (7, 6, 1));
-    assert_eq!(run.error.as_deref(), Some("The provider refused the action"));
+    assert_eq!(run.error.as_deref(), Some(REFUSED.1));
     assert_eq!(h.stored(43).folder, "Inbox");
 
     h.gateway.refusals.lock().unwrap().clear();
@@ -531,14 +551,12 @@ fn pu15_a_failure_leaves_the_mail_and_its_notification() {
     let kept = h.rules.save(rule(a, vec![from_supplier()], RuleAction::Archive)).unwrap();
     h.sync(vec![]);
     h.announced();
-    h.refuse(81, "The provider refused the action");
-    h.refuse(82, "IMAP connect: timed out");
+    h.refuse(81, REFUSED);
+    h.refuse(82, UNREACHABLE);
     h.sync((80..83).map(|number| message(a, number, "Inbox", "Preventivo")).collect());
     assert!(h.announced().is_empty(), "the answer of the provider comes first");
     h.work();
-    let mut told = h.announced();
-    told.sort();
-    assert_eq!(told, [81, 82], "what did not work, at the first attempt");
+    assert_eq!(h.notifications(), vec![vec![81, 82]], "at the first that does not work, with the others that wait");
     assert_eq!([80, 81, 82].map(|number| h.stored(number).folder), ["Archive", "Inbox", "Inbox"]);
     let arrivals = h.entry(kept.id).arrivals;
     assert_eq!((arrivals.done, arrivals.failed, arrivals.pending), (1, 1, 1));
@@ -546,8 +564,7 @@ fn pu15_a_failure_leaves_the_mail_and_its_notification() {
     assert!(log.iter().any(|row| row.code == "ruleArchive") && log.iter().any(|row| row.code == "ruleFailed" && row.detail.is_some()));
 
     // The connection is back: tried again by itself. A refusal waits for the person.
-    h.gateway.refusals.lock().unwrap().clear();
-    h.clock.0.fetch_add(700_000, Ordering::SeqCst);
+    h.recover();
     h.work();
     assert_eq!([81, 82].map(|number| h.stored(number).folder), ["Inbox", "Archive"]);
     h.rules.retry(kept.id, 0).unwrap();
@@ -610,6 +627,96 @@ fn pu15_the_person_comes_before_a_rule() {
     assert_eq!(h.state_of(110), Some(DecisionState::Cancelled));
 }
 
+/// What the person does to a message is never undone by a rule that comes late, nor taken for an arrival.
+#[test]
+fn pu15_a_rule_gives_way_to_what_the_person_did() {
+    let h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    h.rules.save(rule(a, vec![from_supplier()], RuleAction::Seen)).unwrap();
+    h.sync(vec![message(a, 111, "Spam", "Preventivo"), message(a, 112, "Inbox", "Preventivo")]);
+    h.refuse(112, UNREACHABLE);
+    h.work();
+    assert_eq!(h.state_of(112), Some(DecisionState::Queued), "it is tried again later");
+    h.undo.queue_mail(h.stored(112).id, "markAsUnseen".into(), None).unwrap();
+    assert_eq!(h.state_of(112), Some(DecisionState::Cancelled));
+    // Taken out of the junk mail, by the person or by another program.
+    h.sync(vec![message(a, 111, "Inbox", "Preventivo"), message(a, 112, "Inbox", "Preventivo")]);
+    h.recover();
+    h.work();
+    assert_eq!(h.applied(), [(112, format!("{:?}", RemoteAction::Seen(false)))]);
+    assert_eq!(([111, 112].map(|number| h.stored(number).read), h.state_of(111)), ([false; 2], None));
+}
+
+/// The history and the search index write messages too, and not every sync lists what they wrote.
+#[test]
+fn pu15_an_arrival_is_decided_whoever_wrote_it_first() {
+    let mut h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    h.rules.save(rule(a, vec![from_supplier()], RuleAction::Archive)).unwrap();
+    h.sync(vec![]);
+    h.seed(vec![message(a, 113, "Inbox", "Preventivo"), message(a, 114, "Inbox", "Preventivo"), Email { date: NOW - 40 * 86_400, ..message(a, 115, "Inbox", "Preventivo") }]);
+    // Qamille closed before any sync saw them.
+    h.restart();
+    h.sync(vec![message(a, 113, "Inbox", "Preventivo")]);
+    h.work();
+    assert_eq!([113, 114, 115].map(|number| h.stored(number).folder), ["Archive", "Archive", "Inbox"]);
+    assert_eq!(h.applied().len(), 2);
+}
+
+#[test]
+fn pu15_a_turn_to_wait_for_is_no_failure() {
+    let h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    h.rules.save(rule(a, vec![from_supplier()], RuleAction::Archive)).unwrap();
+    h.sync(vec![]);
+    h.announced();
+    h.refuse(116, FULL);
+    h.sync(vec![message(a, 116, "Inbox", "Preventivo")]);
+    h.work();
+    assert!(h.announced().is_empty(), "nothing went wrong, and it is about to leave the Inbox");
+    assert_eq!(h.state_of(116), Some(DecisionState::Queued));
+    h.recover();
+    h.work();
+    assert_eq!(h.stored(116).folder, "Archive");
+    assert!(h.announced().is_empty());
+}
+
+#[test]
+fn pu15_a_mailbox_that_does_not_answer_does_not_hold_the_others() {
+    let h = harness(Some(NOW - 600));
+    let run = |account_id, numbers: std::ops::Range<u32>| {
+        h.seed(numbers.map(|number| message(account_id, number, "Inbox", "Preventivo")).collect());
+        let kept = h.rules.save(rule(account_id, vec![from_supplier()], RuleAction::Seen)).unwrap();
+        let preview = h.rules.preview(kept.clone()).unwrap();
+        h.rules.apply(preview.token).unwrap();
+        h.work();
+        h.entry(kept.id).run.unwrap()
+    };
+    (200..208).for_each(|number| h.refuse(number, UNREACHABLE));
+    assert_eq!(run(h.account_id, 200..208).pending, 8);
+    // Its own earlier message has the same sender (`harness`).
+    assert_eq!(run(h.other_id, 210..218).done, 9);
+}
+
+#[test]
+fn pu15_a_mailbox_that_goes_takes_what_its_rules_had_to_do() {
+    let h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    let kept = h.rules.save(rule(a, vec![from_supplier()], RuleAction::Archive)).unwrap();
+    h.sync(vec![]);
+    h.sync(vec![message(a, 117, "Inbox", "Preventivo")]);
+    h.context.update(|store| {
+        store.detach_mailbox(a, NOW);
+        Ok(())
+    }).unwrap();
+    h.work();
+    let store = h.context.read().unwrap();
+    assert!(h.applied().is_empty() && store.undo_actions.is_empty() && store.rule_decisions.is_empty());
+    // The rule stays, says why it cannot act, and can be given another mailbox.
+    assert_eq!(h.entry(kept.id).problem, Some("The mailbox of this rule is no longer connected. Choose another one."));
+    h.rules.save(Rule { account_id: h.other_id, ..kept }).unwrap();
+}
+
 /// The process of the assistants syncs too, and has no queue: it notes the messages for the app.
 #[test]
 fn pu15_mail_another_process_brought_in_is_decided_by_the_app() {
@@ -624,6 +731,25 @@ fn pu15_mail_another_process_brought_in_is_decided_by_the_app() {
     h.sync(vec![message(a, 120, "Inbox", "Preventivo")]);
     h.work();
     assert_eq!(h.stored(120).folder, "Archive");
+}
+
+#[test]
+fn pu15_a_lost_answer_is_told_by_the_next_sync() {
+    let h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    h.rules.save(rule(a, vec![from_supplier()], RuleAction::Archive)).unwrap();
+    h.sync(vec![]);
+    h.announced();
+    h.refuse(132, LOST);
+    h.sync(vec![message(a, 132, "Inbox", "Preventivo")]);
+    h.work();
+    assert_eq!((h.announced(), h.state_of(132)), (vec![132], Some(DecisionState::Uncertain)));
+    h.recover();
+    h.work();
+    assert!(h.applied().is_empty(), "not repeated blindly");
+    h.sync(vec![message(a, 132, "Inbox", "Preventivo")]);
+    h.work();
+    assert_eq!((h.applied().len(), h.state_of(132)), (1, Some(DecisionState::Done)));
 }
 
 /// Qamille closed while the provider was answering: the next sync says whether it happened.

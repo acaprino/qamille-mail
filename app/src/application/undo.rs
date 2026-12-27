@@ -328,7 +328,8 @@ impl UndoService {
     /// of its own would hold the message for seconds and refuse whatever the person does next to it
     /// (`mail_in_flight`). A message already read, its queued actions included, needs nothing.
     pub fn mark_seen(&self, email_id: u64) -> AppResult<()> {
-        let view = project_message(&self.context.read_shared()?, email_id);
+        let store = self.context.read_shared()?;
+        let view = project_message(&store, email_id);
         if view.email(email_id).ok_or_else(|| AppError::missing("Message"))?.read {
             return Ok(());
         }
@@ -386,6 +387,7 @@ impl UndoService {
     fn queue(&self, operation: UndoOperation, undoable: bool) -> AppResult<UndoAction> {
         // Queuing changes the queue only, never a message: no copy of the mailbox.
         let pending = self.context.update_emails_with_events(&[], |store| {
+            let mut ruled = false;
             let subject = match &operation {
                 UndoOperation::Mail {
                     email_id,
@@ -399,10 +401,12 @@ impl UndoService {
                     actions::apply_at(&mut view, *email_id, action, value.as_deref(),
                         self.context.clock.now(), &regional.time_zone, &regional.locale)
                         .map_err(AppError::validation)?;
-                    view.email(*email_id)
+                    let subject = view.email(*email_id)
                         .ok_or_else(|| AppError::missing("Message"))?
                         .subject
-                        .clone()
+                        .clone();
+                    ruled = message_rule::give_way(store, *email_id, action, value.as_deref(), self.context.clock.now_ms());
+                    subject
                 }
                 _ => {
                     let id = operation.draft_id().unwrap();
@@ -441,10 +445,11 @@ impl UndoService {
             store.undo_actions.push(pending.clone());
             // The queued row is its own payload: the UI shows the undoable
             // action without reloading the workspace.
-            Ok((
-                (pending.clone(), account_id),
-                vec![AppEvent::UndoChanged { action: pending }],
-            ))
+            let mut events = vec![AppEvent::UndoChanged { action: pending.clone() }];
+            if ruled {
+                events.push(AppEvent::RulesChanged);
+            }
+            Ok(((pending, account_id), events))
         })?;
         // After the commit: the cached deadline predates this action.
         self.schedule_dirty.store(true, Ordering::SeqCst);

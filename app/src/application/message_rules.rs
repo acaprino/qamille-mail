@@ -11,7 +11,10 @@ use crate::domain::{
 use serde::Serialize;
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 /// The rows of a page of the preview.
@@ -52,8 +55,8 @@ pub struct PreviewRow {
 struct Preview {
     token: u64,
     rule: Rule,
-    /// The rules as they were: another one changed may decide a message differently.
-    rules: Vec<Rule>,
+    /// The rules as they were (`order_of`): another one changed may decide a message differently.
+    rules: Vec<(u64, u64)>,
     candidates: Vec<Candidate>,
 }
 
@@ -62,10 +65,12 @@ pub struct RuleService {
     context: Arc<ServiceContext>,
     undo: UndoService,
     preview: Arc<Mutex<Option<Preview>>>,
+    /// The last token given: no two previews share one, or the page would show the messages of the older one.
+    tokens: Arc<AtomicU64>,
 }
 impl RuleService {
     pub fn new(context: Arc<ServiceContext>, undo: UndoService) -> Self {
-        Self { context, undo, preview: Arc::default() }
+        Self { context, undo, preview: Arc::default(), tokens: Arc::default() }
     }
     pub fn list(&self) -> AppResult<Vec<RuleEntry>> {
         let store = self.context.read_shared()?;
@@ -165,16 +170,16 @@ impl RuleService {
         self.check(&store, &rule)?;
         let candidates = message_rule::candidates(&store, &rule);
         let count = |effect| candidates.iter().filter(|candidate| candidate.effect == effect).count();
-        let mut kept = self.preview.lock().unwrap_or_else(PoisonError::into_inner);
         let shown = RulePreview {
-            token: kept.as_ref().map_or(1, |previous| previous.token + 1),
+            token: self.tokens.fetch_add(1, Ordering::Relaxed) + 1,
             change: count(Effect::Change),
             already: count(Effect::Already),
             excluded: count(Effect::Excluded),
             unknown: count(Effect::Unknown),
             preempted: count(Effect::Preempted),
         };
-        *kept = Some(Preview { token: shown.token, rule, rules: store.rules.clone(), candidates });
+        let preview = Preview { token: shown.token, rule, rules: order_of(&store), candidates };
+        *self.preview.lock().unwrap_or_else(PoisonError::into_inner) = Some(preview);
         Ok(shown)
     }
     /// The messages of the preview with one effect, newest first, from `offset`: `PAGE` at a time.
@@ -210,7 +215,7 @@ impl RuleService {
         let rule = &preview.rule;
         let ids: Vec<u64> = preview.candidates.iter().filter(|candidate| candidate.effect == Effect::Change).map(|candidate| candidate.id).collect();
         self.change(|store, now_ms| {
-            if store.rules != preview.rules || !store.rules.iter().any(|kept| kept.id == rule.id && kept.asks_the_same(rule)) {
+            if order_of(store) != preview.rules || !store.rules.iter().any(|kept| kept.id == rule.id && kept.asks_the_same(rule)) {
                 return Err(preview_changed());
             }
             self.runnable(store, rule.id)?;
@@ -292,7 +297,11 @@ impl RuleService {
 fn activate(rule: &mut Rule, last_id: u64, now_ms: i64) {
     rule.revision += 1;
     rule.activated_at = now_ms / 1000;
-    rule.after_id = last_id;
+    rule.begin(last_id);
+}
+/// The rules in their order, each with its revision.
+fn order_of(store: &Store) -> Vec<(u64, u64)> {
+    store.rules.iter().map(|rule| (rule.id, rule.revision)).collect()
 }
 /// Stops what a rule had still to start; what is being taken back goes on.
 fn halt(store: &mut Store, id: u64, now_ms: i64) -> Announced {

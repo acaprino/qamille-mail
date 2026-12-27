@@ -96,8 +96,10 @@ export default function RuleDialog({ rule, apply = false, workspace, opener, not
     setDraft(draftOf(saved));
     setKept(saved);
     setPreview(null);
-    if ((await look(saved)).change) return;
-    notify(tr('Regola salvata. Vale per la posta che arriva da ora.', 'Rule saved. It is for the mail that arrives from now on.'));
+    if (saved.enabled && (await look(saved)).change) return;
+    notify(saved.enabled
+      ? tr('Regola salvata. Vale per la posta che arriva da ora.', 'Rule saved. It is for the mail that arrives from now on.')
+      : tr('Regola salvata. È spenta: agisce da quando la riaccendi.', 'Rule saved. It is off: it acts from when you turn it on again.'));
     onclose();
   });
   const applyTo = (at: MailRule, token: number) => run(async () => {
@@ -131,7 +133,9 @@ export default function RuleDialog({ rule, apply = false, workspace, opener, not
         title={kept ? tr('Applica alla posta precedente', 'Apply to earlier mail') : draft.id ? tr('Modifica regola', 'Edit rule') : tr('Crea regola', 'Create rule')}
         description={kept
           ? tr('La regola è salvata e vale per la posta che arriva da ora. Puoi applicarla anche ai messaggi qui sotto.', 'The rule is saved and is for the mail that arrives from now on. You can apply it to the messages below too.')
-          : tr('Vale su questo computer, per la posta che arriva da quando la salvi.', 'It works on this computer, for the mail that arrives after you save it.')}
+          : draft.enabled
+            ? tr('Vale su questo computer, per la posta che arriva da quando la salvi.', 'It works on this computer, for the mail that arrives after you save it.')
+            : tr('È spenta: salvarla non la riaccende.', 'It is off: saving it does not turn it on.')}
         footer={kept ? <>
           <Button variant="text" disabled={busy} onClick={onclose}>{tr('Chiudi', 'Close')}</Button>
           <Button variant="primary" loading={busy} disabled={!count} onClick={() => setConfirming(true)}>

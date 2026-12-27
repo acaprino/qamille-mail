@@ -11,34 +11,52 @@ export type SavedCount = { count: number; partial: boolean };
 
 export function useSavedCounts(workspace: Workspace): ReadonlyMap<number, SavedCount> {
   const [counts, setCounts] = useState<ReadonlyMap<number, SavedCount>>(new Map());
+  const latest = useRef(workspace);
   // Counting takes a twentieth of the time at most, however long the searches of a large mailbox take.
   const pause = useRef(500);
-  useEffect(() => {
-    const { accounts, saved_searches: searches } = workspace;
-    if (!searches.length) return;
-    let current = true;
-    const timer = setTimeout(async () => {
-      const started = performance.now();
-      const found = new Map<number, SavedCount>();
-      for (const search of searches.filter(({ problem }) => !problem)) {
-        const { query, accountId } = savedRun(search, accounts, todayISO(regionalTimeZone()));
-        try {
-          const page = await call<MailPage>('list_mail', {
-            query: { folder: 'Inbox', account_id: accountId, search: `(${query}) is:unread`, threads: false, sort: 'date', offset: 0, limit: 1 },
-          });
-          found.set(search.id, { count: page.total, partial: page.search?.coverage !== 'complete' });
-        } catch {
-          // No count: opening the search says what is wrong.
-        }
-        if (!current) return;
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const run = useRef({ here: true, busy: false, changed: false });
+
+  function plan() {
+    if (!latest.current.saved_searches.length) return;
+    run.current.busy = true;
+    timer.current = setTimeout(() => void count(), pause.current);
+  }
+  async function count() {
+    const { accounts, saved_searches: searches } = latest.current;
+    run.current.changed = false;
+    const started = performance.now();
+    const found = new Map<number, SavedCount>();
+    for (const search of searches.filter(({ problem }) => !problem)) {
+      const { query, accountId } = savedRun(search, accounts, todayISO(regionalTimeZone()));
+      try {
+        const page = await call<MailPage>('list_mail', {
+          query: { folder: 'Inbox', account_id: accountId, search: `(${query}) is:unread`, threads: false, sort: 'date', offset: 0, limit: 1 },
+        });
+        found.set(search.id, { count: page.total, partial: page.search?.coverage !== 'complete' });
+      } catch {
+        // No count: opening the search says what is wrong.
       }
-      pause.current = Math.max(500, (performance.now() - started) * 20);
-      setCounts(found);
-    }, pause.current);
-    return () => {
-      current = false;
-      clearTimeout(timer);
-    };
+      if (!run.current.here) return;
+    }
+    pause.current = Math.max(500, (performance.now() - started) * 20);
+    setCounts(found);
+    run.current.busy = false;
+    if (run.current.changed) plan();
+  }
+  useEffect(() => {
+    latest.current = workspace;
+    // Mail that keeps coming does not push the count back: the one that waits reads the newest workspace, and one
+    // under way is followed by another.
+    if (run.current.busy) run.current.changed = true;
+    else plan();
   }, [workspace]);
+  useEffect(() => {
+    run.current.here = true;
+    return () => {
+      run.current = { here: false, busy: false, changed: false };
+      clearTimeout(timer.current);
+    };
+  }, []);
   return counts;
 }

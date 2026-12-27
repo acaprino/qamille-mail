@@ -507,6 +507,7 @@ fn full_store(data: &Path) -> Store {
             enabled: true,
             activated_at: 1_800_000_400,
             after_id: 100,
+            seen_id: 101,
         }],
         rule_decisions: vec![
             RuleDecision {

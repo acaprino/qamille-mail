@@ -346,3 +346,13 @@ gira con la release.
   e cronologia. In caso di errore nella lettura protetta mantenere il blocco.
   Conservare la possibilità di copiare gli indirizzi originali e di esportare
   separatamente le copie ricostruite.
+
+**Stato al 27 dicembre 2026.** Gli otto passi sono su `develop` e le loro prove
+veloci girano in Verify. Restano aperti:
+
+- le prove nel programma Windows dei passi da 4 a 8, scritte in `desktop/tests/live/`.
+  Girano alla prossima release o pre-release;
+- ciò che il [playbook](../../playbook/posta-uso-quotidiano.md) elenca nella colonna
+  **Che cosa resta da fare a mano**, con i percorsi da tastiera nelle due lingue, le
+  notifiche di Windows e una PEC reale con il consenso del proprietario;
+- il rapporto di collaudo, da compilare con quelle prove.

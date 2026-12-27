@@ -313,9 +313,10 @@ pub struct Reader {
     db: Connection,
     file: PathBuf,
 }
-/// A text as FTS5 looks for it: its words one after the other.
+/// A text as FTS5 looks for it: its words one after the other. A NUL would end the query: here it parts two words,
+/// as it does in the indexed texts.
 fn phrase(text: &str) -> String {
-    format!("\"{}\"", text.replace('"', "\"\""))
+    format!("\"{}\"", text.replace('"', "\"\"").replace('\0', " "))
 }
 impl Reader {
     pub fn open(root: &Path, account: u32) -> AppResult<Option<Self>> {

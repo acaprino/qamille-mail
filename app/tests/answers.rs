@@ -340,4 +340,6 @@ fn an_assistant_finds_the_words_of_a_text_that_is_only_on_the_server() {
     let sentence = "\"chiediamo uno sconto\"";
     assert_eq!(app.listed(sentence), [id::DISCOUNT]);
     assert_eq!(app.searched(json!({ "query": sentence, "scope": "local" })).unwrap().0, [id::DISCOUNT]);
+    let odd = "\"uno\0sconto\"";
+    assert_eq!(app.searched(json!({ "query": odd, "scope": "local" })).unwrap().0, [id::DISCOUNT], "no character breaks the query");
 }

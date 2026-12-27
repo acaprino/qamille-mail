@@ -73,7 +73,7 @@ Gira con la release.
 
 | Casi | Prova automatica | Che cosa resta da fare a mano |
 | --- | --- | --- |
-| PU13 | [message_rules.rs](../../app/tests/message_rules.rs) per gli effetti, i controlli, la priorità e l'assenza di scritture. [mail-rules.mjs](../../desktop/tests/mail-rules.mjs) per i campi dell'editor, [row-menu.mjs](../../desktop/tests/row-menu.mjs) per la voce del menu. | Menu vero con Maiusc+F10. Editor con la sola tastiera, in italiano e in inglese. |
+| PU13 | [message_rules.rs](../../app/tests/message_rules.rs) per gli effetti, i controlli, la priorità e l'assenza di scritture. [mail-rules.mjs](../../desktop/tests/mail-rules.mjs) per i campi dell'editor, [row-menu.mjs](../../desktop/tests/row-menu.mjs) per la voce del menu. [window-focus.mjs](../../desktop/tests/window-focus.mjs) per il fuoco che torna alla chiusura delle finestre (regola, originale, ricerca salvata, firma), da lanciare a mano sull'anteprima. | Menu vero con Maiusc+F10. Editor con la sola tastiera, in italiano e in inglese. |
 | PU14 | [message_rules.rs](../../app/tests/message_rules.rs) per storico, conferma superata, errore parziale, riprova, interruzione, annullamento e casella che non risponde. [posta.mjs](../../desktop/tests/live/posta.mjs) per il percorso completo, con la release. | Un'anteprima di più di 50 messaggi, da una pagina all'altra. |
 | PU15 | [message_rules.rs](../../app/tests/message_rules.rs) per conflitto, consegna ripetuta, riavvio, allegati ignoti, errore, azione della persona, regola spenta, casella scollegata, prima importazione, storico, ricevuta PEC ed esito incerto. | Notifica di Windows prima e dopo un errore. Una ricevuta PEC vera, con il consenso del proprietario. |
 

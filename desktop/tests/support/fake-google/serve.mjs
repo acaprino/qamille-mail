@@ -19,7 +19,7 @@ const secure = values.cert ? { key: fs.readFileSync(values.key), cert: fs.readFi
 await google.start({ ...secure, ports: { https: 0, imap: 0, smtp: 0, submission: 0 } });
 
 const box = (order) => google.mailbox(order.email) ?? (() => { throw new Error(`no mailbox ${order.email}`); })();
-const described = (message) => ({ id: message.id.toString(16), subject: words(message.mime.get('subject')), place: message.place, labels: [...message.labels], flags: [...message.flags] });
+const described = (message) => ({ id: message.id.toString(16), thread: message.thread.toString(16), subject: words(message.mime.get('subject')), place: message.place, labels: [...message.labels], flags: [...message.flags] });
 const orders = {
   person: ({ email, name = 'Prova', password, certified }) => { if (certified) google.addCertified(email, name, password); else google.addPerson(email, name, { password }); },
   /** The permission of who has signed in: the refresh token Qamille would keep. */
@@ -29,7 +29,26 @@ const orders = {
   /** Only the access tokens: the next request finds a 401 and the permission can still be renewed. */
   expire: ({ email }) => { for (const [token, one] of google.oauth.access) if (one.email === email) google.oauth.access.delete(token); },
   archive: ({ email, count }) => fillArchive(google, email, { count }),
-  arrive: ({ email, ...mail }) => described(box({ email }).add(compose({ from: 'Bruno Verdi <bruno@example.invalid>', to: email, ...mail }))),
+  /** A message from outside. `labels`, `flags`, `place`, `at` (ms, or now) and `id` (hexadecimal) say how Gmail has it. */
+  arrive: ({ email, labels, flags, place, at = google.now(), id, messageId, ...mail }) => described(box({ email }).add(
+    compose({ from: 'Bruno Verdi <bruno@example.invalid>', to: email, date: new Date(at), ...(messageId ? { id: messageId } : {}), ...mail }),
+    { ...(labels ? { labels } : {}), ...(flags ? { flags } : {}), ...(place ? { place } : {}), date: new Date(at), ...(id ? { id: BigInt(`0x${id}`) } : {}) })),
+  /** What the person does elsewhere: labels by the ids of the API, a label for ever, a name that changes. */
+  relabel: ({ email, subject, add, remove }) => { const one = box({ email }); const message = one.one(subject); if (!one.relabel(message, add, remove)) throw new Error('unknown label'); one.settle(); return described(message); },
+  label: ({ email, name, rename, gone }) => {
+    const one = box({ email });
+    one.addLabel(name);
+    const id = one.userLabels.get(name);
+    if (rename || gone) {
+      one.userLabels.delete(name);
+      if (rename) one.userLabels.set(rename, id);
+      for (const message of one.messages) if (message.labels.delete(name) && rename) message.labels.add(rename);
+      one.changed();
+    }
+    return { id };
+  },
+  erase: ({ email, subject }) => { const one = box({ email }); one.remove(one.one(subject)); one.settle(); },
+  forgetHistory: ({ email }) => { box({ email }).forgetHistory(); },
   flag: ({ email, subject, flag, on = true }) => { const [message] = box({ email }).find(subject); if (on) message.flags.add(flag); else message.flags.delete(flag); box({ email }).changed(); return described(message); },
   alias: ({ email, ...alias }) => { (box({ email }).aliases ??= []).push(alias); },
   messages: ({ email, subject }) => ({ messages: box({ email }).find(subject).map(described) }),

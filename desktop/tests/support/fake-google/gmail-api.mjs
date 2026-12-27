@@ -3,7 +3,7 @@
 // failures a test asks for (`fail`), in the shapes Google documents. Units, permissions, batches and
 // error bodies: docs/provider/gmail.md, with their sources.
 import crypto from 'node:crypto';
-import { addresses, decoded, leaves, text, words } from './mime.mjs';
+import { addresses, decoded, leaves, parseMime, text, words } from './mime.mjs';
 
 const MAIL = 'https://mail.google.com';
 const gmail = (...names) => [MAIL, ...names.map((name) => `https://www.googleapis.com/auth/gmail.${name}`)];
@@ -14,7 +14,13 @@ const DRAFTS = gmail('modify', 'compose');
 /** method, path, name, units, scopes. */
 const ROUTES = [
   ['GET', /^\/profile$/, 'getProfile', 1, gmail('modify', 'readonly', 'metadata', 'compose')],
+  ['GET', /^\/history$/, 'history.list', 2, HEADERS],
   ['GET', /^\/messages$/, 'messages.list', 5, HEADERS],
+  ['POST', /^\/messages\/batchModify$/, 'messages.batchModify', 50, gmail('modify')],
+  ['POST', /^\/messages\/send$/, 'messages.send', 100, gmail('modify', 'compose', 'send')],
+  ['POST', /^\/messages\/([\w-]+)\/modify$/, 'messages.modify', 5, gmail('modify')],
+  ['POST', /^\/messages\/([\w-]+)\/trash$/, 'messages.trash', 20, gmail('modify')],
+  ['POST', /^\/messages\/([\w-]+)\/untrash$/, 'messages.untrash', 5, gmail('modify')],
   ['GET', /^\/messages\/([\w-]+)$/, 'messages.get', 20, HEADERS],
   ['GET', /^\/messages\/([\w-]+)\/attachments\/([\w-]+)$/, 'messages.attachments.get', 20, READ],
   ['GET', /^\/settings\/sendAs$/, 'settings.sendAs.list', 1, gmail('modify', 'readonly', 'settings.basic')],
@@ -32,7 +38,6 @@ const ROUTES = [
 /** `full` and `raw` carry the content, and cost three times the headers. */
 const unitsOf = (route, format) => (/^(messages|drafts)\.get$/.test(route.name) && /^(full|raw)$/.test(format) ? 60 : route.units);
 
-const SYSTEM = { '\\Inbox': 'INBOX', '\\Sent': 'SENT', '\\Draft': 'DRAFT', '\\Important': 'IMPORTANT' };
 const SYSTEM_LABELS = ['INBOX', 'SENT', 'DRAFT', 'STARRED', 'IMPORTANT', 'UNREAD', 'SPAM', 'TRASH', 'CATEGORY_PERSONAL', 'CATEGORY_SOCIAL', 'CATEGORY_PROMOTIONS', 'CATEGORY_UPDATES', 'CATEGORY_FORUMS'];
 
 /** An error as Google writes it. `reason` and `domain` are those of `errors[0]`, `details` the newer form. */
@@ -51,6 +56,7 @@ export const REFUSALS = {
   projectQuota: () => refusal(403, 'Rate Limit Exceeded', { reason: 'rateLimitExceeded', domain: 'usageLimits' }),
   tooMany: ({ retryAfter, until }) => refusal(429, `Too many requests: User-rate limit exceeded.${until ? `  Retry after ${new Date(until).toISOString()}` : ''}`, { reason: 'rateLimitExceeded', domain: 'usageLimits', status: 'RESOURCE_EXHAUSTED', headers: retryAfter === undefined ? {} : { 'retry-after': String(retryAfter) } }),
   sending: ({ until }) => refusal(429, `Too many requests: User-rate limit exceeded (Mail sending).${until ? `  Retry after ${new Date(until).toISOString()}` : ''}`, { reason: 'rateLimitExceeded', domain: 'usageLimits', status: 'RESOURCE_EXHAUSTED' }),
+  missing,
   daily: () => refusal(403, 'Daily Limit Exceeded', { reason: 'dailyLimitExceeded', domain: 'usageLimits' }),
   concurrent: () => refusal(429, 'Too many requests: Too many concurrent requests for user', { reason: 'rateLimitExceeded', domain: 'usageLimits', status: 'RESOURCE_EXHAUSTED' }),
   unavailable: ({ retryAfter }) => refusal(503, 'The service is currently unavailable.', { reason: 'backendError', status: 'UNAVAILABLE', headers: retryAfter === undefined ? {} : { 'retry-after': String(retryAfter) } }),
@@ -71,11 +77,12 @@ export class GmailApi {
   /**
    * The next `times` requests that match are refused with `error`, a name of REFUSALS. With `hold`
    * the answer is ready but waits for `release()`; with `lost` part of it (or all) never leaves.
-   * `batch` is the method of a whole batch.
+   * `batch` is the method of a whole batch, and `skip` requests go well before the first that fails.
    */
   fail({ method, email, times = 1, ...how }) { this.failures.push({ method, email, times, ...how }); }
   #failure(name, email) {
     const found = this.failures.find((f) => f.times > 0 && (f.method ? f.method === name : name !== 'batch') && (!f.email || f.email === email));
+    if (found?.skip > 0) { found.skip--; return undefined; }
     if (found) found.times--;
     return found;
   }
@@ -152,13 +159,6 @@ export class GmailApi {
     return { type: `multipart/mixed; boundary=${separator}`, body: `${answers.join('')}--${separator}--\r\n` };
   }
 
-  labelIds(message, box) {
-    const ids = [...message.labels].map((label) => SYSTEM[label] ?? box.userLabels.get(label)).filter(Boolean);
-    if (!message.flags.has('\\Seen')) ids.push('UNREAD');
-    if (message.flags.has('\\Flagged')) ids.push('STARRED');
-    if (message.place !== 'all') ids.push(message.place.toUpperCase());
-    return ids;
-  }
   /** Gmail lists the newest first. */
   #newest(box) {
     const known = this.sorted.get(box);
@@ -185,7 +185,23 @@ export class GmailApi {
     const label = ([name, labelId]) => ({ id: labelId, name, type: 'user', messageListVisibility: 'show', labelListVisibility: 'labelShow' });
     const named = (labelId) => [...box.userLabels].find(([, one]) => one === labelId)?.[0] ?? (() => { throw missing(); })();
     switch (route.name) {
-      case 'getProfile': return { emailAddress: google.shownAddress.get(email) ?? email, messagesTotal: box.messages.length, threadsTotal: new Set(box.messages.map((m) => m.thread)).size, historyId: String(1_000_000 + box.revision) };
+      case 'getProfile': box.settle(); return { emailAddress: google.shownAddress.get(email) ?? email, messagesTotal: box.messages.length, threadsTotal: new Set(box.messages.map((m) => m.thread)).size, historyId: String(box.historyId) };
+      case 'history.list': {
+        box.settle();
+        const since = Number(query.get('startHistoryId'));
+        if (!(since >= box.oldest)) throw missing();
+        // A test can ask for short pages, and for some that say again what the last one said.
+        const { history: shortest = 500, repeated = 0 } = this.limits;
+        const size = Math.min(shortest, Number(query.get('maxResults') ?? 100));
+        const records = box.journal.filter((record) => record.id > since);
+        const at = Number(query.get('pageToken') ?? 0);
+        // Google promises only the two identifiers of a message here.
+        const history = records.slice(Math.max(0, at - repeated), at + size).map(({ id: record, message: number, thread, added, deleted, labelsAdded, labelsRemoved }) => {
+          const message = { id: hex(number), threadId: hex(thread) };
+          return { id: String(record), messages: [message], ...(added ? { messagesAdded: [{ message }] } : {}), ...(deleted ? { messagesDeleted: [{ message }] } : {}), ...(labelsAdded?.length ? { labelsAdded: [{ message, labelIds: labelsAdded }] } : {}), ...(labelsRemoved?.length ? { labelsRemoved: [{ message, labelIds: labelsRemoved }] } : {}) };
+        });
+        return { ...(history.length ? { history } : {}), ...(at + size < records.length ? { nextPageToken: String(at + size) } : {}), historyId: String(box.historyId) };
+      }
       case 'messages.list': {
         const q = query.get('q');
         if (q && !reads) throw refusal(403, "Metadata scope does not support 'q' parameter", { reason: 'forbidden', status: 'PERMISSION_DENIED' });
@@ -204,7 +220,7 @@ export class GmailApi {
         for (; at < messages.length && page.length <= size; at++) {
           const message = messages[at];
           if (!all && message.place !== 'all') continue;
-          if (labels.length) { const has = this.labelIds(message, box); if (!labels.every((one) => has.includes(one))) continue; }
+          if (labels.length) { const has = box.labelIds(message); if (!labels.every((one) => has.includes(one))) continue; }
           if (q && !box.matches(message, q)) continue;
           page.push(message);
         }
@@ -220,6 +236,19 @@ export class GmailApi {
         const bytes = decoded(leaves(find(id).mime)[Number(part.replace('ANGjdJ_', ''))] ?? (() => { throw missing(); })());
         return { size: bytes.length, data: bytes.toString('base64url') };
       }
+      case 'messages.modify': case 'messages.batchModify': {
+        const chosen = id ? [find(id)] : body.ids.map((one) => box.byId.get(BigInt(`0x${one}`))).filter(Boolean);
+        if (!id && (!body.ids?.length || body.ids.length > 1000)) throw refusal(400, 'Invalid ids', { reason: 'invalidArgument', status: 'INVALID_ARGUMENT' });
+        if (chosen.some((message) => message.labels.has('\\Draft'))) throw refusal(400, 'Invalid label operation on a draft', { reason: 'invalidArgument', status: 'INVALID_ARGUMENT' });
+        for (const message of chosen) if (!box.relabel(message, body.addLabelIds, body.removeLabelIds)) throw refusal(400, 'Invalid label', { reason: 'invalidArgument', status: 'INVALID_ARGUMENT' });
+        return id ? { id, threadId: hex(chosen[0].thread), labelIds: box.labelIds(chosen[0]) } : null;
+      }
+      case 'messages.trash': case 'messages.untrash': {
+        const message = find(id);
+        box.relabel(message, route.name === 'messages.trash' ? ['TRASH'] : [], route.name === 'messages.trash' ? [] : ['TRASH']);
+        return { id, threadId: hex(message.thread), labelIds: box.labelIds(message) };
+      }
+      case 'messages.send': return this.#send(email, Buffer.from(body.raw, 'base64url'), body.threadId);
       case 'settings.sendAs.list': return { sendAs: [{ sendAsEmail: email, displayName: box.name, isPrimary: true }, ...(box.aliases ?? [])] };
       case 'drafts.list': return { drafts: [...drafts.keys()].map((name) => { const { message } = shown(name); return { id: name, message: { id: message.id, threadId: message.threadId } }; }), resultSizeEstimate: drafts.size };
       case 'drafts.create': { const name = `r${crypto.randomInt(1e12)}`; drafts.set(name, write()); return shown(name); }
@@ -230,11 +259,7 @@ export class GmailApi {
         const message = draft(body.id);
         drafts.delete(body.id);
         box.remove(message);
-        const to = ['to', 'cc', 'bcc'].flatMap((header) => addresses(message.mime.get(header))).map((a) => a.email);
-        const raw = Buffer.from(message.raw.toString('latin1').replace(/^Bcc: .*\r\n(?:[ \t].*\r\n)*/im, ''), 'latin1');
-        const sent = google.deliver(email, raw, to);
-        google.outbox.push({ user: email, from: email, to, message: sent, via: 'api' });
-        return { id: hex(sent.id), threadId: hex(sent.thread), labelIds: ['SENT'] };
+        return this.#send(email, message.raw);
       }
       case 'labels.list': return { labels: [...SYSTEM_LABELS.map((name) => ({ id: name, name, type: 'system' })), ...[...box.userLabels].map(label)] };
       case 'labels.create':
@@ -253,9 +278,23 @@ export class GmailApi {
     }
   }
 
+  /** Gmail keeps the sender's copy, takes the Bcc away and answers with what it kept. */
+  #send(email, bytes, threadId) {
+    const { google } = this;
+    const mime = parseMime(bytes);
+    const to = ['to', 'cc', 'bcc'].flatMap((header) => addresses(mime.get(header))).map((a) => a.email);
+    if (!to.length) throw refusal(400, 'Recipient address required', { reason: 'invalidArgument', status: 'INVALID_ARGUMENT' });
+    const raw = Buffer.from(bytes.toString('latin1').replace(/^Bcc: .*\r\n(?:[ \t].*\r\n)*/im, ''), 'latin1');
+    const sent = google.deliver(email, raw, to);
+    if (threadId) sent.thread = BigInt(`0x${threadId}`);
+    google.outbox.push({ user: email, from: addresses(mime.get('from'))[0]?.email ?? email, to, message: sent, via: 'api' });
+    return { id: sent.id.toString(16), threadId: sent.thread.toString(16), labelIds: ['SENT'] };
+  }
+
   message(box, message, format, only) {
-    const labelIds = this.labelIds(message, box);
-    const base = { id: message.id.toString(16), threadId: message.thread.toString(16), labelIds, snippet: text(message.mime).slice(0, 100), historyId: String(1_000_000 + box.revision), internalDate: String(message.date.getTime()), sizeEstimate: message.raw.length };
+    box.settle();
+    const labelIds = box.labelIds(message);
+    const base = { id: message.id.toString(16), threadId: message.thread.toString(16), labelIds, snippet: text(message.mime).slice(0, 100), historyId: String(message.history ?? 1_000_000), internalDate: String(message.date.getTime()), sizeEstimate: message.raw.length };
     if (format === 'minimal') return base;
     if (format === 'raw') return { ...base, raw: message.raw.toString('base64url') };
     const wanted = only.map((name) => name.toLowerCase());

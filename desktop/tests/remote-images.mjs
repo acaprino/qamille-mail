@@ -53,3 +53,11 @@ test('PU16 an answer of the assistant asks for no picture, whatever the mail it 
     ['Ciao! [Apri](https://a.example/)', 'Ciao! [Apri](https://a.example/)'],
   ]) assert.equal(withoutPictures(quoted), drawn);
 });
+
+test('a long style, whatever it leaves open, does not stop the window', () => {
+  for (const part of ['@font-face{', '@font-face', '@import ', 'data:', '"data:', '" ', '//', 'https:', '@font-face {src:url(']) {
+    const started = performance.now();
+    blockCss(part.repeat(100_000));
+    assert.ok(performance.now() - started < 1000, part);
+  }
+});

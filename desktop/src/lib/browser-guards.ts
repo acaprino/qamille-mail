@@ -40,8 +40,14 @@ export function linkHref(element: Element): string | null {
 
 // What the URL parser drops around an address: C0 controls and the space, and nothing else. JavaScript's
 // `trim` also drops a no-break space, a BOM or an ideographic space, which the parser would keep, making
-// the address a relative one.
-const written = (href: string) => href.replace(/^[\x00-\x20]+|[\x00-\x20]+$/g, '');
+// the address a relative one. Without an expression, which reads a long run of spaces again from each of them.
+function written(href: string): string {
+  let from = 0;
+  let to = href.length;
+  while (from < to && href.charCodeAt(from) <= 0x20) from++;
+  while (to > from && href.charCodeAt(to - 1) <= 0x20) to--;
+  return href.slice(from, to);
+}
 
 /** The part of the message a link written as `#…` points at (without the `#`), else null. */
 export function fragmentOf(href: string): string | null {

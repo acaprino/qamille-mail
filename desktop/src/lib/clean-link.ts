@@ -20,7 +20,7 @@ const PRIVATE_PART =
 /** A long run without words: a token or a signature, even when nothing names it. */
 function opaque(text: string): boolean {
   if (text.length < 20) return false;
-  if (/^[0-9a-f-]+$/i.test(text) || /(?=[a-z]*\d)[a-z0-9]{20}/i.test(text)) return true;
+  if (/^[0-9a-f-]+$/i.test(text) || (text.match(/[a-z0-9]{20,}/gi) ?? []).some((run) => /\d/.test(run))) return true;
   return /^[\w.~+-]+$/.test(text) && /\d/.test(text) && /[a-z]/.test(text) && /[A-Z]/.test(text);
 }
 

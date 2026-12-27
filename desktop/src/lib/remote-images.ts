@@ -10,7 +10,7 @@ const REMOTE = /^[\x00-\x20]*(?:https?:|[\\/]{2})/i;
 // Inside CSS and `srcset`, where an address stands among other words. What a `data:` address carries may hold `//`.
 const LOCAL_OR_REMOTE = /(\bdata:[^"')]*)|(?:https?:)?\/\/[^\s"'()<>,;]+/gi;
 // Rules whose address is not a picture's.
-const NOT_PICTURES = /@import[^;]*;?|@font-face\s*\{[^}]*\}/gi;
+const NOT_PICTURES = /@import[^;]*;?|@font-face\s*\{[^}]*\}?/gi;
 
 // The URL parser drops a tab or a line break wherever it stands.
 export const isRemote = (address: string) => REMOTE.test(address.replace(/[\t\n\r]/g, ''));

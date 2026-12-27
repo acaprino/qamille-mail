@@ -123,3 +123,20 @@ test('PU21 what is not a web address passes as it is', () => {
 test('the address cleaned is the one the app opens', () => {
   assert.equal(cleaned(externalAddress(' HTTPS://Negozio.Example?UTM_Source=x&è=1 ')), 'https://negozio.example/?%C3%A8=1');
 });
+
+test('a long address does not stop the window', () => {
+  const [spaces, letters] = [' '.repeat(100_000), 'z'.repeat(100_000)];
+  for (const [address, clean] of [
+    [`${spaces}https://negozio.example/p${spaces}`, 'https://negozio.example/p'],
+    [`x${spaces}x`, null],
+    [`https://negozio.example/${letters}?utm_source=x`, `https://negozio.example/${letters}`],
+    // One digit makes it opaque, wherever it is.
+    [`https://negozio.example/${letters}1?utm_source=x`, `https://negozio.example/${letters}1?utm_source=x`],
+    [`https://negozio.example/1${letters}?utm_source=x`, `https://negozio.example/1${letters}?utm_source=x`],
+  ]) {
+    const started = performance.now();
+    const external = externalAddress(address);
+    assert.ok((external && cleanLink(external)) === clean, address.trim().slice(0, 40));
+    assert.ok(performance.now() - started < 1000, address.trim().slice(0, 40));
+  }
+});

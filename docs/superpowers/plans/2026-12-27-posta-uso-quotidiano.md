@@ -216,8 +216,8 @@ Prove PU13–PU15 in [`message_rules.rs`](../../../app/tests/message_rules.rs) e
 - Se la risposta del gestore si perde, l'esito resta incerto. Lo stabilisce la
   sincronizzazione seguente guardando il messaggio.
 - Il processo degli assistenti non esegue regole. Annota i messaggi per l'app.
-- Limite. Dopo un riavvio, l'anteprima considera senza allegati un messaggio ancora
-  sul server di cui non si conosce l'elenco dei file, se era già qui prima della regola.
+- Limite. L'anteprima considera senza allegati un messaggio ancora sul server di cui
+  non si conosce l'elenco dei file, se era già qui prima della regola.
 - Da provare a mano nell'app: il menu vero, Maiusc+F10, la notifica di Windows e una
   PEC reale con il consenso del proprietario.
 

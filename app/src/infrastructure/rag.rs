@@ -388,7 +388,7 @@ fn measure_index(root: &Path, store: &Store) -> std::io::Result<(HashMap<u64, u6
     if count > length.saturating_sub(header_bytes) / minimum {
         return Err(invalid_index());
     }
-    let known: HashMap<_, _> = store.emails.iter().map(|email| (email.id, email)).collect();
+    let sources = super::lexical_index::sources(store)?;
     let mut sizes = HashMap::new();
     let mut position = header_bytes;
     let mut needs_reconcile = false;
@@ -413,9 +413,7 @@ fn measure_index(root: &Path, store: &Store) -> std::io::Result<(HashMap<u64, u6
         }
         reader.seek_relative(skipped as i64)?;
         *sizes.entry(email_id).or_insert(0u64) += bytes + if index == 0 { header_bytes } else { 0 };
-        needs_reconcile |= !known.get(&email_id).is_some_and(|email| {
-            !email.storage_evicted && (account_id == 0 || account_id == email.account_id)
-        });
+        needs_reconcile |= !sources.get(&email_id).is_some_and(|account| account_id == 0 || account_id == *account);
     }
     if position != length {
         return Err(invalid_index());
@@ -451,12 +449,12 @@ pub fn reconcile_index(root: &Path, store: &Store) -> std::io::Result<()> {
     writer.write_all(&0u64.to_le_bytes())?;
     let mut count = 0u64;
     let mut failure = None;
-    let known: HashMap<_, _> = store.emails.iter().map(|email| (email.id, email)).collect();
+    let sources = super::lexical_index::sources(store)?;
     visit_records(&path, &mut |passage| {
         if failure.is_some() { return; }
-        let Some(email) = known.get(&passage.email_id).filter(|email| !email.storage_evicted && (passage.account_id == 0 || passage.account_id == email.account_id)) else { return };
+        let Some(account) = sources.get(&passage.email_id).filter(|account| passage.account_id == 0 || passage.account_id == **account) else { return };
         let written = (|| -> std::io::Result<()> {
-            writer.write_all(&email.account_id.to_le_bytes())?;
+            writer.write_all(&account.to_le_bytes())?;
             writer.write_all(&passage.email_id.to_le_bytes())?;
             writer.write_all(&passage.attachment_id.to_le_bytes())?;
             writer.write_all(&passage.fingerprint.to_le_bytes())?;
@@ -513,8 +511,8 @@ fn fits_account_peak(
     for (id, size) in current_message_bytes(next) {
         *peak.entry(id).or_default() += size;
     }
-    crate::domain::storage::usage_with_storage_bytes(store, account_id, &peak, drafts)
-        .is_some_and(|usage| usage.used_bytes <= limit)
+    let used = crate::domain::storage::used_bytes(store, account_id, &peak, drafts);
+    store.emails.note(used).is_some_and(|used| used <= limit)
 }
 
 fn merge_current_index(index: &mut Index, current: &Index, store: &Store) {
@@ -592,12 +590,13 @@ pub fn update_index_for_store<E: std::borrow::Borrow<Email>>(
     let drafts = super::repository::draft_storage_bytes(&root, persisted).map_err(|error| error.message)?;
     let mut old_bytes = decoded.message_bytes;
     let mut index = decoded.index;
-    let wanted: HashMap<u64, &Email> = persisted
-        .emails
-        .iter()
-        .filter(|e| searchable(e) && !e.storage_evicted)
-        .map(|e| (e.id, e))
-        .collect();
+    // The account of each message to search.
+    let mut wanted: HashMap<u64, u32> = HashMap::new();
+    persisted.emails.glances(None, |e| {
+        if e.is_live() && !e.has(crate::domain::glance::mark::EVICTED) {
+            wanted.insert(e.id, e.account_id);
+        }
+    }).map_err(|error| error.0)?;
     let available: HashMap<u64, &Email> = hydrated
         .iter()
         .map(E::borrow)
@@ -606,10 +605,10 @@ pub fn update_index_for_store<E: std::borrow::Borrow<Email>>(
         .collect();
     let before: HashSet<u64> = index.passages.iter().map(|p| p.email_id).collect();
     index.passages.retain(|p| {
-        wanted.get(&p.email_id).is_some_and(|email| {
-            (p.account_id == 0 || p.account_id == email.account_id)
+        wanted.get(&p.email_id).is_some_and(|account| {
+            (p.account_id == 0 || p.account_id == *account)
                 && available.get(&p.email_id).is_none_or(|source| {
-                    source.account_id == email.account_id && fingerprint(source) == p.fingerprint
+                    source.account_id == *account && fingerprint(source) == p.fingerprint
                 })
         })
     });
@@ -622,7 +621,7 @@ pub fn update_index_for_store<E: std::borrow::Borrow<Email>>(
             available.contains_key(&e.id)
                 && wanted
                     .get(&e.id)
-                    .is_some_and(|stored| stored.account_id == e.account_id)
+                    .is_some_and(|account| *account == e.account_id)
                 && !kept.contains(&e.id)
         })
         .collect();

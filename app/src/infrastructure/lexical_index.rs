@@ -1,7 +1,10 @@
 //! Account-local BM25 index: terms/positions only, no duplicate source bodies.
 use crate::{
     application::{AppError, AppResult},
-    domain::search::ParsedQuery,
+    domain::{
+        glance::{digest, mark},
+        search::ParsedQuery,
+    },
     model::{Email, Store},
 };
 use rusqlite::{Connection, params};
@@ -45,15 +48,19 @@ pub struct Inspection {
 }
 /// Caller holds the repository lock. This scans only document IDs/hashes, not
 /// text/vector pages. Deep FTS damage is signalled by a failing reader.
-pub fn inspect(root: &Path, account: u32, emails: &[&Email]) -> AppResult<Inspection> {
+pub fn inspect(root: &Path, account: u32, store: &Store) -> AppResult<Inspection> {
     let file = path(root, account);
-    let expected: HashMap<_, _> = emails
-        .iter()
-        .filter(|email| {
-            email.search_index.version >= 3 && !email.search_index.partial && !email.storage_evicted
-        })
-        .map(|email| (email.id, *email))
-        .collect();
+    let mut indexed = Vec::new();
+    // The content that the index should have of each message.
+    let mut expected = HashMap::new();
+    store.emails.glances(Some(account), |email| {
+        if email.index_version >= 3 && !email.has(mark::EVICTED) {
+            indexed.push(email.id);
+            if !email.has(mark::INDEX_PARTIAL) {
+                expected.insert(email.id, email.content);
+            }
+        }
+    })?;
     if !file.exists() {
         return Ok(Inspection {
             rebuild_ids: expected.keys().copied().collect(),
@@ -75,8 +82,8 @@ pub fn inspect(root: &Path, account: u32, emails: &[&Email]) -> AppResult<Inspec
         let mut rows = statement.query([])?;
         while let Some(row) = rows.next()? {
             let id = row.get::<_, i64>(0)? as u64;
-            if let Some(email) = expected.get(&id) {
-                if row.get::<_, String>(1)? == email.remote_content_hash {
+            if let Some(content) = expected.get(&id) {
+                if digest(&row.get::<_, String>(1)?) == *content {
                     pending.remove(&id);
                 }
             }
@@ -114,11 +121,7 @@ pub fn inspect(root: &Path, account: u32, emails: &[&Email]) -> AppResult<Inspec
                 return Err(e.into());
             }
             Ok(Inspection {
-                rebuild_ids: emails
-                    .iter()
-                    .filter(|email| email.search_index.version >= 3 && !email.storage_evicted)
-                    .map(|email| email.id)
-                    .collect(),
+                rebuild_ids: indexed,
                 quarantined: true,
             })
         }
@@ -456,6 +459,10 @@ impl Reader {
         Ok(result)
     }
 }
+/// `Emails::sources` for the callers that work on files.
+pub(super) fn sources(store: &Store) -> std::io::Result<HashMap<u64, u32>> {
+    store.emails.sources().map_err(|error| std::io::Error::other(error.0))
+}
 pub fn message_bytes(root: &Path, store: &Store) -> std::io::Result<HashMap<u64, u64>> {
     let mut account_sizes: HashMap<u32, u64> = HashMap::new();
     let dir = root.join("search-lexical");
@@ -482,21 +489,22 @@ pub fn message_bytes(root: &Path, store: &Store) -> std::io::Result<HashMap<u64,
             }
         }
     }
+    account_sizes.retain(|id, _| store.account(*id).is_some());
+    if account_sizes.is_empty() {
+        return Ok(HashMap::new());
+    }
     let mut result = HashMap::new();
-    for account in &store.accounts {
-        let Some(&size) = account_sizes.get(&account.id) else {
-            continue;
-        };
-        let emails: Vec<_> = store
-            .emails
-            .iter()
-            .filter(|email| email.account_id == account.id && !email.storage_evicted)
-            .collect();
-        for (index, email) in emails.iter().enumerate() {
-            result.insert(
-                email.id,
-                size / emails.len() as u64 + u64::from(index == 0) * (size % emails.len() as u64),
-            );
+    let mut indexed: HashMap<u32, Vec<u64>> = HashMap::new();
+    for (id, account) in sources(store)? {
+        if account_sizes.contains_key(&account) {
+            indexed.entry(account).or_default().push(id);
+        }
+    }
+    for (account, mut ids) in indexed {
+        let size = account_sizes[&account];
+        ids.sort_unstable();
+        for (index, id) in ids.iter().enumerate() {
+            result.insert(*id, size / ids.len() as u64 + u64::from(index == 0) * (size % ids.len() as u64));
         }
     }
     Ok(result)
@@ -511,11 +519,11 @@ fn reconcile_with_reservation(
     store: &Store,
     reserve: &mut dyn FnMut(&Path, u64) -> std::io::Result<super::storage_fs::DiskReservation>,
 ) -> std::io::Result<()> {
-    let known: HashMap<_, _> = store.emails.iter().map(|email| (email.id, email)).collect();
     let dir = root.join("search-lexical");
     if !dir.exists() {
         return Ok(());
     }
+    let sources = sources(store)?;
     for file in std::fs::read_dir(dir)? {
         let file = file?;
         if !file.file_type()?.is_file() {
@@ -566,10 +574,7 @@ fn reconcile_with_reservation(
         let tx = db.transaction().map_err(std::io::Error::other)?;
         let mut removed = false;
         for id in ids {
-            if !known
-                .get(&(id as u64))
-                .is_some_and(|mail| mail.account_id == account && !mail.storage_evicted)
-            {
+            if sources.get(&(id as u64)) != Some(&account) {
                 removed = true;
                 tx.execute("DELETE FROM terms WHERE rowid=?1", [id])
                     .map_err(std::io::Error::other)?;

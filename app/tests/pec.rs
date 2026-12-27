@@ -646,7 +646,7 @@ fn a_search_does_not_find_the_envelope() {
     mailbox.sync();
     let found = |search: &str| {
         let query = qamille::application::mail::MailQuery {
-            folder: "Inbox".into(), account_id: Some(1), search: search.into(), offset: 0, limit: 50, threads: false, sort: String::new(),
+            folder: "Inbox".into(), account_id: Some(1), search: search.into(), offset: 0, limit: 50, threads: false, sort: String::new(), cursor: None,
         };
         mailbox.mail.list(query).unwrap().items.len()
     };

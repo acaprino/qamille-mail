@@ -168,7 +168,7 @@ impl RuleService {
         rule.trim();
         let store = project_shared(self.context.read_shared()?);
         self.check(&store, &rule)?;
-        let candidates = message_rule::candidates(&store, &rule);
+        let candidates = message_rule::candidates(&store, &rule)?;
         let count = |effect| candidates.iter().filter(|candidate| candidate.effect == effect).count();
         let shown = RulePreview {
             token: self.tokens.fetch_add(1, Ordering::Relaxed) + 1,
@@ -223,7 +223,7 @@ impl RuleService {
                 return Err(AppError::validation("This rule is still being applied. Wait for it to finish, or stop it."));
             }
             let view = has_pending(store).then(|| project(store.clone()));
-            if message_rule::candidates(view.as_ref().unwrap_or(store), rule) != preview.candidates {
+            if message_rule::candidates(view.as_ref().unwrap_or(store), rule)? != preview.candidates {
                 return Err(preview_changed());
             }
             message_rule::start(store, rule, ids.iter().copied(), now_ms);
@@ -272,7 +272,7 @@ impl RuleService {
     /// notifications that waited for it leave.
     fn change<T>(&self, operation: impl FnOnce(&mut Store, i64) -> AppResult<(T, Announced)>) -> AppResult<T> {
         let now_ms = self.context.clock.now_ms();
-        let value = self.context.update_emails_with_events(&[], |store| {
+        let value = self.context.update_with_events(|store| {
             let (value, announced) = operation(store, now_ms)?;
             let mut events = announce(announced);
             events.push(AppEvent::RulesChanged);

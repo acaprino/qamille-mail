@@ -4,6 +4,8 @@
 //! actions and the rows SQLite keeps (`infrastructure::conversation_store`). ADR-0010 adds the
 //! parent of each message, from `Email::in_reply_to`, and walks the set in tree order.
 use super::{
+    emails::{Emails, Parts, SharedEmail, Unreadable, Which},
+    glance::{Glance, mark},
     model::{Email, Store},
     pec::attachment_count,
     rules::{Section, section_of},
@@ -49,17 +51,39 @@ pub fn conversation_ids<E: std::borrow::Borrow<Email>>(emails: &[E]) -> HashMap<
     }).collect()
 }
 
+/// Every message of the conversation of `anchor`, itself included, in the order it is saved: the
+/// group `conversation_ids` makes of all the mail, found by following the links from one message to
+/// the others.
+pub fn members(emails: &Emails, anchor: &Email, parts: Parts) -> Result<Vec<SharedEmail>, Unreadable> {
+    let account = Some(anchor.account_id);
+    let mut keys: Vec<String> = link_keys(&anchor.message_id, &anchor.thread_id).map(str::to_owned).collect();
+    if keys.is_empty() {
+        return emails.pick(&[anchor.id], parts);
+    }
+    let mut asked = 0;
+    let mut rounds = 0;
+    let mut found = Vec::new();
+    while asked < keys.len() {
+        let new = keys[asked..].to_vec();
+        asked = keys.len();
+        rounds += 1;
+        found = emails.select(account, Which::Linked(&new), parts, |_| true)?;
+        for email in &found {
+            for link in link_keys(&email.message_id, &email.thread_id) {
+                if !keys.iter().any(|key| key == link) {
+                    keys.push(link.to_owned());
+                }
+            }
+        }
+    }
+    // Every member has one of the keys: asked for together, they come in order.
+    if rounds == 1 { Ok(found) } else { emails.select(account, Which::Linked(&keys), parts, |_| true) }
+}
+
 /// Every message of the conversation of `anchor`, in the order it was written.
 pub fn thread(store: &Store, anchor: &Email) -> Vec<Email> {
-    let groups = conversation_ids(&store.emails);
-    let group = groups.get(&anchor.id);
-    let mut emails: Vec<_> = store
-        .emails
-        .iter()
-        .filter(|e| e.account_id == anchor.account_id &&
-            (e.id == anchor.id || group.is_some_and(|g| groups.get(&e.id) == Some(g))))
-        .cloned()
-        .collect();
+    let mut emails: Vec<Email> =
+        store.emails.note(members(&store.emails, anchor, Parts::Whole)).into_iter().map(Email::from).collect();
     emails.sort_by_key(|e| (e.date, e.id));
     emails
 }
@@ -86,15 +110,23 @@ impl<'a> View<'a> {
         }
     }
     pub fn holds(self, email: &Email, now: i64) -> bool {
-        let live = !matches!(email.folder.as_str(), "Trash" | "Spam");
+        let labelled = |label: &str| email.labels.iter().any(|own| own == label);
+        self.shows(&Glance::of(email), now) && !matches!(self, Self::Label(label) if !labelled(label))
+    }
+    /// The same of a message at a glance, which does not say its labels: a label holds any message that
+    /// can be in its list.
+    pub fn shows(self, email: &Glance, now: i64) -> bool {
         match self {
             Self::Inbox => {
-                email.folder == "Inbox" && !email.done && !email.is_snoozed(now) && !email.waits_until_after(now)
+                email.folder == "Inbox"
+                    && !email.has(mark::DONE)
+                    && !email.is_snoozed(now)
+                    && !email.waits_until_after(now)
             }
             Self::Waiting => email.is_waiting(),
-            Self::Tasks => email.is_task() && !email.done && live,
-            Self::Snoozed => email.is_snoozed(now) && live,
-            Self::Label(label) => live && email.labels.iter().any(|own| own == label),
+            Self::Tasks => email.is_task() && email.is_live(),
+            Self::Snoozed => email.is_snoozed(now) && email.is_live(),
+            Self::Label(_) => email.is_live(),
             Self::Folder(folder) => email.folder.eq_ignore_ascii_case(folder),
         }
     }
@@ -184,6 +216,18 @@ pub fn rows(conversation: &[&Email], now: i64) -> BTreeMap<String, Row> {
     members.into_iter().filter_map(|(view, members)| Some((view, row(&members, pinned)?))).collect()
 }
 
+/// The messages of `conversation` that `view` holds, in its order: the ones the commands of its row act on.
+pub fn shown<'a>(view: View, conversation: &[&'a Email], now: i64) -> Vec<&'a Email> {
+    let mut shown: Vec<&Email> = conversation.iter().copied().filter(|email| view.holds(email, now)).collect();
+    shown.sort_by_key(|email| list_order(email));
+    shown
+}
+
+/// The row of `conversation` in `view`, when the view holds any of it.
+pub fn row_in(view: View, conversation: &[&Email], now: i64) -> Option<Row> {
+    row(&shown(view, conversation, now), holds_pin(conversation))
+}
+
 /// When the passing of time alone will move a message of the conversation from a view to another.
 pub fn next_change(conversation: &[&Email], now: i64) -> Option<i64> {
     conversation.iter().flat_map(|e| [e.snoozed_until, e.reminder_at]).flatten().filter(|at| *at > now).min()
@@ -264,26 +308,8 @@ fn parent_header(email: &Email) -> &str {
     }
 }
 
-/// The other messages of the conversation that holds `main_id`, in tree order, as the open view
-/// `view_folder` lists them.
-pub fn reply_nodes<'a>(
-    store: &'a Store,
-    groups: &HashMap<u64, u64>,
-    main_id: u64,
-    view_folder: &str,
-) -> Vec<ReplyNode<'a>> {
-    let (Some(main), Some(group)) = (store.email(main_id), groups.get(&main_id)) else {
-        return Vec::new();
-    };
-    let all: Vec<&Email> = store
-        .emails
-        .iter()
-        .filter(|e| e.account_id == main.account_id && groups.get(&e.id) == Some(group))
-        .collect();
-    reply_tree(main, &all, view_folder)
-}
-
-/// `group` is every message of the conversation, the main one included.
+/// The other messages of the conversation of `main`, in tree order, as the open view `view_folder`
+/// lists them. `group` is every message of the conversation, the main one included.
 ///
 /// Listed: not Trash or Spam (unless that folder is the open view, which holds its own members:
 /// ADR-0010 INV-004 hides them from the live views only), not the main message nor a copy of it

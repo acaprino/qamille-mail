@@ -60,7 +60,7 @@ import UndoStack from './components/UndoStack';
 import { refreshActivity } from './lib/activity-center';
 import ActivityPage from './components/ActivityPage';
 import { applyActivityEvent, type Activity } from './lib/activity';
-import { call, desktop, errorText } from './lib/api';
+import { call, CommandError, desktop, errorText } from './lib/api';
 import { syncGoogleCalendars } from './lib/calendar';
 import { readPreference, savePreference } from './lib/preferences';
 import { appearancePreference, resolvedAppearance, saveAppearance, systemPrefersDark, type Appearance } from './lib/appearance';
@@ -581,7 +581,12 @@ function MainWindow() {
               () => request !== v.listRequest,
             )
           : await call<MailPage>('list_mail', {
-              query: { ...query, offset: append ? s.page.next_offset || 0 : 0, limit: pageSize },
+              query: {
+                ...query,
+                offset: append ? s.page.next_offset || 0 : 0,
+                cursor: append ? s.page.cursor ?? null : null,
+                limit: pageSize,
+              },
             });
       if (!result || request !== v.listRequest) return;
       v.appending = 0;
@@ -609,6 +614,9 @@ function MainWindow() {
         void open(id, resume.reveal, 'resume');
       }
     } catch (e) {
+      // Rows came or went above the next page: the list is read again from the top, a page longer.
+      if (append && request === v.listRequest && e instanceof CommandError && e.code === 'list_changed')
+        return await loadMail(false, true);
       if (request === v.listRequest) {
         if (s.search) s.searchError = errorText(e);
         else if (!s.page.items.length) s.listError = errorText(e);

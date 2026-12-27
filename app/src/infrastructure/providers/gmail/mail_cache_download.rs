@@ -5,6 +5,7 @@ use crate::domain::message::{self, Message};
 use crate::domain::message::joined_words;
 use super::mail::extension::GmailExtensions;
 use crate::application::ports::{PolicySyncBatch, SyncBatch, SyncRequest};
+use crate::domain::{emails::{Emails, Parts, SharedEmail, Which}, glance::mark, mail_identity::known as known_message};
 use crate::model::{Account, Email};
 use std::{
     collections::{HashMap, HashSet},
@@ -318,32 +319,31 @@ fn fetch_policy_extended<T: Read + Write>(
                     if !seen.insert(key) {
                         continue;
                     }
-                    let known = request
-                        .known
-                        .iter()
-                        .find(|old| crate::domain::mail_identity::same_message(old, &email));
-                    let possible_label_copy = !email.message_id.is_empty()
-                        && request.known.iter().chain(output.iter()).any(|old| {
-                            old.account_id == account.id
-                                && old.message_id == email.message_id
-                                && !old.remote_content_hash.is_empty()
-                        });
-                    if let Some(old) = known {
-                        // An online account may keep an existing local copy until its
-                        // own quota needs space; a metadata sync does not discard it.
+                    let known = match known_message(request.known, account.id, &email) {
+                        Some(id) => request.known.pick(&[id], Parts::Heads).map_err(|error| error.0)?.pop(),
+                        None => None,
+                    };
+                    // Only an offline copy asks.
+                    let possible_label_copy = offline && !email.message_id.is_empty() && {
+                        let is_copy = |old: &Email| old.account_id == account.id
+                            && old.message_id == email.message_id
+                            && !old.remote_content_hash.is_empty();
+                        let id = [crate::domain::conversation::normalize_id(&email.message_id).to_owned()];
+                        output.iter().any(is_copy)
+                            || !request.known.ids(Some(account.id), Which::Linked(&id), is_copy).map_err(|error| error.0)?.is_empty()
+                    };
+                    if let Some(old) = &known {
+                        // The row keeps the content it has here, if any: only a download below replaces it.
+                        // An online account may keep one until its own quota needs space.
                         // Files listed only now are new: the structure was missing when the row was written.
                         if !old.remote_only || !old.attachments.is_empty() {
                             email.attachments = old.attachments.clone();
                         }
                         email.remote_content_hash = old.remote_content_hash.clone();
                         email.remote_locations = old.remote_locations.clone();
-                        if !old.remote_only {
-                            email.body = old.body.clone();
-                            email.remote_only = false;
-                        }
                     }
                     let mut missing_content = offline
-                        && known.is_none_or(|old| {
+                        && known.as_ref().is_none_or(|old| {
                             !cached_content_ready(old) || !confirmed_location(old, &email)
                         });
                     let new_metadata = if known.is_none() {
@@ -433,14 +433,11 @@ fn fetch_policy_extended<T: Read + Write>(
                                             pass_remaining.saturating_sub(raw.len() as u64);
                                         continue 'rows;
                                     }
-                                    let verified_copy = request.known.iter().find(|old| {
-                                        old.remote_content_hash == preview.remote_content_hash
-                                            && crate::domain::mail_identity::same_message(
-                                                old, &preview,
-                                            )
-                                            && cached_content_ready(old)
-                                    });
-                                    if let Some(previous) = verified_copy {
+                                    let verified_copy = request.known.select(
+                                        Some(account.id), Which::Same(&preview), Parts::Whole,
+                                        |old| old.remote_content_hash == preview.remote_content_hash && cached_content_ready(old),
+                                    ).map_err(|error| error.0)?;
+                                    if let Some(previous) = verified_copy.first() {
                                         preview.body = previous.body.clone();
                                         preview.attachments = previous.attachments.clone();
                                         preview.remote_locations =
@@ -555,18 +552,29 @@ fn fetch_policy_extended<T: Read + Write>(
 /// membership distinguishes an old message outside the window from a move.
 fn reconcile_known<T: Read + Write>(
     session: &mut protocol::Session<T>, extensions: &dyn GmailExtensions,
-    account: &Account, known: &crate::domain::emails::Emails, inbox: Option<&(Option<u32>, HashSet<u32>)>,
+    account: &Account, known: &Emails, inbox: Option<&(Option<u32>, HashSet<u32>)>,
     output: &mut Vec<Email>,
 ) -> Result<(), String> {
-    let candidates: Vec<_> = known.iter().filter(|old| old.account_id == account.id).filter(|old| {
-        if old.local_sent { return true; }
-        if old.folder != "Inbox" || old.remote_global_id.is_none()
-            || output.iter().any(|incoming| crate::domain::mail_identity::same_message(old, incoming)) { return false; }
-        !inbox.is_some_and(|(generation, ids)| generation.is_some() && *generation == old.remote_uid_validity
-            && old.remote_folder.as_deref().is_some_and(|folder| folder.eq_ignore_ascii_case("INBOX"))
-            && old.uid.is_some_and(|uid| ids.contains(&uid)))
-    }).collect();
-    if candidates.is_empty() { return Ok(()); }
+    let listed: HashSet<u64> = output.iter().filter_map(|incoming| incoming.remote_global_id).collect();
+    let mut sent = Vec::new();
+    // The messages to look for, by their Gmail identity, and the UIDs of the Inbox that a row has.
+    let mut missing = Missing { known, ids: HashMap::new() };
+    let mut placed: HashSet<u32> = HashSet::new();
+    known.glances(Some(account.id), |old| {
+        if old.has(mark::LOCAL_SENT) {
+            sent.push(old.id);
+        }
+        let uid = old.uid.filter(|_| old.has(mark::IN_INBOX))
+            .filter(|_| inbox.is_some_and(|(generation, _)| generation.is_some() && *generation == old.uid_validity));
+        placed.extend(uid);
+        let still_there = uid.is_some_and(|uid| inbox.is_some_and(|(_, ids)| ids.contains(&uid)));
+        if let Some(global) = old.global_id.filter(|global| {
+            !old.has(mark::LOCAL_SENT) && old.folder == "Inbox" && !still_there && !listed.contains(global)
+        }) {
+            missing.ids.insert(global, old.id);
+        }
+    }).map_err(|error| error.0)?;
+    if sent.is_empty() && missing.ids.is_empty() { return Ok(()); }
     let mut all = account.clone();
     all.storage_policy.keep_all_offline = true;
     let (mut folders, _, _, _) = folder_plan(session, &all)?;
@@ -575,8 +583,8 @@ fn reconcile_known<T: Read + Write>(
     });
     let complete_membership = ["Archive", "Trash", "Spam"].iter()
         .all(|role| folders.iter().any(|folder| folder.logical == *role));
-    let (sent, moved): (Vec<&Email>, Vec<&Email>) = candidates.into_iter().partition(|old| old.local_sent);
-    for old in sent {
+    for old in known.pick(&sent, Parts::Whole).map_err(|error| error.0)? {
+        let old: &Email = &old;
         let Some(folder) = folders.iter().find(|folder| folder.logical == "Sent") else { continue };
         let mailbox = common::open(session, common::Mode::Read, &folder.remote).map_err(|e| e.to_string())?;
         let quoted = mail::imap_quote(&format!("<{}>", old.message_id.trim_matches(['<', '>'])))?;
@@ -617,23 +625,22 @@ fn reconcile_known<T: Read + Write>(
     }
     // What does not fit in the budget waits for the next sync: new mail is merged only after this pass.
     let deadline = Instant::now() + RECONCILE_BUDGET;
-    let mut missing: HashMap<u64, &Email> = moved.into_iter().filter_map(|old| old.remote_global_id.map(|global| (global, old))).collect();
     let mut moved_again = false;
     // Most of them are still in the Inbox: the history lists them by their place in All Mail. The
     // Gmail identities of the Inbox UIDs no row has say so in a few answers, instead of three
     // requests per message, which kept a large mailbox busy for minutes at every sync.
     let mut inbox_checked = false;
-    if let Some((Some(generation), ids)) = inbox.filter(|_| !missing.is_empty()) {
-        let placed: HashSet<u32> = known.iter().chain(output.iter())
+    if let Some((Some(generation), ids)) = inbox.filter(|_| !missing.ids.is_empty()) {
+        placed.extend(output.iter()
             .filter(|row| row.account_id == account.id && row.remote_uid_validity == Some(*generation)
                 && row.remote_folder.as_deref().is_some_and(|folder| folder.eq_ignore_ascii_case("INBOX")))
-            .filter_map(|row| row.uid).collect();
+            .filter_map(|row| row.uid));
         let mut unknown: Vec<u32> = ids.difference(&placed).copied().collect();
         unknown.sort_unstable_by_key(|uid| std::cmp::Reverse(*uid));
         inbox_checked = unknown.is_empty() || common::open(session, common::Mode::Read, "INBOX").map_err(|e| e.to_string())?.uid_validity == Some(*generation);
         if inbox_checked {
             for chunk in unknown.chunks(IDENTITY_UIDS) {
-                if missing.is_empty() { break; }
+                if missing.ids.is_empty() { break; }
                 if Instant::now() > deadline { return Ok(()); }
                 let here = extensions.ids(&format!("{}:{}", chunk[chunk.len() - 1], chunk[0]))?;
                 let found = here.into_iter().filter(|(uid, _)| ids.contains(uid)).collect();
@@ -644,9 +651,9 @@ fn reconcile_known<T: Read + Write>(
     // The bin and spam again at the end: one that goes there from All Mail meanwhile would be found nowhere, and called deleted.
     let again = folders.iter().filter(|folder| matches!(folder.logical.as_str(), "Trash" | "Spam"));
     for folder in folders.iter().filter(|folder| !inbox_checked || folder.logical != "Inbox").chain(again) {
-        if missing.is_empty() { break; }
+        if missing.ids.is_empty() { break; }
         let mailbox = common::open(session, common::Mode::Read, &folder.remote).map_err(|e| e.to_string())?;
-        let mut globals: Vec<u64> = missing.keys().copied().collect();
+        let mut globals: Vec<u64> = missing.ids.keys().copied().collect();
         globals.sort_unstable();
         for chunk in globals.chunks(IDENTITY_SEARCH) {
             if Instant::now() > deadline { return Ok(()); }
@@ -663,8 +670,10 @@ fn reconcile_known<T: Read + Write>(
     }
     // One found and gone before it said which it was may be any of those still missing: none is called deleted this time.
     if complete_membership && !moved_again {
-        for old in missing.into_values() {
-            let mut tombstone = old.clone();
+        let mut gone: Vec<u64> = missing.ids.into_values().collect();
+        gone.sort_unstable();
+        for old in known.pick(&gone, Parts::Heads).map_err(|error| error.0)? {
+            let mut tombstone = listed_again(old);
             tombstone.folder = "Trash".into();
             tombstone.remote_deleted = true;
             tombstone.uid = None;
@@ -695,21 +704,36 @@ fn any_identity(globals: &[u64]) -> String {
     query
 }
 
+/// The known messages that no listing has shown yet: their rows by Gmail identity.
+struct Missing<'a> {
+    known: &'a Emails,
+    ids: HashMap<u64, u64>,
+}
+
+/// A known row as a listing gives it: without its content, so the merge leaves what the row has here.
+fn listed_again(old: SharedEmail) -> Email {
+    Email { remote_only: true, body: String::new(), ..old.into() }
+}
+
 /// Takes from `missing` the messages `found` (their Gmail identity by UID) in the folder examined, and
 /// reports where they are and their flags. One that has moved again meanwhile waits for the next sync.
 fn place<T: Read + Write>(
     session: &mut protocol::Session<T>, remote: &str, logical: &str, uid_validity: Option<u32>,
-    found: HashMap<u32, u64>, missing: &mut HashMap<u64, &Email>, output: &mut Vec<Email>,
+    found: HashMap<u32, u64>, missing: &mut Missing, output: &mut Vec<Email>,
 ) -> Result<(), String> {
-    let mut found: Vec<(u32, u64)> = found.into_iter().filter(|(_, global)| missing.contains_key(global)).collect();
+    let mut found: Vec<(u32, u64)> = found.into_iter().filter(|(_, global)| missing.ids.contains_key(global)).collect();
     found.sort_unstable();
     for chunk in found.chunks(500) {
         let rows = session.uid_fetch(uid_set(chunk.iter().map(|(uid, _)| *uid)), "(UID FLAGS)").map_err(|e| e.to_string())?;
+        let ids: Vec<u64> = chunk.iter().filter_map(|(_, global)| missing.ids.get(global).copied()).collect();
+        let mut olds: HashMap<u64, SharedEmail> =
+            missing.known.pick(&ids, Parts::Heads).map_err(|error| error.0)?.into_iter().map(|old| (old.id, old)).collect();
         for (uid, global) in chunk {
             // What stays in `missing` is taken for deleted.
-            let Some(row) = rows.iter().find(|row| row.uid == Some(*uid)) else { missing.remove(global); continue; };
-            let Some(old) = missing.remove(global) else { return Err("Provider returned ambiguous message locations".into()); };
-            let mut incoming = old.clone();
+            let Some(row) = rows.iter().find(|row| row.uid == Some(*uid)) else { missing.ids.remove(global); continue; };
+            let Some(id) = missing.ids.remove(global) else { return Err("Provider returned ambiguous message locations".into()); };
+            let Some(old) = olds.remove(&id) else { continue };
+            let mut incoming = listed_again(old);
             incoming.folder = logical.into();
             incoming.uid = Some(*uid);
             incoming.remote_folder = Some(remote.into());
@@ -944,7 +968,7 @@ mod tests {
         assert_eq!(output.len(), 1);
         assert_eq!(output[0].folder, "Trash");
         assert!(output[0].remote_deleted && output[0].pinned);
-        assert_eq!(output[0].body, "cached body");
+        assert!(output[0].remote_only && output[0].body.is_empty(), "the row keeps the content it has here");
         assert!(output[0].uid.is_none() && output[0].remote_folder.is_none() && output[0].remote_locations.is_empty());
     }
     #[test]

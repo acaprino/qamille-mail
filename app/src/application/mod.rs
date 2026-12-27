@@ -12,6 +12,7 @@ pub mod events;
 pub mod document_preview;
 pub mod document_preview_ports;
 pub mod mail;
+mod mail_rows;
 pub mod mail_sync;
 pub mod mail_sync_status;
 pub mod maintenance;

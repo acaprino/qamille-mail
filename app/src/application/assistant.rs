@@ -2,7 +2,7 @@ use super::{
     AppError, AppResult, ServiceContext,
     ports::{AssistantGateway, SearchGateway, SearchHit},
 };
-use crate::domain::calendar::local_times;
+use crate::domain::{calendar::local_times, emails::Parts, glance::mark};
 use chrono::TimeZone;
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
@@ -199,9 +199,10 @@ impl AssistantService {
         let store = self.context.read_shared()?;
         // Certified mail reaches the assistant only when the person asks about that message: it is
         // left out before the search, or it would take the places of the other mail.
-        let others = store.emails.iter().any(|e| e.pec.is_some()).then(|| {
+        let others = store.accounts.iter().any(|account| account.is_pec()).then(|| {
             let mut others = (*store).clone();
-            others.emails.retain(|e| e.pec.is_none());
+            let ordinary: Vec<u32> = others.accounts.iter().filter(|account| !account.is_pec()).map(|account| account.id).collect();
+            others.emails.restrict(&ordinary);
             others
         });
         let searched = others.as_ref().unwrap_or(&store);
@@ -270,28 +271,24 @@ impl AssistantService {
         }
         let store = self.context.read_shared()?;
         let since = self.context.clock.now().saturating_sub(90 * 86400);
-        let mut candidates: Vec<_> = store
-            .emails
-            .iter()
-            .filter(|email| {
-                !email.storage_evicted
-                    && email.pec.is_none()
-                    && !matches!(email.folder.as_str(), "Spam" | "Trash")
-                    && !email.date_missing
-                    && email.date >= since
-            })
-            .collect();
-        candidates.sort_by_key(|email| std::cmp::Reverse((email.date, email.id)));
+        let mut candidates = Vec::new();
+        store.emails.glances(None, |email| {
+            if email.is_live() && !email.has(mark::EVICTED | mark::CERTIFIED | mark::DATE_MISSING) && email.date >= since {
+                candidates.push((email.date, email.id));
+            }
+        })?;
+        candidates.sort_unstable_by(|a, b| b.cmp(a));
         candidates.truncate(10_000);
         let mut loaded = Vec::new();
         let mut used = 0usize;
         let mut skipped = 0usize;
         let mut accounts = std::collections::HashMap::new();
-        for email in candidates {
+        for (_, id) in candidates {
             if used >= MAX_CONTENT {
                 skipped += 1;
                 continue;
             }
+            let Some(email) = store.emails.pick(&[id], Parts::Whole)?.pop() else { continue };
             let content = if email.remote_only {
                 if !accounts.contains_key(&email.account_id) {
                     accounts.insert(
@@ -302,7 +299,7 @@ impl AssistantService {
                 match self
                     .context
                     .mail
-                    .load_body(&accounts[&email.account_id], email)
+                    .load_body(&accounts[&email.account_id], &email)
                 {
                     Ok(mut value) => {
                         value.id = email.id;
@@ -317,7 +314,7 @@ impl AssistantService {
                     }
                 }
             } else {
-                email.clone()
+                email.into()
             };
             // Automatic semantic indexing covers bodies only. Attachments require
             // their own explicit extraction workflow and memory budget.

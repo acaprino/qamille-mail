@@ -7,7 +7,7 @@
 //! first building on an existing archive is in `conversation_migration.rs`.
 use qamille::{
     application::{
-        AppResult, ServiceContext,
+        AppResult,
         assistant::AssistantService,
         indexing_ports::IndexContent,
         mail::{MailQuery, MailService},
@@ -36,49 +36,11 @@ use std::{
 mod sample;
 #[path = "support/saved_conversations.rs"]
 mod saved_conversations;
+#[path = "support/quiet_context.rs"]
+mod quiet_context;
+use quiet_context::context;
 use sample::{CERTIFIED, NOW, WORK, id, mail};
 use saved_conversations::*;
-
-struct FixedClock;
-impl Clock for FixedClock {
-    fn now(&self) -> i64 {
-        NOW
-    }
-}
-struct NoSecrets;
-impl SecretStore for NoSecrets {
-    fn get(&self, _: &str) -> AppResult<String> {
-        Ok(String::new())
-    }
-    fn set(&self, _: &str, _: &str) -> AppResult<()> {
-        Ok(())
-    }
-}
-struct NoFiles;
-impl AttachmentGateway for NoFiles {
-    fn total_size(&self, _: &[String]) -> AppResult<u64> {
-        Ok(0)
-    }
-    fn read_text(&self, _: &Attachment) -> AppResult<String> {
-        Ok(String::new())
-    }
-}
-/// The provider is never asked for anything.
-struct NoNetwork;
-impl MailGateway for NoNetwork {
-    fn sync(&self, _: &Account) -> AppResult<SyncBatch> {
-        panic!("the conversations asked the provider for mail")
-    }
-    fn apply(&self, _: &Account, _: u32, _: RemoteAction) -> AppResult<()> {
-        panic!("the conversations changed the provider's mail")
-    }
-    fn send(&self, _: &Account, _: &str, _: OutgoingMessage) -> AppResult<()> {
-        panic!("the conversations sent a message")
-    }
-    fn check_login(&self, _: &Account) -> AppResult<()> {
-        panic!("the conversations signed in")
-    }
-}
 
 /// Answers with the sources it was given, and counts what a real one would be paid for.
 #[derive(Default)]
@@ -101,18 +63,6 @@ impl AssistantGateway for Echo {
     fn classify(&self, _: &Settings, email: &Email, _: &[String]) -> AppResult<(Category, Vec<String>)> {
         Ok((email.category, vec![]))
     }
-}
-
-fn context(repository: Arc<dyn StoreRepository>) -> Arc<ServiceContext> {
-    Arc::new(ServiceContext {
-        compute: Arc::new(FakeCompute::default()),
-        events: Arc::new(NullSink),
-        repository,
-        mail: Arc::new(NoNetwork),
-        secrets: Arc::new(NoSecrets),
-        clock: Arc::new(FixedClock),
-        attachments: Arc::new(NoFiles),
-    })
 }
 
 const VIEWS: [&str; 12] = [
@@ -221,7 +171,7 @@ fn quotes(store: &Store) -> Vec<String> {
     assert_eq!((made.queries, made.images), (0, 0));
 
     let echo = Arc::new(Echo::default());
-    let assistant = AssistantService::new(context(Arc::new(MemoryRepository::new(store))), echo.clone(), search);
+    let assistant = AssistantService::new(context(Arc::new(MemoryRepository::new(store)), NOW), echo.clone(), search);
     let mut lines = Vec::new();
     for question in ["Qual è il totale del preventivo PRV-418?", "Quando cominciano i lavori?"] {
         let mut sources: Vec<_> = assistant
@@ -306,7 +256,7 @@ fn the_list_the_filters_and_the_quotes_of_the_sample_are_those_of_the_reference(
     unsafe { std::env::set_var("QAMILLE_DATA", &root) };
     let store = sample::store();
     std::fs::write(Store::path(), serde_json::to_vec(&store).unwrap()).unwrap();
-    let mail = MailService::new(context(Arc::new(MemoryRepository::new(store.clone()))));
+    let mail = MailService::new(context(Arc::new(MemoryRepository::new(store.clone())), NOW));
     let found = reference(&store, &mail);
     let _ = std::fs::remove_dir_all(&root);
     same_as_the_reference(&found);
@@ -510,7 +460,7 @@ fn c2_archiving_from_the_inbox_moves_only_what_the_inbox_shows() {
     // The certified message with its receipts and the answer, and one more that ended in Spam.
     store.emails.push(mail(339, CERTIFIED, "Spam", "pec-spam@x", "pec-1@legal", 1_773_500_000));
     let (scratch, repository) = ready(&store);
-    let service = MailService::new(context(repository.clone()));
+    let service = MailService::new(context(repository.clone(), NOW));
     let inbox = || {
         let query = MailQuery { folder: "Inbox".into(), account_id: Some(CERTIFIED), threads: true, limit: 200, ..Default::default() };
         service.list(query).unwrap().items
@@ -580,7 +530,7 @@ fn the_maintenance_builds_the_conversations_without_a_server() {
     let scratch = Scratch::new();
     let repository = Arc::new(SqliteStoreRepository::open(scratch.db()).unwrap());
     save(repository.as_ref(), &sample::store());
-    let maintenance = MaintenanceService::new(context(repository.clone()));
+    let maintenance = MaintenanceService::new(context(repository.clone(), NOW));
     assert!(saved(&scratch.db()).is_empty());
     maintenance.run_once().unwrap();
     assert_saved(&scratch.db(), &repository.read().unwrap(), NOW);

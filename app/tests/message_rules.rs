@@ -18,7 +18,7 @@ use qamille::{
         pec::{PecInfo, PecKind},
         undo::UndoStatus,
     },
-    infrastructure::repository::MemoryRepository,
+    infrastructure::{repository::MemoryRepository, sqlite_store::SqliteStoreRepository},
     model::*,
 };
 use std::{
@@ -28,6 +28,10 @@ use std::{
         atomic::{AtomicI64, Ordering},
     },
 };
+
+#[path = "support/saved_conversations.rs"]
+mod saved_conversations;
+use saved_conversations::{Scratch, save};
 
 /// The connectivity wakes are process-wide: one test at a time.
 static SERIAL: Mutex<()> = Mutex::new(());
@@ -129,6 +133,9 @@ struct Harness {
 /// Two empty Gmail mailboxes, the first of which last synced at `last_sync`, and one message of the second that
 /// carries `LABEL`: a label exists when a message has it.
 fn harness(last_sync: Option<i64>) -> Harness {
+    harness_on(last_sync, |store| Arc::new(MemoryRepository::new(store)))
+}
+fn harness_on(last_sync: Option<i64>, repository: impl FnOnce(Store) -> Arc<dyn StoreRepository>) -> Harness {
     let guard = SERIAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     connectivity::drain_wakes();
     let mut store = sample_store();
@@ -151,7 +158,7 @@ fn harness(last_sync: Option<i64>) -> Harness {
     let context = Arc::new(ServiceContext {
         compute: Arc::new(qamille::infrastructure::fake_compute::FakeCompute::default()),
         events: recorder.clone(),
-        repository: Arc::new(MemoryRepository::new(store)),
+        repository: repository(store),
         mail: gateway.clone(),
         secrets: Arc::new(Secrets),
         clock: clock.clone(),
@@ -715,6 +722,35 @@ fn pu15_a_mailbox_that_goes_takes_what_its_rules_had_to_do() {
     // The rule stays, says why it cannot act, and can be given another mailbox.
     assert_eq!(h.entry(kept.id).problem, Some("The mailbox of this rule is no longer connected. Choose another one."));
     h.rules.save(Rule { account_id: h.other_id, ..kept }).unwrap();
+}
+
+/// In the archive of the app the messages stay in SQLite: a rule asks for those it needs.
+#[test]
+fn pu15_a_rule_never_reads_the_whole_archive() {
+    let scratch = Scratch::new();
+    let archive = Arc::new(SqliteStoreRepository::open(scratch.db()).unwrap());
+    let h = harness_on(Some(NOW - 600), |store| {
+        save(archive.as_ref(), &store);
+        archive.clone()
+    });
+    let a = h.account_id;
+    h.seed((300..320).map(|number| message(a, number, "Inbox", "Preventivo")).collect());
+    let whole = archive.whole_reads();
+    let kept = h.rules.save(rule(a, vec![from_supplier()], RuleAction::Archive)).unwrap();
+    h.sync(vec![]);
+    h.sync(vec![message(a, 320, "Inbox", "Preventivo")]);
+    h.work();
+    let preview = h.rules.preview(kept.clone()).unwrap();
+    assert_eq!((h.entry(kept.id).arrivals.done, counts(&preview)), (1, [20, 1, 0, 0, 0]));
+    h.rules.apply(preview.token).unwrap();
+    h.work();
+    let run = h.entry(kept.id).run.unwrap();
+    assert_eq!(run.done, 20);
+    assert_eq!(h.rules.take_back(kept.id, run.run).unwrap(), 20);
+    h.work();
+    assert_eq!(h.entry(kept.id).run.unwrap().undone, 20);
+    assert_eq!(archive.whole_reads(), whole);
+    assert_eq!([300, 319, 320].map(|number| h.stored(number).folder), ["Inbox", "Inbox", "Archive"]);
 }
 
 /// The process of the assistants syncs too, and has no queue: it notes the messages for the app.

@@ -135,25 +135,67 @@ e non ancora eseguita.
 
 ## 2. Leggere a pagine e limitare la memoria
 
-- [ ] Definire in `app/src/application/ports.rs` operazioni per pagina, membri,
+- [x] Definire in `app/src/application/ports.rs` operazioni per pagina, membri,
   singola fonte, selezione e scrittura mirata. Implementare SQLite e adattatori
   di prova. Lasciare JSON per l'area dimostrativa e i percorsi compatibili.
-- [ ] Sostituire in `application/mail.rs` la scansione generale con la query per
+  → le operazioni sono in `domain/emails.rs` (`MessageSource`) e la lettura stabile
+  in `StoreRepository::read_pinned`, implementate da `infrastructure/sqlite_messages.rs`.
+  Senza SQLite valgono le stesse operazioni sulla lista in memoria
+- [x] Sostituire in `application/mail.rs` la scansione generale con la query per
   vista e cursore. Ispezionare `EXPLAIN QUERY PLAN` per Inbox, unificata, etichette
   e conversazione. Verificare anche la seconda pagina, date uguali e ID a 64 bit.
-- [ ] Portare a proiezioni limitate anche avvio, sincronizzazione ordinaria,
+  → `domain/listing.rs`, `infrastructure/list_store.rs`, `application/mail_rows.rs`
+- [x] Portare a proiezioni limitate anche avvio, sincronizzazione ordinaria,
   indicizzazione, modifiche locali e operazioni MCP. Contare le chiamate a
   `read_store` e le istanze di `Store` complete. Una query veloce con l'intera
   casella ancora residente non soddisfa il requisito di memoria.
-- [ ] Adeguare comandi Tauri, `desktop/src/lib/types.ts`, `MailList.tsx` e
+  → schema 11 (`sqlite_glances.sql`), `domain/sync_merge.rs`,
+  `SqliteStoreRepository::whole_reads`. Resta la ricerca, che è della fase 4
+- [x] Adeguare comandi Tauri, `desktop/src/lib/types.ts`, `MailList.tsx` e
   `Reader.tsx`. Mantenere l'ancora di selezione, i comandi da tastiera e i
   componenti Sigrid. Integrare il [precaricamento locale annullabile](2026-12-27-posta-uso-quotidiano.md#1-precaricamento-intelligente)
   con le pagine SQLite. Provare la liberazione della cache in tray e il cambio
-  rapido di account.
+  rapido di account. → `desktop/src/App.tsx` usa il cursore. `MailList.tsx` e
+  `Reader.tsx` non cambiano, perché selezione e tastiera lavorano sulle righe caricate
 
 **Uscita.** C2–C4. Nessuna lettura globale per la prima pagina e la successiva,
 nessuna espansione implicita dei destinatari di un'azione. Il numero di corpi
 precaricati resta limitato anche passando da 5.000 a 100.000 messaggi.
+
+### Evidenze della fase 2
+
+Le prove sono nell'[esecuzione 52137693885](https://github.com/acaprino/qamille-mail/actions/runs/52137693885),
+che comprende i test di Verify, i test interni dell'app su Windows e le misure.
+
+- **C2.** `c2_archiving_from_the_inbox_moves_only_what_the_inbox_shows`, ora sulle righe SQLite.
+- **C3.** `c3_pages_of_the_same_date_follow_each_other_whatever_happens_meanwhile` e le altre prove di
+  `app/tests/mail_pages.rs`. Confrontano ogni vista con il calcolo sui messaggi, anche
+  dopo modifiche casuali, con date uguali e ID di 64 bit.
+- **C4.** `c4_five_messages_in_a_row_never_prepare_more_than_two_small_local_ones` in
+  `app/tests/mail_preload.rs`, con un archivio SQLite.
+- **Letture complete.** Il contatore resta a zero per liste, pagine successive, risposte
+  di una conversazione, scritture, sincronizzazione ed elenchi di MCP.
+- **Piani di lettura.** Ogni pagina usa un indice nell'ordine della lista, senza
+  ordinamenti temporanei. Lo controlla la stessa prova delle pagine.
+
+Le misure usano gli stessi 100.000 messaggi sintetici della fase 1 e lo stesso tipo di
+runner. Prima e dopo vengono da esecuzioni diverse, quindi contano le differenze grandi.
+
+| Misura | Fase 1 | Fase 2 |
+| --- | ---: | ---: |
+| Posta in arrivo, 60 righe | 35–83 ms | 6–7 ms |
+| Posta in arrivo per conversazioni | 57–136 ms | 6 ms |
+| Righe 601–660, per messaggi e per conversazioni | – | 5–8 ms |
+| Segnare letto un messaggio | 1–2 ms | meno di 1 ms |
+| Inserire 25 messaggi | 6–10 ms | 8–10 ms |
+| Inserire 500 messaggi | 64–139 ms | 135–136 ms |
+| Prima preparazione, comprese le righe brevi | 14–27 s | 26–39 s |
+| Database | 98–103 MB | 111–115 MB |
+
+**Limiti.** La ricerca carica ancora l'intera casella, 342 MB in questo campione, e
+impiega circa 0,8 s. È il lavoro della fase 4. La prima preparazione di un archivio
+esistente dura di più e il database cresce di altri 12 MB ogni 100.000 messaggi. Il
+runner non sostituisce un PC Windows: P19 e REC-12–14 del playbook restano da eseguire.
 
 ## 3. Rendere intercambiabile il servizio di embedding
 

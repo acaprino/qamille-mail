@@ -46,8 +46,10 @@ fn change(repository: &dyn StoreRepository, mut change: impl FnMut(&mut Store)) 
 
 /// Every row of every table that existed before the conversations, but the version itself.
 fn rows_of_the_mail(db: &Path) -> BTreeMap<String, Vec<Vec<Value>>> {
-    const NEW: [&str; 6] =
-        ["conversations", "conversation_state", "conversation_members", "conversation_keys", "conversation_rows", "index_jobs"];
+    const NEW: [&str; 7] = [
+        "conversations", "conversation_state", "conversation_members", "conversation_keys", "conversation_rows", "index_jobs",
+        "message_glances",
+    ];
     let raw = Connection::open(db).unwrap();
     let mut statement = raw.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").unwrap();
     let tables: Vec<String> = statement.query_map([], |row| row.get(0)).unwrap().map(Result::unwrap).collect();
@@ -61,7 +63,7 @@ fn rows_of_the_mail(db: &Path) -> BTreeMap<String, Vec<Vec<Value>>> {
                 .query_map([], |row| (0..columns).map(|at| row.get(at)).collect())
                 .unwrap()
                 .map(Result::unwrap)
-                .filter(|row: &Vec<Value>| row[0] != Value::Text("schema_version".into()))
+                .filter(|row: &Vec<Value>| !["schema_version", "message_glances"].iter().any(|name| row[0] == Value::Text((*name).into())))
                 .collect();
             rows.sort_by_key(|row| format!("{row:?}"));
             (table, rows)
@@ -143,7 +145,7 @@ fn c9_an_archive_gets_its_conversations_and_keeps_everything_else() {
     // The update: the shape changes at once, the conversations come in steps, across restarts.
     let opened = start(&root);
     assert!(opened.report.upgrade_postponed.is_none() && !opened.report.migrated, "{:?}", opened.report);
-    assert_eq!(version(&scratch.db()), "10");
+    assert_eq!(version(&scratch.db()), "11");
     assert!(saved(&scratch.db()).is_empty(), "the opening does not make the person wait for the whole mailbox");
     let before = json(&opened.repository.read().unwrap());
     drop(opened);
@@ -186,6 +188,7 @@ fn c9_an_interruption_and_a_write_of_the_assistant_lose_and_repeat_nothing() {
     let scratch = archive();
     // Some steps in, the window closes.
     let window = SqliteStoreRepository::open(scratch.db()).unwrap();
+    glanced(&window, &scratch.db());
     for _ in 0..4 {
         assert!(window.conversation_step(NOW, 25).unwrap());
     }
@@ -257,6 +260,7 @@ fn building_child() {
 #[test]
 fn a_building_that_is_killed_goes_on_from_its_last_step() {
     let scratch = archive();
+    glanced(&SqliteStoreRepository::open(scratch.db()).unwrap(), &scratch.db());
     let mut reached = 0;
     for steps in [3, 20, 45] {
         let mut child = std::process::Command::new(std::env::current_exe().unwrap())
@@ -338,6 +342,7 @@ fn two_processes_can_build_at_the_same_time() {
 fn an_account_whose_changes_were_forgotten_starts_again() {
     let scratch = archive();
     let repository = SqliteStoreRepository::open(scratch.db()).unwrap();
+    glanced(&repository, &scratch.db());
     assert!(repository.conversation_step(NOW, 25).unwrap());
     let first = repository.read().unwrap().emails.iter().find(|email| email.account_id == WORK).unwrap().id;
     change(&repository, |store| store.email_mut(first).unwrap().pinned = true);
@@ -357,6 +362,7 @@ fn an_account_whose_changes_were_forgotten_starts_again() {
 fn conversations_that_do_not_match_are_never_used_and_are_built_again_later() {
     let scratch = archive();
     let repository = SqliteStoreRepository::open(scratch.db()).unwrap();
+    glanced(&repository, &scratch.db());
     assert!(repository.conversation_step(NOW, 1_000).unwrap());
     let raw = Connection::open(scratch.db()).unwrap();
     let spoiled = "UPDATE conversation_rows SET unread = unread + 1 WHERE conversation_id = (SELECT MIN(conversation_id) FROM conversations)";
@@ -403,7 +409,7 @@ fn the_archive_keeps_its_shape_while_an_earlier_version_uses_it() {
     drop(earlier);
     let opened = start(&root);
     assert!(opened.report.upgrade_postponed.is_none());
-    assert_eq!(version(&scratch.db()), "10");
+    assert_eq!(version(&scratch.db()), "11");
     while opened.repository.maintain_conversations(NOW).unwrap() {}
     assert_saved(&scratch.db(), &opened.repository.read().unwrap(), NOW);
 }

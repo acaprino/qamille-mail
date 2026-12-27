@@ -13,6 +13,7 @@ use qamille::{
         },
         workspace::WorkspaceService,
     },
+    domain::emails::Which,
     domain::model::{Account, AccountKind, Attachment, Email, RemoteLocation, Store},
     infrastructure::sqlite_store::SqliteStoreRepository,
 };
@@ -260,7 +261,7 @@ fn large_conversation(context: &Arc<ServiceContext>) {
     println!("a conversation of {MESSAGES} messages written in {:?}", started.elapsed());
     let one = measure(|| {
         context
-            .update_emails(&[first], |store| {
+            .update(|store| {
                 let email = store.email_mut(first).unwrap();
                 email.read = !email.read;
                 Ok(())
@@ -270,20 +271,33 @@ fn large_conversation(context: &Arc<ServiceContext>) {
     println!("one of its messages marked read in {one:?}");
 }
 
-/// Measures the operations of goal 5 on `context` and fails when one is 50% over its budget.
+/// Measures the operations of goal 5 on `context` and fails when one is 50% over its budget, or when one
+/// that has nothing to look for reads the whole mailbox.
 fn within_budget(repository: &SqliteStoreRepository, context: &Arc<ServiceContext>, before: Option<u64>) {
     let mail = MailService::new(context.clone());
     let workspace = WorkspaceService::new(context.clone());
     let mut next = context.read().unwrap().next_id;
-    let target = context.read().unwrap().emails[500].id;
+    let target = context.read().unwrap().emails.ids(None, Which::All, |_| true).unwrap()[500];
     let mut rng = Rng(42);
     let inbox = |threads: bool| MailQuery { folder: "Inbox".into(), limit: 60, threads, ..Default::default() };
+    // The page that follows ten others.
+    let further = |threads: bool| {
+        let mut page = mail.list(inbox(threads)).unwrap();
+        for _ in 0..10 {
+            page = mail.list(MailQuery { cursor: page.cursor, ..inbox(threads) }).unwrap();
+        }
+        MailQuery { cursor: page.cursor, ..inbox(threads) }
+    };
+    let further = [further(false), further(true)];
+    let whole = repository.whole_reads();
     // (name, measured, budget from goal 5; None = report only)
     let rows: Vec<(&str, Duration, Option<Duration>)> = vec![
         ("read()", measure(|| drop(repository.read().unwrap())), None),
         ("read_shared()", measure(|| drop(context.read_shared().unwrap())), None),
-        ("list Inbox, 60 rows", measure(|| drop(mail.list(inbox(false)).unwrap())), Some(Duration::from_millis(150))),
-        ("list Inbox, conversations", measure(|| drop(mail.list(inbox(true)).unwrap())), Some(Duration::from_millis(150))),
+        ("list Inbox, 60 rows", measure(|| drop(mail.list(inbox(false)).unwrap())), Some(Duration::from_millis(30))),
+        ("list Inbox, conversations", measure(|| drop(mail.list(inbox(true)).unwrap())), Some(Duration::from_millis(30))),
+        ("list Inbox, rows 601-660", measure(|| drop(mail.list(further[0].clone()).unwrap())), Some(Duration::from_millis(30))),
+        ("list Inbox, conversations 601-660", measure(|| drop(mail.list(further[1].clone()).unwrap())), Some(Duration::from_millis(30))),
         ("workspace_snapshot", measure(|| drop(workspace.snapshot().unwrap())), Some(Duration::from_millis(100))),
         (
             "mark one message read",
@@ -291,8 +305,8 @@ fn within_budget(repository: &SqliteStoreRepository, context: &Arc<ServiceContex
                 // The API of the mail actions (`MailService::commit_actions`):
                 // the write names the one message it changes.
                 context
-                    .update_emails(&[target], |store| {
-                        let email = store.emails.iter_mut().find(|e| e.id == target).unwrap();
+                    .update(|store| {
+                        let email = store.email_mut(target).unwrap();
                         email.read = !email.read;
                         Ok(())
                     })
@@ -316,18 +330,18 @@ fn within_budget(repository: &SqliteStoreRepository, context: &Arc<ServiceContex
             }),
             Some(Duration::from_millis(250)),
         ),
-        (
-            "search one word",
-            measure(|| drop(mail.list(MailQuery { search: "invoice".into(), limit: 60, ..Default::default() }).unwrap())),
-            None,
-        ),
     ];
+    assert_eq!(repository.whole_reads(), whole, "a list or a write read the whole mailbox");
+    let quiet = resident_mb();
+    let search = measure(|| drop(mail.list(MailQuery { search: "invoice".into(), limit: 60, ..Default::default() }).unwrap()));
+    let rows: Vec<_> = rows.into_iter().chain([("search one word", search, None)]).collect();
     let after = resident_mb();
     println!("\n| measure | median | budget |\n| --- | ---: | ---: |");
     for (name, took, budget) in &rows {
         println!("| {name} | {} ms | {} |", took.as_millis(), budget.map_or("—".into(), |b| format!("{} ms", b.as_millis())));
     }
-    if let (Some(before), Some(after)) = (before, after) {
+    if let (Some(before), Some(quiet), Some(after)) = (before, quiet, after) {
+        println!("| resident memory before the search | {before} MB → {quiet} MB (+{}) | — |", quiet.saturating_sub(before));
         println!("| resident memory | {before} MB → {after} MB (+{}) | +300 MB |", after.saturating_sub(before));
     }
     let over: Vec<String> = rows

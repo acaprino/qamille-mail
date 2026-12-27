@@ -92,13 +92,42 @@ members or a specific source. Writers update the affected messages, groups,
 view counts, jobs and change feed in a short WAL transaction. The common
 read and write paths keep only the working set of the current operation.
 
+### Messages on demand
+
+`Store` holds the small tables. Its messages (`domain/emails.rs`) stay in SQLite and
+are read when somebody asks for them.
+
+1. **Ask for what you need.** `by_id` gives one message, `pick` some by ID, `visit` and
+   `select` the ones that share a link, a folder, a label or a deadline (`Which`).
+   `Parts::Heads` leaves out the texts. `glances` gives every message of an account as a
+   small row (`domain/glance.rs`), for the counters, the quotas, the deadlines and the
+   queue of the search index. `iter` and a position still read the whole mailbox. They are
+   for the sample archive and for tests.
+2. **Write only what changed.** A list from SQLite keeps the messages that were changed,
+   added or removed. The commit writes those and nothing else. An archive that could not
+   be read marks the list, and a marked list is never written.
+3. **Pages.** `domain/listing.rs` describes a page: its rows in order and what the whole
+   list counts. `infrastructure/list_store.rs` finds it in `conversation_rows` or in
+   `message_glances`. `application/mail_rows.rs` reads the heads of the conversations of
+   that page and the texts it shows. The cursor names the list, the last row and how many
+   rows were given. A cursor of another list answers `list_changed`.
+4. **One state for a page.** `StoreRepository::read_pinned` takes a pooled connection and
+   opens a read transaction, so the rows, the totals and the messages of a page agree.
+   Other reads see the last committed state.
+5. **Until it is ready.** `glance_store.rs` and `conversation_store.rs` fill the tables of
+   an existing archive in steps. Meanwhile `listing::scan` finds the same page from the
+   messages, a few at a time. The tests compare the two.
+6. **Count the exceptions.** `SqliteStoreRepository::whole_reads` counts the times a whole
+   mailbox was read. The tests require zero for lists, writes, synchronization and the
+   listings of MCP. The word search and the ranking of the semantic search still read it.
+
 ### Saved conversations
 
 `domain/conversation.rs` holds the only rules for membership, views, order and
 counts. `infrastructure/conversation_store.rs` applies them to the tables of
-`sqlite_conversations.sql`. The list, the actions, the reminders and the export
-call the same rules on the in-memory snapshot. They move to the saved rows with
-phase 2 of the [plan](../docs/superpowers/plans/2026-12-27-conversazioni-e-ricerca.md).
+`sqlite_conversations.sql`. The list reads the saved rows. The actions, the reminders
+and the export apply the same rules to the messages linked to the one they start from
+(`conversation::members`), so they never depend on rows that are still being built.
 
 1. **With each write.** `follow` runs in the transaction that writes the mail,
    for the desktop and for MCP. It recomputes only the conversations that the old
@@ -169,10 +198,10 @@ the marker; `store.json` stays as it was that day. While another process uses
 the workspace, or when the move fails, everything stays on `store.json` and the
 next start tries again. The sample workspace (`QAMILLE_DEMO`) always uses JSON.
 
-The change to schema version 10 follows the same lock. An earlier Qamille that is
-still running would write mail without its conversations. While any other process
-holds `workspace-engine.lock`, the database stays at version 9 and mail works
-without saved conversations. The next start that finds the workspace free changes
+The changes to schema versions 10 and 11 follow the same lock. An earlier Qamille that
+is still running would write mail without its conversations or its rows at a glance.
+While any other process holds `workspace-engine.lock`, the database stays at its version
+and mail works without them. The next start that finds the workspace free changes
 it. An earlier version started afterwards refuses the database and changes nothing.
 
 Each process uses one `SqliteStoreRepository` per workspace. Desktop and MCP
@@ -235,8 +264,11 @@ The answer is yes, no or unknown, and an unknown one never acts. The rules are t
   the merge, before the notifications. The first sync of a mailbox calls `imported`
   instead, so that nothing it brought in is new for a rule.
 - A rule looks once at each message new to this computer, whoever wrote it. `seen_id`
-  is the newest one it has looked at. A message moved into the Inbox later is not an
-  arrival. Only one noted as `Waiting` is looked at again.
+  is the last number the store had given then. A message moved into the Inbox later is
+  not an arrival. Only one noted as `Waiting` is looked at again.
+- Messages are read without their texts (`Parts::Heads`), a few at a time. The preview
+  and its confirmation look at the messages of one mailbox. Everything else asks for
+  the messages it is about, never for the whole archive.
 - A decision is a row of `rule_decisions`, one for each message and occasion. An
   arrival listed twice, or again after a restart, is decided once.
 - Actions run in the confirmation queue (`UndoService`), with no undo window. The
@@ -296,6 +328,11 @@ pagination, rollback, corrupted data and concurrent commits.
 orders on a local port. The same mailbox answers over the Gmail API, IMAP and
 SMTP. The first file moves the clocks of both sides instead of waiting. The
 second runs on Linux, where one process can trust a certificate made for it.
+
+`tests/mail_pages.rs` compares the pages read from SQLite with the ones computed from
+the messages, for every view and after random writes. It also checks the query plans
+and that no page reads the whole mailbox. `tests/message_archive.rs` does the same for
+the rows at a glance, the quotas, the known people and the merge of a synchronization.
 
 `tests/conversations.rs` compares lists, filters, quotes and saved conversations with
 `tests/support/conversation_reference.txt`, written before the conversations moved to

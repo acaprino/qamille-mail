@@ -126,6 +126,10 @@ le mantiene con queste scelte.
   La costruzione separata a lotti serve se una casella reale supera i 250 ms.
 - **Aggiornamento.** Il cambio di schema attende che nessun altro processo usi
   l'archivio. Fino ad allora la posta funziona con lo schema precedente.
+- **Messaggi in breve.** Lo schema 11 ([`sqlite_glances.sql`](../../app/src/infrastructure/sqlite_glances.sql))
+  aggiunge una riga breve per ogni messaggio, con cartella, data, stato, scadenze e
+  byte occupati. Da lì vengono le liste per singolo messaggio, i contatori, le quote e
+  la coda dell'indice. Un archivio esistente la riempie a lotti, come le conversazioni.
 
 ## 3. Lista, lettore e memoria
 
@@ -143,11 +147,12 @@ le mantiene con queste scelte.
   le sezioni della vista e, a parità, data e ID stabili. L'unificata fonde pagine
   ordinate per account autorizzato con un limite complessivo. L'ordinamento SQL
   degli ID preserva l'ordine Rust `u64` anche oltre il massimo degli interi con segno.
-- **Cursore.** Un cursore opaco lega filtro, profilo di accesso, versione della
-  vista e ultima chiave completa. Su dati invariati ogni riga compare una volta.
-  Se l'ordine cambia si rinnova la pagina attorno al messaggio selezionato,
-  conservando selezione e posizione quando consentito. Una revoca invalida subito
-  i dati esclusi. Le API a offset restano compatibili tramite l'adattatore.
+- **Cursore.** Un cursore opaco lega filtro, profilo di accesso e ultima chiave
+  completa, con il numero di righe già date. Su dati invariati ogni riga compare una
+  volta. Se è cambiato il filtro, l'ambito di accesso o il numero di righe che
+  precedono la pagina, la risposta è `list_changed`. L'app rilegge allora le righe che
+  mostrava più una pagina e conserva selezione e posizione. Una revoca invalida subito
+  i dati esclusi. Le API a offset restano compatibili. Una ricerca usa ancora l'offset.
 - **Azioni.** Un comando conserva il bersaglio scelto e la sua revisione.
   Per gruppi grandi una selezione immutabile a pagine rappresenta i membri d'azione.
   Il servizio rivalida permessi e appartenenza. In caso di conflitto aggiorna la

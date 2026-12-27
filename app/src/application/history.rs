@@ -2,8 +2,10 @@
 //! written with their cursor in one transaction. Never a body, never a delete.
 use super::{AppError, AppResult, ServiceContext, events::AppEvent, ports::{HistoryRequest, LabelState}};
 use crate::domain::{
+    emails::{Parts, SharedEmail, Which},
+    glance::{Glance, mark},
     history::{BATCH_UIDS, UNREAD_NOTICE_DAYS, UNREAD_NOTICE_THRESHOLD},
-    model::{Email, Store},
+    model::Store,
     undo::UndoOperation,
 };
 use std::collections::{HashMap, HashSet};
@@ -39,9 +41,9 @@ const SYSTEM_FOLDERS: [&str; 5] = ["Inbox", "Archive", "Sent", "Trash", "Spam"];
 /// Applies the Gmail state of recent messages to the rows that hold them.
 /// A row with an action still pending, or changed since `snapshot` (the view
 /// the request was planned on), keeps its local state: it is newer.
-fn apply_refresh(store: &mut Store, snapshot: &Store, account_id: u32, states: &[LabelState]) -> Vec<u64> {
+fn apply_refresh(store: &mut Store, snapshot: &Store, account_id: u32, states: &[LabelState]) -> AppResult<Vec<u64>> {
     if states.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let by_global: HashMap<u64, &LabelState> = states.iter().map(|state| (state.global_id, state)).collect();
     let pending: HashSet<u64> = store
@@ -52,25 +54,23 @@ fn apply_refresh(store: &mut Store, snapshot: &Store, account_id: u32, states: &
             _ => None,
         })
         .collect();
-    let seen: HashMap<u64, &Email> = snapshot
-        .emails
-        .iter()
-        .filter(|e| e.account_id == account_id && e.remote_global_id.is_some_and(|g| by_global.contains_key(&g)))
-        .map(|e| (e.id, e))
-        .collect();
+    let named: Vec<u64> = by_global.keys().copied().collect();
+    let read = |store: &Store| store.emails.select(Some(account_id), Which::Global(&named), Parts::Heads, |_| true);
+    let seen: HashMap<u64, SharedEmail> = read(snapshot)?.into_iter().map(|e| (e.id, e)).collect();
+    let ids: Vec<u64> = read(store)?.iter().map(|e| e.id).collect();
     let mut touched = Vec::new();
-    for email in store.emails.iter_mut().filter(|e| e.account_id == account_id) {
-        let Some(state) = email.remote_global_id.and_then(|g| by_global.get(&g)) else { continue };
+    store.emails.change_each(&ids, |email| {
+        let Some(state) = email.remote_global_id.and_then(|g| by_global.get(&g)) else { return };
         let unchanged = seen.get(&email.id).is_some_and(|before| {
             before.folder == email.folder && before.labels == email.labels && before.read == email.read
                 && before.starred == email.starred && before.replied == email.replied
         });
         if pending.contains(&email.id) || !unchanged {
-            continue;
+            return;
         }
         let placement = crate::domain::gmail_labels::classify(&state.labels);
         if placement.skip {
-            continue;
+            return;
         }
         // Only the places Gmail decides move: a folder of the person's own ("Projects") stays,
         // and labels are only added, because local labels (auto tags, labels not pushed to
@@ -97,13 +97,14 @@ fn apply_refresh(store: &mut Store, snapshot: &Store, account_id: u32, states: &
             email.replied = state.replied;
             touched.push(email.id);
         }
-    }
-    touched
+    });
+    Ok(touched)
 }
 
 /// Reads and writes one batch; `Ok(true)` when another one is due right away.
 pub fn run_batch(context: &ServiceContext, account_id: u32) -> AppResult<bool> {
-    let store = context.read_shared()?;
+    // `apply_refresh` compares it with what is there after the answer of the server.
+    let store = context.repository.read_pinned()?;
     let Some(account) = store.account(account_id).cloned() else { return Ok(false) };
     if !context.mail.capabilities(&account).history {
         return Ok(false);
@@ -180,7 +181,8 @@ pub fn run_batch(context: &ServiceContext, account_id: u32) -> AppResult<bool> {
         // the same messages, and may get there before the history.
         if batch.range.is_some_and(|range| range.older) {
             let before = context.clock.now() - i64::from(UNREAD_NOTICE_DAYS) * 86_400;
-            progress.unread_inbox = store.emails.iter().filter(|e| old_unread(e, account_id, before)).count() as u32;
+            progress.unread_inbox = 0;
+            store.emails.glances(Some(account_id), |e| progress.unread_inbox += u32::from(old_unread(e, before)))?;
         }
         // `complete` closes the activity: a walk that is done or waits for space is not running.
         let mut events = vec![AppEvent::HistoryProgress {
@@ -201,7 +203,7 @@ pub fn run_batch(context: &ServiceContext, account_id: u32) -> AppResult<bool> {
         ids.extend(enriched);
         ids.extend(extra_inserted);
         ids.extend(extra_enriched);
-        ids.extend(apply_refresh(store, &snapshot, account_id, &batch.refresh));
+        ids.extend(apply_refresh(store, &snapshot, account_id, &batch.refresh)?);
         ids.sort_unstable();
         ids.dedup();
         if !ids.is_empty() {
@@ -217,7 +219,12 @@ pub fn run_batch(context: &ServiceContext, account_id: u32) -> AppResult<bool> {
             // EX-8: the quota stops the walk; the list keeps what it has.
             let message = error.message.clone();
             context.update_with_events(|store| {
-                let oldest = store.emails.iter().filter(|e| e.account_id == account_id && !e.date_missing).map(|e| e.date).min();
+                let mut oldest: Option<i64> = None;
+                store.emails.glances(Some(account_id), |e| {
+                    if !e.has(mark::DATE_MISSING) {
+                        oldest = Some(oldest.map_or(e.date, |date| date.min(e.date)));
+                    }
+                })?;
                 if let Some(current) = store.accounts.iter_mut().find(|a| a.id == account_id) {
                     current.history.stopped_for_space = Some(oldest.unwrap_or(0));
                     current.history.last_error = Some(message.clone());
@@ -273,8 +280,8 @@ pub fn set_include_spam_trash(context: &ServiceContext, account_id: u32, enabled
     })
 }
 
-fn old_unread(email: &crate::model::Email, account_id: u32, before: i64) -> bool {
-    email.account_id == account_id && email.folder == "Inbox" && !email.read && !email.date_missing && email.date < before
+fn old_unread(email: &Glance, before: i64) -> bool {
+    email.folder == "Inbox" && !email.has(mark::READ) && !email.has(mark::DATE_MISSING) && email.date < before
 }
 
 /// The choice of the unread notice: Inbox messages unread and older than
@@ -293,13 +300,13 @@ pub fn mark_old_unread_read(context: &ServiceContext, account_id: u32, days: u32
             })
             .collect();
         let mut ids = Vec::new();
-        for email in store.emails.iter_mut().filter(|e| old_unread(e, account_id, before)) {
-            if pending.contains(&email.id) {
-                continue;
+        store.emails.glances(Some(account_id), |email| {
+            if old_unread(email, before) && !pending.contains(&email.id) {
+                ids.push(email.id);
             }
-            email.read = true;
-            ids.push(email.id);
-        }
+        })?;
+        ids.sort_unstable();
+        store.emails.change_each(&ids, |email| email.read = true);
         store.accounts.iter_mut().find(|a| a.id == account_id).expect("checked").history.mark_read_before = Some(before);
         let count = ids.len();
         let events = if ids.is_empty() {

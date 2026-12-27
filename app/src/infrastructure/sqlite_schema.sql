@@ -1,5 +1,5 @@
--- Qamille mail store, up to schema version 9 (ADR-0007 decision 1). Version 10 adds the tables of
--- `sqlite_conversations.sql`; what each version brought is said at `sqlite_store::SCHEMA_VERSION`.
+-- Qamille mail store, up to schema version 9 (ADR-0007 decision 1). Versions 10 and 11 add the
+-- tables of `sqlite_conversations.sql` and `sqlite_glances.sql`; what each version brought is said at `sqlite_store::SCHEMA_VERSION`.
 -- Applied by `SqliteStoreRepository::open` inside one IMMEDIATE transaction; every
 -- statement is idempotent so two processes opening the same file cannot collide.
 -- Version 2 guarantees `undo_actions.retry_at_ms` / `attempts` (ADR-0007 decision 8):

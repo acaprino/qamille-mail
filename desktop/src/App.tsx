@@ -1283,7 +1283,7 @@ function MainWindow() {
   const openSearch = () => {
     const { workspace } = s;
     return isMailView() && s.search
-      ? workspace?.saved_searches.find((search) => isOpen(search, { query: s.search, accountId: s.accountId }, workspace.accounts, mailToday()))
+      ? workspace?.saved_searches.find((search) => isOpen(search, { query: s.search, accountId: s.accountId, sort: s.searchSort }, workspace.accounts, mailToday()))
       : undefined;
   };
   /** Runs a kept search. One that cannot run as it was kept opens in its editor: it never becomes a wider search. */

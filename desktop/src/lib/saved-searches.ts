@@ -43,9 +43,9 @@ export function savedRun({ query, period, accounts: chosen }: SavedSearch, accou
   return { query: withPeople(text, 'account', accounts.filter(({ id }) => chosen.includes(id)).map(({ email }) => email)), accountId: null };
 }
 
-/** Whether the list shows this kept search now. */
-export function isOpen(search: SavedSearch, shown: SearchRun, accounts: Mailbox[], today: string): boolean {
+/** Whether the list shows this kept search now, in its order. */
+export function isOpen(search: SavedSearch, shown: SearchRun & { sort: string }, accounts: Mailbox[], today: string): boolean {
   if (search.problem) return false;
   const run = savedRun(search, accounts, today);
-  return run.query === shown.query && run.accountId === shown.accountId;
+  return run.query === shown.query && run.accountId === shown.accountId && search.sort === shown.sort;
 }

@@ -264,6 +264,7 @@ impl MailService {
         })?;
         if let Some(last_id) = last_id {
             lock_set(&self.synced).insert(account_id, LastMerge { last_id, unlisted: Vec::new() });
+            self.prove_sent(account_id);
         }
         Ok(())
     }
@@ -691,6 +692,7 @@ impl Writing<'_> {
         let ids: Vec<u64> = found.iter().map(|(id, _)| *id).collect();
         let here = rows(self.store, self.account.id, &ids)?;
         let mut states: HashMap<u64, RemoteState> = HashMap::new();
+        let mut names: HashMap<u64, String> = HashMap::new();
         let (mut gone, mut written) = (Vec::new(), Vec::new());
         for (id, listed) in found {
             let mut rows: Vec<u64> = here.get(&id).into_iter().flatten().map(|row| row.id).collect();
@@ -705,6 +707,11 @@ impl Writing<'_> {
                 // A message sent from here has a row without the provider's identity.
                 rows.extend(email.as_ref().and_then(|email| known(&self.store.emails, self.account.id, email)));
             }
+            // The provider can give its own Message-ID to a message sent from here, and the answers to it name that one.
+            if let Some(email) = email.as_ref().filter(|email| !email.message_id.is_empty()) {
+                let other = |row: &&SharedEmail| row.local_sent && row.message_id.trim_matches(['<', '>']) != email.message_id.trim_matches(['<', '>']);
+                names.extend(here.get(&id).into_iter().flatten().filter(other).map(|row| (row.id, email.message_id.clone())));
+            }
             let (id, new) = match (rows.first(), email) {
                 (Some(first), _) => (*first, false),
                 (None, Some(email)) => (self.insert(email, sorted), true),
@@ -715,6 +722,8 @@ impl Writing<'_> {
             written.push(Written { id, received, new, files_unknown });
         }
         self.place(&states)?;
+        let named: Vec<u64> = names.keys().copied().collect();
+        self.store.emails.change_each(&named, |row| row.message_id = names[&row.id].clone());
         let (generation, touched) = (self.account.remote.generation, &mut self.touched);
         self.store.emails.change_each(&gone, |row| {
             if deleted(row, generation) {

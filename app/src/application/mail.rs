@@ -1,5 +1,6 @@
 mod by_identity;
 mod changes;
+mod sent_proof;
 pub use changes::Act;
 pub(super) use changes::{Ends, UNCONFIRMED};
 
@@ -375,6 +376,8 @@ pub struct MailService {
     rule_queue: Arc<OnceLock<Box<dyn Fn() + Send + Sync>>>,
     /// The labels of the messages of a mailbox, while its inventory needs them (`by_identity`).
     census: Arc<Mutex<std::collections::HashMap<u32, by_identity::Census>>>,
+    /// Whether a sent message is the one of a delivery nobody confirmed, by their ids (`sent_proof`).
+    compared: Arc<Mutex<std::collections::HashMap<(u64, u64), bool>>>,
 }
 /// How much earlier than the account's last sync a new message may have been received (IMAP
 /// INTERNALDATE, `Email::received_at`) and still be an arrival: what Gmail received while the previous
@@ -520,6 +523,7 @@ impl MailService {
             sign_in_expired: Arc::default(),
             rule_queue: Arc::default(),
             census: Arc::default(),
+            compared: Arc::default(),
         }
     }
     /// One page of a view, or of the results of a search.

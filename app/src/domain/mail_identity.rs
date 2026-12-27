@@ -145,6 +145,18 @@ pub fn parse_recipient(text: &str) -> Result<lettre::message::Mailbox, String> {
     Ok(lettre::message::Mailbox::new((!name.is_empty()).then(|| name.to_string()), address))
 }
 
+/// The copy of `sent`, written here, that `raw` is at the provider: same sender, recipients, subject, text and files.
+/// The Message-ID is not among them, because a provider can give one of its own.
+pub fn sent_content(sent: &Email, raw: &[u8]) -> Option<Email> {
+    if sent.outgoing_fingerprint.is_empty() { return None; }
+    let parsed = super::message::Message::parse(raw)?;
+    let mut incoming = parsed.email(sent.id, sent.account_id);
+    // Its line in the message does not keep every space, and a subject without text is read as a stand-in: it stays as it was written.
+    if same_words(parsed.subject().unwrap_or_default(), &sent.subject) { incoming.subject.clone_from(&sent.subject); }
+    incoming.outgoing_fingerprint = outgoing_fingerprint(&incoming, &parsed.file_digests());
+    (incoming.outgoing_fingerprint == sent.outgoing_fingerprint).then_some(incoming)
+}
+
 /// Stable across provider-added MIME headers and transfer encodings. Callers
 /// supply attachment digests from actual bytes, never untrusted MIME metadata.
 pub fn outgoing_fingerprint(email: &Email, attachments: &[(String, String)]) -> String {

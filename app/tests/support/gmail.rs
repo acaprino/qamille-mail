@@ -72,7 +72,7 @@ impl Bench {
         unsafe { std::env::set_var("QAMILLE_DATA", &root) };
         let bench = Self { root, clock: Arc::new(Hands { waited: AtomicI64::new(0) }), going: AtomicBool::new(false), _turn: turn };
         google().order(json!({"do": "mail", "open": true}));
-        google().order(json!({"do": "limits", "history": 500, "repeated": 0, "included": 0}));
+        google().order(json!({"do": "limits", "history": 500, "repeated": 0, "included": 0, "ownIds": false, "late": false}));
         bench.state();
         bench
     }

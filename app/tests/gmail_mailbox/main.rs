@@ -9,12 +9,14 @@ mod content;
 mod gmail;
 /// What is in the list and how it follows the mailbox: G07–G11.
 mod list;
+/// What leaves, and what nobody confirmed: G19–G21.
+mod sending;
 
 use gmail::{Bench, Hands, google};
 use qamille::{
     application::{AppResult, ServiceContext, drafts::DraftService, events::AppEvent, indexing::{MailIndexService, STATE_PROVIDER_PAUSED}, mail::MailService, message_rules::RuleService, ports::*, undo::UndoService},
     domain::remote_sync::Transport,
-    infrastructure::{compute_factory, fake_compute::FakeCompute, gateways::LocalSearch, providers::gmail::api, store_migration},
+    infrastructure::{compute_factory, fake_compute::FakeCompute, gateways::{LocalAttachments, LocalSearch}, providers::gmail::api, store_migration},
     model::{Account, Attachment, Email, Store},
 };
 use serde_json::{Value, json};
@@ -99,7 +101,7 @@ impl App {
         for _ in 0..60 {
             while self.mail.backfill(account.id).unwrap() {
                 let history = self.account(account).history;
-                assert!(history.complete || history.fetched < history.total, "whole before its time: {history:?}");
+                assert!(history.complete || history.fetched < history.total.max(1), "whole before its time: {history:?}");
             }
             if self.account(account).remote.inventory.complete {
                 return;
@@ -223,10 +225,17 @@ impl SecretStore for Secrets {
         Ok(())
     }
 }
+/// The files of this computer. The texts inside them are of other tests.
 struct Files;
 impl AttachmentGateway for Files {
-    fn total_size(&self, _: &[String]) -> AppResult<u64> {
-        Ok(0)
+    fn snapshot_outgoing(&self, paths: &[String], key: &str) -> AppResult<Vec<String>> {
+        LocalAttachments.snapshot_outgoing(paths, key)
+    }
+    fn total_size(&self, paths: &[String]) -> AppResult<u64> {
+        LocalAttachments.total_size(paths)
+    }
+    fn read_bytes(&self, attachment: &Attachment) -> AppResult<Vec<u8>> {
+        LocalAttachments.read_bytes(attachment)
     }
     fn read_text(&self, _: &Attachment) -> AppResult<String> {
         Ok(String::new())

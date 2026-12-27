@@ -5,6 +5,7 @@
 mod batch;
 mod gateway;
 mod ledger;
+mod mailbox;
 mod method;
 mod refusal;
 
@@ -75,6 +76,10 @@ impl<'a> Call<'a> {
     /// Work that can wait for the next minute of the quota, and leaves half of it to who opens a message.
     pub fn background(account: &'a Account, cancel: &'a AtomicBool) -> Self {
         Self { account, urgency: Urgency::Background, cancel: Some(cancel), patience: Duration::from_secs(65) }
+    }
+    /// The same, for who has other work behind it: rather than wait for the quota it ends with `gmail_api_paused`.
+    pub fn spare(account: &'a Account) -> Self {
+        Self { account, urgency: Urgency::Background, cancel: None, patience: Duration::from_secs(5) }
     }
     /// A person asked for something long: it can wait for the next minute of the quota.
     pub fn long(account: &'a Account) -> Self {
@@ -173,6 +178,9 @@ impl GmailApi {
     /// Whether `account` can live on the Gmail API alone: Google's permissions cover reading, changing and sending, and
     /// the mailbox that answers is the one of the account. IMAP and SMTP are not touched.
     pub fn verify(&self, call: &Call) -> AppResult<()> {
+        self.profile(call).map(drop)
+    }
+    fn profile(&self, call: &Call) -> AppResult<Value> {
         if !method::covers_mail(self.access(call, Method::Profile, None)?.scope()) {
             return Err(Refusal::Permission.error(0));
         }
@@ -180,13 +188,18 @@ impl GmailApi {
         if !profile["emailAddress"].as_str().is_some_and(|address| address.eq_ignore_ascii_case(call.account.email.trim())) {
             return Err(AppError::new("gmail_account_mismatch", "Google opened a different mailbox from this account. Sign in again with the address of this account."));
         }
-        Ok(())
+        Ok(profile)
     }
 
     /// Counts and pauses in `root`, with the time of `clock`.
     #[cfg(feature = "test-support")]
     pub fn for_test(root: &std::path::Path, clock: Arc<dyn Clock>) -> Self {
         Self { clock, root: Some(root.to_owned()), ..Self::default() }
+    }
+
+    /// Whether the permissions given include IMAP, which only the widest one opens.
+    pub(super) fn opens_imap(&self, call: &Call) -> AppResult<bool> {
+        Ok(method::covers_imap(self.access(call, Method::Profile, None)?.scope()))
     }
 
     /// Whether the sign-in gives a token, and its permissions cover `method`. Nothing is asked of Gmail.
@@ -252,9 +265,10 @@ impl GmailApi {
             .json()
     }
 
-    /// `names` of the headers of many messages, with their labels and dates, in the order of `ids`; `None` for one
-    /// Gmail no longer has. They travel in batches that shrink when Google refuses and grow back slowly, one at a time.
-    pub fn headers(&self, call: &Call, ids: &[String], names: &[&str]) -> AppResult<Vec<Option<Value>>> {
+    /// `names` of the headers of many messages, with their labels and dates: `each` has them one by one as they come, by
+    /// their place in `ids`, and `None` for one Gmail no longer has. They travel in batches that shrink when Google
+    /// refuses and grow back slowly, one at a time. What `each` had before an error is good.
+    pub fn headers(&self, call: &Call, ids: &[String], names: &[&str], each: &mut dyn FnMut(usize, Option<Value>)) -> AppResult<()> {
         if !ids.iter().all(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_hexdigit())) {
             return Err(AppError::validation("Invalid Gmail message identifier"));
         }
@@ -265,7 +279,6 @@ impl GmailApi {
             batches.entry(Payer::of(call.account).mailbox().to_owned()).or_insert_with(start).clone()
         };
         let flight = || flight.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut found: Vec<Option<Option<Value>>> = vec![None; ids.len()];
         let mut waiting: Vec<usize> = (0..ids.len()).collect();
         let mut progress = Progress::default();
         while !waiting.is_empty() {
@@ -278,12 +291,15 @@ impl GmailApi {
             let mut batch = flight();
             let refusal = match self.ask(call, &access, &request) {
                 Ok(answer) => {
-                    let refusal = self.parts(&answer, &waiting[..size], &mut found)?;
-                    let before = waiting.len();
-                    waiting.retain(|&index| found[index].is_none());
-                    if waiting.len() < before {
+                    let (found, refusal) = self.parts(&answer, size)?;
+                    if !found.is_empty() {
                         progress = Progress::default();
                     }
+                    let came: Vec<usize> = found.iter().map(|(at, _)| waiting[*at]).collect();
+                    for (at, message) in found {
+                        each(waiting[at], message);
+                    }
+                    waiting.retain(|index| !came.contains(index));
                     refusal.map(|refusal| self.held(call, refusal))
                 }
                 Err(refusal) => Some(refusal),
@@ -294,28 +310,31 @@ impl GmailApi {
                 self.after(call, &mut progress, access, &refusal)?;
             }
         }
-        Ok(found.into_iter().map(Option::unwrap_or_default).collect())
+        Ok(())
     }
 
-    /// Puts every part in its place. What is left to do is said by the heaviest refusal; a part that did not come back
-    /// is asked again too.
-    fn parts(&self, answer: &Answer, asked: &[usize], found: &mut [Option<Option<Value>>]) -> AppResult<Option<Refusal>> {
+    /// What came of the `asked` parts of a batch, by their place in it. What is left to do is said by the heaviest
+    /// refusal; a part that did not come back is asked again too.
+    fn parts(&self, answer: &Answer, asked: usize) -> AppResult<(Vec<(usize, Option<Value>)>, Option<Refusal>)> {
         let parts = batch::decode(&answer.kind, &answer.body).ok_or_else(|| AppError::external("Gmail sent an answer that cannot be read"))?;
+        let mut found: Vec<(usize, Option<Value>)> = Vec::new();
         let mut refusal: Option<Refusal> = None;
         for part in parts {
-            let Some(&index) = asked.get(part.index) else { continue };
+            if part.index >= asked || found.iter().any(|(at, _)| *at == part.index) {
+                continue;
+            }
             if part.status == 200 {
                 // One cut short does not read as JSON, and is asked again.
-                found[index] = serde_json::from_slice(&part.body).ok().map(Some);
+                found.extend(serde_json::from_slice(&part.body).ok().map(|message| (part.index, Some(message))));
                 continue;
             }
             match refusal::read(part.status, |name| part.header(name), &part.body, self.clock.now()) {
-                Refusal::Missing => found[index] = Some(None),
+                Refusal::Missing => found.push((part.index, None)),
                 one => if refusal.as_ref().is_none_or(|heaviest| heaviest.weight() < one.weight()) { refusal = Some(one) },
             }
         }
-        let complete = asked.iter().all(|&index| found[index].is_some());
-        Ok(refusal.or_else(|| (!complete).then(|| Refusal::Passing { until: None, reason: "Gmail left out part of its answer".into() })))
+        let left_out = (found.len() < asked).then(|| Refusal::Passing { until: None, reason: "Gmail left out part of its answer".into() });
+        Ok((found, refusal.or(left_out)))
     }
 
     /// The token, renewed once when `rejected`, after checking that the permissions Google gave cover `method`.

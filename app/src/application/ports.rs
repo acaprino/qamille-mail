@@ -455,6 +455,8 @@ pub trait MailGateway: Send + Sync {
     }
     fn configure(&self, _account: &mut Account) -> AppResult<()> { Ok(()) }
     fn index_source(&self, _account: &Account) -> Option<&dyn super::indexing_ports::IndexSource> { None }
+    /// The mailbox by the identity of its messages, for a provider that gives them one and an account that can ask so.
+    fn mailbox(&self, _account: &Account) -> Option<&dyn super::mailbox_ports::MailboxSource> { None }
     fn list_sender_aliases(&self, _account: &Account) -> AppResult<Vec<crate::model::SenderAlias>> {
         Err(AppError::new("unsupported_capability", "Sender import is unavailable for this account"))
     }

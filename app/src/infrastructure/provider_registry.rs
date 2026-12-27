@@ -94,6 +94,9 @@ impl IndexSource for ProviderRegistry {
     }
 }
 impl MailGateway for ProviderRegistry {
+    fn mailbox(&self, account: &Account) -> Option<&dyn crate::application::mailbox_ports::MailboxSource> {
+        self.adapter(account).ok()?.mailbox(account)
+    }
     fn provider_report(&self, account: &Account) -> AppResult<serde_json::Value> {
         self.adapter(account)?.provider_report(account)
     }

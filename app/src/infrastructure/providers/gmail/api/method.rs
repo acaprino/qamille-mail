@@ -8,6 +8,7 @@ pub enum Method {
     Messages,
     Headers,
     Message,
+    History,
     Senders,
     Labels,
     CreateLabel,
@@ -34,6 +35,7 @@ impl Method {
             Self::Messages => ("messages.list", 5, &[MODIFY, "readonly", "metadata"]),
             Self::Headers => ("messages.get(metadata)", 20, &[MODIFY, "readonly", "metadata"]),
             Self::Message => ("messages.get(full)", 60, &[MODIFY, "readonly"]),
+            Self::History => ("history.list", 2, &[MODIFY, "readonly", "metadata"]),
             Self::Senders => ("settings.sendAs.list", 1, &[MODIFY, "readonly", "settings.basic"]),
             Self::Labels => ("labels.list", 1, &[MODIFY, "readonly", "metadata", "labels"]),
             Self::CreateLabel => ("labels.create", 5, &[MODIFY, "labels"]),
@@ -63,6 +65,10 @@ impl Method {
 /// Reading, changing and sending: what a mailbox needs to live on the Gmail API alone. IMAP and SMTP are not in it.
 pub fn covers_mail(granted: &str) -> bool {
     granted.trim().is_empty() || any(granted, &[MODIFY])
+}
+
+pub fn covers_imap(granted: &str) -> bool {
+    granted.trim().is_empty() || any(granted, &[])
 }
 
 fn any(granted: &str, names: &[&str]) -> bool {

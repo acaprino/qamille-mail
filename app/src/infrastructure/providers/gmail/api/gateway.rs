@@ -1,11 +1,9 @@
-//! A Gmail mailbox that lives on the Gmail API alone. For now it signs in, checks its permissions and handles drafts,
-//! aliases and labels; reading, changing and sending come with the next steps of the plan
-//! (docs/superpowers/plans/2026-12-27-gmail-api.md). What it cannot do it refuses: it never goes back to IMAP or SMTP
-//! by itself. No mailbox uses it outside the tests.
+//! A Gmail mailbox that lives on the Gmail API alone (docs/specs/2026-12-27-gmail-api-design.md). What it cannot do it
+//! refuses: it never goes back to IMAP or SMTP by itself. No mailbox uses it outside the tests.
 use super::{Call, GmailApi};
-use crate::application::{AppError, AppResult, ports::*};
+use crate::application::{AppError, AppResult, mailbox_ports::MailboxSource, ports::*};
 use crate::domain::outbox::{ProviderCapabilities, RemoteDraft};
-use crate::infrastructure::{providers::gmail::{gmail_drafts, mail}, refused_sign_in};
+use crate::infrastructure::{providers::gmail::{gateway::watch, gmail_drafts, mail}, refused_sign_in};
 use crate::model::{Account, SenderAlias};
 use serde_json::Value;
 use std::sync::Arc;
@@ -25,6 +23,8 @@ impl MailGateway for ApiGateway {
     fn capabilities(&self, account: &Account) -> ProviderCapabilities {
         ProviderCapabilities {
             provider_id: account.resolved_provider_id().into(),
+            sync: true,
+            history: true,
             remote_drafts: true,
             labels: true,
             max_attachment_bytes: crate::rules::ATTACHMENT_CAP_BYTES,
@@ -57,6 +57,16 @@ impl MailGateway for ApiGateway {
     }
     fn send_remote_draft(&self, account: &Account, sender_name: &str, message: OutgoingMessage, id: &str, revision: &str) -> AppResult<()> {
         gmail_drafts::send_snapshot(&self.0, account, sender_name, message, id, revision)
+    }
+    fn mailbox(&self, _account: &Account) -> Option<&dyn MailboxSource> {
+        Some(self)
+    }
+    /// Only a signal, where the permission given includes IMAP: without it the timer does the same work.
+    fn watch(&self, account: &Account) -> AppResult<Box<dyn MailWatch>> {
+        if !self.0.opens_imap(&Call::interactive(account))? {
+            return Err(AppError::new("idle_unsupported", "The permission given to Qamille does not include mail notifications"));
+        }
+        watch(account).map_err(|error| if error.code == "sign_in_expired" { error } else { AppError::new("idle_unavailable", error.message) })
     }
     fn load_body(&self, _account: &Account, _email: &crate::model::Email) -> AppResult<crate::model::Email> {
         unsupported()

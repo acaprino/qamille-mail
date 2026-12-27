@@ -14,6 +14,8 @@ pub mod document_preview;
 pub mod document_preview_ports;
 pub mod mail;
 mod mail_rows;
+pub mod mailbox_compare;
+pub mod mailbox_ports;
 pub mod mail_sync;
 pub mod mail_sync_status;
 pub mod maintenance;

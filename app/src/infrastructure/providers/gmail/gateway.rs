@@ -10,8 +10,6 @@ pub struct GmailGateway {
     /// One client for every mailbox: they share the project's quota.
     client: std::sync::Arc<GmailApi>,
     over_api: ApiGateway,
-    /// The mailboxes that live on the Gmail API, by lower-case address. Nothing outside the tests adds one.
-    moved: std::collections::BTreeSet<String>,
 }
 impl GmailGateway {
     pub fn new(attachments: std::path::PathBuf) -> Self {
@@ -19,19 +17,25 @@ impl GmailGateway {
     }
     fn with_client(attachments: std::path::PathBuf, client: GmailApi) -> Self {
         let client = std::sync::Arc::new(client);
-        Self { attachments, reader: super::mail_reader::MailReader::default(), over_api: ApiGateway(client.clone()), client, moved: Default::default() }
+        Self { attachments, reader: super::mail_reader::MailReader::default(), over_api: ApiGateway(client.clone()), client }
     }
-    /// The Google accounts of `addresses` live on the Gmail API, the others stay as they are.
+    /// With the clock and the counts of a test.
     #[cfg(feature = "test-support")]
-    pub fn over_api(attachments: std::path::PathBuf, client: GmailApi, addresses: &[&str]) -> Self {
-        Self { moved: addresses.iter().map(|address| address.to_lowercase()).collect(), ..Self::with_client(attachments, client) }
+    pub fn for_test(attachments: std::path::PathBuf, client: GmailApi) -> Self {
+        Self::with_client(attachments, client)
     }
+}
+/// The notices of the Inbox. Nothing is read or changed there.
+pub(super) fn watch(account: &Account) -> AppResult<Box<dyn MailWatch>> {
+    crate::infrastructure::refused_sign_in::attempt(account, || crate::infrastructure::idle::watch(account, |client, a| mail::authenticate(client, a)).map_err(|e| mail::sign_in_error(account, e)))
 }
 impl MailGateway for GmailGateway {
     fn transport(&self, account: &Account) -> Option<&dyn MailGateway> {
-        // An app password opens IMAP and SMTP only.
-        let moved = !account.oauth_client_id.is_empty() && self.moved.contains(&account.email.trim().to_lowercase());
-        moved.then_some(&self.over_api as &dyn MailGateway)
+        account.by_identity().then_some(&self.over_api as &dyn MailGateway)
+    }
+    /// Also for an account that still goes by folders, to compare the two; nothing is written from there.
+    fn mailbox(&self, account: &Account) -> Option<&dyn crate::application::mailbox_ports::MailboxSource> {
+        account.has_google_login().then_some(&self.over_api as &dyn crate::application::mailbox_ports::MailboxSource)
     }
     fn provider_report(&self, account: &Account) -> AppResult<serde_json::Value> {
         if !account.is_real() { return Err(AppError::validation("This account has no remote mailbox")); }
@@ -105,7 +109,7 @@ impl MailGateway for GmailGateway {
         mail::resolve_identity(account, email).map_err(mail::identity_error)
     }
     fn watch(&self, account: &Account) -> AppResult<Box<dyn MailWatch>> {
-        crate::infrastructure::refused_sign_in::attempt(account, || crate::infrastructure::idle::watch(account, |client, a| mail::authenticate(client, a)).map_err(|e| mail::sign_in_error(account, e)))
+        watch(account)
     }
     fn originals(&self, account: &Account, emails: &[Email]) -> AppResult<Vec<Vec<u8>>> {
         mail::download_originals(account, emails).map_err(AppError::external)

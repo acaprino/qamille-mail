@@ -354,9 +354,15 @@ fn pu13_a_rule_is_checked_each_time_it_is_kept() {
     assert_eq!(refusal(rule(99, vec![from_supplier()], label())), "The mailbox of this rule is no longer connected. Choose another one.");
     assert!(h.rules.list().unwrap().is_empty());
 
+    // An address pasted with its name is the same address.
+    for written in [format!(" {SUPPLIER} "), format!("Fornitore <{SUPPLIER}>"), format!("\"Rossi, Ada\"<{SUPPLIER}> ")] {
+        let kept = h.rules.save(rule(a, vec![Condition::From { value: written.clone() }], label())).unwrap();
+        assert_eq!(kept.conditions, [from_supplier()], "{written}");
+        h.rules.delete(kept.id, kept.revision).unwrap();
+    }
+
     // Two editors open on the same rule: the second one is told, and nothing is lost.
-    let kept = h.rules.save(rule(a, vec![Condition::From { value: format!(" {SUPPLIER} ") }], label())).unwrap();
-    assert_eq!(kept.conditions, [from_supplier()]);
+    let kept = h.rules.save(rule(a, vec![from_supplier()], label())).unwrap();
     h.rules.save(Rule { action: RuleAction::Seen, ..kept.clone() }).unwrap();
     assert_eq!(h.rules.save(Rule { action: RuleAction::Archive, ..kept.clone() }).unwrap_err().code, "revision_conflict");
     assert_eq!(h.rules.delete(kept.id, kept.revision).unwrap_err().code, "revision_conflict");

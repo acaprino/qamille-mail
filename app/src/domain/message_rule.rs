@@ -62,10 +62,12 @@ impl Condition {
     }
 }
 
-/// `Name <address>` or the address alone.
+/// The address of `Name <address>`, or what there is when it stands alone.
+fn bare(address: &str) -> &str {
+    address.rsplit_once('<').map_or(address, |(_, rest)| rest.trim_end().trim_end_matches('>')).trim()
+}
 fn mailbox(address: &str) -> String {
-    let address = normalized_text(address);
-    address.rsplit_once('<').map_or(address.as_str(), |(_, rest)| rest.trim_end().trim_end_matches('>')).trim().to_owned()
+    bare(&normalized_text(address)).to_owned()
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
@@ -147,13 +149,12 @@ pub struct Rule {
     pub seen_id: u64,
 }
 impl Rule {
-    /// The spaces around what the person wrote mean nothing.
+    /// The spaces around what the person wrote mean nothing, nor does the name beside an address.
     pub fn trim(&mut self) {
         for condition in &mut self.conditions {
             match condition {
-                Condition::From { value } | Condition::To { value } | Condition::Subject { value } | Condition::AttachmentName { value } => {
-                    *value = value.trim().to_owned();
-                }
+                Condition::From { value } | Condition::To { value } => *value = bare(value).to_owned(),
+                Condition::Subject { value } | Condition::AttachmentName { value } => *value = value.trim().to_owned(),
                 Condition::Attachment => {}
             }
         }

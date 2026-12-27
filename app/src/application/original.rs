@@ -11,7 +11,13 @@ use std::sync::{Arc, Mutex, MutexGuard};
 #[derive(Clone)]
 pub struct OriginalService {
     mail: MailService,
-    open: Arc<Mutex<Option<Open>>>,
+    panel: Arc<Mutex<Panel>>,
+}
+#[derive(Default)]
+struct Panel {
+    open: Option<Open>,
+    /// The last one closed: its request to read can arrive after it.
+    closed: String,
 }
 struct Open {
     /// The name the panel gave itself: what arrives for one that is gone finds another here, or none.
@@ -33,40 +39,49 @@ fn closed() -> AppError {
 
 impl OriginalService {
     pub fn new(mail: MailService) -> Self {
-        Self { mail, open: Arc::default() }
+        Self { mail, panel: Arc::default() }
     }
-    fn slot(&self) -> MutexGuard<'_, Option<Open>> {
-        self.open.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    fn panel(&self) -> MutexGuard<'_, Panel> {
+        self.panel.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
     /// Reads the original of a message, from this computer or from its provider, and says which messages it holds.
     /// `original_missing`: there is none, and only a copy can be rebuilt.
     pub fn open(&self, id: u64, token: &str) -> AppResult<Vec<Source>> {
-        *self.slot() = Some(Open { token: token.into(), ready: None });
+        {
+            let mut panel = self.panel();
+            if panel.closed == token {
+                return Err(closed());
+            }
+            panel.open = Some(Open { token: token.into(), ready: None });
+        }
         let read = self.mail.original(id).and_then(|(row, raw)| {
             self.mail.still_original(&row)?;
             let sources = original::sources(&raw);
             Ok(Ready { row, raw: Arc::new(raw), sources, inner: None })
         });
-        let mut slot = self.slot();
-        let Some(open) = slot.as_mut().filter(|open| open.token == token) else { return Err(closed()) };
+        let mut panel = self.panel();
+        let Some(open) = panel.open.as_mut().filter(|open| open.token == token) else { return Err(closed()) };
         match read {
             Ok(ready) => Ok(open.ready.insert(ready).sources.clone()),
             Err(error) => {
-                *slot = None;
+                panel.open = None;
                 Err(error)
             }
         }
     }
-    /// Frees what was read, also when it is still arriving.
+    /// Frees what was read, also when it is still arriving or not asked for yet. It waits for a message that is being
+    /// decoded: never on the thread of the window.
     pub fn close(&self, token: &str) {
-        self.slot().take_if(|open| open.token == token);
+        let mut panel = self.panel();
+        panel.closed = token.into();
+        panel.open.take_if(|open| open.token == token);
     }
     /// The bytes of one of the messages, while the row they were read for is still the same.
     fn bytes(&self, token: &str, index: usize) -> AppResult<(Arc<Vec<u8>>, String)> {
-        let mut slot = self.slot();
-        let ready = slot.as_mut().filter(|open| open.token == token).and_then(|open| open.ready.as_mut()).ok_or_else(closed)?;
+        let mut panel = self.panel();
+        let ready = panel.open.as_mut().filter(|open| open.token == token).and_then(|open| open.ready.as_mut()).ok_or_else(closed)?;
         if let Err(error) = self.mail.still_original(&ready.row) {
-            *slot = None;
+            panel.open = None;
             return Err(error);
         }
         let source = ready.sources.get(index).ok_or_else(closed)?;

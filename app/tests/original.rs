@@ -277,6 +277,11 @@ fn pu24_offline_it_can_be_tried_again_and_an_answer_nobody_waits_for_is_dropped(
     assert!(app.originals.page("e", 0, true, 0).is_ok(), "a late close does not touch the panel that followed");
     app.originals.close("e");
     assert_eq!(app.refused("e"), "original_closed");
+    // The two requests of a panel closed at once can arrive the other way round.
+    let asked = app.provider.asked.lock().unwrap().len();
+    app.originals.close("f");
+    assert_eq!(app.originals.open(1, "f").unwrap_err().code, "original_closed");
+    assert_eq!(app.provider.asked.lock().unwrap().len(), asked, "nothing is read for a panel that is gone");
 }
 
 #[test]

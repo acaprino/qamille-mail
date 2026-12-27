@@ -195,8 +195,9 @@ pub async fn save_original(
     .await
 }
 #[tauri::command]
-pub fn close_original(state: State<'_, DesktopState>, token: String) {
-    state.originals.close(&token);
+pub async fn close_original(state: State<'_, DesktopState>, token: String) -> AppResult<()> {
+    let s = state.originals.clone();
+    blocking(move || { s.close(&token); Ok(()) }).await
 }
 
 #[tauri::command]

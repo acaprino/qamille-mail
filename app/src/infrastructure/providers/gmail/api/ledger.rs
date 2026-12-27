@@ -82,9 +82,11 @@ impl Ledger {
 
     /// Books `units` when nothing is in the way, or says when to ask again. What is booked is spent, whatever Google
     /// answers: a refused request counts too.
-    pub fn take(&self, payer: &Payer, units: u32, sends: bool, urgency: Urgency, now: i64) -> rusqlite::Result<Turn> {
+    pub fn take(&self, payer: &Payer, units: u32, sends: bool, urgency: Urgency, clock: impl FnOnce() -> i64) -> rusqlite::Result<Turn> {
         let mut db = self.open()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // Read when its turn comes: an older time would take what another process booked meanwhile for the future.
+        let now = clock();
         // What is later than now was written before the clock went back.
         tx.execute("DELETE FROM units WHERE at <= ?1 OR at > ?2", [now - WINDOW, now + 1000])?;
         tx.execute("DELETE FROM pauses WHERE until > ?1", [now + FARTHEST])?;

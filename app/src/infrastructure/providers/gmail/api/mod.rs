@@ -260,7 +260,7 @@ impl GmailApi {
         let payer = Payer::of(call.account);
         loop {
             call.go_on()?;
-            match self.ledger().take(&payer, units, sends, call.urgency, self.clock.now()) {
+            match self.ledger().take(&payer, units, sends, call.urgency, || self.clock.now()) {
                 Ok(Turn::Now) => return Ok(()),
                 Ok(Turn::Wait { until, of }) => self.wait(call, until, || refusal::paused(of, until - self.clock.now()))?,
                 // Without its count, only what a person asked for goes on.

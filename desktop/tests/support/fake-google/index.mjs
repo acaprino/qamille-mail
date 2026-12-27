@@ -14,7 +14,7 @@ import https from 'node:https';
 import net from 'node:net';
 import tls from 'node:tls';
 import { Calendars } from './calendar.mjs';
-import { GmailApi } from './gmail-api.mjs';
+import { GmailApi, related } from './gmail-api.mjs';
 import { serveImap } from './imap.mjs';
 import { compose, Mailbox } from './mailbox.mjs';
 import { parseMime } from './mime.mjs';
@@ -156,10 +156,11 @@ export class FakeGoogle {
     const box = this.mailbox(sender);
     if (box.certified) return certify(this, sender, raw, recipients);
     const same = box.byMessageId.get(mime.get('message-id')); // none without a Message-ID: `add` keeps no empty one
-    const sent = same ?? box.add(raw, { labels: recipients.includes(sender) ? ['\\Sent', '\\Inbox'] : ['\\Sent'], flags: recipients.includes(sender) ? [] : ['\\Seen'] });
+    const date = new Date(this.now());
+    const sent = same ?? box.add(raw, { date, labels: recipients.includes(sender) ? ['\\Sent', '\\Inbox'] : ['\\Sent'], flags: recipients.includes(sender) ? [] : ['\\Seen'] });
     const parent = box.messages.find((m) => m !== sent && mime.get('in-reply-to') && m.mime.get('message-id') === mime.get('in-reply-to'));
     parent?.flags.add('\\Answered');
-    for (const email of new Set(recipients)) if (email !== sender) this.mailbox(email)?.add(raw);
+    for (const email of new Set(recipients)) if (email !== sender) this.mailbox(email)?.add(raw, { date });
     return sent;
   }
 
@@ -258,7 +259,10 @@ export class FakeGoogle {
         return deliver({ hold }, () => reply(200, body, { 'content-type': type }));
       }
       const auth = 'https://www.googleapis.com/auth/';
-      const body = bytes.length ? JSON.parse(bytes) : {};
+      // What carries a file goes to an address of its own.
+      const upload = host === 'gmail.googleapis.com' && url.pathname.startsWith('/upload/') && url.searchParams.get('uploadType') === 'multipart';
+      const gmailPath = upload ? url.pathname.slice('/upload'.length) : url.pathname;
+      const body = upload ? related(request.headers['content-type'], bytes) : bytes.length ? JSON.parse(bytes) : {};
       const call = { method: request.method, query: url.searchParams, body, email: person.email, headers: request.headers };
       let result;
       if (host === 'www.googleapis.com' && url.pathname === '/oauth2/v3/userinfo') { needs(`${auth}userinfo.email`); result = { sub: '1', email: person.email, email_verified: true }; }
@@ -272,8 +276,8 @@ export class FakeGoogle {
         else if (request.method === 'GET') needs(`${auth}contacts`, `${auth}contacts.readonly`);
         else needs(`${auth}contacts`);
         result = this.people.handle({ ...call, path });
-      } else if (host === 'gmail.googleapis.com' && url.pathname.startsWith('/gmail/v1/users/me/')) {
-        const { status, body: answer, headers, failure } = this.gmail.request(person, { ...call, path: url.pathname.slice('/gmail/v1/users/me'.length) });
+      } else if (host === 'gmail.googleapis.com' && gmailPath.startsWith('/gmail/v1/users/me/')) {
+        const { status, body: answer, headers, failure } = this.gmail.request(person, { ...call, path: gmailPath.slice('/gmail/v1/users/me'.length) });
         return deliver(failure, () => reply(status, answer, headers));
       }
       if (result === undefined) {

@@ -123,8 +123,11 @@ export class Mailbox {
     const parent = parents.map((of) => this.byMessageId.get(of)).find(Boolean);
     if (parent) message.thread = parent.thread;
     for (const label of labels) if (!label.startsWith('\\')) this.addLabel(label);
+    return this.put(message);
+  }
+  put(message) {
     this.messages.push(message);
-    this.byId.set(id, message);
+    this.byId.set(message.id, message);
     const messageId = message.mime.get('message-id');
     if (messageId && !this.byMessageId.has(messageId)) this.byMessageId.set(messageId, message);
     this.changed();

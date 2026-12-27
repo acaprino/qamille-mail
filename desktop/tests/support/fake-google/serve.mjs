@@ -12,7 +12,7 @@ import http from 'node:http';
 import { parseArgs } from 'node:util';
 import { fillArchive } from './archive.mjs';
 import { compose, FakeGoogle } from './index.mjs';
-import { words } from './mime.mjs';
+import { text, words } from './mime.mjs';
 
 const { values } = parseArgs({ options: { key: { type: 'string' }, cert: { type: 'string' } } });
 const google = new FakeGoogle();
@@ -53,6 +53,23 @@ const orders = {
   flag: ({ email, subject, flag, on = true }) => { const [message] = box({ email }).find(subject); if (on) message.flags.add(flag); else message.flags.delete(flag); box({ email }).changed(); return described(message); },
   alias: ({ email, ...alias }) => { (box({ email }).aliases ??= []).push(alias); },
   messages: ({ email, subject }) => ({ messages: box({ email }).find(subject).map((message) => ({ ...described(message), sha256: crypto.createHash('sha256').update(message.raw).digest('hex') })) }),
+  original: ({ email, subject }) => ({ raw: box({ email }).one(subject).raw.toString('latin1') }),
+  /** The same message once more in the mailbox, with its Message-ID or with another one. */
+  again: ({ email, subject, messageId }) => {
+    const { raw, labels, flags, date } = box({ email }).find(subject)[0];
+    const copy = messageId ? Buffer.from(raw.toString('latin1').replace(/^Message-ID:.*\r\n(?:[ \t].*\r\n)*/im, `Message-ID: <${messageId}>\r\n`), 'latin1') : raw;
+    return described(box({ email }).add(copy, { labels: [...labels], flags: [...flags], date }));
+  },
+  show: () => { google.gmail.show(); },
+  /** The person writes in a draft from the web: Gmail gives it a new message. */
+  redraft: ({ email, ...mail }) => {
+    const [[id, old]] = google.drafts.get(email);
+    const next = box({ email }).add(compose({ from: email, ...mail }), { labels: ['\\Draft'], flags: ['\\Draft', '\\Seen'] });
+    box({ email }).remove(old);
+    google.drafts.get(email).set(id, next);
+    return { id, ...described(next) };
+  },
+  drafts: ({ email }) => ({ drafts: [...google.drafts.get(email)].map(([id, message]) => ({ id, revision: message.id.toString(16), subject: words(message.mime.get('subject')), body: text(message.mime) })) }),
   fail: ({ do: _, ...how }) => { google.gmail.fail(how); },
   release: () => { google.release(); },
   limits: ({ do: _, ...limits }) => { Object.assign(google.gmail.limits, limits); },

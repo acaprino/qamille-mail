@@ -6,6 +6,7 @@ import { after, before, test } from 'node:test';
 import { fillArchive, HIDDEN_LABEL, SHARED_LABEL } from './support/fake-google/archive.mjs';
 import { toUtf7 } from './support/fake-google/imap.mjs';
 import { CLIENT, compose, FakeGoogle } from './support/fake-google/index.mjs';
+import { text } from './support/fake-google/mime.mjs';
 
 const ME = 'alba@example.invalid';
 const OTHER = 'studio@example.invalid';
@@ -30,7 +31,7 @@ async function signedIn(email, ...scopes) {
   const answer = await fetch(`http://127.0.0.1:${google.ports.https}/token`, { method: 'POST', body: new URLSearchParams({ client_id: CLIENT.id, client_secret: CLIENT.secret, grant_type: 'refresh_token', refresh_token }) });
   const { access_token } = await answer.json();
   return async (path, options = {}) => {
-    const response = await fetch(`http://127.0.0.1:${google.ports.https}${path.startsWith('/batch') ? path : `/gmail/v1/users/me${path}`}`, { ...options, headers: { authorization: `Bearer ${access_token}`, ...options.headers } });
+    const response = await fetch(`http://127.0.0.1:${google.ports.https}${/^\/(batch|upload)/.test(path) ? path : `/gmail/v1/users/me${path}`}`, { ...options, headers: { authorization: `Bearer ${access_token}`, ...options.headers } });
     const text = await response.text();
     return { status: response.status, headers: response.headers, text, body: /json/.test(response.headers.get('content-type')) && text ? JSON.parse(text) : null };
   };
@@ -167,6 +168,46 @@ test('a conversation is whole, and a file comes with it or by itself', async () 
     const { data } = (await api(`/messages/${body.messages[0].id}/attachments/${long.body.attachmentId}`)).body;
     assert.equal(Buffer.from(data, 'base64url').toString(), 'lungo'.repeat(20));
   } finally { delete google.gmail.limits.included; }
+});
+
+test('a message goes up as it is, alone or in the place of its draft, and what is wrong with it is not said', async () => {
+  const api = await signedIn(ME, scope('modify'));
+  const box = google.mailbox(ME);
+  const question = box.add(compose({ from: 'Bruno <bruno@example.invalid>', to: ME, subject: 'Sopralluogo', id: 'sopralluogo@example.invalid' }));
+  const thread = question.thread.toString(16);
+  const mail = (more) => compose({ from: ME, to: OTHER, subject: 'Re: Sopralluogo', body: 'Va bene', inReplyTo: 'sopralluogo@example.invalid', ...more });
+  const up = (path, about, message) => api(`/upload/gmail/v1/users/me${path}?uploadType=multipart`, {
+    method: 'POST', headers: { 'content-type': 'multipart/related; boundary=xyz' },
+    body: Buffer.concat([Buffer.from(`--xyz\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(about)}\r\n--xyz\r\nContent-Type: message/rfc822\r\n\r\n`), message, Buffer.from('\r\n--xyz--\r\n')]),
+  });
+  const kept = (id) => box.byId.get(BigInt(`0x${id}`));
+
+  const raw = mail({ headers: { Bcc: 'carla@example.invalid' } });
+  const sent = await up('/messages/send', { threadId: thread }, raw);
+  assert.deepEqual([sent.status, sent.body.threadId, sent.body.labelIds], [200, thread, ['SENT']]);
+  assert.equal(kept(sent.body.id).raw.toString('latin1'), raw.toString('latin1').replace('Bcc: carla@example.invalid\r\n', ''));
+  assert.deepEqual(google.outbox.at(-1).to, [OTHER, 'carla@example.invalid']);
+  // Another subject begins another conversation, and one that is gone is an error.
+  const apart = await up('/messages/send', { threadId: thread }, mail({ subject: 'Altro' }));
+  assert.equal(apart.body.threadId, apart.body.id);
+  assert.equal((await up('/messages/send', { threadId: 'abc' }, mail())).status, 404);
+
+  // A draft with a content of its own leaves with that one, and an address nobody verified becomes the main one.
+  const draft = (await api('/drafts', { method: 'POST', body: JSON.stringify({ message: { raw: mail({ body: 'Prima' }).toString('base64url') } }) })).body;
+  box.aliases = [{ sendAsEmail: 'ufficio@example.invalid', verificationStatus: 'pending' }];
+  google.gmail.limits.ownIds = true;
+  google.gmail.limits.late = true;
+  const last = await up('/drafts/send', { id: draft.id, message: { threadId: thread } }, mail({ from: 'Ufficio <ufficio@example.invalid>', body: 'Dopo' }));
+  delete google.gmail.limits.ownIds;
+  delete google.gmail.limits.late;
+  assert.deepEqual([last.status, google.drafts.get(ME).has(draft.id), kept(last.body.id)], [200, false, undefined]);
+  google.gmail.show();
+  const { mime } = kept(last.body.id);
+  assert.equal(mime.get('from'), ME);
+  assert.match(mime.get('message-id'), /@mail\.example\.invalid>$/);
+  assert.equal(text(mime).trim(), 'Dopo');
+  assert.equal((await up('/messages/send', {}, Buffer.from('To: a'))).status, 400);
+  assert.deepEqual(google.problems, []);
 });
 
 test('a certified mailbox has folders, an envelope and receipts, and nothing of Gmail', async () => {

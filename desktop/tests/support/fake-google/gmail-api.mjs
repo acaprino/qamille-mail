@@ -63,6 +63,15 @@ export const REFUSALS = {
   unavailable: ({ retryAfter }) => refusal(503, 'The service is currently unavailable.', { reason: 'backendError', status: 'UNAVAILABLE', headers: retryAfter === undefined ? {} : { 'retry-after': String(retryAfter) } }),
 };
 
+/** A request that carries a file (`uploadType=multipart`): what it is about, and the message as it is in `media`. */
+export function related(type, bytes) {
+  const boundary = type?.match(/^multipart\/related;.*?boundary="?([^";]+)"?/i)?.[1];
+  const parts = boundary ? bytes.toString('latin1').split(`--${boundary}`).slice(1, -1).map((part) => part.match(/^\r\n([\s\S]*?)\r\n\r\n([\s\S]*)\r\n$/) ?? []) : [];
+  const [about, message] = parts;
+  if (parts.length !== 2 || !/^content-type:\s*application\/json/im.test(about[1]) || !/^content-type:\s*message\/rfc822/im.test(message[1])) throw refusal(400, 'Media type or parts are not supported.', { reason: 'badRequest', status: 'INVALID_ARGUMENT' });
+  return { ...JSON.parse(Buffer.from(about[2], 'latin1').toString('utf8')), media: Buffer.from(message[2], 'latin1') };
+}
+
 export class GmailApi {
   constructor(google) {
     this.google = google;
@@ -73,6 +82,7 @@ export class GmailApi {
     this.log = []; // one line for every request, also inside a batch
     this.attempts = new Map();
     this.sorted = new WeakMap(); // mailbox -> its messages, newest first
+    this.late = []; // what Gmail has taken and does not list yet: { box, message }
   }
 
   /**
@@ -265,7 +275,7 @@ export class GmailApi {
         box.settle();
         return { id, threadId: hex(message.thread), labelIds: box.labelIds(message) };
       }
-      case 'messages.send': return this.#send(email, Buffer.from(body.raw, 'base64url'), body.threadId);
+      case 'messages.send': return this.#send(email, body.media ?? Buffer.from(body.raw, 'base64url'), this.#thread(box, body.threadId));
       case 'settings.sendAs.list': return { sendAs: [{ sendAsEmail: email, displayName: box.name, isPrimary: true }, ...(box.aliases ?? [])] };
       case 'drafts.list': return { drafts: [...drafts.keys()].map((name) => { const { message } = shown(name); return { id: name, message: { id: message.id, threadId: message.threadId } }; }), resultSizeEstimate: drafts.size };
       case 'drafts.create': { const name = `r${crypto.randomInt(1e12)}`; drafts.set(name, write()); return shown(name); }
@@ -274,9 +284,11 @@ export class GmailApi {
       case 'drafts.delete': box.remove(draft(id)); drafts.delete(id); return null;
       case 'drafts.send': {
         const message = draft(body.id);
+        const thread = this.#thread(box, body.message?.threadId);
         drafts.delete(body.id);
         box.remove(message);
-        return this.#send(email, message.raw);
+        // With a content of its own the draft is replaced and sent at once.
+        return this.#send(email, body.media ?? (body.message?.raw ? Buffer.from(body.message.raw, 'base64url') : message.raw), thread);
       }
       case 'labels.list': return { labels: [...SYSTEM_LABELS.map((name) => ({ id: name, name, type: 'system' })), ...[...box.userLabels].map(label)] };
       case 'labels.create':
@@ -295,16 +307,42 @@ export class GmailApi {
     }
   }
 
+  /** The messages of the conversation a new one asks to go into. */
+  #thread(box, id) {
+    if (!id) return undefined;
+    const messages = box.messages.filter((message) => message.thread.toString(16) === id);
+    if (!messages.length) throw missing();
+    return messages;
+  }
+  /** Shows what was accepted and not listed yet (`limits.late`). */
+  show() { for (const { box, message } of this.late.splice(0)) box.put(message); }
+
   /** Gmail keeps the sender's copy, takes the Bcc away and answers with what it kept. */
-  #send(email, bytes, threadId) {
+  #send(email, bytes, thread) {
     const { google } = this;
+    const box = google.mailbox(email);
     const mime = parseMime(bytes);
     const to = ['to', 'cc', 'bcc'].flatMap((header) => addresses(mime.get(header))).map((a) => a.email);
     if (!to.length) throw refusal(400, 'Recipient address required', { reason: 'invalidArgument', status: 'INVALID_ARGUMENT' });
-    const raw = Buffer.from(bytes.toString('latin1').replace(/^Bcc: .*\r\n(?:[ \t].*\r\n)*/im, ''), 'latin1');
-    const sent = google.deliver(email, raw, to);
-    if (threadId) sent.thread = BigInt(`0x${threadId}`);
-    google.outbox.push({ user: email, from: addresses(mime.get('from'))[0]?.email ?? email, to, message: sent, via: 'api' });
+    let head = bytes.toString('latin1');
+    const header = (name, line) => { head = head.replace(new RegExp(`^${name}:.*\\r\\n(?:[ \\t].*\\r\\n)*`, 'im'), line); };
+    header('Bcc', '');
+    // An address the person has not verified is replaced, without a word.
+    let from = addresses(mime.get('from'))[0]?.email ?? email;
+    if (from !== email && !box.aliases?.some((one) => one.sendAsEmail === from && one.verificationStatus === 'accepted')) { from = email; header('From', `From: ${email}\r\n`); }
+    // Google does not say whether it keeps the Message-ID it is given: a test can ask for one of its own.
+    if (this.limits.ownIds) header('Message-ID', `Message-ID: <${crypto.randomUUID()}@mail.example.invalid>\r\n`);
+    // The test has moved the clocks, and not the one that dates the message.
+    if (google.skew) header('Date', `Date: ${new Date(google.now()).toUTCString().replace('GMT', '+0000')}\r\n`);
+    const sent = google.deliver(email, Buffer.from(head, 'latin1'), to);
+    if (thread) {
+      const bare = (message) => words(message.mime.get('subject')).replace(/^(?:\s*(?:re|fwd):)+/i, '').trim();
+      const answers = `${mime.get('in-reply-to')} ${mime.get('references')}`;
+      const goes = thread.some((message) => answers.includes(message.mime.get('message-id')) && bare(message) === bare(sent));
+      sent.thread = goes ? thread[0].thread : sent.id;
+    }
+    google.outbox.push({ user: email, from, to, message: sent, via: 'api' });
+    if (this.limits.late) { box.remove(sent); this.late.push({ box, message: sent }); }
     return { id: sent.id.toString(16), threadId: sent.thread.toString(16), labelIds: ['SENT'] };
   }
 

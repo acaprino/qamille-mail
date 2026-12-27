@@ -18,6 +18,7 @@ use qamille::{
         pec::{PecInfo, PecKind, PecRecipient, PecState},
         remote_sync::{Inventory, RemoteLabel, RemoteSync, Transport, Waiting},
         storage::{AccountStoragePolicy, StorageLimit},
+        summary::SummaryConsent,
         undo::{UndoAction, UndoOperation, UndoStatus},
     },
     infrastructure::{
@@ -216,6 +217,7 @@ fn full_store(data: &Path) -> Store {
             Account {
                 provider_id: "gmail".into(),
                 search_index: IndexProgress {
+                    summaries: SummaryConsent { service: Some("Anthropic · https://api.anthropic.com".into()), paused: true },
                     enabled: false,
                     folders: vec![FolderProgress {
                         name: "INBOX".into(),

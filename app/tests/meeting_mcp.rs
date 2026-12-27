@@ -330,4 +330,30 @@ fn meeting_tools_read_canonical_versions_exclude_tombstones_and_bound_pages() {
         );
     }
     assert!(!fixture.root.join("store.json").exists());
+
+    // What is corrected, left out or deleted in Qamille while an assistant is connected is not found any more.
+    let mut found = |query: &str| read_json(&mut store, "search_meetings", json!({"query": query})).as_array().unwrap().clone();
+    assert_eq!(found("QUARTZ-POINTER")[0]["date"], 1_700_000_071);
+    let edit = |change: &dyn Fn(&mut MeetingDetail)| {
+        repository
+            .update(71, &mut |detail| {
+                change(detail);
+                Ok(())
+            })
+            .unwrap();
+    };
+    edit(&|detail| {
+        detail.transcripts.push(transcript("corrected-version", 2, "quartz-corrected"));
+        detail.active_transcript = Some("corrected-version".into());
+    });
+    assert!(found("QUARTZ-POINTER").is_empty());
+    let corrected = found("quartz-corrected");
+    assert_eq!(corrected.len(), 2);
+    assert!(corrected.iter().all(|hit| hit["version"] == "corrected-version"));
+    edit(&|detail| detail.included_in_search = false);
+    assert!(found("quartz-corrected").is_empty());
+    edit(&|detail| detail.included_in_search = true);
+    assert_eq!(found("quartz-corrected").len(), 2);
+    edit(&|detail| detail.deleted = true);
+    assert!(found("quartz-corrected").is_empty());
 }

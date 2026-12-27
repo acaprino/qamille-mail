@@ -3,7 +3,7 @@ use crate::saved_files::SavedFile;
 use qamille::{
     application::{
         AppResult,
-        mail::{ConversationReply, ExportFormat, MailPage, MailQuery, PreloadRequest, RemoteSearchCursor, RemoteSearchReport, SchedulePreset, SyncReport},
+        mail::{ConversationReply, ExportFormat, MailPage, MailQuery, PreloadRequest, RemoteSearchCursor, RemoteSearchReport, SchedulePreset, SyncReport, UnreadCount, UnreadQuery},
     },
     domain::original::{Found, Page, Source},
     model::Email,
@@ -14,6 +14,11 @@ use tauri::State;
 pub async fn list_mail(state: State<'_, DesktopState>, query: MailQuery) -> AppResult<MailPage> {
     let s = state.mail.clone();
     blocking(move || s.list(query)).await
+}
+#[tauri::command]
+pub async fn count_unread(state: State<'_, DesktopState>, searches: Vec<UnreadQuery>) -> AppResult<Vec<Option<UnreadCount>>> {
+    let s = state.mail.clone();
+    blocking(move || s.count_unread(&searches)).await
 }
 #[tauri::command]
 pub async fn search_suggestions(state: State<'_, DesktopState>, account_id: Option<u32>) -> AppResult<Vec<qamille::application::mail::SearchPerson>> {

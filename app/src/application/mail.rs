@@ -48,6 +48,19 @@ pub struct MailQuery {
     pub cursor: Option<String>,
 }
 
+/// What the list is asked for when a kept search is opened.
+#[derive(Deserialize)]
+pub struct UnreadQuery {
+    pub search: String,
+    pub account_id: Option<u32>,
+}
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnreadCount {
+    pub count: usize,
+    /// There is mail, or a text, that the search could not look in.
+    pub partial: bool,
+}
+
 #[derive(Serialize)]
 pub struct EmailSummary {
     pub folder: String,
@@ -696,6 +709,53 @@ impl MailService {
             unread_total: None,
             priority_total: None,
         })
+    }
+
+    /// How many unread messages each search finds in what is on this computer, for the sidebar. Nobody asked for them, so no
+    /// server is contacted and no file is read. `None`: the search cannot run, and opening it says why.
+    pub fn count_unread(&self, searches: &[UnreadQuery]) -> AppResult<Vec<Option<UnreadCount>>> {
+        let store = crate::domain::undo::project_shared(self.context.repository.read_pinned()?);
+        let regional = self.context.clock.regional(&store.settings);
+        let now = self.context.clock.now();
+        let asked: Vec<_> = searches
+            .iter()
+            .map(|asked| {
+                let query = search::ParsedQuery::parse_regional(&store, &asked.search, now, asked.account_id, &regional.time_zone, &regional.locale).ok()?;
+                let scope = retrieval::accounts(&store, &query, asked.account_id);
+                let words = match &self.search_index {
+                    Some(index) => index.words(&scope, &query, false).ok()?,
+                    None => Default::default(),
+                };
+                Some((query, scope, words))
+            })
+            .collect();
+        let no_text = |_: &crate::model::Attachment| None::<String>;
+        let runnable: Vec<Search> = asked
+            .iter()
+            .zip(searches)
+            .filter_map(|(asked, query)| {
+                let (parsed, _, words) = asked.as_ref()?;
+                Some(Search { store: &store, query: parsed, account: query.account_id, words, text: &no_text })
+            })
+            .collect();
+        let mut unread = Vec::new();
+        store.emails.glances(None, |email| {
+            if !email.has(mark::READ) {
+                unread.push(email.id);
+            }
+        })?;
+        let mut counts = retrieval::count(&store, &runnable, &unread)?.into_iter();
+        // Mail that was never listed here can be unread too.
+        let unlisted = |account: &Account| self.context.mail.capabilities(account).remote_search && !account.history.complete;
+        Ok(asked
+            .iter()
+            .map(|asked| {
+                let (_, scope, _) = asked.as_ref()?;
+                let (count, coverage) = counts.next()?;
+                let partial = coverage.words < coverage.messages || store.accounts.iter().any(|account| scope.contains(&account.id) && unlisted(account));
+                Some(UnreadCount { count, partial })
+            })
+            .collect())
     }
 
     /// The current rows for the ids an `email-changed` event named, so the UI

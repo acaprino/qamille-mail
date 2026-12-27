@@ -11,6 +11,7 @@ use super::{
     model::{Attachment, Email, Store},
     pec,
     search::{Order, ParsedQuery, Truth},
+    sync_merge::BATCH,
 };
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -128,6 +129,35 @@ pub struct Results {
     pub coverage: Coverage,
 }
 
+/// How many of the messages `ids` of `store` each search finds, and how much of them it could look in. Every message is read
+/// once, whatever the number of the searches.
+pub fn count(store: &Store, searches: &[Search], ids: &[u64]) -> Result<Vec<(usize, Coverage)>, Unreadable> {
+    let mut counts = vec![(0, Coverage::default()); searches.len()];
+    for ids in ids.chunks(BATCH) {
+        let mut found: Vec<Results> = searches.iter().map(|_| Results::default()).collect();
+        let mut open: Vec<HashSet<u64>> = vec![HashSet::new(); searches.len()];
+        for email in store.emails.pick(ids, Parts::Heads)? {
+            for (at, search) in searches.iter().enumerate().filter(|(_, search)| search.account.is_none_or(|id| id == email.account_id)) {
+                if search.look(&email, Parts::Heads, Order::Newest, false, &mut found[at]) {
+                    open[at].insert(email.id);
+                }
+            }
+        }
+        let whole: Vec<u64> = ids.iter().copied().filter(|id| open.iter().any(|open| open.contains(id))).collect();
+        for email in store.emails.pick(&whole, Parts::Whole)? {
+            for (at, search) in searches.iter().enumerate().filter(|(at, _)| open[*at].contains(&email.id)) {
+                search.decide(email.clone(), Order::Newest, false, &mut found[at]);
+            }
+        }
+        for ((count, coverage), found) in counts.iter_mut().zip(found) {
+            *count += found.matches.len();
+            coverage.messages += found.coverage.messages;
+            coverage.words += found.coverage.words;
+        }
+    }
+    Ok(counts)
+}
+
 pub struct Search<'a> {
     /// Its messages are the only ones that exist for this search.
     pub store: &'a Store,
@@ -140,70 +170,77 @@ pub struct Search<'a> {
 impl Search<'_> {
     /// `meaning` asks for the candidates too.
     pub fn run(&self, order: Order, meaning: bool) -> Result<Results, Unreadable> {
-        let query = self.query;
-        let terms = query.words();
-        let texts = query.needs_content();
-        let decide = |mut email: SharedEmail, found: &mut Results| {
-            let index = self.words.get(&email.account_id).filter(|index| index.current(&email));
-            let complete = index.is_some() && !email.search_index.partial;
-            let read = complete || self.read_files(&mut email);
-            let (words, close) = match index {
-                Some(index) => {
-                    let holds = |field: Option<&str>, text: &str| index.holds(email.id, field, text);
-                    (query.indexed_matches(&email, false, &holds), meaning && query.indexed_matches(&email, true, &holds))
-                }
-                None => (query.matches(&email, self.store), meaning && query.semantic_matches(&email, self.store)),
-            };
-            found.coverage.words += usize::from(words || read);
-            self.keep(found, &email, words, close, order, &terms);
-        };
-        let parts = if query.only_words() { Parts::Whole } else { Parts::Heads };
+        let parts = if self.query.only_words() { Parts::Whole } else { Parts::Heads };
         let mut found = Results::default();
-        let mut whole: Vec<u64> = Vec::new();
+        let mut open: Vec<u64> = Vec::new();
         self.store.emails.visit(self.account, Which::All, parts, |email| {
-            // Without looking at the words that the meaning stands for: most messages end here when
-            // there is a filter.
-            let outline = query.outline(email);
-            if outline == Truth::False {
-                return;
+            if self.look(email, parts, order, meaning, &mut found) {
+                open.push(email.id);
             }
-            found.coverage.messages += 1;
-            let here = !email.remote_only;
-            if here && parts == Parts::Whole {
-                return decide(email.clone(), &mut found);
-            }
-            let index = self.words.get(&email.account_id).filter(|index| index.current(email));
-            let complete = index.is_some() && !email.search_index.partial;
-            let holds = |field: Option<&str>, text: &str| index.is_some_and(|index| index.holds(email.id, field, text));
-            // A text that is here is still to be read, whatever the index says of it.
-            let unknown = here || !complete;
-            let words = if texts { query.verdict(email, false, &holds, unknown) } else { outline };
-            let close = match meaning {
-                true if outline == Truth::Unknown => query.verdict(email, true, &holds, unknown),
-                true => outline,
-                false => Truth::False,
-            };
-            // The score of a message without an index counts the words of its text.
-            let scored = order == Order::Relevance && words == Truth::True && index.is_none();
-            if here && (words == Truth::Unknown || close == Truth::Unknown || scored) {
-                whole.push(email.id);
-                return;
-            }
-            found.coverage.words += usize::from(words != Truth::Unknown);
-            self.keep(&mut found, email, words == Truth::True, close == Truth::True, order, &terms);
         })?;
-        self.store.emails.read_each(&whole, |email| decide(email, &mut found))?;
+        self.store.emails.read_each(&open, |email| self.decide(email, order, meaning, &mut found))?;
         sort(&mut found.matches, order);
         Ok(found)
     }
-    fn keep(&self, found: &mut Results, email: &Email, words: bool, meaning: bool, order: Order, terms: &[String]) {
+    /// Decides a message from its headers and the word index. `true`: they leave it open, and it is to be read whole.
+    fn look(&self, email: &SharedEmail, parts: Parts, order: Order, meaning: bool, found: &mut Results) -> bool {
+        let query = self.query;
+        // Without looking at the words that the meaning stands for: most messages end here when
+        // there is a filter.
+        let outline = query.outline(email);
+        if outline == Truth::False {
+            return false;
+        }
+        found.coverage.messages += 1;
+        let here = !email.remote_only;
+        if here && parts == Parts::Whole {
+            self.decide(email.clone(), order, meaning, found);
+            return false;
+        }
+        let index = self.words.get(&email.account_id).filter(|index| index.current(email));
+        let complete = index.is_some() && !email.search_index.partial;
+        let holds = |field: Option<&str>, text: &str| index.is_some_and(|index| index.holds(email.id, field, text));
+        // A text that is here is still to be read, whatever the index says of it.
+        let unknown = here || !complete;
+        let words = if query.needs_content() { query.verdict(email, false, &holds, unknown) } else { outline };
+        let close = match meaning {
+            true if outline == Truth::Unknown => query.verdict(email, true, &holds, unknown),
+            true => outline,
+            false => Truth::False,
+        };
+        // The score of a message without an index counts the words of its text.
+        let scored = order == Order::Relevance && words == Truth::True && index.is_none();
+        if here && (words == Truth::Unknown || close == Truth::Unknown || scored) {
+            return true;
+        }
+        found.coverage.words += usize::from(words != Truth::Unknown);
+        self.keep(found, email, words == Truth::True, close == Truth::True, order);
+        false
+    }
+    /// Decides a message that is here whole.
+    fn decide(&self, mut email: SharedEmail, order: Order, meaning: bool, found: &mut Results) {
+        let query = self.query;
+        let index = self.words.get(&email.account_id).filter(|index| index.current(&email));
+        let complete = index.is_some() && !email.search_index.partial;
+        let read = complete || self.read_files(&mut email);
+        let (words, close) = match index {
+            Some(index) => {
+                let holds = |field: Option<&str>, text: &str| index.holds(email.id, field, text);
+                (query.indexed_matches(&email, false, &holds), meaning && query.indexed_matches(&email, true, &holds))
+            }
+            None => (query.matches(&email, self.store), meaning && query.semantic_matches(&email, self.store)),
+        };
+        found.coverage.words += usize::from(words || read);
+        self.keep(found, &email, words, close, order);
+    }
+    fn keep(&self, found: &mut Results, email: &Email, words: bool, meaning: bool, order: Order) {
         if words {
             let index = self.words.get(&email.account_id).filter(|index| index.current(email));
             let relevance = index.and_then(|index| index.relevance.get(&email.id).copied());
             let scored = order == Order::Relevance && relevance.is_none();
             found.matches.push(Match {
                 relevance,
-                score: if scored { super::rules::score(email, terms) } else { 0 },
+                score: if scored { super::rules::score(email, &self.query.words()) } else { 0 },
                 ..Match::of_server(email, self.query)
             });
         }

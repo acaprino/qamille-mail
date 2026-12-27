@@ -56,6 +56,7 @@ permissions = [
   "allow-meeting-audio-cleanup",
   "allow-workspace-snapshot",
   "allow-list-mail",
+  "allow-count-unread",
   "allow-read-rows",
   "allow-search-suggestions",
   "allow-search-remote-mail",

@@ -642,6 +642,15 @@ export async function previewCommand(
           : null,
       };
     }
+    case 'count_unread':
+      return (args.searches as { search: string; account_id: number | null }[]).map(({ search, account_id }) => {
+        try {
+          const { emails } = sampleSearch(view, `(${search}) is:unread`, account_id, 'date');
+          return { count: emails.length, partial: previewCoverage(search).coverage !== 'complete' };
+        } catch {
+          return null;
+        }
+      });
     case 'read_rows': {
       const ids = args.ids as number[];
       (window.__previewReadRows ??= []).push([...ids]);

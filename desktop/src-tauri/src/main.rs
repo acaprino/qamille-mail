@@ -188,6 +188,7 @@ fn main() {
             meeting_audio_cleanup_preview, meeting_audio_cleanup,
             workspace_snapshot,
             list_mail,
+            count_unread,
             runtime::read_rows,
             search_suggestions,
             search_remote_mail,

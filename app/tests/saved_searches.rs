@@ -5,7 +5,12 @@ mod contacts;
 
 use contacts::{NoMail, TestAttachments, TestClock, TestSecrets, account, base_store};
 use qamille::{
-    application::{ServiceContext, mail::{MailQuery, MailService}, ports::NullSink, workspace::WorkspaceService},
+    application::{
+        AppResult, ServiceContext,
+        mail::{MailQuery, MailService, UnreadCount, UnreadQuery},
+        ports::{AttachmentGateway, NullSink},
+        workspace::WorkspaceService,
+    },
     domain::saved_search::SavedSearch,
     infrastructure::{fake_compute::FakeCompute, sqlite_store::SqliteStoreRepository},
     model::*,
@@ -182,9 +187,72 @@ fn the_unread_count_is_the_list_narrowed_to_what_is_unread() {
         }
         Ok(())
     }).unwrap();
-    let page = MailService::new(app.context.clone()).list(MailQuery {
-        folder: "Inbox".into(), search: "(fattura (account:alex@work.test OR account:alex@home.test)) is:unread".into(), limit: 1, ..Default::default()
+    let mail = MailService::new(app.context.clone());
+    let asked = [
+        ("fattura (account:alex@work.test OR account:alex@home.test)", None),
+        ("fattura", Some(1)),
+        ("-fattura", None),
+        ("subject:fattura OR altro", None),
+        ("is:read", None),
+        ("fattura", Some(3)),
+        ("priority:high", None),
+    ];
+    let counts = mail.count_unread(&asked.map(|(search, account_id)| UnreadQuery { search: search.into(), account_id })).unwrap();
+    for ((search, account_id), counted) in asked.into_iter().zip(&counts) {
+        let page = mail.list(MailQuery { folder: "Inbox".into(), search: format!("({search}) is:unread"), account_id, limit: 1, ..Default::default() });
+        assert_eq!(counted.map(|counted| counted.count), page.ok().map(|page| page.total), "{search}");
+    }
+    let found = |count, partial| Some(UnreadCount { count, partial });
+    // The history of the two mailboxes at Google is not complete, and the last search cannot run.
+    assert_eq!(counts, [found(2, true), found(1, true), found(1, true), found(4, true), found(0, true), found(1, false), None]);
+}
+
+/// The text of a document comes from the server, so each question about one is counted.
+struct Files(Arc<AtomicUsize>);
+impl AttachmentGateway for Files {
+    fn total_size(&self, _: &[String]) -> AppResult<u64> {
+        Ok(0)
+    }
+    fn read_text(&self, _: &Attachment) -> AppResult<String> {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        Ok("La fattura di dicembre".into())
+    }
+}
+
+/// PU12: the sidebar counts with what is here. Only a search the person makes asks for the text of a file.
+#[test]
+fn counting_asks_for_no_file() {
+    let folder = Folder::new();
+    let app = App::new(&folder.0);
+    app.context.update(|store| {
+        store.accounts.push(Account { provider_id: "pec".into(), ..account(9, "studio@pec.test", AccountKind::Gmail) });
+        store.emails.push(Email {
+            id: 10, account_id: 9, subject: "Comunicazione".into(), folder: "Inbox".into(), date: 1_900_000_000,
+            attachments: vec![Attachment { id: 50, name: "atto.pdf".into(), mime: "application/pdf".into(), path: Some("atto.pdf".into()), ..Default::default() }],
+            ..Default::default()
+        });
+        Ok(())
     }).unwrap();
-    assert_eq!((page.total, page.items.len()), (2, 1));
-    assert_eq!(page.search.unwrap().coverage, "partial", "the history of these mailboxes is not complete");
+    let asked = Arc::new(AtomicUsize::new(0));
+    let context = &app.context;
+    let mail = MailService::new(Arc::new(ServiceContext {
+        compute: context.compute.clone(),
+        events: context.events.clone(),
+        repository: context.repository.clone(),
+        mail: context.mail.clone(),
+        secrets: context.secrets.clone(),
+        clock: context.clock.clone(),
+        attachments: Arc::new(Files(asked.clone())),
+    }));
+    let query = |search: &str| UnreadQuery { search: search.into(), account_id: Some(9) };
+    let counts = mail.count_unread(&[query("fattura"), query("comunicazione"), query("filename:atto")]).unwrap();
+    assert_eq!(counts, [
+        Some(UnreadCount { count: 0, partial: true }),
+        Some(UnreadCount { count: 1, partial: false }),
+        Some(UnreadCount { count: 1, partial: false }),
+    ]);
+    assert_eq!(asked.load(Ordering::Relaxed), 0);
+    let page = mail.list(MailQuery { folder: "Inbox".into(), search: "(fattura) is:unread".into(), account_id: Some(9), limit: 1, ..Default::default() }).unwrap();
+    assert_eq!(page.total, 1);
+    assert!(asked.load(Ordering::Relaxed) > 0);
 }

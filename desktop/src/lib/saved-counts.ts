@@ -1,16 +1,19 @@
-// How many unread messages each kept search has, for the sidebar. The list itself counts them, in the mail that is on this
-// computer: no server is asked, and a search it cannot run has no count.
+// How many unread messages each kept search has, for the sidebar. One command counts them all, in what is on this computer:
+// no server is asked, no file is read, and a search it cannot run has no count.
 import { useEffect, useRef, useState } from 'react';
 import { call } from './api';
 import { regionalTimeZone } from './regional';
 import { todayISO } from './search';
 import { savedRun } from './saved-searches';
-import type { MailPage, Workspace } from './types';
+import type { SavedSearch, Workspace } from './types';
 
 export type SavedCount = { count: number; partial: boolean };
 
-export function useSavedCounts(workspace: Workspace): ReadonlyMap<number, SavedCount> {
-  const [counts, setCounts] = useState<ReadonlyMap<number, SavedCount>>(new Map());
+const keyOf = ({ id, revision }: SavedSearch) => `${id}.${revision}`;
+
+/** Answers the count of a kept search: one that was changed has none until it is counted again. */
+export function useSavedCounts(workspace: Workspace): (search: SavedSearch) => SavedCount | undefined {
+  const [counts, setCounts] = useState<ReadonlyMap<string, SavedCount>>(new Map());
   const latest = useRef(workspace);
   // Counting takes a twentieth of the time at most, however long the searches of a large mailbox take.
   const pause = useRef(500);
@@ -23,24 +26,26 @@ export function useSavedCounts(workspace: Workspace): ReadonlyMap<number, SavedC
     timer.current = setTimeout(() => void count(), pause.current);
   }
   async function count() {
-    const { accounts, saved_searches: searches } = latest.current;
+    const { accounts, saved_searches: kept } = latest.current;
+    const searches = kept.filter(({ problem }) => !problem);
+    const today = todayISO(regionalTimeZone());
     run.current.changed = false;
     const started = performance.now();
-    const found = new Map<number, SavedCount>();
-    for (const search of searches.filter(({ problem }) => !problem)) {
-      const { query, accountId } = savedRun(search, accounts, todayISO(regionalTimeZone()));
-      try {
-        const page = await call<MailPage>('list_mail', {
-          query: { folder: 'Inbox', account_id: accountId, search: `(${query}) is:unread`, threads: false, sort: 'date', offset: 0, limit: 1 },
-        });
-        found.set(search.id, { count: page.total, partial: page.search?.coverage !== 'complete' });
-      } catch {
-        // No count: opening the search says what is wrong.
-      }
-      if (!run.current.here) return;
+    try {
+      const found = await call<(SavedCount | null)[]>('count_unread', {
+        searches: searches.map((search) => savedRun(search, accounts, today)).map(({ query, accountId }) => ({ search: query, account_id: accountId })),
+      });
+      const next = new Map<string, SavedCount>();
+      searches.forEach((search, at) => {
+        const one = found[at];
+        if (one) next.set(keyOf(search), one);
+      });
+      setCounts(next);
+    } catch {
+      // The numbers stay as they were until the mail changes again.
     }
+    if (!run.current.here) return;
     pause.current = Math.max(500, (performance.now() - started) * 20);
-    setCounts(found);
     run.current.busy = false;
     if (run.current.changed) plan();
   }
@@ -58,5 +63,5 @@ export function useSavedCounts(workspace: Workspace): ReadonlyMap<number, SavedC
       clearTimeout(timer.current);
     };
   }, []);
-  return counts;
+  return (search) => counts.get(keyOf(search));
 }

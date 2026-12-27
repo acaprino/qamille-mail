@@ -140,13 +140,13 @@ export default function Sidebar({
   // while it is not known.
   const searchEnd = (search: SavedSearch) => {
     if (search.problem) return <Icon name="alert" size={14} />;
-    const found = unread.get(search.id);
+    const found = unread(search);
     if (!found?.count) return undefined;
     return found.partial ? <Text variant="note" numeric>{found.count}+</Text> : <Count value={found.count} />;
   };
   const searchHint = (search: SavedSearch) =>
     search.problem ? tr('Da correggere: aprila per vedere che cosa non va', 'Needs a correction: open it to see what is wrong')
-      : unread.get(search.id)?.partial ? tr('Conta i non letti già su questo computer: la ricerca non copre ancora tutta la posta', 'Counts the unread mail already on this computer: the search does not cover all the mail yet')
+      : unread(search)?.partial ? tr('Conta i non letti già su questo computer: può mancare posta non ancora scaricata o il testo di un file', 'Counts the unread mail already on this computer: mail not downloaded yet, or the text of a file, can be missing')
         : undefined;
   // A count on the history means an error or a failed action the user has not seen yet. The rail has room for one mark
   // alone: the sign of a problem in place of the clock.

@@ -45,6 +45,11 @@ version the files hold is the release's notes on GitHub; the pull request into m
 - With the mailbox owner's permission, run `Qamille.exe --provider-report <id>` to inspect capabilities,
   folders and limits without downloading messages. Keep the report private. It contains folder names.
 
+**Reading without a connection**
+
+- Qamille no longer downloads the first messages of the list on its own. Without a connection you can read again the
+  last messages you opened since Qamille started. To have all your mail, turn on **Keep all mail offline**.
+
 **Before you send**
 
 - If the text mentions an attachment and the message has none, or the subject is empty, Qamille asks once before

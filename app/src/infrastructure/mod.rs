@@ -52,6 +52,7 @@ pub mod http_compute;
 pub mod rag_segments;
 mod legacy_vectors;
 pub mod vector_index;
+pub mod summary_store;
 pub mod lexical_index;
 pub mod mcp_config;
 pub mod mailbox_access;

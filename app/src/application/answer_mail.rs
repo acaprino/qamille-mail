@@ -15,6 +15,8 @@ use std::collections::{HashMap, HashSet};
 pub const SEARCHED: usize = 24;
 /// The found messages that an answer reads at most.
 const FOUND: usize = 8;
+/// The found messages that come before the ones that a summary suggested.
+pub const BEFORE_SUGGESTED: usize = 5;
 /// Of one conversation, the found messages included.
 const PER_CONVERSATION: usize = 4;
 /// Beside the found messages, of all their conversations.
@@ -26,6 +28,16 @@ const EXCERPT: usize = 1_800;
 fn same_source(then: &Email, now: &Email) -> bool {
     let (one, other) = (&then.remote_content_hash, &now.remote_content_hash);
     conversation::same_content(then, now) && (one == other || one.is_empty() || other.is_empty())
+}
+
+/// Whether the messages given for an answer are still there and say what they said in `then`.
+pub fn still_there(hits: &[SearchHit], then: &Emails, now: &Emails) -> AppResult<bool> {
+    let ids: Vec<u64> = hits.iter().map(|hit| hit.email_id).collect();
+    let then = then.pick(&ids, Parts::Whole)?;
+    let now: HashMap<u64, SharedEmail> = now.pick(&ids, Parts::Whole)?.into_iter().map(|email| (email.id, email)).collect();
+    Ok(then.iter().all(|then| {
+        now.get(&then.id).is_some_and(|now| same_source(then, now) && (now.folder == then.folder || !matches!(now.folder.as_str(), "Trash" | "Spam")))
+    }))
 }
 
 /// The hits whose message is still there, still passes the filters of `query` and says what it said when

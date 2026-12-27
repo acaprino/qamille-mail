@@ -1,9 +1,17 @@
 use super::{
     AppError, AppResult, ServiceContext,
-    answer_mail::{SEARCHED, answer_mail, confirmed},
+    answer_mail::{BEFORE_SUGGESTED, SEARCHED, answer_mail, confirmed, still_there},
     ports::{AssistantGateway, SearchGateway, SearchHit},
+    summaries::{Asked, SummaryService},
 };
-use crate::domain::{calendar::local_times, emails::SharedEmail, model::Store, retrieval::Coverage, search::ParsedQuery};
+use crate::domain::{
+    calendar::local_times,
+    emails::{Parts, SharedEmail},
+    embedding::VectorSpace,
+    model::Store,
+    retrieval::Coverage,
+    search::ParsedQuery,
+};
 use chrono::TimeZone;
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
@@ -136,6 +144,11 @@ fn is_mail_word(word: &str) -> bool {
     matches!(word, "mail" | "email" | "emails" | "inbox" | "posta")
 }
 
+/// The passages of the meetings that an answer reads at most.
+const MEETING_PASSAGES: usize = 8;
+pub const SOURCES_CHANGED: &str = "sources_changed";
+const SOURCES_CHANGED_MESSAGE: &str = "The mail or a meeting changed while the answer was being written. Ask again.";
+
 /// A question specifically about mail should not retrieve meeting notes alongside it.
 pub(crate) fn include_meeting_sources(question: &str) -> bool {
     let question = question.to_lowercase();
@@ -162,6 +175,7 @@ pub struct AssistantService {
     assistant: Arc<dyn AssistantGateway>,
     search: Arc<dyn SearchGateway>,
     meetings: Option<super::meetings::MeetingService>,
+    summaries: Option<SummaryService>,
     /// The start and end each event was given: `Event` keeps only the instants, and a whole day is its dates.
     event_dates: fn() -> BTreeMap<u64, Value>,
 }
@@ -176,11 +190,16 @@ impl AssistantService {
             assistant,
             search,
             meetings: None,
+            summaries: None,
             event_dates: BTreeMap::new,
         }
     }
     pub fn with_meetings(mut self, meetings: super::meetings::MeetingService) -> Self {
         self.meetings = Some(meetings);
+        self
+    }
+    pub fn with_summaries(mut self, summaries: SummaryService) -> Self {
+        self.summaries = Some(summaries);
         self
     }
     pub fn with_event_dates(mut self, dates: fn() -> BTreeMap<u64, Value>) -> Self {
@@ -211,6 +230,16 @@ impl AssistantService {
         if question.trim().is_empty() {
             return Err(AppError::validation("Enter a question"));
         }
+        // An answer from something that is gone or corrected by now is not given: once more, from what there is.
+        for _ in 0..2 {
+            if let Some(answer) = self.answer(question, history)? {
+                return Ok(answer);
+            }
+        }
+        Err(AppError::new(SOURCES_CHANGED, SOURCES_CHANGED_MESSAGE))
+    }
+    /// `None` when what the answer was written from changed meanwhile.
+    fn answer(&self, question: &str, history: &[ConversationTurn]) -> AppResult<Option<Answer>> {
         let Found { store, query, mail, coverage } = self.found(question)?;
         let settings = self.context.settings(&store)?;
         let zone = self.context.clock.regional(&store.settings).time_zone.parse::<Tz>().unwrap_or(chrono_tz::UTC);
@@ -218,16 +247,10 @@ impl AssistantService {
         let mut context = calendar_context(&store.events, self.event_dates, question, now, zone);
         let mut meeting_sources = vec![];
         if let Some(meetings) = &self.meetings && include_meeting_sources(question) {
-            let mut seen = std::collections::HashSet::new();
-            for term in telling_words(question) {
-                for hit in meetings.search(&term)? {
-                    let key = (hit.meeting_id, hit.kind.clone(), hit.version.clone(), hit.segment_id.clone(), hit.text.clone());
-                    if meeting_sources.len() < 8 && seen.insert(key) { meeting_sources.push(hit); }
-                }
-            }
+            meeting_sources = meetings.evidence(&telling_words(question), MEETING_PASSAGES)?;
         }
         for hit in &meeting_sources {
-            context.push_str(&format!("Meeting [{}] {} — fonte {} / versione {} / posizione audio {} ms: {}\n", hit.meeting_id, hit.title, hit.segment_id.as_deref().unwrap_or(&hit.kind), hit.version.as_deref().unwrap_or("legacy"), hit.at_ms.map(|t| t.to_string()).unwrap_or_else(|| "non disponibile".into()), hit.text));
+            context.push_str(&format!("Meeting [{}] {} on {} — fonte {} / versione {} / posizione audio {} ms: {}\n", hit.meeting_id, hit.title, written(hit.date, zone), hit.segment_id.as_deref().unwrap_or(&hit.kind), hit.version.as_deref().unwrap_or("legacy"), hit.at_ms.map(|t| t.to_string()).unwrap_or_else(|| "non disponibile".into()), hit.text));
         }
         // Beside the question, not in the context: that is quoted mail, and the built-in rules show it to the person.
         let asked = format!("{}\n\n{}", question_with_history(question, history), asked_at(now, zone));
@@ -242,14 +265,22 @@ impl AssistantService {
             missing.push_str(&format!("The text of {} of the {} messages could not be searched.\n", coverage.messages - coverage.words, coverage.messages));
         }
         let context = format!("{}{missing}{context}", mail.text);
-        Ok(Answer {
-            text: self.assistant.ask(&settings, &asked, &context)?,
+        let text = self.assistant.ask(&settings, &asked, &context)?;
+        let now = self.askable()?;
+        if !still_there(&mail.sources, &store.emails, &now.emails)?
+            || !still_there(&mail.around, &store.emails, &now.emails)?
+            || !self.meetings.as_ref().map_or(Ok(true), |meetings| meetings.still_said(&meeting_sources))?
+        {
+            return Ok(None);
+        }
+        Ok(Some(Answer {
+            text,
             sources: mail.sources,
             around: mail.around,
             left_out: mail.left_out,
             coverage,
             meeting_sources,
-        })
+        }))
     }
     /// The mail that a question may be answered from, as it is now. Certified mail reaches the assistant only
     /// when the person asks about that message: it is left out before the search, or it would take the places
@@ -280,6 +311,7 @@ impl AssistantService {
             let found = report.hits.len();
             let mail = confirmed(report.hits, &query, &searched.emails, &store.emails)?;
             if mail.len() == found || !again {
+                let mail = self.with_suggested(&store, &query, report.question.as_ref(), mail)?;
                 return Ok(Found { store, query, mail, coverage: report.coverage });
             }
             // Something is gone or says something else: once more, on the mail of now.
@@ -287,6 +319,34 @@ impl AssistantService {
             searched = store;
             report = self.search.search(&searched, &query, SEARCHED)?;
         }
+    }
+    /// Adds the messages that the summaries of the conversations suggest: they are read and pass the filters like
+    /// the others. The ones that are in the text of a summary alone are not evidence.
+    fn with_suggested(
+        &self,
+        store: &Store,
+        query: &ParsedQuery,
+        vector: Option<&(VectorSpace, Vec<f32>)>,
+        mut mail: Vec<(SearchHit, SharedEmail)>,
+    ) -> AppResult<Vec<(SearchHit, SharedEmail)>> {
+        let words = telling_words(&query.semantic_words());
+        let Some(summaries) = self.summaries.as_ref().filter(|_| !words.is_empty()) else { return Ok(mail) };
+        let closest = mail.iter().map(|(hit, _)| hit.score).filter(|score| *score > 0.0).max_by(f32::total_cmp);
+        // Summaries that cannot be read cost their suggestions, not the answer.
+        let mut ids = summaries.suggested(store, &Asked { query, words: &words, vector, closest }).unwrap_or_default();
+        ids.retain(|id| mail.iter().all(|(hit, _)| hit.email_id != *id));
+        let reader = super::mail::MailService::new(self.context.clone());
+        let mut suggested = Vec::new();
+        for email in store.emails.pick(&ids, Parts::Whole)? {
+            let email = if email.remote_only { reader.read(email.id).ok().map(SharedEmail::from) } else { Some(email) };
+            if let Some(email) = email.filter(|email| query.semantic_matches(email, store)) {
+                let hit = SearchHit { email_id: email.id, score: 0.0, passage: String::new(), subject: Some(email.subject.clone()), attachment: None };
+                suggested.push((hit, email));
+            }
+        }
+        let at = mail.len().min(BEFORE_SUGGESTED);
+        mail.splice(at..at, suggested);
+        Ok(mail)
     }
     pub fn installed(&self) -> bool {
         self.search.installed()

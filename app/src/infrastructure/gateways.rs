@@ -228,7 +228,7 @@ impl LocalSearch {
                 }
             })
             .collect();
-        Ok(SearchReport { hits, coverage: found.coverage, missing: found.missing })
+        Ok(SearchReport { hits, coverage: found.coverage, missing: found.missing, question: found.question })
     }
 }
 impl Default for LocalSearch {
@@ -348,6 +348,9 @@ impl AssistantGateway for ConfiguredAssistant {
     }
     fn ask(&self, s: &Settings, q: &str, context: &str) -> AppResult<String> {
         ai::ask_assistant(s, q, context).map_err(AppError::external)
+    }
+    fn generator(&self, s: &Settings) -> Option<crate::domain::summary::Generator> {
+        ai::generator(s)
     }
     fn room(&self, s: &Settings) -> usize {
         ai::assistant_room(s)

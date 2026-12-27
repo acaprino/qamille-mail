@@ -1,5 +1,5 @@
 //! Durable progress contains identifiers and counters, never message contents.
-use super::{glance::Glance, model::Account};
+use super::{glance::Glance, model::Account, summary::SummaryConsent};
 use serde::{Deserialize, Serialize};
 
 pub const VERSION: u32 = 3;
@@ -226,6 +226,8 @@ pub struct IndexProgress {
     pub notice: Option<String>,
     pub inventory_total: Option<u64>,
     pub inventory_attempted: bool,
+    /// Whether an AI service may summarise the conversations of the account.
+    pub summaries: SummaryConsent,
 }
 impl Default for IndexProgress {
     fn default() -> Self {
@@ -243,6 +245,7 @@ impl Default for IndexProgress {
             notice: None,
             inventory_total: None,
             inventory_attempted: false,
+            summaries: SummaryConsent::default(),
         }
     }
 }

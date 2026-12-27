@@ -6,7 +6,7 @@
 use crate::application::compute::{self, ComputeGateway, EmbeddingItem, codes};
 use crate::application::{AppError, AppResult};
 use crate::attach;
-use crate::domain::embedding::{EmbeddingProfile, Metric, Role};
+use crate::domain::embedding::{EmbeddingProfile, Metric, Role, VectorSpace};
 use crate::domain::glance::digest;
 use crate::domain::retrieval::{self, Candidate, Coverage, Search};
 use crate::domain::search::ParsedQuery;
@@ -91,6 +91,7 @@ pub struct Report {
     /// `None` when nothing is missing, else why the results are words only (D8: the compute server is
     /// unreachable, the device was unlinked, another model) or which vectors could not be compared.
     pub missing: Option<AppError>,
+    pub question: Option<(VectorSpace, Vec<f32>)>,
 }
 
 /// The best hits for `query` among the messages of `store`, and what they do not cover. The search
@@ -105,18 +106,26 @@ pub fn search_disk_reported(store: &Store, query: &ParsedQuery, limit: usize, co
     let keyword: Vec<u64> = found.matches.iter().map(|found| found.id).collect();
     let mut coverage = found.coverage;
     if !meaning {
-        return Ok(Report { hits: fuse(&[], &keyword, limit), coverage, missing: None });
+        return Ok(Report { hits: fuse(&[], &keyword, limit), coverage, missing: None, question: None });
     }
-    let (best, compared, missing) =
-        by_meaning(root, found.candidates, &question, limit, compute).unwrap_or_else(|error| (Vec::new(), 0, Some(error)));
+    let Compared { best, compared, missing, question } = by_meaning(root, found.candidates, &question, limit, compute)
+        .unwrap_or_else(|error| Compared { missing: Some(error), ..Default::default() });
     coverage.meaning = Some(compared);
     let mut hits = fuse(&best, &keyword, limit);
     hydrate_hits(store, &mut hits);
-    Ok(Report { hits, coverage, missing })
+    Ok(Report { hits, coverage, missing, question })
 }
 
-/// The closest messages, how many were compared and what could not be.
-type Compared = (Vec<Hit>, usize, Option<AppError>);
+#[derive(Default)]
+struct Compared {
+    /// The closest messages.
+    best: Vec<Hit>,
+    /// How many were compared.
+    compared: usize,
+    /// What could not be.
+    missing: Option<AppError>,
+    question: Option<(VectorSpace, Vec<f32>)>,
+}
 
 /// The best passage of each of the `candidates` closest to `words`. The question is embedded once,
 /// whatever the number of accounts, and only when some message has vectors of the server's space.
@@ -157,7 +166,7 @@ fn ranked_passages(root: &Path, candidates: &[Candidate], words: &str, limit: us
     };
     if indexes.is_empty() {
         // Nothing to compare the question with: it does not leave this computer.
-        return Ok((Vec::new(), 0, mismatch.or(missing(unreadable))));
+        return Ok(Compared { missing: mismatch.or(missing(unreadable)), ..Default::default() });
     }
     let question = compute.embed(profile, Role::Query, &[EmbeddingItem { title: "", text: words }])?.pop().ok_or_else(|| compute::invalid_answer("no vector"))?;
     let mut best: Vec<Hit> = Vec::new();
@@ -192,7 +201,7 @@ fn ranked_passages(root: &Path, candidates: &[Candidate], words: &str, limit: us
     if let Some(top) = best.first().map(|hit| hit.score).filter(|_| profile.space.metric == Metric::Cosine) {
         best.retain(|hit| hit.score >= top - SCORE_WINDOW);
     }
-    Ok((best, compared, missing(unreadable)))
+    Ok(Compared { best, compared, missing: missing(unreadable), question: Some((profile.space.clone(), question)) })
 }
 
 /// Keeps `best` as the `limit` closest messages, the closest first.

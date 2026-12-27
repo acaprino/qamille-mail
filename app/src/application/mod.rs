@@ -23,6 +23,7 @@ pub mod ports;
 mod reader_cache;
 pub mod scheduler;
 pub mod storage;
+pub mod summaries;
 pub mod workspace;
 pub mod undo;
 pub mod meetings;

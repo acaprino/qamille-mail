@@ -3,8 +3,10 @@ use crate::domain::activity::{
     ACTIVITY_RETENTION_MS, ActivityEntry, ActivityFilter, ActivityOutcome, NewActivity,
 };
 use crate::domain::contact_view::Correspondents;
+use crate::domain::embedding::VectorSpace;
 use crate::domain::model::{Account, Attachment, Category, Email, Settings, Store};
 use crate::domain::retrieval::{Coverage, WordIndex};
+use crate::domain::summary::{Generator, Source, Summary};
 
 /// Atomic read-modify-write of the mail aggregate. An adapter must invoke the
 /// operation once and commit only on Ok. Network work must stay outside it.
@@ -585,6 +587,8 @@ pub struct SearchReport {
     pub coverage: Coverage,
     /// Why some messages were not compared by meaning.
     pub missing: Option<super::AppError>,
+    /// The vector of the question, when one was made: nobody has to ask for it again.
+    pub question: Option<(VectorSpace, Vec<f32>)>,
 }
 impl From<Vec<SearchHit>> for SearchReport {
     fn from(hits: Vec<SearchHit>) -> Self {
@@ -660,6 +664,11 @@ pub trait AssistantGateway: Send + Sync {
     fn summarize(&self, settings: &Settings, kind: &str, text: &str) -> AppResult<String>;
     fn reply(&self, settings: &Settings, email: &Email, instruction: &str) -> AppResult<String>;
     fn ask(&self, settings: &Settings, question: &str, context: &str) -> AppResult<String>;
+    /// The service that would write a summary in the background now, for the person to know where the mail goes.
+    /// `None` without one: the built-in rules write none.
+    fn generator(&self, _settings: &Settings) -> Option<Generator> {
+        None
+    }
     /// How many characters of question and context `ask` can use with the service of `settings`.
     fn room(&self, _settings: &Settings) -> usize {
         48_000
@@ -670,6 +679,66 @@ pub trait AssistantGateway: Send + Sync {
         email: &Email,
         labels: &[String],
     ) -> AppResult<(Category, Vec<String>)>;
+}
+
+/// A conversation that waits for its summary.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SummaryJob {
+    /// One of its messages.
+    pub email: u64,
+    /// `summary::revision` when it was queued.
+    pub revision: String,
+    /// Of its latest message.
+    pub date: i64,
+    pub due: i64,
+    /// Requests that failed.
+    pub attempts: u32,
+}
+/// What the summaries of an account did and have to do.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SummaryProgress {
+    pub ready: usize,
+    pub waiting: usize,
+    /// Conversations that wait for a change after too many failures.
+    pub failed: usize,
+    /// Requests of the day.
+    pub today: usize,
+    pub retry_at: i64,
+    pub notice: Option<String>,
+}
+/// The saved summaries and their queue, by account. All of it can be deleted and written again.
+pub trait SummaryStore: Send + Sync {
+    /// The accounts that something is saved for.
+    fn accounts(&self) -> AppResult<Vec<u32>>;
+    /// Deletes all that is saved for an account: summaries, vectors and queue.
+    fn remove(&self, account: u32) -> AppResult<()>;
+    /// The queue holds these `jobs` for `generator` and no others. One that was there keeps its time and its attempts.
+    fn queue(&self, account: u32, generator: &str, jobs: &[SummaryJob]) -> AppResult<()>;
+    /// The next one to do at `now`: the latest conversation. `None` also when the day had `daily` requests, or
+    /// while the service rests after a failure.
+    fn next(&self, account: u32, now: i64, daily: usize) -> AppResult<Option<SummaryJob>>;
+    /// A request of `day` is about to be made.
+    fn asked(&self, account: u32, day: i64) -> AppResult<()>;
+    /// The request for `revision` failed. `retry` `None`: never again for that revision.
+    fn failed(&self, account: u32, revision: &str, retry: Option<i64>, reason: &str) -> AppResult<()>;
+    /// Nothing is asked for this account until then.
+    fn pause(&self, account: u32, until: i64, reason: &str) -> AppResult<()>;
+    fn drop_job(&self, account: u32, revision: &str) -> AppResult<()>;
+    /// Saves a summary in place of those about the same messages, and ends its job.
+    fn publish(&self, account: u32, summary: &Summary) -> AppResult<()>;
+    fn summary(&self, account: u32, revision: &str) -> AppResult<Option<Summary>>;
+    /// Every summary, one at a time.
+    fn each(&self, account: u32, each: &mut dyn FnMut(Summary)) -> AppResult<()>;
+    /// The messages of every summary, by its revision.
+    fn sources(&self, account: u32) -> AppResult<Vec<(String, Vec<Source>)>>;
+    /// The revisions that `generator` already summarised.
+    fn revisions(&self, account: u32, generator: &str) -> AppResult<std::collections::HashSet<String>>;
+    /// Deletes some summaries, and the oldest ones above `kept`.
+    fn forget(&self, account: u32, revisions: &[String], kept: usize) -> AppResult<()>;
+    /// Up to `limit` summaries without a vector of `space`.
+    fn without_vector(&self, account: u32, space: &VectorSpace, limit: usize) -> AppResult<Vec<Summary>>;
+    fn set_vector(&self, account: u32, revision: &str, space: &VectorSpace, vector: &[f32]) -> AppResult<()>;
+    fn progress(&self, account: u32, day: i64) -> AppResult<SummaryProgress>;
 }
 
 /// What a finished Google sign-in opened. One consent covers the mail, the calendar and the contacts, and the person

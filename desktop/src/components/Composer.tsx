@@ -49,6 +49,8 @@ export type ComposerProps = {
   active: boolean;
   windowClosing: boolean;
   minimize: () => void;
+  /** Brings this draft in front of the others. */
+  show: () => void;
   register: (handle: ComposerHandle) => () => void;
   stateChanged: (state: ComposerState) => void;
   copied: (draft: Draft) => void;
@@ -195,7 +197,8 @@ export default function Composer(props: ComposerProps) {
   }, [draft.subject, fullTo, s.status, dirtyNow, locked]);
 
   useEffect(() => {
-    if (!(active && s.ready)) return;
+    // A question that brought the draft in front has the focus.
+    if (!(active && s.ready) || question) return;
     void tick().then(() => {
       if (!p.current.active || isLocked()) return;
       const focused = document.activeElement;
@@ -345,7 +348,10 @@ export default function Composer(props: ComposerProps) {
         if (!(e instanceof CommandError && e.code === 'send_confirmation_required')) throw e;
         const warnings = await call<SendWarning[]>('send_warnings', { id: s.draft.id, revision });
         if (!warnings.length) throw e;
-        if (!m.unmounted) setQuestion({ revision, warnings });
+        if (m.unmounted) return;
+        // The person may be writing another draft by now: the question comes with the message it is about.
+        setQuestion({ revision, warnings });
+        p.current.show();
         return;
       }
       p.current.changed();

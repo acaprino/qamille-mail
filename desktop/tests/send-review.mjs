@@ -56,6 +56,19 @@ try {
   await undo.click();
   await expect(subject).toHaveValue('OK');
   await expect(text).toContainText('Please find attached the contract');
+
+  // The person goes on with another draft while this one leaves: its question brings it back in front.
+  await subject.fill('');
+  await page.evaluate(() => { window.__previewCommandDelay = { queue_draft_action: 1500 }; });
+  await send.click();
+  await page.getByRole('button', { name: /^New message/ }).click();
+  await expect(text).toHaveText('');
+  await expect(question.getByText('The message has no subject.')).toBeVisible();
+  await expect(page.locator('[role="tabpanel"]:not([hidden]) [contenteditable="true"]')).toContainText('Please find attached the contract');
+  await expect(inQuestion('Attach files'), 'the focus is in the question, not in the draft behind it').toBeFocused();
+  await inQuestion('Back to draft').click();
+  await expect(subject).toBeFocused();
+  await expect(text).toContainText('Please find attached the contract');
   assert.deepEqual(errors, []);
   console.log('PASS one question before a send, its corrections, and one queued message');
 } finally {

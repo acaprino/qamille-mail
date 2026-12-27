@@ -241,6 +241,7 @@ export default function ComposerDock(props: ComposerDockProps) {
               windowClosing={windowClosing}
               close={() => close(draft.id)}
               minimize={() => void minimize(draft.id)}
+              show={() => select(draft.id)}
               register={(handle) => register(draft.id, handle)}
               stateChanged={(state) => stateChanged(draft.id, generation, state)}
               changed={changed}

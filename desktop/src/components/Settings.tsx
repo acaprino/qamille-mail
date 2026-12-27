@@ -542,6 +542,15 @@ export default function Settings({
                   </FieldGroup>
                   <FieldGroup label={tr('Lettura', 'Reading')} variant="quiet">
                     <FieldRow
+                      label={tr('Blocca immagini remote', 'Block remote images')}
+                      help={tr(
+                        'Il mittente può usarle per sapere quando apri un messaggio. Con «Carica immagini» le vedi in quel messaggio, finché resta aperto.',
+                        'The sender can use them to know when you open a message. “Load images” shows them in that message, while it stays open.',
+                      )}
+                    >
+                      <Switch checked={settings.block_remote_images} onChange={(on) => (form.settings.block_remote_images = on)} />
+                    </FieldRow>
+                    <FieldRow
                       label={tr('Rimuovi parametri pubblicitari', 'Remove advertising parameters')}
                       help={tr(
                         'Quando apri o copi un link di un messaggio, toglie ciò che serve solo a misurare la pubblicità. I link di accesso, pagamento o disiscrizione restano interi.',

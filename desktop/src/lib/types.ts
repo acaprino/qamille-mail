@@ -252,6 +252,8 @@ export interface Settings {
   ai_model: string;
   auto_classify: boolean;
   auto_tag: boolean;
+  /** Remote images of a message wait for «Load images» (lib/remote-images.ts). */
+  block_remote_images: boolean;
   /** A web link of a message is opened and copied without its advertising parameters (lib/clean-link.ts). */
   strip_link_tracking: boolean;
   mcp_access: 'ReadOnly' | 'Triage' | 'Send';

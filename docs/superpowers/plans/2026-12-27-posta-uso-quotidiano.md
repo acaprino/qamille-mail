@@ -161,22 +161,39 @@ gestore lascia visibile il nuovo messaggio.
 
 ## 6. Immagini remote
 
-**Oggi.** `desktop/src/lib/message-html.ts` consente immagini esterne all'apertura.
+**Prima.** `desktop/src/lib/message-html.ts` consentiva immagini esterne all'apertura.
 La migrazione conserva tale scelta per i profili esistenti.
 
-- [ ] Memorizzare **Blocca immagini remote** per profilo. Distinguere prima
+- [x] Memorizzare **Blocca immagini remote** per profilo. Distinguere prima
   creazione, aggiornamento e preferenza già esplicita nella migrazione. Utilizzare
   i controlli Sigrid in **Generali → Lettura**.
-- [ ] Impedire richieste anche durante l'analisi HTML, prima della creazione
+- [x] Impedire richieste anche durante l'analisi HTML, prima della creazione
   del documento. Applicare sanitizzazione e politica di sicurezza coerenti in
   `MessageHtml.tsx`, `AttachedMessageView.tsx` e `PrintPreview.tsx`. Risolvere
   `cid:` all'interno della parte corretta.
-- [ ] Legare **Carica immagini** alla singola apertura e alla revisione.
+- [x] Legare **Carica immagini** alla singola apertura e alla revisione.
   Intercettare le richieste sin dal primo passaggio del parser. Provare
   separatamente il caricamento automatico e l'apertura protetta.
 
 **Uscita PU16–PU18, P07 e V09.** In modalità protetta nessuna richiesta esterna
 prima del consenso. L'eccezione non si propaga ad altri contenuti.
+
+**Realizzato.** Il blocco ha due strati. La politica di sicurezza del documento
+ferma ogni richiesta. [`remote-images.ts`](../../../desktop/src/lib/remote-images.ts)
+toglie anche gli indirizzi e dice se c'è un'immagine da offrire.
+
+- Il profilo nuovo si riconosce dal documento delle impostazioni. Se manca
+  `block_remote_images` l'archivio è precedente e le immagini si caricano come prima.
+  Nessuna migrazione dello schema.
+- **Carica immagini** permette solo le immagini. I caratteri scaricati dal web e i
+  fogli di stile esterni restano fermi anche dopo il consenso.
+- L'autorizzazione vive nella vista del messaggio. Cambiare messaggio, livello, testo
+  o preferenza la cancella.
+- Il documento chiede al browser di non cercare in anticipo i nomi dei siti nei link.
+- La stampa usa solo il testo e `PrintPreview.tsx` non è cambiato.
+- Prova del 2026-12-27 in Chromium, su un documento con immagini, sfondi, `srcset`,
+  CSS, caratteri, SVG, audio e video esterni. Zero richieste con il blocco, solo
+  immagini dopo il consenso.
 
 ## 7. Pulizia dei collegamenti
 

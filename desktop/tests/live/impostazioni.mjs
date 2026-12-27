@@ -288,8 +288,8 @@ export default [
     await until('the name is back', async () => (await name.inputValue()) === before);
     assert.ok(await app.button('Salva modifiche').isDisabled());
   }],
-  ['Generali: «Tempo per annullare», «Fuso orario», «Formato regionale», «Organizza la posta in arrivo», «Suggerisci etichette» e «Rimuovi parametri pubblicitari»', restoring(async (app, before) => {
-    const kept = ({ undo_seconds, time_zone, locale, auto_classify, auto_tag, strip_link_tracking }) => [undo_seconds, time_zone, locale, auto_classify, auto_tag, strip_link_tracking];
+  ['Generali: «Tempo per annullare», «Fuso orario», «Formato regionale», «Organizza la posta in arrivo», «Suggerisci etichette», «Blocca immagini remote» e «Rimuovi parametri pubblicitari»', restoring(async (app, before) => {
+    const kept = ({ undo_seconds, time_zone, locale, auto_classify, auto_tag, block_remote_images, strip_link_tracking }) => [undo_seconds, time_zone, locale, auto_classify, auto_tag, block_remote_images, strip_link_tracking];
     const time = app.page.locator('.mail-row time').first();
     const inRome = await time.textContent();
     await app.section('Generali');
@@ -299,12 +299,13 @@ export default [
     await app.choose('Formato regionale', 'en-GB');
     await turn(toggle(app, 'Organizza la posta in arrivo'), !before.auto_classify);
     await turn(toggle(app, 'Suggerisci etichette'), !before.auto_tag);
+    await turn(toggle(app, 'Blocca immagini remote'), !before.block_remote_images);
     await turn(toggle(app, 'Rimuovi parametri pubblicitari'), !before.strip_link_tracking);
     await app.button('Salva modifiche').click();
     // The automatic language follows the format that was just saved.
     await app.page.getByRole('heading', { name: 'Settings', exact: true }).waitFor();
     await until('saved', () => app.button('Save changes').isDisabled());
-    assert.deepEqual(kept(await settings(app)), [10, 'Asia/Tokyo', 'en-GB', !before.auto_classify, !before.auto_tag, !before.strip_link_tracking]);
+    assert.deepEqual(kept(await settings(app)), [10, 'Asia/Tokyo', 'en-GB', !before.auto_classify, !before.auto_tag, !before.block_remote_images, !before.strip_link_tracking]);
     await app.choose('Language', 'Italiano');
     await app.page.getByRole('heading', { name: 'Impostazioni', exact: true }).waitFor();
     await app.folder('Posta in arrivo');

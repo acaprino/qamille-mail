@@ -719,7 +719,7 @@ const steps = [
     await panel('rovinata.png').getByText('Il file dell’immagine è danneggiato o non è leggibile.').waitFor();
     await close('rovinata.png');
   }],
-  ['Una newsletter HTML si legge, le immagini si chiedono subito e i collegamenti vanno al posto giusto', async (app) => {
+  ['Una newsletter HTML si legge, le immagini aspettano «Carica immagini» e i collegamenti vanno al posto giusto', async (app) => {
     await fresh(app, ['Listino'], { html: '<h1>Novità</h1><p><a href="https://example.invalid/listino?id=1&amp;utm_source=x&amp;id=2#prezzi">Il listino</a>, oppure <a href="mailto:carla.blu@example.invalid?subject=Una%20domanda">scrivi</a>.</p><img src="https://example.invalid/foto.png" width="10" height="10">' });
     const pictures = [];
     const spy = (request) => { if (request.url() === 'https://example.invalid/foto.png') pictures.push(request); };
@@ -731,7 +731,20 @@ const steps = [
       const body = app.page.frameLocator('iframe[title="Contenuto del messaggio"]');
       await body.getByRole('heading', { name: 'Novità' }).waitFor();
       // The name does not exist: a picture that was let out fails for that.
-      await until('the picture is asked without a click', () => pictures.some((request) => request.failure() && !stopped(request)));
+      const letOut = () => pictures.some((request) => request.failure() && !stopped(request));
+      const load = app.button('Carica immagini', app.reader);
+      await load.waitFor();
+      await app.page.waitForTimeout(1500);
+      assert.equal(letOut(), false, 'a new profile asks nothing of the web before the person does');
+      await load.click();
+      await until('the picture is asked with «Carica immagini»', letOut);
+      await load.waitFor({ state: 'hidden' });
+      // The next opening is protected again.
+      await app.open('Benvenuta in studio');
+      pictures.length = 0;
+      await app.open('Listino');
+      await load.waitFor();
+      assert.equal(letOut(), false, 'the permission ended with the first opening');
       await answering(app, 'open_link', null, async (asked) => {
         await body.getByRole('link', { name: 'Il listino' }).click();
         assert.equal((await first(asked)).url, 'https://example.invalid/listino?id=1&id=2#prezzi');

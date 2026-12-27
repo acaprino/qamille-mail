@@ -9,6 +9,8 @@ import { isMailto, parseMailto, requestCompose } from '../lib/mailto';
 import { Reading } from '../lib/reading';
 import { linkMenuEntries, showRowMenu } from '../lib/row-menu';
 import type { InlinePicture } from '../lib/types';
+import Button from '../ui/Button';
+import Note from '../ui/Note';
 
 // The keys that read and select stay in the frame, where they scroll the message and move the selection.
 const READING_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End', ' ', 'Tab']);
@@ -45,7 +47,13 @@ export type MessageHtmlProps = {
 export default function MessageHtml({ html, source, notify, dark }: MessageHtmlProps) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(160);
-  const srcDoc = useMemo(() => messageDocument(html, dark), [html, dark]);
+  const choices = useContext(Reading);
+  // The text whose remote images the person asked for. It lasts as long as this view of it: another message, level or
+  // revision starts protected, and so does this one when the block is turned off and on again.
+  const [asked, setAsked] = useState<string | null>(null);
+  if (asked !== null && (asked !== html || !choices.block_remote_images)) setAsked(null);
+  const remote = !choices.block_remote_images ? 'all' : asked === html ? 'images' : 'none';
+  const { srcDoc, blocked } = useMemo(() => messageDocument(html, dark, remote), [html, dark, remote]);
   const wired = useRef<Document | null>(null);
   // What became of the pictures the message carries, by Content-ID (`null`: not there, or not drawn). A change of scheme
   // makes another document, and they are not asked again.
@@ -54,7 +62,6 @@ export default function MessageHtml({ html, source, notify, dark }: MessageHtmlP
   const notifyRef = useRef(notify);
   notifyRef.current = notify;
   // The listeners of the frame read the latest choice.
-  const choices = useContext(Reading);
   const reading = useRef(choices);
   reading.current = choices;
 
@@ -211,15 +218,37 @@ export default function MessageHtml({ html, source, notify, dark }: MessageHtmlP
   }
 
   return (
-    <div className="message-body html-body">
-      <iframe
-        ref={frame}
-        title={tr('Contenuto del messaggio', 'Message content')}
-        sandbox="allow-same-origin"
-        srcDoc={srcDoc}
-        style={{ height: `${height}px` }}
-        onLoad={loaded}
-      ></iframe>
-    </div>
+    <>
+      {blocked && (
+        <Note
+          announce={false}
+          title={tr('Immagini remote bloccate', 'Remote images blocked')}
+          actions={
+            <Button
+              variant="text"
+              onClick={() => {
+                setAsked(html);
+                // The button goes away with its note: the reading goes on from the message.
+                frame.current?.focus();
+              }}
+            >
+              {tr('Carica immagini', 'Load images')}
+            </Button>
+          }
+        >
+          {tr('Se le carichi, il mittente può sapere che hai aperto il messaggio.', 'If you load them, the sender can tell that you opened the message.')}
+        </Note>
+      )}
+      <div className="message-body html-body">
+        <iframe
+          ref={frame}
+          title={tr('Contenuto del messaggio', 'Message content')}
+          sandbox="allow-same-origin"
+          srcDoc={srcDoc}
+          style={{ height: `${height}px` }}
+          onLoad={loaded}
+        ></iframe>
+      </div>
+    </>
   );
 }

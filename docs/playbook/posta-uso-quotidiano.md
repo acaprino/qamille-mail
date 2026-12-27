@@ -73,6 +73,12 @@ Gira con la release.
 | PU17 | Autorizza la mail. Apri il suo EML allegato, cambia livello PEC, passa a un'altra email e poi torna. Prova anche revisione cambiata e chiusura del lettore. | Solo le immagini web autorizzate per quell'apertura possono generare richieste. Ogni altro messaggio, livello o nuova apertura rimane protetto. |
 | PU18 | Aggiorna un profilo con caricamento automatico. Apri la mail, genera anteprima e stampa con risorse diverse, riattiva il blocco e riavvia. Ripeti la migrazione. | Il primo avvio conserva il comportamento di P07. Stampa, anteprima e precaricamento non avviano richieste. La scelta esplicita sopravvive a riavvio e migrazione e soddisfa V09. |
 
+| Casi | Prova automatica | Che cosa resta da fare a mano |
+| --- | --- | --- |
+| PU16 | [remote-images.mjs](../../desktop/tests/remote-images.mjs) per indirizzi e stili. [mail-html.mjs](../../desktop/tests/mail-html.mjs) conta le richieste prima e dopo il consenso, da lanciare a mano sull'anteprima. | Conteggio con un proxy sull'app vera. |
+| PU17 | [posta.mjs](../../desktop/tests/live/posta.mjs) per la seconda apertura dello stesso messaggio, con la release. | EML allegato, livelli PEC e revisione cambiata. |
+| PU18 | [sqlite_store.rs](../../app/tests/sqlite_store.rs) per profilo nuovo, archivio precedente, riaperture e scelta esplicita. | Stampa e anteprima con il conteggio delle richieste. |
+
 ## 7. Pulizia dei collegamenti
 
 | ID | Preparazione e azione | Risultato atteso |

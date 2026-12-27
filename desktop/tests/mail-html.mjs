@@ -1,4 +1,4 @@
-// HTML mail renders sanitized in an isolated frame, with remote images loaded as soon as it opens.
+// HTML mail renders sanitized in an isolated frame, with its remote images blocked until the person asks for them.
 import { chromium, expect } from '@playwright/test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -94,6 +94,15 @@ try {
   await expect(frame.locator('h1')).toHaveText('5 tools for focused work');
   await expect(page.locator('article.message-body')).toHaveCount(0);
 
+  // PU16 and PU17: nothing leaves before «Load images», which is for this message, while it stays open.
+  const loadImages = page.getByRole('button', { name: 'Load images', exact: true });
+  await expect(loadImages).toBeVisible();
+  await page.waitForTimeout(500);
+  assert.deepEqual(remoteRequests, [], 'No remote image is asked for before the person says so');
+  await loadImages.click();
+  await expect(loadImages).toHaveCount(0);
+  await expect.poll(() => remoteRequests.length, 'The images the person asked for load').toBeGreaterThan(0);
+
   await expect.poll(() => page.locator('.html-body iframe').evaluate(element =>
     Math.abs(element.getBoundingClientRect().height - element.contentDocument.documentElement.scrollHeight) <= 2),
   'The frame fits its message while an image is still loading').toBe(true);
@@ -120,11 +129,9 @@ try {
   assert.equal(inside.sandbox, 'allow-same-origin', 'Scripts are never allowed in the frame');
   assert.equal(inside.scripts, 0, 'Sanitizing removes scripts');
   assert.equal(inside.ran, null, 'No script ran');
-  assert.match(inside.policy, /img-src data: cid: https: http:;/, 'Remote images are allowed');
+  assert.match(inside.policy, /img-src data: cid: https: http:; font-src data:$/, 'Remote images are allowed, and only they');
   assert.equal(inside.styled, '12px', 'The sender stylesheet applies');
   assert.ok(Math.abs(inside.height - inside.content) <= 2, `Frame fits its content: ${JSON.stringify(inside)}`);
-  await expect.poll(() => remoteRequests.length, 'Remote images load when the message opens').toBeGreaterThan(0);
-  await expect(page.getByRole('button', { name: 'Show images' })).toHaveCount(0);
   const darkEmail = await page.locator('.html-body iframe').evaluate(element => {
     const doc = element.contentDocument;
     return {

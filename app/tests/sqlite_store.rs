@@ -453,7 +453,8 @@ fn full_store(data: &Path) -> Store {
             ai_model: "model-x".into(),
             auto_classify: true,
             auto_tag: true,
-            strip_link_tracking: false,
+            block_remote_images: true,
+            strip_link_tracking: true,
             mcp_access: Access::Send,
             dark: true,
             push_labels: true,
@@ -574,6 +575,37 @@ fn roundtrip_sample_store_and_empty_database() {
     let sample = sample_store();
     save(&repo, &sample);
     assert_eq!(json(&repo.read().unwrap()), json(&persisted(&sample)));
+}
+
+/// PU18: only a new workspace starts with the remote images blocked. One from before the choice keeps loading them, however many
+/// times it is opened and saved, until the person chooses.
+#[test]
+fn a_workspace_from_before_the_choice_keeps_loading_remote_images() {
+    let scratch = Scratch::new();
+    let opened = || SqliteStoreRepository::open(scratch.db()).unwrap();
+    let rename = |name: &str| {
+        opened().transaction(&mut |store| {
+            store.settings.user_name = name.into();
+            Ok(())
+        }).unwrap();
+    };
+    rename("Alba");
+    assert!(opened().read().unwrap().settings.block_remote_images, "a new workspace blocks them");
+
+    Connection::open(scratch.db()).unwrap()
+        .execute("UPDATE settings SET json = json_remove(json, '$.block_remote_images', '$.strip_link_tracking')", [])
+        .unwrap();
+    for name in ["Bruno", "Carla"] {
+        let settings = opened().read().unwrap().settings;
+        assert!(!settings.block_remote_images && settings.strip_link_tracking);
+        rename(name);
+    }
+
+    opened().transaction(&mut |store| {
+        store.settings.block_remote_images = true;
+        Ok(())
+    }).unwrap();
+    assert!(opened().read().unwrap().settings.block_remote_images, "the choice stays");
 }
 
 #[test]

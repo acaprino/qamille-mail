@@ -571,6 +571,10 @@ pub struct Settings {
     pub ai_model: String,
     pub auto_classify: bool,
     pub auto_tag: bool,
+    /// The remote images of a message wait for the person. On for a new workspace; one from before this choice keeps loading
+    /// them, as it did, until the person says otherwise.
+    #[serde(default)]
+    pub block_remote_images: bool,
     /// A web link of a message is opened and copied without its advertising parameters. On for existing workspaces too.
     #[serde(default = "default_true")]
     pub strip_link_tracking: bool,
@@ -697,6 +701,7 @@ impl Default for Settings {
             ai_model: String::new(),
             auto_classify: true,
             auto_tag: true,
+            block_remote_images: true,
             strip_link_tracking: true,
             mcp_access: Access::Triage,
             dark: false,

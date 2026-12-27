@@ -372,6 +372,12 @@ const EXACT = new Map<string, string>([
   ['The mail notification session expired', 'Sessione delle notifiche di posta scaduta.'],
 
   // IMAP and original messages
+  ['Invalid IMAP command', 'Comando IMAP non valido.'],
+  ['Invalid IMAP response', 'Risposta IMAP non valida.'],
+  ['Invalid IMAP literal length', 'La lunghezza dei dati IMAP non è valida.'],
+  ['The server did not accept the message', 'Il server non ha accettato il messaggio.'],
+  ['The draft has changed', 'La bozza è cambiata.'],
+  ['The provider asked to slow down. Qamille will retry in two minutes.', 'Il gestore ha chiesto di rallentare. Qamille riproverà fra due minuti.'],
   ['Invalid message identifier', 'Identificatore del messaggio non valido.'],
   ['Gmail All Mail is unavailable over IMAP. Enable it in Gmail before printing the complete conversation.', 'La cartella Tutti i messaggi di Gmail non è disponibile via IMAP. Attivala in Gmail prima di stampare la conversazione completa.'],
   ['More than one server message matches these headers. Sync the account to verify its exact location before retrying.', "Più di un messaggio sul server corrisponde a queste intestazioni. Sincronizza l'account per verificarne la posizione esatta prima di riprovare."],

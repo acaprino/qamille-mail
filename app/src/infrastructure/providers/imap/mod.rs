@@ -3,6 +3,7 @@
 pub mod protocol;
 pub use imap_proto as syntax;
 pub mod idle;
+pub mod report;
 pub(crate) mod wire;
 mod transport;
 mod fetch;

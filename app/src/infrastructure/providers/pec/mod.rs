@@ -583,6 +583,9 @@ fn sending_failed(not_taken: bool, error: &str, copy: &Path) -> AppError {
 }
 
 impl MailGateway for PecGateway {
+    fn provider_report(&self, account: &Account) -> AppResult<serde_json::Value> {
+        common::report::inspect(account, connect(account)?)
+    }
     fn retry_scheduled_delivery(&self, account: &Account, reason: &str) -> bool {
         catalog::for_host(&account.imap_host).retry_scheduled_delivery(reason)
     }

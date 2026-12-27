@@ -108,6 +108,7 @@ impl Name {
 
 pub struct Capabilities(pub(super) Vec<String>);
 impl Capabilities {
+    pub fn values(&self) -> &[String] { &self.0 }
     pub fn has_str(&self, wanted: &str) -> bool {
         self.0.iter().any(|value| value.eq_ignore_ascii_case(wanted))
     }

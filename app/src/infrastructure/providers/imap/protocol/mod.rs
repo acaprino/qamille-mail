@@ -146,7 +146,7 @@ impl<T: Read + Write> Session<T> {
         for line in self.command("CAPABILITY")? {
             let mut fields = line.split(|b| b.is_ascii_whitespace()).skip(1);
             if fields.next().is_some_and(|word| word.eq_ignore_ascii_case(b"CAPABILITY")) {
-                values.extend(fields.map(|word| String::from_utf8_lossy(word).into_owned()));
+                values.extend(fields.filter(|word| !word.is_empty()).map(|word| String::from_utf8_lossy(word).into_owned()));
             }
         }
         Ok(Capabilities(values))

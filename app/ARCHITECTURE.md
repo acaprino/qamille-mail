@@ -182,3 +182,12 @@ host. The composer asks `DraftService::send_warnings` for the saved revision.
 The adapter measures the encoded message with the same writer as delivery.
 The dialog lets the sender return to the draft or queue that revision. The
 scheduler, retries and the ordinary validation rules do not depend on the dialog.
+
+### Scheduled certified mail
+
+The Legalmail adapter recognizes temporary frequency refusals only for
+definite non-deliveries. The scheduler uses the failed local operation's
+future send time as the retry deadline. The source draft retains its original
+date. Resuming atomically checks the revision, takes the date and reuses the
+same snapshot. An edited, cancelled, uncertain or already retried delivery
+cannot take that path.

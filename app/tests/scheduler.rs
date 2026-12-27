@@ -62,8 +62,12 @@ impl AttachmentGateway for Files {
 #[derive(Default)]
 struct Gateway {
     sends: AtomicU64,
+    refusal: Mutex<Option<qamille::application::AppError>>,
 }
 impl MailGateway for Gateway {
+    fn retry_scheduled_delivery(&self, account: &Account, reason: &str) -> bool {
+        qamille::infrastructure::pec::PecGateway::new(Default::default()).retry_scheduled_delivery(account, reason)
+    }
     fn sync(&self, _: &Account) -> AppResult<SyncBatch> {
         Ok(SyncBatch {
             emails: Vec::new(),
@@ -79,6 +83,7 @@ impl MailGateway for Gateway {
     }
     fn send(&self, _: &Account, _: &str, _: OutgoingMessage) -> AppResult<()> {
         self.sends.fetch_add(1, Ordering::SeqCst);
+        if let Some(error) = self.refusal.lock().unwrap().take() { return Err(error); }
         Ok(())
     }
     fn check_login(&self, _: &Account) -> AppResult<()> {
@@ -91,6 +96,7 @@ struct Fixture {
     context: Arc<ServiceContext>,
     clock: Arc<MovingClock>,
     scheduler: SchedulerService,
+    gateway: Arc<Gateway>,
 }
 fn setup() -> Fixture {
     let guard = serial();
@@ -106,10 +112,11 @@ fn setup() -> Fixture {
     for draft in &mut store.drafts {
         draft.send_at = None;
     }
+    let gateway = Arc::new(Gateway::default());
     let context = Arc::new(ServiceContext { compute: std::sync::Arc::new(qamille::infrastructure::fake_compute::FakeCompute::default()),
         events: Arc::new(NullSink),
         repository: Arc::new(MemoryRepository::new(store)),
-        mail: Arc::new(Gateway::default()),
+        mail: gateway.clone(),
         secrets: Arc::new(Secrets),
         clock: clock.clone(),
         attachments: Arc::new(Files),
@@ -120,6 +127,7 @@ fn setup() -> Fixture {
         context,
         clock,
         scheduler,
+        gateway,
     }
 }
 
@@ -292,4 +300,84 @@ fn an_outbox_enqueue_wakes_a_thread_sleeping_without_deadlines() {
         Some((now + 3_600) * 1000),
         "the scheduled delivery is now the earliest deadline"
     );
+}
+
+fn legalmail(error: qamille::application::AppError) -> Fixture {
+    let fixture = setup();
+    *fixture.gateway.refusal.lock().unwrap() = Some(error);
+    fixture.context.update(|store| {
+        let account = &mut store.accounts[0];
+        account.provider_id = "pec".into();
+        account.imap_host = "mbox.cert.legalmail.it".into();
+        store.drafts = vec![Draft {
+            id: 700, updated: 13, account_id: account.id, subject: "Prova".into(),
+            to: "studio@example.org".into(), send_at: Some(fixture.clock.now() - 3),
+            ..Default::default()
+        }];
+        Ok(())
+    }).unwrap();
+    fixture
+}
+
+#[test]
+fn legalmail_retries_a_temporary_rate_refusal_once_after_restart() {
+    let fixture = legalmail(qamille::application::AppError::delivery_not_started(
+        "SMTP: transient error (451): 4.7.1 too many messages per minute"));
+    let now = fixture.clock.now();
+    assert!(fixture.scheduler.send_due().unwrap().is_empty());
+    assert_eq!(fixture.context.read().unwrap().drafts[0].send_at, Some(now - 3));
+    let restarted = SchedulerService::new(fixture.context.clone(), DraftService::new(fixture.context.clone()));
+    assert_eq!(restarted.next_deadline().unwrap(), Some((now + 120) * 1000));
+    fixture.clock.advance(119_000);
+    restarted.send_due().unwrap();
+    assert_eq!(fixture.gateway.sends.load(Ordering::SeqCst), 1);
+    fixture.clock.advance(1_000);
+    restarted.send_due().unwrap();
+    restarted.send_due().unwrap();
+    assert_eq!(fixture.gateway.sends.load(Ordering::SeqCst), 2);
+    let store = fixture.context.read().unwrap();
+    assert!(store.drafts.is_empty());
+    assert_eq!(store.outbox.len(), 1);
+    assert_eq!(store.outbox[0].status, DeliveryStatus::Sent);
+}
+
+#[test]
+fn scheduled_password_refusal_and_uncertain_delivery_are_never_replayed() {
+    use qamille::application::AppError;
+    for error in [
+        AppError::delivery_not_started("SMTP: permanent error (535): authentication failed"),
+        AppError::external("SMTP: transient error (451): too many messages"),
+    ] {
+        let fixture = legalmail(error);
+        fixture.scheduler.send_due().unwrap();
+        fixture.clock.advance(300_000);
+        fixture.scheduler.send_due().unwrap();
+        assert_eq!(fixture.gateway.sends.load(Ordering::SeqCst), 1);
+        assert!(fixture.context.read().unwrap().drafts[0].send_at.is_none());
+    }
+}
+
+#[test]
+fn legalmail_never_retries_a_second_refusal_or_a_cancelled_schedule() {
+    for cancel in [false, true] {
+        let refusal = qamille::application::AppError::delivery_not_started(
+            "SMTP: transient error (421): sending rate exceeded");
+        let fixture = legalmail(refusal.clone());
+        fixture.scheduler.send_due().unwrap();
+        *fixture.gateway.refusal.lock().unwrap() = Some(refusal);
+        if cancel {
+            fixture.context.update(|store| {
+                store.drafts[0].send_at = None;
+                store.drafts[0].updated += 1;
+                Ok(())
+            }).unwrap();
+        }
+        fixture.clock.advance(120_000);
+        let failures = fixture.scheduler.send_due().unwrap();
+        assert_eq!(failures.len(), usize::from(!cancel));
+        fixture.clock.advance(180_000);
+        fixture.scheduler.send_due().unwrap();
+        assert_eq!(fixture.gateway.sends.load(Ordering::SeqCst), if cancel { 1 } else { 2 });
+        assert!(fixture.context.read().unwrap().drafts[0].send_at.is_none());
+    }
 }

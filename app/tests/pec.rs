@@ -713,7 +713,7 @@ fn the_desktop_catalog_and_the_mail_adapter_agree_on_every_host() {
     for item in catalog {
         let operator = for_host(&item.servers.imap_host.to_uppercase());
         assert_eq!(operator.entry().id, item.id);
-        assert!(operator.retry_password());
+        assert_eq!(operator.retry_password(), item.id != "legalmail");
         assert!(!operator.retry_refused_delivery("SMTP: permanent error (550): bad address"));
         assert!(operator.retry_refused_delivery("SMTP: transient error (421): unavailable"));
     }
@@ -766,4 +766,13 @@ fn aruba_counts_each_recipient_and_the_entire_encoded_message() {
         assert_eq!(limits.warnings([1, 0, 0], 100_000_001, &["C:\\office\\report.Ps1".into()]).len(), 2);
     }
     assert!(for_host("imap.pec.it.example").send_limits().is_none());
+}
+
+#[test]
+fn legalmail_recognizes_spedite_without_a_special_use_attribute() {
+    let mailbox = Mailbox::new(u64::MAX);
+    mailbox.server().folder("INBOX/Posta inviata").name = "Spedite";
+    let copy = leave_copy(&mailbox, "legalmail-1", "");
+    mailbox.sync();
+    assert_eq!(mailbox.server().folder("Spedite").mail[0].raw, copy);
 }

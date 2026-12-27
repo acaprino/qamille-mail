@@ -95,6 +95,7 @@ impl SchedulerService {
                 if super::mcp_outbox::pending_draft_action(&store, draft.id) {
                     continue;
                 }
+                let at = super::mcp_outbox::scheduled_retry(&store, draft).unwrap_or(at);
                 // A send the vault holds back is due at its recheck, never at its past time.
                 consider_ms(held.get(&draft.id).map_or(ms(at), |&recheck| recheck.max(ms(at))));
             }
@@ -208,6 +209,9 @@ impl SchedulerService {
             .filter(|d| d.send_at.is_some_and(|t| t <= now))
             .filter(|d| !super::mcp_outbox::pending_draft_action(&snapshot, d.id))
         {
+            if super::mcp_outbox::scheduled_retry(&snapshot, draft).is_some_and(|at| at > now) {
+                continue;
+            }
             if self.held().get(&draft.id).is_some_and(|&recheck| recheck > now_ms) {
                 continue;
             }
@@ -240,6 +244,7 @@ impl SchedulerService {
             };
             self.held().remove(&draft.id);
             if let Err(e) = super::mcp_outbox::execute(self.context.clone(), delivery.id) {
+                if e.code == "delivery_deferred" { continue; }
                 if e.is_vault() {
                     self.held().insert(draft.id, now_ms + VAULT_RECHECK_MS);
                     continue;

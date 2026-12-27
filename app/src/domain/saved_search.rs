@@ -49,6 +49,10 @@ impl SavedSearch {
             Ok(query) if query.names_account() => {
                 Some("Choose the mailboxes of the search from the list, not with account: in its text".into())
             }
+            // The days of the period would take the place of the ones in the text.
+            Ok(query) if !self.period.is_empty() && query.names_day() => {
+                Some("Take the dates out of the text of the search, or choose no period".into())
+            }
             Ok(_) => None,
         }
     }

@@ -182,6 +182,7 @@ pub struct ParsedQuery {
     pub timezone: String,
     pub locale: String,
     center: Option<NaiveDate>,
+    names_day: bool,
     words: Vec<String>,
     /// Whether a condition can let a message of Trash or Spam in.
     opens_hidden: bool,
@@ -206,6 +207,7 @@ struct Parser<'a> {
     zone: String,
     locale: String,
     center: Option<NaiveDate>,
+    names_day: bool,
     account_id: Option<u32>,
 }
 
@@ -261,7 +263,7 @@ impl Parser<'_> {
             _ => Err("Enter a term before this operator or parenthesis".into()),
         }
     }
-    fn date(&self, text: &str) -> Result<NaiveDate, String> {
+    fn date(&mut self, text: &str) -> Result<NaiveDate, String> {
         let regional = if self.locale.to_lowercase().starts_with("en-us") {
             "%m/%d/%Y"
         } else {
@@ -279,6 +281,7 @@ impl Parser<'_> {
                 continue;
             }
             if let Ok(date) = NaiveDate::parse_from_str(text, format) {
+                self.names_day = true;
                 return Ok(date);
             }
         }
@@ -870,6 +873,7 @@ impl ParsedQuery {
             zone: zone.clone(),
             locale: locale.clone(),
             center: None,
+            names_day: false,
             account_id,
         };
         let root = if parser.tokens.is_empty() {
@@ -891,6 +895,7 @@ impl ParsedQuery {
             timezone: zone,
             locale,
             center: parser.center,
+            names_day: parser.names_day,
             words,
         })
     }
@@ -1090,6 +1095,10 @@ impl ParsedQuery {
         let mut words = Vec::new();
         collect_words(&root, false, false, &mut words);
         Some(Self { root, words, ..self.clone() })
+    }
+    /// Whether the text itself sets a day of the calendar.
+    pub fn names_day(&self) -> bool {
+        self.names_day
     }
     /// Whether the text itself chooses the mailboxes.
     pub fn names_account(&self) -> bool {

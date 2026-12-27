@@ -336,6 +336,7 @@ const EXACT = new Map<string, string>([
   ['Choose at least one mailbox, or all of them', 'Scegli almeno una casella, oppure tutte.'],
   ['A mailbox of this search is no longer connected. Choose its mailboxes again.', 'Una casella di questa ricerca non è più collegata. Scegli di nuovo dove cercare.'],
   ['Choose the mailboxes of the search from the list, not with account: in its text', 'Scegli le caselle dall’elenco, non con account: nel testo della ricerca.'],
+  ['Take the dates out of the text of the search, or choose no period', 'Togli le date dal testo della ricerca, oppure non scegliere un periodo.'],
   ['Check the sender address and name', 'Controlla indirizzo e nome del mittente.'],
   ['Sender settings changed. Review the addresses and save again.', 'Le impostazioni dei mittenti sono cambiate. Verifica gli indirizzi e salva di nuovo.'],
   ['This sender address is already listed', 'Questo indirizzo è già presente tra i mittenti.'],

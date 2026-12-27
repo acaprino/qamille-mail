@@ -170,10 +170,14 @@ fn only_a_search_that_can_run_is_kept() {
         SavedSearch { accounts: Some(vec![]), ..search("Nessuna casella", "fattura") },
         SavedSearch { accounts: Some(vec![1, 9]), ..search("Casella ignota", "fattura") },
         SavedSearch { period: "decade".into(), ..search("Periodo", "fattura") },
+        SavedSearch { period: "week".into(), ..search("Due date", "fattura before:2026-12-25") },
+        SavedSearch { period: "today".into(), ..search("Una data esclusa", "-on:2026-12-25") },
     ] {
         assert_eq!(app.workspace.save_search(refused.clone()).unwrap_err().code, "validation", "{refused:?}");
     }
     assert!(app.names().is_empty());
+    // How old a message is narrows the period, and is kept beside it.
+    app.workspace.save_search(SavedSearch { period: "month".into(), ..search("Vecchie", "fattura older_than:7d") }).unwrap();
 }
 
 /// PU10: the unread count of the sidebar is what the list itself finds here, message by message.

@@ -23,6 +23,7 @@ const ROUTES = [
   ['POST', /^\/messages\/([\w-]+)\/untrash$/, 'messages.untrash', 5, gmail('modify')],
   ['GET', /^\/messages\/([\w-]+)$/, 'messages.get', 20, HEADERS],
   ['GET', /^\/messages\/([\w-]+)\/attachments\/([\w-]+)$/, 'messages.attachments.get', 20, READ],
+  ['GET', /^\/threads\/([\w-]+)$/, 'threads.get', 40, HEADERS],
   ['GET', /^\/settings\/sendAs$/, 'settings.sendAs.list', 1, gmail('modify', 'readonly', 'settings.basic')],
   ['GET', /^\/labels$/, 'labels.list', 1, gmail('modify', 'readonly', 'metadata', 'labels')],
   ['POST', /^\/labels$/, 'labels.create', 5, gmail('modify', 'labels')],
@@ -36,7 +37,7 @@ const ROUTES = [
   ['DELETE', /^\/drafts\/([\w-]+)$/, 'drafts.delete', 10, DRAFTS],
 ];
 /** `full` and `raw` carry the content, and cost three times the headers. */
-const unitsOf = (route, format) => (/^(messages|drafts)\.get$/.test(route.name) && /^(full|raw)$/.test(format) ? 60 : route.units);
+const unitsOf = (route, format) => (/^(messages|drafts|threads)\.get$/.test(route.name) && /^(full|raw)$/.test(format) ? route.units * 3 : route.units);
 
 const SYSTEM_LABELS = ['INBOX', 'SENT', 'DRAFT', 'STARRED', 'IMPORTANT', 'UNREAD', 'SPAM', 'TRASH', 'CATEGORY_PERSONAL', 'CATEGORY_SOCIAL', 'CATEGORY_PROMOTIONS', 'CATEGORY_UPDATES', 'CATEGORY_FORUMS'];
 
@@ -105,7 +106,7 @@ export class GmailApi {
   request(person, { method, path, query, body, batch }) {
     const route = ROUTES.map(([verb, pattern, name, units, scopes]) => ({ verb, name, units, scopes, found: path.match(pattern) })).find((r) => r.verb === method && r.found);
     if (!route) { this.google.problems.push(`HTTPS: ${method} gmail.googleapis.com${path}`); return { status: 404, body: missing().body }; }
-    const format = route.name.endsWith('.get') ? query.get('format') ?? 'full' : '';
+    const format = /^(messages|drafts|threads)\.get$/.test(route.name) ? query.get('format') ?? 'full' : '';
     const units = unitsOf(route, format);
     const key = `${person.email} ${method} ${path}?${query}`;
     const attempt = (this.attempts.get(key) ?? 0) + 1;
@@ -234,6 +235,14 @@ export class GmailApi {
         if (/^(full|raw)$/.test(format) && !reads) throw refusal(403, `Metadata scope doesn't allow format ${format.toUpperCase()}`, { reason: 'forbidden', status: 'PERMISSION_DENIED' });
         return this.message(box, find(id), format, query.getAll('metadataHeaders'));
       }
+      case 'threads.get': {
+        if (format === 'raw') throw refusal(400, 'Invalid format', { reason: 'invalidArgument', status: 'INVALID_ARGUMENT' });
+        if (format === 'full' && !reads) throw refusal(403, "Metadata scope doesn't allow format FULL", { reason: 'forbidden', status: 'PERMISSION_DENIED' });
+        const messages = box.messages.filter((message) => hex(message.thread) === id).sort((a, b) => a.date - b.date);
+        if (!messages.length) throw missing();
+        box.settle();
+        return { id, historyId: String(box.historyId), messages: messages.map((message) => this.message(box, message, format, query.getAll('metadataHeaders'))) };
+      }
       case 'messages.attachments.get': {
         const bytes = decoded(leaves(find(id).mime)[Number(part.replace('ANGjdJ_', ''))] ?? (() => { throw missing(); })());
         return { size: bytes.length, data: bytes.toString('base64url') };
@@ -306,14 +315,17 @@ export class GmailApi {
     }).filter(({ name }) => !wanted.length || wanted.includes(name.toLowerCase()));
     if (format === 'metadata') return { ...base, payload: { mimeType: message.mime.type, headers: headers(message.mime) } };
     const all = leaves(message.mime);
+    const { included = 0 } = this.limits;
     const shape = (part, partId) => {
       const filename = words(part.disposition.params.filename ?? part.params.name ?? '');
       const bytes = part.parts.length ? Buffer.alloc(0) : decoded(part);
+      // An attached message is one file, and Gmail shows what is inside it too.
+      const parts = part.message && all.includes(part) ? [parseMime(bytes)] : part.parts;
       return {
         partId, mimeType: part.type, filename, headers: headers(part),
-        // A file travels by itself, its text comes with the message.
-        body: { size: bytes.length, ...(filename ? { attachmentId: `ANGjdJ_${all.indexOf(part)}` } : bytes.length ? { data: bytes.toString('base64url') } : {}) },
-        ...(part.parts.length ? { parts: part.parts.map((child, i) => shape(child, partId ? `${partId}.${i}` : String(i))) } : {}),
+        // A file travels by itself unless a test wants the small ones `included`; its text comes with the message.
+        body: { size: bytes.length, ...(filename && bytes.length > included ? { attachmentId: `ANGjdJ_${all.indexOf(part)}` } : bytes.length ? { data: bytes.toString('base64url') } : {}) },
+        ...(parts.length ? { parts: parts.map((child, i) => shape(child, partId ? `${partId}.${i}` : String(i))) } : {}),
       };
     };
     return { ...base, payload: shape(message.mime, '') };

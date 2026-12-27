@@ -6,6 +6,7 @@
 //   node serve.mjs [--key key.pem --cert cert.pem]
 //
 // Without a certificate everything is in clear. Every port is a free one of 127.0.0.1.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import { parseArgs } from 'node:util';
@@ -51,7 +52,7 @@ const orders = {
   forgetHistory: ({ email }) => { box({ email }).forgetHistory(); },
   flag: ({ email, subject, flag, on = true }) => { const [message] = box({ email }).find(subject); if (on) message.flags.add(flag); else message.flags.delete(flag); box({ email }).changed(); return described(message); },
   alias: ({ email, ...alias }) => { (box({ email }).aliases ??= []).push(alias); },
-  messages: ({ email, subject }) => ({ messages: box({ email }).find(subject).map(described) }),
+  messages: ({ email, subject }) => ({ messages: box({ email }).find(subject).map((message) => ({ ...described(message), sha256: crypto.createHash('sha256').update(message.raw).digest('hex') })) }),
   fail: ({ do: _, ...how }) => { google.gmail.fail(how); },
   release: () => { google.release(); },
   limits: ({ do: _, ...limits }) => { Object.assign(google.gmail.limits, limits); },

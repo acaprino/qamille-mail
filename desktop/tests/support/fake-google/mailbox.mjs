@@ -211,12 +211,14 @@ export function compose({ from, to, cc, subject, body = '', html, date = new Dat
     const boundary = `b${crypto.randomBytes(8).toString('hex')}`;
     return `Content-Type: multipart/${type}; boundary="${boundary}"\r\n\r\n${parts.map((p) => `--${boundary}\r\n${p}\r\n`).join('')}--${boundary}--\r\n`;
   };
-  const written = () => pictures.length
+  const page = () => pictures.length
     ? multipart('related', [textPart('text/html', html), ...pictures.map((p) => `Content-Type: ${p.type}\r\nContent-ID: <${p.id}>\r\nContent-Disposition: inline; filename="${p.name}"\r\nContent-Transfer-Encoding: base64\r\n\r\n${base64(p.bytes)}`)])
     : textPart('text/html', html);
-  let content = html === undefined ? textPart('text/plain', body) : multipart('alternative', [textPart('text/plain', body), written()]);
+  let content = html === undefined ? textPart('text/plain', body) : multipart('alternative', [textPart('text/plain', body), page()]);
   if (files.length) {
-    content = multipart('mixed', [content, ...files.map((f) => `Content-Type: ${f.type ?? 'application/octet-stream'}; name="${encode(f.name)}"\r\nContent-Disposition: attachment; filename="${encode(f.name)}"\r\nContent-Transfer-Encoding: base64\r\n\r\n${base64(f.bytes)}`)]);
+    // A message inside another travels as it is (RFC 2046, 5.2.1).
+    const written = (f) => (f.type === 'message/rfc822' ? `\r\n${f.bytes}` : `Content-Transfer-Encoding: base64\r\n\r\n${base64(f.bytes)}`);
+    content = multipart('mixed', [content, ...files.map((f) => `Content-Type: ${f.type ?? 'application/octet-stream'}; name="${encode(f.name)}"\r\nContent-Disposition: attachment; filename="${encode(f.name)}"\r\n${written(f)}`)]);
   }
   const lines = [
     `From: ${from}`, `To: ${to}`, cc && `Cc: ${cc}`, `Subject: ${encode(subject)}`, `Date: ${date.toUTCString().replace('GMT', '+0000')}`,

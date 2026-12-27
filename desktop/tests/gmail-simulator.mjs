@@ -145,6 +145,30 @@ test('a batch answers 200 with an outcome for every part, and each part has its 
   } finally { google.gmail.limits.user = 6000; google.skew = 0; }
 });
 
+test('a conversation is whole, and a file comes with it or by itself', async () => {
+  const api = await signedIn(ME, scope('modify'));
+  const box = google.mailbox(ME);
+  const inner = compose({ from: 'Carla <carla@example.invalid>', to: OTHER, subject: 'Dentro', body: 'Testo interno.' });
+  const first = box.add(compose({
+    from: 'Bruno <bruno@example.invalid>', to: ME, subject: 'Due file', body: 'Testo.', id: 'due-file@example.invalid',
+    files: [{ name: 'a.pdf', type: 'application/pdf', bytes: 'breve' }, { name: 'a.pdf', type: 'application/pdf', bytes: 'lungo'.repeat(20) }, { name: 'dentro.eml', type: 'message/rfc822', bytes: inner }],
+  }));
+  box.add(compose({ from: ME, to: 'bruno@example.invalid', subject: 'Re: Due file', inReplyTo: 'due-file@example.invalid' }), { labels: ['\\Sent'], flags: ['\\Seen'] });
+  const before = google.gmail.units(ME);
+  google.gmail.limits.included = 50;
+  try {
+    const { body } = await api(`/threads/${first.thread.toString(16)}`);
+    assert.equal(google.gmail.units(ME) - before, 120);
+    assert.deepEqual(body.messages.map((message) => message.labelIds.includes('SENT')), [false, true]);
+    const [, brief, long, message] = body.messages[0].payload.parts;
+    assert.equal(Buffer.from(brief.body.data, 'base64url').toString(), 'breve');
+    assert.equal(long.body.data, undefined);
+    assert.equal(message.parts[0].headers.find((header) => header.name === 'Subject').value, 'Dentro');
+    const { data } = (await api(`/messages/${body.messages[0].id}/attachments/${long.body.attachmentId}`)).body;
+    assert.equal(Buffer.from(data, 'base64url').toString(), 'lungo'.repeat(20));
+  } finally { delete google.gmail.limits.included; }
+});
+
 test('a certified mailbox has folders, an envelope and receipts, and nothing of Gmail', async () => {
   const session = await imap(PEC);
   assert.doesNotMatch(await session.say('CAPABILITY'), /X-GM/);

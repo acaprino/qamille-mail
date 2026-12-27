@@ -81,8 +81,8 @@ fn a_mailbox_with_gmail_modify_alone_works_with_imap_and_smtp_closed() {
     mail.check_login(&account).unwrap();
     let can = mail.capabilities(&account);
     assert_eq!((can.provider_id.as_str(), can.remote_drafts, can.labels), ("gmail", true, true));
-    assert!(can.sync && can.history);
-    assert!(!can.send && !can.remote_actions && !can.remote_search, "what it cannot do yet it does not promise");
+    assert!(can.sync && can.history && can.remote_search);
+    assert!(!can.send && !can.remote_actions, "what it cannot do yet it does not promise");
 
     mail.manage_label(&account, "create", "Fatture", None).unwrap();
     mail.manage_label(&account, "rename", "Fatture", Some("Ricevute")).unwrap();

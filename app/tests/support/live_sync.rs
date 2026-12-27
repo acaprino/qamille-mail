@@ -151,8 +151,14 @@ impl MailboxSource for Mail {
     fn page(&self, _: &Account, _: Option<&str>, _: &str, _: usize, _: Pace) -> AppResult<Page> {
         Ok(Page { messages: Vec::new(), next: String::new() })
     }
+    fn search(&self, _: &Account, _: &str, _: bool, _: &str, _: usize) -> AppResult<Page> {
+        panic!("Notifications must not search")
+    }
     fn headers(&self, _: &Account, _: &[u64], _: &str, _: Pace) -> Headers {
         Headers::default()
+    }
+    fn download(&self, _: &Account, _: &Email) -> AppResult<Email> {
+        panic!("Notifications must not download")
     }
 }
 fn setup(mail: Arc<Mail>) -> Arc<ServiceContext> {

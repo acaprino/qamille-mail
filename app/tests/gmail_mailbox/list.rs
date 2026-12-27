@@ -227,7 +227,6 @@ fn what_changes_during_the_inventory_has_the_last_word() {
     assert_eq!(store.rule_decisions.iter().map(|decision| decision.email_id).collect::<Vec<_>>(), [new], "only what arrived is new for a rule");
     assert_eq!(app.rows(&account).len(), 560 - 2 + 27);
     assert!(app.announced().is_empty());
-    google().order(json!({"do": "limits", "history": 500, "repeated": 0}));
 }
 
 // G11
@@ -273,7 +272,6 @@ fn an_interruption_starts_again_from_what_was_saved() {
     app.events.take();
     assert_eq!((app.sync(&account), app.sync(&account)), (1, 0));
     assert_eq!(app.announced(), ["Cinque"]);
-    google().order(json!({"do": "limits", "history": 500}));
     only_lists(&bench.requests());
 }
 

@@ -1,6 +1,8 @@
 //! A mailbox that lives on the Gmail API alone, with IMAP and SMTP closed: Qamille's own services on a real archive,
 //! beside the Google of the tests. Every message is made up, and the clocks of the two sides move together. A second
 //! `App` on the same bench is Qamille started again.
+/// Opening, searching and indexing: G13–G15.
+mod content;
 #[path = "../support/gmail.rs"]
 mod gmail;
 /// What is in the list and how it follows the mailbox: G07–G11.
@@ -8,9 +10,9 @@ mod list;
 
 use gmail::{Bench, Hands, google};
 use qamille::{
-    application::{AppResult, ServiceContext, drafts::DraftService, events::AppEvent, mail::MailService, message_rules::RuleService, ports::*, undo::UndoService},
+    application::{AppResult, ServiceContext, drafts::DraftService, events::AppEvent, indexing::{MailIndexService, STATE_PROVIDER_PAUSED}, mail::MailService, message_rules::RuleService, ports::*, undo::UndoService},
     domain::remote_sync::Transport,
-    infrastructure::{fake_compute::FakeCompute, providers::gmail::api, sqlite_store::SqliteStoreRepository},
+    infrastructure::{compute_factory, fake_compute::FakeCompute, gateways::LocalSearch, providers::gmail::api, store_migration},
     model::{Account, Attachment, Email, Store},
 };
 use serde_json::{Value, json};
@@ -22,28 +24,39 @@ use std::{
 
 /// What a process of Qamille builds at its start.
 struct App {
+    /// This process uses the archive.
+    _guard: std::fs::File,
     context: Arc<ServiceContext>,
     mail: MailService,
     rules: RuleService,
+    indexer: MailIndexService,
+    compute: Arc<FakeCompute>,
     events: Arc<Recorder>,
 }
 impl App {
     fn new(bench: &Bench, accounts: &[&Account]) -> Self {
         let events = Arc::new(Recorder::default());
+        let compute = Arc::new(FakeCompute::default());
+        compute_factory::set_override(Some(compute.clone()));
+        let providers = Arc::new(bench.mail());
+        let opened = store_migration::open_workspace(&bench.root, None).unwrap();
+        assert!(opened.report.activated, "{:?}", opened.report);
         let context = Arc::new(ServiceContext {
-            compute: Arc::new(FakeCompute::default()),
+            compute: compute.clone(),
             events: events.clone(),
-            repository: Arc::new(SqliteStoreRepository::open(bench.root.join("store.sqlite")).unwrap()),
-            mail: Arc::new(bench.mail()),
+            repository: opened.repository,
+            mail: providers.clone(),
             secrets: Arc::new(Secrets(accounts.iter().map(|account| (account.credential_key(), account.password.clone())).collect())),
             clock: Arc::new(Seconds(bench.clock.clone())),
             attachments: Arc::new(Files),
         });
-        let mail = MailService::new(context.clone());
+        let search = Arc::new(LocalSearch::with_notices(compute.clone(), Default::default()));
+        let mail = MailService::new(context.clone()).with_search_index(search.clone());
+        let indexer = MailIndexService::new(context.clone(), providers, search);
         let undo = UndoService::new(context.clone(), mail.clone(), DraftService::new(context.clone()));
         undo.run_rules();
         undo.recover_interrupted().unwrap();
-        let app = Self { rules: RuleService::new(context.clone(), undo), context, mail, events };
+        let app = Self { _guard: opened.guard, rules: RuleService::new(context.clone(), undo), context, mail, indexer, compute, events };
         app.change(|store| {
             store.settings.auto_tag = false;
             store.settings.auto_classify = false;
@@ -82,6 +95,19 @@ impl App {
             self.sync(account);
         }
         panic!("the inventory has no end: {:?}", self.account(account).remote.inventory);
+    }
+    /// The contents of every message in the index: when the quota of this minute is spent, the next one comes.
+    fn index(&self, bench: &Bench) {
+        for _ in 0..20 {
+            while self.indexer.step().unwrap() {}
+            let accounts = self.context.read().unwrap().accounts.clone();
+            assert!(accounts.iter().all(|account| !["error", "blocked"].contains(&account.search_index.state.as_str())), "{:?}", accounts.iter().map(|account| &account.search_index.notice).collect::<Vec<_>>());
+            if accounts.iter().all(|account| account.search_index.state != STATE_PROVIDER_PAUSED) {
+                return;
+            }
+            bench.pass(61_000);
+        }
+        panic!("the index has no end");
     }
     fn account(&self, account: &Account) -> Account {
         self.context.read().unwrap().account(account.id).unwrap().clone()

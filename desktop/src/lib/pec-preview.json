@@ -7,7 +7,10 @@
       "imapPort": 993,
       "smtpHost": "smtps.pec.aruba.it",
       "smtpPort": 465
-    }
+    },
+    "aliases": [
+      "imap.pec.it"
+    ]
   },
   {
     "id": "legalmail",

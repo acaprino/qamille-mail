@@ -234,6 +234,10 @@ impl Gateway {
     }
 }
 impl MailGateway for Gateway {
+    fn send_warnings(&self, account: &Account, sender: &str, message: OutgoingMessage)
+        -> AppResult<Vec<qamille::domain::outbox::SendWarning>> {
+        self.local.send_warnings(account, sender, message)
+    }
     fn capabilities(&self, account: &Account) -> qamille::domain::outbox::ProviderCapabilities {
         self.local.capabilities(account)
     }
@@ -716,4 +720,50 @@ fn the_desktop_catalog_and_the_mail_adapter_agree_on_every_host() {
     for host in ["imap.studio.example", "imaps.pec.aruba.it.example", ""] {
         assert_eq!(for_host(host).entry().id, "other");
     }
+}
+
+#[test]
+fn aruba_advises_before_sending_without_blocking_ordinary_validation() {
+    use qamille::domain::outbox::SendWarning;
+    let mailbox = Mailbox::new(u64::MAX);
+    let drafts = DraftService::new(mailbox.context.clone());
+    let file = mailbox.root.join("allegato.ExE");
+    std::fs::write(&file, b"example").unwrap();
+    mailbox.context.update(|store| {
+        store.accounts[0].imap_host = "imap.pec.it".into();
+        store.drafts = vec![Draft {
+            id: 5, account_id: 1, updated: 20,
+            to: (0..500).map(|id| format!("test{id}@example.org")).collect::<Vec<_>>().join(","),
+            cc: "studio@example.org".into(),
+            attachments: vec![file.to_string_lossy().into_owned()],
+            ..Default::default()
+        }];
+        Ok(())
+    }).unwrap();
+    assert!(drafts.send_warnings(5, 19).is_err());
+    let warnings = drafts.send_warnings(5, 20).unwrap();
+    assert!(warnings.contains(&SendWarning::Recipients { actual: 501, limit: 500 }));
+    assert!(warnings.contains(&SendWarning::File { name: "allegato.ExE".into() }));
+    assert!(drafts.validate_send(5).is_ok());
+    mailbox.context.update(|store| {
+        store.accounts[0].imap_host = "imap.private.example".into();
+        Ok(())
+    }).unwrap();
+    assert!(drafts.send_warnings(5, 20).unwrap().is_empty());
+    assert!(mailbox.server().commands.is_empty());
+}
+
+#[test]
+fn aruba_counts_each_recipient_and_the_entire_encoded_message() {
+    use gateway::catalog::for_host;
+    use qamille::domain::outbox::SendWarning;
+    for host in ["imaps.pec.aruba.it", "IMAP.PEC.IT"] {
+        let limits = for_host(host).send_limits().unwrap();
+        assert!(limits.warnings([499, 1, 0], 200_000, &["fattura.xml.p7m".into()]).is_empty());
+        assert!(limits.warnings([1, 1, 0], 50_000_000, &[]).is_empty());
+        assert_eq!(limits.warnings([1, 2, 0], 50_000_000, &[]),
+            [SendWarning::Size { bytes: 50_000_000, recipients: 3, limit: 100_000_000 }]);
+        assert_eq!(limits.warnings([1, 0, 0], 100_000_001, &["C:\\office\\report.Ps1".into()]).len(), 2);
+    }
+    assert!(for_host("imap.pec.it.example").send_limits().is_none());
 }

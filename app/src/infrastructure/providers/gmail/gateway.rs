@@ -42,7 +42,7 @@ impl MailGateway for GmailGateway {
     fn manage_label(&self,account:&Account,action:&str,name:&str,new_name:Option<&str>)->AppResult<serde_json::Value>{super::gmail_drafts::manage_label(account,action,name,new_name)}
     fn capabilities(&self, account: &Account) -> crate::domain::outbox::ProviderCapabilities {
         let gmail=account.resolved_provider_id()=="gmail";
-        crate::domain::outbox::ProviderCapabilities { provider_id: account.resolved_provider_id().into(), sync:gmail, history:gmail, find_sent:gmail, remote_actions:gmail, remote_search:gmail, remote_drafts:gmail && !account.oauth_client_id.is_empty(), native_threads:gmail, labels:gmail, send: true, max_attachment_bytes: crate::rules::ATTACHMENT_CAP_BYTES }
+        crate::domain::outbox::ProviderCapabilities { provider_id: account.resolved_provider_id().into(), sync:gmail, send_limits: None, history:gmail, find_sent:gmail, remote_actions:gmail, remote_search:gmail, remote_drafts:gmail && !account.oauth_client_id.is_empty(), native_threads:gmail, labels:gmail, send: true, max_attachment_bytes: crate::rules::ATTACHMENT_CAP_BYTES }
     }
     fn list_remote_drafts(&self, account: &Account) -> AppResult<Vec<crate::domain::outbox::RemoteDraft>> { super::gmail_drafts::list(account) }
     fn save_remote_draft(&self, account: &Account, draft: &crate::domain::outbox::RemoteDraft) -> AppResult<crate::domain::outbox::RemoteDraft> { super::gmail_drafts::save(account, draft) }

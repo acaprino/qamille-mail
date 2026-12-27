@@ -735,6 +735,8 @@ export async function previewCommand(
       });
       return menu.choice;
     }
+    case 'send_warnings':
+      return [];
     case 'queue_draft_action': {
       const draft_id = Number(args.id);
       if (store.drafts.find((d) => d.id === draft_id)?.updated !== args.expectedRevision)

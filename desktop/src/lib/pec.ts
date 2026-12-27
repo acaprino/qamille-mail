@@ -7,7 +7,7 @@ import type { Account, PecInfo, PecState } from './types';
 export const isPec = (account: Pick<Account, 'provider_id'> | undefined): boolean => account?.provider_id === 'pec';
 
 export type PecServers = { imapHost: string; imapPort: number; smtpHost: string; smtpPort: number };
-export type PecProvider = { id: string; name: string; servers: PecServers };
+export type PecProvider = { id: string; name: string; aliases?: string[]; servers: PecServers };
 // The browser preview uses the same cases as the core's serialization test.
 export let PEC_PROVIDERS: PecProvider[] = preview;
 export function installPecCatalog(providers: PecProvider[]) {
@@ -16,15 +16,18 @@ export function installPecCatalog(providers: PecProvider[]) {
 export const OTHER_PROVIDER = 'other';
 
 /** The provider of a mailbox already connected, by its server. */
-export const providerOf = (account: Account): string =>
-  PEC_PROVIDERS.find((provider) => provider.servers.imapHost === account.imap_host?.toLowerCase())?.id ?? OTHER_PROVIDER;
+export const providerOf = (account: Account): string => {
+  const host = account.imap_host?.toLowerCase() ?? '';
+  return PEC_PROVIDERS.find((item) => item.servers.imapHost === host || item.aliases?.includes(host))?.id ?? OTHER_PROVIDER;
+};
 
 /** The form of a PEC mailbox, as it is typed. */
-export type PecForm = Record<'provider' | 'name' | 'email' | 'username' | 'password' | 'imapHost' | 'imapPort' | 'smtpHost' | 'smtpPort', string>;
+export type PecForm = { savedProvider?: string } & Record<'provider' | 'name' | 'email' | 'username' | 'password' | 'imapHost' | 'imapPort' | 'smtpHost' | 'smtpPort', string>;
 
 /** An empty form, or the one that gives a new password to a mailbox already here. */
 export const pecForm = (account?: Account): PecForm => ({
   provider: account ? providerOf(account) : PEC_PROVIDERS[0].id,
+  savedProvider: account && providerOf(account),
   name: account?.name ?? '',
   email: account?.email ?? '',
   username: account && account.username !== account.email ? account.username ?? '' : '',
@@ -36,8 +39,10 @@ export const pecForm = (account?: Account): PecForm => ({
 });
 
 /** The mailbox to connect, on the servers of its provider or on those typed; null while something it needs is missing. */
-export function pecMailbox({ provider, name, email, username, password, ...typed }: PecForm) {
-  const chosen = PEC_PROVIDERS.find((item) => item.id === provider)?.servers ?? {
+export function pecMailbox({ provider, savedProvider, name, email, username, password, ...typed }: PecForm) {
+  const preset = PEC_PROVIDERS.find((item) => item.id === provider)?.servers;
+  const keep = provider === savedProvider && typed.imapHost && typed.smtpHost;
+  const chosen = preset && !keep ? preset : {
     imapHost: typed.imapHost.trim(), imapPort: Number(typed.imapPort), smtpHost: typed.smtpHost.trim(), smtpPort: Number(typed.smtpPort),
   };
   const port = (value: number) => Number.isInteger(value) && value > 0 && value < 65536;
@@ -178,3 +183,25 @@ export function pecLabel(pec: PecInfo | undefined | null): PecLabel | null {
 /** A receipt comes from the provider's own address: there is nobody to answer. */
 export const isReceipt = (pec: PecInfo | undefined | null): boolean =>
   !!pec && !['plain', 'certified', 'anomaly', 'sent'].includes(pec.kind);
+
+export type SendWarning =
+  | { kind: 'recipients' | 'field'; actual: number; limit: number }
+  | { kind: 'size'; bytes: number; recipients: number; limit: number }
+  | { kind: 'file'; name: string };
+
+export function warningText(warning: SendWarning): string {
+  switch (warning.kind) {
+    case 'recipients':
+      return tr(`Hai indicato ${warning.actual} destinatari. Il limite è ${warning.limit}.`,
+        `You entered ${warning.actual} recipients. The limit is ${warning.limit}.`);
+    case 'field':
+      return tr(`Un campo contiene ${warning.actual} destinatari. Il limite è ${warning.limit}.`,
+        `One field contains ${warning.actual} recipients. The limit is ${warning.limit}.`);
+    case 'size':
+      return tr(`Il messaggio occupa ${warning.bytes} byte per ciascuno dei ${warning.recipients} destinatari e supera il limite complessivo di ${warning.limit / 1_000_000} MB.`,
+        `The message uses ${warning.bytes} bytes for each of ${warning.recipients} recipients and exceeds the combined limit of ${warning.limit / 1_000_000} MB.`);
+    case 'file':
+      return tr(`Il gestore rifiuta il tipo di file di «${warning.name}».`,
+        `The provider blocks the file type of “${warning.name}”.`);
+  }
+}

@@ -99,6 +99,8 @@ impl Delivery {
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct ProviderCapabilities {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub send_limits: Option<SendLimits>,
     pub history: bool,
     pub find_sent: bool,
     pub provider_id: String,
@@ -122,4 +124,47 @@ pub struct RemoteDraft {
     /// Keeps staged files alive until the provider result has been applied or discarded.
     #[serde(skip)]
     pub attachment_lease: Option<std::sync::Arc<dyn std::fmt::Debug + Send + Sync>>,
+}
+
+/// Advisory, never part of unattended or scheduled delivery validation.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SendLimits {
+    pub recipients: Option<usize>,
+    pub recipients_per_field: Option<usize>,
+    pub bytes_times_recipients: Option<u64>,
+    pub blocked_extensions: Vec<String>,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SendWarning {
+    Recipients { actual: usize, limit: usize },
+    Field { actual: usize, limit: usize },
+    Size { bytes: u64, recipients: usize, limit: u64 },
+    File { name: String },
+}
+
+impl SendLimits {
+    pub fn warnings(&self, fields: [usize; 3], bytes: u64, paths: &[String]) -> Vec<SendWarning> {
+        let mut warnings = Vec::new();
+        let recipients = fields.iter().copied().fold(0usize, usize::saturating_add);
+        if let Some(limit) = self.recipients.filter(|&max| recipients > max) {
+            warnings.push(SendWarning::Recipients { actual: recipients, limit });
+        }
+        let largest = fields.into_iter().max().unwrap_or_default();
+        if let Some(limit) = self.recipients_per_field.filter(|&max| largest > max) {
+            warnings.push(SendWarning::Field { actual: largest, limit });
+        }
+        if let Some(limit) = self.bytes_times_recipients.filter(|&max| bytes.saturating_mul(recipients as u64) > max) {
+            warnings.push(SendWarning::Size { bytes, recipients, limit });
+        }
+        for path in paths {
+            let name = path.rsplit(['/', '\\']).next().unwrap_or_default();
+            if let Some((_, extension)) = name.rsplit_once('.')
+                && self.blocked_extensions.iter().any(|blocked| blocked.eq_ignore_ascii_case(extension)) {
+                warnings.push(SendWarning::File { name: name.into() });
+            }
+        }
+        warnings
+    }
 }

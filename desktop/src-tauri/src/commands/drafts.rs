@@ -232,3 +232,10 @@ mod tests {
         }
     }
 }
+
+#[tauri::command]
+pub async fn send_warnings(state: State<'_, DesktopState>, id: u64, revision: i64)
+    -> AppResult<Vec<qamille::domain::outbox::SendWarning>> {
+    let drafts = state.drafts.clone();
+    blocking(move || drafts.send_warnings(id, revision)).await
+}

@@ -174,3 +174,11 @@ and literal boundaries. `reader.rs` bounds time and response size.
 `types.rs` exposes the parsed values consumed by mail adapters. Only a
 completed reply may trigger a fallback for malformed message structure.
 A framing error invalidates both standard commands and extensions.
+
+### Delivery advice
+
+`providers/pec/aruba.rs` defines Aruba's documented limits and alternate IMAP
+host. The composer asks `DraftService::send_warnings` for the saved revision.
+The adapter measures the encoded message with the same writer as delivery.
+The dialog lets the sender return to the draft or queue that revision. The
+scheduler, retries and the ordinary validation rules do not depend on the dialog.

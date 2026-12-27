@@ -80,3 +80,16 @@ test('a Postecert mailbox connected by hand is recognized, and its new password 
   const { imapHost, imapPort, smtpHost, smtpPort } = pecMailbox({ ...form, password: 'segreta' });
   assert.deepEqual([imapHost, imapPort, smtpHost, smtpPort], [account.imap_host, account.imap_port, account.smtp_host, account.smtp_port]);
 });
+
+test('Aruba alternate servers stay in place on reconnect and do not match an unrelated domain', () => {
+  const account = { email: 'studio@pec.example', imap_host: 'imap.pec.it', imap_port: 993, smtp_host: 'smtp.pec.it', smtp_port: 465 };
+  const form = pecForm(account);
+  assert.equal(form.provider, 'aruba');
+  assert.equal(providerOf({ imap_host: 'imap.pec.it.example' }), 'other');
+  const same = pecMailbox({ ...form, password: 'synthetic' });
+  assert.equal(same.imapHost, account.imap_host);
+  assert.equal(same.smtpHost, account.smtp_host);
+  const changed = pecMailbox({ ...form, password: 'synthetic', provider: 'legalmail' });
+  assert.equal(changed.imapHost, 'mbox.cert.legalmail.it');
+  assert.equal(changed.smtpHost, 'sendm.cert.legalmail.it');
+});

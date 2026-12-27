@@ -1284,7 +1284,9 @@ impl MailService {
             let Some(room) = cache.reserve() else { return cache.skip() };
             room
         };
-        let loaded = self.context.mail.load_local_body(&account, &email, room).ok().flatten();
+        // A text that breaks its reader is only one not prepared: the room comes back, and the next ones go on.
+        let loaded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.context.mail.load_local_body(&account, &email, room)))
+            .ok().and_then(Result::ok).flatten();
         // The copy may have taken a while: access, account and content are asked again.
         let current = self.preloadable(&key).is_some();
         // Whoever else holds the lock of this message waits to open it.

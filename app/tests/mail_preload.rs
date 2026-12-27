@@ -406,6 +406,17 @@ fn pu03_a_row_asked_again_while_it_is_read_is_kept_without_reading_it_twice() {
     app.nothing_on_the_server();
 }
 
+#[test]
+fn pu03_a_text_that_breaks_its_reader_takes_no_room_and_stops_nothing_else() {
+    let app = App::new((1..=3).map(certified).collect());
+    *app.provider.meanwhile.lock().unwrap() = Some(Box::new(|| panic!("a text no reader expected")));
+    app.beside(&[2, 3]);
+    app.prepared(1);
+    let stats = app.mail.preload_stats();
+    assert!(stats.skipped == 1 && stats.bytes < 4096, "{stats:?}");
+    assert_eq!(app.mail.read(2).unwrap().body_html, app.provider.html(2), "opening it reads it as always");
+}
+
 /// The names of the versions are for the list of the app: indexing changes them, and the pages of an assistant go on.
 #[test]
 fn an_assistant_never_sees_which_version_a_row_stands_for() {

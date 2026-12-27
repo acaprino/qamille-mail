@@ -167,6 +167,7 @@ fn coordinator(context: Arc<ServiceContext>) -> MailSyncService {
         Timing {
             refresh_accounts: Duration::from_millis(10),
             fallback: Duration::from_secs(60),
+            look: Duration::from_secs(60),
             wait: Duration::from_millis(5),
             retry_min: Duration::from_millis(10),
             retry_max: Duration::from_millis(40),

@@ -1,161 +1,26 @@
 //! The Gmail API as Qamille uses it: sign-in and permissions (G04), refused tokens and revocations (G05), quotas,
 //! batches, pauses and bytes (G06). The other side is the Google of the tests, a program of its own that charges the same
 //! units; its clock and Qamille's are moved together, so no test waits for a minute to pass.
-#[path = "support/google.rs"]
-mod google;
+#[path = "support/gmail.rs"]
+mod gmail;
 
-use google::Google;
+use gmail::{Bench, google, over_api};
 use qamille::{
     application::{AppError, AppResult, ports::{MailGateway, OutgoingMessage, RemoteAction, SyncRequest}},
     domain::outbox::RemoteDraft,
     infrastructure::{
-        gateways::GmailGateway,
         gmail_downloads::Budget,
-        mail,
         provider_registry::ProviderRegistry,
         providers::gmail::api::{Call, Clock, GmailApi, Method},
     },
     model::{Account, Draft},
-    oauth,
 };
 use serde_json::{Value, json};
-use std::{
-    path::PathBuf,
-    process::Command,
-    sync::{
-        Arc, Mutex, MutexGuard, OnceLock, PoisonError,
-        atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering},
-    },
-    time::Duration,
-};
+use std::{process::Command, sync::atomic::Ordering, time::Duration};
 
 const LABELS: &str = "/labels";
 /// In a process of its own, whose log another test reads.
 const ALONE: &str = "QAMILLE_GMAIL_API_ALONE";
-
-/// How far the clocks have been moved.
-static AHEAD: AtomicI64 = AtomicI64::new(0);
-
-fn google() -> &'static Google {
-    static GOOGLE: OnceLock<Google> = OnceLock::new();
-    GOOGLE.get_or_init(|| {
-        let google = Google::start(&[]);
-        oauth::use_test_google(&format!("http://127.0.0.1:{}", google.port("https")));
-        google
-    })
-}
-
-/// Waiting moves both clocks, and is remembered.
-struct Hands {
-    waited: AtomicI64,
-}
-impl Clock for Hands {
-    fn now(&self) -> i64 {
-        chrono::Utc::now().timestamp_millis() + AHEAD.load(Ordering::SeqCst)
-    }
-    fn wait(&self, until: i64, cancelled: &dyn Fn() -> bool) {
-        let wait = until - self.now();
-        if wait > 0 && !cancelled() {
-            google().order(json!({"do": "advance", "ms": wait}));
-            AHEAD.fetch_add(wait, Ordering::SeqCst);
-            self.waited.fetch_add(wait, Ordering::SeqCst);
-        }
-    }
-}
-
-/// One test at a time, with an empty data folder: the folder and the Google are of the whole process.
-struct Bench {
-    root: PathBuf,
-    clock: Arc<Hands>,
-    /// Requests nobody waits for are never cancelled here.
-    going: AtomicBool,
-    _turn: MutexGuard<'static, ()>,
-}
-impl Bench {
-    fn new() -> Self {
-        static TURN: Mutex<()> = Mutex::new(());
-        let turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
-        let root = std::env::temp_dir().join(format!("qamille-gmail-api-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        unsafe { std::env::set_var("QAMILLE_DATA", &root) };
-        let bench = Self { root, clock: Arc::new(Hands { waited: AtomicI64::new(0) }), going: AtomicBool::new(false), _turn: turn };
-        google().order(json!({"do": "mail", "open": true}));
-        bench.state();
-        bench
-    }
-    /// A person who signed in with Google and gave `scopes`, in a Google project of their own.
-    fn person(&self, name: &str, scopes: &[&str]) -> Account {
-        static PROJECTS: AtomicU32 = AtomicU32::new(200);
-        self.person_in(PROJECTS.fetch_add(1, Ordering::SeqCst), name, scopes)
-    }
-    fn person_in(&self, project: u32, name: &str, scopes: &[&str]) -> Account {
-        static PEOPLE: AtomicU32 = AtomicU32::new(1);
-        let id = PEOPLE.fetch_add(1, Ordering::SeqCst);
-        let (email, client) = (format!("{name}{id}@example.invalid"), format!("{project}-test.apps.googleusercontent.com"));
-        google().order(json!({"do": "person", "email": email, "name": name}));
-        google().order(json!({"do": "client", "id": client, "secret": "", "project": project.to_string()}));
-        let scopes: Vec<String> = scopes.iter().map(|scope| if *scope == "mail" { "https://mail.google.com/".into() } else { format!("https://www.googleapis.com/auth/gmail.{scope}") }).collect();
-        let grant = google().order(json!({"do": "grant", "email": email, "scopes": scopes, "client": client}));
-        let mut account = mail::oauth_account(id, &email, &client, grant["refresh_token"].as_str().unwrap(), [0; 3]);
-        // Where IMAP and SMTP would answer, if something still went there.
-        (account.imap_host, account.imap_port) = ("127.0.0.1".into(), google().port("imap"));
-        (account.smtp_host, account.smtp_port) = ("127.0.0.1".into(), google().port("smtp"));
-        account
-    }
-    /// A client as a process of Qamille has it. Two of them share only the data folder.
-    fn api(&self) -> GmailApi {
-        GmailApi::for_test(&self.root, self.clock.clone())
-    }
-    /// The adapters of Qamille, with `moved` on the Gmail API.
-    fn mail(&self, moved: &[&Account]) -> ProviderRegistry {
-        let addresses: Vec<&str> = moved.iter().map(|account| account.email.as_str()).collect();
-        let mut mail = ProviderRegistry::new();
-        mail.register("gmail", Arc::new(GmailGateway::over_api(self.root.join("attachments"), self.api(), &addresses))).unwrap();
-        mail
-    }
-    fn background<'a>(&'a self, account: &'a Account) -> Call<'a> {
-        Call::background(account, &self.going)
-    }
-    /// What the Google of the tests has seen since the last time.
-    fn state(&self) -> Value {
-        google().order(json!({"do": "state"}))
-    }
-    fn requests(&self) -> Vec<Value> {
-        self.state()["requests"].as_array().unwrap().clone()
-    }
-    fn waited(&self) -> i64 {
-        self.clock.waited.swap(0, Ordering::SeqCst)
-    }
-    fn fail(&self, account: &Account, method: &str, mut how: Value) {
-        how["do"] = "fail".into();
-        how["email"] = account.email.as_str().into();
-        how["method"] = method.into();
-        google().order(how);
-    }
-    /// The identifiers of `count` messages.
-    fn archive(&self, account: &Account, count: usize) -> Vec<String> {
-        google().order(json!({"do": "archive", "email": account.email, "count": count}));
-        let mut ids = Vec::new();
-        let mut page = String::new();
-        loop {
-            let list = self.api().read(&Call::long(account), Method::Messages, &format!("/messages?maxResults=500&includeSpamTrash=true{page}")).unwrap();
-            ids.extend(list["messages"].as_array().unwrap().iter().map(|message| message["id"].as_str().unwrap().to_owned()));
-            match list["nextPageToken"].as_str() {
-                Some(next) => page = format!("&pageToken={next}"),
-                None => break,
-            }
-        }
-        assert_eq!(ids.len(), count);
-        self.requests();
-        ids
-    }
-}
-impl Drop for Bench {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
-    }
-}
 
 fn read(api: &GmailApi, account: &Account) -> AppResult<Value> {
     api.read(&Call::interactive(account), Method::Labels, LABELS)
@@ -208,15 +73,16 @@ fn draft(account: &Account) -> RemoteDraft {
 #[test]
 fn a_mailbox_with_gmail_modify_alone_works_with_imap_and_smtp_closed() {
     let bench = Bench::new();
-    let account = bench.person("alba", &["modify"]);
+    let account = over_api(bench.person("alba", &["modify"]));
     google().order(json!({"do": "mail", "open": false}));
     let before = bench.state()["connections"].clone();
-    let mail = bench.mail(&[&account]);
+    let mail = bench.mail();
 
     mail.check_login(&account).unwrap();
     let can = mail.capabilities(&account);
     assert_eq!((can.provider_id.as_str(), can.remote_drafts, can.labels), ("gmail", true, true));
-    assert!(!can.sync && !can.send && !can.remote_actions && !can.remote_search && !can.history, "what it cannot do yet it does not promise");
+    assert!(can.sync && can.history);
+    assert!(!can.send && !can.remote_actions && !can.remote_search, "what it cannot do yet it does not promise");
 
     mail.manage_label(&account, "create", "Fatture", None).unwrap();
     mail.manage_label(&account, "rename", "Fatture", Some("Ricevute")).unwrap();
@@ -247,9 +113,9 @@ fn a_mailbox_with_gmail_modify_alone_works_with_imap_and_smtp_closed() {
 #[test]
 fn a_sign_in_that_is_not_enough_says_what_is_missing() {
     let bench = Bench::new();
-    let headers_only = bench.person("alba", &["metadata"]);
-    let reader = bench.person("bruno", &["readonly"]);
-    let mail = bench.mail(&[&headers_only, &reader]);
+    let headers_only = over_api(bench.person("alba", &["metadata"]));
+    let reader = over_api(bench.person("bruno", &["readonly"]));
+    let mail = bench.mail();
     for account in [&headers_only, &reader] {
         assert_eq!(code(mail.check_login(account)), "gmail_permission_missing");
     }
@@ -257,30 +123,31 @@ fn a_sign_in_that_is_not_enough_says_what_is_missing() {
     assert_eq!(code(mail.save_remote_draft(&reader, &draft(&reader))), "cloud_save_not_started");
     assert!(bench.requests().is_empty(), "nothing is asked that the permission does not cover");
 
-    let off = bench.person_in(900, "carla", &["modify"]);
+    let off = over_api(bench.person_in(900, "carla", &["modify"]));
     google().order(json!({"do": "disable", "project": "900"}));
-    assert_eq!(code(bench.mail(&[&off]).check_login(&off)), "gmail_api_disabled");
+    assert_eq!(code(bench.mail().check_login(&off)), "gmail_api_disabled");
     assert_eq!(bench.requests().len(), 1, "asking again would not help");
 
-    let swapped = bench.person("dario", &["modify"]);
+    let swapped = over_api(bench.person("dario", &["modify"]));
     google().order(json!({"do": "profile", "email": swapped.email, "shown": "altra@example.invalid"}));
-    assert_eq!(code(bench.mail(&[&swapped]).check_login(&swapped)), "gmail_account_mismatch");
+    assert_eq!(code(bench.mail().check_login(&swapped)), "gmail_account_mismatch");
 }
 
 #[test]
 fn only_the_mailboxes_that_moved_change_their_way() {
     let bench = Bench::new();
-    let moved = bench.person("alba", &["mail"]);
+    let moved = over_api(bench.person("alba", &["mail"]));
     let stays = bench.person("bruno", &["mail"]);
-    let mail = bench.mail(&[&moved]);
-    assert!(!mail.capabilities(&moved).sync);
+    let mail = bench.mail();
+    assert!(!mail.capabilities(&moved).remote_actions);
     // The same address with an app password has IMAP and SMTP only.
     let password = Account { oauth_client_id: String::new(), ..moved.clone() };
     for account in [&stays, &password] {
         let can = mail.capabilities(account);
         assert!(can.sync && can.send && can.history && can.remote_actions, "{}", account.email);
     }
-    assert!(ProviderRegistry::initial(bench.root.clone()).capabilities(&moved).sync, "in Qamille itself nobody has moved");
+    let new = Account { remote: Default::default(), ..moved };
+    assert!(ProviderRegistry::initial(bench.root.clone()).capabilities(&new).remote_actions, "in Qamille itself nobody moves");
 }
 
 // G05
@@ -307,8 +174,8 @@ fn a_token_that_ran_out_is_renewed_once_for_everybody_who_waits() {
 #[test]
 fn a_new_token_refused_too_stops_that_mailbox_and_no_other() {
     let bench = Bench::new();
-    let (account, other) = (bench.person("alba", &["modify"]), bench.person("bruno", &["modify"]));
-    let mail = bench.mail(&[&account, &other]);
+    let (account, other) = (over_api(bench.person("alba", &["modify"])), over_api(bench.person("bruno", &["modify"])));
+    let mail = bench.mail();
     mail.list_labels(&account).unwrap();
     let renewals = bench.state()["renewals"].as_u64().unwrap();
     bench.fail(&account, "labels.list", json!({"error": "unauthorized", "times": 2}));
@@ -384,13 +251,19 @@ fn refused_in_every_way() {
 
 const NAMES: [&str; 3] = ["From", "Subject", "Date"];
 
+/// In the order of `ids`.
+fn headers(api: &GmailApi, call: &Call, ids: &[String]) -> AppResult<Vec<Option<Value>>> {
+    let mut found = vec![None; ids.len()];
+    api.headers(call, ids, &NAMES, &mut |at, message| found[at] = message).map(|()| found)
+}
+
 #[test]
 fn twenty_five_headers_travel_together_for_five_hundred_units() {
     let bench = Bench::new();
     let account = bench.person("alba", &["modify"]);
     let mut ids = bench.archive(&account, 24);
     ids.insert(7, "abc".into());
-    let found = bench.api().headers(&bench.background(&account), &ids, &NAMES).unwrap();
+    let found = headers(&bench.api(), &bench.background(&account), &ids).unwrap();
     let requests = bench.requests();
     assert_eq!(batches(&requests), [25]);
     assert_eq!(requests.iter().map(|request| request["units"].as_u64().unwrap()).sum::<u64>(), 500);
@@ -410,7 +283,7 @@ fn a_limit_shrinks_the_batch_and_every_message_still_comes() {
     let account = bench.person("alba", &["modify"]);
     let ids = bench.archive(&account, 100);
     bench.fail(&account, "messages.get", json!({"error": "userQuota"}));
-    let found = bench.api().headers(&bench.background(&account), &ids, &NAMES).unwrap();
+    let found = headers(&bench.api(), &bench.background(&account), &ids).unwrap();
     assert!(ids.iter().zip(&found).all(|(id, message)| message.as_ref().is_some_and(|message| message["id"] == id.as_str())));
     let requests = bench.requests();
     // One part came back: 24 are good and are not asked again.
@@ -427,7 +300,7 @@ fn a_batch_refused_whole_or_cut_short_is_taken_up_again() {
     let api = bench.api();
     let whole = |how: Value| {
         bench.fail(&account, "batch", how);
-        let found = api.headers(&bench.background(&account), &ids[..25], &NAMES).unwrap();
+        let found = headers(&api, &bench.background(&account), &ids[..25]).unwrap();
         assert!(found.iter().all(Option::is_some));
         (batches(&bench.requests()), bench.waited())
     };
@@ -440,7 +313,7 @@ fn a_batch_refused_whole_or_cut_short_is_taken_up_again() {
 
     bench.fail(&account, "messages.get", json!({"lost": true, "times": 3}));
     bench.fail(&account, "messages.get", json!({"error": "unavailable", "times": 2}));
-    let found = api.headers(&bench.background(&account), &ids, &NAMES).unwrap();
+    let found = headers(&api, &bench.background(&account), &ids).unwrap();
     assert!(found.iter().all(Option::is_some));
     assert_eq!(bench.requests().len(), 65);
 }
@@ -487,7 +360,7 @@ fn two_processes_count_together_and_stay_within_the_quota() {
     let ids = bench.archive(&account, 200);
     std::thread::scope(|scope| {
         for _ in 0..2 {
-            scope.spawn(|| assert!(bench.api().headers(&bench.background(&account), &ids, &NAMES).unwrap().iter().all(Option::is_some)));
+            scope.spawn(|| assert!(headers(&bench.api(), &bench.background(&account), &ids).unwrap().iter().all(Option::is_some)));
         }
     });
     let requests = bench.requests();
@@ -507,8 +380,8 @@ fn two_processes_count_together_and_stay_within_the_quota() {
 #[test]
 fn a_write_is_asked_once_whatever_the_answer() {
     let bench = Bench::new();
-    let account = bench.person("alba", &["modify"]);
-    let mail = bench.mail(&[&account]);
+    let account = over_api(bench.person("alba", &["modify"]));
+    let mail = bench.mail();
     bench.fail(&account, "drafts.create", json!({"error": "unavailable"}));
     let error = mail.save_remote_draft(&account, &draft(&account)).unwrap_err();
     assert!(error.code == "external" && error.message.starts_with("Gmail draft create failed; synchronize before retrying"), "{error:?}");

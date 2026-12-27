@@ -412,9 +412,9 @@ fn comparing_over_the_api_announces_and_changes_nothing() {
         // What the comparison sees of every message: identifier, unread, starred.
         let compared = || -> BTreeSet<(u64, bool, bool)> {
             let ids: Vec<String> = listed(&api, &account, "").iter().map(|id| format!("{id:x}")).collect();
-            let found = api.headers(&Call::long(&account), &ids, &["Subject"]).unwrap();
-            ids.iter().zip(found).map(|(id, message)| {
-                let message = message.unwrap();
+            let mut found = Vec::new();
+            api.headers(&Call::long(&account), &ids, &["Subject"], &mut |at, message| found.push((&ids[at], message.unwrap()))).unwrap();
+            found.into_iter().map(|(id, message)| {
                 let has = |label: &str| message["labelIds"].as_array().into_iter().flatten().any(|one| one == label);
                 (u64::from_str_radix(id, 16).unwrap(), has("UNREAD"), has("STARRED"))
             }).collect()

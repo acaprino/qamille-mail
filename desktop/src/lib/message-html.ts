@@ -26,13 +26,41 @@ const REMOTE_SOURCES: Record<RemoteContent, string> = {
   all: 'img-src data: cid: https: http:; font-src data: https:',
 };
 
+// The tags that the parser opens again in every block after the one where they were left open, each with its attributes.
+const REOPENED =
+  /<(?:big|code|em|font|small|strike|strong|tt|[bisu])(?=[\s/>])(?:[\s/]+|[^\s/>][^\s/>=]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]*))?)*/gi;
+
+/** Whether the parser of the browser would stop the window on `html`. What a message never closes costs it more with every tag
+ *  that follows: 25 KB are enough for a minute. So it reads the message a little at a time, and may be too late. */
+function tangled(html: string): boolean {
+  // How many can be open at once: of the same tag, three.
+  const times = new Map<string, number>();
+  for (const tag of html.match(REOPENED) ?? []) times.set(tag, Math.min(3, (times.get(tag) ?? 0) + 1));
+  let open = 0;
+  for (const count of times.values()) open += count;
+  // With a thousand open, a single tag takes most of a second.
+  if (open > 1000) return true;
+  const doc = document.implementation.createHTMLDocument('');
+  doc.open();
+  // An ordinary message takes a tenth of this at most.
+  const end = performance.now() + 300 + html.length / 2000;
+  for (let from = 0, to = 0; from < html.length; from = to) {
+    to = open > 150 ? html.indexOf('<', from + 1) : from + 512;
+    if (to < 0) to = html.length;
+    doc.write(html.slice(from, to));
+    if (performance.now() > end) return true;
+  }
+  return false;
+}
+
 /**
  * Sanitize received HTML and wrap it as the complete document of a sandboxed `srcdoc` frame.
  * Scripts never run: the frame has no `allow-scripts`, and the policy below allows
- * no script source. `remote` says what the frame may ask of the web; both parsers used here make a document without a
- * window, which asks for nothing. `blocked`: a remote picture was kept out.
+ * no script source. `remote` says what the frame may ask of the web; the parsers used here make a document without a
+ * window, which asks for nothing. `blocked`: a remote picture was kept out. `null` for a message that would stop the window.
  */
-export function messageDocument(html: string, dark: boolean, remote: RemoteContent): { srcDoc: string; blocked: boolean } {
+export function messageDocument(html: string, dark: boolean, remote: RemoteContent): { srcDoc: string; blocked: boolean } | null {
+  if (tangled(html)) return null;
   const clean = DOMPurify.sanitize(html, {
     WHOLE_DOCUMENT: true,
     FORBID_TAGS: ['form', 'input', 'button', 'textarea', 'select', 'iframe', 'object', 'embed', 'base', 'meta', 'link'],

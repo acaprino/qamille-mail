@@ -309,6 +309,12 @@ try {
   await page.waitForTimeout(500);
   assert.equal(await iframe.evaluate(element => element.getBoundingClientRect().height), stopped, 'The frame stops growing');
 
+  // What a message never closes makes the parser slower with every tag: this one, of 25 KB, would take a minute.
+  await page.evaluate(([id, html, body]) => window.__previewEdit(id, { body_html: html, body }),
+    [4, `<p>${Array.from({ length: 1000 }, (_, i) => `<font color="#${i}">`).join('')}</p>${'<p>x'.repeat(1000)}`, 'The words of the message.']);
+  await page.getByText('Design review moved to 3 pm', { exact: true }).first().click();
+  await expect(page.locator('article.message-body')).toHaveText('The words of the message.');
+
   // A large picture named in many places fills only the first ones: each of them costs the window its whole address.
   await page.evaluate(([id, html]) => window.__previewEdit(id, { body_html: html }), [7, '<img src="cid:grande@studio" alt="">'.repeat(40)]);
   await page.getByText('Your monthly statement is ready', { exact: true }).first().click();

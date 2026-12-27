@@ -1,4 +1,4 @@
-import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { call } from '../lib/api';
 import { cleanLink } from '../lib/clean-link';
 import { tr } from '../lib/i18n';
@@ -41,13 +41,15 @@ function scrollToFragment(doc: Document, fragment: string) {
 
 export type MessageHtmlProps = {
   html: string;
+  /** What is read in place of a message that would stop the window: its text. */
+  text: ReactNode;
   /** Whose text it is, to ask for the pictures it carries: a message, or the one attached to it there. */
   source: { emailId: number; attachmentId?: number; path?: number[] };
   notify: (message: string, error?: boolean) => void;
   dark: boolean;
 };
 
-export default function MessageHtml({ html, source, notify, dark }: MessageHtmlProps) {
+export default function MessageHtml({ html, text, source, notify, dark }: MessageHtmlProps) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(160);
   const choices = useContext(Reading);
@@ -56,7 +58,7 @@ export default function MessageHtml({ html, source, notify, dark }: MessageHtmlP
   const [asked, setAsked] = useState<string | null>(null);
   if (asked !== null && (asked !== html || !choices.block_remote_images)) setAsked(null);
   const remote = !choices.block_remote_images ? 'all' : asked === html ? 'images' : 'none';
-  const { srcDoc, blocked } = useMemo(() => messageDocument(html, dark, remote), [html, dark, remote]);
+  const page = useMemo(() => messageDocument(html, dark, remote), [html, dark, remote]);
   const wired = useRef<Document | null>(null);
   // What became of the pictures the message carries, by Content-ID (`null`: not there, or not drawn). A change of scheme
   // makes another document, and they are not asked again.
@@ -214,6 +216,7 @@ export default function MessageHtml({ html, source, notify, dark }: MessageHtmlP
   // The frame's `load` waits for every remote image: until a slow one answers, the message would be cut at
   // its first height and a link would navigate the frame. It is wired as soon as its document is parsed.
   useLayoutEffect(() => {
+    if (!page) return;
     const before = frame.current?.contentDocument;
     function ready() {
       const doc = frame.current?.contentDocument;
@@ -222,16 +225,25 @@ export default function MessageHtml({ html, source, notify, dark }: MessageHtmlP
     }
     waiting.current = requestAnimationFrame(ready);
     return () => cancelAnimationFrame(waiting.current);
-  }, [srcDoc]);
+  }, [page]);
   function loaded() {
     cancelAnimationFrame(waiting.current);
     wire();
     measure(true);
   }
 
+  if (!page)
+    return (
+      <>
+        <Note announce={false} title={tr('Solo il testo', 'Text only')}>
+          {tr('Con la sua impaginazione questo messaggio bloccherebbe la finestra.', 'With its layout this message would stop the window.')}
+        </Note>
+        {text}
+      </>
+    );
   return (
     <>
-      {blocked && (
+      {page.blocked && (
         <Note
           announce={false}
           title={tr('Immagini remote bloccate', 'Remote images blocked')}
@@ -256,7 +268,7 @@ export default function MessageHtml({ html, source, notify, dark }: MessageHtmlP
           ref={frame}
           title={tr('Contenuto del messaggio', 'Message content')}
           sandbox="allow-same-origin"
-          srcDoc={srcDoc}
+          srcDoc={page.srcDoc}
           style={{ height: `${height}px` }}
           onLoad={loaded}
         ></iframe>

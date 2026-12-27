@@ -83,6 +83,9 @@ export default function AttachedMessageView({
     // load reads the current props itself.
   }, [emailId, attachmentId, pathKey]);
 
+  const text = message && (
+    <article className="message-body">{message.body}</article>
+  );
   return (
     // Content, not interface: selectable and copied as text (Sigrid's data-selectable).
     <Column gap="md" aria-busy={loading} data-selectable="">
@@ -125,10 +128,8 @@ export default function AttachedMessageView({
             ]}
           />
           {message.body_html ? (
-            <MessageHtml key={`${emailId}:${attachmentId}:${pathKey}`} html={message.body_html} source={{ emailId, attachmentId, path }} notify={notify} dark={dark} />
-          ) : (
-            <article className="message-body">{message.body}</article>
-          )}
+            <MessageHtml key={`${emailId}:${attachmentId}:${pathKey}`} html={message.body_html} text={text} source={{ emailId, attachmentId, path }} notify={notify} dark={dark} />
+          ) : text}
           {!!message.attachments.length && (
             <ItemGroup title={tr('Allegati', 'Attachments')} count={message.attachments.length}>
               <ItemList aria-label={tr('Allegati', 'Attachments')}>

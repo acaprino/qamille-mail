@@ -64,6 +64,9 @@ impl AttachmentGateway for Files {
     fn read_text(&self, _: &Attachment) -> AppResult<String> {
         Ok(String::new())
     }
+    fn read_bytes(&self, _: &Attachment) -> AppResult<Vec<u8>> {
+        Ok(b"%PDF-1.4".to_vec())
+    }
 }
 
 struct Desk {

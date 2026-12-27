@@ -13,6 +13,7 @@ use qamille::{
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
+    io::Write,
     path::PathBuf,
     sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU64, Ordering::SeqCst}, mpsc},
     time::{Duration, Instant},
@@ -487,5 +488,6 @@ fn pu03_an_original_is_read_once_within_its_limit_and_the_times_are_measured() {
     let warm_time = started.elapsed();
     assert!(cold.body_html.len() > 700_000 && warm.body_html == cold.body_html);
     assert!(stats.bytes >= warm.body_html.len() && stats.peak_bytes <= PRELOAD_BYTES, "{stats:?}");
-    println!("open: cold {cold_time:?}, prepared {warm_time:?}; {:?}", mail.preload_stats());
+    // Straight to the output of the process: the text a passing test prints is not in the log of Verify.
+    let _ = writeln!(std::io::stderr(), "open: cold {cold_time:?}, prepared {warm_time:?}; {:?}", mail.preload_stats());
 }

@@ -239,12 +239,15 @@ evicts an opened text, because that one may have cost a download.
    order on screen after 120 ms.
 2. `MailService::preload` accepts only a newer generation and disowns the work of
    the one before, also when the new list is empty. An explicit opening goes first.
+   When it asks for a text that is being prepared, it waits for that one, which is
+   kept whatever generation asked for it.
 3. The provider port `load_local_body` returns a text only from local files. Its
    default is «nothing here»: Gmail and plain IMAP never open a connection for a
    neighbour. The certified adapter reads originals up to a quarter of the entry
    limit, since the envelope, its parts and the text are in memory together.
 4. Access, account and revision are checked before reading and again before the
-   text is kept. A missing, oversized or changed entry is skipped in silence.
+   text is kept. A missing, oversized or changed entry is skipped in silence, and so
+   is one that makes its reader panic. Each gives its reserved bytes back.
 
 `pause_preload` frees the neighbours while the window is in the tray or Windows
 signals low memory (`desktop/src-tauri/src/memory.rs`). `forget_account` drops
@@ -260,23 +263,31 @@ Saved searches persist the criteria and scope in the local profile
 keeps, orders and deletes them. A stale revision is refused. The workspace snapshot
 says for each one why it cannot run now, if it cannot. The interface then opens its
 editor and runs nothing. The dates of a period and the accounts become a query when
-the search is opened. The unread count is an ordinary local `MailService::list`.
+the search is opened. A folder that a saved search names is valid also when it is empty.
+
+`MailService::count_unread` counts the unread mail of all of them in one pass, with the
+same filters as the list. It uses only what is on this computer and reads no file: what
+is missing makes the count partial.
 
 The original of a message has a path of its own (`application/original.rs`).
 `OriginalService` holds the bytes of one original while its panel is open and answers
 pages of text, places found and the bytes to save. `domain/original.rs` lists the
 messages inside it by MIME section. The panel names each opening with a token, so a
-late answer cannot reach another one. The row, its account and its permission are
-checked before every answer. `original_missing` is the only case where the interface
-offers a rebuilt copy, through the ordinary export.
+late answer cannot reach another one. The last token closed is kept too: the request to
+open can arrive after the one to close, and then reads nothing. Closing waits for a
+message that is being decoded, so it never runs on the thread of the window. A page can
+end inside a line, and words that go on in the next one are found too. The row, its
+account and its permission are checked before every answer. `original_missing` is the
+only case where the interface offers a rebuilt copy, through the ordinary export.
 
 Message rules use one evaluator for preview and execution (`domain/message_rule.rs`).
 The answer is yes, no or unknown, and an unknown one never acts. The rules are the
 `rules` row of `meta`, in their order. The first active one that matches decides.
 
 - `RuleService` (`application/message_rules.rs`) keeps the rules and one preview, in
-  memory. Applying it to earlier mail compares the rules and every candidate again
-  and refuses with `rule_preview_changed` when anything differs.
+  memory. Applying it to earlier mail compares the whole mailbox with the preview
+  before the write, and in the write the rules and the messages to change. It refuses
+  with `rule_preview_changed` when anything differs.
 - `MailService::sync_selected` calls `message_rule::receive` in the transaction of
   the merge, before the notifications. The first sync of a mailbox calls `imported`
   instead, so that nothing it brought in is new for a rule.
@@ -285,20 +296,32 @@ The answer is yes, no or unknown, and an unknown one never acts. The rules are t
   not an arrival. Only one noted as `Waiting` is looked at again.
 - Messages are read without their texts (`Parts::Heads`), a few at a time. The preview
   and its confirmation look at the messages of one mailbox. Everything else asks for
-  the messages it is about, never for the whole archive.
+  the messages it is about. Only a sync with thousands of decisions (`FEW`) looks at
+  the whole mailbox at a glance to see which of them are still there.
 - A decision is a row of `rule_decisions`, one for each message and occasion. An
-  arrival listed twice, or again after a restart, is decided once.
+  arrival listed twice, or again after a restart, is decided once. A new kind of
+  condition, action or state needs a new `SCHEMA_VERSION`: a Qamille that knows the
+  rules and not the kind could no longer open the profile.
 - Actions run in the confirmation queue (`UndoService`), with no undo window. The
   decision holds the ID of its queue row. Such rows are neither shown nor projected.
   Each mailbox has its own room in the queue (`RUNNING`), so that one that cannot be
-  reached does not hold the others.
-- `give_way` cancels what a rule had still to do to a message when the person acts on
-  the same part of it. `drop_moot` removes a row that the message no longer needs.
+  reached does not hold the others. `feed` fills it, arrivals before earlier mail: what
+  is not in the queue yet can still be stopped.
+- The queue carries out the person's rows first, and never in one batch with those of a
+  rule: refused together, the person would see their own action fail.
+- `give_way` cancels what a rule had still to do or to decide about a message when the
+  person acts on the same part of it. `drop_moot` removes a row that the message no
+  longer needs.
 - A message that a rule may archive or mark read leaves the notification until the
   outcome. A failure or a lost answer announces it, together with the others that
   wait in that mailbox. A turn to wait for in the queue announces nothing.
 - An answer lost while the provider worked becomes `Uncertain`. The next sync looks
-  at the message and either closes the decision or queues it again.
+  at the copy of the message, whether the provider listed it or not, and either closes
+  the decision or queues it again. `stop` ends such a decision too. The next sync then
+  only says how it went (`RuleDecision::unseen`).
+- A rule that changes gives up its failures (`give_up`), and what it did before can
+  still be taken back. `take_back` covers every application to earlier mail, and
+  `Tally::former` counts the changes that come from an action the rule had before.
 - Only the desktop process calls `UndoService::run_rules`. In another process the
   arrivals are noted as `Waiting` for it.
 - Over the Gmail API the headers do not name the files. `MailService::reconsider`
@@ -501,8 +524,9 @@ validation, which is an error and not a question, then the advice.
 
 - `domain/send_review.rs` is a pure function of the draft, for every mailbox. It
   looks for a promised file among the author's own words and for a missing
-  subject. Its list of expressions has a version. Quotations, signatures,
-  addresses and markup do not count.
+  subject. Its list of expressions has a version. A denial just before an expression
+  silences it, and for some so do the words about a file of somebody else.
+  Quotations, signatures, addresses and markup do not count.
 - The PEC adapter measures the encoded message with the same writer as delivery.
 
 The composer's Send calls `UndoService::queue_send` with the revision and the

@@ -35,14 +35,20 @@ L'avviso considera quello che hai scritto tu. Ignora la firma, le citazioni dell
 risposte e gli indirizzi web. Il logo della firma non conta come allegato.
 Se il file è già stato consegnato in un altro modo, puoi scegliere **Invia comunque**.
 
-| Lingua | Parole che fanno comparire l'avviso | Parole che lo evitano nella stessa frase |
-| --- | --- | --- |
-| Italiano | «in allegato», «allego», «ti allego», «vi allego», «trovi allegato», «vedi» e il nome di un file | «nessun allegato», «senza allegati», «non allego», «non ti allego», «non vi allego» |
-| Inglese | «please find attached», «I've attached», «see attached», «see» e il nome di un file | «no attachments» |
+| Lingua | Frasi che fanno comparire l'avviso |
+| --- | --- |
+| Italiano | «Ti allego la fattura», «Alleghiamo la fattura», «Ho allegato il contratto», «In allegato il contratto», «Trovi allegata la fattura», «La fattura è allegata», «Ti mando la fattura allegata», «Vedi allegato», «Ecco il file offerta.pdf» |
+| Inglese | «I attach the invoice», «I have attached the contract», «I'm attaching the invoice», «Please find attached», «Please see the attached invoice», «The invoice is attached», «See attached», «Here's the file report.pdf» |
+
+Qamille non chiede nulla se nella stessa frase dici che il file non c'è, o non ancora:
+«Nessun allegato», «Non lo allego», «Se vuoi te lo allego». Non chiede nemmeno quando
+parli del file di un altro: «Grazie per il file in allegato», «Manca il file in
+allegato», «Mi mandi la fattura in allegato?».
 
 I nomi di file riconosciuti finiscono in PDF, DOCX, XLSX, PPTX o ZIP. Maiuscole e
 spazi non contano. Con altre parole, come «ti mando il file», l'avviso non compare.
-Il controllo avviene sul tuo computer e non usa l'AI. Questa è la versione 1 dell'elenco.
+Compare invece anche per un file promesso per dopo, come in «Domani ti allego la fattura».
+Il controllo avviene sul tuo computer e non usa l'AI. Questa è la versione 2 dell'elenco.
 
 ## 3. Inviare senza oggetto
 
@@ -57,9 +63,10 @@ versione della bozza. Il tempo per **Annulla** inizia solo quando il messaggio
 entra in coda. Un indirizzo errato o un file ancora in caricamento impediscono
 comunque l'invio.
 
-La domanda compare solo quando premi **Invia**. I messaggi programmati, le riprove
-dopo un errore di rete e gli invii chiesti da un [assistente](mcp-specifica.md)
-seguono le loro regole e non aprono finestre.
+La domanda compare solo quando premi **Invia**, con la sua bozza davanti anche se nel
+frattempo ne hai aperta un'altra. I messaggi programmati, le riprove dopo un errore di
+rete e gli invii chiesti da un [assistente](mcp-specifica.md) seguono le loro regole e
+non aprono finestre.
 
 ## 4. Salvare una ricerca
 
@@ -78,11 +85,14 @@ seguono le loro regole e non aprono finestre.
 
 Il nome della vista è libero. La prima ricerca si basa sull'etichetta assegnata
 da te e non verifica i pagamenti. Un filtro come **Ultimi 7 giorni** si aggiorna
-a ogni apertura. Se una casella è stata rimossa, Qamille ti chiede di rivedere
-l'ambito senza estenderlo alle altre.
+a ogni apertura. Non si può salvare insieme con una data scritta nella ricerca, come
+`before:2026-12-25`: scegli l'uno o l'altra. Se una casella è stata rimossa, Qamille ti
+chiede di rivedere l'ambito senza estenderlo alle altre. Una cartella rimasta vuota va
+bene e dà un elenco vuoto.
 
-Il numero accanto al nome conta i messaggi non letti già su questo computer. Con
-«3+» la ricerca non copre ancora tutta la posta.
+Il numero accanto al nome conta i messaggi non letti già su questo computer, senza
+chiedere nulla alla rete. Con «3+» la ricerca non copre ancora tutta la posta o c'è un
+testo che Qamille non ha ancora letto.
 
 Con il tasto destro sulla ricerca puoi modificarla, rinominarla, spostarla o eliminarla.
 Eliminare una ricerca lascia intatte le email. Cancellare la cronologia delle
@@ -96,14 +106,16 @@ fornitore sotto la stessa etichetta.
 
 1. Fai clic destro sul singolo messaggio e scegli **Crea regola**. Da tastiera
    usa **Maiusc+F10** sulla riga. Trovi il comando anche in **Altre azioni sul messaggio**.
-2. Verifica la casella e il mittente proposti. Aggiungi, per esempio, il testo
+2. Verifica la casella e il mittente proposti. Un indirizzo incollato con il nome,
+   come `Fornitore <ordini@fornitore.example>`, va bene. Aggiungi, per esempio, il testo
    «preventivo» in **Oggetto contiene**. Un campo vuoto non conta. Con più campi
    scegli se devono valere tutti o almeno uno.
 3. In **Azione** scegli **Applica etichetta** e poi «Preventivi». L'etichetta deve
    esistere già. Puoi anche scegliere **Segna come letto** o **Archivia**.
 4. Premi **Anteprima**. Vedi quanti messaggi corrispondono e quanti cambierebbero.
    Le schede separano quelli già a posto, quelli di un'altra regola, quelli da
-   verificare e quelli esclusi. Finora non è cambiato nulla.
+   verificare, cioè appena arrivati e senza ancora l'elenco dei file, e quelli
+   esclusi. Finora non è cambiato nulla.
 5. Con **Salva regola** la regola vale per la posta che arriva da quel momento.
    Se ci sono messaggi precedenti che cambierebbero, Qamille li mostra. Premi
    **Chiudi** per lasciarli stare o **Applica ai messaggi in anteprima** per
@@ -111,18 +123,23 @@ fornitore sotto la stessa etichetta.
 
 Le regole funzionano su questo dispositivo quando Qamille sincronizza la posta.
 Valgono anche per la posta arrivata mentre Qamille era chiuso. Per ogni messaggio
-decide la prima regola attiva che corrisponde. Le ricevute PEC restano fuori.
+decide la prima regola attiva che corrisponde. Le ricevute PEC restano fuori. Le regole
+lavorano su pochi messaggi alla volta e le tue azioni passano sempre avanti.
 
 In **Impostazioni → Posta → Regole** trovi l'elenco con gli esiti. Da lì puoi:
 
-- spegnere una regola, così non inizia più nulla;
+- spegnere una regola, così non inizia più nulla e i messaggi in attesa restano come sono;
 - modificarla, spostarla su o giù, applicarla alla posta precedente o eliminarla;
 - usare **Interrompi** mentre lavora sulla posta precedente e **Riprova** per i
-  messaggi non riusciti;
-- annullare ciò che ha cambiato, dove il messaggio è ancora come lo ha lasciato la
-  regola. Quelli che hai spostato altrove restano dove sono.
+  messaggi non riusciti. Se modifichi la regola, gli errori di prima si chiudono;
+- annullare ciò che ha cambiato, in tutte le volte che l'hai applicata, dove il messaggio
+  è ancora come lo ha lasciato la regola. Quelli che hai spostato altrove restano dove
+  sono. Se nel frattempo hai cambiato l'azione, la domanda dice quante modifiche vengono
+  da quella di prima.
 
 Se la regola non riesce, il messaggio resta dov'è e la notifica arriva lo stesso.
+Se elimini in Gmail l'etichetta che una regola applica, la regola la crea di nuovo:
+prima cambia o elimina la regola.
 
 ## 6. Bloccare le immagini remote
 
@@ -140,6 +157,11 @@ non passa alla risposta successiva né a un'email allegata. Se lasci disattivato
 il blocco, le immagini esterne si caricano all'apertura come di consueto.
 Nessuna delle due impostazioni le carica durante il precaricamento.
 
+Il blocco vale anche quando apri una bozza con immagini esterne, per esempio iniziata in
+Gmail. Al loro posto vedi un riquadro grigio, e **Carica immagini** le mostra. Nel
+messaggio inviato restano. Le immagini che incolli mentre scrivi si caricano invece
+subito. Nelle risposte dell'assistente un'immagine citata da un messaggio resta testo.
+
 ## 7. Aprire e copiare un link
 
 Quando apri o copi un indirizzo web da un messaggio, Qamille rimuove i parametri
@@ -151,10 +173,10 @@ pubblicitari che riconosce. Puoi disattivare questa funzione in
 | `https://negozio.example/ordine?id=42&utm_source=mail#stato` | `https://negozio.example/ordine?id=42#stato` |
 | `https://negozio.example/file?sig=abc&utm_source=mail` | Invariato perché sembra firmato. |
 
-Fermati con il mouse su un link per leggere l'indirizzo che si aprirà. Con il
-tasto destro trovi **Apri link** e **Copia link**, poi **Apri link originale** e
-**Copia link originale**. Usa gli ultimi due se la pagina si comporta diversamente
-dal previsto. I link di accesso,
+Fermati con il mouse su un link per leggere l'indirizzo che si aprirà. Se ci arrivi con
+**Tab**, lo annuncia il lettore di schermo. Con il tasto destro trovi **Apri link** e
+**Copia link**, poi **Apri link originale** e **Copia link originale**. Usa gli ultimi
+due se la pagina si comporta diversamente dal previsto. I link di accesso,
 disiscrizione o pagamento riconosciuti restano intatti. La pulizia non cambia la
 mail salvata e non garantisce l'anonimato della visita.
 
@@ -166,6 +188,10 @@ della singola riga. Scegli **Intestazioni** per controllare, ad esempio,
 come testo, con le parti MIME e le loro codifiche. Puoi cercare una parola con
 **Trova successivo**, copiare una selezione o usare **Scarica originale .eml**.
 Un messaggio lungo è diviso in parti, con le frecce per passare dall'una all'altra.
+La ricerca le guarda tutte.
+
+Se sopra un messaggio leggi **Solo il testo**, la sua impaginazione avrebbe bloccato la
+finestra. Qui ne trovi il sorgente completo.
 
 Se il messaggio ne contiene altri, l'elenco in alto permette di scegliere quale leggere.
 

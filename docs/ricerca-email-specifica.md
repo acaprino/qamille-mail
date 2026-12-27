@@ -159,7 +159,7 @@ La nuova grammatica conserva ciò che oggi funziona, salvo i cambiamenti elencat
 | Sintassi attuale | Oggi | Nuova regola |
 | --- | --- | --- |
 | `tag:`, `folder:` | Equivalenti di `label:` e `in:`. | Restano alias. |
-| `in:` con un altro nome di cartella | Confronta il nome della cartella locale. | Resta valido per le cartelle esistenti; un nome inesistente è un errore visibile. |
+| `in:` con un altro nome di cartella | Confronta il nome della cartella locale. | Resta valido per le cartelle esistenti e per quelle che una ricerca salvata nomina, anche se vuote; un altro nome è un errore visibile. |
 | `has:document`, `has:spreadsheet`, `has:presentation`, `has:reminder` | Filtri attivi. | Restano validi. |
 | `is:unreplied`, `is:done`, `is:task` | Filtri attivi. | Restano validi. |
 | `before:` e `after:` con `AAAA/MM/GG` | Accettati. | Restano validi. |

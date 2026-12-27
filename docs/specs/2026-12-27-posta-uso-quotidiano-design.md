@@ -67,8 +67,9 @@ testi già scaricati nella sessione contano come pronti e non si duplicano. Un
 vicino usa solo lo spazio che questi lasciano. L'originale di una PEC si prepara
 fino a 1 MiB, perché busta, parti decodificate, messaggio interno e testo ricavato
 possono occupare insieme quattro volte tanto. Quando finisce la scarsità di
-memoria il lavoro riprende alla selezione successiva. Un vicino chiesto di nuovo
-mentre si legge viene tenuto, senza una seconda lettura. Il testo scaricato per il
+memoria il lavoro riprende alla selezione successiva. Un vicino chiesto di nuovo, o
+aperto, mentre si legge viene tenuto, senza una seconda lettura. Un testo che manda in
+errore il lettore libera lo spazio riservato. Il testo scaricato per il
 clic su una notifica di Windows resta un download distinto, che usa la rete. Non fa
 parte del precaricamento né dei suoi contatori.
 
@@ -80,26 +81,40 @@ visibile scritto dall'utente, con spazi normalizzati, confronto senza distinzion
 di maiuscole e confini di parola. Esclude firme, testo citato, messaggi inoltrati,
 markup, destinazioni dei link e URL. Il rilevamento è deterministico e locale.
 
-Il primo elenco di espressioni comprende «in allegato», «ti allego», «vi allego»,
-«allego», «trovi allegato», «please find attached», «I've attached» e «see attached».
-Si riconoscono anche «vedi» e «see» seguiti da un nome di file con estensione
-PDF, DOCX, XLSX, PPTX o ZIP. Le negazioni «nessun allegato», «senza allegati»,
-«non allego» (anche «non ti allego» e «non vi allego») e «no attachments»
-escludono solo la frase corrispondente. Una promessa in un'altra frase resta
-valida. L'elenco è versionato e coperto da esempi per lingua. La versione 1 è
-nella [guida](../posta-uso-quotidiano.md#2-controllare-gli-allegati) e in
-[`send_review.rs`](../../app/src/domain/send_review.rs).
+L'elenco delle espressioni è versionato e coperto da esempi per lingua. La versione 2 è
+in [`send_review.rs`](../../app/src/domain/send_review.rs), con gli esempi nella
+[guida](../posta-uso-quotidiano.md#2-controllare-gli-allegati) e nelle
+[prove](../../app/tests/send_review.rs). Ha due gruppi.
+
+- **Lo dice solo chi manda il file.** «Allego», «alleghiamo», «si allega», «ho allegato»,
+  «in allegato» seguito da «trovi» o da un articolo, «allegata la fattura» a inizio frase,
+  «I attach», «I have attached», «I'm attaching», «attached is». Tacciono solo con una
+  negazione.
+- **Può parlare del file di un altro.** «In allegato», «trovi … allegato», «ti mando …
+  allegato», «vedi allegato», «è allegata», «come da … allegato», «find … attached»,
+  «see attached», «is attached», e «vedi», «ecco», «ti mando», «see» o «here's» con un nome
+  di file PDF, DOCX, XLSX, PPTX o ZIP. Tacciono anche con le parole di chi il file lo
+  riceve o lo aspetta, come «grazie», «ricevuto», «manca», «mandami», «thanks» e «received».
+
+Sono negazioni parole come «non», «senza», «nessun», «se», «not» e «without». Una parola
+fa tacere l'espressione solo se ne fa parte o sta nelle quattro prima, senza punteggiatura
+né una congiunzione come «ma» in mezzo. «Non vengo ma ti allego il verbale» quindi chiede.
+Una promessa in un'altra frase resta valida. Restano due domande in più: un file promesso
+per un altro giorno («Domani ti allego la fattura») e «Ho ricevuto in allegato il contratto».
 
 Firma e testo citato sono campi separati nelle bozze di Qamille. In una bozza
 importata dal gestore stanno nel corpo: li distinguono la citazione, la riga «-- »
-e l'intestazione di un inoltro. Le sue immagini nel testo sono anche fra gli
+e l'intestazione nota di un inoltro. Un altro titolo fra trattini, o una citazione
+lasciata aperta, non nasconde ciò che segue. Le sue immagini nel testo sono anche fra gli
 allegati: contano come file solo quelle in più rispetto ai richiami `cid:` del corpo.
 In un inoltro fatto da Qamille ogni file dell'originale parte come allegato, quindi conta.
 
 | Caso | Avviso atteso senza file effettivo |
 | --- | --- |
 | «In allegato il contratto», «Ti allego la fattura», «Vedi offerta.pdf», «Please find attached» | Sì |
+| «Ho allegato il contratto», «La fattura è allegata», «I have attached the contract» | Sì |
 | «Nessun allegato», «Senza allegati», «Ti invierò il documento domani» | No |
+| «Se vuoi te lo allego», «Grazie per il file in allegato», «Mi mandi la fattura in allegato?» | No |
 | «In allegato» presente solo nella risposta citata, nella firma o in un URL | No |
 | Testo «In allegato», logo della firma o immagine incollata soltanto nel corpo | Sì |
 | Stesso testo con un file disponibile allegato alla bozza o mantenuto nell'inoltro | No |
@@ -123,7 +138,8 @@ messaggio senza oggetto non diventa l'oggetto della risposta o di una bozza impo
 quelli specifici del gestore, compresi quelli Aruba PEC. Denominazioni stabili
 distinguono `missing_attachment` e `missing_subject`. Il dialogo offre le correzioni
 pertinenti, **Torna alla bozza** e **Invia comunque**. Esc e chiusura tornano alla
-bozza. Il focus iniziale favorisce la correzione. La conferma è vincolata a ID,
+bozza. Il focus iniziale favorisce la correzione. La bozza di cui parla la domanda torna
+davanti, anche se intanto ne è stata aperta un'altra. La conferma è vincolata a ID,
 revisione, mittente e insieme degli avvisi. Ogni cambiamento invalida l'accettazione.
 Il compositore invia con la revisione e l'elenco degli avvisi accettati. Il motore
 li ricalcola e, se non coincidono, rifiuta con `send_confirmation_required` senza
@@ -147,16 +163,18 @@ dalla sezione **Ricerche salvate** della barra laterale.
 | Dato persistente | Regola |
 | --- | --- |
 | ID, versione e posizione | L'ID resta stabile se cambiano nome e ordine. Una modifica concorrente richiede di ricaricare. |
-| Query e versione della grammatica | Forma canonica della [ricerca condivisa](../ricerca-email-specifica.md), filtri strutturati e termini liberi. Se un operatore non è riconosciuto si apre l'editor senza eseguire una ricerca più ampia. |
+| Query e versione della grammatica | Forma canonica della [ricerca condivisa](../ricerca-email-specifica.md), filtri strutturati e termini liberi. Se un operatore non è riconosciuto si apre l'editor senza eseguire una ricerca più ampia. Una vista salvata da una versione più nuova non si esegue e non si sovrascrive. Una cartella nominata da una vista resta valida anche quando si svuota. |
 | Account | Elenco esplicito di ID oppure scelta esplicita **Tutti gli account**. Solo quest'ultima comprende anche account aggiunti successivamente. |
-| Date, ambito e ordinamento | Le date assolute mantengono il giorno. Gli intervalli relativi si ricalcolano nel fuso corrente. Si conservano ordinamento e, quando la lista la offre, scelta tra parole e significato. |
+| Date, ambito e ordinamento | Le date assolute mantengono il giorno: si salvano come AAAA-MM-GG, qualunque sia il formato regionale in cui sono scritte. Gli intervalli relativi si ricalcolano nel fuso corrente. Un intervallo relativo insieme con una data nel testo è rifiutato. Si conservano ordinamento e, quando la lista la offre, scelta tra parole e significato. |
 
 Si salvano i criteri. Risultati, cursori e corpi si ricavano al momento dell'apertura.
 La cronologia è indipendente. Se manca un account selezionato, l'utente corregge
 l'ambito prima dell'esecuzione. Una nuova casella con lo stesso indirizzo non
 eredita un ID ritirato. Cancellare una vista non modifica i messaggi.
 
-Il contatore dei non letti riguarda le email distinte verificabili localmente.
+Il contatore dei non letti riguarda le email distinte verificabili localmente. Un solo
+comando conta tutte le viste e legge ogni messaggio non letto una volta. Non estrae il
+testo dei file: ciò che non è già su questo computer rende parziale il numero.
 Con copertura parziale l'indicatore dichiara il limite. Per criteri che richiedono
 un servizio, il contatore resta assente finché non è calcolabile. Aprire la barra
 laterale non invia query al server di posta o di embedding. La ricerca remota
@@ -170,8 +188,9 @@ propone il suo messaggio visibile. L'editor mostra casella e indirizzo effettivo
 del mittente, modificabili prima del salvataggio. Nessuna azione è preselezionata.
 
 - **Condizioni.** Una casella e almeno una condizione esplicita. Mittente e
-  destinatario usano indirizzi esatti, l'oggetto usa termini, gli allegati usano
-  presenza o nome. L'utente sceglie se richiedere tutte o almeno una delle condizioni.
+  destinatario usano indirizzi esatti (il nome accanto a un indirizzo incollato non
+  conta), l'oggetto usa termini, gli allegati usano presenza o nome. L'utente sceglie
+  se richiedere tutte o almeno una delle condizioni.
   Si applica la logica a tre valori della ricerca. Un dato sconosciuto non diventa
   una corrispondenza. Non si scaricano corpi per valutare la regola.
 - **Azioni.** Si sceglie una tra applicare un'etichetta esistente, segnare come
@@ -182,12 +201,16 @@ del mittente, modificabili prima del salvataggio. Nessuna azione è preseleziona
   Mostra regola, azione, account, corrispondenze, modifiche effettive, già conformi,
   escluse e indeterminate. Offre esempi e l'elenco paginato. Indica se una regola
   con priorità maggiore decide già l'azione. Non modifica messaggi, flag,
-  notifiche o dati remoti.
+  notifiche o dati remoti. Sono indeterminati i nuovi arrivi che aspettano ancora
+  l'elenco dei file. Per la posta precedente l'archivio non conserva questo dato.
 - **Attivazione.** La regola salva ID, account, ordine, condizioni, azione, stato,
   revisione e punto di attivazione. La prima regola attiva che corrisponde decide
   l'azione. Una condizione ancora indeterminata che potrebbe cambiare la precedenza
   sospende l'azione e lascia arrivare la notifica. Si rivaluta all'aggiornamento
   dei metadati. L'importazione iniziale e il recupero dello storico sono esclusi.
+  Un messaggio è nuovo se non era qui all'attivazione ed è stato ricevuto dopo, con 15
+  minuti di margine sull'orologio del computer. Con un orologio più avanti di così la
+  regola salta la posta appena arrivata.
 - **Posta precedente.** **Salva regola** riguarda solo gli arrivi successivi.
   **Applica ai messaggi in anteprima** richiede una seconda conferma con conteggio.
   Un riferimento temporaneo lega account, revisioni delle regole, permessi, ID e
@@ -199,12 +222,24 @@ del mittente, modificabili prima del salvataggio. Nessuna azione è preseleziona
   La coda registra la decisione per account, ID stabile del messaggio ed evento
   di arrivo. La stessa consegna vista in due etichette o ripetuta dopo riavvio
   non produce due azioni. Una nuova revisione della regola non rielabora lo storico.
+- **Precedenza.** Ogni casella ha nella coda al massimo cinque messaggi delle regole,
+  prima i nuovi arrivi e poi la posta precedente. Le azioni dell'utente passano
+  davanti e non viaggiano insieme con quelle di una regola, così il rifiuto dell'una
+  non fa fallire l'altra. Un'azione dell'utente sulla stessa cosa, per esempio la
+  lettura, fa decadere quella che la regola aveva ancora da fare o da decidere.
 - **Controllo.** In **Impostazioni → Posta → Regole** si modifica ordine, stato e
-  contenuto. Disattivare o cancellare ferma le operazioni ancora da avviare.
+  contenuto. Disattivare, cancellare o interrompere ferma le operazioni ancora da
+  avviare e quelle rimaste senza risposta, e lascia il posto alle altre regole.
   Ogni azione usa la coda, i controlli di concorrenza e la cronologia della posta.
   L'utente vede quante operazioni sono riuscite o fallite e può annullare quelle
-  ancora reversibili. Un esito remoto incerto richiede riconciliazione prima del
-  nuovo tentativo. I successi già confermati non si ripetono.
+  ancora reversibili, di ogni applicazione alla posta precedente. Dopo una modifica
+  gli errori della versione prima si chiudono e l'annullamento dice quante modifiche
+  vengono da quella. Un esito remoto incerto richiede riconciliazione prima del
+  nuovo tentativo: lo stabilisce la sincronizzazione seguente dalla copia del
+  messaggio, anche se l'elenco del server non lo comprende. I successi già confermati
+  non si ripetono.
+- **Etichetta eliminata.** Un'etichetta tolta in Gmail viene creata di nuovo dalla
+  regola che la applica. Per evitarlo si modifica o si elimina prima la regola.
 
 ## 6. Immagini remote
 
@@ -220,6 +255,11 @@ CSS, sfondi, font, SVG e immagini invisibili. Restano ammessi solo i contenuti
 locali sicuri e le parti `cid:` della busta corretta. Sanitizzazione, isolamento
 del documento e divieto di script valgono in entrambe le modalità.
 
+Il riquadro del lettore è alto quanto il messaggio. Le misure prese dall'altezza della
+finestra (`vh` e simili) valgono quindi su una finestra di 600 pixel. Un messaggio che
+fermerebbe la finestra, per esempio con migliaia di elementi lasciati aperti, si legge
+come testo, e il lettore lo dice.
+
 **Carica immagini** si mostra in presenza di immagini bloccate e spiega che il
 mittente può rilevare l'apertura. L'eccezione temporanea consente solo le immagini
 web del messaggio corrente. Il cambio di messaggio, la chiusura, una nuova revisione
@@ -227,6 +267,12 @@ o la revoca la azzerano. Messaggi allegati e livelli PEC hanno autorizzazioni
 indipendenti. Anteprime, stampa e precaricamento non avviano nuove richieste
 esterne. Riattivare il blocco ferma le richieste successive e rimuove le eccezioni
 temporanee. Una richiesta già trasmessa non può essere ritirata.
+
+La stessa preferenza vale per una bozza in HTML. Il compositore mostra un riquadro
+grigio al posto di ogni immagine remota, finché l'utente sceglie **Carica immagini**.
+La bozza salvata e il messaggio inviato conservano l'indirizzo originale. Fanno
+eccezione le immagini incollate, che l'editor carica subito. Una risposta
+dell'assistente può citare un mittente: le immagini in Markdown vi restano testo.
 
 ## 7. Pulizia dei collegamenti
 
@@ -250,8 +296,9 @@ originale** e **Apri link originale**, con gli stessi controlli di navigazione.
 4. Preservare i byte delle parti mantenute, ripetizioni, ordine, percorso e
    frammento. Togliere il separatore della query se rimane vuota. Ricontrollare
    schema, host, porta e percorso prima dell'apertura. La destinazione indicata
-   in anteprima, cioè nel tooltip del link, coincide con quella passata al browser. Una seconda pulizia
-   restituisce lo stesso indirizzo.
+   in anteprima, cioè nel tooltip del link, coincide con quella passata al browser.
+   Vale anche per un link in un disegno SVG, da cui si tolgono i titoli del mittente, e
+   per uno raggiunto da tastiera. Una seconda pulizia restituisce lo stesso indirizzo.
 
 ## 8. Originale del messaggio
 
@@ -259,8 +306,10 @@ originale** e **Apri link originale**, con gli stessi controlli di navigazione.
 **Intestazioni** mantiene ordine, campi ripetuti e righe ripiegate. **Sorgente**
 mostra il MIME grezzo come testo inerte con ricerca e copia. HTML, script, link e
 risorse non sono attivi. Per sorgenti estese si leggono intervalli limitati,
-indicando dimensione e porzione visibile. La vista testuale può rappresentare
-byte non decodificabili con un segnaposto. Il download conserva i byte esatti.
+indicando dimensione e porzione visibile. Ognuno si apre dall'inizio, e la ricerca
+trova anche le parole a cavallo di due. La vista testuale può rappresentare
+byte non decodificabili con un segnaposto. Il download conserva i byte esatti e
+propone sempre un nome che finisce in `.eml`.
 
 Si usa la copia locale originale verificata oppure, su richiesta, il canale del
 gestore con lettura che lascia intatti i flag. Una PEC distingue la busta esterna

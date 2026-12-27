@@ -86,7 +86,7 @@ La misura si ripete a ogni Verify nella riga «open: cold» del registro.
 previsto. Aprire il selettore, chiuderlo o correggere la bozza produce zero invii.
 
 **Realizzato** in `4349704` e `231bd78`. Le frasi sono in
-[`send_review.rs`](../../../app/src/domain/send_review.rs), versione 1. Il controllo
+[`send_review.rs`](../../../app/src/domain/send_review.rs), versione 2. Il controllo
 prima della coda è `UndoService::queue_send`. I testi degli avvisi sono passati da
 `pec.ts` a `send-review.ts` e il dialogo è `SendReviewDialog.tsx`. Prove PU04–PU06 in
 [`send_review.rs`](../../../app/tests/send_review.rs).
@@ -154,8 +154,8 @@ con la release.
 - Le caselle si salvano per numero. Un `account:` nel testo diventa una scelta
   dall'elenco. Se non si può separare dagli altri filtri il salvataggio lo rifiuta.
 - Una ricerca che non può girare com'era apre l'editor e dice perché.
-- Il contatore usa la stessa ricerca della lista, sulla posta di questo computer.
-  Con copertura parziale mostra per esempio «3+».
+- Un solo comando, `count_unread`, conta i non letti di tutte le viste con i filtri della
+  lista e con ciò che è su questo computer. Con copertura parziale mostra per esempio «3+».
 - L'elenco dei messaggi cerca solo per parole. La scelta tra parole e significato
   si salverà quando la lista la offrirà.
 - **Salva ricerca** è nel pannello sotto il campo di ricerca. Modifica, ordine e
@@ -206,18 +206,25 @@ Prove PU13–PU15 in [`message_rules.rs`](../../../app/tests/message_rules.rs) e
   nuovo arrivo.
 - Le azioni passano dalla coda di conferma, senza attesa per l'annullamento.
   **Annulla** è l'azione inversa, solo dove il messaggio è rimasto come lo ha lasciato
-  la regola. Un'azione della persona viene sempre prima. Se riguarda la stessa cosa,
-  per esempio la lettura, quella della regola ancora in attesa decade.
+  la regola, e riguarda tutte le applicazioni alla posta precedente. Un'azione della
+  persona viene sempre prima. Se riguarda la stessa cosa, per esempio la lettura, quella
+  della regola ancora in attesa decade.
 - L'elenco mostra il messaggio com'è finché il gestore non conferma. La notifica di
   un messaggio che la regola archivia o segna letto aspetta l'esito. Parte al primo
   errore, insieme con quelle che aspettano nella stessa casella.
-- Sulla posta precedente la coda riceve al massimo cinque messaggi alla volta per
-  casella. **Interrompi** lascia stare gli altri.
+- La coda riceve dalle regole al massimo cinque messaggi alla volta per casella, prima i
+  nuovi arrivi e poi la posta precedente. **Interrompi** lascia stare gli altri e chiude
+  quelli rimasti senza risposta.
 - Se la risposta del gestore si perde, l'esito resta incerto. Lo stabilisce la
-  sincronizzazione seguente guardando il messaggio.
+  sincronizzazione seguente guardando la copia del messaggio, anche se l'elenco del
+  server non lo comprende.
 - Il processo degli assistenti non esegue regole. Annota i messaggi per l'app.
 - Limite. L'anteprima considera senza allegati un messaggio ancora sul server di cui
-  non si conosce l'elenco dei file, se era già qui prima della regola.
+  non si conosce l'elenco dei file, se era già qui prima della regola. Mostra come da
+  verificare solo i nuovi arrivi che aspettano quell'elenco.
+- Limite. Con l'orologio del computer avanti di più di 15 minuti la regola salta la
+  posta appena arrivata.
+- Limite. Un'etichetta eliminata in Gmail viene creata di nuovo dalla regola che la applica.
 - Da provare a mano nell'app: il menu vero, Maiusc+F10, la notifica di Windows e una
   PEC reale con il consenso del proprietario.
 
@@ -316,8 +323,9 @@ gira con la release.
   libera anche se sta ancora arrivando.
 - La busta, il messaggio contenuto e ogni messaggio allegato si scelgono da un elenco con
   il numero della parte MIME. Due file con lo stesso nome restano distinti.
-- Il testo arriva a pagine di circa 64 KB. La ricerca prosegue nelle pagine seguenti e
-  poi ricomincia dall'inizio. Non distingue le maiuscole dell'alfabeto latino.
+- Il testo arriva a pagine di circa 64 KB. La ricerca prosegue nelle pagine seguenti,
+  trova anche le parole a cavallo di due e poi ricomincia dall'inizio. Non distingue le
+  maiuscole dell'alfabeto latino.
 - I byte che non sono testo, i caratteri di controllo e quelli che invertono la direzione
   della riga si vedono come segnaposto. Il file scaricato li conserva.
 - Prima di ogni lettura si ricontrollano la riga, la casella e il permesso. Uno
@@ -328,6 +336,37 @@ gira con la release.
 - Limite. Uno scaricamento già partito si completa e il risultato si scarta. Gmail e IMAP
   consegnano il messaggio in una sola risposta.
 - Da provare a mano nell'app: la finestra di salvataggio e un originale di molti MB.
+
+## Correzioni dopo la revisione
+
+Una revisione di stabilità, sicurezza, correttezza e velocità ha riletto gli otto passi.
+Ogni correzione è una modifica a sé, con la sua prova.
+
+- **Regole.** Le azioni della persona passano davanti e viaggiano da sole. Spegnere una
+  regola ferma anche gli arrivi non ancora toccati. Un esito perso non blocca più la
+  regola. **Annulla** riguarda tutte le applicazioni.
+- **Ricerche salvate.** Un solo conteggio per tutte, che non chiede file al server. Le
+  date restano lo stesso giorno in ogni formato regionale. Un periodo insieme con una
+  data scritta è rifiutato.
+- **Lettura.** Un messaggio non fa più crescere il suo riquadro senza fine. Quello che
+  fermerebbe la finestra si legge come testo. Le risposte dell'assistente non chiedono
+  immagini.
+- **Scrittura.** Le frasi della versione 2, le immagini remote di una bozza ferme fino al
+  consenso, la domanda con la sua bozza davanti. Il comando che inviava senza domanda
+  non c'è più.
+- **Originale e precaricamento.** Ogni parte si apre dall'inizio, il nome proposto finisce
+  in `.eml`, il vicino aperto mentre si prepara si legge una volta sola.
+
+| Misura su 100.000 messaggi in una casella (GitHub Actions, Linux, build ottimizzata) | Prima | Dopo |
+| --- | --- | --- |
+| Contatori di 20 ricerche salvate | circa 0,63 s ognuno | 0,14 s tutti insieme |
+| Anteprima di una regola | 0,60 s | 0,34 s |
+| Conferma di una regola su più di 13.000 messaggi | 0,65 s | 0,46 s |
+| Sincronizzazione senza novità, con le decisioni di quella regola | 0,18 s | 0,13 s |
+
+Le misure di prima avevano 17.222 messaggi da cambiare, quelle di dopo 13.573. Alla
+conferma la lettura di tutta la casella avviene ora prima della scrittura, che ferma le
+altre operazioni solo per rileggere e segnare i messaggi da cambiare.
 
 ## Verifica e attivazione
 
@@ -347,12 +386,13 @@ gira con la release.
   Conservare la possibilità di copiare gli indirizzi originali e di esportare
   separatamente le copie ricostruite.
 
-**Stato al 27 dicembre 2026.** Gli otto passi sono su `develop` e le loro prove
-veloci girano in Verify. Le prove nel programma Windows con il gestore simulato,
-in `desktop/tests/live/`, sono passate tutte (298) con la pre-release
-[`dev-a2da784`](https://github.com/acaprino/qamille-mail/releases/tag/dev-a2da784).
-Restano aperti:
+**Stato al 28 dicembre 2026.** Gli otto passi e le correzioni della revisione sono su
+`develop`, e le loro prove veloci girano in Verify. Le prove nel programma Windows con il
+gestore simulato, in `desktop/tests/live/`, sono passate tutte (298) con la pre-release
+[`dev-a2da784`](https://github.com/acaprino/qamille-mail/releases/tag/dev-a2da784), che
+non contiene ancora le correzioni. Restano aperti:
 
+- le stesse prove con una pre-release che contiene le correzioni;
 - ciò che il [playbook](../../playbook/posta-uso-quotidiano.md) elenca nella colonna
   **Che cosa resta da fare a mano**, con i percorsi da tastiera nelle due lingue, le
   notifiche di Windows e una PEC reale con il consenso del proprietario;

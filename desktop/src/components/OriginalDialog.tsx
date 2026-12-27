@@ -55,8 +55,8 @@ export default function OriginalDialog({ message, opener, notify, rebuild, onclo
   const [saving, setSaving] = useState(false);
   const mark = useRef<HTMLElement>(null);
   const start = useRef<HTMLSpanElement>(null);
-  const shown = useRef(view);
-  shown.current = view;
+  const asked = useRef({ view, query });
+  asked.current = { view, query };
 
   function failed(error: unknown) {
     setOriginal(null);
@@ -106,8 +106,8 @@ export default function OriginalDialog({ message, opener, notify, rebuild, onclo
     if (!query || !original) return;
     try {
       const next = await call<Found | null>('find_in_original', { token: original.token, ...view, text: query, from: found?.end ?? 0 });
-      // Another message or another view was chosen meanwhile: the place is not there.
-      if (shown.current !== view) return;
+      // Another message, another view or other words were chosen meanwhile: the place is not there.
+      if (asked.current.view !== view || asked.current.query !== query) return;
       setNowhere(!next);
       setFound(next);
       if (next && next.page !== view.page) setView({ ...view, page: next.page });

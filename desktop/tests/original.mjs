@@ -1,4 +1,5 @@
-// The original of a message, on the preview (PU22, docs/playbook/posta-uso-quotidiano.md): every part is read from its start.
+// The original of a message, on the preview (PU22, docs/playbook/posta-uso-quotidiano.md): every part is read from its start,
+// and the answer of a search marks only the words that are still the ones asked.
 import { chromium, expect } from '@playwright/test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -48,6 +49,17 @@ try {
   }
   assert.equal((await part()).begins, first);
   console.log('PASS every part of an original opens at its start');
+
+  const field = dialog.getByRole('searchbox', { name: 'Search the original' });
+  await page.evaluate(() => { window.__previewCommandDelay = { find_in_original: 500 }; });
+  await field.fill('subject');
+  await button('Find next').click();
+  await field.fill('content-type');
+  await page.waitForTimeout(900);
+  await expect(dialog.locator('mark')).toHaveCount(0);
+  await button('Find next').click();
+  await expect(dialog.locator('mark')).toHaveText('Content-Type');
+  console.log('PASS a late answer does not mark words nobody asks for any more');
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

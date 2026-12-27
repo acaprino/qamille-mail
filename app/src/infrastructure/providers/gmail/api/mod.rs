@@ -9,10 +9,13 @@ mod ledger;
 mod mailbox;
 mod method;
 mod refusal;
+mod sending;
 
 pub use gateway::ApiGateway;
 pub use ledger::Urgency;
 pub use method::Method;
+pub(super) use refusal::asks_to_wait;
+pub(super) use sending::can_go_later;
 
 use super::gmail_downloads::{Budget, Meter, PAUSED, UNAVAILABLE};
 use crate::application::{AppError, AppResult};
@@ -21,6 +24,7 @@ use crate::model::{Account, Store};
 use ledger::{Ledger, Payer, Turn};
 use refusal::Refusal;
 use serde_json::Value;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::PathBuf;
@@ -37,6 +41,9 @@ const LARGEST: u64 = 72 * 1024 * 1024;
 const LARGEST_BATCH: usize = 25;
 /// After so many full batches without a refusal, the next is larger.
 const GOOD_BATCHES: u32 = 4;
+
+/// How long a name and a connection can take.
+const OPENING: Duration = Duration::from_secs(15);
 
 /// The time of day, and waiting for one: the tests move it.
 pub trait Clock: Send + Sync {
@@ -107,7 +114,7 @@ struct Request<'a> {
     verb: &'static str,
     path: &'a str,
     /// Its type and its bytes.
-    body: Option<(&'static str, Vec<u8>)>,
+    body: Option<(Cow<'static, str>, Vec<u8>)>,
     /// A read can be asked again, and its answer is of no use once the sign-in has changed.
     read: bool,
 }
@@ -170,6 +177,8 @@ impl Default for GmailApi {
                 .tls_config(crate::infrastructure::tls::system())
                 .http_status_as_error(false)
                 .max_redirects(0)
+                .timeout_resolve(Some(OPENING))
+                .timeout_connect(Some(OPENING))
                 .build()
                 .into(),
             clock: Arc::new(SystemClock),
@@ -233,7 +242,7 @@ impl GmailApi {
     /// Waits for the turn of these requests, and spends their units. A write that has to follow another at once is
     /// paid with it.
     pub fn pay(&self, call: &Call, methods: &[Method]) -> AppResult<()> {
-        self.turn(call, methods.iter().map(|method| method.units()).sum(), methods.contains(&Method::SendDraft))
+        self.turn(call, methods.iter().map(|method| method.units()).sum(), methods.iter().any(|method| method.sends()))
     }
 
     fn turn(&self, call: &Call, units: u32, sends: bool) -> AppResult<()> {
@@ -261,7 +270,7 @@ impl GmailApi {
     /// [`Self::write`] after [`Self::pay`].
     pub fn write_paid(&self, call: &Call, method: Method, verb: &'static str, path: &str, body: Option<&Value>) -> AppResult<Value> {
         let access = self.access(call, method, None)?;
-        let body = body.map(|value| ("application/json", value.to_string().into_bytes()));
+        let body = body.map(|value| ("application/json".into(), value.to_string().into_bytes()));
         self.ask(call, &access, &Request { method, verb, path, body, read: false })
             .map_err(|refusal| match refusal {
                 // It was not done, and the next request will have a new token.
@@ -296,7 +305,7 @@ impl GmailApi {
             let units = Method::Headers.units() * size as u32;
             self.turn(call, units, false)?;
             let paths: Vec<String> = waiting[..size].iter().map(|&index| format!("{MAILBOX}/messages/{}?format=metadata{names}", ids[index])).collect();
-            let request = Request { method: Method::Headers, verb: "POST", path: BATCH, body: Some((batch::CONTENT_TYPE, batch::encode(&paths))), read: true };
+            let request = Request { method: Method::Headers, verb: "POST", path: BATCH, body: Some((batch::CONTENT_TYPE.into(), batch::encode(&paths))), read: true };
             let mut batch = flight();
             let refusal = match self.ask(call, &access, &request) {
                 Ok(answer) => {
@@ -385,7 +394,7 @@ impl GmailApi {
         if background {
             budget.reserve(1).map_err(paused)?;
         }
-        let place = if request.path == BATCH { "" } else { MAILBOX };
+        let place = if request.path == BATCH || request.path.starts_with(sending::UPLOAD) { "" } else { MAILBOX };
         let builder = ureq::http::Request::builder()
             .method(request.verb)
             .uri(oauth::google(&format!("{HOST}{place}{}", request.path)))
@@ -393,8 +402,12 @@ impl GmailApi {
         let time = Some(request.method.time());
         let response = match &request.body {
             Some((kind, bytes)) => {
-                let request = builder.header("Content-Type", *kind).body(bytes.as_slice()).map_err(unasked)?;
-                self.agent.run(self.agent.configure_request(request).timeout_global(time).build())
+                let sends = request.method.sends();
+                let request = builder.header("Content-Type", kind.as_ref()).body(bytes.as_slice()).map_err(unasked)?;
+                let request = self.agent.configure_request(request).timeout_global(time);
+                // On a connection that Google has just closed nobody could tell whether the message left.
+                let request = if sends { request.max_idle_age(Duration::ZERO) } else { request };
+                self.agent.run(request.build())
             }
             None => {
                 let request = builder.body(()).map_err(unasked)?;
@@ -474,6 +487,45 @@ fn unanswered(error: &ureq::Error) -> Refusal {
     match error {
         ureq::Error::BadUri(_) => Refusal::Own(AppError::external("Invalid Gmail request")),
         ureq::Error::BodyExceedsLimit(_) => Refusal::Own(AppError::external("Gmail sent an answer that is too large")),
+        error if never_opened(error) => Refusal::Passing { until: None, reason: format!("{NEVER_OPENED}{error}") },
         error => Refusal::Passing { until: None, reason: error.to_string() },
+    }
+}
+
+/// How the text of a request that never left begins: `connectivity` knows it, and the queue asks again.
+const NEVER_OPENED: &str = "connection error: ";
+/// Whether there was no connection yet: Google has seen nothing. What can also happen later is not here.
+fn never_opened(error: &ureq::Error) -> bool {
+    match error {
+        ureq::Error::HostNotFound | ureq::Error::ConnectionFailed => true,
+        ureq::Error::Timeout(of) => matches!(of, ureq::Timeout::Resolve | ureq::Timeout::Connect),
+        // The names Windows and Linux do not find.
+        ureq::Error::Io(error) => {
+            error.kind() == std::io::ErrorKind::ConnectionRefused
+                || error.raw_os_error().is_some_and(|code| cfg!(windows) && (11001..=11004).contains(&code))
+                || error.to_string().starts_with("failed to lookup address")
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::application::connectivity::is_retryable_connect_error;
+    use std::io::{Error, ErrorKind};
+
+    #[test]
+    fn only_a_request_that_never_left_is_said_to_be_so() {
+        let text = |error: ureq::Error| unanswered(&error).error(0).message;
+        let unknown = Error::other("failed to lookup address information: Temporary failure in name resolution");
+        for error in [ureq::Error::HostNotFound, ureq::Error::ConnectionFailed, ureq::Error::Timeout(ureq::Timeout::Connect), Error::from(ErrorKind::ConnectionRefused).into(), unknown.into()] {
+            let text = text(error);
+            assert!(is_retryable_connect_error(&text), "{text}");
+        }
+        for error in [ureq::Error::Timeout(ureq::Timeout::Global), Error::from(ErrorKind::ConnectionReset).into(), Error::from(ErrorKind::UnexpectedEof).into()] {
+            let text = text(error);
+            assert!(!is_retryable_connect_error(&text), "{text}");
+        }
     }
 }

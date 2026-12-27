@@ -54,6 +54,10 @@ impl MailGateway for GuardedMail {
         self.check(a, Access::Send)?;
         self.inner.send_remote_draft(a, name, m, id, revision)
     }
+    fn deliver(&self, a: &Account, name: &str, m: OutgoingMessage, draft: Option<(&str, &str)>) -> AppResult<crate::domain::outbox::Accepted> {
+        self.check(a, Access::Send)?;
+        self.inner.deliver(a, name, m, draft)
+    }
     fn authorize_mcp_delivery(&self, p: Option<&str>, id: u32) -> AppResult<()> {
         self.inner.authorize_mcp_delivery(p, id)
     }

@@ -59,6 +59,13 @@ impl MailGateway for GmailGateway {
     fn list_sender_aliases(&self, account: &Account) -> AppResult<Vec<crate::model::SenderAlias>> {
         super::gmail_drafts::list_sender_aliases(&self.client, account)
     }
+    /// A draft that Gmail has too leaves through its API, that can ask to wait.
+    fn retry_refused_delivery(&self, _account: &Account, reason: &str) -> bool {
+        super::api::can_go_later(reason)
+    }
+    fn retry_scheduled_delivery(&self, _account: &Account, reason: &str) -> bool {
+        super::api::asks_to_wait(reason)
+    }
     fn send_remote_draft(&self,account:&Account,sender_name:&str,message:OutgoingMessage,id:&str,revision:&str)->AppResult<()>{super::gmail_drafts::send_snapshot(&self.client,account,sender_name,message,id,revision)}
     fn authorize_mcp_delivery(&self,profile:Option<&str>,account_id:u32)->AppResult<()> {
         let current = crate::infrastructure::mcp_config::active_workspace(&Store::data_dir())?;

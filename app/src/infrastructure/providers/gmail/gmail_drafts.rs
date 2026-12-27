@@ -32,7 +32,7 @@ pub fn decode(text: &str) -> AppResult<Vec<u8>> {
     crate::domain::message::decode_web_base64(text)
         .ok_or_else(|| AppError::external("Invalid base64 draft returned by provider"))
 }
-fn path(id: &str) -> AppResult<String> {
+pub(super) fn path(id: &str) -> AppResult<String> {
     if id.is_empty()
         || !id
             .bytes()
@@ -53,19 +53,20 @@ fn within(what: &str, error: AppError) -> AppError {
 fn uncertain(what: &str, error: AppError) -> AppError {
     AppError::external(format!("{what}: {}", error.message))
 }
+pub(super) const SENDERS: &str = "/settings/sendAs?fields=sendAs(sendAsEmail,displayName,isPrimary,verificationStatus)";
 /// It can stop a save, so it says what to check.
 const ALIASES_UNREADABLE: &str = "Could not read Gmail aliases. Check the connection and try again. If you use your own Google project, check that Gmail API is enabled.";
 pub fn list_sender_aliases(api: &GmailApi, account: &Account) -> AppResult<Vec<SenderAlias>> {
     if account.resolved_provider_id() != "gmail" || account.oauth_client_id.is_empty() {
         return Err(AppError::validation("Sign in with Google to import aliases"));
     }
-    let path = "/settings/sendAs?fields=sendAs(sendAsEmail,displayName,isPrimary,verificationStatus)";
-    let value = api.read(&Call::interactive(account), Method::Senders, path)
+    let value = api.read(&Call::interactive(account), Method::Senders, SENDERS)
         .map_err(|error| if error.code == "external" { AppError::external(ALIASES_UNREADABLE) } else { error })?;
-    verified_aliases(&value)
+    accepted_aliases(&value)
 }
 
-fn verified_aliases(value: &Value) -> AppResult<Vec<SenderAlias>> {
+/// The other addresses that can sign what leaves this mailbox.
+pub(super) fn accepted_aliases(value: &Value) -> AppResult<Vec<SenderAlias>> {
     let entries = value["sendAs"].as_array().ok_or_else(|| AppError::external(ALIASES_UNREADABLE))?;
     Ok(entries.iter()
         .filter(|a| a["isPrimary"] != true && a["verificationStatus"] == "accepted")
@@ -302,6 +303,8 @@ pub fn manage_label(
     }
 }
 
+pub(super) const CHANGED_IN_THE_QUEUE: &str = "The cloud draft changed after it was queued; review it before sending";
+
 /// Replace the cloud draft with the immutable outbox snapshot, then ask Gmail to
 /// send that draft. Gmail removes the draft on acceptance; SMTP is never also used.
 pub fn send_snapshot(
@@ -319,7 +322,7 @@ pub fn send_snapshot(
         if current["message"]["id"].as_str() != Some(revision) {
             return Err(AppError::new(
                 "revision_conflict",
-                "The cloud draft changed after it was queued; review it before sending",
+                CHANGED_IN_THE_QUEUE,
             ));
         }
         let bytes = crate::infrastructure::mail_sender::cloud_delivery(account, name, &message.into())
@@ -383,7 +386,7 @@ mod tests {
 
     #[test]
     fn only_verified_secondary_senders_are_offered_for_import() {
-        let aliases = super::verified_aliases(&serde_json::json!({"sendAs": [
+        let aliases = super::accepted_aliases(&serde_json::json!({"sendAs": [
             {"sendAsEmail":"main@example.com","isPrimary":true,"verificationStatus":"accepted"},
             {"sendAsEmail":"wait@example.com","verificationStatus":"pending"},
             {"sendAsEmail":"help@example.com","displayName":"Help","verificationStatus":"accepted"}
@@ -391,7 +394,7 @@ mod tests {
         assert_eq!(aliases.len(), 1);
         assert_eq!(aliases[0].email, "help@example.com");
         assert_eq!(aliases[0].name, "Help");
-        assert!(super::verified_aliases(&serde_json::json!({})).is_err());
+        assert!(super::accepted_aliases(&serde_json::json!({})).is_err());
     }
 
     #[test]

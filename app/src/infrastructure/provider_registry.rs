@@ -242,6 +242,9 @@ impl MailGateway for ProviderRegistry {
     fn thread(&self, a: &Account, email: &Email) -> AppResult<Vec<Email>> {
         self.adapter(a)?.thread(a, email)
     }
+    fn deliver(&self, a: &Account, name: &str, message: OutgoingMessage, draft: Option<(&str, &str)>) -> AppResult<crate::domain::outbox::Accepted> {
+        self.adapter(a)?.deliver(a, name, message, draft)
+    }
     fn send(&self, a: &Account, name: &str, message: OutgoingMessage) -> AppResult<()> {
         self.adapter(a)?.send(a, name, message)
     }

@@ -1,8 +1,8 @@
 //! A Gmail mailbox that lives on the Gmail API alone (docs/specs/2026-12-27-gmail-api-design.md). What it cannot do it
 //! refuses: it never goes back to IMAP or SMTP by itself. No mailbox uses it outside the tests.
-use super::{Call, GmailApi};
+use super::{Call, GmailApi, can_go_later};
 use crate::application::{AppError, AppResult, indexing_ports::IndexSource, mailbox_ports::MailboxSource, ports::*};
-use crate::domain::outbox::{ProviderCapabilities, RemoteDraft};
+use crate::domain::outbox::{Accepted, ProviderCapabilities, RemoteDraft};
 use crate::infrastructure::{providers::gmail::{gateway::watch, gmail_drafts, mail}, refused_sign_in};
 use crate::model::{Account, Email, SenderAlias};
 use serde_json::Value;
@@ -15,7 +15,7 @@ pub struct ApiGateway {
 }
 
 fn unsupported<T>() -> AppResult<T> {
-    Err(AppError::new("unsupported_capability", "This account does not read or send mail through the Gmail API yet"))
+    Err(AppError::new("unsupported_capability", "The Gmail API does not go through folders"))
 }
 
 impl MailGateway for ApiGateway {
@@ -34,6 +34,7 @@ impl MailGateway for ApiGateway {
             native_threads: true,
             remote_drafts: true,
             labels: true,
+            send: true,
             max_attachment_bytes: crate::rules::ATTACHMENT_CAP_BYTES,
             ..Default::default()
         }
@@ -63,7 +64,19 @@ impl MailGateway for ApiGateway {
         gmail_drafts::delete(&self.api, account, id)
     }
     fn send_remote_draft(&self, account: &Account, sender_name: &str, message: OutgoingMessage, id: &str, revision: &str) -> AppResult<()> {
-        gmail_drafts::send_snapshot(&self.api, account, sender_name, message, id, revision)
+        self.deliver(account, sender_name, message, Some((id, revision))).map(drop)
+    }
+    fn send(&self, account: &Account, sender_name: &str, message: OutgoingMessage) -> AppResult<()> {
+        self.deliver(account, sender_name, message, None).map(drop)
+    }
+    fn deliver(&self, account: &Account, sender_name: &str, message: OutgoingMessage, draft: Option<(&str, &str)>) -> AppResult<Accepted> {
+        self.api.deliver(account, sender_name, message, draft)
+    }
+    fn retry_refused_delivery(&self, _account: &Account, reason: &str) -> bool {
+        can_go_later(reason)
+    }
+    fn retry_scheduled_delivery(&self, _account: &Account, reason: &str) -> bool {
+        can_go_later(reason)
     }
     fn mailbox(&self, _account: &Account) -> Option<&dyn MailboxSource> {
         Some(self)
@@ -101,9 +114,6 @@ impl MailGateway for ApiGateway {
         unsupported()
     }
     fn apply(&self, _account: &Account, _uid: u32, _action: RemoteAction) -> AppResult<()> {
-        unsupported()
-    }
-    fn send(&self, _account: &Account, _sender_name: &str, _message: OutgoingMessage) -> AppResult<()> {
         unsupported()
     }
 }

@@ -29,6 +29,7 @@ pub enum Method {
     UpdateDraft,
     DeleteDraft,
     SendDraft,
+    Send,
 }
 
 const EVERYTHING: &str = "https://mail.google.com";
@@ -63,6 +64,7 @@ impl Method {
             Self::UpdateDraft => ("drafts.update", 15, &[MODIFY, "compose"]),
             Self::DeleteDraft => ("drafts.delete", 10, &[MODIFY, "compose"]),
             Self::SendDraft => ("drafts.send", 100, &[MODIFY, "compose"]),
+            Self::Send => ("messages.send", 100, &[MODIFY, "compose", "send"]),
         }
     }
     pub const fn name(self) -> &'static str {
@@ -71,10 +73,15 @@ impl Method {
     pub const fn units(self) -> u32 {
         self.facts().1
     }
-    /// How long the whole answer can take: one that carries a message of 25 MB is 35 MB of text.
+    /// Whether it counts for how much a mailbox can send.
+    pub const fn sends(self) -> bool {
+        matches!(self, Self::SendDraft | Self::Send)
+    }
+    /// How long the whole request can take: a message of 25 MB is 35 MB of text, on its way here or there.
     pub const fn time(self) -> Duration {
         Duration::from_secs(match self {
-            Self::Message | Self::Original | Self::Attachment | Self::Thread => 180,
+            Self::SendDraft | Self::Send => 270,
+            Self::Message | Self::Original | Self::Attachment | Self::Thread | Self::CreateDraft | Self::UpdateDraft => 180,
             _ => 30,
         })
     }

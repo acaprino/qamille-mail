@@ -428,6 +428,8 @@ pub struct OutgoingMessage {
     pub in_reply_to: Option<String>,
     /// The Message-IDs above `in_reply_to`, oldest first.
     pub references: Vec<String>,
+    /// The conversation of the provider a reply belongs to, when the mailbox knows it.
+    pub thread: Option<String>,
     pub attachments: Vec<String>,
 }
 
@@ -464,6 +466,14 @@ pub trait MailGateway: Send + Sync {
     }
     fn send_remote_draft(&self,_account:&Account,_sender_name:&str,_message:OutgoingMessage,_id:&str,_revision:&str)->AppResult<()> {
         Err(super::AppError::new("unsupported_capability","Sending synchronized cloud drafts is unavailable for this provider"))
+    }
+    /// Sends a message, or the provider's own copy of its draft with these words: `draft` is its id and the revision
+    /// last seen here. Answers which message it has become, as far as the provider says it.
+    fn deliver(&self, account: &Account, sender_name: &str, message: OutgoingMessage, draft: Option<(&str, &str)>) -> AppResult<crate::domain::outbox::Accepted> {
+        match draft {
+            Some((id, revision)) => self.send_remote_draft(account, sender_name, message, id, revision),
+            None => self.send(account, sender_name, message),
+        }.map(|()| Default::default())
     }
     /// Revalidate a persisted MCP grant immediately before a remote delivery.
     fn authorize_mcp_delivery(&self,profile:Option<&str>,_account_id:u32)->AppResult<()> {

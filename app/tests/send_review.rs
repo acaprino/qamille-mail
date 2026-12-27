@@ -369,3 +369,13 @@ fn an_assistant_a_schedule_and_a_discarded_draft_are_never_asked() {
     let gone = desk.write("", "In allegato il contratto");
     desk.undo.queue_draft_revision(gone.id, "discard", None, gone.updated).unwrap();
 }
+
+#[test]
+fn a_reply_keeps_the_subject_whatever_marks_stand_before_it() {
+    for (source, reply) in [("Ordine 12", "Re: Ordine 12"), ("Re: Ordine 12", "RE: re:Ordine 12 "), ("Fwd: Ordine 12", "Re: Fwd: Ordine 12"), ("(no subject)", "Re: "), ("", "")] {
+        assert!(send_review::same_subject(source, reply), "{source:?} and {reply:?}");
+    }
+    for (source, reply) in [("Ordine 12", "Ordine 13"), ("Ordine 12", "Re: Ordine 12 bis"), ("Ordine 12", ""), ("Perché", "Re: Perchè")] {
+        assert!(!send_review::same_subject(source, reply), "{source:?} and {reply:?}");
+    }
+}

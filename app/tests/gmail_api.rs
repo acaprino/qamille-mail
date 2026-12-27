@@ -54,6 +54,7 @@ fn message(to: &str) -> OutgoingMessage {
         html: None,
         in_reply_to: None,
         references: vec![],
+        thread: None,
         attachments: vec![],
     }
 }
@@ -81,8 +82,7 @@ fn a_mailbox_with_gmail_modify_alone_works_with_imap_and_smtp_closed() {
     mail.check_login(&account).unwrap();
     let can = mail.capabilities(&account);
     assert_eq!((can.provider_id.as_str(), can.remote_drafts, can.labels), ("gmail", true, true));
-    assert!(can.sync && can.history && can.remote_search && can.remote_actions);
-    assert!(!can.send, "what it cannot do yet it does not promise");
+    assert!(can.sync && can.history && can.remote_search && can.remote_actions && can.send);
 
     mail.manage_label(&account, "create", "Fatture", None).unwrap();
     mail.manage_label(&account, "rename", "Fatture", Some("Ricevute")).unwrap();
@@ -98,16 +98,17 @@ fn a_mailbox_with_gmail_modify_alone_works_with_imap_and_smtp_closed() {
     mail.send_remote_draft(&account, "Alba", message("bruno@example.invalid"), &again.id, &again.revision).unwrap();
     assert!(mail.list_remote_drafts(&account).unwrap().is_empty());
 
-    // What is not there yet is refused, and does not go by IMAP or SMTP.
+    mail.send(&account, "Alba", message("bruno@example.invalid")).unwrap();
+
+    // What belongs to folders is refused, and does not go by IMAP.
     let known = Default::default();
     assert_eq!(code(mail.sync_with_policy(&account, &SyncRequest { max_bytes: None, known: &known })), "unsupported_capability");
     assert_eq!(code(mail.apply(&account, 1, RemoteAction::Archive)), "unsupported_capability");
-    assert_eq!(code(mail.send(&account, "Alba", message("bruno@example.invalid"))), "unsupported_capability");
 
     let state = bench.state();
     assert_eq!(state["connections"], before, "neither IMAP nor SMTP was tried");
     assert_eq!(state["problems"], json!([]));
-    assert_eq!(state["outbox"].as_array().unwrap().iter().filter(|sent| sent["from"] == account.email.as_str()).map(|sent| sent["via"].clone()).collect::<Vec<_>>(), ["api"]);
+    assert_eq!(state["outbox"].as_array().unwrap().iter().filter(|sent| sent["from"] == account.email.as_str()).map(|sent| sent["via"].clone()).collect::<Vec<_>>(), ["api", "api"]);
 }
 
 #[test]
@@ -139,15 +140,16 @@ fn only_the_mailboxes_that_moved_change_their_way() {
     let moved = over_api(bench.person("alba", &["mail"]));
     let stays = bench.person("bruno", &["mail"]);
     let mail = bench.mail();
-    assert!(!mail.capabilities(&moved).send);
+    // Only folders are searched for what was just sent: by identity the answer of the send names it.
+    assert!(!mail.capabilities(&moved).find_sent);
     // The same address with an app password has IMAP and SMTP only.
     let password = Account { oauth_client_id: String::new(), ..moved.clone() };
     for account in [&stays, &password] {
         let can = mail.capabilities(account);
-        assert!(can.sync && can.send && can.history && can.remote_actions, "{}", account.email);
+        assert!(can.sync && can.send && can.history && can.remote_actions && can.find_sent, "{}", account.email);
     }
     let new = Account { remote: Default::default(), ..moved };
-    assert!(ProviderRegistry::initial(bench.root.clone()).capabilities(&new).send, "in Qamille itself nobody moves");
+    assert!(ProviderRegistry::initial(bench.root.clone()).capabilities(&new).find_sent, "in Qamille itself nobody moves");
 }
 
 // G05
@@ -391,7 +393,7 @@ fn a_write_is_asked_once_whatever_the_answer() {
     let saved = mail.save_remote_draft(&account, &draft(&account)).unwrap();
     bench.fail(&account, "drafts.send", json!({"lost": true}));
     let error = mail.send_remote_draft(&account, "Alba", message("bruno@example.invalid"), &saved.id, &saved.revision).unwrap_err();
-    assert!(error.code == "external" && error.message.starts_with("Cloud delivery result is uncertain"), "{error:?}");
+    assert!(error.code == "external" && error.message.starts_with("Gmail did not confirm this message."), "{error:?}");
     let state = bench.state();
     assert_eq!(named(state["requests"].as_array().unwrap(), "drafts.send"), 1);
     assert_eq!(state["outbox"].as_array().unwrap().iter().filter(|sent| sent["from"] == account.email.as_str()).count(), 1);
@@ -399,8 +401,7 @@ fn a_write_is_asked_once_whatever_the_answer() {
     // Who has sent too much still reads, and the next message does not leave.
     let saved = mail.save_remote_draft(&account, &draft(&account)).unwrap();
     bench.fail(&account, "drafts.send", json!({"error": "sending", "until": bench.clock.now() + 3_600_000}));
-    assert_eq!(code(mail.send_remote_draft(&account, "Alba", message("bruno@example.invalid"), &saved.id, &saved.revision)), "external");
-    let saved = mail.save_remote_draft(&account, &draft(&account)).unwrap();
+    assert_eq!(code(mail.send_remote_draft(&account, "Alba", message("bruno@example.invalid"), &saved.id, &saved.revision)), "delivery_not_started");
     bench.requests();
     let AppError { code, message } = mail.send_remote_draft(&account, "Alba", message("bruno@example.invalid"), &saved.id, &saved.revision).unwrap_err();
     assert_eq!((code, message.as_str()), ("delivery_not_started", "Gmail limits what this mailbox can send. Qamille can ask again in 60 min."));

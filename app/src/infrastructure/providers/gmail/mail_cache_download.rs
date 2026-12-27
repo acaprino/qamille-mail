@@ -750,15 +750,9 @@ fn place<T: Read + Write>(
 /// The copy of `old`, sent from here, that `raw` is at the provider: same Message-ID, sender, recipients, subject, text and files.
 pub(super) fn verified_sent_echo(old: &Email, raw: &[u8]) -> Option<Email> {
     use sha2::{Digest, Sha256};
-    if !old.local_sent || old.outgoing_fingerprint.is_empty() { return None; }
-    let parsed = Message::parse(raw)?;
-    let mut incoming = parsed.email(old.id, old.account_id);
+    if !old.local_sent { return None; }
+    let mut incoming = crate::domain::mail_identity::sent_content(old, raw)?;
     if incoming.message_id.trim_matches(['<', '>']) != old.message_id.trim_matches(['<', '>']) { return None; }
-    // Its line in the message does not keep every space, and a subject without text is read as a stand-in: it stays as it was written.
-    if crate::domain::mail_identity::same_words(parsed.subject().unwrap_or_default(), &old.subject) { incoming.subject.clone_from(&old.subject); }
-    let fingerprint = crate::domain::mail_identity::outgoing_fingerprint(&incoming, &parsed.file_digests());
-    if fingerprint != old.outgoing_fingerprint { return None; }
-    incoming.outgoing_fingerprint = fingerprint;
     incoming.remote_content_hash = format!("{:x}", Sha256::digest(raw));
     Some(incoming)
 }

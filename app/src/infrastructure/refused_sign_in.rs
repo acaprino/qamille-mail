@@ -69,7 +69,8 @@ pub fn attempt<T>(account: &Account, sign_in: impl FnOnce() -> AppResult<T>) -> 
     })
 }
 
-fn record(account: &Account, text: String) {
+/// These credentials were refused just now, and nobody asks again before the pause is over.
+pub fn record(account: &Account, text: String) {
     let manual_only = account.is_pec()
         && !super::pec::catalog::for_host(&account.imap_host).retry_password();
     change(|refusals| {

@@ -33,6 +33,21 @@ const GAP: &str = "";
 pub const REPLY_MARK: &str = "Re:";
 pub const FORWARD_MARK: &str = "Fwd:";
 
+/// Whether a reply has kept the subject of the message it answers, the marks before them aside.
+pub fn same_subject(source: &str, reply: &str) -> bool {
+    fn bare(subject: &str) -> &str {
+        let mut subject = subject.trim();
+        while let Some(mark) = [REPLY_MARK, FORWARD_MARK].into_iter()
+            .find(|mark| subject.get(..mark.len()).is_some_and(|start| start.eq_ignore_ascii_case(mark))) {
+            subject = subject[mark.len()..].trim_start();
+        }
+        subject
+    }
+    // The words shown for a message without a subject are nobody's subject.
+    let source = if source == super::message::NO_SUBJECT { "" } else { source };
+    bare(source) == bare(reply)
+}
+
 /// The warnings of every account, always in the same order.
 pub fn warnings(draft: &Draft) -> Vec<SendWarning> {
     let mut warnings = Vec::new();

@@ -17,6 +17,7 @@ import { Toolbar, ToolbarButton, ToolbarGroup, ToolbarPager, ToolbarSeparator, T
 import { MessageAttachments, MessageBody } from './MessageContent';
 import AttachmentPanel from './AttachmentPanel';
 import AddFromMail from './contacts/AddFromMail';
+import ConversationSummary from './ConversationSummary';
 import PecStatus from './PecStatus';
 import Recipients, { Address } from './RecipientLine';
 import type { PersonIndex } from '../lib/people';
@@ -65,6 +66,8 @@ export type ReaderProps = {
   pinned?: boolean;
   /** Told when an attachment opens over the message and when it goes: the app's single-key shortcuts wait meanwhile. */
   attachmentShown?: (open: boolean) => void;
+  /** Opens another message, here one that a summary comes from. */
+  openMessage?: (id: number) => void;
 };
 
 const nothing = () => {};
@@ -96,6 +99,7 @@ export default function Reader({
   pinned: conversationPinned = false,
   connectMailbox,
   attachmentShown,
+  openMessage = nothing,
 }: ReaderProps) {
   // The message on screen now, for answers that arrive after it may have changed.
   const current = useRef(email);
@@ -644,6 +648,7 @@ export default function Reader({
                   <Text as="p" pre selectable>{fixedBackendText(summary)}</Text>
                 </Card>
               )}
+              <ConversationSummary key={`conversation-${email.id}`} emailId={email.id} open={openMessage} />
               <MessageBody email={email} dark={dark} notify={notify} />
               <MessageAttachments files={email.attachments} currentId={previewAttachment?.id} onOpen={toggleAttachment} />
             </Column>

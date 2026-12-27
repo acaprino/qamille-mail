@@ -31,9 +31,11 @@ import type {
   Email,
   Draft,
   CalendarEvent,
+  ConversationSummary,
   SavedSearch,
   Signature,
   SenderSettings,
+  SummaryStatus,
   UndoAction,
   UndoOperation,
   AccountStoragePolicy,
@@ -165,6 +167,13 @@ const section = (e: Email) =>
     : { Priority: 'Priority', Notification: 'Notifications', Newsletter: 'Newsletters' }[
         e.category
       ] || 'New';
+// The accounts whose conversations are summarised. A browser has no service: the first words of each message stand for a line.
+const summaryConsents = new Map<number, { service: string; paused: boolean }>();
+const PREVIEW_SUMMARIES = { service: 'Anteprima · https://ia.example', model: '' };
+const summarisedWith = (e: Email) => {
+  const ids = conversationIds(store.emails);
+  return store.emails.filter((other) => ids.get(other.id) === ids.get(e.id) && !['Trash', 'Spam', 'Drafts'].includes(other.folder)).sort((a, b) => a.date - b.date);
+};
 // What the message says now, like `content_revision` in the backend: reading or moving it changes nothing.
 const revision = (e: Email) => `${e.id}:${e.subject.length}:${e.body.length}`;
 const summary = (e: Email) => ({
@@ -1138,6 +1147,28 @@ export async function previewCommand(
     case 'vault_start_over':
     case 'vault_dismiss_set_aside':
       return (await import('./preview-vault')).previewVault(command, args);
+    case 'summaries_status':
+      return store.accounts.map((account): SummaryStatus => {
+        const consent = summaryConsents.get(account.id);
+        const conversations = store.emails.filter((email) => email.account_id === account.id && summarisedWith(email).findIndex((other) => other.id === email.id) === 1).length;
+        return {
+          account_id: account.id, account: account.email, state: !consent ? 'off' : consent.paused ? 'paused' : 'ready',
+          generator: PREVIEW_SUMMARIES, agreed: consent?.service ?? null, ready: consent ? conversations : 0, waiting: 0, failed: 0,
+          today: 0, notice: null, conversations, daily: 50, characters: 12_000,
+        };
+      });
+    case 'configure_summaries':
+      if (args.service) summaryConsents.set(Number(args.accountId), { service: String(args.service), paused: Boolean(args.paused) });
+      else summaryConsents.delete(Number(args.accountId));
+      return;
+    case 'conversation_summary': {
+      const open = store.emails.find((email) => email.id === args.id);
+      if (!open || !summaryConsents.has(open.account_id) || summarisedWith(open).length < 2) return null;
+      return {
+        written_at: now(),
+        lines: summarisedWith(open).map(({ id, from_name, date, body }) => ({ text: body.split('\n')[0].slice(0, 120), messages: [{ id, from_name, date }] })),
+      } satisfies ConversationSummary;
+    }
     case 'search_model_status':
       return { installed: false, running: false, done_bytes: 0, total_bytes: 0, error: null };
     case 'indexing_status': {

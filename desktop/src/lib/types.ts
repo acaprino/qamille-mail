@@ -418,6 +418,30 @@ export interface Answer {
   coverage?: { messages: number; words: number; meaning: number | null };
   meeting_sources?: import('./meetings').MeetingHit[];
 }
+/** `summaries_status`: the automatic summaries of the conversations of one account. */
+export interface SummaryStatus {
+  account_id: number;
+  account: string;
+  state: 'off' | 'needs_service' | 'service_changed' | 'paused' | 'retrying' | 'daily_limit' | 'writing' | 'ready';
+  /** Who would write them now; null when no service is set. */
+  generator: { service: string; model: string } | null;
+  /** The service that the person agreed to. */
+  agreed: string | null;
+  ready: number;
+  waiting: number;
+  failed: number;
+  today: number;
+  notice: string | null;
+  conversations: number;
+  /** At most: requests in a day, and characters sent with each. */
+  daily: number;
+  characters: number;
+}
+/** `conversation_summary`: each line with the messages it comes from. */
+export interface ConversationSummary {
+  lines: { text: string; messages: { id: number; from_name: string; date: number }[] }[];
+  written_at: number;
+}
 export interface Store {
   undo_actions: UndoAction[];
   accounts: Account[];

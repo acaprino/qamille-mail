@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-summaries-status"
+description = "Enables the summaries_status command without any pre-configured scope."
+commands.allow = ["summaries_status"]
+
+[[permission]]
+identifier = "deny-summaries-status"
+description = "Denies the summaries_status command without any pre-configured scope."
+commands.deny = ["summaries_status"]

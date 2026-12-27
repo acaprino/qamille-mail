@@ -1,8 +1,9 @@
 // The assistant with a model of its own on this computer: what the model is asked is read, not only what is shown.
 // riunioni.mjs uses the same model for the transcriptions and the summaries of the meetings.
 import http from 'node:http';
+import { compose } from '../support/fake-google/index.mjs';
 import { assert, CALENDAR, ME, until } from '../support/live-app.mjs';
-import { date } from './dati.mjs';
+import { ALBA, BRUNO, date } from './dati.mjs';
 
 export const asked = [];
 /** What the model does with the next requests: `answer` may read the request, `hold` is a promise it waits for first. */
@@ -274,5 +275,44 @@ export default [
     assert.match(prompt(asked.at(-1)), /la scrivania è pronta/);
     await app.command('Nascondi riassunto');
     await app.reader.getByText(ai.answer).waitFor({ state: 'hidden' });
+  }],
+  ['«Riassunti delle conversazioni»: nulla parte prima del sì, ogni riga apre le sue email, spenti spariscono', async (app) => {
+    await ready(app);
+    // A conversation is left alone until it has been quiet for ten minutes: this one is of yesterday.
+    ['La tenda costa 900 euro.', 'Per la tenda bastano 750 euro.'].forEach((body, n) => {
+      const date = new Date(Date.now() - 86_400_000 + n * 60_000);
+      const answers = n ? { inReplyTo: 'tenda-0@example.invalid' } : {};
+      app.box.add(compose({ from: BRUNO, to: ALBA, subject: n ? 'Re: Tenda da sole' : 'Tenda da sole', id: `tenda-${n}@example.invalid`, body, date, ...answers }), { date });
+    });
+    await app.folder('Posta in arrivo');
+    await app.button('Sincronizza posta').click();
+    await app.row('Re: Tenda da sole').first().waitFor({ timeout: 60000 });
+    const summarised = () => asked.filter((call) => call.messages && /summarise one email conversation/.test(prompt(call)));
+    const off = async () => (await app.invoke('summaries_status')).every((row) => row.state === 'off');
+    const title = app.reader.getByText('Riassunto della conversazione', { exact: true });
+    assert.ok(await off());
+    assert.equal(summarised().length, 0);
+    ai.answer = (call) => `La tenda scende da 900 a 750 euro [${[...prompt(call).matchAll(/^Message \[(\d+)\]/gm)].map(([, id]) => id).join(', ')}]`;
+    await app.section('Assistente');
+    await app.page.getByText(/Il testo delle conversazioni va a .*127\.0\.0\.1/).waitFor();
+    const flip = app.page.getByRole('switch', { name: ME }).first();
+    await flip.press('Space');
+    try {
+      await until('the conversation is summarised', () => summarised().some((call) => /costa 900[^]*bastano 750/.test(prompt(call))), { timeout: 60000 });
+      await app.folder('Posta in arrivo');
+      await app.open('Re: Tenda da sole');
+      await title.click();
+      await app.reader.getByText('La tenda scende da 900 a 750 euro', { exact: true }).waitFor();
+      await app.button(/^Bruno Verdi · /, app.reader).first().click();
+      await app.reader.getByText('La tenda costa 900 euro.', { exact: true }).waitFor();
+    } finally {
+      ai.answer = 'Risposta di prova dal modello.';
+      await app.section('Assistente');
+      if (await flip.isChecked()) await flip.press('Space');
+      await until('the summaries are off', off);
+    }
+    await app.folder('Posta in arrivo');
+    await app.open('Re: Tenda da sole');
+    assert.equal(await title.count(), 0);
   }],
 ];

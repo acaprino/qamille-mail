@@ -311,6 +311,9 @@ fn main() {
             launch_args::take_launch_mailto, notices::take_background_notices, mail_handler::mail_handler_status, mail_handler::mail_handler_register, mail_handler::mail_handler_unregister,
             summarize_mail,
             ask_assistant,
+            summaries_status,
+            configure_summaries,
+            conversation_summary,
             indexing_status,
             notifications::notifications_get, notifications::notifications_set,
             configure_indexing,
@@ -528,6 +531,25 @@ fn setup_app(
         }
     })?;
     if !demo {
+        // The summaries of the conversations: nothing is asked for an account whose owner did not agree.
+        let summaries = state.summaries.clone();
+        let summary_handle = handle.clone();
+        std::thread::Builder::new().name("qamille-summaries".into()).spawn(move || {
+            loop {
+                let worked = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| summaries.step())) {
+                    Ok(Ok(worked)) => worked,
+                    Ok(Err(error)) => {
+                        native_feel::report(&format!("Conversation summaries: {}", error.code));
+                        false
+                    }
+                    Err(_) => false,
+                };
+                if worked {
+                    let _ = summary_handle.emit("summaries-changed", ());
+                }
+                std::thread::sleep(std::time::Duration::from_secs(if worked { 1 } else { 10 }));
+            }
+        })?;
         // Recordings stopped with no server wait flagged (`transcription_waiting`): once a
         // server is connected they are transcribed. Only flagged ones, never the old ones.
         let waiting = state.meetings.clone();

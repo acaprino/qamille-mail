@@ -34,6 +34,7 @@ import VaultSettings from './VaultSettings';
 import { Input } from '../ui/Input';
 import RuleSettings from './RuleSettings';
 import SignatureSettings from './SignatureSettings';
+import SummarySettings from './SummarySettings';
 import UnsavedDialog from './UnsavedDialog';
 
 export type SettingsHandle = {
@@ -759,6 +760,7 @@ export default function Settings({
                     )}
                   </FieldGroup>
                 </Column>
+                <SummarySettings workspace={workspace} />
               </>
             ) : section === 'Signatures' ? (
               <SignatureSettings workspace={workspace} changed={changed} notify={notify} />

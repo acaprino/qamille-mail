@@ -2483,6 +2483,7 @@ function MainWindow() {
                     position={readerPosition()}
                     total={s.visibleOrder.length}
                     step={stepReader}
+                    openMessage={(id) => void open(id)}
                     notify={notify}
                     attachmentShown={(open) => {
                       attachmentOpen.current = open;

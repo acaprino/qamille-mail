@@ -90,6 +90,7 @@ pub struct DesktopState {
     pub drafts: application::drafts::DraftService,
     pub workspace: application::workspace::WorkspaceService,
     pub assistant: application::assistant::AssistantService,
+    pub summaries: application::summaries::SummaryService,
     pub accounts: application::accounts::AccountService,
     pub storage: application::storage::AccountStorageService,
     /// Storage maintenance job (ADR-0007 decision 2); Arc because the service
@@ -199,6 +200,11 @@ impl DesktopState {
             .with_revoker(Arc::new(qamille::infrastructure::sync_state::GoogleRevoker)),
         );
         let workspace = application::workspace::WorkspaceService::new(context.clone());
+        let summaries = application::summaries::SummaryService::new(
+            context.clone(),
+            Arc::new(ConfiguredAssistant),
+            Arc::new(qamille::infrastructure::summary_store::LocalSummaries::new(data_dir.clone())),
+        );
         // The threads that turn the sink's events into the taskbar's state and into Windows
         // notifications: running before any writer can announce something.
         crate::taskbar::start(&app, workspace.clone());
@@ -226,7 +232,8 @@ impl DesktopState {
                 context.clone(),
                 Arc::new(ConfiguredAssistant),
                 search.clone(),
-            ).with_meetings(meetings).with_event_dates(qamille::mcp::calendar::event_dates),
+            ).with_meetings(meetings).with_summaries(summaries.clone()).with_event_dates(qamille::mcp::calendar::event_dates),
+            summaries,
             accounts: application::accounts::AccountService::new(
                 context.clone(),
                 Arc::new(GoogleOAuth),

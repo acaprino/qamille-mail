@@ -319,6 +319,8 @@ export interface MailPage {
   items: EmailSummary[];
   total: number;
   next_offset: number | null;
+  /** Where the next page of a folder starts, to be sent with `next_offset`; a search has none. */
+  cursor?: string | null;
   /** Unread messages of the whole Inbox view, not of this page; null for other folders and searches. */
   unread_total?: number | null;
   /** Rows of the Priority group in the whole Inbox view; null where `unread_total` is. */

@@ -549,6 +549,7 @@ export async function previewCommand(
         account_id: number | null;
         offset: number;
         limit: number;
+        cursor?: string | null;
         threads?: boolean;
         sort?: string;
       };
@@ -587,6 +588,12 @@ export async function previewCommand(
         .map((email) => listRow(email, searching, terms))
         .map((row) => (pinnedConversations.has(ofConversation.get(row.id) ?? row.id) ? { ...row, pinned: true, section: 'Pins' } : row));
       const items = q.threads ? groupConversations(summaries, view.emails) : summaries;
+      // The rows up to the place of the cursor are as many as the page on screen has, or the list changed.
+      if (q.cursor) {
+        const [date, id] = q.cursor.split('.').map(Number);
+        if (items.filter((row) => row.date > date || (row.date === date && row.id >= id)).length !== q.offset)
+          throw { message: 'The list changed meanwhile. Read it again from the beginning.', code: 'list_changed' };
+      }
       // Like the Rust backend (mail.rs): 0 means 60, anything else is clamped to 1..=100.
       const end = q.offset + (q.limit ? Math.min(Math.max(q.limit, 1), 100) : 60);
       // The Inbox headline, like the backend: counted over the whole view (the account filter
@@ -610,6 +617,7 @@ export async function previewCommand(
         items: q.threads && !searching ? shown.map(withReplies) : shown,
         total: items.length,
         next_offset: end < items.length ? end : null,
+        cursor: !searching && end < items.length ? `${items[end - 1].date}.${items[end - 1].id}` : null,
         unread_total: counted ? emails.filter((e) => !e.read).length : null,
         priority_total: counted ? items.filter((item) => !item.read && item.section === 'Priority').length : null,
         search: searching

@@ -10,6 +10,7 @@ use crate::domain::{
     actions,
     activity::ActivityOutcome,
     model::Store,
+    outbox::SendWarning,
     rules,
     undo::{UndoAction, UndoOperation, UndoStatus, project},
 };
@@ -315,6 +316,15 @@ impl UndoService {
         let revision = self.context.read_shared()?.drafts.iter().find(|d| d.id == draft_id)
             .ok_or_else(|| AppError::missing("Draft"))?.updated;
         self.queue_draft_revision(draft_id, kind, send_at, revision)
+    }
+    /// The composer's Send. `accepted` is what the person read and answered with «Send anyway» for this revision: it
+    /// must be exactly what the revision raises now, or nothing is queued and the question is asked again. Assistants,
+    /// scheduled messages and retries never come through here and are never asked.
+    pub fn queue_send(&self, draft_id: u64, expected_revision: i64, accepted: &[SendWarning]) -> AppResult<UndoAction> {
+        if self.drafts.send_warnings(draft_id, expected_revision)? != accepted {
+            return Err(AppError::new("send_confirmation_required", "Check the message before sending it."));
+        }
+        self.queue_draft_revision(draft_id, "send", None, expected_revision)
     }
     pub fn queue_draft_revision(
         &self, draft_id: u64, kind: &str, send_at: Option<i64>, expected_revision: i64,

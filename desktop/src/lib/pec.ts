@@ -192,25 +192,3 @@ export function pecLabel(pec: PecInfo | undefined | null): PecLabel | null {
 /** A receipt comes from the provider's own address: there is nobody to answer. */
 export const isReceipt = (pec: PecInfo | undefined | null): boolean =>
   !!pec && !['plain', 'certified', 'anomaly', 'sent'].includes(pec.kind);
-
-export type SendWarning =
-  | { kind: 'recipients' | 'field'; actual: number; limit: number }
-  | { kind: 'size'; bytes: number; recipients: number; limit: number }
-  | { kind: 'file'; name: string };
-
-export function warningText(warning: SendWarning): string {
-  switch (warning.kind) {
-    case 'recipients':
-      return tr(`Hai indicato ${warning.actual} destinatari. Il limite è ${warning.limit}.`,
-        `You entered ${warning.actual} recipients. The limit is ${warning.limit}.`);
-    case 'field':
-      return tr(`Un campo contiene ${warning.actual} destinatari. Il limite è ${warning.limit}.`,
-        `One field contains ${warning.actual} recipients. The limit is ${warning.limit}.`);
-    case 'size':
-      return tr(`Il messaggio occupa ${warning.bytes} byte per ciascuno dei ${warning.recipients} destinatari e supera il limite complessivo di ${warning.limit / 1_000_000} MB.`,
-        `The message uses ${warning.bytes} bytes for each of ${warning.recipients} recipients and exceeds the combined limit of ${warning.limit / 1_000_000} MB.`);
-    case 'file':
-      return tr(`Il gestore rifiuta il tipo di file di «${warning.name}».`,
-        `The provider blocks the file type of “${warning.name}”.`);
-  }
-}

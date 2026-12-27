@@ -2,7 +2,8 @@ use super::{AppError, AppResult, ServiceContext, events::AppEvent, ports::{Outgo
 use crate::domain::{
     mail_identity::parse_recipient,
     model::{Draft, Email, NO_SIGNATURE, SignatureBinding, Store},
-    richtext, rules,
+    outbox::SendWarning,
+    richtext, rules, send_review,
 };
 use std::sync::{Arc, Mutex};
 
@@ -502,21 +503,27 @@ impl DraftService {
         }
     }
 
-    /// The composer asks before queueing this exact revision. No credentials,
-    /// outgoing snapshot, network operation or automatic retry is involved.
-    pub fn send_warnings(&self, id: u64, revision: i64) -> AppResult<Vec<crate::domain::outbox::SendWarning>> {
+    /// What the composer asks about this exact revision before it is queued, for every account: what the message seems
+    /// to lack, then what its provider may refuse. What cannot be sent at all is an error, not a question. No
+    /// credentials, outgoing snapshot, network operation or automatic retry is involved.
+    pub fn send_warnings(&self, id: u64, revision: i64) -> AppResult<Vec<SendWarning>> {
         let store = self.context.read_shared()?;
         let draft = store.drafts.iter().find(|draft| draft.id == id)
             .ok_or_else(|| AppError::missing("Draft"))?;
-        if draft.updated != revision { return Err(AppError::validation("The draft has changed")); }
+        if draft.updated != revision {
+            return Err(AppError::new("revision_conflict", "This draft changed. Reopen it before confirming."));
+        }
         let account = store.account(draft.account_id).ok_or_else(|| AppError::missing("Account"))?;
-        if self.context.mail.capabilities(account).send_limits.is_none() { return Ok(Vec::new()); }
         let to = self.validate(&store, draft)?;
+        validate_sender(&store, draft)?;
+        let mut warnings = send_review::warnings(draft);
+        if self.context.mail.capabilities(account).send_limits.is_none() { return Ok(warnings); }
         let sender = account.sender_name(draft.from_alias.as_deref(), &store.settings.user_name);
         let id = super::mcp_outbox::message_id(draft, self.context.attachments.as_ref())?;
         let rendered = richtext::render_draft(&store, draft);
         let message = Self::outgoing(&store, draft, to, id, rendered);
-        self.context.mail.send_warnings(account, sender, message)
+        warnings.extend(self.context.mail.send_warnings(account, sender, message)?);
+        Ok(warnings)
     }
 
     pub fn validate_send(&self, id: u64) -> AppResult<()> {

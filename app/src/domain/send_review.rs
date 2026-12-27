@@ -1,0 +1,155 @@
+//! What a person may have forgotten, asked once before a message leaves: a promised file. It reads the saved
+//! draft only and follows fixed rules, so the same draft always gives the same answer.
+use super::model::{BodyFormat, Draft};
+use super::outbox::SendWarning;
+use super::richdoc::RichDoc;
+use super::richtext;
+
+/// The version of the two lists below. It goes up with every change to them, together with their examples in
+/// `app/tests/send_review.rs` and in `docs/posta-uso-quotidiano.md`.
+pub const EXPRESSIONS_VERSION: u32 = 1;
+
+/// Words that promise a file. «allego» alone covers «ti allego» and «vi allego»; `FILE` is a file name.
+const PROMISES: [&str; 8] = [
+    // Italian
+    "in allegato", "allego", "trovi allegato", "vedi <file>",
+    // English
+    "please find attached", "i ve attached", "see attached", "see <file>",
+];
+/// Words that say there is none: they silence their own sentence and no other.
+const DENIALS: [&str; 6] = [
+    // Italian
+    "nessun allegato", "senza allegati", "non allego", "non ti allego", "non vi allego",
+    // English
+    "no attachments",
+];
+const FILE: &str = "<file>";
+const FILE_EXTENSIONS: [&str; 5] = ["pdf", "docx", "xlsx", "pptx", "zip"];
+
+/// Between two words that do not follow each other: a comma, an address, a hyphen.
+const GAP: &str = "";
+
+/// The warnings of every account, always in the same order.
+pub fn warnings(draft: &Draft) -> Vec<SendWarning> {
+    let mut warnings = Vec::new();
+    if draft.attachments.is_empty() && promises_file(&authored(draft)) {
+        warnings.push(SendWarning::MissingAttachment);
+    }
+    warnings
+}
+
+/// What the author wrote. The signature and the quoted conversation are other fields of the draft; a draft that comes
+/// from the provider has them in its body, where a quotation, a «-- » line or the heading of a forward tells them apart.
+fn authored(draft: &Draft) -> String {
+    let html = richtext::convert_body(&draft.body, draft.format, BodyFormat::Html);
+    let mut text = String::new();
+    for line in RichDoc::from_html(&without_quotations(&html)).text.lines().map(str::trim) {
+        if line == "--" || starts_forwarded(line) {
+            break;
+        }
+        if line.starts_with('>') {
+            continue;
+        }
+        // Plain text can wrap in the middle of a sentence, which then goes on with a small letter.
+        let wrapped = draft.format == BodyFormat::Plain && line.starts_with(char::is_lowercase);
+        text.push(if wrapped { ' ' } else { '\n' });
+        text.push_str(line);
+    }
+    text
+}
+
+/// «---------- Forwarded message ----------», «-----Messaggio originale-----».
+fn starts_forwarded(line: &str) -> bool {
+    line.starts_with("-----") && line.ends_with("-----") && line.contains(char::is_alphabetic)
+}
+
+/// A quotation goes with all it holds, lists and headings too.
+fn without_quotations(html: &str) -> String {
+    let lower = html.to_ascii_lowercase();
+    let (mut out, mut depth, mut from) = (String::with_capacity(html.len()), 0usize, 0);
+    for (at, _) in lower.match_indices('<') {
+        if lower[at..].starts_with("<blockquote") {
+            if depth == 0 {
+                out.push_str(&html[from..at]);
+            }
+            depth += 1;
+        } else if depth > 0 && lower[at..].starts_with("</blockquote") {
+            depth -= 1;
+            // The closing tag stays: it ends the line.
+            from = at;
+        }
+    }
+    if depth == 0 {
+        out.push_str(&html[from..]);
+    }
+    out
+}
+
+fn promises_file(text: &str) -> bool {
+    sentences(text).iter().any(|sentence| says(sentence, &PROMISES) && !says(sentence, &DENIALS))
+}
+
+fn says(sentence: &[String], expressions: &[&str]) -> bool {
+    expressions.iter().any(|expression| {
+        let words: Vec<&str> = expression.split(' ').collect();
+        sentence.windows(words.len()).any(|run| run.iter().zip(&words).all(|(said, word)| said == word))
+    })
+}
+
+/// The text as sentences of lower case words, with `GAP` between words that do not follow each other. A line ends its
+/// sentence even without a full stop.
+fn sentences(text: &str) -> Vec<Vec<String>> {
+    let mut all = Vec::new();
+    for line in text.lines() {
+        all.push(Vec::new());
+        for piece in line.split_whitespace() {
+            read_piece(piece, &mut all);
+        }
+    }
+    all
+}
+
+/// One run of characters without spaces: a word, a file name or an address, with the punctuation around it.
+fn read_piece(piece: &str, all: &mut Vec<Vec<String>>) {
+    let wraps = |c: char| "\"'‘’“”«»`()[]*_".contains(c);
+    let start = piece.find(char::is_alphanumeric).unwrap_or(piece.len());
+    let core = piece[start..].trim_end_matches(|c: char| !c.is_alphanumeric());
+    let after = if core.is_empty() { piece } else { &piece[start + core.len()..] };
+    let sentence = all.last_mut().expect("a sentence is always open");
+    if !piece[..start].chars().all(wraps) {
+        sentence.push(GAP.into());
+    }
+    if names_file(core) {
+        sentence.push(FILE.into());
+    } else if is_address(core) {
+        sentence.push(GAP.into());
+    } else {
+        for part in core.split(|c: char| !c.is_alphanumeric() && !matches!(c, '\'' | '’')) {
+            // «I've» and «l'allego» are two words that follow each other.
+            sentence.extend(part.split(['\'', '’']).filter(|word| !word.is_empty()).map(str::to_lowercase));
+            sentence.push(GAP.into());
+        }
+        // What follows the last part is told by `after`.
+        sentence.pop();
+    }
+    if !after.chars().all(wraps) {
+        sentence.push(GAP.into());
+    }
+    if after.contains(['.', '!', '?', '…']) {
+        all.push(Vec::new());
+    }
+}
+
+fn names_file(word: &str) -> bool {
+    !word.contains(['/', '\\', '@'])
+        && word.rsplit_once('.').is_some_and(|(name, extension)| {
+            !name.is_empty() && FILE_EXTENSIONS.iter().any(|known| extension.eq_ignore_ascii_case(known))
+        })
+}
+
+/// A web or mail address, written out: its words belong to it. «fatto.Allego» is a missing space instead.
+fn is_address(word: &str) -> bool {
+    word.contains('@') || word.contains("://") || word.to_lowercase().starts_with("mailto:")
+        || word.to_lowercase().starts_with("www.")
+        || (word.contains('.') && !word.split('.').skip(1).any(|label| label.starts_with(char::is_uppercase)))
+}

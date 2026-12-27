@@ -135,9 +135,12 @@ pub struct SendLimits {
     pub blocked_extensions: Vec<String>,
 }
 
-#[derive(Debug, Serialize, PartialEq, Eq)]
+/// Advice before a send started by a person: the provider's limits, and what the draft seems to lack
+/// (`send_review`). Never part of the validation of an assistant's, a scheduled or a retried delivery.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SendWarning {
+    MissingAttachment,
     Recipients { actual: usize, limit: usize },
     Field { actual: usize, limit: usize },
     Size { bytes: u64, recipients: usize, limit: u64 },

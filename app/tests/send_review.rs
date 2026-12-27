@@ -1,0 +1,251 @@
+//! What the composer asks before a send (`docs/playbook/posta-uso-quotidiano.md`, PU04–PU06): a promised file that is
+//! not there.
+use qamille::{
+    application::{AppError, AppResult, ServiceContext, drafts::DraftService, mcp_outbox, ports::*, undo::UndoService, mail::MailService},
+    domain::{outbox::SendWarning::{self, MissingAttachment}, send_review},
+    infrastructure::repository::MemoryRepository,
+    model::*,
+};
+use std::sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU64, Ordering}};
+
+const OFFLINE: &str = "Connection error: dns error: failed to lookup address information (os error 11001)";
+
+#[derive(Default)]
+struct Gateway {
+    sent: Mutex<Vec<OutgoingMessage>>,
+    /// The next delivery does not start, as without a connection.
+    offline: AtomicBool,
+}
+impl MailGateway for Gateway {
+    fn sync(&self, _: &Account) -> AppResult<SyncBatch> {
+        Ok(SyncBatch { emails: vec![], archive_folder: None, trash_folder: None })
+    }
+    fn apply(&self, _: &Account, _: u32, _: RemoteAction) -> AppResult<()> {
+        Ok(())
+    }
+    fn send(&self, _: &Account, _: &str, message: OutgoingMessage) -> AppResult<()> {
+        if self.offline.swap(false, Ordering::SeqCst) {
+            return Err(AppError::delivery_not_started(OFFLINE));
+        }
+        self.sent.lock().unwrap().push(message);
+        Ok(())
+    }
+    fn check_login(&self, _: &Account) -> AppResult<()> {
+        Ok(())
+    }
+}
+struct Hands(AtomicU64);
+impl Clock for Hands {
+    fn now(&self) -> i64 {
+        self.now_ms() / 1000
+    }
+    fn now_ms(&self) -> i64 {
+        self.0.load(Ordering::SeqCst) as i64
+    }
+}
+struct Secrets;
+impl SecretStore for Secrets {
+    fn get(&self, _: &str) -> AppResult<String> {
+        Ok("test-only".into())
+    }
+    fn set(&self, _: &str, _: &str) -> AppResult<()> {
+        Ok(())
+    }
+}
+struct Files;
+impl AttachmentGateway for Files {
+    fn total_size(&self, paths: &[String]) -> AppResult<u64> {
+        if paths.iter().any(|path| path.contains("mancante")) {
+            return Err(AppError::validation("Attachment unavailable"));
+        }
+        Ok(paths.len() as u64)
+    }
+    fn read_text(&self, _: &Attachment) -> AppResult<String> {
+        Ok(String::new())
+    }
+}
+
+struct Desk {
+    context: Arc<ServiceContext>,
+    gateway: Arc<Gateway>,
+    clock: Arc<Hands>,
+    drafts: DraftService,
+    undo: UndoService,
+}
+impl Desk {
+    fn new() -> Self {
+        let mut store = sample_store();
+        store.drafts.clear();
+        for account in &mut store.accounts {
+            account.kind = AccountKind::Gmail;
+        }
+        Self::with(store, Arc::default(), Arc::new(Hands(AtomicU64::new(2_000_000_000_000))))
+    }
+    fn with(store: Store, gateway: Arc<Gateway>, clock: Arc<Hands>) -> Self {
+        let context = Arc::new(ServiceContext {
+            compute: Arc::new(qamille::infrastructure::fake_compute::FakeCompute::default()),
+            events: Arc::new(NullSink),
+            repository: Arc::new(MemoryRepository::new(store)),
+            mail: gateway.clone(),
+            secrets: Arc::new(Secrets),
+            clock: clock.clone(),
+            attachments: Arc::new(Files),
+        });
+        let drafts = DraftService::new(context.clone());
+        let undo = UndoService::new(context.clone(), MailService::new(context.clone()), drafts.clone());
+        Self { context, gateway, clock, drafts, undo }
+    }
+    fn write(&self, subject: &str, body: &str) -> Draft {
+        let draft = self.drafts.create(Some(1), None, false).unwrap();
+        self.drafts.save(Draft { to: "cliente@example.com".into(), subject: subject.into(), body: body.into(), ..draft }).unwrap()
+    }
+    fn asks(&self, draft: &Draft) -> Vec<SendWarning> {
+        self.drafts.send_warnings(draft.id, draft.updated).unwrap()
+    }
+    /// The code of a refused send.
+    fn refusal(&self, draft: &Draft, accepted: &[SendWarning]) -> &'static str {
+        self.undo.queue_send(draft.id, draft.updated, accepted).unwrap_err().code
+    }
+    fn queued(&self) -> usize {
+        let store = self.context.read().unwrap();
+        store.undo_actions.len() + store.outbox.len()
+    }
+    fn wait(&self, milliseconds: u64) {
+        self.clock.0.fetch_add(milliseconds, Ordering::SeqCst);
+        self.undo.process_due().unwrap();
+    }
+    fn sent(&self) -> usize {
+        self.gateway.sent.lock().unwrap().len()
+    }
+}
+
+fn plain(body: &str) -> Draft {
+    Draft { subject: "Offerta".into(), body: body.into(), ..Default::default() }
+}
+fn html(body: &str) -> Draft {
+    Draft { format: BodyFormat::Html, ..plain(body) }
+}
+
+#[test]
+fn pu04_a_promised_file_is_asked_before_the_queue_and_only_a_new_send_leaves_with_it() {
+    let desk = Desk::new();
+    let draft = desk.write("Contratto", "In allegato il contratto");
+    assert_eq!(desk.asks(&draft), [MissingAttachment]);
+    assert_eq!(desk.refusal(&draft, &[]), "send_confirmation_required");
+    assert_eq!(desk.queued(), 0, "the question comes before the queue");
+
+    let attached = desk.drafts.save(Draft { attachments: vec!["contratto.pdf".into()], ..draft }).unwrap();
+    desk.wait(60_000);
+    assert_eq!((desk.queued(), desk.sent()), (0, 0), "adding the file sends nothing");
+    desk.undo.queue_send(attached.id, attached.updated, &[]).unwrap();
+    desk.wait(5_000);
+    let sent = desk.gateway.sent.lock().unwrap();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].attachments, ["contratto.pdf"]);
+}
+
+#[test]
+fn pu05_the_expressions_of_version_one_promise_a_file() {
+    assert_eq!(send_review::EXPRESSIONS_VERSION, 1, "a new version needs its own examples here and in the guide");
+    for text in [
+        // Italian
+        "In allegato il contratto", "Ti allego la fattura", "Vi allego i documenti.", "Allego: fattura e DDT",
+        "Trovi allegato il preventivo", "Vedi offerta.pdf", "Vedi «Listino.XLSX».", "vedi l'offerta.docx",
+        // English
+        "Please find attached the contract", "I've attached the invoice", "I’ve attached it", "See attached.",
+        "See report.zip", "PLEASE FIND ATTACHED",
+        // Spaces and line breaks of the text
+        "Buongiorno,\u{a0}in \u{2003} allegato la bozza", "Come promesso, trovi in\nallegato la bozza",
+        // Another sentence stays silent only for itself
+        "Nessun allegato ieri. Oggi ti allego la fattura", "Senza allegati\nIn allegato il contratto",
+    ] {
+        assert_eq!(send_review::warnings(&plain(text)), [MissingAttachment], "{text}");
+    }
+    for text in [
+        "Nessun allegato", "Senza allegati", "Non allego nulla", "Non ti allego il file, lo trovi in cartella", "No attachments",
+        "Ti invierò il documento domani", "Un’allegoria del commercio", "Vedi la pagina 3 del pdf", "Vedi, offerta.pdf è già tua",
+        "I will see you at the office", "The unattached file", "Oggi in ufficio, allegato o no",
+        // Addresses
+        "Leggi https://example.com/in%20allegato/offerta.pdf", "Vedi https://example.com/offerta.pdf", "Vedi www.example.com/offerta.pdf",
+        "Scrivi a allego@example.com", "Compra su allego.example", "Vedi example.com/allego",
+    ] {
+        assert_eq!(send_review::warnings(&plain(text)), [], "{text}");
+    }
+}
+
+#[test]
+fn pu05_only_the_words_of_the_author_count() {
+    for body in [
+        "<p>Ti <b>alle</b>go la <i>fattura</i></p>",
+        "<ul><li>In allegato il contratto</li></ul>",
+        "<p>In allegato il contratto</p><blockquote><p>Nessun allegato</p></blockquote>",
+        "<blockquote><p>Domanda</p></blockquote><p>Vedi <a href=\"https://example.com/x\">offerta.pdf</a></p>",
+    ] {
+        assert_eq!(send_review::warnings(&html(body)), [MissingAttachment], "{body}");
+    }
+    for body in [
+        // Quoted by the person or by the program the draft comes from
+        "<p>Grazie</p><blockquote><p>In allegato</p><ul><li>Ti allego la fattura</li></ul><blockquote>See attached</blockquote></blockquote>",
+        "<div>Grazie</div><div>-- </div><div>In allegato trovi i nostri orari</div>",
+        "<div>Ti inoltro la mail</div><div>---------- Forwarded message ---------</div><div>In allegato</div>",
+        // Markup and where a link goes
+        "<p title=\"in allegato\">Ciao <img alt=\"in allegato\" src=\"data:image/png;base64,AA==\"></p><!-- in allegato --><style>/* in allegato */</style>",
+        "<p>Leggi <a href=\"https://example.com/in allegato\">qui</a></p>",
+    ] {
+        assert_eq!(send_review::warnings(&html(body)), [], "{body}");
+    }
+    assert_eq!(send_review::warnings(&plain("Grazie\n> In allegato il contratto\n>> See attached")), []);
+    assert_eq!(send_review::warnings(&Draft { format: BodyFormat::Rich, ..plain("**In** *allegato*\n> no") }), [MissingAttachment]);
+
+    // The signature and the quoted conversation of a reply or a forward are not the text of the draft.
+    let desk = Desk::new();
+    desk.context.update(|store| {
+        store.signatures.push(Signature { id: 900, name: "Studio".into(), body: "In allegato i nostri orari".into(), modified: 0, html: false });
+        let source = store.emails.iter().next().unwrap().id;
+        store.email_mut(source).unwrap().body = "In allegato il contratto".into();
+        Ok(())
+    }).unwrap();
+    let source = desk.context.read().unwrap().emails.iter().next().unwrap().id;
+    for forward in [false, true] {
+        let draft = desk.drafts.create(Some(1), Some(source), forward).unwrap();
+        assert!(draft.quote.contains("In allegato il contratto"));
+        let draft = desk.drafts.save(Draft { to: "cliente@example.com".into(), body: "Ricevuto".into(), signature_id: Some(900), ..draft }).unwrap();
+        assert_eq!(desk.asks(&draft), []);
+        desk.undo.queue_send(draft.id, draft.updated, &[]).unwrap();
+    }
+}
+
+#[test]
+fn pu06_only_a_real_file_answers_and_a_missing_one_always_stops_the_send() {
+    let logo = "<p>In allegato il contratto</p><p><img src=\"data:image/png;base64,AA==\"></p>";
+    assert_eq!(send_review::warnings(&html(logo)), [MissingAttachment], "a picture of the text is not a file");
+    for file in ["foto.png", "contratto.pdf"] {
+        assert_eq!(send_review::warnings(&Draft { attachments: vec![file.into()], ..html(logo) }), []);
+    }
+    // A forward keeps the files of its source.
+    let desk = Desk::new();
+    let source = desk.context.read().unwrap().emails.iter().next().unwrap().id;
+    let forward = desk.drafts.create_with_attachments(Some(1), Some(source), true, vec!["contratto.pdf".into()]).unwrap();
+    let forward = desk.drafts.save(Draft { to: "cliente@example.com".into(), body: "Ti allego il contratto".into(), ..forward }).unwrap();
+    assert_eq!(desk.asks(&forward), []);
+
+    let lost = desk.write("Contratto", "In allegato il contratto");
+    let lost = desk.drafts.save(Draft { attachments: vec!["mancante.pdf".into()], ..lost }).unwrap();
+    for accepted in [vec![], vec![MissingAttachment]] {
+        assert_eq!(desk.refusal(&lost, &accepted), "validation", "what was accepted before does not bring the file back");
+    }
+    assert!(desk.drafts.send_warnings(lost.id, lost.updated).is_err(), "an error, not a question");
+    assert_eq!((desk.queued(), desk.sent()), (0, 0));
+}
+
+#[test]
+fn an_assistant_a_schedule_and_a_discarded_draft_are_never_asked() {
+    let desk = Desk::new();
+    let assistant = desk.write("", "In allegato il contratto");
+    assert_eq!(desk.refusal(&assistant, &[]), "send_confirmation_required");
+    mcp_outbox::enqueue(desk.context.clone(), assistant.id, Some(assistant.updated), Some("agent-1"), None, true, None).unwrap();
+    let later = desk.write("", "In allegato il contratto");
+    desk.undo.queue_draft_revision(later.id, "schedule", Some(desk.clock.now() + 3600), later.updated).unwrap();
+    let gone = desk.write("", "In allegato il contratto");
+    desk.undo.queue_draft_revision(gone.id, "discard", None, gone.updated).unwrap();
+}

@@ -26,6 +26,7 @@ pub mod server_account;
 pub mod sync;
 pub mod calendar;
 pub mod outbox;
+pub mod send_review;
 pub mod contacts;
 pub mod contact_norm;
 pub mod contact_match;

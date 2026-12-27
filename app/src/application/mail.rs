@@ -1,4 +1,7 @@
 mod by_identity;
+mod changes;
+pub use changes::Act;
+pub(super) use changes::{Ends, UNCONFIRMED};
 
 use super::{AppError, AppResult, ServiceContext, activity, message_rules, ports::{RemoteAction, RemoteCursor, RemoteSearchRequest}};
 use super::events::AppEvent;
@@ -1775,6 +1778,13 @@ impl MailService {
         commands: &[(&str, Option<&str>)],
         pending_ids: &[u64],
     ) -> AppResult<()> {
+        let own = self.context.read_shared()?;
+        if let Some(account) = own.email(id).and_then(|email| own.account(email.account_id)).filter(|account| account.by_identity()) {
+            let commands = commands.iter().map(|(action, value)| (action.to_string(), value.map(str::to_owned))).collect();
+            let act = Act { email_id: id, commands, pending_ids: pending_ids.to_vec() };
+            return self.act_together(account.id, vec![act]).pop().map_or(Ok(()), |(_, end)| end);
+        }
+        drop(own);
         let _in_flight = self.claim(id)?;
         let plan = self.plan_actions(id, commands, pending_ids)?;
         let outcome = self.run_remote_actions(&plan)?;

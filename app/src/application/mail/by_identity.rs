@@ -54,7 +54,7 @@ struct Told {
 }
 
 /// A message as it was just written.
-struct Written {
+pub(super) struct Written {
     id: u64,
     received: i64,
     new: bool,
@@ -75,9 +75,9 @@ pub(super) struct Found {
 }
 
 /// What a change of the archive works on: the account goes back in its place when the change ends.
-struct Writing<'a> {
+pub(super) struct Writing<'a> {
     store: &'a mut Store,
-    account: Account,
+    pub(super) account: Account,
     /// The archive when the answer was asked for.
     seen: &'a Store,
     /// Messages with an action of the person that has not left yet.
@@ -88,17 +88,17 @@ struct Writing<'a> {
 
 impl MailService {
     /// The account with its credentials, and the archive as it is now.
-    fn opened(&self, account_id: u32) -> AppResult<(Account, Arc<Store>)> {
+    pub(super) fn opened(&self, account_id: u32) -> AppResult<(Account, Arc<Store>)> {
         let store = self.context.repository.read_pinned()?;
         Ok((self.context.account(&store, account_id)?, store))
     }
-    fn source(&self, account: &Account) -> AppResult<&dyn MailboxSource> {
+    pub(super) fn source(&self, account: &Account) -> AppResult<&dyn MailboxSource> {
         self.context.mail.mailbox(account).ok_or_else(|| AppError::new("unsupported_capability", "This account does not read its mail this way"))
     }
 
     /// Writes what was asked for `account`. `None` when the reading of this mailbox has moved on since, in this process
     /// or in another one: the answer is old, and nothing of it is kept.
-    fn write_mailbox<T>(&self, account: &Account, seen: &Store, change: impl FnOnce(&mut Writing) -> AppResult<T>) -> AppResult<Option<T>> {
+    pub(super) fn write_mailbox<T>(&self, account: &Account, seen: &Store, change: impl FnOnce(&mut Writing) -> AppResult<T>) -> AppResult<Option<T>> {
         let lock = self.account_lock(account.id);
         let _guard = lock.lock().map_err(|_| AppError::storage("Mail operation lock failed"))?;
         self.context.update_with_events(|store| {
@@ -126,13 +126,24 @@ impl MailService {
     pub(super) fn look(&self, account_id: u32, added: &mut usize) -> AppResult<()> {
         let (account, seen) = self.opened(account_id)?;
         let source = self.source(&account)?;
-        if account.remote.cursor.is_empty() {
-            return self.begin(source, &account, &seen, added);
+        match self.catch_up(source, &account, &seen) {
+            Err(error) if error.code == CURSOR_EXPIRED => self.begin(source, &account, &seen, added),
+            Ok(true) => {
+                self.read_waiting(source, account_id, added)?;
+                self.looked(account_id)
+            }
+            // Somebody else is at it.
+            other => other.map(drop),
         }
-        let changes = match source.changes(&account, &account.remote.cursor) {
-            Err(error) if error.code == CURSOR_EXPIRED => return self.begin(source, &account, &seen, added),
-            changes => changes?,
-        };
+    }
+
+    /// Brings into the rows what changed since the last look, and notes the messages that have to be read. Whether it was
+    /// written: not when somebody else wrote meanwhile.
+    pub(super) fn catch_up(&self, source: &dyn MailboxSource, account: &Account, seen: &Store) -> AppResult<bool> {
+        if account.remote.cursor.is_empty() {
+            return Err(AppError::new(CURSOR_EXPIRED, "This mailbox was never looked at"));
+        }
+        let changes = source.changes(account, &account.remote.cursor)?;
         let mut told: BTreeMap<u64, Told> = BTreeMap::new();
         for (id, change) in changes.changes {
             let one = told.entry(id).or_default();
@@ -150,20 +161,17 @@ impl MailService {
         let now = self.context.clock.now();
         let named = told.values().all(|one| one.labels.iter().all(|(id, _)| account.remote.knows(std::slice::from_ref(id))));
         let old = !(0..LABELS_SECS).contains(&(now - account.remote.labels_at));
-        let labels = if named && !old { None } else { Some(source.labels(&account)?) };
-        let written = self.write_mailbox(&account, &seen, |writing| {
+        let labels = if named && !old { None } else { Some(source.labels(account)?) };
+        let written = self.write_mailbox(account, seen, |writing| {
             if let Some(labels) = labels {
                 writing.name(labels, now)?;
             }
             writing.follow(&told)?;
+            writing.let_go()?;
             writing.account.remote.cursor = changes.cursor;
             Ok(())
         })?;
-        if written.is_none() {
-            return Ok(());
-        }
-        self.read_waiting(source, account_id, added)?;
-        self.looked(account_id)
+        Ok(written.is_some())
     }
 
     /// The first look, and the one after the provider has forgotten the changes since the last: the place in the
@@ -270,11 +278,13 @@ impl MailService {
         }
         let (account, seen) = self.opened(account_id)?;
         let remote = &account.remote;
-        if remote.cursor.is_empty() || !history::inventory_due(&account) {
+        if remote.cursor.is_empty() || !history::work_due(&account) {
             return Ok(false);
         }
         let source = self.source(&account)?;
-        let step = if remote.inventory.complete {
+        let step = if let Some(before) = account.history.mark_read_before {
+            self.read_before(source, &account, &seen, before)
+        } else if remote.inventory.complete {
             self.download_next(source, &account, &seen)
         } else if remote.inventory.walked {
             self.check_unseen(source, &account, &seen)
@@ -446,7 +456,7 @@ impl MailService {
             let (account, seen) = self.opened(account_id)?;
             let here = rows(&seen, account_id, &ids)?;
             let known = |id: &u64| here.get(id).is_some_and(|rows| rows.iter().any(|row| !row.remote_deleted));
-            let waiting: HashSet<u64> = account.remote.waiting.iter().map(|waiting| waiting.id).collect();
+            let waiting: HashSet<u64> = account.remote.waiting.iter().filter(|waiting| !waiting.known).map(|waiting| waiting.id).collect();
             behind |= ids.iter().any(|id| waiting.contains(id));
             let lot: Vec<u64> = ids.iter().copied().filter(|id| !asked.contains(id) && !waiting.contains(id) && !known(id)).take(FIRST).collect();
             if lot.is_empty() {
@@ -554,7 +564,7 @@ impl MailService {
 
 /// The next messages to read of those the changes named. One the person is acting on waits for the end of the action.
 fn ready(remote: &RemoteSync, store: &Store, account_id: u32) -> AppResult<Vec<u64>> {
-    let mut ids: Vec<u64> = remote.waiting.iter().map(|waiting| waiting.id).collect();
+    let mut ids: Vec<u64> = remote.waiting.iter().filter(|waiting| !waiting.known).map(|waiting| waiting.id).collect();
     let acting: Vec<u64> = messages_waiting(store).into_iter().collect();
     let held: HashSet<u64> = store.emails.pick(&acting, Parts::Heads)?.iter().filter(|row| row.account_id == account_id).filter_map(|row| row.remote_global_id).collect();
     ids.retain(|id| !held.contains(id));
@@ -563,7 +573,7 @@ fn ready(remote: &RemoteSync, store: &Store, account_id: u32) -> AppResult<Vec<u
 }
 
 /// The rows of these messages, by their identity: one each, unless two were written before it was known.
-fn rows(store: &Store, account_id: u32, ids: &[u64]) -> AppResult<HashMap<u64, Vec<SharedEmail>>> {
+pub(super) fn rows(store: &Store, account_id: u32, ids: &[u64]) -> AppResult<HashMap<u64, Vec<SharedEmail>>> {
     let mut found: HashMap<u64, Vec<SharedEmail>> = HashMap::new();
     for ids in ids.chunks(sync_merge::BATCH) {
         store.emails.visit(Some(account_id), Which::Global(ids), Parts::Heads, |row| {
@@ -593,7 +603,7 @@ impl Writing<'_> {
     }
 
     /// The labels as they are named now, on the rows too.
-    fn name(&mut self, labels: Vec<RemoteLabel>, now: i64) -> AppResult<()> {
+    pub(super) fn name(&mut self, labels: Vec<RemoteLabel>, now: i64) -> AppResult<()> {
         let before = self.account.remote.clone();
         self.account.remote.labels = labels;
         self.account.remote.labels_at = now;
@@ -638,7 +648,7 @@ impl Writing<'_> {
     }
 
     /// Brings into these rows, by their id here, what the provider says of their messages.
-    fn place(&mut self, states: &HashMap<u64, RemoteState>) -> AppResult<()> {
+    pub(super) fn place(&mut self, states: &HashMap<u64, RemoteState>) -> AppResult<()> {
         let ids: Vec<u64> = states.keys().copied().collect();
         for ids in ids.chunks(sync_merge::BATCH) {
             let seen: HashMap<u64, SharedEmail> = self.seen.emails.pick(ids, Parts::Heads)?.into_iter().map(|row| (row.id, row)).collect();
@@ -655,14 +665,29 @@ impl Writing<'_> {
         }
         // The action can still be taken back: what the provider says counts again when it ends.
         for state in states.iter().filter(|(id, _)| self.held.contains(id)).map(|(_, state)| state) {
-            self.account.remote.wait_for(state.id, false);
+            self.account.remote.hold(state.id);
         }
         Ok(())
     }
 
+    /// Shows what the provider said of the messages whose action has ended since: it is in their rows already.
+    fn let_go(&mut self) -> AppResult<()> {
+        let known: Vec<u64> = self.account.remote.waiting.iter().filter(|waiting| waiting.known).map(|waiting| waiting.id).collect();
+        let mut here = rows(self.store, self.account.id, &known)?;
+        here.retain(|_, rows| rows.iter().all(|row| !self.held.contains(&row.id)));
+        self.account.remote.waiting.retain(|waiting| !waiting.known || !here.contains_key(&waiting.id));
+        let mut states = HashMap::new();
+        for (id, rows) in here {
+            for row in rows.iter().filter(|row| !row.remote_deleted) {
+                states.insert(row.id, RemoteState { id, thread: row.remote_thread.clone(), labels: row.remote_labels.clone() });
+            }
+        }
+        self.place(&states)
+    }
+
     /// Writes the messages whose headers came: into the row each one has, or as a new one. `sorted`: new mail, or the
     /// first list, that Qamille sorts by itself as it does with every synchronization.
-    fn enter(&mut self, found: Vec<(u64, Option<Listed>)>, sorted: bool) -> AppResult<Vec<Written>> {
+    pub(super) fn enter(&mut self, found: Vec<(u64, Option<Listed>)>, sorted: bool) -> AppResult<Vec<Written>> {
         let ids: Vec<u64> = found.iter().map(|(id, _)| *id).collect();
         let here = rows(self.store, self.account.id, &ids)?;
         let mut states: HashMap<u64, RemoteState> = HashMap::new();

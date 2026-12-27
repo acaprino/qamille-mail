@@ -26,7 +26,7 @@ use super::{
     AppError, AppResult, ServiceContext,
     drafts::DraftService,
     events::AppEvent,
-    mail::{MailQuery, MailService},
+    mail::{Act, Ends, MailQuery, MailService},
     ports::EventSink,
     workspace::SenderSettings,
 };
@@ -95,6 +95,9 @@ pub enum Job {
         commands: Vec<(String, Option<String>)>,
         pending_ids: Vec<u64>,
     },
+    /// The queued actions of many messages of a mailbox that changes them together: `MailService::act_together`, which
+    /// says how each one ended.
+    ActTogether { acts: Vec<Act> },
     /// `MailService::sync_account` for this worker's account.
     Sync,
     /// Fetch verified Gmail aliases on this account's worker and return the number added.
@@ -123,7 +126,7 @@ pub enum Job {
 
 fn job_label(job: &Job) -> &'static str {
     match job {
-        Job::Act { .. } => "action",
+        Job::Act { .. } | Job::ActTogether { .. } => "action",
         Job::Sync => "sync",
         Job::ImportAliases { .. } => "import_aliases",
         Job::SaveSenders { .. } => "save_senders",
@@ -141,13 +144,14 @@ fn job_label(job: &Job) -> &'static str {
 /// [`CommitOutcome`] instead of the generic failure `Notice`, because the
 /// queue rows are what the UI reads (a retrying confirmation is not a failure
 /// to toast).
-fn job_pending_ids(job: &Job) -> &[u64] {
+fn job_pending_ids(job: &Job) -> Vec<u64> {
     match job {
         Job::Act { pending_ids, .. }
         | Job::SendDraft { pending_ids, .. }
         | Job::DiscardDraft { pending_ids, .. }
-        | Job::ScheduleDraft { pending_ids, .. } => pending_ids,
-        Job::Sync | Job::ImportAliases { .. } | Job::SaveSenders { .. } | Job::Backfill | Job::ReadBody { .. } | Job::Index { .. } => &[],
+        | Job::ScheduleDraft { pending_ids, .. } => pending_ids.clone(),
+        Job::ActTogether { acts } => acts.iter().flat_map(|act| &act.pending_ids).copied().collect(),
+        Job::Sync | Job::ImportAliases { .. } | Job::SaveSenders { .. } | Job::Backfill | Job::ReadBody { .. } | Job::Index { .. } => Vec::new(),
     }
 }
 
@@ -155,7 +159,8 @@ fn job_pending_ids(job: &Job) -> &[u64] {
 /// The worker executes; the confirmation queue settles: `UndoService`
 /// implements this and applies its own retry policy (INV-010) to the rows it
 /// claimed, so no undo state lives in the worker. Called exactly once per
-/// dispatched confirmation, on the worker thread, with the job's result — or
+/// dispatched confirmation, on the worker thread, with the job's result (once
+/// for each way its messages ended, when a job acts on many together) — or
 /// with a definitive `worker_crash` error when the job panicked (a crash mid
 /// mutation is a lost outcome and must never be retried, INV-008).
 pub trait CommitOutcome: Send + Sync + 'static {
@@ -510,10 +515,11 @@ fn run(
             continue;
         }
         let label = job_label(&job);
-        let pending = job_pending_ids(&job).to_vec();
+        let pending = job_pending_ids(&job);
+        let mut ends = Ends::new();
         // A failed or even panicking job never kills this account's worker.
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            run_job(account_id, &mail, &drafts, &context, job)
+            run_job(account_id, &mail, &drafts, &context, job, &mut ends)
         }));
         let where_ = account_label(account_id);
         // The next history batch waits behind any other work (EX-10).
@@ -529,12 +535,15 @@ fn run(
                         announce(&events, format!("{where_}: {label} failed: {}", error.message));
                     }
                 } else {
+                    if ends.is_empty() {
+                        ends.push((pending, result.map(|_| ())));
+                    }
                     // The confirmation queue settles its own rows and announces
                     // them through its events; a guarded call, so a panicking
                     // handler cannot take the worker down either.
-                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        outcome.commit_finished(&pending, &result.map(|_| ()))
-                    }));
+                    for (ids, end) in &ends {
+                        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| outcome.commit_finished(ids, end)));
+                    }
                 }
             }
             Err(_) if pending.is_empty() => announce(
@@ -584,12 +593,14 @@ fn announce(events: &Arc<dyn EventSink>, text: String) {
 /// Execute one job through the public service APIs. The worker holds no lock
 /// here: `apply_actions` and `sync_account` take the per-account lock only for
 /// their short store phases, `DraftService` its operation lock (INV-001).
+/// `ends`: how the messages of a job that acts on many ended, when not all alike.
 fn run_job(
     account_id: u32,
     mail: &MailService,
     drafts: &DraftService,
     context: &Arc<ServiceContext>,
     job: Job,
+    ends: &mut Ends,
 ) -> AppResult<bool> {
     match job {
         // The sync writer (`MailService::sync_selected`) is the single emitter
@@ -632,6 +643,10 @@ fn run_job(
                 .map(|(action, value)| (action.as_str(), value.as_deref()))
                 .collect();
             mail.apply_actions(email_id, &refs, &pending_ids)
+        }
+        Job::ActTogether { acts } => {
+            *ends = mail.act_together(account_id, acts);
+            Ok(())
         }
         Job::ReadBody { email_id } => mail.read(email_id).map(|_| ()),
         Job::Index { page } => mail

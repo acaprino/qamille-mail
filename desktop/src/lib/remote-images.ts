@@ -56,6 +56,36 @@ export function blockRemote(doc: Document): boolean {
   return pictures;
 }
 
+// A grey box of 64 × 48 points. A picture is drawn as well with something after its end: there goes the address of the one the
+// box stands for, because the editor of a draft keeps nothing else of ours on it.
+const BOX =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAAAwAQMAAACbhe5cAAAAA1BMVEWAgICQdD0xAAAAAXRSTlNANjqZ9gAAAA5JREFUeNpjYBgFQwkAAAGwAAGMOF9fAAAAAElFTkSuQmCC';
+const BOXES = new RegExp(`${BOX}([\\w+/=]+)`, 'g');
+export const boxFor = (address: string) => BOX + btoa(encodeURIComponent(address));
+
+/** The text of a draft for its editor, with a box for every picture the editor would ask the web for, and whether there was one. */
+export function holdPictures(html: string): { html: string; held: boolean } {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  let held = false;
+  for (const image of doc.images) {
+    const address = image.getAttribute('src') ?? '';
+    if (!isRemote(address)) continue;
+    image.setAttribute('src', boxFor(address));
+    held = true;
+  }
+  return { html: held ? doc.body.innerHTML : html, held };
+}
+
+/** What the editor wrote, for the draft: every box is the picture it stands for again. */
+export const releasePictures = (html: string) =>
+  html.replace(BOXES, (box, address: string) => {
+    try {
+      return decodeURIComponent(atob(address)).replace(/[&"<>]/g, (sign) => `&#${sign.charCodeAt(0)};`);
+    } catch {
+      return box;
+    }
+  });
+
 /** An answer of the assistant without the pictures its Markdown would ask the web for: it may quote what a sender wrote. The
  *  bracket is escaped and not the mark before it, which a backslash of the sender would free again. */
 export const withoutPictures = (markdown: string) => markdown.replaceAll('![', '!\\[');

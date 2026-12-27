@@ -2,7 +2,7 @@
 // playbook PU16). The document as a whole, in a browser, is tests/mail-html.mjs and tests/live/posta.mjs.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { blockCss, isRemote, withoutPictures } from '../src/lib/remote-images.ts';
+import { blockCss, boxFor, isRemote, releasePictures, withoutPictures } from '../src/lib/remote-images.ts';
 
 test('PU16 an address of the web is remote, one the message carries is not', () => {
   for (const address of ['https://a.example/x.png', ' HTTP://a.example/x.png', '//a.example/x.png', '\\\\a.example\\x.png', '\n\tht\ttps://a.example'])
@@ -70,4 +70,14 @@ test('a long style, whatever it leaves open, does not stop the window', () => {
     blockCss(part.repeat(100_000));
     assert.ok(performance.now() - started < 1000, part);
   }
+});
+
+test('PU16 a picture held in a draft goes back to its address, and nothing else of the text changes', () => {
+  const address = 'https://a.example/è/x.gif?a=1&b="<2>"';
+  const box = boxFor(address);
+  assert.match(box, /^data:image\/png;base64,[\w+/=]+$/);
+  const page = (src) => `<p>Prima <img alt="Logo" src="${src}" width="40"></p><p><img src="data:image/png;base64,iVBORw0KGgo="></p>`;
+  assert.equal(releasePictures(page(box) + page(box)), page('https://a.example/è/x.gif?a=1&#38;b=&#34;&#60;2&#62;&#34;').repeat(2));
+  // Something else after the same box stays as it is.
+  assert.equal(releasePictures(page(`${box}A`)), page(`${box}A`));
 });

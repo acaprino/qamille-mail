@@ -334,6 +334,39 @@ try {
       await expect(tab('Taken back')).toHaveCount(0);
       await expect(tabs.getByRole('tab')).toHaveCount(2);
     });
+    await step('PU16 a draft of the provider asks for its pictures only when the person does, and never loses their addresses', async () => {
+      const address = 'https://pictures.example/open.gif?a=1&b=2';
+      const asked = [];
+      await context.route('https://pictures.example/**', (route) => {
+        asked.push(route.request().url());
+        return route.fulfill({ contentType: 'image/gif', body: Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64') });
+      });
+      const id = await page.evaluate(async (address) => {
+        const { call } = await import('/src/lib/api.ts');
+        const draft = await call('create_draft', { accountId: null, replyTo: null, forward: false });
+        const body = `<p>Look <img alt="Chart" src="${address.replace('&', '&amp;')}" width="40" height="30"></p>`;
+        await call('save_draft', { draft: { ...draft, subject: 'With a picture', format: 'Html', body }, importLeaseIds: [] });
+        window.__previewAnnounce({ kind: 'drafts-changed', ids: [draft.id] });
+        return draft.id;
+      }, address);
+      const saved = async () => (await snapshot()).drafts.find((draft) => draft.id === id).body;
+      await page.getByRole('list', { name: 'Drafts' }).getByRole('button', { name: /With a picture/ }).click();
+      const picture = body().getByRole('img', { name: 'Chart' });
+      await expect(picture).toHaveAttribute('src', /^data:image\/png/);
+      await body().press('Control+End');
+      await page.keyboard.type(' at it');
+      await expect.poll(saved).toContain('at it');
+      assert.ok((await saved()).replace(/&(?:amp|#38);/g, '&').includes(`src="${address}"`), await saved());
+      assert.deepEqual(asked, [], 'nobody was told that the draft was opened');
+      await panel.getByRole('button', { name: 'Load images' }).click();
+      await expect(picture).toHaveAttribute('src', address);
+      await expect(body()).toBeFocused();
+      await expect(body()).toContainText('at it');
+      await expect(panel.getByText('Remote images blocked')).toHaveCount(0);
+      await expect.poll(() => asked[0]).toBe(address);
+      await panel.getByRole('button', { name: 'Discard draft' }).click();
+      await expect(tabs.getByRole('tab')).toHaveCount(2);
+    });
   }
   await step('Send and Discard hand the focus back to the control that opened the composer', async () => {
     // On the Drafts page there is no list: the New message button that opened the composer takes it back.

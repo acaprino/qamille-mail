@@ -15,6 +15,7 @@ import { isBlankDraft, senderChoices, senderKey, type ComposerHandle, type Compo
 import { carriesFiles, fileFrame } from '../lib/file-drop';
 import { isItalian, tr } from '../lib/i18n';
 import { carriesMail, droppedMailIds } from '../lib/mail-drag';
+import { holdPictures, releasePictures } from '../lib/remote-images';
 import type { SendQuestion, SendWarning } from '../lib/send-review';
 import { useReactive } from '../lib/store';
 import { tick } from '../lib/tick';
@@ -83,6 +84,8 @@ export default function Composer(props: ComposerProps) {
     ccPending: '',
     bccPending: '',
     editorHtml: '',
+    /** The pictures of the web wait for the person: a draft that comes from the provider can quote a received message. */
+    picturesHeld: false,
     ready: false,
     cc: !!initial.cc,
     bcc: !!initial.bcc,
@@ -152,12 +155,15 @@ export default function Composer(props: ComposerProps) {
     });
     async function prepare() {
       try {
-        s.editorHtml =
+        const text =
           s.draft.format === 'Html'
             ? s.draft.body
             : s.draft.format === 'Rich'
               ? await call<string>('render_body', { body: s.draft.body, format: s.draft.format })
               : plainHtml(s.draft.body);
+        const { html, held } = p.current.workspace.settings.block_remote_images ? holdPictures(text) : { html: text, held: false };
+        s.editorHtml = html;
+        s.picturesHeld = held;
         s.ready = true;
       } catch (e) {
         p.current.notify(errorText(e), true);
@@ -460,6 +466,13 @@ export default function Composer(props: ComposerProps) {
     if (isLocked()) return;
     await queue('discard', null, false);
   }
+  async function loadPictures() {
+    // Only an HTML text has pictures: what is saved is already what the editor reads.
+    s.editorHtml = s.draft.body;
+    s.picturesHeld = false;
+    await tick();
+    editor.current?.focus();
+  }
 
   const fileName = (path: string) => path.split(/[\\/]/).pop();
 
@@ -645,8 +658,23 @@ export default function Composer(props: ComposerProps) {
         </FieldGroup>
       </div>
       <div className="composer-body">
+        {s.picturesHeld && (
+          <Note
+            announce={false}
+            title={tr('Immagini remote bloccate', 'Remote images blocked')}
+            actions={
+              <Button variant="text" disabled={locked} onClick={() => void loadPictures()}>
+                {tr('Carica immagini', 'Load images')}
+              </Button>
+            }
+          >
+            {tr('Qui al loro posto vedi un riquadro grigio. Nel messaggio inviato restano.', 'Here you see a grey box in their place. The message you send keeps them.')}
+          </Note>
+        )}
         {s.ready ? (
           <RichTextEditor
+            // The editor reads its text once: with the pictures it is another one.
+            key={s.picturesHeld ? 'held' : 'shown'}
             ref={editor}
             aria-label={tr('Corpo del messaggio', 'Message body')}
             defaultValue={s.editorHtml}
@@ -657,7 +685,7 @@ export default function Composer(props: ComposerProps) {
             toolbarItems={EMAIL_EDITOR_TOOLBAR}
             disabled={locked}
             onChange={(html) => {
-              s.draft.body = html;
+              s.draft.body = releasePictures(html);
               s.draft.format = 'Html';
               dirty();
             }}

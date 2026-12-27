@@ -28,7 +28,7 @@ impl GmailGateway {
 }
 /// The notices of the Inbox. Nothing is read or changed there.
 pub(super) fn watch(account: &Account) -> AppResult<Box<dyn MailWatch>> {
-    crate::infrastructure::refused_sign_in::attempt(account, || crate::infrastructure::idle::watch(account, |client, a| mail::authenticate(client, a)).map_err(|e| mail::sign_in_error(account, e)))
+    crate::infrastructure::idle::watch(account, |client, a| mail::authenticate(client, a)).map_err(|e| mail::sign_in_error(account, e))
 }
 impl MailGateway for GmailGateway {
     fn transport(&self, account: &Account) -> Option<&dyn MailGateway> {
@@ -110,7 +110,7 @@ impl MailGateway for GmailGateway {
         mail::resolve_identity(account, email).map_err(mail::identity_error)
     }
     fn watch(&self, account: &Account) -> AppResult<Box<dyn MailWatch>> {
-        watch(account)
+        crate::infrastructure::refused_sign_in::attempt(account, || watch(account))
     }
     fn originals(&self, account: &Account, emails: &[Email]) -> AppResult<Vec<Vec<u8>>> {
         mail::download_originals(account, emails).map_err(AppError::external)

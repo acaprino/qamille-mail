@@ -73,7 +73,8 @@ impl MailGateway for ApiGateway {
         if !self.api.opens_imap(&Call::interactive(account))? {
             return Err(AppError::new("idle_unsupported", "The permission given to Qamille does not include mail notifications"));
         }
-        watch(account).map_err(|error| if error.code == "sign_in_expired" { error } else { AppError::new("idle_unavailable", error.message) })
+        // IMAP can be closed to a mailbox whose sign-in is good: its refusal is not one of the Gmail API, and stops nothing else.
+        watch(account).map_err(|error| AppError::new("idle_unavailable", error.message))
     }
     fn index_source(&self, _account: &Account) -> Option<&dyn IndexSource> {
         Some(self)

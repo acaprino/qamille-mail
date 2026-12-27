@@ -1,6 +1,6 @@
 use crate::runtime::{DesktopState, blocking};
 use qamille::{
-    application::{AppError, AppResult, ports::StoreRepository},
+    application::{AppError, AppResult},
     infrastructure::portable_files,
     model::{Draft, Store},
 };
@@ -47,18 +47,16 @@ pub async fn save_draft(
     as_copy: Option<bool>,
 ) -> AppResult<Draft> {
     let s = state.drafts.clone();
-    // The active engine's repository (Task 4.3): never a hardcoded JSON path.
-    let repository = state.repository();
     blocking(move || {
         let saved = if as_copy.unwrap_or(false) { s.save_copy(draft)? } else { s.save(draft)? };
         // This snapshot committed. Later picker responses have different IDs and
-        // stay protected while their own asynchronous save is still pending.
-        let root = Store::data_dir();
+        // stay protected while their own asynchronous save is still pending. A file that no
+        // draft names any more goes with the next maintenance pass, within a minute: here that
+        // pass would hold every write of the app at each pause in the typing.
         let _ = portable_files::release_draft_attachment_imports(
-            &root,
+            &Store::data_dir(),
             &import_lease_ids.unwrap_or_default(),
         );
-        let _ = repository.reconcile_storage();
         Ok(saved)
     })
     .await

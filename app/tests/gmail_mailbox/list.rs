@@ -39,9 +39,19 @@ fn keep(app: &App, rows: Vec<Email>) -> Vec<u64> {
         rows.into_iter().map(add).collect()
     })
 }
-/// The row without what the provider alone says of it.
+/// The row without what the provider alone says of it, and without its places in the folders: a mailbox read by identity
+/// does not follow them.
 fn mine(row: Email) -> Email {
-    Email { remote_thread: String::new(), remote_labels: Vec::new(), remote_generation: 0, ..row }
+    Email {
+        remote_thread: String::new(),
+        remote_labels: Vec::new(),
+        remote_generation: 0,
+        uid: None,
+        remote_folder: None,
+        remote_uid_validity: None,
+        remote_locations: Vec::new(),
+        ..row
+    }
 }
 
 // G07
@@ -76,7 +86,7 @@ fn an_identity_of_sixty_four_bits_finds_its_row_again_and_loses_nothing_of_it() 
         ..from_imap(&alba, 4, "Offerta")
     }])[0];
     app.change(|store| store.drafts.push(Draft { id: 9001, account_id: alba.id, to: "bruno@example.invalid".into(), subject: "Re: Offerta".into(), ..Default::default() }));
-    let before = app.row(&alba, "Offerta");
+    let before = mine(app.row(&alba, "Offerta"));
     assert_eq!(before.id, kept);
 
     for start in 0..2 {

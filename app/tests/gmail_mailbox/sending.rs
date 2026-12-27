@@ -10,7 +10,7 @@ use qamille::{
 };
 
 /// An account over the API with everything it has already read.
-fn ready(bench: &Bench, account: &Account) -> App {
+pub(super) fn ready(bench: &Bench, account: &Account) -> App {
     let app = App::new(bench, &[account]);
     app.sync(account);
     app.finish(bench, account);
@@ -20,33 +20,33 @@ fn ready(bench: &Bench, account: &Account) -> App {
 fn drafts(app: &App) -> DraftService {
     DraftService::new(app.context.clone())
 }
-fn write(app: &App, account: &Account, reply_to: Option<u64>, words: impl FnOnce(&mut Draft)) -> Draft {
+pub(super) fn write(app: &App, account: &Account, reply_to: Option<u64>, words: impl FnOnce(&mut Draft)) -> Draft {
     let mut draft = drafts(app).create(Some(account.id), reply_to, false).unwrap();
     words(&mut draft);
     drafts(app).save(draft).unwrap()
 }
-fn to_bruno(subject: &str) -> impl FnOnce(&mut Draft) {
+pub(super) fn to_bruno(subject: &str) -> impl FnOnce(&mut Draft) {
     move |draft: &mut Draft| (draft.to, draft.subject, draft.body) = ("bruno@example.invalid".into(), subject.into(), format!("Il testo di {subject}"))
 }
 /// The person presses Send, and the time to take it back passes.
-fn send(app: &App, bench: &Bench, draft: &Draft) {
+pub(super) fn send(app: &App, bench: &Bench, draft: &Draft) {
     app.undo.queue_send(draft.id, draft.updated, &[]).unwrap();
     bench.pass(31_000);
     app.carry_out();
 }
-fn delivery(app: &App, draft: &Draft) -> Delivery {
+pub(super) fn delivery(app: &App, draft: &Draft) -> Delivery {
     app.context.read().unwrap().outbox.iter().rfind(|delivery| delivery.draft.id == draft.id).unwrap().clone()
 }
 /// What the notices say of the sends that did not go through.
-fn notices(app: &App) -> Vec<String> {
+pub(super) fn notices(app: &App) -> Vec<String> {
     app.context.read().unwrap().undo_actions.iter().filter(|action| action.status == UndoStatus::Failed).map(|action| action.error.clone().unwrap()).collect()
 }
 /// How many times `subject` left this mailbox, by any way.
-fn left(bench: &Bench, account: &Account, subject: &str) -> usize {
+pub(super) fn left(bench: &Bench, account: &Account, subject: &str) -> usize {
     bench.state()["outbox"].as_array().unwrap().iter().filter(|sent| sent["from"] == account.email.as_str() && sent["subject"] == subject).count()
 }
 /// Everything in Qamille that could send a message by itself.
-fn everything_that_sends(app: &App, bench: &Bench) {
+pub(super) fn everything_that_sends(app: &App, bench: &Bench) {
     app.carry_out();
     mcp_outbox::tick(app.context.clone()).unwrap();
     SchedulerService::new(app.context.clone(), drafts(app)).tick().unwrap();

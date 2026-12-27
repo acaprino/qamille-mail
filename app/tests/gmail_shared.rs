@@ -1,7 +1,6 @@
 //! One mailbox seen through IMAP and through the Gmail API at once (G01), beside mailboxes of other kinds (G02) and
-//! without a second notice (G03). IMAP and SMTP are the app's own, with TLS, against the Google of the tests; every
-//! message is made up. On Windows the same connections would trust only certificates of the computer, so this is for
-//! Linux, where a certificate made here can be trusted by one process.
+//! without a second notice (G03), and the measures of G01 again once the mailbox has moved (G24). IMAP and SMTP are the
+//! app's own, with TLS, against the Google of the tests; every message is made up. For Linux only: see support/alone.rs.
 #![cfg(target_os = "linux")]
 #[path = "support/alone.rs"]
 mod process;
@@ -280,6 +279,47 @@ fn fifty_thousand_messages_are_the_same_through_imap_and_the_api() {
         let fatture: Vec<_> = folders.iter().filter(|folder| folder.name == "Fatture").cloned().collect();
         assert_eq!(registry.inventory_total(&account, &fatture, &going).unwrap(), Some(1000));
         assert!(changes(&bench.state()).is_empty());
+
+        // G24: the same mailbox moves to the API, and the same measures are taken again.
+        let known = |app: &App| app.emails(&account).iter().map(|email| (email.id, email.remote_global_id, email.read, email.starred)).collect::<BTreeSet<_>>();
+        let before = known(&app);
+        let cost = |state: &Value| {
+            let requests = state["requests"].as_array().unwrap();
+            (requests.len(), requests.iter().map(|request| request["units"].as_u64().unwrap()).sum::<u64>())
+        };
+        // The first page of a computer that has nothing yet.
+        let mut moved = account.clone();
+        moved.remote.transport = Transport::Identities;
+        let cold = App::new(bench, vec![moved.clone()]);
+        let (bytes_before, started) = (bench.api_bytes(), Instant::now());
+        assert_eq!(cold.sync(&moved), 25);
+        let (took, state) = (started.elapsed(), bench.state());
+        eprintln!("G24 first page over the API: 25 messages, {} ms, {:?} requests and units, {} bytes counted", took.as_millis(), cost(&state), bench.api_bytes() - bytes_before);
+        assert!(commands(&state).is_empty());
+
+        let started = Instant::now();
+        app.mail.move_to(account.id, Transport::Identities).unwrap();
+        let (took, state) = (started.elapsed(), bench.state());
+        eprintln!("G24 the passage: {} ms, {:?} requests and units, {} IMAP commands", took.as_millis(), cost(&state), commands(&state).len());
+        assert!(changes(&state).is_empty());
+        let (imap_before, bytes_before, started) = (bench.imap_bytes(), bench.api_bytes(), Instant::now());
+        assert_eq!(app.sync(&account), 0);
+        let (took, state) = (started.elapsed(), bench.state());
+        eprintln!("G24 first look over the API: {} ms, {:?} requests and units, {} bytes counted", took.as_millis(), cost(&state), bench.api_bytes() - bytes_before);
+        assert_eq!(known(&app), before, "the same rows, with what they had");
+        bench.google.order(json!({"do": "arrive", "email": account.email, "subject": "Arrivato dopo"}));
+        let started = Instant::now();
+        assert_eq!(app.sync(&account), 1);
+        app.email(&account, "Arrivato dopo");
+        eprintln!("G24 arrival over the API: in the list {} ms after the notice, {:?} requests and units", started.elapsed().as_millis(), cost(&bench.state()));
+        // The labels of what is here first, then the headers of the others, until the share of a minute is spent.
+        let started = Instant::now();
+        while app.mail.backfill(account.id).unwrap() {}
+        let own = app.context.read().unwrap().account(account.id).unwrap().clone();
+        eprintln!("G24 older mail, the share of a minute: {} of {} messages, {} ms, {:?} requests and units, {} MB at most", own.history.fetched, own.history.total, started.elapsed().as_millis(), cost(&bench.state()), memory());
+        assert!(own.history.fetched > 26 && !own.remote.inventory.complete && app.emails(&account).len() > 27);
+        assert!(app.emails(&account).iter().all(|email| ids.contains(&email.remote_global_id.unwrap()) || email.subject == "Arrivato dopo"));
+        assert_eq!(bench.imap_bytes(), imap_before, "IMAP is not asked any more");
     });
 }
 

@@ -1,5 +1,5 @@
-//! A mailbox that lives on the Gmail API alone, with IMAP and SMTP closed: Qamille's own services on a real archive,
-//! beside the Google of the tests. Every message is made up, and the clocks of the two sides move together. A second
+//! A mailbox that lives on the Gmail API alone, with IMAP and SMTP closed (transfer.rs opens them): Qamille's own services
+//! on a real archive, beside the Google of the tests. Every message is made up, and the clocks of the two sides move together. A second
 //! `App` on the same bench is Qamille started again.
 /// What the person and the rules change: G16–G18.
 mod actions;
@@ -11,6 +11,9 @@ mod gmail;
 mod list;
 /// What leaves, and what nobody confirmed: G19–G21.
 mod sending;
+/// A mailbox that changes its way to Gmail, goes back or is stopped: G22–G24.
+#[cfg(target_os = "linux")]
+mod transfer;
 
 use gmail::{Bench, Hands, google};
 use qamille::{

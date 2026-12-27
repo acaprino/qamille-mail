@@ -99,9 +99,14 @@ pub fn answer_mail(
             line("Message", email, zone, &hit.passage)
         } else if hit.attachment.is_none() && hit.score == 0.0 {
             // A keyword match can supply current message context, never a verified quotation. A message that
-            // cannot be read any more (deleted meanwhile, no network) leaves the others their answer.
-            let downloaded = if email.remote_only { download(email.id) } else { None };
-            line("Message body", email, zone, &downloaded.as_ref().unwrap_or(email).snippet(EXCERPT))
+            // cannot be read any more (deleted meanwhile, no network) leaves the others their answer, and says
+            // that it is not whole: what the few words that are here do not tell may well be in the rest.
+            let (what, text) = match email.remote_only.then(|| download(email.id)) {
+                Some(None) => ("Message that could not be read whole", email.snippet(EXCERPT)),
+                Some(Some(whole)) => ("Message body", whole.snippet(EXCERPT)),
+                None => ("Message body", email.snippet(EXCERPT)),
+            };
+            line(what, email, zone, &text)
         } else {
             String::new()
         };

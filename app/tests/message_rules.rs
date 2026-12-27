@@ -4,7 +4,9 @@
 //! queue, and the notification of a message a rule would take out of sight waits for the provider's answer.
 use qamille::{
     application::{
-        AppError, AppResult, ServiceContext, connectivity,
+        AppError, AppResult, ServiceContext,
+        account_worker::WorkerRegistry,
+        connectivity,
         drafts::DraftService,
         events::AppEvent,
         mail::MailService,
@@ -59,6 +61,10 @@ const FULL: Refusal = ("queue_full", "Too many actions are waiting");
 struct Gateway {
     batch: Mutex<Vec<Email>>,
     refusals: Mutex<HashMap<u64, Refusal>>,
+    /// The one action, as `applied` writes it, that it refuses on every message.
+    forbidden: Mutex<String>,
+    /// Whoever holds it keeps the provider from answering.
+    busy: Mutex<()>,
     applied: Mutex<Vec<(u64, String)>>,
 }
 impl MailGateway for Gateway {
@@ -71,10 +77,13 @@ impl MailGateway for Gateway {
     }
     fn apply_message(&self, _: &Account, email: &Email, action: RemoteAction) -> AppResult<()> {
         let number = email.remote_global_id.unwrap();
-        if let Some(refusal) = self.refusals.lock().unwrap().get(&number) {
+        drop(self.busy.lock().unwrap());
+        let action = format!("{action:?}");
+        let forbidden = *self.forbidden.lock().unwrap() == action;
+        if let Some(refusal) = self.refusals.lock().unwrap().get(&number).copied().or(forbidden.then_some(REFUSED)) {
             return Err(AppError::new(refusal.0, refusal.1));
         }
-        self.applied.lock().unwrap().push((number, format!("{action:?}")));
+        self.applied.lock().unwrap().push((number, action));
         Ok(())
     }
     fn send(&self, _: &Account, _: &str, _: OutgoingMessage) -> AppResult<()> {
@@ -632,6 +641,52 @@ fn pu15_the_person_comes_before_a_rule() {
     assert_eq!(h.stored(110).folder, "Trash");
     assert_eq!(h.applied(), [(110, format!("{:?}", RemoteAction::Move("[Gmail]/Trash".into())))]);
     assert_eq!(h.state_of(110), Some(DecisionState::Cancelled));
+}
+
+/// The two reach the provider apart: a refusal of what the rule wanted is no failure of the person's.
+#[test]
+fn pu15_an_action_of_the_person_does_not_fail_with_that_of_a_rule() {
+    let h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    h.rules.save(rule(a, vec![from_supplier()], RuleAction::Archive)).unwrap();
+    *h.gateway.forbidden.lock().unwrap() = format!("{:?}", RemoteAction::Archive);
+    h.sync(vec![message(a, 118, "Inbox", "Preventivo")]);
+    h.undo.queue_mail(h.stored(118).id, "markAsSeen".into(), None).unwrap();
+    h.clock.0.fetch_add(60_000, Ordering::SeqCst);
+    h.work();
+    assert_eq!(h.applied(), [(118, format!("{:?}", RemoteAction::Seen(true)))]);
+    assert!(h.stored(118).read && h.context.read().unwrap().undo_actions.is_empty(), "nothing failed for the person");
+    assert_eq!(h.state_of(118), Some(DecisionState::Failed));
+}
+
+/// While the provider is slow, as in the app: the person is not queued behind what the rules decided.
+#[test]
+fn pu15_an_action_of_the_person_goes_before_those_of_a_rule() {
+    let h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    let mine = h.seed(vec![Email { from_addr: "altri@x.test".into(), ..message(a, 219, "Inbox", "Personale") }])[0];
+    let kept = h.rules.save(rule(a, vec![from_supplier()], RuleAction::Archive)).unwrap();
+    h.sync(vec![]);
+    h.sync((220..232).map(|number| message(a, number, "Inbox", "Novita")).collect());
+    let workers = WorkerRegistry::new(h.mail.clone(), DraftService::new(h.context.clone()), h.context.clone(), h.recorder.clone(), Arc::new(h.undo.clone()));
+    let busy = h.gateway.busy.lock().unwrap();
+    h.undo.commit_due(&workers).unwrap();
+    h.undo.queue_mail(mine, "markAsSeen".into(), None).unwrap();
+    h.clock.0.fetch_add(60_000, Ordering::SeqCst);
+    h.undo.commit_due(&workers).unwrap();
+    h.rules.enable(kept.id, kept.revision, false).unwrap();
+    drop(busy);
+    let left = || h.context.read().unwrap().undo_actions.len();
+    for _ in 0..500 {
+        h.undo.commit_due(&workers).unwrap();
+        if left() == 0 {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let numbers: Vec<u64> = h.applied().into_iter().map(|(number, _)| number).collect();
+    assert_eq!((left(), numbers.len()), (0, 6), "the five of the rule that were in the queue, and no other: {numbers:?}");
+    assert!(numbers[..2].contains(&219), "at most the one that was already going comes first: {numbers:?}");
 }
 
 /// What the person does to a message is never undone by a rule that comes late, nor taken for an arrival.

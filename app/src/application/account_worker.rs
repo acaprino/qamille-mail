@@ -8,7 +8,8 @@
 //!
 //! Task 3.2 (decision 4): the worker is also the executor of the undo
 //! confirmation queue. `UndoService::commit_due` claims due actions and submits
-//! them as `Priority::UserAction` jobs; the worker runs them and hands the
+//! them as `Priority::UserAction` jobs, or `Priority::RuleAction` when a rule
+//! decided them; the worker runs them and hands the
 //! result back through [`CommitOutcome`], so the queue — not the worker — owns
 //! the retry policy (INV-010). Draft confirmations run on one dedicated drafts
 //! worker ([`DRAFTS_ACCOUNT`]) with the same structure: a slow SMTP delivery
@@ -46,8 +47,8 @@ const QUEUE_CAPACITY: usize = 64;
 /// Priority-aware admission (controller addition 2026-11-05, review 3.1
 /// Important 1): once ~75% of the channel slots hold outstanding jobs, `Sync`
 /// and `Background` submissions are refused with `queue_throttled`, reserving
-/// the last quarter of the queue for `UserAction` and `ReadBody`, which are
-/// always admitted.
+/// the last quarter of the queue for `UserAction`, `RuleAction` and `ReadBody`,
+/// which are always admitted.
 const ADMISSION_LIMIT: usize = QUEUE_CAPACITY * 3 / 4;
 /// The thread wakes on channel arrival; this timeout only bounds how long an
 /// idle worker waits before re-checking the stop flag, so `stop()` can join.
@@ -67,17 +68,19 @@ const INDEX_PAGE_ROWS: usize = 60;
 /// `Store::new_id` from 1 upward and never reach `u32::MAX`.
 pub const DRAFTS_ACCOUNT: u32 = u32::MAX;
 
-/// Queue order: user actions first, then body reads, then sync, then
-/// indexing (ADR-0007 decision 3). Lower discriminant = higher
+/// Queue order: user actions first, then those of the rules, then body reads,
+/// then sync, then indexing (ADR-0007 decision 3). Lower discriminant = higher
 /// priority; the queue stores `Reverse` so the smallest pops first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Priority {
     UserAction = 0,
-    ReadBody = 1,
-    Sync = 2,
-    Background = 3,
+    /// What a rule of the person decided: nobody waits for it on screen.
+    RuleAction = 1,
+    ReadBody = 2,
+    Sync = 3,
+    Background = 4,
     /// The history backfill (W3.1): after everything else, every time.
-    History = 4,
+    History = 5,
 }
 
 /// One unit of work for a single account, executed through the public
@@ -340,7 +343,7 @@ enum Lane {
 }
 impl Lane {
     fn of(account_id: u32, priority: Priority) -> Self {
-        if account_id == DRAFTS_ACCOUNT || priority == Priority::UserAction { Self::Actions } else { Self::Downloads }
+        if account_id == DRAFTS_ACCOUNT || matches!(priority, Priority::UserAction | Priority::RuleAction) { Self::Actions } else { Self::Downloads }
     }
 }
 

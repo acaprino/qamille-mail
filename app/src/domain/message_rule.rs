@@ -521,9 +521,12 @@ pub fn drop_moot(store: &mut Store, email_id: u64, now_ms: i64) -> bool {
             decision.at = now_ms / 1000;
         }
     }
+    if dropped.is_empty() {
+        return false;
+    }
     store.undo_actions.retain(|action| !dropped.contains(&action.id));
     feed(store, now_ms);
-    !dropped.is_empty()
+    true
 }
 
 /// How the queue ended the rows of one message.

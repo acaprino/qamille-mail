@@ -189,7 +189,7 @@ export default function OriginalDialog({ message, opener, notify, rebuild, onclo
             <SearchField
               value={query}
               onValueChange={(value) => { setQuery(value); setFound(null); setNowhere(false); }}
-              onKeyDown={(event) => { if (event.key === 'Enter' && !imeComposing(event)) { event.preventDefault(); void search(); } }}
+              onKeyDown={(event) => { if (event.key === 'Enter' && !imeComposing(event.nativeEvent)) { event.preventDefault(); void search(); } }}
               aria-label={tr('Cerca nell’originale', 'Search the original')}
               placeholder={tr('Cerca nell’originale', 'Search the original')}
               autoComplete="off"

@@ -123,7 +123,7 @@ fn app(raw: &[u8]) -> App {
 impl App {
     fn change(&self, change: impl Fn(&mut Email)) {
         self.context.update(|store| {
-            store.emails.iter_mut().filter(|email| email.id == 1).for_each(&change);
+            store.emails.iter_mut().filter(|email| email.id == 1).for_each(|email| change(email));
             Ok(())
         }).unwrap();
     }

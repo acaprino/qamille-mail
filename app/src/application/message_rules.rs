@@ -169,7 +169,7 @@ impl RuleService {
         rule.trim();
         let store = project_shared(self.context.read_shared()?);
         self.check(&store, &rule)?;
-        let candidates = message_rule::candidates(&store, &rule)?;
+        let candidates = message_rule::candidates(&store, &rule, None)?;
         let count = |effect| candidates.iter().filter(|candidate| candidate.effect == effect).count();
         let shown = RulePreview {
             token: self.tokens.fetch_add(1, Ordering::Relaxed) + 1,
@@ -214,8 +214,7 @@ impl RuleService {
             kept.take_if(|preview| preview.token == token).ok_or_else(preview_changed)?
         };
         let rule = &preview.rule;
-        let ids: Vec<u64> = preview.candidates.iter().filter(|candidate| candidate.effect == Effect::Change).map(|candidate| candidate.id).collect();
-        self.change(|store, now_ms| {
+        let ready = |store: &Store| -> AppResult<()> {
             if order_of(store) != preview.rules || !store.rules.iter().any(|kept| kept.id == rule.id && kept.asks_the_same(rule)) {
                 return Err(preview_changed());
             }
@@ -223,8 +222,21 @@ impl RuleService {
             if busy(store, rule.id) {
                 return Err(AppError::validation("This rule is still being applied. Wait for it to finish, or stop it."));
             }
+            Ok(())
+        };
+        // The whole mailbox is looked at before the write: a large one takes most of a second, in which nobody else could
+        // write. The write looks again at the messages to change.
+        let view = project_shared(self.context.read_shared()?);
+        ready(&view)?;
+        if message_rule::candidates(&view, rule, None)? != preview.candidates {
+            return Err(preview_changed());
+        }
+        let confirmed: Vec<Candidate> = preview.candidates.iter().filter(|candidate| candidate.effect == Effect::Change).cloned().collect();
+        let ids: Vec<u64> = confirmed.iter().map(|candidate| candidate.id).collect();
+        self.change(|store, now_ms| {
+            ready(store)?;
             let view = has_pending(store).then(|| project(store.clone()));
-            if message_rule::candidates(view.as_ref().unwrap_or(store), rule)? != preview.candidates {
+            if message_rule::candidates(view.as_ref().unwrap_or(store), rule, Some(&ids))? != confirmed {
                 return Err(preview_changed());
             }
             message_rule::start(store, rule, &ids, now_ms);

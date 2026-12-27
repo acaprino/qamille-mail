@@ -94,12 +94,17 @@ impl MailGateway for Gateway {
     }
 }
 
-struct TestClock(AtomicI64);
+/// The time, and what happens the next time somebody asks for it.
+struct TestClock(AtomicI64, Mutex<Option<Box<dyn FnOnce() + Send>>>);
 impl Clock for TestClock {
     fn now(&self) -> i64 {
         self.now_ms() / 1000
     }
     fn now_ms(&self) -> i64 {
+        let next = self.1.lock().unwrap().take();
+        if let Some(happen) = next {
+            happen();
+        }
         self.0.load(Ordering::SeqCst)
     }
 }
@@ -163,7 +168,7 @@ fn harness_on(last_sync: Option<i64>, repository: impl FnOnce(Store) -> Arc<dyn 
     store.settings.auto_classify = false;
     let gateway = Arc::new(Gateway::default());
     let recorder = Arc::new(Recorder::default());
-    let clock = Arc::new(TestClock(AtomicI64::new(NOW * 1000)));
+    let clock = Arc::new(TestClock(AtomicI64::new(NOW * 1000), Mutex::default()));
     let context = Arc::new(ServiceContext {
         compute: Arc::new(qamille::infrastructure::fake_compute::FakeCompute::default()),
         events: recorder.clone(),
@@ -430,6 +435,28 @@ fn pu14_saving_leaves_earlier_mail_alone_and_a_change_asks_to_confirm_again() {
     assert_eq!((run.total, run.done, run.pending), (3, 3, 0));
     let log = h.context.repository.activity_page(None, 100, ActivityFilter::All).unwrap();
     assert_eq!(log.iter().filter(|row| row.code == "ruleRun" && row.count == Some(3)).count(), 1, "one row, not one a message");
+}
+
+/// The mailbox is looked at before the write, so that nobody waits: what changes in between is seen all the same.
+#[test]
+fn pu14_a_message_that_changes_at_the_confirmation_asks_to_confirm_again() {
+    let h = harness(Some(NOW - 600));
+    let a = h.account_id;
+    let ids = h.seed((35..38).map(|number| message(a, number, "Inbox", "Preventivo")).collect());
+    let kept = h.rules.save(rule(a, vec![Condition::Subject { value: "preventivo".into() }], RuleAction::Seen)).unwrap();
+    let preview = h.rules.preview(kept.clone()).unwrap();
+    let context = h.context.clone();
+    *h.clock.1.lock().unwrap() = Some(Box::new(move || {
+        context.update(|store| {
+            store.email_mut(ids[1]).unwrap().subject = "Un altro oggetto".into();
+            Ok(())
+        }).unwrap();
+    }));
+    assert_eq!(h.rules.apply(preview.token).unwrap_err().code, "rule_preview_changed");
+    assert!(h.clock.1.lock().unwrap().is_none(), "it changed after the first look");
+    assert_eq!((h.stored(36).subject.as_str(), h.entry(kept.id).run), ("Un altro oggetto", None));
+    let preview = h.rules.preview(kept).unwrap();
+    assert_eq!(h.rules.apply(preview.token).unwrap(), 2);
 }
 
 #[test]

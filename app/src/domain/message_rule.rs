@@ -26,6 +26,8 @@ const KEEP_SECS: i64 = 90 * 86_400;
 /// Messages of a mailbox that rules may have in the queue at once, whether they just arrived or are earlier mail.
 /// Switching a rule off stops all the others, and closing Qamille leaves only these few without an answer.
 const RUNNING: usize = 5;
+/// Up to so many messages with a decision are read one by one. For more, a glance at the whole mailbox costs less.
+const FEW: usize = 4_000;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -263,21 +265,29 @@ pub struct Candidate {
     pub by: Option<u64>,
 }
 
-/// The messages of this computer that `rule` matches or may match, newest first. `rule` stands where the kept
-/// one of its number is, or last; it is asked as if it were on.
-pub fn candidates(store: &Store, rule: &Rule) -> Result<Vec<Candidate>, Unreadable> {
+/// The messages of this computer that `rule` matches or may match, newest first: all of them, or those `among` some.
+/// `rule` stands where the kept one of its number is, or last; it is asked as if it were on.
+pub fn candidates(store: &Store, rule: &Rule, among: Option<&[u64]>) -> Result<Vec<Candidate>, Unreadable> {
     let mut rules: Vec<&Rule> = store.rules.iter().filter(|kept| kept.id == rule.id || (kept.enabled && kept.account_id == rule.account_id)).collect();
     let at = rules.iter().position(|kept| kept.id == rule.id).unwrap_or(rules.len());
     rules.truncate(at);
     rules.push(rule);
     let waiting: HashSet<u64> = store.rule_decisions.iter().filter(|decision| decision.state == DecisionState::Waiting).map(|decision| decision.email_id).collect();
     let mut found: Vec<(i64, Candidate)> = Vec::new();
-    store.emails.visit(Some(rule.account_id), Which::All, Parts::Heads, |email| {
+    let mut look = |email: &SharedEmail| {
         let known = files_known(email, email.attachments_unknown || waiting.contains(&email.id));
         if let Some((effect, by)) = outlook(&rules, at, email, known) {
             found.push((email.date, Candidate { id: email.id, version: version(email, known), effect, by }));
         }
-    })?;
+    };
+    match among {
+        None => store.emails.visit(Some(rule.account_id), Which::All, Parts::Heads, look)?,
+        Some(ids) => {
+            for ids in ids.chunks(BATCH) {
+                store.emails.pick(ids, Parts::Heads)?.iter().for_each(&mut look);
+            }
+        }
+    }
     found.sort_by_key(|(date, candidate)| (std::cmp::Reverse(*date), std::cmp::Reverse(candidate.id)));
     Ok(found.into_iter().map(|(_, candidate)| candidate).collect())
 }
@@ -852,14 +862,19 @@ fn reconcile(store: &mut Store, account_id: u32) {
 /// Drops the decisions of the messages this computer no longer has, with their rows of the queue, those about
 /// arrivals too old to be new again, and the applications of a rule that is gone.
 fn tidy(store: &mut Store, account_id: u32, now: i64) {
-    if !store.rule_decisions.iter().any(|decision| decision.account_id == account_id) {
-        return;
-    }
+    let decided: HashSet<u64> = store.rule_decisions.iter().filter(|decision| decision.account_id == account_id).map(|decision| decision.email_id).collect();
     let mut here = HashSet::new();
-    let all = store.emails.glances(Some(account_id), |email| {
-        here.insert(email.id);
-    });
-    store.emails.note(all);
+    if decided.len() <= FEW {
+        let decided: Vec<u64> = decided.into_iter().collect();
+        for ids in decided.chunks(BATCH) {
+            here.extend(heads(store, ids).into_keys());
+        }
+    } else {
+        let all = store.emails.glances(Some(account_id), |email| {
+            here.insert(email.id);
+        });
+        store.emails.note(all);
+    }
     let mut dropped = Vec::new();
     store.rule_decisions.retain(|decision| {
         let spent = decision.state.over()

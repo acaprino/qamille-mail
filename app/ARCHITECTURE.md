@@ -144,8 +144,16 @@ next start tries again. The sample workspace (`QAMILLE_DEMO`) always uses JSON.
 Each process uses one `SqliteStoreRepository` per workspace. Desktop and MCP
 share the durable projections through SQLite. A change of revision invalidates
 the affected pages and cached bodies. The reader can prefetch the two adjacent
-conversations from local storage within a memory budget. This never marks a
-message read, loads remote content or invokes a model.
+conversations from local storage within a budget of 4 MiB per entry. This never
+marks a message read, loads remote content or invokes a model. See the
+[reader contract](../docs/specs/2026-12-27-posta-uso-quotidiano-design.md#1-precaricamento-intelligente).
+
+Saved searches persist the criteria and scope in the local profile. Opening a
+saved search resolves relative dates again and checks access to each account.
+Message rules use a shared evaluator for preview and execution. Only new arrivals
+are eligible by default. Applying a rule to older messages requires separate
+confirmation of the candidate IDs and revisions. See the
+[rule specification](../docs/specs/2026-12-27-posta-uso-quotidiano-design.md#5-regola-dal-messaggio).
 
 ## Conversations and retrieval
 
@@ -214,9 +222,12 @@ A framing error invalidates both standard commands and extensions.
 
 `providers/pec/aruba.rs` defines Aruba's documented limits and alternate IMAP
 host. The composer asks `DraftService::send_warnings` for the saved revision.
-The adapter measures the encoded message with the same writer as delivery.
-The dialog lets the sender return to the draft or queue that revision. The
-scheduler, retries and the ordinary validation rules do not depend on the dialog.
+The domain checks the subject and attachment references for every mailbox.
+The PEC adapter measures the encoded message with the same writer as delivery.
+One dialog groups the warnings and lets the sender correct the draft or queue
+that revision. A change to the revision, sender or warning set invalidates the
+confirmation. The scheduler, retries and mandatory validation rules remain
+independent of the dialog.
 
 ### Scheduled certified mail
 

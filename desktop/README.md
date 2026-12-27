@@ -87,16 +87,22 @@ without transferring or extracting attachments. The pictures its text carries (`
 follow it, with a request of their own. The reader reuses a dedicated read-only
 Gmail connection; a stale connection reconnects on demand. When a message has an HTML
 alternative, the reader fetches it together with the plain text in one request and displays
-it sanitized in a sandboxed frame; remote images load as soon as the message opens, and
-links open in the system browser. The HTML stays in memory and is never written to the
-offline repository. Attachment previews retrieve and extract content on request.
-The first five visible rows are prefetched after a short delay; hovering or focusing a
-row prioritizes it. One background worker shares in-flight downloads with clicks, yields
-to foreground reads, and replaces queued work when the visible list changes. Prefetch
-uses PEEK, leaves read flags unchanged, and never writes bodies to the offline repository.
-Recently opened and prefetched online messages share a bounded in-memory
-session cache (20 messages, at most 16 MiB of message and extracted attachment text);
-reopening them preserves current local flags and does not write bodies to disk.
+it sanitized in a sandboxed frame. The HTML stays in memory. Attachment previews
+retrieve and extract content on request.
+
+After a selection stays stable for 120 ms, the reader prepares the previous and
+next visible conversations or individual messages using local data only. It
+skips online-only and oversized entries, preserves read flags and uses none of
+the Gmail IMAP download allowance. The session cache holds up to 20 messages
+and 16 MiB. Prefetch uses up to 4 MiB per neighbor within that budget.
+
+New profiles block remote images until the reader grants access for that opening.
+Upgrades retain the prior loading preference. **Settings → General → Reading**
+also controls removal of known advertising parameters when opening or copying
+web links. **Show original** displays the unmodified headers and MIME source.
+See the [everyday mail guide](../docs/posta-uso-quotidiano.md) for these controls,
+pre-send checks, saved searches and rules with a preview.
+
 The clicked row and reading pane show the pending selection immediately; conversation
 details load after the message. **Keep all mail offline** instead
 requests resumable body/attachment downloads from Gmail's exposed folders, with
@@ -105,11 +111,11 @@ insufficient quota leave a visible partial state. Protected offline contents are
 never removed to make room; use **Sync mail** and **Refresh storage status** to check
 progress.
 
-Semantic indexing uses up to 10,000 known messages from the last 90 days, with a
-bounded temporary body download and no automatic attachment extraction. New index
-files store vectors and source references, not passage text. Rebuilding replaces
-the old index format; existing text-bearing indexes are preserved until that explicit
-operation or a requested local cleanup.
+The [indexing service](../docs/indicizzazione-completa.md) works through accessible
+folders in bounded batches and reports coverage for text, attachments and images.
+Keyword search works locally. Semantic search uses the capabilities of the
+configured embedding service. A saved search stores its criteria and resolves
+them against the current index each time it opens.
 
 ## Compute and editions
 

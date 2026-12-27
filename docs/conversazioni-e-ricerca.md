@@ -32,7 +32,8 @@ Due account che ricevono la stessa email mantengono conversazioni separate.
 
 La lista carica una pagina per volta. Aprendo una conversazione, Qamille legge i
 messaggi necessari e può preparare le due righe vicine dai dati già sul dispositivo.
-Questa operazione lascia invariato lo stato di lettura e non contatta il mittente.
+Il [precaricamento](posta-uso-quotidiano.md#1-passare-da-un-messaggio-allaltro)
+lascia invariato lo stato di lettura e non consuma la quota di download IMAP.
 Per mantenere la posta sul dispositivo usa **Archivio locale** nelle impostazioni
 dell’account.
 
@@ -45,6 +46,9 @@ dell’account.
   la posta è organizzata per conversazioni. Per un allegato mostra il nome del file.
   Puoi poi espandere lo scambio. Le risposte aggiunte per contesto restano distinte
   dai risultati della ricerca.
+- **Salva i filtri.** Per ritrovare le PEC da leggere, scegli le caselle PEC e
+  cerca `in:inbox is:unread`. Usa [Salva ricerca](posta-uso-quotidiano.md#4-salvare-una-ricerca)
+  per riaprire la vista aggiornata dalla barra laterale.
 - **Controlla la data.** L'assistente mostra le fonti in ordine cronologico e distingue
   proposta, modifica e conferma. Se due fonti si contraddicono, puoi aprirle entrambe.
   Una mail successiva sulla data dei lavori, da sola, non cambia l'importo.

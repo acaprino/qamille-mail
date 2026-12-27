@@ -140,6 +140,8 @@ Rete, estrazione, embedding e generazione di testo avvengono fuori transazione.
   contenuti incorporati. Salta le più grandi. Nessuna richiesta remota, modifica
   del flag letto o esecuzione dell'AI. Cambio account, invalidazione, revoca,
   riduzione nella tray e pressione di memoria liberano le voci interessate.
+  La [specifica del precaricamento](2026-12-27-posta-uso-quotidiano-design.md#1-precaricamento-intelligente)
+  definisce ordine visibile, attesa, annullamento e riuso delle voci.
 
 ## 4. Dal risultato alla fonte
 
@@ -218,7 +220,7 @@ dimensioni e codici, senza testi, vettori, identità personali o chiavi.
 | C1 | Una chiave tardiva collega due gruppi. La stessa chiave compare in un secondo account. | Unione nel primo account. Cancellando il ponte si riottengono due gruppi. Nessun embedding di messaggi invariati. |
 | C2 | Una conversazione contiene ricevute, Inviati e Spam. Si archivia dall'Inbox. | Le azioni toccano solo i membri dell'Inbox. Inviati resta consultabile, Spam resta fuori dai conteggi. |
 | C3 | Due pagine hanno date uguali. MCP modifica una riga, scade un posticipo. | Ordine deterministico, aggiornamento della vista e nessun ampliamento della selezione. |
-| C4 | Si aprono cinque messaggi vicini, uno supera il budget. | Lettura locale limitata, nessun accesso di rete o cambio del flag letto per i vicini. |
+| C4 | Si aprono cinque messaggi vicini, uno supera il budget e un altro è solo online. | Si preparano al massimo due vicini locali entro 4 MiB ciascuno, senza accessi di rete o cambi del flag letto. Vedi [PU01–PU03](../playbook/posta-uso-quotidiano.md#1-precaricamento-intelligente). |
 | C5 | Un messaggio del 3 marzo contiene 15.000 €, quello del 6 conferma 12.500 €. | Senza vincoli si distinguono proposta e accordo con due fonti. Limitando la domanda al 3 manca la conferma. |
 | C6 | Il filtro mittente corrisponde a una mail e la frase a un'altra. | Zero corrispondenze congiunte anche se la sintesi è simile. |
 | C7 | PDF sostituito, riunione corretta o permesso revocato durante la domanda. | Nessun estratto obsoleto o escluso. Il recupero riparte solo per fonti ancora consentite. |

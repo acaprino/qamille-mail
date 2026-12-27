@@ -1,6 +1,8 @@
 # Posta, composizione e allegati
 
 Per la resa di ogni messaggio esegui anche [elenco, testo e lettore HTML V01–V12](visualizzazione-posta.md).
+Integra la prova con [PU01–PU24](posta-uso-quotidiano.md) per precaricamento,
+avvisi, ricerche salvate, regole, privacy e sorgente.
 
 Usa il [profilo di collaudo](README.md) con Work e Personal, una conversazione con due risposte, una risposta in Inviati, una mail HTML, un messaggio senza oggetto e almeno 61 righe. Prepara un TXT con «48,000 EUR», un PDF di tre pagine numerate, un’immagine, un documento con accenti, un EML con un allegato e una copia corrotta del PDF. Registra dimensioni e impronte degli originali. Per ogni elenco di opzioni esegui una prova per voce. Verifica le modifiche anche riaprendo la cartella.
 
@@ -57,7 +59,7 @@ Serve una casella PEC vera, di prova, e un'altra casella PEC che faccia da desti
 | P04 | Email, Conversazioni, espandi e richiudi riga, apri risposta, nascondi ramo, mostra un’altra risposta | Ordine e indentazione corrispondono ai messaggi. Conteggi e stato letto si aggiornano anche oltre la prima pagina. |
 | P05 | Frecce su e giù, Apri, precedente, successivo, Torna ai messaggi | Estremi disabilitati. In vista stretta il solo spostamento del focus non marca letto. Indietro torna alla riga. |
 | P06 | Da, A, Tutti i destinatari, copia di ciascun indirizzo e oggetto, Dettagli, Nascondi e Chiudi dettagli | Controlla gli appunti di test e confronta casella, categoria, cartella e data con l’originale. |
-| P07 | Immagini remote e contenute nel messaggio, link web simulato, mailto valido e non valido, copia nel corpo | Immagini remote caricate all'apertura, senza avvisi né pulsanti. Quelle contenute nel messaggio al loro posto dopo il testo, anche in una PEC e in un messaggio allegato. Nessuna navigazione della finestra principale o invio spontaneo. |
+| P07 | Disattiva **Blocca immagini remote**. Prova immagini esterne e incorporate, link web simulato, mailto valido e non valido, copia nel corpo. | Le immagini remote si caricano all'apertura senza ulteriore conferma. Quelle contenute nel messaggio sono al loro posto dopo il testo, anche in una PEC e in un messaggio allegato. Nessuna navigazione della finestra principale o invio spontaneo. Per il blocco attivo vedi V09. |
 | P08 | Rispondi, Rispondi a tutti, Inoltra da barra, menu compatto e tasto destro | Identico bersaglio. Controlla destinatari, Re/Fwd e citazione, con l’intestazione nella lingua dell’app. Rispondi a un proprio messaggio va ai suoi destinatari, non a sé stessi. Inoltra porta gli allegati dell’originale. Da una risposta fuori vista resta possibile rispondere, non modificarla. |
 | P09 | Fissa, Rimuovi fissaggio, Segna come letto, Segna come non letto, Completa, Archivia, Cestino, Sposta in Posta in arrivo | Verifica singolarmente flag, contatori e cartella prima e dopo Annulla, scadenza e sincronizzazione. In Inviati e in Archivio Archivia è spento. |
 | P10 | Posticipa a domani, Posticipa a…, Annulla posticipo, Metti da parte | Verifica l’uscita dalla cartella, la data locale di rientro, il ritorno immediato e il gruppo senza data. Quando il messaggio esce dall’elenco si apre il successivo. |

@@ -1,0 +1,255 @@
+# Precaricamento, composizione e strumenti della posta
+
+Specifica funzionale e tecnica · 27 dicembre 2026
+
+[Guida](../posta-uso-quotidiano.md) · [Piano](../superpowers/plans/2026-12-27-posta-uso-quotidiano.md) · [Casi di prova](../playbook/posta-uso-quotidiano.md)
+
+## Perimetro e decisioni comuni
+
+Le otto funzioni riguardano il desktop e i servizi condivisi di posta. L'ordine di
+consegna segue le sezioni da 1 a 8. La prima precisa il requisito C4 della
+[specifica delle conversazioni](2026-12-27-conversazioni-e-ricerca-design.md).
+Tutte e otto le funzioni sono disponibili anche con un archivio privo di vettori.
+Il precaricamento, gli avvisi, le regole e i controlli di lettura non richiedono
+servizi AI. Una ricerca salvata per significato usa il
+[profilo degli embedding](2026-12-27-embedding-design.md) quando l'utente la esegue.
+
+- Desktop e anteprima usano gli stessi testi in italiano e inglese. I controlli
+  usano Sigrid. Il menu nativo della riga rispetta la [regola 33](../aspetto-nativo.md).
+  Un comando sul singolo messaggio è disponibile anche da tastiera e dal lettore.
+  In selezione multipla non si sceglie implicitamente una mail.
+- Il motore ricontrolla account, autorizzazioni, revisione e capacità del gestore
+  prima di pubblicare dati o accodare un'azione. Gli ID sono locali all'archivio.
+  Una risposta arrivata in ritardo non può cambiare una nuova selezione.
+- SQLite conserva preferenze, ricerche e regole nel profilo locale. I dati
+  persistenti seguono il trasferimento della cartella `data/`. Non si estendono
+  i permessi MCP. Titoli privati, testo, indirizzi web completi e intestazioni
+  grezze restano fuori dai log diagnostici.
+
+## 1. Precaricamento intelligente
+
+**Obiettivo.** Quando si apre la riga B in una lista A, B, C, D, Qamille prepara
+A e C. Passando subito a C, riusa B se disponibile e dà priorità a D. La semplice
+apertura di una cartella senza messaggio attivo non scarica i primi elementi.
+
+1. Il desktop usa l'ordine visibile dopo ordinamento, filtri, gruppi nascosti
+   ed espansioni. Per la vista conversazioni sceglie la precedente e la successiva
+   distinte dal gruppo corrente. In vista messaggi e nei risultati prepara i due
+   messaggi adiacenti. All'estremità si prepara un solo vicino. Si usano le righe
+   già disponibili, senza provocare un cambio pagina.
+2. Una breve attesa iniziale di 120 ms assorbe lo scorrimento. Ogni selezione o
+   nuova vista sostituisce la generazione precedente. La tastiera e il clic hanno
+   priorità. Il semplice passaggio del mouse lascia invariati selezione, coda e
+   stato di lettura. Alla selezione esplicita di un vicino si riusa il lavoro
+   valido già completato per quella revisione.
+3. Il servizio legge solo il materiale autorizzato nel dispositivo, comprese
+   eventuali copie offline e la cache della sessione. Niente IMAP, API del
+   gestore, aggiornamento credenziali, richieste web, caricamento di font o
+   allegati separati. Se un corpo è solo sul server si passa all'altro vicino.
+   Il precaricamento funziona anche a quota esaurita. Su Gmail non prenota
+   né consuma byte dei [2 GB per casella in 24 ore](../provider/gmail.md#scaricamento-e-ricerca).
+   Stato di lettura, sincronizzazione,
+   attività, indicizzazione e promemoria restano invariati.
+4. Si conservano al massimo due voci, 4 MiB per voce e 8 MiB complessivi
+   all'interno del budget di lettura esistente. Contano testo, HTML, metadati
+   associati e risorse incorporate preparate. Si controlla il limite durante
+   la lettura, prima di espandere dati compressi. Una voce troppo grande viene
+   saltata senza pubblicare frammenti incompleti.
+5. La chiave comprende profilo, account, tipo di vista, ID, revisione di contenuto
+   e dei membri. Si conserva il contenuto inerte e si applica al momento
+   dell'apertura la politica di visualizzazione in vigore. Un cambio di permessi,
+   una rimozione, il passaggio in tray o la pressione di memoria invalidano
+   subito il lavoro interessato. Un errore nel precaricamento lascia disponibile
+   la lettura esplicita e non genera notifiche.
+
+## 2. Avviso per l'allegato dimenticato
+
+Alla pressione di **Invia**, inclusi scorciatoia e invio PEC, il compositore
+conclude gli inserimenti in corso e salva la revisione. Il dominio valuta il testo
+visibile scritto dall'utente, con spazi normalizzati, confronto senza distinzione
+di maiuscole e confini di parola. Esclude firme, testo citato, messaggi inoltrati,
+markup, destinazioni dei link e URL. Il rilevamento è deterministico e locale.
+
+Il primo elenco di espressioni comprende «in allegato», «ti allego», «vi allego»,
+«allego», «trovi allegato», «please find attached», «I've attached» e «see attached».
+Si riconoscono anche «vedi» e «see» seguiti da un nome di file con estensione
+PDF, DOCX, XLSX, PPTX o ZIP. Le negazioni «nessun allegato», «senza allegati»,
+«non allego» e «no attachments» escludono solo la frase corrispondente. Una
+promessa in un'altra frase resta valida. L'elenco è versionato e coperto da
+esempi per lingua.
+
+| Caso | Avviso atteso senza file effettivo |
+| --- | --- |
+| «In allegato il contratto», «Ti allego la fattura», «Vedi offerta.pdf», «Please find attached» | Sì |
+| «Nessun allegato», «Senza allegati», «Ti invierò il documento domani» | No |
+| «In allegato» presente solo nella risposta citata, nella firma o in un URL | No |
+| Testo «In allegato», logo della firma o immagine incollata soltanto nel corpo | Sì |
+| Stesso testo con un file disponibile allegato alla bozza o mantenuto nell'inoltro | No |
+
+Un'immagine inviata come file conta. Un riferimento a un file mancante o
+un'importazione in corso seguono la normale validazione bloccante. **Allega file**
+apre il selettore e torna alla bozza anche dopo l'importazione. Annullare la scelta
+lascia intatti testo e selezione. L'invio richiede un nuovo gesto esplicito.
+
+## 3. Conferma per l'oggetto mancante
+
+Un oggetto vuoto, composto soltanto da spazi Unicode o da soli prefissi automatici
+di risposta o inoltro produce un avviso. Il campo resta invariato. Si considerano
+i prefissi realmente inseriti dall'app, senza interpretare una parola digitata
+dall'utente come un prefisso.
+
+**Una sola conferma per revisione.** Il servizio unisce gli avvisi generali e
+quelli specifici del gestore, compresi quelli Aruba PEC. Denominazioni stabili
+distinguono `missing_attachment` e `missing_subject`. Il dialogo offre le correzioni
+pertinenti, **Torna alla bozza** e **Invia comunque**. Esc e chiusura tornano alla
+bozza. Il focus iniziale favorisce la correzione. La conferma è vincolata a ID,
+revisione, mittente e insieme degli avvisi. Ogni cambiamento invalida l'accettazione.
+
+L'accodamento verifica la revisione e preserva l'idempotenza. Un doppio clic
+produce al massimo un invio e una finestra di annullamento. I controlli obbligatori
+su destinatari, file e vincoli PEC restano bloccanti. Scarto bozza, autosalvataggio,
+riprova, riavvio e scheduler non generano nuove domande. Il contratto degli
+invii MCP rimane invariato. Nessuna finestra desktop si apre in risposta a un agente.
+
+## 4. Ricerche salvate
+
+**Salva ricerca** è disponibile per una ricerca valida e confermata. L'editor
+richiede un nome visibile non vuoto e unico nel profilo, ignorando spazi ai
+margini e differenze di maiuscole. Propone la query corrente e ne mostra l'ambito.
+Si possono riaprire, riordinare, rinominare, modificare ed eliminare le viste
+dalla sezione **Ricerche salvate** della barra laterale.
+
+| Dato persistente | Regola |
+| --- | --- |
+| ID, versione e posizione | L'ID resta stabile se cambiano nome e ordine. Una modifica concorrente richiede di ricaricare. |
+| Query e versione della grammatica | Forma canonica della [ricerca condivisa](../ricerca-email-specifica.md), filtri strutturati e termini liberi. Se un operatore non è riconosciuto si apre l'editor senza eseguire una ricerca più ampia. |
+| Account | Elenco esplicito di ID oppure scelta esplicita **Tutti gli account**. Solo quest'ultima comprende anche account aggiunti successivamente. |
+| Date, ambito e ordinamento | Le date assolute mantengono il giorno. Gli intervalli relativi si ricalcolano nel fuso corrente. Si conservano ordinamento e scelta tra parole e significato. |
+
+Si salvano i criteri. Risultati, cursori e corpi si ricavano al momento dell'apertura.
+La cronologia è indipendente. Se manca un account selezionato, l'utente corregge
+l'ambito prima dell'esecuzione. Una nuova casella con lo stesso indirizzo non
+eredita un ID ritirato. Cancellare una vista non modifica i messaggi.
+
+Il contatore dei non letti riguarda le email distinte verificabili localmente.
+Con copertura parziale l'indicatore dichiara il limite. Per criteri che richiedono
+un servizio, il contatore resta assente finché non è calcolabile. Aprire la barra
+laterale non invia query al server di posta o di embedding. La ricerca remota
+richiede il consueto comando esplicito.
+
+## 5. Regola dal messaggio
+
+Il clic destro, Maiusc+F10 o **Altre azioni sul messaggio → Crea regola** apre
+un editor riferito alla singola email. Nell'elenco raggruppato la riga principale
+propone il suo messaggio visibile. L'editor mostra casella e indirizzo effettivo
+del mittente, modificabili prima del salvataggio. Nessuna azione è preselezionata.
+
+- **Condizioni.** Una casella e almeno una condizione esplicita. Mittente e
+  destinatario usano indirizzi esatti, l'oggetto usa termini, gli allegati usano
+  presenza o nome. L'utente sceglie se richiedere tutte o almeno una delle condizioni.
+  Si applica la logica a tre valori della ricerca. Un dato sconosciuto non diventa
+  una corrispondenza. Non si scaricano corpi per valutare la regola.
+- **Azioni.** Si sceglie una tra applicare un'etichetta esistente, segnare come
+  letto e archiviare, limitatamente alle capacità dell'account e del messaggio.
+  La prima versione esclude invio, inoltro, cancellazione e automazioni sulle
+  ricevute PEC. L'app non crea filtri permanenti sul server di posta.
+- **Anteprima.** La simulazione locale usa lo stesso valutatore dell'esecuzione.
+  Mostra regola, azione, account, corrispondenze, modifiche effettive, già conformi,
+  escluse e indeterminate. Offre esempi e l'elenco paginato. Indica se una regola
+  con priorità maggiore decide già l'azione. Non modifica messaggi, flag,
+  notifiche o dati remoti.
+- **Attivazione.** La regola salva ID, account, ordine, condizioni, azione, stato,
+  revisione e punto di attivazione. La prima regola attiva che corrisponde decide
+  l'azione. Una condizione ancora indeterminata che potrebbe cambiare la precedenza
+  sospende l'azione e lascia arrivare la notifica. Si rivaluta all'aggiornamento
+  dei metadati. L'importazione iniziale e il recupero dello storico sono esclusi.
+- **Posta precedente.** **Salva regola** riguarda solo gli arrivi successivi.
+  **Applica ai messaggi in anteprima** richiede una seconda conferma con conteggio.
+  Un riferimento temporaneo lega account, revisioni delle regole, permessi, ID e
+  versioni dei candidati. Se cambia l'insieme o l'effetto, si aggiorna l'anteprima
+  e si richiede nuova conferma. Nessuna aggiunta silenziosa durante l'esecuzione.
+- **Esecuzione locale.** Il motore valuta i nuovi arrivi prima delle notifiche.
+  Solo un'azione effettivamente riuscita che archivia o segna letto può sopprimere
+  l'avviso. Un errore o un'azione pendente lascia visibile la posta interessata.
+  La coda registra la decisione per account, ID stabile del messaggio ed evento
+  di arrivo. La stessa consegna vista in due etichette o ripetuta dopo riavvio
+  non produce due azioni. Una nuova revisione della regola non rielabora lo storico.
+- **Controllo.** In **Impostazioni → Posta → Regole** si modifica ordine, stato e
+  contenuto. Disattivare o cancellare ferma le operazioni ancora da avviare.
+  Ogni azione usa la coda, i controlli di concorrenza e la cronologia della posta.
+  L'utente vede quante operazioni sono riuscite o fallite e può annullare quelle
+  ancora reversibili. Un esito remoto incerto richiede riconciliazione prima del
+  nuovo tentativo. I successi già confermati non si ripetono.
+
+## 6. Immagini remote
+
+**Impostazioni → Generali → Lettura → Blocca immagini remote** è una preferenza
+locale persistente. Le nuove installazioni partono con il blocco attivo. Gli
+archivi aggiornati conservano l'apertura automatica precedente finché l'utente
+cambia preferenza. La migrazione distingue un profilo preesistente da uno nuovo.
+
+In modalità protetta il lettore neutralizza ogni origine remota prima di qualsiasi
+passaggio che possa iniziare una richiesta, inclusa l'analisi HTML. La politica
+di sicurezza del documento impedisce anche i caricamenti indiretti da `srcset`,
+CSS, sfondi, font, SVG e immagini invisibili. Restano ammessi solo i contenuti
+locali sicuri e le parti `cid:` della busta corretta. Sanitizzazione, isolamento
+del documento e divieto di script valgono in entrambe le modalità.
+
+**Carica immagini** si mostra in presenza di immagini bloccate e spiega che il
+mittente può rilevare l'apertura. L'eccezione temporanea consente solo le immagini
+web del messaggio corrente. Il cambio di messaggio, la chiusura, una nuova revisione
+o la revoca la azzerano. Messaggi allegati e livelli PEC hanno autorizzazioni
+indipendenti. Anteprime, stampa e precaricamento non avviano nuove richieste
+esterne. Riattivare il blocco ferma le richieste successive e rimuove le eccezioni
+temporanee. Una richiesta già trasmessa non può essere ritirata.
+
+## 7. Pulizia dei collegamenti
+
+**Rimuovi parametri pubblicitari**, in **Impostazioni → Generali → Lettura**, è
+attiva inizialmente. Si applica ai comandi di apertura e copia dei link HTTP(S)
+ricevuti. Il testo selezionato, l'esportazione, il messaggio MIME, i dati indicizzati
+e i contenuti in uscita rimangono invariati. Sono sempre disponibili **Copia link
+originale** e **Apri link originale**, con gli stessi controlli di navigazione.
+
+1. Validare l'URL con le protezioni esistenti. Rifiutare i protocolli non ammessi.
+   Lasciare al percorso dedicato `mailto:` e ancore. Non seguire reindirizzamenti
+   né interrogare servizi esterni per decidere cosa togliere.
+2. Lasciare intatto l'indirizzo se contiene credenziali, codifica ambigua, token,
+   firme, una destinazione annidata o indizi di accesso, recupero password,
+   disiscrizione, pagamento o download protetto. Sono inclusi i collegamenti
+   di sicurezza riscritti da terzi. In caso di dubbio conservare l'intero URL.
+3. Rimuovere solo le chiavi riconosciute, con confronto ASCII senza distinzione
+   tra maiuscole e minuscole. La lista iniziale comprende `utm_source`, `utm_medium`,
+   `utm_campaign`, `utm_term`, `utm_content`, `utm_id`, `gclid`, `fbclid` e `msclkid`.
+   Lasciare parametri generici come `id`, `ref` e `source`.
+4. Preservare i byte delle parti mantenute, ripetizioni, ordine, percorso e
+   frammento. Togliere il separatore della query se rimane vuota. Ricontrollare
+   schema, host, porta e percorso prima dell'apertura. La destinazione indicata
+   in anteprima coincide con quella passata al browser. Una seconda pulizia
+   restituisce lo stesso indirizzo.
+
+## 8. Originale del messaggio
+
+**Mostra originale** apre un pannello di sola lettura dalla riga o dal lettore.
+**Intestazioni** mantiene ordine, campi ripetuti e righe ripiegate. **Sorgente**
+mostra il MIME grezzo come testo inerte con ricerca e copia. HTML, script, link e
+risorse non sono attivi. Per sorgenti estese si leggono intervalli limitati,
+indicando dimensione e porzione visibile. La vista testuale può rappresentare
+byte non decodificabili con un segnaposto. Il download conserva i byte esatti.
+
+Si usa la copia locale originale verificata oppure, su richiesta, il canale del
+gestore con lettura che lascia intatti i flag. Una PEC distingue la busta esterna
+dal messaggio contenuto e dalle ricevute. Una mail allegata è identificata dalla
+sua parte MIME. Vedi [formato dei messaggi](../formato-email.md). Il sorgente
+non attribuisce validità legale né certifica una firma.
+
+| Stato della fonte | Comando e risultato |
+| --- | --- |
+| Originale disponibile | **Scarica originale .eml** conserva esattamente i byte della fonte selezionata. |
+| Solo online, rete assente | **Riprova** dopo riconnessione. Nessun originale vuoto o ricostruito in automatico. |
+| Copia locale senza originale | **Originale non disponibile**. Se ricostruibile, **Esporta copia ricostruita** è un'azione distinta. |
+| Permesso revocato, messaggio rimosso o revisione cambiata | Interrompere il recupero e scartare il risultato superato. Nessun dato passa a un'altra riga. |
+
+La chiusura rilascia il contenuto temporaneo e restituisce il focus al comando
+di partenza. Il pannello segnala che le intestazioni possono rivelare indirizzi,
+nomi di server e altri dati personali prima della condivisione.

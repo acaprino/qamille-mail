@@ -94,6 +94,8 @@ The optional server with user accounts and password sign-in lives in `server/` (
 
 [Test playbook · Flussi, comandi e prove end-to-end](docs/playbook/README.md)
 
+[Everyday mail](docs/posta-uso-quotidiano.md) · [Feature specification](docs/specs/2026-12-27-posta-uso-quotidiano-design.md) · [Implementation plan](docs/superpowers/plans/2026-12-27-posta-uso-quotidiano.md) · [Acceptance cases](docs/playbook/posta-uso-quotidiano.md)
+
 [Conversations and search](docs/conversazioni-e-ricerca.md) · [Indexing](docs/indicizzazione-completa.md) · [Meetings](docs/meetings-implementazione.md) · [AI agents and MCP](docs/assistenti-installazione.md) · [Portable storage](docs/portable.md)
 
 [Conversation design](docs/specs/2026-12-27-conversazioni-e-ricerca-design.md) · [Embedding contract](docs/specs/2026-12-27-embedding-design.md) · [Implementation plan and verification status](docs/superpowers/plans/2026-12-27-conversazioni-e-ricerca.md)

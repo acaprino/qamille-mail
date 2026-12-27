@@ -242,7 +242,11 @@ La ricerca locale deve mostrare quando il periodo richiesto precede la posta sin
 
 ### 3.4 Riprendere una ricerca senza ricominciare
 
-Le ultime cinque ricerche confermate sono disponibili localmente; non si registra ogni tasto digitato. L’utente può cancellare la cronologia o disattivarla. Le ricerche salvate includono account, filtri e ordinamento; quelle relative, come “Ieri”, ricalcolano le date al riutilizzo e le mostrano prima dei risultati.
+Le ultime cinque ricerche confermate sono disponibili localmente. Cancellare o disattivare la cronologia lascia intatte le **Ricerche salvate** nella barra laterale.
+
+**Salva ricerca** conserva nome, account, filtri, modalità e ordinamento. Quando l'utente riapre la vista, Qamille aggiorna i risultati. Per «Ieri» ricalcola le date nel fuso corrente e le mostra prima dei risultati. Se manca una casella selezionata, chiede di rivedere l'ambito. Solo una [regola](posta-uso-quotidiano.md#5-creare-una-regola-da-un-messaggio) applica automaticamente un'azione ai nuovi arrivi.
+
+Vedi [tre esempi di viste](posta-uso-quotidiano.md#4-salvare-una-ricerca) e [persistenza e copertura dei contatori](specs/2026-12-27-posta-uso-quotidiano-design.md#4-ricerche-salvate).
 
 Il percorso guidato “Aiutami a trovarla” parte da “Che cosa ricordi?” e presenta **Una persona**, **Un periodo**, **Una parola**, **Un allegato**. Ogni scelta apre solo il controllo pertinente; nessun percorso impone di compilare tutti i campi.
 

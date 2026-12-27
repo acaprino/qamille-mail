@@ -25,6 +25,10 @@ Per impostazione predefinita, i dati sono nella cartella **data** accanto all'es
 posta, bozze, allegati copiati, registrazioni, indice di ricerca, preferenze,
 cache e credenziali. Non serve installare Qamille né copiare dati da AppData.
 
+Con la cartella si spostano anche le [ricerche salvate e le regole](posta-uso-quotidiano.md#4-salvare-una-ricerca)
+e le preferenze per immagini remote e link. Le autorizzazioni temporanee per
+caricare immagini e le righe precaricate scadono alla chiusura dell'app.
+
 La **Rubrica** vive in data/contacts.json (con i permessi e la cronologia delle unioni): si sposta con la cartella data come il resto. La rubrica unificata non è un file: si ricalcola da questo e dalla posta. Le credenziali dei contatti Google sono in data/credentials.json come le altre.
 
 Gli allegati aggiunti alle bozze vengono copiati in data e rientrano nel limite

@@ -84,6 +84,12 @@ Metadati e vettori restano dati personali: «solo indice» non equivale a anonim
 | MSG-03 | Gli allegati restano remoti finché non vengono richiesti. | Nell’elenco si vedono nome, tipo e dimensione. Aprire una mail con un allegato da 20 MiB non scarica quei 20 MiB; l’anteprima dell’allegato sì, dopo l’azione dell’utente. |
 | MSG-04 | Stampa, export e download lavorano per messaggio/parte e con memoria limitata. | Un export di molte email non costruisce `Vec<Vec<u8>>` con tutti gli originali. Il file scelto dall’utente viene scritto progressivamente; interruzione e annullamento lasciano un file parziale identificabile e nessun archivio interno completo. |
 | MSG-05 | Immagini remote, HTML, allegati grandi e contenuti non disponibili hanno stati espliciti. | Nessun caricamento automatico di risorse esterne per costruire un’anteprima. Un messaggio cancellato o un download fallito mostra «Non disponibile sul server» / «Riprova», non un corpo vuoto presentato come completo. |
+| MSG-06 | Il precaricamento usa solo i due vicini disponibili localmente. | Zero richieste al gestore, al web o all'AI. Nessuna prenotazione di quota IMAP. Si saltano le voci oltre 4 MiB. |
+| MSG-07 | Le immagini remote seguono la preferenza di lettura e il consenso per la singola apertura. | Con blocco attivo, nessuna richiesta remota prima del consenso, inclusa l'analisi HTML. Stampa e anteprime non avviano nuove richieste. |
+| MSG-08 | **Mostra originale** distingue la fonte esatta dalle copie ricostruite. | Per una fonte solo online si attende la richiesta dell'utente. Il recupero lascia intatti i flag. In assenza di rete si può riprovare. |
+
+Vedi la [specifica delle funzioni di lettura](specs/2026-12-27-posta-uso-quotidiano-design.md)
+e i [casi di collaudo](playbook/posta-uso-quotidiano.md).
 
 ### C — Ricerca testuale e semantica
 

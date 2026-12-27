@@ -1,0 +1,136 @@
+# Leggere, scrivere e organizzare la posta
+
+[Precaricamento](#1-passare-da-un-messaggio-allaltro) · [Allegati](#2-controllare-gli-allegati) · [Oggetto](#3-inviare-senza-oggetto) · [Ricerche](#4-salvare-una-ricerca) · [Regole](#5-creare-una-regola-da-un-messaggio) · [Immagini](#6-bloccare-le-immagini-remote) · [Link](#7-aprire-e-copiare-un-link) · [Originale](#8-leggere-le-intestazioni-e-il-sorgente)
+
+## 1. Passare da un messaggio all'altro
+
+Apri una conversazione e usa **Messaggio successivo** o **Messaggio precedente**.
+Mentre leggi, Qamille prepara sul dispositivo la conversazione precedente e quella
+successiva nell'ordine che vedi. Se mostri i singoli messaggi, prepara le due
+email vicine. All'inizio e alla fine dell'elenco c'è un solo vicino.
+
+Il precaricamento lascia invariato il numero di messaggi da leggere. Usa solo dati
+già presenti, senza scaricare allegati, contattare il mittente o avviare l'AI.
+Se un messaggio è disponibile solo sul server o è troppo grande, Qamille aspetta
+che tu lo apra. Il precaricamento non consuma la [quota di Gmail](provider/gmail.md#scaricamento-e-ricerca)
+di 2 GB per casella in 24 ore per i download IMAP automatici.
+
+## 2. Controllare gli allegati
+
+Se scrivi «Ti mando il preventivo in allegato» e premi **Invia** senza aggiungere
+un file, Qamille ti avvisa. Scegli **Allega file** per aprire il selettore.
+Dopo aver scelto il documento, controlla il nome e premi di nuovo **Invia**.
+Se nel frattempo cambi idea, **Torna alla bozza** mantiene il messaggio aperto.
+
+L'avviso considera quello che hai scritto tu. Ignora la firma, le citazioni delle
+risposte e gli indirizzi web. Il logo della firma non conta come allegato.
+Se il file è già stato consegnato in un altro modo, puoi scegliere **Invia comunque**.
+
+## 3. Inviare senza oggetto
+
+Se l'oggetto è vuoto o contiene solo spazi, **Aggiungi oggetto** riporta il cursore
+nel campo. Qamille ti avvisa anche se è rimasto solo il prefisso automatico di
+una risposta o di un inoltro. **Invia comunque** lascia l'oggetto com'è.
+
+Se mancano sia l'oggetto sia il file, li vedi nello stesso avviso. Anche gli
+eventuali avvisi del gestore PEC compaiono lì. La conferma vale per quella
+versione della bozza. Il tempo per **Annulla** inizia solo quando il messaggio
+entra in coda. Un indirizzo errato o un file ancora in caricamento impediscono
+comunque l'invio.
+
+## 4. Salvare una ricerca
+
+1. Premi **Ctrl+K**, scegli le caselle e imposta i [filtri](ricerca-email-specifica.md#2-filtri-e-regole-di-ricerca).
+2. Esegui la ricerca e verifica che trovi i messaggi desiderati.
+3. Scegli **Salva ricerca**, dai un nome alla vista e conferma.
+4. Riaprila dalla barra laterale, in **Ricerche salvate**. Qamille riesegue la
+   ricerca con i filtri e l'ordinamento scelti.
+
+| Nome della vista | Come impostarla |
+| --- | --- |
+| Fatture da pagare | Scegli la casella di lavoro e cerca `label:da-pagare has:attachment`. Usa l'etichetta che assegni alle fatture ancora da saldare. |
+| PEC da leggere | Seleziona le tue caselle PEC e cerca `in:inbox is:unread`. |
+| Preventivi clienti | Scegli la casella commerciale e cerca `subject:preventivo has:attachment`. |
+
+Il nome della vista è libero. La prima ricerca si basa sull'etichetta assegnata
+da te e non verifica i pagamenti. Un filtro come **Ultimi 7 giorni** si aggiorna
+a ogni apertura. Se una casella è stata rimossa, Qamille ti chiede di rivedere
+l'ambito senza estenderlo alle altre.
+
+Con il tasto destro sulla ricerca puoi modificarla, rinominarla o eliminarla.
+Eliminare una ricerca lascia intatte le email. Cancellare la cronologia delle
+ricerche recenti conserva quelle salvate.
+
+## 5. Creare una regola da un messaggio
+
+Una ricerca salvata ritrova la posta. Una regola esegue un'azione sui messaggi
+che soddisfano i criteri. Per esempio, puoi raccogliere i preventivi di un
+fornitore sotto la stessa etichetta.
+
+1. Fai clic destro sul singolo messaggio e scegli **Crea regola**. Da tastiera
+   usa **Maiusc+F10** sulla riga. Trovi il comando anche in **Altre azioni sul messaggio**.
+2. Verifica la casella e il mittente proposti. Aggiungi, per esempio, la condizione
+   **Oggetto contiene** con il testo «preventivo».
+3. Scegli **Applica etichetta** e poi «Preventivi». Le azioni disponibili dipendono
+   dalla casella. Puoi anche scegliere **Segna come letto** o **Archivia** quando disponibili.
+4. Apri **Anteprima**. Controlla quante email corrispondono, quali cambiano e
+   quante non si possono valutare. Puoi aprire l'elenco prima di confermare.
+5. Con **Salva regola** la regola si applica ai nuovi arrivi. Per modificare anche
+   la posta precedente scegli separatamente **Applica ai messaggi in anteprima**
+   e conferma l'elenco aggiornato.
+
+Le regole funzionano su questo dispositivo quando Qamille sincronizza la posta.
+In **Impostazioni → Posta → Regole** puoi riordinarle, modificarle o disattivarle.
+Per ogni messaggio vale la prima regola attiva che corrisponde. Disattivarla
+ferma le applicazioni future. Le ricevute PEC restano fuori dalle regole.
+
+## 6. Bloccare le immagini remote
+
+Nei profili nuovi il blocco è già attivo. Se aggiorni Qamille, le immagini
+continuano a caricarsi come prima. Puoi cambiare questa scelta in
+**Impostazioni → Generali → Lettura → Blocca immagini remote**.
+
+Con il blocco attivo, Qamille mostra il testo e le immagini contenute nella
+mail. Blocca le immagini esterne, anche quelle invisibili usate per rilevare
+l'apertura, gli sfondi esterni e i caratteri scaricati dal web.
+
+**Carica immagini** autorizza soltanto il messaggio aperto, finché rimane
+sullo schermo. Il mittente potrebbe rilevare la richiesta. L'autorizzazione
+non passa alla risposta successiva né a un'email allegata. Se lasci disattivato
+il blocco, le immagini esterne si caricano all'apertura come di consueto.
+Nessuna delle due impostazioni le carica durante il precaricamento.
+
+## 7. Aprire e copiare un link
+
+Quando apri o copi un indirizzo web da un messaggio, Qamille rimuove i parametri
+pubblicitari che riconosce. Puoi disattivare questa funzione in
+**Impostazioni → Generali → Lettura → Rimuovi parametri pubblicitari**.
+
+| Indirizzo nel messaggio | Indirizzo aperto o copiato |
+| --- | --- |
+| `https://negozio.example/ordine?id=42&utm_source=mail#stato` | `https://negozio.example/ordine?id=42#stato` |
+| `https://negozio.example/file?sig=abc&utm_source=mail` | Invariato perché sembra firmato. |
+
+Il menu del collegamento offre **Copia link originale** e **Apri link originale**.
+Usali se la pagina si comporta diversamente dal previsto. I link di accesso,
+disiscrizione o pagamento riconosciuti restano intatti. La pulizia non cambia la
+mail salvata e non garantisce l'anonimato della visita.
+
+## 8. Leggere le intestazioni e il sorgente
+
+Apri **Altre azioni sul messaggio → Mostra originale**, oppure usa il menu
+della singola riga. Scegli **Intestazioni** per controllare, ad esempio,
+`Message-ID`, `Received` e `Reply-To`. **Sorgente** mostra il messaggio completo
+come testo, con le parti MIME e le loro codifiche. Puoi cercare una parola,
+copiare una selezione o usare **Scarica originale .eml**.
+
+Per una PEC, **Busta del gestore** e **Messaggio contenuto** identificano due
+livelli distinti. Se devi conservare la busta con gli allegati del gestore,
+scarica la busta. La consultazione del sorgente non verifica la firma.
+
+Se l'originale è solo sul server, Qamille lo recupera quando lo richiedi. In
+assenza di rete, scegli **Riprova** quando torni online. Per una mail locale
+senza originale, l'eventuale **Esporta copia ricostruita** è indicato separatamente.
+Controlla le intestazioni prima di condividerle perché possono includere dati personali.
+
+[Conversazioni e ricerca](conversazioni-e-ricerca.md) · [Specifica](specs/2026-12-27-posta-uso-quotidiano-design.md) · [Piano](superpowers/plans/2026-12-27-posta-uso-quotidiano.md) · [Casi di prova](playbook/posta-uso-quotidiano.md)

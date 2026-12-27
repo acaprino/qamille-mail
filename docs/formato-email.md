@@ -33,7 +33,20 @@ Il modulo `app/src/domain/message/` lavora in memoria. I client recuperano i dat
    struttura letta. L'indice di un allegato nel pannello parte da zero, la sezione IMAP parte da uno.
    I file di un messaggio allegato diventano visibili quando lo si apre.
 
+## Consultare il messaggio originale
+
+Con [Mostra originale](posta-uso-quotidiano.md#8-leggere-le-intestazioni-e-il-sorgente)
+si consultano intestazioni e sorgente senza interpretare l'HTML. Il download
+conserva i byte della fonte selezionata. Per una PEC si sceglie tra busta del
+gestore e messaggio contenuto. Se la fonte manca, l'eventuale esportazione di
+una copia ricostruita è un comando distinto. La pulizia dei link, il blocco
+delle immagini e la decodifica per il lettore lasciano il sorgente intatto.
+
 ## Scrivere un messaggio
+
+Prima di accodare un invio dal desktop, Qamille controlla la revisione salvata
+della bozza. Gli [avvisi per allegato e oggetto](posta-uso-quotidiano.md#2-controllare-gli-allegati)
+compaiono insieme a quelli PEC. La conferma conserva il testo dell'autore.
 
 [Il modulo di scrittura](../app/src/domain/message/write.rs) riceve i destinatari, il contenuto e
 i file già letti. [Il codice di invio](../app/src/infrastructure/mail_sender.rs) controlla

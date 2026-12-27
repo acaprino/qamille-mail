@@ -81,8 +81,9 @@ corrispondenza completa degli insiemi di membri e delle azioni nel campione.
   casella ancora residente non soddisfa il requisito di memoria.
 - [ ] Adeguare comandi Tauri, `desktop/src/lib/types.ts`, `MailList.tsx` e
   `Reader.tsx`. Mantenere l'ancora di selezione, i comandi da tastiera e i
-  componenti Sigrid. Introdurre il precaricamento locale annullabile. Provare
-  la liberazione della cache in tray e il cambio rapido di account.
+  componenti Sigrid. Integrare il [precaricamento locale annullabile](2026-12-27-posta-uso-quotidiano.md#1-precaricamento-intelligente)
+  con le pagine SQLite. Provare la liberazione della cache in tray e il cambio
+  rapido di account.
 
 **Uscita.** C2–C4. Nessuna lettura globale per la prima pagina e la successiva,
 nessuna espansione implicita dei destinatari di un'azione. Il numero di corpi

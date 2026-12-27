@@ -1,0 +1,1303 @@
+Seed 20261227. Each row: the message shown, [the messages a command acts on], section, state.
+
+# conversations
+1: 1000,1001,1002,1003,1004,1005,1006,1007,1008,1009,1010,1011,1012,1013,1014,1015,1016,1017,1018,1019,1020,1021,1022,1023,1024,1025,1026,1027,1028,1029,1030,1031,1032,1033,1034,1035,1036,1037,1038,1039,1040,1041,1042,1043,1044,1045,1046,1047,1048,1049,1050,1051,1052,1053,1054,1055,1056,1057,1058,1059,1060,1061,1062,1063,1064,1065,1066,1067,1068,1069,1070,1071,1072,1073,1074,1075,1076,1077,1078,1079,1080,1081,1082,1083,1084,1085,1086,1087,1088,1089,1090,1091,1092,1093,1094,1095,1096,1097,1098,1099,1100,1101,1102,1103,1104,1105,1106,1107,1108,1109,1110,1111,1112,1113,1114,1115,1116,1117,1118,1119,1120,1121,1122,1123,1124,1125,1126,1127,1128,1129,1130,1131,1132,1133,1134,1135,1136,1137,1138,1139,1140,1141,1142,1143,1144,1145,1146,1147,1148,1149,1150,1151,1152,1153,1154,1155,1156,1157,1158,1159
+1: 301,302,303,304
+1: 310
+1: 320,321,322,323,324
+1: 340
+1: 341
+1: 350
+1: 351
+1: 352
+1: 353
+1: 355,356
+1: 360,361
+1: 370
+1: 5001
+1: 5004
+1: 5010,5012,5053
+1: 5015,5080
+1: 5022
+1: 5023,9223372036854780838
+1: 5025
+1: 5028
+1: 5029,5038
+1: 5037
+1: 5040,5047,5123
+1: 5042,5176
+1: 5043,5124
+1: 5045
+1: 5048
+1: 5054
+1: 5055
+1: 5057
+1: 5058
+1: 5061,5134
+1: 5064
+1: 5066,5132,9223372036854780995
+1: 5067
+1: 5073
+1: 5083,5103
+1: 5084
+1: 5087
+1: 5093
+1: 5095
+1: 5096
+1: 5098
+1: 5101
+1: 5104
+1: 5105,5145,5243
+1: 5106,5115
+1: 5112,5116
+1: 5114
+1: 5118
+1: 5119
+1: 5121
+1: 5122
+1: 5125
+1: 5128
+1: 5129
+1: 5133,5153
+1: 5135
+1: 5136,5226
+1: 5140
+1: 5141
+1: 5143,5165
+1: 5147
+1: 5148
+1: 5149
+1: 5156
+1: 5159,5228
+1: 5160
+1: 5162
+1: 5164,5225
+1: 5166
+1: 5168
+1: 5169
+1: 5174
+1: 5175,9223372036854780918
+1: 5177
+1: 5179
+1: 5180
+1: 5181,5241
+1: 5182
+1: 5184,9223372036854781066
+1: 5186
+1: 5188
+1: 5189
+1: 5192
+1: 5193
+1: 5194
+1: 5195
+1: 5196
+1: 5199,5200,9223372036854781056
+1: 5202
+1: 5204
+1: 5205,5211
+1: 5206
+1: 5210
+1: 5213
+1: 5217
+1: 5219
+1: 5223
+1: 5224
+1: 5230
+1: 5235
+1: 5240
+1: 5246
+1: 5253
+1: 5257
+1: 9223372036854775809
+1: 9223372036854780843
+1: 9223372036854780877,9223372036854781044
+1: 9223372036854780889
+1: 9223372036854780928
+1: 9223372036854780960
+1: 9223372036854780998
+1: 9223372036854781006
+1: 9223372036854781011
+1: 9223372036854781037
+2: 311
+2: 330,331,332,333
+2: 354
+2: 5000,5033
+2: 5002,5009
+2: 5003
+2: 5005,5014,5016,5017,5049,5052,5167
+2: 5006,5032,5090
+2: 5011
+2: 5018,5075
+2: 5019
+2: 5020
+2: 5021
+2: 5024,5158,9223372036854780821
+2: 5026
+2: 5027
+2: 5031,5216
+2: 5034
+2: 5036,5201
+2: 5044
+2: 5046
+2: 5050
+2: 5051,5146,5238
+2: 5059,5221
+2: 5060
+2: 5062,5079
+2: 5063
+2: 5065
+2: 5068
+2: 5070
+2: 5071,5094,5150
+2: 5072,5242
+2: 5074
+2: 5078
+2: 5082
+2: 5085,5231
+2: 5086
+2: 5088
+2: 5089
+2: 5091
+2: 5092,9223372036854780908
+2: 5097
+2: 5099,9223372036854780864
+2: 5102
+2: 5107
+2: 5109
+2: 5111
+2: 5113
+2: 5126
+2: 5127
+2: 5130
+2: 5131
+2: 5137
+2: 5139
+2: 5142
+2: 5154
+2: 5155
+2: 5157
+2: 5161
+2: 5163
+2: 5170
+2: 5171
+2: 5172
+2: 5173
+2: 5178
+2: 5183
+2: 5191
+2: 5197
+2: 5207
+2: 5209
+2: 5212
+2: 5214
+2: 5215
+2: 5218
+2: 5220
+2: 5222
+2: 5227
+2: 5232
+2: 5233
+2: 5234
+2: 5237
+2: 5239
+2: 5244
+2: 5247
+2: 5249
+2: 5250
+2: 5251
+2: 5252
+2: 5254,9223372036854780952
+2: 5255
+2: 5256
+2: 5259
+2: 9223372036854780815
+2: 9223372036854780816
+2: 9223372036854780847
+2: 9223372036854780849
+2: 9223372036854780884,9223372036854780916
+2: 9223372036854780885
+2: 9223372036854780925
+2: 9223372036854780946
+2: 9223372036854780959
+2: 9223372036854780993
+2: 9223372036854781016
+2: 9223372036854781053
+
+# Archive both
+rows=64 unread=None priority=None
+355 [355] Pins pinned files=0
+353 [353] New unread files=0
+1159 [1159,1157,1155,1151,1149,1148,1140,1139,1138,1137,1131,1124,1121,1119,1118,1117,1116,1112,1109,1107,1106,1104,1103,1102,1100,1096,1094,1087,1082,1079,1076,1073,1071,1070,1069,1054,1053,1052,1051,1049,1046,1045,1043,1041,1037,1036,1031,1028,1026,1025,1024,1023,1022,1020,1019,1018,1017,1014,1013,1009,1006,1004,1003] New unread files=0
+5078 [5078] New unread files=1
+9223372036854780993 [9223372036854780993] New files=2
+5106 [5106,5115] Priority unread files=2
+5037 [5037] New unread files=2
+5250 [5250] New files=1
+5086 [5086] Priority unread files=1
+5163 [5163] New unread files=2
+5036 [5036,5201] Priority files=2
+5184 [5184] New unread files=1
+5040 [5040] Pins pinned files=0
+5097 [5097] Newsletters files=1
+5147 [5147] New unread files=1
+5134 [5134] Newsletters files=1
+9223372036854781053 [9223372036854781053] New files=0
+5180 [5180] Priority files=1
+5154 [5154] Priority unread files=0
+5072 [5072] New unread files=2
+5231 [5231] Notifications files=1
+5192 [5192] New unread files=2
+5045 [5045] New files=2
+5218 [5218] Pins pinned files=1
+5209 [5209] New files=1
+5103 [5103] New files=1
+5214 [5214] New unread files=2
+5133 [5133] New files=1
+5207 [5207] New files=0
+5212 [5212] New files=2
+5211 [5211] New unread files=1
+5111 [5111] Priority files=2
+5124 [5124] New files=1
+5199 [5199] Notifications files=1
+5049 [5049,5167] Newsletters files=1
+5239 [5239] Priority unread done files=2
+5060 [5060] New files=1
+5020 [5020] New files=0
+5009 [5009] Newsletters unread files=1
+5006 [5006] New unread files=2
+9223372036854780916 [9223372036854780916] Newsletters done files=2
+5098 [5098] Newsletters files=0
+5140 [5140] New unread files=0
+5159 [5159] Notifications files=1
+5027 [5027] Newsletters files=0
+5234 [5234] Priority unread done files=1
+5087 [5087] Newsletters unread done files=1
+5064 [5064] New done files=1
+5067 [5067] Notifications unread files=1
+5095 [5095] Priority files=2
+5225 [5225] New unread files=1
+5094 [5094] New files=0
+5000 [5000] New files=2
+9223372036854780877 [9223372036854780877] New unread files=0
+5026 [5026] New files=2
+5142 [5142] New files=2
+5254 [5254] Priority files=2
+5246 [5246] New files=2
+5178 [5178] New files=1
+5156 [5156] Priority unread done files=1
+5186 [5186] New files=1
+5171 [5171] New unread files=0
+5166 [5166] Priority unread files=2
+5157 [5157] Notifications files=0
+
+# Archive certified
+rows=34 unread=None priority=None
+5078 [5078] New unread files=1
+9223372036854780993 [9223372036854780993] New files=2
+5250 [5250] New files=1
+5086 [5086] Priority unread files=1
+5163 [5163] New unread files=2
+5036 [5036,5201] Priority files=2
+5097 [5097] Newsletters files=1
+9223372036854781053 [9223372036854781053] New files=0
+5154 [5154] Priority unread files=0
+5072 [5072] New unread files=2
+5231 [5231] Notifications files=1
+5218 [5218] Pins pinned files=1
+5209 [5209] New files=1
+5214 [5214] New unread files=2
+5207 [5207] New files=0
+5212 [5212] New files=2
+5111 [5111] Priority files=2
+5049 [5049,5167] Newsletters files=1
+5239 [5239] Priority unread done files=2
+5060 [5060] New files=1
+5020 [5020] New files=0
+5009 [5009] Newsletters unread files=1
+5006 [5006] New unread files=2
+9223372036854780916 [9223372036854780916] Newsletters done files=2
+5027 [5027] Newsletters files=0
+5234 [5234] Priority unread done files=1
+5094 [5094] New files=0
+5000 [5000] New files=2
+5026 [5026] New files=2
+5142 [5142] New files=2
+5254 [5254] Priority files=2
+5178 [5178] New files=1
+5171 [5171] New unread files=0
+5157 [5157] Notifications files=0
+
+# Archive work
+rows=30 unread=None priority=None
+355 [355] Pins pinned files=0
+353 [353] New unread files=0
+1159 [1159,1157,1155,1151,1149,1148,1140,1139,1138,1137,1131,1124,1121,1119,1118,1117,1116,1112,1109,1107,1106,1104,1103,1102,1100,1096,1094,1087,1082,1079,1076,1073,1071,1070,1069,1054,1053,1052,1051,1049,1046,1045,1043,1041,1037,1036,1031,1028,1026,1025,1024,1023,1022,1020,1019,1018,1017,1014,1013,1009,1006,1004,1003] New unread files=0
+5106 [5106,5115] Priority unread files=2
+5037 [5037] New unread files=2
+5184 [5184] New unread files=1
+5040 [5040] Pins pinned files=0
+5147 [5147] New unread files=1
+5134 [5134] Newsletters files=1
+5180 [5180] Priority files=1
+5192 [5192] New unread files=2
+5045 [5045] New files=2
+5103 [5103] New files=1
+5133 [5133] New files=1
+5211 [5211] New unread files=1
+5124 [5124] New files=1
+5199 [5199] Notifications files=1
+5098 [5098] Newsletters files=0
+5140 [5140] New unread files=0
+5159 [5159] Notifications files=1
+5087 [5087] Newsletters unread done files=1
+5064 [5064] New done files=1
+5067 [5067] Notifications unread files=1
+5095 [5095] Priority files=2
+5225 [5225] New unread files=1
+9223372036854780877 [9223372036854780877] New unread files=0
+5246 [5246] New files=2
+5156 [5156] Priority unread done files=1
+5186 [5186] New files=1
+5166 [5166] Priority unread files=2
+
+# Inbox both
+rows=85 unread=Some(37) priority=Some(6)
+351 [351] New unread files=0
+9223372036854775809 [9223372036854775809] New unread files=0
+370 [370] New unread files=0
+361 [361,360] New unread files=0
+356 [356] Pins unread pinned files=0
+354 [354] New files=0
+341 [341] New unread files=0
+340 [340] New unread files=0
+333 [333,332,331] New unread files=1
+322 [322,320] New unread files=0
+311 [311] New unread files=0
+310 [310] New unread files=0
+304 [304,303,301] Priority unread files=1
+1156 [1156,1153,1147,1143,1142,1134,1132,1123,1115,1111,1110,1097,1092,1091,1088,1086,1083,1078,1077,1074,1072,1066,1064,1063,1061,1060,1056,1044,1042,1039,1032,1030,1029,1001] New unread files=0
+5088 [5088] New files=0
+5062 [5062] Newsletters files=1
+5031 [5031,5216] New files=3
+5032 [5032,5090] New unread files=1
+9223372036854780843 [9223372036854780843] New files=1
+9223372036854781044 [9223372036854781044] Newsletters files=0
+5001 [5001] Notifications files=1
+5197 [5197] Newsletters unread files=2
+5014 [5014,5016,5017] Priority files=3
+5232 [5232] Newsletters files=1
+5150 [5150] New unread files=0
+9223372036854781011 [9223372036854781011] Priority unread files=2
+5252 [5252] New files=0
+5247 [5247] New files=1
+5182 [5182] Priority files=2
+5011 [5011] New files=1
+5181 [5181] New unread files=0
+5240 [5240] New files=2
+5170 [5170] Notifications files=2
+5121 [5121] Notifications files=1
+5172 [5172] New unread files=0
+5153 [5153] New files=0
+5070 [5070] Pins pinned files=2
+5226 [5226] Notifications files=2
+5025 [5025] Notifications files=1
+5243 [5243] Newsletters files=2
+5224 [5224] Newsletters files=0
+9223372036854781006 [9223372036854781006] New files=0
+9223372036854780998 [9223372036854780998] Priority files=2
+5165 [5165] New unread files=2
+5223 [5223] Newsletters files=2
+5066 [5066] Newsletters unread files=1
+5183 [5183] Notifications files=0
+5082 [5082] New files=2
+5034 [5034] Priority files=2
+9223372036854781037 [9223372036854781037] Priority unread files=1
+9223372036854780959 [9223372036854780959] New files=2
+5174 [5174] Priority unread files=1
+5175 [5175] New files=0
+5059 [5059] Newsletters unread files=2
+5141 [5141] New files=0
+5080 [5080] Pins unread pinned files=2
+5083 [5083] Newsletters files=0
+5129 [5129] New files=0
+5038 [5038] Notifications files=2
+5054 [5054] New unread files=0
+5162 [5162] Newsletters files=0
+5043 [5043] New unread files=1
+5256 [5256] Newsletters files=1
+5093 [5093] Notifications files=1
+5021 [5021] New files=1
+5002 [5002] Priority files=1
+5217 [5217] Notifications unread files=0
+5161 [5161] Priority unread files=1
+5238 [5238] New files=2
+5003 [5003] Newsletters files=0
+5233 [5233] Priority files=0
+5220 [5220] New unread files=1
+9223372036854780960 [9223372036854780960] New files=2
+5204 [5204] New files=1
+5255 [5255] New files=2
+5118 [5118] Newsletters files=1
+5102 [5102] Notifications files=1
+5019 [5019] Notifications files=2
+9223372036854780815 [9223372036854780815] Priority unread files=1
+5230 [5230] New files=1
+5057 [5057] Priority files=2
+5213 [5213] New files=0
+5050 [5050] New files=2
+5122 [5122] Notifications unread files=0
+5149 [5149] New unread files=0
+
+# Inbox certified
+rows=35 unread=Some(11) priority=Some(2)
+354 [354] New files=0
+333 [333,332,331] New unread files=1
+311 [311] New unread files=0
+5088 [5088] New files=0
+5062 [5062] Newsletters files=1
+5031 [5031,5216] New files=3
+5032 [5032,5090] New unread files=1
+5197 [5197] Newsletters unread files=2
+5014 [5014,5016,5017] Priority files=3
+5232 [5232] Newsletters files=1
+5150 [5150] New unread files=0
+5252 [5252] New files=0
+5247 [5247] New files=1
+5011 [5011] New files=1
+5170 [5170] Notifications files=2
+5172 [5172] New unread files=0
+5070 [5070] Pins pinned files=2
+5183 [5183] Notifications files=0
+5082 [5082] New files=2
+5034 [5034] Priority files=2
+9223372036854780959 [9223372036854780959] New files=2
+5059 [5059] Newsletters unread files=2
+5256 [5256] Newsletters files=1
+5021 [5021] New files=1
+5002 [5002] Priority files=1
+5161 [5161] Priority unread files=1
+5238 [5238] New files=2
+5003 [5003] Newsletters files=0
+5233 [5233] Priority files=0
+5220 [5220] New unread files=1
+5255 [5255] New files=2
+5102 [5102] Notifications files=1
+5019 [5019] Notifications files=2
+9223372036854780815 [9223372036854780815] Priority unread files=1
+5050 [5050] New files=2
+
+# Inbox work
+rows=50 unread=Some(26) priority=Some(4)
+351 [351] New unread files=0
+9223372036854775809 [9223372036854775809] New unread files=0
+370 [370] New unread files=0
+361 [361,360] New unread files=0
+356 [356] Pins unread pinned files=0
+341 [341] New unread files=0
+340 [340] New unread files=0
+322 [322,320] New unread files=0
+310 [310] New unread files=0
+304 [304,303,301] Priority unread files=1
+1156 [1156,1153,1147,1143,1142,1134,1132,1123,1115,1111,1110,1097,1092,1091,1088,1086,1083,1078,1077,1074,1072,1066,1064,1063,1061,1060,1056,1044,1042,1039,1032,1030,1029,1001] New unread files=0
+9223372036854780843 [9223372036854780843] New files=1
+9223372036854781044 [9223372036854781044] Newsletters files=0
+5001 [5001] Notifications files=1
+9223372036854781011 [9223372036854781011] Priority unread files=2
+5182 [5182] Priority files=2
+5181 [5181] New unread files=0
+5240 [5240] New files=2
+5121 [5121] Notifications files=1
+5153 [5153] New files=0
+5226 [5226] Notifications files=2
+5025 [5025] Notifications files=1
+5243 [5243] Newsletters files=2
+5224 [5224] Newsletters files=0
+9223372036854781006 [9223372036854781006] New files=0
+9223372036854780998 [9223372036854780998] Priority files=2
+5165 [5165] New unread files=2
+5223 [5223] Newsletters files=2
+5066 [5066] Newsletters unread files=1
+9223372036854781037 [9223372036854781037] Priority unread files=1
+5174 [5174] Priority unread files=1
+5175 [5175] New files=0
+5141 [5141] New files=0
+5080 [5080] Pins unread pinned files=2
+5083 [5083] Newsletters files=0
+5129 [5129] New files=0
+5038 [5038] Notifications files=2
+5054 [5054] New unread files=0
+5162 [5162] Newsletters files=0
+5043 [5043] New unread files=1
+5093 [5093] Notifications files=1
+5217 [5217] Notifications unread files=0
+9223372036854780960 [9223372036854780960] New files=2
+5204 [5204] New files=1
+5118 [5118] Newsletters files=1
+5230 [5230] New files=1
+5057 [5057] Priority files=2
+5213 [5213] New files=0
+5122 [5122] Notifications unread files=0
+5149 [5149] New unread files=0
+
+# Sent both
+rows=33 unread=None priority=None
+330 [330] New files=0
+321 [321] New files=0
+302 [302] New files=0
+1158 [1158,1146,1133,1129,1128,1127,1125,1114,1113,1099,1090,1089,1085,1084,1075,1067,1062,1058,1055,1047,1038,1034,1021,1016,1015,1008,1007,1005,1002] New unread files=0
+5146 [5146,5051] New files=1
+5101 [5101] Notifications unread files=2
+5177 [5177] New done files=1
+5160 [5160] New files=1
+5091 [5091] New files=1
+5074 [5074] New files=2
+5257 [5257] New unread files=1
+9223372036854780918 [9223372036854780918] New files=1
+5176 [5176,5042] New files=3
+9223372036854780821 [9223372036854780821] New files=1
+5012 [5012] New files=2
+9223372036854780889 [9223372036854780889] New unread files=0
+5179 [5179] New files=0
+5104 [5104] Pins unread pinned files=1
+5023 [5023,9223372036854780838] New unread files=2
+9223372036854781066 [9223372036854781066] New files=1
+5092 [5092] Newsletters files=1
+5068 [5068] Notifications unread files=0
+5048 [5048] Priority files=2
+5004 [5004] Newsletters unread files=2
+9223372036854780849 [9223372036854780849] New unread files=0
+5221 [5221] New files=2
+5137 [5137] New files=0
+9223372036854780946 [9223372036854780946] New files=1
+5055 [5055] New files=0
+5244 [5244] Newsletters files=1
+5235 [5235] Newsletters unread files=0
+5015 [5015] Pins pinned files=2
+9223372036854780928 [9223372036854780928] Notifications unread files=2
+
+# Sent certified
+rows=12 unread=None priority=None
+330 [330] New files=0
+5146 [5146,5051] New files=1
+5091 [5091] New files=1
+5074 [5074] New files=2
+9223372036854780821 [9223372036854780821] New files=1
+5092 [5092] Newsletters files=1
+5068 [5068] Notifications unread files=0
+9223372036854780849 [9223372036854780849] New unread files=0
+5221 [5221] New files=2
+5137 [5137] New files=0
+9223372036854780946 [9223372036854780946] New files=1
+5244 [5244] Newsletters files=1
+
+# Sent work
+rows=21 unread=None priority=None
+321 [321] New files=0
+302 [302] New files=0
+1158 [1158,1146,1133,1129,1128,1127,1125,1114,1113,1099,1090,1089,1085,1084,1075,1067,1062,1058,1055,1047,1038,1034,1021,1016,1015,1008,1007,1005,1002] New unread files=0
+5101 [5101] Notifications unread files=2
+5177 [5177] New done files=1
+5160 [5160] New files=1
+5257 [5257] New unread files=1
+9223372036854780918 [9223372036854780918] New files=1
+5176 [5176,5042] New files=3
+5012 [5012] New files=2
+9223372036854780889 [9223372036854780889] New unread files=0
+5179 [5179] New files=0
+5104 [5104] Pins unread pinned files=1
+5023 [5023,9223372036854780838] New unread files=2
+9223372036854781066 [9223372036854781066] New files=1
+5048 [5048] Priority files=2
+5004 [5004] Newsletters unread files=2
+5055 [5055] New files=0
+5235 [5235] Newsletters unread files=0
+5015 [5015] Pins pinned files=2
+9223372036854780928 [9223372036854780928] Notifications unread files=2
+
+# Snoozed both
+rows=13 unread=None priority=None
+350 [350] New unread files=0
+5085 [5085] Newsletters files=2
+5147 [5147] New unread files=1
+5053 [5053,5010] Notifications unread files=3
+5202 [5202] Newsletters unread files=1
+5133 [5133] New files=1
+5023 [5023] New files=1
+5167 [5167] Newsletters files=1
+5027 [5027] Newsletters files=0
+5087 [5087] Newsletters unread done files=1
+5196 [5196] New files=2
+5125 [5125] Notifications files=0
+5189 [5189] New files=0
+
+# Snoozed certified
+rows=3 unread=None priority=None
+5085 [5085] Newsletters files=2
+5167 [5167] Newsletters files=1
+5027 [5027] Newsletters files=0
+
+# Snoozed work
+rows=10 unread=None priority=None
+350 [350] New unread files=0
+5147 [5147] New unread files=1
+5053 [5053,5010] Notifications unread files=3
+5202 [5202] Newsletters unread files=1
+5133 [5133] New files=1
+5023 [5023] New files=1
+5087 [5087] Newsletters unread done files=1
+5196 [5196] New files=2
+5125 [5125] Notifications files=0
+5189 [5189] New files=0
+
+# Spam both
+rows=29 unread=None priority=None
+323 [323] New unread files=0
+5024 [5024,5158] Priority unread files=4
+5148 [5148] New files=0
+5075 [5075] Newsletters unread files=2
+5127 [5127] New unread files=0
+5028 [5028] New files=2
+5195 [5195] New unread files=2
+5114 [5114] New unread files=1
+5099 [5099] Notifications files=1
+5063 [5063] New files=2
+5132 [5132] Newsletters files=1
+5061 [5061] Newsletters unread done files=0
+5206 [5206] New files=2
+5155 [5155] Pins pinned files=1
+5033 [5033] Priority files=1
+9223372036854780816 [9223372036854780816] Priority files=0
+5193 [5193] New unread files=0
+5249 [5249] New unread files=0
+9223372036854780847 [9223372036854780847] Newsletters unread files=0
+5126 [5126] Newsletters files=1
+9223372036854780952 [9223372036854780952] New files=0
+5143 [5143] Priority unread files=1
+5145 [5145] New files=0
+5253 [5253] Newsletters unread files=2
+9223372036854780885 [9223372036854780885] Notifications files=0
+5079 [5079] Notifications files=0
+5136 [5136] Priority files=2
+5022 [5022] New files=1
+5228 [5228] New files=1
+
+# Spam certified
+rows=14 unread=None priority=None
+5024 [5024,5158] Priority unread files=4
+5075 [5075] Newsletters unread files=2
+5127 [5127] New unread files=0
+5099 [5099] Notifications files=1
+5063 [5063] New files=2
+5155 [5155] Pins pinned files=1
+5033 [5033] Priority files=1
+9223372036854780816 [9223372036854780816] Priority files=0
+5249 [5249] New unread files=0
+9223372036854780847 [9223372036854780847] Newsletters unread files=0
+5126 [5126] Newsletters files=1
+9223372036854780952 [9223372036854780952] New files=0
+9223372036854780885 [9223372036854780885] Notifications files=0
+5079 [5079] Notifications files=0
+
+# Spam work
+rows=15 unread=None priority=None
+323 [323] New unread files=0
+5148 [5148] New files=0
+5028 [5028] New files=2
+5195 [5195] New unread files=2
+5114 [5114] New unread files=1
+5132 [5132] Newsletters files=1
+5061 [5061] Newsletters unread done files=0
+5206 [5206] New files=2
+5193 [5193] New unread files=0
+5143 [5143] Priority unread files=1
+5145 [5145] New files=0
+5253 [5253] Newsletters unread files=2
+5136 [5136] Priority files=2
+5022 [5022] New files=1
+5228 [5228] New files=1
+
+# Tasks both
+rows=25 unread=None priority=None
+354 [354] New files=0
+353 [353] New unread files=0
+5146 [5146] Notifications files=1
+5062 [5062] Newsletters files=1
+5106 [5106] Priority unread files=2
+5014 [5014,5049] Priority files=1
+5181 [5181] New unread files=0
+5170 [5170] Notifications files=2
+5172 [5172] New unread files=0
+5209 [5209] New files=1
+9223372036854780998 [9223372036854780998] Priority files=2
+5179 [5179] New files=0
+5183 [5183] Notifications files=0
+5054 [5054] New unread files=0
+5164 [5164] Notifications files=2
+5021 [5021] New files=1
+5003 [5003] Newsletters files=0
+5102 [5102] Notifications files=1
+5026 [5026] New files=2
+5055 [5055] New files=0
+5254 [5254] Priority files=2
+5230 [5230] New files=1
+5057 [5057] Priority files=2
+5122 [5122] Notifications unread files=0
+5015 [5015] Pins pinned files=2
+
+# Tasks certified
+rows=13 unread=None priority=None
+354 [354] New files=0
+5146 [5146] Notifications files=1
+5062 [5062] Newsletters files=1
+5014 [5014,5049] Priority files=1
+5170 [5170] Notifications files=2
+5172 [5172] New unread files=0
+5209 [5209] New files=1
+5183 [5183] Notifications files=0
+5021 [5021] New files=1
+5003 [5003] Newsletters files=0
+5102 [5102] Notifications files=1
+5026 [5026] New files=2
+5254 [5254] Priority files=2
+
+# Tasks work
+rows=12 unread=None priority=None
+353 [353] New unread files=0
+5106 [5106] Priority unread files=2
+5181 [5181] New unread files=0
+9223372036854780998 [9223372036854780998] Priority files=2
+5179 [5179] New files=0
+5054 [5054] New unread files=0
+5164 [5164] Notifications files=2
+5055 [5055] New files=0
+5230 [5230] New files=1
+5057 [5057] Priority files=2
+5122 [5122] Notifications unread files=0
+5015 [5015] Pins pinned files=2
+
+# Trash both
+rows=41 unread=None priority=None
+324 [324] New unread files=0
+1154 [1154,1152,1150,1145,1144,1141,1136,1135,1130,1126,1122,1120,1108,1105,1101,1098,1095,1093,1081,1080,1068,1065,1059,1057,1050,1048,1040,1035,1033,1027,1012,1011,1010,1000] New unread files=0
+5073 [5073] Notifications files=1
+5131 [5131] Newsletters files=1
+5191 [5191] Newsletters files=2
+9223372036854780864 [9223372036854780864] New files=0
+5046 [5046] Notifications files=1
+5052 [5052,5005] New files=2
+5113 [5113] New files=2
+9223372036854780995 [9223372036854780995] New files=2
+5222 [5222] New unread files=1
+5251 [5251] Notifications files=1
+5259 [5259] New files=2
+5237 [5237] New files=0
+5135 [5135] Priority unread files=1
+5173 [5173] Newsletters unread files=2
+5112 [5112,5116] New files=2
+5058 [5058] New files=2
+5105 [5105] Notifications unread files=0
+5128 [5128] New files=1
+9223372036854781016 [9223372036854781016] New files=2
+5139 [5139] New files=1
+5227 [5227] New unread files=0
+5089 [5089] Newsletters files=2
+5219 [5219] Newsletters unread files=2
+5109 [5109] Newsletters files=0
+5169 [5169] New files=2
+5130 [5130] New unread files=0
+5210 [5210] New files=1
+5119 [5119] Priority files=1
+5047 [5047,5123] Pins pinned files=4
+5215 [5215] Priority unread files=0
+5107 [5107] Priority unread files=1
+5168 [5168] Newsletters files=2
+9223372036854780884 [9223372036854780884] New unread files=2
+5096 [5096] Notifications files=0
+5200 [5200] New files=1
+9223372036854780925 [9223372036854780925] Newsletters unread files=0
+5242 [5242] Newsletters files=0
+5084 [5084] Notifications unread files=2
+9223372036854780908 [9223372036854780908] Priority files=1
+
+# Trash certified
+rows=23 unread=None priority=None
+5131 [5131] Newsletters files=1
+5191 [5191] Newsletters files=2
+9223372036854780864 [9223372036854780864] New files=0
+5046 [5046] Notifications files=1
+5052 [5052,5005] New files=2
+5113 [5113] New files=2
+5222 [5222] New unread files=1
+5251 [5251] Notifications files=1
+5259 [5259] New files=2
+5237 [5237] New files=0
+5173 [5173] Newsletters unread files=2
+9223372036854781016 [9223372036854781016] New files=2
+5139 [5139] New files=1
+5227 [5227] New unread files=0
+5089 [5089] Newsletters files=2
+5109 [5109] Newsletters files=0
+5130 [5130] New unread files=0
+5215 [5215] Priority unread files=0
+5107 [5107] Priority unread files=1
+9223372036854780884 [9223372036854780884] New unread files=2
+9223372036854780925 [9223372036854780925] Newsletters unread files=0
+5242 [5242] Newsletters files=0
+9223372036854780908 [9223372036854780908] Priority files=1
+
+# Trash work
+rows=18 unread=None priority=None
+324 [324] New unread files=0
+1154 [1154,1152,1150,1145,1144,1141,1136,1135,1130,1126,1122,1120,1108,1105,1101,1098,1095,1093,1081,1080,1068,1065,1059,1057,1050,1048,1040,1035,1033,1027,1012,1011,1010,1000] New unread files=0
+5073 [5073] Notifications files=1
+9223372036854780995 [9223372036854780995] New files=2
+5135 [5135] Priority unread files=1
+5112 [5112,5116] New files=2
+5058 [5058] New files=2
+5105 [5105] Notifications unread files=0
+5128 [5128] New files=1
+5219 [5219] Newsletters unread files=2
+5169 [5169] New files=2
+5210 [5210] New files=1
+5119 [5119] Priority files=1
+5047 [5047,5123] Pins pinned files=4
+5168 [5168] Newsletters files=2
+5096 [5096] Notifications files=0
+5200 [5200] New files=1
+5084 [5084] Notifications unread files=2
+
+# Waiting both
+rows=14 unread=None priority=None
+352 [352] New files=0
+9223372036854781056 [9223372036854781056] New files=2
+5180 [5180] Priority files=1
+5154 [5154] Priority unread files=0
+5071 [5071] New files=2
+5103 [5103] New files=1
+5044 [5044] Pins pinned files=0
+5194 [5194] Newsletters files=0
+5029 [5029] Notifications unread files=2
+5164 [5164] Notifications files=2
+5095 [5095] Priority files=2
+5018 [5018] Priority files=1
+9223372036854780849 [9223372036854780849] New unread files=0
+9223372036854780946 [9223372036854780946] New files=1
+
+# Waiting certified
+rows=6 unread=None priority=None
+5154 [5154] Priority unread files=0
+5071 [5071] New files=2
+5044 [5044] Pins pinned files=0
+5018 [5018] Priority files=1
+9223372036854780849 [9223372036854780849] New unread files=0
+9223372036854780946 [9223372036854780946] New files=1
+
+# Waiting work
+rows=8 unread=None priority=None
+352 [352] New files=0
+9223372036854781056 [9223372036854781056] New files=2
+5180 [5180] Priority files=1
+5103 [5103] New files=1
+5194 [5194] Newsletters files=0
+5029 [5029] Notifications unread files=2
+5164 [5164] Notifications files=2
+5095 [5095] Priority files=2
+
+# label:Amministrazione both
+rows=48 unread=None priority=None
+5062 [5062] Newsletters files=1
+9223372036854781056 [9223372036854781056] New files=2
+5037 [5037] New unread files=2
+5086 [5086] Priority unread files=1
+5065 [5065] New done files=0
+5036 [5036] Priority files=1
+5091 [5091] New files=1
+5097 [5097] Newsletters files=1
+5188 [5188] Priority done files=1
+5180 [5180] Priority files=1
+5011 [5011] New files=1
+5192 [5192] New unread files=2
+5170 [5170] Notifications files=2
+5172 [5172] New unread files=0
+5070 [5070] Pins pinned files=2
+5045 [5045] New files=2
+5226 [5226] Notifications files=2
+5044 [5044] Pins pinned files=0
+5207 [5207] New files=0
+5194 [5194] Newsletters files=0
+5243 [5243] Newsletters files=2
+5224 [5224] Newsletters files=0
+9223372036854780998 [9223372036854780998] Priority files=2
+5012 [5012] New files=2
+5051 [5051,5238] New files=2
+9223372036854781037 [9223372036854781037] Priority unread files=1
+9223372036854780959 [9223372036854780959] New files=2
+5092 [5092] Newsletters files=1
+5060 [5060] New files=1
+9223372036854780916 [9223372036854780916] Newsletters done files=2
+5080 [5080] Pins unread pinned files=2
+5083 [5083] Newsletters files=0
+5159 [5159] Notifications files=1
+5256 [5256] Newsletters files=1
+5068 [5068] Notifications unread files=0
+5002 [5002] Priority files=1
+5095 [5095] Priority files=2
+5048 [5048] Priority files=2
+5004 [5004] Newsletters unread files=2
+5094 [5094] New files=0
+9223372036854780960 [9223372036854780960] New files=2
+9223372036854780946 [9223372036854780946] New files=1
+5026 [5026] New files=2
+9223372036854780815 [9223372036854780815] Priority unread files=1
+5017 [5017] Newsletters files=1
+5050 [5050] New files=2
+5171 [5171] New unread files=0
+5189 [5189] New files=0
+
+# label:Amministrazione certified
+rows=27 unread=None priority=None
+5062 [5062] Newsletters files=1
+5086 [5086] Priority unread files=1
+5065 [5065] New done files=0
+5036 [5036] Priority files=1
+5091 [5091] New files=1
+5097 [5097] Newsletters files=1
+5011 [5011] New files=1
+5170 [5170] Notifications files=2
+5172 [5172] New unread files=0
+5070 [5070] Pins pinned files=2
+5044 [5044] Pins pinned files=0
+5207 [5207] New files=0
+5051 [5051,5238] New files=2
+9223372036854780959 [9223372036854780959] New files=2
+5092 [5092] Newsletters files=1
+5060 [5060] New files=1
+9223372036854780916 [9223372036854780916] Newsletters done files=2
+5256 [5256] Newsletters files=1
+5068 [5068] Notifications unread files=0
+5002 [5002] Priority files=1
+5094 [5094] New files=0
+9223372036854780946 [9223372036854780946] New files=1
+5026 [5026] New files=2
+9223372036854780815 [9223372036854780815] Priority unread files=1
+5017 [5017] Newsletters files=1
+5050 [5050] New files=2
+5171 [5171] New unread files=0
+
+# label:Amministrazione work
+rows=21 unread=None priority=None
+9223372036854781056 [9223372036854781056] New files=2
+5037 [5037] New unread files=2
+5188 [5188] Priority done files=1
+5180 [5180] Priority files=1
+5192 [5192] New unread files=2
+5045 [5045] New files=2
+5226 [5226] Notifications files=2
+5194 [5194] Newsletters files=0
+5243 [5243] Newsletters files=2
+5224 [5224] Newsletters files=0
+9223372036854780998 [9223372036854780998] Priority files=2
+5012 [5012] New files=2
+9223372036854781037 [9223372036854781037] Priority unread files=1
+5080 [5080] Pins unread pinned files=2
+5083 [5083] Newsletters files=0
+5159 [5159] Notifications files=1
+5095 [5095] Priority files=2
+5048 [5048] Priority files=2
+5004 [5004] Newsletters unread files=2
+9223372036854780960 [9223372036854780960] New files=2
+5189 [5189] New files=0
+
+# label:Preventivi both
+rows=45 unread=None priority=None
+304 [304,303,301] Priority unread files=1
+5088 [5088] New files=0
+5032 [5032] New files=0
+5163 [5163] New unread files=2
+5150 [5150] New unread files=0
+5074 [5074] New files=2
+9223372036854781053 [9223372036854781053] New files=0
+5072 [5072] New unread files=2
+5181 [5181] New unread files=0
+5231 [5231] Notifications files=1
+5192 [5192] New unread files=2
+5170 [5170] Notifications files=2
+5121 [5121] Notifications files=1
+5045 [5045] New files=2
+5209 [5209] New files=1
+5133 [5133] New files=1
+5044 [5044] Pins pinned files=0
+5207 [5207] New files=0
+5211 [5211] New unread files=1
+5199 [5199] Notifications files=1
+5183 [5183] Notifications files=0
+9223372036854780959 [9223372036854780959] New files=2
+5174 [5174] Priority unread files=1
+5029 [5029] Notifications unread files=2
+5115 [5115] New files=0
+5092 [5092] Newsletters files=1
+5060 [5060] New files=1
+5175 [5175] New files=0
+5129 [5129] New files=0
+5054 [5054] New unread files=0
+5167 [5167] Newsletters files=1
+5021 [5021] New files=1
+5048 [5048] Priority files=2
+5003 [5003] Newsletters files=0
+9223372036854780849 [9223372036854780849] New unread files=0
+5233 [5233] Priority files=0
+5255 [5255] New files=2
+5102 [5102] Notifications files=1
+5142 [5142] New files=2
+5019 [5019] Notifications files=2
+5057 [5057] Priority files=2
+5178 [5178] New files=1
+5156 [5156] Priority unread done files=1
+5149 [5149] New unread files=0
+5157 [5157] Notifications files=0
+
+# label:Preventivi certified
+rows=27 unread=None priority=None
+5088 [5088] New files=0
+5032 [5032] New files=0
+5163 [5163] New unread files=2
+5150 [5150] New unread files=0
+5074 [5074] New files=2
+9223372036854781053 [9223372036854781053] New files=0
+5072 [5072] New unread files=2
+5231 [5231] Notifications files=1
+5170 [5170] Notifications files=2
+5209 [5209] New files=1
+5044 [5044] Pins pinned files=0
+5207 [5207] New files=0
+5183 [5183] Notifications files=0
+9223372036854780959 [9223372036854780959] New files=2
+5092 [5092] Newsletters files=1
+5060 [5060] New files=1
+5167 [5167] Newsletters files=1
+5021 [5021] New files=1
+5003 [5003] Newsletters files=0
+9223372036854780849 [9223372036854780849] New unread files=0
+5233 [5233] Priority files=0
+5255 [5255] New files=2
+5102 [5102] Notifications files=1
+5142 [5142] New files=2
+5019 [5019] Notifications files=2
+5178 [5178] New files=1
+5157 [5157] Notifications files=0
+
+# label:Preventivi work
+rows=18 unread=None priority=None
+304 [304,303,301] Priority unread files=1
+5181 [5181] New unread files=0
+5192 [5192] New unread files=2
+5121 [5121] Notifications files=1
+5045 [5045] New files=2
+5133 [5133] New files=1
+5211 [5211] New unread files=1
+5199 [5199] Notifications files=1
+5174 [5174] Priority unread files=1
+5029 [5029] Notifications unread files=2
+5115 [5115] New files=0
+5175 [5175] New files=0
+5129 [5129] New files=0
+5054 [5054] New unread files=0
+5048 [5048] Priority files=2
+5057 [5057] Priority files=2
+5156 [5156] Priority unread done files=1
+5149 [5149] New unread files=0
+
+# label:Progetto both
+rows=42 unread=None priority=None
+304 [304,303,301] Priority unread files=1
+5101 [5101] Notifications unread files=2
+9223372036854780993 [9223372036854780993] New files=2
+5037 [5037] New unread files=2
+5250 [5250] New files=1
+5147 [5147] New unread files=1
+9223372036854781011 [9223372036854781011] Priority unread files=2
+5252 [5252] New files=0
+5247 [5247] New files=1
+5182 [5182] Priority files=2
+9223372036854781053 [9223372036854781053] New files=0
+5257 [5257] New unread files=1
+5121 [5121] Notifications files=1
+5070 [5070] Pins pinned files=2
+5025 [5025] Notifications files=1
+5214 [5214] New unread files=2
+5133 [5133] New files=1
+5212 [5212] New files=2
+5211 [5211] New unread files=1
+5223 [5223] Newsletters files=2
+5183 [5183] Notifications files=0
+5049 [5049,5016,5167] Priority files=2
+5034 [5034] Priority files=2
+5083 [5083] Newsletters files=0
+5159 [5159] Notifications files=1
+5234 [5234] Priority unread done files=1
+5093 [5093] Notifications files=1
+5068 [5068] Notifications unread files=0
+5067 [5067] Notifications unread files=1
+5002 [5002] Priority files=1
+5238 [5238] New files=2
+5225 [5225] New unread files=1
+9223372036854780877 [9223372036854780877] New unread files=0
+9223372036854780946 [9223372036854780946] New files=1
+9223372036854780815 [9223372036854780815] Priority unread files=1
+5230 [5230] New files=1
+5213 [5213] New files=0
+5244 [5244] Newsletters files=1
+5156 [5156] Priority unread done files=1
+5166 [5166] Priority unread files=2
+5149 [5149] New unread files=0
+9223372036854780928 [9223372036854780928] Notifications unread files=2
+
+# label:Progetto certified
+rows=18 unread=None priority=None
+9223372036854780993 [9223372036854780993] New files=2
+5250 [5250] New files=1
+5252 [5252] New files=0
+5247 [5247] New files=1
+9223372036854781053 [9223372036854781053] New files=0
+5070 [5070] Pins pinned files=2
+5214 [5214] New unread files=2
+5212 [5212] New files=2
+5183 [5183] Notifications files=0
+5049 [5049,5016,5167] Priority files=2
+5034 [5034] Priority files=2
+5234 [5234] Priority unread done files=1
+5068 [5068] Notifications unread files=0
+5002 [5002] Priority files=1
+5238 [5238] New files=2
+9223372036854780946 [9223372036854780946] New files=1
+9223372036854780815 [9223372036854780815] Priority unread files=1
+5244 [5244] Newsletters files=1
+
+# label:Progetto work
+rows=24 unread=None priority=None
+304 [304,303,301] Priority unread files=1
+5101 [5101] Notifications unread files=2
+5037 [5037] New unread files=2
+5147 [5147] New unread files=1
+9223372036854781011 [9223372036854781011] Priority unread files=2
+5182 [5182] Priority files=2
+5257 [5257] New unread files=1
+5121 [5121] Notifications files=1
+5025 [5025] Notifications files=1
+5133 [5133] New files=1
+5211 [5211] New unread files=1
+5223 [5223] Newsletters files=2
+5083 [5083] Newsletters files=0
+5159 [5159] Notifications files=1
+5093 [5093] Notifications files=1
+5067 [5067] Notifications unread files=1
+5225 [5225] New unread files=1
+9223372036854780877 [9223372036854780877] New unread files=0
+5230 [5230] New files=1
+5213 [5213] New files=0
+5156 [5156] Priority unread done files=1
+5166 [5166] Priority unread files=2
+5149 [5149] New unread files=0
+9223372036854780928 [9223372036854780928] Notifications unread files=2
+
+# label:Viaggi both
+rows=36 unread=None priority=None
+9223372036854780843 [9223372036854780843] New files=1
+5001 [5001] Notifications files=1
+5197 [5197] Newsletters unread files=2
+5184 [5184] New unread files=1
+5147 [5147] New unread files=1
+5150 [5150,5071] New unread files=2
+5053 [5053,5012,5010] New unread files=5
+9223372036854781011 [9223372036854781011] Priority unread files=2
+5154 [5154] Priority unread files=0
+5257 [5257] New unread files=1
+5011 [5011] New files=1
+9223372036854780918 [9223372036854780918,5175] New files=1
+5231 [5231] Notifications files=1
+5240 [5240] New files=2
+5216 [5216] New files=1
+5172 [5172] New unread files=0
+5224 [5224] Newsletters files=0
+5205 [5205] Priority unread done files=2
+5165 [5165] New unread files=2
+5124 [5124,5043] New unread files=2
+5174 [5174] Priority unread files=1
+5029 [5029] Notifications unread files=2
+5115 [5115] New files=0
+9223372036854780916 [9223372036854780916] Newsletters done files=2
+5080 [5080] Pins unread pinned files=2
+5098 [5098] Newsletters files=0
+5256 [5256] Newsletters files=1
+5064 [5064] New done files=1
+5018 [5018] Priority files=1
+5225 [5225] New unread files=1
+5233 [5233] Priority files=0
+5026 [5026] New files=2
+5254 [5254] Priority files=2
+5057 [5057] Priority files=2
+5050 [5050] New files=2
+9223372036854780928 [9223372036854780928] Notifications unread files=2
+
+# label:Viaggi certified
+rows=14 unread=None priority=None
+5197 [5197] Newsletters unread files=2
+5150 [5150,5071] New unread files=2
+5154 [5154] Priority unread files=0
+5011 [5011] New files=1
+5231 [5231] Notifications files=1
+5216 [5216] New files=1
+5172 [5172] New unread files=0
+9223372036854780916 [9223372036854780916] Newsletters done files=2
+5256 [5256] Newsletters files=1
+5018 [5018] Priority files=1
+5233 [5233] Priority files=0
+5026 [5026] New files=2
+5254 [5254] Priority files=2
+5050 [5050] New files=2
+
+# label:Viaggi work
+rows=22 unread=None priority=None
+9223372036854780843 [9223372036854780843] New files=1
+5001 [5001] Notifications files=1
+5184 [5184] New unread files=1
+5147 [5147] New unread files=1
+5053 [5053,5012,5010] New unread files=5
+9223372036854781011 [9223372036854781011] Priority unread files=2
+5257 [5257] New unread files=1
+9223372036854780918 [9223372036854780918,5175] New files=1
+5240 [5240] New files=2
+5224 [5224] Newsletters files=0
+5205 [5205] Priority unread done files=2
+5165 [5165] New unread files=2
+5124 [5124,5043] New unread files=2
+5174 [5174] Priority unread files=1
+5029 [5029] Notifications unread files=2
+5115 [5115] New files=0
+5080 [5080] Pins unread pinned files=2
+5098 [5098] Newsletters files=0
+5064 [5064] New done files=1
+5225 [5225] New unread files=1
+5057 [5057] Priority files=2
+9223372036854780928 [9223372036854780928] Notifications unread files=2
+
+# filters
+PRV-418 => 3 [303,302,301]
+from:giulia => 3 [304,303,301]
+from:giulia 12.500 => 1 [303]
+subject:"Avvio lavori" => 1 [304]
+has:attachment filename:PRV-418 => 1 [301]
+label:Preventivi => 47 [304,303,301,5088,5032,5163,5150,5074,9223372036854781053,5072,5181,5231,5192,5170,5121,5045,5209,5133,5044,5207,5211,5199,5183,9223372036854780959,5174,5029,5115,5092,5060,5175,5129,5054,5167,5021,5048,5003,9223372036854780849,5233,5255,5102,5142,5019,5057,5178,5156,5149,5157]
+is:unread label:Progetto in:inbox => 5 [304,303,9223372036854781011,9223372036854780815,5149]
+on:2026-03-03 PRV-418 => 1 [301]
+after:2026-03-05 PRV-418 => 2 [303,302]
+in:spam ordine => 0 []
+from:giulia in:sent => 0 []
+
+# quotes
+Qual è il totale del preventivo PRV-418? 301 PRV-418.pdf: Preventivo PRV-418.
+Qual è il totale del preventivo PRV-418? 302 : Subject: Re: Preventivo PRV-418
+Qual è il totale del preventivo PRV-418? 303 : Subject: Re: Preventivo PRV-418
+Quando cominciano i lavori? 304 : I lavori cominciano lunedì, come concordato.
+meeting 8001 transcript trascrizione-1 trascrizione-1-2 Some(125000): Per il preventivo PRV-418 proponiamo uno sconto di 2.000 €.
+meeting 8001 transcript trascrizione-2 trascrizione-2-2 Some(125000): Per il preventivo PRV-418 proponiamo uno sconto di 2.500 €.

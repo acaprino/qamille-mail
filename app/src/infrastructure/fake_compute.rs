@@ -20,6 +20,17 @@ pub struct FakeCompute {
     pub embedding: Mutex<Option<crate::application::compute::EmbeddingIdentity>>,
 }
 
+/// How much of each kind of work reached the gateway, each kind counted apart.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Inferences {
+    /// Texts cut into passages.
+    pub segmentations: usize,
+    /// Passages turned into vectors, not the requests that carried them.
+    pub documents: usize,
+    pub queries: usize,
+    pub images: usize,
+}
+
 impl FakeCompute {
     /// A fake that calls itself `identity` (`local`, or a server address).
     pub fn with_identity(identity: &str) -> Self {
@@ -62,6 +73,20 @@ impl FakeCompute {
 
     pub fn calls(&self) -> Vec<String> {
         self.calls.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    pub fn inferences(&self) -> Inferences {
+        let mut count = Inferences::default();
+        for call in self.calls() {
+            match call.as_str() {
+                "chunks" => count.segmentations += 1,
+                "document" => count.documents += 1,
+                "query" => count.queries += 1,
+                "image" => count.images += 1,
+                other => count.documents += other.strip_prefix("documents:").and_then(|n| n.parse().ok()).unwrap_or(0),
+            }
+        }
+        count
     }
 }
 

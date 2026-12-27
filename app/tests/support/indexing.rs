@@ -12,6 +12,8 @@ struct Source {
     unreadable_uid: AtomicU32,
     panic_next: AtomicBool,
     pages: Mutex<Vec<(u32, u32)>>,
+    /// Messages whose text was asked for, one count for each request.
+    bodies_read: AtomicU32,
 }
 impl IndexSource for Source {
     fn inventory_total(
@@ -83,6 +85,7 @@ impl IndexSource for Source {
         Ok(IndexPage { progress, email })
     }
     fn content(&self, _: &Account, email: &Email, _: &AtomicBool) -> AppResult<IndexContent> {
+        self.bodies_read.fetch_add(1, Ordering::SeqCst);
         if email.uid == Some(self.fail_uid.load(Ordering::SeqCst)) {
             return Err(AppError::external("Temporary download failure"));
         }
@@ -232,6 +235,7 @@ fn full_scan_resumes_old_mail_and_discards_temporary_bodies_and_images() {
         resumed.step().unwrap();
     }
     assert_eq!(*search.indexed.lock().unwrap(), [(1, 3), (1, 2), (1, 1)]);
+    assert_eq!(source.bodies_read.load(Ordering::SeqCst), 3, "each message is downloaded once");
     let store = context.read().unwrap();
     assert_eq!(store.accounts[0].search_index.state, "watching");
     assert!(

@@ -321,6 +321,10 @@ pub(super) fn ids_query(accounts: Option<&[u32]>, which: &Which) -> (String, Vec
                 vec![Value::Text(serde_json::to_string(&ids).unwrap_or_default())],
             )
         }
+        Which::Unseen(generation) => (
+            of_owners(" AND remote_global_id IS NOT NULL AND remote_deleted = 0 AND remote_generation <> ?1"),
+            vec![Value::Integer(i64::from(*generation))],
+        ),
         Which::Linked(keys) => {
             // A header is saved as it came, with or without its angle brackets.
             let forms: Vec<String> = keys.iter().flat_map(|key| [key.clone(), format!("<{key}>")]).collect();

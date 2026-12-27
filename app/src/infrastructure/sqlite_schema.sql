@@ -1,5 +1,5 @@
--- Qamille mail store, up to schema version 9 (ADR-0007 decision 1). Versions 10 and 11 add the
--- tables of `sqlite_conversations.sql` and `sqlite_glances.sql`; what each version brought is said at `sqlite_store::SCHEMA_VERSION`.
+-- Qamille mail store (ADR-0007 decision 1). Versions 10 and 11 add the tables of
+-- `sqlite_conversations.sql` and `sqlite_glances.sql`; what each version brought is said at `sqlite_store::SCHEMA_VERSION`.
 -- Applied by `SqliteStoreRepository::open` inside one IMMEDIATE transaction; every
 -- statement is idempotent so two processes opening the same file cannot collide.
 -- Version 2 guarantees `undo_actions.retry_at_ms` / `attempts` (ADR-0007 decision 8):
@@ -55,7 +55,8 @@ CREATE TABLE IF NOT EXISTS accounts (
     offline_sync_error    TEXT,
     history               TEXT NOT NULL DEFAULT '{}',
     aliases               TEXT NOT NULL DEFAULT '[]',
-    signature_after_quote INTEGER NOT NULL DEFAULT 0
+    signature_after_quote INTEGER NOT NULL DEFAULT 0,
+    remote                TEXT NOT NULL DEFAULT '{}'
 );
 
 CREATE TABLE IF NOT EXISTS emails (
@@ -105,7 +106,10 @@ CREATE TABLE IF NOT EXISTS emails (
     in_reply_to          TEXT NOT NULL DEFAULT '',
     reply_to_addresses   TEXT NOT NULL DEFAULT '[]',
     pec                  TEXT NOT NULL DEFAULT 'null',
-    reference_ids        TEXT NOT NULL DEFAULT '[]'
+    reference_ids        TEXT NOT NULL DEFAULT '[]',
+    remote_thread        TEXT NOT NULL DEFAULT '',
+    remote_labels        TEXT NOT NULL DEFAULT '[]',
+    remote_generation    INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS emails_by_folder ON emails (account_id, folder, date);
 CREATE INDEX IF NOT EXISTS emails_by_thread ON emails (account_id, thread_id);

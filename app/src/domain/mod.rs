@@ -28,6 +28,7 @@ pub mod meeting;
 pub mod indexing;
 pub mod embedding;
 pub mod history;
+pub mod remote_sync;
 pub mod server_url;
 pub mod server_account;
 pub mod sync;

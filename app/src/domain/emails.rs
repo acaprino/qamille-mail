@@ -94,6 +94,9 @@ pub enum Which<'a> {
     Linked(&'a [String]),
     /// With one of these Gmail identities.
     Global(&'a [u64]),
+    /// Still at the provider for what is known here, by its identity, and not seen there by this inventory
+    /// (`RemoteSync::generation`).
+    Unseen(u32),
     /// The same message as this one (`same_message`).
     Same(&'a Email),
 }
@@ -108,6 +111,9 @@ impl Which<'_> {
             Self::Linked(keys) => super::conversation::link_keys(&email.message_id, &email.thread_id)
                 .any(|link| keys.iter().any(|key| key == link)),
             Self::Global(ids) => email.remote_global_id.is_some_and(|id| ids.contains(&id)),
+            Self::Unseen(generation) => {
+                email.remote_global_id.is_some() && !email.remote_deleted && email.remote_generation != *generation
+            }
             Self::Same(other) => same_message(email, other),
         }
     }

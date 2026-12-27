@@ -100,6 +100,16 @@ pub struct Email {
     pub remote_content_hash: String,
     #[serde(default)]
     pub remote_global_id: Option<u64>,
+    /// The conversation the provider puts it in, in the provider's words. It never decides what this
+    /// device calls a conversation (`domain::conversation`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub remote_thread: String,
+    /// The ids of its labels at the provider, sorted (`domain::remote_sync`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remote_labels: Vec<String>,
+    /// The inventory that last found it at the provider (`RemoteSync::generation`); 0 is none.
+    #[serde(default)]
+    pub remote_generation: u32,
     /// Other locations verified to contain the same complete MIME.
     #[serde(default)]
     pub remote_locations: Vec<RemoteLocation>,
@@ -370,6 +380,9 @@ pub struct Account {
     /// The history backfill of a Gmail account (W3.1).
     #[serde(default)]
     pub history: super::history::HistoryProgress,
+    /// How its provider is read, and how far.
+    #[serde(default)]
+    pub remote: super::remote_sync::RemoteSync,
     pub id: u32,
     pub name: String,
     pub email: String,
@@ -442,6 +455,7 @@ impl std::fmt::Debug for Account {
             .field("offline_sync_error", &self.offline_sync_error)
             .field("search_index", &self.search_index)
             .field("history", &self.history)
+            .field("remote", &self.remote.step())
             .finish()
     }
 }
@@ -452,6 +466,14 @@ impl Account {
     }
     pub fn has_google_login(&self) -> bool {
         self.resolved_provider_id() == "gmail" && !self.oauth_client_id.is_empty()
+    }
+    /// Who reads and changes this mailbox now. An app password opens folders only, whatever was chosen before it.
+    pub fn transport(&self) -> super::remote_sync::Transport {
+        if self.has_google_login() { self.remote.transport } else { Default::default() }
+    }
+    /// Its messages go by the identity the provider gives them.
+    pub fn by_identity(&self) -> bool {
+        self.transport() == super::remote_sync::Transport::Identities
     }
     pub fn credential_key(&self) -> String {
         Self::credential_key_for(self.resolved_provider_id(), self.id, &self.email)

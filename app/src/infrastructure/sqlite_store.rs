@@ -82,7 +82,10 @@ const SCHEMA: &str = include_str!("sqlite_schema.sql");
 /// 10 — the conversations and their work (`sqlite_conversations.sql`), empty until
 ///     `maintain_conversations` builds them.
 /// 11 — the messages at a glance (`sqlite_glances.sql`), filled by `maintain_conversations` too.
-const SCHEMA_VERSION: u32 = 11;
+/// 12 — `accounts.remote` and `emails.remote_thread`, `remote_labels` and `remote_generation`: a mailbox
+///     read by the identity of each message (`domain::remote_sync`). A Qamille that does not know them
+///     keeps them, but would go on using IMAP for a mailbox that has left it: such a mailbox needs version 12.
+const SCHEMA_VERSION: u32 = 12;
 /// The last shape a Qamille that does not know the conversations can write. Started later it refuses
 /// version 10, but one that is already running would go on writing mail without its conversations.
 const SHARED_VERSION: u32 = 9;
@@ -260,8 +263,9 @@ fn stored_version(connection: &Connection) -> AppResult<Option<u32>> {
 enum Upgrade {
     /// No other process uses it.
     Allowed,
-    /// Another process may be writing it: it stays at `SHARED_VERSION`, on which everything works
-    /// but the saved conversations. A new database has no older writer and is made whole.
+    /// Another process may be writing it: it only gains the columns it lacks, which an older writer leaves
+    /// alone, and keeps its version. Everything works but what the missing versions brought. A new
+    /// database has no older writer and is made whole.
     Postponed,
 }
 
@@ -278,17 +282,20 @@ pub(super) fn schema_is_current(path: &Path) -> AppResult<bool> {
 /// queues behind a running writer.
 fn apply_schema(connection: &mut Connection, upgrade: Upgrade) -> AppResult<()> {
     let target = |version: Option<u32>| match (version, upgrade) {
-        (Some(_), Upgrade::Postponed) => SHARED_VERSION,
+        (Some(version), Upgrade::Postponed) => version.max(SHARED_VERSION),
         _ => SCHEMA_VERSION,
     };
-    let check = |version: Option<u32>| match version {
+    let ready = |connection: &Connection, version: Option<u32>| match version {
         Some(version) if version > SCHEMA_VERSION => Err(AppError::storage(format!(
             "This mail database was written by a newer Qamille (schema {version}); \
              update the app to open it. Nothing was changed."
         ))),
-        other => Ok(other.is_some_and(|version| version >= target(other))),
+        Some(SCHEMA_VERSION) => Ok(true),
+        // The last of the columns.
+        Some(stored) => Ok(stored >= target(version) && has_column(connection, "emails", "remote_generation")?),
+        None => Ok(false),
     };
-    if check(stored_version(connection)?)? {
+    if ready(connection, stored_version(connection)?)? {
         return Ok(());
     }
     let tx = connection
@@ -297,13 +304,13 @@ fn apply_schema(connection: &mut Connection, upgrade: Upgrade) -> AppResult<()> 
     // Another process may have created or migrated the schema while this one
     // waited for the lock.
     let version = stored_version(&tx)?;
-    if check(version)? {
+    if ready(&tx, version)? {
         return Ok(());
     }
     tx.execute_batch(SCHEMA).map_err(db)?;
     migrate(&tx)?;
     let target = target(version);
-    if target > SHARED_VERSION {
+    if target == SCHEMA_VERSION {
         tx.execute_batch(super::conversation_store::SCHEMA).map_err(db)?;
         tx.execute_batch(glance_store::SCHEMA).map_err(db)?;
         glance_store::start(&tx)?;
@@ -325,6 +332,11 @@ fn migrate(connection: &Connection) -> AppResult<()> {
     for (table, column, alter) in [
         ("accounts", "aliases", "ALTER TABLE accounts ADD COLUMN aliases TEXT NOT NULL DEFAULT '[]'"),
         ("accounts", "signature_after_quote", "ALTER TABLE accounts ADD COLUMN signature_after_quote INTEGER NOT NULL DEFAULT 0"),
+        // 11 → 12: how the provider is read by the identity of its messages; the defaults are "not yet".
+        ("accounts", "remote", "ALTER TABLE accounts ADD COLUMN remote TEXT NOT NULL DEFAULT '{}'"),
+        ("emails", "remote_thread", "ALTER TABLE emails ADD COLUMN remote_thread TEXT NOT NULL DEFAULT ''"),
+        ("emails", "remote_labels", "ALTER TABLE emails ADD COLUMN remote_labels TEXT NOT NULL DEFAULT '[]'"),
+        ("emails", "remote_generation", "ALTER TABLE emails ADD COLUMN remote_generation INTEGER NOT NULL DEFAULT 0"),
         ("drafts", "from_alias", "ALTER TABLE drafts ADD COLUMN from_alias TEXT"),
         ("drafts", "signature_after_quote", "ALTER TABLE drafts ADD COLUMN signature_after_quote INTEGER NOT NULL DEFAULT 0"),
     ] {
@@ -1109,7 +1121,7 @@ static ACCOUNTS: Table = Table::new(
         "imap_port", "smtp_host", "smtp_port", "username", "oauth_client_id", "signature",
         "last_signature", "archive_folder", "trash_folder", "last_sync", "fetch_count",
         "storage_policy", "offline_sync_complete", "offline_sync_error", "history",
-        "aliases", "signature_after_quote",
+        "aliases", "signature_after_quote", "remote",
     ],
 );
 pub(super) static EMAILS: Table = Table::new(
@@ -1122,7 +1134,8 @@ pub(super) static EMAILS: Table = Table::new(
         "date_missing", "read", "starred", "pinned", "done", "muted", "set_aside", "replied",
         "priority_thread", "category", "snoozed_until", "reminder_at", "due", "assigned_to",
         "classified", "returned_at", "bulk", "auto_submitted", "calendar", "search_index",
-        "in_reply_to", "reply_to_addresses", "pec", "reference_ids",
+        "in_reply_to", "reply_to_addresses", "pec", "reference_ids", "remote_thread",
+        "remote_labels", "remote_generation",
     ],
 );
 static DRAFTS: Table = Table::new(
@@ -1247,7 +1260,7 @@ fn account_row(account: &Account) -> AppResult<Vec<Value>> {
         provider_id, search_index, id, name: account_name, email, color, kind, imap_host,
         imap_port, smtp_host, smtp_port, username, password: _, oauth_client_id, signature,
         last_signature, archive_folder, trash_folder, last_sync, fetch_count, storage_policy,
-        offline_sync_complete, offline_sync_error, history, aliases, signature_after_quote,
+        offline_sync_complete, offline_sync_error, history, aliases, signature_after_quote, remote,
     } = account;
     Ok(vec![
         int(*id),
@@ -1275,6 +1288,7 @@ fn account_row(account: &Account) -> AppResult<Vec<Value>> {
         json(history)?,
         json(aliases)?,
         int(*signature_after_quote),
+        json(remote)?,
     ])
 }
 fn account_from(c: &mut Cur) -> rusqlite::Result<Account> {
@@ -1305,6 +1319,7 @@ fn account_from(c: &mut Cur) -> rusqlite::Result<Account> {
         history: c.json()?,
         aliases: c.json()?,
         signature_after_quote: c.get()?,
+        remote: c.json()?,
     })
 }
 
@@ -1318,7 +1333,8 @@ fn email_row(email: &Email) -> AppResult<Vec<Value>> {
         body_html: _, remote_only, storage_evicted, date, date_missing, received_at: _, read, starred, pinned,
         done, muted, set_aside, replied, priority_thread, category, labels: _, snoozed_until,
         reminder_at, due, assigned_to, attachments: _, attachments_unknown: _, classified, returned_at, bulk,
-        auto_submitted, calendar, in_reply_to, reply_to_addresses, pec, references,
+        auto_submitted, calendar, in_reply_to, reply_to_addresses, pec, references, remote_thread,
+        remote_labels, remote_generation,
     } = email;
     Ok(vec![
         big(*id),
@@ -1367,6 +1383,9 @@ fn email_row(email: &Email) -> AppResult<Vec<Value>> {
         json(reply_to_addresses)?,
         json(pec)?,
         json(references)?,
+        text(remote_thread),
+        json(remote_labels)?,
+        int(*remote_generation),
     ])
 }
 pub(super) fn email_from(c: &mut Cur) -> rusqlite::Result<Email> {
@@ -1424,6 +1443,9 @@ pub(super) fn email_from(c: &mut Cur) -> rusqlite::Result<Email> {
         reply_to_addresses: c.json()?,
         pec: c.json()?,
         references: c.json()?,
+        remote_thread: c.get()?,
+        remote_labels: c.json()?,
+        remote_generation: c.get()?,
     })
 }
 

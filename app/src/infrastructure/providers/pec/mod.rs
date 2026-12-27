@@ -562,13 +562,27 @@ pub fn apply_in<T: Read + Write>(session: &mut protocol::Session<T>, email: &Ema
 
 /// The bytes the provider delivered, as they were stored.
 fn read_original(email: &Email) -> AppResult<Vec<u8>> {
+    Ok(read_original_within(email, u64::MAX)?.unwrap_or_default())
+}
+
+/// `None` for an original larger than `limit`: reading stops there, also for a file that grew meanwhile.
+fn read_original_within(email: &Email, limit: u64) -> AppResult<Option<Vec<u8>>> {
     let missing = || AppError::storage("The original of this certified message is no longer on this computer");
     let path = pec::original(email).and_then(|file| file.path.as_ref()).ok_or_else(missing)?;
-    let raw = std::fs::read(path).map_err(|_| missing())?;
+    let file = std::fs::File::open(path).map_err(|_| missing())?;
+    let size = file.metadata().map_err(|_| missing())?.len();
+    if size > limit {
+        return Ok(None);
+    }
+    let mut raw = Vec::with_capacity(size as usize);
+    file.take(limit.saturating_add(1)).read_to_end(&mut raw).map_err(|_| missing())?;
+    if raw.len() as u64 > limit {
+        return Ok(None);
+    }
     if hash(&raw) != email.remote_content_hash {
         return Err(AppError::storage("The original of this certified message was changed on this computer"));
     }
-    Ok(raw)
+    Ok(Some(raw))
 }
 
 /// `not_taken`: the provider surely does not have the message, so it can be sent again. Otherwise
@@ -628,6 +642,13 @@ impl MailGateway for PecGateway {
     fn load_body(&self, account: &Account, email: &Email) -> AppResult<Email> {
         let loaded = read_message(&read_original(email)?, account, &email.folder, None)?;
         Ok(Email { body: loaded.body, body_html: loaded.body_html, ..email.clone() })
+    }
+    fn load_local_body(&self, account: &Account, email: &Email, max_bytes: usize) -> AppResult<Option<Email>> {
+        // The original, its decoded parts, the message inside the envelope and the text made from it
+        // are in memory together: at most four times the original.
+        let Some(raw) = read_original_within(email, max_bytes as u64 / 4)? else { return Ok(None) };
+        let loaded = read_message(&raw, account, &email.folder, None)?;
+        Ok(Some(Email { body: loaded.body, body_html: loaded.body_html, ..email.clone() }))
     }
     fn originals(&self, _account: &Account, emails: &[Email]) -> AppResult<Vec<Vec<u8>>> {
         emails.iter().map(read_original).collect()

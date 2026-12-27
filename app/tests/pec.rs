@@ -250,6 +250,9 @@ impl MailGateway for Gateway {
     fn load_body(&self, account: &Account, email: &Email) -> AppResult<Email> {
         self.local.load_body(account, email)
     }
+    fn load_local_body(&self, account: &Account, email: &Email, max_bytes: usize) -> AppResult<Option<Email>> {
+        self.local.load_local_body(account, email, max_bytes)
+    }
     fn originals(&self, account: &Account, emails: &[Email]) -> AppResult<Vec<Vec<u8>>> {
         self.local.originals(account, emails)
     }

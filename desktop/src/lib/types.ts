@@ -151,6 +151,9 @@ export interface EmailSummary {
   replies_more?: number;
   /** One of those not yet loaded is unread: a closed conversation must not look quiet. */
   replies_more_unread?: boolean;
+  /** What the message says now, and what its conversation holds: they name a text to prepare (`lib/preload.ts`). */
+  revision?: string;
+  members_revision?: string;
 }
 /**
  * A message shown under a conversation's main row (ADR-0010). It is for reading, not for acting
@@ -179,6 +182,8 @@ export interface Email extends Omit<
   | 'replies'
   | 'replies_more'
   | 'replies_more_unread'
+  | 'revision'
+  | 'members_revision'
 > {
   thread_id: string;
   message_id: string;

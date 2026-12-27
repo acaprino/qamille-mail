@@ -162,8 +162,11 @@ const section = (e: Email) =>
     : { Priority: 'Priority', Notification: 'Notifications', Newsletter: 'Newsletters' }[
         e.category
       ] || 'New';
+// What the message says now, like `content_revision` in the backend: reading or moving it changes nothing.
+const revision = (e: Email) => `${e.id}:${e.subject.length}:${e.body.length}`;
 const summary = (e: Email) => ({
   ...e,
+  revision: revision(e),
   message_ids: [e.id],
   snippet: e.body.replace(/\s+/g, ' ').slice(0, 140),
   section: section(e),
@@ -203,6 +206,7 @@ const readRow = (e: Email): MailRow => {
     labels: [...e.labels],
     attachment_count: e.attachments.length,
     due: e.due ?? null,
+    revision: revision(e),
     snoozed_until: e.snoozed_until ?? null,
     set_aside: !!e.set_aside,
     reminder_at: e.reminder_at ?? null,

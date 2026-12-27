@@ -196,6 +196,9 @@ impl MailGateway for ProviderRegistry {
     fn load_body_preview(&self, a: &Account, email: &Email) -> AppResult<Email> {
         self.adapter(a)?.load_body_preview(a, email)
     }
+    fn load_local_body(&self, a: &Account, email: &Email, max_bytes: usize) -> AppResult<Option<Email>> {
+        self.adapter(a)?.load_local_body(a, email, max_bytes)
+    }
     fn authorize_read(&self, a: &Account) -> AppResult<()> {
         self.adapter(a)?.authorize_read(a)
     }

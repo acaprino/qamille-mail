@@ -3,7 +3,7 @@ use crate::saved_files::SavedFile;
 use qamille::{
     application::{
         AppResult,
-        mail::{ConversationReply, ExportFormat, MailPage, MailQuery, RemoteSearchCursor, RemoteSearchReport, SchedulePreset, SyncReport},
+        mail::{ConversationReply, ExportFormat, MailPage, MailQuery, PreloadRequest, RemoteSearchCursor, RemoteSearchReport, SchedulePreset, SyncReport},
     },
     model::Email,
 };
@@ -31,9 +31,10 @@ pub async fn read_mail(state: State<'_, DesktopState>, id: u64) -> AppResult<Ema
     let s = state.mail.clone();
     blocking(move || s.read(id)).await
 }
+/// The rows beside the open one, prepared from this computer only (`MailService::preload`).
 #[tauri::command]
-pub fn prefetch_mail(state: State<'_, DesktopState>, ids: Vec<u64>) -> AppResult<()> {
-    state.mail.prefetch(ids)
+pub fn prefetch_mail(state: State<'_, DesktopState>, request: PreloadRequest) {
+    state.mail.preload(request);
 }
 #[tauri::command]
 pub async fn read_mail_thread(state: State<'_, DesktopState>, id: u64) -> AppResult<Vec<Email>> {

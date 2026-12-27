@@ -26,7 +26,7 @@
 #[allow(unused_imports, reason = "phase 3, Task 4: a start with a mailto: link always shows the window")]
 pub use crate::background_rules::AUTOSTART_ARG;
 use crate::background_rules::{self, CloseAction, LegacyLauncher};
-use qamille::application::{AppError, AppResult};
+use qamille::application::{AppError, AppResult, mail::PreloadPause};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -132,6 +132,9 @@ pub fn hide(app: &AppHandle) {
     let Some(window) = app.get_webview_window("main") else { return };
     let _ = window.hide();
     crate::native_feel::set_webview_visible(&window, false);
+    if let Some(state) = app.try_state::<crate::runtime::DesktopState>() {
+        state.mail.pause_preload(PreloadPause::Hidden);
+    }
     // Even when the file is read-only, only ask once in this session.
     static FIRST_HIDE: std::sync::Once = std::sync::Once::new();
     FIRST_HIDE.call_once(|| {
@@ -198,6 +201,9 @@ const RESTORE_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 /// first frame is the page, then the window leaves the taskbar and comes to the front.
 fn restore_on_main(app: &AppHandle) {
     let Some(window) = app.get_webview_window("main") else { return };
+    if let Some(state) = app.try_state::<crate::runtime::DesktopState>() {
+        state.mail.resume_preload(PreloadPause::Hidden);
+    }
     crate::native_feel::set_webview_visible(&window, true);
     // `show_main` opens a maximized saved placement maximized, the first time (rule 29).
     crate::window_shell::show_main(&window);

@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod commands;
+mod memory;
 mod native_feel;
 mod notices;
 mod recovery;
@@ -377,6 +378,7 @@ fn setup_app(
     // decision 5). No thread below re-announces what a writer announced.
     let state = runtime::DesktopState::new(app.handle().clone())?;
     app.manage(state.clone());
+    memory::watch(state.mail.clone());
     // The old local compute mode: stop a server left running, clean up, work out the notice.
     // After `compute_factory::configure` (in `DesktopState::new`); never in the demo.
     if !demo {
@@ -409,6 +411,7 @@ fn setup_app(
     if background_rules::stays_hidden(&args, background::restarted_hidden()) {
         native_feel::prepare_main_window(&main_window);
         native_feel::set_webview_visible(&main_window, false);
+        state.mail.pause_preload(qamille::application::mail::PreloadPause::Hidden);
     } else {
         native_feel::show_main_window(&main_window);
     }

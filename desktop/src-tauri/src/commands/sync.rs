@@ -56,9 +56,10 @@ pub async fn sync_revoke_all(state: State<'_, DesktopState>) -> AppResult<Vec<Ma
 /// Removes a mailbox from this computer; the others are asked about it at the next pass.
 #[tauri::command]
 pub async fn account_remove(state: State<'_, DesktopState>, account_id: u32) -> AppResult<()> {
-    let (sync, accounts) = (state.sync.clone(), state.accounts.clone());
+    let (sync, accounts, mail) = (state.sync.clone(), state.accounts.clone(), state.mail.clone());
     blocking(move || {
         let removed = accounts.remove_account(account_id)?;
+        mail.forget_account(account_id);
         sync.after_local_removal(&removed.provider_id, &removed.email)
     })
     .await

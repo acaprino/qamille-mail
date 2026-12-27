@@ -34,6 +34,8 @@ version the files hold is the release's notes on GitHub; the pull request into m
   Attachment names, sizes and previews are more reliable, including for RTF files.
 - Undoing Send brings back the message as written. Replying to a message you sent to another of your accounts
   uses the intended address.
+- A new message no longer misses its Windows notification when Qamille finds it first while reading older mail or
+  preparing the search index.
 - You can open a newly saved contact even past the first 500. Importing a damaged contacts file preserves more names.
 - All-day events stay on their date when you change time zones. The calendar warns you if a time falls in a
   daylight saving gap.

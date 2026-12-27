@@ -348,7 +348,7 @@ function MainWindow() {
       creatingDrafts: new Set<string>(),
       // The last workspace reload that a composer asked for (it saved or queued something): the lists it
       // rebuilds settle when this is done.
-      workspaceSettling: Promise.resolve(),
+      workspaceSettling: Promise.resolve() as Promise<unknown>,
       searchTimer: undefined as ReturnType<typeof setTimeout> | undefined,
       // What the last preparation was about, and where the open message stood in the list then.
       preloadScope: '',
@@ -504,7 +504,8 @@ function MainWindow() {
       s.outputBusy = false;
     }
   }
-  async function loadWorkspace() {
+  /** Answers what it read, also when a later reading came first and is the one on screen. */
+  async function loadWorkspace(): Promise<Workspace> {
     const request = ++v.workspaceRequest;
     v.snapshotsRunning++;
     try {
@@ -527,6 +528,7 @@ function MainWindow() {
           }
         }
       }
+      return result;
     } finally {
       v.snapshotsRunning--;
     }
@@ -2682,8 +2684,7 @@ function MainWindow() {
           onsaved={(saved) => void searchSaved(saved)}
           onreload={async () => {
             const id = s.searchEditor?.id;
-            await loadWorkspace();
-            return s.workspace?.saved_searches.find((search) => search.id === id);
+            return (await loadWorkspace()).saved_searches.find((search) => search.id === id);
           }}
           onclose={() => (s.searchEditor = null)}
         />
